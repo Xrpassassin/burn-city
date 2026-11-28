@@ -186,6 +186,7 @@ export function mountDefaultPlayerAvatar(root, {
       if (visual) visual.visible = !!show;
       if (!show) fallback?.(true);
       else if (visual) fallback?.(false);
+      else if (!disposed) loadModel(using()).then(asset => { if (!disposed && !hidden && !visual) attach(asset); });   // hidden before it loaded: attach skipped it
     },
     dispose() {
       if (disposed) return;
@@ -208,6 +209,6 @@ export function mountDefaultPlayerAvatar(root, {
     }
   };
   mounted.set(root, handle);
-  loadModel(using()).then(asset => { if (!disposed) attach(asset); });
+  loadModel(using()).then(asset => { if (disposed) return; if (asset) attach(asset); else fallback?.(true, 'missing'); });
   return handle;
 }

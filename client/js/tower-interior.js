@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
+import { getPlayerModel } from './player-model-choice.mjs';
 import * as NftPick from './nftpick.js';
 import * as EmberBar from './ember-bar.mjs';
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
@@ -799,6 +800,9 @@ function makeBody() {
     return { sh, el };
   });
   const parts = [...g.children];
+  // Hover Mage players (the base model) get no first-person body: the mage has no legs, and Gas Mask Guy's
+  // would be the old model mixing in under it (bc-v223). Gas Mask Guy opt-ins keep the body below.
+  if (getPlayerModel() !== 'gas-mask-guy') { for (const part of parts) part.visible = false; g.userData = L; return g; }
   L.defaultAvatar = mountDefaultPlayerAvatar(g, {
     variant: 'firstPerson',
     fallback: visible => { for (const part of parts) part.visible = visible; }

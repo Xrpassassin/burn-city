@@ -215,7 +215,7 @@ export function createHomefrontCommunityArt({
     return false;
    }
    try{
-    const character=nftApi.buildNftChar(nft,{srv,card:true,lite:!!(mobile||!isLocal)});
+    const character=nftApi.buildNftChar(nft,{srv,card:true,lite:!!(mobile||!isLocal),model:walker?.userData?.avatarSkin?.model});
     character.name='homefront-nft-look';
     if(walker?.scale)character.scale.copy(walker.scale);
     group.add(character);
@@ -229,6 +229,9 @@ export function createHomefrontCommunityArt({
     return false;
    }
   }
+  // The licensed survivor only replaces an explicit Gas Mask Guy body; the Hover Mage (the base model
+  // since bc-v193) stays the player's body in Homefront too (bc-v223).
+  if(walker?.userData?.avatarSkin&&walker.userData.avatarSkin.model!=='gas-mask-guy')return false;
   const asset=models.get('homefront-male-survivor');
   if(!asset||(mobile&&!isLocal)||actors.size>=8)return false;
   const animations=asset.gltf.animations||[];

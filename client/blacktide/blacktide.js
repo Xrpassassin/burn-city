@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { mountDefaultPlayerAvatar } from '../js/default-player-avatar.mjs';
+import { getPlayerModel } from '../js/player-model-choice.mjs';
+// The player's own body (the Hover Mage unless they opted into Gas Mask Guy) at the helm, ashore and in the tavern.
+const mountPlayerAvatar = (root, opts = {}) => mountDefaultPlayerAvatar(root, { ...opts, model: getPlayerModel() });
 import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
 import { sampleOceanHeight, updateOceanGeometry } from './ocean.js';
 import * as Trade from './trade.js';
@@ -95,7 +98,7 @@ for(const side of [-1,1]) for(let i=0;i<3;i++){
   cannon.rotation.z=Math.PI/2;cannon.position.set(side*1.55,.75,1.5-i*1.7);ship.add(cannon);
 }
 ship.position.set(0,0,0);scene.add(ship);
-const helmAvatar = mountDefaultPlayerAvatar(ship, { offset: [0, 1.1, 1.2] });
+const helmAvatar = mountPlayerAvatar(ship, { offset: [0, 1.1, 1.2] });
 
 // Game bootstrap may call this after verifying ownership, approving the GLB and loading its model.
 // BlackTide does not load an unverified NFT URI or invent a player identity.
@@ -172,11 +175,11 @@ Trade.onDockChange({
   dock:()=>{speed=0;ship.visible=false;},
   depart:(_port,departure)=>{if(departure){ship.position.x=departure.x;ship.position.z=departure.z;}speed=0;ship.visible=true;}
 });
-const shoreWalk=createShoreWalk({mountAvatar:mountDefaultPlayerAvatar,THREE,scene,camera,game,ship,trade:Trade});
+const shoreWalk=createShoreWalk({mountAvatar:mountPlayerAvatar,THREE,scene,camera,game,ship,trade:Trade});
 const maraInteraction=createMaraInteraction({THREE,scene,game});
 const clueTrail=createClueTrail({THREE,scene,game});
 const coveAmbience=createCoveAmbience({THREE,scene});
-const tavernVisit=createTavernVisit({mountAvatar:mountDefaultPlayerAvatar,THREE,scene,camera,game});
+const tavernVisit=createTavernVisit({mountAvatar:mountPlayerAvatar,THREE,scene,camera,game});
 const clock=new THREE.Clock();
 function tick(){
   requestAnimationFrame(tick);

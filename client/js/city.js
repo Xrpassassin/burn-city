@@ -8,8 +8,8 @@ import { buildNftChar, disposeNftChar } from './nftchar.js';
 import * as NftPick from './nftpick.js';
 import { droneGeo } from './drone.js';
 import { NFT_PLAYER_AVATARS_ENABLED } from './experience-avatar-policy.mjs';
-import { buildPlayerWalker, poseWalker, setWalkerModel } from './walker.js';
-import { getPlayerModel, modelToWire, modelFromWire } from './player-model-choice.mjs';
+import { buildPlayerWalker, poseWalker, setWalkerModel, setWalkerBodyHidden } from './walker.js';
+import { getPlayerModel, modelToWire, modelFromWire, playerModelOr } from './player-model-choice.mjs';
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
 import { pingCityVisit } from './visit-stats.mjs';
 const Q=new URLSearchParams(location.search);
@@ -57,7 +57,8 @@ function inst(){if(IB)return IB;const C=W(),g=droneGeo();const mk=(geo,mat)=>{co
 // dt-based exponential smoothing (~0.1 s), so it reads the same at 20 or 120 fps.
 function peerSpeed(p,now){const x=p.g.position.x,z=p.g.position.z,q=p.sq;if(q&&q.t===now)return p.gs||0;p.sq={x,z,t:now};if(!q||now-q.t<=0)return p.gs||0;
  const dt=(now-q.t)/1000,raw=Math.hypot(x-q.x,z-q.z)/dt;if(raw<40)p.gs=(p.gs||0)+(raw-(p.gs||0))*(1-Math.exp(-dt/.1));return p.gs||0;}
-function walkLook(p){const walk=p.md==='w'||p.md==='b';if(walk&&!p.nc&&NFT_PLAYER_AVATARS_ENABLED&&nfts.has(p.id)&&W().C.position.distanceToSquared(p.g.position)<85*85)setNft(p);if(p.nc&&(!walk||W().C.position.distanceToSquared(p.g.position)>120*120))setNft(p);if(walk&&!p.nc&&!p.wk){const c=p.g.userData.color,k=(p.name||p.id||'').toString().split('').reduce((a,ch)=>a+ch.charCodeAt(0),0),g=buildPlayerWalker({suit:new THREE.Color(0x1a2030).lerp(c,.35).getHex(),accent:c.getHex(),skin:k%5,lite:!!(W()&&(W().MOBILE||W().TIER==='low')),model:p.pm});p.g.add(g);p.wk=g;p.wph=Math.random()*6}
+function walkLook(p){const walk=p.md==='w'||p.md==='b';if(p.nc&&p.nc.userData.avatarSkin?.model!==playerModelOr(p.pm))setNft(p);   // NFT look rides on their chosen body (mage by default)
+  if(walk&&!p.nc&&NFT_PLAYER_AVATARS_ENABLED&&nfts.has(p.id)&&W().C.position.distanceToSquared(p.g.position)<85*85)setNft(p);if(p.nc&&(!walk||W().C.position.distanceToSquared(p.g.position)>120*120))setNft(p);if(walk&&!p.nc&&!p.wk){const c=p.g.userData.color,k=(p.name||p.id||'').toString().split('').reduce((a,ch)=>a+ch.charCodeAt(0),0),g=buildPlayerWalker({suit:new THREE.Color(0x1a2030).lerp(c,.35).getHex(),accent:c.getHex(),skin:k%5,lite:!!(W()&&(W().MOBILE||W().TIER==='low')),model:p.pm});p.g.add(g);p.wk=g;p.wph=Math.random()*6}
   if(p.wk&&p.pm&&p.wk.userData.avatarSkin?.model!==p.pm)setWalkerModel(p.wk,p.pm);   // their Settings > Player choice (presence pm)
   if(p.wk){p.wk.visible=walk&&!p.nc;if(p.wk.visible){const dx=p.tx-p.g.position.x,dz=p.tz-p.g.position.z,mv=Math.abs(dx)+Math.abs(dz)>.05;p.mv=mv;if(mv)p.wk.rotation.y=Math.atan2(-dx,-dz);const now=performance.now();p.wph+=mv?(now-(p.wl||now))/1000*9:0;p.wl=now;p.wk.userData.defaultAvatar?.setLod?.(W().C.position.distanceToSquared(p.g.position)>40*40);const sp=peerSpeed(p,now);poseWalker(p.wk,p.wph,mv?.8:0,now/1000,p.md==='w'&&sp>7.5,sp,!!p.j);p.wk.position.y=p.md==='b'?.3:0}}
   if(p.nc)p.nc.visible=walk;}
@@ -81,7 +82,7 @@ function upsert(id,name,guest,x,y,z,r){if(id===myId||!W()||!W().S)return;let p=p
   p.tx=x;p.ty=y;p.tz=z;p.r=r;p.seen=Date.now()}
 const nfts=new Map();   // peer id -> verified NFT character look (server only sends it for the wallet that owns it)
 let activeNftModels=0;const nftModelCap=()=>W()&&(W().MOBILE||W().TIER==='low')?4:8;
-function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id)return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low'))});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
+function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id&&p.nc.userData.avatarSkin?.model===playerModelOr(p.pm))return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:playerModelOr(p.pm)});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
 function drop(id){nfts.delete(id);const p=peers.get(id);if(!p)return;p.wk?.userData.defaultAvatar?.dispose();if(p.nc){disposeNftChar(p.nc);activeNftModels=Math.max(0,activeNftModels-1)}if(p.boat)window.__boat.removeBoat(p.boat);W().S.remove(p.g);p.tag.remove();peers.delete(id)}
 const cut=t=>t.length>80?t.slice(0,79)+'…':t;let selfBub=null,selfT=0;
 function bubble(pid,text){if(pid===myId){if(!selfBub){selfBub=el('div','pbub pself');document.body.append(selfBub)}selfBub.textContent=cut(text);selfBub.classList.remove('out');selfBub.style.display='';selfT=Date.now()+5000;return}
@@ -155,11 +156,15 @@ window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
 const pickBtn=el('button','cnft','🎭 Play as my NFT');pickBtn.hidden=true;pickBtn.type='button';
 if(NFT_PLAYER_AVATARS_ENABLED)NftPick.mount(SRV,{button:pickBtn});
 let myNft=null;
-function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);const n=NftPick.current();
-  if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>k.name!=='gas-mask-guy'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame')};
+// Local NFT look: exactly one body. The NFT look is built on the player's own model (the Hover Mage unless
+// they opted into Gas Mask Guy) and the walker's body (model + primitive rig) is hidden underneath it.
+// orig.kids = the avatar's own attachments (shadow, ring, jetpack box), never the body or a model node.
+function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);const n=NftPick.current(),body=av.userData.avatarBody||[];
+  if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};
   if(myNft){disposeNftChar(myNft);myNft=null}av.userData.nftCharacter=null;const o=av.userData.orig;
-  if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low'))});myNft.rotation.y=Math.PI;av.add(myNft);av.userData.defaultAvatar?.setVisible(false);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
-  o.kids.forEach(k=>k.visible=k.userData.hideFor!==av.userData.avatarSkin?.model);av.userData.defaultAvatar?.setVisible(true);av.userData.legs=o.legs;av.userData.arms=o.arms}   // hideFor: the jetpack box stays off on the Hover Mage
+  if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:av.userData.avatarSkin?.model});myNft.rotation.y=Math.PI;av.add(myNft);setWalkerBodyHidden(av,true);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
+  o.kids.forEach(k=>k.visible=k.userData.hideFor!==av.userData.avatarSkin?.model);setWalkerBodyHidden(av,false);av.userData.legs=o.legs;av.userData.arms=o.arms}   // hideFor: the jetpack box stays off on the Hover Mage
+addEventListener('bc-player-model',applyMine);   // Settings > Player switched the body: rebuild the NFT look on it
 addEventListener('bc-nft',()=>{applyMine();if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:'nft'}))});
 (function waitAv(){if(!window.__ready||!W())return setTimeout(waitAv,600);applyMine()})();
 

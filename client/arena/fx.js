@@ -395,11 +395,11 @@ export function createZombieFX(scene, { low = false } = {}) {
         q.avatarRoot.visible = true;
         q.avatarRoot.position.set(q.x, q.y + (p.down ? .25 : 0), q.z);
         q.avatarRoot.rotation.set(p.down ? -1.3 : 0, q.yaw, 0, 'YXZ');
-        q.defaultAvatar.update(dt, q.spd > .5 && !p.down ? 'Walk' : 'Idle');
+        q.defaultAvatar.update(dt, p.down ? (pm === 'gas-mask-guy' ? 'Idle' : 'Sit') : q.spd > .5 ? 'Walk' : 'Idle');   // a downed mage settles (no hover/bob) instead of floating while it lies flat
         q.seenT = t;
         const n = NFT_PLAYER_AVATARS_ENABLED && nftOf && nftOf(p.id);   // verified NFT holder: their own character instead of the stock pyro
         if (!n && q.nc) { disposeNftChar(q.nc); q.nc = null; }   // ownership lapsed -> back to the stock pyro
-        if (n && (!q.nc || q.nc.userData.nftId !== n.id)) { if (q.nc) disposeNftChar(q.nc); try { q.nc = buildNftChar(n, { srv, card: !low }); scene.add(q.nc); } catch (e) { q.nc = null; } }
+        if (n && (!q.nc || q.nc.userData.nftId !== n.id || q.nc.userData.avatarSkin?.model !== pm)) { if (q.nc) disposeNftChar(q.nc); try { q.nc = buildNftChar(n, { srv, card: !low, model: pm }); scene.add(q.nc); } catch (e) { q.nc = null; } }   // the NFT look rides on that player's body (mage by default)
         if (q.nc) { q.avatarRoot.visible = false; q.nc.visible = true; q.nc.position.set(q.x, q.y, q.z); q.nc.rotation.y = q.yaw; q.nc.rotation.x = 0; if (p.down) { q.nc.rotation.x = -1.3; q.nc.position.y = q.y + 0.25; } q.nc.userData.anim(t + p.id, q.spd > 0.5, true); q.seenT = t; continue; }
         q.down = p.down; const blink = p.inv && !p.down && Math.sin(t * 40) > 0; q.avatarRoot.visible = !blink; drawP(j++, q, blink ? tmp2.setHex(0xffffff) : p.down ? tmp2.setHex(Math.sin(t * 8) > 0 ? 0xff2020 : 0x400000) : colorOf(p.id)); }
       for (const [id, q] of ps) if (q.seenT !== t) {

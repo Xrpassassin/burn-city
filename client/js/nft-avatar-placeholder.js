@@ -1,8 +1,10 @@
-// Verified NFT holders play as the shared Gas Mask Guy (same rebuilt mesh, clips and LODs as
-// everyone else) in its own untinted skin, with their NFT art floating overhead. Collection
-// colours only frame the art card and colour the primitive fallback while the glTF loads.
+// Verified NFT holders play as the same base body as everyone else (the Hover Mage "reaper" robe by
+// default since bc-v223; Gas Mask Guy only when that player opted into it in Settings > Player,
+// opts.model), untinted, with their NFT art floating overhead. Exactly one body: the walker's
+// primitive rig stays hidden (walker.js). Collection colours frame the art card.
 import * as THREE from 'three';
 import { buildWalker, buildPlayerWalker, poseWalker } from './walker.js';
+import { playerModelOr } from './player-model-choice.mjs';
 export const COLLECTION_WALKER_COLORS=Object.freeze({
   racc:Object.freeze({suit:0x647383,accent:0xd9e2e9}),
   fk:Object.freeze({suit:0x71361f,accent:0xff9c38}),
@@ -35,13 +37,13 @@ export function attachFloatingNftCard(root, n, opts={}) {
   return {card, frame};
 }
 export function buildCollectionPlaceholder(n,opts={}) {
-  const colors=collectionWalkerColors(n?.key), walker=buildPlayerWalker({...colors,tint:null,lite:!!opts.lite,skin:0,model:'gas-mask-guy'});
+  const model=playerModelOr(opts.model), colors=collectionWalkerColors(n?.key), walker=buildPlayerWalker({...colors,tint:null,lite:!!opts.lite,skin:0,model});
   // NFT callers face +Z; the shared walker faces -Z. Keep that correction on
   // the child, leaving the existing city/arena heading and rig references intact.
-  const root=new THREE.Group();root.name='burn-city-nft-gas-mask-guy';
+  const root=new THREE.Group();root.name='burn-city-nft-'+model;
   walker.rotation.y=Math.PI;root.add(walker);
-  root.userData={...walker.userData,nftId:n?.id,representation:'gas-mask-guy',
-    nftAvatarProfile:{collectionKey:n?.key||'generic',exactReconstruction:false,skin:'gas-mask-guy'},
+  root.userData={...walker.userData,nftId:n?.id,representation:'collection-placeholder',
+    nftAvatarProfile:{collectionKey:n?.key||'generic',exactReconstruction:false,skin:model},
     anim(t,moving,armsUp,running=false,speed,air=false){
       poseWalker(walker,t*9,moving?1:0,t,!!running,speed,!!air);
       if(armsUp) for(const arm of walker.userData.arms) {arm.rotation.x=-1.2;if(arm.userData.elbow)arm.userData.elbow.rotation.x=-.45;}

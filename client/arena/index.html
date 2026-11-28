@@ -345,7 +345,7 @@ function riderNft(p, c) {
     return;
   }
   const n = NFTOF(p.id), cur = c.userData.nc;
-  if (n && (!cur || cur.userData.nftId !== n.id)) { if (cur) disposeNftChar(cur); try { const g = buildNftChar(n, { srv: API, card: true, panel: false }); g.scale.setScalar(0.62); g.position.set(0, 0.25, -0.2); g.userData.legs.forEach(l => l.rotation.x = -1.3); g.userData.arms.forEach(a => a.rotation.x = -1.1); c.add(g); c.userData.nc = g; } catch (e) {} }
+  if (n && (!cur || cur.userData.nftId !== n.id)) { if (cur) disposeNftChar(cur); try { const g = buildNftChar(n, { srv: API, card: true, panel: false, model: 'gas-mask-guy' });   /* seated Tron rider: Gas Mask Guy's Ride legs (a rigless robe clips the hull) */ g.scale.setScalar(0.62); g.position.set(0, 0.25, -0.2); g.userData.legs.forEach(l => l.rotation.x = -1.3); g.userData.arms.forEach(a => a.rotation.x = -1.1); c.add(g); c.userData.nc = g; } catch (e) {} }
   if (c.children[0] && c.children[0] !== c.userData.nc) c.children[0].visible = !c.userData.nc;   // NFT rider replaces the stock rider block
   if (c.userData.nc) { c.userData.nc.visible = !!p.alive; const cd = c.userData.nc.userData.card; if (cd) { cd.position.y = c.userData.nc.userData.frame.position.y = 5.2; cd.scale.set(1.5, 1.5, 1); c.userData.nc.userData.frame.scale.set(1.68, 1.68, 1); } } }
 const LOW = (P.get('q') || localStorage.getItem('bc_quality') || 'auto') === 'low' || ((P.get('q') || localStorage.getItem('bc_quality') || 'auto') === 'auto' && mobile && (navigator.hardwareConcurrency || 4) <= 4);

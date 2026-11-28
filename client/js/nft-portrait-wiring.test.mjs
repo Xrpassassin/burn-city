@@ -6,9 +6,9 @@ assert.match(city, /myNft=buildNftChar\(n,\{srv:SRV,card:true,lite:/, 'local NFT
 assert.match(city, /p\.nc=buildNftChar\(n,\{srv:SRV,card:true,lite:/, 'peer NFT retains floating portrait');
 assert.match(avatar, /if\(url&&opts\.card\)/, 'portrait remains optional for other game contexts');
 assert.match(avatar, /new THREE\.Sprite\(/, 'portrait uses lightweight camera-facing sprite');
-// Hiding the player's own Gas Mask Guy re-shows the primitive fallback body, so it must happen
-// before those primitive parts are hidden; otherwise the old walker overlaps the NFT holder's body.
-assert.match(city, /av\.add\(myNft\);av\.userData\.defaultAvatar\?\.setVisible\(false\);o\.kids\.forEach\(k=>\{if\(!k\.isLight\)k\.visible=false\}\)/, 'own NFT Gas Mask Guy hides the primitive walker after the default avatar');
+// The player's own body (model + primitive fallback rig) is hidden in one call under the NFT look; hiding a
+// model no longer re-shows the primitive rig (walker.js setWalkerBodyHidden, bc-v223), so no order dependence.
+assert.match(city, /av\.add\(myNft\);setWalkerBodyHidden\(av,true\);o\.kids\.forEach\(k=>\{if\(!k\.isLight\)k\.visible=false\}\)/, 'own NFT look hides the whole player body');
 assert.doesNotMatch(city, /(myNft|p\.nc)\.scale\.setScalar\(\.9\)/, 'NFT holders are full player height, like everyone else');
-assert.match(city, /p\.nc\.userData\.defaultAvatar\?\.setLod\?\.\(/, 'peer NFT Gas Mask Guy switches to the far LOD');
+assert.match(city, /p\.nc\.userData\.defaultAvatar\?\.setLod\?\.\(/, 'peer NFT body switches to the far LOD');
 console.log('NFT portrait wiring checks passed');

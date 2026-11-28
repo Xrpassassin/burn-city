@@ -61,13 +61,34 @@ export function buildPlayerWalker(options) {
   walker.userData.defaultAvatar = mountPlayerModel(walker, model, tint, !!options?.lite);
   return walker;
 }
+// The primitive rig above is never shown under a model: it stays hidden while the model loads (so no old
+// capsule-and-visor body flashes in, or lingers under a hidden or NFT-worn body) and only appears if the
+// model file itself is missing ('missing'). userData.avatarState.hidden = the whole body is hidden
+// (an NFT look worn over it, see setWalkerBodyHidden) and survives a model swap.
 function mountPlayerModel(walker, model, tint, lite) {
   const body = walker.userData.avatarBody || [];
-  return mountDefaultPlayerAvatar(walker, {
+  const st = walker.userData.avatarState || (walker.userData.avatarState = { hidden: false, missing: false });
+  st.missing = false;
+  const showPrim = visible => { for (const child of body) child.visible = visible; };
+  showPrim(false);
+  const handle = mountDefaultPlayerAvatar(walker, {
     tint, model,
     lod: lite,
-    fallback: visible => { for (const child of body) child.visible = visible; }
+    fallback: (visible, why) => {
+      if (why === 'missing') st.missing = !!visible;
+      showPrim(!!visible && st.missing && !st.hidden);
+    }
   });
+  if (st.hidden) handle.setVisible(false);
+  return handle;
+}
+// Hide or show the player's whole body (model + primitive fallback), e.g. while an NFT look is worn on top.
+export function setWalkerBodyHidden(walker, hidden) {
+  const st = walker?.userData?.avatarState;
+  if (!st) return;
+  st.hidden = !!hidden;
+  walker.userData.defaultAvatar?.setVisible(!hidden);
+  for (const child of walker.userData.avatarBody || []) child.visible = !hidden && st.missing;
 }
 // Swap a buildPlayerWalker's body in place (Settings > Player model). Keeps the group, its position,
 // attachments and pose callers; returns the new handle.

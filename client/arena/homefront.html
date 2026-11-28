@@ -102,7 +102,7 @@ async function dressYardAvatar(){
   if(nft){try{await communityArt.preloadNftArt()}catch(e){}}
   communityArt.decorateExplorer(yardAvatar,walker,{isLocal:true,nft,srv:API});
   const pack=yardAvatar.userData.pack;
-  if(pack)pack.visible=!(nft||yardAvatar.userData.communityActor);
+  if(pack)pack.visible=!(nft||yardAvatar.userData.communityActor||walker.userData.avatarSkin?.model==='hover-mage');   // no box backpack floating on the mage robe
   if(/[?&]debug=1/.test(location.search))window.__hfLook={
     scene:'refuge',nft:!!nft&&!!yardAvatar.userData.nftCharacter,
     survivor:!!yardAvatar.userData.communityActor,

@@ -45,7 +45,7 @@ assert.equal(hoverTarget('Air', 0).bobAmp, 0, 'no bob in the air');
 assert.equal(hoverTarget('Walk', NaN).lean, 0, 'NaN speed is safe');
 
 // ---- choice persistence
-const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
+const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 const st = mem();
 assert.equal(DEFAULT_PLAYER_MODEL, 'hover-mage', 'the Hover Mage is the default body');
 assert.equal(getPlayerModel('', st), 'hover-mage', 'new / unset players get the mage');
@@ -82,8 +82,8 @@ assert.match(read('../arena/index.html'), /'&pm=g'/); assert.match(read('../aren
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');
 assert.match(read('../arena/homefront.html'), /model:getPlayerModel\(\)/, 'Homefront refuge walker uses the choice');
 assert.match(read('../arena/homefront-graveyard-3d.js'), /model: isLocalPlayer \? getPlayerModel\(\) : undefined/, 'Graveyard local = choice, others = default');
-assert.match(read('./nft-avatar-placeholder.js'), /model:'gas-mask-guy'/, 'NFT placeholder keeps Gas Mask Guy textures');
-assert.doesNotMatch(read('../arena/fpbody.js'), /hover-mage/, 'first-person Zombies body stays Gas Mask Guy');
+assert.match(read('./nft-avatar-placeholder.js'), /model=playerModelOr\(opts\.model\)/, 'NFT look rides on the player\'s body (mage by default, bc-v223)');
+assert.match(read('../arena/fpbody.js'), /if \(model !== 'gas-mask-guy'\) low = true;/, 'first-person Zombies body: Gas Mask Guy opt-ins only (a mage player has none)');
 // boots tucked into the robe (#687 gap): no vertex below boot height inside the toe ellipses
 { const { BOOTS } = await import('../../scripts/hover-mage/tuck-boots.mjs');
   for (const file of Object.values(HOVER_MAGE_FILES)) {

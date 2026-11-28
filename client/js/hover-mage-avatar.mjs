@@ -120,7 +120,7 @@ export function mountHoverMage(root, {
     loadedFile = f;
     visual.visible = aura.visible = !hidden;
     handle.update(0, seated ? 'Sit' : lastState, 0);
-    fallback?.(hidden);
+    fallback?.(false);   // the mage is here: never show the caller's fallback body under it (hidden or not)
   }
 
   function disposeMaterials(obj) {
@@ -174,13 +174,13 @@ export function mountHoverMage(root, {
     setLod(useFar) {
       farWanted = !!useFar;
       const f = file();
-      if (f !== loadedFile) load(f).then(s => { if (!disposed && file() === f) attach(s, f); });
+      if (f !== loadedFile) load(f).then(s => { if (!disposed && file() === f && s) attach(s, f); });
     },
     setVisible(show) {
       hidden = !show;
       if (visual) visual.visible = !!show;
       if (aura) aura.visible = !!show;
-      if (!show) fallback?.(true); else if (visual) fallback?.(false);
+      if (visual || !show) fallback?.(false);   // hiding the mage hides everything (an NFT look sits on top), never reveals the old rig
     },
     dispose() {
       if (disposed) return;
@@ -192,6 +192,6 @@ export function mountHoverMage(root, {
   };
   mounted.set(root, handle);
   const f = file();
-  load(f).then(s => { if (!disposed) attach(s, f); });
+  load(f).then(s => { if (disposed) return; if (s) attach(s, f); else fallback?.(true, 'missing'); });
   return handle;
 }

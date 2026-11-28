@@ -3,6 +3,7 @@
 // Phone-light: each rigid segment is merged into one vertex-coloured Lambert mesh -> 7 draws (torso, 2 thighs, 2 shins, 2 boots).
 import * as THREE from 'three';
 import { mountDefaultPlayerAvatar } from '../js/default-player-avatar.mjs';
+import { getPlayerModel } from '../js/player-model-choice.mjs';
 const SUIT = 0x24232a, PANEL = 0x15141a, BOOT = 0x0e0d10, TRIM = 0xc8901a;
 function merge(parts) { const pos = [], nor = [], col = [], C = new THREE.Color();
   for (const [geo, c, m] of parts) { if (m) geo.applyMatrix4(m); const n = geo.index ? geo.toNonIndexed() : geo; C.setHex(c);
@@ -10,7 +11,10 @@ function merge(parts) { const pos = [], nor = [], col = [], C = new THREE.Color(
   const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return o; }
 const T = (x, y, z, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
 const cap = (r, len) => new THREE.CapsuleGeometry(r, len, 3, 8);
-export function createFPBody(scene, { low = false } = {}) {
+export function createFPBody(scene, { low = false, model = getPlayerModel() } = {}) {
+  // The Hover Mage (the base model) is a rigless floating robe with no legs to look down at: a mage player gets
+  // no first-person body at all, never Gas Mask Guy's legs under the mage (bc-v223). Gas Mask Guy opt-ins keep it.
+  if (model !== 'gas-mask-guy') low = true;
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x140a06 });   // faint ember rim so it reads in the dark refinery
   const g = new THREE.Group(); g.visible = false; scene.add(g);
   const torso = new THREE.Mesh(merge([[cap(.14, .26), SUIT, T(0, 1.16, 0, 1.12, 1, .66)], [new THREE.BoxGeometry(.24, .2, .02), PANEL, T(0, 1.2, -.094)],

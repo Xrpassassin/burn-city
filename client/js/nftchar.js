@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { buildCollectionPlaceholder } from './nft-avatar-placeholder.js';
 import { resolveNftAvatarProfile } from './nft-avatar-adapters.js';
+import * as WP from './walker-phase.mjs';   // leg phase from distance (?gait=classic: t*9)
 import { resolveNftAvatarComponents } from './nft-avatar-components.js';
 import { resolveNftAvatarReconstruction } from './nft-avatar-reconstruction.js';
 const G = new Map(), TX = new Map(), MT = new Map();
@@ -585,9 +586,10 @@ export function buildNftChar(n, opts = {}) {
         panel.scale.set(iw*fit,ih*fit,1); panel.userData.artFitDone=true;
       }
     }
-    const sw=moving?Math.sin(t*9)*.62:Math.sin(t*2)*.025;
+    const ph=WP.on?WP.trackPhase(g,t,moving?.89:0):t*9;
+    const sw=moving?Math.sin(ph)*.62:Math.sin(t*2)*.025;
     legs[0].rotation.x=sw; legs[1].rotation.x=-sw;
-    legs.forEach((hip)=>{if(hip.userData.knee)hip.userData.knee.rotation.x=Math.max(0,Math.cos(t*9))*.55*(moving?1:0)});
+    legs.forEach((hip)=>{if(hip.userData.knee)hip.userData.knee.rotation.x=Math.max(0,Math.cos(ph))*.55*(moving?1:0)});
     arms.forEach((arm,i)=>{arm.rotation.x=armsUp?-1.2:(i===0?-sw*.72:sw*.72);if(arm.userData.elbow)arm.userData.elbow.rotation.x=armsUp?-.45:.12});
     head.rotation.y=Math.sin(t*.65)*.04;
     head.children.forEach(o=>{if(o.userData.flame)o.scale.y=.8+Math.sin(t*13+o.position.x*17)*.22});

@@ -7,7 +7,8 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), xrpl = require('xrpl');
 const XrplTo = require('./xrplto');   // shared xrpl.to queue + daily budget (eco has top priority); X-Api-Key when XRPLTO_API_KEY is set
 const XM = require('./xrplmeta');      // keyless XRPLMeta token metrics
-const Promote = require('./memes-promote');   // promoted meme districts (first-class source, own file on /data; MEMES_PROMOTE=0 kill switch)
+const Promote = require('./memes-promote');
+const Launchpad = require('./launchpad');   // graduated launchpad tokens (bonded on xrpl.fun): their own pools are scanned like a city token's   // promoted meme districts (first-class source, own file on /data; MEMES_PROMOTE=0 kill switch)
 const FILE = path.join(__dirname, '..', 'client', 'data.js');
 const RPC = ['https://xrplcluster.com/', 'https://s2.ripple.com:51234/', 'https://s1.ripple.com:51234/'];
 const WSS = ['wss://xrplcluster.com', 'wss://s2.ripple.com', 'wss://s1.ripple.com'];
@@ -253,7 +254,10 @@ async function sweep() {
 }
 async function discover() {
   const { byKey, byName } = idx(), known = new Set(eco.pools.map(p => p.amm)), checked = new Set(), added = [];
-  for (const n of Object.values(byKey).filter(x => !x.discovered && !x.promoted)) {
+  // a discovered token that graduated on the launchpad (KYC3, Nov 29, 2026) is a city token from here on: its own pools (e.g. its XRP
+  // pool next to the BURN pool discovery found it through) are scanned and held to the normal pool floor, not the new-token one
+  const grad = new Set(Launchpad.graduatedKeys()), isGrad = x => !!x && grad.has(x.key);
+  for (const n of Object.values(byKey).filter(x => (!x.discovered || isGrad(x)) && !x.promoted)) {
     if (n.name === 'RLUSD') continue;   // stablecoin: huge holder list, and its pools with city tokens already show up via the other side
     const [iss, cur] = [n.key.slice(0, n.key.indexOf('-')), n.key.slice(n.key.indexOf('-') + 1)]; const pr = n.price_amm || n.price_xrp || 0;
     let marker, pages = 0, cands = [];
@@ -268,7 +272,7 @@ async function discover() {
         eco.nodes.push(node); byKey[k] = node; byName[name] = node; return name; };
       const p = { a: nm(A), b: nm(B), amm: acct, tvl_xrp: 0, fee_pct: (r.amm.trading_fee || 0) / 1000, locked_pct: 0, insider_pct: 0, lp_holders: 0, top_lp: [], discovered: new Date().toISOString().slice(0, 10) };
       res[acct] = { A, B, lp: r.amm.lp_token }; eco.pools.push(p); known.add(acct); recompute();
-      const isNew = s => byKey[s.cur === 'XRP' ? '' : s.iss + '-' + s.cur]?.discovered, newTok = isNew(A) || isNew(B);
+      const isNew = s => { const x = byKey[s.cur === 'XRP' ? '' : s.iss + '-' + s.cur]; return !!(x && x.discovered && !isGrad(x)); }, newTok = isNew(A) || isNew(B);
       // a new token is only as valuable as the real XRP liquidity behind its partner's price: cap the partner side at that depth
       // (stops e.g. millions of a thinly priced token parked against a fresh meme token from showing up as a 190M XRP pool)
       const kside = newTok ? (isNew(A) ? B : A) : null, kn = kside && (kside.cur === 'XRP' ? null : byKey[kside.iss + '-' + kside.cur]);

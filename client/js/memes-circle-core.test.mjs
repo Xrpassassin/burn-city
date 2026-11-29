@@ -30,6 +30,10 @@ const AL = MC.alphaList(data, 15); assert.strictEqual(AL.length, 15); assert.ok(
 // ---- layout: every tower placed in its own wedge, clear of avenues, plaza, rim and each other
 const cen = { x: -460, z: -245 }, a0 = Math.atan2(245, 460) + Math.PI / 4, R = MC.QUARTER.R;
 const L = MC.layoutTowers(T, cen, a0, R);
+// live restyle: prev looks feed the grade hysteresis (a tower that was grand stays grand inside the band)
+{ const flip = L.find(p => !p.pencil && p.grade === 'standard' && p.t.key);
+  if (flip) { const L2 = MC.layoutTowers(T, cen, a0, R, { prev: new Map([[flip.t.key, { grade: 'plain', pencil: false }]]) }), f2 = L2.find(p => p.t.key === flip.t.key);
+    const q = Math.min((f2.w - 1.6) / 7.9, (f2.h - 12) / 110); assert.strictEqual(f2.grade, q >= .23 ? 'standard' : 'plain', 'prev plain needs q >= .2 + HYST to become standard'); } }
 assert.strictEqual(L.length, T.length, 'all towers placed');
 for (const p of L) {
   assert.strictEqual(MC.zoneAt(p.x, p.z, cen, a0, R), p.zone, 'tower stands in its district');

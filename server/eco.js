@@ -14,6 +14,13 @@ const WSS = ['wss://xrplcluster.com', 'wss://s2.ripple.com', 'wss://s1.ripple.co
 const G = require('../client/js/goldlock.js');   // shared strict gold / black-hole rule (also used by the client + lock audit)
 const MARKET_EVERY = 15 * 60e3, XRPLTO_EVERY = 6 * 3600e3, SWEEP_EVERY = 60 * 60e3, DISCOVER_MIN_TVL = 50, DISCOVER_NEW_TOKEN_TVL = 2500, DISCOVER_MAX_NEW = 12;
 let eco = null, out = null, live = null, ver = 0, ws = null, wsi = 0, lastLedger = null;
+// Warm-up gate (Nov 28, 2026): right after a deploy/restart the server used to publish client/data.js's committed base (stale market
+// caps, e.g. OURO 45 XRP and BITx 30K) and then partial recomputes while the first reserves pass and the XRPLMeta pass were still
+// running. Now the last validated ECO values are kept in <data>/eco-last-good.json, merged over the base at boot and served until
+// fresh data validates (every pool read once + the first market pass done); only then does publish() replace /data.js + /api/eco/live.
+const DATA_DIR_ = process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(__dirname, '..', 'data'));
+const GOOD_FILE = () => path.join(process.env.DATA_DIR || DATA_DIR_, 'eco-last-good.json');
+const warm = { validated: false, since: Date.now(), snap: null, reservesOk: 0, reservesTotal: 0, marketDone: false, held: 0, savedTs: null, why: 'boot' };
 const status = { ok: false, ts: null, pools: 0, tokens: 0, stream: 'off', ledger: null, poolUpdates: 0, lastPoolUpdate: null, market: null, sweep: null, discovered: [], err: null };
 const res = {}, bhCache = new Map(), notAmm = new Set(), pending = new Set(); let flushT = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -123,8 +130,10 @@ function recompute() {
 }
 const NODE_LIVE = ['tvl', 'pools', 'price_xrp', 'price_amm', 'price_src', 'price_depth', 'price_thin', 'mcap_amm', 'mcap_xrp', 'mcap', 'mcap_src', 'circ', 'pro24h', 'pro1h', 'pro7d', 'vol24h', 'holders', 'active', 'active_src', 'burned_pct'];
 const POOL_LIVE = ['tvl_xrp', 'tvl_priced', 'gold', 'fee_pct', 'locked_pct', 'lp_holders', 'top_lp', 'gone'];
-function publish() {
+function publish(force) {
+  if (!warm.validated && !force) { warm.held++; return; }   // warm-up: keep serving the last good snapshot, never a partial recompute
   eco.ts = new Date().toISOString().slice(0, 19) + 'Z'; eco.enriched_ts = eco.ts; eco.live = true; eco.ledger = lastLedger; ver++;
+  if (!warm.validated) { eco.ts = warm.snap && warm.snap.ts || eco.ts; eco.enriched_ts = eco.ts; eco.live = false; eco.warming = true; } else delete eco.warming;
   const body = 'window.ECO=' + JSON.stringify(eco) + ';\n';
   out = { body, etag: '"e' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 20) + '"' };
   const L = { v: ver, ts: eco.ts, ledger: lastLedger, nodes: {}, pools: {} };
@@ -162,6 +171,7 @@ function trades(t, when) {
   status.trades15m = recent.length;
 }
 async function connect() {
+  if (process.env.ECO_NO_WS === '1') return;   // tests
   const url = WSS[wsi++ % WSS.length]; status.stream = 'connecting';
   try {
     const c = new xrpl.Client(url, { connectionTimeout: 15e3 }); await c.connect(); ws = c; status.stream = 'live ' + url;
@@ -214,7 +224,7 @@ async function market() {
   for (const n of Object.values(byKey)) { if (n.promoted) { promotedMeta(n); continue; } const [iss, cur] = splitKey(n.key); const m = await XM.token(cur, iss);
     if (m) { ok++; applyMeta(n, m); if (!applyXt(n)) { if (m.takers24h != null) { n.active = m.takers24h; n.active_src = 'takers24h'; } else if (m.holders != null) { n.active = m.holders; n.active_src = 'holders'; } } }
     else applyXt(n); }   // XRPLMeta miss: keep the last values
-  status.market = new Date().toISOString(); status.marketOk = ok; recompute(); publish();
+  status.market = new Date().toISOString(); status.marketOk = ok; recompute(); publish(); saveGood();
 }
 // promoted nodes reuse the memes-circle member metrics (XRPLMeta, hourly) instead of their own XRPLMeta calls
 function promotedMeta(n) { let rows = null; try { rows = require('./memes-circle').members(); } catch {} const r = rows && rows.rows && rows.rows.find(x => x.issuer + '-' + x.currency === n.key);
@@ -236,7 +246,7 @@ async function sweep() {
   for (const p of eco.pools) if (p.amm) { try { await readPool(p, true); } catch {} await sleep(100); }
   for (const n of Object.values(byKey)) { const [iss, cur] = [n.key.slice(0, n.key.indexOf('-')), n.key.slice(n.key.indexOf('-') + 1)];
     try { const g = await rpc('gateway_balances', { account: iss, ledger_index: 'validated' }); const ob = (g.obligations || {})[cur]; if (ob != null) n.circ = +ob; } catch {} await sleep(120); }
-  recompute(); publish();
+  recompute(); tryValidate('sweep'); publish(); saveGood();
   try { await discover(); } catch (e) { status.err = 'discover ' + e.message; }
   saveDiscovered();
   status.sweep = new Date().toISOString();
@@ -324,12 +334,57 @@ async function promoteRead(fresh, newPools, removed) {
   } finally { pstat.busy = false; }
 }
 
+// ---- last good snapshot: live values only (NODE_LIVE / POOL_LIVE), matched by token key / AMM account ----
+function snapValues() {
+  const nodes = {}, pools = {};
+  for (const n of eco.nodes) if (n.key) { const o = {}; for (const k of NODE_LIVE) if (n[k] !== undefined) o[k] = n[k]; nodes[n.key] = o; }
+  for (const p of eco.pools) if (p.amm) { const o = {}; for (const k of POOL_LIVE) if (p[k] !== undefined) o[k] = p[k]; pools[p.amm] = o; }
+  return { ts: eco.ts, ledger: lastLedger, nodes, pools };
+}
+function saveGood() {
+  if (!warm.validated || !eco) return false;
+  try { const f = GOOD_FILE(); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(snapValues())); fs.renameSync(f + '.tmp', f); warm.savedTs = eco.ts; return true; }
+  catch (e) { console.error('save eco last good', e.message); return false; }
+}
+// A snapshot is only trusted when it parses and carries values for most of today's tokens; anything else is ignored (base stays).
+function loadGood(e) {
+  let g = null; try { g = JSON.parse(fs.readFileSync(GOOD_FILE(), 'utf8')); } catch { return null; }
+  if (!g || typeof g !== 'object' || !g.nodes || !g.pools) return null;
+  let hit = 0; const keyed = e.nodes.filter(n => n.key && n.key.includes('-'));
+  for (const n of keyed) { const o = g.nodes[n.key]; if (!o || typeof o !== 'object') continue; hit++;
+    for (const k of NODE_LIVE) if (Object.hasOwn(o, k)) n[k] = o[k]; }
+  for (const p of e.pools) { const o = p.amm && g.pools[p.amm]; if (!o || typeof o !== 'object') continue; for (const k of POOL_LIVE) if (Object.hasOwn(o, k)) p[k] = o[k]; }
+  if (g.ledger) lastLedger = g.ledger;
+  return { ts: typeof g.ts === 'string' ? g.ts : null, hit, of: keyed.length };
+}
+// Validation: every pool's reserves read at least once this boot (>= 90% of pools, a dead pool or two never blocks) and the first
+// market pass finished. Until then the boot snapshot is served. Without a reachable ledger it simply stays on the snapshot.
+function tryValidate(why) {
+  if (warm.validated || !eco) return warm.validated;
+  const amms = eco.pools.filter(p => p.amm); warm.reservesTotal = amms.length; warm.reservesOk = amms.filter(p => res[p.amm] || p.gone).length;
+  const poolsOk = !warm.reservesTotal || warm.reservesOk >= Math.ceil(.9 * warm.reservesTotal);
+  warm.why = !poolsOk ? 'reserves ' + warm.reservesOk + '/' + warm.reservesTotal : !warm.marketDone ? 'market pass pending' : why;
+  if (!poolsOk || !warm.marketDone) return false;
+  warm.validated = true; warm.at = new Date().toISOString(); recompute(); publish(); saveGood(); return true;
+}
+function boot() {
+  eco = loadBase(); warm.validated = false; warm.since = Date.now(); warm.marketDone = false; warm.held = 0;
+  warm.snap = loadGood(eco);   // no recompute here: with no reserves read yet it would null the snapshot's AMM prices/market caps
+  publish(true);
+}
+async function warmUp() {
+  for (const p of eco.pools) if (p.amm) { try { await readPool(p, false); } catch {} }
+  recompute(); tryValidate('reserves');
+  try { await market(); } catch {}
+  warm.marketDone = true; tryValidate('market');
+}
+
 async function start() {
-  try { eco = loadBase(); publish(); } catch (e) { console.error('eco base', e.message); return; }
+  try { boot(); } catch (e) { console.error('eco base', e.message); return; }
   connect(); connectPromoted();
-  setTimeout(async () => { for (const p of eco.pools) if (p.amm) { try { await readPool(p, false); } catch {} } recompute(); publish();
+  setTimeout(async () => { await warmUp();
     for (const p of eco.pools) if (p.amm) { try { const r = await rpc('account_tx', { account: p.amm, limit: 25 }); for (const t of r.transactions || []) { const dt = (t.tx_json || t.tx || {}).date, w = t.close_time_iso ? Date.parse(t.close_time_iso) : dt ? (dt + 946684800) * 1000 : null; if (w && Date.now() - w < 30 * 60e3) trades({ ...t, tx_json: t.tx_json || t.tx, hash: t.hash || (t.tx || {}).hash }, w); } await sleep(60); } catch {} } publish();
-    try { await market(); } catch {} xrpltoPass().catch(() => {}); try { await sweep(); } catch (e) { console.error('eco sweep', e.message); } }, 3e3);
+    xrpltoPass().catch(() => {}); try { await sweep(); } catch (e) { console.error('eco sweep', e.message); } }, 3e3);
   setInterval(() => market().catch(() => {}), MARKET_EVERY);
   setInterval(() => xrpltoPass().catch(() => {}), 15 * 60e3);   // no-op until 6 h since the last (persisted) pass
   setInterval(() => sweep().catch(() => {}), SWEEP_EVERY);
@@ -339,7 +394,7 @@ function send(req, res_, o, type) {
   res_.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', etag: o.etag }); res_.end(req.method === 'HEAD' ? undefined : o.body); return true;
 }
 module.exports = {
-  start, applyPromoted, _connectPromoted: connectPromoted, status: () => ({ ...status, keyed: XrplTo.keyed(), xrplto: XrplTo.stats(), xrplmeta: XM.stats(), promoted: { ...Promote.status(), ...pstat, streams: status.promotedStream || [], nodes: eco ? eco.nodes.filter(n => n.promoted).map(n => n.name) : [] } }), _promoteRun: () => promoteRun, _xrpltoPass: xrpltoPass, data: () => eco, rpc: (m, p) => rpc(m, p), _load: () => { eco = loadBase(); }, _readPool: async p => { await readPool(p, true); recompute(); return p; }, _bhCache: bhCache, _trades: trades, _recent: () => recent, _sweep: sweep, _market: market, _discover: discover, _curName: curName, _safeNodeName: safeNodeName,
+  start, applyPromoted, _boot: boot, _warmUp: warmUp, _warm: () => ({ ...warm, snap: warm.snap && { ...warm.snap } }), _goodFile: GOOD_FILE, _publish: () => publish(), _connectPromoted: connectPromoted, status: () => ({ ...status, warm: { validated: warm.validated, at: warm.at || null, why: warm.why, reserves: warm.reservesOk + '/' + warm.reservesTotal, marketDone: warm.marketDone, heldPublishes: warm.held, snapshot: warm.snap ? { ts: warm.snap.ts, hit: warm.snap.hit, of: warm.snap.of } : null, savedTs: warm.savedTs }, keyed: XrplTo.keyed(), xrplto: XrplTo.stats(), xrplmeta: XM.stats(), promoted: { ...Promote.status(), ...pstat, streams: status.promotedStream || [], nodes: eco ? eco.nodes.filter(n => n.promoted).map(n => n.name) : [] } }), _promoteRun: () => promoteRun, _xrpltoPass: xrpltoPass, data: () => eco, rpc: (m, p) => rpc(m, p), _load: () => { eco = loadBase(); }, _readPool: async p => { await readPool(p, true); recompute(); return p; }, _bhCache: bhCache, _trades: trades, _recent: () => recent, _sweep: sweep, _market: market, _discover: discover, _curName: curName, _safeNodeName: safeNodeName,
   serve: (req, r) => out ? send(req, r, out, 'application/javascript; charset=utf-8') : false,
   serveLive: (req, r) => live ? send(req, r, live, 'application/json') : false,
 };

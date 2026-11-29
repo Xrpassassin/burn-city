@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { lipsLocal, faceLocal, armSkip, orientMug, fitMug, solveSip, TIP, BLACKBEARD_SIP } from './ember-bar-sip.mjs';
+import * as IDLE from './ember-bar-idle.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const BAR3D = Q.get('bar3d') !== '0';
@@ -211,10 +212,14 @@ export function frame(dt, t, P) {
   if (nearBar) load();
   if (bartender) bartender.update(dt);
   if (beard) beard.update(dt);
+  // idle life (ember-bar-idle.mjs): breath, weight shift, look-around on top of the statue-like Idle clips
+  if (IDLE.on && bartender && !serving) { const o = IDLE.standing(t, 3); bend(bartender, 'chest', AX, o.chestX); bend(bartender, 'spine', AZ, o.spineZ); bend(bartender, 'chest', AZ, o.chestZ); bend(bartender, 'head', AY, o.headY); bend(bartender, 'head', AX, o.headX); bend(bartender, 'upperarm.L', AZ, o.armL); bend(bartender, 'upperarm.R', AZ, o.armR); }
   if (slideMug) { slideMug.t += dt / 1.6; const u = Math.min(1, slideMug.t), e = u * u * (3 - 2 * u); beardMug.position.lerpVectors(slideMug.from, slideMug.to, e); if (bartender && u < .3) bend(bartender, 'upperarm.R', AX, -.9 * Math.sin(u / .3 * Math.PI)); if (u >= 1) { slideMug = null; beard.next = 2.5; } }
   if (beard) {
     const sway = Math.min(.14, beard.sips * .035) * Math.sin(t * 1.3);
     seat(beard, sway);
+    const sipping = beard.phase === 'sip';
+    if (IDLE.on && !sipping) { const o = IDLE.seated(t, 5); bend(beard, 'chest', AX, o.chestX); bend(beard, 'spine', AZ, o.spineZ); bend(beard, 'upperarm.L', AZ, o.armL); beard.idleLook = o; }
     if (!slideMug && !beard.hasMug && beard.next <= 0) handMug();
     beard.next -= dt;
     if (beard.hasMug) {   // sip: lift the mug, tip it, set it back down; one sip every ~9 s, getting looser each time
@@ -231,7 +236,7 @@ export function frame(dt, t, P) {
       const look = Math.atan2(P.pos.x - _p.x, P.pos.z - _p.z) - beard.root.rotation.y; const a = Math.atan2(Math.sin(look), Math.cos(look));
       bend(beard, 'head', AY, Math.max(-1.1, Math.min(1.1, a)) * .8); bend(beard, 'neck', AY, Math.max(-.5, Math.min(.5, a)) * .3);
       if (banterArmed && t > banterNext) { say(LINES[lineIx++ % LINES.length]); banterArmed = false; banterNext = t + 22; }
-    } else if (!sameFloor || d > 6) banterArmed = true;
+    } else { if (!sameFloor || d > 6) banterArmed = true; if (IDLE.on && !sipping && beard.idleLook) { bend(beard, 'head', AY, beard.idleLook.headY); bend(beard, 'head', AX, beard.idleLook.headX); } }
   }
   updServing(dt);
   if (sub && (subT -= dt) <= 0) { sub.style.opacity = '0'; }

@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 let MAT = null, GLOW = null, SHADOW = null;
+// ?gait=classic: the old time-driven cadence (ph += dt * gait), which skated the feet at mid speeds
+const GAIT_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('gait') !== 'classic';
 export function mats() {
   if (!MAT) {
     MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78, metalness: 0 });
@@ -51,7 +53,7 @@ const BUILD = {
     L.ears = [-1, 1].map(s => { const ear = new THREE.Group(); ear.position.set(s * .11, .16, -.02); head.add(ear); part(M([paint(new THREE.ConeGeometry(.07, .22, 4).scale(1, 1, .35).translate(0, .11, 0), 0x86c24a, 0x4f8a33, .1), paint(new THREE.ConeGeometry(.012, .2, 3).translate(0, .1, .02), 0x2f6a22, 0x2f6a22, 0)]), MAT, ear); ear.rotation.z = -s * .35; return ear; });
     L.legs = [[-.14, .2], [.14, .2], [-.14, -.22], [.14, -.22]].map(([x, z]) => { const g = new THREE.Group(); g.position.set(x, -.08, z); body.add(g); part(legGeo(.05, .3, 0x588f39, 0xcfc59a), MAT, g); return g; });
     L.tail = chain(body, 0, .05, -.36, 5, i => paint(ell(.075 - i * .006, .075 - i * .006, .1, 0, 0, -.07), i === 4 ? 0x9bd45a : 0x5a9a3a, 0x3f7a2c, .15), .12, GLOW, i => i === 4 ? paint(new THREE.ConeGeometry(.05, .14, 4).scale(1, .3, 1).rotateX(-1.2).translate(0, .02, -.14), 0x7dffb0, 0x7dffb0, 0) : null);
-    L.head = head; L.body = body; L.h = .36; L.gait = 9; L.stride = .5; L.speed = 2.2;
+    L.head = head; L.body = body; L.h = .36; L.gait = 9; L.stride = .5; L.speed = 2.2; L.leg = .3;
   },
   cinderling(root, L) {   // charcoal ember-lizard: glowing seams, two horn nubs, a flame-tipped tail
     const { MAT, GLOW } = mats(), body = new THREE.Group(); root.add(body); body.position.y = .26;
@@ -62,7 +64,7 @@ const BUILD = {
     const e = eyes(head, .075, .04, .14, .035, 0xffe060); part(e.dark, MAT, head); part(e.glint, GLOW, head);
     L.legs = [[-.16, .22], [.16, .22], [-.16, -.22], [.16, -.22]].map(([x, z]) => { const g = new THREE.Group(); g.position.set(x, -.06, z); body.add(g); g.rotation.z = (x > 0 ? -1 : 1) * .35; part(legGeo(.045, .22, 0x2c2422, 0x1a1412), MAT, g); return g; });
     L.tail = chain(body, 0, .02, -.38, 6, i => paint(ell(.07 - i * .009, .06 - i * .007, .11, 0, 0, -.08), 0x2c2422, 0x3c302a, .12), .13, GLOW, i => i === 5 ? paint(new THREE.ConeGeometry(.05, .2, 6).rotateX(-Math.PI / 2 - .5).translate(0, .05, -.16), 0xffb040, 0xff4a10, 0) : null);
-    L.flame = L.tail.extra[5]; L.head = head; L.body = body; L.h = .26; L.gait = 12; L.stride = .45; L.speed = 2.8; L.slink = 1;
+    L.flame = L.tail.extra[5]; L.head = head; L.body = body; L.h = .26; L.gait = 12; L.stride = .45; L.speed = 2.8; L.slink = 1; L.leg = .22 * Math.cos(.35);
   },
   rillfin(root, L) {   // pale creek-newt with fan gills, a dorsal fin ribbon and a paddle tail
     const { MAT, GLOW } = mats(), body = new THREE.Group(); root.add(body); body.position.y = .2;
@@ -74,7 +76,7 @@ const BUILD = {
       part(M([0, 1, 2].map(k => paint(new THREE.ConeGeometry(.035, .2, 5).scale(1, 1, .3).rotateZ(-s * (1 + k * .45)).translate(s * .08, .03 + (1 - k) * .05, -.02 - k * .02), 0xff7aa8, 0xffc4dc, .1))), GLOW, fan); return fan; });
     L.legs = [[-.14, .17], [.14, .17], [-.14, -.17], [.14, -.17]].map(([x, z]) => { const g = new THREE.Group(); g.position.set(x, -.05, z); g.rotation.z = (x > 0 ? -1 : 1) * .6; body.add(g); part(legGeo(.04, .17, 0x77cbd8, 0xb8ecf0), MAT, g); return g; });
     L.tail = chain(body, 0, .01, -.32, 6, i => M([paint(ell(.06 - i * .008, .05 - i * .006, .1, 0, 0, -.08), 0x6cc2d2, 0xd8f2ee, .08), paint(new THREE.BoxGeometry(.01, .12 - i * .012, .15).translate(0, .03, -.08), 0x58b8d8, 0xa8e8f4, .05)]), .12);
-    L.head = head; L.body = body; L.h = .2; L.gait = 10; L.stride = .35; L.speed = 2.0; L.wiggle = 1;
+    L.head = head; L.body = body; L.h = .2; L.gait = 10; L.stride = .35; L.speed = 2.0; L.wiggle = 1; L.leg = .17 * Math.cos(.6);
   },
   shardmole(root, L) {   // stocky burrower: dense dusk fur, star nose, spade claws, crystal ridge that glows
     const { MAT, GLOW } = mats(), body = new THREE.Group(); root.add(body); body.position.y = .34;
@@ -87,7 +89,7 @@ const BUILD = {
     L.legs = [[-.22, .24], [.22, .24], [-.22, -.22], [.22, -.22]].map(([x, z], i) => { const g = new THREE.Group(); g.position.set(x, -.12, z); body.add(g);
       part(M([legGeo(.07, .24, 0x5e4e46, 0x4a3e38), ...(i < 2 ? [0, 1, 2].map(k => paint(new THREE.ConeGeometry(.022, .12, 4).rotateX(Math.PI / 2 + .5).translate((k - 1) * .035, -.24, .1), 0xece2d0, 0xc8bca8, 0)) : [])]), MAT, g); return g; });
     L.tail = chain(body, 0, -.05, -.42, 2, i => paint(ell(.04, .04, .06, 0, 0, -.04), 0x5e4e46, 0x4a3e38, .1), .07);
-    L.head = head; L.body = body; L.h = .34; L.gait = 7; L.stride = .45; L.speed = 1.7; L.waddle = 1;
+    L.head = head; L.body = body; L.h = .34; L.gait = 7; L.stride = .45; L.speed = 1.7; L.waddle = 1; L.leg = .24;
   },
 };
 // tail = chain of nested groups (each segment rotates relative to the last => smooth curl), simulated with a spring per joint
@@ -138,21 +140,58 @@ export function buildCreature(sp, lite) {
   let host = root, sc = 1; if (V) { host = new THREE.Group(); host.scale.setScalar(V.s); root.add(host); sc = V.s; }
   (BUILD[V ? V.base : sp] || BUILD.mosskit)(host, L); L.sp = sp;
   if (V) { V.add(L, mats()); L.speed *= V.spd * Math.sqrt(sc); L.stride *= sc; L.gait /= Math.sqrt(sc); }
+  L.legW = (L.leg || .25) * sc;   // world-space leg length: the stride the feet can actually cover
   L.hw = L.h * sc;   // world-space height (tags / framing); L.h stays in rig units for the gait
   const { SHADOW } = mats(); const sh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), SHADOW); sh.scale.set(.9, 1, 1.3).multiplyScalar(L.hw * 2.4); sh.position.y = .04; sh.renderOrder = -1; root.add(sh);
-  root.userData.rig = L; L.ph = Math.random() * 10; L.blink = 0; L.twitch = 0; L.look = 0; L.prevYaw = 0; L.bob = 0;
+  root.userData.rig = L; L.ph = Math.random() * 10; L.blink = 0; L.twitch = 0; L.look = 0; L.prevYaw = 0; L.bob = 0; L.tph = L.ph; L.vs = 0; L.env = 0;
   root.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
   return root;
+}
+
+// Distance-driven trot. One gait cycle (2 pi of ph) carries the body 4 * leg * sin(amp) (each diagonal pair sweeps
+// 2 * leg * sin(amp) while planted, half a cycle each), lengthened by a flight phase that grows with speed (a bound:
+// no foot down for part of the cycle), so feet don't skate at mid speeds and don't blur at the top end (cadence <= 4 Hz).
+export const MAX_HZ = 4;
+export function cycleLength(L, amp, mv) { return 4 * L.legW * Math.sin(Math.max(.12, amp)) * (1 + .8 * mv * mv); }
+export function gaitStep(L, pos, dt, speed) {
+  if (L.px === undefined) { L.px = pos.x; L.pz = pos.z; }
+  let step = Math.hypot(pos.x - L.px, pos.z - L.pz); L.px = pos.x; L.pz = pos.z;
+  if (!(step <= Math.max(1, speed * dt * 3 + .3))) step = Math.max(0, speed) * dt;   // a teleport / respawn is not a stride
+  const v = dt > 0 ? step / dt : 0; L.vs += (v - L.vs) * Math.min(1, dt * 10);
+  const mv = Math.min(1, L.vs / (L.speed * 1.4));
+  L.env += ((L.vs > .05 ? 1 : 0) - L.env) * Math.min(1, dt * 6);      // legs settle to neutral when it stops, not mid-swing
+  // stride angle grows with speed; when short legs would need more than MAX_HZ, reach further instead (up to .85 rad)
+  const fl = 1 + .8 * mv * mv, need = Math.asin(Math.min(Math.sin(.85), L.vs / (MAX_HZ * .9 * 4 * L.legW * fl)));
+  const want = Math.max(L.stride * (.35 + .65 * mv), need); L.amp = L.amp === undefined ? want : L.amp + (want - L.amp) * Math.min(1, dt * 8);
+  const amp = L.amp * L.env;
+  const dph = Math.min(dt * MAX_HZ * 2 * Math.PI, 2 * Math.PI * step / cycleLength(L, L.amp, mv));
+  L.ph += dph; L.tph += dph + dt * L.gait * .35 * (1 - L.env);       // the tail keeps its idle sway when standing
+  return { mv, amp, dph, step, duty: .5 / (1 + .8 * mv * mv) };
+}
+// one leg at cycle position u (0..1): planted for the first `duty` of the cycle, its sole moving back in a straight line
+// at body speed (angle = asin of a linear sweep), then swung forward with an ease while the leg shortens (foot lifts
+// clear instead of scraping through the ground at mid-swing). Returns [angle, lift 0..1].
+export function legPose(u, amp, duty) {
+  u -= Math.floor(u);
+  if (u < duty) return [Math.asin(-(1 - 2 * u / duty) * Math.sin(amp)), 0];
+  const w = (u - duty) / (1 - duty), e = (1 - Math.cos(Math.PI * w)) / 2;
+  return [amp - 2 * amp * e, Math.sin(Math.PI * w)];
 }
 
 // procedural animation: speed (m/s) drives gait; yawRate drives tail swing (secondary motion via damped springs)
 export function animate(root, dt, speed, t, o = {}) {
   const L = root.userData.rig; if (!L) return;
-  const mv = Math.min(1, speed / (L.speed * 1.4)); L.ph += dt * (L.gait * (.35 + mv * .9));
+  let mv, amp, duty = 0;
+  if (GAIT_ON) {
+    // cadence from DISTANCE: the ground the root really covered this frame (wilds.js sets the position before animate),
+    // so a trotting pair's stance sweep (2 * leg * sin(amp)) matches the body's travel and the feet stay planted
+    const g = gaitStep(L, root.position, dt, speed);
+    mv = g.mv; amp = g.amp; duty = g.duty;
+  } else { mv = Math.min(1, speed / (L.speed * 1.4)); L.ph += dt * (L.gait * (.35 + mv * .9)); L.tph = L.ph; amp = L.stride * mv; }
   const s = Math.sin(L.ph), c = Math.cos(L.ph);
   // legs: diagonal pairs (trot), stride scales with speed
-  const amp = L.stride * mv;
-  L.legs.forEach((g, i) => { const ph = (i === 0 || i === 3) ? s : -s; g.rotation.x = ph * amp; });
+  if (GAIT_ON) { const u = L.ph / (2 * Math.PI); L.legs.forEach((g, i) => { const [a, lift] = legPose((i === 0 || i === 3) ? u : u + .5, amp, duty); g.rotation.x = a; g.scale.y = 1 - .14 * lift * L.env; }); }
+  else L.legs.forEach((g, i) => { const ph = (i === 0 || i === 3) ? s : -s; g.rotation.x = ph * amp; });
   // body: bob, roll, salamander wiggle / mole waddle; idle breathing
   const breathe = Math.sin(t * 2.2 + L.ph * .1) * .012;
   L.body.position.y = L.h + Math.abs(c) * .03 * mv + breathe + (o.lift || 0);
@@ -169,7 +208,7 @@ export function animate(root, dt, speed, t, o = {}) {
   L.ears.forEach((e, i) => { e.rotation.x = Math.sin(t * 3 + i) * .06 + (i === 0 ? L.tw * .6 : 0) + (o.alert ? -.25 : 0); if (L.sp === 'rillfin') e.rotation.y = Math.sin(t * 4 + i * 3) * .25; else if (L.sp === 'veilwing' && i >= L.ears.length - 2) e.rotation.z = (i % 2 ? -1 : 1) * (Math.sin(t * 7 + i) * .35 + .1); });
   // tail: each joint is a damped spring chasing (gait sway + turn drag) — reacts to turns and stops with overshoot
   const yawRate = o.yawRate || 0; const k = 60, d = 9;
-  L.tail.forEach((sg, i) => { const target = Math.sin(L.ph * (L.wiggle ? 1 : .5) - i * .7) * (L.wiggle ? .35 : .18) * (.4 + mv) - yawRate * .12 + (o.wag ? Math.sin(t * 14) * .5 : 0);
+  L.tail.forEach((sg, i) => { const target = Math.sin(L.tph * (L.wiggle ? 1 : .5) - i * .7) * (L.wiggle ? .35 : .18) * (.4 + mv) - yawRate * .12 + (o.wag ? Math.sin(t * 14) * .5 : 0);
     sg.v += ((target - sg.a) * k - sg.v * d) * dt; sg.a += sg.v * dt; sg.g.rotation.y = sg.a;
     const lift = L.sp === 'mosskit' ? .35 + i * .05 : L.sp === 'cinderling' ? .06 : 0; sg.bv += ((lift - mv * .05 - sg.b) * k - sg.bv * d) * dt; sg.b += sg.bv * dt; sg.g.rotation.x = -sg.b; });
   if (L.flame) { const f = .8 + Math.sin(t * 23) * .12 + Math.sin(t * 37) * .08; L.flame.scale.set(f, f * (1.1 + Math.sin(t * 17) * .15), f); }

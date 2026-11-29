@@ -170,7 +170,7 @@ function build() {
   let lastPh = -1;
   function updSignals(t) {
     if (!lampIM) return; const tick = Math.floor(t * 4); if (tick === lastPh) return; lastPh = tick;
-    for (const p of X) for (const l of p.lamps) { const ph = phase(p, t, p.group.get(l.s)); q.setFromAxisAngle(up, l.yaw); m4.compose(v.set(l.x, HY[ph], l.z), q, one); lampIM.setMatrixAt(l.i, m4); lampIM.setColorAt(l.i, COLS[ph]);
+    for (const p of X) for (const l of p.lamps) { const ph = phase(p, t, p.group.get(l.s)); q.setFromAxisAngle(up, l.yaw); m4.compose(v.set(l.x, HY[ph] ?? -50, l.z), q, one); lampIM.setMatrixAt(l.i, m4); lampIM.setColorAt(l.i, COLS[ph] || COLS.y);   // 'o' = lamp dark (flashing mode)
       if (l.ai != null) { const ar = L.arrowFn ? L.arrowFn(p, t, p.group.get(l.s)) : null; m4.compose(v.set(l.x + l.lx * .32, ar ? 3.02 : -50, l.z + l.lz * .32), q, one); lampIM.setMatrixAt(l.ai, m4); lampIM.setColorAt(l.ai, ar === 'y' ? COLS.y : COLS.g); } }
     lampIM.instanceMatrix.needsUpdate = true; lampIM.instanceColor.needsUpdate = true;
   }

@@ -111,16 +111,35 @@ function build() {
   paintArrows();
 
   // signal heads follow the new plan (ball + left arrow lamp) via citylife's hook
-  L.phaseFn = (p, t, g) => { const s = TC.signalState(p.off, t, g); return s.thru; };
-  L.arrowFn = (p, t, g) => TC.lampState(p.off, t, g).arrow;
+  // junctions whose only side street is a too-short link run in flashing mode (the ring has priority): amber on the ring, red on the link
+  let flashRef = new Set(); const syncFlash = () => { flashRef = new Set(); sim.G.juncs.forEach((J, k) => { if (J.flash && junctions[k]) flashRef.add(junctions[k].ref); }); };
+  syncFlash();
+  L.phaseFn = (p, t, g) => { if (flashRef.has(p)) return (t * 1.1) % 1 < .5 ? (g === 0 ? 'y' : 'r') : 'o'; const s = TC.signalState(p.off, t, g); return s.thru; };
+  L.arrowFn = (p, t, g) => flashRef.has(p) ? null : TC.lampState(p.off, t, g).arrow;
 
   // ---------------- pedestrians: wait at the curb, cross on the walk phase; cars yield to anyone on a crosswalk
   let PX = TC.pedCrossings(sim.G); const now = () => performance.now() / 1000; let tSig = now();
+  // avenue walkers reaching a junction cross the avenue on its crosswalk (walk phase), then head back along the other sidewalk
+  const avenueCrossings = () => { const m = new Map(); sim.G.juncs.forEach(J => { for (const si of J.s) { const s = base[si]; if (!s || s.type !== 'line' || si >= st.length) continue; const k = J.xw.findIndex(w => w.street === si); if (k < 0) continue;
+    const w = J.xw[k], end = Math.hypot(J.x - s.a.x, J.z - s.a.z) < Math.hypot(J.x - s.b.x, J.z - s.b.z) ? 'a' : 'b'; if (!m.has(si)) m.set(si, {}); m.get(si)[end] = { J, k, m: TC.mOn(s, w.x, w.z) }; } }); return m; };
+  let AV = avenueCrossings();
   const occ = (J, k) => J.ped[k] > tSig - .25;
   TR.ped = (q, dt) => {
     const s = q.s, si = sIdx(s); if (si < 0) return false;
-    if (s.type !== 'ring') {   // avenue walkers turn back at the ring's sidewalk instead of walking into the junction
-      const len = q.len || TC.streetLen(s), m = q.u * len; if ((m < 5.2 && q.d < 0) || (m > len - 5.2 && q.d > 0)) { q.d *= -1; } return false;
+    if (s.type !== 'ring') {   // avenue walkers: cross the avenue at the junction on the walk phase (about 60 %), or turn back at the ring's sidewalk
+      const len = q.len || TC.streetLen(s);
+      if (q.cr) { const cr = q.cr; cr.x += Math.sign(cr.to - cr.from) * q.sp * 1.1 * dt; const done = Math.sign(cr.to - cr.x) !== Math.sign(cr.to - cr.from) || Math.abs(cr.to - cr.x) < .05;
+        if (done) cr.x = cr.to; q.side = Math.sign(cr.x) || 1; q.lat = Math.abs(cr.x); cr.J.ped[cr.k] = tSig;
+        const dx = (s.b.x - s.a.x) / len, dz = (s.b.z - s.a.z) / len, dir = Math.sign(cr.to - cr.from); q.hd = Math.atan2(-dz * dir, dx * dir);
+        if (done) { q.cr = null; q.hd = null; q.d *= -1; q.cd = 8; q.waitJ = null; } return true; }
+      if (q.cd > 0) q.cd -= dt;
+      const m = q.u * len, atB = m > len - 5.2 && q.d > 0, atA = m < 5.2 && q.d < 0;
+      if (atA || atB) { const X = (AV.get(si) || {})[atB ? 'b' : 'a'];
+        if (X && !(q.cd > 0) && TC.hash(q.ph * 7.3, si) < .6) { const ss = TC.signalState(X.J.off, tSig, X.J.grp.get(si) ?? 1);
+          if (X.J.signal !== false && !ss.walk) { q.waitJ = X.J; return true; }   // wait at the curb for the walk signal
+          const from = q.lat * q.side; q.u = Math.max(0, Math.min(1, X.m / len)); q.cr = { J: X.J, k: X.k, from, to: -from, x: from }; TR.avX = (TR.avX || 0) + 1; return true; }
+        q.d *= -1; }
+      return false;
     }
     const xs = PX.get(si); if (!xs) return false;
     const a = q.u * 2 * Math.PI, sideNow = Math.sign(q.lat * q.side) || 1;
@@ -209,7 +228,7 @@ function build() {
     }
     const streets2 = [...base, ...add];
     const sim2 = TC.createSim({ streets: streets2, junctions: J2, cap, seed: 12 });
-    sim2.adopt(sim); sim = sim2; PX = TC.pedCrossings(sim.G); paintArrows();
+    sim2.adopt(sim); sim = sim2; PX = TC.pedCrossings(sim.G); AV = avenueCrossings(); syncFlash(); paintArrows();
     // road surface for the link, in the City's own street material; the ring gets a proper mouth (rounded curbs, crosswalks)
     try { linkRoad(best); } catch (e) { market.roadErr = String(e); }
     return true;
@@ -288,7 +307,7 @@ function build() {
   };
 
   TR.stats = () => ({ on: TR.on, classic: false, tier, cap, active: sim.st.active, target: sim.st.target, visible: visN, hour: +hour.toFixed(2), demand: +TC.demand(hour).toFixed(2), lanes: sim.G.lanes.length, junctions: sim.G.juncs.length,
-    entries: sim.st.entries, redRuns: sim.st.redRuns, pedYields: sim.st.pedYields, pullovers: sim.st.pullovers, cleared: sim.st.cleared || 0, arrows: TR.arrowCount || 0, market, shopsOpen: TR.shopsOpen, lod: LOD,
+    entries: sim.st.entries, redRuns: sim.st.redRuns, rtor: sim.st.rtor, laneChanges: sim.st.laneChanges, lcGiveUp: sim.st.lcGiveUp, longTurns: sim.st.longTurns, thruLinks: sim.st.thru, reroutes: sim.st.reroutes || 0, flashJ: flashRef.size, avenueXings: TR.avX || 0, pedYields: sim.st.pedYields, pullovers: sim.st.pullovers, cleared: sim.st.cleared || 0, arrows: TR.arrowCount || 0, market, shopsOpen: TR.shopsOpen, lod: LOD,
     avgSpeed: +(sim.cars.filter(c => c.on).reduce((a, c) => a + c.v, 0) / Math.max(1, sim.st.active)).toFixed(2), types: sim.cars.filter(c => c.on).reduce((o, c) => (o[c.T.id] = (o[c.T.id] || 0) + 1, o), {}) });
   if (TEST) TR.sim = () => sim;
   TR.on = true; TR.ready = true; TR.grp = grp;

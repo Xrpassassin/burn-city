@@ -46,8 +46,9 @@ ok('graph: boulevard lanes sit on the carriageways, the ring joins at a yield, c
   const g = MB.graphFor(plan, { base: F.base, ring, turn: F.turn, i0: F.base.length });
   const J = F.junctions.map(j => ({ ...j, signal: true })).concat(g.junctions), streets = [...F.base, ...g.streets];
   const sim = TC.createSim({ streets, junctions: J, cap: 120, seed: 3 });
-  const bl = sim.G.road.filter(l => l.street === g.idx.blvd); assert.equal(bl.length, 2, 'one lane each way on the boulevard');
-  for (const l of bl) { const k = (l.xs.length / 2) | 0, s = streets[g.idx.blvd], d = segD(l.xs[k], l.zs[k], s.a, s.b); assert.ok(Math.abs(d - MB.LANES_BLVD[0]) < .05, 'outer lane offset ' + d); }
+  const bl = sim.G.road.filter(l => l.street === g.idx.blvd); assert.equal(bl.length, 4, 'two lanes each way on the boulevard');
+  for (const l of bl) { const k = (l.xs.length / 2) | 0, s = streets[g.idx.blvd], d = segD(l.xs[k], l.zs[k], s.a, s.b); assert.ok(Math.abs(d - MB.LANES_BLVD[l.li]) < .05, 'lane offset ' + d); }
+  assert.equal(sim.G.road.filter(l => l.street === g.idx.inner).length, 4, 'two lanes each way on inner Market Street');
   const Jq = sim.G.juncs[sim.G.juncs.length - 1]; assert.equal(Jq.signal, false); assert.equal(Jq.stop, MB.BLVD.PAD_Q + 2.8);
   assert.ok(Jq.conns.filter(c => c.in.street === g.idx.ring).every(c => c.pri <= 2), 'ring traffic gives way to the boulevard');
   assert.ok(sim.G.road.some(l => l.street === g.idx.ring), 'ring lanes');
@@ -56,7 +57,7 @@ ok('graph: boulevard lanes sit on the carriageways, the ring joins at a yield, c
   let over = 0;
   for (let f = 0; f < 4800; f++) { sim.step(.05, { t: f * .05, hour: 17.5 }); if (f % 10 === 0) { const on = sim.cars.filter(c => c.on); for (const c of on) if (c.lane.street != null) seen.add(c.lane.street); for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) if (Math.abs(on[i].x - on[j].x) < 11 && Math.abs(on[i].z - on[j].z) < 11 && sat(on[i], on[j]) > .35) over++; } }
   assert.ok(over <= 2, 'overlaps ' + over);
-  red = sim.st.redRuns; assert.equal(red, 0);
+  red = sim.st.redRuns; assert.equal(red, 0); assert.ok(sim.st.laneChanges > 0, 'lane changes on the boulevard');
   for (const k of ['link', 'blvd', 'inner', 'ring']) assert.ok(seen.has(g.idx[k]), 'traffic uses the ' + k);
   assert.ok(sim.cars.filter(c => c.on).every(c => c.wait < 60), 'no gridlock');
 });

@@ -118,6 +118,36 @@ ok('Market Street link: a new street + yield junction joins the graph and the ol
   assert.ok(reached > 50, 'traffic uses the new street');
 });
 
+// ---------------------------------------------------------------- smarter traffic (lanes, lane changes, right on red, long vehicles, short links)
+const two = [{ type: 'line', a: { x: 0, z: 0 }, b: { x: 0, z: 400 }, lanes: [3.75, 1.25] }];
+ok('multi-lane streets: two lanes each way at their offsets, right lane first; lane use at a junction (rights from the right lane, lefts from the left lane)', () => {
+  const g = TC.buildGraph(two, []); const fw = g.road.filter(l => l.dir === 1); assert.equal(fw.length, 2); assert.deepEqual(fw.map(l => l.li), [0, 1]); assert.equal(fw[0].sib, fw[1].sib);
+  for (const l of fw) { const k = (l.xs.length / 2) | 0; assert.ok(Math.abs(l.xs[k] - (-two[0].lanes[l.li])) < .01, 'right-hand offset ' + l.xs[k]); }
+  const X = [{ type: 'line', a: { x: -200, z: 0 }, b: { x: 200, z: 0 }, lanes: [3.75, 1.25] }, { type: 'line', a: { x: 0, z: -200 }, b: { x: 0, z: 200 }, lanes: [3.75, 1.25] }];
+  const gx = TC.buildGraph(X, [{ x: 0, z: 0, s: [0, 1], stop: 9 }]); const C = gx.lanes.filter(l => l.kind === 'conn' && l.J === 0);
+  assert.ok(C.filter(c => c.move === 'R').every(c => c.in.li === 0 && c.out.li === 0)); assert.ok(C.filter(c => c.move === 'L').every(c => c.in.li === 1 && c.out.li === 1)); assert.ok(C.filter(c => c.move === 'S').every(c => c.in.li === c.out.li));
+  assert.ok(C.some(c => c.move === 'S' && c.in.li === 1), 'both lanes go straight');
+});
+ok('lane changes: cars stuck behind a slow truck signal, check the gap and overtake; nobody drives through anybody', () => {
+  const sim = TC.createSim({ streets: two, junctions: [], cap: 18, seed: 3 }); sim.step(.05, { t: 0 });
+  let blinkSeen = 0, worst = 0; const slow = sim.cars.find(c => c.on); slow.drv = .35;
+  for (let f = 0; f < 2400; f++) { sim.step(.05, { t: f * .05 }); const on = sim.cars.filter(c => c.on); if (on.some(c => c.lcT > 0 && c.blink)) blinkSeen++;
+    if (f % 5 === 0) for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) worst = Math.max(worst, sat(on[i], on[j])); }
+  assert.ok(sim.st.laneChanges >= 3, 'lane changes ' + sim.st.laneChanges); assert.ok(blinkSeen > 0, 'indicators while changing lanes'); assert.ok(worst < .35, 'overlap ' + worst.toFixed(2));
+});
+ok('short links: the 11 m and 15 m connectors at the small inner ring are wired as through movements; their junctions run in flashing (priority) mode', () => {
+  assert.deepEqual(G.links.map(k => k.si).sort((a, b) => a - b), [32, 34]);
+  assert.ok(!G.road.some(l => l.street === 32 || l.street === 34), 'no lane stub inside the short street');
+  const T = G.lanes.filter(l => l.thru); assert.ok(T.length >= 8, 'through connectors ' + T.length); assert.ok(T.every(c => c.J2 != null && c.conf.length > 0));
+  for (const K of G.links) for (const J of [K.Ja, K.Jb]) { assert.equal(J.flash, 1); assert.equal(J.signal, false); }
+});
+ok('rush hour (240 s): right turns on red after a stop, buses + box trucks turn at corners, through links carry cars, zero red-light runs, no overlaps, no gridlock', () => {
+  const sim = TC.createSim({ streets, junctions: J, cap: 160, seed: 2 });
+  const r = run(sim, 240, t => ({ t, hour: 17.5 }));
+  console.log('   ', JSON.stringify({ entries: sim.st.entries, redRuns: sim.st.redRuns, rtor: sim.st.rtor, longTurns: sim.st.longTurns, thru: sim.st.thru, reroutes: sim.st.reroutes || 0, cleared: sim.st.cleared || 0, worstPen: +r.worst.toFixed(2), overlaps: r.n }));
+  assert.equal(sim.st.redRuns, 0); assert.ok(sim.st.rtor > 20, 'right on red ' + sim.st.rtor); assert.ok(sim.st.longTurns > 3, 'long vehicles turning ' + sim.st.longTurns); assert.ok(sim.st.thru > 0, 'through links');
+  assert.ok(r.n <= 2, 'overlaps ' + r.n); assert.ok(sim.cars.filter(c => c.on).every(c => c.wait < 60), 'gridlock'); assert.ok((sim.st.cleared || 0) <= 3, 'stuck cars cleared ' + sim.st.cleared);
+});
 // ---------------------------------------------------------------- wiring (client modules + service worker)
 const read = p => fs.readFileSync(new URL(p, root), 'utf8');
 ok('wiring: app.js imports traffic.mjs, delegates ground traffic + pedestrians, flips stop bars only when not classic', () => {
@@ -125,6 +155,7 @@ ok('wiring: app.js imports traffic.mjs, delegates ground traffic + pedestrians, 
   const tr = read('client/js/traffic.mjs'); assert.match(tr, /traffic'\) === 'classic'/);
   for (const [re, what] of [[/\bU\.day\.value\s*=/, 'time of day'], [/\bS\.fog\b\s*=/, 'fog'], [/setMarketMood|wTarget|wCur/, 'weather']]) assert.ok(!re.test(tr), 'traffic.mjs must not write ' + what);
   const cl = read('client/js/citylife.js'); assert.match(cl, /L\.phaseFn/); assert.match(cl, /afterHours/);
+  assert.match(tr, /avenueCrossings/); assert.match(tr, /flashRef/); assert.match(cl, /HY\[ph\] \?\? -50/);
   const sw = read('client/sw.js'); assert.match(sw, /'js\/traffic\.mjs'/); assert.match(sw, /'js\/traffic-core\.mjs'/); assert.match(sw, /const VERSION = 'bc-v\d+-/);
 });
 console.log(`traffic-core: ${pass} checks passed`);

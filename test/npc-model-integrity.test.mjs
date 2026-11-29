@@ -17,7 +17,11 @@ import { registerHooks } from 'node:module';
 registerHooks({ resolve(s, c, n) { if (s === 'three') return { url: new URL('../client/vendor/three/build/three.module.min.js', import.meta.url).href, shortCircuit: true }; return n(s, c); } });
 const ROOT = fileURLToPath(new URL('..', import.meta.url)), CLIENT = join(ROOT, 'client'), MAN = join(ROOT, 'test/npc-model-hashes.json');
 const sha = b => createHash('sha256').update(b).digest('hex');
-const FIXED = { 'client/assets/citizens/keys-portrait.bin': 'keysNear', 'client/assets/citizens/keys-portrait.far.bin': 'keysFar' };
+// keys-portrait's strap-only masked check (#725) retired in the human-motion work (Nov 29, 2026): the City citizens'
+// rigs, weights, Walk and far frames were changed on purpose (scripts/city-citizens/fix-leg-joints.mjs,
+// fix-hand-thigh.mjs, author-walk.mjs, bake-far-walk.mjs; client/js/citizens-human-gait.test.mjs) and their new hashes
+// are recorded in the manifest; the strap must still be rigid on hand.L (asserted below).
+const FIXED = {};
 const STRAP = JSON.parse(readFileSync(join(ROOT, 'scripts/city-citizens/keys-strap-vertices.json'), 'utf8'));
 
 function modelFiles() {
@@ -92,4 +96,4 @@ for (const rel of ['assets/bar/blackbeard.gltf', 'assets/citizens/keys-portrait.
     assert.ok(worst < 1e-5, rel + ': runtime weights = file weights (normalised), worst ' + worst); }
 }
 console.warn = _w; console.error = _e;
-console.log(`npc model integrity: ${files.length} model files unchanged; keys-portrait strap fix verified (75 near / ${STRAP.far.length} far vertices); runtime meshes = files`);
+console.log(`npc model integrity: ${files.length} model files match the manifest; keys-portrait strap rigid (75 near / ${STRAP.far.length} far vertices); runtime meshes = files`);

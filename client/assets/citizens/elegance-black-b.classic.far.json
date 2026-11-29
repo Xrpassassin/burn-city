@@ -1,0 +1,33 @@
+{
+ "id": "elegance-black-b",
+ "verts": 2029,
+ "indices": 3597,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 16232,
+ "posOffset": 23428,
+ "nrmOffset": 230386,
+ "min": [
+  -0.2712538242340088,
+  -0.0015748180449008942,
+  -0.4494043290615082
+ ],
+ "size": [
+  0.5259813666343689,
+  1.6805546917021275,
+  0.9459276497364044
+ ],
+ "tris": 1199,
+ "nearTris": 8992,
+ "sourceTris": 214098,
+ "height": 1.68,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 1543,
+ "legSideFixed": 188,
+ "legWebFacesCut": 8,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.152
+}

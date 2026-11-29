@@ -1,0 +1,36 @@
+{
+ "id": "gothic-elegance",
+ "verts": 2071,
+ "indices": 3600,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 16568,
+ "posOffset": 23768,
+ "nrmOffset": 235010,
+ "min": [
+  -0.3178778886795044,
+  -0.0012488191714510322,
+  -0.41696909070014954
+ ],
+ "size": [
+  0.6377573609352112,
+  1.7004018848529086,
+  0.8529974520206451
+ ],
+ "tris": 1200,
+ "nearTris": 9000,
+ "sourceTris": 228505,
+ "height": 1.7,
+ "unweightedFixed": 4470,
+ "limbWeightsCleaned": 73,
+ "legSideFixed": 0,
+ "legWebFacesCut": 0,
+ "armsOutRest": [
+  "L",
+  "R"
+ ],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.1074285714285712
+}

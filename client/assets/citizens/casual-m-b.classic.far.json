@@ -1,0 +1,33 @@
+{
+ "id": "casual-m-b",
+ "verts": 2029,
+ "indices": 3600,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 16232,
+ "posOffset": 23432,
+ "nrmOffset": 230390,
+ "min": [
+  -0.3130232095718384,
+  -0.018076112493872643,
+  -0.4871402382850647
+ ],
+ "size": [
+  0.6207402646541595,
+  1.798063924536109,
+  1.0775089263916016
+ ],
+ "tris": 1200,
+ "nearTris": 8993,
+ "sourceTris": 239924,
+ "height": 1.78,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 1674,
+ "legSideFixed": 109,
+ "legWebFacesCut": 7,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.424
+}

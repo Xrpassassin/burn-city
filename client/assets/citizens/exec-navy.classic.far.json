@@ -1,0 +1,33 @@
+{
+ "id": "exec-navy",
+ "verts": 2127,
+ "indices": 3597,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 17016,
+ "posOffset": 24212,
+ "nrmOffset": 241166,
+ "min": [
+  -0.36400479078292847,
+  -0.008410654962062836,
+  -0.5916103720664978
+ ],
+ "size": [
+  0.6595167815685272,
+  1.808813415467739,
+  1.1097374558448792
+ ],
+ "tris": 1199,
+ "nearTris": 8999,
+ "sourceTris": 232515,
+ "height": 1.8,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 2139,
+ "legSideFixed": 107,
+ "legWebFacesCut": 0,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.4194285714285715
+}

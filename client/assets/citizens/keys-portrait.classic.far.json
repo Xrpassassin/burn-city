@@ -1,0 +1,33 @@
+{
+ "id": "keys-portrait",
+ "verts": 1986,
+ "indices": 3597,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 15888,
+ "posOffset": 23084,
+ "nrmOffset": 225656,
+ "min": [
+  -0.318640798330307,
+  -0.001139413332566619,
+  -0.4975956678390503
+ ],
+ "size": [
+  0.6853111386299133,
+  1.7774140944238752,
+  1.130418598651886
+ ],
+ "tris": 1199,
+ "nearTris": 8994,
+ "sourceTris": 264082,
+ "height": 1.78,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 1519,
+ "legSideFixed": 104,
+ "legWebFacesCut": 6,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.424
+}

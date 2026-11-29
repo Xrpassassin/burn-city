@@ -17,11 +17,13 @@ import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
-const gaitAsset = file => new URL(file + '?gait=3', ASSETS);
 const CC = window.__cityCitizens = { ready: false, stats: {} };
 // ?gait=classic: no idle sway (far LOD people standing still were frozen statues; now they breathe and shift weight,
-// each with their own phase, as a whole-body rotation of the instance: no shader or mesh change).
+// each with their own phase, as a whole-body rotation of the instance: no shader or mesh change), and the original
+// Walk clip + far walk frames (<id>.classic.*) instead of the human-gait ones (scripts/city-citizens/author-walk.mjs,
+// bake-far-walk.mjs, Nov 29 2026).
 const GAIT_ON = Q.get('gait') !== 'classic';
+const gaitAsset = file => new URL((GAIT_ON ? file : file.replace(/\.(gltf|far\.json|far\.bin)$/, '.classic.$1')) + (GAIT_ON ? '?gait=4' : '?gait=3c'), ASSETS);
 const idleSway = (a, now, out) => { const k = GAIT_ON ? 1 - a.walkWeight : 0, t = now * .001 + a.pace * 37; out.x = k * .016 * Math.sin(t * 1.3 + a.habit); out.z = k * .022 * Math.sin(t * .55 + a.pace * 11); return out; };
 const _sw = { x: 0, z: 0 };
 

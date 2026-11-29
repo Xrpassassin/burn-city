@@ -1,0 +1,33 @@
+{
+ "id": "inked-warrior",
+ "verts": 2103,
+ "indices": 3597,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 16824,
+ "posOffset": 24020,
+ "nrmOffset": 238526,
+ "min": [
+  -0.36526310443878174,
+  -0.01354324258863926,
+  -0.5794084668159485
+ ],
+ "size": [
+  0.6922090649604797,
+  1.8335066977888346,
+  1.2260673642158508
+ ],
+ "tris": 1199,
+ "nearTris": 8999,
+ "sourceTris": 270507,
+ "height": 1.82,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 1546,
+ "legSideFixed": 87,
+ "legWebFacesCut": 0,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.4976
+}

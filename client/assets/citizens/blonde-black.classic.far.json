@@ -1,0 +1,33 @@
+{
+ "id": "blonde-black",
+ "verts": 1999,
+ "indices": 3600,
+ "frames": 17,
+ "walkFrames": 16,
+ "idleFrame": 16,
+ "uvOffset": 0,
+ "idxOffset": 15992,
+ "posOffset": 23192,
+ "nrmOffset": 227090,
+ "min": [
+  -0.36032167077064514,
+  -0.012483544647693634,
+  -0.45276129245758057
+ ],
+ "size": [
+  0.6215517520904541,
+  1.7067279294133186,
+  0.9688906669616699
+ ],
+ "tris": 1200,
+ "nearTris": 9000,
+ "sourceTris": 315576,
+ "height": 1.69,
+ "unweightedFixed": 0,
+ "limbWeightsCleaned": 3015,
+ "legSideFixed": 44,
+ "legWebFacesCut": 0,
+ "armsOutRest": [],
+ "walkCycleSec": 1.0,
+ "strideMetersPerCycle": 1.2167999999999999
+}

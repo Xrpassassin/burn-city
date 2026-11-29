@@ -19,6 +19,11 @@ const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
 const gaitAsset = file => new URL(file + '?gait=3', ASSETS);
 const CC = window.__cityCitizens = { ready: false, stats: {} };
+// ?gait=classic: no idle sway (far LOD people standing still were frozen statues; now they breathe and shift weight,
+// each with their own phase, as a whole-body rotation of the instance: no shader or mesh change).
+const GAIT_ON = Q.get('gait') !== 'classic';
+const idleSway = (a, now, out) => { const k = GAIT_ON ? 1 - a.walkWeight : 0, t = now * .001 + a.pace * 37; out.x = k * .016 * Math.sin(t * 1.3 + a.habit); out.z = k * .022 * Math.sin(t * .55 + a.pace * 11); return out; };
+const _sw = { x: 0, z: 0 };
 
 function farMaterial(meta, tex, vatP, vatN) {
   const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .85, metalness: 0, emissive: 0x101418,
@@ -234,7 +239,7 @@ async function init() {
       nearSet = slots.filter(s => s.agent).length;
     }
     for (const s of slots) if (s.agent) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); s.root.rotation.set(a.scuffling ? Math.sin(now * .009) * .13 : 0, a.yaw, a.lean);
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x, a.yaw, a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) continue;
       s.walk.time = a.ph * s.walk.getClip().duration;
@@ -248,7 +253,7 @@ async function init() {
       if (a.hidden || a.slot) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      q.setFromEuler(eu.set(0, a.yaw, a.lean)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x, a.yaw, a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
       F.anim.array[n * 2] = a.ph; F.anim.array[n * 2 + 1] = a.walkWeight; drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }

@@ -44,7 +44,7 @@ import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpac
 import {installCityNature} from './city-nature-render.mjs';
 import {installCityBirds} from './city-birds-render.mjs';   // verified LP-lock halos + per-token black-hole singularities (/api/amm-lock, +3 draws)
 import {placePromoted,HOME as PROMO_HOME,quarterA0} from './memes-promote-core.mjs';   // promoted meme districts: placement beside the Meme Circle quarter
-import {towerShape,shapeMode,plotMaxW} from './tower-shape-core.mjs';   // tower shape: base = AMM liquidity, height = market cap, grade (?shape=classic = old ruler)
+import {towerShape,shapeMode,plotMaxW,sameLook} from './tower-shape-core.mjs';   // tower shape: base = AMM liquidity, height = market cap, grade (?shape=classic = old ruler)
 import './goldlock.js';   // globalThis.BCGold: the ONE strict gold rule (>=95% LP black-holed AND TVL >= 5000 XRP), shared with server/eco.js
 
 // ---------- config / device ----------
@@ -189,7 +189,7 @@ E.nodes.forEach((n,i)=>{const th=THEME[n.name]||(n.promoted?{c:PZC[n.promoted.q]
  n.w=towerWClassic(n);
  n.distR=n.name==='XRP'?66:n.minor?n.w*3.4+5:n.landmark?n.w*2.4+14:n.w*3+28;   // district radius from the classic width: every plot stays where it was
  if(SHAPE&&n.name!=='XRP'){n.wMax=+plotMaxW(n.distR,n.minor).toFixed(2);const sh=towerShape(n.tvl,n.mc,{maxW:n.wMax});n.w=sh.w;n.h=sh.h;n.grade=sh.grade;n.pencil=sh.pencil;n.shapeQ=sh.q}});
-window.__towerShapes=()=>E.nodes.filter(n=>n.name!=='XRP').map(n=>({name:n.name,tvl:n.tvl,mc:n.mc,w:n.w,h:n.h,grade:n.grade||'classic',pencil:!!n.pencil,wMax:n.wMax,promoted:!!n.promoted,x:n.pos?+n.pos.x.toFixed(1):null,z:n.pos?+n.pos.z.toFixed(1):null}));
+window.__towerShapes=()=>E.nodes.filter(n=>n.name!=='XRP').map(n=>({name:n.name,tvl:n.tvl,mc:n.mc,w:n.w,h:n.h,grade:n.grade||'classic',pencil:!!n.pencil,regrades:n.regrades||0,wMax:n.wMax,promoted:!!n.promoted,x:n.pos?+n.pos.x.toFixed(1):null,z:n.pos?+n.pos.z.toFixed(1):null}));
 // promoted districts: just outside the Meme Circle quarter, beside their own zone's wedge (memes-promote-core.mjs), clear of everything
 {const PN=E.nodes.filter(n=>n.promoted);if(PN.length){const cen=PROMO_HOME,a0=quarterA0(cen),taken=BASE_NODES.filter(n=>n.pos).map(n=>({x:n.pos.x,z:n.pos.z,r:n.distR}));
  const P=placePromoted(PN.map(n=>({name:n.name,q:n.promoted.q,r:n.distR})),{cen,a0,taken}),by=new Map(P.map(p=>[p.name,p]));
@@ -344,7 +344,7 @@ const WARN=[[],[]];const scafGeo=new THREE.EdgesGeometry(new THREE.BoxGeometry(1
 function tierParts(n,g,si,y,spH,cw,sides){const T=n.tier,col=n.col;if(n.grade==='plain'&&T>=2)return;   // plain / pencil towers stay plain (no glass sheath, trims or flagship crown)
  if(T<=1){// under construction: amber scaffold cage on the upper body + blinking work lights + tower crane
   const top=si[si.length-1],cover=T===0?si.slice(-2):[top];cover.forEach(q=>{const sc=new THREE.LineSegments(scafGeo,PM.scaf);sc.scale.set(q.cw*2.25,q.sh*1.02,q.cw*2.25);sc.position.y=q.y+q.sh/2;g.add(sc)});
-  const ly=top.y+top.sh;for(let k=0;k<(n.minor?1:2);k++)WARN[k].push(n.pos.x+(k?-1:1)*top.cw*1.1,ly+.5,n.pos.z);
+  const ly=top.y+top.sh;if(!HT_RB)for(let k=0;k<(n.minor?1:2);k++)WARN[k].push(n.pos.x+(k?-1:1)*top.cw*1.1,ly+.5,n.pos.z);
   if(!n.minor){const mast=new THREE.Mesh(new THREE.BoxGeometry(.5,spH*1.4,.5),PM.chrome);mast.position.set(top.cw*.6,y+spH*.7,0);g.add(mast);
    const jib=new THREE.Mesh(new THREE.BoxGeometry(n.w*3.2,.35,.35),PM.chrome);jib.position.set(top.cw*.6+n.w*.9,y+spH*1.4,0);g.add(jib)}
   return}
@@ -359,12 +359,13 @@ function tierParts(n,g,si,y,spH,cw,sides){const T=n.tier,col=n.col;if(n.grade===
 // signature crowns for the flagships (+ $BCHAMP landmark); cheap shared-material meshes, opaque, no transparency
 function signatureTop(n,g,y,spH,cw){const k=n.name,em=neonStd(n.th.c,2.2);
  if(k==='BURN'){for(let i=0;i<5;i++){const a=i/5*6.283;const f=new THREE.Mesh(new THREE.ConeGeometry(cw*.32,spH*(.55+.25*(i%2)),5),em);f.position.set(Math.cos(a)*cw*.55,y+spH*.3,Math.sin(a)*cw*.55);f.rotation.set(Math.sin(a)*.25,0,-Math.cos(a)*.25);g.add(f)}}
- else if(k==='IMM'){const c=new THREE.Mesh(new THREE.OctahedronGeometry(cw*.75,0),em);c.scale.y=1.8;c.position.y=y+spH*.62;g.add(c);anim.push((t,dt)=>c.rotation.y+=dt*.4)}
- else if(k==='IMG'){const r=new THREE.Mesh(new THREE.TorusGeometry(cw*.95,cw*.12,6,32),em);r.position.y=y+spH*.55;g.add(r);anim.push((t,dt)=>r.rotation.y+=dt*.5)}
+ else if(k==='IMM'){const c=new THREE.Mesh(new THREE.OctahedronGeometry(cw*.75,0),em);c.scale.y=1.8;c.position.y=y+spH*.62;c.userData.noBatch=1;g.add(c);anim.push((t,dt)=>c.rotation.y+=dt*.4)}
+ else if(k==='IMG'){const r=new THREE.Mesh(new THREE.TorusGeometry(cw*.95,cw*.12,6,32),em);r.position.y=y+spH*.55;r.userData.noBatch=1;g.add(r);anim.push((t,dt)=>r.rotation.y+=dt*.5)}
  else if(k==='XRPyro'){for(let i=0;i<3;i++){const a=i/3*6.283;const p=new THREE.Mesh(new THREE.CylinderGeometry(.12,cw*.22,spH*1.1,5),em);p.position.set(Math.cos(a)*cw*.6,y+spH*.55,Math.sin(a)*cw*.6);p.rotation.set(Math.sin(a)*.18,0,-Math.cos(a)*.18);g.add(p)}}
  else if(k==='BCHAMP'){const c=new THREE.Group();for(let i=0;i<5;i++){const a=i/5*6.283;const p=new THREE.Mesh(new THREE.ConeGeometry(cw*.2,spH*.45,4),em);p.position.set(Math.cos(a)*cw*.85,spH*.22,Math.sin(a)*cw*.85);c.add(p)}
   const band=new THREE.Mesh(new THREE.TorusGeometry(cw*.9,cw*.1,5,30),em);band.rotation.x=Math.PI/2;c.add(band);c.position.y=y+spH*.15;g.add(c)}}
-function heroTower(n){const g=new THREE.Group();g.position.copy(n.pos);S.add(g);const col=n.col;
+let HT_RB=false;   // live restyle: heroTower(n,true) builds a tower's parts into a loose group (no label, light, roof units, warn lights or collider of its own)
+function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.position.copy(n.pos);S.add(g)}const col=n.col,a0=anim.length;
  const locked=pools.filter(p=>p.a===n.name||p.b===n.name).reduce((s,p)=>s+p.tvl_xrp*p.locked_pct/100,0)/Math.max(1,n.tvl);n.lockedShare=locked;const T=n.tier=n.name==='XRP'?4:lockTier(locked);
  // architecture by lock tier (base width n.w and total height n.h unchanged): 0 boxy concrete, 1 stepped setbacks, 2 tapered glass, 3+ twisted spires
  // tower shape grade (tower-shape-core.mjs): grand = stepped setbacks + richer lit facade + crown & taller spire (same draw count:
@@ -389,18 +390,21 @@ function heroTower(n){const g=new THREE.Group();g.position.copy(n.pos);S.add(g);
  anim.push(t=>{beacon.material.opacity=.65+.35*Math.sin(t*2+n.pos.x);red.material.opacity=.35+.65*Math.pow(.5+.5*Math.sin(t*1.6+n.pos.z),3)});
  n.top=y+spH+antH;n.roofY=y;n.roofCw=cw;n.spH=spH;n.seg0=Object.assign({sides},segInfo[0]);
  signatureTop(n,g,y,spH,cw);
- if(!n.minor&&TIER!=='low'){const k=T>=3?4:T>=1?3:2;for(let q=0;q<k;q++){const an=q/k*6.283+.4,r=cw*.78;ROOF.push([n.pos.x+Math.cos(an)*r,y,n.pos.z+Math.sin(an)*r,cw*(.22+.08*(q%2)),.9+.5*(q%3),an])}
+ if(!rb&&!n.minor&&TIER!=='low'){const k=T>=3?4:T>=1?3:2;for(let q=0;q<k;q++){const an=q/k*6.283+.4,r=cw*.78;ROOF.push([n.pos.x+Math.cos(an)*r,y,n.pos.z+Math.sin(an)*r,cw*(.22+.08*(q%2)),.9+.5*(q%3),an])}
   if(T>=2&&T<4)ROOF.push([n.pos.x,y,n.pos.z,-cw*.5,0,0]);}
  tierParts(n,g,segInfo,y,spH,cw,sides);
  const pad=new THREE.Mesh(new THREE.CylinderGeometry(n.w*1.85,n.w*2.05,.5,40),new THREE.MeshStandardMaterial({color:0x0b1020,metalness:.85,roughness:.35}));pad.position.y=.25;g.add(pad);
  const pr=new THREE.Mesh(new THREE.RingGeometry(n.w*1.9,n.w*2.05,64),new THREE.MeshBasicMaterial({color:col,side:2}));pr.rotation.x=-Math.PI/2;pr.position.y=.52;g.add(pr);
- const hit=new THREE.Mesh(new THREE.CylinderGeometry(n.w*1.2,n.w*1.2,n.top,8),new THREE.MeshBasicMaterial({visible:false}));hit.position.y=n.top/2;hit.userData={kind:'tower',node:n};g.add(hit);pick.push(hit);
+ const hit=new THREE.Mesh(new THREE.CylinderGeometry(n.w*1.2,n.w*1.2,n.top,8),new THREE.MeshBasicMaterial({visible:false}));hit.position.y=n.top/2;hit.userData={kind:'tower',node:n};g.add(hit);
+ if(rb){const i=pick.indexOf(n.hit);if(i>=0)pick[i]=hit;else pick.push(hit);n.hit=hit;n.animR=[a0,anim.length];g.children.forEach(c=>c.userData.hero=1);return g}
+ pick.push(hit);n.hit=hit;
  n.coll={x:n.pos.x,z:n.pos.z,r:n.w*1.05,h:n.h*.42,node:n};colliders.push(n.coll);
+ g.children.forEach(c=>c.userData.hero=1);n.animR=[a0,anim.length];   // hero parts (the live restyle swaps exactly these; FX, halos and the light stay)
  if((TIER==='low'?['XRP']:['XRP','BURN','XRPyro','IMM','666']).includes(n.name)){const pl=new THREE.PointLight(col,n.name==='XRP'?700:260,170,1.6);pl.position.y=n.h*.45;g.add(pl)}
  const el=document.createElement('div');el.className='lbl'+(n.minor?' minor':'');el.style.setProperty('--c','#'+col.getHexString());el.innerHTML=escH(n.name)+(n.minor?'':`<small>${fmt(n.tvl)} XRP TVL</small>`);$('labels').appendChild(el);
  n.lblEl=el;n.lbl={el,pos:new THREE.Vector3(n.pos.x,n.top+4,n.pos.z),pri:n.name==='XRP'?1e9:n.tvl,minor:n.minor};labelEls.push(n.lbl);
  n.group=g;n.h0=n.h;n.w0=n.w;n.top0=n.top;n.sy=n.ty=n.sxz=n.txz=1}
-const ROOF=[];E.nodes.forEach(heroTower);
+const ROOF=[];E.nodes.forEach(n=>heroTower(n));   // (an arrow: a bare forEach callback would pass the index as rb)
 // rooftop details: HVAC units (instanced boxes) + helipad discs on tier 2-3 towers (tier 4 keeps its landing pad)
 if(ROOF.length){const hv=ROOF.filter(r=>r[3]>0),hp=ROOF.filter(r=>r[3]<0),o=new THREE.Object3D();
  const box=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0x2a3142,metalness:.7,roughness:.45,emissive:0x05070c}),hv.length);
@@ -1000,11 +1004,33 @@ const RESHAPE=new Set();
 function reshapeTowers(){MAXT=Math.max(1,...E.nodes.filter(n=>n.name!=='XRP'&&!n.promoted).map(n=>n.tvl||0));
  E.nodes.forEach(n=>{if(!n.group||n.name==='XRP')return;const ty=Math.min(2,Math.max(.5,towerH(n)/n.h0)),tx=Math.min(1.8,Math.max(.55,towerW(n)/n.w0));
   if(Math.abs(ty-n.ty)>.01||Math.abs(tx-n.txz)>.01){n.ty=ty;n.txz=tx;RESHAPE.add(n)}
-  if(n.lblEl&&!n.minor){const sm=n.lblEl.querySelector('small');if(sm)sm.textContent=fmt(n.tvl)+' XRP TVL'}})}
+  if(n.lblEl&&!n.minor){const sm=n.lblEl.querySelector('small');if(sm)sm.textContent=fmt(n.tvl)+' XRP TVL'}
+  if(SHAPE&&n.grade&&n.wMax!=null&&!n.rg&&!(RP&&RP.on)){const sh=towerShape(n.tvl,n.mc,{maxW:n.wMax,prev:{grade:n.grade,pencil:n.pencil}});
+   if(!sameLook(sh,n)&&performance.now()-(n.gradeAt||-1e9)>=GRADE_HOLD&&REGRADE.size<2)regrade(n,sh)}})}
 window.__reshape=reshapeTowers;
+// ---------- live restyle (Nov 28, 2026): a tower's shape grade (grand / standard / plain / pencil) follows liquidity + market cap while
+// the page is open. tower-shape-core's hysteresis bands stop flip-flopping on a line, and a tower changes look at most once per
+// GRADE_HOLD (10 min). The swap: the tower eases down to 65% height, its hero parts are rebuilt with the new grade at the size it was
+// built at (so the live size easing, FX, halos, light and label stay as they are), merged per material like batchStatic (same draw
+// count), then it eases back up. Only existing materials/programs are used (bMat facades = one program, uLit uniform), never a new light.
+const REGRADE=new Set(),GRADE_HOLD=(Q.has('gradetest')||Q.has('debug'))&&Q.has('gradehold')?+Q.get('gradehold'):10*60e3,RG_DOWN=.55,RG_UP=.8,NOOP=()=>{};
+function regrade(n,look){n.rg={look,t:0,ph:0};n.gk=1;REGRADE.add(n);RESHAPE.delete(n)}
+function rebuildTower(n,look){const live={w:n.w,h:n.h};n.grade=look.grade;n.pencil=!!look.pencil;n.w=n.w0;n.h=n.h0;
+ if(n.animR)for(let i=n.animR[0];i<n.animR[1];i++)anim[i]=NOOP;   // retire the old parts' animations (strips, spinning crowns, beacons)
+ HT_RB=true;let tg;try{tg=heroTower(n,true)}finally{HT_RB=false}batchGroup(tg);
+ for(const c of n.group.children.filter(c=>c.userData.hero)){n.group.remove(c);if(c.geometry&&c.geometry!==scafGeo&&c.geometry!==segGeo)c.geometry.dispose()}
+ for(const c of tg.children.slice())n.group.add(c);
+ n.top0=n.top;n.w=live.w;n.h=live.h;n.top=n.top0*n.sy;if(n.lbl)n.lbl.pos.y=n.top+4;n.coll.r=n.w*1.05;n.coll.h=n.h*.42;try{DOOR.reflow(n)}catch(_){}RAILS=null;
+ n.gradeAt=performance.now();n.regrades=(n.regrades||0)+1}
+anim.push((t,dt)=>{if(!REGRADE.size)return;const ez=x=>x*x*(3-2*x);
+ for(const n of REGRADE){const r=n.rg;r.t+=dt;
+  if(r.ph===0){const p=Math.min(1,r.t/RG_DOWN);n.gk=1-.35*ez(p);if(p>=1){rebuildTower(n,r.look);r.ph=1;r.t=0}}
+  else{const p=Math.min(1,r.t/RG_UP);n.gk=.65+.35*ez(p);if(p>=1){n.gk=1;n.rg=null;REGRADE.delete(n)}}
+  n.group.scale.set(n.sxz,n.sy*n.gk,n.sxz)}});
+if(Q.has('debug')||Q.has('gradetest'))window.__regrade=(name,grade,pencil)=>{const n=N[name];if(!n||!n.group||n.name==='XRP')return false;regrade(n,{grade,pencil:!!pencil});return true};
 anim.push((t,dt)=>{if(!RESHAPE.size)return;const k=1-Math.exp(-dt*1.1);
  for(const n of RESHAPE){n.sy+=(n.ty-n.sy)*k;n.sxz+=(n.txz-n.sxz)*k;if(Math.abs(n.ty-n.sy)<.001&&Math.abs(n.txz-n.sxz)<.001){n.sy=n.ty;n.sxz=n.txz;RESHAPE.delete(n)}
-  n.group.scale.set(n.sxz,n.sy,n.sxz);n.h=n.h0*n.sy;n.w=n.w0*n.sxz;n.top=n.top0*n.sy;n.lbl.pos.y=n.top+4;n.coll.r=n.w*1.05;n.coll.h=n.h*.42;DOOR.reflow(n)}});
+  n.group.scale.set(n.sxz,n.sy*(n.gk||1),n.sxz);n.h=n.h0*n.sy;n.w=n.w0*n.sxz;n.top=n.top0*n.sy;n.lbl.pos.y=n.top+4;n.coll.r=n.w*1.05;n.coll.h=n.h*.42;DOOR.reflow(n)}});
 await stage(0.65,'Streets & traffic');
 // ---------- streets: district ring roads + hub avenues, ground traffic, street lights ----------
 // streets v3: opaque asphalt/composite strips (no blending, no overlap): rings carry junction "mouth" data so the curb turns into a rounded
@@ -2045,13 +2071,19 @@ function batchStatic(){const t0=performance.now();bridges.forEach(b=>{b.solid.us
  const snap=()=>cand.map(o=>{o.updateMatrix();let v=o.visible;for(let p=o.parent;p;p=p.parent)if(p.userData.noBatch)v='x';return o.matrix.elements.join(',')+mk(o.material)+v});
  const a=snap();for(const tt of [0.37,1.91,4.43,7.7]){anim.forEach(f=>f(tt,.016));search.forEach(f=>f(tt));drones(tt);freighter(tt)}const b2=snap();
  const groups=new Map();cand.forEach((o,i)=>{if(a[i]!==b2[i])return;const k=o.parent.uuid+'#'+(o.isLineSegments?'L':'M')+mk(o.material);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)});
- let removed=0;groups.forEach(list=>{if(list.length<2)return;
-  const gs=list.map(o=>{let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();o.updateMatrix();g.applyMatrix4(o.matrix);for(const k of Object.keys(g.attributes))if(!['position','normal','uv','color'].includes(k))g.deleteAttribute(k);return g});
-  const keys=Object.keys(gs[0].attributes).join();if(!gs.every(g=>Object.keys(g.attributes).join()===keys))return;
-  const mg=mergeGeometries(gs,false);gs.forEach(g=>g.dispose());if(!mg)return;
-  const M=list[0].isLineSegments?new THREE.LineSegments(mg,list[0].material):new THREE.Mesh(mg,list[0].material);M.renderOrder=list[0].renderOrder;list[0].parent.add(M);
-  list.forEach(o=>{o.parent.remove(o);removed++});M.userData.batched=list.length});
+ let removed=0;groups.forEach(list=>{removed+=mergeBatch(list)});
  return {removed,ms:Math.round(performance.now()-t0)}}
+const BATCH_KEY=m=>[m.type,m.color&&m.color.getHex(),m.emissive&&m.emissive.getHex(),m.emissiveIntensity,m.metalness,m.roughness,m.opacity,m.transparent,m.blending,m.side,m.depthWrite,m.vertexColors,m.map&&m.map.uuid,m.wireframe,m.fog].join('|');
+// merge static meshes that share a parent + material into one draw (batchStatic at boot, batchGroup for a live-restyled tower)
+function mergeBatch(list){if(list.length<2)return 0;
+  const gs=list.map(o=>{let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();o.updateMatrix();g.applyMatrix4(o.matrix);for(const k of Object.keys(g.attributes))if(!['position','normal','uv','color'].includes(k))g.deleteAttribute(k);return g});
+  const keys=Object.keys(gs[0].attributes).join();if(!gs.every(g=>Object.keys(g.attributes).join()===keys)){gs.forEach(g=>g.dispose());return 0}
+  const mg=mergeGeometries(gs,false);gs.forEach(g=>g.dispose());if(!mg)return 0;
+  const M=list[0].isLineSegments?new THREE.LineSegments(mg,list[0].material):new THREE.Mesh(mg,list[0].material);M.renderOrder=list[0].renderOrder;list[0].parent.add(M);
+  if(list[0].userData.hero)M.userData.hero=1;let removed=0;list.forEach(o=>{o.parent.remove(o);if(o.geometry!==scafGeo&&o.geometry!==segGeo)o.geometry.dispose();removed++});M.userData.batched=list.length;return removed}
+function batchGroup(root){const groups=new Map();root.traverse(o=>{if(!(o.isMesh||o.isLineSegments)||o.isInstancedMesh||!o.parent||o.userData.kind||o.userData.noBatch||!o.visible||!o.material||Array.isArray(o.material)||o.material.isShaderMaterial||o.material.visible===false||!o.geometry.attributes.position)return;
+  if(o.isLine&&!o.isLineSegments)return;const k=o.parent.uuid+'#'+(o.isLineSegments?'L':'M')+BATCH_KEY(o.material);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)});
+ let removed=0;groups.forEach(list=>{removed+=mergeBatch(list)});return removed}
 await stage(.88,'Optimizing draw calls');window.__batch=batchStatic();
 await stage(.92,'Compiling shaders');fxObjs.forEach(o=>o.visible=true);
 // compile every material off the main thread where the GPU allows it (KHR_parallel_shader_compile): the loader keeps animating and drivers compile in parallel

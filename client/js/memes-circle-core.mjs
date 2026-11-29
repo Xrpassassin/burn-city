@@ -74,7 +74,9 @@ export function slotsFor(zone, center, a0, R = QUARTER.R) {
 // runs out of room (flat TVL spread = many wide towers), footprints shrink step by step until everyone fits (heights never change).
 // Shaped (default): base = shapeW(tvl) on the City's absolute liquidity ruler, so a meme's base means the same as a district's;
 // `shape: 'classic'` keeps the old sqrt-of-the-deepest-meme ruler. Each placed tower carries its grade (judged on the drawn base).
-export function layoutTowers(towers, center, a0, R = QUARTER.R, { shape = 'shaped' } = {}) {
+// opts.prev: Map token key -> { grade, pencil } of the towers standing now (30-min refresh): grades then move with the same
+// hysteresis bands as the districts (tower-shape-core gradeOf), so a meme on a grade line doesn't flip at every refresh.
+export function layoutTowers(towers, center, a0, R = QUARTER.R, { shape = 'shaped', prev = null } = {}) {
   const maxTvl = Math.max(1, ...towers.map(t => +t.tvl || 0)), wOf = t => shape === 'classic' ? towerW(t.tvl, maxTvl) : shapeW(t.tvl);
   let best = [];
   for (const k of [1, .85, .7, .58, .48, .4]) {
@@ -83,7 +85,7 @@ export function layoutTowers(towers, center, a0, R = QUARTER.R, { shape = 'shape
       const w = +(wOf(t) * k).toFixed(2), h = towerH(t.mcap), list = free[t.q]; if (!list) continue;
       const i = list.findIndex(s => placed.every(p => Math.hypot(p.x - s.x, p.z - s.z) > (p.w + w) * .75 + 4));
       if (i < 0) continue; const s = list.splice(i, 1)[0];
-      const g = shape === 'classic' ? { grade: 'standard', pencil: false } : gradeOf(w, h);   // the quarter draws the ruler value as the box side; grade on the same ruler as the districts
+      const g = shape === 'classic' ? { grade: 'standard', pencil: false } : gradeOf(w, h, prev && t.key != null ? prev.get(t.key) || null : null);   // the quarter draws the ruler value as the box side; grade on the same ruler as the districts
       placed.push({ t, x: s.x, z: s.z, w, h, zone: t.q, ring: s.ring, face: Math.atan2(center.z - s.z, center.x - s.x), grade: g.grade, pencil: g.pencil });
     }
     if (placed.length > best.length) best = placed;

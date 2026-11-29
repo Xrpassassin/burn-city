@@ -287,26 +287,47 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
     const ts = d.ts ? new Date(d.ts) : null; g.fillStyle = '#7d786f'; g.font = `500 ${16 * s}px system-ui,sans-serif`;
     fitText(g, `Data by xrpl.to · XRPLMeta · updated ${ts ? ts.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '—'} · on-chain data signals, not financial advice`, 28 * s, h - 22 * s, w - 56 * s);
     billTex.needsUpdate = true; }
+  // live restyle (Nov 28, 2026): on a refresh the towers ease from where they stood to the new layout over TW_DUR s; a tower whose
+  // grade changes dips to 65% height, swaps its grade attribute (no shader change: aInfo.w is an instanced attribute) and rises.
+  const TW_DUR = 1.6; let tw = null;
+  function writeTower(i, p, q) {   // q = the drawn state (x, z, w, h, grade, pencil); p = the placed tower (zone, ptr, face, t)
+    Qt.setFromAxisAngle(UP, -p.face + PI / 2); M4.compose(V.set(q.x, 0, q.z), Qt, SC.set(q.w, q.h, q.w)); towers.setMatrixAt(i, M4);
+    aInfo.setW(i, q.grade === 'grand' ? 2 : q.grade === 'plain' ? 0 : 1);
+    let ch = p.zone === 'kings' ? 7 + q.w * .8 : p.zone === 'grinders' ? 5 : p.zone === 'degens' ? 2.5 : 2, cw = p.zone === 'kings' ? q.w * .35 : p.zone === 'grinders' ? .25 : p.zone === 'degens' ? q.w * .72 : .9;
+    if (q.grade === 'grand') { ch *= 1.6; cw *= (p.zone === 'degens' ? .78 : 1.15) * .78; } else if (q.pencil) { cw = q.w * .7; ch = Math.max(ch, q.w * 2.2); }   // grand: taller crown on the set-back top; pencil: a sharpened tip
+    if (p.ptr) { const dx = p.ptr.x - q.x, dz = p.ptr.z - q.z, L = Math.hypot(dx, dz) || 1; const q2 = new THREE.Quaternion().setFromUnitVectors(UP, V.set(dx / L, 0, dz / L)); M4.compose(V.set(q.x, q.h + 1.4, q.z), q2, SC.set(1.4, 4.2, 1.4)); }
+    else M4.compose(V.set(q.x, q.h, q.z), Qt, SC.set(cw, ch, cw)); crowns.setMatrixAt(i, M4);
+    M4.compose(V.set(q.x, q.h + (p.zone === 'kings' ? ch + 3 : 5), q.z), Qt.identity(), SC.set(15, 3.75, 1)); plates.setMatrixAt(i, M4);
+  }
+  function tweenStep(dt) {
+    if (!tw) return; tw.t += dt; const k = Math.min(1, tw.t / TW_DUR), ez = x => x * x * (3 - 2 * x), L = (a, b, f) => a + (b - a) * f;
+    placed.forEach((p, i) => { if (i >= CAP) return; const f = tw.from.get(p.t.key);
+      if (!f) { writeTower(i, p, { ...p, h: p.h * L(.05, 1, ez(k)) }); return; }   // new in the quarter: rises from its plot
+      const pos = { x: L(f.x, p.x, ez(k)), z: L(f.z, p.z, ez(k)), w: L(f.w, p.w, ez(k)) };
+      if (f.grade !== p.grade || !!f.pencil !== !!p.pencil) {   // dip, swap the grade, rise
+        if (k < .4) writeTower(i, p, { ...pos, h: L(f.h, f.h * .65, ez(k / .4)), grade: f.grade, pencil: f.pencil });
+        else writeTower(i, p, { ...pos, h: L(p.h * .65, p.h, ez((k - .4) / .6)), grade: p.grade, pencil: p.pencil });
+      } else writeTower(i, p, { ...pos, h: L(f.h, p.h, ez(k)), grade: p.grade, pencil: p.pencil }); });
+    towers.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = plates.instanceMatrix.needsUpdate = true; aInfo.needsUpdate = true;
+    if (k >= 1) { tw = null; ST.tweens = (ST.tweens || 0) + 1; }
+  }
   function apply(d) {
-    const list = MC.pickTowers(d); placed = MC.layoutTowers(list, cen, a0, R, { shape: shapeMode(location.search) });   // ?shape=classic = old relative ruler
+    const was = placed && placed.length ? new Map(placed.filter(p => !p.ptr).map(p => [p.t.key, { x: p.x, z: p.z, w: p.w, h: p.h, grade: p.grade, pencil: p.pencil }])) : null;
+    const list = MC.pickTowers(d); placed = MC.layoutTowers(list, cen, a0, R, { shape: shapeMode(location.search), prev: was });   // ?shape=classic = old relative ruler; prev = grade hysteresis
     for (const o of towerColl) { const i = c.colliders.indexOf(o); if (i >= 0) c.colliders.splice(i, 1); } towerColl = [];
     let gi = 0; glows.forEach(g => { g.w = -1; });
     // a token promoted to a full city district (window.__memesPromote) keeps its slot as a POINTER: a short plinth whose crown
     // lies flat and points at its district, so the token never stands twice
     const proBy = new Map(((window.__memesPromote && window.__memesPromote.nodes) || []).map(n => [n.key, n]));
     placed.forEach((p, i) => { if (i >= CAP) return; p.ptr = proBy.get(p.t.key) || null; if (p.ptr) { p.w = Math.min(p.w, 2.4); p.h = 5; p.grade = 'standard'; p.pencil = false; }
-      Qt.setFromAxisAngle(UP, -p.face + PI / 2); M4.compose(V.set(p.x, 0, p.z), Qt, SC.set(p.w, p.h, p.w)); towers.setMatrixAt(i, M4);
       aInfo.setXYZW(i, ZI[p.zone], (i * .618) % 1, p.t.name === 'BURN' ? 1 : 0, p.grade === 'grand' ? 2 : p.grade === 'plain' ? 0 : 1);
-      let ch = p.zone === 'kings' ? 7 + p.w * .8 : p.zone === 'grinders' ? 5 : p.zone === 'degens' ? 2.5 : 2, cw = p.zone === 'kings' ? p.w * .35 : p.zone === 'grinders' ? .25 : p.zone === 'degens' ? p.w * .72 : .9;
-      if (p.grade === 'grand') { ch *= 1.6; cw *= (p.zone === 'degens' ? .78 : 1.15) * .78; } else if (p.pencil) { cw = p.w * .7; ch = Math.max(ch, p.w * 2.2); }   // grand: taller crown on the set-back top; pencil: a sharpened tip
-      if (p.ptr) { const dx = p.ptr.x - p.x, dz = p.ptr.z - p.z, L = Math.hypot(dx, dz) || 1; const q2 = new THREE.Quaternion().setFromUnitVectors(UP, V.set(dx / L, 0, dz / L)); M4.compose(V.set(p.x, p.h + 1.4, p.z), q2, SC.set(1.4, 4.2, 1.4)); }
-      else M4.compose(V.set(p.x, p.h, p.z), Qt, SC.set(cw, ch, cw)); crowns.setMatrixAt(i, M4);
+      writeTower(i, p, p);
       crowns.setColorAt(i, new THREE.Color(p.zone === 'kings' ? 0xffc44d : p.zone === 'grinders' ? 0x6bff9a : p.zone === 'degens' ? 0xd86bff : 0xff2a20));
-      M4.compose(V.set(p.x, p.h + (p.zone === 'kings' ? ch + 3 : 5), p.z), Qt.identity(), SC.set(15, 3.75, 1)); plates.setMatrixAt(i, M4);
       const u0 = (i % 4) * CW / AW, v0 = 1 - (Math.floor(i / 4) + 1) * CH / AW; aCell.setXYZW(i, u0, v0, CW / AW, CH / AW);
       if ((p.zone === 'degens' || p.zone === 'watchline') && gi < glows.length) glows[gi++].set(p.x, p.z, p.w * 1.6 + 6, p.zone === 'degens' ? 0 : 1);
       const o = { x: p.x, z: p.z, r: p.w * .62, h: p.h, memes: true }; towerColl.push(o); c.colliders.push(o); });
     const n = Math.min(CAP, placed.length); towers.count = crowns.count = n; plates.count = Math.min(n, CELLS);
+    if (was && was.size) { tw = { t: 0, from: was }; tweenStep(0); }
     towers.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = plates.instanceMatrix.needsUpdate = true; aInfo.needsUpdate = aCell.needsUpdate = true; if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
     // cranes stand between the Grinder Yards towers; sparks fall from the crane hooks and the yard's tower tops
     craneSpots.length = 0; const gy = placed.filter(p => p.zone === 'grinders');
@@ -380,6 +401,7 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
 
   const tmpV = new THREE.Vector3(), PS = new THREE.Frustum(), PM = new THREE.Matrix4(), QS = new THREE.Sphere(new THREE.Vector3(cen.x, 50, cen.z), R + 110);
   (window.__preRender = window.__preRender || []).push((dt, t) => {
+    if (tw) tweenStep(dt);
     const far = C.position.distanceTo(tmpV.set(cen.x, 0, cen.z)) > 1300;
     PS.setFromProjectionMatrix(PM.multiplyMatrices(C.projectionMatrix, C.matrixWorldInverse));   // whole-quarter frustum cull (its meshes skip per-mesh culling)
     const inView = !far && PS.intersectsSphere(QS); grp.visible = inView && !window.__burnTowerOpen; bill.g.visible = !window.__burnTowerOpen && C.position.distanceTo(tmpV.set(bill.x, 10, bill.z)) < 900;

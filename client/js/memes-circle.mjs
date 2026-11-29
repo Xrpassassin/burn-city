@@ -260,8 +260,12 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
   function paintAtlas(list) { const g = atlas.__c.getContext('2d'); g.clearRect(0, 0, AW, AW); g.textAlign = 'center'; g.textBaseline = 'middle';
     list.forEach((p, i) => { const cx = (i % 4) * CW, cy = Math.floor(i / 4) * CH, z = MC.ZONES[p.zone]; const pad = CH * .08;
       g.fillStyle = 'rgba(8,9,14,.82)'; rrect(g, cx + pad, cy + pad, CW - pad * 2, CH - pad * 2, CH * .18); g.fill(); g.strokeStyle = hx(z.col); g.lineWidth = Math.max(1.5, CH * .05); g.stroke();
-      g.fillStyle = '#fff'; g.font = `800 ${Math.round(CH * .36)}px system-ui,sans-serif`; fitText(g, p.t.label, cx + CW / 2, cy + CH * .38, CW - CH * .5);
-      g.fillStyle = hx(z.col); g.font = `700 ${Math.round(CH * .24)}px system-ui,sans-serif`; fitText(g, p.zone === 'watchline' ? 'The Watchline' : p.ptr ? `#${p.t.rank} · ➜ its own district` : `#${p.t.rank} · α ${p.t.alpha.toFixed(1)}`, cx + CW / 2, cy + CH * .73, CW - CH * .4); });
+      // token logo (token-logos.mjs atlas, same origin so the canvas stays clean) on the left of the plate; text shifts right
+      const L = window.__tokenLogos, lk = p.t.issuer + '-' + p.t.currency, li = L && L.has(lk) ? L.index(lk) : -1, ls = CH * .64, lx = li >= 0 ? ls + pad : 0;
+      if (li >= 0) { const sx = (li % L.cols) * L.cell, sy = Math.floor(li / L.cols) * L.cell; g.save(); g.beginPath(); g.arc(cx + pad * 1.6 + ls / 2, cy + CH / 2, ls / 2, 0, PI * 2); g.clip();
+        g.fillStyle = '#05060a'; g.fillRect(cx + pad * 1.6, cy + (CH - ls) / 2, ls, ls); g.drawImage(L.img, sx, sy, L.cell, L.cell, cx + pad * 1.6, cy + (CH - ls) / 2, ls, ls); g.restore(); }
+      g.fillStyle = '#fff'; g.font = `800 ${Math.round(CH * .36)}px system-ui,sans-serif`; fitText(g, p.t.label, cx + (CW + lx) / 2, cy + CH * .38, CW - CH * .5 - lx);
+      g.fillStyle = hx(z.col); g.font = `700 ${Math.round(CH * .24)}px system-ui,sans-serif`; fitText(g, p.zone === 'watchline' ? 'The Watchline' : p.ptr ? `#${p.t.rank} · ➜ its own district` : `#${p.t.rank} · α ${p.t.alpha.toFixed(1)}`, cx + (CW + lx) / 2, cy + CH * .73, CW - CH * .4 - lx); });
     atlas.needsUpdate = true; }
   function paintPylon(d) { const g = pylonTex.__c.getContext('2d'), w = PW / 4, h = PW / 4; g.clearRect(0, 0, PW, h);
     MC.ORDER.forEach((id, i) => { const z = MC.ZONES[id], x0 = i * w; g.fillStyle = '#0b0c12'; g.fillRect(x0, 0, w, h); g.strokeStyle = hx(z.col); g.lineWidth = w * .02; g.strokeRect(x0 + w * .02, w * .02, w * .96, h * .96);
@@ -311,6 +315,7 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
     towers.instanceMatrix.needsUpdate = crowns.instanceMatrix.needsUpdate = plates.instanceMatrix.needsUpdate = true; aInfo.needsUpdate = true;
     if (k >= 1) { tw = null; ST.tweens = (ST.tweens || 0) + 1; }
   }
+  addEventListener('bc-logos', () => { try { if (placed.length) paintAtlas(placed.slice(0, CELLS)); } catch (_) {} });   // logos arrived after the first paint
   function apply(d) {
     const was = placed && placed.length ? new Map(placed.filter(p => !p.ptr).map(p => [p.t.key, { x: p.x, z: p.z, w: p.w, h: p.h, grade: p.grade, pencil: p.pencil }])) : null;
     const list = MC.pickTowers(d); placed = MC.layoutTowers(list, cen, a0, R, { shape: shapeMode(location.search), prev: was });   // ?shape=classic = old relative ruler; prev = grade hysteresis
@@ -343,10 +348,12 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
 
   // ---- interactions: inspect a tower (E / tap), read the Alpha List at the billboard; minimap + tour stop
   let card = null; const closeCard = () => { if (card) { card.remove(); card = null; } };
-  function showCard(title, rows, foot, extra) { closeCard(); card = document.createElement('div'); card.className = 'mc-card';
+  function showCard(title, rows, foot, extra, logo) { closeCard(); card = document.createElement('div'); card.className = 'mc-card';
     card.style.cssText = 'position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;width:min(92vw,380px);max-height:62vh;overflow:auto;padding:14px 16px 12px;border-radius:14px;background:rgba(10,11,16,.92);border:1px solid rgba(255,196,77,.45);color:#eee6d8;font:500 13px/1.45 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5)';
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Close'); x.style.cssText = 'position:absolute;right:8px;top:6px;min-width:44px;min-height:44px;background:none;border:0;color:#cfc8bb;font-size:24px;cursor:pointer'; x.onclick = closeCard; card.append(x);
     const h = document.createElement('div'); h.textContent = title; h.style.cssText = 'font:800 17px system-ui,sans-serif;margin:0 40px 8px 0;color:#fff'; card.append(h);
+    const lu = typeof logo === 'string' && logo.startsWith('/api/logos/t/') ? logo : null; if (lu) { const im = document.createElement('img'); im.src = lu; im.alt = ''; im.width = im.height = 40; im.decoding = 'async';
+      im.style.cssText = 'width:40px;height:40px;border-radius:50%;vertical-align:middle;margin-right:8px;background:#0b0d14'; h.prepend(im); }
     for (const [k, v, col] of rows) { const r = document.createElement('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,.06)';
       const a = document.createElement('span'); a.textContent = k; a.style.color = '#a9a296'; const b = document.createElement('span'); b.textContent = v; b.style.cssText = 'font-weight:700;text-align:right' + (col ? ';color:' + col : ''); r.append(a, b); card.append(r); }
     if (extra) card.append(extra);
@@ -361,7 +368,7 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
       go.style.cssText = 'display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:1px solid #ffc44d;background:#2a1f08;color:#ffe6a8;font:700 14px system-ui;cursor:pointer';
       go.onclick = () => { closeCard(); const a = Math.atan2(p.z - p.ptr.z, p.x - p.ptr.x), r = (p.ptr.r || 20) * .7; window.__walkTo && window.__walkTo(p.ptr.x + Math.cos(a) * r, p.ptr.z + Math.sin(a) * r, { x: p.ptr.x, z: p.ptr.z }); };
       box.append(go); extra = box; rows.unshift(['Promoted', 'full city district beside the quarter', '#ffc44d']); }
-    showCard(t.label, rows, FOOT, extra); }
+    const L = window.__tokenLogos, lk = t.issuer + '-' + t.currency; showCard(t.label, rows, FOOT, extra, L && L.has(lk) ? L.url(lk) : null); }
   function showAlpha() { const d = ST.data; if (!d) return; const L = MC.alphaList(d, 15);
     const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Take me to the Meme Circle'; go.style.cssText = 'display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:1px solid #ffc44d;background:#2a1f08;color:#ffe6a8;font:700 14px system-ui;cursor:pointer';
     go.onclick = () => { closeCard(); const e = { x: gateP.x + Math.cos(mkt) * 8, z: gateP.z + Math.sin(mkt) * 8 }; if (window.__walkTo && window.__walkTo(e.x, e.z, { x: cen.x, z: cen.z })) window.__bcToast && window.__bcToast('CIRCLE OF XRPL MEMES · Kings Row and Degen Strip on Market Street, Grinder Yards and The Watchline behind.', '#ffc44d'); };

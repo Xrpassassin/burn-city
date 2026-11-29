@@ -46,6 +46,7 @@ const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefront
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
+const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
 const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole supply (/api/amm-lock)   // Blacktide pirate region: gold doubloons + cargo trade (/api/bt/*)
 const VisitStats = require('./visit-stats').createVisitStats({ db: Pay.sdb, cityCount: () => City.count() });   // anonymous city visits + peak concurrency (/api/stats/visit, /api/stats/visitors)
@@ -160,6 +161,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, VisitStats.summary({ days }));
     }
     if (url.pathname.startsWith('/nftimg/')) { if (Nft.image(req, res, url.pathname)) return; }
+    if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
     if (url.pathname === '/api/tower/residence') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
@@ -736,5 +738,6 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefro
 Eco.start();
 AmmLock.start(Eco);
 MemesCircle.start();
+TokenLogos.start(Eco, MemesCircle);
 require('./memes-promote').start(Eco, MemesCircle);   // promoted meme districts in ECO (daily from the memes snapshot; MEMES_PROMOTE=0 kill switch)
 module.exports = { server, stats, rooms, tronRoom, tronTick, tronRound, tronFinal };

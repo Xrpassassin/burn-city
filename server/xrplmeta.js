@@ -11,13 +11,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const n = v => { const x = +v; return Number.isFinite(x) ? x : null; };
 
 // normalise to the field names the city already uses (xrpl.to's): marketcap, holders, vol24hxrp, vol7dxrp, pro24h, pro7d, exch ...
+// token logo URL XRPLMeta knows (https only), used by server/token-logos.js as the fallback after the issuer's xrp-ledger.toml
+const iconOf = j => { const m = j && j.meta || {}; const u = [m.token && m.token.icon, m.issuer && m.issuer.icon].find(x => typeof x === 'string' && /^https:\/\/[^\s]{4,300}$/.test(x)); return u || null; };
+const icons = new Map();   // "<currency>:<issuer>" -> icon url | null, filled by every successful token() call (eco + memes already make them)
 function norm(j) {
   const m = j && j.metrics; if (!m) return null;
   const c24 = (m.changes || {})['24h'] || {}, c7 = (m.changes || {})['7d'] || {};
   return { exch: n(m.price), marketcap: n(m.marketcap), holders: n(m.holders), trustlines: n(m.trustlines), supply: n(m.supply),
     vol24hxrp: n(m.volume_24h), vol7dxrp: n(m.volume_7d), takers24h: n(m.takers_24h), takers7d: n(m.takers_7d),
     pro24h: c24.price ? n(c24.price.percent) : null, pro7d: c7.price ? n(c7.price.percent) : null,
-    holders24h: c24.holders ? n(c24.holders.delta) : null, name: j.meta && j.meta.token && typeof j.meta.token.name === 'string' ? j.meta.token.name : null };
+    holders24h: c24.holders ? n(c24.holders.delta) : null, name: j.meta && j.meta.token && typeof j.meta.token.name === 'string' ? j.meta.token.name : null,
+    icon: iconOf(j) };
 }
 async function once(currency, issuer) {
   const wait = Math.max(0, last + GAP() - Date.now(), pauseUntil - Date.now()); if (wait) await sleep(wait);
@@ -27,12 +31,12 @@ async function once(currency, issuer) {
       if (r.status === 429 || r.status >= 500) { if (r.status === 429) stats.r429++; const ra = r.headers && r.headers.get ? +r.headers.get('retry-after') : NaN;
         pauseUntil = Date.now() + (Number.isFinite(ra) && ra > 0 ? ra * 1000 : 120e3); continue; }
       if (!r.ok) { stats.fail++; return null; }
-      const v = norm(await r.json()); if (v) { stats.ok++; stats.lastOk = new Date().toISOString(); } else stats.fail++; return v;
+      const v = norm(await r.json()); if (v) { icons.set(currency + ':' + issuer, v.icon); if (icons.size > 4000) icons.delete(icons.keys().next().value); stats.ok++; stats.lastOk = new Date().toISOString(); } else stats.fail++; return v;
     } catch { /* try the next host */ }
   }
   stats.fail++; return null;
 }
 // token(currency, issuer) -> normalised metrics or null (serialised across callers)
 function token(currency, issuer) { const p = chain.then(() => once(currency, issuer)); chain = p.catch(() => {}); return p; }
-module.exports = { token, norm, stats: () => ({ ...stats, paused: pauseUntil > Date.now() }), ATTRIBUTION: 'XRPLMeta (https://xrplmeta.org)',
-  _setFetch: f => { fetchImpl = f; }, _reset: () => { chain = Promise.resolve(); last = 0; pauseUntil = 0; Object.assign(stats, { calls: 0, ok: 0, fail: 0, r429: 0, lastOk: null }); } };
+module.exports = { token, norm, icon: (currency, issuer) => icons.has(currency + ':' + issuer) ? icons.get(currency + ':' + issuer) : undefined, stats: () => ({ ...stats, paused: pauseUntil > Date.now() }), ATTRIBUTION: 'XRPLMeta (https://xrplmeta.org)',
+  _setFetch: f => { fetchImpl = f; }, _reset: () => { icons.clear(); chain = Promise.resolve(); last = 0; pauseUntil = 0; Object.assign(stats, { calls: 0, ok: 0, fail: 0, r429: 0, lastOk: null }); } };

@@ -114,7 +114,7 @@ assert(/poseWalker\(walker,WP\.on\?WP\.trackPhase\(root,t,moving\?1:0\):t\*9,dow
 assert(/Number\.isFinite\(dt\)/.test(dpa),'mixer ignores NaN frame times');
 assert(!/mixamo/i.test(dpa),'no Mixamo assets');
 const hf=readFileSync(new URL('../arena/homefront.html',import.meta.url),'utf8');
-assert(/poseWalker\(yardAvatar\.userData\.walker,yardMotion\.phase,yardMotion\.amp,performance\.now\(\)\/1000,!!yardRun,yardAvatar\.userData\.groundSpeed,yardAir\)/.test(hf),'Homefront yard passes real speed, run and airborne');
+assert(/poseWalker\(yardAvatar\.userData\.walker,(?:WP\.on\?WP\.advance\(.*?\):)?yardMotion\.phase,yardMotion\.amp,performance\.now\(\)\/1000,!!yardRun,yardAvatar\.userData\.groundSpeed,yardAir\)/.test(hf),'Homefront yard passes real speed, run and airborne');
 const city=readFileSync(new URL('./city.js',import.meta.url),'utf8');
 assert(/const k=1-Math\.exp\(-ldt\*/.test(city),'remote peers smooth by time, not per frame');
 assert(/1-Math\.exp\(-dt\/\.1\)/.test(city),'remote peer speed smoothing is dt-based');

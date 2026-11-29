@@ -4,8 +4,8 @@
   "creator": "codersan",
   "license": "CC-BY-4.0",
   "sourceArchiveSha256": "f8c7d876b2386a5ad08d2fb1ca168906e3c342a31f6724f36ccb140d0d3e299a",
-  "sha256": "3b1abfcbcc79f3f24097587f94284152e053e0df9db9a5aab42b2a7ab84b0c3f",
-  "bytes": 2743104,
+  "sha256": "8a693ee935fe9f29f63fa29590f60b0150b3c8862a3521ad559169bbeb6ff4f7",
+  "bytes": 2771772,
   "triangles": 10000,
   "skins": 1,
   "materials": 1,
@@ -18,7 +18,7 @@
     "Run",
     "Jump"
   ],
-  "motionSource": "Original, deterministic local Blender-compatible quaternion gait; not Unity/StarterAssets animation",
+  "motionSource": "Original, deterministic local Blender-compatible quaternion gait; Walk/Run re-authored in-house by scripts/npc-motion/author-male-survivor.mjs (Nov 29, 2026; the previous Walk/Run are kept as Walk@classic/Run@classic); not Unity/StarterAssets animation",
   "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
   "note": "Rigged male-survivor pilot, retained fallback. Visual acceptance required before production merge."
 }

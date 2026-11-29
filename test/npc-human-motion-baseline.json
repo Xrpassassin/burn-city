@@ -1,0 +1,36 @@
+{
+ "note": "original (origin/main e6b97ae9) non-animation hash + replaced clip hashes of the GLBs re-authored by scripts/npc-motion (npc-human-motion.test.mjs)",
+ "files": {
+  "client/arena/assets/zombies/zombie-ash.glb": {
+   "masked": "322984ef01210ddd4e0056dd34315bd028f523dd6d2ae345c4e3d06c7cb24d95",
+   "clips": {
+    "Walk": "8f8545c029b91a31e23fe1a387ccd7f415abac98302c88e778dab62e01560196",
+    "Idle": "4605e22a42d2280e05fb575576560c5e2d672ed3351bb4c8c1ef1b3a2dd39f0b",
+    "Idle_Attack": "4a33fd85f18be5b73f3d149a71a12c3e21a6f7d35e9bcacd4cc35e85dcd8ab7b"
+   }
+  },
+  "client/arena/assets/zombies/zombie-frost.glb": {
+   "masked": "295cd3fe2f46e8cefe8432859ea2b13c44aa68604b6609d68b562a7d6c380b0b",
+   "clips": {
+    "Walk": "8f8545c029b91a31e23fe1a387ccd7f415abac98302c88e778dab62e01560196",
+    "Idle": "4605e22a42d2280e05fb575576560c5e2d672ed3351bb4c8c1ef1b3a2dd39f0b",
+    "Idle_Attack": "4a33fd85f18be5b73f3d149a71a12c3e21a6f7d35e9bcacd4cc35e85dcd8ab7b"
+   }
+  },
+  "client/arena/assets/zombies/zombie-rust.glb": {
+   "masked": "423b4d42256fa3f9a943e2f5758c5c4145591638a21d0777b4062aa9b20494dd",
+   "clips": {
+    "Walk": "8f8545c029b91a31e23fe1a387ccd7f415abac98302c88e778dab62e01560196",
+    "Idle": "4605e22a42d2280e05fb575576560c5e2d672ed3351bb4c8c1ef1b3a2dd39f0b",
+    "Idle_Attack": "4a33fd85f18be5b73f3d149a71a12c3e21a6f7d35e9bcacd4cc35e85dcd8ab7b"
+   }
+  },
+  "client/arena/assets/community/homefront-male-survivor.glb": {
+   "masked": "fa8fbe391c2757b785de9fa0e9f91f46b675e011bdea0442d399b5f7a3d521ba",
+   "clips": {
+    "Walk": "3a1fc1ca30aff9dfa25c0d685607ac956f6e333406000d5f40fbd06d31943877",
+    "Run": "d8271f1c7225c5bbeee0ce69c06405646dbdc3298c7124f28cd26d4a2f5c22a3"
+   }
+  }
+ }
+}

@@ -1,7 +1,7 @@
 {
  "note": "sha256 of every NPC/prop model file under client/ on origin/main before the Nov 29, 2026 NPC walk work (npc-model-integrity.test.mjs)",
  "files": {
-  "client/arena/assets/community/homefront-male-survivor.glb": "3b1abfcbcc79f3f24097587f94284152e053e0df9db9a5aab42b2a7ab84b0c3f",
+  "client/arena/assets/community/homefront-male-survivor.glb": "8a693ee935fe9f29f63fa29590f60b0150b3c8862a3521ad559169bbeb6ff4f7",
   "client/arena/assets/community/homefront-street-props.glb": "30b97656624cb6596495b7aa343f87c42c01124717cdb0975fdde0fcf7edf332",
   "client/arena/assets/cosmo/kenney-barrel.glb": "8a95781be23b35ebb39ad90278affc03140c75d4d055027e98be0313de084451",
   "client/arena/assets/cosmo/kenney-craft_cargoA.glb": "b9676e838c605699e164c4c1779262bf47db1562a1504ceb29764828cbaa80c2",
@@ -59,10 +59,10 @@
   "client/arena/assets/homefront/zombie.glb": "18c6a781ae5e3ce84247e358f5ea3b3d81725bfa6ee900e5019f05d93527760a",
   "client/arena/assets/zombies/quaternius-zombie.glb": "18c6a781ae5e3ce84247e358f5ea3b3d81725bfa6ee900e5019f05d93527760a",
   "client/arena/assets/zombies/zombie-aiden.glb": "bed36651349bf5bfe62a456c7c1a7d9d947ab33aad251105342a536f5dfce2b8",
-  "client/arena/assets/zombies/zombie-ash.glb": "01da79c61d173d3ab7bb0c9b78e90f21f249e153f1cc4e9a37a0ef1cd026e890",
-  "client/arena/assets/zombies/zombie-frost.glb": "3e098b94af9ae480acb65383f583a5bf6e7b71118d99c0bd1ade87424cf8373c",
+  "client/arena/assets/zombies/zombie-ash.glb": "233026395faa3c8e155def977471639b4467e3404a86c14e643aa07cac4c23a8",
+  "client/arena/assets/zombies/zombie-frost.glb": "2f610bdd29949ac1bcff3f4108a0dc0b14d81df9881295618bbbb09bcd67f9d8",
   "client/arena/assets/zombies/zombie-hazmat.glb": "225d72918865ec13eb7f28fea577245299df4b551d8faf47e0369c98112afcff",
-  "client/arena/assets/zombies/zombie-rust.glb": "09195e304ac98fc310f34f50e2b24d0eb46b51fbd9a670c43baea74a3d1372f8",
+  "client/arena/assets/zombies/zombie-rust.glb": "fb01f8d4ee28195d5fbfd4e40367bcc68d622d1e3875152ed14d4837b1e862c1",
   "client/arena/assets/zombies/zombie-thin.glb": "dcfdc559f24c221994c2bcb259edc8a20d2f3cd53bedb10a2263695d0522d499",
   "client/assets/bar/blackbeard-lo.bin": "f2c1949b557c31a19ab2af1b7cf8d66f71dd40afc45dd3381c790aea203640e4",
   "client/assets/bar/blackbeard-lo.gltf": "1a6fb08fe5d87259c2c8e55c1faae7a5a8be2bcfc8e12f1e30d705582f6f34b4",

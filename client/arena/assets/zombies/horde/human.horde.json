@@ -1,0 +1,94 @@
+{
+ "id": "human",
+ "source": "zombie-aiden.glb",
+ "bake": "scripts/arena-horde/bake-horde.mjs (Nov 2026)",
+ "targetHeight": 1.72,
+ "sourceTris": 19508,
+ "clips": {
+  "idle": {
+   "clip": "Idle",
+   "row": 0,
+   "frames": 12,
+   "loop": true,
+   "duration": 2.16,
+   "speed": 0,
+   "loopClose": 0,
+   "floorSnapMax": 0
+  },
+  "walk": {
+   "clip": "Walk1",
+   "row": 12,
+   "frames": 20,
+   "loop": true,
+   "duration": 2.16,
+   "speed": 0.3204,
+   "loopClose": 0.0246,
+   "floorSnapMax": 0.0433
+  },
+  "attack": {
+   "clip": "Attack1.001",
+   "row": 32,
+   "frames": 14,
+   "loop": true,
+   "duration": 2.16,
+   "speed": 0,
+   "loopClose": 0.0165,
+   "floorSnapMax": 0
+  }
+ },
+ "lods": {
+  "hi": {
+   "verts": 3070,
+   "tris": 4997,
+   "indices": 14991,
+   "uvOffset": 0,
+   "idxOffset": 24560,
+   "posOffset": 54544,
+   "nrmOffset": 901864,
+   "bytes": 1325524,
+   "min": [
+    -0.41113,
+    0,
+    -0.51483
+   ],
+   "size": [
+    1.05424,
+    1.80889,
+    1.10371
+   ],
+   "atlas": {
+    "file": "human.hi.webp",
+    "width": 1536,
+    "height": 1024,
+    "bytes": 130768
+   }
+  },
+  "lo": {
+   "verts": 989,
+   "tris": 1399,
+   "indices": 4197,
+   "uvOffset": 0,
+   "idxOffset": 7912,
+   "posOffset": 16308,
+   "nrmOffset": 289272,
+   "bytes": 425754,
+   "min": [
+    -0.40803,
+    0,
+    -0.51483
+   ],
+   "size": [
+    1.05114,
+    1.80214,
+    1.10371
+   ],
+   "atlas": {
+    "file": "human.lo.webp",
+    "width": 768,
+    "height": 512,
+    "bytes": 40548
+   }
+  }
+ },
+ "frames": 46
+}

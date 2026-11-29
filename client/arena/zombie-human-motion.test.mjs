@@ -44,8 +44,42 @@ const { idleBones, idleOffsets, applyIdleLife } = await import('./zombie-idle-li
   pilot.clear();
 }
 // static guard for renderer files that are not exercised above (e.g. code paths behind flags)
-for (const f of ['./zombie-gait.mjs', './zombie-instanced-lod.mjs', './zombie-model-pilot.mjs', './zombie-idle-life.mjs'])
-  assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /\bz\.[A-Za-z_]\w*\s*(=(?!=)|\+=|-=|\*=|\+\+|--)/, f + ' writes a zombie snapshot field');
+const WRITES = /\bz\.[A-Za-z_]\w*\s*(=(?!=)|\+=|-=|\*=|\+\+|--)/;
+for (const f of ['./zombie-gait.mjs', './zombie-instanced-lod.mjs', './zombie-model-pilot.mjs', './zombie-idle-life.mjs', './zombie-horde.mjs'])
+  assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), WRITES, f + ' writes a zombie snapshot field');
+// real-zombie horde (Nov 29, 2026): fx.js hordeZ only READS the display copy; the siege horde only reads members
+{ const fx = readFileSync(new URL('./fx.js', import.meta.url), 'utf8'), body = fx.slice(fx.indexOf('function hordeZ('), fx.indexOf('  let t = 0;\n  return {\n    zs,'));
+  assert.ok(body.length > 500, 'hordeZ found'); assert.doesNotMatch(body, WRITES, 'hordeZ writes a zombie field');
+  const sg = readFileSync(new URL('./homefront-siege.mjs', import.meta.url), 'utf8'), up = sg.slice(sg.indexOf('function updateHorde('), sg.indexOf('  function update(dt) {'));
+  assert.ok(up.length > 300, 'updateHorde found'); assert.doesNotMatch(up, /\b(m|snap)\.[A-Za-z_]\w*\s*(=(?!=)|\+=|-=|\*=|\+\+|--)/, 'siege horde writes a member / snapshot field'); }
+
+// ---- 4) RUNTIME, real-zombie horde: the whole Arena renderer (fx.js createZombieRenderer, low tier = every zombie is a
+//      horde body) driven for 240 frames with DEEP-FROZEN server snapshots, including hits, a burn, a charge and deaths.
+//      Any write throws; the snapshots are compared before / after; every horde body sits exactly on its snapshot x/z.
+{
+  const ctx2d = new Proxy({}, { get: (o, k) => k === 'createRadialGradient' || k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 1 }) : typeof k === 'string' && /^(fill|stroke|font|globalCompositeOperation|lineWidth|textAlign)/.test(k) && !/(Rect|Text)$/.test(k) && k !== 'fill' && k !== 'stroke' ? '' : () => {}, set: () => true });
+  const doc = globalThis.document, mk = doc.createElement;
+  doc.createElement = t => t === 'canvas' ? { width: 1, height: 1, style: {}, getContext: () => ctx2d } : mk(t);
+  const { createZombieRenderer } = await import('./fx.js');
+  const scene = new THREE.Scene(); console.warn = (...a) => process.env.HDBG && _w(...a); const R = createZombieRenderer(scene, { low: true });
+  for (let k = 0; k < 400 && !R.horde; k++) await new Promise(r => setTimeout(r, 25));
+  assert.ok(R.horde, 'horde loaded in node'); assert.equal(R.horde.lod, 'lo');
+  const freeze = o => { Object.values(o).forEach(v => v && typeof v === 'object' && freeze(v)); return Object.freeze(o); };
+  const me = freeze({ x: 0, z: 0 }); let t = 0, onSpot = 0;
+  for (let f = 0; f < 240; f++) {
+    t += 1 / 60;
+    const zs = Array.from({ length: 40 - (f > 150 ? 6 : 0) }, (_, i) => freeze({ id: i, ty: i % 10, v: 1, x: Math.cos(i) * (4 + i) + (i % 3 ? t * .9 : 0), y: 0, z: Math.sin(i) * (4 + i), yaw: i * .3, speed: i % 3 ? .9 : 0, ch: i % 9 === 0 ? 1 : 0, cr: i % 13 === 5 ? 1 : 0, burn: i === 7 ? 1 : 0, preparing: i === 8, stagger: i === 4 ? .2 : 0, hpFrac: .5 }));
+    const before = JSON.stringify(zs);
+    if (f === 60) R.zhit({ id: 3 }); if (f === 100) R.armorBreak({ id: 2 }); if (f === 140) R.zdie({ id: 5, ty: 5 });
+    R.update(1 / 60, zs, me);
+    assert.equal(JSON.stringify(zs), before, 'snapshot untouched');
+    if (f === 120) { const m4 = new THREE.Matrix4(), v = new THREE.Vector3();   // instance matrices are float32: 1e-4 m
+      for (const o of scene.children) if (/^zombie-horde-/.test(o.name)) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); v.setFromMatrixPosition(m4); assert.ok(zs.some(z => Math.abs(z.x - v.x) < 1e-4 && Math.abs(z.z - v.z) < 1e-4), 'horde body on its snapshot position'); onSpot++; } }
+  }
+  assert.equal(onSpot, 40, 'every zombie drawn by the horde at its hitbox position');
+  assert.ok(R.horde.draws <= 3, 'one draw per model type');
+  R.clear(); doc.createElement = mk;
+}
 
 // ---- 2) thin walks with walk2 (real foot lift), classic keeps walk
 const load = f => { const b = readFileSync(new URL('./assets/zombies/' + f, import.meta.url)); return new Promise((res, rej) => new GLTFLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), new URL('./assets/zombies/', import.meta.url).href, res, rej)); };
@@ -73,4 +107,4 @@ const pilot = readFileSync(new URL('./zombie-model-pilot.mjs', import.meta.url),
 assert.match(pilot, /if \(ZG\.on && model\.definition\.idleLife\) item\.life = idleBones\(visual\);/, 'idle life only with the gait pass on (?gait=classic: off)');
 assert.match(pilot, /zombieClipAliases\(definition,gltf\.animations\.map\(x=>x\.name\),!ZG\.on\)/, 'classic aliases with ?gait=classic');
 console.warn = _w; console.error = _e;
-console.log('zombie human motion: renderers never write the (frozen) snapshots over 240 frames, rigs on the snapshot position, thin walk2 lifts the feet, human idle breathes (bounded, own phase)');
+console.log('zombie human motion: renderers (pilot + the real-zombie horde through fx.js) never write the (frozen) snapshots over 240 frames, rigs on the snapshot position, thin walk2 lifts the feet, human idle breathes (bounded, own phase)');

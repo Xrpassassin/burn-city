@@ -303,7 +303,7 @@ function boot(host) {
   let autoFireTimer = null;
   // Keep server-owned infected actors between snapshots so movement is presented smoothly.
   const combatActors = new Map();
-  const infectedRenderer = createZombieRenderer(scene, { low: coarsePointer, deathOnRemoval: false, scale: 1.25 });
+  const infectedRenderer = createZombieRenderer(scene, { low: coarsePointer, deathOnRemoval: false, scale: 1.25, renderer, camera });
   // Interpolate explorer positions between authoritative world snapshots.
   const explorerPositions = new Map();
   let weaponSwingUntil = 0;

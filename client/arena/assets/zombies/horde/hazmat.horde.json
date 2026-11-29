@@ -1,0 +1,94 @@
+{
+ "id": "hazmat",
+ "source": "zombie-hazmat.glb",
+ "bake": "scripts/arena-horde/bake-horde.mjs (Nov 2026)",
+ "targetHeight": 1.72,
+ "sourceTris": 15521,
+ "clips": {
+  "idle": {
+   "clip": "Zombie_Idle",
+   "row": 0,
+   "frames": 14,
+   "loop": true,
+   "duration": 5.5417,
+   "speed": 0,
+   "loopClose": 0,
+   "floorSnapMax": 0.0028
+  },
+  "walk": {
+   "clip": "Zombie_Walk_Root",
+   "row": 14,
+   "frames": 20,
+   "loop": true,
+   "duration": 2.625,
+   "speed": 0.176,
+   "loopClose": 0.0001,
+   "floorSnapMax": 0.0511
+  },
+  "attack": {
+   "clip": "Zombie_Skill",
+   "row": 34,
+   "frames": 16,
+   "loop": true,
+   "duration": 3.5417,
+   "speed": 0,
+   "loopClose": 0.0008,
+   "floorSnapMax": 0.0405
+  }
+ },
+ "lods": {
+  "hi": {
+   "verts": 3346,
+   "tris": 4999,
+   "indices": 14997,
+   "uvOffset": 0,
+   "idxOffset": 26768,
+   "posOffset": 56764,
+   "nrmOffset": 1060564,
+   "bytes": 1562464,
+   "min": [
+    -0.77111,
+    0,
+    -0.82947
+   ],
+   "size": [
+    1.46188,
+    1.96655,
+    1.56148
+   ],
+   "atlas": {
+    "file": "hazmat.hi.webp",
+    "width": 1024,
+    "height": 512,
+    "bytes": 58366
+   }
+  },
+  "lo": {
+   "verts": 1158,
+   "tris": 1400,
+   "indices": 4200,
+   "uvOffset": 0,
+   "idxOffset": 9264,
+   "posOffset": 17664,
+   "nrmOffset": 365064,
+   "bytes": 538764,
+   "min": [
+    -0.77111,
+    0,
+    -0.82947
+   ],
+   "size": [
+    1.46144,
+    1.95659,
+    1.55865
+   ],
+   "atlas": {
+    "file": "hazmat.lo.webp",
+    "width": 512,
+    "height": 256,
+    "bytes": 21204
+   }
+  }
+ },
+ "frames": 50
+}

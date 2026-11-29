@@ -7,9 +7,10 @@ import * as SkeletonUtils from '../vendor/three/examples/jsm/utils/SkeletonUtils
 import {stableZombieHash} from './zombie-model-selection.mjs';
 import {zombieHumanShape} from './zombie-arena-appearance.mjs';
 import {zombieVisualModelId} from './zombie-sketchfab-cast.mjs';
+import * as ZG from './zombie-gait.mjs';
 
 const v=new THREE.Vector3(),pos=new THREE.Vector3(),quat=new THREE.Quaternion(),
-      size=new THREE.Vector3(),mat=new THREE.Matrix4(),UP=new THREE.Vector3(0,1,0);
+      size=new THREE.Vector3(),mat=new THREE.Matrix4(),UP=new THREE.Vector3(0,1,0),eul=new THREE.Euler(0,0,0,'YXZ');
 
 /** Returns geometry with *current skinned pose baked* into static vertices.
  * The glTF skinning matrices are computed once, never each frame.
@@ -57,8 +58,10 @@ export function createZombieInstancedLOD(scene,models,{capacity=48}={}){
  }
  const result=new Set();
  const counters=new Map();
+ let lastElapsed=null;
  return {
   update(zombies,animatedIds,elapsed=0){
+   const dt=lastElapsed===null?0:Math.max(0,Math.min(.1,elapsed-lastElapsed));lastElapsed=elapsed;
    result.clear();counters.clear();
    for(const [key,group]of byId){counters.set(key,0);for(const part of group.meshes)part.count=0;}
    for(const z of zombies){
@@ -71,14 +74,22 @@ export function createZombieInstancedLOD(scene,models,{capacity=48}={}){
     const scale=group.model.scale*zombieHumanShape(z.ty)*(Number.isFinite(z.v)?z.v:1);
     if(!Number.isFinite(scale)||scale<=0)continue;
     const wobble=.025*Math.sin(elapsed*2.7+(stableZombieHash(z.id)%400)*.01);
+    if(ZG.on){
+     // ?gait: distance-driven bob / weight shift / lean in the instance matrix (zombie-gait.mjs farGait)
+     const g=ZG.farGait(z,dt,scale,z.ty===1||z.ty===4||z.ty===6);
+     pos.set(z.x||0,(z.y||0)+g.bob,z.z||0);
+     quat.setFromEuler(eul.set(g.pitch,(z.yaw||0)+wobble,g.roll));
+    }else{
     pos.set(z.x||0,z.y||0,z.z||0);
     quat.setFromAxisAngle(UP,(z.yaw||0)+wobble);
+    }
     size.setScalar(scale);
     mat.compose(pos,quat,size);
     for(const part of group.meshes)part.setMatrixAt(index,mat);
     counters.set(group.model.id,index+1);
     result.add(z.id);
    }
+   if(ZG.on)ZG.farSweep();
    for(const [key,group]of byId){
     const count=counters.get(key)||0;
     for(const part of group.meshes){part.count=count;part.instanceMatrix.needsUpdate=count>0;}

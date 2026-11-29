@@ -11,6 +11,8 @@ import {enabledZombieSpecials,zombieSpecialModelForType,zombieSpecialClipAliases
 import {createZombieOriginalFallback} from './zombies-original-body-horror.mjs';
 import {createZombieInstancedLOD} from './zombie-instanced-lod.mjs';
 import {zombieShadowMetrics,infectedShadowPixels} from './zombie-contact-shadow.mjs';
+import * as ZG from './zombie-gait.mjs';
+import { clipSpeed } from './clip-ground-speed.mjs';
 
 const MAX_MODELS = 8;
 const MAX_MODEL_DISTANCE = 28;
@@ -138,6 +140,8 @@ export async function createZombieModelPilot(scene, options = {}) {
     if (!clip || (item.clipName === clip.name && !oneShot)) return;
     const next = item.mixer.clipAction(clip);
     next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1);
+    // ?gait: a loop picks up the cycle where the last loop was (or this zombie's own phase), never frame 0 for everyone
+    if (ZG.on && !oneShot) next.time = ZG.loopStartTime(item.action, clip, item.id);
     if (oneShot) {
       next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
@@ -150,6 +154,14 @@ export async function createZombieModelPilot(scene, options = {}) {
     item.action?.fadeOut(0.12);
     item.action = next;
     item.clipName = clip.name;
+  }
+
+  // ground speed of a clip on this zombie (metres/s at its scale), measured once per clip on a spare unit-scale copy
+  // of the model (never on the live rig); crawls read no feet, so they keep the old assumed stride
+  function clipGround(item, clip) {
+    if (/crawl/i.test(clip.name)) return 0;
+    const probe = item.model.gaitProbe || (item.model.gaitProbe = SkeletonUtils.clone(item.model.gltf.scene));
+    return clipSpeed(THREE, probe, clip) * item.group.scale.x;
   }
 
   function createInstance(z) {
@@ -188,7 +200,7 @@ export async function createZombieModelPilot(scene, options = {}) {
     }
     scene.add(group);
     const mixer = new THREE.AnimationMixer(visual);
-    const item = { group, visual, mixer, model, adornment, action: null, clipName: '', reactionUntil: 0, deadUntil: 0, proceduralDeath:false, proceduralHit:false, visualYaw:z.yaw||0 };
+    const item = { id: z.id, v: 0, group, visual, mixer, model, adornment, action: null, clipName: '', reactionUntil: 0, deadUntil: 0, proceduralDeath:false, proceduralHit:false, visualYaw:z.yaw||0 };
     setAnimation(item, animationFor(z, model.clips, true));
     return item;
   }
@@ -224,11 +236,13 @@ export async function createZombieModelPilot(scene, options = {}) {
         const hasSpeed = Number.isFinite(z.speed);
         const moving = hasSpeed ? z.speed > 0.15
           : Math.hypot(z.x - item.group.position.x, z.z - item.group.position.z) > 0.012;
+        if (ZG.on && dt > 0) { const step = Math.hypot(z.x - item.group.position.x, z.z - item.group.position.z); item.v += ((step < 3 ? step / dt : 0) - item.v) * Math.min(1, dt * 8); }
         item.group.position.set(z.x, z.y || 0, z.z);
         item.shadowType=z.ty;
         item.shadowVariant=z.v;
         item.shadowCrawling=!!z.cr||z.ty===5;
-        item.group.rotation.set(0,z.yaw||0,0);
+        item.visualYaw = ZG.on ? ZG.easeYaw(item.visualYaw, z.yaw || 0, Math.min(.05, Math.max(0, dt)), 9, 14) : (z.yaw || 0);
+        item.group.rotation.set(0,item.visualYaw,0);
         if(item.proceduralDeath&&item.deadUntil>now){
           const u=1-Math.min(1,(item.deadUntil-now)/850);
           item.visual.rotation.x=-1.32*(u*u*(3-2*u));
@@ -246,7 +260,11 @@ export async function createZombieModelPilot(scene, options = {}) {
         }
         item.reactionUntil = 0;
         setAnimation(item, animationFor(z, item.model.clips, moving));
-        if (hasSpeed && item.action) {
+        if (ZG.on && item.action) {
+          const locomotion = moving && !z.ch, running = z.ty === 1 || z.ty === 4 || z.ty === 6;
+          item.action.setEffectiveTimeScale(locomotion
+            ? ZG.walkRate(hasSpeed ? z.speed : item.v, clipGround(item, item.action.getClip()), item.id, running) : 1);
+        } else if (hasSpeed && item.action) {
           const locomotion = moving && !z.ch;
           const running = z.ty === 1 || z.ty === 4 || z.ty === 6;
           item.action.setEffectiveTimeScale(locomotion

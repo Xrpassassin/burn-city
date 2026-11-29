@@ -8,10 +8,12 @@
 // Models (CC BY 4.0, credited in city-credits.html): "Pirate Crew" by RYStudio, "3d model inspired of Blackbeard" by FrandProductions.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { lipsLocal, faceLocal, armSkip, orientMug, fitMug, solveSip, TIP, BLACKBEARD_SIP } from './ember-bar-sip.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const BAR3D = Q.get('bar3d') !== '0';
 const PAY_UI = Q.get('barpay') !== '0';
+const SIP_FIX = Q.get('gait') !== 'classic';   // ?gait=classic: the old fixed-angle sip with the mug glued along the fingers
 const ASSET = new URL('../assets/bar/', import.meta.url);
 const DRINK_COLORS = { 'cinder-tea': 0xc9762a, 'ember-fizz': 0xff5a2a, 'blackglass-tonic': 0x3a2350 };
 const DRINKS = [
@@ -135,6 +137,27 @@ function seat(r, sway) {   // Blackbeard on the stool: thighs forward, shins dow
   bend(r, 'spine', AZ, sway * .5); bend(r, 'chest', AX, .12 + Math.abs(sway) * .3);
 }
 function handMug() { if (beard && beardMug) { beardMug.position.set(0, 0, 0); beardMug.rotation.set(0, 0, 0); const h = beard.bones.handR; if (h) { h.add(beardMug); beardMug.scale.setScalar(1 / (h.getWorldScale(new THREE.Vector3()).x || 1)); beardMug.position.set(0, .06, .04); } beard.hasMug = !!h; } }
+// Blackbeard's sip (ember-bar-sip.mjs): the arm pose that brings the mug's rim to his lips is solved once per rig; the mug
+// keeps its hand as parent but is held upright and tips toward his lips, and a guard keeps it in front of his mouth.
+const _f = new THREE.Vector3(), _s = new THREE.Vector3(), _rq = new THREE.Quaternion();
+function sipFrame(r) { r.root.getWorldQuaternion(_rq); _f.set(0, 0, 1).applyQuaternion(_rq).setY(0).normalize(); _s.set(1, 0, 0).applyQuaternion(_rq).setY(0).normalize(); }
+function sipArm(r, s, k) { bend(r, 'upperarm.R', AX, s.ux * k); bend(r, 'upperarm.R', AZ, s.uz * k); bend(r, 'forearm.R', AX, -.7 + (s.fx + .7) * k); bend(r, 'head', AX, -.25 * k); }
+function sipPose(r, k, sway) {
+  if (!beardMug || beardMug.parent !== r.bones.handR) return;
+  sipFrame(r);
+  if (!r.sip) {   // once: lips in head space (seated, arm down), then the top-of-sip pose
+    let sk = null; r.root.traverse(o => { if (o.isSkinnedMesh && !sk) sk = o; });
+    r.root.updateMatrixWorld(true); const lips = sk ? lipsLocal(THREE, sk, r.bones.head, _f, _s) : new THREE.Vector3(0, -.07, .1);
+    const base = r.bones.handR && beardMug.position.clone(), saved = Object.values(r.bones).map(b => [b, b.quaternion.clone()]);
+    r.sip = solveSip(THREE, { start: BLACKBEARD_SIP, mug: beardMug, head: r.bones.head, lips, fwd: _f, apply: p => { for (const [b, q] of saved) b.quaternion.copy(q); beardMug.position.copy(base); sipArm(r, p, 1); r.root.updateMatrixWorld(true); orientMug(THREE, beardMug, _f, _s, TIP); } });
+    r.sip.lips = lips; r.sip.base = base; r.sip.face = sk ? faceLocal(THREE, sk, r.bones.head, lips, armSkip(sk, [r.bones.upperarmR, r.bones.forearmR, r.bones.handR])) : [];
+    for (const [b, q] of saved) b.quaternion.copy(q);
+  }
+  beardMug.position.copy(r.sip.base);
+  sipArm(r, r.sip, k); r.root.updateMatrixWorld(true);
+  orientMug(THREE, beardMug, _f, _s, TIP * k * k);
+  r.sip.push = fitMug(THREE, beardMug, r.bones.head.localToWorld(r.sip.lips.clone()), _f, k, r.sip.face.map(p => r.bones.head.localToWorld(p.clone())));
+}
 function slideMugToBeard() {   // the bartender brings him his mug: she lifts it at the service spot and slides it down the counter
   slideMug = { t: 0, from: new THREE.Vector3(-15.05, G.counterTop, 13.5), to: beardMug.position.clone() };
   beardMug.position.copy(slideMug.from);
@@ -197,9 +220,10 @@ export function frame(dt, t, P) {
     if (beard.hasMug) {   // sip: lift the mug, tip it, set it back down; one sip every ~9 s, getting looser each time
       if (beard.phase === 'wait' && beard.next <= 0) { beard.phase = 'sip'; beard.st = 0; }
       if (beard.phase === 'sip') { beard.st += dt; const u = Math.min(1, beard.st / 2.4), k = Math.sin(u * Math.PI);
-        bend(beard, 'upperarm.R', AX, -1.0 * k); bend(beard, 'forearm.R', AX, -1.5 * k); bend(beard, 'head', AX, -.25 * k);
+        if (SIP_FIX) sipPose(beard, k * k * (3 - 2 * k), sway);
+        else { bend(beard, 'upperarm.R', AX, -1.0 * k); bend(beard, 'forearm.R', AX, -1.5 * k); bend(beard, 'head', AX, -.25 * k); }
         if (u >= 1) { beard.phase = 'wait'; beard.next = 8 + Math.random() * 4; beard.sips = Math.min(6, beard.sips + 1); } }
-      else bend(beard, 'forearm.R', AX, -.7);
+      else if (SIP_FIX) sipPose(beard, 0, sway); else bend(beard, 'forearm.R', AX, -.7);
     }
     // banter: look at a passing player and mutter a line, with a cooldown and rotation (never the same line back to back)
     beard.root.getWorldPosition(_p); const d = Math.hypot(P.pos.x - _p.x, P.pos.z - _p.z), sameFloor = Math.abs(P.pos.y - X.MEZZ) < 2;

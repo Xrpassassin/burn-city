@@ -2,10 +2,12 @@
 // drive real streets with lights flashing, crews that step out at the scene, crimes (more frequent in districts
 // whose market is red), fires lit by large sells on the live XRPL feed, ambulance calls, street shows and
 // fireworks over strongly green districts. All client-side visuals; nothing is sent to the server.
+import { makeGait, stepGait } from './npc-gait.mjs';
 import * as THREE from 'three';
 import { notify } from './notify-lane.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+const GAIT_ON = new URLSearchParams(location.search).get('gait') !== 'classic';   // ?gait=classic: the old slide + constant bob
 const EV = window.__cityEvents = { active: [], log: [], trigger: null, yieldAt: () => false, threat: 0, setThreat: null };   // threat: AEGIS level 0 NORMAL / 1 ELEVATED / 2 CRITICAL (aegis.js); 0 = the city as it always was
 const Q = new URLSearchParams(location.search);
 const RATE = +(Q.get('eventrate') || 1);   // test hook: ?eventrate=10 makes incidents more frequent
@@ -261,7 +263,14 @@ function build() {
     const flash = Math.floor(t * 6) % 2;
     for (const v of vehicles) { drive(v, dt); if (v.siren) { v.lb.visible = !!flash; v.lr.visible = !flash; } }
     // people walk to their targets
-    for (const p of people) { if (!p.tgt) continue; const dx = p.tgt.x - p.m.position.x, dz = p.tgt.z - p.m.position.z, d = Math.hypot(dx, dz); if (d > .08) { const s = Math.min(d, p.sp * dt); p.m.position.x += dx / d * s; p.m.position.z += dz / d * s; p.m.rotation.y = Math.atan2(dx, dz); p.m.position.y = Math.abs(Math.sin(t * 9 + p.ph)) * .05; } else { p.tgt = null; p.m.position.y = 0; if (p.done) p.done(); } }
+    if (!GAIT_ON) for (const p of people) { if (!p.tgt) continue; const dx = p.tgt.x - p.m.position.x, dz = p.tgt.z - p.m.position.z, d = Math.hypot(dx, dz); if (d > .08) { const s = Math.min(d, p.sp * dt); p.m.position.x += dx / d * s; p.m.position.z += dz / d * s; p.m.rotation.y = Math.atan2(dx, dz); p.m.position.y = Math.abs(Math.sin(t * 9 + p.ph)) * .05; } else { p.tgt = null; p.m.position.y = 0; if (p.done) p.done(); } }
+    else for (const p of people) {   // npc-gait.mjs: eased speed, turn rate, footfall bob + roll from distance walked, idle sway
+      const q = p.m.position, g = p.g || (p.g = makeGait(p.ph / 6.283)), to = p.tgt || q;
+      if (!p.tgt) g.yaw = p.m.rotation.y;   // standing: other code (suspect, performer) owns the facing
+      const r = stepGait(g, q.x, q.z, to.x, to.z, p.sp, dt);
+      q.x = r.x; q.z = r.z; q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
+      if (p.tgt && r.arrived) { p.tgt = null; if (p.done) p.done(); }
+    }
     // incidents
     for (let i = EV.active.length - 1; i >= 0; i--) {
       const a = EV.active[i]; a.t += dt;

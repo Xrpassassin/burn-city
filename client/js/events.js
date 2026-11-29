@@ -3,6 +3,7 @@
 // whose market is red), fires lit by large sells on the live XRPL feed, ambulance calls, street shows and
 // fireworks over strongly green districts. All client-side visuals; nothing is sent to the server.
 import { makeGait, stepGait } from './npc-gait.mjs';
+import { buildPerson, poseAt, partMatrices, footDrop, applyPose } from './npc-limbs.mjs';
 import * as THREE from 'three';
 import { notify } from './notify-lane.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -64,6 +65,7 @@ const MODELS = {
   ambulance: () => merge([box(2.1, 1.0, 1.8, 0, 1.0, 2.2, 0xf4f4f2), box(2.0, .6, 1.4, 0, 1.75, 2.3, 0x10141c), box(2.2, 2.3, 3.8, 0, 1.45, -.6, 0xf4f4f2), box(2.22, .3, 3.82, 0, 1.1, -.6, 0xd8241a), box(2.22, .3, 1.82, 0, 1.1, 2.2, 0xd8241a), ...wheels([-1, 1], [2.1, -1.6], .42)]),
 };
 const LIGHTBAR = { police: [.95, 1.42, -.2, 1.3], fire: [1.0, 3.25, 3.4, 2.1], ambulance: [.9, 2.65, 1.1, 1.8] };
+const PCOL = { cop: [0x1a2a4a, 0x10182a, 0x1a2a4a, 0x0c0e14], fire: [0xc8a24a, 0x2a2a2a, 0xffd23a, 0x14100a], medic: [0x2a6ad8, 0x1a2a4a, 0xf4f4f2, 0x14161a], suspect: [0x3a3a3a, 0x202020, 0x202020, 0x101010], fan: [0xe0a030, 0x22252b, 0x22252b, 0x16181e] };
 function person(kind) {
   const P = { cop: [0x1a2a4a, 0x10182a, 0x1a2a4a, 0x0c0e14], fire: [0xc8a24a, 0x2a2a2a, 0xffd23a, 0x14100a], medic: [0x2a6ad8, 0x1a2a4a, 0xf4f4f2, 0x14161a], suspect: [0x3a3a3a, 0x202020, 0x202020, 0x101010], fan: [0xe0a030, 0x22252b, 0x22252b, 0x16181e] }[kind];
   return merge([colored(new THREE.CapsuleGeometry(.21, .5, 2, 6).translate(0, 1.12, 0), P[0]), colored(new THREE.SphereGeometry(.15, 8, 6).translate(0, 1.66, 0), 0xc89a78), colored(new THREE.SphereGeometry(.17, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.72, 0), P[2]), box(.13, .7, .15, .1, .38, 0, P[1]), box(.13, .7, .15, -.1, .38, 0, P[1]), box(.36, .08, .2, 0, .85, 0, P[3])]);
@@ -112,8 +114,15 @@ function build() {
 
   // ---------- people (individual small meshes, pooled)
   const people = [];
-  function spawnPerson(kind, x, z) { if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, tgt: null, sp: 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
-  function removePerson(p) { grp.remove(p.m); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
+  // articulated people (npc-limbs.mjs): each person owns a copy of its kind's merged geometry whose limb vertices are
+  // bent about hip/knee/ankle/shoulder/elbow on the CPU: still ONE mesh, one material, one draw per person
+  const limbT = {};
+  const limbGeo = kind => { const T = limbT[kind] || (limbT[kind] = (() => { const b = buildPerson(PCOL[kind], { colored, box }), g = merge(b.geos);
+    return { g, part: b.part, rest: g.attributes.position.array.slice(), restN: g.attributes.normal.array.slice() }; })());
+    const g = T.g.clone(); g.attributes.position.setUsage(THREE.DynamicDrawUsage); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); return { g, T }; };
+  function spawnPerson(kind, x, z) { if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, tgt: null, sp: 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
+    if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, tgt: null, sp: 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
+  function removePerson(p) { grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
 
   // ---------- scene props: fires, crime markers, crowds, fireworks
   const fireMat = flameMaterial(c.U), flameGeo = (() => { const a = new THREE.PlaneGeometry(1, 1.6).translate(0, .8, 0), b = a.clone().rotateY(Math.PI / 2); return mergeGeometries([a, b]); })();
@@ -269,6 +278,12 @@ function build() {
       if (!p.tgt) g.yaw = p.m.rotation.y;   // standing: other code (suspect, performer) owns the facing
       const r = stepGait(g, q.x, q.z, to.x, to.z, p.sp, dt);
       q.x = r.x; q.z = r.z; q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
+      if (p.limb) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
+        const cam = window.__city?.C?.position, far = cam && (cam.x - q.x) ** 2 + (cam.z - q.z) ** 2 > 70 * 70;
+        if (!far || !p.posed) { const w = Math.min(1, g.v / .8), mats = partMatrices(poseAt(g.ph, w), p.mats), L = p.limb.T;
+          p.mats = mats; applyPose(p.limb.g, L.rest, L.restN, L.part, mats, -footDrop(mats, L.rest, L.part)); p.posed = true; }
+        q.y = 0;
+      }
       if (p.tgt && r.arrived) { p.tgt = null; if (p.done) p.done(); }
     }
     // incidents

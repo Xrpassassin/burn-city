@@ -6,6 +6,8 @@ import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
 import { buildNftChar, disposeNftChar } from '../js/nftchar.js';
 import { stableZombieHash } from './zombie-model-selection.mjs';
 import { zombieModelPolicy } from './zombie-model-policy.mjs';
+import { zombieVisualModelId } from './zombie-sketchfab-cast.mjs';
+import { hordeEnabled } from './zombie-horde.mjs';
 import {ARENA_ZOMBIE_SKINS,ARENA_ZOMBIE_EYES,ARENA_ZOMBIE_CLOTH,ARENA_ZOMBIE_PANTS,zombieEyeIntensity,zombieHumanShape} from './zombie-arena-appearance.mjs';
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
 const P = new THREE.Vector3(), Pt = new THREE.Matrix4();
@@ -47,7 +49,7 @@ function rotSkin(g, w, h) { g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 3; i++) { const x = rnd() * w, y = rnd() * h, r = 5 + rnd() * 6; blot(g, x, y, r * 1.8, 'rgba(90,10,6,.55)'); g.fillStyle = 'rgba(40,0,0,.85)'; g.beginPath(); g.ellipse(x, y, r * 0.6, r * 0.35, rnd() * 3, 0, 7); g.fill();
     g.fillStyle = 'rgba(230,210,190,.8)'; for (let k = 0; k < 3; k++) g.fillRect(x - r * 0.4 + k * r * 0.35, y - 1, 2, 2); }   // open wounds with a bit of exposed bone
   for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(100,0,0,${0.3 + rnd() * 0.4})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 3); } }
-export function createZombieRenderer(scene, { low = false, deathOnRemoval = true, scale = 1 } = {}) {
+export function createZombieRenderer(scene, { low = false, deathOnRemoval = true, scale = 1, renderer = null, camera = null, mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') } = {}) {
   const skinTex = ctex(64, 64, rotSkin), skinM = new THREE.MeshLambertMaterial({ color: 0xffffff, map: skinTex });
   const faceTex = ctex(64, 64, (g, w, h) => { rotSkin(g, w, h);
     for (const x of [18, 46]) { blot(g, x, 26, 13, 'rgba(10,0,0,.9)'); g.fillStyle = 'rgba(0,0,0,.9)'; g.beginPath(); g.ellipse(x, 26, 7, 6, 0, 0, 7); g.fill(); }   // sunken sockets
@@ -110,12 +112,27 @@ export function createZombieRenderer(scene, { low = false, deathOnRemoval = true
     reducedMotion: typeof matchMedia !== 'undefined'
       ? matchMedia('(prefers-reduced-motion: reduce)').matches : false
   });
+  // Real-zombie horde (zombie-horde.mjs): every zombie the near rigs do not cover, at every distance and on every
+  // tier, is a baked, animated copy of the real GLB (one instanced draw per model type). The procedural rig below
+  // stays for ?horde=classic and as the automatic fallback while the bake loads or if it fails to load.
+  const hordeWanted = hordeEnabled();
+  let horde = null;
+  if (hordeWanted) {
+    import('./zombie-horde.mjs').then(async H => {
+      const models = await H.loadHordeModels(THREE, H.HORDE_ARENA_MODELS, { lod: H.hordeLod({ low, mobile }), capacity: MAXZ });
+      await H.compileHorde(renderer, camera, scene, models, THREE);   // one shared program, compiled before any body shows
+      for (const m of models.values()) scene.add(m.mesh);
+      horde = { H, models, writer: H.createHordeWriter(THREE, models), motion: H.createHordeMotion(), seen: new Map(), lod: H.hordeLod({ low, mobile }) };
+      for (const m of [...Object.values(Z), ...Object.values(arms2)]) { m.count = 0; m.visible = false; }
+    }).catch(e => { horde = null; console.warn('[Zombies] real-zombie horde unavailable; procedural fallback:', e); });
+  }
   if (modelPolicy.enabled) {
     import('./zombie-model-pilot.mjs')
       .then(({ createZombieModelPilot }) => createZombieModelPilot(scene, {
         maxModels: modelPolicy.maxModels,
         maxDistance: modelPolicy.maxDistance,
-        targetHeight: 1.72 * scale
+        targetHeight: 1.72 * scale,
+        distantLOD: !hordeWanted   // the horde replaces the frozen-idle distant LOD
       }))
       .then(pilot => { zombieModelPilot = pilot; })
       .catch(() => { zombieModelPilot = null; }); // GLB failure keeps the instanced procedural fallback.
@@ -167,9 +184,34 @@ export function createZombieRenderer(scene, { low = false, deathOnRemoval = true
     put(Z.leg, i, z.x, y0, z.z, yaw, sc, 0.16, 0, 0, (crawl ? sw * 0.3 : sw) + lp - fall * 0.3, 0, pants);
     put(arms2.leg, i, z.x, y0, z.z, yaw, sc, -0.16, 0, 0, -(crawl ? sw * 0.3 : sw) + lp - fall * 0.3, 0, pants);
   }
+  // ---- real-zombie horde body for one display copy (never written: own state lives in horde.seen / horde.motion)
+  const HSK = ARENA_ZOMBIE_SKINS.map(sh => { const c = new THREE.Color(sh[0]), m = Math.max(c.r, c.g, c.b) || 1; return [c.r / m, c.g / m, c.b / m]; });
+  const hc = [0, 0, 0], mixc = (rgb, k) => { hc[0] += (rgb[0] - hc[0]) * k; hc[1] += (rgb[1] - hc[1]) * k; hc[2] += (rgb[2] - hc[2]) * k; };
+  function hordeZ(z, t, dt, fade, burning) {
+    const ty = z.ty | 0, dead = fade !== undefined, model = zombieVisualModelId(ty), meta = horde.models.get(model)?.meta; if (!meta) return false;
+    let hv = horde.seen.get(z.id); if (!hv) { hv = { x: z.x, z: z.z, v: 0 }; horde.seen.set(z.id, hv); }
+    let step = Math.hypot(z.x - hv.x, z.z - hv.z); hv.x = z.x; hv.z = z.z; if (step > 3) step = 0;
+    if (dt > 0) hv.v += ((Number.isFinite(z.speed) && !dead ? z.speed : step / dt) - hv.v) * Math.min(1, dt * 8); hv.t = t;
+    const shape = zombieHumanShape(ty) * (Number.isFinite(z.v) ? z.v : 1) * scale, brute = ty === 2 || ty === 3, crawl = !!z.cr || ty === 5, running = ty === 1 || ty === 4 || ty === 6;
+    const state = dead ? 'death' : z.ch ? 'attack' : hv.v > .15 ? (crawl ? 'crawl' : running ? 'run' : 'walk') : 'idle';
+    const anim = horde.motion.step(z.id, meta, state, dt, { speed: hv.v, scale: shape, running, oneShotTime: dead ? Math.min(1, fade / .7) * (meta.clips.death?.duration || 1) : null });
+    // whole-body pose on top of the clip: crawlers hunch, a brute is a bulkier real body, flinch / wind-up lean,
+    // models without a death clip topple forward about their feet, every corpse sinks and chars
+    const fall = dead && anim.role !== 'death' ? Math.min(1, fade / .35) : 0, ease = fall * fall * (3 - 2 * fall);
+    const pitch = (crawl && anim.role !== 'crawl' && !dead ? .38 : 0) + (z.preparingT || 0) * .12 - (z.fl || 0) * .3 + ease * 1.45;
+    const roll = (z.fl || 0) * .2 * Math.sin(z.seed || 0), sink = dead ? Math.max(0, fade - .55) * 1.1 * shape : 0;
+    const bulk = brute ? (ty === 3 ? 1.28 : 1.22) : 1;
+    const seed = z.seed || 0, br = .86 + ((seed * 37) % 23) / 100, sk = HSK[ty] || HSK[0];
+    hc[0] = hc[1] = hc[2] = 1; mixc(sk, .22); hc[0] *= br; hc[1] *= br; hc[2] *= br;
+    if (burning) mixc([1.6, .62, .2], .45 + .3 * Math.sin(t * 30 + seed));
+    if (z.flash > 0) mixc([1.75, 1.45, 1.15], Math.min(1, z.flash));
+    if (dead) mixc([.1, .085, .07], Math.min(1, Math.max(0, (fade - .3) * 1.6)) * .9);
+    return horde.writer.put(model, z.x, (z.y || 0) - sink, z.z, z.yaw || 0, pitch, roll, shape * bulk, shape, shape * bulk, anim, hc[0], hc[1], hc[2]);
+  }
   let t = 0;
   return {
     zs,
+    get horde() { return horde ? { lod: horde.lod, models: [...horde.models.keys()], tris: Object.fromEntries([...horde.models].map(([k, m]) => [k, m.tris])), counts: horde.writer.counts(), draws: horde.draws || 0 } : null; },
     zdie(e) { const z = zs.get(e.id); if (z) {
       z.deathType = e.ty ?? z.ty;
       // The animated rig owns its death clip; do not draw a second corpse.
@@ -184,6 +226,7 @@ export function createZombieRenderer(scene, { low = false, deathOnRemoval = true
     armorBreak(e) { const z = zs.get(e.id); if (z) { z.armorBroken = 1; z.fl = 1; z.flash = 1; zombieModelPilot?.react(e.id, 'HitReact'); } },
     clear() {
       zombieModelPilot?.clear();
+      if (horde) { horde.seen.clear(); horde.motion = horde.H.createHordeMotion(); horde.writer.begin(); horde.draws = horde.writer.end(); }
       zs.clear();
       dying.length = 0;
       done(Z, 0);
@@ -206,6 +249,15 @@ export function createZombieRenderer(scene, { low = false, deathOnRemoval = true
         if (z.stagger > 0) z.fl = Math.max(z.fl || 0, Math.min(1, z.stagger * 3.5)); if (s.burn) { z.flash = Math.max(z.flash, 0.45); z.burnT = Math.max(z.burnT, 2.2); } else z.burnT = Math.max(0, z.burnT - dt); z.flash = Math.max(0, z.flash - dt * 5); z.fl = Math.max(0, (z.fl || 0) - dt * 6); }
       for (const id of zs.keys()) if (!seen.has(id)) { if (deathOnRemoval) dying.push({ ...zs.get(id), fade: 0 }); zs.delete(id); }
       const modeled = zombieModelPilot?.update([...zs.values()], dt, me) || new Set();
+      if (horde) {
+        // real-zombie horde: every zombie the near rigs do not cover, plus the dying
+        horde.writer.begin();
+        let i = 0; for (const z of zs.values()) { if (i >= MAXZ) break; if (!modeled.has(z.id)) hordeZ(z, t, dt, undefined, z.burnT > 0); i++; }
+        for (let k = dying.length - 1; k >= 0; k--) { const z = dying[k]; z.fade += dt * 0.8; z.fl = 0; if (z.fade >= 1) { dying.splice(k, 1); horde.motion.forget(z.id); continue; } if (i < MAXZ) { hordeZ(z, t, dt, z.fade, z.fade < 0.5); i++; } }
+        horde.draws = horde.writer.end(); horde.motion.sweep();
+        for (const [id, hv] of horde.seen) if (hv.t !== t) horde.seen.delete(id);
+        return;
+      }
       let i = 0; for (const z of zs.values()) {
         if (i >= MAXZ) break;
         if (modeled.has(z.id)) {
@@ -221,9 +273,9 @@ export function createZombieRenderer(scene, { low = false, deathOnRemoval = true
   };
 }
 
-export function createZombieFX(scene, { low = false } = {}) {
+export function createZombieFX(scene, { low = false, renderer = null, camera = null, mobile } = {}) {
   const lam = c => new THREE.MeshLambertMaterial({ color: c });
-  const infected = createZombieRenderer(scene, { low });
+  const infected = createZombieRenderer(scene, { low, renderer, camera, ...(mobile === undefined ? {} : { mobile }) });
   const tmp2 = new THREE.Color();
   // ---------- players (third person): suited pyromaniacs, gas-mask helmet, fuel tanks, accent lights in player color ----------
   const MAXP = 16, PL = rig(scene, MAXP, [
@@ -357,7 +409,7 @@ export function createZombieFX(scene, { low = false } = {}) {
     shield.scale.set(Math.max(1, th * 0.9), Math.max(1, th * 0.9), l); shield.position.z = -0.3 * l; const sk = WSKIN[w] || WSKIN[0]; const heatSkin = tier >= 2 ? (TIER2_SKIN[w] || TIER2_SKIN[0]) : null; shield.material.color.setHex(heatSkin ?? sk.sh); for (const m of [body, top, grip, fgrip]) { m.material = sk.body; m.material.color.setHex(heatSkin ?? 0xffffff); } tank.material = sk.tank; tank.material.color.setHex(heatSkin ?? 0xffffff); tank.material.map.needsUpdate = true; if (heatSkin != null) barrel.material.color.setHex(heatSkin); curAc = heatSkin ?? sk.ac; rotor.visible = w === 5; };
   let t = 0;
   return {
-    gun, zs: infected.zs, ps,
+    gun, zs: infected.zs, ps, get horde() { return infected.horde; },
     attach(cam) { cam.add(gun); if (!cam.parent) scene.add(cam); },
     shot(e, isMe, meX, meZ, sy = 0) { const pr = WP[e.w === 'napalm' ? 3 : 2], fx = Math.sin(e.y || 0), fz = Math.cos(e.y || 0); let mzY = null;
       if (isMe && gun.visible) { kick = 1; gun.updateMatrixWorld(true); nozzle.getWorldPosition(_mz); meX = _mz.x; meZ = _mz.z; mzY = _mz.y; }   // own shots: recoil + tracer/burst from the muzzle

@@ -1,0 +1,84 @@
+{
+ "id": "survivor",
+ "source": "homefront-male-survivor.glb",
+ "bake": "scripts/arena-horde/bake-horde.mjs (Nov 2026)",
+ "targetHeight": 1.72,
+ "sourceTris": 10000,
+ "clips": {
+  "idle": {
+   "clip": "Idle2",
+   "row": 0,
+   "frames": 12,
+   "loop": true,
+   "duration": 2,
+   "speed": 0,
+   "loopClose": 0.0005,
+   "floorSnapMax": 0.0006
+  },
+  "walk": {
+   "clip": "Walk",
+   "row": 12,
+   "frames": 16,
+   "loop": true,
+   "duration": 1.08,
+   "speed": 1.0555,
+   "loopClose": 0,
+   "floorSnapMax": 0.0069
+  }
+ },
+ "lods": {
+  "hi": {
+   "verts": 3192,
+   "tris": 2400,
+   "indices": 7200,
+   "uvOffset": 0,
+   "idxOffset": 25536,
+   "posOffset": 39936,
+   "nrmOffset": 576192,
+   "bytes": 844320,
+   "min": [
+    -0.35039,
+    0,
+    -0.41613
+   ],
+   "size": [
+    0.72808,
+    1.82551,
+    1.04654
+   ],
+   "atlas": {
+    "file": "survivor.hi.webp",
+    "width": 512,
+    "height": 512,
+    "bytes": 41102
+   }
+  },
+  "lo": {
+   "verts": 550,
+   "tris": 1267,
+   "indices": 3801,
+   "uvOffset": 0,
+   "idxOffset": 4400,
+   "posOffset": 12004,
+   "nrmOffset": 104404,
+   "bytes": 150604,
+   "min": [
+    -0.34721,
+    0,
+    -0.41219
+   ],
+   "size": [
+    0.7249,
+    1.82699,
+    1.03403
+   ],
+   "atlas": {
+    "file": "survivor.lo.webp",
+    "width": 256,
+    "height": 256,
+    "bytes": 14180
+   }
+  }
+ },
+ "frames": 28
+}

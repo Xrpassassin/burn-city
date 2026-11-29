@@ -7,6 +7,15 @@
 // a fixed explosion pool, capped dust particles) so a long siege never allocates per shot.
 import { createTracerPool } from './homefront-tracers.mjs';
 import { DECK_HEIGHT, DECK_HALF, STAIR_HALF_WIDTH, STAIR_LENGTH, stairPath } from './homefront-platforms.mjs';
+import { hordeEnabled, hordeLod, loadHordeModels, compileHorde, createHordeWriter, createHordeMotion, hordePhase } from './zombie-horde.mjs';
+
+// Real-zombie siege horde (Nov 29, 2026): members are the same baked, instanced real zombies as Arena Zombies
+// (zombie-horde.mjs): regulars are the thin / human infected, brutes a bulkier human; they walk in along their lane
+// and claw at the wall once there. Guards are the licensed Homefront survivor (walk up the stairs, idle on the post).
+// One draw per model type (<= 3 with guards posted; the old boxes cost 2 + 2 per guard). ?horde=classic keeps the
+// boxes and capsules, which are also what shows while the bake loads or if it fails.
+export const SIEGE_HORDE_MODELS = Object.freeze(['thin', 'human', 'survivor']);
+export function siegeMemberModel(m) { return m.brute ? 'human' : hordePhase(m.id) < .5 ? 'thin' : 'human'; }
 
 export const SIEGE_UI = Object.freeze({ wallRadius: 10.5, pollMs: 1500, fireMs: 950, mortarMinRange: 12, mortarMaxRange: 52, mortarDangerClose: 11, mortarCooldownMs: 3200 });
 
@@ -68,7 +77,7 @@ export function buildEmplacement(THREE, g, s, block, color) {
   return false;
 }
 
-export function createSiegeView(THREE, scene, { coarse = false } = {}) {
+export function createSiegeView(THREE, scene, { coarse = false, renderer = null, camera = null } = {}) {
   const cfg = devicePreset(coarse);
   const root = new THREE.Group(); root.visible = false; scene.add(root);
   // Approach ground beyond the yard so hordes are visible 46–58 units out.
@@ -105,6 +114,17 @@ export function createSiegeView(THREE, scene, { coarse = false } = {}) {
     body.position.y = 0.55; const helm = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshStandardMaterial({ color: 0x7e3e2f })); helm.position.y = 1.15;
     g.add(body, helm); g.visible = false; root.add(g);
     guardFigs.push({ g, path: null, t: 0, post: null });
+  }
+  let horde = null;
+  if (hordeEnabled()) {
+    loadHordeModels(THREE, SIEGE_HORDE_MODELS, { lod: hordeLod({ low: coarse, mobile: coarse }), capacity: Math.max(cfg.members, cfg.guards) })
+      .then(async models => {
+        await compileHorde(renderer, camera, scene, models, THREE);   // shared program warmed before the first wave
+        for (const m of models.values()) root.add(m.mesh);
+        horde = { models, writer: createHordeWriter(THREE, models), motion: createHordeMotion(), seen: new Map() };
+        bodies.visible = heads.visible = false; for (const f of guardFigs) for (const c of f.g.children) c.visible = false;
+      })
+      .catch(e => { horde = null; console.warn('[Homefront] real-zombie siege horde unavailable; box fallback:', e); });
   }
   const marker = new THREE.Mesh(new THREE.RingGeometry(2.9, 3.2, 32), new THREE.MeshBasicMaterial({ color: 0x70df78, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
   marker.rotation.x = -Math.PI / 2; marker.position.y = 0.05; marker.visible = false; root.add(marker);
@@ -164,18 +184,39 @@ export function createSiegeView(THREE, scene, { coarse = false } = {}) {
   }
   function mortarFire(fire) { if (fire?.impact) { seenImpacts.add(fire.impact.at + ':' + fire.impact.x + ':' + fire.impact.z); explode(fire.impact.x, fire.impact.z, 1.1, fire.splash || 3.2); } }
   function setMarker(x, z, ok) { if (x == null) { marker.visible = false; return; } marker.position.x = x; marker.position.z = z; marker.material.color.setHex(ok ? 0x70df78 : 0xff5148); marker.visible = true; }
+  // Members and guards as real bodies. Reads the snapshot (never writes it); animation state is private to the horde.
+  function updateHorde(dt, nowMs) {
+    const W = horde.writer; W.begin(); let n = 0;
+    for (const m of snap.members || []) {
+      if (n >= cfg.members) break;
+      const p = extrapolate(m, snapNow, nowMs), atWall = Math.hypot(p.x, p.z) <= SIEGE_UI.wallRadius + 0.05 || !(m.speed > 0);
+      const model = siegeMemberModel(m), meta = horde.models.get(model)?.meta; if (!meta) continue;
+      const sc = m.brute ? 1.3 : 0.92 + hordePhase(m.id + 'v') * 0.12, bulk = m.brute ? 1.22 : 1;
+      const anim = horde.motion.step(m.id, meta, atWall ? 'attack' : 'walk', dt, { speed: atWall ? 0 : m.speed || 0, scale: sc });
+      const k = .86 + hordePhase(m.id + 'c') * .24;
+      if (W.put(model, p.x, 0, p.z, Math.atan2(m.dx || 0, m.dz || 0), 0, 0, sc * bulk, sc, sc * bulk, anim, k, k * .98, k * .94)) n++;
+    }
+    const gm = horde.models.get('survivor')?.meta;
+    if (gm) guardFigs.forEach((f, i) => {
+      if (!f.g.visible || !f.path) return;
+      const walking = f.t < f.path.length - 1 && f.t !== f.prevT, anim = horde.motion.step('guard' + i + ':' + f.post, gm, walking ? 'walk' : 'idle', dt, { speed: walking ? 0.9 * 1.4 : 0, scale: 1 });
+      W.put('survivor', f.g.position.x, f.g.position.y, f.g.position.z, f.g.rotation.y, 0, 0, 1, 1, 1, anim, 1, 1, 1);
+    });
+    W.end(); horde.motion.sweep();
+  }
   function update(dt) {
     tracers.update(dt);
     if (!snap) return;
     const nowMs = Date.now() + offset;
     let n = 0;
+    if (horde) { updateHorde(dt, nowMs); n = cfg.members; }
     for (const m of snap.members || []) {
       if (n >= cfg.members) break;
       const p = extrapolate(m, snapNow, nowMs), s = m.brute ? 1.45 : 1, bob = Math.abs(Math.sin(nowMs / 180 + n)) * 0.06;
       tmp.position.set(p.x, 0.55 * s + bob, p.z); tmp.rotation.set(0, Math.atan2(-(m.dx || 0), -(m.dz || 0)) + Math.PI, 0); tmp.scale.setScalar(s); tmp.updateMatrix(); bodies.setMatrixAt(n, tmp.matrix);
       tmp.position.y = 1.3 * s + bob; tmp.updateMatrix(); heads.setMatrixAt(n, tmp.matrix); n++;
     }
-    bodies.count = heads.count = n; bodies.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
+    if (!horde) { bodies.count = heads.count = n; bodies.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true; }
     for (const b of booms) {
       if (b.life <= 0) continue;
       if (b.delay > 0) { b.delay -= dt; if (b.delay <= 0) { b.s.visible = b.ring.visible = true; b.s.position.set(b.x, 0.4, b.z); b.ring.position.set(b.x, 0.06, b.z); burstDust(b.x, b.z, coarse ? 8 : 16); } continue; }
@@ -194,11 +235,12 @@ export function createSiegeView(THREE, scene, { coarse = false } = {}) {
     if (anyDust) dustGeo.attributes.position.needsUpdate = true;
     for (const f of guardFigs) {
       if (!f.g.visible || !f.path) continue;
+      f.prevT = f.t;
       f.t = Math.min(f.path.length - 1, f.t + dt * 0.9);
       const i = Math.min(f.path.length - 2, Math.floor(f.t)), u = f.t - i, a = f.path[i], b = f.path[i + 1];
       f.g.position.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u);
       f.g.rotation.y = Math.atan2(b.x - a.x, b.z - a.z) || f.g.rotation.y;
     }
   }
-  return { root, cfg, setSnapshot, update, gunFire, mortarFire, explode, setMarker, memberAt, tracers, get snapshot() { return snap; }, get serverNow() { return Date.now() + offset; } };
+  return { root, cfg, get horde() { return horde ? { models: [...horde.models.keys()], counts: horde.writer.counts() } : null; }, setSnapshot, update, gunFire, mortarFire, explode, setMarker, memberAt, tracers, get snapshot() { return snap; }, get serverNow() { return Date.now() + offset; } };
 }

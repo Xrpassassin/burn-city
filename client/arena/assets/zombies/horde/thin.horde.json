@@ -1,0 +1,114 @@
+{
+ "id": "thin",
+ "source": "zombie-thin.glb",
+ "bake": "scripts/arena-horde/bake-horde.mjs (Nov 2026)",
+ "targetHeight": 1.72,
+ "sourceTris": 3340,
+ "clips": {
+  "idle": {
+   "clip": "idle",
+   "row": 0,
+   "frames": 12,
+   "loop": true,
+   "duration": 1.6667,
+   "speed": 0,
+   "loopClose": 0,
+   "floorSnapMax": 0
+  },
+  "walk": {
+   "clip": "walk2",
+   "row": 12,
+   "frames": 20,
+   "loop": true,
+   "duration": 1.7083,
+   "speed": 0.7348,
+   "loopClose": 0,
+   "floorSnapMax": 0.0063
+  },
+  "run": {
+   "clip": "run",
+   "row": 32,
+   "frames": 16,
+   "loop": true,
+   "duration": 1.6667,
+   "speed": 3.0835,
+   "loopClose": 0.0267,
+   "floorSnapMax": 0.0263
+  },
+  "attack": {
+   "clip": "attack1_r",
+   "row": 48,
+   "frames": 14,
+   "loop": true,
+   "duration": 1.6667,
+   "speed": 0,
+   "loopClose": 0,
+   "floorSnapMax": 0
+  },
+  "death": {
+   "clip": "dead1",
+   "row": 62,
+   "frames": 16,
+   "loop": false,
+   "duration": 1.625,
+   "speed": 0,
+   "loopClose": 0,
+   "floorSnapMax": 0.069
+  }
+ },
+ "lods": {
+  "hi": {
+   "verts": 1947,
+   "tris": 3340,
+   "indices": 10020,
+   "uvOffset": 0,
+   "idxOffset": 15576,
+   "posOffset": 35616,
+   "nrmOffset": 946812,
+   "bytes": 1402410,
+   "min": [
+    -1.01411,
+    0,
+    -1.2318
+   ],
+   "size": [
+    1.962,
+    2.19977,
+    2.32972
+   ],
+   "atlas": {
+    "file": "thin.hi.webp",
+    "width": 512,
+    "height": 512,
+    "bytes": 54312
+   }
+  },
+  "lo": {
+   "verts": 850,
+   "tris": 1300,
+   "indices": 3900,
+   "uvOffset": 0,
+   "idxOffset": 6800,
+   "posOffset": 14600,
+   "nrmOffset": 412400,
+   "bytes": 611300,
+   "min": [
+    -1.01411,
+    0,
+    -1.2318
+   ],
+   "size": [
+    1.96174,
+    2.19806,
+    2.32972
+   ],
+   "atlas": {
+    "file": "thin.lo.webp",
+    "width": 256,
+    "height": 256,
+    "bytes": 23086
+   }
+  }
+ },
+ "frames": 78
+}

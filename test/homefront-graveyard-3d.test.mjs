@@ -43,7 +43,7 @@ assert.match(scene, /current:\(\)=>availableContext\(\)/, 'deferred doorways re-
 assert.match(scene, /import \{ createZombieRenderer \} from '\.\/fx\.js'/, 'reuse the arena renderer for both animated and instanced infected');
 assert.match(scene, /infectedRenderer\.update\(dt, presentedInfected, localForInfected\)/, 'drive the arena renderer from authoritative encounter snapshots');
 assert.match(scene, /MeshBasicMaterial\(\{ visible: false \}\)/, 'keep aiming proxies separate from the visible models');
-assert.match(scene, /createZombieRenderer\(scene, \{ low: coarsePointer, deathOnRemoval: false, scale: 1.25 \}\)/, 'keep render budgets and distinguish leaving interest range from a confirmed death');
+assert.match(scene, /createZombieRenderer\(scene, \{ low: coarsePointer, deathOnRemoval: false, scale: 1.25(, renderer, camera)? \}\)/, 'keep render budgets and distinguish leaving interest range from a confirmed death');
 assert.match(scene, /createZombieAudio\(sfx, \{ base: new URL\('\.\/sfx\/'/, 'reuse the existing positional zombie audio sample bank');
 assert.match(scene, /from '\.\/homefront-ground-detail\.mjs'/, 'load deterministic lightweight ground dressing');
 assert.match(scene, /new THREE\.InstancedMesh\(/, 'batch micro-props to avoid one draw call per piece of scenery');

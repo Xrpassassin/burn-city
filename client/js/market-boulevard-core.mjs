@@ -17,6 +17,7 @@ export const BLVD = {
 export const CW = BLVD.MEDIAN + BLVD.CURB + BLVD.CARR / 2;          // carriageway centre from the boulevard centreline (4.38 m)
 export const HALF = CW + BLVD.CARR / 2 + BLVD.CURB + BLVD.WALK;      // boulevard half width incl. sidewalks (9.8 m)
 export const LANES_BLVD = [CW + 1.25, CW - 1.25];                    // right-hand lane offsets, outer (right) lane first
+export const LANES_MARKET = [3.75, 1.25];                            // inner Market Street (the quarter's avenue is 12 m wide)
 export const RING_OFF = 5.5;                                         // quarter ring centreline = quarter radius + 5.5 (asphalt 153-158 for R 150)
 export const ROAD_HW = 4.8;                                          // a City street incl. sidewalks
 
@@ -81,7 +82,7 @@ export function planBoulevard({ base, junctions, cen, R, mkt, ok, blvdOk, length
 
 /**
  * Streets + junctions for the traffic graph (appended to the City's). Order: link stem/bend (kind 'link'), boulevard (kind
- * 'market', one lane each way on the outer lane until lane changes land), inner Market Street (Jq -> turnaround), quarter ring.
+ * 'market', two lanes each way), inner Market Street (Jq -> turnaround), quarter ring.
  * Junctions carry a pad radius as their stop distance (`stop`), signal false (yield: side streets give way to the main road).
  */
 export function graphFor(plan, { base, ring, turn, i0 }) {
@@ -89,8 +90,8 @@ export function graphFor(plan, { base, ring, turn, i0 }) {
   if (L.W) { add.push({ type: 'line', a: L.P, b: L.W, kind: 'link' }, { type: 'line', a: L.W, b: plan.B0, kind: 'link' }); J.push({ x: L.P.x, z: L.P.z, s: [L.si, i0], signal: false }, { x: L.W.x, z: L.W.z, s: [i0, i0 + 1], signal: false }); }
   else { add.push({ type: 'line', a: L.P, b: plan.B0, kind: 'link' }); J.push({ x: L.P.x, z: L.P.z, s: [L.si, i0], signal: false }); }
   const iLink = i0 + add.length - 1, iB = i0 + add.length;
-  add.push({ type: 'line', a: plan.B0, b: plan.Jq, kind: 'market', off: LANES_BLVD[0], blvd: 1 });
-  add.push({ type: 'line', a: plan.Jq, b: turn, kind: 'market' });
+  add.push({ type: 'line', a: plan.B0, b: plan.Jq, kind: 'market', lanes: LANES_BLVD, blvd: 1 });   // two lanes each way (lane changes in traffic-core)
+  add.push({ type: 'line', a: plan.Jq, b: turn, kind: 'market', lanes: LANES_MARKET });                 // the quarter's 12 m avenue: two lanes each way
   add.push({ ...ring });
   J.push({ x: plan.B0.x, z: plan.B0.z, s: [iB, iLink], signal: false, stop: BLVD.PAD_B0 });
   J.push({ x: plan.Jq.x, z: plan.Jq.z, s: [iB, iB + 2, iB + 1], signal: false, stop: BLVD.PAD_Q + 2.8 });   // zebra + stop bar just outside the pad

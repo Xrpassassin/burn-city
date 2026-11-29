@@ -4,6 +4,8 @@
 import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
 import * as THREE from './vendor/three.module.min.js';
 import {enabledCommunityArt} from './community-art-intake.mjs';
+import * as GC from './gait-clips.mjs';
+import {clipSpeed} from './clip-ground-speed.mjs';
 let nftApi=null,nftApiPending=null;
 function preloadNftArt(){
  if(nftApi)return Promise.resolve(nftApi);
@@ -145,6 +147,7 @@ export function createHomefrontCommunityArt({
    try{
     const url=new URL('./assets/community/'+spec.file,import.meta.url).href;
     const gltf=await loader.loadAsync(url);
+    gltf.animations=GC.pick(gltf.animations||[]);   // re-authored Walk/Run; ?gait=classic: the old clips
     const quality=homefrontAssetQuality(gltf,spec);
     if(!quality.valid)throw Error(quality.reason);
     models.set(spec.id,{spec,gltf,quality});
@@ -249,6 +252,8 @@ export function createHomefrontCommunityArt({
   const run=animations.find(x=>/^run$/i.test(x.name))||animations.find(x=>/run/i.test(x.name))||walk;
   const jump=animations.find(x=>/^jump$/i.test(x.name))||null;
   const actor={group,visual:fitted.group,mixer,idle,walk,run,jump,current:idle,action:fitted.poseAction};
+  // ground speed of each loop in the fitted group's units (clip measured on the clone, × the fit scale), for stride-matched playback
+  if(GC.on){const k=fitted.model.parent?.scale?.x||1;actor.clipV={walk:clipSpeed(THREE,fitted.model,walk)*k,run:clipSpeed(THREE,fitted.model,run)*k};}
   actors.add(actor);
   group.userData.communityActor=actor;
   group.userData.look='survivor';
@@ -270,13 +275,21 @@ export function createHomefrontCommunityArt({
   const clip=airborne&&actor.jump?actor.jump:moving?(running?actor.run:actor.walk):actor.idle;
   if(clip&&clip!==actor.current){
    const action=actor.mixer.clipAction(clip);
-   action.reset().fadeIn(.16).play();
+   const prev=actor.action,loop=c=>c===actor.walk||c===actor.run;
+   action.reset();
+   // walk <-> run keep the step cycle (feet stay where they are) instead of restarting at frame 0
+   if(GC.on&&prev&&loop(clip)&&loop(actor.current)&&prev.getClip().duration>0)action.time=(prev.time/prev.getClip().duration%1)*clip.duration;
+   action.fadeIn(.16).play();
    actor.action?.fadeOut(.16);
    actor.action=action;actor.current=clip;
   }
+  if(GC.on&&actor.clipV&&actor.action){const v=actor.current===actor.run?actor.clipV.run:actor.current===actor.walk?actor.clipV.walk:0;
+   const ws=actor.visual.getWorldScale?.(_ws).x||1;
+   actor.action.timeScale=v>1e-4&&Number.isFinite(speed)&&speed>.05?Math.max(.35,Math.min(2.4,speed/(v*ws))):1;}
   actor.mixer.update(Math.min(.05,Math.max(0,dt)));
   actor.visual.position.y=Number.isFinite(jumpY)?jumpY:0;
  }
+ const _ws=new THREE.Vector3();
  function clearActors(){
   for(const actor of actors)actor.mixer.stopAllAction();
   actors.clear();

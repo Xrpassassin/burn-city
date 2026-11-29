@@ -10,6 +10,7 @@ const bas = c => { const k = 'b' + c; return M[k] || (M[k] = new THREE.MeshBasic
 let SHT = null; const shadowTex = () => { if (SHT) return SHT; const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 30); g.addColorStop(0, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return SHT = new THREE.CanvasTexture(c) };
 const shMat = () => M.sh || (M.sh = new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, fog: false }));
 const cyl = (a, b, h, s = 8) => new THREE.CylinderGeometry(a, b, h, s);
+const IDLE_LIFE = typeof location === 'undefined' || new URLSearchParams(location.search).get('gait') !== 'classic';
 export function buildWalker({ suit = 0x1b2338, accent = 0x7ee0ff, skin = 0, lite = false, hair = 0x14161c } = {}) {
   const g = new THREE.Group(), sm = std(suit, .5, .3, new THREE.Color(suit).multiplyScalar(.18).getHex()), dk = std(new THREE.Color(suit).lerp(new THREE.Color(0x10131c), .55).getHex(), .6, .25), skn = std(typeof skin === 'number' && skin > 4 ? skin : SK[skin % SK.length], .7, 0), glow = bas(accent);
   const add = (o, p, x = 0, y = 0, z = 0) => { o.position.set(x, y, z); p.add(o); return o };
@@ -117,6 +118,8 @@ export function poseWalker(g, ph, amp, t = 0, running = false, speed, air = fals
   L[0].rotation.x = sw; L[1].rotation.x = -sw; A[0].rotation.x = -sw * .8; A[1].rotation.x = sw * .8;
   if (L[0].userData.knee) { L[0].userData.knee.rotation.x = -Math.max(0, Math.cos(ph)) * .9 * amp; L[1].userData.knee.rotation.x = -Math.max(0, -Math.cos(ph)) * .9 * amp }
   if (A[0].userData.elbow) { const b = .25 + .5 * amp; A[0].userData.elbow.rotation.x = -b * (.6 + .4 * Math.max(0, sw)); A[1].userData.elbow.rotation.x = -b * (.6 + .4 * Math.max(0, -sw)) }
-  if (u.torso) { u.torso.rotation.y = Math.sin(ph) * .14 * amp; u.torso.rotation.x = -.07 * amp; u.torso.position.y = .9 + Math.abs(Math.sin(ph)) * .03 * amp; if (u.head) { u.head.rotation.y = -u.torso.rotation.y * .8 + Math.sin(t * .6) * .12 * (1 - amp) } if (u.chest) u.chest.scale.y = 1 + Math.sin(t * 1.8) * .012 * (1 - amp) }
-  if (amp < .05) { const b = Math.sin(t * 1.8) * .03; A[0].rotation.z = .06 + b; A[1].rotation.z = -.06 - b } else { A[0].rotation.z = .04; A[1].rotation.z = -.04 }
+  // idle life (human motion pass C): each body breathes / looks around on its own phase and shifts its weight; ?gait=classic: old
+  const ti = IDLE_LIFE ? t + (u.idleSeed ??= ((g.id || 1) * .6180339887 % 1) * 40) : t, still = IDLE_LIFE ? Math.max(0, 1 - amp * 8) : 0;
+  if (u.torso) { u.torso.rotation.y = Math.sin(ph) * .14 * amp; u.torso.rotation.x = -.07 * amp + .018 * still * Math.sin(ti * 1.3); u.torso.position.y = .9 + Math.abs(Math.sin(ph)) * .03 * amp; u.torso.rotation.z = .028 * still * Math.sin(ti * .52); u.torso.position.x = -.014 * still * Math.sin(ti * .52); if (u.head) { u.head.rotation.y = -u.torso.rotation.y * .8 + Math.sin(ti * .6) * .12 * (1 - amp) + (IDLE_LIFE ? .18 * still * Math.sin(ti * .23) : 0) } if (u.chest) u.chest.scale.y = 1 + Math.sin(ti * 1.8) * .012 * (1 - amp) }
+  if (amp < .05) { const b = Math.sin(ti * 1.8) * .03; A[0].rotation.z = .06 + b; A[1].rotation.z = -.06 - b } else { A[0].rotation.z = .04; A[1].rotation.z = -.04 }
 }

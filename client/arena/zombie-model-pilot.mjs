@@ -7,6 +7,7 @@ import * as SkeletonUtils from '../vendor/three/examples/jsm/utils/SkeletonUtils
 import { selectZombieModelCandidates, stableZombieHash } from './zombie-model-selection.mjs';
 import {ARENA_ZOMBIE_SKINS,zombieHumanShape} from './zombie-arena-appearance.mjs';
 import {ZOMBIE_SKETCHFAB_MODELS,zombieVisualModelId,zombieClipAliases} from './zombie-sketchfab-cast.mjs';
+import { idleBones, applyIdleLife } from './zombie-idle-life.mjs';
 import {enabledZombieSpecials,zombieSpecialModelForType,zombieSpecialClipAliases,zombieSpecialModelHeight} from './zombie-special-art.mjs';
 import {createZombieOriginalFallback} from './zombies-original-body-horror.mjs';
 import {createZombieInstancedLOD} from './zombie-instanced-lod.mjs';
@@ -71,7 +72,7 @@ export async function createZombieModelPilot(scene, options = {}) {
     if(definition.id==='hazmat')removeHazmatRootMotion(gltf.animations.find(x=>x.name==='Zombie_Walk_Root'));
     const aliases=definition.special
       ? zombieSpecialClipAliases(definition,gltf.animations.map(x=>x.name))
-      : zombieClipAliases(definition,gltf.animations.map(x=>x.name));
+      : zombieClipAliases(definition,gltf.animations.map(x=>x.name),!ZG.on);
     if(!aliases.has('Idle')||!aliases.has('Walk')||!aliases.has('Idle_Attack'))
       throw Error(definition.file+': missing playable locomotion/attack clips');
     const clips=new Map(gltf.animations.map(clip=>[clip.name,clip]));
@@ -201,6 +202,7 @@ export async function createZombieModelPilot(scene, options = {}) {
     scene.add(group);
     const mixer = new THREE.AnimationMixer(visual);
     const item = { id: z.id, v: 0, group, visual, mixer, model, adornment, action: null, clipName: '', reactionUntil: 0, deadUntil: 0, proceduralDeath:false, proceduralHit:false, visualYaw:z.yaw||0 };
+    if (ZG.on && model.definition.idleLife) item.life = idleBones(visual);   // statue idles breathe (visual only)
     setAnimation(item, animationFor(z, model.clips, true));
     return item;
   }
@@ -271,6 +273,7 @@ export async function createZombieModelPilot(scene, options = {}) {
             ? Math.max(0.45, Math.min(1.65, z.speed / (running ? 3.5 : 1.4))) : 1);
         }
         item.mixer.update(Math.min(0.05, Math.max(0, dt)));
+        if (item.life) applyIdleLife(THREE, item.life, now * .001, item.id, item.action?.getClip() === item.model.clips.get('Idle') ? 1 : 0, Math.min(.05, Math.max(0, dt)));
         item.adornment?.update(dt);
       }
       for (const [id, item] of active) {

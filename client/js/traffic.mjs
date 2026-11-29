@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
@@ -189,38 +190,26 @@ function build() {
   let market = null;
   function tryMarket() {
     const M = window.__memesCircle; if (!M || !M.ready) return false; const mk = M.market; if (!mk) return true;
-    const E = mk.roadEnd, avoid = (x, z, pad) => (c.colliders || []).some(o => o && !o.memes && o.r > 0 && Math.hypot(o.x - x, o.z - z) < o.r + pad) || (L.taken || []).some(o => Math.hypot(o.x - x, o.z - z) < o.r + pad) || !!(window.__estate?.inLake?.(x, z, pad));
-    let best = null; const why = [];
-    const clearSeg = (A, B, from, skipSi) => { const dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz); for (let m = from; m <= l; m += 2) { const x = A.x + dx / l * m, z = A.z + dz / l * m;
-      const blk = avoid(x, z, 5.2) ? 'building' : base.some((o, oi) => oi !== skipSi && TC.distToStreet(o, x, z) < 10.2) ? 'street' : Math.abs(c.groundAt(x, z, 3)) > .2 ? 'ground' : null; if (blk) return [blk, Math.round(x), Math.round(z)]; } return null; };
-    base.forEach((s, si) => {
-      if (s.type !== 'ring') return;
-      if (base.some(o => o.type === 'ring' && o !== s && Math.hypot(o.c.x - s.c.x, o.c.z - s.c.z) < 1 && o.r > s.r)) return;   // only a district's OUTER ring
-      const th0 = Math.atan2(E.z - s.c.z, E.x - s.c.x);
-      for (let k = 0; k <= 30; k++) {   // sweep the ring's arc facing the quarter: a radial stem off the ring, then (if needed) one bend to Market Street
-        const th = th0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * .07, ux = Math.cos(th), uz = Math.sin(th), P = { x: s.c.x + ux * s.r, z: s.c.z + uz * s.r };
-        if (junctions.some(J => J.s.includes(si) && Math.abs(TC.angDiff(Math.atan2(J.z - s.c.z, J.x - s.c.x), th)) * s.r < 24)) { why.push([si, 'junction too close']); continue; }
-        for (const w of [0, 24, 40, 60]) {
-          const W = w ? { x: P.x + ux * w, z: P.z + uz * w } : null, A = W || P, lenB = Math.hypot(E.x - A.x, E.z - A.z), len = w + lenB; if (lenB < 12 || len > 300) continue;
-          if (W) { const bx = (E.x - W.x) / lenB, bz = (E.z - W.z) / lenB; if (bx * ux + bz * uz < .35) continue; }   // no hairpins at the bend
-          else { const bx = (E.x - P.x) / lenB, bz = (E.z - P.z) / lenB; if (bx * ux + bz * uz < .97) continue; }   // a single straight stem must leave the ring square-on
-          const b1 = W ? clearSeg(P, W, 6, si) : null, b2 = b1 ? null : clearSeg(A, E, W ? 0 : 6, W ? -1 : si);
-          if (b1 || b2) { why.push([si, ...(b1 || b2)]); continue; }
-          if (!best || len < best.len) best = { si, P, W, ux, uz, len, th };
-        }
-      }
-    });
-    TR.marketWhy = why;
-    if (!best) { market = { linked: false, reason: 'no clear corridor from a city ring to Market Street', why: why.slice(0, 6) }; return true; }
-    const i0 = base.length, Ep = { x: E.x, z: E.z }, add = [], J2 = [...junctions];
-    if (best.W) { add.push({ type: 'line', a: best.P, b: best.W, kind: 'link' }, { type: 'line', a: best.W, b: Ep, kind: 'link' }); J2.push({ x: best.P.x, z: best.P.z, s: [best.si, i0], signal: false }, { x: best.W.x, z: best.W.z, s: [i0, i0 + 1], signal: false }); }
-    else { add.push({ type: 'line', a: best.P, b: Ep, kind: 'link' }); J2.push({ x: best.P.x, z: best.P.z, s: [best.si, i0], signal: false }); }
-    const iA = i0 + add.length; add.push({ type: 'line', a: Ep, b: mk.gate, kind: 'market' }, { type: 'line', a: mk.gate, b: mk.turn, kind: 'market' });
-    J2.push({ x: E.x, z: E.z, s: [iA - 1, iA], signal: false }, { x: mk.gate.x, z: mk.gate.z, s: [iA, iA + 1], signal: false });
+    const BV = window.__boulevard; if (BV && BV.enabled && !BV.ready) return false;   // market-boulevard.mjs plans first (it owns the corridor)
+    const avoid = (x, z, pad) => (c.colliders || []).some(o => o && !o.memes && !o.blvd && o.r > 0 && Math.hypot(o.x - x, o.z - z) < o.r + pad) || (L.taken || []).some(o => Math.hypot(o.x - x, o.z - z) < o.r + pad) || !!(window.__estate?.inLake?.(x, z, pad));
+    const ok = (x, z, pad) => avoid(x, z, pad) ? ['building', Math.round(x), Math.round(z)] : Math.abs(c.groundAt(x, z, 3)) > .2 ? ['ground', Math.round(x), Math.round(z)] : null;
+    let best, add, J2 = [...junctions]; const i0 = base.length;
+    if (BV && BV.plan && BV.plan.ok && BV.graph) {   // the boulevard: link road -> divided boulevard -> quarter ring + inner Market Street
+      const g = BV.graph(i0); best = BV.plan.link; add = g.streets; J2.push(...g.junctions); TR.marketWhy = [];
+      market = { linked: true, boulevard: true, ring: best.si, at: best.P, bend: best.W, len: Math.round(best.len), blvdLen: Math.round(BV.plan.d), quarterRing: !!BV.ring, gate: mk.gate, why: [] };
+    } else {
+      const E = mk.roadEnd, r = TC_planLink({ base, junctions, E, ok }); best = r.best; TR.marketWhy = r.why;
+      if (!best) { market = { linked: false, reason: 'no clear corridor from a city ring to Market Street', why: r.why.slice(0, 6), boulevard: BV ? (BV.why || BV.error || (BV.enabled ? 'not planned' : 'off')) : null }; return true; }
+      const Ep = { x: E.x, z: E.z }; add = [];
+      if (best.W) { add.push({ type: 'line', a: best.P, b: best.W, kind: 'link' }, { type: 'line', a: best.W, b: Ep, kind: 'link' }); J2.push({ x: best.P.x, z: best.P.z, s: [best.si, i0], signal: false }, { x: best.W.x, z: best.W.z, s: [i0, i0 + 1], signal: false }); }
+      else { add.push({ type: 'line', a: best.P, b: Ep, kind: 'link' }); J2.push({ x: best.P.x, z: best.P.z, s: [best.si, i0], signal: false }); }
+      const iA = i0 + add.length; add.push({ type: 'line', a: Ep, b: mk.gate, kind: 'market' }, { type: 'line', a: mk.gate, b: mk.turn, kind: 'market' });
+      J2.push({ x: E.x, z: E.z, s: [iA - 1, iA], signal: false }, { x: mk.gate.x, z: mk.gate.z, s: [iA, iA + 1], signal: false });
+      market = { linked: true, boulevard: false, ring: best.si, at: best.P, bend: best.W, len: Math.round(best.len), gate: mk.gate, why: r.why.slice(0, 6), boulevardWhy: BV ? (BV.why || BV.error || null) : null };
+    }
     const streets2 = [...base, ...add];
     const sim2 = TC.createSim({ streets: streets2, junctions: J2, cap, seed: 12 });
     sim2.adopt(sim); sim = sim2; PX = TC.pedCrossings(sim.G); paintArrows();
-    market = { linked: true, ring: best.si, at: best.P, bend: best.W, len: Math.round(best.len), gate: mk.gate };
     // road surface for the link, in the City's own street material; the ring gets a proper mouth (rounded curbs, crosswalks)
     try { linkRoad(best); } catch (e) { market.roadErr = String(e); }
     return true;
@@ -229,11 +218,11 @@ function build() {
     const sm = window.__streets; if (!sm) return; const HW = 4.8, W = 9.6, P = [], UV = [], IX = [], AJ = [];
     const strip = (A, B, t0, t1, fromJ) => { const dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz), ux = dx / l, uz = dz / l, nx = -uz, nz = ux, n = Math.max(2, Math.ceil((l - t0 - t1) / 8)), v0 = P.length / 3;
       for (let i = 0; i <= n; i++) { const m = t0 + (l - t0 - t1) * i / n, x = A.x + ux * m, z = A.z + uz * m; P.push(x + nx * W / 2, .1, z + nz * W / 2, x - nx * W / 2, .1, z - nz * W / 2); UV.push(W / 2, m, -W / 2, m); const j = fromJ ? [m, 999, 2, 0] : [99, 0, 0, 0]; AJ.push(...j, ...j); if (i < n) { const q = v0 + i * 2, r = q + 2; IX.push(q, q + 1, r, q + 1, r + 1, r); } } };
-    const E = { x: b.W ? b.W.x : 0, z: b.W ? b.W.z : 0 }, end = window.__memesCircle.market.roadEnd;
-    if (b.W) { strip(b.P, b.W, HW - .05, -1.5, true); strip(b.W, end, -1.5, 0, false);
+    const E = { x: b.W ? b.W.x : 0, z: b.W ? b.W.z : 0 }, end = b.end || window.__memesCircle.market.roadEnd, tEnd = market.boulevard ? BLVD.PAD_B0 : 0;   // the boulevard's junction pad covers the last metres
+    if (b.W) { strip(b.P, b.W, HW - .05, -1.5, true); strip(b.W, end, -1.5, tEnd, false);
       const v0 = P.length / 3, K = 20; P.push(E.x, .098, E.z); UV.push(0, 0); AJ.push(99, 0, 0, 0);   // round joint under the bend (asphalt, curb and sidewalk rings)
       for (let i = 0; i <= K; i++) { const a = i / K * Math.PI * 2; P.push(E.x + Math.cos(a) * HW, .098, E.z + Math.sin(a) * HW); UV.push(HW, a * HW); AJ.push(99, 0, 0, 0); if (i < K) IX.push(v0, v0 + 1 + i + 1, v0 + 1 + i); }
-    } else strip(b.P, end, HW - .05, 0, true);
+    } else strip(b.P, end, HW - .05, tEnd, true);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); g.setAttribute('aj', new THREE.Float32BufferAttribute(AJ, 4)); g.setIndex(IX);
     const mesh = new THREE.Mesh(g, sm.material); mesh.name = 'market-link-road'; mesh.renderOrder = 0; mesh.frustumCulled = true; g.computeBoundingSphere(); grp.add(mesh); market.road = true;
     // ring mouth: rewrite the junction data of the ring's own vertices near the new junction (signed arc metres, side = -1 when the stem leaves outward)
@@ -247,7 +236,7 @@ function build() {
   }
   // street furniture that stood where the new road now runs (ring-sidewalk lamps, props, trees): hide those instances / sprites
   function clearCorridor(b, ring) {
-    const segs = [[b.P, b.W || window.__memesCircle.market.roadEnd]]; if (b.W) segs.push([b.W, window.__memesCircle.market.roadEnd]);
+    const end = b.end || window.__memesCircle.market.roadEnd, segs = [[b.P, b.W || end]]; if (b.W) segs.push([b.W, end]);
     const inside = (x, z) => { for (const [A, B] of segs) { const dx = B.x - A.x, dz = B.z - A.z, l = Math.hypot(dx, dz), u = ((x - A.x) * dx + (z - A.z) * dz) / l, lat = Math.abs(-(x - A.x) * dz + (z - A.z) * dx) / l;
       if (u < -4.9 || u > l + 4.9) continue; if (A === b.P && u < 6) { if (lat < 5.6 && Math.hypot(x - ring.c.x, z - ring.c.z) > ring.r + 2.4) return true; continue; } if (lat < 4.9) return true; } return false; };
     const m = new THREE.Matrix4(), p = new THREE.Vector3(), Z = new THREE.Matrix4().makeScale(0, 0, 0); let n = 0;

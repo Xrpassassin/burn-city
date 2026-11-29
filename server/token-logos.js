@@ -4,6 +4,7 @@
 // Source, per token (no xrpl.to calls):
 //   1. the issuer's own xrp-ledger.toml: Domain field of the issuer account (ledger account_info, hex) -> https://<domain>/.well-known/
 //      xrp-ledger.toml -> the [[CURRENCIES]] entry with this code + issuer (icon), else the [[ISSUERS]] entry for the issuer (icon).
+//   1b. a launchpad token's own launch image on xrpl.fun (photoUrl from server/launchpad.js's crucible list; KYC3 since Nov 29, 2026).
 //   2. fallback: XRPLMeta's icon for the token (meta.token.icon / meta.issuer.icon). Reuses the icon XRPLMeta already returned to eco /
 //      memes-circle (XM.icon cache); a direct XRPLMeta call only for tokens it has not seen, through its shared queue.
 //   3. last resort: Bithomp's token image CDN (cdn.bithomp.com/issued-token/<issuer>/<currency>), which serves FirstLedger tomls'
@@ -18,13 +19,14 @@
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), https = require('https'), dns = require('dns'), net = require('net');
 const XM = require('./xrplmeta');
+const Launchpad = require('./launchpad');   // xrpl.fun launch images for launchpad tokens (KYC3 & co.)
 let sharp = null; try { sharp = require('sharp'); sharp.cache(false); sharp.concurrency(1); } catch { }
 
 const enabled = () => process.env.LOGOS !== '0';
 const DIR = () => path.join(process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(__dirname, '..', 'data')), 'logos');
 const DAY = 24 * 3600e3, CELLS = [64, 32], COLS = 16, MAX_LOGOS = 256, TOML_MAX = 256 * 1024, IMG_MAX = 2 * 1024 * 1024, TIMEOUT = 8000;
 const KEY_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}-[0-9A-Za-z]{3,40}$/;
-const CREDITS = ['Token issuers\u2019 own xrp-ledger.toml', 'XRPLMeta (https://xrplmeta.org)', 'Bithomp token images (https://bithomp.com)'];
+const CREDITS = ['Token issuers\u2019 own xrp-ledger.toml', 'xrpl.fun launch images (https://xrpl.fun)', 'XRPLMeta (https://xrplmeta.org)', 'Bithomp token images (https://bithomp.com)'];
 // Bithomp's keyless token image service (issuer-signed logos, issuer tomls incl. FirstLedger-hosted ones, the project's X avatar).
 // For a token/issuer with no image it answers with a generated hashicon (flat isometric cubes): a small square PNG (seen at 210 and
 // 360 px, ~4-7 KB) with only a few dozen colours. That is not a logo, so it is skipped (no Bithomp hashicon header exists to test).
@@ -37,9 +39,10 @@ async function bithompGenerated(buf) {
   catch { return false; }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const gradTried = new Set();
 let index = null, idxOut = null, running = false, timer = null, rpcImpl = null, tokensImpl = null, getImpl = null;
 const fetchUrl = (u, max) => (getImpl || get)(u, max);
-const status = { ok: false, ts: null, lastRun: null, running: false, tokens: 0, logos: 0, toml: 0, xrplmeta: 0, bithomp: 0, failed: 0, err: null, xmCalls: 0, issuers: 0, domains: 0, tomlsRead: 0 };
+const status = { ok: false, ts: null, lastRun: null, running: false, tokens: 0, logos: 0, toml: 0, xrplfun: 0, xrplmeta: 0, bithomp: 0, failed: 0, err: null, xmCalls: 0, issuers: 0, domains: 0, tomlsRead: 0 };
 
 // ---- network safety: public addresses only (checked at connect time through `lookup`, so DNS rebinding can't slip past) ----
 function privateIp(ip) {
@@ -146,7 +149,7 @@ async function refresh(Eco, Memes, { force = false } = {}) {
   if (!enabled() || running) return false; running = status.running = true; status.err = null;
   const dir = DIR(); fs.mkdirSync(path.join(dir, 't'), { recursive: true });
   let prevSrc = {}; try { prevSrc = JSON.parse(fs.readFileSync(path.join(dir, 'sources.json'), 'utf8')) || {}; } catch {}
-  const list = (tokensImpl || tokenList)(Eco, Memes); status.tokens = list.length; Object.assign(status, { toml: 0, xrplmeta: 0, bithomp: 0, failed: 0, issuers: 0, domains: 0, tomlsRead: 0 });
+  const list = (tokensImpl || tokenList)(Eco, Memes); status.tokens = list.length; Object.assign(status, { toml: 0, xrplfun: 0, xrplmeta: 0, bithomp: 0, failed: 0, issuers: 0, domains: 0, tomlsRead: 0 });
   const rpc = rpcImpl || ((m, p) => Eco.rpc(m, p)), domains = new Map(), tomls = new Map(), src = {};
   const domainFor = async iss => { if (domains.has(iss)) return domains.get(iss); let d = null;
     try { const r = await rpc('account_info', { account: iss, ledger_index: 'validated' }); d = domainOf(r && r.account_data && r.account_data.Domain); } catch {}
@@ -160,6 +163,7 @@ async function refresh(Eco, Memes, { force = false } = {}) {
       // sources in order, each looked up only when the one before gave no usable image (keeps XRPLMeta calls to tokens without a toml logo)
       const cands = [
         async () => { const d = await domainFor(iss); const ic = tomlIcon(await tomlFor(d), iss, cur); return ic ? { url: new URL(ic, 'https://' + d + '/').href, from: 'toml' } : null; },
+        async () => { const u = Launchpad.photoFor(tk.key); return u ? { url: u, from: 'xrplfun' } : null; },   // the launch's own image on xrpl.fun
         async () => { let ic = XM.icon ? XM.icon(cur, iss) : null;
           if (ic === undefined && status.xmCalls < 300) { status.xmCalls++; const m = await XM.token(cur, iss); ic = m && m.icon; }
           return ic ? { url: ic, from: 'xrplmeta' } : null; },
@@ -222,12 +226,16 @@ function handle(req, res, url, { json }) {
   json(res, 404, { error: 'not_found' }); return true;
 }
 
-// Boot: serve the saved index at once; refresh when the last run is a day old (first check 90 s after boot), then every 6 h check.
+// Boot: serve the saved index at once; refresh when the last run is a day old (first check 90 s after boot), checked hourly.
 function start(Eco, Memes) {
   if (!enabled()) { setIndex(null); return false; }
   setIndex(loadIndex());
-  const tick = async () => { const last = index ? Date.parse(index.ts) : 0; if (!index || Date.now() - last >= DAY) { try { await refresh(Eco, Memes); } catch {} } };
-  timer = setTimeout(function loop() { tick().finally(() => { timer = setTimeout(loop, 6 * 3600e3); if (timer.unref) timer.unref(); }); }, +process.env.LOGOS_DELAY_MS >= 0 && process.env.LOGOS_DELAY_MS !== undefined ? +process.env.LOGOS_DELAY_MS : 90e3);
+  // also refresh (at most hourly) when a token that just graduated on the launchpad is in the city without a logo yet, so a new district
+  // gets its logo within the hour instead of at tomorrow's run; each such token triggers one extra run only
+  const tick = async () => { const last = index ? Date.parse(index.ts) : 0, age = Date.now() - last;
+    const fresh = Launchpad.graduatedKeys().filter(k => index && !Object.hasOwn(index.keys, k) && !gradTried.has(k) && (Eco && Eco.data && (Eco.data()?.nodes || []).some(n => n.key === k)));
+    if (!index || age >= DAY || (fresh.length && age >= 3600e3)) { fresh.forEach(k => gradTried.add(k)); try { await refresh(Eco, Memes); } catch {} } };
+  timer = setTimeout(function loop() { tick().finally(() => { timer = setTimeout(loop, 3600e3); if (timer.unref) timer.unref(); }); }, +process.env.LOGOS_DELAY_MS >= 0 && process.env.LOGOS_DELAY_MS !== undefined ? +process.env.LOGOS_DELAY_MS : 90e3);
   if (timer.unref) timer.unref(); return true;
 }
 module.exports = { start, refresh, handle, enabled, status: () => ({ ...status, enabled: enabled() }), CREDITS,

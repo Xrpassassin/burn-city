@@ -1,6 +1,7 @@
 import {mountEstatePurchase} from './estate-purchase-ui.mjs';
 import {installNotifyLane} from './notify-lane.mjs';
 import {trustedServer} from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist
+import {openLots,newlyGraduated,bannersDue,readSeen,markSeen,parseLaunchpad} from './launchpad-core.mjs';   // Launchpad lots/graduations (live /launchpad.js)
 import {escapeHtml as escH,neutralizeEcoNames} from './safe-html.mjs';   // on-chain token names are attacker-chosen: escape before innerHTML   // one queue + one lane for every toast/banner (quiet while sheets, typing, touch-moving or loading)
 const notifyLane=installNotifyLane(window);
 // BURN CITY v2 — read-only 3D visualization of the BURN ecosystem AMM graph on the XRP Ledger.
@@ -525,11 +526,12 @@ function burnMark(n,amt){if(!arguments[2]&&n.price_amm!=null&&(amt||0)*n.price_a
 
 
 const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v=new THREE.Vector3(),_t=new THREE.Vector3(),_s=new THREE.Vector3(),UPV=new THREE.Vector3(0,1,0),_one=new THREE.Vector3(1,1,1),ORIGIN=new THREE.Vector3();
-// ---------- Launchpad district: unbonded bonding-curve tokens (xrpl.fun crucible, via launchpad.js built nightly) ----------
+// ---------- Launchpad district: unbonded bonding-curve tokens (xrpl.fun crucible, served live by server/launchpad.js at /launchpad.js) ----------
 // Each lot: excavated pit + dirt, instanced cranes, wireframe ghost of the future tower, bonding-progress ring. Capped, mostly shared geometry.
+// A graduated token (or one already a city district, e.g. KYC3 found by ECO discovery) is never drawn as a lot (launchpad-core.mjs).
 const LP_DATA=window.LAUNCHPAD||{lots:[],graduated:[]},LOT_CAP=TIER==='low'?4:8;
 const LPD={a:(6.5/8)*Math.PI*2-Math.PI/2,r:124,lots:[]};LPD.c=new THREE.Vector3(Math.cos(LPD.a)*LPD.r,0,Math.sin(LPD.a)*LPD.r);
-{const lots=LP_DATA.lots.slice(0,LOT_CAP);colliders.push({x:LPD.c.x,z:LPD.c.z,r:lots.length?16+lots.length*2:0,h:0});
+{const lots=openLots(LP_DATA,E.nodes,LOT_CAP);colliders.push({x:LPD.c.x,z:LPD.c.z,r:lots.length?16+lots.length*2:0,h:0});
  const pitM=new THREE.MeshStandardMaterial({color:0x2a1c12,roughness:1,metalness:0,side:2}),dirtM=new THREE.MeshStandardMaterial({color:0x4a3220,roughness:1}),
   ghostM=new THREE.LineBasicMaterial({color:0x3cf3ff,transparent:true,opacity:.35,depthWrite:false}),craneM=new THREE.MeshStandardMaterial({color:0xffb000,metalness:.6,roughness:.4,emissive:0x221400}),
   ringBg=new THREE.MeshBasicMaterial({color:0x332211,side:2}),ringFg=new THREE.MeshBasicMaterial({color:0xff8a2a,side:2});
@@ -552,15 +554,19 @@ const LPD={a:(6.5/8)*Math.PI*2-Math.PI/2,r:124,lots:[]};LPD.c=new THREE.Vector3(
   labelEls.push({el,pos:new THREE.Vector3(pos.x,H+4,pos.z),pri:1,minor:true});LPD.lots.push({L,g,ghost,H,pos})});
  mast.count=jib.count=ci;S.add(mast);S.add(jib);
  anim.push(t=>{ghostM.opacity=.22+.18*(.5+.5*Math.sin(t*1.7))});
- if(lots.length){const el=document.createElement('div');el.className='lbl';el.style.setProperty('--c','#ffb000');el.innerHTML='LAUNCHPAD<small>unbonded tokens</small>';$('labels').appendChild(el);labelEls.push({el,pos:LPD.c.clone().setY(32),pri:5e3,minor:false})}}
+ {const el=document.createElement('div');el.className='lbl'+(lots.length?'':' lot');el.style.setProperty('--c','#ffb000');el.innerHTML=lots.length?'LAUNCHPAD<small>unbonded tokens</small>':'LAUNCHPAD<small>no open launches</small>';$('labels').appendChild(el);labelEls.push({el,pos:LPD.c.clone().setY(lots.length?32:10),pri:lots.length?5e3:1,minor:!lots.length})}
+ window.__launchpad={lots:()=>LPD.lots.map(x=>x.L.ticker),data:()=>LP_DATA}}
 // Bonding ceremony: ghost rises and solidifies into a tower. Triggered when a lot shows up as graduated in a refreshed launchpad.js.
-const risers=[];function bondLot(ticker){const lo=LPD.lots.find(x=>x.L.ticker===ticker&&!x.done);if(!lo)return;lo.done=1;lo.ghost.material=lo.ghost.material.clone();
+const risers=[];function bondLot(ticker){const lo=LPD.lots.find(x=>x.L.ticker===ticker&&!x.done);if(!lo)return;lo.done=1;lo.ghost.material=lo.ghost.material.clone();markSeen(localStorage,ticker);
  const m=new THREE.Mesh(new THREE.CylinderGeometry(.62*3,3,1,8),towerMat(0xff8a2a));m.position.copy(lo.pos);m.scale.y=.01;S.add(m);risers.push({m,H:lo.H,t:0,lo});
  evBanner(`🏗️ ${escH(ticker)} BONDED<small>graduated on xrpl.fun · its AMM pool goes live</small>`,'#ffb000')}
 anim.push((t,dt)=>{for(const r of risers){if(r.t>=1)continue;r.t=Math.min(1,r.t+dt/4);const k=1-Math.pow(1-r.t,3);r.m.scale.y=Math.max(.01,r.H*k);r.m.position.y=r.H*k/2;r.lo.ghost.material.opacity=.35*(1-k)}});
 window.__bondLot=bondLot;window.__card=name=>N[name]&&showInfo({node:N[name]});
-setInterval(async()=>{if(!LPD.lots.length||document.hidden)return;try{const tx=await (await fetch('launchpad.js',{cache:'no-cache'})).text();const d=JSON.parse(tx.slice(tx.indexOf('{'),tx.lastIndexOf('}')+1));
- LPD.lots.forEach(lo=>{if(!lo.done&&(d.graduated||[]).includes(lo.L.ticker))bondLot(lo.L.ticker)})}catch{}},10*60000);
+// live list re-read every 10 min (the server caches xrpl.fun): a drawn lot that graduated runs the ceremony once; on load, a graduation
+// the server saw in the last 48 h that this browser never announced gets its BONDED banner once (localStorage bcBonded)
+setInterval(async()=>{if(!LPD.lots.length||document.hidden)return;try{const d=parseLaunchpad(await (await fetch('launchpad.js',{cache:'no-cache'})).text());
+ newlyGraduated(LPD.lots.filter(lo=>!lo.done).map(lo=>lo.L.ticker),d).forEach(bondLot)}catch{}},10*60000);
+setTimeout(()=>{for(const t of bannersDue(LP_DATA,readSeen(localStorage))){markSeen(localStorage,t);evBanner(`🏗️ ${escH(t)} BONDED<small>graduated on xrpl.fun · now a city district with its own AMM pool</small>`,'#ffb000')}},Q.has('shot')?0:9000);
 
 // ---------- satellite buildings (one instanced draw call) + rooftops + neon signs ----------
 const sats=[];window.__sats=sats;   // read-only layout hook (spacing audit)

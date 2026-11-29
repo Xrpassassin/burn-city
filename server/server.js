@@ -46,6 +46,7 @@ const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefront
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
+const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
 const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole supply (/api/amm-lock)   // Blacktide pirate region: gold doubloons + cargo trade (/api/bt/*)
@@ -88,6 +89,7 @@ const inClient = f => f === CLIENT_DIR || f.startsWith(CLIENT_DIR + path.sep);  
 function serveStatic(req, res, url) {   // static site files: served before the API rate limits (a page load pulls ~100 modules)
   if (req.method !== 'GET' && req.method !== 'HEAD') return false; if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin/')) return false;
   if (url.pathname === '/data.js' && Eco.serve(req, res)) return true;
+  if (url.pathname === '/launchpad.js' && Launchpad.serve(req, res)) return true;   // live lots/graduations; the committed client/launchpad.js under LAUNCHPAD_LIVE=0
   try {
     // serve the demo client for local testing
     let f = path.join(CLIENT_DIR, decodeURIComponent(url.pathname).slice(1));
@@ -161,6 +163,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, VisitStats.summary({ days }));
     }
     if (url.pathname.startsWith('/nftimg/')) { if (Nft.image(req, res, url.pathname)) return; }
+    if (Launchpad.handle(req, res, url, { json })) return;   // /api/launchpad: cached xrpl.fun list (one upstream read per 10 min whatever the traffic)
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
@@ -735,6 +738,7 @@ Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_A
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
 for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } process.exit(0); });
+Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);
 MemesCircle.start();

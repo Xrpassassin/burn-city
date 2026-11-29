@@ -6,7 +6,7 @@
 export const LANE = 1.25;          // lane centre from the street centreline (asphalt is ±2.5)
 export const STOP = 5.6;           // stop line / lane start, metres from the junction centre (painted bars sit at 4.95–5.4)
 export const MPH = .44704;
-export const LIMIT = { ring: 25 * MPH, line: 35 * MPH, link: 30 * MPH, market: 25 * MPH };
+export const LIMIT = { ring: 25 * MPH, line: 35 * MPH, link: 30 * MPH, market: 25 * MPH, quarter: 25 * MPH };
 // signal plan per junction, two groups (group 0 = the first street, the ring; group 1 = the avenue):
 // protected left arrow -> green (permissive left) -> yellow -> all red, then the other group.
 export const SIG = { LEFT: 5, GREEN: 12, YELLOW: 3, ALLRED: 1.5, WALK: 8 };
@@ -126,7 +126,7 @@ export function lanePoint(l, s, out) { // position + heading on a lane at metre 
  */
 export function buildGraph(streets, junctions, opt = {}) {
   const G = { lanes: [], juncs: [], streets }; const step = opt.step || 3;
-  junctions.forEach((J, k) => G.juncs.push({ id: k, x: J.x, z: J.z, s: J.s, off: J.off ?? hash(J.x, J.z) * 26, signal: J.signal !== false, grp: new Map(J.s.map((s, i) => [s, i === 0 ? 0 : 1])), ins: [], outs: [], conns: [], xw: [], ped: new Float32Array(8) }));
+  junctions.forEach((J, k) => G.juncs.push({ id: k, x: J.x, z: J.z, s: J.s, off: J.off ?? hash(J.x, J.z) * 26, signal: J.signal !== false, stop: J.stop || STOP, grp: new Map(J.s.map((s, i) => [s, i === 0 ? 0 : 1])), ins: [], outs: [], conns: [], xw: [], ped: new Float32Array(8) }));
   const limitOf = s => s.limit || (s.kind && LIMIT[s.kind]) || (s.type === 'ring' ? LIMIT.ring : LIMIT.line);
   streets.forEach((s, si) => {
     const len = streetLen(s), ring = s.type === 'ring'; const marks = [];
@@ -138,10 +138,11 @@ export function buildGraph(streets, junctions, opt = {}) {
     else if (ring) for (let i = 0; i < marks.length; i++) { const A = marks[i], B = marks[(i + 1) % marks.length]; segs.push({ A, B, m0: A.m, m1: B.m + (i + 1 === marks.length ? len : 0) }); }
     else for (let i = 0; i + 1 < marks.length; i++) segs.push({ A: marks[i], B: marks[i + 1], m0: marks[i].m, m1: marks[i + 1].m });
     for (const sg of segs) {
-      const t0 = sg.loop ? 0 : (sg.A.J ? STOP : 0), t1 = sg.loop ? 0 : (sg.B.J ? STOP : 0), a = sg.m0 + t0, b = sg.m1 - t1; if (b - a < 1) continue;
+      const t0 = sg.loop ? 0 : (sg.A.J ? sg.A.J.stop : 0), t1 = sg.loop ? 0 : (sg.B.J ? sg.B.J.stop : 0), a = sg.m0 + t0, b = sg.m1 - t1; if (b - a < 1) continue;
+      const off = s.off || LANE;   // right-hand lane offset from the centreline (a boulevard carriageway sits further out)
       for (const dir of [1, -1]) {
         const n = Math.max(2, Math.ceil((b - a) / (ring ? step : 12))), pts = [];
-        for (let i = 0; i <= n; i++) { const m = dir > 0 ? a + (b - a) * i / n : b - (b - a) * i / n; const p = streetAt(s, ring ? ((m % len) + len) % len : m), hx = p.tx * dir, hz = p.tz * dir; pts.push([p.x - hz * LANE, p.z + hx * LANE]); }
+        for (let i = 0; i <= n; i++) { const m = dir > 0 ? a + (b - a) * i / n : b - (b - a) * i / n; const p = streetAt(s, ring ? ((m % len) + len) % len : m), hx = p.tx * dir, hz = p.tz * dir; pts.push([p.x - hz * off, p.z + hx * off]); }
         if (sg.loop) pts[pts.length - 1] = [...pts[0]];
         const from = dir > 0 ? sg.A : sg.B, to = dir > 0 ? sg.B : sg.A;
         const lane = mkLane(G, { kind: 'road', street: si, dir, limit: limitOf(s), loop: !!sg.loop, fromJ: from && from.J ? from.J.id : -1, toJ: to && to.J ? to.J.id : -1, dead: to && to.dead ? 1 : 0, r: ring ? s.r : 0, mid: streetAt(s, ring ? ((((a + b) / 2) % len) + len) % len : (a + b) / 2) }, pts);
@@ -183,9 +184,9 @@ export function buildGraph(streets, junctions, opt = {}) {
     // crosswalks: one across each approach street, 4 m from the centre (ring: both arms; avenue: its mouth). id = J.xw index
     for (const si of J.s) {
       const s = streets[si], m = mOn(s, J.x, J.z), len = streetLen(s);
-      for (const sg of [1, -1]) { const mm = m + sg * 4; if (s.type !== 'ring' && (mm < 0 || mm > len)) continue; const p = streetAt(s, ((mm % len) + len) % len); J.xw.push({ street: si, side: sg, x: p.x, z: p.z, tx: p.tx, tz: p.tz }); }
+      for (const sg of [1, -1]) { const mm = m + sg * (J.stop - 1.6); if (s.type !== 'ring' && (mm < 0 || mm > len)) continue; const p = streetAt(s, ((mm % len) + len) % len); J.xw.push({ street: si, side: sg, x: p.x, z: p.z, tx: p.tx, tz: p.tz }); }
     }
-    for (const c of J.conns) for (const [w, k] of J.xw.map((w, k) => [w, k])) { for (let p = 0; p < c.xs.length; p++) { const dx = c.xs[p] - w.x, dz = c.zs[p] - w.z, along = Math.abs(dx * w.tx + dz * w.tz), across = Math.abs(-dx * w.tz + dz * w.tx); if (along < 1.4 && across < 3) { c.xw.push(k); break; } } }
+    for (const c of J.conns) for (const [w, k] of J.xw.map((w, k) => [w, k])) { for (let p = 0; p < c.xs.length; p++) { const dx = c.xs[p] - w.x, dz = c.zs[p] - w.z, along = Math.abs(dx * w.tx + dz * w.tz), across = Math.abs(-dx * w.tz + dz * w.tx); if (along < 1.4 && across < 3 + Math.max(0, (streets[w.street].off || LANE) - LANE)) { c.xw.push(k); break; } } }
   }
   for (const l of G.lanes) if (l.kind === 'road' && !l.outs.length && !l.loop) l.stuck = 1;
   G.road = G.lanes.filter(l => l.kind === 'road');

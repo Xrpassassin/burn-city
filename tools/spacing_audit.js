@@ -1,6 +1,6 @@
 // Burn City spacing / overlap audit. Paste into the console (or inject with Playwright addScriptTag) once
 // window.__airport.ready is true, then call window.__spacingAudit() -> { counts, pairs, inv, issues }.
-// In-page spacing / overlap audit for Burn City. Evaluated inside the page after the city, citylife, streetprops,
+// In-page spacing / overlap audit for Burn City (section 8 = the Market Street boulevard, link road and quarter ring). Evaluated inside the page after the city, citylife, streetprops,
 // events and airport layers are ready. Returns { counts, issues, inventory }.
 window.__spacingAudit = function (opts = {}) {
   const GAP = opts.gap ?? 2.0;   // minimum building-to-building clearance (m)
@@ -153,6 +153,20 @@ window.__spacingAudit = function (opts = {}) {
   // 7) airport geometry sanity: every merged airport mesh must stay inside the airfield (1300 x 420 m at z -650)
   { const ag = grpOf('airport'); if (ag) ag.children.forEach((m, i) => { if (!m.geometry || m.isPoints || m.isInstancedMesh || !m.visible) return; m.geometry.computeBoundingBox(); if (!m.geometry.boundingBox || !isFinite(m.geometry.boundingBox.min.x)) return; m.updateMatrixWorld(true); const bx = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);
       if (bx.min.x < -700 || bx.max.x > 700 || bx.min.z < -900 || bx.max.z > -300) add('airport_geometry', 'major', `airport mesh #${i} spans x ${R1(bx.min.x)}..${R1(bx.max.x)} z ${R1(bx.min.z)}..${R1(bx.max.z)} (outside the airfield)`, [0, -650]); }); }
+  // 8) Market Street boulevard + link road + quarter ring (market-boulevard.mjs): no building, solid prop or landmark on the new roads
+  const BV = window.__boulevard;
+  if (BV && BV.ready && BV.roads) { const rd = BV.roads(), polys = [];
+    const seg = (A, Bq, hw, id) => { const dx = Bq.x - A.x, dz = Bq.z - A.z, l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l, nx = -uz * hw, nz = ux * hw; polys.push({ id, P: [[A.x + nx, A.z + nz], [Bq.x + nx, Bq.z + nz], [Bq.x - nx, Bq.z - nz], [A.x - nx, A.z - nz]] }); };
+    seg(rd.blvd.a, rd.blvd.b, rd.blvd.hw, 'boulevard'); for (const pd of rd.pads) polys.push({ id: 'junction pad', P: circ(pd.x, pd.z, pd.r, 24) });
+    if (rd.link) { const L = rd.link; if (L.W) { seg(L.P, L.W, ROAD_HW, 'link road'); seg(L.W, L.end, ROAD_HW, 'link road'); } else seg(L.P, L.end, ROAD_HW, 'link road'); }
+    const onRing = P => rd.ring && P.some(([x, z]) => Math.abs(Math.hypot(x - rd.ring.c.x, z - rd.ring.c.z) - rd.ring.r) < rd.ring.hw);
+    const ringCross = P => { if (!rd.ring) return false; const r = P.map(([x, z]) => Math.hypot(x - rd.ring.c.x, z - rd.ring.c.z)); return Math.min(...r) < rd.ring.r - rd.ring.hw && Math.max(...r) > rd.ring.r + rd.ring.hw; };
+    const own = b => b.type === 'airport';
+    B.forEach(b => { if (own(b)) return; for (const q of polys) if (gap(b.P, q.P) < 0) add('bldg_on_new_road', 'major', `${b.type}:${b.id} on the ${q.id}`, ctr(b), { a: b.type, b: q.id }); if (onRing(b.P) || ringCross(b.P)) add('bldg_on_new_road', 'major', `${b.type}:${b.id} on the quarter ring road`, ctr(b), { a: b.type, b: 'quarter ring' }); });
+    for (const pp of P) { if (pp.flat) continue; for (const q of polys) if (gap(pp.P, q.P) < 0) add('prop_on_new_road', 'major', `${pp.kind} on the ${q.id}`, [pp.x, pp.z], { a: pp.kind, b: q.id }); if (onRing(pp.P)) add('prop_on_new_road', 'major', `${pp.kind} on the quarter ring road`, [pp.x, pp.z], { a: pp.kind, b: 'quarter ring' }); }
+    const st2 = BV.stats ? BV.stats() : {}; for (const h of [...(st2.ringHits || []), ...(st2.blvdHits || [])]) add('new_road_landmark', 'major', `new road crosses ${h.id} (${h.d} m)`, null, { a: h.id });
+    inv.newRoads = { boulevard: Math.round(Math.hypot(rd.blvd.b.x - rd.blvd.a.x, rd.blvd.b.z - rd.blvd.a.z)), ring: rd.ring ? rd.ring.r : 0, link: rd.link ? Math.round(rd.link.len) : 0 };
+  }
   const counts = {}; for (const i of issues) { const k = i.cat + (i.cat === 'bldg_tight' ? (i.g < 1 ? '<1m' : '<2m') : ''); counts[k] = (counts[k] || 0) + 1; }
   const pairs = {}; for (const i of issues) if (i.cat.startsWith('bldg_') || i.cat.startsWith('prop_')) { const k = i.cat + ' ' + i.a + (i.b ? '/' + i.b : ''); pairs[k] = (pairs[k] || 0) + 1; }
   return { counts, pairs, inv, issues, n: issues.length, tier: c.TIER };

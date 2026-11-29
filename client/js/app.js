@@ -19,6 +19,7 @@ import './citizens.mjs';   // CC BY 3D people for the sidewalk crowd (far VAT in
 import './citybuildings2.mjs';   // CC BY sci-fi street buildings around the BURN, IMM, XRPyro, IMG, DRGN and RACC towers (lazy, ?buildings2=0), see city-credits.html
 import './streetprops.js';
 import './events.js';
+import './market-boulevard.mjs';   // Market Street boulevard into the meme quarter + the quarter ring road (?boulevard=0 = the #715 link only)
 import './traffic.mjs';   // traffic realism: right-hand lanes, signal phases, queues, turns, peds at crosswalks, shop hours (?traffic=classic = the old loop cars)
 import './airport.js';
 import './airport-shuttle.mjs';   // BURN Air 1: shared scenic flight, ride + cabin/cockpit camera, quiet WebAudio sounds (?shuttle=0 disables)

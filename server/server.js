@@ -38,6 +38,7 @@ const estateFreeStyles = require('./estate-free-style').createEstateFreeStyleSto
 const estateHangar = require('./estate-hangar-logbook').createEstateHangarLogbook({db:Pay.sdb,tycoonStore:estateTycoon.store,accessFor:EstateAccess.accessFor});
 const { createEstatesInstanceManager } = require('./estates-instance');
 const EstatesPresence = require('./estates-presence');
+const PlayerLook = require('./player-look');   // shared presence look field + body allow-list (every multiplayer mode)
 const estatesInstance = createEstatesInstanceManager({maxLeases:40});
 const BT = require('./blacktide'), Homefront = require('./homefront'), HomefrontGuest = require('./homefront-guest'), FlightLobby = require('./flight-lobby');
 const homefrontOverworld = require('./homefront-overworld').createOverworld({ store: require('./homefront-store').shared });
@@ -70,7 +71,7 @@ function adminOk(req, ip) {   // constant-time compare, header only, 10 bad trie
 const ORIGINS = /^(?:https:\/\/xrpassassin\.github\.io|https:\/\/burn-city-game\.fly\.dev|https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)$/;
 const okOrigin = o => !o || ORIGINS.test(o);
 const SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", vary: 'Origin' };
-const json = (res, code, o) => { const og = res.req?.headers?.origin; res.writeHead(code, { ...SEC, 'content-type': 'application/json', 'access-control-allow-origin': og && ORIGINS.test(og) ? og : 'https://xrpassassin.github.io', 'access-control-allow-headers': 'content-type, authorization, x-homefront-guest', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
+const json = (res, code, o) => { const og = res.req?.headers?.origin; res.writeHead(code, { ...SEC, 'content-type': 'application/json', 'access-control-allow-origin': og && ORIGINS.test(og) ? og : 'https://xrpassassin.github.io', 'access-control-allow-headers': 'content-type, authorization, x-homefront-guest, x-bc-pm', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
 const gates = new Map();   // sliding-window limiter shared by HTTP + WS
 function gate(k, n, ms) { const t = Date.now(), a = (gates.get(k) || []).filter(x => t - x < ms); a.push(t); gates.set(k, a); return a.length > n; }
 setInterval(() => { const t = Date.now(); for (const [k, a] of gates) if (!a.some(x => t - x < 600e3)) gates.delete(k); for (const [k, a] of hits) if (!a.some(x => t - x < 120e3)) hits.delete(k); }, 300e3).unref();
@@ -166,6 +167,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/tower/midnightbluff') { const u = who(); if (!u) return json(res, 401, { allowed: false, error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { allowed: false, error: 'slow_down' });
       const allow = new Set(String(process.env.MIDNIGHTBLUFF_WALLETS || '').split(/[\s,]+/).filter(a => /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a)));
       return json(res, 200, { allowed: allow.has(u.acct) }); }
+    { const lm = url.pathname.match(/^\/api\/nft\/look\/([0-9A-Fa-f]{64})$/); if (lm) { if (gate('nft-look-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });   // public art for a presence look ref {c,i}: only tokens someone is wearing now
+      const n = Nft.publicChar(lm[1]); return json(res, n ? 200 : 404, n ? { nft: n } : { error: 'not_worn' }); } }
     if (url.pathname === '/api/nft/mine') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
       try { return json(res, 200, await Nft.mine(u.acct, Nft.mainLedger)); } catch (e) { console.error('nft mine', e.message); return json(res, 200, { error: 'ledger_unavailable', nfts: [] }); } }
     if (url.pathname === '/api/nft/select' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
@@ -540,7 +543,8 @@ wss.on('connection', (ws, req) => {
   const wip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
   if (!okOrigin(req.headers.origin) || gate('wsc:' + wip, 30, 60e3) || (wsPerIp.get(wip) || 0) >= 12) return ws.close(1008, 'rejected');
   wsPerIp.set(wip, (wsPerIp.get(wip) || 0) + 1); ws.on('close', () => { const n = (wsPerIp.get(wip) || 1) - 1; n > 0 ? wsPerIp.set(wip, n) : wsPerIp.delete(wip); });
-  if (new URL(req.url || '/', 'http://x').searchParams.get('mode') === 'estates') return EstatesPresence.attach(ws, new URL(req.url, 'http://x'), estatesInstance);
+  if (new URL(req.url || '/', 'http://x').searchParams.get('mode') === 'estates') { const u = new URL(req.url, 'http://x'), acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;   // body choice (?pm=) + verified NFT look ride Estates presence (server/player-look.js)
+    return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
   if ((req.url || '').includes('mode=city')) { const u = new URL(req.url, 'http://x'); return City.attach(ws, u, Pay.checkToken(u.searchParams.get('token')), req.headers['fly-client-ip'] || req.socket.remoteAddress); }   // city presence/chat (server/city.js)
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
@@ -549,7 +553,7 @@ wss.on('connection', (ws, req) => {
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
   for (const id of want) if (own.includes(id) && items[id]) look[items[id].kind] = id;   // only equip what the account owns
   if (pass && url.searchParams.get('nft') !== '0') { const n = Nft.charFor(pass.acct); if (n) look.nft = n; }   // verified-owner NFT character only
-  if (url.searchParams.get('pm') === 'g') look.pm = 'g';   // player body: Gas Mask Guy (cosmetic; absent = the default Hover Mage)
+  { const pm = PlayerLook.cleanPm(url.searchParams.get('pm')); if (pm !== PlayerLook.DEFAULT_PM) look.pm = pm; }   // player body from the shared allow-list (cosmetic; absent = the default Hover Mage / reaper)
   const rt = url.searchParams.get('ranked'), lob = rt ? Ranked.lobbies[Ranked.ticketMatch(rt)] : null;
   if (rt && pass && Object.values(rooms).flat().some(r => (r.ranked || r.tl?.ranked) && [...r.players.values()].some(x => x.acct === pass.acct))) return ws.close(4004, 'one_ranked_match_at_a_time');
   const recon = Ranked.reconOk(rt, pass?.acct, lob);   // started ranked match: only an already-admitted entrant may reconnect (as spectator); everyone else is locked out

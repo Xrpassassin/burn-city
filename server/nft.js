@@ -149,6 +149,14 @@ function charFor(acct) {
     artwork: m.artwork, animation: m.animation, video: m.video, audio: m.audio, model3d: m.model3d   // mediaFiles stays on the picker (pub) only: presence broadcasts go to every city client
   } : null;
 }
+// Public look by token id (GET /api/nft/look/<ID>): the same public fields charFor gives, but only for a token
+// that some account is wearing right now with recently verified ownership (so this is never a general metadata proxy).
+// Presence in Homefront / Estates carries just { c: collection key, i: NFTokenID } and clients resolve the art here.
+function publicChar(id) {
+  id = String(id || '').toUpperCase(); if (!NID.test(id)) return null;
+  for (const [acct, s] of Object.entries(sel)) if (s === id) { const n = charFor(acct); if (n) return n; }
+  return null;
+}
 let ledgerFn = null, mainnet = null;   // own read-only mainnet client (NFTs live on mainnet even when payments run on testnet)
 const xrpl = require('xrpl');
 async function mainLedger() { if (mainnet && mainnet.isConnected()) return mainnet; mainnet = new xrpl.Client(process.env.NFT_WSS || 'wss://xrplcluster.com'); await mainnet.connect(); return mainnet; }
@@ -166,4 +174,4 @@ function image(req, res, p) {                       // GET /nftimg/<ID>.webp|jpg
   res.writeHead(200, { 'content-type': m[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin', 'x-content-type-options': 'nosniff' });
   fs.createReadStream(f).pipe(res); return true;
 }
-module.exports = { mainLedger, COLS, mine, select, charFor, start, image, holdings, ACCT };
+module.exports = { mainLedger, COLS, mine, select, charFor, publicChar, start, image, holdings, ACCT };

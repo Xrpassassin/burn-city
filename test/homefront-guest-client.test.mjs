@@ -22,7 +22,9 @@ try {
   await fetchHomefront('https://burn-city-game.fly.dev','/api/homefront/world/enter',{
     method:'POST',headers:{'content-type':'application/json',authorization:'Bearer OLD_WALLET_TOKEN'},body:'{}'
   });
-  assert(urls[1].url.endsWith('/api/homefront/guest/world/enter'));
+  assert(new URL(urls[1].url).pathname.endsWith('/api/homefront/guest/world/enter'));
+  assert.equal(new URL(urls[1].url).search,'','request URLs stay unchanged (suites match them with endsWith)');
+  assert.equal(urls[1].options.headers.get('x-bc-pm'),'m','shared-world requests carry the body choice in x-bc-pm (default reaper = m)');
   assert.equal(urls[1].options.headers.get('x-homefront-guest'),token);
   assert.equal(urls[1].options.headers.get('content-type'),'application/json');
   assert.equal(urls[1].options.headers.has('authorization'),false,

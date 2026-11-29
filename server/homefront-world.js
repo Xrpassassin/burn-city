@@ -17,6 +17,7 @@ const InteriorEvents = require('./homefront-interior-events');
 const Environment = require('./homefront-environment');
 const Director = require('./homefront-director');
 const Travel = require('./homefront-travel');
+const PlayerLook = require('./player-look');   // each explorer's chosen body + verified NFT look (in memory, never saved)
 const { PINE_CROSSING_BUILDINGS, inPineCrossing, pineSurfaceAt } = require('../client/arena/homefront-pine-crossing.mjs');
 const InputStep = require('./homefront-input-step');
 const { ZOMBIE_WALK_SPEED, ZOMBIE_FAST_SPEED } = require('../client/arena/zombie-locomotion.mjs');
@@ -342,12 +343,14 @@ function chooseSpawn(w, acct) {
   const candidates = SPAWNS.filter(s => counts.get(s.id) === min);
   return candidates[hash(acct) % candidates.length];
 }
+// look is omitted for the default reaper body, so old clients see exactly the old shape.
+const lookField = acct => { const look = PlayerLook.lookOf(acct); return look ? { look } : {}; };
 function publicPlayer(acct, p, me, now, viewerParty = null) {
   const d = districtAt(p.x, p.z);
   // The safe perimeter lies around the outer edge; depth measures inward expansion.
   const frontierDepth = frontierDepthAt(p.x, p.z);
   const frontierBand = frontierDepth < 25 ? 'perimeter' : frontierDepth < 45 ? 'outer ring' : frontierDepth < 63 ? 'inner blocks' : frontierDepth < 76 ? 'commercial edge' : frontierDepth < 89 ? 'industrial belt' : 'core approach';
-  return { id: 'survivor-' + hash(acct).toString(36).slice(0, 7), label: acct === me ? 'You' : 'Survivor-' + hash(acct).toString(36).slice(0, 5), x: p.x, z: p.z, district: d.id, risk: d.risk, frontierDepth, frontierBand, crouched: p.crouched === true, spawn: acct === me ? p.spawn : undefined, party: acct !== me && !!viewerParty && p.partyCode === viewerParty, online: now - p.lastSeen <= PRESENCE_TTL };
+  return { id: 'survivor-' + hash(acct).toString(36).slice(0, 7), label: acct === me ? 'You' : 'Survivor-' + hash(acct).toString(36).slice(0, 5), x: p.x, z: p.z, district: d.id, risk: d.risk, frontierDepth, frontierBand, crouched: p.crouched === true, spawn: acct === me ? p.spawn : undefined, party: acct !== me && !!viewerParty && p.partyCode === viewerParty, online: now - p.lastSeen <= PRESENCE_TTL, ...lookField(acct) };
 }
 function nearestPoint(x, z, type = null) { const points = POINTS_OF_INTEREST.filter(p => !type || (type === 'non-boss' ? p.type !== 'boss' && p.type !== 'interior' : p.type === type)); let best = null; for (const point of points) { const distance = Math.hypot(point.x - x, point.z - z); if (!best || distance < best.distance) best = { point, distance }; } return best; }
 function encounterContext(w, acct, now) {

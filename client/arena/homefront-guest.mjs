@@ -1,3 +1,4 @@
+import { myPmWire } from '../js/player-look.mjs';
 // Guest credentials are deliberately memory-only: a page reload starts over.
 // Wallet sessions remain owned by the existing BURN City Xaman authentication.
 let guestToken = '';
@@ -35,7 +36,20 @@ export function startGuest(api) {
   return starting;
 }
 
+// Every shared-world request carries the player's body choice in an x-bc-pm header (server/player-look.js), so
+// other explorers see their reaper / Gas Mask Guy pick (and the server adds their verified NFT look). A header,
+// not a query param: request URLs stay exactly as before (the browser suites match them with endsWith).
+export function playerLookPm(path) {
+  // The 6/s steering streams skip it; polls and actions carry it. Refuge (single-player) requests never do.
+  if (!path.startsWith('/api/homefront/world') ||
+      /^\/api\/homefront\/world\/(move-input|vehicle\/drive)(\?|$)/.test(path)) return null;
+  let pm = 'm'; try { pm = myPmWire(); } catch {}
+  return pm;
+}
+
 export function fetchHomefront(api, path, options = {}) {
+  const pm = playerLookPm(path);
+  if (pm) { const h = new Headers(options.headers || {}); h.set('x-bc-pm', pm); options = { ...options, headers: h }; }
   if (!guestToken || !path.startsWith('/api/homefront')) return fetch(api + path, options);
   const guestPath = '/api/homefront/guest' + path.slice('/api/homefront'.length);
   // A guest is never a wallet session. Drop stale bearer credentials and

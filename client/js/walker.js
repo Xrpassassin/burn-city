@@ -108,10 +108,11 @@ export function setWalkerModel(walker, model) {
 // speed (world units/s, optional): real ground speed. Gas Mask Guy picks and blends Walk/Run/Sprint
 // from it and steps by distance travelled, so feet stay planted; ~0 speed = Idle even with the stick
 // held (walls). air (optional): airborne, plays the Air pose.
-export function poseWalker(g, ph, amp, t = 0, running = false, speed, air = false) {
+// state (optional) overrides the derived body state, e.g. 'Sit' for a downed player (the mage settles instead of hovering).
+export function poseWalker(g, ph, amp, t = 0, running = false, speed, air = false, state = null) {
   const previous = Number.isFinite(g.userData.avatarTime) ? g.userData.avatarTime : t;
   g.userData.avatarTime = Number.isFinite(t) ? t : previous;
-  g.userData.defaultAvatar?.update(g.userData.avatarTime - previous, air ? 'Air' : amp > .12 ? (running ? 'Run' : 'Walk') : 'Idle', speed);
+  g.userData.defaultAvatar?.update(g.userData.avatarTime - previous, state || (air ? 'Air' : amp > .12 ? (running ? 'Run' : 'Walk') : 'Idle'), speed);
   const u = g.userData, L = u.legs, A = u.arms, sw = Math.sin(ph) * .7 * amp;
   L[0].rotation.x = sw; L[1].rotation.x = -sw; A[0].rotation.x = -sw * .8; A[1].rotation.x = sw * .8;
   if (L[0].userData.knee) { L[0].userData.knee.rotation.x = -Math.max(0, Math.cos(ph)) * .9 * amp; L[1].userData.knee.rotation.x = -Math.max(0, -Math.cos(ph)) * .9 * amp }

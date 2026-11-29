@@ -40,6 +40,7 @@ import { requiresHomefrontSceneRebuild, mergeHomefrontInputSnapshot, playerPosit
 import { createTracerPool } from './homefront-tracers.mjs';
 import { buildPlayerWalker, buildWalker, poseWalker } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
+import { lookModel, nftLookFor } from '../js/player-look.mjs';
 import {applyHomefrontFieldLook} from './homefront-survivor-appearance.mjs';
 import {createHomefrontCommunityArt} from './homefront-community-art.mjs';
 import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
@@ -1326,12 +1327,12 @@ function boot(host) {
       const color = p.label === 'You' ? 0xffdf83 : p.party ? 0x8fd4f4 : 0xd7d1c5;
       const isLocalPlayer = p.label === 'You';
       const bodyColor = isLocalPlayer ? equippedOutfitColor : color;
-      const walker = buildPlayerWalker({ suit: bodyColor, accent: isLocalPlayer ? 0xffb45c : p.party ? 0x8fd4f4 : 0xc5aa8a, skin: 1, lite: LITE_AVATARS || !isLocalPlayer, model: isLocalPlayer ? getPlayerModel() : undefined });   // others: the default Hover Mage (the world API carries no model id)
+      const walker = buildPlayerWalker({ suit: bodyColor, accent: isLocalPlayer ? 0xffb45c : p.party ? 0x8fd4f4 : 0xc5aa8a, skin: 1, lite: LITE_AVATARS || !isLocalPlayer, model: isLocalPlayer ? getPlayerModel() : lookModel(p.look) });   // others: their presence look (server/player-look.js; missing = the reaper base)
       applyHomefrontFieldLook(THREE,walker,{lite:LITE_AVATARS || !isLocalPlayer});
       walker.rotation.y = Math.PI; walker.scale.setScalar(EXPLORER_SCALE);
       walker.traverse(node => { if (node.isMesh) node.userData.sharedAsset = true; });
       g.add(walker); g.userData.walker = walker;
-      communityArt.decorateExplorer(g,walker,{isLocal:isLocalPlayer,nft:isLocalPlayer?NftPick.current():null,srv:API});
+      communityArt.decorateExplorer(g,walker,{isLocal:isLocalPlayer,nft:isLocalPlayer?NftPick.current():nftLookFor(p.look,API),srv:API});   // a peer's verified NFT art arrives once per token; the next snapshot wears it
       if(isLocalPlayer) g.userData.publishLook=true;
       g.userData.pvpTarget = !isLocalPlayer && !p.party;   // strangers in interest range are PvP targets; party members never
       // A readable field pack makes the backpack slot visible in-world without affecting gameplay stats.
@@ -1384,7 +1385,8 @@ function boot(host) {
         nft:!!local?.userData?.nftCharacter,
         survivor:!!local?.userData?.communityActor,
         walkerVisible:!!local?.userData?.walker?.visible,
-        card:!!local?.userData?.nftCharacter?.userData?.card
+        card:!!local?.userData?.nftCharacter?.userData?.card,
+        peers:[...playerGroup.children].filter(node=>node.userData?.walker&&!node.userData.isLocalPlayer&&!node.userData.publishLook&&String(node.userData.explorerKey||'').startsWith('survivor-')).map(node=>({key:node.userData.explorerKey,model:node.userData.walker.userData?.avatarSkin?.model||null,nft:!!node.userData.nftCharacter,nftModel:node.userData.nftCharacter?.userData?.avatarSkin?.model||null,card:!!node.userData.nftCharacter?.userData?.card,walkerVisible:!!node.userData.walker.visible}))
       };
     }
     // One server-positioned helper per visible account, never a PVP target.

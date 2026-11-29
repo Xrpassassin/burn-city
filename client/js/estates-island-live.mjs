@@ -1,6 +1,7 @@
 // Live BURN City host integration for the public Estates Island traversal.
 import { mountEstatePrestige } from './estate-prestige-ui.mjs';
-import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
+import { trustedServer } from './trusted-server.mjs';
+import { lookModel, nftLookFor, myPmWire } from './player-look.mjs';   // peers' body + NFT look over presence (server/player-look.js)   // ?citysrv= only via the shared allowlist (sends the bearer token)
 import {mountEstateHomeEditor} from './estates-home-editor-ui.mjs';
 import { mountEstateFreeStyle } from './estate-free-style-ui.mjs';
 import { mountEstateTycoon } from './estate-tycoon-ui.mjs';
@@ -93,6 +94,8 @@ function addBridgeArchitecture(THREE, root) {
 
 export async function installEstatesIslandLive({
   THREE, scene, player, avatar, camera, getYaw, setYaw, getMode, setMode, buildWalker, poseWalker,
+  // Optional look hooks (app.js passes them): a peer's model swap and NFT look, built the same way as city peers.
+  setWalkerModel = null, buildNftLook = null, disposeNftLook = null,
   getPitch = () => 0, setPitch = () => {}, domElement = null,
   isInteractPressed = () => false,
   cityGate = CITY_GATE,
@@ -1029,7 +1032,18 @@ export async function installEstatesIslandLive({
     if(!response.ok || !result.ok) throw new Error(result.error || 'instance_unavailable');
     return result;
   }
-  function clearPeers(){for(const peer of remotePeers.values()){peer.mesh.userData.defaultAvatar?.dispose();root.remove(peer.mesh);}remotePeers.clear();}
+  function dropPeer(peer){if(peer.nc){try{disposeNftLook?.(peer.nc);}catch{}peer.nc.removeFromParent?.();peer.nc=null;}peer.mesh.userData.defaultAvatar?.dispose();root.remove(peer.mesh);}
+  function clearPeers(){for(const peer of remotePeers.values())dropPeer(peer);remotePeers.clear();}
+  // A peer's look (lk: {pm?, nft?{c,i}}; missing = the reaper base): their chosen body, and their verified NFT art
+  // card riding on that body. Exactly one body shows: the NFT look replaces the walker (never both).
+  function applyPeerLook(peer){
+    const model=lookModel(peer.lk);
+    if(peer.mesh.userData.avatarSkin?.model!==model&&typeof setWalkerModel==='function')setWalkerModel(peer.mesh,model);
+    const n=typeof buildNftLook==='function'?nftLookFor(peer.lk,apiBase):null;
+    if(peer.nc&&(!n||peer.nc.userData.nftId!==n.id||peer.nc.userData.avatarSkin?.model!==model)){try{disposeNftLook?.(peer.nc);}catch{}peer.nc.removeFromParent?.();peer.nc=null;}
+    if(n&&!peer.nc){try{peer.nc=buildNftLook(n,{srv:apiBase,card:!window.__city?.MOBILE,lite:!!window.__city?.MOBILE,model});peer.nc.name='estates-peer-nft-look';root.add(peer.nc);}catch{peer.nc=null;}}
+    peer.mesh.visible=!peer.nc;peer.lookN=n||null;
+  }
   function stopPresence(){
     presenceStopped=true;
     if(presenceTimer!==null)clearInterval(presenceTimer);presenceTimer=null;
@@ -1041,15 +1055,19 @@ export async function installEstatesIslandLive({
   function updatePeer(id,p){
     if(!Number.isSafeInteger(id)||!p||![p.x,p.y,p.z,p.r].every(finite))return;
     let peer=remotePeers.get(id);
-    if(!peer){const mesh=buildWalker({lite:!!window.__city?.MOBILE});root.add(mesh);peer={mesh,x:p.x,y:p.y,z:p.z,r:p.r,phase:0};mesh.position.set(p.x,p.y,p.z);remotePeers.set(id,peer);}
+    if(!peer){const mesh=buildWalker({lite:!!window.__city?.MOBILE,model:lookModel(p.lk)});root.add(mesh);peer={mesh,x:p.x,y:p.y,z:p.z,r:p.r,phase:0,lk:p.lk||null};mesh.position.set(p.x,p.y,p.z);remotePeers.set(id,peer);applyPeerLook(peer);}
+    else if('lk' in p){peer.lk=p.lk||null;applyPeerLook(peer);}
     Object.assign(peer,{x:p.x,y:p.y,z:p.z,r:p.r});
   }
+  function setPeerLook(id,lk){const peer=remotePeers.get(id);if(!peer)return;peer.lk=lk&&typeof lk==='object'?lk:null;applyPeerLook(peer);}
   function connectPresence(token,instanceId){
     stopPresence();presenceStopped=false;
     const connect=()=>{
       if(presenceStopped||disposed||!active||leaseToken!==token)return;
       const url=new URL(apiBase);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.pathname='/';url.search='';
       url.searchParams.set('mode','estates');url.searchParams.set('lease',token);
+      url.searchParams.set('pm',myPmWire());   // body choice; the server adds this wallet's verified NFT look
+      try{const bt=localStorage.getItem('bcToken');if(bt)url.searchParams.set('token',bt);}catch{}
       let socket;try{socket=new WebSocket(url.toString());}catch{reconnectTimer=setTimeout(connect,2000);return;}
       presenceSocket=socket;
       socket.onopen=()=>{if(presenceSocket!==socket||presenceStopped){socket.close();return;}
@@ -1058,7 +1076,8 @@ export async function installEstatesIslandLive({
       socket.onmessage=event=>{let msg;try{msg=JSON.parse(event.data);}catch{return;}
         if(msg.t==='w'&&msg.instanceId===instanceId&&Array.isArray(msg.peers)){clearPeers();for(const peer of msg.peers)updatePeer(peer.id,peer);}
         else if(msg.t==='j'||msg.t==='p')updatePeer(msg.id,msg);
-        else if(msg.t==='l'){const peer=remotePeers.get(msg.id);if(peer){peer.mesh.userData.defaultAvatar?.dispose();root.remove(peer.mesh);remotePeers.delete(msg.id);}}
+        else if(msg.t==='k')setPeerLook(msg.id,msg.lk);   // a peer switched body (Settings > Player) or NFT
+        else if(msg.t==='l'){const peer=remotePeers.get(msg.id);if(peer){dropPeer(peer);remotePeers.delete(msg.id);}}
       };
       socket.onclose=event=>{if(presenceSocket!==socket)return;presenceSocket=null;if(presenceTimer!==null)clearInterval(presenceTimer);presenceTimer=null;clearPeers();
         if(!presenceStopped&&active&&leaseToken===token&&event.code!==1008)reconnectTimer=setTimeout(connect,2000);
@@ -1072,8 +1091,16 @@ export async function installEstatesIslandLive({
     const step=Math.hypot(dx*alpha,dz*alpha);p.x+=dx*alpha;p.y+=(peer.y-p.y)*alpha;p.z+=dz*alpha;peer.mesh.rotation.y=peer.r;
     // Smoothed ground speed keeps the Gas Mask Guy's steps in time with how fast the peer moves.
     if(dt>0)peer.speed=(peer.speed||0)+(Math.min(40,step/dt)-(peer.speed||0))*Math.min(1,dt*10);
-    if(moving)peer.phase+=dt*9;poseWalker(peer.mesh,peer.phase,moving?.8:0,performance.now()/1000,(peer.speed||0)>7.5,peer.speed||0);
+    if(moving)peer.phase+=dt*9;
+    if(peer.nc){peer.nc.position.copy(p);peer.nc.rotation.y=peer.r+Math.PI;peer.nc.userData.anim?.(performance.now()/1000,moving,false,(peer.speed||0)>7.5,peer.speed||0);}
+    else poseWalker(peer.mesh,peer.phase,moving?.8:0,performance.now()/1000,(peer.speed||0)>7.5,peer.speed||0);
+    // NFT art arrives once per token: wear it as soon as it does (no new snapshot needed)
+    if(peer.lk?.nft&&!peer.nc&&nftLookFor(peer.lk,apiBase))applyPeerLook(peer);
   }}
+  // Live look switch: Settings > Player (bc-player-model) or a new NFT pick (bc-nft) re-sends {t:'lk'} (debounced).
+  let lookTimer=null;
+  const sendLook=()=>{clearTimeout(lookTimer);lookTimer=setTimeout(()=>{const s=presenceSocket;if(s&&s.readyState===1)try{s.send(JSON.stringify({t:'lk',pm:myPmWire()}));}catch{}},400);};
+  window.addEventListener('bc-player-model',sendLook);window.addEventListener('bc-nft',sendLook);
   function releaseLease() {
     stopPresence();
     if(heartbeatTimer!==null){clearInterval(heartbeatTimer);heartbeatTimer=null;}

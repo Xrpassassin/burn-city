@@ -76,12 +76,12 @@ assert.match(html, /id="playerModel"/);
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }
 { const srv = read('../../server/city.js');
-  assert.match(srv, /c\.pm = m\.pm === 'g' \? 'g' : 'm'/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| 'm'\]/); }
-assert.match(read('../../server/server.js'), /searchParams\.get\('pm'\) === 'g'\) look\.pm = 'g'/, 'arena join look.pm');
+  assert.match(srv, /c\.pm = PlayerLook\.cleanPm\(m\.pm\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| 'm'\]/); }
+assert.match(read('../../server/server.js'), /const pm = PlayerLook\.cleanPm\(url\.searchParams\.get\('pm'\)\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
 assert.match(read('../arena/index.html'), /'&pm=g'/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');
 assert.match(read('../arena/homefront.html'), /model:getPlayerModel\(\)/, 'Homefront refuge walker uses the choice');
-assert.match(read('../arena/homefront-graveyard-3d.js'), /model: isLocalPlayer \? getPlayerModel\(\) : undefined/, 'Graveyard local = choice, others = default');
+assert.match(read('../arena/homefront-graveyard-3d.js'), /model: isLocalPlayer \? getPlayerModel\(\) : lookModel\(p\.look\)/, 'Graveyard local = choice, others = their presence look (missing = default)');
 assert.match(read('./nft-avatar-placeholder.js'), /model=playerModelOr\(opts\.model\)/, 'NFT look rides on the player\'s body (mage by default, bc-v223)');
 assert.match(read('../arena/fpbody.js'), /if \(model !== 'gas-mask-guy'\) low = true;/, 'first-person Zombies body: Gas Mask Guy opt-ins only (a mage player has none)');
 // boots tucked into the robe (#687 gap): no vertex below boot height inside the toe ellipses

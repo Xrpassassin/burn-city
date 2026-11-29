@@ -1,5 +1,6 @@
 // Authenticated, persistent API for the optional unranked Zombies Homefront mode.
 'use strict';
+const PlayerLook = require('./player-look');
 const HFStore = require('./homefront-store');
 const Core = require('./homefront-core');
 const World = require('./homefront-world');
@@ -112,6 +113,9 @@ async function handle(req, res, url, { json, gate, ip, body, who, store = HFStor
       : (gate('homefront-world:' + user.acct, 120, 60e3) ||
          gate('homefront-world-ip:' + ip, 300, 60e3));
     if (limited) { json(res, 429, { error: 'slow_down' }); return true; }
+    // Every world request carries the player's body choice (x-bc-pm header, or ?pm=; allow-listed; absent = the reaper
+    // base) and the server adds the account's verified NFT; snapshots show both to other explorers (server/player-look.js).
+    { const pm = req.headers?.['x-bc-pm'] ?? url.searchParams.get('pm'); if (pm != null) PlayerLook.remember(user.acct, pm); }   // old clients send none -> default
     try {
       const payload = req.method === 'POST' ? await body() : null;
       const db = World.normalizeWorld(store.load('homefront-world.json', World.defaultWorld()));

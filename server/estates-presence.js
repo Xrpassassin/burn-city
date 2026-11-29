@@ -33,7 +33,10 @@ const cleanPosition = value => {
   return { x: nums[0], y: nums[1], z: nums[2], r: clamp(nums[3], -Math.PI, Math.PI) };
 };
 
-function attach(ws, url, instanceManager) {
+// opts.look: the joining player's public look (server/player-look.js publicLook: { pm?, nft? } or null for the
+// reaper base). It rides on 'w' peers and 'j', and a live switch ({t:'lk', pm}) is re-checked through
+// opts.relook(pm) and broadcast as {t:'k', id, lk}. Old clients ignore both; a missing lk = the default body.
+function attach(ws, url, instanceManager, opts = {}) {
   const token = String(url.searchParams.get('lease') || '');
   const lease = instanceManager.inspectLease(token);
   if (!lease) { send(ws, { t: 'e', e: 'invalid_or_expired_lease' }); ws.close(1008, 'invalid_estates_lease'); return; }
@@ -42,9 +45,10 @@ function attach(ws, url, instanceManager) {
   if (!room) { room = new Map(); rooms.set(instanceId, room); }
   for (const existing of room.values()) if (existing.leaseToken === token) { try { existing.ws.close(4001, 'presence_replaced'); } catch {} }
   if (room.size >= 40) { send(ws, { t: 'e', e: 'estates_instance_full' }); ws.close(1013, 'estates_instance_full'); return; }
-  const peer = { id: nextPeerId++, ws, leaseToken: token, position: { x: 0, y: 0, z: 0, r: 0 }, updatedAt: Date.now(), lastUpdate: 0, hasPosition: false };
+  const peer = { id: nextPeerId++, ws, leaseToken: token, position: { x: 0, y: 0, z: 0, r: 0 }, updatedAt: Date.now(), lastUpdate: 0, hasPosition: false, look: opts.look || null, lookAt: 0 };
+  const withLook = p => p.look ? { id: p.id, ...p.position, lk: p.look } : { id: p.id, ...p.position };
   room.set(peer.id, peer);
-  send(ws, { t: 'w', id: peer.id, instanceId, peers: [...room.values()].filter(p => p !== peer && p.hasPosition).map(p => ({ id: p.id, ...p.position })) });
+  send(ws, { t: 'w', id: peer.id, instanceId, peers: [...room.values()].filter(p => p !== peer && p.hasPosition).map(withLook) });
   // Announce a peer only after its first valid position; otherwise clients render a ghost at (0,0,0).
 
   ws.on('message', raw => {
@@ -52,10 +56,20 @@ function attach(ws, url, instanceManager) {
     // Bound parsing work and apply the update throttle only to accepted snapshots.
     if (raw.length > 1024) return;
     const now = Date.now();
-    if (now - peer.lastUpdate < 90) return;
+    // 'lk' (a rare look switch, its own 300 ms gate) is read before the 90 ms position throttle so it is never dropped.
+    if (now - peer.lastUpdate < 90 && !String(raw).startsWith('{"t":"lk"')) return;
     let message;
     try { message = JSON.parse(raw); } catch { return; }
-    if (!message || message.t !== 'p') return;
+    if (message && message.t === 'lk' && typeof opts.relook === 'function') {
+      if (now - peer.lookAt < 300) return;   // Settings > Player switches are rare (the client debounces them); this only bounds spam
+      peer.lookAt = now;
+      const look = opts.relook(message.pm) || null;
+      if (JSON.stringify(look) === JSON.stringify(peer.look)) return;
+      peer.look = look;
+      if (peer.hasPosition) for (const other of room.values()) if (other !== peer) send(other.ws, { t: 'k', id: peer.id, lk: look });
+      return;
+    }
+    if (!message || message.t !== 'p' || now - peer.lastUpdate < 90) return;
     const position = cleanPosition(message);
     if (!position) return;
     if (peer.hasPosition && !isPlausibleStep(peer.position, position, now-peer.updatedAt)) return;
@@ -64,7 +78,7 @@ function attach(ws, url, instanceManager) {
     peer.position = position;
     peer.hasPosition = true;
     peer.updatedAt = now;
-    for (const other of room.values()) if (other !== peer) send(other.ws, { t: initial ? 'j' : 'p', id: peer.id, ...position });
+    for (const other of room.values()) if (other !== peer) send(other.ws, initial ? { t: 'j', ...withLook(peer) } : { t: 'p', id: peer.id, ...position });
   });
 
   const leaseWatch = setInterval(() => {

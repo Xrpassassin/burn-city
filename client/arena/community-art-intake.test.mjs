@@ -193,8 +193,8 @@ const refuge=readFileSync(new URL('./homefront.html',import.meta.url),'utf8');
 assert(world.includes('communityArt.decorateExplorer'));
 assert(world.includes('communityArt.animateExplorer'));
 assert(world.includes('communityArt.clearActors'));
-assert(world.includes('nft:isLocalPlayer?NftPick.current():null'),
- 'Graveyard must keep the selected NFT look instead of the licensed survivor');
+assert(world.includes('nft:isLocalPlayer?NftPick.current():nftLookFor(p.look,API)'),
+ 'Graveyard must keep the selected NFT look (local pick, peers via presence look) instead of the licensed survivor');
 assert(refuge.includes('communityArt.decorateExplorer'));
 assert(refuge.includes('communityArt.animateExplorer'));
 assert(refuge.includes('NftPick.current()'),

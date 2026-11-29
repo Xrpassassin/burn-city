@@ -589,8 +589,11 @@ export function buildNftChar(n, opts = {}) {
     const ph=WP.on?WP.trackPhase(g,t,moving?.89:0):t*9;
     const sw=moving?Math.sin(ph)*.62:Math.sin(t*2)*.025;
     legs[0].rotation.x=sw; legs[1].rotation.x=-sw;
-    legs.forEach((hip)=>{if(hip.userData.knee)hip.userData.knee.rotation.x=Math.max(0,Math.cos(ph))*.55*(moving?1:0)});
-    arms.forEach((arm,i)=>{arm.rotation.x=armsUp?-1.2:(i===0?-sw*.72:sw*.72);if(arm.userData.elbow)arm.userData.elbow.rotation.x=armsUp?-.45:.12});
+    // knee: bends while that leg SWINGS forward (+ a little loading flex in stance), each leg on its own half of the
+    // cycle (the old line bent both knees together while the legs pushed back: a robotic shuffle). ?gait=classic: old.
+    if(WP.on)legs.forEach((hip,i)=>{if(hip.userData.knee){const c=Math.cos(ph)*(i?1:-1);hip.userData.knee.rotation.x=moving?Math.max(0,c)*.95+Math.max(0,-c)*.08:0}});
+    else legs.forEach((hip)=>{if(hip.userData.knee)hip.userData.knee.rotation.x=Math.max(0,Math.cos(ph))*.55*(moving?1:0)});
+    arms.forEach((arm,i)=>{arm.rotation.x=armsUp?-1.2:(i===0?-sw*.72:sw*.72);if(arm.userData.elbow)arm.userData.elbow.rotation.x=armsUp?-.45:WP.on&&moving?-(.22+.35*Math.max(0,(i===0?sw:-sw)/.62)):.12});
     head.rotation.y=Math.sin(t*.65)*.04;
     head.children.forEach(o=>{if(o.userData.flame)o.scale.y=.8+Math.sin(t*13+o.position.x*17)*.22});
     if(g.userData.card)g.userData.card.position.y=g.userData.frame.position.y=2.55+Math.sin(t*2)*.045;

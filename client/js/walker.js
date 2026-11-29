@@ -1,6 +1,7 @@
 // Shared walker model (own avatar + other players). Shared geometries/materials, ~22 meshes full / ~11 lite (phones, crowds).
 // Front is -Z. legs/arms are hip/shoulder pivots (rotation.x swings); userData.legs/arms keep the old API.
 import * as THREE from 'three';
+import { on as GAIT_ON } from './walker-phase.mjs';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { playerModelOr } from './player-model-choice.mjs';
 const G = {}, M = {}, SK = [0xf1c8a5, 0xd9a47c, 0xb97c54, 0x8a5636, 0x5e3a24];
@@ -120,6 +121,6 @@ export function poseWalker(g, ph, amp, t = 0, running = false, speed, air = fals
   if (A[0].userData.elbow) { const b = .25 + .5 * amp; A[0].userData.elbow.rotation.x = -b * (.6 + .4 * Math.max(0, sw)); A[1].userData.elbow.rotation.x = -b * (.6 + .4 * Math.max(0, -sw)) }
   // idle life (human motion pass C): each body breathes / looks around on its own phase and shifts its weight; ?gait=classic: old
   const ti = IDLE_LIFE ? t + (u.idleSeed ??= ((g.id || 1) * .6180339887 % 1) * 40) : t, still = IDLE_LIFE ? Math.max(0, 1 - amp * 8) : 0;
-  if (u.torso) { u.torso.rotation.y = Math.sin(ph) * .14 * amp; u.torso.rotation.x = -.07 * amp + .018 * still * Math.sin(ti * 1.3); u.torso.position.y = .9 + Math.abs(Math.sin(ph)) * .03 * amp; u.torso.rotation.z = .028 * still * Math.sin(ti * .52); u.torso.position.x = -.014 * still * Math.sin(ti * .52); if (u.head) { u.head.rotation.y = -u.torso.rotation.y * .8 + Math.sin(ti * .6) * .12 * (1 - amp) + (IDLE_LIFE ? .18 * still * Math.sin(ti * .23) : 0) } if (u.chest) u.chest.scale.y = 1 + Math.sin(ti * 1.8) * .012 * (1 - amp) }
+  if (u.torso) { u.torso.rotation.y = Math.sin(ph) * .14 * amp; u.torso.rotation.x = -.07 * amp + .018 * still * Math.sin(ti * 1.3); u.torso.position.y = .9 + Math.abs(GAIT_ON ? Math.cos(ph) : Math.sin(ph)) * .03 * amp; /* bob highest as the legs pass (mid-stance), lowest with both feet down; ?gait=classic: old */ u.torso.rotation.z = .028 * still * Math.sin(ti * .52); u.torso.position.x = -.014 * still * Math.sin(ti * .52); if (u.head) { u.head.rotation.y = -u.torso.rotation.y * .8 + Math.sin(ti * .6) * .12 * (1 - amp) + (IDLE_LIFE ? .18 * still * Math.sin(ti * .23) : 0) } if (u.chest) u.chest.scale.y = 1 + Math.sin(ti * 1.8) * .012 * (1 - amp) }
   if (amp < .05) { const b = Math.sin(ti * 1.8) * .03; A[0].rotation.z = .06 + b; A[1].rotation.z = -.06 - b } else { A[0].rotation.z = .04; A[1].rotation.z = -.04 }
 }

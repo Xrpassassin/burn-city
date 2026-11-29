@@ -110,7 +110,7 @@ assert(/defaultAvatar\?\.update\([^;]*,\s*speed\)/.test(walker),'poseWalker forw
 assert(/air \? 'Air'/.test(walker),'poseWalker plays Air while airborne');
 assert(!/locomotionTimeScale|timeScale = locomotion/.test(dpa),'no clamped timeScale: phase is driven by distance');
 assert(/\.reset\(\)/.test(dpa)===false,'gait switches never reset() the cycle');
-assert(/poseWalker\(walker,t\*9,down\?0:moving\?1:0,t,!!running,speed,!!air,down\?/.test(ph),'NFT placeholder forwards running + speed + air (+ the downed state)');
+assert(/poseWalker\(walker,WP\.on\?WP\.trackPhase\(root,t,moving\?1:0\):t\*9,down\?0:moving\?1:0,t,!!running,speed,!!air,down\?/.test(ph),'NFT placeholder forwards running + speed + air (+ the downed state)');
 assert(/Number\.isFinite\(dt\)/.test(dpa),'mixer ignores NaN frame times');
 assert(!/mixamo/i.test(dpa),'no Mixamo assets');
 const hf=readFileSync(new URL('../arena/homefront.html',import.meta.url),'utf8');

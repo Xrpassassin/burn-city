@@ -39,6 +39,7 @@ import { nextInteriorEvent } from './homefront-interior-event-feed.mjs';
 import { requiresHomefrontSceneRebuild, mergeHomefrontInputSnapshot, playerPositionUpdates, homefrontInputProximity } from './homefront-input-snapshot.mjs';
 import { createTracerPool } from './homefront-tracers.mjs';
 import { buildPlayerWalker, buildWalker, poseWalker } from '../js/walker.js';
+import * as WP from '../js/walker-phase.mjs';   // explorers' primitive-rig phase from distance (?gait=classic: wall time)
 import { getPlayerModel } from '../js/player-model-choice.mjs';
 import { lookModel, nftLookFor } from '../js/player-look.mjs';
 import {applyHomefrontFieldLook} from './homefront-survivor-appearance.mjs';
@@ -2654,7 +2655,9 @@ function boot(host) {
     const raw = dt > 0 ? Math.hypot(explorer.position.x - last.x, explorer.position.z - last.z) / dt : 0;
     last.x = explorer.position.x; last.z = explorer.position.z;
     if (raw < 60) last.v += (raw - last.v) * (1 - Math.exp(-dt * 10));
-    poseWalker(walker, now * (crouched ? 0.008 : 0.012), movingAvatar ? 1 - 0.4 * blend : 0, now / 1000, isLocalPlayer && !!view.running?.(), movingAvatar ? last.v : 0, isLocalPlayer && localJump.y > 0.08);
+    const amp = movingAvatar ? 1 - 0.4 * blend : 0;
+    const ph = WP.on ? WP.advance(explorer.userData.gaitPhase || (explorer.userData.gaitPhase = { ph: 0 }), movingAvatar && raw < 60 ? raw * dt : 0, dt, amp, explorer.scale.x) : now * (crouched ? 0.008 : 0.012);
+    poseWalker(walker, ph, amp, now / 1000, isLocalPlayer && !!view.running?.(), movingAvatar ? last.v : 0, isLocalPlayer && localJump.y > 0.08);
     if (walker.userData.torso) walker.userData.torso.rotation.x -= 0.22 * blend;
     if (isLocalPlayer) {
       const jump = view.takeJump();

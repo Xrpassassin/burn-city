@@ -1,6 +1,7 @@
 // Live BURN City host integration for the public Estates Island traversal.
 import { mountEstatePrestige } from './estate-prestige-ui.mjs';
 import { trustedServer } from './trusted-server.mjs';
+import * as WP from './walker-phase.mjs';   // peers' primitive-rig phase from distance (?gait=classic: dt*9)
 import { lookModel, nftLookFor, myPmWire } from './player-look.mjs';   // peers' body + NFT look over presence (server/player-look.js)   // ?citysrv= only via the shared allowlist (sends the bearer token)
 import {mountEstateHomeEditor} from './estates-home-editor-ui.mjs';
 import { mountEstateFreeStyle } from './estate-free-style-ui.mjs';
@@ -1091,7 +1092,7 @@ export async function installEstatesIslandLive({
     const step=Math.hypot(dx*alpha,dz*alpha);p.x+=dx*alpha;p.y+=(peer.y-p.y)*alpha;p.z+=dz*alpha;peer.mesh.rotation.y=peer.r;
     // Smoothed ground speed keeps the Gas Mask Guy's steps in time with how fast the peer moves.
     if(dt>0)peer.speed=(peer.speed||0)+(Math.min(40,step/dt)-(peer.speed||0))*Math.min(1,dt*10);
-    if(moving)peer.phase+=dt*9;
+    if(moving){if(WP.on)peer.phase=WP.advance(peer.gp||(peer.gp={ph:peer.phase||0}),step,dt,.8,peer.mesh.scale.x);else peer.phase+=dt*9;}
     if(peer.nc){peer.nc.position.copy(p);peer.nc.rotation.y=peer.r+Math.PI;peer.nc.userData.anim?.(performance.now()/1000,moving,false,(peer.speed||0)>7.5,peer.speed||0);}
     else poseWalker(peer.mesh,peer.phase,moving?.8:0,performance.now()/1000,(peer.speed||0)>7.5,peer.speed||0);
     // NFT art arrives once per token: wear it as soon as it does (no new snapshot needed)

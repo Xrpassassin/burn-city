@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { buildWalker, buildPlayerWalker, poseWalker } from './walker.js';
 import { playerModelOr } from './player-model-choice.mjs';
+import * as WP from './walker-phase.mjs';   // primitive-rig phase from distance (?gait=classic: t*9)
 export const COLLECTION_WALKER_COLORS=Object.freeze({
   racc:Object.freeze({suit:0x647383,accent:0xd9e2e9}),
   fk:Object.freeze({suit:0x71361f,accent:0xff9c38}),
@@ -45,7 +46,7 @@ export function buildCollectionPlaceholder(n,opts={}) {
   root.userData={...walker.userData,nftId:n?.id,representation:'collection-placeholder',
     nftAvatarProfile:{collectionKey:n?.key||'generic',exactReconstruction:false,skin:model},
     anim(t,moving,armsUp,running=false,speed,air=false,down=false){   // down: lying flat (Zombies) -> the body settles ('Sit'), no hover/bob
-      poseWalker(walker,t*9,down?0:moving?1:0,t,!!running,speed,!!air,down?(model==='gas-mask-guy'?'Idle':'Sit'):null);
+      poseWalker(walker,WP.on?WP.trackPhase(root,t,moving?1:0):t*9,down?0:moving?1:0,t,!!running,speed,!!air,down?(model==='gas-mask-guy'?'Idle':'Sit'):null);
       if(armsUp) for(const arm of walker.userData.arms) {arm.rotation.x=-1.2;if(arm.userData.elbow)arm.userData.elbow.rotation.x=-.45;}
       if(root.userData.card) root.userData.card.position.y=root.userData.frame.position.y=2.55+Math.sin(t*2)*.045;
     }};

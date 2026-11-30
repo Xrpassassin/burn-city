@@ -225,12 +225,25 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
     fragmentShader: `varying vec3 vC;varying float vA;void main(){vec2 q=gl_PointCoord-.5;float r=dot(q,q)*4.;if(r>1.)discard;gl_FragColor=vec4(vC*vA*(1.-r)*1.6,1.);}` }));
   fireworks.frustumCulled = false; grp.add(fireworks);
 
-  // ---- central plaza pylon: four faces (one per district: name + its top 5), plus the Market Street gate arch
+  // ---- central plaza directory: each screen faces its district
   const PW = LOW ? 1024 : 2048, pylonTex = canvasTex(PW, PW / 4);
-  const pylon = (() => { const g = new THREE.Group(); const body = new THREE.Mesh(new THREE.BoxGeometry(6, 22, 6).translate(0, 11, 0), new THREE.MeshLambertMaterial({ color: 0x14161c })); g.add(body);
-    const faces = []; MC.ORDER.forEach((id, i) => { const ang = A[id]; const p = new THREE.PlaneGeometry(5.6, 5.6); const uv = p.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / 4);
-      p.rotateY(PI / 2 - ang).translate(Math.cos(ang) * 3.02, 14, Math.sin(ang) * 3.02); faces.push(p); });
-    g.add(new THREE.Mesh(mergeGeometries(faces), new THREE.MeshBasicMaterial({ map: pylonTex, fog: true }))); g.position.set(cen.x, 0, cen.z); grp.add(g); return g; })();
+  const pylonHeight = 7.5, pylonHalfWidth = 3;
+  const pylon = new THREE.Group();
+  pylon.name = 'memes-district-directory';
+  pylon.position.set(cen.x, 0, cen.z);
+  pylon.rotation.y = PI / 2 - A.kings;
+  const body = new THREE.BoxGeometry(pylonHalfWidth * 2, pylonHeight, pylonHalfWidth * 2).translate(0, pylonHeight / 2, 0);
+  pylon.add(new THREE.Mesh(body, new THREE.MeshLambertMaterial({ color: 0x14161c })));
+  const faces = MC.ORDER.map((id, i) => {
+    const panel = new THREE.PlaneGeometry(5.6, 5.6).translate(0, 3.9, pylonHalfWidth + .05).rotateY(A.kings - A[id]);
+    const uv = panel.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / MC.ORDER.length);
+    return panel;
+  });
+  pylon.add(new THREE.Mesh(mergeGeometries(faces), new THREE.MeshBasicMaterial({ map: pylonTex, fog: false, toneMapped: false })));
+  grp.add(pylon);
+
+  // ---- Market Street gate arch
   const archTex = canvasTex(1024, 192, (g, w, h) => { g.fillStyle = '#0b0c12'; g.fillRect(0, 0, w, h); const gr = g.createLinearGradient(0, 0, w, 0); MC.ORDER.forEach((id, i) => gr.addColorStop(i / 3, hx(MC.ZONES[id].col))); g.strokeStyle = gr; g.lineWidth = 10; g.strokeRect(8, 8, w - 16, h - 16);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '900 72px system-ui,sans-serif'; g.fillStyle = '#fff3d6'; g.shadowColor = '#ffb347'; g.shadowBlur = 24; fitText(g, 'CIRCLE OF XRPL MEMES', w / 2, 82, w - 60); g.shadowBlur = 0;
     g.font = '600 30px system-ui,sans-serif'; g.fillStyle = '#c9c3b8'; fitText(g, 'Kings Row · Grinder Yards · Degen Strip · The Watchline   ·   Data by xrpl.to · XRPLMeta', w / 2, 148, w - 60); });
@@ -238,7 +251,7 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
     g.add(new THREE.Mesh(new THREE.BoxGeometry(20, 3.8, 1.2).translate(0, 15.4, 0), m)); for (const s of [-1, 1]) { const f = new THREE.Mesh(new THREE.PlaneGeometry(18.6, 3.5), new THREE.MeshBasicMaterial({ map: archTex, fog: true })); f.position.set(0, 15.4, s * .62); if (s < 0) f.rotation.y = PI; g.add(f); }
     g.position.set(gateP.x, 0, gateP.z); g.rotation.y = -mkt + PI / 2; grp.add(g); return g; })();
   const staticColl = []; const pushC = o => { o.memes = true; staticColl.push(o); c.colliders.push(o); };
-  pushC({ x: cen.x, z: cen.z, r: 4.3, h: 22 });
+  pushC({ x: cen.x, z: cen.z, r: Math.SQRT2 * (pylonHalfWidth + .05), h: pylonHeight });
   for (const s of [-1, 1]) { const lx = s * 9; pushC({ x: gateP.x + Math.cos(mkt + PI / 2) * lx, z: gateP.z + Math.sin(mkt + PI / 2) * lx, r: 1.3, h: 14 }); }
 
   // ---- downtown ALPHA LIST billboard: nearest free roadside spot around the XRP hub, on the side facing the quarter
@@ -267,15 +280,41 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
       g.fillStyle = '#fff'; g.font = `800 ${Math.round(CH * .36)}px system-ui,sans-serif`; fitText(g, p.t.label, cx + (CW + lx) / 2, cy + CH * .38, CW - CH * .5 - lx);
       g.fillStyle = hx(z.col); g.font = `700 ${Math.round(CH * .24)}px system-ui,sans-serif`; fitText(g, p.zone === 'watchline' ? 'The Watchline' : p.ptr ? `#${p.t.rank} · ➜ its own district` : `#${p.t.rank} · α ${p.t.alpha.toFixed(1)}`, cx + (CW + lx) / 2, cy + CH * .73, CW - CH * .4 - lx); });
     atlas.needsUpdate = true; }
-  function paintPylon(d) { const g = pylonTex.__c.getContext('2d'), w = PW / 4, h = PW / 4; g.clearRect(0, 0, PW, h);
-    MC.ORDER.forEach((id, i) => { const z = MC.ZONES[id], x0 = i * w; g.fillStyle = '#0b0c12'; g.fillRect(x0, 0, w, h); g.strokeStyle = hx(z.col); g.lineWidth = w * .02; g.strokeRect(x0 + w * .02, w * .02, w * .96, h * .96);
-      g.textAlign = 'center'; g.fillStyle = hx(z.col); g.font = `900 ${Math.round(w * .095)}px system-ui,sans-serif`; fitText(g, z.name.toUpperCase(), x0 + w / 2, h * .16, w * .9);
-      g.fillStyle = '#bdb6aa'; g.font = `600 ${Math.round(w * .042)}px system-ui,sans-serif`; fitText(g, `${d.counts?.[id] ?? 0} of ${d.tokens.length} · ${z.blurb}`, x0 + w / 2, h * .25, w * .9);
-      const top = d.tokens.filter(t => t.q === id).sort((a, b) => id === 'watchline' ? b.ms - a.ms : b.alpha - a.alpha).slice(0, 6);
-      g.textAlign = 'left'; top.forEach((t, k) => { const y = h * (.37 + k * .1); g.fillStyle = '#fff'; g.font = `700 ${Math.round(w * .055)}px system-ui,sans-serif`; fitText(g, t.label, x0 + w * .08, y, w * .55);
-        g.textAlign = 'right'; g.fillStyle = hx(z.col); fitText(g, id === 'watchline' ? 'MS ' + t.ms.toFixed(0) : t.alpha.toFixed(1), x0 + w * .92, y, w * .3); g.textAlign = 'left'; });
-      g.textAlign = 'center'; g.fillStyle = '#8a857c'; g.font = `500 ${Math.round(w * .034)}px system-ui,sans-serif`; fitText(g, 'Data by xrpl.to · XRPLMeta · on-chain signals, not advice', x0 + w / 2, h * .96, w * .9); });
-    pylonTex.needsUpdate = true; }
+  function paintPylon(d) {
+    const g = pylonTex.__c.getContext('2d'), w = PW / MC.ORDER.length;
+    g.textBaseline = 'middle';
+    MC.ORDER.forEach((id, i) => {
+      const zone = MC.ZONES[id], accent = hx(zone.col), x = i * w, center = x + w / 2;
+      const watchline = id === 'watchline', metric = watchline ? 'ms' : 'alpha';
+      const tokens = d.tokens.filter(t => t.q === id).sort((a, b) => b[metric] - a[metric]);
+      g.fillStyle = '#0b0c12'; g.fillRect(x, 0, w, w);
+      g.strokeStyle = accent; g.lineWidth = w * .014; g.strokeRect(x + w * .02, w * .02, w * .96, w * .96);
+      g.textAlign = 'center'; g.fillStyle = accent; g.font = `900 ${w * .096}px system-ui,sans-serif`;
+      fitText(g, zone.name.toUpperCase(), center, w * .13, w * .88);
+      g.fillStyle = '#fff5e6'; g.font = `600 ${w * .048}px system-ui,sans-serif`;
+      fitText(g, zone.blurb, center, w * .24, w * .88);
+      g.font = `600 ${w * .044}px system-ui,sans-serif`;
+      g.fillText(`${tokens.length} of ${d.tokens.length} tracked tokens`, center, w * .33);
+      g.textAlign = 'left'; g.fillStyle = accent;
+      g.fillText('TOKEN', x + w * .08, w * .43);
+      g.textAlign = 'right';
+      g.fillText(watchline ? 'MARKET STRENGTH' : 'ALPHA SCORE', x + w * .92, w * .43);
+      if (!tokens.length) {
+        g.textAlign = 'center'; g.fillStyle = '#fff5e6';
+        g.fillText('No tracked tokens in this district', center, w * .61);
+      }
+      tokens.slice(0, 6).forEach((t, k) => {
+        const y = w * (.51 + k * .067);
+        g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = `700 ${w * .052}px system-ui,sans-serif`;
+        fitText(g, t.label, x + w * .08, y, w * .62);
+        g.textAlign = 'right'; g.fillStyle = accent;
+        g.fillText(t[metric].toFixed(1), x + w * .92, y);
+      });
+      g.textAlign = 'center'; g.fillStyle = '#d6cec2'; g.font = `500 ${w * .034}px system-ui,sans-serif`;
+      g.fillText('Data by xrpl.to · XRPLMeta', center, w * .935);
+    });
+    pylonTex.needsUpdate = true;
+  }
   function paintBill(d) { const g = billTex.__c.getContext('2d'), w = BW, h = BW * .625, s = w / 1024; g.fillStyle = '#0a0b10'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#ffc44d'; g.lineWidth = 8 * s; g.strokeRect(6 * s, 6 * s, w - 12 * s, h - 12 * s);
     g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillStyle = '#ffc44d'; g.font = `900 ${58 * s}px system-ui,sans-serif`; g.fillText('ALPHA LIST', 30 * s, 52 * s);
@@ -373,10 +412,19 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
     const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Take me to the Meme Circle'; go.style.cssText = 'display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:1px solid #ffc44d;background:#2a1f08;color:#ffe6a8;font:700 14px system-ui;cursor:pointer';
     go.onclick = () => { closeCard(); const e = { x: gateP.x + Math.cos(mkt) * 8, z: gateP.z + Math.sin(mkt) * 8 }; if (window.__walkTo && window.__walkTo(e.x, e.z, { x: cen.x, z: cen.z })) window.__bcToast && window.__bcToast('CIRCLE OF XRPL MEMES · Kings Row and Degen Strip on Market Street, Grinder Yards and The Watchline behind.', '#ffc44d'); };
     showCard('ALPHA LIST · Top 15', L.map(t => [`#${t.rank} ${t.label}`, `${t.alpha.toFixed(1)} · ${MC.ZONES[t.q].name}`, hx(MC.ZONES[t.q].col)]), FOOT + ' Watchline tokens are left off the list.', go); }
+  function showDistrictGuide() {
+    const rows = MC.ORDER.map(id => {
+      const zone = MC.ZONES[id];
+      return [zone.name, zone.blurb, hx(zone.col)];
+    });
+    showCard('Circle of XRPL Memes · District guide', rows, FOOT);
+  }
   (window.__interactors = window.__interactors || []).push(p => {
     if (!ST.built || window.__burnTowerOpen) return null; let best = null, bd = 1e9;
     const db = Math.hypot(p.x - bill.x, p.z - bill.z); if (db < 9) { bd = db; best = { d: Math.max(0, db - 2), label: 'Read the ALPHA LIST', act: showAlpha }; }
-    if (Math.hypot(p.x - cen.x, p.z - cen.z) > R + 10) return best;
+    const dc = Math.hypot(p.x - cen.x, p.z - cen.z);
+    if (dc > R + 10) return best;
+    if (dc < 9 && dc < bd) { bd = dc; best = { d: Math.max(0, dc - pylonHalfWidth), label: 'Read the district guide', act: showDistrictGuide }; }
     for (const q of placed) { const d = Math.hypot(p.x - q.x, p.z - q.z) - q.w * .7; if (d < 3.5 && d < bd) { bd = d; best = { d: Math.max(0, d), label: `Inspect ${q.t.label} · ${MC.ZONES[q.zone].name}`, act: () => inspect(q) }; } }
     return best; });
   (window.__mmHooks = window.__mmHooks || []).push((mm, sc, cw) => { if (!ST.built) return; const px = cen.x * sc, pz = cen.z * sc, rr = R * sc;

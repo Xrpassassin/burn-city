@@ -7,10 +7,10 @@
 import { shapeW, gradeOf } from './tower-shape-core.mjs';   // tower shape: base = AMM liquidity (absolute log ruler), grade
 
 export const ZONES = {
-  kings:     { id: 'kings',     name: 'Kings Row',     blurb: 'Strong market + healthy holders', col: 0xffc44d, haze: 0xffb347, tint: [1.0, .78, .42] },
-  grinders:  { id: 'grinders',  name: 'Grinder Yards', blurb: 'Healthy holders, still building size', col: 0x3dff8a, haze: 0x2bd46a, tint: [.35, 1.0, .55] },
-  watchline: { id: 'watchline', name: 'The Watchline', blurb: 'Concentrated holders / risk signals, watched closely', col: 0xff3b3b, haze: 0xc81e1e, tint: [1.0, .22, .2] },
-  degens:    { id: 'degens',    name: 'Degen Strip',   blurb: 'Big following, concentrated holders', col: 0xc04dff, haze: 0x8a2be2, tint: [.72, .3, 1.0] },
+  kings:     { id: 'kings',     name: 'Kings Row',     blurb: 'Strong market · healthier holders', col: 0xffc44d, haze: 0xffb347, tint: [1.0, .78, .42] },
+  grinders:  { id: 'grinders',  name: 'Grinder Yards', blurb: 'Lower market strength · healthier holders', col: 0x3dff8a, haze: 0x2bd46a, tint: [.35, 1.0, .55] },
+  watchline: { id: 'watchline', name: 'The Watchline', blurb: 'Low market and holder scores, or severe risk signals', col: 0xff3b3b, haze: 0xc81e1e, tint: [1.0, .22, .2] },
+  degens:    { id: 'degens',    name: 'Degen Strip',   blurb: 'Strong market · weaker holder health', col: 0xc04dff, haze: 0x8a2be2, tint: [.72, .3, 1.0] },
 };
 // counter-clockwise order around the circle, as on the chart (Kings top-right, Grinders top-left, Watchline bottom-left, Degens bottom-right)
 export const ORDER = ['kings', 'grinders', 'watchline', 'degens'];

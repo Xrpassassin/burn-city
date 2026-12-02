@@ -8,8 +8,9 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as R from './rpg-core.mjs';
 import * as MAP from './ruin-map.mjs';
 import { buildWorld, updateWorld, disposeWorld, setPedestal, openGate, setBossDoor, freeHeart, takeHeart, glow, glowTex, wx } from './world.js';
-import { loadAssets, disposeAssets, Enemy, disposeShared } from './actors.js';
+import { Enemy, disposeShared } from './actors.js';
 import { Hero, loadFolk, disposeFolk } from './hero.js';
+import { loadCritters, disposeCritters } from './undead.js';
 import { loadArsenal, KINDS, Rig } from './arsenal.js';
 import * as UI from './ui.js';
 import * as SFX from './sfx.js';
@@ -49,15 +50,14 @@ const fxLights = [0, 1].map(() => { const L = new THREE.PointLight(0xff7a30, 0, 
 const LORE = ['Below the Ember Crossroads the pale builders left their halls, their lumen stones, and their dead.', 'The Heartstone kept the dead asleep. Now it is dark, and they walk.', 'Vaelor was the last warden of Vael Ithren. He would not leave his throne, even in death.'];
 document.getElementById('loadLore').textContent = LORE[Math.floor(Math.random() * LORE.length)];
 async function boot() {
-  const H = G.save.hero, sexes = H ? [H.look.sex] : ['m', 'f'];
-  const need = ['skel_warrior', 'skel_mage', 'skel_minion'];
+  const H = G.save.hero, sexes = H ? [...new Set([H.look.sex, 'm'])] : ['m', 'f'];
   UI.loading(.04, 'Loading the ruin…');
   const gl = new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader();
-  const [folk, assets, propsG, crystalG, skullpileG, skullG, arsenal] = await Promise.all([loadFolk(sexes),
-    loadAssets(need, f => UI.loading(.05 + f * .35)),
+  const [folk, critters, propsG, crystalG, skullpileG, skullG, arsenal] = await Promise.all([loadFolk(sexes, f => UI.loading(.05 + f * .2)),
+    loadCritters(),
     gl.loadAsync('assets/models/dungeon_props.glb'), gl.loadAsync('../assets/underground/models/crystal.glb'), gl.loadAsync('../assets/underground/models/skullpile.glb'), gl.loadAsync('../assets/underground/models/skull-lo.glb'), loadArsenal()]);
-  G.arsenal = arsenal;
-  G.folk = folk; G.assets = assets; G.extra = [propsG, crystalG, skullpileG, skullG];
+  G.arsenal = arsenal; G.critters = critters;
+  G.folk = folk; G.extra = [propsG, crystalG, skullpileG, skullG];
   const props = {}; for (const c of propsG.scene.children) props[c.name] = c;
   const bake = (g, h) => { let mesh = null; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; }); const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld); geo.computeBoundingBox(); const b = geo.boundingBox, s = h / (b.max.y - b.min.y); geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(s, s, s); if (!geo.attributes.normal) geo.computeVertexNormals(); return { geo, mat: mesh.material }; };
   const crystal = bake(crystalG, .9), skullpile = bake(skullpileG, .6), skull = bake(skullG, .26); for (const m of [skullpile.mat, skull.mat]) { m.color && m.color.setRGB(1.6, 1.5, 1.3); }
@@ -229,15 +229,27 @@ function updateShots(dt) {
     for (let k = 0; k < steps && !hit; k++) { const h = dt / steps; s.v.y -= GRAV * h; p.addScaledVector(s.v, h);
       const [tx, tz] = MAP.tileOf(p.x, p.z), ceil = MAP.inside(tx, tz) ? G.W.grid.ceil[tz * MAP.W + tx] : 0;
       if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz, G.W.block) || p.y < .03 || p.y > ceil || s.t > 4) { hit = 'wall'; break; }
-      for (const e of G.enemies) { if (!e.alive) continue; const top = (e.k === 'boss' ? 3.4 : 1.9) + e.y; if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + .22 && p.y > e.y + .1 && p.y < top) { hit = e; break; } } }
+      if (s.enemy) { const P = G.player; if (P.alive && Math.hypot(P.x - p.x, P.z - p.z) < .55 && p.y > .15 && p.y < 2.1) { hit = 'player'; break; } }
+      else for (const e of G.enemies) { if (!e.alive) continue; const top = (e.k === 'boss' ? 3.4 : 1.9) + e.y; if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + .22 && p.y > e.y + .1 && p.y < top) { hit = e; break; } } }
     _dir.copy(s.v).normalize(); o.quaternion.setFromUnitVectors(UPV, _dir); if (s.spin) o.rotateX(-s.t * 26);
     if (hit === 'wall') { s.stuck = s.t + 2.5; if (p.y < .03) p.y = .03; spark(p.x, p.y, p.z, 0xc8b090, 4); sfx('thunk', p, .6); continue; }
+    if (hit === 'player') { const P = G.player; if (P.iframe) { UI.num({ x: P.x, y: 2, z: P.z }, 'Dodged', 'blk'); skill('acrobatics', 1.2); } else playerHit(s.dmg.amt, s.src || { x: p.x - s.v.x, z: p.z - s.v.z }, .6, 'bolt'); scene.remove(o); G.shots.splice(i, 1); continue; }
     if (hit) { const e = hit, S = G.stats, far = s.d0.distanceTo(p); const amt = s.dmg.amt * (.92 + Math.random() * .16) * (far > 12 ? 1.1 : 1);
       const r = e.takeHit({ amt, kind: 'light', crit: s.dmg.crit, from: { x: p.x - s.v.x * .05, z: p.z - s.v.z * .05 }, kb: S.kind === 'crossbow' ? 1 : .45, poise: S.kind === 'crossbow' ? 1.6 : 1 });
       if (r) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : s.dmg.crit ? 'crit' : ''); UI.hitMarker(s.dmg.crit); sfx(r.blocked ? 'block' : 'hit', e); spark(p.x, p.y, p.z, r.blocked ? 0x9fd0ff : 0xffd0a0, 7); skill('marksman', .8 + Math.min(1, far / 15)); }
       scene.remove(o); G.shots.splice(i, 1); } }
 }
 const _dir = new THREE.Vector3();
+G.enemyArrow = e => {
+  const P = G.player, rig = e.a.rig, from = new THREE.Vector3();
+  e.a.root.updateMatrixWorld(true);
+  if (rig && rig.muzzle) { const m = rig.muzzle(); from.copy(m.pos); } else from.set(e.x, 1.4 + e.y, e.z);
+  const v = launch(from, new THREE.Vector3(P.x, 1.25, P.z), 18), o = G.arsenal.make('arrow');
+  o.position.copy(from); scene.add(o);
+  G.shots.push({ o, v, t: 0, dmg: { amt: e.st.dmg, crit: false }, stuck: 0, spin: false, d0: from.clone(), enemy: true, src: e });
+  sfx('twang', e, .8);
+};
+
 // inventory icons: each weapon model rendered once into a small render target (cached data URL, no second WebGL context)
 const ICONS = {}; let iconRig = null;
 G.weaponIcons = root => { if (!G.arsenal) return; const N = 96;
@@ -411,8 +423,8 @@ const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 function clearRun(x0, z0, yaw, max) { const fx = Math.sin(yaw), fz = Math.cos(yaw); for (let d = .5; d <= max; d += .25) { const [tx, tz] = MAP.tileOf(x0 - fx * d, z0 - fz * d); if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz)) return d; } return max; }
 function createYaw(p) { let best = MAP.SPAWN.face + Math.PI, bd = 0; for (let k = 0; k < 8; k++) { const y = MAP.SPAWN.face + Math.PI + k * Math.PI / 4, d = clearRun(p.x, p.z, y, 6.5) - (k ? .3 : 0); if (d > bd) { bd = d; best = y; } } return best; }
 function updateCamera(dt) {
-  const P = G.player, pivot = V2.set(P.x, 1.6, P.z);
-  let yaw = cam.yaw, pitch = cam.pitch, dist = cam.dist * (innerWidth < innerHeight ? 1.2 : 1); G.aimZ = (G.aimZ || 0) + ((P.state === 'aim' ? 1 : 0) - (G.aimZ || 0)) * Math.min(1, dt * 6); dist *= 1 - .38 * G.aimZ;
+  const P = G.player, portrait = innerWidth < innerHeight, pivot = V2.set(P.x, 1.6, P.z);
+  let yaw = cam.yaw, pitch = cam.pitch + (portrait && G.mode !== 'create' ? .06 : 0), dist = cam.dist * (portrait ? 1.28 : 1); G.aimZ = (G.aimZ || 0) + ((P.state === 'aim' ? 1 : 0) - (G.aimZ || 0)) * Math.min(1, dt * 6); dist *= 1 - .38 * G.aimZ;
   if (G.mode === 'create') { const f = innerWidth > innerHeight; if (G.createYaw == null) { G.createYaw = createYaw(pivot); P.yaw = G.createYaw + Math.PI + .35; } yaw = G.createYaw + (f ? .35 : .1); pitch = .1; dist = f ? 3.4 : 4.4; pivot.y = f ? 1.2 : 1.35; }
   const fx = Math.sin(yaw), fz = Math.cos(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const shoulder = G.mode === 'create' ? 0 : .45 + .25 * (G.aimZ || 0); const sx = -fz * shoulder * -1, sz = fx * shoulder * -1;
@@ -423,6 +435,7 @@ function updateCamera(dt) {
   camera.position.copy(camPos); if (G.shake > 0) { camera.position.x += (Math.random() - .5) * G.shake; camera.position.y += (Math.random() - .5) * G.shake; G.shake = Math.max(0, G.shake - dt * 1.4); }
   camLook.set(pivot.x + fx * 2 - sx * .3, pivot.y + (G.mode === 'create' ? 0 : .1) - Math.sin(pitch) * .6, pivot.z + fz * 2 - sz * .3); if (G.mode === 'create') { const off = innerWidth > innerHeight ? 1 : 0; camLook.set(P.x - fz * off, innerWidth > innerHeight ? 1.05 : -.15, P.z + fx * off); }
   camera.lookAt(camLook); fill.position.set(camPos.x * .4 + P.x * .6, 2.8, camPos.z * .4 + P.z * .6);
+  if (portrait && G.mode !== 'create') camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .16, innerWidth, innerHeight); else camera.clearViewOffset();
 }
 function updateBolts(dt) {
   const P = G.player;
@@ -502,7 +515,7 @@ function teardown() {
   for (const [el, ev, fn, o] of G.listeners) el.removeEventListener(ev, fn, o); G.listeners = [];
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
-  if (G.W) disposeWorld(G.W, scene); if (G.assets) disposeAssets(G.assets); disposeFolk(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
+  if (G.W) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
   texCache.forEach(p => p.then(t => t.dispose())); if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); bloom.dispose && bloom.dispose(); }
   renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) { } SFX.closeAudio();

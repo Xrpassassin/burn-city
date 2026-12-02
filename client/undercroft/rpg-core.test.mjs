@@ -118,3 +118,6 @@ assert.equal(s4.tutorial.done, true);
 assert.equal(s4.world.discovered.ashwick, true);
 assert.equal(s4.world.x, 1);
 console.log('rpg-core tutorial/world fields ok');
+
+// a save with no Dawnmere position (null) must stay null, not coerce to (0,0)
+{ const v = R.validate({ world: { x: null, z: null, hour: 9 } }); if (v.world.x !== null || v.world.z !== null) throw new Error('null world position coerced to ' + v.world.x + ',' + v.world.z); console.log('world-null-position ok'); }

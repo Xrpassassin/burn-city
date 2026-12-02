@@ -225,3 +225,5 @@ body.creating #hud{display:none}
 body.talking #hud{opacity:0;pointer-events:none;transition:opacity .3s}
 .q h4{margin:.6em 0 .2em;font-family:var(--title);letter-spacing:.06em}
 #compass .mk.qst{background:#e8b030;box-shadow:0 0 10px #ffcf50;width:13px;height:13px}
+.book p{font-size:16px;line-height:1.45;font-style:italic}.book p.first::first-letter{font-family:var(--title);font-size:2.3em;float:left;line-height:.9;margin:4px 6px 0 0;color:#7a3a10}
+details.q summary{cursor:pointer;padding:4px 0}

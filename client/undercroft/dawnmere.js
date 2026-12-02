@@ -401,7 +401,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
   return vale;
 }
 
-export function drawWorldMap(cv, vale, player, discovered) {
+export function drawWorldMap(cv, vale, player, discovered, quests = []) {
   const ctx = cv.getContext('2d'), w = cv.width, h = cv.height;
   const world = W.WORLD_M, half = W.HALF;
   const img = ctx.createImageData(w, h);
@@ -428,6 +428,8 @@ export function drawWorldMap(cv, vale, player, discovered) {
     ctx.strokeStyle = '#21180c'; ctx.stroke();
     ctx.fillStyle = '#21180c'; ctx.fillText(p.n, px, py - 7);
   }
+  // active quest targets: gold diamonds
+  for (const q of quests) { const px = toX(q.x), py = toY(q.z); ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI / 4); ctx.fillStyle = '#e8b030'; ctx.strokeStyle = '#21180c'; ctx.lineWidth = 1.5; ctx.fillRect(-4.5, -4.5, 9, 9); ctx.strokeRect(-4.5, -4.5, 9, 9); ctx.restore(); if (q.label) { ctx.fillStyle = '#5a3a08'; ctx.fillText(q.label, px, py + 16); } }
   if (player) {
     const px = toX(player.x), py = toY(player.z);
     ctx.save(); ctx.translate(px, py); ctx.rotate(-(player.yaw || 0));

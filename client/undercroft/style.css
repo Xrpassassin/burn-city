@@ -210,3 +210,18 @@ body.creating #hud{display:none}
 #ithrenPeers .bub{margin:0 auto 4px;max-width:180px;white-space:normal;background:rgba(20,16,12,.82);border:1px solid rgba(212,175,55,.45);color:#f4e6c8;font:italic 12px/1.3 Georgia,serif;letter-spacing:0;text-transform:none;padding:5px 8px;border-radius:4px 4px 4px 0}
 #ithrenChat{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:min(280px,80vw);z-index:12;display:none;background:rgba(16,12,8,.92);border:1px solid rgba(212,175,55,.5);color:#f4e6c8;font:15px/1.3 Georgia,serif;padding:8px 10px;border-radius:3px}
 #ithrenChat.on{display:block}
+/* Oblivion-style dialogue view (Ashwick): letterbox, name plate, topic list */
+.ov.dlg{background:none;align-items:flex-end;padding:0;pointer-events:auto}
+.dlg .lb{position:fixed;left:0;right:0;height:9vh;background:#000;z-index:-1;animation:lbIn .45s ease-out}
+.dlg .lb.t{top:0}.dlg .lb.b{bottom:0;height:5vh}
+@keyframes lbIn{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.dlg .dbox{width:min(720px,100vw);margin:0 auto calc(5vh + var(--safe-b));padding:12px 16px 12px;max-height:56vh;overflow:auto}
+.dlg .dn{font-family:var(--title);font-size:19px;letter-spacing:.08em;color:#3a2610}.dlg .dn small{font-size:13px;opacity:.75;letter-spacing:.04em}
+.dlg .dl{font-size:17px;line-height:1.38;margin:6px 0 10px;font-style:italic}
+.dlg .dt{display:flex;flex-direction:column;gap:6px}
+.dlg .dt button{text-align:left;font-family:var(--title);font-size:15px;letter-spacing:.04em;padding:9px 12px;border-radius:3px;border:1px solid #7a5a26;background:#f6ecd3aa;color:#2a1d10}
+.dlg .dt button.q{border-left:4px solid #b48b44}.dlg .dt button.c{background:#fff6dfcc}.dlg .dt button.bye{opacity:.8}
+.dlg .dt button[disabled]{opacity:.5}.dlg .dt small{display:block;font-family:inherit;font-size:12px;opacity:.75}
+body.talking #hud{opacity:0;pointer-events:none;transition:opacity .3s}
+.q h4{margin:.6em 0 .2em;font-family:var(--title);letter-spacing:.06em}
+#compass .mk.qst{background:#e8b030;box-shadow:0 0 10px #ffcf50;width:13px;height:13px}

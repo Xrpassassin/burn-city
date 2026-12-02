@@ -186,3 +186,27 @@ body.creating #hud{display:none}
 @media (max-width:720px){#create .opts.races{grid-template-columns:repeat(4,1fr);gap:4px}#create .opts.races .opt{text-align:center;padding:7px 2px}#create .opts.races .opt b{font-size:11px;letter-spacing:0}#create .opts.races .rd{display:none}#create .rd2{display:inline}#create .card{max-height:54vh}#create .cyc b{min-width:54px;font-size:11px}#create .opt.sm{padding:4px 8px}#create h2{margin:2px 0 4px}}
 
 @media (max-width:720px){#create .opts.cls{grid-template-columns:repeat(3,1fr);gap:4px}#create .opts.cls .opt{padding:6px 7px}#create .opts.cls .opt b{font-size:11.5px;letter-spacing:0}#create .opts.cls .bon{font-size:12px}}
+
+
+/* Dawnmere tutorial + world HUD (do not restyle #bMenu; Hark owns that tap path) */
+#tut{pointer-events:none}
+#tut .tut-k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;opacity:.75;margin-bottom:4px}
+#tut .tut-h{font-size:13px;margin-top:4px;opacity:.9}
+#tut .tut-skip{pointer-events:auto;display:inline-block;margin-top:8px;padding:4px 10px;font:600 12px/1.2 var(--title),serif;letter-spacing:.08em;text-transform:uppercase;color:#f2e6cb;background:#1a140c;border:1px solid #8a7350;cursor:pointer}
+#tut .tut-skip:hover,#tut .tut-skip:focus{background:#2a2010}
+#valeFade{position:fixed;inset:0;z-index:40;background:#07060a;opacity:0;pointer-events:none;transition:opacity .7s ease}
+#valeFade.on{opacity:1;pointer-events:auto}
+#compass .mk.town{background:#ffe08a;box-shadow:0 0 8px #ffe08a}
+#compass .mk.shrine{background:#f0a060;box-shadow:0 0 8px #f0a060}
+#compass .mk.way{background:#9fd0ff;box-shadow:0 0 8px #9fd0ff}
+#compass .mk.camp{background:#e0412f;box-shadow:0 0 8px #e0412f;border-radius:50%;transform:translateX(-50%)}
+#compass .mk.ruin{background:#d8c8a0;box-shadow:0 0 8px #d8c8a0}
+.device-note{font-size:13px;opacity:.85}
+
+/* Dawnmere presence (ithren shards): nameplates + cheap chat bubbles. Do not restyle #bMenu. */
+#ithrenPeers{position:fixed;inset:0;pointer-events:none;z-index:8}
+#ithrenPeers .ithren-count{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);font:600 10px/1.2 Georgia,serif;letter-spacing:.12em;text-transform:uppercase;color:#f4e6c8;text-shadow:0 1px 3px #000a;background:rgba(12,10,8,.45);border:1px solid rgba(212,175,55,.35);padding:4px 10px;border-radius:2px}
+#ithrenPeers .nm{position:absolute;transform:translate(-50%,-100%);color:#f4e6c8;font:600 11px/1.2 Georgia,serif;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;text-shadow:0 1px 3px #000c;text-align:center;pointer-events:none}
+#ithrenPeers .bub{margin:0 auto 4px;max-width:180px;white-space:normal;background:rgba(20,16,12,.82);border:1px solid rgba(212,175,55,.45);color:#f4e6c8;font:italic 12px/1.3 Georgia,serif;letter-spacing:0;text-transform:none;padding:5px 8px;border-radius:4px 4px 4px 0}
+#ithrenChat{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:min(280px,80vw);z-index:12;display:none;background:rgba(16,12,8,.92);border:1px solid rgba(212,175,55,.5);color:#f4e6c8;font:15px/1.3 Georgia,serif;padding:8px 10px;border-radius:3px}
+#ithrenChat.on{display:block}

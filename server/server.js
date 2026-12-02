@@ -41,6 +41,7 @@ const EstatesPresence = require('./estates-presence');
 const PlayerLook = require('./player-look');   // shared presence look field + body allow-list (every multiplayer mode)
 const estatesInstance = createEstatesInstanceManager({maxLeases:40});
 const BT = require('./blacktide'), Homefront = require('./homefront'), HomefrontGuest = require('./homefront-guest'), FlightLobby = require('./flight-lobby');
+const Ithren = require('./ithren');   // Dawnmere presence shards; isolated from rooms.tron / rooms.zombie (no findRoom, no ranked)
 const homefrontOverworld = require('./homefront-overworld').createOverworld({ store: require('./homefront-store').shared });
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
@@ -48,6 +49,17 @@ const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
+// NPC history uses its own SQLite database and cannot touch payment or estate state.
+let npcWorld = null;
+const npcRuntime = Promise.all([import('./npc-world.mjs'), import('./npc-http.mjs')]).then(([world,http])=>{
+  npcWorld=world.createNpcWorld({filename:path.join(C.DATA_DIR,'npc-world.db')});
+  const replayBar=()=>{if(process.env.NPC_SHARED_MEMORY==='0')return;try{npcWorld.reconcileBar((cursor,limit)=>EmberBar._db().prepare("SELECT id,collected FROM eb_orders WHERE status='paid' AND collected IS NOT NULL AND (collected>? OR (collected=? AND id>?)) ORDER BY collected,id LIMIT ?").all(cursor.time,cursor.time,cursor.id,limit));}catch(e){console.error('[npc-world] receipt replay failed',e.message);}};
+  replayBar();setInterval(replayBar,30000).unref();
+  setInterval(()=>{try{npcWorld.sweep();}catch(e){console.error('[npc-world] cleanup failed',e.message);}},60000).unref();
+  return http.createNpcHttp({world:npcWorld,enabled:()=>process.env.NPC_SHARED_MEMORY!=='0',feedbackToken:()=>process.env.NPC_FEEDBACK_READ_TOKEN||''});
+}).catch(e=>{console.error('[npc-world] unavailable',e.message);return null;});
+// Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
+EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
 const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole supply (/api/amm-lock)   // Blacktide pirate region: gold doubloons + cargo trade (/api/bt/*)
@@ -140,6 +152,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if(url.pathname.startsWith('/api/npcs/')){
+      const handler=await npcRuntime;
+      if(!handler)return json(res,503,{error:'npc_world_unavailable'});
+      if(await handler(req,res,url,{json,body,who,gate,ip}))return;
+    }
     // Shared world authority; temporary guests retain disposable personal saves.
     if (url.pathname === '/api/homefront/guest' || url.pathname.startsWith('/api/homefront/guest/')) {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
@@ -570,6 +587,7 @@ const wss = new WebSocketServer({ server, maxPayload: 512, perMessageDeflate: fa
 const wsPerIp = new Map();
 // heartbeat: every ~25s ping all sockets (game + city); one that missed the previous pong is half-open -> terminate so its slot/lobby seat is freed
 setInterval(() => { for (const w of wss.clients) { if (w.isAlive === false) { try { w.terminate(); } catch {} continue; } w.isAlive = false; try { w.ping(); } catch {} } }, 25e3).unref();
+Ithren.start();   // 10 Hz Dawnmere presence; does not share the tron/zombie tick
 process.on('uncaughtException', e => console.error('uncaughtException', e && e.stack || e));
 process.on('unhandledRejection', e => console.error('unhandledRejection', e && e.stack || e));
 wss.on('connection', (ws, req) => {
@@ -583,6 +601,7 @@ wss.on('connection', (ws, req) => {
   if ((req.url || '').includes('mode=city')) { const u = new URL(req.url, 'http://x'); return City.attach(ws, u, Pay.checkToken(u.searchParams.get('token')), req.headers['fly-client-ip'] || req.socket.remoteAddress); }   // city presence/chat (server/city.js)
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
+  if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};

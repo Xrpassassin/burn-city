@@ -45,6 +45,8 @@ assert.equal(odd.hero.lvl, R.MAX_LVL); assert.equal(odd.hero.gold, 0); assert.eq
 // combat helpers
 assert.equal(R.incoming(A, 20, { perfect: true }).amt, 0); assert.ok(R.incoming(A, 20, { blocking: true }).amt < R.incoming(A, 20).amt);
 assert.ok(R.enemyStats('skeleton', 5).hp > R.enemyStats('skeleton', 1).hp);
+  for (const k of ['archer', 'draugr', 'spider', 'rat']) { assert.ok(R.ENEMY[k] && R.ENEMY[k].hp > 0, k + ' stats'); assert.ok(R.enemyStats(k, 5).hp >= R.enemyStats(k, 1).hp, k + ' scales'); }
+  assert.ok(R.ENEMY.draugr.hp > R.ENEMY.skeleton.hp); assert.ok(R.ENEMY.rat.hp < R.ENEMY.spider.hp);
 // nothing here may touch payments or XRP
 assert.ok(!/xrp|payout|wallet|treasury/i.test(JSON.stringify([R.ITEMS, R.QUESTS, R.CHESTS])));
 
@@ -101,3 +103,18 @@ assert.ok(R.SKILLS.blunt && R.SKILLS.marksman, 'blunt + marksman skills');
   let got = 0; const rr = (() => { let x = 1; return () => (x = (x * 16807) % 2147483647) / 2147483647; })(); for (let k = 0; k < 300; k++) got += R.rollDrops('skeleton', rr).length; assert.ok(got > 30, 'skeletons drop gear/ammo');
   for (const k of Object.keys(R.DROPS)) for (const [, id] of R.DROPS[k]) assert.ok(R.ITEMS[id], 'drop ' + id); }
 console.log('arsenal tests ok');
+
+// tutorial + world fields survive a roundtrip and default on old saves
+assert.equal(s2.tutorial.done, false);
+assert.ok(s2.world && typeof s2.world.discovered === 'object');
+const old = { v: 1, hero: s.hero, quests: s.quests, ruin: s.ruin, settings: {} };
+assert.ok(R.store(st, old));
+const s3 = R.load(st);
+assert.equal(s3.tutorial.done, false);
+s3.tutorial.done = true; s3.world.discovered.ashwick = true; s3.world.x = 1; s3.world.z = 2;
+assert.ok(R.store(st, s3));
+const s4 = R.load(st);
+assert.equal(s4.tutorial.done, true);
+assert.equal(s4.world.discovered.ashwick, true);
+assert.equal(s4.world.x, 1);
+console.log('rpg-core tutorial/world fields ok');

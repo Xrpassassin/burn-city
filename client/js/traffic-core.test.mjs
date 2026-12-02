@@ -105,6 +105,13 @@ ok('cars stop for the player standing in their lane', () => {
   for (let f = 0; f < 200; f++) sim.step(.05, { t: f * .05, hour: 12, player: pl });
   assert.ok(Math.hypot(car.x - pl.x, car.z - pl.z) > 2.2, 'kept clear of the player');
 });
+ok('cars yield to independently routed NPCs as well as the player', () => {
+  const sim = TC.createSim({ streets, junctions: J, cap: 60, seed: 8 }); sim.step(.05, { t: 0, hour: 12 });
+  const car = sim.cars.find(c => c.on && c.lane.kind === 'road' && c.lane.L - c.s > 40);
+  const npc = { x: car.x + car.hx * 12, z: car.z + car.hz * 12 };
+  for (let f = 0; f < 200; f++) sim.step(.05, { t: f * .05, hour: 12, pedestriansNear: () => [npc] });
+  assert.ok(Math.hypot(car.x - npc.x, car.z - npc.z) > 2.2, 'kept clear of the NPC');
+});
 ok('Market Street link: a new street + yield junction joins the graph and the old cars are adopted', () => {
   const s0 = TC.createSim({ streets, junctions: J, cap: 100, seed: 6 }); for (let f = 0; f < 40; f++) s0.step(.05, { t: f * .05, hour: 12 });
   const ri = streets.findIndex(s => s.type === 'ring' && Math.abs(s.c.x + 123.7) < .5 && Math.abs(s.c.z + 123.7) < .5 && s.r > 30), R = streets[ri];

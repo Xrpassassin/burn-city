@@ -1,3 +1,5 @@
+import { mountNpcSuggestions } from './npc-suggestions-ui.mjs';
+import { npcLife, startSharedNpcLife, npcIdeasReport } from './npc-life.mjs';
 import {mountEstatePurchase} from './estate-purchase-ui.mjs';
 import {installNotifyLane} from './notify-lane.mjs';
 import {trustedServer} from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist
@@ -1116,7 +1118,7 @@ const pedGeo=(()=>{const col=(g,r,gg,b)=>{const n=g.attributes.position.count,c=
   col(new THREE.BoxGeometry(.13,.7,.15).translate(.1,.38,0),.08,.09,.12),col(new THREE.BoxGeometry(.13,.7,.15).translate(-.1,.38,0),.08,.09,.12)])})();
 const SHIRT=[0xd23b3b,0x2f6fd8,0xe8e2d6,0x2a2a30,0x3fa66b,0xe0a030,0x8a4fd0,0x1fb5c0,0xf06292,0x6d7480];
 const pedM=new THREE.InstancedMesh(pedGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8,metalness:0,emissive:0x101418}),Math.max(1,peds.length));pedM.frustumCulled=false;
-peds.forEach((q,i)=>pedM.setColorAt(i,new THREE.Color(SHIRT[(Math.random()*SHIRT.length)|0])));if(pedM.instanceColor)pedM.instanceColor.needsUpdate=true;S.add(pedM);
+peds.forEach((q,i)=>{q.mind=npcLife('resident-'+i,{role:'resident'});if(q.mind)q.sp=q.mind.profile.pace;pedM.setColorAt(i,new THREE.Color(SHIRT[(Math.random()*SHIRT.length)|0]))});if(pedM.instanceColor)pedM.instanceColor.needsUpdate=true;S.add(pedM);
 const _pp=new THREE.Vector3(),_pq=new THREE.Quaternion(),_pm=new THREE.Matrix4(),_ps=new THREE.Vector3(1,1,1),_pu=new THREE.Vector3(0,1,0);
 function updPeds(dt){const T=performance.now()*.001,TP=window.__traffic&&window.__traffic.on?window.__traffic.ped:null;peds.forEach((q,i)=>{const s=q.s;const held=TP?TP(q,dt):false;if(held){}else if(q.w>0)q.w-=dt;else{q.u+=q.sp*dt*q.d/q.len;if(Math.random()<dt/50)q.w=2.5+Math.random()*5}let hx,hz;   // q.w: a short stop (look around, check the phone); citizens.mjs eases the body in and out
  if(s.type==='ring'){q.u=(q.u+1)%1;const a=q.u*6.283,rr=s.r+q.lat*q.side;_pp.set(s.c.x+Math.cos(a)*rr,0,s.c.z+Math.sin(a)*rr);hx=-Math.sin(a)*q.d;hz=Math.cos(a)*q.d}
@@ -1924,7 +1926,9 @@ function pushEvent(e){const key=e.hash&&(e.type==='trade'&&e.pool?e.hash+':'+(e.
  if(e.type==='trade'){spawnShip(e);if(e.xrp<TRADE_MIN&&!(e.arb&&e.xrp>=Math.min(50,TRADE_MIN)))return}
  if(e.type==='burn'){const q=evQ.find(x=>x.type==='burn'&&x.token===e.token&&!!x.demo===!!e.demo);if(q){q.amount+=e.amount;q.n=(q.n||1)+1;return}}
  evQ.push(e);if(evQ.length>8){let i=evQ.findIndex(x=>x.type==='aegis');if(i<0)i=evQ.findIndex(x=>x.type==='trade');evQ.splice(i>=0?i:0,1)}}
-function evBanner(html,col){notifyLane.banner({key:html,duration:4200,show:()=>{const b=$('evbanner');b.dataset.src='game';b._gameUntil=performance.now()+4200;b.innerHTML=html;b.style.setProperty('--c',col);b.classList.remove('show');void b.offsetWidth;b.classList.add('show');clearTimeout(b._t);if(!Q.has('shot'))b._t=setTimeout(()=>b.classList.remove('show'),4200)}})}
+// Phones: burn/lock banners ride the compact notification lane instead of a wide banner across the top of the view.
+const laneCompact=()=>innerWidth<600||document.body.classList.contains('touch')&&innerWidth<820;
+function evBanner(html,col){if(laneCompact()&&!Q.has('shot'))return void toast(html,col,{key:'ev:'+html,ttl:4200});notifyLane.banner({key:html,duration:4200,show:()=>{const b=$('evbanner');b.dataset.src='game';b._gameUntil=performance.now()+4200;b.innerHTML=html;b.style.setProperty('--c',col);b.classList.remove('show');void b.offsetWidth;b.classList.add('show');clearTimeout(b._t);if(!Q.has('shot'))b._t=setTimeout(()=>b.classList.remove('show'),4200)}})}
 // All toasts go through the notification lane (client/js/notify-lane.mjs): deduped, rate-limited,
 // deferred while a sheet/menu/Xaman flow is open, chat is focused, a touch is steering, or loading.
 function toast(html,col,opts={}){return notifyLane({html,color:col||'#3cf3ff',persist:Q.has('shot'),...opts})}
@@ -1986,6 +1990,8 @@ addEventListener('bc:wallet-changed',syncWardrobe);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&login().token)void refreshWardrobe().catch(()=>{})});
 addEventListener('storage',e=>{if(['bcAcct','bcToken','bc-equipped-character'].includes(e.key))syncWardrobe()});
 syncWardrobe();
+if(Q.get('aion')!=='0')startSharedNpcLife({server:trustedServer(Q.get('citysrv'),location.hostname==='localhost'||location.hostname==='127.0.0.1'?location.origin:undefined)});
+mountNpcSuggestions($('npcSuggestionsOpen'),()=>window.__npcLife.records.values(),{getReport:npcIdeasReport});
 $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='auto'?`auto → ${TIER}`:'';
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
@@ -2090,7 +2096,7 @@ function go(v){hide();if(window.__estatesIslandLive?.active&&v!=='resume')return
   const p1=tgt.clone().add(dir.normalize().multiplyScalar(140)).setY(Math.max(70,p0.y));tw={t:0,p0,p1,q0,tgt}}}
 mn.addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(b.dataset.v);else if(e.target===mn)go('resume')});
 ex.onclick=e=>{e.stopPropagation();menuOn()?go('resume'):show()};if(Q.has('debug')||Q.has('exploretest'))window.__vMenu={show,go,on:menuOn};
-let hintT;const tip=m=>{hint.textContent=MOBILE?'Tap ✕ Exit to change view':'Esc to exit · 1 Orbit · 2 Fly · 3 Tour';hint.classList.add('on');clearTimeout(hintT);hintT=setTimeout(()=>hint.classList.remove('on'),4000)};
+let hintT;const tip=m=>{if(laneCompact()){notifyLane({text:'Tap ✕ Exit to change view',color:'#7ee0ff',key:'vhint',kind:'hint',ttl:3000});return}hint.textContent=MOBILE?'Tap ✕ Exit to change view':'Esc to exit · 1 Orbit · 2 Fly · 3 Tour';hint.classList.add('on');clearTimeout(hintT);hintT=setTimeout(()=>hint.classList.remove('on'),4000)};
 document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&mode==='fly'&&!tw&&!window.__lockSwap)show();window.__lockSwap=0});
 addEventListener('keydown',e=>{if(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
  if(e.code==='Escape'){if(menuOn())go('resume');else if(mode!=='orbit')show();return}
@@ -2167,7 +2173,8 @@ document.body.append(btn,box);window.__keys=tog})();
 
 // ---- touch Explore: visible tap feedback, a tappable prompt, a glowing Use button when something is in reach, and a one-time hint ----
 function tapRing(e,ok){if(e.pointerType!=='touch'&&!(mode==='explore'&&e.pointerType==='mouse'))return;const d=document.createElement('div');d.style.cssText=`position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:3px solid ${ok?'#7ee0ff':'#ffffff88'};pointer-events:none;z-index:40;transition:transform .45s ease-out,opacity .45s`;document.body.appendChild(d);requestAnimationFrame(()=>{d.style.transform='scale(4)';d.style.opacity='0'});setTimeout(()=>d.remove(),500)}
-function tipToast(t){let d=document.getElementById('tapTip');if(!d){d=document.createElement('div');d.id='tapTip';d.style.cssText='position:fixed;left:50%;top:42%;transform:translateX(-50%);z-index:40;background:#0b1220e8;color:#e8f0ff;border:1px solid #7ee0ff66;border-radius:12px;padding:8px 14px;font:600 13px system-ui;pointer-events:none;transition:opacity .3s;max-width:86vw;text-align:center';document.body.appendChild(d)}d.textContent=t;d.style.opacity='1';clearTimeout(d._t);d._t=setTimeout(()=>d.style.opacity='0',2600)}
+// Tap hints go through the notification lane (one key, so repeated missed taps bump one card instead of popping mid-screen).
+function tipToast(t){notifyLane({text:t,color:'#7ee0ff',key:'taptip',kind:'hint',ttl:3000})}
 {const pr=$('prompt');if(pr){pr.style.pointerEvents='auto';pr.style.cursor='pointer';pr.addEventListener('click',e=>{e.stopPropagation();if(mode==='explore')interact()});pr.addEventListener('touchstart',e=>{e.stopPropagation();e.preventDefault();if(mode==='explore')interact()},{passive:false})}
  const st=document.createElement('style');st.textContent='#tUse{font-size:13px!important;font-weight:800}#tUse.hot{background:#7ee0ff!important;color:#0b1220!important;box-shadow:0 0 0 0 #7ee0ffaa;animation:usePulse 1.2s infinite}@keyframes usePulse{0%{box-shadow:0 0 0 0 #7ee0ffaa}70%{box-shadow:0 0 0 14px #7ee0ff00}100%{box-shadow:0 0 0 0 #7ee0ff00}}';document.head.appendChild(st);
  const tu=$('tUse');if(tu){tu.textContent='USE';tu.setAttribute('aria-label','Use / inspect')}

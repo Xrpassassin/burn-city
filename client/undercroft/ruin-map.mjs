@@ -37,10 +37,11 @@ export const THRONE = { x: 19.5, z: 2.5 };
 export const TRAPS = [30, 31, 34, 35, 38, 39].map(z => ({ z, x0: 6, x1: 9, phase: (z >> 1) % 2 ? 0 : .5 }));
 export const ENEMIES = [
   { k: 'skeleton', x: 17.5, z: 41.5 }, { k: 'skeleton', x: 22, z: 42.5 }, { k: 'skeleton', x: 13.5, z: 46.4, dormant: 1 },
+  { k: 'archer', x: 25.8, z: 38.5 },
   { k: 'skeleton', x: 32.5, z: 43 },
-  { k: 'skeleton', x: 8, z: 27.5 },
-  { k: 'skeleton', x: 21.5, z: 31.5 }, { k: 'wraith', x: 17, z: 32.4 },
-  { k: 'wraith', x: 15.5, z: 17.2 }, { k: 'wraith', x: 23.8, z: 17.2 }, { k: 'skeleton', x: 19.5, z: 19.5, dormant: 1 },
+  { k: 'spider', x: 8, z: 27.5 }, { k: 'rat', x: 7.5, z: 36 }, { k: 'rat', x: 8.2, z: 41.5 },
+  { k: 'draugr', x: 21.5, z: 31.5 }, { k: 'wraith', x: 17, z: 32.4 },
+  { k: 'wraith', x: 15.5, z: 17.2 }, { k: 'draugr', x: 23.8, z: 17.2 }, { k: 'skeleton', x: 19.5, z: 19.5, dormant: 1 },
   { k: 'boss', x: 19.5, z: 6 },
 ];
 // wall-mounted lights: placed procedurally on room walls by the renderer (torches warm, lumen crystals cool)

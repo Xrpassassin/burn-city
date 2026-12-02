@@ -40,4 +40,54 @@ assert.equal(renderer.dispose(),true);
 assert.equal(renderer.dispose(),false);
 assert.equal(scene.children.length,0);
 assert.throws(()=>createEstatesIslandRenderer({scene,manifest}),/Three.js constructor required/);
+
+// Real three.js: lot borders are a flat lit frame mesh (no 1-px GL lines that
+// crawl when the camera moves) and the shoreline ring no longer z-fights the
+// grass (Dec 2, 2026, Derrik: "a bunch of lines moving" on Estates island).
+{
+  const {registerHooks}=await import('node:module');
+  registerHooks({resolve(s,c,n){if(s==='three')return{url:new URL('../vendor/three/build/three.module.min.js',import.meta.url).href,shortCircuit:true};return n(s,c);}});
+  const T=await import('three');
+  const realScene=new T.Scene();
+  const real=createEstatesIslandRenderer({THREE:T,scene:realScene,manifest:{objects:[
+    {id:'ground',kind:'terrain',position:{x:0,y:0,z:0},dimensions:{width:100,depth:120},material:'grass'},
+    {id:'shore',kind:'shoreline',position:{x:0,y:0,z:0},dimensions:{innerRadius:49,outerRadius:60}},
+    manifest.objects.find(o=>o.id==='lot')]},onInteract:()=>{}});
+  const lines=[];realScene.traverse(n=>{if(n.isLine||n.isLineSegments)lines.push(n.name);});
+  assert.deepEqual(lines,[],'island draws no GL line primitives (they alias into moving lines without MSAA)');
+  const border=real.getObject('lot')[0];
+  assert.ok(border.isMesh&&!border.isLineSegments&&border.userData.lotBorder,'lot border is a mesh frame');
+  assert.ok(border.material.isMeshStandardMaterial&&border.material.polygonOffset,'border is lit and polygon-offset over the grass');
+  assert.ok(border.material.transparent&&border.material.depthWrite===false,'far fade blends over the grass');
+  assert.equal(border.material.customProgramCacheKey(),real.getObject('lot')[0].material.customProgramCacheKey(),'one shared program key');
+  const aB=border.geometry.getAttribute('aBorder');assert.ok(aB&&aB.itemSize===3&&aB.count===16,'per-vertex across direction + inner flag');
+  {const sh={uniforms:{},vertexShader:T.ShaderLib.physical.vertexShader,fragmentShader:T.ShaderLib.physical.fragmentShader};
+   border.material.onBeforeCompile(sh);
+   assert.ok(/bcK=clamp\(uBorderMinPx/.test(sh.vertexShader)&&/transformed\+=bcAcross/.test(sh.vertexShader),'vertex shader widens sub-pixel strips');
+   assert.ok(/diffuseColor\.a\*=vBorderA/.test(sh.fragmentShader),'fragment shader fades widened strips');
+   assert.ok(sh.uniforms.uBorderVp&&sh.uniforms.uBorderMinPx&&!/uniform vec2 uBorderVp/.test(sh.fragmentShader),'uniforms declared in the vertex stage only');}
+  {const pos=border.geometry.getAttribute('position'),idx=border.geometry.index.array;
+   for(let t=0;t<idx.length;t+=3){const a=new T.Vector3().fromBufferAttribute(pos,idx[t]),b=new T.Vector3().fromBufferAttribute(pos,idx[t+1]),c=new T.Vector3().fromBufferAttribute(pos,idx[t+2]);
+    assert.ok(b.sub(a).cross(c.sub(a)).y>0,'every border triangle faces up');}}
+  border.geometry.computeBoundingBox();const bb=border.geometry.boundingBox;
+  assert.ok(Math.abs(bb.max.x-bb.min.x-20)<1e-6&&Math.abs(bb.max.z-bb.min.z-18)<1e-6&&bb.max.y-bb.min.y<1e-6,'flat 20x18 frame');
+  assert.ok(border.position.y>0.01&&border.position.y<0.1,'border sits just above the grass, under roads (top 0.16)');
+  assert.equal(border.geometry.index.count,24,'4 sides x 2 triangles, one draw per lot');
+  real.setOwnership([{propertyId:'starter-01',owner:'rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb'}]);
+  assert.equal(border.material.color.getHex(),0x4a9fff,'ownership still recolours the border');
+  const shore=real.getObject('shore')[0],ground=real.getObject('ground')[0];
+  assert.ok(shore.position.y-ground.position.y>=0.015&&shore.material.polygonOffset,'shoreline ring is lifted off the grass plane (no z-fighting)');
+  real.dispose();
+  // For Sale yard signs: one instanced draw per part, not 3 meshes per lot
+  // (browser-inventory keeps the 33-lot island under 250 draw calls).
+  const {createEstateOwnerMarkers}=await import('./estates-owner-markers.mjs');
+  const g=new T.Group(),lotsFS=[0,1,2].map(i=>({id:'l'+i,propertyId:'p'+i,tier:'starter',position:{x:i*22,y:0,z:0},dimensions:{width:20,depth:18},buildingFootprint:{width:8,depth:7,height:5}}));
+  const markers=createEstateOwnerMarkers({THREE:T,parent:g,lots:lotsFS});markers.setOwners([]);
+  const fs=markers.root.children.filter(n=>/^for-sale-/.test(n.name));
+  assert.equal(fs.length,3,'post, board and cap are one draw each');
+  assert.ok(fs.every(n=>n.isInstancedMesh&&n.count===3),'one instance per unsold lot');
+  markers.setOwners([{propertyId:'p1',owner:'rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb'}]);
+  assert.ok(markers.root.children.filter(n=>/^for-sale-/.test(n.name)).every(n=>n.count===2),'sold lot drops its sign');
+  markers.dispose();
+}
 console.log('estates-island-renderer: all tests passed');

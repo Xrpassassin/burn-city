@@ -53,9 +53,11 @@ All names, art direction and systems are our own. It uses no Bethesda or Artix n
 
 ## Roadmap (later phases)
 
-1. **More dungeons:** a flooded lumen cistern, a bandit-held barrow, and a vampire-crypt-style ossuary. Each has its own puzzle type: rotating rings, pressure plates, mirror beams.
-2. **Overworld cavern:** an open "underland" cavern between the dungeons, with day/night lumen cycles, wildlife, camps, fast-travel shrines, and horses or striders.
-3. **Guilds:** Fighters, Mages and Thieves-style guilds with our own names, quest lines and ranks, housed in hub side halls.
-4. **AQ3D-style social layer:** parties (2–4) with shared instances via the existing room server, group bosses, and **cosmetic-only** boss drops (helms, capes, weapon skins) shown in the hub. No real-money rewards.
+The outdoor open world (Ithren / Dawnmere Vale), tutorial-to-daylight exit, chunk streaming, map size, and post-tutorial multiplayer are specified in [UNDERCROFT_OPEN_WORLD.md](./UNDERCROFT_OPEN_WORLD.md). That document supersedes the old "overworld cavern" item.
+
+1. **More dungeons:** a flooded lumen cistern, a bandit-held barrow, and a vampire-crypt-style ossuary. Each has its own puzzle type: rotating rings, pressure plates, mirror beams. Dungeon mouths open from Ithren.
+2. **Ithren open world:** see the open-world doc. Phase 1 ships Dawnmere Vale (2 × 2 km, streamed). Later regions grow the land toward 8 × 8 km and beyond.
+3. **Guilds:** Fighters, Mages and Thieves-style guilds with our own names, quest lines and ranks, housed in hub side halls and later in Ithren towns.
+4. **Social layer:** after the tutorial, players share Dawnmere shards on the existing room server (see the open-world doc). Later: parties (2–4), group bosses, and **cosmetic-only** boss drops. No real-money rewards.
 5. **Deeper RPG:** attributes and majors as in the classics, enchanting and potion-making, a spell-maker, stealth and sneak attacks, a lockpicking skill tree, and dialogue persuasion.
 6. **Server-backed saves (opt-in):** keep the local-device save as the default. Cloud sync would be an explicit, separate feature and would never affect Eternal Grind data.

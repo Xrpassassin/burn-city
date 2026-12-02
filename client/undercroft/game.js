@@ -8,11 +8,16 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as R from './rpg-core.mjs';
 import * as MAP from './ruin-map.mjs';
 import { buildWorld, updateWorld, disposeWorld, setPedestal, openGate, setBossDoor, freeHeart, takeHeart, glow, glowTex, wx } from './world.js';
-import { loadAssets, disposeAssets, Enemy, disposeShared } from './actors.js';
+import { Enemy, disposeShared } from './actors.js';
 import { Hero, loadFolk, disposeFolk } from './hero.js';
+import { loadCritters, disposeCritters } from './undead.js';
 import { loadArsenal, KINDS, Rig } from './arsenal.js';
 import * as UI from './ui.js';
 import * as SFX from './sfx.js';
+import * as Tut from './tutorial.js';
+import * as Vale from './dawnmere.js';
+import * as DW from './dawnmere-gen.mjs';
+import { IthrenNet } from './ithren-net.js';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -22,7 +27,7 @@ function autoTier() { if (['low', 'medium', 'high'].includes(Q.get('tier'))) ret
 const tier = autoTier();
 if (touch) document.body.classList.add('touch');
 
-const G = window.__ruinG = { tier, touch, save: save0, modal: null, sens: save0.settings.sens || 1, muted: false, explored: new Set(), enemies: [], bolts: [], shots: [], rings: [], fx: [], t: 0, hitstop: 0, shake: 0, listeners: [], running: true };
+const G = window.__ruinG = { tier, touch, save: save0, modal: null, sens: save0.settings.sens || 1, muted: false, explored: new Set(), enemies: [], bolts: [], shots: [], rings: [], fx: [], t: 0, hitstop: 0, shake: 0, listeners: [], running: true, realm: 'ruin', R, worldSlain: new Set() };
 UI.init(G);
 const on = (el, ev, fn, o) => { el.addEventListener(ev, fn, o); G.listeners.push([el, ev, fn, o]); };
 
@@ -49,15 +54,14 @@ const fxLights = [0, 1].map(() => { const L = new THREE.PointLight(0xff7a30, 0, 
 const LORE = ['Below the Ember Crossroads the pale builders left their halls, their lumen stones, and their dead.', 'The Heartstone kept the dead asleep. Now it is dark, and they walk.', 'Vaelor was the last warden of Vael Ithren. He would not leave his throne, even in death.'];
 document.getElementById('loadLore').textContent = LORE[Math.floor(Math.random() * LORE.length)];
 async function boot() {
-  const H = G.save.hero, sexes = H ? [H.look.sex] : ['m', 'f'];
-  const need = ['skel_warrior', 'skel_mage', 'skel_minion'];
+  const H = G.save.hero, sexes = ['m', 'f'];
   UI.loading(.04, 'Loading the ruin…');
   const gl = new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader();
-  const [folk, assets, propsG, crystalG, skullpileG, skullG, arsenal] = await Promise.all([loadFolk(sexes),
-    loadAssets(need, f => UI.loading(.05 + f * .35)),
+  const [folk, critters, propsG, crystalG, skullpileG, skullG, arsenal] = await Promise.all([loadFolk(sexes, f => UI.loading(.05 + f * .2)),
+    loadCritters(),
     gl.loadAsync('assets/models/dungeon_props.glb'), gl.loadAsync('../assets/underground/models/crystal.glb'), gl.loadAsync('../assets/underground/models/skullpile.glb'), gl.loadAsync('../assets/underground/models/skull-lo.glb'), loadArsenal()]);
-  G.arsenal = arsenal;
-  G.folk = folk; G.assets = assets; G.extra = [propsG, crystalG, skullpileG, skullG];
+  G.arsenal = arsenal; G.critters = critters;
+  G.folk = folk; G.extra = [propsG, crystalG, skullpileG, skullG];
   const props = {}; for (const c of propsG.scene.children) props[c.name] = c;
   const bake = (g, h) => { let mesh = null; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; }); const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld); geo.computeBoundingBox(); const b = geo.boundingBox, s = h / (b.max.y - b.min.y); geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(s, s, s); if (!geo.attributes.normal) geo.computeVertexNormals(); return { geo, mat: mesh.material }; };
   const crystal = bake(crystalG, .9), skullpile = bake(skullpileG, .6), skull = bake(skullG, .26); for (const m of [skullpile.mat, skull.mat]) { m.color && m.color.setRGB(1.6, 1.5, 1.3); }
@@ -106,10 +110,13 @@ function startPlay(fresh) {
   P.hp = S.hp; P.mp = S.mp; P.st = S.st; spawnEnemies();
   UI.banner('The Ruin of Vael Ithren', fresh ? `${H.name} the ${R.RACES[H.race].n} ${R.classOf(H).n} descends` : 'The stair groans as you descend');
   SFX.ambience(true);
-  if (fresh || !G.save.ruin.seen.tut) { G.tutT = 0; G.save.ruin.seen.tut = true; }
-  if (R.questState(G.save, 'lumen') === 'none') setTimeout(() => UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'), 4000);
+  if (Q.has('tut')) G.save.tutorial = { done: false, skipped: false, step: 0 };
+  if (Tut.shouldGuide(G.save) && !Q.has('world')) Tut.start(G, { touch });
+  else G.save.ruin.seen.tut = true;
+  if (R.questState(G.save, 'lumen') === 'none' && !Q.has('world')) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
   if (H.pending) setTimeout(() => maybeLevelUp(true), 1200);
   R.store(store, G.save);
+  if (Q.has('world') && G.save.hero) enterVale({ reveal: Q.has('reveal') });
 }
 function spawnEnemies() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
@@ -132,9 +139,9 @@ on(window, 'keyup', e => { inp.keys[e.key.toLowerCase()] = false; });
 on(window, 'blur', () => { inp.keys = {}; inp.atkDown = false; inp.block = false; });
 on(canvas, 'mousedown', e => { if (touch || G.modal || G.mode !== 'play') return; SFX.initAudio(); if (document.pointerLockElement !== canvas) { canvas.requestPointerLock && canvas.requestPointerLock(); if (!TEST) return; } if (e.button === 0) { inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; } if (e.button === 2) inp.block = true; });
 on(window, 'mouseup', e => { if (touch) return; if (e.button === 0 && inp.atkDown) { if (!inp.heavyFired) inp.light = true; inp.atkDown = false; } if (e.button === 2) inp.block = false; });
-on(window, 'mousemove', e => { if (document.pointerLockElement === canvas && !G.modal) { cam.yaw -= e.movementX * .0024 * G.sens; cam.pitch = Math.max(-.5, Math.min(.85, cam.pitch + e.movementY * .002 * G.sens)); } });
+on(window, 'mousemove', e => { if (document.pointerLockElement === canvas && !G.modal) { cam.yaw -= e.movementX * .0024 * G.sens; cam.pitch = Math.max(-.5, Math.min(.85, cam.pitch + e.movementY * .002 * G.sens)); if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) Tut.note(G, 'looked'); } });
 on(canvas, 'contextmenu', e => e.preventDefault());
-on(canvas, 'wheel', e => { cam.dist = Math.max(2.4, Math.min(6.5, cam.dist + Math.sign(e.deltaY) * .3)); }, { passive: true });
+on(canvas, 'wheel', e => { cam.dist = Math.max(2.4, Math.min(G.realm === 'world' ? 14 : 6.5, cam.dist + Math.sign(e.deltaY) * .3)); }, { passive: true });
 // touch: joystick + look drag + buttons
 const joy = document.getElementById('joy'), knob = joy.querySelector('i'); let joyId = null, lookId = null, lookLast = null;
 on(joy, 'pointerdown', e => { e.preventDefault(); SFX.initAudio(); joyId = e.pointerId; joy.setPointerCapture(e.pointerId); joyMove(e); });
@@ -143,7 +150,7 @@ const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; inp.f = i
 on(joy, 'pointerup', joyEnd); on(joy, 'pointercancel', joyEnd);
 function joyMove(e) { const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } inp.r = dx; inp.f = -dy; inp.sprint = l > 1.15; knob.style.transform = `translate(${dx * 36}px,${dy * 36}px)`; }
 on(canvas, 'pointerdown', e => { if (!touch || e.pointerType === 'mouse') return; if (lookId == null) { lookId = e.pointerId; lookLast = [e.clientX, e.clientY]; } });
-on(window, 'pointermove', e => { if (e.pointerId !== lookId || !lookLast) return; const dx = e.clientX - lookLast[0], dy = e.clientY - lookLast[1]; lookLast = [e.clientX, e.clientY]; if (G.modal) return; cam.yaw -= dx * .0055 * G.sens; cam.pitch = Math.max(-.5, Math.min(.85, cam.pitch + dy * .004 * G.sens)); });
+on(window, 'pointermove', e => { if (e.pointerId !== lookId || !lookLast) return; const dx = e.clientX - lookLast[0], dy = e.clientY - lookLast[1]; lookLast = [e.clientX, e.clientY]; if (G.modal) return; cam.yaw -= dx * .0055 * G.sens; cam.pitch = Math.max(-.5, Math.min(.85, cam.pitch + dy * .004 * G.sens)); if (Math.abs(dx) + Math.abs(dy) > 2) Tut.note(G, 'looked'); });
 const lookEnd = e => { if (e.pointerId === lookId) { lookId = null; lookLast = null; } }; on(window, 'pointerup', lookEnd); on(window, 'pointercancel', lookEnd);
 function tbtn(id, down, up) { const b = document.getElementById(id); on(b, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); SFX.initAudio(); b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (_) { } down(); }); const end = e => { b.classList.remove('on'); up && up(); }; on(b, 'pointerup', end); on(b, 'pointercancel', end); }
 tbtn('bAtk', () => { if (G.modal) return; inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; }, () => { if (inp.atkDown && !inp.heavyFired) inp.light = true; inp.atkDown = false; });
@@ -169,7 +176,7 @@ function onLevel() { UI.msg('You feel stronger. A level-up awaits.', 'g'); sfx('
 function maybeLevelUp(force) { const H = G.save.hero; if (!H.pending || G.modal) return; const fighting = G.enemies.some(e => e.alive && e.aggro && Math.hypot(e.x - G.player.x, e.z - G.player.z) < 14); if (fighting && !force) return; document.exitPointerLock && document.exitPointerLock(); sfx('levelup');
   UI.levelUp(H, b => { R.spendLevel(H, b); const old = G.stats; G.stats = R.stats(H); const P = G.player; P.hp = G.stats.hp; P.mp = G.stats.mp; P.st = G.stats.st; UI.msg(`${R.BOONS[b].n}: ${R.BOONS[b].d}. Health, Magicka and Stamina restored.`, 'g'); R.store(store, G.save); if (H.pending) setTimeout(() => maybeLevelUp(true), 400); }); }
 G.banner = (a, b) => UI.banner(a, b);
-function persist() { R.store(store, G.save); }
+function persist() { if (G.realm === 'world' && G.player && G.save.world) { G.save.world.x = G.player.x; G.save.world.z = G.player.z; G.save.world.yaw = G.player.yaw; if (G.vale) G.save.world.hour = G.vale.hour; } R.store(store, G.save); }
 
 // ------------------------------------------------------------------ player actions
 const kindOf = () => KINDS[G.stats.kind] || KINDS.one;
@@ -197,7 +204,7 @@ function resolveSwing() {
 const GRAV = 9.8, UPV = new THREE.Vector3(0, 1, 0);
 function noAmmo() { const S = G.stats; UI.msg(`No ${R.ITEMS[S.ammo].n.toLowerCase()} left. Find more in chests or on the fallen.`); sfx('pedoff'); }
 // auto-aim: nearest living foe in front of the camera (wide cone on phones, narrow on desktop)
-function los(x0, z0, x1, z1) { const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / .4); for (let i = 1; i < n; i++) { const t = i / n, [tx, tz] = MAP.tileOf(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); if (!MAP.passable(G.W.grid, tx, tz, G.W.block)) return false; } return true; }
+function los(x0, z0, x1, z1) { if (G.realm === 'world' || !G.W || !G.W.grid) return true; const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / .4); for (let i = 1; i < n; i++) { const t = i / n, [tx, tz] = MAP.tileOf(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t); if (!MAP.passable(G.W.grid, tx, tz, G.W.block)) return false; } return true; }
 function aimTarget() { if (G.forceAim) return G.forceAim.alive ? G.forceAim : null; const S = G.stats, P = G.player; let best = null, bs = 1e9;
   for (const e of G.enemies) { if (!e.alive) continue; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > S.reach) continue; const a = Math.abs(angDiff(Math.atan2(e.x - P.x, e.z - P.z), cam.yaw)), cone = touch ? (d < 10 ? .75 : .42) : .14;
     if (a > cone || !los(P.x, P.z, e.x, e.z)) continue; const sc = d * .15 + a * 4; if (sc < bs) { bs = sc; best = e; } } return best; }
@@ -227,17 +234,30 @@ function updateShots(dt) {
     if (s.stuck) { if (s.t > s.stuck) { scene.remove(o); G.shots.splice(i, 1); } continue; }
     const steps = 3; let hit = null;
     for (let k = 0; k < steps && !hit; k++) { const h = dt / steps; s.v.y -= GRAV * h; p.addScaledVector(s.v, h);
-      const [tx, tz] = MAP.tileOf(p.x, p.z), ceil = MAP.inside(tx, tz) ? G.W.grid.ceil[tz * MAP.W + tx] : 0;
-      if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz, G.W.block) || p.y < .03 || p.y > ceil || s.t > 4) { hit = 'wall'; break; }
-      for (const e of G.enemies) { if (!e.alive) continue; const top = (e.k === 'boss' ? 3.4 : 1.9) + e.y; if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + .22 && p.y > e.y + .1 && p.y < top) { hit = e; break; } } }
+      if (G.realm === 'world' && G.vale) { const gy = G.vale.heightAt(p.x, p.z); if (p.y < gy + .05 || s.t > 4) { hit = 'wall'; break; } }
+      else { const [tx, tz] = MAP.tileOf(p.x, p.z), ceil = MAP.inside(tx, tz) ? G.W.grid.ceil[tz * MAP.W + tx] : 0;
+      if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz, G.W.block) || p.y < .03 || p.y > ceil || s.t > 4) { hit = 'wall'; break; } }
+      if (s.enemy) { const P = G.player; if (P.alive && Math.hypot(P.x - p.x, P.z - p.z) < .55 && p.y > .15 && p.y < 2.1) { hit = 'player'; break; } }
+      else for (const e of G.enemies) { if (!e.alive) continue; const top = (e.k === 'boss' ? 3.4 : 1.9) + e.y; if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + .22 && p.y > e.y + .1 && p.y < top) { hit = e; break; } } }
     _dir.copy(s.v).normalize(); o.quaternion.setFromUnitVectors(UPV, _dir); if (s.spin) o.rotateX(-s.t * 26);
     if (hit === 'wall') { s.stuck = s.t + 2.5; if (p.y < .03) p.y = .03; spark(p.x, p.y, p.z, 0xc8b090, 4); sfx('thunk', p, .6); continue; }
+    if (hit === 'player') { const P = G.player; if (P.iframe) { UI.num({ x: P.x, y: 2, z: P.z }, 'Dodged', 'blk'); skill('acrobatics', 1.2); } else playerHit(s.dmg.amt, s.src || { x: p.x - s.v.x, z: p.z - s.v.z }, .6, 'bolt'); scene.remove(o); G.shots.splice(i, 1); continue; }
     if (hit) { const e = hit, S = G.stats, far = s.d0.distanceTo(p); const amt = s.dmg.amt * (.92 + Math.random() * .16) * (far > 12 ? 1.1 : 1);
       const r = e.takeHit({ amt, kind: 'light', crit: s.dmg.crit, from: { x: p.x - s.v.x * .05, z: p.z - s.v.z * .05 }, kb: S.kind === 'crossbow' ? 1 : .45, poise: S.kind === 'crossbow' ? 1.6 : 1 });
       if (r) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : s.dmg.crit ? 'crit' : ''); UI.hitMarker(s.dmg.crit); sfx(r.blocked ? 'block' : 'hit', e); spark(p.x, p.y, p.z, r.blocked ? 0x9fd0ff : 0xffd0a0, 7); skill('marksman', .8 + Math.min(1, far / 15)); }
       scene.remove(o); G.shots.splice(i, 1); } }
 }
 const _dir = new THREE.Vector3();
+G.enemyArrow = e => {
+  const P = G.player, rig = e.a.rig, from = new THREE.Vector3();
+  e.a.root.updateMatrixWorld(true);
+  if (rig && rig.muzzle) { const m = rig.muzzle(); from.copy(m.pos); } else from.set(e.x, 1.4 + e.y, e.z);
+  const v = launch(from, new THREE.Vector3(P.x, 1.25, P.z), 18), o = G.arsenal.make('arrow');
+  o.position.copy(from); scene.add(o);
+  G.shots.push({ o, v, t: 0, dmg: { amt: e.st.dmg, crit: false }, stuck: 0, spin: false, d0: from.clone(), enemy: true, src: e });
+  sfx('twang', e, .8);
+};
+
 // inventory icons: each weapon model rendered once into a small render target (cached data URL, no second WebGL context)
 const ICONS = {}; let iconRig = null;
 G.weaponIcons = root => { if (!G.arsenal) return; const N = 96;
@@ -270,7 +290,7 @@ function castHeal() {
 }
 function drink(id = 'potion_hp') { const P = G.player, H = G.save.hero, S = G.stats; if (P.cdPot > 0 || !R.countItem(H, id)) { if (!R.countItem(H, id)) UI.msg('No ' + R.ITEMS[id].n + ' left.'); return; } R.takeItem(H, id); P.cdPot = 1; const D = R.ITEMS[id]; if (D.heal) { const a = Math.min(S.hp - P.hp, D.heal); P.hp += a; UI.num({ x: P.x, y: 2, z: P.z }, '+' + Math.round(a), 'heal'); } if (D.mana) P.mp = Math.min(S.mp, P.mp + D.mana); sfx('potion'); healFx(P.x, P.z, D.heal ? 0x8ef08a : 0x7fa8ff); persist(); }
 G.drink = drink;
-G.equip = u => { const H = G.save.hero; if (R.equip(H, u)) { G.stats = R.stats(H); const P = G.player; if (P.alive && P.state !== 'dead') { P.state = 'move'; P.attacking = false; P.blocking = false; } buildHeroActor(); UI.msg('Equipped ' + R.ITEMS[H.inv.find(i => i.u === u).id].n + '.'); persist(); } };
+G.equip = u => { const H = G.save.hero; if (R.equip(H, u)) { G.stats = R.stats(H); const P = G.player; if (P.alive && P.state !== 'dead') { P.state = 'move'; P.attacking = false; P.blocking = false; } buildHeroActor(); UI.msg('Equipped ' + R.ITEMS[H.inv.find(i => i.u === u).id].n + '.'); Tut.onEvent(G, 'equip'); persist(); } };
 
 // ------------------------------------------------------------------ fx: sparks, fireballs, wisps, heal motes, gravefire
 const sparkGeo = new THREE.SphereGeometry(.05, 4, 3);
@@ -314,35 +334,117 @@ function playerHit(raw, src, kb = 1, kind = 'melee') {
 const vign = document.createElement('div'); vign.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:7;background:radial-gradient(ellipse at center,transparent 45%,rgba(160,10,0,.55) 100%);opacity:0;transition:opacity .25s'; document.body.appendChild(vign);
 function hurtFlash() { vign.style.transition = 'none'; vign.style.opacity = 1; requestAnimationFrame(() => { vign.style.transition = 'opacity .6s'; vign.style.opacity = G.player.hp / G.stats.hp < .3 ? .55 : 0; }); }
 function die() { const P = G.player; P.alive = false; P.hp = 0; P.state = 'dead'; P.actor.play('Death_A', { once: true, force: true }); sfx('death'); document.exitPointerLock && document.exitPointerLock(); setTimeout(() => UI.dead(respawn), 1600); }
-function respawn() { const P = G.player, S = G.stats; let at = MAP.SPAWN; if (G.save.ruin.solved) at = { x: 19.5, z: 26.2 }; if (G.boss || G.inArena) at = { x: 19.5, z: 19 };
+function respawn() { const P = G.player, S = G.stats;
+  if (G.realm === 'world' && G.vale) { const d = G.save.world.discovered.waystone ? DW.POIS.find(p => p.id === 'waystone') : DW.MOUTH; P.x = d.x; P.z = d.z + (d.id === 'mouth' ? -8 : 6); P.y = G.vale.heightAt(P.x, P.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0; UI.msg('You rise again on the grass of Dawnmere.'); return; }
+  let at = MAP.SPAWN; if (G.save.ruin.solved) at = { x: 19.5, z: 26.2 }; if (G.boss || G.inArena) at = { x: 19.5, z: 19 };
   P.x = wx(at.x); P.z = wx(at.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0;
   if (G.boss) { G.boss.hp = G.boss.max; G.boss.state = 'dormant'; G.boss.phase = 1; G.boss.x = wx(19.5); G.boss.z = wx(6); G.boss.a.play('2H_Melee_Idle'); G.boss = null; setBossDoor(G.W, false); for (const m of G.enemies) if (m.k === 'minion' && m.alive) m.die(); }
   for (const e of G.enemies) if (e.alive && e.k !== 'boss') { e.hp = e.max; e.state = 'idle'; }
   UI.msg('You rise again. Enemies have regained their strength.'); }
 
 // ------------------------------------------------------------------ interaction
-function nearestInteract() { const P = G.player; let best = null, bd = 1e9; for (const it of G.W.interact) { if (it.when && !it.when()) continue; const d = Math.hypot(it.x - P.x, it.z - P.z); if (d < it.r && d < bd) { bd = d; best = it; } } return best; }
+function nearestInteract() { const P = G.player; const list = (G.realm === 'world' && G.vale) ? G.vale.interact : (G.W && G.W.interact) || []; let best = null, bd = 1e9; for (const it of list) { if (it.when && !it.when()) continue; const d = Math.hypot(it.x - P.x, it.z - P.z); if (d < it.r && d < bd) { bd = d; best = it; } } return best; }
 function interact(it) {
   const P = G.player, H = G.save.hero; P.actor.play(it.kind === 'chest' || it.kind === 'heart' ? 'PickUp' : 'Interact', { once: true, speed: 1.6, force: true }); P.state = 'busy'; P.t = 0; P.busyFor = .5; P.yaw = Math.atan2(it.x - P.x, it.z - P.z);
   if (it.kind === 'chest') { const c = G.W.chests[it.chest]; const open = () => { c.open = true; sfx('chest', c); const L = R.lootChest(G.save, it.chest); if (L) { sfx('coins', c); document.exitPointerLock && document.exitPointerLock(); UI.loot(c.locked ? 'Locked chest' : it.chest === 'throne' ? "The Hollow King's hoard" : 'Chest', L, () => { UI.msg(`Took ${L.gold} gold${L.items.length ? ' and ' + L.items.map(([i, q]) => R.ITEMS[i].n + (q > 1 ? ' ×' + q : '')).join(', ') : ''}.`); persist(); }); } };
     if (c.locked && !G.save.ruin.chests[it.chest]) { if (!R.countItem(H, 'lockpick')) { UI.msg('Locked. You have no lockpicks.'); return; } document.exitPointerLock && document.exitPointerLock();
-      UI.lockpick({ pins: c.locked, zone: G.stats.lockZone, picks: R.countItem(H, 'lockpick'), onSet: () => { sfx('click'); skill('security', .7); }, onBreak: () => { R.takeItem(H, 'lockpick'); sfx('snap'); skill('security', .3); persist(); }, onDone: ok => { if (ok) { sfx('unlock'); skill('security', 1.5); open(); } } }); }
-    else open(); return; }
+      UI.lockpick({ pins: c.locked, zone: G.stats.lockZone, picks: R.countItem(H, 'lockpick'), onSet: () => { sfx('click'); skill('security', .7); }, onBreak: () => { R.takeItem(H, 'lockpick'); sfx('snap'); skill('security', .3); persist(); }, onDone: ok => { if (ok) { sfx('unlock'); skill('security', 1.5); Tut.onEvent(G, 'lockdone'); open(); } } }); }
+    else { Tut.onEvent(G, 'loot'); open(); } return; }
   if (it.kind === 'ped') { G.ped = MAP.pressPedestal(G.ped, it.ped); G.ped.forEach((v, i) => setPedestal(G.W, i, v)); sfx(G.ped[it.ped] ? 'ped' : 'pedoff', it);
-    if (MAP.solved(G.ped)) { openGate(G.W); G.save.ruin.solved = true; persist(); sfx('gate', { x: G.W.gate.position.x, z: G.W.gate.position.z }); UI.banner('The lumen gate opens', 'The way to the antechamber is clear'); gainXp(30); } return; }
+    if (MAP.solved(G.ped)) { openGate(G.W); G.save.ruin.solved = true; persist(); sfx('gate', { x: G.W.gate.position.x, z: G.W.gate.position.z }); UI.banner('The lumen gate opens', 'The way to the antechamber is clear'); gainXp(30); Tut.onEvent(G, 'puzzle'); } return; }
   if (it.kind === 'gate') { UI.notice('Sealed lumen gate', '<p><i>An inscription runs around the glyph:</i></p><p style="font-style:italic">"Three stones keep the door. Wake one and its neighbours stir. Only when all three burn will the way open."</p><p style="font-size:14px">Touch the pedestals in the sanctum. Each touch flips that stone <b>and the ones beside it</b>.</p>'); return; }
   if (it.kind === 'heart') { takeHeart(G.W); for (const m of R.questEvent(G.save, { type: 'heartstone' })) UI.msg(m, 'b'); sfx('quest'); UI.banner('The Heartstone', R.questState(G.save, 'lumen') === 'ready' ? 'Bring it to Warden Ossia' : 'Its light pushes back the dark'); gainXp(60); persist(); return; }
-  if (it.kind === 'exit') { G.leave(); return; }
+  if (it.kind === 'exit') { if (Tut.canClimb(G.save)) climbOut(); else G.leave(); return; }
+  if (it.kind === 'mouth') { persist(); UI.banner('Back into the ruin', ''); setTimeout(() => { const u = new URL(location.href); u.searchParams.delete('world'); u.searchParams.delete('poi'); location.replace(u.pathname + u.search); }, 400); return; }
+  if (it.kind === 'shrine') { const S = G.stats; P.hp = Math.min(S.hp, P.hp + S.hp * .25); P.mp = Math.min(S.mp, P.mp + S.mp * .25); UI.banner('Ember hush', 'A little light returns to you'); sfx('heal'); return; }
+  if (it.kind === 'inn' || it.kind === 'villager') {
+    const lines = {
+      inn: 'Warm stew and a clean bench, wanderer. The Pale Hart keeps a fire for anyone who climbed out of that ruin.',
+      millie: 'Keep to the road if you can. Reavers took the ford east of here. The waystone will remember you, once you have found it.',
+      harl: 'Mirrorwater is low this year. Grain still grows. That is enough.'
+    };
+    document.exitPointerLock && document.exitPointerLock();
+    UI.notice((it.label || 'Ashwick').replace(/^to /i, '').replace(/^the /i, ''), '<p><i>' + (lines[it.id] || lines.inn) + '</i></p><p style="font-size:13px">Progress is saved on this device only.</p>');
+    return;
+  }
+  if (it.kind === 'waystone') {
+    document.exitPointerLock && document.exitPointerLock();
+    const sites = [{ id: 'here', n: 'Dawnmere Waystone (here)' }, { id: 'crossroads', n: 'Ember Crossroads' }];
+    for (const p2 of DW.POIS) if (p2.id !== 'inn' && p2.id !== 'mirror' && (p2.id === 'mouth' || G.save.world.discovered[p2.id])) sites.push({ id: p2.id, n: p2.n });
+    UI.waystone(sites, useWaystone);
+    return;
+  }
+}
+function valeFade() { let e = document.getElementById('valeFade'); if (!e) { e = document.createElement('div'); e.id = 'valeFade'; document.body.appendChild(e); } return e; }
+function climbOut() { enterVale({ reveal: true }); }
+function useWaystone(id) {
+  if (id === 'here') return;
+  if (id === 'crossroads') { G.leave(); return; }
+  const p2 = DW.POIS.find(p => p.id === id); if (!p2) return;
+  const fade = valeFade(); fade.classList.add('on');
+  setTimeout(() => {
+    const P = G.player; P.x = p2.x; P.z = p2.z + (p2.id === 'mouth' ? -8 : 8); P.y = G.vale.heightAt(P.x, P.z); P.yaw = Math.PI; cam.yaw = P.yaw; G.camInit = false; G.vale.stream.setCenter(P.x, P.z);
+    UI.banner(p2.n, 'The waystone sets you down'); persist(); fade.classList.remove('on');
+  }, 400);
+}
+async function enterVale({ reveal = true, hour } = {}) {
+  if (G.realm === 'world') return;
+  const fade = valeFade(); fade.classList.add('on');
+  await new Promise(r => setTimeout(r, reveal ? 650 : 60));
+  for (const e of G.enemies) e.dispose(); G.enemies = [];
+  for (const b of G.bolts) scene.remove(b.grp); G.bolts = [];
+  for (const s of G.shots) scene.remove(s.o); G.shots = [];
+  if (G.W && G.W.root) disposeWorld(G.W, scene);
+  G.W = { interact: [], chests: {}, grid: null, arena: { x: 0, z: 0, r: 0 }, block: null };
+  fill.intensity = 0; G.realm = 'world'; G.tut = null; UI.tutorial(null);
+  const hr = hour != null && Number.isFinite(+hour) ? +hour : (Number.isFinite(+Q.get('hour')) ? +Q.get('hour') : (reveal ? 6.55 : (G.save.world.hour || 6.6)));
+  const vale = Vale.createVale({ scene, renderer, camera, tier: G.tier, hour: hr });
+  G.vale = vale; G.drawWorldMap = Vale.drawWorldMap;
+  const P = G.player;
+  const dest = Q.get('poi') && DW.POIS.find(p => p.id === Q.get('poi'));
+  if (dest) { P.x = dest.x; P.z = dest.z + (dest.id === 'mouth' ? -14 : 10); P.yaw = dest.id === 'mouth' ? Math.PI : Math.PI; }
+  else if (!reveal && G.save.world.x != null) { P.x = G.save.world.x; P.z = G.save.world.z; P.yaw = G.save.world.yaw || 0; }
+  else { P.x = DW.MOUTH.x + 8; P.z = DW.MOUTH.z - 100; P.yaw = DW.SPAWN_YAW; }
+  P.y = vale.heightAt(P.x, P.z); cam.yaw = P.yaw + (reveal ? .16 : 0); cam.pitch = reveal ? .04 : .22; cam.dist = reveal ? 9.2 : 5.4; G.camInit = false;
+  G.save.world.discovered.mouth = true;
+  vale._onChunkLoad = (k, data) => {
+    const [pcx, pcz] = DW.chunkOf(P.x, P.z);
+    const ring = Math.max(Math.abs(data.cx - pcx), Math.abs(data.cz - pcz));
+    const live = G.enemies.filter(e => e.alive).length;
+    if (ring > 2) return;
+    if (ring > 1 && live >= 6 && !(data.enemies[0] && data.enemies[0].home === 'camp')) return;
+    for (let i = 0; i < data.enemies.length; i++) {
+      const d = data.enemies[i], key = k + ':' + i; if (G.worldSlain.has(key)) continue;
+      if (live + i >= 8 && d.home !== 'camp') break;
+      const e = new Enemy(G, { k: d.k, x: d.x / MAP.TILE, z: d.z / MAP.TILE }, R.enemyStats(d.k, G.save.hero.lvl));
+      e.x = d.x; e.z = d.z; e.y = d.y || vale.heightAt(d.x, d.z); e.state = 'idle'; e.chunkKey = k; e.spawnKey = key; G.enemies.push(e);
+    }
+  };
+  vale._onChunkUnload = k => { for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; if (e.chunkKey === k) { e.dispose(); G.enemies.splice(i, 1); } } };
+  vale.stream.setCenter(P.x, P.z);
+  G.worldNpcs = [];
+  const town = DW.POIS.find(p => p.id === 'ashwick');
+  for (const s of [
+    { look: { race: 'human', sex: 'f', skin: 1, hair: 1, hairCol: 1, armor: 'ragged_robe' }, x: town.x + 4, z: town.z + 3, yaw: 2 },
+    { look: { race: 'human', sex: 'm', skin: 2, hair: 0, hairCol: 0, armor: 'leather_cuirass' }, x: town.x - 8, z: town.z - 2, yaw: -1 }
+  ]) {
+    try { const a = new Hero(G.folk, s.look); a.root.position.set(s.x, vale.heightAt(s.x, s.z), s.z); a.root.rotation.y = s.yaw; a.play('Idle'); scene.add(a.root); G.worldNpcs.push(a); } catch (err) { console.warn('Dawnmere NPC', err); }
+  }
+  if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
+  persist();
+  IthrenNet.connect({ G, Hero, Rig, R, scene, project });
+  requestAnimationFrame(() => fade.classList.remove('on'));
 }
 G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=ruin'; }, 450); };
-G.setTier = t => { G.save.settings.tier = t; persist(); const u = new URL(location.href); u.searchParams.set('tier', t); teardown(); location.replace(u.toString()); };
+G.setTier = t => { G.save.settings.tier = t; persist(); const u = new URL(location.href); u.searchParams.set('tier', t); if (G.realm === 'world') u.searchParams.set('world', '1'); teardown(); location.replace(u.toString()); };
 G.setSens = s => { G.sens = s; G.save.settings.sens = s; persist(); };
 G.toggleMute = () => { G.muted = !G.muted; SFX.setMuted(G.muted); };
-G.objective = () => { const s = G.save; if (s.ruin.boss && !s.hero) return null; if (s.ruin.boss) return R.countItem(s.hero, 'heartstone') ? { x: wx(MAP.EXIT.x), z: wx(MAP.EXIT.z) } : null; if (G.W.heartFree) return { x: wx(MAP.ALTAR.x), z: wx(MAP.ALTAR.z) }; if (!s.ruin.solved) { const P = G.player; return P.z > wx(34) ? { x: wx(8), z: wx(30) } : { x: wx(19.5), z: wx(28.5) }; } return { x: wx(19.5), z: wx(7) }; };
+G.objective = () => { const s = G.save; if (G.realm === 'world') { for (const id of ['ashwick', 'shrine', 'waystone', 'camp']) { if (!s.world.discovered[id]) { const p2 = DW.POIS.find(p => p.id === id); return p2 ? { x: p2.x, z: p2.z } : null; } } return null; } if (s.ruin.boss && !s.hero) return null; if (s.ruin.boss) return R.countItem(s.hero, 'heartstone') ? { x: wx(MAP.EXIT.x), z: wx(MAP.EXIT.z) } : null; if (G.W && G.W.heartFree) return { x: wx(MAP.ALTAR.x), z: wx(MAP.ALTAR.z) }; if (!s.ruin.solved) { const P = G.player; return P.z > wx(34) ? { x: wx(8), z: wx(30) } : { x: wx(19.5), z: wx(28.5) }; } return { x: wx(19.5), z: wx(7) }; };
 
 // ------------------------------------------------------------------ update
 function updatePlayer(dt) {
-  const P = G.player, S = G.stats, A = P.actor, pose = A.rig ? A.rig.pose : {}; P.t += dt;
+  if (G.tutNeedBow) { G.tutNeedBow = false; const H = G.save.hero; if (H && !H.inv.some(i => R.ITEMS[i.id] && R.ITEMS[i.id].kind === 'bow')) { R.addItem(H, 'hunting_bow'); UI.msg('A hunting bow is pressed into your hands.', 'b'); } if (H && !R.countItem(H, 'arrows')) R.addItem(H, 'arrows', 20); persist(); }
+  const P = G.player, S = G.stats, A = P.actor, pose = A.rig ? A.rig.pose : {}; const prevX = P.x, prevZ = P.z; P.t += dt;
   if (P.state !== 'aim') { pose.aim = Math.max(0, (pose.aim || 0) - dt * 4.5); pose.draw = Math.max(0, (pose.draw || 0) - dt * 9); }
   pose.atk = P.state === 'attack' || P.state === 'cast';
   if (P.state !== 'attack') pose.thrust = Math.max(0, (pose.thrust || 0) - dt * 5); pose.nock = Math.min(1, (pose.nock || 0) + dt * 2.5); pose.loaded = P.loaded ? 1 : 0;
@@ -400,29 +502,33 @@ function updatePlayer(dt) {
   }
   // knockback, collisions, traps
   if (P.vx || P.vz) { P.x += P.vx * dt; P.z += P.vz * dt; const f = Math.exp(-dt * 8); P.vx *= f; P.vz *= f; }
-  [P.x, P.z] = MAP.collide(G.W.grid, P.x, P.z, .4, G.W.block);
+  if (G.realm === 'world' && G.vale) [P.x, P.z] = G.vale.collide(P.x, P.z, .4, prevX, prevZ);
+  else if (G.W && G.W.grid) [P.x, P.z] = MAP.collide(G.W.grid, P.x, P.z, .4, G.W.block);
   for (const e of G.enemies) { if (!e.alive) continue; const dx = P.x - e.x, dz = P.z - e.z, d = Math.hypot(dx, dz), m = .4 + e.r; if (d < m && d > .001) { const push = (m - d); P.x += dx / d * push * .7; P.z += dz / d * push * .7; e.x -= dx / d * push * .3; e.z -= dz / d * push * .3; } }
-  const [tx, tz] = MAP.tileOf(P.x, P.z); for (const tr of MAP.TRAPS) { if (tz === tr.z && tx >= tr.x0 && tx <= tr.x1) { if (MAP.trapUp(tr, G.t) && !P.iframe && !(P.trapCd > 0)) { P.trapCd = .7; playerHit(16, { x: P.x - Math.sin(P.yaw), z: P.z - Math.cos(P.yaw) }, 1.4, 'ground'); sfx('spikes'); } if (MAP.trapRise(tr, G.t) && !G.trapWarn) { G.trapWarn = .3; sfx('spikes', null, .3); } } }
+  if (G.realm !== 'world' && G.W && G.W.grid) { const [tx, tz] = MAP.tileOf(P.x, P.z); for (const tr of MAP.TRAPS) { if (tz === tr.z && tx >= tr.x0 && tx <= tr.x1) { if (MAP.trapUp(tr, G.t) && !P.iframe && !(P.trapCd > 0)) { P.trapCd = .7; playerHit(16, { x: P.x - Math.sin(P.yaw), z: P.z - Math.cos(P.yaw) }, 1.4, 'ground'); sfx('spikes'); } if (MAP.trapRise(tr, G.t) && !G.trapWarn) { G.trapWarn = .3; sfx('spikes', null, .3); } } } }
   P.trapCd = (P.trapCd || 0) - dt; G.trapWarn = Math.max(0, (G.trapWarn || 0) - dt) || 0;
-  A.root.position.set(P.x, 0, P.z); A.root.rotation.y = P.yaw;
+  P.y = G.realm === 'world' && G.vale ? G.vale.heightAt(P.x, P.z) : 0;
+  A.root.position.set(P.x, P.y, P.z); A.root.rotation.y = P.yaw;
 }
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 // creation camera: pick the direction around the spawn with the most open floor so the full-body preview isn't clipped
 function clearRun(x0, z0, yaw, max) { const fx = Math.sin(yaw), fz = Math.cos(yaw); for (let d = .5; d <= max; d += .25) { const [tx, tz] = MAP.tileOf(x0 - fx * d, z0 - fz * d); if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz)) return d; } return max; }
 function createYaw(p) { let best = MAP.SPAWN.face + Math.PI, bd = 0; for (let k = 0; k < 8; k++) { const y = MAP.SPAWN.face + Math.PI + k * Math.PI / 4, d = clearRun(p.x, p.z, y, 6.5) - (k ? .3 : 0); if (d > bd) { bd = d; best = y; } } return best; }
 function updateCamera(dt) {
-  const P = G.player, pivot = V2.set(P.x, 1.6, P.z);
-  let yaw = cam.yaw, pitch = cam.pitch, dist = cam.dist * (innerWidth < innerHeight ? 1.2 : 1); G.aimZ = (G.aimZ || 0) + ((P.state === 'aim' ? 1 : 0) - (G.aimZ || 0)) * Math.min(1, dt * 6); dist *= 1 - .38 * G.aimZ;
+  const P = G.player, portrait = innerWidth < innerHeight, pivot = V2.set(P.x, (P.y || 0) + 1.6, P.z);
+  let yaw = cam.yaw, pitch = cam.pitch + (portrait && G.mode !== 'create' ? .06 : 0), dist = cam.dist * (portrait ? 1.28 : 1); G.aimZ = (G.aimZ || 0) + ((P.state === 'aim' ? 1 : 0) - (G.aimZ || 0)) * Math.min(1, dt * 6); dist *= 1 - .38 * G.aimZ;
+  if (G.revealT > 0 && G.realm === 'world') { G.revealT -= dt; const k = 1 - Math.max(0, G.revealT) / 5.5, e = 1 - (1 - k) * (1 - k); dist = (9.2 + (5.4 - 9.2) * e) * (portrait ? 1.1 : 1); pitch = .03 + (.18 - .03) * e; yaw = cam.yaw + (P.yaw - cam.yaw) * e; pivot.y += (1 - e) * 1.6; }
   if (G.mode === 'create') { const f = innerWidth > innerHeight; if (G.createYaw == null) { G.createYaw = createYaw(pivot); P.yaw = G.createYaw + Math.PI + .35; } yaw = G.createYaw + (f ? .35 : .1); pitch = .1; dist = f ? 3.4 : 4.4; pivot.y = f ? 1.2 : 1.35; }
   const fx = Math.sin(yaw), fz = Math.cos(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const shoulder = G.mode === 'create' ? 0 : .45 + .25 * (G.aimZ || 0); const sx = -fz * shoulder * -1, sz = fx * shoulder * -1;
   const want = new THREE.Vector3(pivot.x - fx * dist * cp - sx, pivot.y + dist * sp + .2, pivot.z - fz * dist * cp - sz);
-  // pull in front of walls / under ceilings
-  const steps = 14; let ok = 1; for (let i = 1; i <= steps; i++) { const t = i / steps, x = pivot.x + (want.x - pivot.x) * t, y = pivot.y + (want.y - pivot.y) * t, z = pivot.z + (want.z - pivot.z) * t, [tx, tz] = MAP.tileOf(x, z); const room = MAP.inside(tx, tz) && G.W.grid.floor[tz * MAP.W + tx]; const ceil = room ? G.W.grid.ceil[tz * MAP.W + tx] : 0; const near = [[.35, 0], [-.35, 0], [0, .35], [0, -.35]].some(([ox, oz]) => { const [ax, az] = MAP.tileOf(x + ox, z + oz); return !MAP.passable(G.W.grid, ax, az); }); if (!room || y > ceil - .3 || near) { ok = (i - 1) / steps; break; } }
+  // pull in front of walls / under ceilings (ruin only)
+  let ok = 1; if (G.realm !== 'world' && G.W && G.W.grid) { const steps = 14; for (let i = 1; i <= steps; i++) { const t = i / steps, x = pivot.x + (want.x - pivot.x) * t, y = pivot.y + (want.y - pivot.y) * t, z = pivot.z + (want.z - pivot.z) * t, [tx, tz] = MAP.tileOf(x, z); const room = MAP.inside(tx, tz) && G.W.grid.floor[tz * MAP.W + tx]; const ceil = room ? G.W.grid.ceil[tz * MAP.W + tx] : 0; const near = [[.35, 0], [-.35, 0], [0, .35], [0, -.35]].some(([ox, oz]) => { const [ax, az] = MAP.tileOf(x + ox, z + oz); return !MAP.passable(G.W.grid, ax, az); }); if (!room || y > ceil - .3 || near) { ok = (i - 1) / steps; break; } } }
   ok = Math.max(.12, ok); const tgt = pivot.clone().lerp(want, ok); if (!G.camInit) { camPos.copy(tgt); G.camInit = true; } camPos.lerp(tgt, Math.min(1, dt * (ok < .99 ? 18 : 10)));
   camera.position.copy(camPos); if (G.shake > 0) { camera.position.x += (Math.random() - .5) * G.shake; camera.position.y += (Math.random() - .5) * G.shake; G.shake = Math.max(0, G.shake - dt * 1.4); }
   camLook.set(pivot.x + fx * 2 - sx * .3, pivot.y + (G.mode === 'create' ? 0 : .1) - Math.sin(pitch) * .6, pivot.z + fz * 2 - sz * .3); if (G.mode === 'create') { const off = innerWidth > innerHeight ? 1 : 0; camLook.set(P.x - fz * off, innerWidth > innerHeight ? 1.05 : -.15, P.z + fx * off); }
   camera.lookAt(camLook); fill.position.set(camPos.x * .4 + P.x * .6, 2.8, camPos.z * .4 + P.z * .6);
+  if (portrait && G.mode !== 'create') { const pull = G.revealT > 0 ? Math.min(1, (5.5 - G.revealT) / 3.5) : 1; camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .16 * pull, innerWidth, innerHeight); } else camera.clearViewOffset();
 }
 function updateBolts(dt) {
   const P = G.player;
@@ -430,8 +536,10 @@ function updateBolts(dt) {
     if (o.home && P.alive) { const to = V.set(P.x, 1.2, P.z).sub(p).normalize(), cur = b.v.clone().normalize(), ang = Math.min(1, o.home * dt); cur.lerp(to, ang).normalize(); b.v.copy(cur.multiplyScalar(o.speed)); }
     p.addScaledVector(b.v, dt); b.L.position.copy(p); b.grp.children[1].material.opacity = .7 + Math.random() * .3;
     b.trail += dt; if (b.trail > .03) { b.trail = 0; const s = glow(o.col2 || o.col, .7, .6); s.position.copy(p); scene.add(s); G.fx.push({ m: s, v: new THREE.Vector3(0, .4, 0), t: 0, life: .35, g: 0, spr: 1 }); }
-    let hit = false; const [tx, tz] = MAP.tileOf(p.x, p.z); const ceil = MAP.inside(tx, tz) ? G.W.grid.ceil[tz * MAP.W + tx] : 0;
-    if (!MAP.passable(G.W.grid, tx, tz, G.W.block) || p.y < .05 || p.y > ceil || b.t > 3) hit = true;
+    let hit = false;
+    if (G.realm === 'world' && G.vale) { if (p.y < G.vale.heightAt(p.x, p.z) + .05 || b.t > 3) hit = true; }
+    else { const [tx, tz] = MAP.tileOf(p.x, p.z); const ceil = MAP.inside(tx, tz) ? G.W.grid.ceil[tz * MAP.W + tx] : 0;
+    if (!MAP.passable(G.W.grid, tx, tz, G.W.block) || p.y < .05 || p.y > ceil || b.t > 3) hit = true; }
     if (!hit && !o.enemy) for (const e of G.enemies) { if (!e.alive) continue; const h = (e.k === 'boss' ? 2.6 : 1.3) + e.y; if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + .45 && Math.abs(p.y - h) < (e.k === 'boss' ? 2 : 1.1)) { hit = true; break; } }
     if (!hit && o.enemy && P.alive && Math.hypot(P.x - p.x, P.z - p.z) < .65 && p.y < 2.2) { hit = true; if (P.iframe) { UI.num({ x: P.x, y: 2, z: P.z }, 'Dodged', 'blk'); skill('acrobatics', 1.2); } else playerHit(o.dmg, o.src || { x: p.x - b.v.x, z: p.z - b.v.z }, .7, 'bolt'); }
     if (hit) { explode(b, p.x, p.y, p.z); if (!o.enemy) { let any = 0; for (const e of G.enemies) { if (!e.alive) continue; const d = Math.hypot(e.x - p.x, e.z - p.z) - e.r; if (d > 2.4) continue; const amt = o.dmg * (d < .6 ? 1 : .55) * (.9 + Math.random() * .2); const r = e.takeHit({ amt, kind: 'fire', from: { x: p.x - b.v.x * .05, z: p.z - b.v.z * .05 }, kb: d < .6 ? 1.3 : .7 }); if (r) { any++; UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.round(r.amt), 'fire'); } } if (any) { UI.hitMarker(false); skill('destruction', .5 + any * .4); G.hitstop = .05; } }
@@ -445,10 +553,10 @@ function updateBolts(dt) {
 let flowKey = '', flowT = 0, $ret = null, $wpn = null, wpnKey = '';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 function updateEnemies(dt) {
-  const P = G.player, [tx, tz] = MAP.tileOf(P.x, P.z), k = tx + ',' + tz; flowT -= dt; if (k !== flowKey || flowT < 0) { flowKey = k; flowT = .5; G.flow = MAP.flowField(G.W.grid, tx, tz, G.W.block, 60); }
-  const arena = G.W.arena; G.inArena = Math.hypot(P.x - arena.x, P.z - arena.z) < arena.r - 2.2;
-  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > 42 && !e.aggro) { e.a.root.visible = false; continue; } e.a.root.visible = true; e.update(dt);
-    if (e.alive && e.k !== 'boss' && e.k !== 'wraith') { const [ex, ez] = MAP.tileOf(e.x, e.z); for (const tr of MAP.TRAPS) if (ez === tr.z && ex >= tr.x0 && ex <= tr.x1 && MAP.trapUp(tr, G.t) && !(e.trapCd > 0)) { e.trapCd = .8; const r = e.takeHit({ amt: 14, kind: 'heavy', from: { x: e.x, z: e.z + 1 }, kb: .5 }); if (r) UI.num({ x: e.x, y: 1.9, z: e.z }, Math.round(r.amt), 'me'); } e.trapCd = (e.trapCd || 0) - dt; }
+  const P = G.player;
+  if (G.realm !== 'world' && G.W && G.W.grid) { const [tx, tz] = MAP.tileOf(P.x, P.z), k = tx + ',' + tz; flowT -= dt; if (k !== flowKey || flowT < 0) { flowKey = k; flowT = .5; G.flow = MAP.flowField(G.W.grid, tx, tz, G.W.block, 60); } const arena = G.W.arena; G.inArena = !!(arena && Math.hypot(P.x - arena.x, P.z - arena.z) < arena.r - 2.2); } else G.inArena = false;
+  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > (G.realm === 'world' ? 64 : 42) && !e.aggro) { e.a.root.visible = false; continue; } e.a.root.visible = true; e.update(dt);
+    if (G.realm !== 'world' && e.alive && e.k !== 'boss' && e.k !== 'wraith') { const [ex, ez] = MAP.tileOf(e.x, e.z); for (const tr of MAP.TRAPS) if (ez === tr.z && ex >= tr.x0 && ex <= tr.x1 && MAP.trapUp(tr, G.t) && !(e.trapCd > 0)) { e.trapCd = .8; const r = e.takeHit({ amt: 14, kind: 'heavy', from: { x: e.x, z: e.z + 1 }, kb: .5 }); if (r) UI.num({ x: e.x, y: 1.9, z: e.z }, Math.round(r.amt), 'me'); } e.trapCd = (e.trapCd || 0) - dt; }
     if (e.gone) { e.dispose(); G.enemies.splice(i, 1); } }
   for (let i = 0; i < G.enemies.length; i++) for (let j = i + 1; j < G.enemies.length; j++) { const a = G.enemies[i], b = G.enemies[j]; if (!a.alive || !b.alive) continue; const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), m = a.r + b.r; if (d < m && d > .001) { const p = (m - d) / 2; a.x += dx / d * p; a.z += dz / d * p; b.x -= dx / d * p; b.z -= dz / d * p; } }
 }
@@ -457,10 +565,18 @@ function updateHud(dt) {
   UI.vitals({ hp: P.hp, hpM: S.hp, mp: P.mp, mpM: S.mp, st: P.st, stM: S.st, xp: H.xp, xpM: R.xpFor(H.lvl), name: H.name, lvl: R.shownLevel(H) + (H.pending ? ' ▲' : '') });
   const heading = Math.atan2(Math.sin(cam.yaw), -Math.cos(cam.yaw)), marks = []; const o = G.objective(); if (o) marks.push({ b: Math.atan2(o.x - P.x, -(o.z - P.z)), cls: 'mk' });
   for (const e of G.enemies) if (e.alive && e.aggro && Math.hypot(e.x - P.x, e.z - P.z) < 22) marks.push({ b: Math.atan2(e.x - P.x, -(e.z - P.z)), cls: 'en' });
-  if (R.questState(G.save, 'lumen') === 'ready' || R.questState(G.save, 'tithe') === 'ready') marks.push({ b: Math.atan2(wx(MAP.EXIT.x) - P.x, -(wx(MAP.EXIT.z) - P.z)), cls: 'mk q2' });
+  if (G.realm !== 'world' && (R.questState(G.save, 'lumen') === 'ready' || R.questState(G.save, 'tithe') === 'ready')) marks.push({ b: Math.atan2(wx(MAP.EXIT.x) - P.x, -(wx(MAP.EXIT.z) - P.z)), cls: 'mk q2' });
+  if (G.realm === 'world') { for (const p2 of DW.POIS) { if (p2.id === 'inn' || p2.id === 'mirror') continue; if (p2.id !== 'mouth' && !G.save.world.discovered[p2.id]) continue; marks.push({ b: Math.atan2(p2.x - P.x, -(p2.z - P.z)), cls: 'mk ' + (p2.mark || '') }); } }
   UI.compass(heading, marks);
-  const room = MAP.roomAt(G.W.grid, P.x, P.z); UI.region(room && room.n ? room.n : '');
-  if (room && room.n && !G.save.ruin.seen[room.id]) { G.save.ruin.seen[room.id] = true; if (room.id !== 'entry') UI.banner(room.n, 'Vael Ithren'); persist(); }
+  if (G.realm === 'world') {
+    const found = DW.discoverPoi(P.x, P.z, G.save.world.discovered);
+    for (const id of found) { G.save.world.discovered[id] = true; const p2 = DW.POIS.find(p => p.id === id); UI.banner(p2.n, 'Dawnmere Vale · discovered'); persist(); }
+    const near = DW.POIS.filter(p => p.id !== 'inn' && Math.hypot(P.x - p.x, P.z - p.z) < 90).sort((a, b) => Math.hypot(P.x - a.x, P.z - a.z) - Math.hypot(P.x - b.x, P.z - b.z))[0];
+    UI.region(near && G.save.world.discovered[near.id] ? near.n : 'Dawnmere Vale');
+  } else {
+    const room = G.W && G.W.grid ? MAP.roomAt(G.W.grid, P.x, P.z) : null; UI.region(room && room.n ? room.n : '');
+    if (room && room.n && !G.save.ruin.seen[room.id]) { G.save.ruin.seen[room.id] = true; if (room.id !== 'entry') UI.banner(room.n, 'Vael Ithren'); persist(); }
+  }
   // target bar: boss when awake, otherwise the enemy under the crosshair / last hit
   let tg = G.boss && G.boss.alive ? G.boss : softTarget(14, .35, true); if (tg && tg.alive && (tg.aggro || tg === G.boss)) UI.target({ name: tg.st.n, f: tg.hp / tg.max, boss: tg === G.boss }); else UI.target(null);
   UI.cooldowns(P.cdFire / R.SPELLS.firebolt.cd, P.cdHeal / R.SPELLS.heal.cd, R.countItem(H, 'potion_hp'));
@@ -473,9 +589,8 @@ function updateHud(dt) {
   if (show) { const t = aiming ? P.aimTgt : aimTarget(); let x = innerWidth / 2, y = innerHeight / 2; if (t) { const q = project(t.x, (t.k === 'boss' ? 2.3 : 1.25) + t.y, t.z); if (q) { x = q.x; y = q.y; } }
     const k = aiming && S.kind === 'bow' ? 1.25 - .55 * (P.aim ? P.aim.draw : 0) : 1; ret.style.transform = `translate(${(x - innerWidth / 2).toFixed(1)}px,${(y - innerHeight / 2).toFixed(1)}px) scale(${k.toFixed(3)})`; ret.className = 'on' + (t ? ' lock' : ''); }
   else if (ret.className) ret.className = '';
-  // tutorial in the entry hall
-  if (G.tutT != null) { G.tutT += dt; const inEntry = room && room.id === 'entry'; if (!inEntry && G.tutT > 3 || G.tutT > 22) { UI.tutorial(null); G.tutT = null; } else if (G.tutT > 1.2) UI.tutorial(touch ? '<b>Left stick</b> to move, <b>drag</b> to look · <b>⚔</b> tap to attack, hold for a heavy blow (bows: hold to draw, let go to loose) · <b>🛡</b> hold to block (block just before a hit to stagger the foe) · <b>⇄</b> swap weapon · <b>➶</b> roll · <b>🔥</b> Firebolt · <b>✚</b> Heal' : '<b>WASD</b> move · <b>click</b> to capture the mouse · <b>LMB</b> attack (hold for heavy; bows: hold to draw) · <b>RMB</b> block (just before a hit = perfect block) · <b>X</b> swap weapon · <b>Space</b> roll · <b>1</b> Firebolt · <b>2</b> Heal · <b>E</b> use · <b>Tab</b> menu'); }
-  explore(P);
+  if (G.tut) Tut.tick(G, dt, inp);
+  if (G.realm !== 'world') explore(P);
   if (P.hp / S.hp < .3 && P.alive) vign.style.opacity = .35 + .15 * Math.sin(G.t * 4); else if (+vign.style.opacity > 0 && vign.style.transition !== 'none') vign.style.opacity = 0;
 }
 function explore(P) { const [tx, tz] = MAP.tileOf(P.x, P.z); for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) { const x = tx + dx, z = tz + dz; if (MAP.inside(x, z)) G.explored.add(z * MAP.W + x); } }
@@ -488,8 +603,9 @@ function loop() {
   const paused = !!G.modal && G.modal !== 'create';
   let gdt = paused ? 0 : dt; if (G.hitstop > 0) { G.hitstop -= dt; gdt *= .08; }
   if (G.mode === 'create') { const P = G.player; if (P.actor) { P.actor.update(dt); P.yaw += dt * .25; P.actor.root.rotation.y = P.yaw; } }
-  else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
-  if (G.W) updateWorld(G.W, G.t, gdt || dt * .2, G.player || { x: 0, z: 0 }, camera);
+  else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (G.worldNpcs) for (const a of G.worldNpcs) a.update(dt); if (G.realm === 'world' && G.ithren) G.ithren.tick(dt, G); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
+  if (G.realm !== 'world' && G.W && G.W.grid) updateWorld(G.W, G.t, gdt || dt * .2, G.player || { x: 0, z: 0 }, camera);
+  if (G.vale && G.player) G.vale.update(paused ? 0 : gdt || dt, G.player.x, G.player.z);
   if (G.player) updateCamera(dt);
   UI.updateNums(dt, project);
   if (composer) composer.render(); else renderer.render(scene, camera);
@@ -499,15 +615,18 @@ function loop() {
 let torn = false;
 function teardown() {
   if (torn) return; torn = true; G.running = false; cancelAnimationFrame(raf);
+  try { IthrenNet.disconnect(); } catch (e) { }
   for (const [el, ev, fn, o] of G.listeners) el.removeEventListener(ev, fn, o); G.listeners = [];
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
-  if (G.W) disposeWorld(G.W, scene); if (G.assets) disposeAssets(G.assets); disposeFolk(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
+  if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
+  if (G.vale) { G.vale.dispose(); G.vale = null; }
+  if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
   texCache.forEach(p => p.then(t => t.dispose())); if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); bloom.dispose && bloom.dispose(); }
   renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) { } SFX.closeAudio();
 }
 on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
 G.teardown = teardown;
-if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim });
+if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet });
 boot().catch(e => { console.error(e); UI.loading(1, 'Could not load the ruin: ' + (e && e.message || e)); });

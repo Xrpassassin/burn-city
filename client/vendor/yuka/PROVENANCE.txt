@@ -5,3 +5,5 @@ build/yuka.module.js: byte-for-byte copy of the npm release, https://registry.np
 LICENSE: upstream https://github.com/Mugen87/yuka/blob/master/LICENSE (MIT).
 Do not edit these files; upgrade by replacing them with a newer upstream release and updating this note.
 Used by client/js/wilds-yuka-ai.mjs (wander steering only; loaded only with the Wilds forest module).
+
+City AION also imports PriorityQueue via client/js/npc-navigation.mjs for budgeted A* searches. Upstream build and license are unchanged.

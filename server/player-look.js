@@ -2,8 +2,8 @@
 // One small, extensible field shared by every multiplayer mode that has no older look channel of its own:
 //   look = { pm: '<model wire id>', nft: { c: '<collection key>', i: '<NFTokenID>' } }
 // Both keys are optional and the whole field is omitted for the default, so old clients and old servers
-// keep working: a missing look (or missing pm) is the reaper / Hover Mage base body.
-//  * pm comes from the client but only survives this allow-list (anything else -> the default).
+// keep working: a missing look (or missing pm) is the basic human body.
+//  * pm comes from the client but only survives the model and wallet checks (anything else -> the default).
 //  * nft never comes from the client: it is derived from the authenticated account's selected NFT character
 //    (server/nft.js charFor, ownership re-verified on the ledger). Clients fetch the art once per token from
 //    GET /api/nft/look/<ID> (Nft.publicChar) and render it on the wearer's body (mage by default).
@@ -12,13 +12,20 @@
 // `look.nft`) keep their existing fields and use cleanPm for the same allow-list.
 'use strict';
 
-// wire id -> client model id. 'm' (the Hover Mage / reaper) is the default and is never sent.
-const MODELS = Object.freeze({ m: 'hover-mage', g: 'gas-mask-guy' });
-const DEFAULT_PM = 'm';
+// wire id -> client model id. 'h' is the default; 'm' is reserved for the authenticated owner.
+const { WARDROBE, OWNER_LOOK } = require('../client/js/wardrobe-catalog.mjs');
+const MODELS = Object.freeze({ [OWNER_LOOK.wire]: OWNER_LOOK.id, ...Object.fromEntries(WARDROBE.map(({ id, wire }) => [wire, id])) });
+const DEFAULT_PM = 'h';
 const NFT_COLLECTIONS = Object.freeze(['fk', '589', 'racc']);
 const NID = /^[0-9A-F]{64}$/;
 
 const cleanPm = v => (typeof v === 'string' && Object.prototype.hasOwnProperty.call(MODELS, v)) ? v : DEFAULT_PM;
+
+function authorizedPm(pm, acct) {
+  const wire = cleanPm(pm);
+  if (wire === DEFAULT_PM) return wire;
+  return require('./avatar-wardrobe').verifyWire(acct, wire);
+}
 
 function nftRef(n) {
   if (!n || typeof n !== 'object') return null;
@@ -36,7 +43,7 @@ function nftOf(acct) {
 
 // The public look for a player: null when it is the plain default body (omit the field on the wire).
 function publicLook({ pm, acct, nft } = {}) {
-  const out = {}; const w = cleanPm(pm);
+  const out = {}; const w = authorizedPm(pm, acct);
   if (w !== DEFAULT_PM) out.pm = w;
   const ref = nft === undefined ? nftOf(acct) : nftRef(nft);
   if (ref) out.nft = ref;
@@ -62,4 +69,4 @@ function lookOf(acct, now = Date.now()) {
 }
 function forget(acct) { live.delete(acct); }
 
-module.exports = { MODELS, DEFAULT_PM, NFT_COLLECTIONS, cleanPm, nftRef, cleanNftRef, publicLook, sameLook, remember, lookOf, forget };
+module.exports = { MODELS, DEFAULT_PM, NFT_COLLECTIONS, cleanPm, authorizedPm, nftRef, cleanNftRef, publicLook, sameLook, remember, lookOf, forget };

@@ -320,16 +320,19 @@
   "client/dungeon/a/models/bat.glb": "6ad0416aba4b334d1f43c2d754ed80613d6b4db5e8eda93ab57d8276d09acff7",
   "client/dungeon/a/models/dragon.glb": "95ed1323831ea74b1268e3a9d583a5293ed56297638729992c0ddfc2dc0eda30",
   "client/dungeon/a/models/slime.glb": "0b40dc5f5488c7861b0f5ff16ffcc93bc3462ef19baacc8ba58ff3a4a596f429",
-  "client/undercroft/assets/models/anims.glb": "c0e5b0a1cd472b9a2bbd21fd3a1ce4623838d97a10e16a561c64efbb33961d05",
   "client/undercroft/assets/models/arsenal.glb": "6aabcd9128caee7527dac4e69928531d23bb888091f03b175658ca4552c3bb4c",
+  "client/undercroft/assets/models/critter_rat.glb": "805d0c90dd0b945b7154e0392fb6c0df28ee76fa0c02fb150803941460532b31",
+  "client/undercroft/assets/models/critter_spider.glb": "345747e0ae3660c3f811f6dc86b7c64241c6d437bcb8174181654893971317c1",
+  "client/undercroft/assets/models/dawnmere/dawnmere_nature.glb": "5b577f8216b0beec94313106d6eaaa75a4e17c94f4d27f25d8731679447c7fef",
+  "client/undercroft/assets/models/dawnmere/wild_boar.glb": "9698e5d7b1fb365b25005836b98eeae99d7b29d690a083829ca6642c517dee43",
+  "client/undercroft/assets/models/dawnmere/wild_bunny.glb": "76487f7c9ecc57ca5004f1eb49f3ea56e7ded62a62e0fd0fd315f828485c881a",
+  "client/undercroft/assets/models/dawnmere/wild_fish.glb": "034abd9d3d8ec3f5a897c43a378b8ace61031a1eb0e4616d7c6df69507795a17",
+  "client/undercroft/assets/models/dawnmere/wild_stag.glb": "e0769b6c8b8fe745f1fbbeb3eabf5f78d12cc1ceaa6c42d0f9f58d7a6ad7d295",
+  "client/undercroft/assets/models/dawnmere/wild_wolf.glb": "5427297ddb77d421bda0b3bd89efee68c7c3024b8eddef08549d156d5bfe3c30",
   "client/undercroft/assets/models/dungeon_props.glb": "4f3e9b5b32a3815a6641d98869f30b229a5fad3b54e39bcaa42da080ce8bd9eb",
   "client/undercroft/assets/models/folk/folk_anims.glb": "ae368633002f0c9a7e93d3ff970868f143ce7285f2bd13540bb73474d0a709bd",
   "client/undercroft/assets/models/folk/folk_f.glb": "3ef6d2251e547e39885a777640882b2eb83767287a637fa1a66bf83ef63bec9e",
-  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2",
-  "client/undercroft/assets/models/skel_mage.glb": "dbd9a627a341c3d0c5547513c04489d05877ea93d71fe34d2dee3e4fd134989e",
-  "client/undercroft/assets/models/skel_minion.glb": "5cedd1fdd8f1ce646423310d868bcbbb92f560510e047a8f28fc3c050b082c42",
-  "client/undercroft/assets/models/skel_warrior.glb": "1053974a3ea3807040ac0e7befe839a70ad910f1a078b92ea84e7a9b8dc12de8",
-  "client/undercroft/assets/models/skel_weapons.glb": "ada15f9771a39b6d3d6f8e6c35ec75138fa2e67fe6e49216b4863a52fcf93809"
+  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2"
  },
  "masked": {}
 }

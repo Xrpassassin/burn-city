@@ -33,6 +33,8 @@ function config(env = process.env) {
   return { enabled, treasury, xaman, available: enabled && !!treasury && xaman, wss: env.EMBER_BAR_XRPL_WSS || C.XRPL_WSS, network: env.EMBER_BAR_XRPL_NETWORK || C.NETWORK };
 }
 
+let npcObserver = null;
+function setNpcObserver(observer) { npcObserver = typeof observer === 'function' ? observer : null; }
 let db = null;
 function DB() {
   if (db) return db;
@@ -167,6 +169,8 @@ function collect(acct, orderId, { now = Date.now() } = {}) {
   if (!ord || ord.acct !== acct) return { status: 404, body: { error: 'unknown_order' } };
   if (ord.status !== 'paid') return { status: 409, body: { error: 'not_paid' } };
   const first = d.prepare('UPDATE eb_orders SET collected=? WHERE id=? AND collected IS NULL').run(now, orderId).changes === 1;
+  // Replays re-deliver the same receipt; the NPC store deduplicates the paid order.
+  if(npcObserver) { try { Promise.resolve(npcObserver({key:'ember-bar:'+ord.id,npc:'ember-bartender',kind:'help',place:'ember-bar'})).catch(()=>{}); } catch {} }
   return { status: 200, body: { celebrate: first, order: publicOrder(d.prepare('SELECT * FROM eb_orders WHERE id=?').get(orderId)) } };
 }
 
@@ -201,4 +205,4 @@ async function sweep({ now = Date.now() } = {}) {
   return n;
 }
 
-module.exports = { DRINKS, PRICE_DROPS, ORDER_TTL_MS, config, status, createOrder, claim, collect, checkTx, handle, sweep, _ledger: null, _sdk: null, _db: () => DB() };
+module.exports = { setNpcObserver, DRINKS, PRICE_DROPS, ORDER_TTL_MS, config, status, createOrder, claim, collect, checkTx, handle, sweep, _ledger: null, _sdk: null, _db: () => DB() };

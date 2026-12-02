@@ -25,6 +25,84 @@ function assertThree(THREE) {
 function material(THREE,color,options={}) {
   return new THREE.MeshStandardMaterial({color,roughness:options.roughness??0.86,metalness:options.metalness??0,transparent:options.transparent??false,opacity:options.opacity??1,side:THREE.DoubleSide});
 }
+// Lot borders are a flat, lit ground frame, not GL lines. The old
+// EdgesGeometry box drew two 1-px unlit rectangles (.12 m apart) plus posts in
+// full-bright orange; without MSAA (the composer targets have none) those
+// pixel-thin lines doubled up and crawled whenever the camera moved
+// (Dec 2, 2026, Derrik: "a bunch of lines moving"). The frame is four 0.32 m
+// strips. Seen from afar or at a grazing angle a strip would shrink below a
+// pixel and break into crawling dashes, so the vertex shader measures each
+// strip's on-screen thickness (across its own screen direction) and, below BORDER_MIN_PX, widens it inward and fades
+// it by the same ratio (same brightness per metre, a continuous steady band).
+// Lit (a soft emissive keeps it readable at night without the full-bright
+// glow), 3 cm over the grass with a polygon offset, under the roads (top
+// 0.16). One shared program for every lot.
+const BORDER_W=.32, BORDER_Y=.03, BORDER_MIN_PX=1.8, BORDER_MAX_WIDEN=10;
+// Shared by every lot's program (exported for tests / tuning).
+export const estateLotBorderUniforms={uBorderVp:{value:{x:1280,y:800,isVector2:true}},uBorderW:{value:BORDER_W},uBorderMinPx:{value:BORDER_MIN_PX}};
+const borderViewport=estateLotBorderUniforms.uBorderVp;
+function borderShader(shader){
+  Object.assign(shader.uniforms,estateLotBorderUniforms);
+  shader.vertexShader='uniform vec2 uBorderVp;\nuniform float uBorderW;\nuniform float uBorderMinPx;\nattribute vec3 aBorder;\nvarying float vBorderA;\n'+
+    shader.vertexShader.replace('#include <begin_vertex>',[
+      '#include <begin_vertex>',
+      '{ vec3 bcAcross=vec3(aBorder.x,0.0,aBorder.y);',
+      '  vec4 bcA=projectionMatrix*modelViewMatrix*vec4(position,1.0);',
+      '  vec4 bcB=projectionMatrix*modelViewMatrix*vec4(position+bcAcross*uBorderW,1.0);',
+      '  vec4 bcC=projectionMatrix*modelViewMatrix*vec4(position+vec3(-aBorder.y,0.0,aBorder.x),1.0);',
+      '  vec2 bcS=bcA.xy/max(bcA.w,1e-3);',
+      '  vec2 bcPx=(bcB.xy/max(bcB.w,1e-3)-bcS)*0.5*uBorderVp;',
+      '  vec2 bcAl=(bcC.xy/max(bcC.w,1e-3)-bcS)*uBorderVp;',
+      // on-screen thickness = across-vector component perpendicular to the strip's own screen direction
+      '  float bcT=abs(bcPx.x*bcAl.y-bcPx.y*bcAl.x)/max(length(bcAl),1e-6);',
+      '  float bcK=clamp(uBorderMinPx/max(bcT,1e-3),1.0,'+BORDER_MAX_WIDEN.toFixed(1)+');',
+      '  transformed+=bcAcross*uBorderW*(bcK-1.0)*aBorder.z;',
+      '  vBorderA=1.0/bcK; }'].join('\n'));
+  shader.fragmentShader='varying float vBorderA;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a*=vBorderA;');
+}
+const borderSize={x:0,y:0,set(x,y){this.x=x;this.y=y;return this;},floor(){this.x=Math.floor(this.x);this.y=Math.floor(this.y);return this;}};
+function borderBeforeRender(renderer){
+  const target=renderer.getRenderTarget?.(),vp=borderViewport.value;
+  if(target?.width>0&&target?.height>0){vp.x=target.width;vp.y=target.height;return;}
+  const size=renderer.getDrawingBufferSize?.(borderSize);
+  if(size?.x>0&&size?.y>0){vp.x=size.x;vp.y=size.y;}
+}
+// Four strips (north/south run along X, east/west along Z), each its own quad
+// so a strip's fade follows its own on-screen width. Corners overlap; at full
+// opacity that is invisible, at a distance it is a faint dot.
+export function estateLotBorderGeometryData(w,dep,width=BORDER_W){
+  const ox=w/2,oz=dep/2,pos=[],border=[],idx=[];
+  const quad=(x0,z0,x1,z1,ax,az,inner)=>{
+    // outer edge (x0,z0)-(x1,z1); inner edge offset by width along (ax,az)
+    const b=pos.length/3;
+    const ix0=x0+ax*width,iz0=z0+az*width,ix1=x1+ax*width,iz1=z1+az*width;
+    pos.push(x0,0,z0, x1,0,z1, ix1,0,iz1, ix0,0,iz0);
+    border.push(ax,az,0, ax,az,0, ax,az,1, ax,az,1);
+    // keep +Y facing for either winding of the outer edge
+    const cross=(x1-x0)*(iz0-z0)-(z1-z0)*(ix0-x0);
+    if(cross<0)idx.push(b,b+1,b+2, b,b+2,b+3); else idx.push(b,b+2,b+1, b,b+3,b+2);
+  };
+  quad(-ox,-oz, ox,-oz, 0,1);   // north strip, inward +Z
+  quad(-ox, oz, ox, oz, 0,-1);  // south strip, inward -Z
+  quad(-ox,-oz,-ox, oz, 1,0);   // west strip, inward +X
+  quad( ox,-oz, ox, oz,-1,0);   // east strip, inward -X
+  return {pos,border,idx};
+}
+function lotBorder(THREE,w,dep){
+  if(typeof THREE.BufferGeometry!=='function'||typeof THREE.Float32BufferAttribute!=='function')
+    return new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w,.12,dep)),new THREE.LineBasicMaterial({color:PALETTE['lot-boundary']}));
+  const {pos,border,idx}=estateLotBorderGeometryData(w,dep);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(pos.map((_,k)=>k%3===1?1:0),3));
+  g.setAttribute('aBorder',new THREE.Float32BufferAttribute(border,3));
+  g.setIndex(idx);g.computeBoundingSphere?.();
+  const m=new THREE.MeshStandardMaterial({color:PALETTE['lot-boundary'],roughness:.8,metalness:0,emissive:PALETTE['lot-boundary'],emissiveIntensity:.35,
+    transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  m.onBeforeCompile=borderShader;m.customProgramCacheKey=()=>'estates-lot-border-v2';
+  const mesh=new THREE.Mesh(g,m);mesh.userData.lotBorder=true;mesh.onBeforeRender=borderBeforeRender;
+  return mesh;
+}
 function place(mesh,p) { mesh.position.set(p.x,p.y,p.z); return mesh; }
 function box(THREE,parent,id,p,w,h,d,color,options={}) {
   const mesh=new THREE.Mesh(new THREE.BoxGeometry(Math.max(.05,w),Math.max(.05,h),Math.max(.05,d)),material(THREE,color,options));
@@ -93,7 +171,12 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
         m.name=item.id; place(m,p); m.rotation.x=-Math.PI/2; m.scale.set(1,d.depth/d.width,1); root.add(m); made=[m]; break;
       }
       case 'shoreline': {
-        const m=ring(THREE,root,item.id,p,d.innerRadius,d.outerRadius,PALETTE['rock-and-reeds']); made=[m]; break;
+        // The rock ring overlaps the grass ellipse (r 139-150 at the north and
+        // south ends, where the bridge lands); both sat at y=0 and z-fought.
+        // Lift it 2 cm with a polygon offset so the rocks win consistently.
+        const m=ring(THREE,root,item.id,{...p,y:p.y+.02},d.innerRadius,d.outerRadius,PALETTE['rock-and-reeds']);
+        if(m.material&&'polygonOffset' in m.material){m.material.polygonOffset=true;m.material.polygonOffsetFactor=-1;m.material.polygonOffsetUnits=-1;}
+        made=[m]; break;
       }
       case 'road':
       case 'footpath':
@@ -119,8 +202,8 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
         made=[];break;
       case 'property-lot': {
         const w=d.width,dep=d.depth;
-        const boundary=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w,.12,dep)),new THREE.LineBasicMaterial({color:PALETTE['lot-boundary']}));
-        boundary.name=item.id+'-boundary'; place(boundary,{x:p.x,y:p.y+.08,z:p.z}); root.add(boundary); made.push(boundary);
+        const boundary=lotBorder(THREE,w,dep);
+        boundary.name=item.id+'-boundary'; place(boundary,{x:p.x,y:boundary.isLineSegments?p.y+.08:BORDER_Y,z:p.z}); root.add(boundary); made.push(boundary);
         ownershipBoundaries.push({propertyId:item.propertyId,mesh:boundary});
         break;
       }
@@ -165,7 +248,7 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
     ownedMap=next;
     for(const {propertyId,mesh} of ownershipBoundaries){
       const purchased=typeof propertyId==='string'&&owned.has(propertyId);
-      mesh.material.color.set(purchased?0x4a9fff:PALETTE['lot-boundary']);mesh.userData.owned=purchased;
+      mesh.material.color.set(purchased?0x4a9fff:PALETTE['lot-boundary']);mesh.material.emissive?.set?.(purchased?0x4a9fff:PALETTE['lot-boundary']);mesh.userData.owned=purchased;
     }
     applyYardPresentation();
     if(changed){appearanceKey=null;setAppearance(lastAppearance);}

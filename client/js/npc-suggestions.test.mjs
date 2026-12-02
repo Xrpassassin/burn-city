@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {npcProfile,createNpcMind,learnNpc} from './npc-life-core.mjs';
+import {npcSuggestions,npcSuggestionReport,npcSuggestionMarkdown,SUGGESTION_SCHEMA} from './npc-suggestions.mjs';
+const m=createNpcMind(npcProfile('maya',{name:'Maya'})),friend=createNpcMind(npcProfile('skye',{name:'Skye'}));
+assert.deepEqual(npcSuggestions([m,friend]),[],'no invented suggestions before experience');
+const now=Date.now();
+learnNpc(m,'blocked','shop:coffee',now);learnNpc(m,'blocked','shop:coffee',now+31000);
+let items=npcSuggestions([m,friend]);assert.equal(items.length,1);assert.equal(items[0].category,'navigation');assert.match(items[0].request,/clearer way to Hot Beans/);assert.equal(items[0].evidence.length,2);
+const stable=items[0].id;assert.equal(npcSuggestions([m])[0].id,stable,'stable request IDs');
+for(let i=0;i<3;i++)learnNpc(m,'social','shop:arcade',now+i*130000,'skye');
+items=npcSuggestions([m,friend]);assert.ok(items.some(i=>i.category==='social'&&i.request.includes('Skye')));
+assert.equal(npcSuggestions([m,friend],{max:1}).length,1);
+const report=npcSuggestionReport([m,friend],{now});assert.equal(report.schema,SUGGESTION_SCHEMA);assert.match(npcSuggestionMarkdown(report),/Relevant files:/);assert.ok(report.suggestions.every(s=>s.status==='suggested'));
+assert.match(npcSuggestionMarkdown(npcSuggestionReport([])),/No evidence-backed suggestions/);
+assert.ok(!JSON.stringify(report).includes('local-player'),'export excludes player relationship identity');
+console.log('NPC suggestions: actual evidence, stable IDs, portable coding reports, bounded queue passed');

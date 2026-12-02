@@ -1,0 +1,157 @@
+// Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
+// Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
+// otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+const Q = new URLSearchParams(location.search);
+const OFF = Q.get('npcchat') === '0';
+const TEXT_MAX = 280, HISTORY_MAX = 6;
+let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
+let sheet = null, current = null, busy = false, histories = new Map();
+const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
+
+function guestId() {
+  try {
+    let g = localStorage.getItem('bc_npc_guest');
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(g || '')) { const a = new Uint8Array(12); crypto.getRandomValues(a); g = 'g' + [...a].map(b => b.toString(36).padStart(2, '0')).join('').slice(0, 20); localStorage.setItem('bc_npc_guest', g); }
+    return g;
+  } catch { return undefined; }
+}
+const roleLabel = r => ({ gang: 'Cinder Crew', officer: 'Officer', cop: 'Police', fire: 'Firefighter', medic: 'Medic', resident: 'Resident', shopper: 'Shopper', traveler: 'Traveler', driver: 'Driver', pilot: 'Pilot', pirate: 'Pirate', bartender: 'Bartender', guide: 'Ledger guide', warden: 'Warden', scribe: 'Scribe' }[r] || (r ? r[0].toUpperCase() + r.slice(1) : 'Citizen'));
+
+// ---------- who can be talked to ----------
+function candidates() {
+  const out = [], agents = window.__cityCitizens?.agents || [];
+  for (const a of agents) {
+    if (a.hidden || !Number.isFinite(a.x)) continue;
+    const id = a.mind?.profile?.id || a.named?.id; if (!id) continue;
+    out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
+  }
+  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x)) out.push(c); } catch { /* optional module */ } }
+  return out;
+}
+// Screen-space pick: nearest NPC under the pointer, within a radius scaled by its on-screen height.
+export function pickNpcAt(cx, cy, touch = false) {
+  const city = window.__city, C = city?.C; if (!C) return null;
+  const v = C.position.clone(), t = C.position.clone(), W = innerWidth, H = innerHeight;
+  let best = null, bs = Infinity;
+  for (const c of candidates()) {
+    const dist = Math.hypot(c.x - C.position.x, (c.y + 1) - C.position.y, c.z - C.position.z); if (dist > 48) continue;
+    v.set(c.x, c.y + 0.95, c.z).project(C); if (v.z > 1 || v.z < -1) continue;
+    t.set(c.x, c.y + 1.85, c.z).project(C);
+    const sx = (v.x + 1) / 2 * W, sy = (1 - v.y) / 2 * H, hpx = Math.abs((t.y - v.y) / 2 * H) * 2;
+    const r = Math.max(touch ? 30 : 18, Math.min(90, hpx * 0.55)), d = Math.hypot(cx - sx, cy - sy);
+    if (d < r && d / r < bs) { bs = d / r; best = c; }
+  }
+  return best;
+}
+function nearestNpc(p, max = 2.2) {
+  let best = null, bd = max;
+  for (const c of candidates()) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (d < bd) { bd = d; best = c; } }
+  return best ? { npc: best, d: bd } : null;
+}
+
+// ---------- UI ----------
+const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:14px/1.35 system-ui,sans-serif;overscroll-behavior:contain;touch-action:manipulation}
+#npcChat[hidden]{display:none}
+#npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
+#npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-size:14px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npcChat .npcc-x{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
+#npcChat .npcc-log{flex:1;min-height:64px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
+#npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
+#npcChat .npcc-m.me{align-self:flex-end;background:#ff7a1a33;border:1px solid #ff7a1a66}
+#npcChat .npcc-m.npc{align-self:flex-start;background:#ffffff12;border:1px solid #ffffff22}
+#npcChat .npcc-m.sys{align-self:center;font-size:11px;color:#ffffff90;background:none;border:0;padding:2px}
+#npcChat .npcc-typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#ffe2b8;opacity:.3;animation:npcc-dot 1s infinite}
+#npcChat .npcc-typing span:nth-child(2){animation-delay:.15s}#npcChat .npcc-typing span:nth-child(3){animation-delay:.3s}
+@keyframes npcc-dot{50%{opacity:1;transform:translateY(-2px)}}
+#npcChat form{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff1a}
+#npcChat input{flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font-size:16px}
+#npcChat button[type=submit]{flex:none;height:38px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font-weight:700;cursor:pointer}
+#npcChat button[disabled]{opacity:.5}
+#npcChat .npcc-foot{font-size:10px;color:#ffffff70;text-align:center;padding:0 8px 6px}
+@media (max-height:600px){#npcChat{max-height:min(58vh,300px)}#npcChat .npcc-log{min-height:48px}}`;
+
+function build() {
+  if (sheet) return sheet;
+  const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
+  sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
+  sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
+  document.body.append(sheet);
+  const input = sheet.querySelector('input'), form = sheet.querySelector('form');
+  // Keys typed here never reach the game (WASD/E/Q/H/V shortcuts); Esc closes.
+  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => { if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); } e.stopPropagation(); });
+  for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'wheel']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
+  sheet.querySelector('.npcc-x').addEventListener('click', () => closeNpcChat());
+  form.addEventListener('submit', e => { e.preventDefault(); send(input.value); });
+  input.addEventListener('focus', releaseKeys);
+  addEventListener('keydown', e => { if (state.open && e.key === 'Escape') closeNpcChat(); });
+  const vv = window.visualViewport;
+  if (vv) { const fit = () => { const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop); sheet.style.setProperty('--npcc-kb', kb > 40 ? kb + 'px' : '0px'); }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+  return sheet;
+}
+function releaseKeys() {   // stop any held movement key so the player doesn't keep walking while typing
+  for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyC', 'ControlLeft']) dispatchEvent(new KeyboardEvent('keyup', { code }));
+}
+function line(cls, text) {
+  const log = sheet.querySelector('.npcc-log'), d = document.createElement('div');
+  d.className = 'npcc-m ' + cls; d.textContent = text; log.append(d); log.scrollTop = log.scrollHeight; return d;
+}
+function render() {
+  const log = sheet.querySelector('.npcc-log'); log.textContent = '';
+  const h = histories.get(current.id) || [];
+  if (!h.length) line('sys', `You walk up to ${current.name}.`);
+  for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text);
+}
+export function openNpcChat(npc) {
+  if (OFF || !npc?.id) return false;
+  build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
+  sheet.querySelector('.npcc-who b').textContent = current.name;
+  const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
+  sheet.querySelector('.npcc-who small').textContent = roleLabel(current.role) + (act ? ' · ' + act : '');
+  render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
+  const input = sheet.querySelector('input'); input.value = '';
+  // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => input.focus({ preventScroll: true }), 30);
+  return true;
+}
+export function closeNpcChat() {
+  if (!sheet || sheet.hidden) return;
+  sheet.hidden = true; state.open = false; window.__npcChatOpen = false; sheet.querySelector('input').blur(); current = null;
+}
+async function send(raw) {
+  const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current) return;
+  const npc = current, input = sheet.querySelector('input'), btn = sheet.querySelector('button[type=submit]');
+  const h = histories.get(npc.id) || []; histories.set(npc.id, h);
+  const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
+  h.push({ role: 'user', text }); if (h.length > 12) h.splice(0, h.length - 12);
+  if (sheet.querySelector('.npcc-m.sys') && h.length === 1) sheet.querySelector('.npcc-log').textContent = '';
+  line('me', text); input.value = ''; busy = true; btn.disabled = true; state.sent++;
+  const typing = line('npc npcc-typing', ''); typing.innerHTML = '<span></span><span></span><span></span>'; typing.setAttribute('aria-label', npc.name + ' is typing');
+  let reply = null, ai = false;
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 16000), tok = tokenOf();
+    const r = await fetch(base + '/api/npcs/chat', { method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify({ npcId: npc.id, text, history, guest: guestId() }) });
+    clearTimeout(to);
+    const j = await r.json().catch(() => null);
+    if (r.ok && j && typeof j.reply === 'string') { reply = j.reply.slice(0, 500); ai = !!j.ai; }
+    else if (j?.error === 'npc_chat_disabled') reply = `${npc.name} nods, but isn't up for talking right now.`;
+  } catch { /* offline / timeout */ }
+  typing.remove(); busy = false; btn.disabled = false;
+  if (!reply) reply = `${npc.name} seems distracted. Try again in a moment.`;
+  if (current?.id === npc.id) line('npc', reply);
+  h.push({ role: 'npc', text: reply }); state.lastReply = reply; state.lastAi = ai;
+  if (npc.agent?.bub) { npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply; npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000; npc.agent.next = performance.now() + 12000; }
+  if (current?.id === npc.id && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
+}
+
+// ---------- hooks into app.js ----------
+export function startNpcChat({ server = '', token } = {}) {
+  if (OFF || window.__npcChatStarted) return;
+  window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
+  // app.js pointerup calls this before tower/sign picking; true = handled.
+  window.__npcChatPick = e => { if (state.open && e.target !== window.__city?.R?.domElement) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
+  // Walking right up to someone offers "Talk to …" on the E / Tap-here prompt.
+  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
+  if (Q.get('npcchattest') === '1' || Q.get('debug') === '1') window.__npcChat = { open: openNpcChat, close: closeNpcChat, pick: pickNpcAt, candidates, send: t => send(t), state };
+}

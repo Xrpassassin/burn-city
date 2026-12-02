@@ -42,7 +42,11 @@ async function run(){
   cap.record({purchase_tx:buy.hash,property_id:'trailer-01',acct:holderA.classicAddress,purchase_amount_drops:3000000});
   const env={ESTATE_IMG_RLUSD_POOL_ACCOUNT:amm.account,ESTATE_IMG_ISSUER:IMG.issuer,ESTATE_RLUSD_ISSUER:RL.issuer,ESTATE_RLUSD_CURRENCY:RLHEX,
    ESTATE_MAX_DEPOSIT_DROPS:'1000000',ESTATE_MAX_PRICE_IMPACT_BPS:'20',ESTATE_SWAP_SLIPPAGE_BPS:'150',ESTATE_MAX_POOL_DEVIATION_BPS:'400',ESTATE_PAYOUT_DUST_RLUSD:'0.000001'};
-  let clock=Date.UTC(2026,10,20);
+  // The allocation is timestamped when this run creates it. Keep the frozen
+  // test clock in that month, then advance past its end (including December).
+  let clock=Number(db.prepare('SELECT created_at FROM estate_capital_allocations WHERE purchase_tx=?').get(buy.hash).created_at);
+  const harvestPeriod=P.periodOf(clock);
+  const started=new Date(clock),harvestAt=Date.UTC(started.getUTCFullYear(),started.getUTCMonth()+1,1,1);
   const mk=e=>createEstateMonthlyExecutor({db,client,wallet:()=>treasury,treasury:treasury.classicAddress,cfg:P.monthlyConfig(e),enabled:true,paused:()=>false,
    xrpRlusdAsset:RL,xrpImgAsset:IMG,now:()=>clock,log:(k,o)=>console.log(' ',k,JSON.stringify(o))});
   // 1) Guard trips (impact cap 0.2%): funds are queued, nothing is sent.
@@ -68,12 +72,12 @@ async function run(){
   }
   // 4) Not due inside the month; due after it ends. Harvest only the gain above principal.
   assert.equal((await ex.runMonthly()).state,'not_due','no harvest inside the first month');
-  clock=Date.UTC(2026,11,1,1);
+  clock=harvestAt;
   const issuerBefore=(await client.request({command:'gateway_balances',account:IMG.issuer,ledger_index:'validated'})).result.obligations?.IMG;
   const aImg0=await bal(holderA.classicAddress,'IMG',IMG.issuer),aRl0=await bal(holderA.classicAddress,RLHEX,RL.issuer);
   const m=await ex.runMonthly();console.log(' monthly',JSON.stringify(m));
-  assert.equal(m.period,'2026-11');assert.equal(m.state,'paid');
-  const h=ex.ledger.harvest('2026-11');assert(new N(h.lp_in).gt(0)&&new N(h.img_out).gt(0)&&new N(h.rlusd_out).gt(0));
+  assert.equal(m.period,harvestPeriod);assert.equal(m.state,'paid');
+  const h=ex.ledger.harvest(harvestPeriod);assert(new N(h.lp_in).gt(0)&&new N(h.img_out).gt(0)&&new N(h.rlusd_out).gt(0));
   assert(new N(h.lp_in).lt(dep.lp_out),'only the gain is withdrawn');
   // principal stays: remaining tracked LP x current k >= principal
   const ai=(await client.request({command:'amm_info',asset:IMG,asset2:RL,ledger_index:'validated'})).result.amm;
@@ -84,7 +88,7 @@ async function run(){
   const issuerAfter=(await client.request({command:'gateway_balances',account:IMG.issuer,ledger_index:'validated'})).result.obligations?.IMG;
   assert(new N(issuerBefore).minus(issuerAfter).gte(split.burnImg),'IMG burned (issuer obligations fell)');
   const aImg1=await bal(holderA.classicAddress,'IMG',IMG.issuer),aRl1=await bal(holderA.classicAddress,RLHEX,RL.issuer);
-  const pays=db.prepare("SELECT * FROM estate_mp_payouts WHERE period='2026-11'").all();console.log(' payouts',JSON.stringify(pays));
+  const pays=db.prepare("SELECT * FROM estate_mp_payouts WHERE period=?").all(harvestPeriod);console.log(' payouts',JSON.stringify(pays));
   const pa=pays.filter(p=>p.acct===holderA.classicAddress);assert(pa.every(p=>p.state==='paid'));
   assert(new N(aImg1).minus(aImg0).eq(pa.find(p=>p.currency==='IMG').amount)&&new N(aRl1).minus(aRl0).eq(pa.find(p=>p.currency==='RLUSD').amount),'holder A paid pro rata');
   assert(pays.filter(p=>p.acct===holderB.classicAddress).every(p=>p.state==='carried'),'holder B (no trust lines) carried');

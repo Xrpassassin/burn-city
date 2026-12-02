@@ -64,12 +64,46 @@ import { createNotifyQueue, findLaneSlot, PRIORITY } from './notify-lane.mjs';
   // a recap that fills the lane band -> no slot (toast waits instead of covering it)
   assert.equal(findLaneSlot([{ x: 0, y: 0, width: 390, height: 523 }], { vw: 390, vh: 844, w: 340, h: 48, align: 'center', top: 8, bottom: 844 * .62 }), null);
 }
+// --- compact lane, never mid-screen (Dec 2026: "HUD feels congested when alerts pop up in the middle")
+{
+  const { pickLaneSlot, centerKeepout } = await import('./notify-lane.mjs');
+  const inter = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  const hFor = w => (w >= 290 ? 40 : w >= 250 ? 44 : 58); // narrower card wraps to more lines
+  // iPhone 390x664 in Explore (measured on main): HUD rows to y=135, BOARD/WEB column x>=282 y 190..290,
+  // joystick + USE/jump/run from y=488, district banner under the rows
+  const vw = 390, vh = 664;
+  const res = [{ x: 0, y: 0, width: 390, height: 135 }, { x: 282, y: 190, width: 100, height: 100 }, { x: 22, y: 516, width: 122, height: 122 },
+    { x: 210, y: 488, width: 170, height: 150 }];
+  const s = pickLaneSlot(res, { vw, vh, heightFor: hFor, widths: [300, 256, 220, 184], aligns: ['left', 'right', 'center'], top: 30, bottom: vh * .84, edge: 10 });
+  assert.ok(s, 'phone finds a compact slot');
+  const box = { x: s.x, y: s.y, width: s.w, height: s.h };
+  assert.ok(!inter(box, centerKeepout(vw, vh)), 'never over the middle of the screen');
+  for (const r of res) assert.ok(!inter(box, r), 'never over the HUD, side buttons or controls');
+  assert.ok(s.y < vh * .36, 'takes the top band when it fits');
+  // top band full (recap open) -> the slot just above the controls, still not mid-screen
+  const s2 = pickLaneSlot([...res, { x: 0, y: 0, width: 390, height: 250 }], { vw, vh, heightFor: hFor, widths: [300, 256, 220, 184], aligns: ['left', 'right', 'center'], top: 30, bottom: vh * .84, edge: 10 });
+  assert.ok(s2 && !inter({ x: s2.x, y: s2.y, width: s2.w, height: s2.h }, centerKeepout(vw, vh)) && s2.y >= vh * .62, 'falls back below the middle, above the controls');
+  // iPhone SE 320x568: still fits somewhere off-centre
+  const se = pickLaneSlot([{ x: 0, y: 0, width: 320, height: 130 }, { x: 230, y: 170, width: 84, height: 90 }, { x: 14, y: 430, width: 110, height: 110 }, { x: 170, y: 410, width: 140, height: 140 }],
+    { vw: 320, vh: 568, heightFor: hFor, widths: [300, 256, 220, 184], aligns: ['left', 'right', 'center'], top: 30, bottom: 568 * .84, edge: 10 });
+  assert.ok(se && !inter({ x: se.x, y: se.y, width: se.w, height: se.h }, centerKeepout(320, 568)), 'SE: off-centre slot');
+  // desktop: right edge, never the centre
+  const d = pickLaneSlot([], { vw: 1280, vh: 800, heightFor: () => 40, widths: [280], aligns: ['right'], top: 30, bottom: 704, edge: 16 });
+  assert.equal(d.x, 1280 - 16 - 280); assert.equal(d.y, 30);
+  // a narrow desktop window where the right column crosses the middle: the lane stays above or below it
+  const n = pickLaneSlot([{ x: 0, y: 0, width: 820, height: 290 }], { vw: 820, vh: 700, heightFor: () => 60, widths: [280], aligns: ['right'], top: 30, bottom: 604, edge: 16 });
+  assert.ok(n && !inter({ x: n.x, y: n.y, width: n.w, height: 60 }, centerKeepout(820, 700)), 'narrow desktop: not mid-screen');
+  assert.equal(pickLaneSlot([{ x: 0, y: 0, width: vw, height: vh }], { vw, vh, heightFor: hFor, widths: [300], aligns: ['left'], top: 0, bottom: vh }), null, 'no room -> null (toast waits)');
+}
 // --- wiring: every legacy surface goes through the lane
 const src = f => readFileSync(new URL(f, import.meta.url), 'utf8');
 const app = src('./app.js'), events = src('./events.js'), retain = src('./retain.js'), menu = src('./movement-games-menu.js'), fx2 = src('./fx2.js'), lane = src('./notify-lane.mjs');
 assert.match(app, /const notifyLane=installNotifyLane\(window\);/);
 assert.match(app, /function toast\(html,col,opts=\{\}\)\{return notifyLane\(/, 'app toasts use the lane');
-assert.match(app, /function evBanner\(html,col\)\{notifyLane\.banner\(/, 'event banners are gated by the lane');
+assert.match(app, /function evBanner\(html,col\)\{if\(laneCompact\(\)&&!Q\.has\('shot'\)\)return void toast\(html,col,/, 'phones: event banners ride the compact lane');
+assert.match(app, /return void toast\([^;]*\);notifyLane\.banner\(/, 'desktop event banners are gated by the lane');
+assert.match(app, /function tipToast\(t\)\{notifyLane\(\{text:t,[^}]*key:'taptip'/, 'tap hints use the lane, not a mid-screen #tapTip');
+assert.match(app, /const tip=m=>\{if\(laneCompact\(\)\)\{notifyLane\(\{text:'Tap ✕ Exit to change view'/, 'phones: the exit-view hint uses the lane');
 assert.match(app, /priority:'low',key:'swap:'/, 'swap feed is low priority, deduped per pool');
 assert.ok(!/id='whaleToast'/.test(app), 'whale alert no longer has its own fixed button');
 assert.match(app, /window\.__bcToast=\(text,col,opts\)=>notifyLane\(/);

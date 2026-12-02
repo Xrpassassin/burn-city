@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat } from './pirate-party-barge-layout.mjs';
@@ -269,6 +270,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     const p = makePirate(coats[i % coats.length], i * 1.7, deck.dance[0] + Math.cos(a) * r, Y, deck.dance[1] + Math.sin(a) * r * .8);
     p.yaw = Math.atan2(-Math.cos(a), -Math.sin(a) * .8);
     root.add(p.root);
+    p.mind=attachJobNpc('party-pirate-'+i,'pirate',null,'party-ship');
     pirates.push(p);
   }
 
@@ -293,7 +295,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
         const mixer = new THREE.AnimationMixer(model);
         const idle = gltf.animations.find(a => /idle/i.test(a.name));
         if (idle) mixer.clipAction(idle).play();
-        characters.push({ id, model, mixer, y });
+        characters.push({ id, model, mixer, y, mind: attachJobNpc(id==='pirate'?'ember-bartender':'blackbeard',id==='pirate'?'bartender':'pirate',model.name,'party-ship') });
       }).catch(error => console.warn('party barge character', id, error));
     }
   }
@@ -322,7 +324,8 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       act: () => {
         if (cheer > 0) return;
         cheer = 1.5;
-        announce?.('Bartender · To fair winds and full mugs!');
+        const m=attachJobNpc('ember-bartender','bartender','Ember Bar bartender');
+        announce?.('Bartender · '+jobGreeting(m,'party-ship'));
       },
     };
     const danceDistance = Math.hypot(pos.x - danceFloor.x, pos.z - danceFloor.z);
@@ -330,6 +333,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       d: danceDistance, label: music ? 'Stop party music' : 'Play party music',
       act: () => {
         music = !music;
+        if(music)for(const p of pirates)jobEvent(p.mind,'music','party-ship');
         if (!music) audio.pause();
         else {
           audio.volume = .2;
@@ -356,9 +360,9 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       if (character.id === 'pirate') character.model.position.y =
         character.y + (cheer > 0 ? Math.abs(Math.sin(cheer * Math.PI * 2)) * .32 : 0);
     }
-    for (const { root: pirate, phase, y, yaw } of pirates) {
-      pirate.rotation.y = yaw + Math.sin(elapsed * .8 + phase) * .7;
-      pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 6 : 2) + phase)) * (music ? .17 : .045);
+    for (const { root: pirate, phase, y, yaw, mind } of pirates) {
+      pirate.rotation.y = yaw + Math.sin(elapsed * (.6+(mind?.profile.sociability||.5)*.4) + phase) * .7;
+      pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 5+(mind?.profile.sociability||.5)*2+(mind?.places.get('party-ship')?.value||0) : 2) + phase)) * (music ? .17 : .045);
     }
   }
   return { root, site, berth, pirates, characters, interact, update, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };

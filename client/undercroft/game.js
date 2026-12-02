@@ -113,7 +113,7 @@ function buildHeroActor(model, race, H = G.save.hero, cls) {
 }
 // ------------------------------------------------------------------ play
 function startPlay(fresh) {
-  G.mode = 'play'; document.body.classList.remove('creating'); const H = G.save.hero, S = G.stats = R.stats(H), P = G.player;
+  G.mode = 'play'; document.body.classList.remove('creating'); const H = G.save.hero, S = G.stats = R.stats(H), P = G.player; setSpell((G.save.settings && G.save.settings.spell) || G.spellId || 'firebolt');
   if (!P.actor || G.previewSel) { G.previewSel = null; buildHeroActor(); }
   P.hp = S.hp; P.mp = S.mp; P.st = S.st; spawnEnemies();
   UI.banner('The Ruin of Vael Ithren', fresh ? `${H.name} the ${R.RACES[H.race].n} ${R.classOf(H).n} descends` : 'The stair groans as you descend');
@@ -142,7 +142,7 @@ on(window, 'keydown', e => {
   if (G.modal === 'dlg' && (k === 'escape' || k === 'tab')) { e.preventDefault(); endTalk(); return; }
   if (k === 'tab' || k === 'i' || k === 'j' || k === 'm' || k === 'escape') { e.preventDefault(); if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal && k !== 'escape') { document.exitPointerLock && document.exitPointerLock(); UI.menu(k === 'j' ? 'jrn' : k === 'm' ? 'map' : k === 'i' ? 'inv' : 'char'); } return; }
   if (G.modal) return; inp.keys[k] = true;
-  if (k === ' ') { e.preventDefault(); inp.dodge = true; } if (k === '1' || k === 'q') inp.fire = true; if (k === '2' || k === 'r') inp.heal = true; if (k === 'e' || k === 'f') inp.use = true; if (k === 'h') inp.pot = true; if (k === 'x' || k === '3') inp.swap = true;
+  if (k === ' ') { e.preventDefault(); inp.dodge = true; } if (k === '1' || k === 'q') inp.fire = true; if (k === '2' || k === 'r') inp.heal = true; if (k === 'c') inp.spell = true; if (k === 'e' || k === 'f') inp.use = true; if (k === 'h') inp.pot = true; if (k === '4' || k === 'g') inp.potMp = true; if (k === 'x' || k === '3') inp.swap = true;
 });
 on(window, 'keyup', e => { inp.keys[e.key.toLowerCase()] = false; });
 on(window, 'blur', () => { inp.keys = {}; inp.atkDown = false; inp.block = false; });
@@ -157,15 +157,38 @@ on(joy, 'pointerdown', e => { e.preventDefault(); SFX.initAudio(); joyId = e.poi
 on(joy, 'pointermove', e => { if (e.pointerId === joyId) joyMove(e); });
 const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; inp.f = inp.r = 0; inp.sprint = false; knob.style.transform = ''; };
 on(joy, 'pointerup', joyEnd); on(joy, 'pointercancel', joyEnd);
-function joyMove(e) { const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } inp.r = dx; inp.f = -dy; inp.sprint = l > 1.15; knob.style.transform = `translate(${dx * 36}px,${dy * 36}px)`; }
-on(canvas, 'pointerdown', e => { if (!touch || e.pointerType === 'mouse') return; if (lookId == null) { lookId = e.pointerId; lookLast = [e.clientX, e.clientY]; } });
+function joyMove(e) { const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } inp.r = dx; inp.f = -dy; inp.sprint = l > 1.15; knob.style.transform = `translate(${dx * 26}px,${dy * 26}px)`; }
+let lookStart = null, lastTap = null;
+on(canvas, 'pointerdown', e => {
+  if (!touch || e.pointerType === 'mouse' || G.modal) return;
+  const right = e.clientX > innerWidth * .46, now = performance.now();
+  if (right && lastTap && now - lastTap.t < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 52) { inp.dodge = true; lastTap = null; return; }
+  if (right) lastTap = { t: now, x: e.clientX, y: e.clientY }; else lastTap = null;
+  if (lookId == null) { lookId = e.pointerId; lookLast = [e.clientX, e.clientY]; lookStart = { t: now, x: e.clientX, y: e.clientY, right }; }
+});
 on(window, 'pointermove', e => { if (e.pointerId !== lookId || !lookLast) return; const dx = e.clientX - lookLast[0], dy = e.clientY - lookLast[1]; lookLast = [e.clientX, e.clientY]; if (G.modal) return; cam.yaw -= dx * .0055 * G.sens; cam.pitch = Math.max(-.5, Math.min(.85, cam.pitch + dy * .004 * G.sens)); if (Math.abs(dx) + Math.abs(dy) > 2) Tut.note(G, 'looked'); });
-const lookEnd = e => { if (e.pointerId === lookId) { lookId = null; lookLast = null; } }; on(window, 'pointerup', lookEnd); on(window, 'pointercancel', lookEnd);
+const lookEnd = e => { if (e.pointerId !== lookId) return; if (lookStart && lookStart.right && !G.modal) { const dt = performance.now() - lookStart.t, dx = (lookLast ? lookLast[0] : e.clientX) - lookStart.x, dy = (lookLast ? lookLast[1] : e.clientY) - lookStart.y, dist = Math.hypot(dx, dy); if (dt < 240 && dist > 56) { const [fx, fz] = camFwd(), rx = fz, rz = -fx, l = dist || 1; inp.dodgeDir = { dx: rx * (dx / l) + (-fx) * (dy / l), dz: rz * (dx / l) + (-fz) * (dy / l) }; inp.dodge = true; } } lookId = null; lookLast = null; lookStart = null; }; on(window, 'pointerup', lookEnd); on(window, 'pointercancel', lookEnd);
 function tbtn(id, down, up) { const b = document.getElementById(id); on(b, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); SFX.initAudio(); b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch (_) { } down(); }); const end = e => { b.classList.remove('on'); up && up(); }; on(b, 'pointerup', end); on(b, 'pointercancel', end); }
 tbtn('bAtk', () => { if (G.modal) return; inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; }, () => { if (inp.atkDown && !inp.heavyFired) inp.light = true; inp.atkDown = false; });
 tbtn('bBlk', () => { inp.block = true; }, () => { inp.block = false; });
-tbtn('bDod', () => { inp.dodge = true; }); tbtn('bSwap', () => { inp.swap = true; }); tbtn('bFire', () => { inp.fire = true; }); tbtn('bHeal', () => { inp.heal = true; }); tbtn('bPot', () => { inp.pot = true; });
-tbtn('bMenu', () => { if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal) UI.menu('char'); });
+tbtn('bDod', () => { inp.dodge = true; }); tbtn('bSwap', () => { inp.swap = true; }); tbtn('bPot', () => { inp.pot = true; }); tbtn('bPotMp', () => { inp.potMp = true; });
+tbtn('bMenu', () => { if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal) UI.menu('char'); closeSpellPick(); });
+// spell slot: tap casts the equipped spell; long-press or the chevron opens a picker (Fire, Heal, and any later spells)
+G.spellId = 'firebolt';
+function spellList() { return Object.entries(R.SPELLS); }
+function setSpell(id) { if (!R.SPELLS[id]) return; G.spellId = id; if (G.save && G.save.settings) G.save.settings.spell = id; const b = document.getElementById('bSpell'); if (b) { const ic = R.SPELLS[id].ic || '✦'; const cd = b.querySelector('.cd'), ch = b.querySelector('.chev'); b.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); }); b.insertBefore(document.createTextNode(ic), b.firstChild); } closeSpellPick(); persist && G.save && persist(); }
+function closeSpellPick() { const p = document.getElementById('spellPick'); if (p) { p.classList.add('hide'); p.innerHTML = ''; } }
+function openSpellPick() { const p = document.getElementById('spellPick'); if (!p) return; if (!p.classList.contains('hide')) { closeSpellPick(); return; } p.classList.remove('hide'); p.innerHTML = ''; for (const [id, D] of spellList()) { const b = document.createElement('div'); b.className = 'tb' + (id === G.spellId ? ' on' : ''); b.innerHTML = (D.ic || '✦') + '<small>' + D.n + '</small>'; b.onclick = ev => { ev.stopPropagation(); setSpell(id); }; p.appendChild(b); } }
+let spellTimer = 0, spellArmed = false;
+(function bindSpell() {
+  const b = document.getElementById('bSpell'); if (!b) return;
+  on(b, 'pointerdown', e => { if (e.target && e.target.id === 'bSpellMore') return; e.preventDefault(); e.stopPropagation(); SFX.initAudio(); b.classList.add('on'); spellArmed = true; clearTimeout(spellTimer); spellTimer = setTimeout(() => { if (spellArmed) { spellArmed = false; openSpellPick(); } }, 420); try { b.setPointerCapture(e.pointerId); } catch (_) {} });
+  const end = () => { b.classList.remove('on'); clearTimeout(spellTimer); if (spellArmed) { spellArmed = false; if (!G.modal) inp.spell = true; } };
+  on(b, 'pointerup', end); on(b, 'pointercancel', end);
+  const ch = document.getElementById('bSpellMore');
+  if (ch) on(ch, 'pointerdown', e => { e.preventDefault(); e.stopPropagation(); openSpellPick(); });
+  on(document, 'pointerdown', e => { const p = document.getElementById('spellPick'); if (!p || p.classList.contains('hide')) return; const t = e.target; if (p.contains(t) || (t && (t.id === 'bSpell' || t.id === 'bSpellMore' || (t.closest && t.closest('#bSpell'))))) return; closeSpellPick(); });
+})();
 on(document.getElementById('prompt'), 'click', () => { inp.use = true; });
 
 // ------------------------------------------------------------------ helpers
@@ -284,9 +307,9 @@ G.weaponIcons = root => { if (!G.arsenal) return; const N = 96;
       x.putImageData(im, 0, 0); ICONS[id] = cv.toDataURL(); }
     el.style.backgroundImage = `url(${ICONS[id]}), radial-gradient(circle,#6a5032,#2a1d10)`; }); };
 G.swap = () => { const P = G.player, H = G.save.hero; if (P.state !== 'move' || P.blocking) return; if (!R.swapWeapon(H)) { UI.msg('No other weapon to swap to. Equip one from the inventory.'); return; } G.stats = R.stats(H); buildHeroActor(); UI.msg('Readied ' + R.equipped(H, 'weapon').n + '.'); sfx('click'); persist(); };
-function startDodge() {
+function startDodge(dir) {
   const P = G.player, S = G.stats; if (P.st < S.dodgeCost * .5) { UI.msg('Too tired to dodge.'); return; } P.st = Math.max(0, P.st - S.dodgeCost); P.stDelay = .8;
-  let [dx, dz, l] = moveDir(); if (l < .2) { dx = -Math.sin(P.yaw); dz = -Math.cos(P.yaw); }
+  let dx, dz, l; if (dir && (dir.dx || dir.dz)) { l = Math.hypot(dir.dx, dir.dz) || 1; dx = dir.dx / l; dz = dir.dz / l; } else { [dx, dz, l] = moveDir(); if (l < .2) { dx = -Math.sin(P.yaw); dz = -Math.cos(P.yaw); } }
   const rel = angDiff(Math.atan2(dx, dz), P.yaw), name = Math.abs(rel) < .8 ? 'Dodge_Forward' : Math.abs(rel) > 2.3 ? 'Dodge_Backward' : rel > 0 ? 'Dodge_Left' : 'Dodge_Right';
   const dur = P.actor.play(name, { once: true, speed: 1.5, fade: .06, force: true }); P.state = 'dodge'; P.t = 0; P.dodge = { dx, dz, dur: Math.min(.62, dur) }; P.attacking = false; sfx('dodge'); skill('acrobatics', .5);
 }
@@ -680,13 +703,13 @@ function updatePlayer(dt) {
   const canAct = P.state === 'move' || (P.state === 'attack' && P.t > P.atk.chainAt) || P.state === 'blockhit' && P.t > .25;
   if (bowish) { if (inp.atkDown && P.state === 'move' && !P.blocking && !(P.cdShot > 0)) startAim(); inp.light = false; }
   if (inp.swap && P.state === 'move') G.swap();
-  if (inp.dodge && (canAct || P.state === 'aim' || P.state === 'reload' || P.state === 'attack' && P.t > P.atk.hitAt) && P.state !== 'dodge') startDodge();
+  if (inp.dodge && (canAct || P.state === 'aim' || P.state === 'reload' || P.state === 'attack' && P.t > P.atk.hitAt) && P.state !== 'dodge') { startDodge(inp.dodgeDir); inp.dodgeDir = null; }
   else if (inp.light && canAct) startAttack(false);
   else if (inp.light && P.state === 'attack') P.queued = true;
-  else if (inp.fire && canAct) castFire(); else if (inp.heal && canAct) castHeal();
-  if (inp.pot) drink('potion_hp');
+  else if (inp.fire && canAct) { setSpell('firebolt'); castFire(); } else if (inp.heal && canAct) { setSpell('heal'); castHeal(); } else if (inp.spell && canAct) { if (G.spellId === 'heal') castHeal(); else castFire(); }
+  if (inp.pot) drink('potion_hp'); if (inp.potMp) drink('potion_mp');
   if (inp.use && P.state === 'move') { const it = nearestInteract(); if (it) interact(it); }
-  inp.dodge = inp.light = inp.fire = inp.heal = inp.pot = inp.use = inp.swap = false; P.cdShot = Math.max(0, (P.cdShot || 0) - dt);
+  inp.dodge = inp.light = inp.fire = inp.heal = inp.spell = inp.pot = inp.potMp = inp.use = inp.swap = false; P.cdShot = Math.max(0, (P.cdShot || 0) - dt);
   if (inp.keys) { const k = inp.keys; if (!touch) { inp.f = (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0); inp.r = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0); } }
   const [mx, mz, ml] = moveDir(); let spd = 0;
   const wantBlock = inp.block && (P.state === 'move' || P.state === 'blockhit' || P.state === 'aim' || (P.state === 'attack' && P.t > P.atk.hitAt));
@@ -805,7 +828,7 @@ function updateHud(dt) {
   }
   // target bar: boss when awake, otherwise the enemy under the crosshair / last hit
   let tg = G.boss && G.boss.alive ? G.boss : softTarget(14, .35, true); if (tg && tg.alive && (tg.aggro || tg === G.boss)) UI.target({ name: tg.st.n, f: tg.hp / tg.max, boss: tg === G.boss }); else UI.target(null);
-  UI.cooldowns(P.cdFire / R.SPELLS.firebolt.cd, P.cdHeal / R.SPELLS.heal.cd, R.countItem(H, 'potion_hp'));
+  UI.cooldowns(P.cdFire / R.SPELLS.firebolt.cd, P.cdHeal / R.SPELLS.heal.cd, R.countItem(H, 'potion_hp'), R.countItem(H, 'potion_mp'), G.spellId === 'heal' ? P.cdHeal / R.SPELLS.heal.cd : P.cdFire / R.SPELLS.firebolt.cd);
   const it = P.alive && !G.modal ? nearestInteract() : null; UI.prompt(it); G.curInteract = it;
   // weapon chip + ranged reticle (locks onto the auto-aim target)
   const ret = $ret || ($ret = document.getElementById('ret')), wp = $wpn || ($wpn = document.getElementById('wpn')), W = R.equipped(H, 'weapon'), ranged = S.ranged;

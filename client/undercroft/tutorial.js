@@ -8,7 +8,7 @@ function keys(touch) {
     move: touch ? '<b>Left stick</b> to move, <b>drag</b> the right side to look' : '<b>WASD</b> to move, <b>click</b> the view and move the mouse to look',
     attack: touch ? '<b>⚔ Attack</b> — tap to strike, hold for a heavy blow' : '<b>LMB</b> to attack (hold for a heavy blow)',
     block: touch ? '<b>🛡 Block</b> — hold to guard; release just as a blow lands for a perfect block' : '<b>RMB</b> to block (time it just before a hit to stagger the foe)',
-    dodge: touch ? '<b>➶ Dodge</b> to roll clear of a strike' : '<b>Space</b> to roll / dodge',
+    dodge: touch ? '<b>Double-tap or swipe</b> the right side to roll (or tap ➶)' : '<b>Space</b> to roll / dodge',
     spell: touch ? '<b>🔥 Firebolt</b> spends Magicka' : '<b>1</b> or <b>Q</b> to cast Firebolt',
     bow: touch ? 'Swap to a bow with <b>⇄</b>, then <b>hold Attack</b> to draw and release to loose' : 'Swap to a bow with <b>X</b>, then <b>hold LMB</b> to draw and release to loose',
     lock: touch ? 'At a locked chest, follow the prompt to pick the tumblers' : 'Use a locked chest (<b>E</b>) and set each tumbler in the sweet zone',

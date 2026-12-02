@@ -79,29 +79,36 @@ button{font-family:var(--title);cursor:pointer}
 #acts .cd{position:absolute;inset:0;border-radius:50%;background:conic-gradient(#000a var(--p,0%),transparent 0)}
 /* ---------- touch controls */
 #touch{position:fixed;inset:0;z-index:9;pointer-events:none}
-#joy{position:absolute;left:calc(22px + var(--safe-l));bottom:calc(22px + var(--safe-b));width:128px;height:128px;border-radius:50%;pointer-events:auto;border:2px solid #d8b26a66;background:radial-gradient(circle,#0006 40%,#0003 70%)}
-#joy i{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffbe6a,#e0661a 60%,#8a3a0c);box-shadow:0 0 0 2px #000,0 4px 12px #000a}
-.tb{position:absolute;pointer-events:auto;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--gold3);background:radial-gradient(circle,#2b1f12ee,#0d0906ee);color:var(--gold2);font-size:22px;box-shadow:inset 0 0 0 1px #000,0 0 0 1px #000,0 4px 14px #000b}
-.tb small{font-family:var(--title);font-size:8.5px;letter-spacing:.06em;color:var(--gold);margin-top:1px}
-.tb.on{background:radial-gradient(circle,#5a3d18,#1d140b);border-color:var(--gold2)}
+#joy{position:absolute;left:calc(16px + var(--safe-l));bottom:calc(16px + var(--safe-b));width:96px;height:96px;border-radius:50%;pointer-events:auto;border:2px solid #d8b26a55;background:radial-gradient(circle,#0005 40%,#0002 70%)}
+#joy i{position:absolute;left:50%;top:50%;width:42px;height:42px;margin:-21px 0 0 -21px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffbe6acc,#e0661abb 60%,#8a3a0caa);box-shadow:0 0 0 2px #0006,0 3px 10px #0008}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid rgba(184,140,62,.7);background:radial-gradient(circle,rgba(43,31,18,.72),rgba(13,9,6,.62));color:var(--gold2);font-size:18px;box-shadow:inset 0 0 0 1px #0006,0 2px 8px #0008;-webkit-user-select:none;user-select:none}
+.tb small{font-family:var(--title);font-size:8px;letter-spacing:.05em;color:var(--gold);margin-top:0}
+.tb.on{background:radial-gradient(circle,rgba(90,61,24,.85),rgba(29,20,11,.8));border-color:var(--gold2)}
 .tb .cd{position:absolute;inset:0;border-radius:50%;background:conic-gradient(#000b var(--p,0%),transparent 0);pointer-events:none}
-#bAtk{right:calc(26px + var(--safe-r));bottom:calc(30px + var(--safe-b));width:84px;height:84px;font-size:32px;background:radial-gradient(circle at 40% 35%,#ffbe6a,#e0661a 55%,#7a2e08);color:#2a1206;border-color:#ffd99a}
-#bAtk small{color:#2a1206}
-#bBlk{right:calc(122px + var(--safe-r));bottom:calc(22px + var(--safe-b));width:60px;height:60px}
-#bDod{right:calc(30px + var(--safe-r));bottom:calc(126px + var(--safe-b));width:56px;height:56px}
-#bFire{right:calc(112px + var(--safe-r));bottom:calc(98px + var(--safe-b));width:54px;height:54px}
-#bHeal{right:calc(96px + var(--safe-r));bottom:calc(166px + var(--safe-b));width:48px;height:48px;font-size:19px}
-#bSwap{right:calc(34px + var(--safe-r));bottom:calc(196px + var(--safe-b));width:46px;height:46px;font-size:19px}
+#combat{position:absolute;right:calc(12px + var(--safe-r));bottom:calc(16px + var(--safe-b));width:118px;height:118px;pointer-events:none}
+#combat .tb{pointer-events:auto}
+#bAtk{right:0;bottom:0;width:58px;height:58px;font-size:24px;background:radial-gradient(circle at 40% 35%,rgba(255,190,106,.78),rgba(224,102,26,.68) 55%,rgba(122,46,8,.62));color:#2a1206;border-color:rgba(255,217,154,.72)}
+#bBlk{right:62px;bottom:2px;width:40px;height:40px;font-size:18px}
+#bSpell{right:54px;bottom:52px;width:42px;height:42px;font-size:18px}
+#bSpell .chev{position:absolute;top:-3px;right:-3px;width:15px;height:15px;border-radius:50%;font-size:8px;line-height:15px;text-align:center;background:rgba(20,14,8,.8);border:1px solid rgba(216,178,106,.7);color:var(--gold2);pointer-events:auto}
+#bDod{right:4px;bottom:92px;width:24px;height:24px;font-size:12px;opacity:.55;border-width:1px;box-shadow:none;background:radial-gradient(circle,rgba(43,31,18,.45),rgba(13,9,6,.35))}
+#bDod.hint:active,#bDod.on{opacity:.9}
+#qbar{position:absolute;right:calc(52px + var(--safe-r));top:calc(10px + var(--safe-t));display:flex;gap:6px;pointer-events:none;z-index:10}
+#qbar .tb{position:relative;width:34px;height:34px;font-size:15px;pointer-events:auto}
+#qbar .tb small{position:absolute;bottom:-2px;right:-2px;margin:0;min-width:14px;padding:0 3px;border-radius:7px;background:#1a140ccc;border:1px solid #d8b26a88;font-size:8px;color:#f3dfa2;line-height:12px;text-align:center}
+#bMenu{right:calc(10px + var(--safe-r));top:calc(10px + var(--safe-t));width:36px;height:36px;font-size:16px;border-radius:8px}
+#spellPick{position:absolute;right:calc(72px + var(--safe-r));bottom:calc(86px + var(--safe-b));display:flex;flex-direction:column;gap:6px;z-index:11;pointer-events:auto;padding:6px;border-radius:10px;background:rgba(12,8,6,.55);border:1px solid rgba(216,178,106,.35)}
+#spellPick .tb{position:relative;width:42px;height:42px;font-size:18px}
+#spellPick .tb.on{border-color:#ffd99a}
+#spellPick .tb small{position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);white-space:nowrap}
 #ret{position:fixed;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;border:2px solid #f3dfa2aa;box-shadow:0 0 6px #000,inset 0 0 4px #000;z-index:9;pointer-events:none;opacity:0;transition:opacity .15s,border-color .15s;display:flex;align-items:center;justify-content:center}
 #ret i{width:4px;height:4px;border-radius:50%;background:#f3dfa2;box-shadow:0 0 3px #000}
 #ret.on{opacity:1}#ret.lock{border-color:#ff7a4a;box-shadow:0 0 8px #ff3a1a88,inset 0 0 4px #000}#ret.lock i{background:#ff9a6a}
-#wpn{position:fixed;right:calc(14px + var(--safe-r));bottom:calc(250px + var(--safe-b));z-index:8;pointer-events:none;font-family:var(--title);font-size:11px;letter-spacing:.04em;color:var(--gold2);text-shadow:0 1px 2px #000,0 0 6px #000;text-align:right;white-space:nowrap}
+#wpn{position:fixed;right:calc(14px + var(--safe-r));bottom:calc(148px + var(--safe-b));z-index:8;pointer-events:none;font-family:var(--title);font-size:11px;letter-spacing:.04em;color:var(--gold2);text-shadow:0 1px 2px #000,0 0 6px #000;text-align:right;white-space:nowrap}
 #wpn b{color:#fff3d0;font-weight:600}#wpn span{color:#d8c8a0}
 body:not(.touch) #wpn{bottom:calc(20px + var(--safe-b));right:calc(20px + var(--safe-r));font-size:13px}
 .inv .it.wpn .ws{font-size:12px;color:#5a3d18}.inv .it.wpn .wb{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;margin-top:2px}.inv .it.wpn .wb i{font-style:normal;white-space:nowrap}
 .inv .wi{width:46px;height:46px;flex:0 0 46px;border-radius:6px;background:radial-gradient(circle,#6a5032,#2a1d10) center/contain no-repeat;box-shadow:inset 0 0 0 1px #000,0 0 0 1px #a8834a;margin-right:6px}
-#bPot{right:calc(160px + var(--safe-r));bottom:calc(152px + var(--safe-b));width:42px;height:42px;font-size:17px}
-#bMenu{right:calc(12px + var(--safe-r));top:calc(10px + var(--safe-t));width:44px;height:44px;font-size:20px;border-radius:8px}
 body.touch #vitals{left:auto;right:auto;left:calc(10px + var(--safe-l));top:calc(46px + var(--safe-t));bottom:auto;width:184px;padding:6px 8px}
 body.touch #compass{width:min(300px,56vw);top:calc(8px + var(--safe-t))}
 body.touch #msgs{top:calc(140px + var(--safe-t));width:62vw}

@@ -314,6 +314,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
   camera.far = far; camera.near = .15; camera.updateProjectionMatrix();
   const fogDen = tier === 'low' ? 0.0035 : tier === 'high' ? 0.0024 : 0.0030;
   scene.fog = new THREE.FogExp2(0xd8b898, fogDen);
+  const fogBase = fogDen;
 
   const vale = {
     root, hour, tier, scene, renderer, camera, sun, hemi, amb, sky, water, winMats, shared, geos,
@@ -362,7 +363,8 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
     hemi.color.set(pal.zenith); hemi.groundColor.set(pal.amb); hemi.intensity = pal.hemi * 1.15 + .45;
     sun.color.set(pal.sun); sun.intensity = pal.dir + .35;
     amb.color.set(pal.amb); amb.intensity = pal.hemi * .45 + .28;
-    const d = sunDir(vale.hour); sun.position.copy(d).multiplyScalar(180);
+    const d = sunDir(vale.hour); sun.position.copy(d).multiplyScalar(180); vale.sunDir = d; vale.fogBase = fogBase;
+    vale.night = Math.max(0, Math.min(1, (.55 - pal.dir) / .45));
     const night = pal.dir < .4;
     for (const m of winMats) m.emissiveIntensity = night ? 1.1 : 0.2;
     if (renderer && pal.exp) renderer.toneMappingExposure = pal.exp;

@@ -162,8 +162,8 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     box(straw, 1.5, 0.16, 1.75, 5.75, 0.5, -3.35);
     box(cloth, 1.5, 0.06, 1.1, 5.75, 0.58, -3.15);
     box(clothG, 0.45, 0.12, 0.28, 5.75, 0.66, -4.05);
-    box(wood, 0.08, 1.5, 1.6, 4.7, 1.3, -3.5); // curtain post / half partition
-    box(cloth, 0.06, 1.35, 1.2, 4.78, 1.15, -3.15);
+    box(wood, 0.08, 1.4, 1.1, 6.85, 1.2, -3.3); // curtain against the east wall, out of the bed view
+    box(cloth, 0.05, 1.2, 0.9, 6.78, 1.1, -3.3);
     // rug in front of the hearth
     box(cloth, 2.4, 0.02, 1.6, 0, 0.02, -3.3);
     g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
@@ -513,7 +513,9 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     if (UI.banner) UI.banner('Ashwick', 'The road is where you left it');
   }
 
-  const LIE = { x: 5.75, z: -2.55, yaw: 0 };
+  // Feet at the south end of the mattress; the lie pitch sends the head north, onto the pillow.
+  const STAND = { x: 5.35, z: -1.65 };
+  const LIE = { x: 5.75, z: -2.85, yaw: 0 };
 
   function ensureSleepCss() {
     if (document.getElementById('hartSleepCss')) return;
@@ -526,7 +528,8 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
       + '#hartSleep .zzz{position:absolute;left:58%;top:28%;font-family:Georgia,serif;font-size:42px;color:#f3e2c2;letter-spacing:.2em;text-shadow:0 0 12px #ffb060;animation:hartZzz 2.8s ease-in-out infinite}'
       + '#hartSleep .hrs{position:absolute;left:0;right:0;bottom:18%;text-align:center;color:#f6e6cc;font-family:Georgia,serif;font-size:18px}'
       + '@keyframes hartZzz{0%,100%{transform:translateY(0);opacity:.55}50%{transform:translateY(-10px);opacity:1}}'
-      + '#hartSleep.low{backdrop-filter:none}#hartSleep.hi{backdrop-filter:blur(2px)}';
+      + '#hartSleep.low{backdrop-filter:none}#hartSleep.hi{backdrop-filter:blur(2px)}'
+      + 'body.hart-rest #acts,body.hart-rest #touch,body.hart-rest #wpn,body.hart-rest #xh,body.hart-rest #ret{display:none!important}';
     document.head.appendChild(s);
   }
 
@@ -565,20 +568,35 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     return e;
   }
 
+  function restPose(t) {
+    const stand = wpos(STAND), lie = wpos(LIE);
+    const climb = Math.min(1, Math.max(0, (t - 0.4) / 0.9));
+    const e = climb * climb * (3 - 2 * climb);
+    return {
+      x: stand.x + (lie.x - stand.x) * e,
+      z: stand.z + (lie.z - stand.z) * e,
+      y: state.floor + 0.62 * e,
+      yaw: (Math.PI / 2) * (1 - e),
+      k: e,
+      e,
+    };
+  }
+
   function beginRest(hours) {
     const P = G.player;
     if (!P || !state.inside || !rentOfSafe()) return;
-    const p = wpos(LIE);
-    const y = state.floor + 0.62;
-    state.rest = { chosen: hours, t: 0, x: p.x, z: p.z, y, yaw: LIE.yaw };
-    P.x = p.x; P.z = p.z; P.y = y; P.yaw = LIE.yaw; P.vx = P.vz = 0;
+    const pose = restPose(0);
+    state.rest = { chosen: hours, t: 0, x: pose.x, z: pose.z, y: pose.y, yaw: pose.yaw };
+    P.x = pose.x; P.z = pose.z; P.y = pose.y; P.yaw = pose.yaw; P.vx = P.vz = 0;
     P.state = 'busy'; P.t = 0; P.busyFor = 999;
     if (P.actor) {
       P.actor.restK = 0;
-      try { P.actor.play('HartRest', { force: true, fade: 0.25 }); } catch (e) { /* idle fallback is the lie pose */ }
+      try { P.actor.play('HartRest', { force: true, fade: 0.2 }); } catch (e) { /* idle is the lie pose */ }
+      P.actor.stowGear(true);
       P.actor.root.position.set(P.x, P.y, P.z);
       P.actor.root.rotation.y = P.yaw;
     }
+    document.body.classList.add('hart-rest');
     document.exitPointerLock && document.exitPointerLock();
     G.modal = 'hartrest';
     const veil = showSleepVeil();
@@ -597,16 +615,19 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     state.rest = null;
     const veil = document.getElementById('hartSleep'); if (veil) veil.remove();
     if (G.modal === 'hartrest') G.modal = null;
+    document.body.classList.remove('hart-rest');
     if (P) {
       if (r.ok) { P.hp = r.hp; P.mp = r.mp; P.st = r.st; }
       const side = wpos(SPOTS.bed);
-      P.x = side.x; P.z = side.z; P.y = state.floor; P.vx = P.vz = 0; P.state = 'move'; P.t = 0;
+      P.x = side.x; P.z = side.z; P.y = state.floor; P.vx = P.vz = 0; P.state = 'move'; P.t = 0; P.yaw = Math.PI / 2;
       if (P.actor) {
         P.actor.restK = null;
         P.actor.model.rotation.x = 0;
         P.actor.model.position.y = 0;
+        P.actor.stowGear(false);
         try { P.actor.play('Idle', { force: true }); } catch (e) { /* ignore */ }
         P.actor.root.position.set(P.x, P.y, P.z);
+        P.actor.root.rotation.y = P.yaw;
       }
     }
     try { if (r.ok) SFX.play('heal'); } catch (e) { /* ignore */ }
@@ -659,8 +680,10 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
       if (!r.look0) r.look0 = camLook.clone();
       const u = Math.min(1, r.t / 0.8);
       const e = u * u * (3 - 2 * u);
-      const want = new THREE.Vector3(r.x - 0.15, r.y + 2.35, r.z + 0.55);
-      const look = new THREE.Vector3(r.x, r.y + 0.2, r.z - 0.85);
+      const lie = wpos(LIE);
+      const body = new THREE.Vector3(lie.x, state.floor + 0.72, lie.z - 0.8);
+      const want = new THREE.Vector3(body.x - 2.8, body.y + 1.85, body.z + 2.15);
+      const look = body;
       camera.position.copy(r.cam0).lerp(want, e);
       camLook.copy(r.look0).lerp(look, e);
     },
@@ -670,17 +693,20 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
         state.rest.t += dt;
         const P = G.player;
         if (P) {
-          P.x = state.rest.x; P.z = state.rest.z; P.y = state.rest.y; P.yaw = state.rest.yaw; P.vx = P.vz = 0;
+          const pose = restPose(state.rest.t);
+          state.rest.x = pose.x; state.rest.z = pose.z; state.rest.y = pose.y; state.rest.yaw = pose.yaw;
+          P.x = pose.x; P.z = pose.z; P.y = pose.y; P.yaw = pose.yaw; P.vx = P.vz = 0;
           P.state = 'busy'; P.busyFor = 999; P.t = 0;
           if (P.actor) {
-            P.actor.restK = Math.min(1, state.rest.t / 0.7);
+            P.actor.restK = pose.k;
+            P.actor.stowGear(true);
             P.actor.root.position.set(P.x, P.y, P.z);
             P.actor.root.rotation.y = P.yaw;
           }
         }
         const veil = document.getElementById('hartSleep');
         if (veil) {
-          const fade = state.rest.t < 0.95 ? 0 : Math.min(0.86, (state.rest.t - 0.95) / 1.05);
+          const fade = state.rest.t < 1.4 ? 0 : Math.min(0.62, (state.rest.t - 1.4) / 1.15);
           const pulse = 0.92 + Math.sin(state.rest.t * 1.5) * 0.08;
           veil.style.opacity = String(fade * pulse);
           const hrs = veil.querySelector('#hartHrs');

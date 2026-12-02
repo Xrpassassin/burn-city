@@ -174,16 +174,28 @@ export class Hero {
     const b2 = L.getWorldPosition(IK.b2), c2 = Hn.getWorldPosition(IK.c2); rot(L, IK.v1.copy(c2).sub(b2), IK.v2.copy(wt).sub(b2));
     const cur = Hn.getWorldQuaternion(IK.w1); cur.slerp(Rd, w); const pq = L.getWorldQuaternion(IK.w2).invert(); Hn.quaternion.copy(pq.multiply(cur)); Hn.updateMatrixWorld(true);
   }
+  stowGear(hide) {
+    const r = this.rig; if (!r || r._stowed === hide) return; r._stowed = hide;
+    if (r.w) r.w.visible = !hide;
+    if (r.sh) r.sh.visible = !hide;
+    if (r.qv) r.qv.visible = !hide;
+    if (r.str) r.str.visible = !hide;
+    if (r.ammo) r.ammo.visible = false;
+  }
   update(dt) {
     this.t += dt; this.mixer.update(dt);
     // HartRest: the pack has no lie clip, so the idle body is pitched onto its back. Peers
     // playing the same clip name get the same pose. The weapon IK stays out of the way.
     if (this.curName === 'HartRest') {
+      // No lie clip in the pack. Pitch the idle body onto its back; head goes toward local −Z.
+      // Peers playing HartRest use the same pitch and stow the same gear.
       const k = this.restK == null ? 1 : this.restK;
-      this.model.rotation.x = (Math.PI / 2) * k;
-      this.model.position.y = Math.sin(this.t * 1.4) * 0.012 * k;
+      this.model.rotation.x = -Math.PI / 2 * k;
+      this.model.position.y = Math.sin(this.t * 1.3) * 0.01 * k;
+      this.stowGear(true);
     } else {
       if (this.model.rotation.x) { this.model.rotation.x = 0; this.model.position.y = 0; }
+      this.stowGear(false);
       if (this.rig) this.rig.apply();
     }
     if (this.tailSway) { const cat = this.tailKind === 'cat'; this.tailSway.rotation.y = Math.sin(this.t * (cat ? 1.6 : 1)) * (cat ? .35 : .14); this.tailSway.rotation.x = cat ? Math.sin(this.t * .8) * .08 : 0; }

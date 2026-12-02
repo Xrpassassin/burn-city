@@ -278,14 +278,19 @@ export function bakeNature(gltf) {
   const out = {}; if (!gltf) return out;
   for (const node of gltf.scene.children) {
     const name = node.name; if (!NAT_H[name]) continue;
-    node.position.set(0, 0, 0); node.updateMatrixWorld(true); let g = null, mat = null;
-    node.traverse(o => { if (!o.isMesh || g) return; g = toFloat(o.geometry.clone()); g.applyMatrix4(o.matrixWorld); mat = o.material; });
-    if (!g) continue; g.computeBoundingBox(); const b = g.boundingBox, sc = NAT_H[name] / ((b.max.y - b.min.y) || 1);
-    g.translate(0, -b.min.y, 0); g.scale(sc, sc, sc); g.computeBoundingSphere(); if (!g.attributes.normal) g.computeVertexNormals(); g.userData.shared = true;
-    let m = new THREE.MeshLambertMaterial({ vertexColors: !!g.attributes.color, color: g.attributes.color ? 0xffffff : (mat && mat.color ? mat.color : 0x808080), side: THREE.DoubleSide });
-    m.userData.shared = true; if (SWAY[name]) m = swayMat(m, SWAY[name] / Math.max(.4, NAT_H[name] / 4));
-    out[name] = [{ g, m }];
+    node.position.set(0, 0, 0); node.updateMatrixWorld(true); const parts = [];
+    node.traverse(o => { if (!o.isMesh) return; const g = toFloat(o.geometry.clone()); g.applyMatrix4(o.matrixWorld); parts.push({ g, src: o.material }); });
+    if (!parts.length) continue; const box = new THREE.Box3(); for (const p of parts) { p.g.computeBoundingBox(); box.union(p.g.boundingBox); }
+    const sc = NAT_H[name] / ((box.max.y - box.min.y) || 1);
+    for (const p of parts) {
+      p.g.translate(0, -box.min.y, 0); p.g.scale(sc, sc, sc); p.g.computeBoundingSphere(); if (!p.g.attributes.normal) p.g.computeVertexNormals(); p.g.userData.shared = true;
+      const map = p.src && p.src.map; if (map) map.anisotropy = 1;
+      let m = new THREE.MeshLambertMaterial({ vertexColors: !map && !!p.g.attributes.color, map: map || null, alphaTest: map ? .5 : 0, side: THREE.DoubleSide });
+      m.userData.shared = true; if (SWAY[name]) m = swayMat(m, SWAY[name] / Math.max(.4, NAT_H[name] / 4)); p.m = m; delete p.src;
+    }
+    out[name] = parts;
   }
+  if (out.bush_flower) out.bush = out.bush_flower;   // the twisted-tree bush leaves are autumn red; keep the vale green
   return out;
 }
 function instancedParts(parts, list, group) { if (!parts || !list.length) return; for (const p of parts) { const m = instanced(p.g, p.m, list); if (m) group.add(m); } }

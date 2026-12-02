@@ -483,12 +483,12 @@ const chipGeo = new THREE.BoxGeometry(.06, .035, .1), chipMat = new THREE.MeshLa
 function groundAt(x, z, base = 0) { return G.realm === 'world' && G.vale ? G.vale.heightAt(x, z) : base; }
 function chips(x, y, z, n, base) { if (G.tier === 'low') n = Math.min(n, 3); G.chips = G.chips || []; for (let i = 0; i < n; i++) { const m = new THREE.Mesh(chipGeo, chipMat); m.position.set(x, y, z); m.rotation.set(Math.random() * 6, Math.random() * 6, 0); scene.add(m); G.chips.push({ m, vx: (Math.random() - .5) * 4, vy: 1.5 + Math.random() * 2.5, vz: (Math.random() - .5) * 4, t: 0, base, spin: (Math.random() - .5) * 18 }); } while (G.chips.length > 40) { const c = G.chips.shift(); scene.remove(c.m); } }
 const dropMat = new THREE.MeshLambertMaterial({ color: 0x6a4a2a }), dropGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .35, depthWrite: false });
-const glowMats = VL.RARITY.map(r => new THREE.MeshBasicMaterial({ color: r.col, transparent: true, opacity: .35, depthWrite: false })), beamGeo = new THREE.CylinderGeometry(.06, .18, 7, 8, 1, true); beamGeo.translate(0, 3.5, 0);
+const glowMats = VL.RARITY.map(r => new THREE.MeshBasicMaterial({ color: r.col, transparent: true, opacity: .35, depthWrite: false })), beamMats = VL.RARITY.map(r => new THREE.MeshBasicMaterial({ color: r.col, transparent: true, opacity: .28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })), glowGeos = VL.RARITY.map((r, i) => new THREE.SphereGeometry(.42 + i * .06, 10, 8)), beamGeo = new THREE.CylinderGeometry(.06, .18, 7, 8, 1, true); beamGeo.translate(0, 3.5, 0); const bagGeo = new THREE.SphereGeometry(.2, 8, 6), tieGeo = new THREE.CylinderGeometry(.05, .09, .12, 6);
 function spawnDrop(e, items, gold = 0, rarity = null) {
   const rar = rarity != null ? rarity : VL.rarityOf(items, R.ITEMS);
-  const g = new THREE.Group(), bag = new THREE.Mesh(new THREE.SphereGeometry(.2, 8, 6), dropMat); bag.scale.set(1, .8, 1); bag.position.y = .16; g.add(bag);
-  const tie = new THREE.Mesh(new THREE.CylinderGeometry(.05, .09, .12, 6), dropMat); tie.position.y = .36; g.add(tie);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(.42 + rar * .06, 10, 8), glowMats[rar].clone()); glow.position.y = .2; g.add(glow); if (rar >= 2) { const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: VL.RARITY[rar].col, transparent: true, opacity: .28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); g.add(beam); }
+  const g = new THREE.Group(), bag = new THREE.Mesh(bagGeo, dropMat); bag.scale.set(1, .8, 1); bag.position.y = .16; g.add(bag);
+  const tie = new THREE.Mesh(tieGeo, dropMat); tie.position.y = .36; g.add(tie);
+  const glow = new THREE.Mesh(glowGeos[rar], glowMats[rar]); glow.position.y = .2; g.add(glow); if (rar >= 2) g.add(new THREE.Mesh(beamGeo, beamMats[rar]));   // shared per rarity: nothing to dispose per drop
   const base = e.y || 0, d = { g, glow, items, gold, rar, x: e.x, y: base + 1.1, z: e.z, base, ...IL.dropArc(Math.random()) }; g.position.set(d.x, d.y, d.z); scene.add(g);
   d.it = { kind: 'drop', d, x: d.x, z: d.z, r: 2, verb: 'Take', label: (rar ? VL.RARITY[rar].n.toLowerCase() + ' ' : '') + (items.length > 1 || gold ? 'loot' : R.ITEMS[items[0][0]].n), when: () => d.rest };
   const list = G.realm === 'world' && G.vale ? G.vale.interact : G.W.interact; list.push(d.it); d.list = list; (G.drops = G.drops || []).push(d);
@@ -496,7 +496,8 @@ function spawnDrop(e, items, gold = 0, rarity = null) {
 function takeDrop(d) { const H = G.save.hero; if (d.gold) { H.gold += d.gold; UI.msg(`+${d.gold} gold`, 'g'); } for (const [id, q] of d.items) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`Took ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
 function clearDrops() { for (const d of G.drops || []) scene.remove(d.g); G.drops = []; for (const c of G.chips || []) scene.remove(c.m); G.chips = []; }
 function updateLoot(dt) {
-  for (const d of G.drops || []) { if (!d.rest) { IL.stepDrop(d, dt, groundAt(d.x, d.z, d.base)); d.it.x = d.x; d.it.z = d.z; } d.g.position.set(d.x, d.y, d.z); d.glow.material.opacity = .22 + Math.sin(G.t * 4 + d.x) * .12; }
+  for (const m of glowMats) m.opacity = .22 + Math.sin(G.t * 4) * .12;
+  for (const d of G.drops || []) { if (!d.rest) { IL.stepDrop(d, dt, groundAt(d.x, d.z, d.base)); d.it.x = d.x; d.it.z = d.z; } d.g.position.set(d.x, d.y, d.z);  }
   for (let i = (G.chips || []).length - 1; i >= 0; i--) { const c = G.chips[i]; c.t += dt; c.vy -= 14 * dt; c.m.position.x += c.vx * dt; c.m.position.y += c.vy * dt; c.m.position.z += c.vz * dt; c.m.rotation.x += c.spin * dt;
     const gy = groundAt(c.m.position.x, c.m.position.z, c.base) + .02; if (c.m.position.y < gy) { c.m.position.y = gy; c.vy = Math.abs(c.vy) > 1 ? -c.vy * .3 : 0; c.vx *= .55; c.vz *= .55; c.spin *= .5; }
     if (c.t > 2.2) { scene.remove(c.m); G.chips.splice(i, 1); } }
@@ -560,7 +561,7 @@ function buildCaches() {
     const sp = new THREE.Mesh(new THREE.SphereGeometry(.12, 6, 4), new THREE.MeshBasicMaterial({ color: gold ? 0xffd27a : 0xbfe6ff, transparent: true, opacity: 0, depthWrite: false })); sp.position.set(C.x, y + .9, C.z); G.vale.root.add(sp); G.cacheFx.push({ sp, C });
     G.vale.interact.push({ kind: 'cache', id: C.id, x: C.x, z: C.z, r: 2.2, verb: gold ? 'Open' : 'Search', label: gold ? C.n + ' hoard' : 'a hidden cache', ring: C.ring, gold, when: () => !IL.isOpened(G.save, C.id) });
   };
-  for (const C of VL.CAMPS) { const v = G.vale; if (C.fire) { v.prop('bonfire', C.x, C.z, { s: 1.2 }); v.prop('cart_broken', C.x + 5, C.z - 3, { yaw: C.x % 6 }); const lt = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false })); lt.position.set(C.x, v.heightAt(C.x, C.z) + .9, C.z); v.root.add(lt); }
+  for (const C of VL.CAMPS) { const v = G.vale; if (C.fire) { v.prop('bonfire', C.x, C.z, { s: 1.2 }); v.prop('cart_broken', C.x + 5, C.z - 3, { yaw: C.x % 6 }); const lt = new THREE.Mesh(new THREE.SphereGeometry(.8, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: .22, blending: THREE.AdditiveBlending, depthWrite: false })); lt.position.set(C.x, v.heightAt(C.x, C.z) + .9, C.z); v.root.add(lt); }
     for (let i = 0; i < 4; i++) { const a = i * 1.7 + C.x * .01; v.prop(i % 2 ? 'rock_a' : 'rock_l', C.x + Math.cos(a) * 8, C.z + Math.sin(a) * 8, { s: .6 + (i % 3) * .3, yaw: a }); }
     if (props.pillar_decorated && C.ring >= 2) { const pl = cl('pillar_decorated'); pl.position.set(C.x - 6, v.heightAt(C.x - 6, C.z + 4), C.z + 4); v.root.add(pl); } }
   for (const C of VL.CACHES) add(C, false);

@@ -48,3 +48,6 @@ dd{margin:0;text-align:right}
 #viewport[data-mode]:not([data-mode=orbit]){min-height:min(620px,calc(100dvh - 66px))}
 @media (max-height:500px){#viewport[data-mode]:not([data-mode=orbit]){min-height:360px}}
 @media(max-width:720px){main:has(#viewport[data-mode]:not([data-mode=orbit])){grid-template-rows:auto auto}}
+
+#planetDirectory .credit{margin:6px 0 0;font-size:11px;opacity:.72}
+#planetDirectory .credit a{color:inherit}

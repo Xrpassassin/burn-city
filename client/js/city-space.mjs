@@ -272,6 +272,8 @@ function init() {
     globe.position.copy(planetPos);
     globe.quaternion.setFromUnitVectors(UP, V(.53, -.12, .84).normalize());
     S.add(globe);
+    // Warm its one program now (against the composer's read buffer, as app.js does) so the first sky view never stalls.
+    (async () => { const Rr = c.R; if (!Rr || !c.comp) return; const rt0 = Rr.getRenderTarget(); try { Rr.setRenderTarget(c.comp.readBuffer); const pr = Rr.compileAsync ? Rr.compileAsync(globe, C, S) : Rr.compile(globe, C, S); Rr.setRenderTarget(rt0); await pr; } catch (e) { Rr.setRenderTarget(rt0); } })();
   }
 
   // ---- flight

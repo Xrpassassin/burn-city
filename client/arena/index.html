@@ -48,7 +48,8 @@ button{background:#2a0d00;color:#ffb060;border:1px solid #f60;border-radius:8px;
 import { readZombieStick } from './zombie-stick.mjs';
 import { zombieMoveVector, ZOMBIE_WALK_SPEED, ZOMBIE_FAST_SPEED, ZOMBIE_CRAWL_SPEED } from './zombie-locomotion.mjs';
 import { mountDefaultPlayerAvatar } from '../js/default-player-avatar.mjs';
-import { getPlayerModel, modelFromWire } from '../js/player-model-choice.mjs';
+import { getPlayerModel, modelFromWire, modelToWire } from '../js/player-model-choice.mjs';
+import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
 import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
 import { createHeli } from './heli.js'; import * as THREE from 'three'; import { GameNet, signIn, buy } from './net.js'; import { sfx as SFX } from './sfx.js'; import { confirmPay, receipt, badge, NOTICE, TREASURY } from './paysafe.js'; import { createZombieFX } from './fx.js'; import { createCodWorld } from './cod.js'; import { createZombieAudio } from './zaudio.js'; import { createZombiesMapAmbience } from './zombies-map-ambience.mjs'; import { createMortuusFeel } from './zombies-mortuus-feel.mjs'; import { createMusic } from './music.js'; import { buildNftChar, disposeNftChar } from '../js/nftchar.js'; import * as NftPick from '../js/nftpick.js'; import { trustedServer, safeXamanUrl } from '../js/trusted-server.mjs';
 const P = new URLSearchParams(location.search), API = trustedServer(P.get('api'), /fly\.dev$|localhost/.test(location.hostname) ? location.origin : 'https://burn-city-game.fly.dev'), WS = API.replace(/^http/, 'ws');
@@ -202,11 +203,12 @@ function showLobby(e) { lobbyEl.hidden = false; const game = mode === 'tron' ? '
   lobbyEl.querySelector('#lbLeave').onclick = () => leave();
   lobbyEl.querySelector('#lbStart').onclick = () => net?.ws.readyState === 1 && net.ws.send(JSON.stringify({ t: 'start' })); }
 window.__lobbyTest = showLobby;
-function start(m, ranked = null, extra = '') {
+async function start(m, ranked = null, extra = '') {
+  await hydrateWardrobe();
   leave(); hideLobby(); lastOpen = 1; mode = m; $('#exit').hidden = false; const token = localStorage.bcToken || null;
   $('#menu').hidden = true; $('#touch').style.display = mobile && mode === 'tron' ? 'block' : 'none'; $('#firebtn').hidden = !(mobile && mode === 'zombie'); placeJoy(); $('#joy').hidden = !(mobile && mode === 'zombie' && fixJoy()); $('#gear').hidden = mode !== 'zombie'; if ($('#keysbtn')) $('#keysbtn').hidden = mobile || mode !== 'zombie'; $('#fuel').hidden = $('#xh').hidden = $('#hint').hidden = mode !== 'zombie'; $('#tl').textContent = mode === 'tron' ? '◀' : 'MOVE'; $('#tr').textContent = mode === 'tron' ? '▶' : '🔥 FIRE';
   $('#hint').textContent = mode === 'tron' ? '' : mobile ? 'Left thumb: move (joystick appears where you touch) · right side: swipe to look · hold FIRE' : 'Click to lock mouse · mouse/Q/E or ←/→ aim · WASD move · click/Space fire · F use (hold to repair/revive) · X swap · 1/2/3 pick boon · P settings · L leave · H all keys';
-  net = new GameNet(WS, mode, { token, look: owned, name: P.get('name') || (token ? 'runner' : (localStorage.bcGuest || (localStorage.bcGuest = 'Guest-' + (1000 + Math.floor(Math.random() * 9000))))), ranked, extra: extra + (getPlayerModel() === 'gas-mask-guy' ? '&pm=g' : '') }).on('ranked_down', e => { if (e.id === net?.me) { overUntil = performance.now() + 36e5; overInfo = { ranked: true, wave: e.wave, kills: e.kills }; } }).on('ranked_result', e => { watchPayout(e.id); overUntil = performance.now() + 6000; overInfo = { ranked: true, result: e, kills: overInfo.kills }; }).on('round_result', e => { tronMsg(`Round ${e.round}: ${e.teams ? (e.teams.length ? e.teams.map(t => TEAMN[t - 1]).join(' & ') + ' team wins' : 'draw') : ''}${e.teams ? '' : e.winner != null ? esc(net?.roster.get(e.winner)?.name || 'rider') + ' survives' : 'draw'}${e.over ? '' : ' · next round soon'}`, 4000); })
+  net = new GameNet(WS, mode, { token, look: owned, name: P.get('name') || (token ? 'runner' : (localStorage.bcGuest || (localStorage.bcGuest = 'Guest-' + (1000 + Math.floor(Math.random() * 9000))))), ranked, extra: extra + ('&pm=' + modelToWire(getPlayerModel())) }).on('ranked_down', e => { if (e.id === net?.me) { overUntil = performance.now() + 36e5; overInfo = { ranked: true, wave: e.wave, kills: e.kills }; } }).on('ranked_result', e => { watchPayout(e.id); overUntil = performance.now() + 6000; overInfo = { ranked: true, result: e, kills: overInfo.kills }; }).on('round_result', e => { tronMsg(`Round ${e.round}: ${e.teams ? (e.teams.length ? e.teams.map(t => TEAMN[t - 1]).join(' & ') + ' team wins' : 'draw') : ''}${e.teams ? '' : e.winner != null ? esc(net?.roster.get(e.winner)?.name || 'rider') + ' survives' : 'draw'}${e.over ? '' : ' · next round soon'}`, 4000); })
     .on('match_over', e => { if (e.ranked) watchPayout(e.id); const mine = e.standings.find(s => s.id === net?.me); tronMsg(`🏁 MATCH OVER${e.winTeams?.length ? ' · ' + e.winTeams.map(t => TEAMN[t - 1]).join(' & ') + ' wins' : ''}${e.potXrp != null ? ' · pot ' + e.potXrp + ' XRP' : ''}<br><small>` + e.standings.slice(0, 8).map(s => `${s.rank}. ${esc(s.name)}${s.team ? ' (' + TEAMN[s.team - 1] + ')' : ''}${e.teams ? '' : ''}${s.prizeXrp ? ' → ' + s.prizeXrp + ' XRP' : ''}${s.review ? ' (review)' : ''}`).join('<br>') + (e.ranked ? '<br>Payouts are sent automatically · status below' : '<br>Back to the lobby for a rematch…') + '</small>', 7000); })
     .on('lobby', () => tronMsg('Lobby: pick teams, then the creator starts', 2500))
     .on('lobby_state', showLobby).on('ranked_start', hideLobby)
@@ -336,16 +338,17 @@ function disposeBike(c) { c.userData.defaultAvatar?.dispose(); for (const m of c
 // NFT characters: the server only attaches look.nft for a signed-in wallet that holds that NFT (re-checked on the ledger)
 const NFTOF = id => NFT_PLAYER_AVATARS_ENABLED ? net?.roster.get(id)?.look?.nft || null : null;
 function riderNft(p, c) {
+  const model = modelFromWire(net?.roster.get(p.id)?.look?.pm);
   if (!NFT_PLAYER_AVATARS_ENABLED) {
     c.userData.defaultAvatar ??= mountDefaultPlayerAvatar(c, {
-      height: 1.12, seated: true, yaw: Math.PI, offset: [0, .3, -.2],   // .3: seat on the cockpit floor with the re-posed Ride legs (fix_limb_joints.mjs)
+      model, height: 1.12, seated: true, yaw: Math.PI, offset: [0, .3, -.2],   // .3: seat on the cockpit floor with the re-posed Ride legs (fix_limb_joints.mjs)
       fallback: visible => { c.children[0].visible = visible; }
     });
     c.userData.defaultAvatar.update(0);
     return;
   }
   const n = NFTOF(p.id), cur = c.userData.nc;
-  if (n && (!cur || cur.userData.nftId !== n.id)) { if (cur) disposeNftChar(cur); try { const g = buildNftChar(n, { srv: API, card: true, panel: false, model: 'gas-mask-guy' });   /* seated Tron rider: Gas Mask Guy's Ride legs (a rigless robe clips the hull) */ g.scale.setScalar(0.62); g.position.set(0, 0.25, -0.2); g.userData.legs.forEach(l => l.rotation.x = -1.3); g.userData.arms.forEach(a => a.rotation.x = -1.1); c.add(g); c.userData.nc = g; } catch (e) {} }
+  if (n && (!cur || cur.userData.nftId !== n.id || cur.userData.avatarSkin?.model !== model)) { if (cur) disposeNftChar(cur); try { const g = buildNftChar(n, { srv: API, card: true, panel: false, model }); g.scale.setScalar(0.62); g.position.set(0, 0.25, -0.2); g.userData.legs.forEach(l => l.rotation.x = -1.3); g.userData.arms.forEach(a => a.rotation.x = -1.1); c.add(g); c.userData.nc = g; } catch (e) {} }
   if (c.children[0] && c.children[0] !== c.userData.nc) c.children[0].visible = !c.userData.nc;   // NFT rider replaces the stock rider block
   if (c.userData.nc) { c.userData.nc.visible = !!p.alive; const cd = c.userData.nc.userData.card; if (cd) { cd.position.y = c.userData.nc.userData.frame.position.y = 5.2; cd.scale.set(1.5, 1.5, 1); c.userData.nc.userData.frame.scale.set(1.68, 1.68, 1); } } }
 const LOW = (P.get('q') || localStorage.getItem('bc_quality') || 'auto') === 'low' || ((P.get('q') || localStorage.getItem('bc_quality') || 'auto') === 'auto' && mobile && (navigator.hardwareConcurrency || 4) <= 4);

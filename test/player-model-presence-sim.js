@@ -1,9 +1,10 @@
-// Player model over presence: the city WS `p` message carries pm ('g' Gas Mask Guy, else the default Hover Mage)
-// and every other client sees it in the 3 Hz snapshot (index 14); arena/Zombies joins carry &pm=g into look.pm.
-// Piggybacks the existing messages (no new requests). Local only, no real keys.
+// City and Arena presence reject legacy restricted avatar selections for guests.
 const fs = require('fs'), path = require('path'), os = require('os'), xrpl = require('xrpl');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bcpm-'));
 Object.assign(process.env, { DATA_DIR: DIR, PORT: '0', TOKEN_SECRET: 'pmsecret', XRPL_WSS: 'ws://127.0.0.1:1', TREASURY_ADDRESS: xrpl.Wallet.generate().classicAddress, DRY_RUN: 'true', BURN_JOB_IN_SERVER: 'false' });
+const Pay = require('../server/payments');
+const Wardrobe = require('../server/avatar-wardrobe');
+const Jetpack = require('../server/jetpack');
 const Srv = require('../server/server'), WS = require('ws');
 let pass = 0, fail = 0; const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? '  PASS ' : '  FAIL ') + m); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -21,15 +22,33 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   const snapOf = w => [...w.msgs].reverse().find(m => m.t === 's' && m.p.length === 4);
   let snap = await until(() => snapOf(conns[3]));
   const pm = (s, id) => s && (s.p.find(p => p[0] === id) || [])[14];
-  ok(snap && pm(snap, ids[0]) === 'g', 'A chose Gas Mask Guy -> others see g');
-  ok(pm(snap, ids[1]) === 'm', 'B chose the Hover Mage -> m');
-  ok(pm(snap, ids[2]) === 'm', 'C sent no pm (old client) -> default m');
-  ok(pm(snap, ids[3]) === 'm', 'D sent junk -> default m');
+  ok(snap && pm(snap, ids[0]) === 'h', 'Guest Gas Mask Guy request resolves to the basic human');
+  ok(pm(snap, ids[1]) === 'h', 'Guest Hover Mage request resolves to the basic human');
+  ok(pm(snap, ids[2]) === 'h', 'Missing model resolves to the basic human');
+  ok(pm(snap, ids[3]) === 'h', 'Invalid model resolves to the basic human');
   ok(snap.p.every(p => p.length === 15 && p[13] === 'skiff'), 'snapshot rows keep the boat class at 13 (pm appended at 14)');
   // switching in Settings mid-session rides the next position update
   conns[0].msgs.length = 0; sendP(conns[0], 'm');
-  snap = await until(() => { const s = snapOf(conns[0]); return s && pm(s, ids[0]) === 'm' ? s : null; });
-  ok(!!snap, 'A switches to the mage -> the next snapshot says m');
+  snap = await until(() => { const s = snapOf(conns[0]); return s && pm(s, ids[0]) === 'h' ? s : null; });
+  ok(!!snap, 'A cannot switch to Hover Mage mid-session');
+  const owner = process.env.OWNER_ACCT || Jetpack.DEFAULT_OWNER;
+  const token = Pay.sign({ acct: owner, exp: Date.now() + 60e3 });
+  ok(Wardrobe.equip(owner, 'hover-mage'), 'owner can equip Hover Mage');
+  const ownerSocket = open('ws://127.0.0.1:' + port + '/?mode=city&token=' + encodeURIComponent(token), '10.9.0.5');
+  const welcome = await until(() => ownerSocket.msgs.find(m => m.t === 'w'));
+  sendP(ownerSocket, 'm');
+  ok(!!await until(() => conns[3].msgs.find(m => m.t === 's' && pm(m, welcome?.id) === 'm')), 'players see the authenticated owner as Hover Mage');
+  const PayEmote = require('../server/payments');
+  sendP(conns[0], 'h');
+  conns[0].send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'h',em:'moonwalk'}));
+  await wait(400);
+  ok(![...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[ids[0]], 'guest cannot broadcast a paid emote');
+  PayEmote.sdb.prepare('INSERT INTO owned VALUES(?,?,?,?)').run(owner,'emote_moonwalk','test',Date.now());
+  ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m',em:'moonwalk'}));
+  ok(!!await until(()=>conns[3].msgs.find(m=>m.t==='s'&&m.emotes?.[welcome.id]==='moonwalk')), 'purchased moonwalk broadcasts to other players');
+  ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m'}));
+  ok(!!await until(()=>[...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[welcome.id]===undefined), 'stopping clears the emote from presence');
+  ownerSocket.close();
   conns.forEach(w => w.close());
 
   console.log('Arena/Zombies join carries look.pm');
@@ -40,8 +59,8 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   const init1 = z1.msgs.find(m => m.t === 'init');
   const look = (init, id) => ((init?.roster || []).find(r => r[0] === id) || [])[2] || null;
   if (init2 && init1 && init2.world !== undefined && (init2.roster || []).some(r => r[0] === init1.me)) {
-    ok(look(init2, init1.me)?.pm === 'g', 'second zombie player sees the first one\'s look.pm = g');
-    ok(!('pm' in (look(init2, init2.me) || {})), 'no pm param -> no look.pm (client shows the default mage)');
+    ok(!('pm' in (look(init2, init1.me) || {})), 'a retired body is omitted as the basic human');
+    ok(!('pm' in (look(init2, init2.me) || {})), 'no pm param -> no look.pm (client shows the basic human)');
   } else ok(false, 'zombie clients shared a room: ' + JSON.stringify({ a: init1?.me, b: init2?.me, roster: init2?.roster }));
   z1.close(); z2.close();
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -21,6 +21,7 @@ import { IthrenNet } from './ithren-net.js';
 import { createSoundscape } from './soundscape.js';
 import { createWeather } from './weather.js';
 import * as Life from './ashwick-life.mjs';
+import * as AQ from './ashwick-quests.mjs';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -134,6 +135,7 @@ on(window, 'keydown', e => {
   if (e.target && e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); SFX.initAudio();
   if (G.modal === 'lock' && (k === ' ' || k === 'e')) { e.preventDefault(); G.lockKey && G.lockKey(); return; }
   if (G.modal === 'loot' && (k === 'e' || k === 'enter' || k === ' ')) { e.preventDefault(); G.lootKey && G.lootKey(); return; }
+  if (G.modal === 'dlg' && (k === 'escape' || k === 'tab')) { e.preventDefault(); endTalk(); return; }
   if (k === 'tab' || k === 'i' || k === 'j' || k === 'm' || k === 'escape') { e.preventDefault(); if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal && k !== 'escape') { document.exitPointerLock && document.exitPointerLock(); UI.menu(k === 'j' ? 'jrn' : k === 'm' ? 'map' : k === 'i' ? 'inv' : 'char'); } return; }
   if (G.modal) return; inp.keys[k] = true;
   if (k === ' ') { e.preventDefault(); inp.dodge = true; } if (k === '1' || k === 'q') inp.fire = true; if (k === '2' || k === 'r') inp.heal = true; if (k === 'e' || k === 'f') inp.use = true; if (k === 'h') inp.pot = true; if (k === 'x' || k === '3') inp.swap = true;
@@ -312,6 +314,7 @@ G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind =
 G.onBossWake = boss => { setBossDoor(G.W, true); UI.banner('Vaelor, the Hollow King', 'Last warden of Vael Ithren'); sfx('roar', boss); G.boss = boss; };
 G.onEnemyDeath = e => {
   const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1;
+  if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
   if (Math.random() < (e.k === 'minion' ? .15 : .45)) { R.addItem(H, 'bone_dust'); UI.msg('Found Bone Dust.'); }
   for (const [id, q] of R.rollDrops(e.k)) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`${e.st.n} dropped ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); if (D.t === 'weapon' || D.t === 'shield') spark(e.x, 1, e.z, 0xffd27a, 12); }
@@ -384,15 +387,10 @@ function interact(it) {
   if (it.kind === 'heart') { takeHeart(G.W); for (const m of R.questEvent(G.save, { type: 'heartstone' })) UI.msg(m, 'b'); sfx('quest'); UI.banner('The Heartstone', R.questState(G.save, 'lumen') === 'ready' ? 'Bring it to Warden Ossia' : 'Its light pushes back the dark'); gainXp(60); persist(); return; }
   if (it.kind === 'exit') { if (Tut.canClimb(G.save)) climbOut(); else G.leave(); return; }
   if (it.kind === 'mouth') { persist(); UI.banner('Back into the ruin', ''); setTimeout(() => { const u = new URL(location.href); u.searchParams.delete('world'); u.searchParams.delete('poi'); location.replace(u.pathname + u.search); }, 400); return; }
+  if (it.kind === 'shrine' && AQ.topics(G.save, 'shrine').length) { talkTo('shrine'); return; }
   if (it.kind === 'shrine') { const S = G.stats; P.hp = Math.min(S.hp, P.hp + S.hp * .25); P.mp = Math.min(S.mp, P.mp + S.mp * .25); UI.banner('Ember hush', 'A little light returns to you'); sfx('heal'); return; }
-  if (it.kind === 'inn' || it.kind === 'villager') {
-    const f = Life.FOLK.find(x => x.id === (it.kind === 'inn' ? 'odran' : it.id)) || Life.FOLK[0], hour = G.vale ? G.vale.hour : 12, day = Math.floor((G.weather ? G.weather.hourTotal : 0) / 24);
-    const fame = Life.fameOf(G.save), hi = Life.greeting(f, { race: H.race, fame, hour, day }), talk = Life.gossip(G.save, { day, id: f.id }), lead = it.kind === 'inn' ? 'Warm stew and a clean bench. The Pale Hart keeps a fire for anyone who climbed out of that ruin.' : '';
-    const L = G.folkLife && G.folkLife.find(x => x.f.id === f.id); if (L) { L.talkT = 4; L.yaw = Math.atan2(P.x - L.x, P.z - L.z); }
-    document.exitPointerLock && document.exitPointerLock();
-    UI.notice(f.n + ' · ' + f.role, '<p><i>' + esc(hi) + '</i></p>' + (lead ? '<p><i>' + lead + '</i></p>' : '') + '<p>“' + esc(talk[0]) + '”</p><p style="font-size:13px">Fame in Ashwick: ' + Life.fameTier(fame) + '. Progress is saved on this device only.</p>');
-    return;
-  }
+  if (it.kind === 'inn' || it.kind === 'villager') { talkTo(it.kind === 'inn' ? 'odran' : it.id, it.kind === 'inn'); return; }
+  if (it.kind === 'petal') { G.vale && G.petals && G.petals[it.i] && (G.petals[it.i].visible = false); for (const m of AQ.event(G.save, { type: 'petal', i: it.i })) UI.msg(m, 'b'); sfx('quest'); persist(); return; }
   if (it.kind === 'waystone') {
     document.exitPointerLock && document.exitPointerLock();
     const sites = [{ id: 'here', n: 'Dawnmere Waystone (here)' }, { id: 'crossroads', n: 'Ember Crossroads' }];
@@ -401,6 +399,71 @@ function interact(it) {
     return;
   }
 }
+// ---------- Ashwick dialogue (Oblivion-style): camera frames the speaker, topics + choices, consequences saved locally
+function talkCtx() { return { hour: G.vale ? G.vale.hour : 12, day: Math.floor((G.weather ? G.weather.hourTotal : 0) / 24) }; }
+function talkTo(fid, atInn) {
+  const P = G.player, H = G.save.hero, shrine = fid === 'shrine', f = shrine ? null : (Life.FOLK.find(x => x.id === fid) || Life.FOLK[0]);
+  const L = f && G.folkLife && G.folkLife.find(x => x.f.id === f.id);
+  if (L) { L.talkT = 1e9; L.yaw = Math.atan2(P.x - L.x, P.z - L.z); P.yaw = Math.atan2(L.x - P.x, L.z - P.z); }
+  G.dialog = { fid, L, f }; document.exitPointerLock && document.exitPointerLock(); inp.f = inp.r = 0;
+  const { hour, day } = talkCtx(), fame = Life.fameOf(G.save);
+  let line = shrine ? 'A low ember glows in a stone bowl. The road is quiet.' : AQ.relNote(G.save, fid) + Life.greeting(f, { race: H.race, fame, hour, day }) + (atInn ? ' Warm stew and a clean bench. The Pale Hart keeps a fire for anyone who climbed out of that ruin.' : '');
+  const name = shrine ? 'Wayside Shrine of the Ember' : f.n, tierN = { stranger: 'you are a stranger here', known: 'they know your name', hero: 'Ashwick calls you a hero' }[Life.fameTier(fame)], role = shrine ? '' : f.role + ' · ' + tierN;
+  const show = (text, choiceFor) => {
+    let items;
+    if (choiceFor) { const o = AQ.open(G.save, fid, choiceFor); text = text || o.line; items = o.choices.map(c => ({ id: 'c:' + choiceFor + ':' + c.id, label: c.label, kind: 'c', dis: c.dis, why: c.why })); }
+    else { items = AQ.topics(G.save, fid).map(t => ({ id: 'q:' + t.id, label: t.label, kind: 'q' })); if (!shrine) items.push({ id: 'rumors', label: 'Rumors', kind: 't' }); if (shrine) items.push({ id: 'rest', label: 'Rest by the ember', kind: 't' }); items.push({ id: 'bye', label: 'Goodbye', kind: 'bye' }); }
+    UI.dialog({ name, role, line: text, items, onPick });
+  };
+  const onPick = id => {
+    sfx('click');
+    if (id === 'bye') return endTalk();
+    if (id === 'rest') { const S = G.stats; P.hp = Math.min(S.hp, P.hp + S.hp * .25); P.mp = Math.min(S.mp, P.mp + S.mp * .25); sfx('heal'); endTalk(); UI.banner('Ember hush', 'A little light returns to you'); return; }
+    if (id === 'rumors') { const all = AQ.questGossip(G.save).concat(Life.gossip(G.save, { day, id: fid })); G.rumorI = ((G.rumorI || 0) + 1) % all.length; return show('\u201c' + all[G.rumorI] + '\u201d'); }
+    if (id.startsWith('q:')) return show('', id.slice(2));
+    if (id.startsWith('c:')) {
+      const [, qid, cid] = id.split(':'), r = AQ.pick(G.save, fid, qid, cid), Q = AQ.QUESTS[qid];
+      if (r.gold > 0) UI.msg(`+${r.gold} gold`, 'g'); if (r.gold < 0) UI.msg(`${r.gold} gold`);
+      for (const [it, q] of r.items) UI.msg(`Received ${R.ITEMS[it].n}${q > 1 ? ' ×' + q : ''}.`, 'g');
+      if (r.started) { UI.banner(Q.n, 'Quest started · added to your journal'); sfx('quest'); }
+      if (r.done) { UI.banner(Q.n, 'Quest complete'); sfx('quest'); }
+      if (r.xp) gainXp(r.xp);
+      if (r.lore) UI.msg('Lore added to your journal: Odran\u2019s letter.', 'b');
+      if (qid === 'bloom' && r.started) syncPetals();
+      persist(); return show(r.line);
+    }
+  };
+  show(line);
+}
+G.talkTo = (fid, inn) => talkTo(fid, inn);
+function endTalk() {
+  const D = G.dialog; G.dialog = null; UI.endDialog(); if (D && D.L) D.L.talkT = 1.2;
+  if (G.dlgCam) { camPos.copy(G.dlgCam); G.dlgCam = null; }
+}
+function syncPetals() {
+  if (!G.vale) return;
+  if (!G.petals) {
+    G.petals = AQ.PETALS.map((p, i) => {
+      const g = new THREE.Group(), stem = new THREE.Mesh(new THREE.CylinderGeometry(.02, .03, .5, 4), new THREE.MeshLambertMaterial({ color: 0x3f6a2a }));
+      stem.position.y = .25; g.add(stem);
+      const pm = new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: .92, side: THREE.DoubleSide });
+      for (let k = 0; k < 5; k++) { const pe = new THREE.Mesh(new THREE.CircleGeometry(.13, 6), pm); pe.position.set(Math.sin(k * 1.256) * .1, .52, Math.cos(k * 1.256) * .1); pe.rotation.set(-1.1, k * 1.256, 0); g.add(pe); }
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: .45 })); glow.position.y = .54; g.add(glow);
+      g.position.set(p.x, G.vale.heightAt(p.x, p.z), p.z); scene.add(g);
+      G.vale.interact.push({ kind: 'petal', i, x: p.x, z: p.z, r: 2.4, verb: 'Pick', label: 'moonpetal', when: () => AQ.petalOpen(G.save, i) });
+      return g;
+    });
+  }
+  G.petals.forEach((g, i) => { g.visible = AQ.petalOpen(G.save, i); });
+}
+G.ashJournal = () => {
+  const J = AQ.journal(G.save); if (!J.length && G.realm !== 'world') return '';
+  const row = q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.s === 'done' ? '✓' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· Ashwick · ${esc(q.giver)} · ${q.s === 'done' ? 'completed' : 'active'}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div></div>`;
+  const act = J.filter(q => q.s !== 'done'), done = J.filter(q => q.s === 'done');
+  const lore = G.save.ashwick && G.save.ashwick.letter && /read|told|lied/.test(G.save.ashwick.letter.c || '') ? '<div class="q"><h3>📜 Odran\u2019s letter</h3><div style="font-size:14px;font-style:italic">Ilse. Twelve winters since you went down into Vael Ithren with your lumen-lamps and your songs. If any of the lumenwrights remember the way up, I keep a fire lit. Your brother, Odran.</div></div>' : '';
+  return `<h4>Active</h4>${act.length ? act.map(row).join('') : '<p style="font-size:14px"><i>No active Ashwick tasks. Talk to the townsfolk; topics marked with a gold bar are quests.</i></p>'}${done.length ? '<h4>Completed</h4>' + done.map(row).join('') : ''}${lore}<h4>The Ember Crossroads</h4>`;
+};
+G.questMarks = () => AQ.markers(G.save).map(m => { if (m.npc) { const L = (G.folkLife || []).find(x => x.f.id === m.npc); if (!L) return null; return { x: L.x, z: L.z, q: m.q, label: AQ.QUESTS[m.q].n }; } return { x: m.x, z: m.z, q: m.q, label: AQ.QUESTS[m.q].n }; }).filter(Boolean);
 function valeFade() { let e = document.getElementById('valeFade'); if (!e) { e = document.createElement('div'); e.id = 'valeFade'; document.body.appendChild(e); } return e; }
 function climbOut() { enterVale({ reveal: true }); }
 function useWaystone(id) {
@@ -441,9 +504,10 @@ async function enterVale({ reveal = true, hour } = {}) {
     if (ring > 1 && live >= 6 && !(data.enemies[0] && data.enemies[0].home === 'camp')) return;
     for (let i = 0; i < data.enemies.length; i++) {
       const d = data.enemies[i], key = k + ':' + i; if (G.worldSlain.has(key)) continue;
+      if (d.home === 'camp' && (G.save.world.campCleared || (AQ.stateOf(G.save, 'watch') || {}).c === 'scout' && AQ.stateOf(G.save, 'watch').s === 'done' && i % 2)) continue;   // cleared camps stay clear; the posted watch thins them
       if (live + i >= 8 && d.home !== 'camp') break;
       const e = new Enemy(G, { k: d.k, x: d.x / MAP.TILE, z: d.z / MAP.TILE }, R.enemyStats(d.k, G.save.hero.lvl));
-      e.x = d.x; e.z = d.z; e.y = d.y || vale.heightAt(d.x, d.z); e.state = 'idle'; e.chunkKey = k; e.spawnKey = key; G.enemies.push(e);
+      e.x = d.x; e.z = d.z; e.y = d.y || vale.heightAt(d.x, d.z); e.state = 'idle'; e.chunkKey = k; e.spawnKey = key; e.home = d.home; G.enemies.push(e);
     }
   };
   vale._onChunkUnload = k => { for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; if (e.chunkKey === k) { e.dispose(); G.enemies.splice(i, 1); } } };
@@ -458,6 +522,7 @@ async function enterVale({ reveal = true, hour } = {}) {
   }
   const town = DW.POIS.find(p => p.id === 'ashwick'), innP = DW.POIS.find(p => p.id === 'inn'), campP = DW.POIS.find(p => p.id === 'camp');
   const torches = [[-12, 12], [14, 12], [14, -14], [-12, -14], [0, 22]].map(([dx, dz]) => ({ x: town.x + dx, z: town.z + dz })).concat([{ x: innP.x + 5, z: innP.z + 5 }, { x: campP.x + 6, z: campP.z + 4 }]);
+  G.petals = null; syncPetals();
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
   if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
   persist();
@@ -556,6 +621,8 @@ function updateCamera(dt) {
   ok = Math.max(.12, ok); const tgt = pivot.clone().lerp(want, ok); if (!G.camInit) { camPos.copy(tgt); G.camInit = true; } camPos.lerp(tgt, Math.min(1, dt * (ok < .99 ? 18 : 10)));
   camera.position.copy(camPos); if (G.shake > 0) { camera.position.x += (Math.random() - .5) * G.shake; camera.position.y += (Math.random() - .5) * G.shake; G.shake = Math.max(0, G.shake - dt * 1.4); }
   camLook.set(pivot.x + fx * 2 - sx * .3, pivot.y + (G.mode === 'create' ? 0 : .1) - Math.sin(pitch) * .6, pivot.z + fz * 2 - sz * .3); if (G.mode === 'create') { const off = innerWidth > innerHeight ? 1 : 0; camLook.set(P.x - fz * off, innerWidth > innerHeight ? 1.05 : -.15, P.z + fx * off); }
+  if (G.dialog && G.realm === 'world') { const L = G.dialog.L, tx = L ? L.x : P.x + Math.sin(P.yaw) * 3, tz = L ? L.z : P.z + Math.cos(P.yaw) * 3, ty = (L ? G.vale.heightAt(L.x, L.z) : (P.y || 0)) + (L ? 1.55 : .9), dx = P.x - tx, dz = P.z - tz, dd = Math.hypot(dx, dz) || 1, ux = dx / dd, uz = dz / dd, back = portrait ? 1.9 : 1.4;
+    const want2 = new THREE.Vector3(P.x + ux * back - uz * .62, (P.y || 0) + 1.78, P.z + uz * back + ux * .62); if (!G.dlgCam) G.dlgCam = camPos.clone(); G.dlgCam.lerp(want2, Math.min(1, dt * 3.5)); camera.position.copy(G.dlgCam); camLook.set(tx - ux * .1, ty + (portrait ? -.18 : 0), tz); }
   camera.lookAt(camLook); fill.position.set(camPos.x * .4 + P.x * .6, 2.8, camPos.z * .4 + P.z * .6);
   if (portrait && G.mode !== 'create') { const pull = G.revealT > 0 ? Math.min(1, (5.5 - G.revealT) / 3.5) : 1; camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .16 * pull, innerWidth, innerHeight); } else camera.clearViewOffset();
 }
@@ -596,6 +663,7 @@ function updateHud(dt) {
   for (const e of G.enemies) if (e.alive && e.aggro && Math.hypot(e.x - P.x, e.z - P.z) < 22) marks.push({ b: Math.atan2(e.x - P.x, -(e.z - P.z)), cls: 'en' });
   if (G.realm !== 'world' && (R.questState(G.save, 'lumen') === 'ready' || R.questState(G.save, 'tithe') === 'ready')) marks.push({ b: Math.atan2(wx(MAP.EXIT.x) - P.x, -(wx(MAP.EXIT.z) - P.z)), cls: 'mk q2' });
   if (G.realm === 'world') { for (const p2 of DW.POIS) { if (p2.id === 'inn' || p2.id === 'mirror') continue; if (p2.id !== 'mouth' && !G.save.world.discovered[p2.id]) continue; marks.push({ b: Math.atan2(p2.x - P.x, -(p2.z - P.z)), cls: 'mk ' + (p2.mark || '') }); } }
+  if (G.realm === 'world' && G.questMarks) for (const m of G.questMarks()) marks.push({ b: Math.atan2(m.x - P.x, -(m.z - P.z)), cls: 'mk qst' });
   UI.compass(heading, marks);
   if (G.realm === 'world') {
     const found = DW.discoverPoi(P.x, P.z, G.save.world.discovered);

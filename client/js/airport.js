@@ -58,7 +58,11 @@ function glowTex() { const cv = document.createElement('canvas'); cv.width = cv.
 function numTex(txt) { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 160; const g = cv.getContext('2d'); g.fillStyle = '#f2f2ee'; g.font = '900 150px "Arial Black",Impact,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 128, 86, 240); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 // flat airfield surfaces draw AFTER the city ground overlay (transparent, no depth write) in a fixed layer order:
 // no z-fighting at any distance, and still depth-tested against planes/buildings.
-const flat = (m, o) => { m.material.transparent = true; m.material.depthWrite = false; m.renderOrder = 10 + o; return m; };
+// The layers sit just above the ground overlay (renderOrder -1) and BELOW every other transparent pass (>= 0): with
+// renderOrder 10+ they drew after the AMM pool rails/swirls/gold cores (renderOrder 0-4, no depth write), so wherever the
+// tarmac was behind a pool on screen it painted straight over it, changing with every camera move.
+const flatOrder = o => -1 + (10 + o) / 1000;
+const flat = (m, o) => { m.material.transparent = true; m.material.depthWrite = false; m.renderOrder = flatOrder(o); return m; };
 function strip(x0, z0, x1, z1, w, tex, rep, y = .05) {   // textured road/taxi strip from (x0,z0) to (x1,z1), texture v along the strip
   const L = Math.hypot(x1 - x0, z1 - z0), g = new THREE.PlaneGeometry(w, L).rotateX(-Math.PI / 2); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) * L / rep);
   g.rotateY(Math.atan2(x1 - x0, z1 - z0)); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2); const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, roughness: .9 })); m.receiveShadow = true; return flat(m, Math.round(y * 100));

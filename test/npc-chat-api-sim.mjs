@@ -8,7 +8,7 @@ import {createServer} from 'node:net';
 import {once} from 'node:events';
 const temp=mkdtempSync(join(tmpdir(),'npc-chat-'));
 const socket=createServer().listen(0,'127.0.0.1');await once(socket,'listening');const port=socket.address().port;await new Promise(ok=>socket.close(ok));
-const base='http://127.0.0.1:'+port;const env={...process.env,PORT:String(port),DATA_DIR:temp,DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',LAUNCHPAD_LIVE:'0',LOGOS:'0'};delete env.ANTHROPIC_API_KEY;delete env.GEMINI_API_KEY;delete env.NPC_CHAT_PROVIDER;delete env.NPC_CHAT_MODEL;delete env.NPC_CHAT_DAILY_CAP;
+const base='http://127.0.0.1:'+port;const env={...process.env,PORT:String(port),DATA_DIR:temp,DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',LAUNCHPAD_LIVE:'0',LOGOS:'0'};delete env.ANTHROPIC_API_KEY;delete env.GEMINI_API_KEY;delete env.GeminiAPI;delete env.NPC_CHAT_PROVIDER;delete env.NPC_CHAT_MODEL;delete env.NPC_CHAT_DAILY_CAP;
 const child=spawn(process.execPath,['server/server.js'],{env,stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);
 const post=(o,h={})=>fetch(base+'/api/npcs/chat',{method:'POST',headers:{'content-type':'application/json','fly-client-ip':'10.0.0.1',...h},body:JSON.stringify(o)});
 try{

@@ -1,0 +1,31 @@
+@font-face{font-family:Barlow;src:url(../fonts/barlow/Barlow-600.woff2) format("woff2");font-weight:600;font-display:swap}
+:root{color-scheme:dark;font:600 16px Barlow,system-ui,sans-serif;color:#eff3ff;background:#080b13}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));border-bottom:1px solid #26354a;background:#101725}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(17px,3.2vw,26px)}
+h2{font-size:18px}
+h3{overflow-wrap:anywhere}
+a,button,select{font:inherit;color:inherit;min-height:44px;border:1px solid #405472;border-radius:8px;background:#182437;padding:8px 11px}
+a{display:inline-grid;place-items:center;text-decoration:none;text-align:center;font-size:14px;flex-shrink:0}
+a:hover,button:hover,select:hover{border-color:#abd7ff}
+button{cursor:pointer}
+[hidden]{display:none!important}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(255px,316px)}
+#viewport{position:relative;overflow:hidden;min-height:390px;background:radial-gradient(ellipse at center,#142039,#050811 75%)}
+#viewport canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#flightStatus,#mapControls{position:absolute;z-index:1;left:12px}
+#flightStatus{top:12px;max-width:calc(100% - 24px);padding:7px 10px;border-radius:7px;background:#111a29;color:#d9e5f5}
+#mapControls{bottom:12px;display:flex;gap:6px}
+#mapControls button{min-width:44px}
+aside{border-left:1px solid #26354a;padding:16px;display:grid;align-content:start;gap:10px;background:#101725;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+#districts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#districts button{border-left:3px solid var(--district);font-size:14px;text-align:left}
+#districts button[aria-pressed=true]{background:#2c3e59;outline:1px solid var(--district)}
+select{width:100%;min-width:0}
+#directoryStatus,#poolLegend{color:#bac9dd;font-size:14px}
+dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:10px 0 0;font-size:14px}
+dt{color:#bac9dd}
+dd{margin:0;text-align:right}
+@media(max-width:720px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(300px,55dvh) auto}#viewport{min-height:0}aside{border-left:0;border-top:1px solid #26354a}}

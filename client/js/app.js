@@ -85,14 +85,18 @@ function showExperienceTransition(theme, icon, title, subtitle) {
 }
 // Back/forward cache: coming back from the arena must not leave the full-screen boarding overlay or a disabled travel card up.
 addEventListener('pageshow',e=>{if(!e.persisted)return;document.getElementById('bcExperienceTransition')?.remove();const i=document.getElementById('info');if(i&&window.__infoU&&window.__infoU.kind==='experience')i.style.display='none'});
+function launchCb1(destination) {
+ if(tlOn()||window.__boat?.active||!window.__citySpace?.launch?.({destination}))throw new Error('CB1 is not ready for departure');
+ try{sessionStorage.removeItem('bc_ret')}catch(_){}
+ return { inCity: true };
+}
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
-  ...(Q.get('space') !== '0' ? { 'orbital-flight': async () => {
-   // in-City flight (js/city-space.mjs): same scene, no page change, so no return snapshot is kept
-   try{sessionStorage.removeItem('bc_ret')}catch(_){}
-   if(!window.__citySpace?.launch?.({from:'terminal'}))throw new Error('CB1 is not ready yet');
-   return { inCity: true };
-  } } : {}),
+  ...(Q.get('space') !== '0' ? {
+   'orbital-flight': () => launchCb1('iss'),
+   'cb1-free-flight': () => launchCb1('free-flight'),
+   ...(Q.get('memes') !== '0' ? { 'memes-planet': () => launchCb1('memes-planet') } : {})
+  } : {}),
   zombies: async ({ returnTo }) => {
    await showExperienceTransition('flight','🚁','BURN CITY INTERNATIONAL','Proceeding to the flight staging pad…');
    location.href = 'arena/flight-lobby.html?from=' + encodeURIComponent(returnTo);
@@ -1430,11 +1434,15 @@ if(u.kind==='experience'){
  homefront.style.cssText='display:block;width:100%;min-height:44px;margin:8px 0;padding:11px 14px;border-radius:10px;border:1px solid #e99a52;background:#28170d;color:#ffe0c4;font:700 14px system-ui;cursor:pointer';
  homefront.onclick=e=>{e.stopPropagation();launchExperience('homefront')};
  const orbital=[];
- if(u.experienceId==='zombies' && EXPERIENCE_REGISTRY.get('orbital-flight')?.available){
+ if(u.experienceId==='zombies')for(const [id,label] of [
+  ['cb1-free-flight','Pilot CB1 · free flight'],
+  ['orbital-flight','Fly CB1 to the ISS'],
+  ['memes-planet','Fly CB1 to the Meme Planet']
+ ]){
+  if(!EXPERIENCE_REGISTRY.get(id)?.available)continue;
   const spaceButton=document.createElement('button');
-  spaceButton.type='button';spaceButton.textContent='🚀 Fly CB1 to the ISS';
-  spaceButton.style.cssText=enter.style.cssText;
-  spaceButton.onclick=e=>{e.stopPropagation();launchExperience('orbital-flight')};
+  spaceButton.type='button';spaceButton.textContent=label;spaceButton.style.cssText=enter.style.cssText;
+  spaceButton.onclick=e=>{e.stopPropagation();launchExperience(id)};
   orbital.push(spaceButton);
  }
  const cancel=document.createElement('button'); cancel.type='button'; cancel.textContent='Stay in BURN City'; cancel.style.cssText='display:block;width:100%;min-height:44px;padding:10px;border-radius:10px;border:1px solid #ffffff35;background:#ffffff0a;color:#fff;font:600 13px system-ui;cursor:pointer'; cancel.onclick=()=>{panel.style.display='none'};
@@ -2040,6 +2048,12 @@ if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get(
 const ex=document.createElement('button');ex.id='vExit';ex.textContent='✕ Exit';ex.setAttribute('aria-label','Exit view / view menu');(document.getElementById('btns')||document.body).prepend(ex);   // in the toolbar flow so it can never sit on top of 🏠 Estates / Play (was fixed + centred)
 const hint=document.createElement('div');hint.id='vHint';document.body.appendChild(hint);
 const mn=document.createElement('div');mn.id='vMenu';mn.innerHTML='<div><b>Paused · choose view</b><button data-v="orbit">1 ◎ Orbit</button><button data-v="fly">2 ✈ Fly</button><button data-v="tour">3 ▶ Tour</button><button data-v="explore">🚶 Explore</button><button data-v="resume">4 ↩ Resume</button></div>';document.body.appendChild(mn);
+for(const [id,label] of [['cb1-free-flight','Pilot CB1'],['memes-planet','Fly to the Meme Planet']]){
+ if(!EXPERIENCE_REGISTRY.get(id)?.available)continue;
+ const spaceButton=document.createElement('button');spaceButton.type='button';
+ spaceButton.dataset.v=id;spaceButton.textContent=label;
+ mn.querySelector('[data-v="resume"]').before(spaceButton);
+}
 // Movement & Games hub (movement-games-menu.js): city toasts + "take me there" (Explore at a known world spot, facing `face`). Refuses during the Wilds travel lock, in a boat or the tower.
 window.__bcToast=(text,col,opts)=>notifyLane({text:String(text),color:col||'#3cf3ff',...(opts||{})});
 window.__walkTo=(x,z,face)=>{if(tlOn()||window.__estatesIslandLive?.active||window.__burnTowerOpen||(window.__boat&&window.__boat.active)||!isFinite(x)||!isFinite(z))return false;if(mode!=='explore')setMode('explore');if(mode!=='explore')return false;P.pos.set(x,groundAt(x,z,99),z);P.vel.set(0,0,0);P.spawned=1;if(face&&isFinite(face.x)&&isFinite(face.z)){yp.yaw=Math.atan2(face.x-x,-(face.z-z));avatar.rotation.y=yp.yaw}return true};
@@ -2053,6 +2067,10 @@ function go(v){hide();if(window.__estatesIslandLive?.active&&v!=='resume')return
  if(v==='explore'&&mode==='explore')v='resume';   // already walking: Explore just closes the menu (setMode would reset the jetpack/web + pitch)
  if(v==='resume'){if(!MOBILE&&mode==='fly')R.domElement.requestPointerLock?.();return}
  if(v==='tour'){$('tour').click();return}
+ if(v==='memes-planet'||v==='cb1-free-flight'){
+  void EXPERIENCE_REGISTRY.enter(v).then(result=>{if(!result.ok)window.__bcToast('CB1 is not ready for departure','#ff7755')});
+  return;
+ }
  
  const p0=C.position.clone(),q0=C.quaternion.clone();setMode(v);
  if(v==='orbit'&&(from==='explore'||from==='fly')){const tgt=orbit.target.clone(),dir=p0.clone().sub(tgt).setY(0);if(dir.lengthSq()<1)dir.set(0,0,1);

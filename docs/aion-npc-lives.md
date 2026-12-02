@@ -55,3 +55,11 @@ Developer inspection: `window.__npcLife.stats()`, `.records`, `.navigation().sta
 - `npm run test:citizens`: personality divergence, feedback-driven choices, reload persistence/deduplication, bounded/malformed memory, water/obstacles/corner clearance, dynamic replanning and a 40-actor integrated simulation.
 - `npm run test:traffic`: road safety and independently routed NPC yielding.
 - `npm run test:npc-walk`: existing character motion and bar animation compatibility.
+
+## NPC suggestions for coding assistants
+
+Settings → **NPC ideas · coding feedback** opens an evidence-backed queue. An NPC can propose clearer navigation after repeated failed trips, a quieter routine after witnessed danger, activity variety after repeated visits, or a meeting place for a known NPC friend. Proposals include the NPC identity, retained observations, relevant source files and acceptance checks. Empty histories produce no invented requests.
+
+**Copy for coding AI**, Markdown download and JSON download work with any coding assistant that accepts text/files. Developer automation can read `window.__npcLife.suggestions()` (schema `burn-city-npc-suggestions/1`) or `.exportSuggestions()` (Markdown). This is a portable handoff, not an automatic connection to an unspecified coding service. No messages are sent, repository issues opened, code executed, or permissions granted by NPC feedback. The user or coding agent reviews the report and authorizes any follow-up code changes through the normal workflow.
+
+The report is generated on demand, capped at 60 suggestions (API cap 100), with stable request IDs. It uses this device's existing bounded memory and excludes the local-player relationship from social requests. Suggestions are templated interpretations of observed outcomes, not claims that NPCs possess human desires or an independently trained language model.

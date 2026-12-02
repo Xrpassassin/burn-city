@@ -1,5 +1,6 @@
 // Shared City NPC registry. Persistent learning is local to this browser's world.
 import { npcProfile, createNpcMind, learnNpc, saveNpcMind, npcRecall, LIFE_LIMITS } from './npc-life-core.mjs';
+import { npcSuggestionReport, npcSuggestionMarkdown } from './npc-suggestions.mjs';
 import { createNpcNavigation } from './npc-navigation.mjs';
 const records = new Map();
 const KEY = 'burn-city:aion:lives:v1';
@@ -58,5 +59,5 @@ export function walkNpc(actor,target,dt,speed=1.3,now=performance.now()) {
 if(typeof window!=='undefined') {
   window.addEventListener('pagehide',flushNpcLives);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flushNpcLives();});
-  window.__npcLife={records,navigation:cityNpcNavigation,flush:flushNpcLives,stats:()=>({registered:records.size,persistent:saved.size,roles:[...new Set([...records.values()].map(m=>m.profile.role))],navigation:navigation?.stats})};
+  window.__npcLife={records,suggestions:()=>npcSuggestionReport(records.values()),exportSuggestions:()=>npcSuggestionMarkdown(npcSuggestionReport(records.values())),navigation:cityNpcNavigation,flush:flushNpcLives,stats:()=>({registered:records.size,persistent:saved.size,roles:[...new Set([...records.values()].map(m=>m.profile.role))],navigation:navigation?.stats})};
 }

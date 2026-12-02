@@ -1,3 +1,4 @@
+import { mountNpcSuggestions } from './npc-suggestions-ui.mjs';
 import { npcLife } from './npc-life.mjs';
 import {mountEstatePurchase} from './estate-purchase-ui.mjs';
 import {installNotifyLane} from './notify-lane.mjs';
@@ -1956,6 +1957,7 @@ function updTL(dt){if(RP)RP.update(dt)}
 function packFor(){const m=avatar.userData.avatarSkin?.model;for(const o of avatar.userData.pack||[])o.visible=o.userData.hideFor!==m&&!avatar.userData.nftCharacter}   // an NFT look hides the avatar's own attachments
 // Settings > Player model (cosmetic, this device; client/js/player-model-choice.mjs, swaps the body in place)
 {const el=$('playerModel');if(el){el.innerHTML=PLAYER_MODELS.map(m=>`<option value="${m.id}">${m.label}</option>`).join('');el.value=avatar.userData.avatarSkin?.model||DEFAULT_PLAYER_MODEL;el.onchange=e=>{savePlayerModel(e.target.value);setWalkerModel(avatar,e.target.value);packFor();dispatchEvent(new Event('bc-player-model'))}}packFor()}
+mountNpcSuggestions($('npcSuggestionsOpen'),()=>window.__npcLife.records.values());
 $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='auto'?`auto → ${TIER}`:'';
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);

@@ -179,6 +179,16 @@ export function loadCritters() {
   }))).then(arr => { const o = {}; for (const x of arr) o[x.k] = x; return o; });
 }
 
+// Dawnmere wildlife threats (Quaternius Ultimate Animated Animals, CC0): merged into the critter pack on first vale entry
+export function loadWildThreats(pack) {
+  const L = new GLTFLoader();
+  return Promise.all(['wolf', 'boar'].map(k => pack[k] ? null : L.loadAsync(MD + 'dawnmere/wild_' + k + '.glb').then(g => {
+    g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    const clips = {}; for (const c of g.animations) clips[c.name.split('|').pop()] = c; pack[k] = { k, g, clips };
+  }))).then(() => pack);
+}
+const CRIT_ALIAS = { Run: 'Gallop', Walk: 'Jump', Attack: 'Jump' };
+const CRIT_SIZE = { spider: 2, rat: 1.2, wolf: 1.55, boar: 1.25 };
 const CRIT_CLIP = { Idle: 'Idle', Walking_A: 'Walk', Running_A: 'Run', Walking_B: 'Walk', Hit_A: 'Idle', Hit_B: 'Idle', Death_A: 'Death', Death_B: 'Death', Attack: 'Attack', Jump: 'Jump' };
 export class Critter {
   constructor(pack, kind) {
@@ -187,15 +197,16 @@ export class Critter {
     this.model.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); this.mats.push(o.material); o.material.userData.e0 = o.material.emissive ? o.material.emissive.clone() : new THREE.Color(0); o.material.userData.ei0 = o.material.emissiveIntensity || 0; } });
     // pack scenes are off-origin and Idle is offset from the bind pose; scale, play Idle, then centre on the root
     this.model.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(this.model), sz = box.getSize(V());
-    const want = kind === 'spider' ? 2 : 1.2; const s = want / Math.max(sz.x, sz.z, sz.y); this.model.scale.setScalar(s);
+    const want = CRIT_SIZE[kind] || 1.2; const s = want / Math.max(sz.x, sz.z, sz.y); this.model.scale.setScalar(s);
     this.play('Idle'); this.mixer.update(0);
     this.model.updateMatrixWorld(true); const b2 = new THREE.Box3().setFromObject(this.model), c = b2.getCenter(V());
     this.model.position.x -= c.x; this.model.position.z -= c.z; this.model.position.y -= b2.min.y;
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35, depthWrite: false }));
-    blob.scale.setScalar(kind === 'spider' ? 1.8 : .9); this.root.add(blob); this.blob = blob;
+    blob.scale.setScalar(kind === 'spider' ? 1.8 : kind === 'wolf' || kind === 'boar' ? 1.3 : .9); this.root.add(blob); this.blob = blob;
   }
   action(name) {
-    const id = CRIT_CLIP[name] || name; const c = this.clips[id] || this.clips.Idle; if (!c) return null;
+    const id0 = CRIT_CLIP[name] || name, id = this.clips[id0] ? id0 : this.clips[CRIT_ALIAS[id0]] ? CRIT_ALIAS[id0] : id0; const c = this.clips[id] || this.clips.Idle; if (!c) return null;
+    if (id0 === 'Death' && !this.clips.Death) this.model.rotation.z = 1.4;   // no death clip: tip over
     const key = id; if (!this.actions[key]) this.actions[key] = this.mixer.clipAction(c); return this.actions[key];
   }
   play(name, { fade = .15, once = false, speed = 1, force = false } = {}) {

@@ -14,18 +14,20 @@ const ATK = {
   boss: [{ clip: '2H_Melee_Attack_Chop', wind: .62, hit: .78, end: 1.55, reach: 3.1, arc: .55, m: 1.15, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .5, hit: .64, end: 1.4, reach: 3.2, arc: 1.3, m: .85, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .55, hit: .78, end: 1.6, reach: 3.4, arc: 3.2, m: 1.05, n: 'spin' }],
   spider: [{ clip: 'Attack', wind: .28, hit: .42, end: .85, reach: 1.7, arc: 1.4, m: 1 }, { clip: 'Jump', wind: .22, hit: .4, end: .9, reach: 2.1, arc: 2, m: 1.15, n: 'leap' }],
   rat: [{ clip: 'Attack', wind: .2, hit: .32, end: .7, reach: 1.3, arc: 1.6, m: 1 }],
+  wolf: [{ clip: 'Attack', wind: .24, hit: .36, end: .8, reach: 1.9, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .2, hit: .34, end: .78, reach: 2.5, arc: 1, m: 1.2, n: 'lunge' }],
+  boar: [{ clip: 'Attack', wind: .34, hit: .5, end: 1.05, reach: 2, arc: 1.2, m: 1.2, n: 'gore' }],
 };
 export class Enemy {
   constructor(G, def, st) {
     this.G = G; this.k = def.k; this.st = st; this.hp = st.hp; this.max = st.hp; this.poise = st.poise; this.x = MAP.TILE * def.x; this.z = MAP.TILE * def.z; this.y = 0; this.yaw = 0; this.vx = 0; this.vz = 0;
-    this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .8 : def.k === 'spider' ? .55 : def.k === 'rat' ? .32 : .45; this.aggro = false; this.guard = 0;
-    if (def.k === 'spider' || def.k === 'rat') this.a = new Critter(G.critters, def.k);
+    this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .8 : def.k === 'spider' ? .55 : def.k === 'rat' ? .32 : def.k === 'boar' ? .6 : .45; this.aggro = false; this.guard = 0;
+    if (def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar') this.a = new Critter(G.critters, def.k);
     else this.a = makeUndead(G.folk, def.k, G.arsenal);
     if (def.k === 'wraith') { const gl = glow(0x6fd8ff, 2.6, .35); gl.position.y = 1.35; this.a.root.add(gl); this.aura = gl; }
     if (def.k === 'boss') { const gl = glow(0xff4020, 2.8, .4); gl.position.y = 2.2; this.a.root.add(gl); this.aura = gl; }
     this.a.root.position.set(this.x, 0, this.z); this.yaw = Math.atan2(G.player.x - this.x, G.player.z - this.z); G.scene.add(this.a.root);
     if (this.state === 'dormant') { if (def.k === 'boss') this.a.play('2H_Melee_Idle'); else { this.a.play('Skeletons_Awaken_Standing', { once: true }); this.a.mixer.update(.01); const aw = this.a.action('Skeletons_Awaken_Standing'); if (aw) aw.paused = true; } }
-    else this.a.play(def.k === 'wraith' || def.k === 'spider' || def.k === 'rat' ? 'Idle' : 'Idle_Combat');
+    else this.a.play(def.k === 'wraith' || def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar' ? 'Idle' : 'Idle_Combat');
     this.phase = 1; this.nextSummon = 6; this.nextRing = 5; this.blinkCd = 0;
   }
   dist() { const P = this.G.player; return Math.hypot(P.x - this.x, P.z - this.z); }
@@ -64,7 +66,7 @@ export class Enemy {
     // chase / reposition
     if (this.k === 'wraith') return this.wraithThink(dt, d);
     if (this.k === 'archer') return this.archerThink(dt, d);
-    if (this.k === 'spider' || this.k === 'rat') return this.critterThink(dt, d, this.k);
+    if (this.k === 'spider' || this.k === 'rat' || this.k === 'wolf' || this.k === 'boar') return this.critterThink(dt, d, this.k);
     if (this.k === 'boss') { if (this.phase === 2) { this.nextSummon -= dt; this.nextRing -= dt; if (this.nextSummon <= 0 && G.minionCount() < 2) { this.nextSummon = 16; return this.startCast('summon'); } if (this.nextRing <= 0 && d > 2.5) { this.nextRing = 8; return this.startCast('ring'); } } }
     const reach = this.k === 'boss' ? 3 : 1.9;
     if (d < reach && this.cd <= 0) { const opts = ATK[this.k]; let pick = opts[Math.floor(Math.random() * opts.length)]; if (this.k === 'boss') pick = d < 2.6 && Math.random() < .4 ? opts[2] : opts[Math.random() < .55 ? 0 : 1]; return this.startAttack(pick); }
@@ -102,9 +104,9 @@ export class Enemy {
     this.place(dt);
   }
   critterThink(dt, d, kind) {
-    const G = this.G, P = G.player, reach = kind === 'spider' ? 1.8 : 1.2;
+    const G = this.G, P = G.player, reach = kind === 'spider' ? 1.8 : kind === 'wolf' ? 1.7 : kind === 'boar' ? 1.8 : 1.2;
     if (d < reach && this.cd <= 0) return this.startAttack(ATK[kind][Math.random() < .4 && ATK[kind][1] ? 1 : 0]);
-    if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 5 ? 1.15 : 1)); const run = kind === 'rat' ? 'Running_A' : 'Walking_A'; if (this.a.curName !== run && this.a.curName !== 'Walking_A') this.a.play(d > 4 ? run : 'Walking_A'); }
+    if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 5 ? 1.15 : 1)); const run = kind === 'rat' || kind === 'wolf' || kind === 'boar' ? 'Running_A' : 'Walking_A'; if (this.a.curName !== run && this.a.curName !== 'Walking_A') this.a.play(d > 4 ? run : 'Walking_A'); }
     else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle') this.a.play('Idle'); }
     this.place(dt);
   }

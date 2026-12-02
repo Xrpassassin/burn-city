@@ -8,7 +8,7 @@ import { FOLK, fameOf } from './ashwick-life.mjs';
 const poi = id => POIS.find(p => p.id === id);
 // three moonpetals on the south shore of Mirrorwater (dry land just past the waterline)
 export const PETALS = [1.2, 1.62, 2.05].map(a => {
-  for (let k = 1.05; k < 1.5; k += .02) { const x = LAKE.x + Math.cos(a) * LAKE.rx * k, z = LAKE.z + Math.sin(a) * LAKE.rz * k; if (heightAt(x, z) > WATER + .6 && BIOME_NAME[biomeAt(x, z)] !== 'water') return { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }; }
+  for (let k = 1.05; k < 1.5; k += .02) { const x = LAKE.x + Math.cos(a) * LAKE.rx * k, z = LAKE.z + Math.sin(a) * LAKE.rz * k; if (heightAt(x, z) > WATER + .6 && biomeAt(x, z) !== 'water') return { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }; }
   return { x: LAKE.x + Math.cos(a) * LAKE.rx * 1.3, z: LAKE.z + Math.sin(a) * LAKE.rz * 1.3 };
 });
 const NAME = Object.fromEntries(FOLK.map(f => [f.id, f.n]));

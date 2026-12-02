@@ -356,7 +356,7 @@ function nearestInteract() { const P = G.player; const list = (G.realm === 'worl
 function inCombat() { const P = G.player; return !!(P && G.enemies.some(e => e.alive && e.aggro && Math.hypot(e.x - P.x, e.z - P.z) < 22)); }
 function stepSound() {
   if (G.realm !== 'world') return 'step_stone';
-  const P = G.player, b = DW.BIOME_NAME[DW.biomeAt(P.x, P.z)], inn = DW.POIS.find(p => p.id === 'inn');
+  const P = G.player, b = DW.biomeAt(P.x, P.z), inn = DW.POIS.find(p => p.id === 'inn');
   if (Math.hypot(P.x - inn.x, P.z - inn.z) < 6) return 'step_wood';
   if ((P.y || 0) < DW.WATER + .35 || b === 'water' || (b === 'shore' && G.weather && G.weather.wet > .4)) return 'step_water';
   return b === 'road' ? 'step_road' : b === 'hill' ? 'step_stone' : 'step_grass';

@@ -4,9 +4,8 @@
 //   Far away it is ONE baked, untextured draw call; the textured LOD loads only when a camera gets within ~420 m,
 //   and the full model only while docking. 512 px textures everywhere except the near models on desktop.
 // - CB1 is parked on a pad on the airport apron (east of the ATC tower); it loads only when a camera is near.
-// - Board it (E / tap at the pad, or the airport terminal) to fly up into the same sky, dock with the ISS using the
-//   shared flight rules (../space/flight.mjs) and fly back down to the pad. No page change, no extra render pass:
-//   the flight only moves the City camera from a late __preRender hook. Disable everything with ?space=0.
+// - Board CB1 at the pad or airport terminal for manual flight, assisted ISS docking or a planet approach.
+//   Flight uses the City renderer until reaching a destination with its own scene. Disable it with ?space=0.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { advanceFlight, beginFlight, dockingStatus, DOCKING_TOLERANCE } from '../space/flight.mjs';
@@ -431,8 +430,11 @@ function init() {
     }
   }
 
-  let lodTimer = 0; const sunTint = new THREE.Color();
-  (window.__preRender = window.__preRender || []).push(dt => {
+  let lodTimer = 0, lastFrameTime = 0; const sunTint = new THREE.Color();
+  (window.__preRender = window.__preRender || []).push((dt, time) => {
+    // Scripted travel uses elapsed time so low render rates do not stretch the sequence.
+    const travelDelta = Math.min(.25, Math.max(dt, time - lastFrameTime));
+    lastFrameTime = time;
     try {
       if (window.__burnTowerOpen) return;
       if (!fs || fs.stage === 'pilot' || fs.stage === 'pilot-lift') setFrame(issOrbit(Date.now() / 1000));
@@ -460,7 +462,7 @@ function init() {
       beamMat.opacity = .16 * nf; beamMesh.visible = nf > .03; poolMat.opacity = .15 + .3 * nf;
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
-      if (fs) stepFlight(Math.min(dt, .05));
+      if (fs) stepFlight(fs.stage === 'pilot' || fs.stage === 'dock' ? dt : travelDelta);
       if ((lodTimer -= dt) <= 0) {
         lodTimer = .4; const ds = C.position.distanceTo(ship.position), sl = shipLevel(ds, !!fs);
         wantShip(sl); if (sl === 'none' && !fs) wantShip('none');

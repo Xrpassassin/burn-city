@@ -2,6 +2,7 @@
 // speed-limit signs, billboards (BURN, IMM, XRPyro, IMG, RACC), a Main Street of shops that pedestrians walk into,
 // police + fire stations, a power plant and a wind farm outside town.
 // Budget: every repeated thing is one InstancedMesh; every sign/billboard face samples ONE canvas atlas (one material).
+import { npcLife } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -376,7 +377,7 @@ function build() {
   const NSH = L.shops.length ? (tier === 'low' ? 8 : tier === 'high' ? 22 : 14) : 0;
   const shopIM = NSH ? new THREE.InstancedMesh(pedGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x101418 }), NSH) : null;
   const SHIRT = [0xd23b3b, 0x2f6fd8, 0xe8e2d6, 0x2a2a30, 0x3fa66b, 0xe0a030, 0x8a4fd0, 0x1fb5c0, 0xf06292, 0xff7a1a];
-  if (shopIM) { shopIM.frustumCulled = false; grp.add(shopIM); for (let i = 0; i < NSH; i++) { shopIM.setColorAt(i, new THREE.Color(SHIRT[i % SHIRT.length])); shoppers.push({ x: 0, z: 0, state: 'walk', tgt: null, t: 0, ph: i * 1.3, sp: 1.1 + hsh(i, 7) * .5, inside: 0 }); } shopIM.instanceColor.needsUpdate = true; }
+  if (shopIM) { shopIM.frustumCulled = false; grp.add(shopIM); for (let i = 0; i < NSH; i++) { shopIM.setColorAt(i, new THREE.Color(SHIRT[i % SHIRT.length])); shoppers.push({ mind:npcLife('shopper-'+i,{role:'shopper'}), x: 0, z: 0, state: 'walk', tgt: null, t: 0, ph: i * 1.3, sp: 1.1 + hsh(i, 7) * .5, inside: 0 }); } shopIM.instanceColor.needsUpdate = true; }
   const sidewalk = (f, k) => { const sp = L.shops[k ?? ((Math.random() * L.shops.length) | 0)]; const m = Math.max(2, Math.min(sp.len - 2, sp.m + (f - .5) * 44)), p = streetAt(sp.s, m / sp.len), rx = -p.tz * sp.side, rz = p.tx * sp.side; return { x: p.x + rx * 4.3, z: p.z + rz * 4.3 }; };
   shoppers.forEach((sh, i) => { const k = i % Math.max(1, L.shops.length), p = sidewalk(hsh(i, 2), k); sh.x = p.x; sh.z = p.z; sh.home = k; sh.tgt = i % 2 ? sidewalk(hsh(i, 5), k) : { x: L.shops[k].door.x - Math.sin(L.shops[k].yaw) * 2.2, z: L.shops[k].door.z - Math.cos(L.shops[k].yaw) * 2.2 }; if (!(i % 2)) { sh.state = 'toShop'; sh.shop = k; } });
   L.shopperMesh = shopIM; L.spawn = spawn;

@@ -265,6 +265,7 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
     let tot = 0; const w = opts.map(o => { let x = o.move === 'S' ? 1.5 : 1; const out = o.out || o;
       if (out && out.mid) x *= .55 + downtown(Math.hypot(out.mid.x, out.mid.z)); if (out) x /= 1 + 4 * fill(out);
       if (LONG(car) && o.kind === 'conn' && o.move !== 'S') x *= o.R >= 4 ? .45 : 0;   // buses + box trucks turn at corners with room for their swing
+      const memory=car.mind?.places?.get('road:'+out?.id); if(memory)x/=1+Math.min(5,memory.blocked)*.25;
       if (o.in !== lane) x *= .7; if (o.thru) x *= .4; tot += x; return x; });
     if (tot <= 0) return opts.find(o => o.in === lane) || opts[0];
     let x = R() * tot; for (let i = 0; i < w.length; i++) { x -= w[i]; if (x <= 0) return opts[i]; } return opts[0];
@@ -401,6 +402,7 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
       if (fwd > 0 && fwd < 18 && side < 1.7) { gap = Math.min(gap, fwd - car.len / 2 - (u.len || 5) / 2); dv = car.v; }
     }
     if (env.player) { const dx = env.player.x - car.x, dz = env.player.z - car.z, fwd = dx * car.hx + dz * car.hz, side = Math.abs(-dx * car.hz + dz * car.hx); if (fwd > 0 && fwd < 14 && side < 1.7) { gap = Math.min(gap, fwd - car.len / 2 - .8); dv = car.v; } }
+    for(const p of env.pedestriansNear?.(car.x,car.z)||[]) { const dx=p.x-car.x,dz=p.z-car.z,fwd=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx); if(fwd>0&&fwd<14&&side<1.7){gap=Math.min(gap,fwd-car.len/2-.8);dv=car.v;} }
     if (stopAt < 1e8) { const g2 = stopAt + 2.0; if (g2 < gap) { gap = Math.max(.01, g2); dv = car.v; } }
     let acc = idm(car.v, Math.max(.5, v0), gap, dv, { a: T.a, b: 2.6 });
     if (pull && l.kind === 'road') acc = Math.min(acc, -3);

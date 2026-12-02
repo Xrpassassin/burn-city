@@ -73,7 +73,7 @@ for (const w of [0, .35, 1]) for (let i = 0; i < 64; i++) {
 
 // 3. classic path + cost: ?gait=classic keeps the old merged figure / old knee and bob lines; no new materials
 const ev = readFileSync(new URL('./events.js', import.meta.url), 'utf8');
-assert.match(ev, /function spawnPerson\(kind, x, z\) \{ if \(GAIT_ON\) \{/, 'limbs only when gait is on');
+assert.match(ev, /function spawnPerson\(kind, x, z\) \{[\s\S]*?if \(GAIT_ON\) \{/, 'limbs only when gait is on');
 assert.match(ev, /if \(!pgeo\[kind\]\) pgeo\[kind\] = person\(kind\)/, 'classic figure kept');
 assert.match(ev, /new THREE\.Mesh\(L\.g, pmat\)/, 'same shared material (no new program, one draw per person)');
 const nc = readFileSync(new URL('./nftchar.js', import.meta.url), 'utf8');

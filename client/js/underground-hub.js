@@ -8,6 +8,7 @@
 // Textures: Poly Haven (CC0). Models: Sketchfab CC BY (see assets/underground/ATTRIBUTION.md). Everything else is procedural.
 // Perf: one texture set per surface (512 px + no normal maps on low), repeated pieces are InstancedMesh, low tier thins fog,
 // particles, veins, skulls and lights. unload() disposes every geometry/material/texture, the DOM panels and the audio.
+import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { worldUV, canvasTex, glowTex, flame, flicker, crystalMat, veinTex, merge, pointedArch, archFrame, flutedShaft, ASSET, portalMat, tierN, TEST } from './underground-gate.js';
@@ -278,7 +279,7 @@ function npc(id, spot, look, robe) {
   const rm = new THREE.MeshStandardMaterial({ color: robe, roughness: .85 }); const r = new THREE.Mesh(new THREE.CylinderGeometry(.24, .5, 1.05, 12, 1, true), rm); r.position.y = .52; w.add(r);
   const hood = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 8, 0, Math.PI * 2, 0, Math.PI * .62), rm); hood.position.y = 1.62; hood.scale.set(1.1, 1.15, 1.2); w.add(hood);
   const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex('!', '#ffb040'), transparent: true, depthWrite: false, toneMapped: false })); mk.scale.setScalar(.75); mk.position.set(spot.x, Y + 2.55, spot.z); S.root.add(mk);
-  S.npcs.push({ id, g: w, mk, spot }); collider(spot.x, spot.z, .55, 2);
+  S.npcs.push({ id, mind:attachJobNpc('undercroft-'+id,id,id==='warden'?'Warden Ossia':'Cinder-Scribe Varro','undercroft'), g: w, mk, spot }); collider(spot.x, spot.z, .55, 2);
 }
 function particles() {
   const mk = (n, col, size, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); const m = new THREE.PointsMaterial({ color: col, size, map: glowTex(), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true }); const p = new THREE.Points(g, m); p.frustumCulled = false; S.root.add(p); return p; };
@@ -348,7 +349,9 @@ const TALK = {
   scribe: { name: 'Cinder-Scribe Varro', sub: 'Chronicler of the Ossuary', lines: ['The pale builders cut these halls long before the city burned above them. Their lumen stones still answer to the dark.', 'The Ember Stair behind me goes down to Vael Ithren, the drowned-dark ruin of the pale builders. I keep the weekly deeds too; they take patience.'], btn: [['Weekly deeds', () => showBoard('weekly')], ['Take the Ember Stair', () => { closePanel(); S.api.launch('ruin'); }]], quest: 'tithe' },
 };
 function talk(id) {
-  const t = TALK[id]; try { const k = 'bcUgTalked'; const o = JSON.parse(localStorage.getItem(k) || '{}'); o[id] = new Date().toISOString().slice(0, 10); localStorage.setItem(k, JSON.stringify(o)); } catch { }
+  const mind=attachJobNpc('undercroft-'+id,id,TALK[id].name);
+  const greeting=jobGreeting(mind,'undercroft');
+  const t = {...TALK[id], greeting}; try { const k = 'bcUgTalked'; const o = JSON.parse(localStorage.getItem(k) || '{}'); o[id] = new Date().toISOString().slice(0, 10); localStorage.setItem(k, JSON.stringify(o)); } catch { }
   markers();
   if (t.quest) { getRPG().then(R => questTalk(id, t, R), () => talk0(t)); return; }
   talk0(t);
@@ -359,13 +362,13 @@ function talk0(t) {
 // quest giver dialog: offer -> in progress -> turn in -> thanks (rpg-core does all the bookkeeping)
 function questTalk(id, t, R) {
   const sv = rpgSave(R), qid = t.quest, Q = R.QUESTS[qid], st = R.questState(sv, qid);
-  const head = `<h3>${esc(t.name)}</h3><div class="sub">${esc(t.sub)}</div>`, rw = `<div class="note">Reward: ${Q.reward.xp} XP · ${Q.reward.gold} gold · ${esc(R.ITEMS[Q.reward.item].n)} (inside the ruin game, saved on this device)</div>`;
+  const head = `<h3>${esc(t.name)}</h3><div class="sub">${esc(t.sub)}</div>${t.greeting ? '<p>'+esc(t.greeting)+'</p>' : ''}`, rw = `<div class="note">Reward: ${Q.reward.xp} XP · ${Q.reward.gold} gold · ${esc(R.ITEMS[Q.reward.item].n)} (inside the ruin game, saved on this device)</div>`;
   const stair = { label: 'Take the Ember Stair', run: () => { closePanel(); S.api.launch('ruin'); } }, bye = { label: 'Farewell', run: closePanel };
   if (st === 'none') return panel(`${head}<p>${esc(t.lines[0])}</p><div class="h">${Q.kind === 'main' ? 'Quest' : 'Side quest'} · ${esc(Q.n)}</div><p>${esc(Q.d)}</p>${rw}`,
     [{ label: 'Accept', primary: true, run: () => { R.acceptQuest(sv, qid); rpgStore(R, sv); S.api.toast(`Quest accepted: ${Q.n}`); questTalk(id, t, R); } }, ...t.btn.slice(0, 1).map(([label, run]) => ({ label, run })), bye]);
   if (st === 'ready' && R.canTurnIn(sv, qid)) {
     const thanks = qid === 'lumen' ? 'The Heartstone. Warm again, and humming. Vael Ithren will remember the hand that carried it out.' : 'Eight of them back in the dust. I have written your name in the chronicle, in good ink.';
-    return panel(`${head}<p>${esc(thanks)}</p>`, [{ label: 'Turn in', primary: true, run: () => { const r = R.turnIn(sv, qid); rpgStore(R, sv); if (!r) return closePanel(); S.api.toast(`${Q.n} complete: +${r.xp} XP, +${r.gold} gold, ${r.itemName}`);
+    return panel(`${head}<p>${esc(thanks)}</p>`, [{ label: 'Turn in', primary: true, run: () => { const r = R.turnIn(sv, qid); if(r)jobEvent(attachJobNpc('undercroft-'+id,id,t.name),'help','undercroft','local-player'); rpgStore(R, sv); if (!r) return closePanel(); S.api.toast(`${Q.n} complete: +${r.xp} XP, +${r.gold} gold, ${r.itemName}`);
       panel(`${head}<div class="h">Quest complete · ${esc(Q.n)}</div><p>+${r.xp} XP · +${r.gold} gold</p><p>Received: <b>${esc(r.itemName)}</b>. Equip it from your inventory in the ruin.</p>${r.levels ? `<p style="color:#ffcf8a">Level up waiting: rest in the ruin to choose your boon.</p>` : ''}`, [stair, bye]); } }, bye]);
   }
   if (st === 'done') return panel(`${head}<p>${esc(qid === 'lumen' ? 'The lumen burns steady because of you. Deeper halls are waking; when the stairs are cleared, I will need you again.' : 'The chronicle has your page. Come back when the dead stir again.')}</p>`, [...t.btn.map(([label, run], i) => ({ label, primary: i === 0, run })), bye]);

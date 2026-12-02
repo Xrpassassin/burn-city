@@ -2,6 +2,7 @@
 // drive real streets with lights flashing, crews that step out at the scene, crimes (more frequent in districts
 // whose market is red), fires lit by large sells on the live XRPL feed, ambulance calls, street shows and
 // fireworks over strongly green districts. All client-side visuals; nothing is sent to the server.
+import { pooledNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import { makeGait, stepGait } from './npc-gait.mjs';
 import { buildPerson, poseAt, partMatrices, footDrop, applyPose } from './npc-limbs.mjs';
 import * as THREE from 'three';
@@ -120,9 +121,9 @@ function build() {
   const limbGeo = kind => { const T = limbT[kind] || (limbT[kind] = (() => { const b = buildPerson(PCOL[kind], { colored, box }), g = merge(b.geos);
     return { g, part: b.part, rest: g.attributes.position.array.slice(), restN: g.attributes.normal.array.slice() }; })());
     const g = T.g.clone(); g.attributes.position.setUsage(THREE.DynamicDrawUsage); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); return { g, T }; };
-  function spawnPerson(kind, x, z) { if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, tgt: null, sp: 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
-    if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, tgt: null, sp: 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
-  function removePerson(p) { grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
+  function spawnPerson(kind, x, z) { const identity = pooledNpc(kind), safe = cityNpcNavigation().stand({x,z}) || {x,z}; x=safe.x; z=safe.z; jobEvent(identity.mind,'work','incident:'+kind); if (GAIT_ON) { const L = limbGeo(kind), m = new THREE.Mesh(L.g, pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6, limb: L }; people.push(p); return p; }
+    if (!pgeo[kind]) pgeo[kind] = person(kind); const m = new THREE.Mesh(pgeo[kind], pmat); m.position.set(x, 0, z); grp.add(m); const p = { kind, m, mind: identity.mind, identity, x, z, tgt: null, sp: identity.mind?.profile.pace || 1.6, ph: Math.random() * 6 }; people.push(p); return p; }
+  function removePerson(p) { if(p.navigation)cityNpcNavigation().cancel(p.navigation); p.identity?.release(); grp.remove(p.m); if (p.limb) p.limb.g.dispose(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); }
 
   // ---------- scene props: fires, crime markers, crowds, fireworks
   const fireMat = flameMaterial(c.U), flameGeo = (() => { const a = new THREE.PlaneGeometry(1, 1.6).translate(0, .8, 0), b = a.clone().rotateY(Math.PI / 2); return mergeGeometries([a, b]); })();
@@ -272,19 +273,21 @@ function build() {
     const flash = Math.floor(t * 6) % 2;
     for (const v of vehicles) { drive(v, dt); if (v.siren) { v.lb.visible = !!flash; v.lr.visible = !flash; } }
     // people walk to their targets
-    if (!GAIT_ON) for (const p of people) { if (!p.tgt) continue; const dx = p.tgt.x - p.m.position.x, dz = p.tgt.z - p.m.position.z, d = Math.hypot(dx, dz); if (d > .08) { const s = Math.min(d, p.sp * dt); p.m.position.x += dx / d * s; p.m.position.z += dz / d * s; p.m.rotation.y = Math.atan2(dx, dz); p.m.position.y = Math.abs(Math.sin(t * 9 + p.ph)) * .05; } else { p.tgt = null; p.m.position.y = 0; if (p.done) p.done(); } }
+    if (!GAIT_ON) for (const p of people) { if (!p.tgt) continue; if (!p.mind) continue; p.x=p.m.position.x;p.z=p.m.position.z; const route=routeJobNpc(p,p.tgt,dt,p.sp);p.m.position.x=route.x;p.m.position.z=route.z;p.m.rotation.y=route.yaw;p.m.position.y = Math.abs(Math.sin(t * 9 + p.ph)) * .05; if(route.status==='arrived'){p.tgt=null;if(p.done)p.done();} }
     else for (const p of people) {   // npc-gait.mjs: eased speed, turn rate, footfall bob + roll from distance walked, idle sway
-      const q = p.m.position, g = p.g || (p.g = makeGait(p.ph / 6.283)), to = p.tgt || q;
+      const q = p.m.position, g = p.g || (p.g = makeGait(p.ph / 6.283)); p.x=q.x; p.z=q.z;
+      const route = p.tgt && p.mind ? routeJobNpc(p,p.tgt,dt,p.sp) : null;
+      const to = route ? route : p.tgt || q;
       if (!p.tgt) g.yaw = p.m.rotation.y;   // standing: other code (suspect, performer) owns the facing
       const r = stepGait(g, q.x, q.z, to.x, to.z, p.sp, dt);
-      q.x = r.x; q.z = r.z; q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
+      if (cityNpcNavigation().segment(q,r)) { q.x = r.x; q.z = r.z; } else if(p.navigation) { p.navigation.status='blocked';p.navigation.retry=performance.now()+1500; } q.y = r.y; p.m.rotation.order = 'YXZ'; p.m.rotation.set(r.pitch, r.yaw, r.roll);
       if (p.limb) {   // limbs from the same distance-driven phase; the legs' own reach sets the height (no extra bob)
         const cam = window.__city?.C?.position, far = cam && (cam.x - q.x) ** 2 + (cam.z - q.z) ** 2 > 70 * 70;
         if (!far || !p.posed) { const w = Math.min(1, g.v / .8), mats = partMatrices(poseAt(g.ph, w), p.mats), L = p.limb.T;
           p.mats = mats; applyPose(p.limb.g, L.rest, L.restN, L.part, mats, -footDrop(mats, L.rest, L.part)); p.posed = true; }
         q.y = 0;
       }
-      if (p.tgt && r.arrived) { p.tgt = null; if (p.done) p.done(); }
+      if (p.tgt && r.arrived && (!route || route.status === 'arrived')) { jobEvent(p.mind,'visit','incident:'+p.kind); p.tgt = null; if (p.done) p.done(); }
     }
     // incidents
     for (let i = EV.active.length - 1; i >= 0; i--) {

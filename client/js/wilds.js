@@ -11,6 +11,7 @@
 // LAZY: this module is never imported at startup. js/wilds-gate.js (always loaded, draws only the trailhead gate) imports it
 // when you approach the gate, calls load() on PROCEED and unload() once you have left; it also owns every city hook and
 // forwards them here (frame / interactor / locked / onKey). load() -> unload() -> load() must leave no trace behind.
+import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { createGame } from './wilds-rules.js';
 import { buildCreature, animate, mats, disposeMats } from './wilds-creatures.js';
@@ -336,6 +337,7 @@ function buildMara() {
   g.position.set(MARA.x, 0, MARA.z); g.rotation.y = Math.atan2(-(0 - MARA.x), -(420 - MARA.z)); root.add(g); maraRig = g; addCollider(MARA.x, MARA.z, .45, 2, true);
   // name tag
   W.maraTag = tag('Mara Venn · Trail Warden', 'npc');
+  attachJobNpc('mara-venn','warden','Mara Venn','wilds-trailhead');
 }
 
 // ---------------------------------------------------------------- DOM: css, tags, modals, HUD
@@ -707,7 +709,8 @@ const SAY = {
   done: "That's all I have for now. The grove past the creek goes deeper — Orrick's survey crew went that way. When the trail opens further, I'll send word.",
 };
 function talkMara() {
-  if (W.modal) return; const S = game.state, ff = S.quests.first_footfall, gs = S.quests.a_gentle_signal;
+  if (W.modal) return;
+  const lifeGreeting=jobGreeting(attachJobNpc('mara-venn','warden','Mara Venn'),'wilds-trailhead'); const S = game.state, ff = S.quests.first_footfall, gs = S.quests.a_gentle_signal;
   const P = C().P; C().avatar.rotation.y = Math.atan2(-(MARA.x - P.pos.x), -(MARA.z - P.pos.z)); maraRig.userData.faceT = Math.atan2(P.pos.x - MARA.x, P.pos.z - MARA.z);
   let say, btns = '', qid = null, mode = null;
   if (!ff) { say = SAY.intro; qid = 'first_footfall'; mode = 'accept'; }
@@ -722,10 +725,10 @@ function talkMara() {
   if (mode === 'claim') btns += `<button class="pri" data-a="claim">Claim reward<small>${esc(q.title)}</small></button>`;
   btns += `<button data-a="rest">Rest by the fire<small>heal everyone</small></button><button data-a="bye">Goodbye</button>`;
   const prog = Object.keys(S.quests).filter(id => S.quests[id].st !== 'done').map(id => { const d = game.QS[id], s = S.quests[id]; return `<div class="card"><div><b>${esc(d.title)}</b><div class="dim">${d.objectives.map(o => objLabel(o) + ' ' + Math.min(o.count, s.prog[o.id] || 0) + '/' + o.count).join(' · ')}</div></div><span class="chip">${s.st === 'ready' ? 'ready' : 'active'}</span></div>`; }).join('');
-  openModal('npc', `<h2>Mara Venn <small>Trail Warden</small><button class="x" aria-label="Close">✕</button></h2><div class="say">“${esc(say)}”</div>${prog}<div class="row">${btns}</div>`);
+  openModal('npc', `<h2>Mara Venn <small>Trail Warden</small><button class="x" aria-label="Close">✕</button></h2><div class="say">“${esc(lifeGreeting)} ${esc(say)}”</div>${prog}<div class="row">${btns}</div>`);
   const on = (a, f) => { const b = $m(`[data-a="${a}"]`); if (b) b.onclick = f; };
   on('accept', () => { const r = game.accept(qid); if (r.ok) { AUD.sfx('ui'); toast('Quest accepted: ' + q.title); } closeModal(); talkMara(); });
-  on('claim', () => { const r = game.claim(qid); closeModal(); if (r.ok) { const rw = r.rewards; AUD.sfx('level'); bigBanner('QUEST COMPLETE', q.title + ' · +' + rw.playerXp + ' XP'); toast('Received: ' + rw.items.map(i => game.IT[i].name).join(', ') + (rw.companionXp ? ' · +' + rw.companionXp + ' companion XP' + (rw.banked ? ' (saved for your first companion)' : '') : ''), 4200); if (rw.ups.length) setTimeout(() => levelUp('You', rw.ups), 1200); } else toast('Nothing to claim: ' + r.reason); renderHud(); });
+  on('claim', () => { const r = game.claim(qid); if(r.ok)jobEvent(attachJobNpc('mara-venn','warden','Mara Venn'),'help','wilds-trailhead','local-player'); closeModal(); if (r.ok) { const rw = r.rewards; AUD.sfx('level'); bigBanner('QUEST COMPLETE', q.title + ' · +' + rw.playerXp + ' XP'); toast('Received: ' + rw.items.map(i => game.IT[i].name).join(', ') + (rw.companionXp ? ' · +' + rw.companionXp + ' companion XP' + (rw.banked ? ' (saved for your first companion)' : '') : ''), 4200); if (rw.ups.length) setTimeout(() => levelUp('You', rw.ups), 1200); } else toast('Nothing to claim: ' + r.reason); renderHud(); });
   on('rest', () => { rest(); closeModal(); }); on('bye', closeModal); const x = $m('.x'); if (x) x.onclick = closeModal;
   W._modalKeys = { Digit1: mode ? mode : 'rest', Escape: 'bye' };
 }
@@ -826,7 +829,8 @@ function zoneFrame(dt, t) {
 }
 // generic quest-giver talk (Orrick Vale / Sable Kest): npc = { id, name, role, x, z, quests: [ids], say: { offer_<q>, active_<q>, ready_<q>, locked, done } }
 function talkNpc(npc) {
-  if (W.modal) return; const S = game.state, P = C().P; C().avatar.rotation.y = Math.atan2(-(npc.x - P.pos.x), -(npc.z - P.pos.z)); if (npc.face) npc.face();
+  if (W.modal) return;
+  const lifeGreeting=jobGreeting(attachJobNpc(npc.id.replaceAll('_','-'),'warden',npc.name),'wilds-deep'); const S = game.state, P = C().P; C().avatar.rotation.y = Math.atan2(-(npc.x - P.pos.x), -(npc.z - P.pos.z)); if (npc.face) npc.face();
   let say = npc.say.done, qid = null, mode = null;
   for (const id of npc.quests) { const st = S.quests[id]; if (st && st.st === 'done') continue;
     if (!st) { if (game.canAccept(id)) { say = npc.say['offer_' + id]; qid = id; mode = 'accept'; } else say = npc.say['locked_' + id] || npc.say.locked; }
@@ -839,10 +843,10 @@ function talkNpc(npc) {
   if (npc.rest) btns += `<button data-a="rest">Rest at the camp<small>heal everyone</small></button>`;
   btns += `<button data-a="bye">Goodbye</button>`;
   const prog = npc.quests.filter(id => S.quests[id] && S.quests[id].st !== 'done').map(id => { const d = game.QS[id], s = S.quests[id]; return `<div class="card"><div><b>${esc(d.title)}</b><div class="dim">${d.objectives.map(o => objLabel(o) + ' ' + Math.min(o.count, s.prog[o.id] || 0) + '/' + o.count).join(' · ')}</div></div><span class="chip">${s.st === 'ready' ? 'ready' : 'active'}</span></div>`; }).join('');
-  openModal('npc', `<h2>${esc(npc.name)} <small>${esc(npc.role)}</small><button class="x" aria-label="Close">✕</button></h2><div class="say">“${esc(say)}”</div>${prog}<div class="row">${btns}</div>`);
+  openModal('npc', `<h2>${esc(npc.name)} <small>${esc(npc.role)}</small><button class="x" aria-label="Close">✕</button></h2><div class="say">“${esc(lifeGreeting)} ${esc(say)}”</div>${prog}<div class="row">${btns}</div>`);
   const on = (a, f) => { const b = $m(`[data-a="${a}"]`); if (b) b.onclick = f; };
   on('accept', () => { const r = game.accept(qid); if (r.ok) { AUD.sfx('ui'); toast('Quest accepted: ' + q.title); } closeModal(); talkNpc(npc); });
-  on('claim', () => { const r = game.claim(qid); closeModal(); if (r.ok) { const rw = r.rewards; AUD.sfx('level'); bigBanner('QUEST COMPLETE', q.title + ' · +' + rw.playerXp + ' XP'); if (rw.items.length) toast('Received: ' + rw.items.map(i => (game.IT[i] || { name: i }).name).join(', '), 4200); if (rw.ups.length) setTimeout(() => levelUp('You', rw.ups), 1200); if (npc.onClaim) npc.onClaim(qid); } else toast('Nothing to claim: ' + r.reason); renderHud(); });
+  on('claim', () => { const r = game.claim(qid); if(r.ok)jobEvent(attachJobNpc(npc.id.replaceAll('_','-'),'warden',npc.name),'help','wilds-deep','local-player'); closeModal(); if (r.ok) { const rw = r.rewards; AUD.sfx('level'); bigBanner('QUEST COMPLETE', q.title + ' · +' + rw.playerXp + ' XP'); if (rw.items.length) toast('Received: ' + rw.items.map(i => (game.IT[i] || { name: i }).name).join(', '), 4200); if (rw.ups.length) setTimeout(() => levelUp('You', rw.ups), 1200); if (npc.onClaim) npc.onClaim(qid); } else toast('Nothing to claim: ' + r.reason); renderHud(); });
   on('rest', () => { rest(); closeModal(); }); on('bye', closeModal); const x = $m('.x'); if (x) x.onclick = closeModal;
   W._modalKeys = { Digit1: mode ? mode : (npc.rest ? 'rest' : 'bye'), Escape: 'bye' };
 }

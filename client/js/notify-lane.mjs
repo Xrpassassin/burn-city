@@ -18,7 +18,9 @@
 
 export const PRIORITY = Object.freeze({ low: 0, normal: 1, critical: 2 });
 const prio = p => PRIORITY[p] ?? PRIORITY.normal;
-const TTL = Object.freeze({ low: 3500, normal: 4500, critical: 7000 });
+// Short dwell (Dec 2026, "HUD feels congested when alerts pop up"): ambient and earned toasts clear quickly;
+// critical ones (payments, errors) keep the long read.
+const TTL = Object.freeze({ low: 2800, normal: 3600, critical: 7000 });
 
 // ---------------------------------------------------------------------------------------------
 // Pure queue (unit-tested): priority order, dedupe, low-priority rate limit, staleness, cap.
@@ -73,13 +75,34 @@ export function createNotifyQueue({ lowGapMs = 5000, dedupeMs = { low: 30000, no
 // not intersect any reserved rect (inflated by `gap`). Returns {x,y} or null (no free space).
 export function findLaneSlot(reserved, { vw, vh, w, h, align = 'right', top = 0, bottom = vh, edge = 12, gap = 8, step = 4 }) {
   w = Math.min(w, vw - 2 * edge);
-  const x = align === 'center' ? Math.round((vw - w) / 2) : Math.round(vw - edge - w);
+  const x = align === 'center' ? Math.round((vw - w) / 2) : align === 'left' ? edge : Math.round(vw - edge - w);
   const hit = y => reserved.some(r => r.width > 0 && r.height > 0 &&
     x < r.x + r.width + gap && x + w > r.x - gap && y < r.y + r.height + gap && y + h > r.y - gap);
   for (let y = Math.max(0, top); y + h <= Math.min(vh, bottom); y += step) {
     if (!hit(y)) return { x, y, w };
   }
   return null;
+}
+
+// The middle of the screen (the player, the first-person reticle, what you are looking at): no toast goes there.
+export function centerKeepout(vw, vh) {
+  return { x: Math.round(vw * .34), y: Math.round(vh * .38), width: Math.round(vw * .32), height: Math.round(vh * .24) };
+}
+
+// Pure (unit-tested): try a few compact widths and edge alignments and take the top-most free slot
+// (ties go to the wider one). `heightFor(w)` measures the lane at that width. The centre keep-out is
+// always reserved, so a toast can sit in the top band or just above the controls, never mid-screen.
+export function pickLaneSlot(reserved, { vw, vh, widths, aligns = ['right'], heightFor, top = 0, bottom = vh, edge = 12, gap = 8 }) {
+  const res = [...reserved, centerKeepout(vw, vh)];
+  let best = null;
+  for (const w0 of [...new Set(widths.map(w => Math.round(Math.min(w, vw - 2 * edge))))]) {
+    const h = heightFor(w0);
+    for (const align of aligns) {
+      const s = findLaneSlot(res, { vw, vh, w: w0, h, align, top, bottom, edge, gap });
+      if (s && (!best || s.y < best.y - 4 || (Math.abs(s.y - best.y) <= 4 && s.w > best.w))) best = { ...s, h, align };
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -136,6 +159,8 @@ export function installNotifyLane(win = globalThis.window) {
 #bcNotifyLane>.toast{pointer-events:auto;cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none;margin:0;max-width:100%;box-sizing:border-box}
 #bcNotifyLane>.toast.bc-note-out{opacity:0!important;transform:translateX(var(--bc-swipe,16px))!important}
 #bcNotifyLane>.toast .bc-note-n{opacity:.7;font-weight:700;margin-left:4px}
+#bcNotifyLane>.toast small{display:block;font-size:11px;line-height:1.3;opacity:.75;letter-spacing:0}
+#bcNotifyLane>.toast:not([data-priority=critical]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .bc-inline-note{display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;padding:8px 10px;border-radius:10px;
   border:1px solid var(--c,#ff7a1a);background:rgba(10,12,18,.92);color:#fff;font:600 13px/1.35 system-ui,sans-serif;position:relative;z-index:1}
 .bc-inline-note>span{flex:1}
@@ -202,12 +227,15 @@ export function installNotifyLane(win = globalThis.window) {
     const l = ensureLane();
     if (!l.children.length) { l.classList.remove('on'); return true; }
     const vw = win.innerWidth, vh = win.innerHeight, isPhone = phone();
-    const w = isPhone ? Math.min(340, vw - 24) : 300;
-    l.style.width = w + 'px';
-    const h = Math.max(32, l.getBoundingClientRect().height);
+    l.classList.toggle('bc-compact', isPhone);
     const tick = doc.getElementById('aegisNews'), tickB = tick && visible(tick) ? tick.getBoundingClientRect().bottom : 0;
-    const slot = findLaneSlot(reservedRects(), { vw, vh, w, h, align: isPhone ? 'center' : 'right',
-      top: Math.max(tickB + 8, 8), bottom: isPhone ? vh * .62 : vh - 96, edge: isPhone ? 12 : 16 });
+    // Phone: a compact card in whichever free gap is highest (under the left HUD rows, beside the right
+    // column, or just above the controls), never the middle of the screen. Desktop: the right edge.
+    const heightFor = w => { l.style.width = w + 'px'; return Math.max(28, l.getBoundingClientRect().height); };
+    const slot = pickLaneSlot(reservedRects(), { vw, vh, heightFor,
+      widths: isPhone ? [300, 256, 220, 184] : [280],
+      aligns: isPhone ? ['left', 'right', 'center'] : ['right'],
+      top: Math.max(tickB + 8, 8), bottom: isPhone ? vh * .84 : vh - 96, edge: isPhone ? 10 : 16 });
     if (!slot) { l.classList.remove('on'); return false; } // nowhere free: stay out of the way
     l.style.width = slot.w + 'px';
     l.style.transform = `translate(${slot.x}px,${slot.y}px)`;
@@ -225,7 +253,7 @@ export function installNotifyLane(win = globalThis.window) {
   }
   function fill(node, it) {
     if (it.html != null) node.innerHTML = it.html; else node.textContent = it.text ?? '';
-    if (it.count > 1) { const n = doc.createElement('span'); n.className = 'bc-note-n'; n.textContent = '×' + it.count; node.append(n); }
+    if (it.count > 1 && it.kind !== 'hint') { const n = doc.createElement('span'); n.className = 'bc-note-n'; n.textContent = '×' + it.count; node.append(n); }
   }
   function showInLane(it) {
     const l = ensureLane();
@@ -254,8 +282,8 @@ export function installNotifyLane(win = globalThis.window) {
     shown.add(node);
     if (!place()) { node.remove(); shown.delete(node); queue.requeue(it); return false; }
     win.requestAnimationFrame(() => node.classList.add('in'));
-    // a deferred backlog drains a little quicker (never below 2.5s) instead of piling up
-    node._ttl = it.ttl ?? Math.max(2500, (TTL[it.priority] ?? TTL.normal) - Math.min(2000, queue.size * 400));
+    // a deferred backlog drains a little quicker (never below 2.2s) instead of piling up
+    node._ttl = it.ttl ?? Math.max(2200, (TTL[it.priority] ?? TTL.normal) - Math.min(1400, queue.size * 400));
     if (!it.persist) arm(node, node._ttl);
     return true;
   }
@@ -349,6 +377,7 @@ export function installNotifyLane(win = globalThis.window) {
   notify.isQuiet = isQuiet;
   notify.queue = queue;
   notify.place = place;
+  notify.reserved = reservedRects; // debugging: what the lane is avoiding right now
   notify.dispose = () => { clearInterval(timer); win.removeEventListener('pointerdown', onDown, true); win.removeEventListener('pointerup', onUp, true); win.removeEventListener('pointercancel', onUp, true); lane?.remove(); style.remove(); delete win.__bcNotify; };
   win.__bcNotify = notify;
   return notify;

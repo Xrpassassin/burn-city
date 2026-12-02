@@ -273,17 +273,18 @@ function swayMat(m, k) {
   transformed.z += cos(uTime * 1.3 + ip.z * 0.11 + ip.x * 0.05) * sw * 0.6;`); };
   m.customProgramCacheKey = () => 'sway' + k; return m;
 }
+function toFloat(g) { for (const k of Object.keys(g.attributes)) { const a = g.attributes[k]; if (a.isInterleavedBufferAttribute || !(a.array instanceof Float32Array) || a.normalized) { const n = a.count, c = a.itemSize, out = new Float32Array(n * c); for (let i = 0; i < n; i++) for (let j = 0; j < c; j++) out[i * c + j] = a.getComponent ? a.getComponent(i, j) : [a.getX, a.getY, a.getZ, a.getW][j].call(a, i); g.setAttribute(k, new THREE.BufferAttribute(out, c)); } } return g; }
 export function bakeNature(gltf) {
   const out = {}; if (!gltf) return out;
   for (const node of gltf.scene.children) {
     const name = node.name; if (!NAT_H[name]) continue;
-    node.position.set(0, 0, 0); node.updateMatrixWorld(true); const inv = new THREE.Matrix4(); const parts = [];
-    node.traverse(o => { if (!o.isMesh) return; const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld); parts.push({ g, m: o.material }); });
-    const box = new THREE.Box3(); for (const p of parts) { p.g.computeBoundingBox(); box.union(p.g.boundingBox); }
-    const h = box.max.y - box.min.y || 1, sc = NAT_H[name] / h;
-    for (const p of parts) { p.g.translate(0, -box.min.y, 0); p.g.scale(sc, sc, sc); p.g.computeBoundingSphere(); p.g.userData.shared = true; const leafy = SWAY[name] && (!/trunk|bark|wood/i.test(p.m.name || '') || name.startsWith('grass') || name.startsWith('flower'));
-      p.m = leafy ? swayMat(p.m, SWAY[name] / Math.max(.4, sc * 0 + NAT_H[name] / 4)) : (p.m.userData.shared = true, p.m); if (p.m.map) p.m.map.anisotropy = 1; if (p.m.transparent || p.m.alphaTest) { p.m.alphaTest = .45; p.m.transparent = false; } }
-    out[name] = parts; void inv;
+    node.position.set(0, 0, 0); node.updateMatrixWorld(true); let g = null, mat = null;
+    node.traverse(o => { if (!o.isMesh || g) return; g = toFloat(o.geometry.clone()); g.applyMatrix4(o.matrixWorld); mat = o.material; });
+    if (!g) continue; g.computeBoundingBox(); const b = g.boundingBox, sc = NAT_H[name] / ((b.max.y - b.min.y) || 1);
+    g.translate(0, -b.min.y, 0); g.scale(sc, sc, sc); g.computeBoundingSphere(); if (!g.attributes.normal) g.computeVertexNormals(); g.userData.shared = true;
+    let m = new THREE.MeshLambertMaterial({ vertexColors: !!g.attributes.color, color: g.attributes.color ? 0xffffff : (mat && mat.color ? mat.color : 0x808080), side: THREE.DoubleSide });
+    m.userData.shared = true; if (SWAY[name]) m = swayMat(m, SWAY[name] / Math.max(.4, NAT_H[name] / 4));
+    out[name] = [{ g, m }];
   }
   return out;
 }
@@ -291,7 +292,7 @@ function instancedParts(parts, list, group) { if (!parts || !list.length) return
 const h1 = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
 export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature = null }) {
-  const NAT = bakeNature(nature), lite = tier === 'low';
+  const NAT = bakeNature(nature), lite = tier === 'low', modelTrees = tier === 'high' || /[?&]modeltrees=1/.test((globalThis.location && location.search) || ''), UG_R = lite ? 55 : tier === "high" ? 170 : 90, MT_R = 1;
   const root = new THREE.Group(); root.name = 'dawnmere'; scene.add(root);
   const shared = [];
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0, flatShading: false, emissive: 0x0c1408, emissiveIntensity: .18 });
@@ -368,28 +369,28 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
       const pines = data.trees.filter(t => t.kind === 'pine');
       const oaks = data.trees.filter(t => t.kind !== 'pine');
       const has = NAT.pine_a && NAT.bush;
-      if (has && !lite) {
+      const mt = new THREE.Group(), pt = new THREE.Group(), ug = new THREE.Group(); mt.name = 'modelTrees'; pt.name = 'procTrees'; ug.name = 'undergrowth'; group.add(mt, pt, ug); group.userData.lod = { mt, pt, ug, cx: data.cx, cz: data.cz };
+      { const ip = instanced(geos.pine, pineM, pines); if (ip) pt.add(ip); const io = instanced(geos.oak, oakM, oaks); if (io) pt.add(io); const ir = instanced(geos.rock, rockM, data.rocks, .15); if (ir) pt.add(ir); }
+      if (has && modelTrees) {
         // model trees: pines split in two shapes, broadleaves split oak / birch; scale from the generator's size
         const pa = [], pb = [], oa = [], ba = [];
         for (const t of pines) (h1(t.x, t.z, 1) < .5 ? pa : pb).push(t);
         for (const t of oaks) (h1(t.x, t.z, 2) < .55 ? oa : ba).push(t);
-        instancedParts(NAT.pine_a, pa, group); instancedParts(NAT.pine_b, pb, group); instancedParts(NAT.oak_a, oa, group); instancedParts(NAT.birch_a, ba, group);
+        instancedParts(NAT.pine_a, pa, mt); instancedParts(NAT.pine_b, pb, mt); instancedParts(NAT.oak_a, oa, mt); instancedParts(NAT.birch_a, ba, mt);
         const ra = [], rb = [], rl = []; for (const r of data.rocks) { const v = h1(r.x, r.z, 3); (v < .2 ? rl : v < .6 ? ra : rb).push({ ...r, s: (r.s || 1) * (v < .2 ? .7 : 1.1) }); }
-        instancedParts(NAT.rock_l, rl, group); instancedParts(NAT.rock_a, ra, group); instancedParts(NAT.rock_b, rb, group);
-      } else {
-        const ip = instanced(geos.pine, pineM, pines); if (ip) group.add(ip);
-        const io = instanced(geos.oak, oakM, oaks); if (io) group.add(io);
-        const ir = instanced(geos.rock, rockM, data.rocks, .15); if (ir) group.add(ir);
+        instancedParts(NAT.rock_l, rl, mt); instancedParts(NAT.rock_a, ra, mt); instancedParts(NAT.rock_b, rb, mt);
       }
+      mt.visible = false;
       const ig = instanced(geos.grass, grassM, data.grass); if (ig) group.add(ig);
       if (has) {
         // undergrowth: bushes under trees, flowers and tall tufts in the meadows (thinned hard on low)
         const bush = [], bushF = [], flA = [], flB = [], tall = [], tuft = [], keep = lite ? .25 : tier === 'high' ? 1 : .6;
         for (const t of data.trees) { const v = h1(t.x, t.z, 4); if (v < .5 * keep) (v < .18 ? bushF : bush).push({ x: t.x + 2.2 * Math.cos(v * 40), z: t.z + 2.2 * Math.sin(v * 40), y: t.y - .1, s: .8 + v, rot: v * 6.28 }); }
         for (let i = 0; i < data.grass.length; i++) { const g = data.grass[i], v = h1(g.x, g.z, 5); if (v > .2 * keep) continue; const e = { ...g, rot: v * 60, s: .8 + v * 2 }; (v < .05 * keep ? flA : v < .09 * keep ? flB : v < .13 * keep ? tall : tuft).push(e); }
-        instancedParts(NAT.bush, bush, group); instancedParts(NAT.bush_flower, bushF, group);
-        instancedParts(NAT.flowers_a, flA, group); instancedParts(NAT.flowers_b, flB, group);
-        if (!lite) { instancedParts(NAT.grass_tall, tall, group); instancedParts(NAT.grass_small, tuft, group); }
+        instancedParts(NAT.bush, bush, ug); instancedParts(NAT.bush_flower, bushF, ug);
+        instancedParts(NAT.flowers_a, flA, ug); instancedParts(NAT.flowers_b, flB, ug);
+        if (!lite) { instancedParts(NAT.grass_tall, tall, ug); instancedParts(NAT.grass_small, tuft, ug); }
+        ug.visible = false;
         group.userData.flowers = flA.concat(flB).slice(0, 24);
       }
       root.add(group);
@@ -435,8 +436,10 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
   if (NAT.fence) { for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, a2 = (i + 1) / 26 * Math.PI * 2; if (i === 0 || i === 13) continue; const x0 = town.x + Math.cos(a) * 30, z0 = town.z + Math.sin(a) * 24, x1 = town.x + Math.cos(a2) * 30, z1 = town.z + Math.sin(a2) * 24; vale.prop('fence', (x0 + x1) / 2, (z0 + z1) / 2, { yaw: Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2, s: 1 }); }
     vale.prop('cart', town.x + 16, town.z + 6, { yaw: .6 }); vale.prop('cart_broken', 64, 330, { yaw: 2.1 }); vale.prop('cart', innP.x + 9, innP.z - 4, { yaw: -1.1 }); vale.prop('cart_broken', -300, -205, { yaw: .4 });
     vale.prop('bonfire', campP.x, campP.z, { s: 1.4 }); vale.prop('rock_l', W.MOUTH.x + 12, W.MOUTH.z - 6, { s: 1.6, yaw: 1 }); vale.prop('rock_l', W.MOUTH.x - 11, W.MOUTH.z - 4, { s: 1.3, yaw: 2 }); }
+  // distance LOD: model trees only within MT_R chunks (procedural beyond), undergrowth only within UG_R metres of the player
+  let lodT = 0; vale.lod = (px, pz) => { if (!vale.stream) return; const C = W.CHUNK; for (const { built } of vale.stream.loaded.values()) { const L = built && built.userData && built.userData.lod; if (!L) continue; const cx = (L.cx + .5) * C - W.HALF, cz = (L.cz + .5) * C - W.HALF, cheb = Math.max(Math.abs(cx - px), Math.abs(cz - pz)) / C, near = L.mt.children.length > 0 && cheb <= MT_R + .5; L.mt.visible = near; L.pt.visible = !near; const dx = Math.max(0, Math.abs(px - cx) - C / 2), dz = Math.max(0, Math.abs(pz - cz) - C / 2); L.ug.visible = Math.hypot(dx, dz) < UG_R; } };
   vale.update = (dt, px, pz) => {
-    windU.value += dt;
+    windU.value += dt; if ((lodT -= dt) <= 0) { lodT = .4; vale.lod(px, pz); }
     vale.hour = (vale.hour + dt / 60 * 0.35) % 24; // ~70 real minutes per in-game day, readable cycle
     applySky();
     vale.stream.setCenter(px, pz);

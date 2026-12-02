@@ -30,6 +30,15 @@ Humanoid undead (risen sentinels, bone marksmen, ashen draugr, lumen wraiths, bo
 
 The 2 × 2 km first region of Ithren — heightfield, biomes, road and river, instanced trees, sky and day/night, the village of Ashwick, the Pale Hart, the Wayside Shrine, Hollow Ford Camp, the Mouth of Vael Ithren and the Dawnmere Waystone — is original procedural and low-poly work made in-house for Burn City. No third-party world packs ship in this phase. Folk heroes and undead reavers in the vale reuse the credits above.
 
+## Dawnmere Vale: nature kit and wildlife (MSBC-17)
+
+| File | Source | Author | Licence | Changes |
+|---|---|---|---|---|
+| models/dawnmere/dawnmere_nature.glb (pines, birches, broadleaf trees, bushes, flowers, grass tufts, rocks, fence, carts, bonfire) | [Pine](https://poly.pizza/m/79gmlLnweB), [Pine](https://poly.pizza/m/Zt62gceKXZ), [Birch Trees](https://poly.pizza/m/R7qMWzb7nk), [Trees](https://poly.pizza/m/etFGNvsiFv), [Bush](https://poly.pizza/m/EoTERLq3z2), [Bush with Flowers](https://poly.pizza/m/U1ymDy8tbY), [Flower Group](https://poly.pizza/m/hfPzQAedOe), [Flowers](https://poly.pizza/m/NBUxHir6FJ), [Tall Grass](https://poly.pizza/m/JSIYtscPmP), [Grass](https://poly.pizza/m/UGTOzcO3P2), [Rock Large](https://poly.pizza/m/54jZKTAt5p), [Rocks](https://poly.pizza/m/gYhoEOKItJ), [Fence](https://poly.pizza/m/e02PFKKhbr), [Cart](https://poly.pizza/m/l7bDe7ak6j), [Broken Cart](https://poly.pizza/m/NBDHe8J7f9), [Bonfire](https://poly.pizza/m/Azj9hJwwwG) (poly.pizza; Stylized Nature / Ultimate Nature / Farm packs) | Quaternius (quaternius.com) | CC0 1.0 (Public Domain) | 19 models baked into one file: solid textures sampled into vertex colours, foliage cards keep a 256 px WebP alpha texture (at most two materials per model), decimated with meshoptimizer, rescaled to world heights; wind sway and per-chunk instancing are Burn City code |
+| models/dawnmere/wild_wolf.glb, wild_boar.glb, wild_stag.glb, wild_bunny.glb, wild_fish.glb | [Stag](https://poly.pizza/m/tQdzbZ1Cmw), [Wolf](https://poly.pizza/m/P1gU3Qkr9r), [Pig](https://poly.pizza/m/TNvG3QUFlp), [Bunny](https://poly.pizza/m/irZjWFARyl), [Fish](https://poly.pizza/m/BEcU9rjiAq) (poly.pizza; Ultimate Animated Animals / Farm Animals) | Quaternius | CC0 1.0 (Public Domain) | unused clips dropped, textures resized to 256 px WebP, quantized; the boar is the Quaternius pig, scaled in code |
+
+Birds, butterflies, fireflies, splash rings, rarity glows, loot beams, cache sparkles and the grotto layouts are procedural Burn City work.
+
 ## Dawnmere atmosphere (original)
 
 - `soundscape.js`, `sfx.js`: ambient wind, birds, water, insects, rain, surface footsteps, convolution reverb and adaptive music (explore / inn / dungeon / combat) are procedurally synthesized with WebAudio at runtime. Original Burn City work; no audio files, samples or third-party recordings.

@@ -232,7 +232,7 @@ const retrySeconds = (r, body) => {
 };
 export const PROVIDERS = Object.freeze({
   gemini: {
-    keyEnv: 'GEMINI_API_KEY',
+    keyEnv: 'GEMINI_API_KEY', keyAlt: ['GeminiAPI'],   // GEMINI_API_KEY first; GeminiAPI = the Fly secret name Derrik saved
     async call({ fetcher, key, model, system, messages, signal }) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const body = { systemInstruction: { parts: [{ text: system }] }, contents: messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS npc_chat_count(k TEXT PRIMARY KEY, day TEXT NOT NULL,
   const intEnv = (k, d, max) => { const n = parseInt(env[k] || '', 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : d; };
   const dailyCap = () => intEnv('NPC_CHAT_DAILY_CAP', CHAT_LIMITS.dailyCap, 1e6);
   const globalRpm = () => intEnv('NPC_CHAT_RPM', CHAT_LIMITS.globalPerMin, 1000);
-  const keyOf = () => { const p = PROVIDERS[provider()]; const k = p && env[p.keyEnv]; return typeof k === 'string' && k.trim().length >= 20 ? k.trim() : ''; };
+  const keyOf = () => { const p = PROVIDERS[provider()]; if (!p) return ''; for (const n of [p.keyEnv, ...(p.keyAlt || [])]) { const k = env[n]; if (typeof k === 'string' && k.trim().length >= 20) return k.trim(); } return ''; };
   const hasKey = () => !!keyOf();
   function windowHit(k, n, now) { const a = (minute.get(k) || []).filter(t => now - t < 60000); if (a.length >= n) { minute.set(k, a); return true; } a.push(now); minute.set(k, a); if (minute.size > 20000) minute.delete(minute.keys().next().value); return false; }
   function dayCount(k, now) { const r = db.prepare('SELECT day, n FROM npc_chat_count WHERE k=?').get(k); return r && r.day === phxDay(now) ? r.n : 0; }

@@ -115,7 +115,7 @@ function startPlay(fresh) {
   if (R.questState(G.save, 'lumen') === 'none' && !Q.has('world')) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
   if (H.pending) setTimeout(() => maybeLevelUp(true), 1200);
   R.store(store, G.save);
-  if (Q.has('world') && G.save.hero) enterVale({ reveal: false });
+  if (Q.has('world') && G.save.hero) enterVale({ reveal: Q.has('reveal') });
 }
 function spawnEnemies() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
@@ -403,8 +403,8 @@ async function enterVale({ reveal = true, hour } = {}) {
   const dest = Q.get('poi') && DW.POIS.find(p => p.id === Q.get('poi'));
   if (dest) { P.x = dest.x; P.z = dest.z + (dest.id === 'mouth' ? -14 : 10); P.yaw = dest.id === 'mouth' ? Math.PI : Math.PI; }
   else if (!reveal && G.save.world.x != null) { P.x = G.save.world.x; P.z = G.save.world.z; P.yaw = G.save.world.yaw || 0; }
-  else { P.x = DW.MOUTH.x; P.z = DW.MOUTH.z - 8; P.yaw = DW.SPAWN_YAW; }
-  P.y = vale.heightAt(P.x, P.z); cam.yaw = P.yaw; cam.pitch = reveal ? .4 : .22; cam.dist = reveal ? 12 : 5.4; G.camInit = false;
+  else { P.x = DW.MOUTH.x + 3; P.z = DW.MOUTH.z - 18; P.yaw = DW.SPAWN_YAW; }
+  P.y = vale.heightAt(P.x, P.z); cam.yaw = P.yaw + (reveal ? .18 : 0); cam.pitch = reveal ? .08 : .22; cam.dist = reveal ? 8.2 : 5.4; G.camInit = false;
   G.save.world.discovered.mouth = true;
   vale._onChunkLoad = (k, data) => {
     const [pcx, pcz] = DW.chunkOf(P.x, P.z);
@@ -515,7 +515,7 @@ function createYaw(p) { let best = MAP.SPAWN.face + Math.PI, bd = 0; for (let k 
 function updateCamera(dt) {
   const P = G.player, portrait = innerWidth < innerHeight, pivot = V2.set(P.x, (P.y || 0) + 1.6, P.z);
   let yaw = cam.yaw, pitch = cam.pitch + (portrait && G.mode !== 'create' ? .06 : 0), dist = cam.dist * (portrait ? 1.28 : 1); G.aimZ = (G.aimZ || 0) + ((P.state === 'aim' ? 1 : 0) - (G.aimZ || 0)) * Math.min(1, dt * 6); dist *= 1 - .38 * G.aimZ;
-  if (G.revealT > 0 && G.realm === 'world') { G.revealT -= dt; const k = 1 - Math.max(0, G.revealT) / 5.5; dist = (12 + (5.2 - 12) * k) * (portrait ? 1.2 : 1); pitch = .42 + (.22 - .42) * k; pivot.y += (1 - k) * 2.2; }
+  if (G.revealT > 0 && G.realm === 'world') { G.revealT -= dt; const k = 1 - Math.max(0, G.revealT) / 5.5, e = 1 - (1 - k) * (1 - k); dist = (8.4 + (5.4 - 8.4) * e) * (portrait ? 1.16 : 1); pitch = .07 + (.18 - .07) * e; yaw = cam.yaw + (P.yaw - cam.yaw) * e; pivot.y += (1 - e) * 1.3; }
   if (G.mode === 'create') { const f = innerWidth > innerHeight; if (G.createYaw == null) { G.createYaw = createYaw(pivot); P.yaw = G.createYaw + Math.PI + .35; } yaw = G.createYaw + (f ? .35 : .1); pitch = .1; dist = f ? 3.4 : 4.4; pivot.y = f ? 1.2 : 1.35; }
   const fx = Math.sin(yaw), fz = Math.cos(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const shoulder = G.mode === 'create' ? 0 : .45 + .25 * (G.aimZ || 0); const sx = -fz * shoulder * -1, sz = fx * shoulder * -1;

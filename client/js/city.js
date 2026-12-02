@@ -160,7 +160,7 @@ let myNft=null;
 // they opted into Gas Mask Guy) and the walker's body (model + primitive rig) is hidden underneath it.
 // orig.kids = the avatar's own attachments (shadow, ring, jetpack box), never the body or a model node.
 function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);const n=NftPick.current(),body=av.userData.avatarBody||[];
-  if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};
+  if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='folk-avatar'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};
   if(myNft){disposeNftChar(myNft);myNft=null}av.userData.nftCharacter=null;const o=av.userData.orig;
   if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:av.userData.avatarSkin?.model});myNft.rotation.y=Math.PI;av.add(myNft);setWalkerBodyHidden(av,true);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
   o.kids.forEach(k=>k.visible=k.userData.hideFor!==av.userData.avatarSkin?.model);setWalkerBodyHidden(av,false);av.userData.legs=o.legs;av.userData.arms=o.arms}   // hideFor: the jetpack box stays off on the Hover Mage

@@ -103,6 +103,10 @@ export function mountDefaultPlayerAvatar(root, {
   if (mounted.has(root)) return mounted.get(root);
   let visual, mixer, clips, actions = null, disposed = false, hidden = false, requestedLod = !!lod;
   let phase = 0, seatAction = null;
+  let webBones = {};
+  const webBase = new Map();
+  const webShoulder = new THREE.Vector3(), webChild = new THREE.Vector3(), webDirection = new THREE.Vector3();
+  const webWorld = new THREE.Quaternion(), webParent = new THREE.Quaternion(), webTurn = new THREE.Quaternion();
   const weights = { Idle: 1, Walk: 0, Run: 0, Sprint: 0, Air: 0 }, target = {};
   const using = () => (variant === 'thirdPerson' && requestedLod && MODEL_AVAILABLE.thirdPersonLod) ? 'thirdPersonLod' : variant;
 
@@ -124,7 +128,11 @@ export function mountDefaultPlayerAvatar(root, {
     // only the mode's yaw is applied.
     visual.rotation.y = yaw;
     visual.position.set(...offset);
+    webBase.clear();
+    webBones = {};
     visual.traverse(node => {
+      const arm = node.isBone && /^(upperarm|forearm|hand)[._]?([LR])$/.exec(node.name);
+      if (arm) webBones[arm[1] + '.' + arm[2]] = node;
       node.userData.sharedAsset = true;
       if (node.isSkinnedMesh) node.frustumCulled = false;
     });
@@ -148,8 +156,29 @@ export function mountDefaultPlayerAvatar(root, {
     fallback?.(false);
   }
 
+  function aimWebBone(bone, child) {
+    if (!webBase.has(bone)) webBase.set(bone, bone.quaternion.clone());
+    bone.getWorldPosition(webShoulder);
+    child.getWorldPosition(webChild).sub(webShoulder).normalize();
+    bone.getWorldQuaternion(webWorld).premultiply(webTurn.setFromUnitVectors(webChild, webDirection));
+    bone.parent.getWorldQuaternion(webParent).invert();
+    bone.quaternion.copy(webParent.multiply(webWorld));
+  }
+
   const handle = {
     get ready() { return !!visual; },
+    poseWeb(anchor, hand, out) {
+      if (!visual || hidden || seated || !anchor) return false;
+      const side = hand === 1 ? 'R' : 'L';
+      const upper = webBones['upperarm.' + side], lower = webBones['forearm.' + side], wrist = webBones['hand.' + side];
+      if (!upper || !lower || !wrist) return false;
+      upper.getWorldPosition(webShoulder);
+      webDirection.copy(anchor).sub(webShoulder).normalize();
+      aimWebBone(upper, lower);
+      aimWebBone(lower, wrist);
+      wrist.getWorldPosition(out).addScaledVector(webDirection, .08);
+      return true;
+    },
     // Debug/test view of the blend: shared cycle phase (0..1) and current clip weights.
     get phase() { return phase; },
     get weights() { return { ...weights }; },
@@ -157,12 +186,14 @@ export function mountDefaultPlayerAvatar(root, {
     // speed (world units/s, optional): real ground speed; it alone picks Walk / Run / Sprint.
     update(dt, state = 'Idle', speed) {
       if (!mixer || !clips) return;
+      for (const [bone, quat] of webBase) bone.quaternion.copy(quat);
+      webBase.clear();
       // A NaN/negative step would poison the mixer clock and freeze the pose for good.
       const step = Number.isFinite(dt) ? Math.min(.1, Math.max(0, dt)) : 0;
       if (seated || !actions) { mixer.update(step); return; }
       const worldScale = visual.getWorldScale(_scale).x;   // height / 1.8 and parent scale (x: a crouch squash only scales y)
       const loco = locomotionTarget(state, speed, worldScale, target), want = loco.weights;
-      const air = (state === 'Air' || state === 'Jump') && actions.Air;
+      const air = (state === 'Air' || state === 'Jump' || state === 'Swing') && actions.Air;
       if (air) { for (const k in want) want[k] = 0; want.Air = 1; } else want.Air = 0;
       // Phase advances by distance even while blending out, so feet land where the clip expects.
       phase = advancePhase(phase, loco.speed, step, blendedStride(want));

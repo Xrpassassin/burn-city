@@ -1470,12 +1470,13 @@ function tlOn(){return !!(window.__wildsTravelLocked&&window.__wildsTravelLocked
 // streets. `speed` is the measured ground speed: it picks Walk/Run/Sprint and steps the feet by
 // distance travelled (no sliding; pushing into a wall = Idle). `air` (city/island gravity paths only)
 // plays the airborne pose; a short grace keeps curbs and steps from flashing it.
-function poseMe(dt,amp,run,air=false){const L=avatar.userData,t=performance.now()/1000,q=L.lastPos||(L.lastPos={x:P.pos.x,z:P.pos.z});
+function poseMe(dt,amp,run,air=false,state=null){const L=avatar.userData,t=performance.now()/1000,q=L.lastPos||(L.lastPos={x:P.pos.x,z:P.pos.z});
  const raw=dt>0?Math.hypot(P.pos.x-q.x,P.pos.z-q.z)/dt:0;q.x=P.pos.x;q.z=P.pos.z;
  const prev=L.groundSpeed||0;L.groundSpeed=raw>40?prev:prev+(raw-prev)*(1-Math.exp(-Math.max(0,dt)*12)); // ignore teleports
  L.airT=air?(L.airT||0)+dt:0;const up=air&&(L.airT>.12||P.vel.y>2),sp=P.climb?1.6:L.groundSpeed;   // climbing steps at a walk
- poseWalker(avatar,P.walk,amp,t,run,sp,up);
- if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,!!P.climb,run,L.groundSpeed,up);}
+ const motion={verticalSpeed:P.vel.y};
+ poseWalker(avatar,P.walk,amp,t,run,sp,up,state,motion);
+ if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,!!P.climb,run,L.groundSpeed,up,false,state,motion);}
 function setMode(m){if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
  $('touch').classList.toggle('on',MOBILE&&(m==='explore'||m==='fly'));['tUp','tDown'].forEach(i=>$(i).style.display=m==='fly'?'':'none');['tJump','tRun','tUse'].forEach(i=>$(i).style.display=m==='explore'?'':'none');
  if(m!=='orbit'&&prev!==m){const d=C.getWorldDirection(new THREE.Vector3());yp.yaw=Math.atan2(-d.x,-d.z);yp.pitch=Math.asin(Math.max(-1,Math.min(1,d.y)))}
@@ -1576,8 +1577,10 @@ const WEB={on:localStorage.bcWeb==='1',a:null,L:0,prev:false,cd:0,mom:new THREE.
 {const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);WEB.line=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.9}));WEB.line.frustumCulled=false;WEB.line.visible=false;S.add(WEB.line)}
 const webBtn=document.createElement('button');webBtn.id='webBtn';webBtn.textContent='🕸 Web';webBtn.style.cssText='position:fixed;right:12px;bottom:calc(400px + env(safe-area-inset-bottom));z-index:31;display:none;font:700 14px system-ui;padding:9px 13px;border-radius:12px;border:1px solid #ffffff66;background:#0b1220e0;color:#fff';document.body.append(webBtn);
 const webSet=v=>{WEB.on=v;localStorage.bcWeb=v?'1':'0';webBtn.style.background=v?'#e8f0ff':'#0b1220e0';webBtn.style.color=v?'#0b1220':'#fff';webBtn.setAttribute('aria-pressed',v);if(!v)webDrop()};webSet(WEB.on);
-webBtn.onclick=e=>{e.stopPropagation();webSet(!WEB.on);if(WEB.on&&window.__jet&&window.__jet.on)jetBtn.click()};addEventListener('keydown',e=>{if(e.code==='KeyQ'&&mode==='explore'&&!tlOn()&&document.activeElement?.tagName!=='INPUT'&&document.activeElement?.tagName!=='TEXTAREA')webSet(!WEB.on)});
-function webDrop(){if(WEB.a){WEB.mom.set(P.vel.x,0,P.vel.z)}WEB.a=null;WEB.line.visible=false}
+function toggleWeb(){webSet(!WEB.on);if(WEB.on&&window.__jet?.on)jetBtn.click()}
+webBtn.onclick=e=>{e.stopPropagation();toggleWeb()};
+addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyQ'&&mode==='explore'&&!tlOn()&&!document.activeElement?.matches('input,textarea,select,[contenteditable]'))toggleWeb()});
+function webDrop(){if(WEB.a){WEB.mom.set(P.vel.x,0,P.vel.z);P.vel.x=P.vel.z=0}WEB.a=null;WEB.line.visible=false}
 function webAnchor(){const f=V3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));let best=null,bs=-1e9;for(const c of colliders){if(!c.r||c.h<P.pos.y+5)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<4||d>80)continue;const dot=(dx*f.x+dz*f.z)/d;if(dot<.35)continue;
   const y=Math.min(c.h-.5,P.pos.y+28),ax=c.x-dx/d*c.r,az=c.z-dz/d*c.r,dd=Math.hypot(ax-P.pos.x,y-P.pos.y,az-P.pos.z);if(dd>80)continue;if(y<P.pos.y+8)continue;const sc=dot*2-Math.abs(dd-32)/40+(y-P.pos.y)/25;if(sc>bs){bs=sc;best=V3(ax,y,az)}}
   for(const q of railPts()){const dx=q.x-P.pos.x,dz=q.z-P.pos.z,d=Math.hypot(dx,dz);if(d<4||d>80||q.y<P.pos.y+8)continue;const dot=(dx*f.x+dz*f.z)/d;if(dot<.35)continue;const dd=Math.hypot(d,q.y-P.pos.y);if(dd>80)continue;
@@ -1619,29 +1622,39 @@ function jetStep(dt,mv){const ok=!!window.__jetOK&&mode==='explore'&&!(window.__
    for(let k=0;k<2;k++){const i=smI++%SMN;smP[i*3]=P.pos.x+(Math.random()-.5)*.3;smP[i*3+1]=P.pos.y+.9;smP[i*3+2]=P.pos.z+(Math.random()-.5)*.3;smV[i*4]=(Math.random()-.5);smV[i*4+1]=-2-Math.random()*2;smV[i*4+2]=(Math.random()-.5);smV[i*4+3]=1}}
   for(let i=0;i<SMN;i++){if(smV[i*4+3]<=0)continue;smV[i*4+3]-=dt;smP[i*3]+=smV[i*4]*dt;smP[i*3+1]+=smV[i*4+1]*dt;smP[i*3+2]+=smV[i*4+2]*dt;smV[i*4+1]*=.94;if(smV[i*4+3]<=0)smP[i*3+1]=-999}smG.attributes.position.needsUpdate=true;
   window.__jetThrust=JET.thr;return JET.thr}
-window.__jet=JET;window.__modeReset=()=>{if(WEB.on)webSet(false);JET.on=false;JET.thr=false;JET.fly=false;JET.v.set(0,0,0);pack.visible=false;jetBtn.style.background='#0b1220e0';jetBtn.classList.remove('on')};
+window.__jet=JET;window.__modeReset=()=>{if(WEB.on)webSet(false);WEB.mom.set(0,0,0);JET.on=false;JET.thr=false;JET.fly=false;JET.v.set(0,0,0);pack.visible=false;jetBtn.style.background='#0b1220e0';jetBtn.classList.remove('on')};
 // The Wilds travel lock (wilds-gate.js): on foot only while in the forest. Blocks Orbit/Fly/Tour (setMode/tour guards), web (Q), jetpack, skateboard; restores web/jet toggles on unlock.
 const TL={on:false,web:false,jet:false};window.__wildsTravelLocked=()=>TL.on;
 window.__wildsTravelLock=on=>{on=!!on;if(on===TL.on)return TL.on;if(on){if(mode!=='explore')setMode('explore');TL.web=WEB.on;TL.jet=JET.on;if(WEB.on)webSet(false);if(JET.on)jetBtn.click();JET.fly=false;if(window.__skate&&window.__skate.active)window.__skate.toggle(false);TL.on=true}
  else{TL.on=false;if(TL.web&&!WEB.on)webSet(true);if(TL.jet&&!JET.on)jetBtn.click();TL.web=TL.jet=false}document.body.classList.toggle('wl-travel',TL.on);return TL.on};
 const _hv=new THREE.Vector3(),_hd=new THREE.Vector3(),_dn=new THREE.Vector3(0,-1,0);
-function webPose(){const A=avatar.userData.arms;if(!WEB.a){for(const a of A)a.rotation.y=0;return}const arm=A[WEB.hand===1?1:0];if(arm.userData.elbow)arm.userData.elbow.rotation.x=0;avatar.updateMatrixWorld(true);
-  _hd.copy(WEB.a);avatar.worldToLocal(_hd).sub(arm.position).normalize();arm.quaternion.setFromUnitVectors(_dn,_hd);arm.updateMatrixWorld(true);
-  arm.localToWorld(_hv.set(0,-.55,0));const la=WEB.line.geometry.attributes.position;la.setXYZ(0,_hv.x,_hv.y,_hv.z);la.setXYZ(1,WEB.a.x,WEB.a.y,WEB.a.z);la.needsUpdate=true}
+function webPose(dt){
+ const look=avatar.userData.nftCharacter||avatar,{arms,defaultAvatar}=look.userData;
+ if(!WEB.a){defaultAvatar?.poseWeb?.(null,WEB.hand,_hv,dt);for(const arm of arms)arm.rotation.y=0;return}
+ if(!defaultAvatar?.poseWeb?.(WEB.a,WEB.hand,_hv,dt)){
+  const arm=arms[WEB.hand===1?1:0];if(arm.userData.elbow)arm.userData.elbow.rotation.x=0;
+  const pivot=arm.parent;_hd.copy(WEB.a);pivot.worldToLocal(_hd).sub(arm.position).normalize();
+  arm.quaternion.setFromUnitVectors(_dn,_hd);arm.localToWorld(_hv.set(0,-.55,0));
+ }
+ const la=WEB.line.geometry.attributes.position;la.setXYZ(0,_hv.x,_hv.y,_hv.z);la.setXYZ(1,WEB.a.x,WEB.a.y,WEB.a.z);la.needsUpdate=true;WEB.line.visible=true;
+}
 function webStep(dt,mv){webBtn.style.display=mode==='explore'&&!(window.__boat&&window.__boat.active)?'':'none';const held=!!(keys.Space||tb.jump),rise=held&&!WEB.prev;WEB.prev=held;WEB.cd=Math.max(0,WEB.cd-dt);
   if(!WEB.on){if(WEB.a)webDrop();return false}
-  if(WEB.a&&!held){webDrop();WEB.cd=.4;P.vel.x=P.vel.z=0;return false}
-  if(!WEB.a&&rise&&WEB.cd<=0){const a=webAnchor();if(!a)return false;WEB.a=a;WEB.hand=WEB.hand?0:1;WEB.L=a.distanceTo(P.pos);P.vel.x=P.vel.x||mv.x;P.vel.z=P.vel.z||mv.z;{const t=a.clone().sub(P.pos).normalize();P.vel.addScaledVector(t,16);P.vel.y=Math.max(P.vel.y,7)}P.onGround=false;P.climb=null}
+  if(WEB.a&&!held){webDrop();WEB.cd=.4;return false}
+  if(!WEB.a&&rise&&WEB.cd<=0){const a=webAnchor();if(!a)return false;WEB.a=a;WEB.hand=WEB.hand?0:1;WEB.L=a.distanceTo(P.pos);const carry=WEB.mom.lengthSq()>.01;
+   P.vel.x=carry?WEB.mom.x:(P.vel.x||mv.x);P.vel.z=carry?WEB.mom.z:(P.vel.z||mv.z);WEB.mom.set(0,0,0);
+   {const t=a.clone().sub(P.pos).normalize();P.vel.addScaledVector(t,16);P.vel.y=Math.max(P.vel.y,7)}P.onGround=false;P.climb=null}
   if(!WEB.a)return false;
   // pendulum: gravity + a little steering + slow reel-in, then the rope constraint removes outward velocity
   P.vel.y-=20*dt;P.vel.x+=mv.x*1.2*dt;P.vel.z+=mv.z*1.2*dt;WEB.L=Math.max(5,WEB.L-10*dt);
   const ox=P.pos.x,oz=P.pos.z;P.pos.addScaledVector(P.vel,dt);if(wet(P.pos.x,P.pos.z)){P.pos.x=ox;P.pos.z=oz;P.vel.x*=-.3;P.vel.z*=-.3}
   const r=P.pos.clone().sub(WEB.a),d=r.length();if(d>WEB.L){r.multiplyScalar(1/d);P.pos.copy(WEB.a).addScaledVector(r,WEB.L);const out=P.vel.dot(r);if(out>0)P.vel.addScaledVector(r,-out)}
   const sp=P.vel.length();if(sp>40)P.vel.multiplyScalar(40/sp);
-  const la=WEB.line.geometry.attributes.position;la.setXYZ(0,P.pos.x,P.pos.y+1.4,P.pos.z);la.setXYZ(1,WEB.a.x,WEB.a.y,WEB.a.z);la.needsUpdate=true;WEB.line.visible=true;
   if(P.vel.x||P.vel.z)avatar.rotation.y=Math.atan2(-P.vel.x,-P.vel.z);return true}
 window.__web={WEB,webSet,webAnchor,railPts};
-function updExplore(dt){if(window.__exploreLock&&window.__exploreLock()){P.near=null;$('prompt').style.display='none';P.vel.set(0,0,0);me.set(P.pos,avatar.rotation.y,'idle',P.district);return}   // a modal owns the player (The Wilds: warning / encounter / dialogue)
+function updExplore(dt){const locked=window.__exploreLock?.();
+ if(WEB.a&&(locked||window.__estatesIslandLive?.active||window.__skate?.active||window.__boat?.active)){webDrop();WEB.mom.set(0,0,0)}
+ if(locked){P.near=null;$('prompt').style.display='none';P.vel.set(0,0,0);me.set(P.pos,avatar.rotation.y,'idle',P.district);return}   // a modal owns the player (The Wilds: warning / encounter / dialogue)
  const run=keys.ShiftLeft||keys.ShiftRight||tb.run,sp=speedFor(run);
  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-joy.y,s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+joy.x;
  if(window.__estatesIslandLive?.active){
@@ -1686,15 +1699,15 @@ function updExplore(dt){if(window.__exploreLock&&window.__exploreLock()){P.near=
  const g=groundAt(P.pos.x,P.pos.z,P.pos.y);if(P.pos.y<=g){P.pos.y=g;P.vel.y=0;P.onGround=true}else P.onGround=P.pos.y-g<.05;
  collide(P.pos); if(window.__estateInteriorGuard&&window.__estateInteriorGuard(P.pos,P.vel)){P.onGround=true;P.climb=null;}
  // climbing: push into a tower wall -> climb the face; jump/back off detaches; mantle at the roof edge
- {let cw=null;const fv=new THREE.Vector3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));if(f>.3)for(const c of colliders){if(!c.r||c.nc||P.pos.y>=c.h-.05)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<c.r+.6&&(dx*fv.x+dz*fv.z)/(d||1)>.3){cw=c;break}}
+ {let cw=null;const fv=new THREE.Vector3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));if(f>.3&&!WEB.a)for(const c of colliders){if(!c.r||c.nc||P.pos.y>=c.h-.05)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<c.r+.6&&(dx*fv.x+dz*fv.z)/(d||1)>.3){cw=c;break}}
   if(cw&&(keys.Space||tb.jump)&&P.climb){P.climb=null;P.vel.y=5;const dx=P.pos.x-cw.x,dz=P.pos.z-cw.z,d=Math.hypot(dx,dz)||1;P.pos.x+=dx/d*1.2;P.pos.z+=dz/d*1.2;cw=null}
   if(cw){P.climb=cw;P.vel.y=0;P.onGround=false;P.pos.y+=(run?12:8.5)*dt;P.walk+=dt*20;
    if(P.pos.y>=cw.h-.05){const dx=cw.x-P.pos.x,dz=cw.z-P.pos.z,d=Math.hypot(dx,dz)||1;P.pos.y=cw.h;P.pos.x+=dx/d*1.4;P.pos.z+=dz/d*1.4;P.climb=null;P.onGround=true}}
   else P.climb=null}
  {const XL=window.__exploreLim||900;P.pos.x=Math.max(-XL,Math.min(XL,P.pos.x));P.pos.z=Math.max(-XL,Math.min(XL,P.pos.z))}if(window.__hwGuard&&window.__hwGuard(P.pos,P.vel)){P.onGround=true;P.climb=null}
- P.walk+=dt*ml*(run?MOTION.runCadence:MOTION.walkCadence);const L=avatar.userData;poseMe(dt,Math.min(1,ml)*(P.onGround?1:.25),run,!P.onGround&&!P.climb);
+ P.walk+=dt*ml*(run?MOTION.runCadence:MOTION.walkCadence);const L=avatar.userData;poseMe(dt,Math.min(1,ml)*(P.onGround?1:.25),run,!P.onGround&&!P.climb,WEB.a?'Swing':P.climb?'Climb':null);
  if(P.climb){const c2=Math.sin(P.walk*1.4);L.arms[0].rotation.x=-2.6+c2*.5;L.arms[1].rotation.x=-2.6-c2*.5;L.legs[0].rotation.x=.6+c2*.4;L.legs[1].rotation.x=.6-c2*.4}
- avatar.position.copy(P.pos);avatar.position.y+=(L.defaultAvatar?.ready?0:Math.abs(Math.sin(P.walk))*.06*ml)+(P.climb?Math.sin(P.walk*1.4)*.05:0);/* the Gas Mask Guy clips carry their own pelvis bob */avatar.visible=!P.fp;webPose();const dir=dirOf();
+ avatar.position.copy(P.pos);avatar.position.y+=(L.defaultAvatar?.ready?0:Math.abs(Math.sin(P.walk))*.06*ml)+(P.climb?Math.sin(P.walk*1.4)*.05:0);/* animated rigs carry their own pelvis bob */avatar.visible=!P.fp;webPose(dt);const dir=dirOf();
  if(P.fp){C.position.copy(P.pos).setY(P.pos.y+1.7);C.lookAt(C.position.clone().add(dir))}
  else{const want=P.pos.clone().setY(P.pos.y+2.3).addScaledVector(dir,-exploreCamDistance);want.y=Math.max(want.y,P.pos.y+.6,.6);const estateCam=window.__estateCameraGuard&&window.__estateCameraGuard(want);C.position.lerp(estateCam||want,1-Math.pow(.0005,dt));C.lookAt(P.pos.clone().setY(P.pos.y+1.6).addScaledVector(dir,4))}
  let best=null,bd=1e9;E.nodes.forEach(n=>{const d=Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z);if(d<n.distR&&d<bd){bd=d;best=n}});const dn=best?best.name:'';

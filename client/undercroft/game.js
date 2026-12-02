@@ -17,6 +17,7 @@ import * as SFX from './sfx.js';
 import * as Tut from './tutorial.js';
 import * as Vale from './dawnmere.js';
 import * as DW from './dawnmere-gen.mjs';
+import { IthrenNet } from './ithren-net.js';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -431,6 +432,7 @@ async function enterVale({ reveal = true, hour } = {}) {
   }
   if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
   persist();
+  IthrenNet.connect({ G, Hero, Rig, R, scene, project });
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
 G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=ruin'; }, 450); };
@@ -601,7 +603,7 @@ function loop() {
   const paused = !!G.modal && G.modal !== 'create';
   let gdt = paused ? 0 : dt; if (G.hitstop > 0) { G.hitstop -= dt; gdt *= .08; }
   if (G.mode === 'create') { const P = G.player; if (P.actor) { P.actor.update(dt); P.yaw += dt * .25; P.actor.root.rotation.y = P.yaw; } }
-  else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (G.worldNpcs) for (const a of G.worldNpcs) a.update(dt); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
+  else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (G.worldNpcs) for (const a of G.worldNpcs) a.update(dt); if (G.realm === 'world' && G.ithren) G.ithren.tick(dt, G); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
   if (G.realm !== 'world' && G.W && G.W.grid) updateWorld(G.W, G.t, gdt || dt * .2, G.player || { x: 0, z: 0 }, camera);
   if (G.vale && G.player) G.vale.update(paused ? 0 : gdt || dt, G.player.x, G.player.z);
   if (G.player) updateCamera(dt);
@@ -613,6 +615,7 @@ function loop() {
 let torn = false;
 function teardown() {
   if (torn) return; torn = true; G.running = false; cancelAnimationFrame(raf);
+  try { IthrenNet.disconnect(); } catch (e) { }
   for (const [el, ev, fn, o] of G.listeners) el.removeEventListener(ev, fn, o); G.listeners = [];
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
@@ -625,5 +628,5 @@ function teardown() {
 }
 on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
 G.teardown = teardown;
-if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW });
+if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet });
 boot().catch(e => { console.error(e); UI.loading(1, 'Could not load the ruin: ' + (e && e.message || e)); });

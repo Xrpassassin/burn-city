@@ -62,10 +62,10 @@ Reasoning in brief: 25 low-tier chunks at 17×17 verts is on the order of a few 
 
 The ruin stays single-player. Once a player walks into Dawnmere (or skips the tutorial as a returning player and exits to the vale), they may join a world shard.
 
-- **Transport:** the existing Fly WebSocket server and room pattern (`server/server.js` `findRoom`). A new room type, e.g. `ithren`, with instanced shards `ithren:dawnmere:<n>`. Existing city, zombie, tron, homefront, and other rooms are untouched.
-- **Shard cap:** a modest N (8–12) per shard; overflow opens the next shard. No ranked tickets, no paid entry, no rewards economy.
-- **Sync:** server-relayed position, yaw, animation clip, and a compact gear tint at a low tick rate (~8–10 Hz). Interest management by chunk: a client only receives peers within a radius (about the medium load ring).
-- **Presentation:** other players use the same folk model + equipped gear and synced clips. Chat bubbles if the existing chat path is cheap to reuse; otherwise a later pass.
+- **Transport:** an isolated `mode=ithren` branch on the existing Fly WebSocket server (`server/ithren.js`, hooked in `server/server.js` *before* the tron/zombie `findRoom` path). `rooms` stays `{ tron: [], zombie: [] }`. Instanced shards overflow to the next room. Existing city, zombie, tron, homefront, and other rooms are untouched.
+- **Shard cap:** 24 live players per shard; overflow opens the next shard. No ranked tickets, no paid entry, no rewards economy.
+- **Sync:** server-relayed position, yaw, animation clip, folk look, and equipped gear at 10 Hz. Interest management by Dawnmere chunk (Chebyshev radius 2, about the medium load ring).
+- **Presentation:** other players use the same folk model + equipped gear and synced clips. Cheap nameplates and chat bubbles (Enter / `/` to say a short line).
 - **Authority:** movement is client-sent and relayed in Phase 1 (with sanity clamps). Enemies near players become server-authoritative in a later phase so two people can fight the same camp. Until then, camps are local.
 - **Progression:** still **local-device**. A label in the UI says so. A peer disappearing does not rewind your save. Cloud saves remain a later opt-in, same as the RPG slice doc.
 - **Robustness:** reconnect to the same shard when possible; otherwise a new one. A simulation test must cover join, interest culling, cap, and reconnect, and must not break existing mode tests.

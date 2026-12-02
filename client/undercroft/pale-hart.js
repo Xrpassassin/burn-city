@@ -7,7 +7,7 @@ import { audio } from './sfx.js';
 import { POIS } from './dawnmere-gen.mjs';
 import {
   ROOM, SPOTS, exteriorDoor, collideRoom, rentLabel, rentChoices,
-  applyRent, applySleep, patronLine, PATRONS,
+  applyRent, applyRest, restedBuff, REST_SEC, patronLine, PATRONS,
 } from './pale-hart.mjs';
 
 const MELODY = [0, 3, 7, 10, 7, 3, 0, -2, 0, 5, 7, 3]; // semitones over G3, a slow inn tune
@@ -233,7 +233,7 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     add(SPOTS.millie, 'villager', 'Talk', 'to Millie');
     add(SPOTS.harl, 'villager', 'Talk', 'to Harl');
     const bed = wpos(SPOTS.bed);
-    list.push({ kind: 'hart-bed', id: 'bed', x: bed.x, z: bed.z, r: SPOTS.bed.r, verb: 'Sleep', label: 'until morning', when: () => state.inside });
+    list.push({ kind: 'hart-bed', id: 'bed', x: bed.x, z: bed.z, r: SPOTS.bed.r, verb: 'Rest', label: 'in the alcove bed', when: () => state.inside && !state.rest });
     const bard = wpos(SPOTS.bard);
     list.push({ kind: 'hart-bard', id: 'senn', x: bard.x, z: bard.z, r: SPOTS.bard.r, verb: 'Listen', label: 'to Senn the bard', when: () => state.inside });
     const exit = wpos(SPOTS.exit);
@@ -513,20 +513,105 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     if (UI.banner) UI.banner('Ashwick', 'The road is where you left it');
   }
 
-  function doSleep() {
-    const r = applySleep(G.save, G.vale ? G.vale.hour : 12);
-    if (!r.ok) { UI.msg(r.line); return; }
-    if (G.vale) {
-      G.vale.hour = r.hour;
-      if (G.vale.applySky) G.vale.applySky();
+  const LIE = { x: 5.75, z: -2.55, yaw: 0 };
+
+  function ensureSleepCss() {
+    if (document.getElementById('hartSleepCss')) return;
+    const s = document.createElement('style');
+    s.id = 'hartSleepCss';
+    s.textContent = '#hartPick{position:fixed;inset:0;z-index:28;display:flex;align-items:flex-end;justify-content:center;background:rgba(12,8,6,.35);padding:18px}'
+      + '#hartPick .panel{width:min(420px,94vw);margin-bottom:8vh}'
+      + '#hartPick input[type=range]{width:100%}'
+      + '#hartSleep{position:fixed;inset:0;z-index:27;pointer-events:auto;background:radial-gradient(ellipse at center,rgba(90,40,16,.15) 0%,rgba(28,12,8,.78) 72%,rgba(8,4,2,.92) 100%);opacity:0;transition:opacity .6s linear}'
+      + '#hartSleep .zzz{position:absolute;left:58%;top:28%;font-family:Georgia,serif;font-size:42px;color:#f3e2c2;letter-spacing:.2em;text-shadow:0 0 12px #ffb060;animation:hartZzz 2.8s ease-in-out infinite}'
+      + '#hartSleep .hrs{position:absolute;left:0;right:0;bottom:18%;text-align:center;color:#f6e6cc;font-family:Georgia,serif;font-size:18px}'
+      + '@keyframes hartZzz{0%,100%{transform:translateY(0);opacity:.55}50%{transform:translateY(-10px);opacity:1}}'
+      + '#hartSleep.low{backdrop-filter:none}#hartSleep.hi{backdrop-filter:blur(2px)}';
+    document.head.appendChild(s);
+  }
+
+  function openPicker() {
+    if (!rentOfSafe()) { UI.msg('You have not rented a room. Odran keeps the alcove bed for guests who have paid.'); return; }
+    if (state.rest || document.getElementById('hartPick')) return;
+    ensureSleepCss();
+    document.exitPointerLock && document.exitPointerLock();
+    G.modal = 'hartrest';
+    const d = document.createElement('div');
+    d.id = 'hartPick';
+    d.innerHTML = '<div class="panel parch"><h2>Rest</h2><p>The world keeps its hour. How long will you lie down?</p>'
+      + '<input id="hartHours" type="range" min="1" max="12" value="8" step="1">'
+      + '<p><b id="hartHoursN">8 hours</b> · about 8 seconds</p>'
+      + '<p style="display:flex;gap:8px;justify-content:flex-end"><button class="btn dark" id="hartNo" type="button">Not now</button><button class="btn" id="hartGo" type="button">Lie down</button></p></div>';
+    document.body.appendChild(d);
+    const hours = () => Math.max(1, Math.min(12, +d.querySelector('#hartHours').value || 8));
+    const label = d.querySelector('#hartHoursN');
+    d.querySelector('#hartHours').oninput = () => { const h = hours(); label.textContent = h + (h === 1 ? ' hour' : ' hours') + ' · about ' + h + (h === 1 ? ' second' : ' seconds'); };
+    const close = () => { d.remove(); if (G.modal === 'hartrest' && !state.rest) G.modal = null; };
+    d.querySelector('#hartNo').onclick = close;
+    d.querySelector('#hartGo').onclick = () => { const h = hours(); close(); beginRest(h); };
+  }
+
+  function showSleepVeil() {
+    ensureSleepCss();
+    let e = document.getElementById('hartSleep');
+    if (!e) {
+      e = document.createElement('div');
+      e.id = 'hartSleep';
+      e.className = G.tier === 'low' ? 'low' : 'hi';
+      e.innerHTML = '<div class="zzz">Zzz</div><div class="hrs" id="hartHrs"></div>';
+      e.onclick = () => finishRest(true);
+      document.body.appendChild(e);
     }
-    if (G.weather) G.weather.hourTotal = (G.weather.hourTotal || 0) + r.elapsed;
-    const P = G.player, S = G.stats;
-    if (P && S) { P.hp = S.hp; P.mp = S.mp; P.st = S.st; }
+    return e;
+  }
+
+  function beginRest(hours) {
+    const P = G.player;
+    if (!P || !state.inside || !rentOfSafe()) return;
+    const p = wpos(LIE);
+    const y = state.floor + 0.62;
+    state.rest = { chosen: hours, t: 0, x: p.x, z: p.z, y, yaw: LIE.yaw };
+    P.x = p.x; P.z = p.z; P.y = y; P.yaw = LIE.yaw; P.vx = P.vz = 0;
+    P.state = 'busy'; P.t = 0; P.busyFor = 999;
+    if (P.actor) {
+      P.actor.restK = 0;
+      try { P.actor.play('HartRest', { force: true, fade: 0.25 }); } catch (e) { /* idle fallback is the lie pose */ }
+      P.actor.root.position.set(P.x, P.y, P.z);
+      P.actor.root.rotation.y = P.yaw;
+    }
+    document.exitPointerLock && document.exitPointerLock();
+    G.modal = 'hartrest';
+    const veil = showSleepVeil();
+    veil.style.opacity = '0';
+  }
+
+  function finishRest(early) {
+    const rest = state.rest;
+    if (!rest) return;
+    const slept = Math.max(0, Math.min(rest.chosen, rest.t / REST_SEC));
+    const P = G.player, S = G.stats || {};
+    const r = applyRest(G.save, {
+      chosen: rest.chosen, slept: early ? slept : rest.chosen,
+      hp: P && P.hp, hpM: S.hp, mp: P && P.mp, mpM: S.mp, st: P && P.st, stM: S.st, now: Date.now(),
+    });
+    state.rest = null;
+    const veil = document.getElementById('hartSleep'); if (veil) veil.remove();
+    if (G.modal === 'hartrest') G.modal = null;
+    if (P) {
+      if (r.ok) { P.hp = r.hp; P.mp = r.mp; P.st = r.st; }
+      const side = wpos(SPOTS.bed);
+      P.x = side.x; P.z = side.z; P.y = state.floor; P.vx = P.vz = 0; P.state = 'move'; P.t = 0;
+      if (P.actor) {
+        P.actor.restK = null;
+        P.actor.model.rotation.x = 0;
+        P.actor.model.position.y = 0;
+        try { P.actor.play('Idle', { force: true }); } catch (e) { /* ignore */ }
+        P.actor.root.position.set(P.x, P.y, P.z);
+      }
+    }
+    try { if (r.ok) SFX.play('heal'); } catch (e) { /* ignore */ }
+    if (r.ok) { UI.banner(r.well ? 'Well Rested' : 'Rested', r.line); UI.msg(r.well ? '+10% experience and stamina for a while.' : 'You feel a little restored.', 'b'); }
     try { persist && persist(); } catch (e) { /* ignore */ }
-    try { SFX.play('heal'); } catch (e) { /* ignore */ }
-    UI.banner('Morning', 'You wake in the Pale Hart');
-    UI.msg(r.line, 'b');
   }
 
   const api = {
@@ -542,8 +627,16 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
       state.floor = vale.heightAt(found.inn.x, found.inn.z);
       const origH = vale.heightAt;
       const origC = vale.collide;
-      vale.heightAt = (x, z) => (state.inside ? state.floor : origH(x, z));
-      vale.collide = (x, z, r, ox, oz) => (state.inside ? collideRoom(x, z, r, ox, oz, state.origin) : origC(x, z, r, ox, oz));
+      vale.heightAt = (x, z) => {
+        if (state.rest) { const dx = x - state.rest.x, dz = z - state.rest.z; if (dx * dx + dz * dz < 1.2) return state.rest.y; }
+        if (!state.inside) return origH(x, z);
+        if (Math.abs(x - state.origin.x) < ROOM.hx + 1.2 && Math.abs(z - state.origin.z) < ROOM.hz + 1.2) return state.floor;
+        return origH(x, z);
+      };
+      vale.collide = (x, z, r, ox, oz) => {
+        if (state.rest) return [state.rest.x, state.rest.z];
+        return state.inside ? collideRoom(x, z, r, ox, oz, state.origin) : origC(x, z, r, ox, oz);
+      };
       state._orig = { heightAt: origH, collide: origC };
       buildRoom(G.tier || 'low');
       state.group.position.set(state.origin.x, state.floor, state.origin.z);
@@ -556,8 +649,48 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     use(it) { return useHart(it); },
     dress(d) { return dress(d); },
     onTalk(id, ctx) { if (id === 'hart:rent') openRent(ctx); },
+    buff() { return restedBuff(G.save, Date.now()); },
+    resting() { return !!state.rest; },
+    startRest(h) { beginRest(h); },
+    frameSleep(camera, camLook, dt) {
+      if (!state.rest) return;
+      const r = state.rest;
+      if (!r.cam0) r.cam0 = camera.position.clone();
+      if (!r.look0) r.look0 = camLook.clone();
+      const u = Math.min(1, r.t / 0.8);
+      const e = u * u * (3 - 2 * u);
+      const want = new THREE.Vector3(r.x - 0.15, r.y + 2.35, r.z + 0.55);
+      const look = new THREE.Vector3(r.x, r.y + 0.2, r.z - 0.85);
+      camera.position.copy(r.cam0).lerp(want, e);
+      camLook.copy(r.look0).lerp(look, e);
+    },
     tick(dt) {
       if (!state.attached) return;
+      if (state.rest) {
+        state.rest.t += dt;
+        const P = G.player;
+        if (P) {
+          P.x = state.rest.x; P.z = state.rest.z; P.y = state.rest.y; P.yaw = state.rest.yaw; P.vx = P.vz = 0;
+          P.state = 'busy'; P.busyFor = 999; P.t = 0;
+          if (P.actor) {
+            P.actor.restK = Math.min(1, state.rest.t / 0.7);
+            P.actor.root.position.set(P.x, P.y, P.z);
+            P.actor.root.rotation.y = P.yaw;
+          }
+        }
+        const veil = document.getElementById('hartSleep');
+        if (veil) {
+          const fade = state.rest.t < 0.95 ? 0 : Math.min(0.86, (state.rest.t - 0.95) / 1.05);
+          const pulse = 0.92 + Math.sin(state.rest.t * 1.5) * 0.08;
+          veil.style.opacity = String(fade * pulse);
+          const hrs = veil.querySelector('#hartHrs');
+          if (hrs) {
+            const slept = Math.min(state.rest.chosen, state.rest.t / REST_SEC);
+            hrs.textContent = slept.toFixed(0) + ' / ' + state.rest.chosen + ' hours · tap to wake';
+          }
+        }
+        if (state.rest.t >= state.rest.chosen * REST_SEC) finishRest(false);
+      }
       if (state.inside) {
         seatFolk();
         placeBard();
@@ -582,7 +715,7 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
         for (const e of G.enemies || []) if (e.a && e.a.root) e.a.root.visible = false;
         if (scene.fog) { scene.fog.color.set(0x5a3a28); scene.fog.density = G.tier === 'low' ? 0.006 : 0.008; }
         renderer.toneMappingExposure = G.tier === 'low' ? 1.55 : 1.22;
-        fitCamera();
+        if (!state.rest) fitCamera();
         if (UI.region) UI.region('The Pale Hart');
         if (G.dialog && G.dialog.L) {
           const spot = spotFor(G.dialog.fid);
@@ -618,12 +751,7 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
       fade(() => { if (state.inside) goOut(); else goIn(); state.busy = false; });
       return true;
     }
-    if (it.kind === 'hart-bed') {
-      if (!rentOfSafe()) { UI.msg('You have not rented a room. Odran keeps the alcove bed for guests who have paid.'); return true; }
-      state.busy = true;
-      fade(() => { doSleep(); state.busy = false; });
-      return true;
-    }
+    if (it.kind === 'hart-bed') { openPicker(); return true; }
     if (it.kind === 'hart-bard') {
       const day = Math.floor(((G.weather && G.weather.hourTotal) || 0) / 24);
       const aside = (Life && Life.gossip ? Life.gossip(G.save, { day, id: 'odran' })[0] : '') || patronLine(G.save, 'odran', day);

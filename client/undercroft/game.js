@@ -181,7 +181,7 @@ function softTarget(range = 4.5, cone = 1.1, fromCam = false) { const P = G.play
 function moveYaw() { const [x, z] = moveDir(); return Math.atan2(x, z); }
 function moveDir() { const [fx, fz] = camFwd(), rx = -fz, rz = fx; let x = fx * inp.f + rx * inp.r, z = fz * inp.f + rz * inp.r; const l = Math.hypot(x, z); return l > .01 ? [x / l, z / l, Math.min(1, l)] : [0, 0, 0]; }
 function skill(id, amt = 1) { const H = G.save.hero, r = R.useSkill(H, id, amt); if (r.up) { UI.msg(`${R.SKILLS[id].n} skill increased to ${H.skills[id].v}`, 'g'); sfx('skill'); G.stats = R.stats(H); } if (r.lv && r.lv.levels) onLevel(); return r; }
-function gainXp(n, why) { const r = R.gainXp(G.save.hero, n); if (r.levels) onLevel(); }
+function gainXp(n, why) { const b = G.paleHart && G.paleHart.buff && G.paleHart.buff(); const r = R.gainXp(G.save.hero, n * (b ? 1 + b.xp : 1)); if (r.levels) onLevel(); }
 function onLevel() { UI.msg('You feel stronger. A level-up awaits.', 'g'); sfx('levelup'); G.lvlPending = true; }
 function maybeLevelUp(force) { const H = G.save.hero; if (!H.pending || G.modal) return; const fighting = G.enemies.some(e => e.alive && e.aggro && Math.hypot(e.x - G.player.x, e.z - G.player.z) < 14); if (fighting && !force) return; document.exitPointerLock && document.exitPointerLock(); sfx('levelup');
   UI.levelUp(H, b => { R.spendLevel(H, b); const old = G.stats; G.stats = R.stats(H); const P = G.player; P.hp = G.stats.hp; P.mp = G.stats.mp; P.st = G.stats.st; UI.msg(`${R.BOONS[b].n}: ${R.BOONS[b].d}. Health, Magicka and Stamina restored.`, 'g'); R.store(store, G.save); if (H.pending) setTimeout(() => maybeLevelUp(true), 400); }); }
@@ -682,7 +682,7 @@ function updatePlayer(dt) {
   P.cdFire = Math.max(0, P.cdFire - dt); P.cdHeal = Math.max(0, P.cdHeal - dt); P.cdPot = Math.max(0, P.cdPot - dt); P.stDelay -= dt;
   if (!P.alive) { A.root.position.set(P.x, P.y || 0, P.z); return; }
   // regen
-  if (P.stDelay <= 0 && !P.blocking && !(inp.sprint || inp.keys.shift)) P.st = Math.min(S.st, P.st + S.stRegen * dt); P.mp = Math.min(S.mp, P.mp + S.mpRegen * dt);
+  if (P.stDelay <= 0 && !P.blocking && !(inp.sprint || inp.keys.shift)) { const b = G.paleHart && G.paleHart.buff && G.paleHart.buff(); P.st = Math.min(S.st, P.st + S.stRegen * dt * (b ? 1 + b.st : 1)); } P.mp = Math.min(S.mp, P.mp + S.mpRegen * dt);
   const bowish = S.kind === 'bow' || S.kind === 'crossbow';
   if (inp.atkDown) { inp.atkT += dt; if (!bowish && !inp.heavyFired && inp.atkT > .34 && (P.state === 'move' || (P.state === 'attack' && P.t > P.atk.chainAt))) { inp.heavyFired = true; startAttack(true); } }
   const canAct = P.state === 'move' || (P.state === 'attack' && P.t > P.atk.chainAt) || P.state === 'blockhit' && P.t > .25;
@@ -760,7 +760,8 @@ function updateCamera(dt) {
   if (G.dialog && G.realm === 'world') { const L = G.dialog.L, tx = L ? L.x : P.x + Math.sin(P.yaw) * 3, tz = L ? L.z : P.z + Math.cos(P.yaw) * 3, ty = (L ? G.vale.heightAt(L.x, L.z) : (P.y || 0)) + (L ? 1.55 : .9), dx = P.x - tx, dz = P.z - tz, dd = Math.hypot(dx, dz) || 1, ux = dx / dd, uz = dz / dd, back = portrait ? 1.9 : 1.4;
     const want2 = new THREE.Vector3(P.x + ux * back - uz * .62, (P.y || 0) + 1.78, P.z + uz * back + ux * .62); if (!G.dlgCam) G.dlgCam = camPos.clone(); G.dlgCam.lerp(want2, Math.min(1, dt * 3.5)); camera.position.copy(G.dlgCam); camLook.set(tx - ux * .1, ty + (portrait ? -.18 : 0), tz); }
   camera.lookAt(camLook); fill.position.set(camPos.x * .4 + P.x * .6, 2.8, camPos.z * .4 + P.z * .6);
-  if (portrait && G.mode !== 'create') { const pull = G.revealT > 0 ? Math.min(1, (5.5 - G.revealT) / 3.5) : 1; camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .16 * pull, innerWidth, innerHeight); } else camera.clearViewOffset();
+  if (portrait && G.mode !== 'create' && !(G.paleHart && G.paleHart.resting && G.paleHart.resting())) { const pull = G.revealT > 0 ? Math.min(1, (5.5 - G.revealT) / 3.5) : 1; camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight * .16 * pull, innerWidth, innerHeight); } else camera.clearViewOffset();
+  if (G.paleHart && G.paleHart.frameSleep) { G.paleHart.frameSleep(camera, camLook, dt); camera.lookAt(camLook); }
 }
 function updateBolts(dt) {
   const P = G.player;

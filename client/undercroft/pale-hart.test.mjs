@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import * as R from './rpg-core.mjs';
 import { gossip, FOLK } from './ashwick-life.mjs';
 import {
-  RENT_GOLD, WAKE, ROOM, SPOTS, BLOCKS, exteriorDoor, collideRoom,
-  offerRent, applyRent, applySleep, hoursUntilMorning, patronLine, rentOf, PATRONS,
+  RENT_GOLD, ROOM, SPOTS, BLOCKS, exteriorDoor, collideRoom,
+  offerRent, applyRent, applyRest, restedBuff, WELL_HOURS, BUFF_MS, patronLine, rentOf, PATRONS,
 } from './pale-hart.mjs';
 
 const hero = (gold) => ({ hero: { gold }, world: {}, ashwick: {} });
@@ -42,20 +42,47 @@ const hero = (gold) => ({ hero: { gold }, world: {}, ashwick: {} });
   const second = applyRent(s);
   assert.equal(second.reason, 'poor');
 }
-// sleep needs a rented room, then the clock jumps to the next morning and the rent is spent
+// rest never moves the world clock, and you need a rented room
 {
-  const s = hero(20);
-  assert.equal(applySleep(s, 22).ok, false);
+  const s = hero(20); s.world.hour = 14.2;
+  const denied = applyRest(s, { chosen: 8, slept: 8, hp: 10, hpM: 100, mp: 0, mpM: 40, st: 5, stM: 50, now: 1000 });
+  assert.equal(denied.ok, false);
+  assert.equal(s.world.hour, 14.2);
+  assert.equal(denied.hour, 14.2);
   applyRent(s);
-  const n = applySleep(s, 22);
-  assert.equal(n.ok, true);
-  assert.equal(n.hour, WAKE);
-  assert.equal(n.elapsed, hoursUntilMorning(22));
-  assert.ok(Math.abs(n.elapsed - 8.5) < 1e-9);
+  const full = applyRest(s, { chosen: 12, slept: 12, hp: 10, hpM: 100, mp: 0, mpM: 40, st: 5, stM: 50, now: 5000 });
+  assert.equal(full.ok, true);
+  assert.equal(s.world.hour, 14.2, 'clock stays');
+  assert.equal(full.hour, 14.2);
+  assert.equal(full.hp, 100);
+  assert.equal(full.mp, 40);
+  assert.equal(full.st, 50);
+  assert.equal(full.well, true);
   assert.equal(s.world.hartRent, false);
-  assert.equal(hoursUntilMorning(3), 3.5);
-  assert.equal(hoursUntilMorning(6.5), 24);
-  assert.equal(hoursUntilMorning(10), 20.5);
+  assert.equal(s.world.hartRestedUntil, 5000 + BUFF_MS);
+  assert.deepEqual(restedBuff(s, 5000 + 1000), { xp: 0.1, st: 0.1, until: 5000 + BUFF_MS });
+  assert.equal(restedBuff(s, 5000 + BUFF_MS), null);
+}
+// proportional restore, early wake uses hours actually slept, buff starts at 6 h
+{
+  const s = hero(30); s.world.hour = 9; applyRent(s);
+  const half = applyRest(s, { chosen: 8, slept: 6, hp: 40, hpM: 100, mp: 10, mpM: 50, st: 20, stM: 80, now: 10 });
+  assert.equal(s.world.hour, 9);
+  assert.ok(Math.abs(half.hp - 70) < 1e-9); // missing 60, 6/12
+  assert.ok(Math.abs(half.mp - 30) < 1e-9);
+  assert.ok(Math.abs(half.st - 50) < 1e-9);
+  assert.equal(half.well, true);
+  const s2 = hero(30); s2.world.hour = 11; applyRent(s2);
+  const early = applyRest(s2, { chosen: 8, slept: 2, hp: 40, hpM: 100, mp: 10, mpM: 50, st: 20, stM: 80, now: 10 });
+  assert.equal(s2.world.hour, 11);
+  assert.equal(early.slept, 2);
+  assert.ok(Math.abs(early.hp - 50) < 1e-9); // 2/12 of 60
+  assert.equal(early.well, false);
+  assert.ok(!s2.world.hartRestedUntil);
+  const s3 = hero(30); applyRent(s3);
+  const edge = applyRest(s3, { chosen: 12, slept: WELL_HOURS - 0.1, hp: 0, hpM: 12, mp: 0, mpM: 12, st: 0, stM: 12, now: 1 });
+  assert.equal(edge.well, false);
+  assert.ok(Math.abs(edge.hp - (WELL_HOURS - 0.1)) < 1e-9);
 }
 // the flag survives the local save validator
 {

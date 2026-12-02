@@ -4,8 +4,14 @@
 import { gossip } from './ashwick-life.mjs';
 
 export const RENT_GOLD = 10;
-export const WAKE = 6.5;
 export const DOOR_OUT = 3.35; // metres in front of the exterior door (house local +Z)
+export const REST_MIN = 1;
+export const REST_MAX = 12;
+export const REST_SEC = 1; // one in-game hour of rest ≈ one real second
+export const WELL_HOURS = 6;
+export const WELL_XP = 0.1;
+export const WELL_ST = 0.1;
+export const BUFF_MS = 15 * 60 * 1000; // real-time, the world clock does not move
 
 // Interior is larger than the exterior shell (an Oblivion cell). Origin is the inn POI.
 // x east, z south, y up. hx/hz are half-extents of the walkable floor.
@@ -32,8 +38,6 @@ export const BLOCKS = [
 ];
 
 export const PATRONS = ['millie', 'harl'];
-
-const wrap = h => ((h % 24) + 24) % 24;
 
 export function rentOf(save) {
   const w = (save && save.world) || {};
@@ -85,19 +89,42 @@ export function applyRent(save) {
   return { ok: true, reason: o.reason, cost: o.cost, gold: (save.hero && save.hero.gold) || 0, line, state: rentOf(save) };
 }
 
-// Hours to advance so the clock reads the next morning. Before wake, that is later today.
-export function hoursUntilMorning(hour, wake = WAKE) {
-  const h = wrap(hour);
-  if (h < wake) return wake - h;
-  return (24 - h) + wake;
+const clampH = h => Math.max(REST_MIN, Math.min(REST_MAX, h));
+
+// Rest does not touch the world clock. `slept` is the hours actually spent (an early wake
+// passes a smaller number than `chosen`). 12 h restores missing H/M/S fully; 6 h or more
+// grants a local Well Rested buff.
+export function applyRest(save, opts = {}) {
+  const st = rentOf(save);
+  const hour = (save && save.world && save.world.hour) || 0;
+  if (!st.rented) return { ok: false, reason: 'norent', hour, slept: 0, frac: 0, well: false, buff: null, state: st };
+  const chosen = clampH(Number.isFinite(+opts.chosen) ? +opts.chosen : REST_MIN);
+  const slept = Math.max(0, Math.min(chosen, Number.isFinite(+opts.slept) ? +opts.slept : chosen));
+  const frac = slept / REST_MAX;
+  const heal = (cur, max) => {
+    const c = +cur || 0, m = Math.max(c, +max || 0);
+    return Math.min(m, c + Math.max(0, m - c) * frac);
+  };
+  if (!save.world || typeof save.world !== 'object') save.world = {};
+  save.world.hartRent = false;
+  let buff = null;
+  if (slept >= WELL_HOURS) {
+    const now = Number.isFinite(+opts.now) ? +opts.now : 0;
+    save.world.hartRestedUntil = now + (Number.isFinite(+opts.buffMs) ? +opts.buffMs : BUFF_MS);
+    buff = { xp: WELL_XP, st: WELL_ST, until: save.world.hartRestedUntil };
+  }
+  return {
+    ok: true, hour, chosen, slept, frac, well: slept >= WELL_HOURS, buff, state: rentOf(save),
+    hp: heal(opts.hp, opts.hpM), mp: heal(opts.mp, opts.mpM), st: heal(opts.st, opts.stM),
+    line: slept >= WELL_HOURS ? 'You wake well rested. The road will feel lighter for a while.' : 'You wake. The fire is still burning.',
+  };
 }
 
-export function applySleep(save, hour) {
-  const st = rentOf(save);
-  if (!st.rented) return { ok: false, reason: 'norent', hour: wrap(hour), elapsed: 0, line: 'The alcove bed is for guests who have paid. Speak to Odran.', state: st };
-  const elapsed = hoursUntilMorning(hour);
-  if (save.world) save.world.hartRent = false;
-  return { ok: true, reason: 'slept', hour: WAKE, elapsed, line: 'You sleep. The fire falls to embers, and when you wake the shutters are bright with morning.', state: rentOf(save) };
+// Active Well Rested buff, or null. Does not move the clock.
+export function restedBuff(save, now) {
+  const until = save && save.world && +save.world.hartRestedUntil;
+  if (!until || !(now < until)) return null;
+  return { xp: WELL_XP, st: WELL_ST, until };
 }
 
 // One existing gossip line for a patron, so the tap says something the village would say.

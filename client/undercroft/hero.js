@@ -35,6 +35,7 @@ const CLIP = {
   Dodge_Forward: ['Roll', 2.2], Dodge_Backward: ['Roll', 2.2], Dodge_Left: ['Roll', 2.2], Dodge_Right: ['Roll', 2.2],
   Spellcast_Shoot: ['Spell_Simple_Shoot', .8], Spellcast_Raise: ['Spell_Simple_Enter', .8], Spellcast_Long: ['OverhandThrow', 1],
   Interact: ['Interact', 1.9], PickUp: ['Chest_Open', 1.2], Use_Item: ['Consume', 1.1], Cheer: ['Yes', 1], Preview: ['Idle_Loop', 1],
+  HartRest: ['Idle_Loop', 1],
   Idle_Combat: ['Sword_Idle', 1], '2H_Melee_Attack_Slice': ['Sword_Regular_B', .55], '2H_Melee_Attack_Spin': ['TreeChopping_Loop', .9],
   Taunt: ['Yes', .85], Skeletons_Awaken_Standing: ['Spell_Simple_Enter', .7], Skeletons_Awaken_Floor: ['Spell_Simple_Enter', .7],
   Spellcast_Summon: ['Spell_Simple_Enter', .8], '1H_Ranged_Aiming': ['Pistol_Aim_Neutral', 1], '1H_Ranged_Shoot': ['Pistol_Shoot', 1.2],
@@ -174,7 +175,17 @@ export class Hero {
     const cur = Hn.getWorldQuaternion(IK.w1); cur.slerp(Rd, w); const pq = L.getWorldQuaternion(IK.w2).invert(); Hn.quaternion.copy(pq.multiply(cur)); Hn.updateMatrixWorld(true);
   }
   update(dt) {
-    this.t += dt; this.mixer.update(dt); if (this.rig) this.rig.apply();
+    this.t += dt; this.mixer.update(dt);
+    // HartRest: the pack has no lie clip, so the idle body is pitched onto its back. Peers
+    // playing the same clip name get the same pose. The weapon IK stays out of the way.
+    if (this.curName === 'HartRest') {
+      const k = this.restK == null ? 1 : this.restK;
+      this.model.rotation.x = (Math.PI / 2) * k;
+      this.model.position.y = Math.sin(this.t * 1.4) * 0.012 * k;
+    } else {
+      if (this.model.rotation.x) { this.model.rotation.x = 0; this.model.position.y = 0; }
+      if (this.rig) this.rig.apply();
+    }
     if (this.tailSway) { const cat = this.tailKind === 'cat'; this.tailSway.rotation.y = Math.sin(this.t * (cat ? 1.6 : 1)) * (cat ? .35 : .14); this.tailSway.rotation.x = cat ? Math.sin(this.t * .8) * .08 : 0; }
     if (this.flash > 0) { this.flash -= dt; const f = Math.max(0, this.flash / .14); for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0).lerp(this.flashCol, f); m.emissiveIntensity = (m.userData.ei0 || 0) + f * 1.6; } if (this.flash <= 0) for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0); m.emissiveIntensity = m.userData.ei0; } }
   }

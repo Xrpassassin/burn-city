@@ -35,3 +35,4 @@ The 2 × 2 km first region of Ithren — heightfield, biomes, road and river, in
 - `soundscape.js`, `sfx.js`: ambient wind, birds, water, insects, rain, surface footsteps, convolution reverb and adaptive music (explore / inn / dungeon / combat) are procedurally synthesized with WebAudio at runtime. Original Burn City work; no audio files, samples or third-party recordings.
 - `weather.js`: rain streaks, Mirrorwater fog, sun shafts and torches are original code and geometry.
 - `ashwick-life.mjs`: Ashwick NPC schedules, greetings and gossip are original writing.
+- `ashwick-quests.mjs`: Ashwick quests, dialogue, Odran's letter and the dialogue view are original writing and code.

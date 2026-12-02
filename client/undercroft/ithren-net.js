@@ -215,7 +215,10 @@ export const IthrenNet = {
       a.root.position.x += (rec.tx - a.root.position.x) * k;
       a.root.position.z += (rec.tz - a.root.position.z) * k;
       let y = rec.ty;
-      if (vale && vale.heightAt) y = vale.heightAt(a.root.position.x, a.root.position.z);
+      // A sleeper's y is the mattress. Everyone else stays on the ground.
+      const lying = rec.anim === 'HartRest';
+      if (!lying && vale && vale.heightAt) y = vale.heightAt(a.root.position.x, a.root.position.z);
+      a.restK = lying ? 1 : null;
       a.root.position.y += (y - a.root.position.y) * k;
       a.root.rotation.y = rec.tyaw;
       if (rec.anim && a.curName !== rec.anim) { try { a.play(rec.anim, { fade: .12 }); } catch (e) { /* clip may be missing */ } }

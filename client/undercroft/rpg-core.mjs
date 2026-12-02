@@ -145,13 +145,15 @@ export const QUESTS = {
 };
 
 // ------------------------------------------------------------------ save
-export function emptySave() { return { v: SAVE_V, hero: null, quests: { lumen: { s: 'none' }, tithe: { s: 'none', n: 0 } }, ruin: { chests: {}, solved: false, boss: false, slain: false, seen: {} }, settings: {} }; }
+export function emptySave() { return { v: SAVE_V, hero: null, quests: { lumen: { s: 'none' }, tithe: { s: 'none', n: 0 } }, ruin: { chests: {}, solved: false, boss: false, slain: false, seen: {} }, settings: {}, tutorial: { done: false, skipped: false, step: 0 }, world: { discovered: {}, hour: 6.6, x: null, z: null, yaw: null } }; }
 const clampN = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
 export function validate(raw) {
   const s = emptySave(); if (!raw || typeof raw !== 'object') return s;
   if (raw.quests && typeof raw.quests === 'object') for (const q of Object.keys(QUESTS)) { const r = raw.quests[q]; if (r && ['none', 'active', 'ready', 'done'].includes(r.s)) s.quests[q] = { s: r.s, n: clampN(r.n, 0, 999, 0) }; }
   if (raw.ruin && typeof raw.ruin === 'object') { s.ruin.solved = !!raw.ruin.solved; s.ruin.boss = !!raw.ruin.boss; s.ruin.slain = !!(raw.ruin.slain || raw.ruin.boss); for (const k of ['chests', 'seen']) if (raw.ruin[k] && typeof raw.ruin[k] === 'object') for (const [id, v] of Object.entries(raw.ruin[k])) if (/^[\w-]{1,24}$/.test(id)) s.ruin[k][id] = !!v; }
   if (raw.settings && typeof raw.settings === 'object') s.settings = { tier: ['low', 'medium', 'high'].includes(raw.settings.tier) ? raw.settings.tier : undefined, sens: clampN(raw.settings.sens, .3, 3, 1) };
+  if (raw.tutorial && typeof raw.tutorial === 'object') { s.tutorial.done = !!raw.tutorial.done; s.tutorial.skipped = !!raw.tutorial.skipped; s.tutorial.step = clampN(Math.floor(raw.tutorial.step), 0, 24, 0); }
+  if (raw.world && typeof raw.world === 'object') { s.world.hour = clampN(raw.world.hour, 0, 24, 6.6); if (Number.isFinite(+raw.world.x) && Number.isFinite(+raw.world.z)) { s.world.x = +raw.world.x; s.world.z = +raw.world.z; s.world.yaw = clampN(raw.world.yaw, -12, 12, 0); } if (raw.world.discovered && typeof raw.world.discovered === 'object') for (const [id, v] of Object.entries(raw.world.discovered)) if (/^[\w-]{1,24}$/.test(id)) s.world.discovered[id] = !!v; }
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };

@@ -24,3 +24,8 @@ The Quaternius files were taken from the CC0 copies in [kirbycope/godot-3d-playe
 The staff, crossbow, crossbow bolt, quiver and throwing knife are procedural low-poly pieces made in-house (client/undercroft/arsenal.js) in the same flat vertex-coloured style; the arms/hand IK that puts every weapon in both hands, the bow draw, spear thrust and crossbow aim are procedural layers over the CC0 clips.
 
 Humanoid undead (risen sentinels, bone marksmen, ashen draugr, lumen wraiths, bone thralls and the Hollow King) reuse the folk body and Universal Animation Library clips; their bone limbs, skulls, crowns and glowing sockets are procedural Burn City work, and they carry the same Quaternius weapons as the heroes. No Mixamo animations are used.
+
+
+## Dawnmere Vale / Ithren (open world)
+
+The 2 × 2 km first region of Ithren — heightfield, biomes, road and river, instanced trees, sky and day/night, the village of Ashwick, the Pale Hart, the Wayside Shrine, Hollow Ford Camp, the Mouth of Vael Ithren and the Dawnmere Waystone — is original procedural and low-poly work made in-house for Burn City. No third-party world packs ship in this phase. Folk heroes and undead reavers in the vale reuse the credits above.

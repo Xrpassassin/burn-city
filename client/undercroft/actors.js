@@ -30,7 +30,7 @@ export class Enemy {
   }
   dist() { const P = this.G.player; return Math.hypot(P.x - this.x, P.z - this.z); }
   faceTo(x, z, dt, rate = 8) { const want = Math.atan2(x - this.x, z - this.z); let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * rate); }
-  seesPlayer() { const P = this.G.player; return MAP.los(this.G.W.grid, this.x, this.z, P.x, P.z, this.G.W.block); }
+  seesPlayer() { const P = this.G.player; if (this.G.realm === 'world' || !this.G.W || !this.G.W.grid) return this.dist() < 36; return MAP.los(this.G.W.grid, this.x, this.z, P.x, P.z, this.G.W.block); }
   wake() { if (this.state !== 'dormant') return; this.aggro = true; if (this.k === 'boss') { this.state = 'taunt'; this.t = 0; this.tEnd = this.a.play('Taunt', { once: true }) * .8; this.G.onBossWake(this); return; } const a = this.a.action('Skeletons_Awaken_Standing'); if (a) a.paused = false; this.state = 'awaken'; this.t = 0; this.tEnd = (a && a.getClip().duration * .85) || .8; this.G.sfx('bones', this); }
   takeHit(h) {   // h: {amt, kind:'light'|'heavy'|'fire', crit, from:{x,z}, kb}
     if (!this.alive) return null; const G = this.G; if (this.state === 'dormant') this.wake(); this.aggro = true;
@@ -113,12 +113,13 @@ export class Enemy {
     if (!this.blinked && this.t >= .35) { this.blinked = true; for (let k = 0; k < 24; k++) { const a = Math.random() * 6.28, r = 5 + Math.random() * 3, x = P.x + Math.sin(a) * r, z = P.z + Math.cos(a) * r, [tx, tz] = MAP.tileOf(x, z); if (MAP.passable(G.W.grid, tx, tz, G.W.block) && MAP.los(G.W.grid, x, z, P.x, P.z, G.W.block) && MAP.roomAt(G.W.grid, x, z) === MAP.roomAt(G.W.grid, this.x, this.z)) { this.x = x; this.z = z; break; } } }
     if (this.t >= .7) { this.state = 'chase'; this.cd = Math.min(this.cd, .4); for (const m of this.a.mats) m.opacity = .62; } this.place(dt); }
   moveToward(tx, tz, dt, spd) { const G = this.G, P = G.player, d = Math.hypot(tx - this.x, tz - this.z); let dx, dz;
+    if (G.realm === 'world' || !G.W || !G.W.grid) { if (d < .01) return; dx = (tx - this.x) / d; dz = (tz - this.z) / d; this.tryMove(dx * spd * dt, dz * spd * dt); this.faceTo(this.x + dx, this.z + dz, dt); return; }
     if (d < 7 && MAP.los(G.W.grid, this.x, this.z, tx, tz, G.W.block)) { dx = (tx - this.x) / d; dz = (tz - this.z) / d; }
     else { const F = G.flow; const [cx, cz] = MAP.tileOf(this.x, this.z); let best = null, bd = F ? F[cz * MAP.W + cx] : -1; if (F && bd >= 0) for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) { const nx = cx + ox, nz = cz + oz; if (!MAP.inside(nx, nz)) continue; const v = F[nz * MAP.W + nx]; if (v >= 0 && v < bd && (!(ox && oz) || (MAP.passable(G.W.grid, cx + ox, cz, G.W.block) && MAP.passable(G.W.grid, cx, cz + oz, G.W.block)))) { bd = v; best = [nx, nz]; } }
       if (!best) { this.faceTo(tx, tz, dt); return; } const wx2 = (best[0] + .5) * MAP.TILE, wz2 = (best[1] + .5) * MAP.TILE, l = Math.hypot(wx2 - this.x, wz2 - this.z) || 1; dx = (wx2 - this.x) / l; dz = (wz2 - this.z) / l; }
     this.tryMove(dx * spd * dt, dz * spd * dt); this.faceTo(this.x + dx, this.z + dz, dt); }
-  tryMove(mx, mz) { this.x += mx; this.z += mz; }
-  place(dt) { const G = this.G; [this.x, this.z] = MAP.collide(G.W.grid, this.x, this.z, this.r, G.W.block); if (this.k === 'wraith') this.y = .35 + Math.sin(this.t * 2 + this.x) * .12; this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; }
+  tryMove(mx, mz) { const nx = this.x + mx, nz = this.z + mz; if (this.G.realm === 'world' && this.G.vale && !this.G.vale.walkable(nx, nz)) { if (this.G.vale.walkable(nx, this.z)) this.x = nx; else if (this.G.vale.walkable(this.x, nz)) this.z = nz; return; } this.x = nx; this.z = nz; }
+  place(dt) { const G = this.G; if (G.realm === 'world' && G.vale) { this.y = G.vale.heightAt(this.x, this.z) + (this.k === 'wraith' ? .35 + Math.sin(this.t * 2 + this.x) * .12 : 0); this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; return; } [this.x, this.z] = MAP.collide(G.W.grid, this.x, this.z, this.r, G.W.block); if (this.k === 'wraith') this.y = .35 + Math.sin(this.t * 2 + this.x) * .12; this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; }
   dispose() { this.G.scene.remove(this.a.root); this.a.dispose(); }
 }
 

@@ -186,3 +186,19 @@ body.creating #hud{display:none}
 @media (max-width:720px){#create .opts.races{grid-template-columns:repeat(4,1fr);gap:4px}#create .opts.races .opt{text-align:center;padding:7px 2px}#create .opts.races .opt b{font-size:11px;letter-spacing:0}#create .opts.races .rd{display:none}#create .rd2{display:inline}#create .card{max-height:54vh}#create .cyc b{min-width:54px;font-size:11px}#create .opt.sm{padding:4px 8px}#create h2{margin:2px 0 4px}}
 
 @media (max-width:720px){#create .opts.cls{grid-template-columns:repeat(3,1fr);gap:4px}#create .opts.cls .opt{padding:6px 7px}#create .opts.cls .opt b{font-size:11.5px;letter-spacing:0}#create .opts.cls .bon{font-size:12px}}
+
+
+/* Dawnmere tutorial + world HUD (do not restyle #bMenu; Hark owns that tap path) */
+#tut{pointer-events:none}
+#tut .tut-k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;opacity:.75;margin-bottom:4px}
+#tut .tut-h{font-size:13px;margin-top:4px;opacity:.9}
+#tut .tut-skip{pointer-events:auto;display:inline-block;margin-top:8px;padding:4px 10px;font:600 12px/1.2 var(--title),serif;letter-spacing:.08em;text-transform:uppercase;color:#f2e6cb;background:#1a140c;border:1px solid #8a7350;cursor:pointer}
+#tut .tut-skip:hover,#tut .tut-skip:focus{background:#2a2010}
+#valeFade{position:fixed;inset:0;z-index:40;background:#07060a;opacity:0;pointer-events:none;transition:opacity .7s ease}
+#valeFade.on{opacity:1;pointer-events:auto}
+#compass .mk.town{background:#ffe08a;box-shadow:0 0 8px #ffe08a}
+#compass .mk.shrine{background:#f0a060;box-shadow:0 0 8px #f0a060}
+#compass .mk.way{background:#9fd0ff;box-shadow:0 0 8px #9fd0ff}
+#compass .mk.camp{background:#e0412f;box-shadow:0 0 8px #e0412f;border-radius:50%;transform:translateX(-50%)}
+#compass .mk.ruin{background:#d8c8a0;box-shadow:0 0 8px #d8c8a0}
+.device-note{font-size:13px;opacity:.85}

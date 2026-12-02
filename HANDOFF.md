@@ -1186,3 +1186,11 @@ Derrik: "Can you fix KYC3? It's bonded." Root cause: `client/launchpad.js` was a
 - **Logos** (`server/token-logos.js`): new source 1b `xrplfun` = the launch's own image (photoUrl from the crucible list, https only, same validation). The hourly tick re-runs once (≥1 h after the last run) when a graduated token is in ECO without a logo, so a new district gets its logo within the hour.
 - Tests: `server/launchpad.test.js` (graduation, bonded once, last-good, static-before-live, kill switch, graduated-token pool discovery with a stubbed ledger, xrplfun logo) + `client/js/launchpad-core.test.mjs`; both in `npm test`.
 - Known gaps: a lot that appears mid-session is drawn on the next page load; `progressPct` for an open curve is taken as a percent (no CURVE token existed to confirm on Nov 29; the graduated KYC3 curve reports 0.59 after its reset). LAUNCHED tokens (DRGN, FIRE, TRASH, AFFBAL) are not lots and are not auto-added; they reach the city only through ECO discovery like any token.
+
+## AION NPC lives + shared NPC memory (#740, sw bc-v240-aion-shared)
+- Full design, API table and env vars: `docs/aion-npc-lives.md`. Client: `client/js/npc-*.mjs` (life core, Yuka A* navigation budgeted 2 ms/frame, shared sync, NPC ideas panel under Settings). Server: `server/npc-world.mjs` + `server/npc-http.mjs`, own SQLite at `$DATA_DIR/npc-world.db`; routes `/api/npcs/*`.
+- Kill switches: `?aion=0` (client shared sync off), `NPC_SHARED_MEMORY=0` (server). `NPC_FEEDBACK_READ_TOKEN` (24+ chars) enables `GET /api/npcs/feedback` for coding tools; unset = 401, in-game panel still works.
+- Ember Bar paid collects feed NPC evidence through `EmberBar.setNpcObserver`; errors there never touch checkout.
+- Tests: `npm run test:citizens` (includes `test:npc-shared`); CI workflow `aion-npc-lives.yml`.
+- Known gaps: NPC motion stays client-simulated; one shared DB per Fly machine (no replication across volumes); no physical-phone playtest yet.
+- CI notes (Dec 2, 2026): `test/npc-shared-api-sim.mjs` waits up to 30 s for its server (a cold boot took 12 s on a 2-core box). `hud-overlap` polls lane-only overlaps up to 6 s and gives the HUD arrival 45 s, since SwiftShader frames can take seconds (the same minimap × notify-lane and arrival timeouts hit #736/#737 too).

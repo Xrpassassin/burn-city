@@ -1,5 +1,6 @@
 'use strict';
 const { BASIC_MODEL, OWNER_LOOK, WARDROBE, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
+const { MOONWALK } = require('../client/js/emote-core.mjs');
 const Jetpack = require('./jetpack');
 const Pay = require('./payments');
 
@@ -30,7 +31,7 @@ function equipped(acct) {
 }
 function state(acct) {
   const exempt = unlockExempt(acct);
-  return { signedIn: Boolean(acct), exempt, selected: equipped(acct),
+  return { signedIn: Boolean(acct), exempt, selected: equipped(acct), emotes: acct && Pay.hasItem(acct, MOONWALK.item) ? [MOONWALK.id] : [],
     owned: [...WARDROBE, OWNER_LOOK].filter(({ id }) => canEquip(acct, id)).map(({ id }) => id) };
 }
 function equip(acct, model) {

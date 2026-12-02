@@ -37,7 +37,7 @@ async function finishSignIn(sid) {
 // ---- purchases ----
 function newPurchase(account, itemId) {
   gc(); const it = Object.hasOwn(items, itemId) && items[itemId]; if (!it) return null;
-  if (it.kind === 'character') {
+  if (['character', 'emote'].includes(it.kind)) {
     const pending = sdb.prepare('SELECT sid FROM buy_sessions WHERE acct=? AND item=? AND done=0 AND created>? ORDER BY created DESC LIMIT 1')
       .get(account, itemId, Date.now() - 11 * 60e3);
     if (pending && sessions.has(pending.sid)) return pending.sid;
@@ -57,9 +57,9 @@ function createXamanPayload(sid) {
   const task = (async () => {
     const s = sessions.get(sid);
     const p = s.uuid ? await sdk().payload.get(s.uuid) : await sdk().payload.create({
-      txjson: { ...txJsonFor(sid), Account: s.account }, options: { submit: true, expire: 10, ...(items[s.item].kind === 'character' && C.NETWORK === 'testnet' ? { force_network: 'TESTNET' } : {}) },
-      custom_meta: { identifier: sid, instruction: items[s.item].kind === 'character'
-        ? `BURN City wardrobe: ${items[s.item].name} · 2 XRP to the BURN City treasury.`
+      txjson: { ...txJsonFor(sid), Account: s.account }, options: { submit: true, expire: 10, ...(['character', 'emote'].includes(items[s.item].kind) && C.NETWORK === 'testnet' ? { force_network: 'TESTNET' } : {}) },
+      custom_meta: { identifier: sid, instruction: ['character', 'emote'].includes(items[s.item].kind)
+        ? `BURN City wardrobe: ${items[s.item].name} · ${items[s.item].drops / 1e6} XRP to the BURN City treasury.`
         : `Burn City cosmetic: ${items[s.item].name}. Cosmetic only. 32.2% is burned as BURN.` }
     });
     if (!p?.uuid && !s.uuid) return null;
@@ -96,14 +96,14 @@ async function verify(sid, txHash) {
   if (tx.Account !== s.account) return { ok: false, reason: 'wrong_sender' };     // item goes to the signed-in account that paid
   const d = meta.delivered_amount;                 // delivered_amount defeats partial-payment tricks
   if (typeof d !== 'string' || +d < items[s.item].drops) return { ok: false, reason: 'wrong_amount' };
-  if (items[s.item].kind === 'character' &&
+  if (['character', 'emote'].includes(items[s.item].kind) &&
       (d !== String(items[s.item].drops) || (tx.DeliverMax ?? tx.Amount) !== d || (Number(tx.Flags) & 0x00020000))) {
     return { ok: false, reason: 'wrong_amount' };
   }
   if (!Claims.exactlyOneMemo(tx, 'burncity/shop', sid)) return { ok: false, reason: 'memo_mismatch' };   // exactly one memo: burncity/shop + this sid
   if (s.done) return { ok: true, item: s.item };
   if (!Claims.claim(txHash, 'shop', sid).ok) return { ok: false, reason: 'replay' };   // one tx settles one product, ever (shared across shop/ranked/ember/jetpack)
-  if (items[s.item].kind === 'character') {
+  if (['character', 'emote'].includes(items[s.item].kind)) {
     sdb.exec('BEGIN IMMEDIATE');
     try {
       const seen = sdb.prepare('SELECT sid FROM used_tx WHERE hash=?').get(txHash);
@@ -111,7 +111,7 @@ async function verify(sid, txHash) {
       const now = Date.now();
       sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)').run(txHash, sid, now);
       sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)').run(tx.Account, s.item, txHash, now);
-      sdb.prepare('INSERT INTO equipped_character VALUES(?,?) ON CONFLICT(acct) DO UPDATE SET model=excluded.model')
+      if (items[s.item].kind === 'character') sdb.prepare('INSERT INTO equipped_character VALUES(?,?) ON CONFLICT(acct) DO UPDATE SET model=excluded.model')
         .run(tx.Account, items[s.item].model);
       sdb.prepare('UPDATE buy_sessions SET done=1 WHERE sid=?').run(sid);
       sdb.exec('COMMIT');

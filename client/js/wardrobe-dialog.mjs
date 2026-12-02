@@ -1,3 +1,4 @@
+import { MOONWALK } from './emote-core.mjs';
 import { WARDROBE, OWNER_LOOK, wardrobeItem } from './wardrobe-catalog.mjs';
 import { login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
@@ -54,8 +55,14 @@ export async function openWardrobe() {
       row.append(el('span', look.label), pick);
       list.append(row);
     }
+    const row = el('div'), owned = state.emotes?.includes(MOONWALK.id);
+    const play = button(owned ? 'Play' : 'Unlock · 0.5 XRP', () => { void choose(MOONWALK, owned, true); });
+    play.disabled = busy || !state.signedIn || (!owned && !state.payments);
+    play.setAttribute('aria-label', (owned ? 'Play ' : 'Unlock ') + MOONWALK.label);
+    row.append(el('span', 'Moonwalk emote'), play);
+    list.append(row);
   }
-  async function choose(look, owned) {
+  async function choose(look, owned, emote = false) {
     if (busy) return;
     const job = ++run, auth = login();
     busy = true;
@@ -63,8 +70,9 @@ export async function openWardrobe() {
     render();
     try {
       if (!owned) {
-        say('Preparing a 2 XRP checkout…');
-        const quote = await wardrobeRequest('/buy', { item: wardrobeItem(look.id) }, auth);
+        const price = emote ? '0.5' : '2';
+        say('Preparing a ' + price + ' XRP checkout…');
+        const quote = await wardrobeRequest('/buy', { item: emote ? look.item : wardrobeItem(look.id) }, auth);
         if (!valid(job, auth)) return;
         if (quote.error !== 'already_owned') {
           const href = walletLink(quote.xaman?.deeplink), qr = walletLink(quote.xaman?.qr);
@@ -77,7 +85,7 @@ export async function openWardrobe() {
             Object.assign(img, { src: qr, alt: 'Xaman checkout QR code', width: 180, height: 180 });
             checkout.append(img);
           }
-          say('Approve the 2 XRP payment in Xaman. BURN City will equip the skin after verification.');
+          say('Approve the ' + price + ' XRP payment in Xaman to unlock ' + look.label + '.');
           let paid = false;
           for (let i = 0; i < 120 && valid(job, auth); i++) {
             await new Promise(resolve => setTimeout(resolve, 4500));
@@ -92,6 +100,13 @@ export async function openWardrobe() {
         }
       }
       if (!valid(job, auth)) return;
+      if (emote) {
+        await wardrobeRequest('/emote', {}, auth);
+        if (!valid(job, auth)) return;
+        dialog.close();
+        dispatchEvent(new Event('bc-moonwalk'));
+        return;
+      }
       state = await wardrobeRequest('/equip', { model: look.id }, auth);
       if (!valid(job, auth)) return;
       rememberWardrobe(state, auth);

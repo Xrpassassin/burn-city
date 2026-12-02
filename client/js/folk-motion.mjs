@@ -1,3 +1,4 @@
+import { moonwalkPose } from './emote-core.mjs';
 import { Quaternion, Vector3 } from 'three';
 
 export function folkClip(state, speed, seated) {
@@ -37,6 +38,15 @@ export function createFolkMotion(hero) {
       saved.clear();
     },
     body(state, dt, verticalSpeed = 0) {
+      if (state === 'Moonwalk') {
+        hero.model.getWorldQuaternion(model);
+        modelX.set(1, 0, 0).applyQuaternion(model);
+        const pose = moonwalkPose(hero.t);
+        twist('thigh_l', pose.left); twist('thigh_r', pose.right);
+        twist('calf_l', -.08 - pose.leftHeel); twist('calf_r', -.08 - pose.rightHeel);
+        twist('foot_l', pose.leftHeel); twist('foot_r', pose.rightHeel);
+        return;
+      }
       const air = state === 'Air' || state === 'Jump';
       airBlend = ease(airBlend, air, dt);
       swingBlend = ease(swingBlend, state === 'Swing', dt);

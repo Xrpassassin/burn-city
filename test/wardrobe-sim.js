@@ -65,6 +65,19 @@ async function main() {
   assert.equal(Wardrobe.state(regular).selected, 'ashenborn');
   assert.equal(Looks.authorizedPm('ash', regular), 'ash');
   assert.equal(Looks.authorizedPm('ash', other), 'h');
+  const emoteSid = Pay.newPurchase(regular, 'emote_moonwalk');
+  assert.equal(Pay.newPurchase(regular, 'emote_moonwalk'), emoteSid);
+  const emoteHash = 'B'.repeat(64);
+  result.tx_json = { ...Pay.txJsonFor(emoteSid), Account: regular };
+  assert.equal(result.tx_json.Amount, '500000');
+  result.meta.delivered_amount = '499999';
+  assert.equal((await Pay.verify(emoteSid, emoteHash)).ok, false);
+  result.meta.delivered_amount = '500000';
+  assert.equal((await Pay.verify(emoteSid, emoteHash)).ok, true);
+  assert.equal((await Pay.verify(emoteSid, emoteHash)).ok, true);
+  assert.deepEqual(Wardrobe.state(regular).emotes, ['moonwalk']);
+  assert.deepEqual(Wardrobe.state(other).emotes, []);
+  assert.equal(Wardrobe.equipped(regular), 'ashenborn', 'an emote purchase keeps the equipped character');
   console.log('Wardrobe: free jetpack exemptions, exact 2 XRP payment, ownership, equipment and presence passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(dir, { force: true, recursive: true }));

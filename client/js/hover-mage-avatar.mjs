@@ -165,6 +165,10 @@ export function mountHoverMage(root, {
       bobPhase = (bobPhase + step * cur.bobHz) % 1;
       const bob = Math.sin(bobPhase * Math.PI * 2) * cur.bobAmp;
       visual.position.y = offset[1] + (cur.hover + bob) * height;
+      if (lastState === 'Moonwalk') {
+        visual.position.y += Math.sin(t * 14) * .012;
+        cur.roll += Math.sin(t * 7) * .012;
+      }
       const lean = visual.userData.lean;
       lean.rotation.x = -cur.lean + Math.sin(bobPhase * Math.PI * 2 + 1) * .015 * (1 - cur.n);   // forward is -Z
       lean.rotation.z = cur.roll;

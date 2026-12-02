@@ -38,6 +38,16 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   const welcome = await until(() => ownerSocket.msgs.find(m => m.t === 'w'));
   sendP(ownerSocket, 'm');
   ok(!!await until(() => conns[3].msgs.find(m => m.t === 's' && pm(m, welcome?.id) === 'm')), 'players see the authenticated owner as Hover Mage');
+  const PayEmote = require('../server/payments');
+  sendP(conns[0], 'h');
+  conns[0].send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'h',em:'moonwalk'}));
+  await wait(400);
+  ok(![...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[ids[0]], 'guest cannot broadcast a paid emote');
+  PayEmote.sdb.prepare('INSERT INTO owned VALUES(?,?,?,?)').run(owner,'emote_moonwalk','test',Date.now());
+  ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m',em:'moonwalk'}));
+  ok(!!await until(()=>conns[3].msgs.find(m=>m.t==='s'&&m.emotes?.[welcome.id]==='moonwalk')), 'purchased moonwalk broadcasts to other players');
+  ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m'}));
+  ok(!!await until(()=>[...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[welcome.id]===undefined), 'stopping clears the emote from presence');
   ownerSocket.close();
   conns.forEach(w => w.close());
 

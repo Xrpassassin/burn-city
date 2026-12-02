@@ -186,6 +186,12 @@ const server = http.createServer(async (req, res) => {
       const u = who();
       return json(res, 200, { ...Wardrobe.state(u?.acct), payments: !!(C.XUMM_KEY && C.TREASURY) });
     }
+    if (url.pathname === '/api/wardrobe/emote' && req.method === 'POST') {
+      const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+      const { MOONWALK } = require('../client/js/emote-core.mjs');
+      if (!Pay.hasItem(u.acct, MOONWALK.item)) return json(res, 403, { error: 'emote_locked' });
+      return json(res, 200, { ok: true });
+    }
     if (url.pathname === '/api/wardrobe/equip' && req.method === 'POST') {
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
       const { model } = await body();
@@ -196,11 +202,11 @@ const server = http.createServer(async (req, res) => {
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
       const { sid } = await body();
       const session = Pay.sessions.get(sid);
-      if (session?.account !== u.acct || items[session?.item]?.kind !== 'character')
+      if (session?.account !== u.acct || !['character', 'emote'].includes(items[session?.item]?.kind))
         return json(res, 404, { error: 'unknown_purchase' });
       return json(res, 200, await Pay.verify(sid));
     }
-    if (url.pathname === '/api/shop') { const u = who(); return json(res, 200, { items: Object.entries(items).filter(([, i]) => !i.reward && i.kind !== 'character').map(([id, i]) => ({ id, ...i, xrp: i.drops / 1e6 })), rewards: Object.entries(items).filter(([, i]) => i.reward).map(([id, i]) => ({ id, ...i })), owned: u ? Pay.owned(u.acct) : [], burnShare: C.BURN_SHARE, cosmeticOnly: true, available: !!(C.XUMM_KEY && C.TREASURY), note: (C.XUMM_KEY && C.TREASURY) ? null : 'coming_soon' }); }
+    if (url.pathname === '/api/shop') { const u = who(); return json(res, 200, { items: Object.entries(items).filter(([, i]) => !i.reward && !['character', 'emote'].includes(i.kind)).map(([id, i]) => ({ id, ...i, xrp: i.drops / 1e6 })), rewards: Object.entries(items).filter(([, i]) => i.reward).map(([id, i]) => ({ id, ...i })), owned: u ? Pay.owned(u.acct) : [], burnShare: C.BURN_SHARE, cosmeticOnly: true, available: !!(C.XUMM_KEY && C.TREASURY), note: (C.XUMM_KEY && C.TREASURY) ? null : 'coming_soon' }); }
     if (url.pathname === '/api/tron/lobbies') return json(res, 200, { lobbies: rooms.tron.filter(x => x.tl && !x.tl.ranked && x.tl.state === 'lobby' && x.players.size).map(x => ({ id: x.tl.id, cfg: x.tl.cfg, players: x.players.size, teams: x.tl.cfg.teams ? Array.from({ length: x.tl.cfg.teams }, (_, i) => [...x.players.values()].filter(p => p.team === i + 1).length) : null })) });
     if (url.pathname === '/api/ranked') { const here = {}; for (const x of rooms.zombie) if (x.ranked?.state === 'lobby') here[x.ranked.id] = x.players.size; for (const x of rooms.tron) if (x.tl?.ranked && x.tl.state === 'lobby') here[x.tl.id] = x.players.size; return json(res, 200, Ranked.publicInfo(here)); }
     if (url.pathname === '/api/ranked/enter' && req.method === 'POST') {
@@ -544,7 +550,7 @@ const server = http.createServer(async (req, res) => {
       const { item } = await body();
       const wardrobeCheckout = url.pathname === '/api/wardrobe/buy';
       const entry = typeof item === 'string' && Object.hasOwn(items, item) && items[item];
-      if (!entry || (entry.kind === 'character') !== wardrobeCheckout) return json(res, 400, { error: 'unknown_item' });
+      if (!entry || (['character', 'emote'].includes(entry.kind)) !== wardrobeCheckout) return json(res, 400, { error: 'unknown_item' });
       if (wardrobeCheckout && Wardrobe.canEquip(u.acct, entry.model)) return json(res, 200, { error: 'already_owned' });
       if (items[item]?.reward) return json(res, 400, { error: 'reward_only' }); if (Pay.owned(u.acct).includes(item)) return json(res, 200, { error: 'already_owned' });
       const sid = Pay.newPurchase(u.acct, item); if (!sid) return json(res, 400, { error: 'unknown_item' });
@@ -580,7 +586,7 @@ wss.on('connection', (ws, req) => {
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
-  for (const id of want) if (own.includes(id) && items[id] && items[id].kind !== 'character') look[items[id].kind] = id;   // only equip what the account owns
+  for (const id of want) if (own.includes(id) && items[id] && !['character', 'emote'].includes(items[id].kind)) look[items[id].kind] = id;   // only equip what the account owns
   if (pass && url.searchParams.get('nft') !== '0') { const n = Nft.charFor(pass.acct); if (n) look.nft = n; }   // verified-owner NFT character only
   { const pm = PlayerLook.authorizedPm(url.searchParams.get('pm'), pass?.acct); if (pm !== PlayerLook.DEFAULT_PM) look.pm = pm; }   // player body from the shared allow-list (cosmetic; absent = the default Hover Mage / reaper)
   const rt = url.searchParams.get('ranked'), lob = rt ? Ranked.lobbies[Ranked.ticketMatch(rt)] : null;

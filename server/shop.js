@@ -19,4 +19,6 @@ const { BASIC_MODEL, SKIN_PRICE_DROPS, WARDROBE, wardrobeItem } = require('../cl
 for (const { id, label } of WARDROBE) {
   if (id !== BASIC_MODEL) items[wardrobeItem(id)] = { kind: 'character', name: label, model: id, drops: SKIN_PRICE_DROPS };
 }
+const { MOONWALK } = require('../client/js/emote-core.mjs');
+items[MOONWALK.item] = { kind: 'emote', name: MOONWALK.label, drops: MOONWALK.drops };
 module.exports = { items };

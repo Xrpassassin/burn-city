@@ -149,7 +149,13 @@ function tbtn(id, down, up) { const b = document.getElementById(id); on(b, 'poin
 tbtn('bAtk', () => { if (G.modal) return; inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; }, () => { if (inp.atkDown && !inp.heavyFired) inp.light = true; inp.atkDown = false; });
 tbtn('bBlk', () => { inp.block = true; }, () => { inp.block = false; });
 tbtn('bDod', () => { inp.dodge = true; }); tbtn('bSwap', () => { inp.swap = true; }); tbtn('bFire', () => { inp.fire = true; }); tbtn('bHeal', () => { inp.heal = true; }); tbtn('bPot', () => { inp.pot = true; });
-tbtn('bMenu', () => { if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal) UI.menu('char'); });
+// Open after the completed tap: opening on pointerdown puts the backdrop
+// under an Android compatibility click, which can immediately close the menu.
+on(document.getElementById('bMenu'), 'click', e => {
+  e.stopPropagation(); SFX.initAudio();
+  if (G.mode !== 'play') return;
+  if (G.modal === 'menu') UI.close('menu'); else if (!G.modal) UI.menu('char');
+});
 on(document.getElementById('prompt'), 'click', () => { inp.use = true; });
 
 // ------------------------------------------------------------------ helpers

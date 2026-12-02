@@ -22,6 +22,7 @@ import { createSoundscape } from './soundscape.js';
 import { createWeather } from './weather.js';
 import * as Life from './ashwick-life.mjs';
 import * as AQ from './ashwick-quests.mjs';
+import * as IL from './ithren-lore.mjs';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -202,8 +203,9 @@ function resolveSwing() {
     const m = R.meleeDamage(S, a.heavy); let amt = m.amt * (a.winded ? .5 : 1) * (.9 + Math.random() * .2); if (e.state === 'stagger' && !a.heavy) amt *= 1.15; if (S.kind === 'dagger' && (e.state === 'idle' || e.state === 'dormant' || e.state === 'stagger')) amt *= 1.5;   // daggers: bonus on unaware / staggered foes
     const r = e.takeHit({ amt, kind: a.heavy ? 'heavy' : 'light', crit: m.crit, from: P, kb: (a.heavy ? 1.6 : .9) * S.stagger, poise: S.stagger }); if (!r) continue; hits++;
     UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : m.crit ? 'crit' : ''); UI.hitMarker(m.crit); sfx(r.blocked ? 'block' : m.crit ? 'crit' : 'hit', e);
-    spark(e.x, (e.k === 'boss' ? 2.6 : 1.3) + e.y, e.z, r.blocked ? 0x9fd0ff : 0xffd0a0, a.heavy ? 14 : 8); if (S.kind === 'spear' && !a.heavy) break; }
-  if (hits) { G.hitstop = a.heavy ? .11 : .06; G.shake = Math.max(G.shake, a.heavy ? .22 : .1); skill(S.wsk, .8 + (a.heavy ? .5 : 0) + (hits - 1) * .3); }
+    spark(e.x, (e.k === 'boss' ? 2.6 : 1.3) + e.y, e.z, r.blocked ? 0x9fd0ff : 0xffd0a0, a.heavy ? 14 : 8); if (!r.blocked && e.st.undead) chips(e.x, (e.k === 'boss' ? 2.2 : 1.2) + e.y, e.z, a.heavy || m.crit ? 7 : 4, e.y || 0);
+    if (r.staggered) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.8 : 2.3) + e.y, z: e.z }, 'Staggered!', 'crit'); spark(e.x, 1.6 + e.y, e.z, 0xffe08a, 10); G.stagHit = true; } if (m.crit) G.critHit = true; if (S.kind === 'spear' && !a.heavy) break; }
+  if (hits) { G.hitstop = G.stagHit ? .15 : a.heavy ? .11 : G.critHit ? .09 : .06; G.stagHit = G.critHit = false; G.shake = Math.max(G.shake, a.heavy ? .22 : .1); skill(S.wsk, .8 + (a.heavy ? .5 : 0) + (hits - 1) * .3); }
 }
 // ---------------------------------------------------------------- ranged: aim (hold) -> draw -> release -> arrow / bolt / knife with gravity
 const GRAV = 9.8, UPV = new THREE.Vector3(0, 1, 0);
@@ -316,8 +318,8 @@ G.onEnemyDeath = e => {
   const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1;
   if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
-  if (Math.random() < (e.k === 'minion' ? .15 : .45)) { R.addItem(H, 'bone_dust'); UI.msg('Found Bone Dust.'); }
-  for (const [id, q] of R.rollDrops(e.k)) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`${e.st.n} dropped ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); if (D.t === 'weapon' || D.t === 'shield') spark(e.x, 1, e.z, 0xffd27a, 12); }
+  { const items = []; if (Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
+    if (items.length) { if (e.k === 'boss') { for (const [id, q] of items) R.addItem(H, id, q); } else { spawnDrop(e, items); const best = items.find(([id]) => ['weapon', 'shield'].includes(R.ITEMS[id].t)); UI.msg(`${e.st.n} dropped ${best ? R.ITEMS[best[0]].n : 'something'}.`, best ? 'g' : ''); } } }
   if (e.k === 'boss') { R.questEvent(G.save, { type: 'boss' }); G.boss = null; setBossDoor(G.W, false); freeHeart(G.W); G.W.chests.throne.obj.visible = true; UI.banner('The Hollow King falls', 'The Heartstone burns bright again'); sfx('quest'); for (const m of G.enemies) if (m.k === 'minion' && m.alive) m.die(); setTimeout(() => UI.msg('Take the Heartstone from the altar.', 'b'), 2500); }
   persist();
 };
@@ -390,6 +392,9 @@ function interact(it) {
   if (it.kind === 'shrine' && AQ.topics(G.save, 'shrine').length) { talkTo('shrine'); return; }
   if (it.kind === 'shrine') { const S = G.stats; P.hp = Math.min(S.hp, P.hp + S.hp * .25); P.mp = Math.min(S.mp, P.mp + S.mp * .25); UI.banner('Ember hush', 'A little light returns to you'); sfx('heal'); return; }
   if (it.kind === 'inn' || it.kind === 'villager') { talkTo(it.kind === 'inn' ? 'odran' : it.id, it.kind === 'inn'); return; }
+  if (it.kind === 'drop') { takeDrop(it.d); return; }
+  if (it.kind === 'book') { readBook(it.id); return; }
+  if (it.kind === 'container') { const L = IL.openContainer(G.save, it.id); if (!L) return; sfx('chest', it); if (it.lid) { if (it.lid.geometry) it.lid.visible = false; else G.lids.push({ o: it.lid, k: 0 }); } document.exitPointerLock && document.exitPointerLock(); G.save.hero.gold += L.gold; for (const [id, q] of L.items) R.addItem(G.save.hero, id, q); if (L.gold) sfx('coins', it); UI.loot(IL.PLACES.find(p => p.id === it.id).n, L, () => { UI.msg(`Took ${L.gold ? L.gold + ' gold' : ''}${L.gold && L.items.length ? ' and ' : ''}${L.items.map(([i, q]) => R.ITEMS[i].n + (q > 1 ? ' ×' + q : '')).join(', ')}.`); persist(); }); persist(); return; }
   if (it.kind === 'petal') { G.vale && G.petals && G.petals[it.i] && (G.petals[it.i].visible = false); for (const m of AQ.event(G.save, { type: 'petal', i: it.i })) UI.msg(m, 'b'); sfx('quest'); persist(); return; }
   if (it.kind === 'waystone') {
     document.exitPointerLock && document.exitPointerLock();
@@ -435,7 +440,7 @@ function talkTo(fid, atInn) {
   };
   show(line);
 }
-G.talkTo = (fid, inn) => talkTo(fid, inn);
+G.talkTo = (fid, inn) => talkTo(fid, inn); G.interactWith = it => interact(it); G.spawnDrop = (e, items) => spawnDrop(e, items);
 function endTalk() {
   const D = G.dialog; G.dialog = null; UI.endDialog(); if (D && D.L) D.L.talkT = 1.2;
   if (G.dlgCam) { camPos.copy(G.dlgCam); G.dlgCam = null; }
@@ -461,9 +466,52 @@ G.ashJournal = () => {
   const row = q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.s === 'done' ? '✓' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· Ashwick · ${esc(q.giver)} · ${q.s === 'done' ? 'completed' : 'active'}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div></div>`;
   const act = J.filter(q => q.s !== 'done'), done = J.filter(q => q.s === 'done');
   const lore = G.save.ashwick && G.save.ashwick.letter && /read|told|lied/.test(G.save.ashwick.letter.c || '') ? '<div class="q"><h3>📜 Odran\u2019s letter</h3><div style="font-size:14px;font-style:italic">Ilse. Twelve winters since you went down into Vael Ithren with your lumen-lamps and your songs. If any of the lumenwrights remember the way up, I keep a fire lit. Your brother, Odran.</div></div>' : '';
-  return `<h4>Active</h4>${act.length ? act.map(row).join('') : '<p style="font-size:14px"><i>No active Ashwick tasks. Talk to the townsfolk; topics marked with a gold bar are quests.</i></p>'}${done.length ? '<h4>Completed</h4>' + done.map(row).join('') : ''}${lore}<h4>The Ember Crossroads</h4>`;
+  return (G.loreJournal ? G.loreJournal() : '') + `<h4>Active</h4>${act.length ? act.map(row).join('') : '<p style="font-size:14px"><i>No active Ashwick tasks. Talk to the townsfolk; topics marked with a gold bar are quests.</i></p>'}${done.length ? '<h4>Completed</h4>' + done.map(row).join('') : ''}${lore}<h4>The Ember Crossroads</h4>`;
 };
 G.questMarks = () => AQ.markers(G.save).map(m => { if (m.npc) { const L = (G.folkLife || []).find(x => x.f.id === m.npc); if (!L) return null; return { x: L.x, z: L.z, q: m.q, label: AQ.QUESTS[m.q].n }; } return { x: m.x, z: m.z, q: m.q, label: AQ.QUESTS[m.q].n }; }).filter(Boolean);
+// ---------- Pass 3: physical drops, bone chips, containers and readable lore
+const chipGeo = new THREE.BoxGeometry(.06, .035, .1), chipMat = new THREE.MeshLambertMaterial({ color: 0xe8dcc0 });
+function groundAt(x, z, base = 0) { return G.realm === 'world' && G.vale ? G.vale.heightAt(x, z) : base; }
+function chips(x, y, z, n, base) { if (G.tier === 'low') n = Math.min(n, 3); G.chips = G.chips || []; for (let i = 0; i < n; i++) { const m = new THREE.Mesh(chipGeo, chipMat); m.position.set(x, y, z); m.rotation.set(Math.random() * 6, Math.random() * 6, 0); scene.add(m); G.chips.push({ m, vx: (Math.random() - .5) * 4, vy: 1.5 + Math.random() * 2.5, vz: (Math.random() - .5) * 4, t: 0, base, spin: (Math.random() - .5) * 18 }); } while (G.chips.length > 40) { const c = G.chips.shift(); scene.remove(c.m); } }
+const dropMat = new THREE.MeshLambertMaterial({ color: 0x6a4a2a }), dropGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .35, depthWrite: false });
+function spawnDrop(e, items) {
+  const g = new THREE.Group(), bag = new THREE.Mesh(new THREE.SphereGeometry(.2, 8, 6), dropMat); bag.scale.set(1, .8, 1); bag.position.y = .16; g.add(bag);
+  const tie = new THREE.Mesh(new THREE.CylinderGeometry(.05, .09, .12, 6), dropMat); tie.position.y = .36; g.add(tie);
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(.42, 10, 8), dropGlowMat); glow.position.y = .2; g.add(glow);
+  const base = e.y || 0, d = { g, glow, items, x: e.x, y: base + 1.1, z: e.z, base, ...IL.dropArc(Math.random()) }; g.position.set(d.x, d.y, d.z); scene.add(g);
+  d.it = { kind: 'drop', d, x: d.x, z: d.z, r: 2, verb: 'Take', label: items.length > 1 ? 'dropped bundle' : R.ITEMS[items[0][0]].n, when: () => d.rest };
+  const list = G.realm === 'world' && G.vale ? G.vale.interact : G.W.interact; list.push(d.it); d.list = list; (G.drops = G.drops || []).push(d);
+}
+function takeDrop(d) { const H = G.save.hero; for (const [id, q] of d.items) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`Took ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
+function clearDrops() { for (const d of G.drops || []) scene.remove(d.g); G.drops = []; for (const c of G.chips || []) scene.remove(c.m); G.chips = []; }
+function updateLoot(dt) {
+  for (const d of G.drops || []) { if (!d.rest) { IL.stepDrop(d, dt, groundAt(d.x, d.z, d.base)); d.it.x = d.x; d.it.z = d.z; } d.g.position.set(d.x, d.y, d.z); d.glow.material.opacity = .22 + Math.sin(G.t * 4 + d.x) * .12; }
+  for (let i = (G.chips || []).length - 1; i >= 0; i--) { const c = G.chips[i]; c.t += dt; c.vy -= 14 * dt; c.m.position.x += c.vx * dt; c.m.position.y += c.vy * dt; c.m.position.z += c.vz * dt; c.m.rotation.x += c.spin * dt;
+    const gy = groundAt(c.m.position.x, c.m.position.z, c.base) + .02; if (c.m.position.y < gy) { c.m.position.y = gy; c.vy = Math.abs(c.vy) > 1 ? -c.vy * .3 : 0; c.vx *= .55; c.vz *= .55; c.spin *= .5; }
+    if (c.t > 2.2) { scene.remove(c.m); G.chips.splice(i, 1); } }
+  for (const L of G.lids || []) { L.k = Math.min(1, L.k + dt * 3); L.o.rotation.x = -1.25 * (1 - Math.pow(1 - L.k, 3)); }
+}
+function buildLorePlaces() {
+  const wood = new THREE.MeshLambertMaterial({ color: 0x7a5530 }), dark = new THREE.MeshLambertMaterial({ color: 0x4a3420 }), iron = new THREE.MeshLambertMaterial({ color: 0x55585e }), cloth = new THREE.MeshLambertMaterial({ color: 0xcdbb94 }), page = new THREE.MeshLambertMaterial({ color: 0xf2e6cb, side: THREE.DoubleSide });
+  G.lids = []; G.loreRoot = new THREE.Group(); scene.add(G.loreRoot);
+  for (const p of IL.PLACES) {
+    const g = new THREE.Group(), y = G.vale.heightAt(p.x, p.z); g.position.set(p.x, y, p.z); g.rotation.y = (p.x * 13 + p.z * 7) % 6.28; let lid = null;
+    if (p.kind === 'book') { const post = new THREE.Mesh(new THREE.BoxGeometry(.12, 1.0, .12), dark); post.position.y = .5; const top = new THREE.Mesh(new THREE.BoxGeometry(.6, .05, .42), wood); top.position.y = 1.02; top.rotation.x = -.35; const bk = new THREE.Mesh(new THREE.PlaneGeometry(.5, .34), page); bk.position.set(0, 1.06, .01); bk.rotation.x = -Math.PI / 2 - .35 + Math.PI / 2 - Math.PI / 2; g.add(post, top, bk); }
+    else if (p.kind === 'crate' || p.kind === 'chest') { const w = p.kind === 'chest' ? .9 : .75, body = new THREE.Mesh(new THREE.BoxGeometry(w, .5, .55), p.kind === 'chest' ? dark : wood); body.position.y = .25; g.add(body); const band = new THREE.Mesh(new THREE.BoxGeometry(w + .02, .06, .57), iron); band.position.y = .32; g.add(band);
+      const hinge = new THREE.Group(); hinge.position.set(0, .5, -.275); const lm = new THREE.Mesh(new THREE.BoxGeometry(w, .08, .55), p.kind === 'chest' ? dark : wood); lm.position.set(0, .04, .275); hinge.add(lm); g.add(hinge); lid = hinge; }
+    else if (p.kind === 'barrel') { const body = new THREE.Mesh(new THREE.CylinderGeometry(.34, .3, .85, 10), wood); body.position.y = .43; g.add(body); for (const hy of [.18, .68]) { const r = new THREE.Mesh(new THREE.TorusGeometry(.33, .025, 4, 12), iron); r.rotation.x = Math.PI / 2; r.position.y = hy; g.add(r); } const hinge = new THREE.Group(); hinge.position.set(0, .86, -.32); const lm = new THREE.Mesh(new THREE.CylinderGeometry(.32, .32, .05, 10), dark); lm.position.set(0, 0, .32); hinge.add(lm); g.add(hinge); lid = hinge; }
+    else if (p.kind === 'sack') { const b = new THREE.Mesh(new THREE.SphereGeometry(.32, 8, 6), cloth); b.scale.set(1, 1.2, .9); b.position.y = .34; const n = new THREE.Mesh(new THREE.CylinderGeometry(.06, .12, .16, 6), cloth); n.position.y = .76; g.add(b, n); lid = n; }
+    G.loreRoot.add(g);
+    if (p.kind === 'book') G.vale.interact.push({ kind: 'book', id: p.id, x: p.x, z: p.z, r: 2.2, verb: 'Read', label: IL.BOOKS[p.id].n });
+    else { const it = { kind: 'container', id: p.id, lid, x: p.x, z: p.z, r: 2.2, verb: 'Open', label: p.n.toLowerCase(), when: () => !IL.isOpened(G.save, p.id) }; G.vale.interact.push(it); if (lid && IL.isOpened(G.save, p.id)) lid.rotation.x = p.kind === 'sack' ? 0 : -1.25; if (p.kind === 'sack' && IL.isOpened(G.save, p.id)) lid.visible = false; }
+  }
+}
+function readBook(id) {
+  const b = IL.read(G.save, id); if (!b) return; document.exitPointerLock && document.exitPointerLock(); sfx('click');
+  UI.notice(b.n, '<div class="book">' + b.pages.map((t, i) => `<p class="${i ? '' : 'first'}">${esc(t)}</p>`).join('') + `</div><p style="font-size:13px"><i>${b.first ? 'Added to the Lore section of your journal.' : 'From your journal\u2019s Lore section.'}</i></p>`);
+  if (b.first) { gainXp(5); persist(); }
+}
+G.loreJournal = () => { const ids = IL.loreRead(G.save); if (!ids.length) return ''; return '<h4>Lore of Ithren</h4>' + ids.map(id => { const b = IL.BOOKS[id]; return `<details class="q"><summary><b>${b.kind === 'book' ? '📕' : '📜'} ${esc(b.n)}</b> <span style="font-size:13px">· ${esc(b.where)}</span></summary>${b.pages.map(t => '<p style="font-size:14px;font-style:italic">' + esc(t) + '</p>').join('')}</details>`; }).join(''); };
 function valeFade() { let e = document.getElementById('valeFade'); if (!e) { e = document.createElement('div'); e.id = 'valeFade'; document.body.appendChild(e); } return e; }
 function climbOut() { enterVale({ reveal: true }); }
 function useWaystone(id) {
@@ -480,7 +528,7 @@ async function enterVale({ reveal = true, hour } = {}) {
   if (G.realm === 'world') return;
   const fade = valeFade(); fade.classList.add('on');
   await new Promise(r => setTimeout(r, reveal ? 650 : 60));
-  for (const e of G.enemies) e.dispose(); G.enemies = [];
+  for (const e of G.enemies) e.dispose(); G.enemies = []; clearDrops();
   for (const b of G.bolts) scene.remove(b.grp); G.bolts = [];
   for (const s of G.shots) scene.remove(s.o); G.shots = [];
   if (G.W && G.W.root) disposeWorld(G.W, scene);
@@ -522,7 +570,7 @@ async function enterVale({ reveal = true, hour } = {}) {
   }
   const town = DW.POIS.find(p => p.id === 'ashwick'), innP = DW.POIS.find(p => p.id === 'inn'), campP = DW.POIS.find(p => p.id === 'camp');
   const torches = [[-12, 12], [14, 12], [14, -14], [-12, -14], [0, 22]].map(([dx, dz]) => ({ x: town.x + dx, z: town.z + dz })).concat([{ x: innP.x + 5, z: innP.z + 5 }, { x: campP.x + 6, z: campP.z + 4 }]);
-  G.petals = null; syncPetals();
+  G.petals = null; syncPetals(); buildLorePlaces();
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
   if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
   persist();
@@ -644,6 +692,7 @@ function updateBolts(dt) {
     if (!r.done && r.t >= r.at) { r.done = true; for (let j = 0; j < 10; j++) { const s = glow(0xff4010, 1.4, .9); const a = j / 10 * 6.28; s.position.set(r.x + Math.cos(a) * 1.6, .4, r.z + Math.sin(a) * 1.6); scene.add(s); G.fx.push({ m: s, v: new THREE.Vector3(0, 4, 0), t: 0, life: .6, g: 0, spr: 1, grow: 2 }); } spark(r.x, .4, r.z, 0xff5020, 24); sfx('boom', r); G.shake = Math.max(G.shake, .25);
       if (P.alive && Math.hypot(P.x - r.x, P.z - r.z) < 2.7) { if (P.iframe) { UI.num({ x: P.x, y: 2, z: P.z }, 'Dodged', 'blk'); skill('acrobatics', 1.5); } else playerHit(r.e.st.dmg * 1.15, { x: r.x, z: r.z }, 1.3, 'ground'); } }
     if (r.t > r.at + .4) { scene.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); G.rings.splice(i, 1); } }
+  updateLoot(dt);
   for (let i = G.fx.length - 1; i >= 0; i--) { const f = G.fx[i]; f.t += dt; f.v.y -= (f.g || 0) * dt; f.m.position.addScaledVector(f.v, dt); const k = 1 - f.t / f.life; f.m.material.opacity = Math.max(0, k) * (f.spr ? .8 : 1); if (f.grow) f.m.scale.multiplyScalar(1 + f.grow * dt); if (f.t > f.life) { scene.remove(f.m); if (f.m.geometry !== sparkGeo && !f.spr) f.m.geometry.dispose(); f.m.material.dispose(); G.fx.splice(i, 1); } }
 }
 let flowKey = '', flowT = 0, $ret = null, $wpn = null, wpnKey = '';

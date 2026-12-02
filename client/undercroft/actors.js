@@ -40,9 +40,9 @@ export class Enemy {
     this.hp -= amt; this.a.hit(h.kind === 'fire' ? 0xff7a30 : 0xffffff);
     const kb = (h.kb || 1) * (this.k === 'boss' ? .15 : 1) * (blocked ? .4 : 1), dx = this.x - h.from.x, dz = this.z - h.from.z, dl = Math.hypot(dx, dz) || 1; this.vx += dx / dl * 4.2 * kb; this.vz += dz / dl * 4.2 * kb;
     if (this.hp <= 0) { this.die(); return { amt, blocked, killed: true }; }
-    if (!blocked) { this.poise -= amt * (h.kind === 'heavy' ? 1.7 : h.kind === 'fire' ? 1.3 : 1) * (h.poise || 1); if (this.poise <= 0 && this.state !== 'stagger') { this.poise = this.st.poise; this.state = 'stagger'; this.t = 0; this.tEnd = this.k === 'boss' ? 1.1 : .7; this.a.play(Math.random() < .5 ? 'Hit_A' : 'Hit_B', { once: true, speed: this.k === 'boss' ? .9 : 1.2 }); this.atk = null; } }
+    let staggered = false; if (!blocked) { this.poise -= amt * (h.kind === 'heavy' ? 1.7 : h.kind === 'fire' ? 1.3 : 1) * (h.poise || 1); if (this.poise <= 0 && this.state !== 'stagger') { this.poise = this.st.poise; this.state = 'stagger'; this.t = 0; this.tEnd = this.k === 'boss' ? 1.1 : .7; this.a.play(Math.random() < .5 ? 'Hit_A' : 'Hit_B', { once: true, speed: this.k === 'boss' ? .9 : 1.2 }); this.atk = null; staggered = true; } }
     if (this.k === 'boss' && this.phase === 1 && this.hp < this.max * .5) { this.phase = 2; this.st = { ...this.st, spd: this.st.spd * 1.2 }; this.nextSummon = 0; G.banner('The Hollow King rises in fury', 'His thralls answer the call'); }
-    return { amt, blocked, killed: false };
+    return { amt, blocked, killed: false, staggered };
   }
   stagger(t = 1) { if (!this.alive) return; this.state = 'stagger'; this.t = 0; this.tEnd = t; this.atk = null; this.a.play('Hit_B', { once: true, speed: .8 }); }
   die() { this.alive = false; this.state = 'dead'; this.t = 0; this.a.play(Math.random() < .5 ? 'Death_A' : 'Death_B', { once: true, fade: .1 }); this.G.onEnemyDeath(this); if (this.aura) this.aura.visible = false; }

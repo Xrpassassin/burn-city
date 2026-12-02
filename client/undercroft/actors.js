@@ -1,50 +1,10 @@
-// Enemy AI and (legacy) KayKit actor helper. Humanoid foes now use the folk rig via undead.js; rat/spider use Quaternius Easy Enemy Pack.
+// Enemy AI. Humanoid foes use the folk rig via undead.js; rat/spider use Quaternius Easy Enemy Pack.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as SU from 'three/addons/utils/SkeletonUtils.js';
 import * as MAP from './ruin-map.mjs';
-import { glow, glowTex } from './world.js';
+import { glow } from './world.js';
 import { makeUndead, Critter } from './undead.js';
-const MD = 'assets/models/', SCALE = .75;
-const EMBEDDED_GEAR = /^(1H_|2H_|Badge_Shield|Rectangle_Shield|Round_Shield|Spike_Shield|Spellbook|Knife|Throwable|Mug|Barbarian_Round_Shield)/;
 
-export async function loadAssets(need, onProgress = () => { }) {
-  const L = new GLTFLoader(), A = { protos: {}, clips: {}, gear: {}, skelGear: {}, toDispose: [] };
-  const files = [['anims', 'anims.glb'], ['skel_weapons', 'skel_weapons.glb'], ...need.map(n => [n, n + '.glb'])]; let done = 0;
-  await Promise.all(files.map(async ([k, f]) => { const g = await L.loadAsync(MD + f); A[k] = g; onProgress(++done / files.length); }));
-  for (const c of A.anims.animations) A.clips[c.name] = c;
-  for (const n of need) { const s = A[n].scene; s.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (EMBEDDED_GEAR.test(o.name)) o.visible = false; } if (o.isObject3D && EMBEDDED_GEAR.test(o.name)) o.visible = false; }); A.protos[n] = s; }
-  for (const o of A.skel_weapons.scene.children) A.skelGear[o.name] = o;
-  return A;
-}
-export function disposeAssets(A) { const seen = new Set(); for (const k of Object.keys(A)) { const g = A[k]; if (g && g.scene) g.scene.traverse(o => { if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); } if (o.material && !seen.has(o.material)) { seen.add(o.material); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); } }
-
-let BLOB = null;
-function blobTex() { if (BLOB) return BLOB; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(0,0,0,.65)'); r.addColorStop(.6, 'rgba(0,0,0,.3)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); BLOB = new THREE.CanvasTexture(c); return BLOB; }
-
-export class Actor {
-  constructor(A, proto, { scale = 1, tint = null, ghost = false } = {}) {
-    this.root = new THREE.Group(); this.model = SU.clone(A.protos[proto]); this.model.scale.setScalar(SCALE * scale); this.root.add(this.model); this.mats = []; this.scale = scale;
-    this.model.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); if (tint) o.material.color.multiply(new THREE.Color(tint)); if (ghost) { o.material.transparent = true; o.material.opacity = .62; o.material.emissive = new THREE.Color(0x58c8ff); o.material.emissiveIntensity = .55; o.material.depthWrite = false; o.castShadow = false; } o.material.userData.e0 = o.material.emissive ? o.material.emissive.clone() : null; o.material.userData.ei0 = o.material.emissiveIntensity; this.mats.push(o.material); } if (/Eyes/.test(o.name)) this.eyes = o; });
-    this.bones = {}; this.model.traverse(o => { if (o.isBone || o.type === 'Object3D') this.bones[o.name] = o; });
-    this.handR = this.bones.handslotr || this.bones['handslot.r']; this.handL = this.bones.handslotl || this.bones['handslot.l'];
-    this.mixer = new THREE.AnimationMixer(this.model); this.actions = {}; this.A = A; this.cur = null; this.flash = 0;
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: ghost ? .35 : 1 })); blob.scale.setScalar(1.3 * scale); blob.position.y = .03; blob.renderOrder = 2; this.root.add(blob); this.blob = blob;
-  }
-  action(name) { if (!this.actions[name]) { const c = this.A.clips[name]; if (!c) return null; this.actions[name] = this.mixer.clipAction(c); } return this.actions[name]; }
-  // play a clip; once=true plays it a single time and holds (clamp). returns duration in seconds (scaled)
-  play(name, { fade = .15, once = false, speed = 1, force = false } = {}) {
-    const a = this.action(name); if (!a) return 0; if (this.cur === a && !force && !once) { a.timeScale = speed; return a.getClip().duration / speed; }
-    a.reset(); a.timeScale = speed; a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity); a.clampWhenFinished = once; a.enabled = true; a.setEffectiveWeight(1);
-    if (this.cur && this.cur !== a) a.crossFadeFrom(this.cur, fade, false); a.play(); this.cur = a; this.curName = name; return a.getClip().duration / speed;
-  }
-  attach(obj, right = true, { s = 1, rx = 0, ry = 0, rz = 0, y = 0, z = 0 } = {}) { const o = obj.clone(); o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.material = m.material.clone(); this.mats.push(m.material); m.material.userData.e0 = m.material.emissive.clone(); m.material.userData.ei0 = m.material.emissiveIntensity; } });
-    o.scale.setScalar(s); o.rotation.set(rx, ry, rz); o.position.set(0, y, z); (right ? this.handR : this.handL).add(o); return o; }
-  hit(col = 0xffffff, k = 1) { this.flash = .14 * k; this.flashCol = new THREE.Color(col); }
-  update(dt) { this.mixer.update(dt); if (this.flash > 0) { this.flash -= dt; const f = Math.max(0, this.flash / .14); for (const m of this.mats) if (m.emissive) { m.emissive.copy(m.userData.e0).lerp(this.flashCol, f); m.emissiveIntensity = (m.userData.ei0 || 0) + f * 1.6; } if (this.flash <= 0) for (const m of this.mats) if (m.emissive) { m.emissive.copy(m.userData.e0); m.emissiveIntensity = m.userData.ei0; } } }
-  dispose() { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model); for (const m of this.mats) m.dispose(); this.blob.geometry.dispose(); this.blob.material.dispose(); }
-}
-export function disposeShared() { if (BLOB) { BLOB.dispose(); BLOB = null; } }
+export function disposeShared() { }
 
 // ------------------------------------------------------------------ enemies
 const ATK = {
@@ -62,7 +22,7 @@ export class Enemy {
     if (def.k === 'spider' || def.k === 'rat') this.a = new Critter(G.critters, def.k);
     else this.a = makeUndead(G.folk, def.k, G.arsenal);
     if (def.k === 'wraith') { const gl = glow(0x6fd8ff, 2.6, .35); gl.position.y = 1.35; this.a.root.add(gl); this.aura = gl; }
-    if (def.k === 'boss') { const gl = glow(0xff4020, 5, .25); gl.position.y = 2.4; this.a.root.add(gl); this.aura = gl; }
+    if (def.k === 'boss') { const gl = glow(0xff4020, 2.8, .4); gl.position.y = 2.2; this.a.root.add(gl); this.aura = gl; }
     this.a.root.position.set(this.x, 0, this.z); this.yaw = Math.atan2(G.player.x - this.x, G.player.z - this.z); G.scene.add(this.a.root);
     if (this.state === 'dormant') { if (def.k === 'boss') this.a.play('2H_Melee_Idle'); else { this.a.play('Skeletons_Awaken_Standing', { once: true }); this.a.mixer.update(.01); const aw = this.a.action('Skeletons_Awaken_Standing'); if (aw) aw.paused = true; } }
     else this.a.play(def.k === 'wraith' || def.k === 'spider' || def.k === 'rat' ? 'Idle' : 'Idle_Combat');

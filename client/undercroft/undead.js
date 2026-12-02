@@ -57,14 +57,14 @@ function headHolder(hero) {
 }
 
 function skull(holder, eye, king, bag) {
-  const L = holder.userData.local, b = boneMat(), d = boneDark(), s = mat('sock' + (eye || 0).toString(16), { color: 0x0a0604, roughness: 1, emissive: new THREE.Color(eye || 0xff6a18), emissiveIntensity: king ? 2 : 1.5, toneMapped: false });
+  const L = holder.userData.local, b = boneMat(), d = boneDark(), s = mat('sock' + (eye || 0).toString(16), { color: 0x0a0604, roughness: 1, emissive: new THREE.Color(eye || 0xff6a18), emissiveIntensity: king ? 2.4 : 2, toneMapped: false });
   const add = (geo, mat, pos, rot, sc) => addMesh(holder, geo, mat, pos, rot, sc, bag);
   // cranium, jaw, cheek, sockets, teeth
   add(sph(.09, 10, 8), b, L(0, 1.705, .01), null, [1, 1.12, 1.08]);
   add(sph(.07, 8, 6), b, L(0, 1.655, .03), null, [1.05, .7, 1.1]);
   add(box(.11, .045, .08), d, L(0, 1.612, .028));
   for (const sd of [-1, 1]) {
-    add(sph(.022, 8, 6), s, L(sd * .032, 1.70, .075));
+    add(sph(.028, 8, 6), s, L(sd * .034, 1.702, .088));
     add(sph(.016, 6, 5), d, L(sd * .05, 1.68, .02)); // zygoma
   }
   add(box(.03, .02, .04), d, L(0, 1.668, .085)); // nasal hole
@@ -101,9 +101,8 @@ function boneBody(hero, eye, king) {
   hero.model.traverse(o => {
     if (!o.isMesh) return;
     const n = o.name || '', mn = (o.material && o.material.name) || '';
-    if (/Face|Eyebrow|Eyes|Hair_|Beard|Head|Teeth|Tongue|Lash|Brow|Facial|SuperHero|Superhero|Regular/i.test(n + ' ' + mn) || /hair_/i.test(n)) {
-      if (!/Ranger|Peasant|Pauldron|Belt|Boot|Arms_Bracer|Hood/i.test(n)) o.visible = false;
-    }
+    // hide flesh, hair and the base head; keep armour/cloth even when a piece is named Ranger_*
+    if (/Superhero|Regular|Hair_|Eyes|Eyebrow/i.test(mn) || /Face|Eyebrow|Eyes|Hair_|Beard|Head|Teeth|Tongue|Lash|Brow|Facial|SuperHero|Superhero/i.test(n) || /hair_/i.test(n)) o.visible = false;
   });
   const hh = headHolder(hero); if (hh) skull(hh, eye, king, hero.mats);
   ribcage(hero, d); pelvis(hero, d);
@@ -186,12 +185,14 @@ export class Critter {
     const P = pack[kind]; this.kind = kind; this.root = new THREE.Group(); this.model = SU.clone(P.g.scene); this.root.add(this.model);
     this.clips = P.clips; this.mixer = new THREE.AnimationMixer(this.model); this.actions = {}; this.mats = []; this.cur = null; this.flash = 0;
     this.model.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); this.mats.push(o.material); o.material.userData.e0 = o.material.emissive ? o.material.emissive.clone() : new THREE.Color(0); o.material.userData.ei0 = o.material.emissiveIntensity || 0; } });
-    // authored ~2m wide/long; scale so a spider is ~1.1m across and a rat ~0.7m long
+    // pack scenes are off-origin and Idle is offset from the bind pose; scale, play Idle, then centre on the root
     this.model.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(this.model), sz = box.getSize(V());
-    const want = kind === 'spider' ? 1.15 : .7; const s = want / Math.max(sz.x, sz.z, sz.y); this.model.scale.setScalar(s);
-    this.model.position.y = -box.min.y * s;
+    const want = kind === 'spider' ? 2 : 1.2; const s = want / Math.max(sz.x, sz.z, sz.y); this.model.scale.setScalar(s);
+    this.play('Idle'); this.mixer.update(0);
+    this.model.updateMatrixWorld(true); const b2 = new THREE.Box3().setFromObject(this.model), c = b2.getCenter(V());
+    this.model.position.x -= c.x; this.model.position.z -= c.z; this.model.position.y -= b2.min.y;
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35, depthWrite: false }));
-    blob.scale.setScalar(kind === 'spider' ? 1.1 : .5); this.root.add(blob); this.blob = blob;
+    blob.scale.setScalar(kind === 'spider' ? 1.8 : .9); this.root.add(blob); this.blob = blob;
   }
   action(name) {
     const id = CRIT_CLIP[name] || name; const c = this.clips[id] || this.clips.Idle; if (!c) return null;
@@ -206,6 +207,9 @@ export class Critter {
   attach() { return null; }
   update(dt) {
     this.mixer.update(dt);
+    // pack clips translate the body off the actor root; keep the silhouette centred for hits and nameplates
+    this.root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(this.model), c = b.getCenter(V());
+    this.root.worldToLocal(c); this.model.position.x -= c.x; this.model.position.z -= c.z;
     if (this.flash > 0) { this.flash -= dt; const k = Math.max(0, this.flash / .14); for (const m of this.mats) { if (m.emissive) m.emissive.copy(m.userData.e0).lerp(this.flashCol, k); } }
   }
   dispose() { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model); for (const m of this.mats) m.dispose(); }

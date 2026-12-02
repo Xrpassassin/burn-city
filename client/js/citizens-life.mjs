@@ -28,8 +28,9 @@ export function makeLifeLayer(THREE) {
     const B = s.bones, t = now / 1000 + a.pace * 37;
     a.idleW = ease(a.idleW, a.still > 1 ? 1 : 0, 2.5, dt);
     let look = 0, pitch = 0;
-    if (P) {
-      const dx = P.x - a.x, dz = P.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - a.yaw);
+    const attention = P || (a.socialFocus && now < a.socialUntil ? a.socialFocus : null);
+    if (attention) {
+      const dx = attention.x - a.x, dz = attention.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - a.yaw);
       if (d < 7 * a.curious + 1.5 && Math.abs(rel) < 1.9) look = Math.max(-1.05, Math.min(1.05, rel));
     }
     if (a.scuffling) {

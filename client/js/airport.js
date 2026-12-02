@@ -8,6 +8,7 @@
 // night lights (additive sprites) that follow the sky's day value; apron floodlight masts with light pools; windsock; PAPI;
 // concrete-slab apron; a walkable surface height (window.__apDeck) so feet sit ON the paving; tighter terminal/hangar colliders.
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
+import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -231,6 +232,7 @@ function build() {
   // ---- parked planes (instanced) + the one moving plane
   const planeGeo = airliner();
   const parkedIM = new THREE.InstancedMesh(planeGeo, mat, GATES.length); parkedIM.frustumCulled = false; grp.add(parkedIM);
+  const flightMind=attachJobNpc('airport-airline-pilot','pilot',null,'airport:apron');
   const mover = new THREE.Mesh(planeGeo, mat); mover.visible = false; grp.add(mover);
   const navL = new THREE.Mesh(new THREE.SphereGeometry(.35, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, .1, .05), toneMapped: false })), navR = new THREE.Mesh(new THREE.SphereGeometry(.35, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(.1, 2.4, .3), toneMapped: false })), strobe = new THREE.Mesh(new THREE.SphereGeometry(.4, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 3, 3), toneMapped: false }));
   navL.position.set(-17, 3.4, -4.5); navR.position.set(17, 3.4, -4.5); strobe.position.set(0, 10.5, -21); mover.add(navL, navR, strobe);
@@ -271,7 +273,7 @@ function build() {
     mover.position.copy(f.pos); mover.rotation.set(0, 0, 0); mover.rotation.y = f.hd; mover.rotateX(-(climb + flare));
     strobe.visible = (performance.now() % 1200) < 90;
   }
-  function endFlight() { const f = flight; if (f.kind === 'arr') { occ[f.gi] = true; drawParked(); arrivals++; } else departures++; mover.visible = false; flight = null; opT = 0; nextOp = (80 + Math.random() * 50) / RATE; }
+  function endFlight() { jobEvent(flightMind,'work','airport:flight'); const f = flight; if (f.kind === 'arr') { occ[f.gi] = true; drawParked(); arrivals++; } else departures++; mover.visible = false; flight = null; opT = 0; nextOp = (80 + Math.random() * 50) / RATE; }
   A.force = kind => { if (flight) return false; A.nextArrive = kind === 'arr'; startFlight(); return !!flight; };
   A.state = () => ({ flight: flight ? { kind: flight.kind, i: flight.i, n: flight.pts.length, x: Math.round(flight.pos.x), y: Math.round(flight.pos.y), z: Math.round(flight.pos.z), sp: Math.round(flight.sp) } : null, arrivals, departures, parked: occ.filter(Boolean).length, cars: cars.length, curb: cars.filter(k => k.state === 'curb').length, pax: pax.filter(p => p.on).length });
 
@@ -282,12 +284,12 @@ function build() {
   const PAL = [0xc8ccd4, 0x1c1f26, 0xe8e8ea, 0x8a1020, 0x16325e, 0xffd23a, 0xe8e8ea, 0x5a5f68];   // yellow = taxi
   // loop: in-lane down the access road (x=+3), along the curb lane westward, back up the road (x=-3)
   const inPath = [[3, ROAD.z0 + 40], [3, ROAD.z1 + 6], [3, CURB.z - 3.2]], curbStops = [-60, -30, 0, 30, 60], outPath = [[-75, CURB.z - 3.2], [-75, ROAD.z1 + 3], [-3, ROAD.z1 + 3], [-3, ROAD.z0 + 40]];
-  const cars = []; for (let i = 0; i < NC; i++) { carIM.setColorAt(i, new THREE.Color(PAL[i % PAL.length])); cars.push({ state: 'drive', path: null, i: 0, x: 0, z: 0, yaw: 0, t: .1 + i * 6, wait: 0 }); } carIM.instanceColor.needsUpdate = true;
+  const cars = []; for (let i = 0; i < NC; i++) { carIM.setColorAt(i, new THREE.Color(PAL[i % PAL.length])); cars.push({ mind: attachJobNpc('airport-driver-'+i,'driver',null,'airport:curb'), state: 'drive', path: null, i: 0, x: 0, z: 0, yaw: 0, t: .1 + i * 6, wait: 0 }); } carIM.instanceColor.needsUpdate = true;
   const pedGeo = merge([colored(new THREE.CapsuleGeometry(.2, .5, 2, 6).translate(0, 1.12, 0), 0xffffff), colored(new THREE.SphereGeometry(.15, 8, 6).translate(0, 1.66, 0), 0xd8a880), box(.13, .7, .15, .1, .38, 0, 0x16181e), box(.13, .7, .15, -.1, .38, 0, 0x16181e), box(.4, .5, .25, .4, .3, 0, 0x2a2e36)]);   // with a rolling suitcase
   const NP = NC + 8, paxIM = new THREE.InstancedMesh(pedGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x101418 }), NP); paxIM.frustumCulled = false; grp.add(paxIM);
-  const SH = [0xd23b3b, 0x2f6fd8, 0xe8e2d6, 0x2a2a30, 0x3fa66b, 0xe0a030, 0x8a4fd0, 0x1fb5c0]; const pax = []; for (let i = 0; i < NP; i++) { paxIM.setColorAt(i, new THREE.Color(SH[i % SH.length])); pax.push({ on: false, x: 0, z: 0, tx: 0, tz: 0, done: null }); paxIM.setMatrixAt(i, hide); } paxIM.instanceColor.needsUpdate = true;
+  const SH = [0xd23b3b, 0x2f6fd8, 0xe8e2d6, 0x2a2a30, 0x3fa66b, 0xe0a030, 0x8a4fd0, 0x1fb5c0]; const pax = []; for (let i = 0; i < NP; i++) { paxIM.setColorAt(i, new THREE.Color(SH[i % SH.length])); pax.push({ mind: attachJobNpc('airport-traveler-'+i,'traveler',null,'airport:terminal'), on: false, x: 0, z: 0, tx: 0, tz: 0, done: null }); paxIM.setMatrixAt(i, hide); } paxIM.instanceColor.needsUpdate = true;
   const doorZ = TERM.z + TERM.d / 2 + .5;
-  function spawnPax(x, z, tx, tz, done) { const p = pax.find(p => !p.on); if (!p) { done && done(); return; } Object.assign(p, { on: true, x, z, tx, tz, done }); }
+  function spawnPax(x, z, tx, tz, done) { const p = pax.find(p => !p.on); if (!p) { done && done(); return; } const safe=cityNpcNavigation().stand({x,z}); if(!safe){done?.();return;} Object.assign(p, { on: true, x:safe.x, z:safe.z, tx, tz, done, navigation:null, destination:null, tripDeadline:performance.now()+90000 }); }
   function startCar(k) { const stop = curbStops[(Math.random() * curbStops.length) | 0]; k.path = [...inPath, [stop, CURB.z - 3.2], ...outPath]; k.stopAt = 3; k.i = 0; k.x = inPath[0][0]; k.z = inPath[0][1]; k.state = 'drive'; k.pick = Math.random() < .5; }
   function updCars(dt) {
     cars.forEach((k, i) => {
@@ -299,13 +301,18 @@ function build() {
         const dx = b[0] - k.x, dz = b[1] - k.z, d = Math.hypot(dx, dz), sp = (k.i < 1 ? 13 : 7) * dt;
         // queue: keep a gap to any car ahead heading the same way
         let blocked = false; for (const o of cars) { if (o === k || o.t > 0) continue; const ox = o.x - k.x, oz = o.z - k.z, od = Math.hypot(ox, oz); if (od < 7 && od > .1 && (ox * dx + oz * dz) / (od * (d || 1)) > .7) { blocked = true; break; } }
-        if (!blocked) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
+        if (!blocked) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { jobEvent(k.mind,'visit','airport:curb'); k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
       }
       q.setFromAxisAngle(up, k.yaw); m4.compose(v.set(k.x, .06, k.z), q, one); carIM.setMatrixAt(i, m4);
     });
     carIM.instanceMatrix.needsUpdate = true;
     const t = performance.now() / 1000;
-    pax.forEach((p, i) => { if (!p.on) return; const dx = p.tx - p.x, dz = p.tz - p.z, d = Math.hypot(dx, dz); if (d < .15) { p.on = false; paxIM.setMatrixAt(i, hide); p.done && p.done(); return; } const s = Math.min(d, 1.3 * dt); p.x += dx / d * s; p.z += dz / d * s; q.setFromAxisAngle(up, Math.atan2(dx, dz)); m4.compose(v.set(p.x, .06 + Math.abs(Math.sin(t * 7 + i)) * .04, p.z), q, one); paxIM.setMatrixAt(i, m4); });
+    pax.forEach((p,i)=>{if(!p.on)return;const r=routeJobNpc(p,{x:p.tx,z:p.tz},dt,p.mind?.profile.pace||1.3);p.x=r.x;p.z=r.z;
+      if(r.status==='arrived'){jobEvent(p.mind,'visit','airport:terminal');p.on=false;paxIM.setMatrixAt(i,hide);p.done?.();return;}
+      // A passenger whose destination cannot be reached leaves the pool offscreen;
+      // pickup callbacks still release the car instead of stranding its driver.
+      if(r.status==='unreachable' && performance.now()>p.tripDeadline){p.on=false;paxIM.setMatrixAt(i,hide);p.done?.();return;}
+      q.setFromAxisAngle(up,r.yaw);m4.compose(v.set(p.x,.06+Math.abs(Math.sin(t*7+i))*.04,p.z),q,one);paxIM.setMatrixAt(i,m4);});
     // a few travellers always milling at the doors
     if (Math.random() < dt * .5) { const x = (Math.random() - .5) * 180; spawnPax(x, CURB.z + 1, x + (Math.random() - .5) * 10, doorZ, null); }
     paxIM.instanceMatrix.needsUpdate = true;
@@ -313,8 +320,8 @@ function build() {
 
   // ---- apron tugs shuttling between gates
   const tugGeo = merge([box(1.6, .9, 2.6, 0, .6, 0, 0xffc21a), box(1.2, .9, 1, 0, 1.4, -.6, 0x14181f), ...[[.7, .8], [-.7, .8], [.7, -.8], [-.7, -.8]].map(([x, z]) => colored(new THREE.CylinderGeometry(.3, .3, .25, 8).rotateZ(Math.PI / 2).translate(x, .3, z), 0x111111)), box(1.4, .5, 2, 0, .45, -3, 0x5a6068), box(1.4, .5, 2, 0, .45, -5.4, 0x5a6068)]);
-  const tugs = [0, 1, 2].map(i => ({ m: (() => { const m = new THREE.Mesh(tugGeo, mat); grp.add(m); return m; })(), a: i * 2, b: i * 2 + 1, u: Math.random(), d: 1 }));
-  function updTugs(dt) { tugs.forEach(tg => { tg.u += tg.d * dt * .05; if (tg.u > 1 || tg.u < 0) { tg.d *= -1; tg.u = Math.max(0, Math.min(1, tg.u)); } const A0 = GATES[tg.a], B0 = GATES[tg.b], z = APRON.z1 - 8; tg.m.position.set(A0.x + 10 + (B0.x - A0.x) * tg.u, .05, z); tg.m.rotation.y = tg.d > 0 ? Math.PI / 2 : -Math.PI / 2; }); }
+  const tugs = [0, 1, 2].map(i => ({ mind: attachJobNpc('airport-tug-'+i,'driver',null,'airport:apron'), m: (() => { const m = new THREE.Mesh(tugGeo, mat); grp.add(m); return m; })(), a: i * 2, b: i * 2 + 1, u: Math.random(), d: 1 }));
+  function updTugs(dt) { tugs.forEach(tg => { tg.u += tg.d * dt * .05; if (tg.u > 1 || tg.u < 0) { jobEvent(tg.mind,'work','airport:apron'); tg.d *= -1; tg.u = Math.max(0, Math.min(1, tg.u)); } const A0 = GATES[tg.a], B0 = GATES[tg.b], z = APRON.z1 - 8; tg.m.position.set(A0.x + 10 + (B0.x - A0.x) * tg.u, .05, z); tg.m.rotation.y = tg.d > 0 ? Math.PI / 2 : -Math.PI / 2; }); }
 
 
   // ---- shared-clock aerial banner planes (deterministic schedule: every client derives the same pose from Unix time)
@@ -356,6 +363,7 @@ function build() {
     return { root, prop, banner, bannerMat };
   }
   const towFleet = [makeTowPlane(), makeTowPlane()];
+  towFleet.forEach((p,i)=>{p.mind=attachJobNpc('airport-banner-pilot-'+i,'pilot',null,'airport:hangar');});
   towFleet.forEach((p, i) => { p.root.scale.setScalar(.82); p.root.visible = false; grp.add(p.root); });
   // All clients use the same epoch-based route and phase. No random client-local flight decisions.
   const FLIGHT_CYCLE = 240, FLIGHT_OFFSET = 1700000000 % FLIGHT_CYCLE;
@@ -375,6 +383,7 @@ function build() {
     const phase = ((now / 1000 + offset + FLIGHT_OFFSET) % FLIGHT_CYCLE + FLIGHT_CYCLE) % FLIGHT_CYCLE;
     const slot = Math.floor((now / 1000 + offset + FLIGHT_OFFSET) / FLIGHT_CYCLE) % 2;
     p.root.visible = phase < 171;
+    if(phase<1)jobEvent(p.mind,'work','airport:flight');
     if (!p.root.visible) return;
     p.banner.material = p.bannerMat[slot];
     let a = flightPath[0], b = flightPath[1];
@@ -407,6 +416,7 @@ function build() {
   const SURF = [[-650, 650, -860, -440, .2, 5], [RW.x0 - PADL, RW.x1 + PADL, RW.z - RWH - 7, RW.z + RWH + 7, .28, 2], [RW.x0, RW.x1, RW.z - RWH, RW.z + RWH, .3, 1.5], [RW.x0 + 30, RW.x1 - 30, TW.z - 11.5, TW.z + 11.5, .24, 1.5],
     ...[-500, -120, 260, 500].map(x => [x - 10, x + 10, RW.z + RWH - 2, APRON.z0 + 2, .27, 1.5]), [-145, 145, APRON.z0, APRON.z1, .21, 1.5], [-230, -110, -510, -450, .21, 1.5], [-6, 6, ROAD.z1, ROAD.z0, .24, 1]];
   window.__apDeck = (x, z) => { if (x < -660 || x > 660 || z < -870 || z > -430) return null; let h = 0; for (const r of SURF) { const d = Math.min(x - r[0], r[1] - x, z - r[2], r[3] - z); if (d > 0) { const v = r[4] * Math.min(1, d / r[5]); if (v > h) h = v; } } return h || null; };
+  A.flightMind=flightMind;
   A.api = { grp, planeGeo, mat, GATES, RW, TW, APRON };
   A.gates = GATES.length; A.ready = true;
 }

@@ -6,6 +6,7 @@
 //  * Payments are server-owned (server/ember-bar.js): the client only names the drink. The bartender's two hops play once per
 //    paid order, when the server's /collect says celebrate:true; repeats and reloads just serve the cup.
 // Models (CC BY 4.0, credited in city-credits.html): "Pirate Crew" by RYStudio, "3d model inspired of Blackbeard" by FrandProductions.
+import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { lipsLocal, faceLocal, armSkip, orientMug, fitMug, solveSip, TIP, BLACKBEARD_SIP } from './ember-bar-sip.mjs';
@@ -32,6 +33,8 @@ const LINES = [
 ];
 
 let X = null;            // tower context from init()
+const bartenderMind = attachJobNpc('ember-bartender','bartender','Ember Bar bartender','ember-bar');
+const beardMind = attachJobNpc('blackbeard','pirate','Blackbeard','ember-bar');
 let built = false, loadState = 0, bartender = null, beard = null;
 const G = { counterTop: 0, serve: null, beardSeat: null };
 let mat = null, cup = null, beardMug = null, slideMug = null;
@@ -179,6 +182,7 @@ function finishServing() {
   if (cup.parent !== X.scene) X.scene.add(cup);
   cup.position.copy(G.serve).add(new THREE.Vector3(0, .012, 0)); cup.rotation.set(0, 0, 0); cup.scale.setScalar(1); cup.visible = true;
   if (bartender) bartender.root.position.copy(bartender.base);
+  jobEvent(bartenderMind,'help','ember-bar','local-player');
   if (s.receipt) X.toast(s.receipt);
 }
 const hop = u => { const k = u < .5 ? u * 2 : (u - .5) * 2; return 4 * k * (1 - k) * .28; };   // two quick hops, ~28 cm, landing between
@@ -235,7 +239,7 @@ export function frame(dt, t, P) {
     if (sameFloor && d < 4.2) {
       const look = Math.atan2(P.pos.x - _p.x, P.pos.z - _p.z) - beard.root.rotation.y; const a = Math.atan2(Math.sin(look), Math.cos(look));
       bend(beard, 'head', AY, Math.max(-1.1, Math.min(1.1, a)) * .8); bend(beard, 'neck', AY, Math.max(-.5, Math.min(.5, a)) * .3);
-      if (banterArmed && t > banterNext) { say(LINES[lineIx++ % LINES.length]); banterArmed = false; banterNext = t + 22; }
+      if (banterArmed && t > banterNext) { say(beardMind?.relationships.get('local-player') >= 2 ? jobGreeting(beardMind,'ember-bar') : (jobGreeting(beardMind,'ember-bar'), LINES[lineIx++ % LINES.length])); banterArmed = false; banterNext = t + 22; }
     } else { if (!sameFloor || d > 6) banterArmed = true; if (IDLE.on && !sipping && beard.idleLook) { bend(beard, 'head', AY, beard.idleLook.headY); bend(beard, 'head', AX, beard.idleLook.headX); } }
   }
   updServing(dt);

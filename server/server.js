@@ -47,6 +47,17 @@ setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
+// NPC history uses its own SQLite database and cannot touch payment or estate state.
+let npcWorld = null;
+const npcRuntime = Promise.all([import('./npc-world.mjs'), import('./npc-http.mjs')]).then(([world,http])=>{
+  npcWorld=world.createNpcWorld({filename:path.join(C.DATA_DIR,'npc-world.db')});
+  const replayBar=()=>{if(process.env.NPC_SHARED_MEMORY==='0')return;try{npcWorld.reconcileBar((cursor,limit)=>EmberBar._db().prepare("SELECT id,collected FROM eb_orders WHERE status='paid' AND collected IS NOT NULL AND (collected>? OR (collected=? AND id>?)) ORDER BY collected,id LIMIT ?").all(cursor.time,cursor.time,cursor.id,limit));}catch(e){console.error('[npc-world] receipt replay failed',e.message);}};
+  replayBar();setInterval(replayBar,30000).unref();
+  setInterval(()=>{try{npcWorld.sweep();}catch(e){console.error('[npc-world] cleanup failed',e.message);}},60000).unref();
+  return http.createNpcHttp({world:npcWorld,enabled:()=>process.env.NPC_SHARED_MEMORY!=='0',feedbackToken:()=>process.env.NPC_FEEDBACK_READ_TOKEN||''});
+}).catch(e=>{console.error('[npc-world] unavailable',e.message);return null;});
+// Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
+EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
 const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole supply (/api/amm-lock)   // Blacktide pirate region: gold doubloons + cargo trade (/api/bt/*)
@@ -139,6 +150,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if(url.pathname.startsWith('/api/npcs/')){
+      const handler=await npcRuntime;
+      if(!handler)return json(res,503,{error:'npc_world_unavailable'});
+      if(await handler(req,res,url,{json,body,who,gate,ip}))return;
+    }
     // Shared world authority; temporary guests retain disposable personal saves.
     if (url.pathname === '/api/homefront/guest' || url.pathname.startsWith('/api/homefront/guest/')) {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;

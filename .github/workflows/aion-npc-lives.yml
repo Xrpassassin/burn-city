@@ -1,0 +1,40 @@
+name: AION NPC lives
+on:
+  pull_request:
+    paths:
+      - 'client/js/npc-*.mjs'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/events.js'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/airport*'
+      - 'client/js/ember-bar.mjs'
+      - 'client/js/pirate-party-barge.mjs'
+      - 'client/js/underground-hub.js'
+      - 'client/js/wilds*.js'
+      - 'server/npc-*.mjs'
+      - 'server/server.js'
+      - 'server/ember-bar.js'
+      - 'scripts/npc-feedback.cjs'
+      - 'test/npc-*.mjs'
+      - 'package.json'
+      - '.github/workflows/aion-npc-lives.yml'
+  push:
+    branches: [main]
+jobs:
+  lives-navigation-and-motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci --ignore-scripts
+      - name: City and adapter syntax
+        run: |
+          for file in client/js/npc-*.mjs client/js/citizens*.mjs client/js/events.js client/js/traffic*.mjs client/js/airport*js client/js/ember-bar.mjs client/js/pirate-party-barge.mjs client/js/underground-hub.js client/js/wilds.js client/js/wilds-deep.js client/js/app.js client/js/citylife.js client/sw.js server/npc-*.mjs server/server.js server/ember-bar.js scripts/npc-feedback.cjs; do node --check "$file"; done
+      - name: Individual learning and collision-safe navigation
+        run: npm run test:citizens
+      - name: Independent walkers and traffic safety
+        run: npm run test:traffic
+      - name: Existing NPC animations and service interactions
+        run: npm run test:npc-walk

@@ -1,3 +1,5 @@
+import { mountNpcSuggestions } from './npc-suggestions-ui.mjs';
+import { npcLife, startSharedNpcLife, npcIdeasReport } from './npc-life.mjs';
 import {mountEstatePurchase} from './estate-purchase-ui.mjs';
 import {installNotifyLane} from './notify-lane.mjs';
 import {trustedServer} from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist
@@ -1114,7 +1116,7 @@ const pedGeo=(()=>{const col=(g,r,gg,b)=>{const n=g.attributes.position.count,c=
   col(new THREE.BoxGeometry(.13,.7,.15).translate(.1,.38,0),.08,.09,.12),col(new THREE.BoxGeometry(.13,.7,.15).translate(-.1,.38,0),.08,.09,.12)])})();
 const SHIRT=[0xd23b3b,0x2f6fd8,0xe8e2d6,0x2a2a30,0x3fa66b,0xe0a030,0x8a4fd0,0x1fb5c0,0xf06292,0x6d7480];
 const pedM=new THREE.InstancedMesh(pedGeo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8,metalness:0,emissive:0x101418}),Math.max(1,peds.length));pedM.frustumCulled=false;
-peds.forEach((q,i)=>pedM.setColorAt(i,new THREE.Color(SHIRT[(Math.random()*SHIRT.length)|0])));if(pedM.instanceColor)pedM.instanceColor.needsUpdate=true;S.add(pedM);
+peds.forEach((q,i)=>{q.mind=npcLife('resident-'+i,{role:'resident'});if(q.mind)q.sp=q.mind.profile.pace;pedM.setColorAt(i,new THREE.Color(SHIRT[(Math.random()*SHIRT.length)|0]))});if(pedM.instanceColor)pedM.instanceColor.needsUpdate=true;S.add(pedM);
 const _pp=new THREE.Vector3(),_pq=new THREE.Quaternion(),_pm=new THREE.Matrix4(),_ps=new THREE.Vector3(1,1,1),_pu=new THREE.Vector3(0,1,0);
 function updPeds(dt){const T=performance.now()*.001,TP=window.__traffic&&window.__traffic.on?window.__traffic.ped:null;peds.forEach((q,i)=>{const s=q.s;const held=TP?TP(q,dt):false;if(held){}else if(q.w>0)q.w-=dt;else{q.u+=q.sp*dt*q.d/q.len;if(Math.random()<dt/50)q.w=2.5+Math.random()*5}let hx,hz;   // q.w: a short stop (look around, check the phone); citizens.mjs eases the body in and out
  if(s.type==='ring'){q.u=(q.u+1)%1;const a=q.u*6.283,rr=s.r+q.lat*q.side;_pp.set(s.c.x+Math.cos(a)*rr,0,s.c.z+Math.sin(a)*rr);hx=-Math.sin(a)*q.d;hz=Math.cos(a)*q.d}
@@ -1955,6 +1957,8 @@ function updTL(dt){if(RP)RP.update(dt)}
 function packFor(){const m=avatar.userData.avatarSkin?.model;for(const o of avatar.userData.pack||[])o.visible=o.userData.hideFor!==m&&!avatar.userData.nftCharacter}   // an NFT look hides the avatar's own attachments
 // Settings > Player model (cosmetic, this device; client/js/player-model-choice.mjs, swaps the body in place)
 {const el=$('playerModel');if(el){el.innerHTML=PLAYER_MODELS.map(m=>`<option value="${m.id}">${m.label}</option>`).join('');el.value=avatar.userData.avatarSkin?.model||DEFAULT_PLAYER_MODEL;el.onchange=e=>{savePlayerModel(e.target.value);setWalkerModel(avatar,e.target.value);packFor();dispatchEvent(new Event('bc-player-model'))}}packFor()}
+if(Q.get('aion')!=='0')startSharedNpcLife({server:trustedServer(Q.get('citysrv'),location.hostname==='localhost'||location.hostname==='127.0.0.1'?location.origin:undefined)});
+mountNpcSuggestions($('npcSuggestionsOpen'),()=>window.__npcLife.records.values(),{getReport:npcIdeasReport});
 $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='auto'?`auto → ${TIER}`:'';
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);

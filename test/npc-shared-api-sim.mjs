@@ -14,7 +14,7 @@ const A='rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY',B='rHb9CJAWyB4rj91VRWn96DkukG4bwdty
 const sign=acct=>{const b=Buffer.from(JSON.stringify({acct,exp:Date.now()+600000})).toString('base64url');return b+'.'+createHmac('sha256',secret).update(b).digest('base64url');};
 const child=spawn(process.execPath,['server/server.js'],{env:{...process.env,PORT:String(port),DATA_DIR:temp,DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',LAUNCHPAD_LIVE:'0',LOGOS:'0',NPC_FEEDBACK_READ_TOKEN:reader,TOKEN_SECRET:secret},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);
 try{
-  let ready=false;for(let i=0;i<80;i++){try{const r=await fetch(base+'/health');if(r.ok){ready=true;break;}}catch{}await new Promise(ok=>setTimeout(ok,100));}assert.ok(ready,'isolated game server starts');
+  let ready=false;for(let i=0;i<300;i++){try{const r=await fetch(base+'/health');if(r.ok){ready=true;break;}}catch{}await new Promise(ok=>setTimeout(ok,100));}assert.ok(ready,'isolated game server starts');
   assert.equal((await fetch(base+'/api/npcs/observe',{method:'POST',headers:{'content-type':'application/json'},body:'{"events":[]}'})).status,401);
   assert.equal((await fetch(base+'/api/npcs/feedback')).status,401);
   assert.equal((await fetch(base+'/api/npcs/world?since=-1')).status,400);

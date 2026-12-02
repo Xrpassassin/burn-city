@@ -54,6 +54,9 @@ jobs:
           done
           tail -n 200 /tmp/amm-webgl.log
           exit 1
+      - name: PR740 diag
+        if: matrix.browser == 'chromium'
+        run: node scripts/pr740-diag.mjs || true
       - name: Real-world AMM tower shader and gold-core visual acceptance
         run: node scripts/amm-gold-vein-browser-preview.mjs
         env:

@@ -24,7 +24,7 @@ Every actual visit, failure, incident, conversation proximity, or service event 
 
 An individual can grow familiar with a stop, prefer a different destination after trouble, recognize repeated interactions with the local player, or choose a social stop where known NPCs are present. Perception only records incidents within 18 meters and idle neighbors within 2.6 meters. Looking through the orbit camera does not create a player meeting. Authored backstories remain separate from observed episodes.
 
-This is bounded online game AI, not neural model retraining or autonomous code modification. No AI API requests, API keys, or per-NPC billing are introduced. Learning affects cosmetic behavior, never payments, rewards or ownership.
+This is bounded online game AI, not neural model retraining or autonomous code modification. The AION simulation itself makes no AI API requests. The separate, optional **NPC chat** (`server/npc-chat.mjs`, `POST /api/npcs/chat`, see HANDOFF "Talk to City NPCs") calls a model only when its provider key is set (`NPC_CHAT_PROVIDER` gemini by default with `GEMINI_API_KEY`, or anthropic), under per-player, per-IP and global daily caps (`NPC_CHAT=0` kill switch); its chats add bounded `social`/`danger` episodes at place `chat` and moderated chat notes to this same database. Learning affects cosmetic behavior, never payments, rewards or ownership.
 
 ## Navigation
 

@@ -133,6 +133,7 @@ async function init() {
     agents.push(initMotion({ named: s, memory: aionEnabled ? makeCitizenMemory(s.id, aionStorage) : null, model: s.modelId, tint: new THREE.Color(1.8, 1.8, 1.8), x: p.x + 3, z: p.z + 3, yaw: 0, n: { x: p.x + 3, z: p.z + 3, yaw: 0 }, walkWeight: 0, hidden: false, place: null, tgt: null, stuck: 0, last: 0 }, rnd(named.indexOf(s), 7), rnd(named.indexOf(s), 2), rnd(named.indexOf(s), 9)));
   }
   const lives = aionEnabled ? createCitizenLives(c, L) : null;
+  CC.agents = agents;   // read-only list for npc-chat.mjs tap picking (x/z/hidden/mind)
   for (const a of agents) if (lives) {
     const id = a.named?.id || (a.src === shop ? 'shopper-' : 'resident-') + a.i;
     const role = a.named?.faction === 'Precinct 1' || id === 'airport-officer' ? 'officer' : a.named?.faction === 'Cinder Crew' ? 'gang' : a.src === shop ? 'shopper' : 'resident';

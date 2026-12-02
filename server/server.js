@@ -58,6 +58,12 @@ const npcRuntime = Promise.all([import('./npc-world.mjs'), import('./npc-http.mj
   setInterval(()=>{try{npcWorld.sweep();}catch(e){console.error('[npc-world] cleanup failed',e.message);}},60000).unref();
   return http.createNpcHttp({world:npcWorld,enabled:()=>process.env.NPC_SHARED_MEMORY!=='0',feedbackToken:()=>process.env.NPC_FEEDBACK_READ_TOKEN||''});
 }).catch(e=>{console.error('[npc-world] unavailable',e.message);return null;});
+// Talk to NPCs (/api/npcs/chat): NPC_CHAT_PROVIDER gemini (default, GEMINI_API_KEY) | anthropic | off; AION-memory replies otherwise; NPC_CHAT=0 kill switch.
+const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
+  const chat=m.createNpcChat({filename:path.join(C.DATA_DIR,'npc-world.db'),world:npcWorld,sharedEnabled:()=>process.env.NPC_SHARED_MEMORY!=='0'});
+  setInterval(()=>{try{chat.sweep();}catch(e){console.error('[npc-chat] cleanup failed',e.message);}},10*60000).unref();
+  return chat;
+}).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
 EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
@@ -152,6 +158,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if(url.pathname==='/api/npcs/chat'||url.pathname==='/api/npcs/chat/status'){
+      const chat=await npcChatRuntime;
+      if(!chat)return json(res,503,{error:'npc_chat_unavailable'});
+      if(await chat.handle(req,res,url,{json,body,who,ip}))return;
+    }
     if(url.pathname.startsWith('/api/npcs/')){
       const handler=await npcRuntime;
       if(!handler)return json(res,503,{error:'npc_world_unavailable'});

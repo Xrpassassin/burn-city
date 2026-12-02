@@ -1,0 +1,33 @@
+name: NPC chat browser smoke
+on:
+  pull_request:
+    paths:
+      - 'client/js/npc-chat.mjs'
+      - 'client/js/citizens.mjs'
+      - 'client/js/app.js'
+      - 'scripts/npc-chat-browser-smoke.mjs'
+      - '.github/workflows/npc-chat-browser.yml'
+  workflow_dispatch:
+jobs:
+  npc-chat-sheet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium and browser harness
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Tap an NPC, chat round-trip (mocked /api/npcs/chat) at iPhone 13, iPhone SE, desktop
+        run: node scripts/npc-chat-browser-smoke.mjs /tmp/npc-chat
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npc-chat-screens
+          path: /tmp/npc-chat
+          if-no-files-found: ignore

@@ -161,7 +161,7 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     box(woodD, 1.7, 0.35, 2.0, 5.75, 0.28, -3.4);
     box(straw, 1.5, 0.16, 1.75, 5.75, 0.5, -3.35);
     box(cloth, 1.5, 0.06, 1.1, 5.75, 0.58, -3.15);
-    box(clothG, 0.45, 0.12, 0.28, 5.75, 0.66, -4.05);
+    box(clothG, 0.5, 0.1, 0.36, 5.75, 0.64, -4.16);
     box(wood, 0.08, 1.4, 1.1, 6.85, 1.2, -3.3); // curtain against the east wall, out of the bed view
     box(cloth, 0.05, 1.2, 0.9, 6.78, 1.1, -3.3);
     // rug in front of the hearth
@@ -513,9 +513,9 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
     if (UI.banner) UI.banner('Ashwick', 'The road is where you left it');
   }
 
-  // Feet at the south end of the mattress; the lie pitch sends the head north, onto the pillow.
+  // Feet on the south of the mattress. The lie pitch sends the head ~1.53 m north, onto the pillow.
   const STAND = { x: 5.35, z: -1.65 };
-  const LIE = { x: 5.75, z: -2.85, yaw: 0 };
+  const LIE = { x: 5.75, z: -2.63, yaw: 0 };
 
   function ensureSleepCss() {
     if (document.getElementById('hartSleepCss')) return;

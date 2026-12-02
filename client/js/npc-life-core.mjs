@@ -33,7 +33,7 @@ export function createNpcMind(profile, saved = null) {
   }
   // Restore deduplication across reloads as well as within a session.
   for (const e of m.episodes) m.last.set(e.kind + ':' + e.place, e.at);
-  const recent = m.episodes.at(-1); if (recent?.kind === 'danger') m.mood = 'wary';
+  const recent = m.episodes.at(-1); if (['danger','blocked'].includes(recent?.kind)) m.mood = 'wary'; else if (['social','help','music'].includes(recent?.kind)) m.mood = 'content';
   return m;
 }
 export function learnNpc(m, kind, place, now = Date.now(), other = null) {

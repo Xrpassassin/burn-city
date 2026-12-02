@@ -1,6 +1,6 @@
 # AION: individual NPC lives
 
-The City previously gave autobiographical visit recall to Maya, Skye and Dex only, behind `?aion=1/2/3`. AION now defaults to mode 3. Each citizen gets a deterministic identity, traits, wake/shift times, personal neighborhood anchor, destination preferences, and an independent route. The existing Three.js instanced and near-model budgets remain in place.
+The City previously gave autobiographical visit recall to Maya, Skye and Dex only, behind `?aion=1/2/3`. AION now defaults to mode 3. Each citizen gets a deterministic identity, traits, wake/shift times, personal neighborhood anchor, destination preferences, and an independent route. Connected clients now read shared, durable NPC experience from the game server; signed-in players retain private familiarity across their own devices. The existing Three.js instanced and near-model budgets remain in place.
 
 ## Coverage
 
@@ -41,9 +41,17 @@ These checks prevent known blocked-route behavior; they cannot guarantee that ev
 
 ## Persistence and budgets
 
-Memories persist **per browser/device**, in localStorage, matching the existing client-only City incidents. They are not yet a server-authoritative, shared city history or wallet-synchronized NPC relationships. Different players may observe different histories. Clearing browser data resets learned history; deterministic starting personalities remain reproducible.
+Connected clients use **shared server history** in the separate `DATA_DIR/npc-world.db` SQLite database. Server-confirmed memories and NPC-to-NPC relationships are common across devices. Account-specific familiarity is stored separately, keyed by a salted account digest, and returned only to that signed-in account. A guest or another wallet does not inherit someone else's greeting history.
 
-Each NPC retains 16 episodes, 16 place summaries and eight relationships. Up to 1,024 identities are registered; saves are batched every 15 seconds and flushed on page hide. Saved JSON is bounded to 1.2 million characters by dropping oldest records. Corrupt storage and quota denial fall back to session memory. No model or draw-call budget increases per personality. Crowd speech tags are limited to four nearby generated citizens.
+Browser-reported visits, blocked trips, witnessed danger, social interactions, music and work need **two distinct authenticated accounts** reporting the same bounded event before changing global history. Repeated reports from the same account (including another device) are one witness. Visit/work receipts are deduplicated per NPC/place/daily activity; other event families use server-time windows plus learning cooldowns. Single-account observations remain unconfirmed and do not alter global personalities. Accounts are not proof of separate human beings; this is corroboration for cosmetic simulation, not a Sybil-proof consensus system.
+
+Validated, collected Ember Bar orders provide direct server evidence. The exact paid-order ID is deduplicated forever, including after restarts. A bounded reconciliation cursor repairs interruptions between drink collection and NPC observation by reading settled orders, without modifying financial state. NPC database failures cannot block a drink purchase/collection.
+
+Public snapshots contain no wallet identities or account-specific familiarity. Old localStorage histories are never imported as trusted server facts. If the API is unavailable or `NPC_SHARED_MEMORY=0`, local gameplay and bounded learning continue offline. Offline observations are not silently replayed as global facts when reconnecting; confirmed state is reapplied. Private server familiarity is excluded from the generic local save, cleared on wallet changes, and restored through authenticated responses.
+
+The server owns memory validation, deduplication and persistence. **NPC physical motion and scripted incident choreography are still rendered/simulated by clients.** This upgrade does not make the entire City's positions or district story branches server-authoritative. Shared-mode routine clocks use the server's Phoenix-time day so clients do not choose schedules from different timezones. Physics/incident synchronization is a separate follow-on.
+
+Each NPC retains 16 episodes, 16 place summaries and eight relationships. Up to 1,024 client identities are registered; offline saves are batched every 15 seconds and flushed on page hide. The server accepts only its canonical named roster and bounded pool IDs. Saved JSON is bounded to 1.2 million characters by dropping oldest records. Corrupt storage and quota denial fall back to session memory. Public sync is incremental (up to 128 changed NPC records per page), polls every 30 seconds, and submits at most 12 observations per 16-second batch. Per-account/IP limits, capped pending claims, and expiry bound unconfirmed input. No model or draw-call budget increases per personality. Crowd speech tags are limited to four nearby generated citizens.
 
 Developer inspection: `window.__npcLife.stats()`, `.records`, `.navigation().stats`, `.flush()`. `?aion=0` keeps legacy citizen simulation for comparison; existing `?gait=classic` preserves its visual style while event actors still use safe routes.
 
@@ -60,6 +68,32 @@ Developer inspection: `window.__npcLife.stats()`, `.records`, `.navigation().sta
 
 Settings → **NPC ideas · coding feedback** opens an evidence-backed queue. An NPC can propose clearer navigation after repeated failed trips, a quieter routine after witnessed danger, activity variety after repeated visits, or a meeting place for a known NPC friend. Proposals include the NPC identity, retained observations, relevant source files and acceptance checks. Empty histories produce no invented requests.
 
-**Copy for coding AI**, Markdown download and JSON download work with any coding assistant that accepts text/files. Developer automation can read `window.__npcLife.suggestions()` (schema `burn-city-npc-suggestions/1`) or `.exportSuggestions()` (Markdown). This is a portable handoff, not an automatic connection to an unspecified coding service. No messages are sent, repository issues opened, code executed, or permissions granted by NPC feedback. The user or coding agent reviews the report and authorizes any follow-up code changes through the normal workflow.
+**Copy for coding AI**, Markdown download and JSON download work with any coding assistant that accepts text/files. Developer automation can read `window.__npcLife.suggestions()` (schema `burn-city-npc-suggestions/1`) or `.exportSuggestions()` (Markdown). The panel reads shared suggestions when connected and device history in offline mode. `window.__npcLife.fetchSuggestions()` fetches the current server report; the synchronous export remains a local snapshot. A provider-neutral authenticated CLI is also available below. No messages are sent, repository issues opened, code executed, or permissions granted by NPC feedback. The user or coding agent reviews the report and authorizes any follow-up code changes through the normal workflow.
 
-The report is generated on demand, capped at 60 suggestions (API cap 100), with stable request IDs. It uses this device's existing bounded memory and excludes the local-player relationship from social requests. Suggestions are templated interpretations of observed outcomes, not claims that NPCs possess human desires or an independently trained language model.
+The report is generated on demand, capped at 60 suggestions (API cap 100), with stable request IDs. The online report uses corroborated/server-verified shared memory and excludes private player familiarity. The offline report uses bounded device history. Both exclude the local-player relationship from social requests. Suggestions are templated interpretations of observed outcomes, not claims that NPCs possess human desires or an independently trained language model.
+
+## Coding-tool connection and deployment
+
+`GET /api/npcs/feedback` is a dedicated, read-only machine endpoint. Set **NPC_FEEDBACK_READ_TOKEN** on the game server to a random secret of at least 24 characters, and give the same secret only to the coding environment that should read reports. It is separate from the game admin token and Xaman login, is never embedded in client JavaScript, and grants no write, payment, or deployment access. Without it the machine endpoint returns 503; the ordinary in-game NPC ideas panel remains available.
+
+```sh
+# NPC_FEEDBACK_READ_TOKEN is supplied through the coding environment's secret store.
+node scripts/npc-feedback.cjs --output npc-feedback.md
+node scripts/npc-feedback.cjs --json --output npc-feedback.json
+```
+
+The CLI defaults to `https://burn-city-game.fly.dev`, supports `--server http://localhost:PORT` for isolated tests, rejects foreign hosts/credential URLs, sends the credential only as a header, refuses redirects and applies a request timeout. Any coding AI that can run a command or read a file can consume the report; nothing automatically sends a message, opens an issue, executes a suggestion, or deploys a change.
+
+API summary:
+
+| Endpoint | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/npcs/world?since=REVISION` | Public | Incremental shared NPC history |
+| `GET /api/npcs/suggestions` | Public | Shared NPC proposals, without private account data |
+| `GET /api/npcs/mine` | Existing Xaman bearer session | This account's private NPC familiarity |
+| `POST /api/npcs/observe` | Existing Xaman bearer session | Bounded observations; browser help/payment claims are rejected |
+| `GET /api/npcs/feedback` | Dedicated read-only token header | Provider-neutral coding feedback feed |
+
+The database must live on a durable volume. SQLite transactions coordinate processes using the **same database file**; separate Fly machines with separate volumes are separate authorities and are not automatically replicated. A multi-machine deployment needs shared storage or a single designated NPC-memory service before scaling writes across volumes. Keep financial databases/backups separate.
+
+Tests: `npm run test:npc-shared` checks account quorum and deduplication, separate database connections, restart recovery, private cross-device familiarity, wallet changes/auth expiry, offline behavior, receipt reconciliation, the actual HTTP server, read-token protection and CLI output. Existing NPC/navigation/traffic/animation regressions remain under `test:citizens`, `test:traffic` and `test:npc-walk`.

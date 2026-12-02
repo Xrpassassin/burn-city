@@ -1,6 +1,6 @@
 // Individual City routines layered on the existing instanced/rigged citizen renderer.
 import { npcHash, npcRoutine, chooseNpcPlace } from './npc-life-core.mjs';
-import { npcLife, npcObserve, cityNpcNavigation, walkNpc } from './npc-life.mjs';
+import { npcLife, npcObserve, cityNpcMinutes, cityNpcNavigation, walkNpc } from './npc-life.mjs';
 export function createCitizenLives(c,L) {
   const nav=cityNpcNavigation();
   let all = [], perceiveAt = 0, friendsAt = new Map();
@@ -22,7 +22,7 @@ export function createCitizenLives(c,L) {
   }
   function tick(a,dt,now,authored=null) {
     if(!a.mind)return;
-    const mins=new Date().getHours()*60+new Date().getMinutes();
+    const mins=cityNpcMinutes();
     const blocked=!!a.navigation&&['blocked','unreachable'].includes(a.navigation.status);
     if(blocked&&npcObserve(a.mind,'blocked',a.lifeTarget?.id||'spawn')){a.lifeRevision=-1;}
     if(authored){

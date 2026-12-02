@@ -11,6 +11,11 @@ on:
       - 'client/js/pirate-party-barge.mjs'
       - 'client/js/underground-hub.js'
       - 'client/js/wilds*.js'
+      - 'server/npc-*.mjs'
+      - 'server/server.js'
+      - 'server/ember-bar.js'
+      - 'scripts/npc-feedback.cjs'
+      - 'test/npc-*.mjs'
       - 'package.json'
       - '.github/workflows/aion-npc-lives.yml'
   push:
@@ -26,7 +31,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: City and adapter syntax
         run: |
-          for file in client/js/npc-*.mjs client/js/citizens*.mjs client/js/events.js client/js/traffic*.mjs client/js/airport*js client/js/ember-bar.mjs client/js/pirate-party-barge.mjs client/js/underground-hub.js client/js/wilds.js client/js/wilds-deep.js client/js/app.js client/js/citylife.js client/sw.js; do node --check "$file"; done
+          for file in client/js/npc-*.mjs client/js/citizens*.mjs client/js/events.js client/js/traffic*.mjs client/js/airport*js client/js/ember-bar.mjs client/js/pirate-party-barge.mjs client/js/underground-hub.js client/js/wilds.js client/js/wilds-deep.js client/js/app.js client/js/citylife.js client/sw.js server/npc-*.mjs server/server.js server/ember-bar.js scripts/npc-feedback.cjs; do node --check "$file"; done
       - name: Individual learning and collision-safe navigation
         run: npm run test:citizens
       - name: Independent walkers and traffic safety

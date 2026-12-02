@@ -16,7 +16,7 @@ import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
-import { npcGreeting, pumpNpcRoutes, cityNpcNavigation } from './npc-life.mjs';
+import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation } from './npc-life.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -297,7 +297,7 @@ async function init() {
   }
   CC.district = district; CC.agents = agents; CC.slots = slots; CC.far = FAR; CC.ready = true; tick();
 }
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const nowMin = cityNpcMinutes;
 
 if (Q.get('citizens') !== '0') (function wait(n = 0) {
   const c = window.__city, L = window.__cityLife;

@@ -26,4 +26,6 @@ const routine=new Set();for(let i=0;i<80;i++){const mind=createNpcMind(npcProfil
 assert.ok(routine.size>1,'individual destination choices');
 assert.ok(new Set(Array.from({length:80},(_,i)=>npcProfile('resident-'+i).wake)).size>30,'staggered individual routines');
 assert.equal(chooseNpcPlace(m,[{...choices[0],closed:true}]),null);
+const blockedMind=createNpcMind(npcProfile('blocked-test'));learnNpc(blockedMind,'blocked','spawn',Date.now());assert.equal(createNpcMind(blockedMind.profile,saveNpcMind(blockedMind)).mood,'wary','blocked reactions survive shared snapshots');
+learnNpc(blockedMind,'music','party-ship',Date.now());assert.equal(createNpcMind(blockedMind.profile,saveNpcMind(blockedMind)).mood,'content');
 console.log('NPC lives: unique personalities, adaptive preferences, bonds, persistence, bounds and routines passed');

@@ -36,3 +36,4 @@ The 2 × 2 km first region of Ithren — heightfield, biomes, road and river, in
 - `weather.js`: rain streaks, Mirrorwater fog, sun shafts and torches are original code and geometry.
 - `ashwick-life.mjs`: Ashwick NPC schedules, greetings and gossip are original writing.
 - `ashwick-quests.mjs`: Ashwick quests, dialogue, Odran's letter and the dialogue view are original writing and code.
+- `ithren-lore.mjs`: Ithren books and notes, containers, loot bundles and bone chips are original writing, code and geometry.

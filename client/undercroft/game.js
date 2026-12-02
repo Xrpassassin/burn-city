@@ -440,7 +440,7 @@ function talkTo(fid, atInn) {
   };
   show(line);
 }
-G.talkTo = (fid, inn) => talkTo(fid, inn);
+G.talkTo = (fid, inn) => talkTo(fid, inn); G.interactWith = it => interact(it); G.spawnDrop = (e, items) => spawnDrop(e, items);
 function endTalk() {
   const D = G.dialog; G.dialog = null; UI.endDialog(); if (D && D.L) D.L.talkT = 1.2;
   if (G.dlgCam) { camPos.copy(G.dlgCam); G.dlgCam = null; }

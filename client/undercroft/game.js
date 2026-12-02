@@ -566,7 +566,7 @@ function buildCaches() {
     if (props.pillar_decorated && C.ring >= 2) { const pl = cl('pillar_decorated'); pl.position.set(C.x - 6, v.heightAt(C.x - 6, C.z + 4), C.z + 4); v.root.add(pl); } }
   for (const C of VL.CACHES) add(C, false);
   for (const Gr of VL.GROTTOS) {
-    for (let i = 0; i < 9; i++) { const a = i / 9 * 5.2 + .4; G.vale.prop('rock_l', Gr.x + Math.cos(a) * 7, Gr.z + Math.sin(a) * 7, { s: 1.6 + (i % 3) * .5, yaw: a * 2 }); }
+    for (let i = 0; i < 9; i++) { const a = i / 9 * 5.2 + .4; G.vale.prop('rock_l', Gr.x + Math.cos(a) * 9, Gr.z + Math.sin(a) * 9, { s: .9 + (i % 3) * .3, yaw: a * 2 }); }
     for (let i = 0; i < 3; i++) { const cr = G.extra[1] && G.extra[1].scene.clone(); if (cr) { cr.position.set(Gr.x + Math.cos(i * 2) * 3.5, G.vale.heightAt(Gr.x, Gr.z), Gr.z + Math.sin(i * 2) * 3.5); cr.scale.setScalar(.8); G.vale.root.add(cr); } }
     add({ ...Gr, kind: 'grotto' }, true);
   }

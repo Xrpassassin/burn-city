@@ -175,12 +175,13 @@ export class Hero {
     const cur = Hn.getWorldQuaternion(IK.w1); cur.slerp(Rd, w); const pq = L.getWorldQuaternion(IK.w2).invert(); Hn.quaternion.copy(pq.multiply(cur)); Hn.updateMatrixWorld(true);
   }
   stowGear(hide) {
-    const r = this.rig; if (!r || r._stowed === hide) return; r._stowed = hide;
+    const r = this.rig; if (!r) return; r._stowed = hide;
     if (r.w) r.w.visible = !hide;
     if (r.sh) r.sh.visible = !hide;
     if (r.qv) r.qv.visible = !hide;
     if (r.str) r.str.visible = !hide;
     if (r.ammo) r.ammo.visible = false;
+    if (this.blob) this.blob.visible = !hide;
   }
   update(dt) {
     this.t += dt; this.mixer.update(dt);
@@ -188,7 +189,7 @@ export class Hero {
     // playing the same clip name get the same pose. The weapon IK stays out of the way.
     if (this.curName === 'HartRest') {
       // No lie clip in the pack. Pitch the idle body onto its back; head goes toward local −Z.
-      // Peers playing HartRest use the same pitch and stow the same gear.
+      // Peers playing HartRest hide the same weapon, shield, and ground blob.
       const k = this.restK == null ? 1 : this.restK;
       this.model.rotation.x = -Math.PI / 2 * k;
       this.model.position.y = Math.sin(this.t * 1.3) * 0.01 * k;

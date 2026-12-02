@@ -1,4 +1,4 @@
-import { WARDROBE, wardrobeItem } from './wardrobe-catalog.mjs';
+import { WARDROBE, OWNER_LOOK, wardrobeItem } from './wardrobe-catalog.mjs';
 import { login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
 
@@ -44,7 +44,7 @@ export async function openWardrobe() {
         if (signed) void openWardrobe();
       }));
     }
-    for (const look of WARDROBE) {
+    for (const look of state.owned.includes(OWNER_LOOK.id) ? [...WARDROBE, OWNER_LOOK] : WARDROBE) {
       const row = el('div'), owned = state.owned.includes(look.id);
       const active = look.id === state.selected;
       const action = active ? 'Equipped' : owned ? 'Equip' : 'Unlock · 2 XRP';

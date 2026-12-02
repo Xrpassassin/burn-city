@@ -16,11 +16,24 @@ const Looks = require('../server/player-look');
 const { WARDROBE, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
 
 async function main() {
-  for (const account of [configured, 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA',
+  const owner = 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA';
+  for (const account of [configured, owner,
     'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST', 'rDtUEMFVDi3K7TUQAQLi6xxa1WCer84dcA']) {
-    assert.equal(Wardrobe.state(account).owned.length, WARDROBE.length);
+    assert.equal(Wardrobe.state(account).owned.length, WARDROBE.length + Number(account === owner));
     assert.equal(Wardrobe.state(account).selected, 'human');
   }
+  assert(Wardrobe.state(owner).owned.includes('hover-mage'));
+  assert(Wardrobe.equip(owner, 'hover-mage'));
+  assert.equal(Wardrobe.equipped(owner), 'hover-mage');
+  assert.equal(Looks.authorizedPm('m', owner), 'm');
+  assert.equal(Pay.newPurchase(owner, 'character_hover-mage'), null);
+  for (const account of [configured, regular, null]) {
+    assert.equal(Wardrobe.equip(account, 'hover-mage'), false);
+    assert.equal(Wardrobe.equip(account, 'gas-mask-guy'), false);
+    assert.equal(Looks.authorizedPm('m', account), 'h');
+    assert.equal(Looks.authorizedPm('g', account), 'h');
+  }
+  assert.equal(Looks.authorizedPm('g', owner), 'h');
   const Jetpack = require('../server/jetpack');
   Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(other, 'city', 'paid', null, Date.now());
   assert(Jetpack.ownsCity(other));

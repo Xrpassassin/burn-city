@@ -206,4 +206,4 @@ async function handle(req, res, url, { json, gate, ip, body, who, store }) {
   } catch (e) { console.error('[jetpack]', e?.message); json(res, 500, { error: 'jetpack_error' }); return true; }
 }
 
-module.exports = { KINDS, config, status, owns, ownsCity, isExempt, isFreeCity, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };
+module.exports = { DEFAULT_OWNER: DERRIK, KINDS, config, status, owns, ownsCity, isExempt, isFreeCity, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };

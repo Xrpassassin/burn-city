@@ -49,8 +49,8 @@ const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null
 const st = mem();
 assert.equal(DEFAULT_PLAYER_MODEL, 'hover-mage', 'the Hover Mage is the default body');
 assert.equal(getPlayerModel('', st), 'human', 'regular games start with the basic human');
-assert.equal(modelToWire('gas-mask-guy'), 'g'); assert.equal(modelToWire('hover-mage'), 'm');
-assert.equal(modelFromWire('g'), 'gas-mask-guy'); for (const x of ['m', undefined, null, 'x', 1]) assert.equal(modelFromWire(x), 'hover-mage', 'absent/junk wire id -> mage');
+assert.equal(modelToWire('gas-mask-guy'), 'h'); assert.equal(modelToWire('hover-mage'), 'm');
+assert.equal(modelFromWire('m'), 'hover-mage'); for (const x of ['g', undefined, null, 'x', 1]) assert.equal(modelFromWire(x), 'human');
 assert.equal(playerModelOr(undefined), 'hover-mage'); assert.equal(playerModelOr('gas-mask-guy'), 'gas-mask-guy');
 assert.equal(getPlayerModel('?playermodel=gas-mask-guy', st), 'human', 'a query string cannot equip a skin');
 assert.deepEqual(PLAYER_MODELS.map(m => m.id), ['hover-mage', 'gas-mask-guy']);
@@ -72,7 +72,7 @@ assert.match(html, /id="playerModel"/);
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }
 { const srv = read('../../server/city.js');
-  assert.match(srv, /c\.pm = PlayerLook\.authorizedPm\(m\.pm, c\.acct\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| 'm'\]/); }
+  assert.match(srv, /c\.pm = PlayerLook\.authorizedPm\(m\.pm, c\.acct\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| PlayerLook\.DEFAULT_PM\]/); }
 assert.match(read('../../server/server.js'), /const pm = PlayerLook\.authorizedPm\(url\.searchParams\.get\('pm'\), pass\?\.acct\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
 assert.match(read('../arena/index.html'), /'&pm=' \+ modelToWire\(getPlayerModel\(\)\)/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');

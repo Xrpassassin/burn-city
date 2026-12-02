@@ -13,3 +13,5 @@ export const WARDROBE = Object.freeze([
 export const wardrobeModel = id => WARDROBE.find(look => look.id === id);
 export const wardrobeWire = wire => WARDROBE.find(look => look.wire === wire);
 export const wardrobeItem = id => 'character_' + id;
+export const OWNER_LOOK = Object.freeze({ id: 'hover-mage', label: 'Hover Mage', wire: 'm' });
+export const selectableLook = id => id === OWNER_LOOK.id ? OWNER_LOOK : wardrobeModel(id);

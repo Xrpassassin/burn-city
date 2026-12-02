@@ -1,5 +1,5 @@
 'use strict';
-const { BASIC_MODEL, WARDROBE, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
+const { BASIC_MODEL, OWNER_LOOK, WARDROBE, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
 const Jetpack = require('./jetpack');
 const Pay = require('./payments');
 
@@ -20,6 +20,7 @@ function unlockExempt(acct) {
   return true;
 }
 function canEquip(acct, model) {
+  if (model === OWNER_LOOK.id) return acct === (process.env.OWNER_ACCT || Jetpack.DEFAULT_OWNER);
   return model === BASIC_MODEL || Boolean(acct && wardrobeModel(model) &&
     (freeWardrobe(acct) || Pay.hasItem(acct, wardrobeItem(model))));
 }
@@ -30,7 +31,7 @@ function equipped(acct) {
 function state(acct) {
   const exempt = unlockExempt(acct);
   return { signedIn: Boolean(acct), exempt, selected: equipped(acct),
-    owned: WARDROBE.filter(({ id }) => canEquip(acct, id)).map(({ id }) => id) };
+    owned: [...WARDROBE, OWNER_LOOK].filter(({ id }) => canEquip(acct, id)).map(({ id }) => id) };
 }
 function equip(acct, model) {
   if (!acct || !canEquip(acct, model)) return false;
@@ -38,8 +39,8 @@ function equip(acct, model) {
   return true;
 }
 function verifyWire(acct, wire) {
-  const look = wardrobeWire(wire);
-  if (!look) return wire;
+  const look = wire === OWNER_LOOK.wire ? OWNER_LOOK : wardrobeWire(wire);
+  if (!look) return wardrobeModel(BASIC_MODEL).wire;
   return canEquip(acct, look.id) ? look.wire : wardrobeModel(BASIC_MODEL).wire;
 }
 module.exports = { freeWardrobe, canEquip, equipped, state, equip, verifyWire };

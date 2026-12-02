@@ -26,14 +26,14 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r =>
 const ID = 'C'.repeat(60) + '0589';
 
 // ---- 1) wire allow-list: missing / junk = the reaper base
-assert.equal(lookModel(undefined), 'hover-mage', 'no look (old server/client) -> the reaper');
-assert.equal(lookModel(null), 'hover-mage');
-assert.equal(lookModel({}), 'hover-mage');
-assert.equal(lookModel({ pm: 'g' }), 'gas-mask-guy');
+assert.equal(lookModel(undefined), 'human');
+assert.equal(lookModel(null), 'human');
+assert.equal(lookModel({}), 'human');
+assert.equal(lookModel({ pm: 'g' }), 'human');
 assert.equal(lookModel({ pm: 'm' }), 'hover-mage');
-for (const junk of ['zz', 'gas-mask-guy', '__proto__', 'constructor', 7, { x: 1 }]) assert.equal(lookModel({ pm: junk }), 'hover-mage', 'junk pm ' + String(junk));
+for (const junk of ['zz', 'gas-mask-guy', '__proto__', 'constructor', 7, { x: 1 }]) assert.equal(lookModel({ pm: junk }), 'human');
 const { WARDROBE } = await import('./wardrobe-catalog.mjs');
-assert.deepEqual(Object.keys(WIRE_MODELS), ['m', 'g', ...WARDROBE.map(look => look.wire)]);
+assert.deepEqual(Object.keys(WIRE_MODELS), ['m', ...WARDROBE.map(look => look.wire)]);
 assert.equal(lookModel({ pm: 'ash' }), 'ashenborn');
 assert.deepEqual(lookNftRef({ nft: { c: '589', i: ID.toLowerCase() } }), { c: '589', i: ID });
 assert.equal(lookNftRef({ nft: { c: 'evil', i: ID } }), null, 'unknown collection');
@@ -79,10 +79,10 @@ const named = (root, name) => { let n = 0; root.traverse(o => { if (o.name === n
 { const peer = buildPlayerWalker({ lite: true, model: lookModel({ pm: 'm' }) }); await settle();
   assert.equal(peer.userData.avatarSkin.model, 'hover-mage');
   assert.equal(named(peer, 'hover-mage'), 1, 'peer = one reaper body');
-  setWalkerModel(peer, lookModel({ pm: 'g' })); await settle();
+  setWalkerModel(peer, 'gas-mask-guy'); await settle();
   assert.equal(peer.userData.avatarSkin.model, 'gas-mask-guy', 'live switch to Gas Mask Guy');
   assert.equal(named(peer, 'hover-mage'), 0, 'the old body is gone (no duplicate)');
-  setWalkerModel(peer, lookModel(null)); await settle();
+  setWalkerModel(peer, lookModel({ pm: 'm' })); await settle();
   assert.equal(named(peer, 'hover-mage'), 1, 'and back to the reaper: still one body');
   assert.equal(named(peer, 'gas-mask-guy'), 0);
   assert.equal((peer.userData.avatarBody || []).some(o => o.visible), false, 'no primitive rig'); }

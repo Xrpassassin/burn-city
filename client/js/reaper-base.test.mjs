@@ -124,7 +124,7 @@ for (const key of ['589', 'fk', 'racc']) {
 assert.match(read('./wardrobe-state.mjs'), /dispatchEvent\(new Event\('bc-player-model'\)\)/, 'Settings > Player rebuilds the NFT look');
 assert.match(read('./app.js'), /hideFor!==m&&!avatar\.userData\.nftCharacter/, 'jetpack box stays hidden under an NFT look');
 assert.match(read('../arena/fx.js'), /buildNftChar\(n, \{ srv, card: !low, model: pm \}\)/, 'Zombies NFT looks use their body');
-assert.match(read('../arena/index.html'), /panel: false, model: 'gas-mask-guy' \}\)/, 'Tron seated riders keep Gas Mask Guy on purpose');
+assert.match(read('../arena/index.html'),  /panel: false, model \}\)/, 'Tron NFT riders use the verified roster model');
 { const hf = read('../arena/homefront-community-art.mjs');
   assert.match(hf, /model:walker\?\.userData\?\.avatarSkin\?\.model/, 'Homefront NFT look uses the walker body');
   assert.match(hf, /avatarSkin\.model!=='gas-mask-guy'\)return false;/, 'licensed survivor only replaces an explicit Gas Mask Guy'); }

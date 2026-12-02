@@ -1,15 +1,15 @@
 // Other players' looks over presence (Homefront Graveyard, Estates Island; server/player-look.js).
 // Wire: look = { pm?: '<model wire id>', nft?: { c: '<collection key>', i: '<NFTokenID>' } }, omitted entirely for
-// the reaper / Hover Mage base body, so a missing look (old server or old client) renders the default body.
+// the basic human body, so a missing look (old server or old client) renders the default body.
 // pm is allow-listed here too (unknown ids -> the default), and the NFT art is fetched once per token from
 // GET /api/nft/look/<ID>, which only answers for a token someone is wearing right now (verified on the server).
 // Extending it for the future 3D Firekeepers / 589 avatars: add the wire id to WIRE_MODELS (and the model to
 // player-model-choice PLAYER_MODELS); the field shape stays the same.
-import { DEFAULT_PLAYER_MODEL, modelToWire } from './player-model-choice.mjs';
+import { modelFromWire, modelToWire } from './player-model-choice.mjs';
 
-import { WARDROBE } from './wardrobe-catalog.mjs';
+import { WARDROBE, OWNER_LOOK } from './wardrobe-catalog.mjs';
 import { getWardrobeModel } from './wardrobe-state.mjs';
-export const WIRE_MODELS = Object.freeze({ m: 'hover-mage', g: 'gas-mask-guy', ...Object.fromEntries(WARDROBE.map(({ wire, id }) => [wire, id])) });
+export const WIRE_MODELS = Object.freeze({ [OWNER_LOOK.wire]: OWNER_LOOK.id, ...Object.fromEntries(WARDROBE.map(({ wire, id }) => [wire, id])) });
 const NID = /^[0-9A-F]{64}$/;
 const COLLECTIONS = new Set(['fk', '589', 'racc']);
 
@@ -17,8 +17,7 @@ const COLLECTIONS = new Set(['fk', '589', 'racc']);
 export const myPmWire = (search, storage) => modelToWire(getWardrobeModel(search, storage));
 
 export function lookModel(look) {
-  const w = look && typeof look === 'object' ? look.pm : null;
-  return (typeof w === 'string' && Object.prototype.hasOwnProperty.call(WIRE_MODELS, w)) ? WIRE_MODELS[w] : DEFAULT_PLAYER_MODEL;
+  return modelFromWire(look?.pm);
 }
 export function lookNftRef(look) {
   const r = look && typeof look === 'object' ? look.nft : null;

@@ -1,4 +1,4 @@
-import { BASIC_MODEL, wardrobeModel } from './wardrobe-catalog.mjs';
+import { BASIC_MODEL, OWNER_LOOK, selectableLook } from './wardrobe-catalog.mjs';
 
 const KEY = 'bc-equipped-character';
 let revision = 0;
@@ -12,7 +12,7 @@ function savedModel(storage) {
   if (!token || !account) return null;
   try {
     const saved = JSON.parse((storage ?? globalThis.localStorage).getItem(KEY));
-    if (saved?.account === account && wardrobeModel(saved.model)) return saved.model;
+    if (saved?.account === account && selectableLook(saved.model) && (saved.model !== OWNER_LOOK.id || saved.ownerLook === true)) return saved.model;
   } catch {}
   return null;
 }
@@ -41,8 +41,8 @@ export function rememberWardrobe(state, auth = login()) {
   ++revision;
   const before = getWardrobeModel();
   try {
-    if (state.signedIn && current.token && current.account && wardrobeModel(state.selected)) {
-      localStorage.setItem(KEY, JSON.stringify({ account: current.account, model: state.selected }));
+    if (state.signedIn && current.token && current.account && selectableLook(state.selected) && state.owned?.includes(state.selected)) {
+      localStorage.setItem(KEY, JSON.stringify({ account: current.account, model: state.selected, ownerLook: state.selected === OWNER_LOOK.id }));
     } else localStorage.removeItem(KEY);
   } catch {}
   if (getWardrobeModel() !== before) dispatchEvent(new Event('bc-player-model'));

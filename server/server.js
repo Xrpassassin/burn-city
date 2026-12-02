@@ -41,6 +41,7 @@ const EstatesPresence = require('./estates-presence');
 const PlayerLook = require('./player-look');   // shared presence look field + body allow-list (every multiplayer mode)
 const estatesInstance = createEstatesInstanceManager({maxLeases:40});
 const BT = require('./blacktide'), Homefront = require('./homefront'), HomefrontGuest = require('./homefront-guest'), FlightLobby = require('./flight-lobby');
+const Ithren = require('./ithren');   // Dawnmere presence shards; isolated from rooms.tron / rooms.zombie (no findRoom, no ranked)
 const homefrontOverworld = require('./homefront-overworld').createOverworld({ store: require('./homefront-store').shared });
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
@@ -556,6 +557,7 @@ const wss = new WebSocketServer({ server, maxPayload: 512, perMessageDeflate: fa
 const wsPerIp = new Map();
 // heartbeat: every ~25s ping all sockets (game + city); one that missed the previous pong is half-open -> terminate so its slot/lobby seat is freed
 setInterval(() => { for (const w of wss.clients) { if (w.isAlive === false) { try { w.terminate(); } catch {} continue; } w.isAlive = false; try { w.ping(); } catch {} } }, 25e3).unref();
+Ithren.start();   // 10 Hz Dawnmere presence; does not share the tron/zombie tick
 process.on('uncaughtException', e => console.error('uncaughtException', e && e.stack || e));
 process.on('unhandledRejection', e => console.error('unhandledRejection', e && e.stack || e));
 wss.on('connection', (ws, req) => {
@@ -569,6 +571,7 @@ wss.on('connection', (ws, req) => {
   if ((req.url || '').includes('mode=city')) { const u = new URL(req.url, 'http://x'); return City.attach(ws, u, Pay.checkToken(u.searchParams.get('token')), req.headers['fly-client-ip'] || req.socket.remoteAddress); }   // city presence/chat (server/city.js)
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
+  if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};

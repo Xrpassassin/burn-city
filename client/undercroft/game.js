@@ -560,6 +560,9 @@ function buildCaches() {
     const sp = new THREE.Mesh(new THREE.SphereGeometry(.12, 6, 4), new THREE.MeshBasicMaterial({ color: gold ? 0xffd27a : 0xbfe6ff, transparent: true, opacity: 0, depthWrite: false })); sp.position.set(C.x, y + .9, C.z); G.vale.root.add(sp); G.cacheFx.push({ sp, C });
     G.vale.interact.push({ kind: 'cache', id: C.id, x: C.x, z: C.z, r: 2.2, verb: gold ? 'Open' : 'Search', label: gold ? C.n + ' hoard' : 'a hidden cache', ring: C.ring, gold, when: () => !IL.isOpened(G.save, C.id) });
   };
+  for (const C of VL.CAMPS) { const v = G.vale; if (C.fire) { v.prop('bonfire', C.x, C.z, { s: 1.2 }); v.prop('cart_broken', C.x + 5, C.z - 3, { yaw: C.x % 6 }); const lt = new THREE.Mesh(new THREE.SphereGeometry(1.4, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: .35, blending: THREE.AdditiveBlending, depthWrite: false })); lt.position.set(C.x, v.heightAt(C.x, C.z) + .9, C.z); v.root.add(lt); }
+    for (let i = 0; i < 4; i++) { const a = i * 1.7 + C.x * .01; v.prop(i % 2 ? 'rock_a' : 'rock_l', C.x + Math.cos(a) * 8, C.z + Math.sin(a) * 8, { s: .6 + (i % 3) * .3, yaw: a }); }
+    if (props.pillar_decorated && C.ring >= 2) { const pl = cl('pillar_decorated'); pl.position.set(C.x - 6, v.heightAt(C.x - 6, C.z + 4), C.z + 4); v.root.add(pl); } }
   for (const C of VL.CACHES) add(C, false);
   for (const Gr of VL.GROTTOS) {
     for (let i = 0; i < 9; i++) { const a = i / 9 * 5.2 + .4; G.vale.prop('rock_l', Gr.x + Math.cos(a) * 7, Gr.z + Math.sin(a) * 7, { s: 1.6 + (i % 3) * .5, yaw: a * 2 }); }

@@ -144,6 +144,7 @@ export const IthrenNet = {
     window.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== '/') return;
       if (e.target && /input|textarea/i.test(e.target.tagName)) return;
+      if (this.ctx && this.ctx.G && (this.ctx.G.modal || this.ctx.G.dialog)) return;   // loot / dialogue / menu own Enter
       if (this.ctx && this.ctx.G && this.ctx.G.realm === 'world') { e.preventDefault(); open(); }
     });
   },

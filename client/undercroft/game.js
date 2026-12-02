@@ -121,7 +121,7 @@ function startPlay(fresh) {
   if (R.questState(G.save, 'lumen') === 'none' && !Q.has('world')) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
   if (H.pending) setTimeout(() => maybeLevelUp(true), 1200);
   R.store(store, G.save);
-  if (Q.has('world') && G.save.hero) enterVale({ reveal: Q.has('reveal') });
+  if (Q.has('world') && G.save.hero) enterVale({ reveal: Q.has('reveal'), hour: valeHour(Q.has('reveal')) });
 }
 function spawnEnemies() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
@@ -217,6 +217,7 @@ function aimTarget() { if (G.forceAim) return G.forceAim.alive ? G.forceAim : nu
     if (a > cone || !los(P.x, P.z, e.x, e.z)) continue; const sc = d * .15 + a * 4; if (sc < bs) { bs = sc; best = e; } } return best; }
 function aimPoint(t) { if (t) return new THREE.Vector3(t.x, (t.k === 'boss' ? 2.3 : 1.25) + t.y, t.z); // chest of the target
   const d = new THREE.Vector3(); camera.getWorldDirection(d); const p = camera.position.clone(); let dist = 3;   // free aim: where the crosshair meets a wall (or 30 m)
+  if (G.realm === 'world' && G.vale) { for (; dist < 30; dist += .5) { const q = p.clone().addScaledVector(d, dist); if (q.y < G.vale.heightAt(q.x, q.z)) break; } return p.addScaledVector(d, Math.max(4, dist - .3)); }
   for (; dist < 30; dist += .5) { const q = p.clone().addScaledVector(d, dist), [tx, tz] = MAP.tileOf(q.x, q.z); if (!MAP.inside(tx, tz) || !MAP.passable(G.W.grid, tx, tz, G.W.block) || q.y < 0) break; }
   return p.addScaledVector(d, Math.max(4, dist - .3)); }
 // launch velocity that lands on `to` under gravity
@@ -513,7 +514,14 @@ function readBook(id) {
 }
 G.loreJournal = () => { const ids = IL.loreRead(G.save); if (!ids.length) return ''; return '<h4>Lore of Ithren</h4>' + ids.map(id => { const b = IL.BOOKS[id]; return `<details class="q"><summary><b>${b.kind === 'book' ? '📕' : '📜'} ${esc(b.n)}</b> <span style="font-size:13px">· ${esc(b.where)}</span></summary>${b.pages.map(t => '<p style="font-size:14px;font-style:italic">' + esc(t) + '</p>').join('')}</details>`; }).join(''); };
 function valeFade() { let e = document.getElementById('valeFade'); if (!e) { e = document.createElement('div'); e.id = 'valeFade'; document.body.appendChild(e); } return e; }
-function climbOut() { enterVale({ reveal: true }); }
+// Dawnmere start hour: an explicit ?hour wins, else first light on a reveal, else the saved hour.
+// (enterVale's own fallback reads a missing ?hour as 0, so callers pass the hour in.)
+function valeHour(reveal) { const q = Q.get('hour'); if (q != null && q !== '' && Number.isFinite(+q)) return +q; return reveal ? 6.55 : (G.save.world.hour || 6.6); }
+function climbOut() {
+  // keep the realm in the URL so a reload (or iOS discarding the tab) resumes in Dawnmere, not the ruin
+  try { const u = new URL(location.href); u.searchParams.set('world', '1'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) { }
+  persist(); enterVale({ reveal: true, hour: valeHour(true) });
+}
 function useWaystone(id) {
   if (id === 'here') return;
   if (id === 'crossroads') { G.leave(); return; }
@@ -592,7 +600,7 @@ function updatePlayer(dt) {
   if (P.state !== 'attack') pose.thrust = Math.max(0, (pose.thrust || 0) - dt * 5); pose.nock = Math.min(1, (pose.nock || 0) + dt * 2.5); pose.loaded = P.loaded ? 1 : 0;
   A.update(dt);
   P.cdFire = Math.max(0, P.cdFire - dt); P.cdHeal = Math.max(0, P.cdHeal - dt); P.cdPot = Math.max(0, P.cdPot - dt); P.stDelay -= dt;
-  if (!P.alive) { A.root.position.set(P.x, 0, P.z); return; }
+  if (!P.alive) { A.root.position.set(P.x, P.y || 0, P.z); return; }
   // regen
   if (P.stDelay <= 0 && !P.blocking && !(inp.sprint || inp.keys.shift)) P.st = Math.min(S.st, P.st + S.stRegen * dt); P.mp = Math.min(S.mp, P.mp + S.mpRegen * dt);
   const bowish = S.kind === 'bow' || S.kind === 'crossbow';
@@ -775,6 +783,8 @@ function teardown() {
   renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) { } SFX.closeAudio();
 }
 on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
+// restored from the back/forward cache after teardown (teardown removes G.listeners, so this one is added directly): reload cleanly
+window.addEventListener('pageshow', e => { if (e.persisted && torn) location.reload(); });
 G.teardown = teardown;
 if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet, Life });
 boot().catch(e => { console.error(e); UI.loading(1, 'Could not load the ruin: ' + (e && e.message || e)); });

@@ -46,6 +46,7 @@ const homefrontOverworld = require('./homefront-overworld').createOverworld({ st
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
+const Wardrobe = require('./avatar-wardrobe');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
 // NPC history uses its own SQLite database and cannot touch payment or estate state.
@@ -198,7 +199,31 @@ const server = http.createServer(async (req, res) => {
     if (await Social.handle(req, res, url, { json, body, who, ledger: Pay.ledger, signinReady: !!C.XUMM_KEY, adminOk })) return;
     if (limited(ip)) return json(res, 429, { error: 'slow_down' });
     if (MemesCircle.handle(req, res, url, { json })) return;   // behind the shared per-IP limiter above
-    if (url.pathname === '/api/shop') { const u = who(); return json(res, 200, { items: Object.entries(items).filter(([, i]) => !i.reward).map(([id, i]) => ({ id, ...i, xrp: i.drops / 1e6 })), rewards: Object.entries(items).filter(([, i]) => i.reward).map(([id, i]) => ({ id, ...i })), owned: u ? Pay.owned(u.acct) : [], burnShare: C.BURN_SHARE, cosmeticOnly: true, available: !!(C.XUMM_KEY && C.TREASURY), note: (C.XUMM_KEY && C.TREASURY) ? null : 'coming_soon' }); }
+    if (url.pathname === '/api/wardrobe' && req.method === 'GET') {
+      const u = who();
+      return json(res, 200, { ...Wardrobe.state(u?.acct), payments: !!(C.XUMM_KEY && C.TREASURY) });
+    }
+    if (url.pathname === '/api/wardrobe/emote' && req.method === 'POST') {
+      const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+      const { MOONWALK } = require('../client/js/emote-core.mjs');
+      if (!Pay.hasItem(u.acct, MOONWALK.item)) return json(res, 403, { error: 'emote_locked' });
+      return json(res, 200, { ok: true });
+    }
+    if (url.pathname === '/api/wardrobe/equip' && req.method === 'POST') {
+      const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+      const { model } = await body();
+      if (!Wardrobe.equip(u.acct, model)) return json(res, 403, { error: 'skin_locked' });
+      return json(res, 200, { ...Wardrobe.state(u.acct), payments: !!(C.XUMM_KEY && C.TREASURY) });
+    }
+    if (url.pathname === '/api/wardrobe/verify' && req.method === 'POST') {
+      const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+      const { sid } = await body();
+      const session = Pay.sessions.get(sid);
+      if (session?.account !== u.acct || !['character', 'emote'].includes(items[session?.item]?.kind))
+        return json(res, 404, { error: 'unknown_purchase' });
+      return json(res, 200, await Pay.verify(sid));
+    }
+    if (url.pathname === '/api/shop') { const u = who(); return json(res, 200, { items: Object.entries(items).filter(([, i]) => !i.reward && !['character', 'emote'].includes(i.kind)).map(([id, i]) => ({ id, ...i, xrp: i.drops / 1e6 })), rewards: Object.entries(items).filter(([, i]) => i.reward).map(([id, i]) => ({ id, ...i })), owned: u ? Pay.owned(u.acct) : [], burnShare: C.BURN_SHARE, cosmeticOnly: true, available: !!(C.XUMM_KEY && C.TREASURY), note: (C.XUMM_KEY && C.TREASURY) ? null : 'coming_soon' }); }
     if (url.pathname === '/api/tron/lobbies') return json(res, 200, { lobbies: rooms.tron.filter(x => x.tl && !x.tl.ranked && x.tl.state === 'lobby' && x.players.size).map(x => ({ id: x.tl.id, cfg: x.tl.cfg, players: x.players.size, teams: x.tl.cfg.teams ? Array.from({ length: x.tl.cfg.teams }, (_, i) => [...x.players.values()].filter(p => p.team === i + 1).length) : null })) });
     if (url.pathname === '/api/ranked') { const here = {}; for (const x of rooms.zombie) if (x.ranked?.state === 'lobby') here[x.ranked.id] = x.players.size; for (const x of rooms.tron) if (x.tl?.ranked && x.tl.state === 'lobby') here[x.tl.id] = x.players.size; return json(res, 200, Ranked.publicInfo(here)); }
     if (url.pathname === '/api/ranked/enter' && req.method === 'POST') {
@@ -536,10 +561,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/leaderboard') return json(res, 200, { week: LB.week(), top: LB.top().map(({ flags, ...e }) => e) });
     if (url.pathname === '/api/signin' && req.method === 'POST') { if (!C.XUMM_KEY) return json(res, 200, { xaman: null, error: 'signin_coming_soon' }); return json(res, 200, await Pay.startSignIn()); }
     if (url.pathname === '/api/signin/finish' && req.method === 'POST') return json(res, 200, await Pay.finishSignIn((await body()).sid));
-    if (url.pathname === '/api/buy' && req.method === 'POST') {
+    if ((url.pathname === '/api/buy' || url.pathname === '/api/wardrobe/buy') && req.method === 'POST') {
       if (!C.XUMM_KEY || !C.TREASURY) return json(res, 200, { error: 'shop_coming_soon' });
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
-      const { item } = await body(); if (items[item]?.reward) return json(res, 400, { error: 'reward_only' }); if (Pay.owned(u.acct).includes(item)) return json(res, 200, { error: 'already_owned' });
+      const { item } = await body();
+      const wardrobeCheckout = url.pathname === '/api/wardrobe/buy';
+      const entry = typeof item === 'string' && Object.hasOwn(items, item) && items[item];
+      if (!entry || (['character', 'emote'].includes(entry.kind)) !== wardrobeCheckout) return json(res, 400, { error: 'unknown_item' });
+      if (wardrobeCheckout && Wardrobe.canEquip(u.acct, entry.model)) return json(res, 200, { error: 'already_owned' });
+      if (items[item]?.reward) return json(res, 400, { error: 'reward_only' }); if (Pay.owned(u.acct).includes(item)) return json(res, 200, { error: 'already_owned' });
       const sid = Pay.newPurchase(u.acct, item); if (!sid) return json(res, 400, { error: 'unknown_item' });
       let xaman = null; try { xaman = await Pay.createXamanPayload(sid); } catch (e) { console.error('xaman', e.message); }
       return json(res, 200, { sid, tx: Pay.txJsonFor(sid), xaman });
@@ -575,9 +605,9 @@ wss.on('connection', (ws, req) => {
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
-  for (const id of want) if (own.includes(id) && items[id]) look[items[id].kind] = id;   // only equip what the account owns
+  for (const id of want) if (own.includes(id) && items[id] && !['character', 'emote'].includes(items[id].kind)) look[items[id].kind] = id;   // only equip what the account owns
   if (pass && url.searchParams.get('nft') !== '0') { const n = Nft.charFor(pass.acct); if (n) look.nft = n; }   // verified-owner NFT character only
-  { const pm = PlayerLook.cleanPm(url.searchParams.get('pm')); if (pm !== PlayerLook.DEFAULT_PM) look.pm = pm; }   // player body from the shared allow-list (cosmetic; absent = the default Hover Mage / reaper)
+  { const pm = PlayerLook.authorizedPm(url.searchParams.get('pm'), pass?.acct); if (pm !== PlayerLook.DEFAULT_PM) look.pm = pm; }   // player body from the shared allow-list (cosmetic; absent = the default Hover Mage / reaper)
   const rt = url.searchParams.get('ranked'), lob = rt ? Ranked.lobbies[Ranked.ticketMatch(rt)] : null;
   if (rt && pass && Object.values(rooms).flat().some(r => (r.ranked || r.tl?.ranked) && [...r.players.values()].some(x => x.acct === pass.acct))) return ws.close(4004, 'one_ranked_match_at_a_time');
   const recon = Ranked.reconOk(rt, pass?.acct, lob);   // started ranked match: only an already-admitted entrant may reconnect (as spectator); everyone else is locked out

@@ -131,12 +131,19 @@ export function mountHoverMage(root, {
     model: 'hover-mage',
     get ready() { return !!visual; },
     get phase() { return bobPhase; },
+    poseWeb(anchor, hand, out) {
+      if (!anchor || !visual || hidden) return false;
+      const size = height / 2;
+      visual.localToWorld(out.set((hand === 1 ? .27 : -.27) * size, 1.22 * size, -.14 * size));
+      return true;
+    },
     // Loose equivalents of the Gas Mask Guy blend weights for debug overlays.
     get weights() { const n = cur.n; return { Idle: 1 - Math.min(1, n * 2), Walk: Math.max(0, 1 - Math.abs(n * 2 - 1)), Run: Math.max(0, n * 2 - 1), Sprint: 0, Air: lastState === 'Air' || lastState === 'Jump' ? 1 : 0 }; },
     get motion() { return { ...cur, speed: spd }; },
     update(dt, state = 'Idle', speed) {
       const step = Number.isFinite(dt) ? Math.min(.1, Math.max(0, dt)) : 0;
       if (seated) state = state === 'Ride' ? 'Ride' : 'Sit';
+      else if (state === 'Swing') state = 'Air';
       lastState = state;
       if (!visual) return;
       t += step;
@@ -158,6 +165,10 @@ export function mountHoverMage(root, {
       bobPhase = (bobPhase + step * cur.bobHz) % 1;
       const bob = Math.sin(bobPhase * Math.PI * 2) * cur.bobAmp;
       visual.position.y = offset[1] + (cur.hover + bob) * height;
+      if (lastState === 'Moonwalk') {
+        visual.position.y += Math.sin(t * 14) * .012;
+        cur.roll += Math.sin(t * 7) * .012;
+      }
       const lean = visual.userData.lean;
       lean.rotation.x = -cur.lean + Math.sin(bobPhase * Math.PI * 2 + 1) * .015 * (1 - cur.n);   // forward is -Z
       lean.rotation.z = cur.roll;

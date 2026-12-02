@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mountDefaultPlayerAvatar } from '../js/default-player-avatar.mjs';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
+import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
 // The player's own body (the Hover Mage unless they opted into Gas Mask Guy) at the helm, ashore and in the tavern.
 const mountPlayerAvatar = (root, opts = {}) => mountDefaultPlayerAvatar(root, { ...opts, model: getPlayerModel() });
 import { NFT_PLAYER_AVATARS_ENABLED } from '../js/experience-avatar-policy.mjs';
@@ -98,6 +99,7 @@ for(const side of [-1,1]) for(let i=0;i<3;i++){
   cannon.rotation.z=Math.PI/2;cannon.position.set(side*1.55,.75,1.5-i*1.7);ship.add(cannon);
 }
 ship.position.set(0,0,0);scene.add(ship);
+await hydrateWardrobe();
 const helmAvatar = mountPlayerAvatar(ship, { offset: [0, 1.1, 1.2] });
 
 // Game bootstrap may call this after verifying ownership, approving the GLB and loading its model.

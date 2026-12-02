@@ -19,7 +19,7 @@ function element(doc, tag, cls, text) {
 }
 export function openEstateXamanSignIn({
   api = location.origin, doc = document, fetcher = fetch, storage = localStorage,
-  onAuthenticated = () => {}, opener = doc.activeElement
+  onAuthenticated = () => {}, purpose = 'check live Estates prices and purchase availability', opener = doc.activeElement
 } = {}) {
   // One identity request at a time; opening the same dialog twice must not
   // generate additional Xaman sessions or leak multiple background pollers.
@@ -42,7 +42,7 @@ export function openEstateXamanSignIn({
   const closeButton = element(doc, 'button', 'bc-xaman-close', '×');
   closeButton.type = 'button'; closeButton.setAttribute('aria-label','Cancel Xaman sign-in');
   head.append(title, closeButton);
-  const intro = element(doc, 'p', null, 'Sign in with your XRPL wallet to check live Estates prices and purchase availability. This does not authorize a purchase or payment.');
+  const intro = element(doc, 'p', null, `Sign in with your XRPL wallet to ${purpose}. This does not authorize a purchase or payment.`);
   const status = element(doc, 'p', 'bc-xaman-status', 'Preparing secure Xaman sign-in…');
   status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
   const qr = element(doc, 'div', 'bc-xaman-qr');

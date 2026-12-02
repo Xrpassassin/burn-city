@@ -5,7 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 registerHooks({ resolve(specifier, context, next) { if (specifier === 'three') return { url: new URL('../vendor/three/build/three.module.min.js', import.meta.url).href, shortCircuit: true }; return next(specifier, context); } });
 const { hoverTarget, HOVER_MAGE_FILES } = await import('./hover-mage-avatar.mjs');
-const { getPlayerModel, savePlayerModel, PLAYER_MODELS, DEFAULT_PLAYER_MODEL, modelToWire, modelFromWire, playerModelOr } = await import('./player-model-choice.mjs');
+const { getPlayerModel, PLAYER_MODELS, DEFAULT_PLAYER_MODEL, modelToWire, modelFromWire, playerModelOr } = await import('./player-model-choice.mjs');
 const here = p => new URL(p, import.meta.url);
 
 // ---- assets: GLB, budgets, one webp texture, no normal map, no rig
@@ -48,15 +48,11 @@ assert.equal(hoverTarget('Walk', NaN).lean, 0, 'NaN speed is safe');
 const mem = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 const st = mem();
 assert.equal(DEFAULT_PLAYER_MODEL, 'hover-mage', 'the Hover Mage is the default body');
-assert.equal(getPlayerModel('', st), 'hover-mage', 'new / unset players get the mage');
-{ const g = mem(); savePlayerModel('gas-mask-guy', g); assert.equal(getPlayerModel('', g), 'gas-mask-guy', 'a saved Gas Mask Guy choice is kept'); }
-assert.equal(modelToWire('gas-mask-guy'), 'g'); assert.equal(modelToWire('hover-mage'), 'm');
-assert.equal(modelFromWire('g'), 'gas-mask-guy'); for (const x of ['m', undefined, null, 'x', 1]) assert.equal(modelFromWire(x), 'hover-mage', 'absent/junk wire id -> mage');
+assert.equal(getPlayerModel('', st), 'human', 'regular games start with the basic human');
+assert.equal(modelToWire('gas-mask-guy'), 'h'); assert.equal(modelToWire('hover-mage'), 'm');
+assert.equal(modelFromWire('m'), 'hover-mage'); for (const x of ['g', undefined, null, 'x', 1]) assert.equal(modelFromWire(x), 'human');
 assert.equal(playerModelOr(undefined), 'hover-mage'); assert.equal(playerModelOr('gas-mask-guy'), 'gas-mask-guy');
-assert.ok(savePlayerModel('hover-mage', st)); assert.equal(getPlayerModel('', st), 'hover-mage');
-assert.equal(savePlayerModel('nope', st), false); assert.equal(getPlayerModel('', st), 'hover-mage');
-assert.equal(getPlayerModel('?playermodel=gas-mask-guy', st), 'gas-mask-guy', 'query overrides');
-assert.equal(getPlayerModel('?playermodel=evil', mem()), DEFAULT_PLAYER_MODEL);
+assert.equal(getPlayerModel('?playermodel=gas-mask-guy', st), 'human', 'a query string cannot equip a skin');
 assert.deepEqual(PLAYER_MODELS.map(m => m.id), ['hover-mage', 'gas-mask-guy']);
 
 // ---- wiring: the mage is the walker default; presence carries the choice; first-person stays Gas Mask Guy
@@ -67,18 +63,18 @@ assert.match(walker, /const model = playerModelOr\(options\?\.model\)/, 'buildPl
 assert.match(dpa, /model === 'hover-mage' && variant === 'thirdPerson'\) return mountHoverMage/);
 assert.match(walker, /export function setWalkerModel/);
 assert.match(app, /buildPlayerWalker\(\{[^}]*model:getPlayerModel\(\)/, 'local city avatar reads the choice');
-assert.match(app, /setWalkerModel\(avatar,e\.target\.value\)/);
+assert.match(app, /setWalkerModel\(avatar,getPlayerModel\(\)\)/);
 assert.match(html, /id="playerModel"/);
 { const city = read('./city.js');
   assert.match(city, /pm=modelToWire\(getPlayerModel\(\)\)/, 'presence sends my model');
-  assert.match(city, /,md,j:jt,pm\}\)/, 'pm rides the existing p message (no new traffic)');
+  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)\}\)/, 'pm rides the existing p message (no new traffic)');
   assert.match(city, /\[id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm\] of m\.p/, 'snapshot index 14 = pm');
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }
 { const srv = read('../../server/city.js');
-  assert.match(srv, /c\.pm = PlayerLook\.cleanPm\(m\.pm\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| 'm'\]/); }
-assert.match(read('../../server/server.js'), /const pm = PlayerLook\.cleanPm\(url\.searchParams\.get\('pm'\)\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
-assert.match(read('../arena/index.html'), /'&pm=g'/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
+  assert.match(srv, /c\.pm = PlayerLook\.authorizedPm\(m\.pm, c\.acct\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| PlayerLook\.DEFAULT_PM\]/); }
+assert.match(read('../../server/server.js'), /const pm = PlayerLook\.authorizedPm\(url\.searchParams\.get\('pm'\), pass\?\.acct\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
+assert.match(read('../arena/index.html'), /'&pm=' \+ modelToWire\(getPlayerModel\(\)\)/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');
 assert.match(read('../arena/homefront.html'), /model:getPlayerModel\(\)/, 'Homefront refuge walker uses the choice');
 assert.match(read('../arena/homefront-graveyard-3d.js'), /model: isLocalPlayer \? getPlayerModel\(\) : lookModel\(p\.look\)/, 'Graveyard local = choice, others = their presence look (missing = default)');

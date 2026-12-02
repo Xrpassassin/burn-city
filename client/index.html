@@ -25,7 +25,7 @@ addEventListener('error',e=>{const x=document.getElementById('ltxt');if(x&&!wind
  <div class="row"><b>Time</b> <input id="tod" aria-label="Time of day" type="range" min="0" max="1" step="0.01" value="0"><label><input type="checkbox" id="todCycle"> cycle</label></div>
  <div class="row tl"><button id="tlOpen" aria-label="Replay the city being built, day by day">▶ Replay city history</button></div>
  <div class="row"><b>Graphics</b> <select id="quality" aria-label="Graphics quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select> <span class="dim" id="qInfo"></span></div>
- <div class="row"><b>Player</b> <select id="playerModel" aria-label="Player model"><option value="hover-mage">Hover Mage</option><option value="gas-mask-guy">Gas Mask Guy</option></select> <a class="dim" href="city-credits.html#hover-mage" target="_blank" rel="noopener">credits</a></div>
+ <div class="row"><b>Player</b> <button type="button" id="playerModel">Wardrobe</button></div>
  <div class="row"><label><input type="checkbox" id="minor" checked> minor pools</label> <label><input type="checkbox" id="dof"> depth of field</label> <label title="Shake the camera on big burns"><input type="checkbox" id="shakeOpt" checked> burn shake</label></div>
  </details>
  <details class="sec" id="secLegend"><summary>How to read the city</summary>
@@ -48,7 +48,7 @@ addEventListener('error',e=>{const x=document.getElementById('ltxt');if(x&&!wind
 <link rel="stylesheet" href="burn-ui-tokens.css">
 <link rel="stylesheet" href="ui-v8.css">
 <link rel="stylesheet" href="aegis-news.css">
-<link rel="stylesheet" href="estates-xaman-signin.css">
+<link rel="stylesheet" href="estates-xaman-signin.css"><link rel="stylesheet" href="wardrobe.css">
 <link rel="stylesheet" href="ui-forge.css"><script type="module" src="js/ui-forge.mjs"></script>
 <link rel="stylesheet" href="hud-zones.css"><script type="module" src="js/hud-zones.mjs"></script>
 <script type="module" src="js/app.js"></script><script type="module" src="js/jetpack-city.mjs"></script><script type="module" src="js/movement-games-menu.js"></script><script type="module" src="js/pwa.js"></script><script type="module" src="js/extras.js"></script><script type="module" src="js/city.js"></script><script type="module" src="js/fx2.js"></script><script type="module" src="js/retain.js"></script><script type="module" src="js/fish.js"></script><script type="module" src="js/boat.js"></script><script type="module" src="js/npc.js"></script><script type="module" src="js/debug.js"></script><script type="module" src="js/ui.js"></script><script type="module" src="js/tower-interior.js"></script><script data-goatcounter="https://shinigsmi.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>

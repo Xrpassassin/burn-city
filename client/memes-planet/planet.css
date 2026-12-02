@@ -29,3 +29,22 @@ dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:10px 0 0;font
 dt{color:#bac9dd}
 dd{margin:0;text-align:right}
 @media(max-width:720px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(300px,55dvh) auto}#viewport{min-height:0}aside{border-left:0;border-top:1px solid #26354a}}
+
+#surfaceHud{position:absolute;inset:0;pointer-events:none;z-index:2}
+#surfaceHud button{pointer-events:auto;touch-action:none}
+.surface-top,#surfaceInspection{position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);padding:9px 12px;border:1px solid #34506a;border-radius:8px;background:#101b2cef}
+#surfaceHelp{color:#b8cadd;font-size:14px;margin-top:3px}
+#cancelLanding{margin-top:7px;font-size:14px}
+#surfaceInspection{top:74px;max-width:min(260px,calc(100% - 24px))}
+#surfaceInspection p+p{margin-top:3px}
+.surface-stick,#landingAltitude,#surfaceInteract{position:absolute;bottom:max(10px,env(safe-area-inset-bottom))}
+.surface-stick{left:max(10px,env(safe-area-inset-left));text-align:center}
+#surfaceStick{display:grid;place-items:center;width:clamp(86px,22vw,114px);aspect-ratio:1;border:1px solid #73dfff;border-radius:50%;background:#0a1a2bbd;pointer-events:auto;touch-action:none}
+#surfaceStick i{width:43%;aspect-ratio:1;border:1px solid #a5efff;border-radius:50%;background:#64d8fb88;transform:translate(var(--stick-x,0%),var(--stick-z,0%));pointer-events:none}
+#stickLabel{display:inline-block;margin-top:3px;padding:2px 6px;border-radius:5px;background:#111a29}
+#landingAltitude{right:max(10px,env(safe-area-inset-right));display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#landingAssist{grid-column:span 2}
+#surfaceInteract{right:max(10px,env(safe-area-inset-right));max-width:60%;border-color:#73dfff;background:#10304a}
+#viewport[data-mode]:not([data-mode=orbit]){min-height:min(620px,calc(100dvh - 66px))}
+@media (max-height:500px){#viewport[data-mode]:not([data-mode=orbit]){min-height:360px}}
+@media(max-width:720px){main:has(#viewport[data-mode]:not([data-mode=orbit])){grid-template-rows:auto auto}}

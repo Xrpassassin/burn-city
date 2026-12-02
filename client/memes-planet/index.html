@@ -22,10 +22,30 @@
       <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
       <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
       <button type="button" id="resetView">Reset view</button>
+      <button type="button" id="landAtPlaza">Land at plaza</button>
+    </div>
+    <div id="surfaceHud" hidden>
+      <div class="surface-top">
+        <p id="surfaceReadout"></p>
+        <p id="surfaceHelp"></p>
+        <button type="button" id="cancelLanding">Orbital map</button>
+      </div>
+      <div id="surfaceInspection" hidden></div>
+      <div class="surface-stick">
+        <div id="surfaceStick" aria-hidden="true"><i></i></div>
+        <span id="stickLabel">Steer</span>
+      </div>
+      <div id="landingAltitude">
+        <button type="button" data-lift="1">Ascend</button>
+        <button type="button" data-lift="-1">Descend</button>
+        <button type="button" id="landingAssist">Auto-land</button>
+      </div>
+      <button type="button" id="surfaceInteract" hidden></button>
     </div>
   </section>
-  <aside aria-label="Planet directory">
+  <aside id="planetDirectory" aria-label="Planet directory">
     <h2>District directory</h2>
+    <button type="button" id="backToSurface" hidden>Back to surface</button>
     <div id="districts" aria-label="Districts"></div>
     <label for="tokens">Token tower</label>
     <select id="tokens" disabled><option value="">Select a tower</option></select>

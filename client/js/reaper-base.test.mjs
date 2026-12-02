@@ -27,7 +27,7 @@ globalThis.fetch = async input => {
 const _err = console.error, _warn = console.warn; console.error = console.warn = () => {};   // GLTFLoader: "Couldn't load texture" in node
 const THREE = await import('three');
 const { buildPlayerWalker, setWalkerModel, setWalkerBodyHidden } = await import('./walker.js');
-const { getPlayerModel, savePlayerModel, DEFAULT_PLAYER_MODEL } = await import('./player-model-choice.mjs');
+const { getPlayerModel, DEFAULT_PLAYER_MODEL } = await import('./player-model-choice.mjs');
 const { buildNftChar, disposeNftChar } = await import('./nftchar.js');
 const { createFPBody } = await import('../arena/fpbody.js');
 const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setTimeout(r, 5)); };
@@ -35,16 +35,13 @@ const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r =>
 // ---- 1) default and migration of old saved values
 const mem = init => { const m = new Map(Object.entries(init || {})); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
 assert.equal(DEFAULT_PLAYER_MODEL, 'hover-mage');
-assert.equal(getPlayerModel('', mem()), 'hover-mage', 'unset players load in as the mage');
-{ const s = mem({ bc_player_model: 'gas-mask-guy' });
-  assert.equal(getPlayerModel('', s), 'hover-mage', 'a Gas Mask Guy value saved before bc-v223 (no explicit-choice marker) migrates to the mage');
-  assert.equal(s.m.has('bc_player_model'), false, 'and the stale key is cleared'); }
-{ const s = mem({ bc_player_model: 'hover-mage' }); assert.equal(getPlayerModel('', s), 'hover-mage', 'a saved mage is kept'); }
-{ const s = mem({ bc_player_model: 'old-rig-v1' }); assert.equal(getPlayerModel('', s), 'hover-mage'); assert.equal(s.m.has('bc_player_model'), false, 'junk from old builds is cleared'); }
-{ const s = mem(); savePlayerModel('gas-mask-guy', s);
-  assert.equal(s.m.get('bc_player_model_v'), '2', 'Settings > Player writes the explicit-choice marker');
-  assert.equal(getPlayerModel('', s), 'gas-mask-guy', 'an explicit Gas Mask Guy opt-in is kept'); }
-assert.equal(getPlayerModel('?playermodel=gas-mask-guy', mem()), 'gas-mask-guy', '?playermodel= still overrides for one visit');
+assert.equal(getPlayerModel('', mem()), 'human', 'the regular-games avatar defaults to the basic human');
+assert.equal(getPlayerModel('?playermodel=gas-mask-guy', mem()), 'human', 'an old query override does not equip an avatar');
+const walletCache = mem({ bcToken: 'token', bcAcct: 'acct', 'bc-equipped-character': JSON.stringify({ account: 'acct', model: 'wildkin' }) });
+assert.equal(getPlayerModel('', walletCache), 'wildkin');
+walletCache.setItem('bcAcct', 'other');
+assert.equal(getPlayerModel('', walletCache), 'human', 'a different wallet cannot inherit the cached choice');
+
 
 // helpers: what is actually drawn under a root
 function drawn(root) {
@@ -124,7 +121,7 @@ for (const key of ['589', 'fk', 'racc']) {
   assert.match(city, /!body\.includes\(k\)/, 'restoring after an NFT never re-shows the primitive rig');
   assert.match(city, /model:playerModelOr\(p\.pm\)\}\);p\.g\.add\(p\.nc\)/, 'remote NFT looks use their body choice');
   assert.match(city, /addEventListener\('bc-player-model',applyMine\)/); }
-assert.match(read('./app.js'), /dispatchEvent\(new Event\('bc-player-model'\)\)/, 'Settings > Player rebuilds the NFT look');
+assert.match(read('./wardrobe-state.mjs'), /dispatchEvent\(new Event\('bc-player-model'\)\)/, 'Settings > Player rebuilds the NFT look');
 assert.match(read('./app.js'), /hideFor!==m&&!avatar\.userData\.nftCharacter/, 'jetpack box stays hidden under an NFT look');
 assert.match(read('../arena/fx.js'), /buildNftChar\(n, \{ srv, card: !low, model: pm \}\)/, 'Zombies NFT looks use their body');
 assert.match(read('../arena/index.html'), /panel: false, model: 'gas-mask-guy' \}\)/, 'Tron seated riders keep Gas Mask Guy on purpose');

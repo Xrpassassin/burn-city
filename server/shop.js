@@ -15,4 +15,8 @@ const items = {
   drone_burncoin: { kind: 'drone', name: 'BURN Coin Drone',       drops: 0, color: '#ffb000', reward: 'find all 5 weekly BURN coins' },
 };
 for (const [id, it] of Object.entries(items)) if (env['PRICE_' + id.toUpperCase()]) it.drops = +env['PRICE_' + id.toUpperCase()];
+const { BASIC_MODEL, SKIN_PRICE_DROPS, WARDROBE, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
+for (const { id, label } of WARDROBE) {
+  if (id !== BASIC_MODEL) items[wardrobeItem(id)] = { kind: 'character', name: label, model: id, drops: SKIN_PRICE_DROPS };
+}
 module.exports = { items };

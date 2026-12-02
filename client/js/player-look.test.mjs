@@ -32,13 +32,14 @@ assert.equal(lookModel({}), 'hover-mage');
 assert.equal(lookModel({ pm: 'g' }), 'gas-mask-guy');
 assert.equal(lookModel({ pm: 'm' }), 'hover-mage');
 for (const junk of ['zz', 'gas-mask-guy', '__proto__', 'constructor', 7, { x: 1 }]) assert.equal(lookModel({ pm: junk }), 'hover-mage', 'junk pm ' + String(junk));
-assert.deepEqual(Object.keys(WIRE_MODELS), ['m', 'g'], 'wire ids match server/player-look.js MODELS');
+const { WARDROBE } = await import('./wardrobe-catalog.mjs');
+assert.deepEqual(Object.keys(WIRE_MODELS), ['m', 'g', ...WARDROBE.map(look => look.wire)]);
+assert.equal(lookModel({ pm: 'ash' }), 'ashenborn');
 assert.deepEqual(lookNftRef({ nft: { c: '589', i: ID.toLowerCase() } }), { c: '589', i: ID });
 assert.equal(lookNftRef({ nft: { c: 'evil', i: ID } }), null, 'unknown collection');
 assert.equal(lookNftRef({ nft: { c: 'fk', i: 'nope' } }), null, 'bad token id');
-assert.equal(myPmWire('', { getItem: () => null, setItem() {}, removeItem() {} }), 'm', 'the local default sends m');
-assert.equal(myPmWire('?playermodel=gas-mask-guy', null), 'g');
-{ const s = read('../../server/player-look.js'); assert(/MODELS = Object\.freeze\(\{ m: 'hover-mage', g: 'gas-mask-guy' \}\)/.test(s), 'server and client allow-lists agree'); }
+assert.equal(myPmWire('', { getItem: () => null, setItem() {}, removeItem() {} }), 'h', 'the local default sends the basic human');
+assert.equal(myPmWire('?playermodel=gas-mask-guy', null), 'h');
 
 // ---- 2) NFT art: one fetch per token, shared by every peer wearing it; misses retry later
 { clearNftLookCache(); let calls = 0;
@@ -54,9 +55,9 @@ assert.equal(myPmWire('?playermodel=gas-mask-guy', null), 'g');
   assert.equal(miss, 1, 'a 404 (not worn any more) is not hammered'); clearNftLookCache(); }
 
 // ---- 3) Homefront world requests carry an x-bc-pm header (URLs unchanged); the 6/s steering streams do not
-assert.equal(playerLookPm('/api/homefront/world'), 'm');
-assert.equal(playerLookPm('/api/homefront/world/enter'), 'm');
-assert.equal(playerLookPm('/api/homefront/world/exploration?x=1'), 'm');
+assert.equal(playerLookPm('/api/homefront/world'), 'h');
+assert.equal(playerLookPm('/api/homefront/world/enter'), 'h');
+assert.equal(playerLookPm('/api/homefront/world/exploration?x=1'), 'h');
 assert.equal(playerLookPm('/api/homefront/world/move-input'), null);
 assert.equal(playerLookPm('/api/homefront/world/vehicle/drive'), null);
 assert.equal(playerLookPm('/api/homefront/action'), null, 'refuge (single-player) requests unchanged');
@@ -68,7 +69,7 @@ assert.equal(playerLookPm('/api/jetpack'), null);
     await fetchHomefront('https://srv', '/api/homefront/world/move-input', { method: 'POST' });
     await fetchHomefront('https://srv', '/api/homefront/action', { method: 'POST' });
   } finally { globalThis.fetch = realFetch; }
-  assert.deepEqual(seen[0], ['https://srv/api/homefront/world', 'm', 'Bearer t'], 'URL byte-identical, header added, auth kept');
+  assert.deepEqual(seen[0], ['https://srv/api/homefront/world', 'h', 'Bearer t'], 'URL byte-identical, header added, auth kept');
   assert.deepEqual(seen[1], ['https://srv/api/homefront/world/move-input', null, null], 'steering stream untouched');
   assert.deepEqual(seen[2], ['https://srv/api/homefront/action', null, null], 'refuge untouched'); }
 

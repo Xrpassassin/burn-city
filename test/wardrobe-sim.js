@@ -1,0 +1,57 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-wardrobe-'));
+process.env.DATA_DIR = dir;
+process.env.XAMAN_API_KEY = 'test';
+const { Wallet } = require('xrpl');
+const regular = Wallet.generate().classicAddress;
+const other = Wallet.generate().classicAddress;
+const configured = Wallet.generate().classicAddress;
+process.env.TREASURY_ADDRESS = Wallet.generate().classicAddress;
+process.env.JETPACK_FREE_CITY = configured;
+const Pay = require('../server/payments');
+const Wardrobe = require('../server/avatar-wardrobe');
+const Looks = require('../server/player-look');
+const { WARDROBE, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
+
+async function main() {
+  for (const account of [configured, 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA',
+    'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST', 'rDtUEMFVDi3K7TUQAQLi6xxa1WCer84dcA']) {
+    assert.equal(Wardrobe.state(account).owned.length, WARDROBE.length);
+    assert.equal(Wardrobe.state(account).selected, 'human');
+  }
+  const Jetpack = require('../server/jetpack');
+  Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(other, 'city', 'paid', null, Date.now());
+  assert(Jetpack.ownsCity(other));
+  assert.equal(Wardrobe.state(other).exempt, false);
+  assert.deepEqual(Wardrobe.state(regular).owned, ['human']);
+  assert.equal(Wardrobe.equip(regular, 'ashenborn'), false);
+  assert.equal(Looks.authorizedPm('ash', regular), 'h');
+  assert.equal(Looks.authorizedPm('ash', configured), 'ash');
+  assert.equal(Looks.authorizedPm('ash', null), 'h');
+  assert.equal(Wardrobe.equip(null, 'human'), false);
+
+  const sid = Pay.newPurchase(regular, 'character_ashenborn');
+  assert.equal(Pay.newPurchase(regular, 'character_ashenborn'), sid);
+  const hash = 'A'.repeat(64);
+  const tx = { ...Pay.txJsonFor(sid), Account: regular };
+  const amount = String(SKIN_PRICE_DROPS);
+  assert.equal(tx.Amount, amount);
+  const result = { validated: true, tx_json: tx, meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '2100000' } };
+  Pay._ledger = async () => ({ request: async () => ({ result }) });
+  assert.equal((await Pay.verify(sid, hash)).ok, false);
+  assert.equal(Wardrobe.equipped(regular), 'human');
+  result.meta.delivered_amount = amount;
+  assert((await Pay.verify(sid, hash)).ok);
+  assert.equal(Wardrobe.equipped(regular), 'ashenborn', 'settlement equips even if checkout was closed');
+  assert(Wardrobe.equip(regular, 'human'));
+  assert((await Pay.verify(sid, hash)).ok);
+  assert.equal(Wardrobe.equipped(regular), 'human', 'rechecking a payment never resets equipment');
+  assert(Wardrobe.equip(regular, 'ashenborn'));
+  assert.equal(Wardrobe.state(regular).selected, 'ashenborn');
+  assert.equal(Looks.authorizedPm('ash', regular), 'ash');
+  assert.equal(Looks.authorizedPm('ash', other), 'h');
+  console.log('Wardrobe: free jetpack exemptions, exact 2 XRP payment, ownership, equipment and presence passed');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(dir, { force: true, recursive: true }));

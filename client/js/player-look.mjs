@@ -5,14 +5,16 @@
 // GET /api/nft/look/<ID>, which only answers for a token someone is wearing right now (verified on the server).
 // Extending it for the future 3D Firekeepers / 589 avatars: add the wire id to WIRE_MODELS (and the model to
 // player-model-choice PLAYER_MODELS); the field shape stays the same.
-import { DEFAULT_PLAYER_MODEL, getPlayerModel, modelToWire } from './player-model-choice.mjs';
+import { DEFAULT_PLAYER_MODEL, modelToWire } from './player-model-choice.mjs';
 
-export const WIRE_MODELS = Object.freeze({ m: 'hover-mage', g: 'gas-mask-guy' });
+import { WARDROBE } from './wardrobe-catalog.mjs';
+import { getWardrobeModel } from './wardrobe-state.mjs';
+export const WIRE_MODELS = Object.freeze({ m: 'hover-mage', g: 'gas-mask-guy', ...Object.fromEntries(WARDROBE.map(({ wire, id }) => [wire, id])) });
 const NID = /^[0-9A-F]{64}$/;
 const COLLECTIONS = new Set(['fk', '589', 'racc']);
 
 // The local player's look query for a request/socket (always sent, so a switch back to the default is seen).
-export const myPmWire = (search, storage) => modelToWire(getPlayerModel(search, storage));
+export const myPmWire = (search, storage) => modelToWire(getWardrobeModel(search, storage));
 
 export function lookModel(look) {
   const w = look && typeof look === 'object' ? look.pm : null;

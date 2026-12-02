@@ -7,7 +7,8 @@ const { DatabaseSync } = require('node:sqlite'), sdb = new DatabaseSync(require(
 sdb.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
 CREATE TABLE IF NOT EXISTS owned(acct TEXT, item TEXT, hash TEXT, t INTEGER, PRIMARY KEY(acct, item));
 CREATE TABLE IF NOT EXISTS used_tx(hash TEXT PRIMARY KEY, sid TEXT, t INTEGER);
-CREATE TABLE IF NOT EXISTS buy_sessions(sid TEXT PRIMARY KEY, acct TEXT, item TEXT, uuid TEXT, created INTEGER, done INTEGER DEFAULT 0);`);
+CREATE TABLE IF NOT EXISTS buy_sessions(sid TEXT PRIMARY KEY, acct TEXT, item TEXT, uuid TEXT, created INTEGER, done INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS equipped_character(acct TEXT PRIMARY KEY, model TEXT NOT NULL);`);
 { const o = S.load('owners.json', {}), st = sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)'); for (const [a, l] of Object.entries(o)) for (const i of l) st.run(a, i, 'migrated', Date.now());   // one-time import of the old JSON
   const ut = sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)'); for (const h of S.load('used_tx.json', [])) ut.run(h, 'migrated', Date.now()); }
 const sessions = new Map();                       // sid -> {created, kind, item, account}; buy sessions are mirrored in SQLite
@@ -35,7 +36,12 @@ async function finishSignIn(sid) {
 }
 // ---- purchases ----
 function newPurchase(account, itemId) {
-  gc(); const it = items[itemId]; if (!it) return null;
+  gc(); const it = Object.hasOwn(items, itemId) && items[itemId]; if (!it) return null;
+  if (it.kind === 'character') {
+    const pending = sdb.prepare('SELECT sid FROM buy_sessions WHERE acct=? AND item=? AND done=0 AND created>? ORDER BY created DESC LIMIT 1')
+      .get(account, itemId, Date.now() - 11 * 60e3);
+    if (pending && sessions.has(pending.sid)) return pending.sid;
+  }
   const sid = 'BC' + crypto.randomBytes(12).toString('hex');
   sessions.set(sid, { created: Date.now(), kind: 'buy', item: itemId, account }); sdb.prepare('INSERT INTO buy_sessions(sid,acct,item,created) VALUES(?,?,?,?)').run(sid, account, itemId, Date.now()); return sid;
 }
@@ -44,11 +50,27 @@ function txJsonFor(sid) {
   return { TransactionType: 'Payment', Destination: C.TREASURY, Amount: String(items[s.item].drops),
     Memos: [{ Memo: { MemoType: hex('burncity/shop'), MemoData: hex(sid) } }] };
 }
-async function createXamanPayload(sid) {
-  if (!C.XUMM_KEY) return null; const s = sessions.get(sid);
-  const p = await sdk().payload.create({ txjson: { ...txJsonFor(sid), Account: s.account }, options: { submit: true, expire: 10 },
-    custom_meta: { identifier: sid, instruction: `Burn City cosmetic: ${items[s.item].name}. Cosmetic only. 32.2% is burned as BURN.` } });
-  s.uuid = p.uuid; sdb.prepare('UPDATE buy_sessions SET uuid=? WHERE sid=?').run(p.uuid, sid); return { uuid: p.uuid, qr: p.refs.qr_png, deeplink: p.next.always };
+const creating = new Map();
+function createXamanPayload(sid) {
+  if (!C.XUMM_KEY) return null;
+  if (creating.has(sid)) return creating.get(sid);
+  const task = (async () => {
+    const s = sessions.get(sid);
+    const p = s.uuid ? await sdk().payload.get(s.uuid) : await sdk().payload.create({
+      txjson: { ...txJsonFor(sid), Account: s.account }, options: { submit: true, expire: 10, ...(items[s.item].kind === 'character' && C.NETWORK === 'testnet' ? { force_network: 'TESTNET' } : {}) },
+      custom_meta: { identifier: sid, instruction: items[s.item].kind === 'character'
+        ? `BURN City wardrobe: ${items[s.item].name} · 2 XRP to the BURN City treasury.`
+        : `Burn City cosmetic: ${items[s.item].name}. Cosmetic only. 32.2% is burned as BURN.` }
+    });
+    if (!p?.uuid && !s.uuid) return null;
+    if (!s.uuid) {
+      s.uuid = p.uuid;
+      sdb.prepare('UPDATE buy_sessions SET uuid=? WHERE sid=?').run(p.uuid, sid);
+    }
+    return { uuid: s.uuid, qr: p?.refs?.qr_png, deeplink: p?.next?.always || `https://xumm.app/sign/${s.uuid}` };
+  })().finally(() => creating.delete(sid));
+  creating.set(sid, task);
+  return task;
 }
 async function hashFromPayload(sid) {
   const s = sessions.get(sid); if (!s?.uuid || !C.XUMM_KEY) return null;
@@ -68,15 +90,35 @@ async function verify(sid, txHash) {
   const tx = r.tx_json || r, meta = r.meta;
   if (!r.validated) return { ok: false, reason: 'not_validated_yet' };
   if (tx.TransactionType !== 'Payment') return { ok: false, reason: 'not_payment' };
-  if (meta.TransactionResult !== 'tesSUCCESS') return { ok: false, reason: 'tx_failed' };
+  if (meta?.TransactionResult !== 'tesSUCCESS') return { ok: false, reason: 'tx_failed' };
   if (tx.Destination !== C.TREASURY) return { ok: false, reason: 'wrong_destination' };
   if (tx.DestinationTag !== undefined) return { ok: false, reason: 'wrong_destination_tag' };   // shop sessions have no tag; a tagged payment belongs to another product
   if (tx.Account !== s.account) return { ok: false, reason: 'wrong_sender' };     // item goes to the signed-in account that paid
   const d = meta.delivered_amount;                 // delivered_amount defeats partial-payment tricks
   if (typeof d !== 'string' || +d < items[s.item].drops) return { ok: false, reason: 'wrong_amount' };
+  if (items[s.item].kind === 'character' &&
+      (d !== String(items[s.item].drops) || (tx.DeliverMax ?? tx.Amount) !== d || (Number(tx.Flags) & 0x00020000))) {
+    return { ok: false, reason: 'wrong_amount' };
+  }
   if (!Claims.exactlyOneMemo(tx, 'burncity/shop', sid)) return { ok: false, reason: 'memo_mismatch' };   // exactly one memo: burncity/shop + this sid
   if (s.done) return { ok: true, item: s.item };
   if (!Claims.claim(txHash, 'shop', sid).ok) return { ok: false, reason: 'replay' };   // one tx settles one product, ever (shared across shop/ranked/ember/jetpack)
+  if (items[s.item].kind === 'character') {
+    sdb.exec('BEGIN IMMEDIATE');
+    try {
+      const seen = sdb.prepare('SELECT sid FROM used_tx WHERE hash=?').get(txHash);
+      if (seen && seen.sid !== sid) { sdb.exec('ROLLBACK'); return { ok: false, reason: 'replay' }; }
+      const now = Date.now();
+      sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)').run(txHash, sid, now);
+      sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)').run(tx.Account, s.item, txHash, now);
+      sdb.prepare('INSERT INTO equipped_character VALUES(?,?) ON CONFLICT(acct) DO UPDATE SET model=excluded.model')
+        .run(tx.Account, items[s.item].model);
+      sdb.prepare('UPDATE buy_sessions SET done=1 WHERE sid=?').run(sid);
+      sdb.exec('COMMIT');
+      s.done = true;
+      return { ok: true, item: s.item, hash: txHash };
+    } catch (error) { sdb.exec('ROLLBACK'); throw error; }
+  }
   if (sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)').run(txHash, sid, Date.now()).changes !== 1) return sdb.prepare('SELECT sid FROM used_tx WHERE hash=?').get(txHash)?.sid === sid ? { ok: true, item: s.item } : { ok: false, reason: 'replay' };   // atomic: a hash is used once, ever
   const burnDrops = Math.floor(+d * C.BURN_SHARE);
   S.append('sales.jsonl', { t: Date.now(), sid, txHash, account: tx.Account, item: s.item, drops: +d, burnDrops });
@@ -85,6 +127,8 @@ async function verify(sid, txHash) {
   sdb.prepare('UPDATE buy_sessions SET done=1 WHERE sid=?').run(sid);
   s.done = true; return { ok: true, item: s.item, hash: txHash };
 }
+const ownedItem = sdb.prepare('SELECT 1 FROM owned WHERE acct=? AND item=?');
+const hasItem = (acct, item) => Boolean(ownedItem.get(acct, item));
 const owned = acct => sdb.prepare('SELECT item FROM owned WHERE acct=? ORDER BY t').all(acct).map(r => r.item);
 // page closed / restart mid-purchase: finish verifying signed XAMAN payloads server-side (idempotent)
 async function sweepBuys() { for (const [sid, s] of sessions) if (s.kind === 'buy' && s.uuid && !s.done) { try { await verify(sid); } catch {} } }
@@ -95,4 +139,4 @@ function checkToken(t) {
   if (!m || m.length !== mm.length || !crypto.timingSafeEqual(Buffer.from(m), Buffer.from(mm))) return null;
   try { const o = JSON.parse(Buffer.from(b, 'base64url')); return o.exp > Date.now() ? o : null; } catch { return null; }
 }
-module.exports = { sdk, sweepBuys, sessions, sdb, startSignIn, finishSignIn, newPurchase, txJsonFor, createXamanPayload, verify, owned, checkToken, sign, ledger };
+module.exports = { sdk, sweepBuys, sessions, sdb, startSignIn, finishSignIn, newPurchase, txJsonFor, createXamanPayload, verify, owned, hasItem, checkToken, sign, ledger };

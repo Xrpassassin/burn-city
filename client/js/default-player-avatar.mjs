@@ -1,3 +1,5 @@
+import { wardrobeModel } from './wardrobe-catalog.mjs';
+import { mountFolkAvatar } from './folk-avatar.mjs';
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { clone } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
@@ -95,6 +97,8 @@ export function mountDefaultPlayerAvatar(root, {
   height = 2, yaw = 0, offset = [0, 0, 0], seated = false,
   variant = 'thirdPerson', lod = false, tint, fallback, model = 'gas-mask-guy'
 } = {}) {
+  if (wardrobeModel(model) && variant === 'thirdPerson') return mountFolkAvatar(root, { height, yaw, offset, seated, fallback, model });
+  if (wardrobeModel(model)) return { update() {}, dispose() {}, setVisible() {} };
   if (model === 'hover-mage' && variant === 'thirdPerson') return mountHoverMage(root, { height, yaw, offset, seated, lod, fallback });
   if (mounted.has(root)) return mounted.get(root);
   let visual, mixer, clips, actions = null, disposed = false, hidden = false, requestedLod = !!lod;

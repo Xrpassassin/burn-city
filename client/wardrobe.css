@@ -1,0 +1,9 @@
+#bcWardrobe{width:min(92vw,440px);max-height:84dvh;overflow:auto;padding:16px;color:#f5eee6;background:#161e29;border:1px solid #6b819a;border-radius:14px;font:600 15px system-ui}
+#bcWardrobe::backdrop{background:#03060bd0}
+#bcWardrobe header,#bcWardrobe .wardrobe-list>div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#bcWardrobe h2{margin:0;font-size:20px}
+#bcWardrobe button,#bcWardrobe a{min-height:44px;padding:8px 12px;color:inherit;background:#26384d;border:1px solid #6b819a;border-radius:7px;font:inherit;cursor:pointer}
+#bcWardrobe button:disabled{opacity:.62;cursor:default}
+#bcWardrobe .wardrobe-list{display:grid;gap:7px}
+#bcWardrobe .wardrobe-checkout{margin-top:12px;display:grid;justify-items:start;gap:10px}
+#bcWardrobe .wardrobe-checkout img{border-radius:7px;background:white}

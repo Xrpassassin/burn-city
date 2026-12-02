@@ -71,6 +71,7 @@ function sdk() {
 }
 
 const isExempt = (acct, kind, cfg = config()) => !!acct && (kind === 'city' ? cfg.freeCity : cfg.freeHomefront).has(acct);
+const isFreeCity = acct => Boolean(acct && (acct === DERRIK || acct === GNASTY || acct === BURN_DAD || isExempt(acct, 'city')));
 const granted = (acct, kind) => !!DB().prepare('SELECT 1 FROM jp_grants WHERE acct=? AND kind=?').get(acct, kind);
 const owns = (acct, kind, cfg = config()) => isExempt(acct, kind, cfg) || granted(acct, kind);
 // city.js hook: the city jetpack is on for JETSET (city.js) plus exemptions + paid grants here.
@@ -205,4 +206,4 @@ async function handle(req, res, url, { json, gate, ip, body, who, store }) {
   } catch (e) { console.error('[jetpack]', e?.message); json(res, 500, { error: 'jetpack_error' }); return true; }
 }
 
-module.exports = { KINDS, config, status, owns, ownsCity, isExempt, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };
+module.exports = { KINDS, config, status, owns, ownsCity, isExempt, isFreeCity, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };

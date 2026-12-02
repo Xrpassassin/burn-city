@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import {buildEstate,estateCard,estateLake} from './estate.js';
 import {initDrone} from './drone.js';
 import {buildPlayerWalker,poseWalker,setWalkerModel} from './walker.js';
-import {PLAYER_MODELS,DEFAULT_PLAYER_MODEL,getPlayerModel,savePlayerModel} from './player-model-choice.mjs';
+import { getPlayerModel } from './player-model-choice.mjs';
+import { login, refreshWardrobe } from './wardrobe-state.mjs';
 import {buildNftChar,disposeNftChar} from './nftchar.js';   // Estates Island peers wear their NFT look like city peers
 import {NFT_PLAYER_AVATARS_ENABLED} from './experience-avatar-policy.mjs';
 import {MOTION,speedFor,turnToward,JETPACK,jetHorizontal,jetVertical} from './player-motion.mjs';   // shared walk/run/jump physics (also used by Homefront)
@@ -1953,8 +1954,14 @@ function updTL(dt){if(RP)RP.update(dt)}
 // ---------- graphics setting + shareable links + data-source labels ----------
 // the Hover Mage has no jetpack pack on its back (the pack box would float behind the robe)
 function packFor(){const m=avatar.userData.avatarSkin?.model;for(const o of avatar.userData.pack||[])o.visible=o.userData.hideFor!==m&&!avatar.userData.nftCharacter}   // an NFT look hides the avatar's own attachments
-// Settings > Player model (cosmetic, this device; client/js/player-model-choice.mjs, swaps the body in place)
-{const el=$('playerModel');if(el){el.innerHTML=PLAYER_MODELS.map(m=>`<option value="${m.id}">${m.label}</option>`).join('');el.value=avatar.userData.avatarSkin?.model||DEFAULT_PLAYER_MODEL;el.onchange=e=>{savePlayerModel(e.target.value);setWalkerModel(avatar,e.target.value);packFor();dispatchEvent(new Event('bc-player-model'))}}packFor()}
+// A new wallet or equipment selection is reflected in the live avatar and its presence.
+$('playerModel').onclick=()=>void import('./wardrobe-dialog.mjs').then(({openWardrobe})=>openWardrobe()).catch(()=>window.__bcToast?.('Wardrobe unavailable'));
+addEventListener('bc-player-model',()=>{setWalkerModel(avatar,getPlayerModel());packFor()});
+const syncWardrobe=()=>{setWalkerModel(avatar,getPlayerModel());packFor();if(login().token)void refreshWardrobe().catch(()=>{})};
+addEventListener('bc:wallet-changed',syncWardrobe);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&login().token)void refreshWardrobe().catch(()=>{})});
+addEventListener('storage',e=>{if(['bcAcct','bcToken','bc-equipped-character'].includes(e.key))syncWardrobe()});
+syncWardrobe();
 $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='auto'?`auto → ${TIER}`:'';
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);

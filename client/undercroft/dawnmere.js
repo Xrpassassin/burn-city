@@ -6,8 +6,8 @@ import { ChunkStream } from './chunks.js';
 const COL = [
   [0.07, 0.16, 0.22], // water
   [0.66, 0.58, 0.38], // shore
-  [0.33, 0.48, 0.20], // meadow
-  [0.18, 0.32, 0.14], // forest
+  [0.40, 0.55, 0.24], // meadow
+  [0.22, 0.38, 0.16], // forest
   [0.45, 0.42, 0.36], // hill
   [0.42, 0.33, 0.22], // road
 ];
@@ -159,15 +159,15 @@ function house(x, z, y, yaw, pal, inn) {
 
 function buildMouth(y) {
   const g = new THREE.Group();
-  const stone = new THREE.MeshStandardMaterial({ color: 0x6a6258, roughness: .88 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1 });
-  g.add(box(stone, 8, 5.5, 2.4, 0, y + 2.75, 2));
-  g.add(box(stone, 2.2, 5.5, 3.2, -4.2, y + 2.75, .4));
-  g.add(box(stone, 2.2, 5.5, 3.2, 4.2, y + 2.75, .4));
-  g.add(box(stone, 9, 1.2, 3.6, 0, y + 5.6, .6));
-  const hole = box(dark, 3.6, 3.6, .4, 0, y + 2.1, 0.7);
-  g.add(hole);
-  for (let i = 0; i < 6; i++) g.add(box(stone, 3.2 - i * .15, .28, 1.1, 0, y + .15 + i * .22, -1.1 - i * .7));
+  const stone = new THREE.MeshStandardMaterial({ color: 0x7a7468, roughness: .86 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x0c0a08, roughness: 1 });
+  // door faces north (−Z), sitting against the south scarp
+  g.add(box(stone, 5.2, 3.6, 1.6, 0, y + 1.8, 1.2));
+  g.add(box(stone, 1.5, 3.8, 2.2, -2.6, y + 1.9, .5));
+  g.add(box(stone, 1.5, 3.8, 2.2, 2.6, y + 1.9, .5));
+  g.add(box(stone, 5.8, .7, 2.2, 0, y + 3.9, .6));
+  g.add(box(dark, 2.2, 2.6, .3, 0, y + 1.5, .3));
+  for (let i = 0; i < 5; i++) g.add(box(stone, 2.6 - i * .12, .2, .9, 0, y + .1 + i * .18, -0.8 - i * .55));
   return g;
 }
 function buildShrine(x, z, y) {
@@ -259,7 +259,7 @@ function disposeObj(o) {
 export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
   const root = new THREE.Group(); root.name = 'dawnmere'; scene.add(root);
   const shared = [];
-  const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0, flatShading: false });
+  const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0, flatShading: false, emissive: 0x0c1408, emissiveIntensity: .18 });
   terrainMat.userData.shared = true; shared.push(terrainMat);
   const pineM = new THREE.MeshStandardMaterial({ color: 0x2a4a28, roughness: .9 }); pineM.userData.shared = true; shared.push(pineM);
   const oakM = new THREE.MeshStandardMaterial({ color: 0x3a5a2a, roughness: .9 }); oakM.userData.shared = true; shared.push(oakM);
@@ -312,7 +312,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
 
   const far = tier === 'low' ? 620 : tier === 'high' ? 980 : 800;
   camera.far = far; camera.near = .15; camera.updateProjectionMatrix();
-  const fogDen = tier === 'low' ? 0.0048 : tier === 'high' ? 0.0026 : 0.0034;
+  const fogDen = tier === 'low' ? 0.0035 : tier === 'high' ? 0.0024 : 0.0030;
   scene.fog = new THREE.FogExp2(0xd8b898, fogDen);
 
   const vale = {
@@ -359,9 +359,9 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6 }) {
     paintSky(sky, pal);
     scene.background = new THREE.Color(pal.horizon);
     scene.fog.color.set(pal.fog);
-    hemi.color.set(pal.zenith); hemi.groundColor.set(pal.amb); hemi.intensity = pal.hemi;
-    sun.color.set(pal.sun); sun.intensity = pal.dir;
-    amb.color.set(pal.amb); amb.intensity = pal.hemi * .3;
+    hemi.color.set(pal.zenith); hemi.groundColor.set(pal.amb); hemi.intensity = pal.hemi * 1.15 + .45;
+    sun.color.set(pal.sun); sun.intensity = pal.dir + .35;
+    amb.color.set(pal.amb); amb.intensity = pal.hemi * .45 + .28;
     const d = sunDir(vale.hour); sun.position.copy(d).multiplyScalar(180);
     const night = pal.dir < .4;
     for (const m of winMats) m.emissiveIntensity = night ? 1.1 : 0.2;

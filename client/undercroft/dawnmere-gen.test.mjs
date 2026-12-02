@@ -75,3 +75,17 @@ console.log('dawnmere-gen ok', {
   budgetLow: budge,
   budgetHigh: W.residentBudget('high'),
 });
+
+let dry = 0, wet = 0;
+for (let z = -1000; z <= 1000; z += 32) for (let x = -1000; x <= 1000; x += 32) {
+  if (W.heightAt(x, z) > W.WATER) dry++; else wet++;
+}
+const frac = dry / (dry + wet);
+assert.ok(frac > 0.78, 'vale should be mostly land, dry fraction=' + frac.toFixed(3));
+for (const p of W.POIS) {
+  if (p.id === 'mirror') continue;
+  for (const [dx, dz] of [[0, 0], [8, 0], [0, 8], [-8, 0], [0, -8]]) {
+    assert.ok(W.heightAt(p.x + dx, p.z + dz) > W.WATER + 1, p.id + ' pad should stay dry at ' + dx + ',' + dz);
+  }
+}
+console.log('land fraction', +frac.toFixed(3));

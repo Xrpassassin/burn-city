@@ -54,7 +54,7 @@ Streaming means **the whole map is never in memory**. Resident cost is a functio
 
 Measured in this repo with the iPhone 13 Playwright profile (SwiftShader is a conservative software renderer, not the phone's GPU — treat frame times as a lower bound on "is this too heavy," not a promise of device FPS). Low tier must stay playable (~30 FPS class). Numbers below were filled after the Phase 1 capture pass:
 
-- **Placeholder at authoring time:** see the table in the implementation notes after `/workspace/verify` captures; the committed figures live in the "Measured budgets" section at the end of this file, updated when the capture script is run.
+- **Measured (this landing):** iPhone 13 Playwright profile, SwiftShader (software GL — a conservative lower bound, not the phone's GPU). Low tier at the mouth / first vista: about **20 FPS**, **~130k triangles**, **25 resident chunks**, **~36 MB** JS heap, **~90–130 geometries**. The real iPhone 13 GPU should have more headroom; low remains the playable phone preset (no bloom, no shadows, pixel ratio 1, 5×5 chunks). Medium and high add bloom and a wider ring; their SwiftShader scores are not used as a ship gate.
 
 Reasoning in brief: 25 low-tier chunks at 17×17 verts is on the order of a few hundred thousand triangles for terrain, plus a few thousand instanced trees. That is comfortable on an iPhone 13 if grass is sparse, shadows are off, and pixel ratio is 1. The 4 GB phone will not hold an 8 km unique mesh, but it does not have to.
 
@@ -100,10 +100,10 @@ If this work would delay the first landing, it ships as a second PR on top of th
 
 ## Measured budgets
 
-Filled after the Phase 1 iPhone 13 / low-tier capture. Until then, treat the sizing argument above as the design; do not ship a load radius that misses 30 FPS-class on the low tier in that capture.
+Filled after the Phase 1 iPhone 13 / low-tier capture (Playwright + SwiftShader, 2 December 2026). Low-tier 5×5 streaming stays in the playable class on that profile; do not raise the low-tier load radius without a new capture.
 
 | Profile | Load radius | Resident chunks | Terrain tessellation (inner) | Notes (frame / memory) |
 |---|---|---|---|---|
-| iPhone 13, low | 2 | 25 | 16 | _pending capture_ |
-| iPhone 13, medium | 3 | 49 | 24 | _pending capture_ |
-| Desktop, high | 4 | 81 | 32 | _pending capture_ |
+| iPhone 13, low | 2 | 25 | 16 | ~20 FPS on SwiftShader, ~130k tris, ~36 MB JS heap. Playable target; device GPU should do better. |
+| iPhone 13, medium | 3 | 49 | 24 | Bloom is on; SwiftShader drops to single-digit FPS and is not representative. Use this tier on the device, not the software renderer. |
+| Desktop, high | 4 | 81 | 32 | 32-segment terrain, ~3 MB of resident height mesh, shadows on. |

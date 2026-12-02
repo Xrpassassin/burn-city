@@ -54,7 +54,7 @@ export const POIS = [
   { id: 'shrine', n: 'Wayside Shrine of the Ember', kind: 'shrine', x: 90, z: 280, r: 10, discover: 24, pad: 16, h: 14, mark: 'shrine' },
   { id: 'ashwick', n: 'Ashwick', kind: 'village', x: -180, z: -80, r: 42, discover: 70, pad: 48, h: 13.5, mark: 'town' },
   { id: 'inn', n: 'The Pale Hart', kind: 'inn', x: -200, z: -56, r: 12, discover: 22, pad: 16, h: 13.6, mark: 'inn' },
-  { id: 'camp', n: 'Hollow Ford Camp', kind: 'camp', x: 460, z: -220, r: 22, discover: 36, pad: 26, h: 14, mark: 'camp' },
+  { id: 'camp', n: 'Hollow Ford Camp', kind: 'camp', x: 460, z: -220, r: 22, discover: 36, pad: 40, h: 16, mark: 'camp' },
   { id: 'waystone', n: 'Dawnmere Waystone', kind: 'waystone', x: -420, z: -380, r: 10, discover: 26, pad: 16, h: 16, mark: 'way' },
   { id: 'mirror', n: 'Mirrorwater', kind: 'lake', x: -60, z: -540, r: 30, discover: 90, pad: 0, h: WATER + 1, mark: 'lake' },
 ];
@@ -72,30 +72,32 @@ export function chunksInRadius(cx, cz, r) {
 
 function rawHeight(x, z) {
   const nx = x / 420, nz = z / 420;
-  let h = 18 + (fbm(nx, nz, SEED, 5) - .5) * 64 + (fbm(x / 150, z / 150, SEED + 7, 3) - .5) * 16;
+  let h = 22 + (fbm(nx, nz, SEED, 5) - .5) * 34 + (fbm(x / 150, z / 150, SEED + 7, 3) - .5) * 10;
   const south = clamp((z - 380) / 420, 0, 1);
-  h += south * south * 26;
-  const bx = (x + 80) / 540, bz = (z + 140) / 640;
-  h -= Math.exp(-(bx * bx + bz * bz)) * 20;
+  h += south * south * 16;
+  const bx = (x + 80) / 720, bz = (z + 140) / 820;
+  h -= Math.exp(-(bx * bx + bz * bz)) * 7;
   const lx = (x - LAKE.x) / LAKE.rx, lz = (z - LAKE.z) / LAKE.rz, le = lx * lx + lz * lz;
-  if (le < 1.8) {
-    const bowl = le < 1 ? 2.4 : 2.4 + (le - 1) * 10;
+  if (le < 1.12) {
+    const bowl = le < 0.8 ? 2.3 : WATER + (le - 0.8) / 0.32 * 9;
     h = Math.min(h, bowl);
   }
   const rd = riverDist(x, z);
-  if (rd < 30) h = Math.min(h, WATER + .6 + (rd / 30) * 7);
-  if (rd < 12) h = Math.min(h, WATER - 1.4 + (rd / 12) * 2.2);
+  if (rd < 14) h = Math.min(h, WATER + 1.4 + (rd / 14) * 5);
+  if (rd < 6) h = Math.min(h, WATER - 1.0 + (rd / 6) * 2.2);
   const ro = roadDist(x, z);
   if (ro < 9) {
-    const pad = Math.max(WATER + 2.8, h * .55 + 8);
-    h = h + (pad - h) * (1 - ro / 9) * .9;
+    const pad = Math.max(WATER + 3.6, 12);
+    const t = 1 - ro / 9;
+    h = Math.max(h, pad) * t + h * (1 - t);
   }
   for (const p of POIS) {
     if (!p.pad) continue;
     const d = Math.hypot(x - p.x, z - p.z);
     if (d < p.pad) {
-      const t = 1 - d / p.pad;
-      h = h + (p.h - h) * t * t;
+      const t = 1 - d / p.pad, s = t * t * (3 - 2 * t);
+      h = p.h * s + h * (1 - s);
+      h = Math.max(h, WATER + 2.8);
     }
   }
   const ex = Math.max(0, Math.abs(x) - (HALF - 90)) / 90;

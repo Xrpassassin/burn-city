@@ -112,7 +112,7 @@ function startPlay(fresh) {
   if (Q.has('tut')) G.save.tutorial = { done: false, skipped: false, step: 0 };
   if (Tut.shouldGuide(G.save) && !Q.has('world')) Tut.start(G, { touch });
   else G.save.ruin.seen.tut = true;
-  if (R.questState(G.save, 'lumen') === 'none') setTimeout(() => UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'), 4000);
+  if (R.questState(G.save, 'lumen') === 'none' && !Q.has('world')) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
   if (H.pending) setTimeout(() => maybeLevelUp(true), 1200);
   R.store(store, G.save);
   if (Q.has('world') && G.save.hero) enterVale({ reveal: false });
@@ -401,14 +401,20 @@ async function enterVale({ reveal = true, hour } = {}) {
   G.vale = vale; G.drawWorldMap = Vale.drawWorldMap;
   const P = G.player;
   const dest = Q.get('poi') && DW.POIS.find(p => p.id === Q.get('poi'));
-  if (dest) { P.x = dest.x; P.z = dest.z + 10; P.yaw = Math.PI; }
+  if (dest) { P.x = dest.x; P.z = dest.z + (dest.id === 'mouth' ? -14 : 10); P.yaw = dest.id === 'mouth' ? Math.PI : Math.PI; }
   else if (!reveal && G.save.world.x != null) { P.x = G.save.world.x; P.z = G.save.world.z; P.yaw = G.save.world.yaw || 0; }
   else { P.x = DW.MOUTH.x; P.z = DW.MOUTH.z - 8; P.yaw = DW.SPAWN_YAW; }
   P.y = vale.heightAt(P.x, P.z); cam.yaw = P.yaw; cam.pitch = reveal ? .4 : .22; cam.dist = reveal ? 12 : 5.4; G.camInit = false;
   G.save.world.discovered.mouth = true;
   vale._onChunkLoad = (k, data) => {
+    const [pcx, pcz] = DW.chunkOf(P.x, P.z);
+    const ring = Math.max(Math.abs(data.cx - pcx), Math.abs(data.cz - pcz));
+    const live = G.enemies.filter(e => e.alive).length;
+    if (ring > 2) return;
+    if (ring > 1 && live >= 6 && !(data.enemies[0] && data.enemies[0].home === 'camp')) return;
     for (let i = 0; i < data.enemies.length; i++) {
       const d = data.enemies[i], key = k + ':' + i; if (G.worldSlain.has(key)) continue;
+      if (live + i >= 8 && d.home !== 'camp') break;
       const e = new Enemy(G, { k: d.k, x: d.x / MAP.TILE, z: d.z / MAP.TILE }, R.enemyStats(d.k, G.save.hero.lvl));
       e.x = d.x; e.z = d.z; e.y = d.y || vale.heightAt(d.x, d.z); e.state = 'idle'; e.chunkKey = k; e.spawnKey = key; G.enemies.push(e);
     }

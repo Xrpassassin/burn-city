@@ -1,9 +1,10 @@
-// Characters (KayKit Adventurers + Skeletons, CC0): loading, shared animation clips, weapon sockets, hit flash, and enemy AI.
+// Enemy AI and (legacy) KayKit actor helper. Humanoid foes now use the folk rig via undead.js; rat/spider use Quaternius Easy Enemy Pack.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SU from 'three/addons/utils/SkeletonUtils.js';
 import * as MAP from './ruin-map.mjs';
 import { glow, glowTex } from './world.js';
+import { makeUndead, Critter } from './undead.js';
 const MD = 'assets/models/', SCALE = .75;
 const EMBEDDED_GEAR = /^(1H_|2H_|Badge_Shield|Rectangle_Shield|Round_Shield|Spike_Shield|Spellbook|Knife|Throwable|Mug|Barbarian_Round_Shield)/;
 
@@ -49,29 +50,28 @@ export function disposeShared() { if (BLOB) { BLOB.dispose(); BLOB = null; } }
 const ATK = {
   skeleton: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .42, hit: .52, end: 1.05, reach: 2.25, arc: .75, m: 1 }, { clip: '1H_Melee_Attack_Chop', wind: .5, hit: .62, end: 1.15, reach: 2.3, arc: .55, m: 1.2 }],
   minion: [{ clip: '1H_Melee_Attack_Stab', wind: .3, hit: .4, end: .85, reach: 2, arc: .6, m: 1 }],
-  boss: [{ clip: '2H_Melee_Attack_Chop', wind: .62, hit: .78, end: 1.55, reach: 3.3, arc: .55, m: 1.15, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .5, hit: .64, end: 1.4, reach: 3.4, arc: 1.3, m: .85, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .55, hit: .78, end: 1.6, reach: 3.7, arc: 3.2, m: 1.05, n: 'spin' }],
+  draugr: [{ clip: '1H_Melee_Attack_Chop', wind: .48, hit: .6, end: 1.2, reach: 2.35, arc: .7, m: 1.15 }, { clip: '1H_Melee_Attack_Slice_Horizontal', wind: .4, hit: .52, end: 1.05, reach: 2.3, arc: .9, m: 1 }],
+  boss: [{ clip: '2H_Melee_Attack_Chop', wind: .62, hit: .78, end: 1.55, reach: 3.1, arc: .55, m: 1.15, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .5, hit: .64, end: 1.4, reach: 3.2, arc: 1.3, m: .85, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .55, hit: .78, end: 1.6, reach: 3.4, arc: 3.2, m: 1.05, n: 'spin' }],
+  spider: [{ clip: 'Attack', wind: .28, hit: .42, end: .85, reach: 1.7, arc: 1.4, m: 1 }, { clip: 'Jump', wind: .22, hit: .4, end: .9, reach: 2.1, arc: 2, m: 1.15, n: 'leap' }],
+  rat: [{ clip: 'Attack', wind: .2, hit: .32, end: .7, reach: 1.3, arc: 1.6, m: 1 }],
 };
 export class Enemy {
   constructor(G, def, st) {
     this.G = G; this.k = def.k; this.st = st; this.hp = st.hp; this.max = st.hp; this.poise = st.poise; this.x = MAP.TILE * def.x; this.z = MAP.TILE * def.z; this.y = 0; this.yaw = 0; this.vx = 0; this.vz = 0;
-    this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .9 : .45; this.aggro = false; this.guard = 0;
-    const A = G.assets, proto = def.k === 'wraith' ? 'skel_mage' : def.k === 'minion' ? 'skel_minion' : 'skel_warrior';
-    this.a = new Actor(A, proto, { scale: def.k === 'boss' ? 1.75 : def.k === 'minion' ? .9 : 1, ghost: def.k === 'wraith', tint: def.k === 'boss' ? 0xc8b8a8 : null });
-    const SG = A.skelGear;
-    if (def.k === 'skeleton') { this.a.attach(SG.skel_blade, true, { ry: Math.PI, y: .03 }); this.a.attach(SG.skel_shield, false, { y: .02, z: .12 }); }
-    if (def.k === 'minion') this.a.attach(SG.skel_blade, true, { ry: Math.PI, y: .03, s: .9 });
-    if (def.k === 'wraith') { this.a.attach(SG.skel_staff, true, { ry: Math.PI, y: .03 }); const gl = glow(0x6fd8ff, 2.6, .35); gl.position.y = 1.2; this.a.root.add(gl); this.aura = gl; }
-    if (def.k === 'boss') { this.a.attach(SG.skel_axe, true, { ry: Math.PI, y: .03, s: 1.25 }); const gl = glow(0xff4020, 5, .25); gl.position.y = 2.2; this.a.root.add(gl); this.aura = gl; for (const m of this.a.mats) if (m.emissive) { m.userData.e0 = new THREE.Color(0x200806); m.emissive.copy(m.userData.e0); } }
-    if (this.a.eyes) { this.a.eyes.material.emissive = new THREE.Color(def.k === 'wraith' ? 0x8fe0ff : def.k === 'boss' ? 0xff3010 : 0xffa040); this.a.eyes.material.emissiveIntensity = 1.6; this.a.eyes.material.userData.e0 = this.a.eyes.material.emissive.clone(); this.a.eyes.material.userData.ei0 = 1.6; this.a.eyes.material.toneMapped = false; }
+    this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .8 : def.k === 'spider' ? .55 : def.k === 'rat' ? .32 : .45; this.aggro = false; this.guard = 0;
+    if (def.k === 'spider' || def.k === 'rat') this.a = new Critter(G.critters, def.k);
+    else this.a = makeUndead(G.folk, def.k, G.arsenal);
+    if (def.k === 'wraith') { const gl = glow(0x6fd8ff, 2.6, .35); gl.position.y = 1.35; this.a.root.add(gl); this.aura = gl; }
+    if (def.k === 'boss') { const gl = glow(0xff4020, 5, .25); gl.position.y = 2.4; this.a.root.add(gl); this.aura = gl; }
     this.a.root.position.set(this.x, 0, this.z); this.yaw = Math.atan2(G.player.x - this.x, G.player.z - this.z); G.scene.add(this.a.root);
-    if (this.state === 'dormant') { if (def.k === 'boss') this.a.play('Sit_Floor_Idle' in A.clips && false ? 'Sit_Floor_Idle' : '2H_Melee_Idle'); else { const d = this.a.play('Skeletons_Awaken_Standing', { once: true }); this.a.mixer.update(.01); this.a.action('Skeletons_Awaken_Standing').paused = true; } }
-    else this.a.play(def.k === 'wraith' ? 'Idle' : 'Idle_Combat' in A.clips ? 'Idle_Combat' : 'Idle');
+    if (this.state === 'dormant') { if (def.k === 'boss') this.a.play('2H_Melee_Idle'); else { this.a.play('Skeletons_Awaken_Standing', { once: true }); this.a.mixer.update(.01); const aw = this.a.action('Skeletons_Awaken_Standing'); if (aw) aw.paused = true; } }
+    else this.a.play(def.k === 'wraith' || def.k === 'spider' || def.k === 'rat' ? 'Idle' : 'Idle_Combat');
     this.phase = 1; this.nextSummon = 6; this.nextRing = 5; this.blinkCd = 0;
   }
   dist() { const P = this.G.player; return Math.hypot(P.x - this.x, P.z - this.z); }
   faceTo(x, z, dt, rate = 8) { const want = Math.atan2(x - this.x, z - this.z); let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * rate); }
   seesPlayer() { const P = this.G.player; return MAP.los(this.G.W.grid, this.x, this.z, P.x, P.z, this.G.W.block); }
-  wake() { if (this.state !== 'dormant') return; this.aggro = true; if (this.k === 'boss') { this.state = 'taunt'; this.t = 0; this.tEnd = this.a.play('Taunt', { once: true }) * .8; this.G.onBossWake(this); return; } const a = this.a.action('Skeletons_Awaken_Standing'); a.paused = false; this.state = 'awaken'; this.t = 0; this.tEnd = a.getClip().duration * .85; this.G.sfx('bones', this); }
+  wake() { if (this.state !== 'dormant') return; this.aggro = true; if (this.k === 'boss') { this.state = 'taunt'; this.t = 0; this.tEnd = this.a.play('Taunt', { once: true }) * .8; this.G.onBossWake(this); return; } const a = this.a.action('Skeletons_Awaken_Standing'); if (a) a.paused = false; this.state = 'awaken'; this.t = 0; this.tEnd = (a && a.getClip().duration * .85) || .8; this.G.sfx('bones', this); }
   takeHit(h) {   // h: {amt, kind:'light'|'heavy'|'fire', crit, from:{x,z}, kb}
     if (!this.alive) return null; const G = this.G; if (this.state === 'dormant') this.wake(); this.aggro = true;
     let amt = h.amt * (1 - (this.st.ar || 0)); let blocked = false;
@@ -103,6 +103,8 @@ export class Enemy {
     if (this.state === 'blink') return this.doBlink(dt);
     // chase / reposition
     if (this.k === 'wraith') return this.wraithThink(dt, d);
+    if (this.k === 'archer') return this.archerThink(dt, d);
+    if (this.k === 'spider' || this.k === 'rat') return this.critterThink(dt, d, this.k);
     if (this.k === 'boss') { if (this.phase === 2) { this.nextSummon -= dt; this.nextRing -= dt; if (this.nextSummon <= 0 && G.minionCount() < 2) { this.nextSummon = 16; return this.startCast('summon'); } if (this.nextRing <= 0 && d > 2.5) { this.nextRing = 8; return this.startCast('ring'); } } }
     const reach = this.k === 'boss' ? 3 : 1.9;
     if (d < reach && this.cd <= 0) { const opts = ATK[this.k]; let pick = opts[Math.floor(Math.random() * opts.length)]; if (this.k === 'boss') pick = d < 2.6 && Math.random() < .4 ? opts[2] : opts[Math.random() < .55 ? 0 : 1]; return this.startAttack(pick); }
@@ -128,6 +130,24 @@ export class Enemy {
   doCast(dt) { const G = this.G, P = G.player; this.faceTo(P.x, P.z, dt, 5);
     if (!this.castDone && this.t >= this.castAt) { this.castDone = true; if (this.castKind === 'bolt') G.enemyBolt(this); if (this.castKind === 'summon') G.summon(this); if (this.castKind === 'ring') G.gravefire(P.x, P.z, this); }
     if (this.t >= this.castLen * .95) { this.state = 'chase'; this.cd = Math.max(this.cd, .6); } this.place(dt); }
+  archerThink(dt, d) {
+    const G = this.G, P = G.player, sees = this.seesPlayer(), rig = this.a.rig, pose = rig && rig.pose;
+    if (pose) { pose.aim = Math.max(0, (pose.aim || 0) + ((this.state === 'aim' || this.state === 'shoot') ? 1 : -1) * dt * 4); pose.nock = 1; }
+    if (this.state === 'aim') { this.faceTo(P.x, P.z, dt, 10); if (this.t > .55) { this.state = 'shoot'; this.t = 0; this.a.play('1H_Ranged_Shoot', { once: true, speed: 1.2, force: true }); } this.place(dt); return; }
+    if (this.state === 'shoot') { if (this.t > .18 && !this.shotDone) { this.shotDone = true; G.enemyArrow && G.enemyArrow(this); } if (this.t > .7) { this.state = 'chase'; this.cd = 1.6 + Math.random(); this.shotDone = false; } this.place(dt); return; }
+    if (sees && this.cd <= 0 && d < 16 && d > 3) { this.state = 'aim'; this.t = 0; this.a.play('1H_Ranged_Aiming', { fade: .12, force: true }); this.place(dt); return; }
+    if (d < 4.2) { const dx = this.x - P.x, dz = this.z - P.z, l = Math.hypot(dx, dz) || 1; this.tryMove(dx / l * this.st.spd * dt, dz / l * this.st.spd * dt); this.faceTo(P.x, P.z, dt); this.a.play(d < 3 ? 'Running_A' : 'Walking_A'); }
+    else if (d > 12 || !sees) { this.moveToward(P.x, P.z, dt, this.st.spd); this.a.play(d > 8 ? 'Running_A' : 'Walking_A'); }
+    else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle_Combat') this.a.play('Idle_Combat'); }
+    this.place(dt);
+  }
+  critterThink(dt, d, kind) {
+    const G = this.G, P = G.player, reach = kind === 'spider' ? 1.8 : 1.2;
+    if (d < reach && this.cd <= 0) return this.startAttack(ATK[kind][Math.random() < .4 && ATK[kind][1] ? 1 : 0]);
+    if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 5 ? 1.15 : 1)); const run = kind === 'rat' ? 'Running_A' : 'Walking_A'; if (this.a.curName !== run && this.a.curName !== 'Walking_A') this.a.play(d > 4 ? run : 'Walking_A'); }
+    else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle') this.a.play('Idle'); }
+    this.place(dt);
+  }
   startBlink() { this.state = 'blink'; this.t = 0; this.blinked = false; this.G.sfx('blink', this); }
   doBlink(dt) { const G = this.G, P = G.player, f = this.t < .35 ? 1 - this.t / .35 : Math.min(1, (this.t - .35) / .35); for (const m of this.a.mats) m.opacity = .62 * f;
     if (!this.blinked && this.t >= .35) { this.blinked = true; for (let k = 0; k < 24; k++) { const a = Math.random() * 6.28, r = 5 + Math.random() * 3, x = P.x + Math.sin(a) * r, z = P.z + Math.cos(a) * r, [tx, tz] = MAP.tileOf(x, z); if (MAP.passable(G.W.grid, tx, tz, G.W.block) && MAP.los(G.W.grid, x, z, P.x, P.z, G.W.block) && MAP.roomAt(G.W.grid, x, z) === MAP.roomAt(G.W.grid, this.x, this.z)) { this.x = x; this.z = z; break; } } }
@@ -141,3 +161,4 @@ export class Enemy {
   place(dt) { const G = this.G; [this.x, this.z] = MAP.collide(G.W.grid, this.x, this.z, this.r, G.W.block); if (this.k === 'wraith') this.y = .35 + Math.sin(this.t * 2 + this.x) * .12; this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; }
   dispose() { this.G.scene.remove(this.a.root); this.a.dispose(); }
 }
+

@@ -45,6 +45,8 @@ assert.equal(odd.hero.lvl, R.MAX_LVL); assert.equal(odd.hero.gold, 0); assert.eq
 // combat helpers
 assert.equal(R.incoming(A, 20, { perfect: true }).amt, 0); assert.ok(R.incoming(A, 20, { blocking: true }).amt < R.incoming(A, 20).amt);
 assert.ok(R.enemyStats('skeleton', 5).hp > R.enemyStats('skeleton', 1).hp);
+  for (const k of ['archer', 'draugr', 'spider', 'rat']) { assert.ok(R.ENEMY[k] && R.ENEMY[k].hp > 0, k + ' stats'); assert.ok(R.enemyStats(k, 5).hp >= R.enemyStats(k, 1).hp, k + ' scales'); }
+  assert.ok(R.ENEMY.draugr.hp > R.ENEMY.skeleton.hp); assert.ok(R.ENEMY.rat.hp < R.ENEMY.spider.hp);
 // nothing here may touch payments or XRP
 assert.ok(!/xrp|payout|wallet|treasury/i.test(JSON.stringify([R.ITEMS, R.QUESTS, R.CHESTS])));
 

@@ -35,6 +35,9 @@ const CLIP = {
   Dodge_Forward: ['Roll', 2.2], Dodge_Backward: ['Roll', 2.2], Dodge_Left: ['Roll', 2.2], Dodge_Right: ['Roll', 2.2],
   Spellcast_Shoot: ['Spell_Simple_Shoot', .8], Spellcast_Raise: ['Spell_Simple_Enter', .8], Spellcast_Long: ['OverhandThrow', 1],
   Interact: ['Interact', 1.9], PickUp: ['Chest_Open', 1.2], Use_Item: ['Consume', 1.1], Cheer: ['Yes', 1], Preview: ['Idle_Loop', 1],
+  Idle_Combat: ['Sword_Idle', 1], '2H_Melee_Attack_Slice': ['Sword_Regular_B', .55], '2H_Melee_Attack_Spin': ['TreeChopping_Loop', .9],
+  Taunt: ['Yes', .85], Skeletons_Awaken_Standing: ['Spell_Simple_Enter', .7], Skeletons_Awaken_Floor: ['Spell_Simple_Enter', .7],
+  Spellcast_Summon: ['Spell_Simple_Enter', .8], '1H_Ranged_Aiming': ['Pistol_Aim_Neutral', 1], '1H_Ranged_Shoot': ['Pistol_Shoot', 1.2],
 };
 
 let CACHE = {};

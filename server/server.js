@@ -58,7 +58,7 @@ const npcRuntime = Promise.all([import('./npc-world.mjs'), import('./npc-http.mj
   setInterval(()=>{try{npcWorld.sweep();}catch(e){console.error('[npc-world] cleanup failed',e.message);}},60000).unref();
   return http.createNpcHttp({world:npcWorld,enabled:()=>process.env.NPC_SHARED_MEMORY!=='0',feedbackToken:()=>process.env.NPC_FEEDBACK_READ_TOKEN||''});
 }).catch(e=>{console.error('[npc-world] unavailable',e.message);return null;});
-// Talk to NPCs (/api/npcs/chat): NPC_CHAT_PROVIDER gemini (default, GEMINI_API_KEY) | anthropic | off; AION-memory replies otherwise; NPC_CHAT=0 kill switch.
+// Talk to NPCs (/api/npcs/chat): NPC_CHAT_PROVIDER gemini (default, GEMINI_API_KEY or GeminiAPI) | anthropic | off; AION-memory replies otherwise; NPC_CHAT=0 kill switch.
 const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
   const chat=m.createNpcChat({filename:path.join(C.DATA_DIR,'npc-world.db'),world:npcWorld,sharedEnabled:()=>process.env.NPC_SHARED_MEMORY!=='0'});
   setInterval(()=>{try{chat.sweep();}catch(e){console.error('[npc-chat] cleanup failed',e.message);}},10*60000).unref();

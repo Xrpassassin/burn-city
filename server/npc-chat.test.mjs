@@ -177,6 +177,18 @@ function rig({ env = {}, provider = 'anthropic', reply = 'Hey there, stranger. T
   assert.equal((await off.chat.chat({ npcId: 'maya', text: 'hi', guest: 'guest-gem00007', ip: '1' })).body.reason, 'ai_off'); assert.equal(off.calls.length, 0);
   const nok = rig({ provider: 'gemini', env: { GEMINI_API_KEY: '' } });
   assert.equal((await nok.chat.chat({ npcId: 'maya', text: 'hi', guest: 'guest-gem00008', ip: '1' })).body.reason, 'no_key');
+  // Fly secret saved as `GeminiAPI`: read as a fallback name; GEMINI_API_KEY still wins when both are set
+  const alt = rig({ provider: 'gemini', env: { GEMINI_API_KEY: '', GeminiAPI: '  ' + GKEY + '  ' } });
+  const ao = await alt.chat.chat({ npcId: 'maya', text: 'hi', guest: 'guest-gem00009', ip: '15.0.0.1' });
+  assert.equal(ao.body.ai, true); assert.equal(ao.body.provider, 'gemini'); assert.equal(alt.calls.length, 1);
+  assert.equal(alt.calls[0].init.headers['x-goog-api-key'], GKEY, 'GeminiAPI value (trimmed) goes in the header');
+  assert.ok(!JSON.stringify(ao.body).includes(GKEY), 'fallback key never in the response');
+  const GKEY2 = 'AIzaALT0' + 'z'.repeat(31);
+  const both = rig({ provider: 'gemini', env: { GeminiAPI: GKEY2 } });
+  await both.chat.chat({ npcId: 'maya', text: 'hi', guest: 'guest-gem00010', ip: '15.0.0.2' });
+  assert.equal(both.calls[0].init.headers['x-goog-api-key'], GKEY, 'GEMINI_API_KEY takes precedence over GeminiAPI');
+  const short = rig({ provider: 'gemini', env: { GEMINI_API_KEY: '', GeminiAPI: 'short' } });
+  assert.equal((await short.chat.chat({ npcId: 'maya', text: 'hi', guest: 'guest-gem00011', ip: '15.0.0.3' })).body.reason, 'no_key');
   // default daily cap is conservative
   assert.equal(CHAT_LIMITS.dailyCap, 900); assert.equal(CHAT_LIMITS.globalPerMin, 12);
 }

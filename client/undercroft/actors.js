@@ -57,7 +57,7 @@ export class Enemy {
     if (this.state === 'dormant') { if (this.k === 'boss') { if (G.inArena) this.wake(); } else if (d < 6.5 && this.seesPlayer()) this.wake(); this.place(dt); return; }
     if (this.state === 'awaken' || this.state === 'taunt') { this.faceTo(P.x, P.z, dt, 3); if (this.t > this.tEnd) { this.state = 'chase'; this.cd = .6; } this.place(dt); return; }
     if (this.state === 'stagger' || this.state === 'guardhit') { if (this.t > this.tEnd) { this.state = 'chase'; this.cd = Math.max(this.cd, .35); } this.place(dt); return; }
-    if (this.state === 'idle') { if (d < 13 && (this.seesPlayer() || d < 4)) { this.state = 'chase'; this.aggro = true; G.sfx('alert', this); } else if (this.a.curName !== 'Idle') this.a.play(this.k === 'wraith' ? 'Idle' : 'Idle'); this.place(dt); return; }
+    if (this.state === 'idle') { if (d < 13 && (this.seesPlayer() || d < 4)) { this.state = 'chase'; this.aggro = true; G.sfx('alert', this); } else if (this.patrolTo && Math.hypot(this.patrolTo[0] - this.x, this.patrolTo[1] - this.z) > 2.5) { this.moveToward(this.patrolTo[0], this.patrolTo[1], dt, this.st.spd * .42); if (this.a.curName !== 'Walking_A') this.a.play('Walking_A'); } else if (this.a.curName !== 'Idle') this.a.play(this.k === 'wraith' ? 'Idle' : 'Idle'); this.place(dt); return; }
     if (!P.alive) { if (this.state !== 'idle') { this.state = 'idle'; this.atk = null; this.a.play('Idle'); } this.place(dt); return; }
     this.cd -= dt;
     if (this.state === 'attack') return this.doAttack(dt);

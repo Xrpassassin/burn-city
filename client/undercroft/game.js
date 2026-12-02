@@ -23,6 +23,9 @@ import { createWeather } from './weather.js';
 import * as Life from './ashwick-life.mjs';
 import * as AQ from './ashwick-quests.mjs';
 import * as IL from './ithren-lore.mjs';
+import * as VL from './vale-life.mjs';
+import { createWildlife, loadWildlife } from './wildlife.js';
+import { loadWildThreats } from './undead.js';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -319,8 +322,9 @@ G.onEnemyDeath = e => {
   const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1;
   if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
-  { const items = []; if (Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
-    if (items.length) { if (e.k === 'boss') { for (const [id, q] of items) R.addItem(H, id, q); } else { spawnDrop(e, items); const best = items.find(([id]) => ['weapon', 'shield'].includes(R.ITEMS[id].t)); UI.msg(`${e.st.n} dropped ${best ? R.ITEMS[best[0]].n : 'something'}.`, best ? 'g' : ''); } } }
+  { const items = []; if (e.st.undead && Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
+    let gold = 0; if (G.realm === 'world') { const ring = e.ring != null ? e.ring : VL.ringAt(e.x, e.z), L = VL.rollLoot({ ring, ITEMS: R.ITEMS, bonus: e.elite ? (e.elite.named ? .45 : .25) : 0, gear: e.elite ? 1 : .12 }); if (e.elite || Math.random() < .55) { gold = L.gold; items.push(...L.items); } if (e.camp) G.onCampKill && G.onCampKill(e); }
+    if (items.length || gold) { if (e.k === 'boss') { for (const [id, q] of items) R.addItem(H, id, q); } else { spawnDrop(e, items, gold); const best = items.find(([id]) => ['weapon', 'shield'].includes(R.ITEMS[id].t)); UI.msg(`${e.st.n} dropped ${best ? R.ITEMS[best[0]].n : 'something'}.`, best ? 'g' : ''); } } }
   if (e.k === 'boss') { R.questEvent(G.save, { type: 'boss' }); G.boss = null; setBossDoor(G.W, false); freeHeart(G.W); G.W.chests.throne.obj.visible = true; UI.banner('The Hollow King falls', 'The Heartstone burns bright again'); sfx('quest'); for (const m of G.enemies) if (m.k === 'minion' && m.alive) m.die(); setTimeout(() => UI.msg('Take the Heartstone from the altar.', 'b'), 2500); }
   persist();
 };
@@ -364,6 +368,9 @@ function stepSound() {
 // Ashwick schedules, weather, and the soundscape: one place so the loop stays readable.
 function updateAtmosphere(dt) {
   const P = G.player, V = G.vale, hour = V.hour;
+  updateSpawner(dt);
+  if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
+  for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
   if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0 });
   for (const L of G.folkLife || []) {
     const at = Life.scheduleAt(L.f, hour), dx = at.x - L.x, dz = at.z - L.z, d = Math.hypot(dx, dz);
@@ -395,6 +402,7 @@ function interact(it) {
   if (it.kind === 'inn' || it.kind === 'villager') { talkTo(it.kind === 'inn' ? 'odran' : it.id, it.kind === 'inn'); return; }
   if (it.kind === 'drop') { takeDrop(it.d); return; }
   if (it.kind === 'book') { readBook(it.id); return; }
+  if (it.kind === 'cache') { openCache(it); return; }
   if (it.kind === 'container') { const L = IL.openContainer(G.save, it.id); if (!L) return; sfx('chest', it); if (it.lid) { if (it.lid.geometry) it.lid.visible = false; else G.lids.push({ o: it.lid, k: 0 }); } document.exitPointerLock && document.exitPointerLock(); G.save.hero.gold += L.gold; for (const [id, q] of L.items) R.addItem(G.save.hero, id, q); if (L.gold) sfx('coins', it); UI.loot(IL.PLACES.find(p => p.id === it.id).n, L, () => { UI.msg(`Took ${L.gold ? L.gold + ' gold' : ''}${L.gold && L.items.length ? ' and ' : ''}${L.items.map(([i, q]) => R.ITEMS[i].n + (q > 1 ? ' ×' + q : '')).join(', ')}.`); persist(); }); persist(); return; }
   if (it.kind === 'petal') { G.vale && G.petals && G.petals[it.i] && (G.petals[it.i].visible = false); for (const m of AQ.event(G.save, { type: 'petal', i: it.i })) UI.msg(m, 'b'); sfx('quest'); persist(); return; }
   if (it.kind === 'waystone') {
@@ -475,15 +483,17 @@ const chipGeo = new THREE.BoxGeometry(.06, .035, .1), chipMat = new THREE.MeshLa
 function groundAt(x, z, base = 0) { return G.realm === 'world' && G.vale ? G.vale.heightAt(x, z) : base; }
 function chips(x, y, z, n, base) { if (G.tier === 'low') n = Math.min(n, 3); G.chips = G.chips || []; for (let i = 0; i < n; i++) { const m = new THREE.Mesh(chipGeo, chipMat); m.position.set(x, y, z); m.rotation.set(Math.random() * 6, Math.random() * 6, 0); scene.add(m); G.chips.push({ m, vx: (Math.random() - .5) * 4, vy: 1.5 + Math.random() * 2.5, vz: (Math.random() - .5) * 4, t: 0, base, spin: (Math.random() - .5) * 18 }); } while (G.chips.length > 40) { const c = G.chips.shift(); scene.remove(c.m); } }
 const dropMat = new THREE.MeshLambertMaterial({ color: 0x6a4a2a }), dropGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .35, depthWrite: false });
-function spawnDrop(e, items) {
+const glowMats = VL.RARITY.map(r => new THREE.MeshBasicMaterial({ color: r.col, transparent: true, opacity: .35, depthWrite: false })), beamGeo = new THREE.CylinderGeometry(.06, .18, 7, 8, 1, true); beamGeo.translate(0, 3.5, 0);
+function spawnDrop(e, items, gold = 0, rarity = null) {
+  const rar = rarity != null ? rarity : VL.rarityOf(items, R.ITEMS);
   const g = new THREE.Group(), bag = new THREE.Mesh(new THREE.SphereGeometry(.2, 8, 6), dropMat); bag.scale.set(1, .8, 1); bag.position.y = .16; g.add(bag);
   const tie = new THREE.Mesh(new THREE.CylinderGeometry(.05, .09, .12, 6), dropMat); tie.position.y = .36; g.add(tie);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(.42, 10, 8), dropGlowMat); glow.position.y = .2; g.add(glow);
-  const base = e.y || 0, d = { g, glow, items, x: e.x, y: base + 1.1, z: e.z, base, ...IL.dropArc(Math.random()) }; g.position.set(d.x, d.y, d.z); scene.add(g);
-  d.it = { kind: 'drop', d, x: d.x, z: d.z, r: 2, verb: 'Take', label: items.length > 1 ? 'dropped bundle' : R.ITEMS[items[0][0]].n, when: () => d.rest };
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(.42 + rar * .06, 10, 8), glowMats[rar].clone()); glow.position.y = .2; g.add(glow); if (rar >= 2) { const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: VL.RARITY[rar].col, transparent: true, opacity: .28, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); g.add(beam); }
+  const base = e.y || 0, d = { g, glow, items, gold, rar, x: e.x, y: base + 1.1, z: e.z, base, ...IL.dropArc(Math.random()) }; g.position.set(d.x, d.y, d.z); scene.add(g);
+  d.it = { kind: 'drop', d, x: d.x, z: d.z, r: 2, verb: 'Take', label: (rar ? VL.RARITY[rar].n.toLowerCase() + ' ' : '') + (items.length > 1 || gold ? 'loot' : R.ITEMS[items[0][0]].n), when: () => d.rest };
   const list = G.realm === 'world' && G.vale ? G.vale.interact : G.W.interact; list.push(d.it); d.list = list; (G.drops = G.drops || []).push(d);
 }
-function takeDrop(d) { const H = G.save.hero; for (const [id, q] of d.items) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`Took ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
+function takeDrop(d) { const H = G.save.hero; if (d.gold) { H.gold += d.gold; UI.msg(`+${d.gold} gold`, 'g'); } for (const [id, q] of d.items) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`Took ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
 function clearDrops() { for (const d of G.drops || []) scene.remove(d.g); G.drops = []; for (const c of G.chips || []) scene.remove(c.m); G.chips = []; }
 function updateLoot(dt) {
   for (const d of G.drops || []) { if (!d.rest) { IL.stepDrop(d, dt, groundAt(d.x, d.z, d.base)); d.it.x = d.x; d.it.z = d.z; } d.g.position.set(d.x, d.y, d.z); d.glow.material.opacity = .22 + Math.sin(G.t * 4 + d.x) * .12; }
@@ -506,6 +516,62 @@ function buildLorePlaces() {
     if (p.kind === 'book') G.vale.interact.push({ kind: 'book', id: p.id, x: p.x, z: p.z, r: 2.2, verb: 'Read', label: IL.BOOKS[p.id].n });
     else { const it = { kind: 'container', id: p.id, lid, x: p.x, z: p.z, r: 2.2, verb: 'Open', label: p.n.toLowerCase(), when: () => !IL.isOpened(G.save, p.id) }; G.vale.interact.push(it); if (lid && IL.isOpened(G.save, p.id)) lid.rotation.x = p.kind === 'sack' ? 0 : -1.25; if (p.kind === 'sack' && IL.isOpened(G.save, p.id)) lid.visible = false; }
   }
+}
+// ---------- MSBC-17: the vale alive. CC0 nature + wildlife, camps / patrols / grottos with ring difficulty, elites, caches
+let NATURE = null; const loadNature = () => NATURE || (NATURE = import('three/addons/loaders/GLTFLoader.js').then(m => new m.GLTFLoader().loadAsync('assets/models/dawnmere/dawnmere_nature.glb')).catch(e => { console.warn('nature kit', e); return null; }));
+function nearPlayers() { try { let n = 1; const P = G.player; for (const r of IthrenNet.peers.values()) { const a = r.actor && r.actor.root; if (!a || Math.hypot(a.position.x - P.x, a.position.z - P.z) < 120) n++; } return n; } catch (e) { return 1; } }
+function spawnVale(k, x, z, ring, extra = {}) {
+  const elite = extra.noElite ? null : VL.rollElite(k, ring), st = VL.scaleStats(R.enemyStats(k, G.save.hero.lvl + VL.RINGS[ring].lvl), ring, elite);
+  const e = new Enemy(G, { k, x: x / MAP.TILE, z: z / MAP.TILE }, st); e.x = x; e.z = z; e.y = G.vale.heightAt(x, z); e.state = 'idle'; e.ring = ring; e.elite = elite; Object.assign(e, extra);
+  if (elite) { e.a.root.scale.multiplyScalar(elite.scale); const ring2 = new THREE.Mesh(new THREE.RingGeometry(.7, .85, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: elite.named ? 0xffb830 : 0xd04040, transparent: true, opacity: .7, depthWrite: false })); ring2.position.y = .05; e.a.root.add(ring2); }
+  G.enemies.push(e); return e;
+}
+G.valeSpawns = () => [...VL.CAMPS.map(c => ({ ...c, type: 'camp' })), ...VL.GROTTOS.map(g => ({ ...g, g: g.guard, type: 'grotto' })), ...VL.PATROLS.map(p => ({ ...p, x: p.path[0][0], z: p.path[0][1], type: 'patrol' }))];
+function patrolPos(p, t) { const pts = p.path, segs = pts.map((a, i) => { const b = pts[(i + 1) % pts.length]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }), tot = segs.reduce((a, b) => a + b, 0); let d = (t * 1.3) % tot; for (let i = 0; i < pts.length; i++) { if (d <= segs[i]) { const a = pts[i], b = pts[(i + 1) % pts.length], k = d / segs[i]; return { x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k, next: b }; } d -= segs[i]; } return { x: pts[0][0], z: pts[0][1], next: pts[1] }; }
+function updateSpawner(dt) {
+  if (!G.vale || G.realm !== 'world') return; G.spawnT = (G.spawnT || 0) - dt; const P = G.player, now = performance.now() / 1000;
+  G.spawnState = G.spawnState || {};
+  for (const e of G.enemies) if (e.patrol && e.alive && !e.aggro) { const pp = patrolPos(e.patrol, now + e.patrolOff); e.patrolTo = [pp.x + e.offX, pp.z + e.offZ]; }
+  if (G.spawnT > 0) return; G.spawnT = 1;
+  const ring = VL.ringAt(P.x, P.z); if (G.lastRing != null && ring !== G.lastRing) UI.msg(ring > G.lastRing ? `Entering ${VL.RINGS[ring].n}. The wilds grow dangerous.` : `Back in ${VL.RINGS[ring].n}.`, ring > G.lastRing ? 'b' : ''); G.lastRing = ring;
+  const players = nearPlayers(); G.crowd = players;
+  for (const S of G.valeSpawns()) {
+    const st = G.spawnState[S.id] || (G.spawnState[S.id] = { live: [], cleared: null }); const pos = S.type === 'patrol' ? patrolPos(S, now) : S, d = Math.hypot(pos.x - P.x, pos.z - P.z);
+    st.live = st.live.filter(e => G.enemies.includes(e));
+    if (st.live.length && d > 230 && !st.live.some(e => e.aggro)) { for (const e of st.live) { e.dispose(); G.enemies.splice(G.enemies.indexOf(e), 1); } st.live = []; continue; }
+    if (st.live.length || d > 150) continue;
+    if (st.cleared != null && now - st.cleared < VL.RESPAWN_S) continue;
+    if (G.enemies.filter(e => e.alive).length > 26) continue;
+    const kinds = VL.groupKinds(S.g, players); st.cleared = null; st.kills = 0;
+    kinds.forEach((k, i) => { const a = i / kinds.length * 6.28, r = S.type === 'patrol' ? 2.5 : 4 + (i % 2) * 3, ox = Math.cos(a) * r, oz = Math.sin(a) * r;
+      const e = spawnVale(k, pos.x + ox, pos.z + oz, S.ring, { camp: S.id, home: 'vale' }); if (S.type === 'patrol') { e.patrol = S; e.patrolOff = 0; e.offX = ox; e.offZ = oz; } st.live.push(e); });
+  }
+}
+G.onCampKill = e => { const st = G.spawnState && G.spawnState[e.camp]; if (!st) return; if (!st.live.some(m => m !== e && m.alive)) { st.cleared = performance.now() / 1000; const S = G.valeSpawns().find(x => x.id === e.camp); if (S && S.type !== 'patrol') { UI.banner(S.n, 'Cleared · they will return in a few minutes'); sfx('quest'); } } };
+// hidden caches + grottos: chests from the KayKit dungeon props (CC0), rocks from the nature kit
+function buildCaches() {
+  const props = {}; for (const c of (G.extra && G.extra[0] ? G.extra[0].scene.children : [])) props[c.name] = c;
+  const cl = n => props[n] ? props[n].clone() : new THREE.Mesh(new THREE.BoxGeometry(.8, .5, .5), new THREE.MeshLambertMaterial({ color: 0x6a4a2a }));
+  G.cacheFx = [];
+  const add = (C, gold) => {
+    const y = G.vale.heightAt(C.x, C.z), chest = cl(gold ? 'chest_gold' : 'chest'); chest.position.set(C.x, y, C.z); chest.rotation.y = (C.x * 7 + C.z) % 6.28; chest.scale.setScalar(gold ? 1.1 : .8); G.vale.root.add(chest);
+    if (C.kind === 'cairn') for (let i = 0; i < 5; i++) G.vale.prop('rock_a', C.x + Math.cos(i * 1.3) * 1.6, C.z + Math.sin(i * 1.3) * 1.6, { s: .6 + (i % 3) * .2, yaw: i });
+    if (C.kind === 'stump') G.vale.prop('bush', C.x + 1.2, C.z + .8, { s: 1.3 });
+    const sp = new THREE.Mesh(new THREE.SphereGeometry(.12, 6, 4), new THREE.MeshBasicMaterial({ color: gold ? 0xffd27a : 0xbfe6ff, transparent: true, opacity: 0, depthWrite: false })); sp.position.set(C.x, y + .9, C.z); G.vale.root.add(sp); G.cacheFx.push({ sp, C });
+    G.vale.interact.push({ kind: 'cache', id: C.id, x: C.x, z: C.z, r: 2.2, verb: gold ? 'Open' : 'Search', label: gold ? C.n + ' hoard' : 'a hidden cache', ring: C.ring, gold, when: () => !IL.isOpened(G.save, C.id) });
+  };
+  for (const C of VL.CACHES) add(C, false);
+  for (const Gr of VL.GROTTOS) {
+    for (let i = 0; i < 9; i++) { const a = i / 9 * 5.2 + .4; G.vale.prop('rock_l', Gr.x + Math.cos(a) * 7, Gr.z + Math.sin(a) * 7, { s: 1.6 + (i % 3) * .5, yaw: a * 2 }); }
+    for (let i = 0; i < 3; i++) { const cr = G.extra[1] && G.extra[1].scene.clone(); if (cr) { cr.position.set(Gr.x + Math.cos(i * 2) * 3.5, G.vale.heightAt(Gr.x, Gr.z), Gr.z + Math.sin(i * 2) * 3.5); cr.scale.setScalar(.8); G.vale.root.add(cr); } }
+    add({ ...Gr, kind: 'grotto' }, true);
+  }
+}
+function openCache(it) {
+  if (IL.isOpened(G.save, it.id)) return; G.save.world.opened = G.save.world.opened || {}; G.save.world.opened[it.id] = true;
+  const L = VL.rollLoot({ ring: it.ring || 0, ITEMS: R.ITEMS, bonus: it.gold ? .4 : .12, gear: it.gold ? 1 : .55 }); if (it.gold) { L.gold += 40 + it.ring * 30; L.items.push(['potion_hp_greater', 2]); }
+  G.save.hero.gold += L.gold; for (const [id, q] of L.items) R.addItem(G.save.hero, id, q); sfx('chest', it); sfx('coins', it); document.exitPointerLock && document.exitPointerLock();
+  UI.loot((L.rarity ? VL.RARITY[L.rarity].n + ' · ' : '') + (it.gold ? it.label : 'Hidden cache'), L, () => persist()); persist();
 }
 function readBook(id) {
   const b = IL.read(G.save, id); if (!b) return; document.exitPointerLock && document.exitPointerLock(); sfx('click');
@@ -543,7 +609,8 @@ async function enterVale({ reveal = true, hour } = {}) {
   G.W = { interact: [], chests: {}, grid: null, arena: { x: 0, z: 0, r: 0 }, block: null };
   SFX.ambience(false); SFX.setReverb(0); fill.intensity = 0; G.realm = 'world'; G.tut = null; UI.tutorial(null);
   const hr = hour != null && Number.isFinite(+hour) ? +hour : (Number.isFinite(+Q.get('hour')) ? +Q.get('hour') : (reveal ? 6.55 : (G.save.world.hour || 6.6)));
-  const vale = Vale.createVale({ scene, renderer, camera, tier: G.tier, hour: hr });
+  const [natG, wildPack] = await Promise.all([loadNature(), loadWildlife(), loadWildThreats(G.critters).catch(e => console.warn('wild threats', e))]);
+  const vale = Vale.createVale({ scene, renderer, camera, tier: G.tier, hour: hr, nature: natG });
   G.vale = vale; G.drawWorldMap = Vale.drawWorldMap;
   const P = G.player;
   const dest = Q.get('poi') && DW.POIS.find(p => p.id === Q.get('poi'));
@@ -578,7 +645,8 @@ async function enterVale({ reveal = true, hour } = {}) {
   }
   const town = DW.POIS.find(p => p.id === 'ashwick'), innP = DW.POIS.find(p => p.id === 'inn'), campP = DW.POIS.find(p => p.id === 'camp');
   const torches = [[-12, 12], [14, 12], [14, -14], [-12, -14], [0, 22]].map(([dx, dz]) => ({ x: town.x + dx, z: town.z + dz })).concat([{ x: innP.x + 5, z: innP.z + 5 }, { x: campP.x + 6, z: campP.z + 4 }]);
-  G.petals = null; syncPetals(); buildLorePlaces();
+  G.petals = null; syncPetals(); buildLorePlaces(); try { buildCaches(); } catch (e) { console.warn('caches', e); }
+  G.wild = wildPack ? createWildlife({ scene, tier: G.tier, pack: wildPack }) : null; G.spawnState = {}; G.lastRing = null;
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
   if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
   persist();
@@ -776,7 +844,7 @@ function teardown() {
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
   if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
-  if (G.vale) { G.vale.dispose(); G.vale = null; }
+  if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.vale) { G.vale.dispose(); G.vale = null; }
   if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
   texCache.forEach(p => p.then(t => t.dispose())); if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); bloom.dispose && bloom.dispose(); }

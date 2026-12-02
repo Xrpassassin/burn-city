@@ -2,10 +2,14 @@
 // physical drop helpers. Pure data + functions (Node-testable). All writing is original.
 // State: save.world.opened[id] (containers) and save.lore[id] (books read). Local save only.
 import { POIS } from './dawnmere-gen.mjs';
+import { GROTTOS } from './vale-life.mjs';
 const P = id => POIS.find(p => p.id === id);
 const at = (id, dx, dz) => ({ x: P(id).x + dx, z: P(id).z + dz });
 
 export const BOOKS = {
+  mossback: { n: 'Scratched on the Mossback stones', kind: 'note', where: 'Mossback Grotto', pages: ['The spiders came after the lumen-miners left. They like the warmth the stones still keep.', 'Under it, smaller: \u201cWe hid the payroll in the dry corner. Whoever finds it, drink to the Mossback crew.\u201d'] },
+  barrow: { n: 'Barrow-Thane\u2019s Tablet', kind: 'note', where: 'Hollow Barrow', pages: ['HERE LIES ULF, THANE OF THE EAST FORD, WHO HELD THE BRIDGE NINE DAYS AGAINST THE SEA-RAIDERS.', 'A newer scrawl: \u201cHe did not stay lying. When the Heartstone dimmed, the barrow doors opened from the inside.\u201d'] },
+  foxglove: { n: 'A Hunter\u2019s Tally', kind: 'note', where: 'Foxglove Hollow', pages: ['Seven wolves this winter, two of them as big as ponies. Greyjaw is the worst. He does not hunt alone, and he does not forget a face.', 'Left my good bow in the hollow when the pack came. If you find it, it\u2019s yours. I\u2019m done with the marches.'] },
   lumenwrights: { n: 'The Lumenwrights of Vael Ithren', kind: 'book', where: 'The Pale Hart', pages: [
     'Before the Hollow King, Vael Ithren was a city of lamps. Its lumenwrights grew light in stone the way farmers grow barley: slowly, by patience and by song.',
     'Every hall had its lumen, and every lumen had a keeper who knew its name. The greatest of them, the Heartstone, hung above the throne and lit the whole Undercroft.',
@@ -36,6 +40,7 @@ export const PLACES = [
   { id: 'prayer', kind: 'book', ...at('shrine', -4, 4) },
   { id: 'stair', kind: 'book', ...at('mouth', 6, -10) },
   { id: 'waystone', kind: 'book', ...at('waystone', 5, 4) },
+  ...GROTTOS.map(g => ({ id: { g0: 'mossback', g1: 'barrow', g2: 'foxglove' }[g.id], kind: 'book', x: g.x + 3, z: g.z - 3 })),
   { id: 'forge_crate', kind: 'crate', n: 'Forge crate', ...at('ashwick', 13, -15) },
   { id: 'mill_sack', kind: 'sack', n: 'Flour sack', ...at('ashwick', -11, -5) },
   { id: 'inn_barrel', kind: 'barrel', n: 'Ale barrel', ...at('inn', 6, 3) },

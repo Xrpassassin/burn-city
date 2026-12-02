@@ -15,9 +15,17 @@ import { planetApproachPoint, PLANET } from './memes-planet-core.mjs';
 import { advanceFreeFlight, flightCourse, flightDirection, flightState, reachedDestination } from '../space/free-flight.mjs';
 import { installPilot } from './city-space-pilot.mjs';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
+import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
+  nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld } from './space-roam-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
+// Open space above the atmosphere (client/js/space-roam.mjs, loaded only once a pilot boards CB1). ?roam=0 keeps the old City-sky ceiling.
+const roamEnabled = Q.get('roam') !== '0';
+const SPACE_LAYER = 5;
+const SPACE_WAYPOINTS = [{ id: 'memes-planet', label: 'Meme Planet' }, { id: 'iss', label: 'ISS' }, { id: 'moon', label: 'Moon' },
+  { id: 'belt', label: 'Asteroid belt' }, { id: 'earth', label: 'BURN City (Earth)' }];
+const spaceLayer = o => o.traverse(x => x.layers.enable(SPACE_LAYER));
 const PLANET_TRAVEL_S = 10;
 const PILOT_LIFT_S = 3.5;
 const PLANET_DESTINATION = { ...PLANET, id: 'memes-planet', label: 'Meme Planet', route: '../memes-planet/' };
@@ -226,7 +234,7 @@ function init() {
     const hi = level === 'near' && !c.MOBILE && c.TIER !== 'low';
     load(level === 'near' ? 'cb1.gltf' : 'cb1-lod.gltf', hi, true).then(m => {
       m.scale.setScalar(SHIP_SCALE); const b = new THREE.Box3().setFromObject(m); if (b.isEmpty()) return;
-      shipBottom = -b.min.y / SHIP_SCALE; engine.position.set(0, (b.min.y + b.max.y) / 2, b.max.z * .97); beacon.position.set(0, b.max.y + .4, 0); engine.visible = beacon.visible = true; shipViews[level] = m; ship.add(m); if (!fs) ship.position.copy(parkPos());
+      shipBottom = -b.min.y / SHIP_SCALE; engine.position.set(0, (b.min.y + b.max.y) / 2, b.max.z * .97); beacon.position.set(0, b.max.y + .4, 0); engine.visible = beacon.visible = true; shipViews[level] = m; ship.add(m); spaceLayer(ship); if (!fs) ship.position.copy(parkPos());
     }).catch(e => { SP.error = 'cb1: ' + e; }).finally(() => { if (shipLoading === level) shipLoading = null; });
   }
   function showShip(level) {
@@ -245,7 +253,7 @@ function init() {
   const issViews = { far: null, lod: null, near: null }; let issLoading = null, dockZ = 2.9; const issLit = new Set();
   function loadIss(level) {
     if (issViews[level] || issLoading) return;
-    if (level === 'far') { if (issViews.lod) { issViews.far = bakeFar(issViews.lod); issViews.far.visible = false; iss.add(issViews.far); return; } level = 'lod'; }
+    if (level === 'far') { if (issViews.lod) { issViews.far = bakeFar(issViews.lod); issViews.far.visible = false; iss.add(issViews.far); spaceLayer(iss); return; } level = 'lod'; }
     issLoading = level;
     const hi = level === 'near' && !c.MOBILE && c.TIER !== 'low';
     load(level === 'near' ? 'iss.gltf' : 'iss-lod.gltf', hi).then(m => {
@@ -254,7 +262,7 @@ function init() {
       m.traverse(o => { if (o.isMesh && o.material.map && !o.material.emissiveMap) { o.material.emissiveMap = o.material.map; o.material.emissive = new THREE.Color(0); issLit.add(o.material); } });
       dockZ = b.max.z / ISS_SCALE; m.visible = false; issViews[level] = m; if (level === 'lod') issHalf = Math.max(b.max.x, -b.min.x) / ISS_SCALE;
       if (level === 'lod' && !issViews.far) { issViews.far = bakeFar(m); issViews.far.visible = false; iss.add(issViews.far); }
-      iss.add(m);
+      iss.add(m); spaceLayer(iss);
     }).catch(e => { SP.error = 'iss: ' + e; }).finally(() => { issLoading = null; });
   }
   // the ISS is always in the sky, so its cheap LOD loads once the City has settled (idle), not at boot
@@ -264,9 +272,8 @@ function init() {
   // The city keeps only a low-poly, untextured distant globe. The destination has its own document and renderer.
   const planetPos = V(PLANET.x, PLANET.y, PLANET.z);
   const destinations = planetEnabled ? [PLANET_DESTINATION] : [];
-  pilot.setWaypoints([
-    ...destinations, { id: 'iss', label: 'ISS' }, { id: 'city', label: 'BURN City' }
-  ]);
+  const cityWaypoints = [...destinations, { id: 'iss', label: 'ISS' }, { id: 'city', label: 'BURN City' }];
+  pilot.setWaypoints(cityWaypoints);
   if (planetEnabled) {
     const globe = buildMemesGlobe(PLANET.radius, true);
     globe.position.copy(planetPos);
@@ -279,6 +286,7 @@ function init() {
   // ---- flight
   let fs = null; const tmp = V(), tmp2 = V(), look = V(), camPos = V(), facing = V();
   const frame = { pos: V(), dir: V(0, 0, 1), right: V(1, 0, 0), up: V(0, 1, 0) };
+  const issNow = t => { if (!roam?.active) return issOrbit(t); const o = issSpacePosition(t); return { pos: toWorld(o.pos), dir: o.dir }; };
   function setFrame(o) { frame.pos.set(o.pos.x, o.pos.y, o.pos.z); frame.dir.set(o.dir.x, o.dir.y, o.dir.z).normalize(); frame.right.crossVectors(frame.dir, UP).normalize(); frame.up.crossVectors(frame.right, frame.dir).normalize(); }
   const dockPort = () => tmp2.copy(frame.pos).addScaledVector(frame.dir, dockZ * ISS_SCALE);
   const shipHalf = () => .62 * SHIP_SCALE;
@@ -296,7 +304,7 @@ function init() {
     document.activeElement?.blur?.();
     if (info) info.style.display = 'none';
     window.__setBurnMode && window.__setBurnMode('orbit'); if (BC && BC.orbit) BC.orbit.enabled = false;
-    if (manual) pilot.reset();
+    if (manual) { pilot.setWaypoints(cityWaypoints); pilot.reset(); wantRoam(); }
     if (!planetFlight && !manual) {
       setFrame(issOrbit(Date.now() / 1000));
       fs.rdv = approachPos(beginFlight(), V());
@@ -306,11 +314,20 @@ function init() {
     hud.classList.add('on'); showDockingControls(false); $('bcSpRet').textContent = 'Abort · return to BURN City';
     return true;
   };
-  function startReturn() { if (!fs || fs.stage === 'return') return; fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
+  function leaveSpace() {
+    if (!roam?.active) return;
+    roam.exit(); pilot.setWaypoints(cityWaypoints);
+    // hand back to the City high over the airport, then the usual return glide lands on the pad
+    ship.position.set(PAD.x + 320, ENTRY_ALTITUDE - 60, PAD.z + 320);
+    camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
+    setFrame(issOrbit(Date.now() / 1000));
+  }
+  function startReturn() { if (!fs || fs.stage === 'return') return; leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
   addEventListener('pageshow', event => {
     if (event.persisted && fs?.stage === 'destination-arrived') startReturn();
   });
   function finish() {
+    leaveSpace(); roam?.setPrompt(null); pilot.setWaypoints(cityWaypoints);
     const prev = fs.prevMode; fs = null; hud.classList.remove('on'); $('bcSpRet').hidden = false;
     ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0);
     if (prev === 'explore' && c.P && c.P.pos) { c.P.pos.set(PAD.x, c.groundAt ? c.groundAt(PAD.x, PAD.z + PAD.r + 5, 0) : padY, PAD.z + PAD.r + 5); c.P.vel && c.P.vel.set(0, 0, 0); window.__setBurnMode('explore'); }
@@ -344,7 +361,13 @@ function init() {
     pilot.show(false);
   });
   function stepPilot(dt) {
-    fs.manual = advanceFreeFlight(fs.manual, dt, pilot.read());
+    let input = pilot.read();
+    if (fs.autoClimb) input = { ...input, x: 0, y: fs.manual.pitch < .85 ? 1 : 0, throttle: 1, boost: true };
+    fs.manual = advanceFreeFlight(fs.manual, dt, input);
+    if (roamEnabled && fs.manual.y >= ENTRY_ALTITUDE) {
+      if (roamReady) { enterSpace(); return; }
+      wantRoam();
+    }
     const { x, y, z, yaw, pitch, speed, limited } = fs.manual;
     ship.position.set(x, y, z);
     const dir = flightDirection(yaw, pitch);
@@ -364,8 +387,97 @@ function init() {
     const courseY = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
     pilot.update(`${courseX}${courseY || (courseX ? '' : '●')}  ${Math.round(range)} m`,
       pilot.waypoint === 'iss' && course.range <= 175);
-    status('CB1 free flight', limited ? 'Flight boundary · turn toward the waypoint' :
-      `${Math.round(speed)} m/s · altitude ${Math.round(y - padY)} m`);
+    status(fs.autoClimb ? 'Climbing out of the atmosphere' : 'CB1 free flight', limited && !roamEnabled ? 'Flight boundary · turn toward the waypoint' :
+      `${Math.round(speed)} m/s · altitude ${Math.round(y - padY)} m` + (roamEnabled ? ` · space at ${ENTRY_ALTITUDE} m` : ''));
+  }
+
+  // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
+  let roam = null, roamLoading = null, roamReady = false;
+  function wantRoam() {
+    if (!roamEnabled || roamLoading) return roamLoading;
+    roamLoading = import('./space-roam.mjs').then(m => {
+      roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
+      return roam.ready;
+    }).then(() => { roamReady = true; }).catch(e => { SP.error = 'roam: ' + String(e && e.stack || e).slice(0, 240); console.warn('space roam', e); });
+    return roamLoading;
+  }
+  const dirS = V(0, 0, -1), shipLocal = () => toLocal(ship.position);
+  function enterSpace() {
+    if (!fs || fs.stage !== 'pilot' || fs.entering) return;
+    fs.entering = true; pilot.show(false);
+    roam.flash(360).then(() => {
+      if (!fs || fs.stage !== 'pilot') { roam.unflash(); return; }
+      spaceLayer(ship); spaceLayer(iss);
+      roam.enter();
+      const iss0 = issSpacePosition(Date.now() / 1000).pos;   // come out of the atmosphere nose-on to the ISS, the nearest stop
+      fs.space = spaceState(SPAWN, Math.atan2(iss0.x - SPAWN.x, SPAWN.z - iss0.z), SPAWN.pitch, Math.max(fs.manual.speed, 180));
+      fs.stage = 'space'; fs.entering = false; fs.autoClimb = false; fs.t = 0;
+      pilot.setWaypoints(SPACE_WAYPOINTS); pilot.show(true);
+      const w = toWorld(fs.space); ship.position.set(w.x, w.y, w.z);
+      const d = spaceDirection(fs.space.yaw, fs.space.pitch); dirS.set(d.x, d.y, d.z);
+      camPos.copy(ship.position).addScaledVector(dirS, -60).addScaledVector(UP, 16); C.position.copy(camPos);
+      look.copy(ship.position).addScaledVector(dirS, 40); C.lookAt(look);
+      $('bcSpRet').textContent = 'Autopilot · return to BURN City';
+      SP.spaceEntries = (SP.spaceEntries || 0) + 1;
+      roam.unflash();
+    });
+  }
+  function chase(dt, dir, back = 60) {
+    dirS.lerp(dir, 1 - Math.exp(-dt * 4)).normalize();
+    camPos.copy(ship.position).addScaledVector(dirS, -back).addScaledVector(UP, 15); C.position.copy(camPos);
+    look.copy(ship.position).addScaledVector(dir, 40); C.lookAt(look); if (BC && BC.orbit) BC.orbit.target.copy(look);
+  }
+  function stepSpace(dt) {
+    const t = Date.now() / 1000;
+    fs.space = advanceSpaceFlight(fs.space, dt, pilot.read(), t);
+    const f = fs.space, w = toWorld(f);
+    ship.position.set(w.x, w.y, w.z);
+    const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
+    faceAlong(ship, facingDir); ship.rotateZ(-f.roll);
+    chase(dt, facingDir, 58 + 22 * streakAmount(f.speed));
+    const sel = BODIES.find(b => b.id === pilot.waypoint) || BODIES[0];
+    const course = flightCourse(f, markerPoint(sel, f, t));
+    const near = spaceDestinations(f, t)[0];
+    const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
+    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
+    status('CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
+  }
+  const PLANET_SPACE = BODIES.find(b => b.id === 'memes-planet');
+  function stepSpaceLand(dt) {
+    const u = Math.min(1, fs.t / 4.5), p = approachPoint(fs.landFrom, PLANET_SPACE, PLANET_SPACE.radius, 70, u), w = toWorld(p);
+    ship.position.set(w.x, w.y, w.z);
+    const toward = tmp.set(PLANET_SPACE.x - p.x, PLANET_SPACE.y - p.y, PLANET_SPACE.z - p.z).normalize();
+    faceAlong(ship, toward); chase(dt, toward, 70);
+    status('Landing on the Meme Planet', `Surface range ${formatRange(Math.max(0, Math.hypot(PLANET_SPACE.x - p.x, PLANET_SPACE.y - p.y, PLANET_SPACE.z - p.z) - PLANET_SPACE.radius))}`);
+    if (u >= 1) enterDestination(PLANET_DESTINATION);
+  }
+  function spaceAction(p) {
+    if (!fs || !p) return;
+    if (p.action === 'climb') { if (fs.stage === 'pilot') fs.autoClimb = true; return; }
+    if (p.action === 'scan') { window.__bcNotify?.({ text: p.info || p.label, key: 'space-scan:' + p.id, kind: 'hint' }); return; }
+    if (p.action === 'return') { startReturn(); return; }
+    if (p.action === 'undock' && fs.stage === 'docked' && roam?.active) {
+      const back = tmp.copy(frame.pos).addScaledVector(frame.dir, -160), l = toLocal(back);
+      fs.space = spaceState(l, Math.atan2(-frame.dir.x, frame.dir.z), 0, 0);
+      fs.stage = 'space'; fs.t = 0; pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
+      return;
+    }
+    if (fs.stage !== 'space') return;
+    const now = nearestPrompt(fs.space, Date.now() / 1000);
+    if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
+    if (p.action === 'dock') { fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
+    else if (p.action === 'land' && planetEnabled) { fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
+  }
+  function wantedPrompt() {
+    if (!fs || !roam) return null;
+    if (fs.stage === 'pilot' && roamEnabled && !fs.autoClimb && !fs.entering)
+      return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
+    if (fs.stage === 'space') {
+      const p = nearestPrompt(fs.space, Date.now() / 1000);
+      return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
+    }
+    if (fs.stage === 'docked' && roam.active) return { id: 'undock', action: 'undock', label: 'Undock · fly free' };
+    return null;
   }
 
   function stepFlight(dt) {
@@ -385,6 +497,10 @@ function init() {
       }
     } else if (fs.stage === 'pilot') {
       stepPilot(dt);
+    } else if (fs.stage === 'space') {
+      stepSpace(dt);
+    } else if (fs.stage === 'space-land') {
+      stepSpaceLand(dt);
     } else if (fs.stage === 'planet-approach') {
       const p = planetApproachPoint(fs.start, fs.t / PLANET_TRAVEL_S);
       ship.position.set(p.x, p.y, p.z);
@@ -439,9 +555,10 @@ function init() {
     lastFrameTime = time;
     try {
       if (window.__burnTowerOpen) return;
-      if (!fs || fs.stage === 'pilot' || fs.stage === 'pilot-lift') setFrame(issOrbit(Date.now() / 1000));
+      if (!fs || ['pilot', 'pilot-lift', 'space', 'space-land'].includes(fs.stage)) setFrame(issNow(Date.now() / 1000));
       iss.position.copy(frame.pos); iss.lookAt(tmp.copy(frame.pos).add(frame.dir));
-      const sunY = c.U ? c.U.sunD.value.y : .5, st = issSunTint(sunY), day = c.U ? c.U.day.value : .5, storm = c.U ? c.U.storm.value : 0;
+      const up = !!roam?.active;   // in open space the ISS is always sunlit
+      const sunY = up ? .5 : c.U ? c.U.sunD.value.y : .5, st = issSunTint(sunY), day = up ? .9 : c.U ? c.U.day.value : .5, storm = up ? 0 : c.U ? c.U.storm.value : 0;
       sunTint.setRGB(st.r, st.g, st.b);
       const di = C.position.distanceTo(frame.pos), lvl = issLevel(di);
       const have = lvl === 'near' ? (issViews.near || issViews.lod) : lvl === 'lod' ? (issViews.lod || issViews.far) : issViews.far;
@@ -462,9 +579,14 @@ function init() {
       const nf = 1 - Math.max(0, Math.min(1, (day - .15) / .5)), nearPad = C.position.distanceTo(padTop) < 1600;
       padFx.visible = nearPad; FILL.value = .3 + .35 * nf;
       beamMat.opacity = .16 * nf; beamMesh.visible = nf > .03; poolMat.opacity = .15 + .3 * nf;
-      engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(fs && fs.stage !== 'docked' ? 16 : 7);
+      engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
-      if (fs) stepFlight(fs.stage === 'pilot' || fs.stage === 'dock' ? dt : travelDelta);
+      if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
+      if (roam) {
+        if (roam.active && !fs) roam.exit();
+        roam.setPrompt(wantedPrompt());
+        roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+      }
       if ((lodTimer -= dt) <= 0) {
         lodTimer = .4; const ds = C.position.distanceTo(ship.position), sl = shipLevel(ds, !!fs);
         wantShip(sl); if (sl === 'none' && !fs) wantShip('none');
@@ -480,6 +602,25 @@ function init() {
   });
   SP.state = () => ({ stage: fs ? fs.stage : 'parked', flight: fs && fs.f ? { ...fs.f } : null, manual: fs?.manual ? { ...fs.manual } : null, iss: frame.pos.toArray().map(Math.round), levels: { ...SP.levels }, ship: ship.position.toArray().map(Math.round), loads: [...SP.loads], error: SP.error });
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
+  // Test hooks (gated): ?spacetest=1 or ?debug=1
+  if (Q.get('spacetest') === '1' || Q.get('debug') === '1') SP.roam = {
+    load: () => wantRoam(),
+    toSpace() { if (fs?.stage !== 'pilot') return false; fs.manual = { ...fs.manual, y: ENTRY_ALTITUDE + 1 }; return true; },
+    tp(id, gap = 120) {
+      if (fs?.stage !== 'space') return false;
+      const t = Date.now() / 1000, b = BODIES.find(x => x.id === id); if (!b) return false;
+      const c0 = b.marker || (b.id === 'iss' ? issSpacePosition(t).pos : { x: b.x, y: b.y, z: b.z });
+      const r = b.marker ? 0 : b.kind === 'belt' ? 0 : b.radius;
+      const from = b.kind === 'belt' ? { x: b.x + b.radius, y: b.y + b.width / 2 + gap, z: b.z } : { x: c0.x, y: c0.y + (b.marker ? gap : 0), z: c0.z + (b.marker ? 0 : r + gap) };
+      const v = { x: c0.x - from.x, y: c0.y - from.y, z: c0.z - from.z };
+      fs.space = spaceState(from, Math.atan2(v.x, -v.z), b.marker || b.kind === 'belt' ? -.3 : 0, 0);
+      return true;
+    },
+    prompt: () => wantedPrompt(),
+    act() { const p = wantedPrompt(); if (p) spaceAction(p); return p; },
+    state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed) } : null,
+      prompt: wantedPrompt(), stats: roam?.stats(), entries: SP.spaceEntries || 0, error: SP.error })
+  };
   if (Q.has('iss') || Q.get('spacePreview') === '1') setTimeout(() => SP.launch({ from: 'link' }), 2500);
 }
 

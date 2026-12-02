@@ -1,6 +1,11 @@
 // Procedural WebAudio sound (no files): swings, hits, blocks, fire, heal, bones, chests, locks, ambience and a level-up fanfare.
-let AC = null, master = null, amb = null, muted = false;
-export function initAudio() { if (AC) { if (AC.state === 'suspended') AC.resume(); return; } try { AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = muted ? 0 : .6; master.connect(AC.destination); } catch (e) { AC = null; } }
+let AC = null, master = null, amb = null, muted = false, wet = null;
+export function initAudio() { if (AC) { if (AC.state === 'suspended') AC.resume(); return; } try { AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = muted ? 0 : .6; master.connect(AC.destination); wetBus(); } catch (e) { AC = null; } }
+// Ruin echo: a generated stone-hall impulse on a send from the master bus (0 = open air).
+function wetBus() { const len = AC.sampleRate * 2.2 | 0, b = AC.createBuffer(2, len, AC.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2) * (i < 900 && i % 211 < 3 ? 3 : 1); }
+  const cv = AC.createConvolver(); cv.buffer = b; wet = AC.createGain(); wet.gain.value = 0; master.connect(cv); cv.connect(wet); wet.connect(AC.destination); }
+export function setReverb(v) { if (wet) wet.gain.setTargetAtTime(Math.max(0, Math.min(.8, v)), AC.currentTime, .6); }
+export const audio = () => AC && master ? { AC, master, noise } : null;
 export function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : .6; }
 export const isMuted = () => muted;
 function noise(dur) { const b = AC.createBuffer(1, Math.max(1, AC.sampleRate * dur | 0), AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const s = AC.createBufferSource(); s.buffer = b; return s; }
@@ -42,6 +47,11 @@ export function play(name, pan = 0, vol = 1) {
     case 'gate': burst(t, 2.4, 140, .6, .35 * vol, 'lowpass', 60, pan); for (let i = 0; i < 12; i++) tone('square', 90 + i * 3, 0, t + i * .18, .08, .05 * vol, pan); break;
     case 'spikes': burst(t, .12, 2200, 1.5, .25 * vol, 'bandpass', 900, pan); break;
     case 'step': burst(t, .05, 380 + Math.random() * 120, 1.2, .08 * vol, 'lowpass', 0, pan); break;
+    case 'step_grass': burst(t, .09, 1800 + Math.random() * 900, .7, .07 * vol, 'bandpass', 900, pan); burst(t + .02, .06, 400, 1, .04 * vol, 'lowpass', 0, pan); break;
+    case 'step_road': burst(t, .07, 700 + Math.random() * 300, 1.4, .1 * vol, 'bandpass', 0, pan); for (let i = 0; i < 3; i++) burst(t + .01 + i * .012, .02, 3200 + Math.random() * 1800, 3, .025 * vol, 'bandpass', 0, pan); break;
+    case 'step_stone': tone('sine', 150 + Math.random() * 30, 80, t, .06, .12 * vol, pan); burst(t, .04, 1200, 2, .09 * vol, 'bandpass', 0, pan); break;
+    case 'step_wood': tone('triangle', 210 + Math.random() * 40, 120, t, .08, .1 * vol, pan); burst(t, .05, 900, 1.5, .06 * vol, 'bandpass', 0, pan); break;
+    case 'step_water': burst(t, .18, 900 + Math.random() * 500, .6, .1 * vol, 'bandpass', 2400, pan); tone('sine', 500 + Math.random() * 300, 1100, t + .03, .08, .03 * vol, pan); break;
     case 'blink': tone('sine', 1200, 300, t, .35, .1 * vol, pan); break;
     case 'ring': tone('sawtooth', 60, 120, t, 1.1, .12 * vol, pan); burst(t, 1.1, 200, .5, .2 * vol, 'lowpass', 900, pan); break;
     case 'roar': tone('sawtooth', 70, 45, t, 1.4, .3 * vol, pan); burst(t, 1.2, 400, .5, .4 * vol, 'lowpass', 150, pan); break;

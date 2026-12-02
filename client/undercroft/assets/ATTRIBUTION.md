@@ -29,3 +29,9 @@ Humanoid undead (risen sentinels, bone marksmen, ashen draugr, lumen wraiths, bo
 ## Dawnmere Vale / Ithren (open world)
 
 The 2 × 2 km first region of Ithren — heightfield, biomes, road and river, instanced trees, sky and day/night, the village of Ashwick, the Pale Hart, the Wayside Shrine, Hollow Ford Camp, the Mouth of Vael Ithren and the Dawnmere Waystone — is original procedural and low-poly work made in-house for Burn City. No third-party world packs ship in this phase. Folk heroes and undead reavers in the vale reuse the credits above.
+
+## Dawnmere atmosphere (original)
+
+- `soundscape.js`, `sfx.js`: ambient wind, birds, water, insects, rain, surface footsteps, convolution reverb and adaptive music (explore / inn / dungeon / combat) are procedurally synthesized with WebAudio at runtime. Original Burn City work; no audio files, samples or third-party recordings.
+- `weather.js`: rain streaks, Mirrorwater fog, sun shafts and torches are original code and geometry.
+- `ashwick-life.mjs`: Ashwick NPC schedules, greetings and gossip are original writing.

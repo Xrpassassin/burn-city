@@ -4,6 +4,7 @@
 import { RACES as EG_RACES, RAR as EG_RAR } from '../dungeon/sys.js';
 import { SPELLS as EG_SPELLS } from '../dungeon/data.js';
 import { xpThreshold } from '../dungeon/progression-core.mjs';
+import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
 
 export const SAVE_KEY = 'bcUndercroftRPG';
 export const SAVE_V = 1;
@@ -163,6 +164,8 @@ export function validate(raw) {
   if (raw.ashwick && typeof raw.ashwick === 'object') { s.ashwick = {}; for (const [id, v] of Object.entries(raw.ashwick)) { if (!/^\w{1,16}$/.test(id) || !v || typeof v !== 'object' || !['active', 'done'].includes(v.s)) continue; const e = { s: v.s, step: String(v.step || '').replace(/[^\w]/g, '').slice(0, 12) }; if (v.c) e.c = String(v.c).replace(/[^\w]/g, '').slice(0, 12); if (Number.isFinite(+v.n)) e.n = clampN(Math.floor(+v.n), 0, 9, 0); if (Array.isArray(v.p)) e.p = v.p.slice(0, 8).map(x => !!x); s.ashwick[id] = e; } }
   if (raw.lore && typeof raw.lore === 'object') { s.lore = {}; for (const [id, v] of Object.entries(raw.lore)) if (/^\w{1,24}$/.test(id) && v) s.lore[id] = true; }
   if (raw.ashwickRel && typeof raw.ashwickRel === 'object') { s.ashwickRel = {}; for (const [id, v] of Object.entries(raw.ashwickRel)) if (/^\w{1,16}$/.test(id) && Number.isFinite(+v)) s.ashwickRel[id] = clampN(Math.round(+v), -5, 5, 0); }
+  // Ledger of Deeds counters (deeds.mjs): per-day / per-week, dropped when malformed; older saves simply have none
+  if (raw.deeds && typeof raw.deeds === 'object') s.deeds = cleanDeeds(raw.deeds);
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };
@@ -292,7 +295,7 @@ export function canTurnIn(save, id) { return !!(save.hero && save.quests[id] && 
 export function turnIn(save, id) {
   if (!canTurnIn(save, id)) return null; const Q = QUESTS[id], H = save.hero;
   if (id === 'lumen') takeItem(H, 'heartstone');
-  save.quests[id].s = 'done'; H.gold += Q.reward.gold; const it = addItem(H, Q.reward.item); const lv = gainXp(H, Q.reward.xp);
+  save.quests[id].s = 'done'; tallyDeed(save, 'contract'); H.gold += Q.reward.gold; const it = addItem(H, Q.reward.item); const lv = gainXp(H, Q.reward.xp);
   return { xp: Q.reward.xp, gold: Q.reward.gold, item: Q.reward.item, itemName: ITEMS[Q.reward.item].n, levels: lv.levels, uid: it && it.u };
 }
 export function journal(save) {

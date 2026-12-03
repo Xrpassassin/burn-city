@@ -28,6 +28,7 @@ import { createWildlife, loadWildlife } from './wildlife.js';
 import { loadWildThreats } from './undead.js';
 import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
+import * as Deeds from './deeds.mjs';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -345,8 +346,8 @@ G.summon = boss => { let n = 0; for (let k = 0; k < 30 && n < 2; k++) { const a 
 G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind === 'bolt' ? 0x8fe0ff : 0xff5a20, 2.2); };
 G.onBossWake = boss => { setBossDoor(G.W, true); UI.banner('Vaelor, the Hollow King', 'Last warden of Vael Ithren'); sfx('roar', boss); G.boss = boss; };
 G.onEnemyDeath = e => {
-  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1;
-  if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
+  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead));
+  if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; Deeds.tally(G.save, 'camp'); UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
   { const items = []; if (e.st.undead && Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
     let gold = 0; if (G.realm === 'world') { const ring = e.ring != null ? e.ring : VL.ringAt(e.x, e.z), L = VL.rollLoot({ ring, ITEMS: R.ITEMS, bonus: e.elite ? (e.elite.named ? .45 : .25) : 0, gear: e.elite ? 1 : .12 }); if (e.elite || Math.random() < .55) { gold = L.gold; items.push(...L.items); } if (e.camp) G.onCampKill && G.onCampKill(e); }
@@ -471,7 +472,7 @@ function talkTo(fid, atInn) {
       if (r.gold > 0) UI.msg(`+${r.gold} gold`, 'g'); if (r.gold < 0) UI.msg(`${r.gold} gold`);
       for (const [it, q] of r.items) UI.msg(`Received ${R.ITEMS[it].n}${q > 1 ? ' ×' + q : ''}.`, 'g');
       if (r.started) { UI.banner(Q.n, 'Quest started · added to your journal'); sfx('quest'); }
-      if (r.done) { UI.banner(Q.n, 'Quest complete'); sfx('quest'); }
+      if (r.done) { UI.banner(Q.n, 'Quest complete'); sfx('quest'); Deeds.tally(G.save, 'contract'); }
       if (r.xp) gainXp(r.xp);
       if (r.lore) UI.msg('Lore added to your journal: Odran\u2019s letter.', 'b');
       if (qid === 'bloom' && r.started) syncPetals();
@@ -579,7 +580,7 @@ function updateSpawner(dt) {
       const e = spawnVale(k, pos.x + ox, pos.z + oz, S.ring, { camp: S.id, home: 'vale' }); if (S.type === 'patrol') { e.patrol = S; e.patrolOff = 0; e.offX = ox; e.offZ = oz; } st.live.push(e); });
   }
 }
-G.onCampKill = e => { const st = G.spawnState && G.spawnState[e.camp]; if (!st) return; if (!st.live.some(m => m !== e && m.alive)) { st.cleared = performance.now() / 1000; const S = G.valeSpawns().find(x => x.id === e.camp); if (S && S.type !== 'patrol') { UI.banner(S.n, 'Cleared · they will return in a few minutes'); sfx('quest'); } } };
+G.onCampKill = e => { const st = G.spawnState && G.spawnState[e.camp]; if (!st) return; if (!st.live.some(m => m !== e && m.alive)) { st.cleared = performance.now() / 1000; const S = G.valeSpawns().find(x => x.id === e.camp); if (S && S.type !== 'patrol') { UI.banner(S.n, 'Cleared · they will return in a few minutes'); sfx('quest'); if (Deeds.tally(G.save, 'camp')) persist(); } } };
 // hidden caches + grottos: chests from the KayKit dungeon props (CC0), rocks from the nature kit
 function buildCaches() {
   const props = {}; for (const c of (G.extra && G.extra[0] ? G.extra[0].scene.children : [])) props[c.name] = c;
@@ -833,6 +834,7 @@ function updateHud(dt) {
     for (const id of found) { G.save.world.discovered[id] = true; const p2 = DW.POIS.find(p => p.id === id); UI.banner(p2.n, 'Dawnmere Vale · discovered'); persist(); }
     const near = DW.POIS.filter(p => p.id !== 'inn' && Math.hypot(P.x - p.x, P.z - p.z) < 90).sort((a, b) => Math.hypot(P.x - a.x, P.z - a.z) - Math.hypot(P.x - b.x, P.z - b.z))[0];
     UI.region(near && G.save.world.discovered[near.id] ? near.n : 'Dawnmere Vale');
+    for (const p2 of DW.POIS) if (Deeds.LANDMARKS.includes(p2.id) && Math.hypot(P.x - p2.x, P.z - p2.z) <= p2.discover && Deeds.visit(G.save, p2.id)) persist();   // Ledger of Deeds: landmarks visited today / this week
   } else {
     const room = G.W && G.W.grid ? MAP.roomAt(G.W.grid, P.x, P.z) : null; UI.region(room && room.n ? room.n : '');
     if (room && room.n && !G.save.ruin.seen[room.id]) { G.save.ruin.seen[room.id] = true; if (room.id !== 'entry') UI.banner(room.n, 'Vael Ithren'); persist(); }

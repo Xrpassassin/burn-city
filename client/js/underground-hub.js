@@ -3,7 +3,7 @@
 // dais, ledger veins (Burn City's glowing lines) cracking through the stone, four vaulted halls lined with skull niches and torches:
 //   north: the Descent Gate (jagged black spires around a swirling lumen portal) -> the Undercroft RPG's main entrance: straight into
 //          the open world of Dawnmere Vale (undercroft/?entry=vale, no tutorial). Eternal Grind is NOT reachable from the Undercroft.
-//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly objectives read from an Eternal Grind save, LOCAL ONLY, no rewards) + Warden Ossia
+//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly Dawnmere Vale deeds read from the Undercroft RPG save, LOCAL ONLY, no rewards) + Warden Ossia
 //   west:  the Ossuary Chapel: Cinder-Scribe Varro + the Ember Stair down to the Ruins of Vael Ithren (the Undercroft RPG)
 //   south: the stair back up to Burn City
 // Textures: Poly Haven (CC0). Models: Sketchfab CC BY (see assets/underground/ATTRIBUTION.md). Everything else is procedural.
@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { worldUV, canvasTex, glowTex, flame, flicker, crystalMat, veinTex, merge, pointedArch, archFrame, flutedShaft, ASSET, portalMat, tierN, TEST } from './underground-gate.js';
 import { UG, L, SPOTS, pillarSpots, toWorld, floorLocal } from './underground-layout.mjs';
-import { board, STORE_KEY } from './underground-quests.mjs';
+import { board, STORE_KEY, RPG_KEY } from './underground-quests.mjs';
 import { buildWalker, poseWalker } from './walker.js';
 
 const C = () => window.__city;
@@ -300,7 +300,7 @@ function resetDrip(p, i, init) { const hall = i % 4, t = 24 + Math.random() * 20
 // ---------------------------------------------------------------- the Ledger of Deeds (board texture + panel)
 function readDeeds() {
   let st = null; try { st = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch { st = null; }
-  let raw = null; try { raw = localStorage.getItem('egSave'); } catch { raw = null; }   // READ ONLY: Eternal Grind's save is never written here
+  let raw = null; try { raw = localStorage.getItem(RPG_KEY); } catch { raw = null; }   // READ ONLY: the RPG records its own deeds; the board never writes that save
   const b = board(st, raw); try { localStorage.setItem(STORE_KEY, JSON.stringify(b.state)); } catch { } return b;
 }
 function drawBoardTex(x, w, h) {
@@ -340,8 +340,8 @@ function contractsHtml(R, sv) {
 function showBoard(focus = 'all') { getRPG().then(R => showBoard0(focus, R), () => showBoard0(focus, null)); }
 function showBoard0(focus, R) {
   const b = readDeeds(); let ch = ''; try { if (R) ch = contractsHtml(R, rpgSave(R)); } catch { ch = ''; } const row = r => `<div class="q${r.done ? ' done' : ''}"><div class="tx">${r.done ? '✔ ' : ''}${esc(r.text)}<div class="bar"><b style="width:${Math.round(r.got / r.n * 100)}%"></b></div></div><div class="pg">${r.done ? 'Done' : `${Math.round(r.got)} / ${r.n}`}</div></div>`;
-  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Eternal Grind hero on this device yet, so nothing to track.';
-  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Tracked on this device only, from an Eternal Grind save if one exists. Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
+  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Dawnmere hero on this device yet. Pass the Descent Gate into Dawnmere Vale to make one; deeds start counting there.';
+  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Counted by the Dawnmere Vale RPG on this device only (kills, camps, landmarks, Pale Hart rests, contracts). Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
     [{ label: 'Dawnmere Vale', primary: true, run: () => { closePanel(); S.api.launch('vale'); } }, { label: 'Ruins of Vael Ithren', run: () => { closePanel(); S.api.launch('ruin'); } }, { label: 'Close', run: closePanel }]);
   if (S.boardTex) { drawBoardTex(S.boardTex.image.getContext('2d'), S.boardTex.image.width, S.boardTex.image.height); S.boardTex.needsUpdate = true; }
 }

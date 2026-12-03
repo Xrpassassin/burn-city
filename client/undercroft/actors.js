@@ -16,7 +16,7 @@ const ATK = {
   rat: [{ clip: 'Attack', wind: .2, hit: .32, end: .7, reach: 1.3, arc: 1.6, m: 1 }],
   wolf: [{ clip: 'Attack', wind: .24, hit: .36, end: .8, reach: 1.9, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .2, hit: .34, end: .78, reach: 2.5, arc: 1, m: 1.2, n: 'lunge' }],
   boar: [{ clip: 'Attack', wind: .34, hit: .5, end: 1.05, reach: 2, arc: 1.2, m: 1.2, n: 'gore' }],
-  // Dawnmere 2 (vale-mmo): KayKit Adventurers clips share these names
+  // Dawnmere 2 (vale-mmo): folk foes; clip names map to the UAL clips in hero.js CLIP
   brigand: [{ clip: '1H_Melee_Attack_Chop', wind: .4, hit: .52, end: 1.05, reach: 2.25, arc: .7, m: 1.1 }, { clip: '1H_Melee_Attack_Slice_Horizontal', wind: .34, hit: .46, end: .95, reach: 2.2, arc: .95, m: .95 }],
   cutthroat: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .3, hit: .42, end: .85, reach: 2, arc: .8, m: .9 }],
   chief: [{ clip: '2H_Melee_Attack_Chop', wind: .6, hit: .76, end: 1.5, reach: 3, arc: .6, m: 1.2, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .48, hit: .62, end: 1.35, reach: 3, arc: 1.25, m: .9, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .5, hit: .74, end: 1.55, reach: 3.2, arc: 3.2, m: 1, n: 'spin' }],
@@ -29,7 +29,7 @@ export class Enemy {
     this.G = G; this.k = def.k; this.st = st; this.hp = st.hp; this.max = st.hp; this.poise = st.poise; this.x = MAP.TILE * def.x; this.z = MAP.TILE * def.z; this.y = 0; this.yaw = 0; this.vx = 0; this.vz = 0;
     this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .8 : def.k === 'spider' ? .55 : def.k === 'rat' ? .32 : def.k === 'boar' ? .6 : .45; this.aggro = false; this.guard = 0;
     if (st.r) this.r = st.r;   // Dawnmere 2 foes carry their own body radius
-    const mk = G.mmActor && G.mmActor(def.k);   // Dawnmere 2 (vale-mmo.js): KayKit brigands, the alpha, the Thornmother
+    const mk = G.mmActor && G.mmActor(def.k);   // Dawnmere 2 (vale-mmo.js): Redcaps (folk + vale-gear.js), the alpha, the Thornmother
     if (mk) this.a = mk;
     else if (def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar') this.a = new Critter(G.critters, def.k);
     else this.a = makeUndead(G.folk, def.k, G.arsenal);

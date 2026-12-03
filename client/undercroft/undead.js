@@ -40,7 +40,7 @@ function shaft(hero, from, to, r0, r1, mat) {
   m.quaternion.setFromUnitVectors(Y, end.clone().normalize()); A.add(m); return m;
 }
 
-function headHolder(hero) {
+export function headHolder(hero) {
   const H = hero.bone('Head'); if (!H) return null;
   hero.model.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(H.matrixWorld).invert(), M = hero.model.matrixWorld;

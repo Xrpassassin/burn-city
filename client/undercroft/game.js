@@ -291,7 +291,7 @@ G.enemyArrow = e => {
   const P = G.player, rig = e.a.rig, from = new THREE.Vector3();
   e.a.root.updateMatrixWorld(true);
   if (rig && rig.muzzle) { const m = rig.muzzle(); from.copy(m.pos); } else from.set(e.x, 1.4 + e.y, e.z);
-  const v = launch(from, new THREE.Vector3(P.x, 1.25, P.z), 18), o = G.arsenal.make('arrow');
+  const v = launch(from, new THREE.Vector3(P.x, 1.25, P.z), 18), o = G.arsenal.make(rig && rig.kindId === 'crossbow' ? 'bolt' : 'arrow');   // Redcap cutthroats shoot crossbow bolts
   o.position.copy(from); scene.add(o);
   G.shots.push({ o, v, t: 0, dmg: { amt: e.st.dmg, crit: false }, stuck: 0, spin: false, d0: from.clone(), enemy: true, src: e });
   sfx('twang', e, .8);

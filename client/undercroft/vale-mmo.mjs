@@ -1,24 +1,27 @@
 // Dawnmere 2: MMO-style zone content for Dawnmere Vale. Pure data + functions (no DOM, no three.js), Node-testable.
 //   - the new foes (stats live in rpg-core ENEMY; looks/behaviour knobs here), their spawn sites, level bands,
 //   - the open-world AI rules every new foe follows: aggro radius, leash back home (evading, healing), respawn timers,
-//   - town layouts (KayKit CC0 pieces placed by name) with collision footprints, town folk and guard posts.
+//   - town layouts (KayKit CC0 pieces placed by name) with collision footprints, town folk and guard posts (realistic folk bodies).
 // Original names and writing; nothing here touches XRP or paid items. Kill switch: ?vale2=0 (dawnmere-gen VALE2).
 import { POIS2, VALE2, heightAt, walkable, HALF } from './dawnmere-gen.mjs';
 
 export const ON = VALE2;
 export const poi = id => POIS2.find(p => p.id === id);
 
-// ---------- foes. model: 'barbarian'|'rogue' (KayKit Adventurers, CC0), 'wolf'|'spider' (Quaternius, CC0, already in the vale)
+// ---------- foes. model: 'folk' (realistic folk bodies dressed by vale-gear.js: the heroes' CC0 Quaternius bodies + arsenal weapons),
+// 'wolf'|'spider' (Quaternius, CC0, already in the vale). look/outfit/head/weapon say how a folk foe is dressed.
 // band: shown level range; stats are rolled at max(hero level, band[0]) and capped at band[1] (so a fresh hero feels the danger).
 export const ROSTER = {
-  brigand: { n: 'Redcap Brigand', band: [3, 6], model: 'barbarian', gear: ['1H_Axe', 'Barbarian_Round_Shield', 'Barbarian_Hat'], tint: 0xa8322a, size: 1.0, aggroR: 15, leash: 48 },
-  cutthroat: { n: 'Redcap Cutthroat', band: [3, 6], model: 'rogue', gear: ['1H_Crossbow', 'Rogue_Cape'], tint: 0x7a2a24, size: .96, aggroR: 19, leash: 52 },
-  chief: { n: 'Grimjaw, Redcap Chief', band: [7, 9], model: 'barbarian', gear: ['2H_Axe', 'Barbarian_Hat', 'Barbarian_Cape'], tint: 0x8a1a12, size: 1.32, aggroR: 14, leash: 44, named: 1, enrage: .4 },
+  brigand: { n: 'Redcap Brigand', band: [3, 6], model: 'folk', look: { hair: 1, armor: 'ragged_robe' }, vary: 1, outfit: 0xb84a36, outfitK: .6, head: 'redcap', kind: 'one', weapon: 'axe', shield: 'shield_round', tint: 0xa8322a, size: 1.0, aggroR: 15, leash: 48 },
+  cutthroat: { n: 'Redcap Cutthroat', band: [3, 6], model: 'folk', look: { hair: 1, armor: 'leather_cuirass' }, vary: 1, outfit: 0x4c4642, dye: 1, head: 'hood', kind: 'crossbow', weapon: 'crossbow', tint: 0x7a2a24, size: .98, aggroR: 19, leash: 52 },
+  chief: { n: 'Grimjaw, Redcap Chief', band: [7, 9], model: 'folk', look: { skin: 1, hair: 1, hairCol: 2, armor: 'iron_plate' }, steel: 0x6a6058, metal: .42, head: 'chiefcap', mantle: 1, kind: 'two', weapon: 'greataxe', tint: 0x8a1a12, size: 1.16, w: 1.12, aggroR: 14, leash: 44, named: 1, enrage: .4 },
   alpha: { n: 'Ashmane, the Pack Alpha', band: [5, 7], model: 'wolf', tint: 0x3a3a44, size: 1.5, aggroR: 21, leash: 62, named: 1, howl: .5 },
   thornmother: { n: 'The Thornmother', band: [10, 12], model: 'spider', tint: 0x2a5a2a, size: 2.9, aggroR: 24, leash: 72, boss: 1 },
 };
+// town guards (same folk bodies): steel plate, a kettle-hat helm, arming sword and heater shield
+export const GUARD_KIT = { model: 'folk', look: { hair: 1, armor: 'iron_plate' }, vary: 1, steel: 0xb8c0cc, head: 'helm', kind: 'one', weapon: 'sword', shield: 'shield_heater', size: 1.02 };
 export const NEW_KINDS = Object.keys(ROSTER);
-export const KK_KINDS = NEW_KINDS.filter(k => ROSTER[k].model === 'barbarian' || ROSTER[k].model === 'rogue');
+export const FOLK_KINDS = NEW_KINDS.filter(k => ROSTER[k].model === 'folk');
 export const bandLevel = (kind, heroLvl = 1) => { const b = (ROSTER[kind] || { band: [heroLvl, heroLvl] }).band; return Math.max(b[0], Math.min(b[1], heroLvl | 0 || 1)); };
 
 // ---------- spawn sites. respawn: seconds after the site was cleared; persist: 'boss' → the kill time is saved (save.vale2.boss)
@@ -111,7 +114,7 @@ export function pushOut(x, z, r = .4, list = FOOTPRINTS) {
   return [x, z];
 }
 
-// ---------- town folk (folk bodies from the CC0 Quaternius set, like Ashwick) and guard posts (KayKit Knight)
+// ---------- town folk (folk bodies from the CC0 Quaternius set, like Ashwick) and guard posts (folk bodies in GUARD_KIT)
 export const NPCS = [
   { id: 'hale', n: 'Warden Hale', role: 'captain of the Crossing watch', town: 'crossing', dx: 6, dz: -5, yaw: 3.6, look: { race: 'human', sex: 'm', skin: 1, hair: 2, hairCol: 0, armor: 'iron_plate' } },
   { id: 'wrenna', n: 'Wrenna Thistle', role: 'keeper of the Gilded Acorn', town: 'crossing', dx: -9, dz: -8, yaw: 0.4, look: { race: 'human', sex: 'f', skin: 0, hair: 1, hairCol: 2, armor: 'ragged_robe' } },

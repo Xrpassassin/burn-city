@@ -1,73 +1,30 @@
 // Dawnmere 2 runtime: MMO-style towns, foes, quest-givers and a world boss for Dawnmere Vale.
 // Data and rules live in vale-mmo.mjs / vale-quests.mjs (Node-tested); this file builds and drives them in the scene.
-// Assets (CC0, see assets/CREDITS.md): KayKit Medieval Hexagon pieces (one merged mesh per town, one material) and
-// KayKit Adventurers bodies (brigands, cutthroats, the Redcap chief, town guards; one shared clip set), both by Kay Lousberg.
+// Assets (CC0, see assets/CREDITS.md): KayKit Medieval Hexagon pieces (one merged mesh per town, one material). The Redcaps
+// (brigands, cutthroats, Grimjaw) and the town guards are realistic folk bodies (the heroes' rig) dressed by vale-gear.js.
 // The alpha wolf and the Thornmother reuse the vale's Quaternius wolf/spider. No lights are added (shaders never recompile);
 // everything loads lazily the first time the hero comes within reach of a new place. Kill switch: ?vale2=0.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as SU from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as MM from './vale-mmo.mjs';
 import * as MQ from './vale-quests.mjs';
 import { Enemy, ATK } from './actors.js';
 import { Critter } from './undead.js';
 import { Hero } from './hero.js';
+import { dressFolk, disposeGear, mergeFolkParts } from './vale-gear.js';
 import * as MAP from './ruin-map.mjs';
 import { ringAt } from './vale-life.mjs';
 import { POIS } from './dawnmere-gen.mjs';
 
 const MD = new URL('./assets/models/dawnmere/', import.meta.url).href;
 const V = () => new THREE.Vector3();
-const LOAD_R = 380;   // start loading the kit/bodies when this close to any Dawnmere 2 place
+const LOAD_R = 380;   // start loading the town kit (and warming the folk foes) when this close to any Dawnmere 2 place
 
 // quantized (KHR_mesh_quantization) attributes -> plain float, so pieces can be transformed and merged
 function toFloat(g) {
   for (const k of Object.keys(g.attributes)) { const a = g.attributes[k]; if (k === 'skinIndex') continue; if (a.isInterleavedBufferAttribute || !(a.array instanceof Float32Array) || a.normalized) { const n = a.count, c = a.itemSize, out = new Float32Array(n * c); for (let i = 0; i < n; i++) for (let j = 0; j < c; j++) out[i * c + j] = [a.getX, a.getY, a.getZ, a.getW][j].call(a, i); g.setAttribute(k, new THREE.BufferAttribute(out, c)); } }
   return g;
-}
-
-// ---------- KayKit bodies: merge each character's skinned parts into ONE skinned mesh (one draw), share one clip set
-function mergeSkinned(scene) {
-  const parts = []; scene.traverse(o => { if (o.isSkinnedMesh) parts.push(o); });
-  if (parts.length < 2) return;
-  const m0 = parts[0]; if (!parts.every(p => p.bindMatrix.equals(m0.bindMatrix) && p.material === m0.material && p.skeleton.bones.length === m0.skeleton.bones.length && p.skeleton.bones.every((b, i) => b === m0.skeleton.bones[i]))) return;
-  const geos = parts.map(p => { const g = toFloat(p.geometry.clone()); for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'skinIndex', 'skinWeight'].includes(k)) g.deleteAttribute(k); { const a = g.attributes.skinIndex, out = new Uint16Array(a.count * 4); for (let i = 0; i < a.count; i++) { out[i * 4] = a.getX(i); out[i * 4 + 1] = a.getY(i); out[i * 4 + 2] = a.getZ(i); out[i * 4 + 3] = a.getW(i); } g.setAttribute('skinIndex', new THREE.BufferAttribute(out, 4)); } return g; });   // read through the accessor: the source may be interleaved
-  const merged = mergeGeometries(geos, false); if (!merged) return;
-  const sm = new THREE.SkinnedMesh(merged, m0.material); sm.name = 'body'; sm.bind(m0.skeleton, m0.bindMatrix); m0.parent.add(sm);
-  for (const p of parts) p.parent.remove(p);
-}
-let KK = null;
-export function loadKayKit() {
-  if (KK) return KK; const L = new GLTFLoader();
-  return KK = Promise.all(['barbarian', 'rogue', 'knight'].map(k => L.loadAsync(MD + 'kk_' + k + '.glb').then(g => { mergeSkinned(g.scene); return [k, g]; })))
-    .then(arr => { const o = Object.fromEntries(arr), clips = {}; for (const c of o.barbarian.animations) clips[c.name] = c; return { ...Object.fromEntries(arr.map(([k, g]) => [k, { g }])), clips }; })
-    .catch(e => { KK = null; throw e; });
-}
-const KK_MAP = { Idle_Combat: 'Idle', Taunt: 'Cheer', Skeletons_Awaken_Standing: 'Idle', Skeletons_Awaken_Floor: 'Idle', Pistol_Aim_Neutral: '1H_Ranged_Aiming', Walking_B: 'Walking_A', Spellcast_Summon: 'Spellcast_Raise', Spellcast_Shoot: 'Spellcast_Raise', '1H_Ranged_Shoot': '1H_Ranged_Shoot' };
-export class KKActor {
-  constructor(pack, model, { gear = [], tint = null, size = 1, h = 1.85, map = {} } = {}) {
-    const P = pack[model]; this.root = new THREE.Group(); this.model = SU.clone(P.g.scene); this.root.add(this.model);
-    this.clips = pack.clips; this.mixer = new THREE.AnimationMixer(this.model); this.actions = {}; this.mats = []; this.cur = null; this.flash = 0; this.map = { ...KK_MAP, ...map };
-    const swap = new Map(), named = o => { for (let n = o; n && n !== this.model; n = n.parent) if (gear.includes(n.name)) return true; return false; };
-    this.model.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = false;
-      if (!o.isSkinnedMesh && !named(o)) { o.visible = false; return; }
-      let m = swap.get(o.material); if (!m) { m = o.material.clone(); m.metalness = 0; if (tint != null && o.isSkinnedMesh) m.color.set(0xffffff).lerp(new THREE.Color(tint), .38); m.userData.e0 = m.emissive ? m.emissive.clone() : new THREE.Color(0); m.userData.ei0 = m.emissiveIntensity || 0; swap.set(o.material, m); this.mats.push(m); } o.material = m; });
-    this.model.updateMatrixWorld(true); const b = new THREE.Box3(); this.model.traverse(o => { if (o.isSkinnedMesh) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); b.union(bb); } });
-    const s = (h * size) / Math.max(.5, b.max.y - b.min.y); this.model.scale.setScalar(s); this.model.position.y = -b.min.y * s;
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .32, depthWrite: false }));
-    blob.position.y = .04; blob.scale.setScalar(1.1 * size); this.root.add(blob); this.blob = blob;
-  }
-  action(name) { const id = this.clips[name] ? name : this.map[name] && this.clips[this.map[name]] ? this.map[name] : 'Idle'; if (!this.actions[id]) this.actions[id] = this.mixer.clipAction(this.clips[id]); return this.actions[id]; }
-  play(name, { fade = .15, once = false, speed = 1, force = false } = {}) {
-    const a = this.action(name); if (!a) return 0; if (this.cur === a && !force && !once) { a.timeScale = speed; this.curName = name; return a.getClip().duration / speed; }
-    a.reset(); a.timeScale = speed; a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity); a.clampWhenFinished = once; a.enabled = true; a.setEffectiveWeight(1);
-    if (this.cur && this.cur !== a) a.crossFadeFrom(this.cur, fade, false); a.play(); this.cur = a; this.curName = name; return a.getClip().duration / speed;
-  }
-  hit(col = 0xffffff, k = 1) { this.flash = .14 * k; this.flashCol = new THREE.Color(col); }
-  attach() { return null; }
-  update(dt) { this.mixer.update(dt); if (this.flash > 0) { this.flash -= dt; const k = Math.max(0, this.flash / .14); for (const m of this.mats) if (m.emissive) { m.emissive.copy(m.userData.e0).lerp(this.flashCol, k); m.emissiveIntensity = Math.max(m.userData.ei0, k); } } }
-  dispose() { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model); for (const m of this.mats) m.dispose(); this.blob.geometry.dispose(); this.blob.material.dispose(); }
 }
 
 // ---------- town kit: KayKit Medieval Hexagon pieces baked to geometries sharing one material
@@ -97,7 +54,7 @@ function markTex(ch, col) { const c = document.createElement('canvas'); c.width 
 export function createMMO(ctx) {
   const { G, scene, renderer, camera, UI, R, Deeds, persist, gainXp, endTalk, hurtPlayer, travelTo } = ctx;
   const V2 = G.vale, root = new THREE.Group(); root.name = 'dawnmere2'; V2.root.add(root);
-  const lite = G.tier === 'low', S = { kk: null, kit: null, loading: false, built: false, sites: {}, t: 0, npcs: [], guards: [], adds: [], rings: [] };
+  const lite = G.tier === 'low', S = { warm: false, kit: null, loading: false, built: false, sites: {}, t: 0, npcs: [], guards: [], adds: [], rings: [] };
   const sfx = (n, at) => G.sfx && G.sfx(n, at);
   // collision: buildings block the hero (footprint circles), on top of the heightfield
   const baseCollide = V2.collide; V2.collide = (x, z, r, ox, oz) => { const [a, b] = baseCollide(x, z, r, ox, oz); return MM.pushOut(a, b, r || .4); };
@@ -126,19 +83,19 @@ export function createMMO(ctx) {
   }
   // ---- town folk + guards
   function buildFolk() {
-    for (const N of MM.NPCS) { try { const a = new Hero(G.folk, N.look); a.root.position.set(N.x, V2.heightAt(N.x, N.z), N.z); a.root.rotation.y = N.yaw; a.play('Idle'); root.add(a.root);
+    for (const N of MM.NPCS) { try { const a = new Hero(G.folk, N.look); mergeFolkParts(a);   // outfit pieces + hair share draws a.root.position.set(N.x, V2.heightAt(N.x, N.z), N.z); a.root.rotation.y = N.yaw; a.play('Idle'); root.add(a.root);
       const L = { N, a, x: N.x, z: N.z, yaw: N.yaw, talkT: 0, sp: mkSprite() }; L.sp.position.set(N.x, V2.heightAt(N.x, N.z) + 2.45, N.z);
       V2.interact.push({ kind: 'mm-npc', id: N.id, x: N.x, z: N.z, r: 2.7, verb: 'Talk', label: 'to ' + N.n + ', ' + N.role }); S.npcs.push(L); } catch (e) { console.warn('Dawnmere 2 folk', N.id, e); } }
   }
   function buildGuards() {
     const list = lite ? MM.GUARDS.slice(0, 2).concat(MM.GUARDS.filter(g => g.town === 'outpost').slice(0, 1)) : MM.GUARDS;
-    for (const g of list) { const a = new KKActor(S.kk, 'knight', { gear: ['1H_Sword', 'Round_Shield', 'Knight_Helmet', 'Knight_Cape'], size: 1.04 }); a.root.position.set(g.x, V2.heightAt(g.x, g.z), g.z); a.root.rotation.y = g.yaw; a.play('Idle'); a.mixer.update(Math.random() * 2); root.add(a.root); S.guards.push({ a, g }); }
+    list.forEach((g, i) => { const a = dressFolk(G.folk, G.arsenal, MM.GUARD_KIT, i * 5 + 1); a.root.position.set(g.x, V2.heightAt(g.x, g.z), g.z); a.root.rotation.y = g.yaw; a.play('Idle'); a.mixer.update(Math.random() * 2); root.add(a.root); S.guards.push({ a, g }); });
   }
 
   // ---- foes
   G.mmActor = kind => {
     const D = MM.ROSTER[kind]; if (!D) return null;
-    if (D.model === 'barbarian' || D.model === 'rogue') { if (!S.kk) return null; return new KKActor(S.kk, D.model, { gear: D.gear, tint: D.tint, size: D.size, map: kind === 'chief' ? { Idle_Combat: '2H_Melee_Idle' } : {} }); }
+    if (D.model === 'folk') { if (!G.folk) return null; return dressFolk(G.folk, G.arsenal, D, S.seed = (S.seed || 0) + 1); }
     if (!G.critters || !G.critters[D.model]) return null;
     const c = new Critter(G.critters, D.model); c.root.scale.setScalar(D.size); for (const m of c.mats) if (m.color) m.color.lerp(new THREE.Color(D.tint), .45); return c;
   };
@@ -196,7 +153,7 @@ export function createMMO(ctx) {
       if (st.live.length || d > MM.SITE_SPAWN_R) continue;
       if (!MM.respawnReady(st.cleared, now, Site.respawn)) continue;
       if (Site.persist === 'boss' && !MM.bossUp(G.save)) continue;
-      if (Site.kinds.some(k => MM.KK_KINDS.includes(k)) && !S.kk) continue;
+      if (Site.kinds.some(k => MM.FOLK_KINDS.includes(k)) && !S.warm) continue;   // folk foes spawn only after their programs are warm
       if (crowd > 30) continue;
       const kinds = lite ? Site.kinds.slice(0, Math.max(1, Math.ceil(Site.kinds.length * .67))) : Site.kinds, spots = MM.groupSpots(Site);
       st.cleared = null; kinds.forEach((k, i) => { let x = pos.x + spots[i][0], z = pos.z + spots[i][1]; if (!V2.walkable(x, z)) { x = pos.x; z = pos.z; } st.live.push(spawn(Site, k, x, z)); });
@@ -255,14 +212,14 @@ export function createMMO(ctx) {
   async function ensureLoaded() {
     if (S.loading) return; S.loading = true;
     try {
-      const [kit, kk] = await Promise.all([loadTownKit(), loadKayKit()]); if (S.dead) return;
-      S.kit = kit; S.kk = kk; buildPlaces(); buildFolk(); buildGuards();
-      // warm every new program once (KayKit skinned + kit + folk) so nothing compiles mid-fight
-      const tmp = [new KKActor(kk, 'barbarian', { gear: ['1H_Axe'] }), new KKActor(kk, 'rogue', { gear: ['1H_Crossbow'] })]; for (const k of ['alpha', 'thornmother']) { const c = G.mmActor(k); if (c) tmp.push(c); }
+      const kit = await loadTownKit(); if (S.dead) return;
+      S.kit = kit; buildPlaces(); buildFolk(); buildGuards();
+      // warm every new program once (kit + folk foes with their headgear + beasts) so nothing compiles mid-fight
+      const tmp = MM.FOLK_KINDS.map(k => G.mmActor(k)).filter(Boolean); for (const k of ['alpha', 'thornmother']) { const c = G.mmActor(k); if (c) tmp.push(c); }
       const deco = [new THREE.Mesh(new THREE.RingGeometry(.7, .85, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb830, transparent: true, opacity: .7, depthWrite: false })), new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0x7aff4a, transparent: true, opacity: .5, depthWrite: false, toneMapped: false }))];
       for (const a of tmp) { a.root.position.set(G.player.x, -500, G.player.z); root.add(a.root); } for (const m of deco) { m.position.set(G.player.x, -500, G.player.z); root.add(m); }
       try { if (renderer.compileAsync) await renderer.compileAsync(root, camera, scene); } catch (e) { }
-      for (const a of tmp) { root.remove(a.root); a.dispose(); } for (const m of deco) { root.remove(m); m.material.dispose(); if (m.geometry !== ringGeo) m.geometry.dispose(); }
+      for (const a of tmp) { root.remove(a.root); a.dispose(); } S.warm = true; for (const m of deco) { root.remove(m); m.material.dispose(); if (m.geometry !== ringGeo) m.geometry.dispose(); }
     } catch (e) { console.warn('Dawnmere 2 assets', e); S.loading = false; S.retry = 20; }
   }
   const NEAR = MM.SITES.map(s => MM.sitePos(s)).concat(MM.NPCS.map(n => ({ x: n.x, z: n.z })));
@@ -281,7 +238,7 @@ export function createMMO(ctx) {
     S.dead = true; V2.collide = baseCollide; G.mmActor = null; G.worldBoss = null;
     for (const L of S.npcs) { root.remove(L.a.root); L.a.dispose && L.a.dispose(); } for (const g of S.guards) { root.remove(g.a.root); g.a.dispose(); }
     for (const r of S.rings) { root.remove(r.m); r.m.material.dispose(); } ringGeo.dispose(); for (const m of Object.values(MK)) { m.map.dispose(); m.dispose(); }
-    S.npcs = []; S.guards = []; S.rings = [];
+    S.npcs = []; S.guards = []; S.rings = []; disposeGear();
   }
   const api = { update, onKill, use, journal, marks, dispose, ensureLoaded, state: S, spawn, AI };
   return api;

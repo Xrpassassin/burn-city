@@ -56,7 +56,7 @@ export function disposeFolk() { for (const p of Object.values(CACHE)) p.then(g =
 
 // grey "steel" copy of an outfit texture (one canvas pass, cached)
 let STEEL = {};
-function steelMap(tex) { if (!tex || !tex.image) return tex; const id = tex.uuid; if (STEEL[id]) return STEEL[id]; const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+export function steelMap(tex) { if (!tex || !tex.image) return tex; const id = tex.uuid; if (STEEL[id]) return STEEL[id]; const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
   const d = g.getImageData(0, 0, c.width, c.height), a = d.data; for (let i = 0; i < a.length; i += 4) { const l = (a[i] * .3 + a[i + 1] * .59 + a[i + 2] * .11) / 255, v = Math.min(255, Math.pow(l, .8) * 330); a[i] = a[i + 1] = a[i + 2] = v; } g.putImageData(d, 0, 0);
   const t = new THREE.CanvasTexture(c); t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT; return STEEL[id] = t; }
 

@@ -50,4 +50,4 @@ Birds, butterflies, fireflies, splash rings, rarity glows, loot beams, cache spa
 
 ## Dawnmere Vale 2 (MMO-style foes, biomes and towns, Dec 2026)
 
-KayKit Adventurers (Barbarian, Rogue Hooded, Knight) and KayKit Medieval Hexagon pieces by Kay Lousberg, CC0 1.0. Full table with sources and changes: [`CREDITS.md`](CREDITS.md).
+KayKit Medieval Hexagon pieces by Kay Lousberg, CC0 1.0 (towns). The Redcaps and town guards are the heroes' Quaternius folk bodies and weapons (CC0, above) with original headgear (`vale-gear.js`); the KayKit Adventurers bodies they first used were removed on Dec 3, 2026. Full table with sources and changes: [`CREDITS.md`](CREDITS.md).

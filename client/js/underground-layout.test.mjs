@@ -29,14 +29,14 @@ assert.equal(RPG_KEY, 'bcUndercroftRPG');
 for (const q of [...DAILY, ...WEEKLY]) assert.ok(!/eternal grind|floor|ore|codex|shard/i.test(q.text), 'Dawnmere deed: ' + q.text);
 const t = new Date(Date.UTC(2026, 10, 27, 12)), dk = dayKey(t), wk = weekKey(t);
 const rpg = (deeds, extra = {}) => JSON.stringify({ v: 1, hero: { name: 'Ash', created: 77 }, deeds, quests: { lumen: { s: 'none' }, tithe: { s: 'active', n: 2 } }, ...extra });
-const full = { undead: 99, beast: 99, camp: 9, rest: 9, contract: 9, v: { shrine: 1, ashwick: 1, inn: 1, camp: 1, waystone: 1, mirror: 1 } };
+const full = { undead: 99, beast: 99, camp: 9, rest: 9, contract: 9, foe: 99, v: { shrine: 1, ashwick: 1, inn: 1, camp: 1, waystone: 1, mirror: 1 } };
 const b0 = board(null, rpg({ h: 77, d: dk, w: wk, day: {}, week: {} }), t); assert.ok(b0.hasChar); assert.equal(b0.name, 'Ash'); assert.equal(b0.daily.length, 3); assert.equal(b0.weekly.length, 3);
 assert.ok(b0.daily.every(r => r.got === 0 && !r.done));
 const b1 = board(b0.state, rpg({ h: 77, d: dk, w: wk, day: full, week: full }), t); assert.ok(b1.daily.every(r => r.done)); assert.ok(b1.weekly.every(r => r.done));
 assert.deepEqual(b1.daily.map(r => r.id), b0.daily.map(r => r.id), 'picks frozen for the day');
 // partial progress: each row shows the counter for its own metric
 const b1p = board(b0.state, rpg({ h: 77, d: dk, w: wk, day: { undead: 2, beast: 1, camp: 0, rest: 0, contract: 0, v: { shrine: 1 } }, week: {} }), t);
-const exp = { 'd-undead': 2, 'd-beast': 1, 'd-camp': 0, 'd-visit': 1, 'd-rest': 0, 'd-contract': 0 };
+const exp = { 'd-undead': 2, 'd-beast': 1, 'd-camp': 0, 'd-visit': 1, 'd-rest': 0, 'd-contract': 0, 'd-foe': 0 };
 for (const r of b1p.daily) assert.equal(r.got, exp[r.id], r.id);
 // stale counters (yesterday / last week / another hero) read as zero
 assert.ok(board(b1.state, rpg({ h: 77, d: '2026-11-26', w: wk, day: full, week: full }), t).daily.every(r => r.got === 0), 'yesterday counts nothing today');
@@ -45,8 +45,8 @@ assert.ok(board(null, rpg({ h: 5, d: dk, w: wk, day: full, week: full }), t).dai
 const b2 = board(b1.state, rpg({ h: 77, d: dk, w: wk, day: full, week: full }), new Date(Date.UTC(2026, 10, 28, 0, 0, 1))); assert.ok(b2.daily.every(r => r.got === 0), 'new UTC day -> fresh deeds');
 assert.ok(b2.weekly.every(r => r.done), 'same ISO week keeps the weekly');
 // contract deeds are only offered while contracts remain
-const allDone = Object.fromEntries(['lumen', 'tithe'].map(k => [k, { s: 'done' }])), ashDone = Object.fromEntries(['bloom', 'debt', 'watch', 'letter'].map(k => [k, { s: 'done', step: 'x' }]));
-for (let i = 0; i < 40; i++) { const d = new Date(Date.UTC(2026, 0, 1 + i * 3, 9)); const bb = board(null, rpg({}, { quests: allDone, ashwick: ashDone }), d); assert.ok(![...bb.daily, ...bb.weekly].some(r => /contract/.test(r.id)), 'no contract deed when none are left'); }
+const allDone = Object.fromEntries(['lumen', 'tithe'].map(k => [k, { s: 'done' }])), ashDone = Object.fromEntries(['bloom', 'debt', 'watch', 'letter'].map(k => [k, { s: 'done', step: 'x' }])), valeDone = Object.fromEntries(['redcaps', 'grimjaw', 'ashmane', 'brood', 'thornmother'].map(k => [k, { s: 'done', n: 1 }]));
+for (let i = 0; i < 40; i++) { const d = new Date(Date.UTC(2026, 0, 1 + i * 3, 9)); const bb = board(null, rpg({}, { quests: allDone, ashwick: ashDone, vale2: { q: valeDone } }), d); assert.ok(![...bb.daily, ...bb.weekly].some(r => /contract/.test(r.id)), 'no contract deed when none are left'); }
 // old Eternal Grind-era board state (baseline snapshots) migrates to fresh picks
 const bm = board({ daily: { key: dk, who: 'Ash', base: { lvl: 3 } }, weekly: { key: wk, who: 'Ash', base: {} } }, rpg({}), t); assert.equal(bm.daily.length, 3); assert.ok(bm.daily.every(r => DAILY.some(q => q.id === r.id)));
 const bn = board(null, null, t); assert.equal(bn.hasChar, false); assert.ok(bn.daily.every(r => !r.done));

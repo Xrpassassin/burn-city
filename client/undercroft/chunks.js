@@ -12,7 +12,7 @@ export class ChunkStream {
     this._id = 1;
     this.worker = null;
     try {
-      this.worker = new Worker(new URL('./chunk-worker.js', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL('./chunk-worker.js' + (W.VALE2 ? '' : '?vale2=0'), import.meta.url), { type: 'module' });   // the worker reads ?vale2 from its own URL
       this.worker.onmessage = ev => this._recv(ev.data);
       this.worker.onerror = () => { this._killWorker(); };
     } catch (e) { this.worker = null; }

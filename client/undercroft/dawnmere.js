@@ -10,6 +10,8 @@ const COL = [
   [0.22, 0.38, 0.16], // forest
   [0.45, 0.42, 0.36], // hill
   [0.42, 0.33, 0.22], // road
+  [0.50, 0.48, 0.44], // crag (Dawnmere 2: Thornback Heights)
+  [0.15, 0.30, 0.13], // grove (Dawnmere 2: Eldergrove)
 ];
 
 function hashColor(ix, iz, c) {

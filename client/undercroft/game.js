@@ -29,6 +29,7 @@ import { loadWildThreats } from './undead.js';
 import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
 import * as Deeds from './deeds.mjs';
+import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -346,7 +347,7 @@ G.summon = boss => { let n = 0; for (let k = 0; k < 30 && n < 2; k++) { const a 
 G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind === 'bolt' ? 0x8fe0ff : 0xff5a20, 2.2); };
 G.onBossWake = boss => { setBossDoor(G.W, true); UI.banner('Vaelor, the Hollow King', 'Last warden of Vael Ithren'); sfx('roar', boss); G.boss = boss; };
 G.onEnemyDeath = e => {
-  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead));
+  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead, e.st.foe)); if (G.mm) G.mm.onKill(e);
   if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; Deeds.tally(G.save, 'camp'); UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
   { const items = []; if (e.st.undead && Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
@@ -375,7 +376,7 @@ const vign = document.createElement('div'); vign.style.cssText = 'position:fixed
 function hurtFlash() { vign.style.transition = 'none'; vign.style.opacity = 1; requestAnimationFrame(() => { vign.style.transition = 'opacity .6s'; vign.style.opacity = G.player.hp / G.stats.hp < .3 ? .55 : 0; }); }
 function die() { const P = G.player; P.alive = false; P.hp = 0; P.state = 'dead'; P.actor.play('Death_A', { once: true, force: true }); sfx('death'); document.exitPointerLock && document.exitPointerLock(); setTimeout(() => UI.dead(respawn), 1600); }
 function respawn() { const P = G.player, S = G.stats;
-  if (G.realm === 'world' && G.vale) { const d = G.save.world.discovered.waystone ? DW.POIS.find(p => p.id === 'waystone') : DW.MOUTH; P.x = d.x; P.z = d.z + (d.id === 'mouth' ? -8 : 6); P.y = G.vale.heightAt(P.x, P.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0; UI.msg('You rise again on the grass of Dawnmere.'); return; }
+  if (G.realm === 'world' && G.vale) { const at = spiritHealer(P.x, P.z), d = at || (G.save.world.discovered.waystone ? DW.POIS.find(p => p.id === 'waystone') : DW.MOUTH); if (at) { P.x = at.x; P.z = at.z; } else { P.x = d.x; P.z = d.z + (d.id === 'mouth' ? -8 : 6); } P.y = G.vale.heightAt(P.x, P.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0; UI.msg('You rise again on the grass of Dawnmere.'); return; }
   let at = MAP.SPAWN; if (G.save.ruin.solved) at = { x: 19.5, z: 26.2 }; if (G.boss || G.inArena) at = { x: 19.5, z: 19 };
   P.x = wx(at.x); P.z = wx(at.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0;
   if (G.boss) { G.boss.hp = G.boss.max; G.boss.state = 'dormant'; G.boss.phase = 1; G.boss.x = wx(19.5); G.boss.z = wx(6); G.boss.a.play('2H_Melee_Idle'); G.boss = null; setBossDoor(G.W, false); for (const m of G.enemies) if (m.k === 'minion' && m.alive) m.die(); }
@@ -397,6 +398,7 @@ function updateAtmosphere(dt) {
   const P = G.player, V = G.vale, hour = V.hour;
   const indoors = !!(G.paleHart && G.paleHart.inside);
   updateSpawner(dt);
+  if (G.mm) G.mm.update(dt);
   if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
   for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
   if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
@@ -416,6 +418,7 @@ function updateAtmosphere(dt) {
 }
 function interact(it) {
   if (G.paleHart && it && it.kind && String(it.kind).startsWith('hart-')) { G.paleHart.use(it); return; }
+  if (G.mm && it && String(it.kind).startsWith('mm-')) { inp.f = inp.r = 0; if (G.mm.use(it)) return; }   // Dawnmere 2 town folk + bounty boards
   const P = G.player, H = G.save.hero; P.actor.play(it.kind === 'chest' || it.kind === 'heart' ? 'PickUp' : 'Interact', { once: true, speed: 1.6, force: true }); P.state = 'busy'; P.t = 0; P.busyFor = .5; P.yaw = Math.atan2(it.x - P.x, it.z - P.z);
   if (it.kind === 'chest') { const c = G.W.chests[it.chest]; const open = () => { c.open = true; sfx('chest', c); const L = R.lootChest(G.save, it.chest); if (L) { sfx('coins', c); document.exitPointerLock && document.exitPointerLock(); UI.loot(c.locked ? 'Locked chest' : it.chest === 'throne' ? "The Hollow King's hoard" : 'Chest', L, () => { UI.msg(`Took ${L.gold} gold${L.items.length ? ' and ' + L.items.map(([i, q]) => R.ITEMS[i].n + (q > 1 ? ' ×' + q : '')).join(', ') : ''}.`); persist(); }); } };
     if (c.locked && !G.save.ruin.chests[it.chest]) { if (!R.countItem(H, 'lockpick')) { UI.msg('Locked. You have no lockpicks.'); return; } document.exitPointerLock && document.exitPointerLock();
@@ -438,7 +441,7 @@ function interact(it) {
   if (it.kind === 'waystone') {
     document.exitPointerLock && document.exitPointerLock();
     const sites = [{ id: 'here', n: 'Dawnmere Waystone (here)' }, { id: 'crossroads', n: 'Ember Crossroads' }];
-    for (const p2 of DW.POIS) if (p2.id !== 'inn' && p2.id !== 'mirror' && (p2.id === 'mouth' || G.save.world.discovered[p2.id])) sites.push({ id: p2.id, n: p2.n });
+    for (const p2 of DW.POIS) if (p2.id !== 'inn' && p2.id !== 'mirror' && (!p2.v2 || MM.ARRIVE[p2.id]) && (p2.id === 'mouth' || G.save.world.discovered[p2.id])) sites.push({ id: p2.id, n: p2.n });
     UI.waystone(sites, useWaystone);
     return;
   }
@@ -507,9 +510,9 @@ G.ashJournal = () => {
   const row = q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.s === 'done' ? '✓' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· Ashwick · ${esc(q.giver)} · ${q.s === 'done' ? 'completed' : 'active'}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div></div>`;
   const act = J.filter(q => q.s !== 'done'), done = J.filter(q => q.s === 'done');
   const lore = G.save.ashwick && G.save.ashwick.letter && /read|told|lied/.test(G.save.ashwick.letter.c || '') ? '<div class="q"><h3>📜 Odran\u2019s letter</h3><div style="font-size:14px;font-style:italic">Ilse. Twelve winters since you went down into Vael Ithren with your lumen-lamps and your songs. If any of the lumenwrights remember the way up, I keep a fire lit. Your brother, Odran.</div></div>' : '';
-  return (G.loreJournal ? G.loreJournal() : '') + `<h4>Active</h4>${act.length ? act.map(row).join('') : '<p style="font-size:14px"><i>No active Ashwick tasks. Talk to the townsfolk; topics marked with a gold bar are quests.</i></p>'}${done.length ? '<h4>Completed</h4>' + done.map(row).join('') : ''}${lore}<h4>The Ember Crossroads</h4>`;
+  return (G.loreJournal ? G.loreJournal() : '') + (G.mm ? G.mm.journal() : '') + `<h4>Active</h4>${act.length ? act.map(row).join('') : '<p style="font-size:14px"><i>No active Ashwick tasks. Talk to the townsfolk; topics marked with a gold bar are quests.</i></p>'}${done.length ? '<h4>Completed</h4>' + done.map(row).join('') : ''}${lore}<h4>The Ember Crossroads</h4>`;
 };
-G.questMarks = () => AQ.markers(G.save).map(m => { if (m.npc) { const L = (G.folkLife || []).find(x => x.f.id === m.npc); if (!L) return null; return { x: L.x, z: L.z, q: m.q, label: AQ.QUESTS[m.q].n }; } return { x: m.x, z: m.z, q: m.q, label: AQ.QUESTS[m.q].n }; }).filter(Boolean);
+G.questMarks = () => AQ.markers(G.save).map(m => { if (m.npc) { const L = (G.folkLife || []).find(x => x.f.id === m.npc); if (!L) return null; return { x: L.x, z: L.z, q: m.q, label: AQ.QUESTS[m.q].n }; } return { x: m.x, z: m.z, q: m.q, label: AQ.QUESTS[m.q].n }; }).filter(Boolean).concat(G.mm ? G.mm.marks() : []);
 // ---------- Pass 3: physical drops, bone chips, containers and readable lore
 const chipGeo = new THREE.BoxGeometry(.06, .035, .1), chipMat = new THREE.MeshLambertMaterial({ color: 0xe8dcc0 });
 function groundAt(x, z, base = 0) { return G.realm === 'world' && G.vale ? G.vale.heightAt(x, z) : base; }
@@ -624,13 +627,16 @@ function climbOut() {
   try { const u = new URL(location.href); u.searchParams.set('world', '1'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) { }
   persist(); enterVale({ reveal: true, hour: valeHour(true) });
 }
+// Dawnmere 2: the nearest discovered town / waystone to where the hero fell (classic MMO "spirit healer")
+function spiritHealer(x, z) { if (!DW.VALE2) return null; let best = null, bd = 1e9; for (const id of ['crossing', 'outpost']) { if (!G.save.world.discovered[id]) continue; const a = MM.ARRIVE[id], d = Math.hypot(a.x - x, a.z - z); if (d < bd) { bd = d; best = a; } } const w = DW.POIS.find(p => p.id === 'waystone'); if (best && G.save.world.discovered.waystone && Math.hypot(w.x - x, w.z - z) < bd) return null; return best; }
+G.travelTo = id => useWaystone(id);
 function useWaystone(id) {
   if (id === 'here') return;
   if (id === 'crossroads') { G.leave(); return; }
   const p2 = DW.POIS.find(p => p.id === id); if (!p2) return;
   const fade = valeFade(); fade.classList.add('on');
   setTimeout(() => {
-    const P = G.player; P.x = p2.x; P.z = p2.z + (p2.id === 'mouth' ? -8 : 8); P.y = G.vale.heightAt(P.x, P.z); P.yaw = Math.PI; cam.yaw = P.yaw; G.camInit = false; G.vale.stream.setCenter(P.x, P.z);
+    const P = G.player, ar = MM.ARRIVE[p2.id]; P.x = ar ? ar.x : p2.x; P.z = ar ? ar.z : p2.z + (p2.id === 'mouth' ? -8 : 8); P.y = G.vale.heightAt(P.x, P.z); P.yaw = Math.PI; cam.yaw = P.yaw; G.camInit = false; G.vale.stream.setCenter(P.x, P.z);
     UI.banner(p2.n, 'The waystone sets you down'); persist(); fade.classList.remove('on');
   }, 400);
 }
@@ -681,6 +687,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   }
   const town = DW.POIS.find(p => p.id === 'ashwick'), innP = DW.POIS.find(p => p.id === 'inn'), campP = DW.POIS.find(p => p.id === 'camp');
   const torches = [[-12, 12], [14, 12], [14, -14], [-12, -14], [0, 22]].map(([dx, dz]) => ({ x: town.x + dx, z: town.z + dz })).concat([{ x: innP.x + 5, z: innP.z + 5 }, { x: campP.x + 6, z: campP.z + 4 }]);
+  if (DW.VALE2) for (const id of ['crossing', 'outpost']) { const T = MM.poi(id); for (const [dx, dz] of [[-6, 4], [6, 4], [-20, -4]]) torches.push({ x: T.x + dx, z: T.z + dz }); }   // flames only: weather.js caps real torch lights at the first 4 (Ashwick's)
   G.petals = null; syncPetals(); buildLorePlaces(); try { buildCaches(); } catch (e) { console.warn('caches', e); }
   G.wild = wildPack ? createWildlife({ scene, tier: G.tier, pack: wildPack }) : null; G.spawnState = {}; G.lastRing = null;
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
@@ -689,6 +696,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   IthrenNet.connect({ G, Hero, Rig, R, scene, project });
   if (!G.paleHart) G.paleHart = createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life, UI, SFX, G, persist });
   G.paleHart.attach();
+  if (DW.VALE2 && !G.mm) { try { const MMR = await import('./vale-mmo.js'); G.mm = MMR.createMMO({ G, scene, renderer, camera, UI, R, Deeds, persist, gainXp, endTalk, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), travelTo: id => useWaystone(id) }); } catch (e) { console.warn('Dawnmere 2', e); G.mm = null; } }
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
 G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=' + (ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
@@ -815,7 +823,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 function updateEnemies(dt) {
   const P = G.player;
   if (G.realm !== 'world' && G.W && G.W.grid) { const [tx, tz] = MAP.tileOf(P.x, P.z), k = tx + ',' + tz; flowT -= dt; if (k !== flowKey || flowT < 0) { flowKey = k; flowT = .5; G.flow = MAP.flowField(G.W.grid, tx, tz, G.W.block, 60); } const arena = G.W.arena; G.inArena = !!(arena && Math.hypot(P.x - arena.x, P.z - arena.z) < arena.r - 2.2); } else G.inArena = false;
-  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > (G.realm === 'world' ? 64 : 42) && !e.aggro) { e.a.root.visible = false; continue; } e.a.root.visible = true; e.update(dt);
+  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > (G.realm === 'world' ? 64 : 42) && !e.aggro && e.state !== 'leash') { e.a.root.visible = false; continue; } /* a leashing Dawnmere 2 foe keeps walking home */ e.a.root.visible = true; e.update(dt);
     if (G.realm !== 'world' && e.alive && e.k !== 'boss' && e.k !== 'wraith') { const [ex, ez] = MAP.tileOf(e.x, e.z); for (const tr of MAP.TRAPS) if (ez === tr.z && ex >= tr.x0 && ex <= tr.x1 && MAP.trapUp(tr, G.t) && !(e.trapCd > 0)) { e.trapCd = .8; const r = e.takeHit({ amt: 14, kind: 'heavy', from: { x: e.x, z: e.z + 1 }, kb: .5 }); if (r) UI.num({ x: e.x, y: 1.9, z: e.z }, Math.round(r.amt), 'me'); } e.trapCd = (e.trapCd || 0) - dt; }
     if (e.gone) { e.dispose(); G.enemies.splice(i, 1); } }
   for (let i = 0; i < G.enemies.length; i++) for (let j = i + 1; j < G.enemies.length; j++) { const a = G.enemies[i], b = G.enemies[j]; if (!a.alive || !b.alive) continue; const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), m = a.r + b.r; if (d < m && d > .001) { const p = (m - d) / 2; a.x += dx / d * p; a.z += dz / d * p; b.x -= dx / d * p; b.z -= dz / d * p; } }
@@ -840,7 +848,8 @@ function updateHud(dt) {
     if (room && room.n && !G.save.ruin.seen[room.id]) { G.save.ruin.seen[room.id] = true; if (room.id !== 'entry') UI.banner(room.n, 'Vael Ithren'); persist(); }
   }
   // target bar: boss when awake, otherwise the enemy under the crosshair / last hit
-  let tg = G.boss && G.boss.alive ? G.boss : softTarget(14, .35, true); if (tg && tg.alive && (tg.aggro || tg === G.boss)) UI.target({ name: tg.st.n, f: tg.hp / tg.max, boss: tg === G.boss }); else UI.target(null);
+  const wb = G.worldBoss && G.worldBoss.alive && G.worldBoss.aggro ? G.worldBoss : null;   // Dawnmere 2 world boss gets the big bar too
+  let tg = G.boss && G.boss.alive ? G.boss : wb || softTarget(14, .35, true); if (tg && tg.alive && (tg.aggro || tg === G.boss)) UI.target({ name: tg.st.n + (tg.st.lvl ? ' · Lv ' + tg.st.lvl : ''), f: tg.hp / tg.max, boss: tg === G.boss || tg === wb }); else UI.target(null);
   UI.cooldowns(P.cdFire / R.SPELLS.firebolt.cd, P.cdHeal / R.SPELLS.heal.cd, R.countItem(H, 'potion_hp'), R.countItem(H, 'potion_mp'), G.spellId === 'heal' ? P.cdHeal / R.SPELLS.heal.cd : P.cdFire / R.SPELLS.firebolt.cd);
   const it = P.alive && !G.modal ? nearestInteract() : null; UI.prompt(it); G.curInteract = it;
   // weapon chip + ranged reticle (locks onto the auto-aim target)
@@ -884,6 +893,7 @@ function teardown() {
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
   if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
+  if (G.mm) { try { G.mm.dispose(); } catch (e) { } G.mm = null; }
   if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.vale) { G.vale.dispose(); G.vale = null; }
   if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
@@ -894,5 +904,5 @@ on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
 // restored from the back/forward cache after teardown (teardown removes G.listeners, so this one is added directly): reload cleanly
 window.addEventListener('pageshow', e => { if (e.persisted && torn) location.reload(); });
 G.teardown = teardown;
-if (TEST) Object.assign(G, { R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet, Life });
+if (TEST) Object.assign(G, { MM, R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet, Life });
 boot().catch(e => { console.error(e); UI.loading(1, 'Could not load the ruin: ' + (e && e.message || e)); });

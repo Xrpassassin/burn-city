@@ -35,6 +35,21 @@ export const ROAD = [[0, 740], [20, 540], [70, 360], [90, 280], [40, 80], [-80, 
 export const RIVER = [[-900, -200], [-600, -280], [-400, -400], [-200, -480], [-80, -520], [80, -560], [280, -540], [500, -480], [800, -400]];
 export const LAKE = { x: -60, z: -540, rx: 140, rz: 92 };
 
+// ---------- Dawnmere 2 (MMO-style zone pass, Dec 2026): extra roads, towns, a highland ravine, a deep wood, a tarn, rolling downs.
+// Kill switch: ?vale2=0 on the page (the chunk worker gets the same query on its URL) restores the original vale exactly;
+// the *Base functions below always compute the original terrain so vale-life's camps/caches/grottos never move.
+export const VALE2 = !/[?&]vale2=0(&|$)/.test((globalThis.location && globalThis.location.search) || '');
+export const ROADS2 = [
+  [[90, 280], [200, 292], [300, 300], [400, 200], [455, 40], [460, -190]],   // the East Road: Wayside Shrine → Fernhollow Crossing → Hollow Ford
+  [[20, 540], [-150, 575], [-330, 600], [-520, 605]],                        // the Greywatch track: south road → Greywatch Outpost
+];
+export const HIGHLAND = { x: -770, z: 560, r0: 120, r1: 235, h: 26 };       // Thornback Heights
+export const RAVINE = [[-990, 430], [-920, 470], [-840, 520], [-770, 560], [-690, 610], [-610, 645], [-520, 668]];
+export const ARENA = { x: -770, z: 560, r: 40 };                            // the ravine widens into the Thornmother's hollow
+export const GROVE = { x: 520, z: 430, r: 210 };                            // Eldergrove: the deep wood around the Redcap Hideout
+export const DOWNS = { x0: 220, x1: 960, z0: 560, z1: 960 };               // Barrowdown: gentle rolling hills in the south-east
+export const TARN = { x: 560, z: 170, rx: 56, rz: 40 };                    // Stillwater Tarn
+
 function distPoly(x, z, pts) {
   let best = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -46,10 +61,12 @@ function distPoly(x, z, pts) {
   }
   return best;
 }
-export function roadDist(x, z) { return distPoly(x, z, ROAD); }
+export function roadDistBase(x, z) { return distPoly(x, z, ROAD); }
+export function roadDist(x, z) { let d = distPoly(x, z, ROAD); if (VALE2) for (const r of ROADS2) { const e = distPoly(x, z, r); if (e < d) d = e; } return d; }
+export function ravineDist(x, z) { return distPoly(x, z, RAVINE); }
 export function riverDist(x, z) { return distPoly(x, z, RIVER); }
 
-export const POIS = [
+export const POIS_BASE = [
   { id: 'mouth', n: 'Mouth of Vael Ithren', kind: 'ruin', x: 0, z: 720, r: 18, discover: 28, pad: 36, h: 22, mark: 'ruin' },
   { id: 'shrine', n: 'Wayside Shrine of the Ember', kind: 'shrine', x: 90, z: 280, r: 10, discover: 24, pad: 16, h: 14, mark: 'shrine' },
   { id: 'ashwick', n: 'Ashwick', kind: 'village', x: -180, z: -80, r: 42, discover: 70, pad: 48, h: 13.5, mark: 'town' },
@@ -58,6 +75,15 @@ export const POIS = [
   { id: 'waystone', n: 'Dawnmere Waystone', kind: 'waystone', x: -420, z: -380, r: 10, discover: 26, pad: 16, h: 16, mark: 'way' },
   { id: 'mirror', n: 'Mirrorwater', kind: 'lake', x: -60, z: -540, r: 30, discover: 90, pad: 0, h: WATER + 1, mark: 'lake' },
 ];
+export const POIS2 = [
+  { id: 'crossing', n: 'Fernhollow Crossing', kind: 'village', x: 300, z: 300, r: 40, discover: 72, pad: 56, h: 18, mark: 'town', v2: 1 },
+  { id: 'outpost', n: 'Greywatch Outpost', kind: 'outpost', x: -540, z: 600, r: 24, discover: 50, pad: 36, h: 17.5, mark: 'town', v2: 1 },
+  { id: 'hideout', n: 'Redcap Hideout', kind: 'camp', x: 380, z: 470, r: 22, discover: 44, pad: 30, h: 15, mark: 'camp', v2: 1 },
+  { id: 'den', n: 'Ashmane\u2019s Den', kind: 'den', x: -690, z: 110, r: 16, discover: 36, pad: 22, h: 19.5, mark: 'camp', v2: 1 },
+  { id: 'ravine', n: 'Thornback Ravine', kind: 'ravine', x: -770, z: 560, r: 30, discover: 52, pad: 0, h: 17, mark: 'ruin', v2: 1 },
+  { id: 'tarn', n: 'Stillwater Tarn', kind: 'lake', x: 560, z: 170, r: 26, discover: 64, pad: 0, h: WATER + 1, mark: 'lake', v2: 1 },
+];
+export const POIS = VALE2 ? POIS_BASE.concat(POIS2) : POIS_BASE;
 
 export function chunkKey(cx, cz) { return cx + ',' + cz; }
 export function chunkOf(x, z) { return [Math.floor((x + HALF) / CHUNK), Math.floor((z + HALF) / CHUNK)]; }
@@ -70,13 +96,38 @@ export function chunksInRadius(cx, cz, r) {
   return out;
 }
 
-function rawHeight(x, z) {
+const smooth = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+function ridged(x, z, seed, oct = 4) { let a = 0, w = 1, s = 0, f = 1; for (let i = 0; i < oct; i++) { const n = 1 - Math.abs(valueNoise(x * f, z * f, seed + i * 31) * 2 - 1); a += n * n * w; s += w; w *= .5; f *= 2.1; } return a / s; }
+// Dawnmere 2 landforms, applied before the lake/river/road/pad shaping so roads and town pads still flatten over them.
+function vale2Height(x, z, h) {
+  // Thornback Heights: a ridged rocky highland, cut through by a narrow ravine that widens into an arena
+  const hd = Math.hypot(x - HIGHLAND.x, z - HIGHLAND.z);
+  if (hd < HIGHLAND.r1) {
+    const m = smooth((HIGHLAND.r1 - hd) / (HIGHLAND.r1 - HIGHLAND.r0));
+    let add = m * (HIGHLAND.h * (.55 + .45 * ridged(x / 95, z / 95, SEED + 501)));
+    const rd = ravineDist(x, z), ad = Math.hypot(x - ARENA.x, z - ARENA.z), w = 7 + 15 * Math.exp(-(ad * ad) / (ARENA.r * ARENA.r));
+    if (rd < w + 16) { const k = rd < w ? 0 : smooth((rd - w) / 16); add *= k; }
+    h += add;
+  }
+  // Barrowdown: gentle rolling downs (low, long swells)
+  if (x > DOWNS.x0 && x < DOWNS.x1 && z > DOWNS.z0 && z < DOWNS.z1) {
+    const m = smooth(Math.min(x - DOWNS.x0, DOWNS.x1 - x, z - DOWNS.z0, DOWNS.z1 - z) / 120);
+    h += m * (Math.sin(x / 61 + Math.cos(z / 97) * 1.7) * 2.6 + (fbm(x / 140, z / 140, SEED + 611, 3) - .5) * 9);
+  }
+  // Stillwater Tarn: a small reedy bowl below the waterline
+  const tx = (x - TARN.x) / TARN.rx, tz = (z - TARN.z) / TARN.rz, te = tx * tx + tz * tz;
+  if (te < 1.15) { const bowl = te < .7 ? 2.6 : WATER + (te - .7) / .45 * 7.5; h = Math.min(h, bowl); }
+  return h;
+}
+
+function rawHeight(x, z, v2 = VALE2) {
   const nx = x / 420, nz = z / 420;
   let h = 22 + (fbm(nx, nz, SEED, 5) - .5) * 34 + (fbm(x / 150, z / 150, SEED + 7, 3) - .5) * 10;
   const south = clamp((z - 380) / 420, 0, 1);
   h += south * south * 16;
   const bx = (x + 80) / 720, bz = (z + 140) / 820;
   h -= Math.exp(-(bx * bx + bz * bz)) * 7;
+  if (v2) h = vale2Height(x, z, h);
   const lx = (x - LAKE.x) / LAKE.rx, lz = (z - LAKE.z) / LAKE.rz, le = lx * lx + lz * lz;
   if (le < 1.12) {
     const bowl = le < 0.8 ? 2.3 : WATER + (le - 0.8) / 0.32 * 9;
@@ -85,13 +136,13 @@ function rawHeight(x, z) {
   const rd = riverDist(x, z);
   if (rd < 14) h = Math.min(h, WATER + 1.4 + (rd / 14) * 5);
   if (rd < 6) h = Math.min(h, WATER - 1.0 + (rd / 6) * 2.2);
-  const ro = roadDist(x, z);
+  const ro = v2 ? roadDist(x, z) : roadDistBase(x, z);
   if (ro < 9) {
     const pad = Math.max(WATER + 3.6, 12);
     const t = 1 - ro / 9;
     h = Math.max(h, pad) * t + h * (1 - t);
   }
-  for (const p of POIS) {
+  for (const p of (v2 ? POIS : POIS_BASE)) {
     if (!p.pad) continue;
     const d = Math.hypot(x - p.x, z - p.z);
     if (d < p.pad) {
@@ -107,27 +158,38 @@ function rawHeight(x, z) {
 }
 
 export function heightAt(x, z) { return rawHeight(x, z); }
+// the original (pre-Dawnmere 2) terrain, whatever the flag: vale-life places its camps/caches/grottos from these
+export function heightAtBase(x, z) { return rawHeight(x, z, false); }
 
-export function slopeAt(x, z, s = 1.5) {
-  const dx = heightAt(x + s, z) - heightAt(x - s, z);
-  const dz = heightAt(x, z + s) - heightAt(x, z - s);
-  return Math.hypot(dx, dz) / (2 * s);
-}
+function slopeOf(H, x, z, s) { return Math.hypot(H(x + s, z) - H(x - s, z), H(x, z + s) - H(x, z - s)) / (2 * s); }
+export function slopeAt(x, z, s = 1.5) { return slopeOf(heightAt, x, z, s); }
 
-const BIOME = { water: 0, shore: 1, meadow: 2, forest: 3, hill: 4, road: 5 };
-export const BIOME_NAME = ['water', 'shore', 'meadow', 'forest', 'hill', 'road'];
+const BIOME = { water: 0, shore: 1, meadow: 2, forest: 3, hill: 4, road: 5, crag: 6, grove: 7 };
+export const BIOME_NAME = ['water', 'shore', 'meadow', 'forest', 'hill', 'road', 'crag', 'grove'];
+export const TOWNS2 = POIS2.filter(p => p.kind === 'village' || p.kind === 'outpost');
 
-export function biomeAt(x, z) {
-  const h = heightAt(x, z), sl = slopeAt(x, z), ro = roadDist(x, z), rv = riverDist(x, z);
+function biomeOf(x, z, v2) {
+  const H = v2 ? heightAt : heightAtBase, h = H(x, z), sl = slopeOf(H, x, z, 1.5), ro = v2 ? roadDist(x, z) : roadDistBase(x, z), rv = riverDist(x, z);
   if (h < WATER) return 'water';
   if (ro < 5.5 && h > WATER + 1) return 'road';
   if (h < WATER + 1.5 || rv < 14) return 'shore';
-  const nearTown = Math.hypot(x + 180, z + 80) < 70 || Math.hypot(x, z - 720) < 40;
+  const nearTown = Math.hypot(x + 180, z + 80) < 70 || Math.hypot(x, z - 720) < 40 || (v2 && TOWNS2.some(t => Math.hypot(x - t.x, z - t.z) < t.pad + 14));
+  if (v2) {
+    const hd = Math.hypot(x - HIGHLAND.x, z - HIGHLAND.z);
+    if (hd < HIGHLAND.r1 - 30 && (sl > .55 || h > 37)) return 'crag';
+    if (v2 && Math.hypot((x - TARN.x) / TARN.rx, (z - TARN.z) / TARN.rz) < 1.35) return 'shore';
+  }
   if (sl > .85 || h > 46) return 'hill';
   const moist = fbm(x / 210, z / 210, SEED + 99, 4);
+  if (v2 && !nearTown) {
+    const gd = Math.hypot(x - GROVE.x, z - GROVE.z);
+    if (gd < GROVE.r) { const bias = .16 * smooth((GROVE.r - gd) / 70); if (moist + bias > .62 && h < 42 && ro > 12 && sl < .6) return 'grove'; if (moist + bias > .5 && h < 42 && ro > 12 && sl < .6) return 'forest'; }
+  }
   if (!nearTown && moist > .54 && h < 40 && ro > 16 && sl < .55) return 'forest';
   return 'meadow';
 }
+export function biomeAt(x, z) { return biomeOf(x, z, VALE2); }
+export function biomeAtBase(x, z) { return biomeOf(x, z, false); }
 
 export function walkable(x, z) {
   if (Math.abs(x) > HALF - 10 || Math.abs(z) > HALF - 10) return false;
@@ -163,17 +225,19 @@ export function propsForChunk(cx, cz, tier = 'medium') {
     if (POIS.some(p => p.pad && Math.hypot(wx - p.x, wz - p.z) < p.pad * .85)) continue;
     const rnd = hash2(Math.floor(wx), Math.floor(wz), SEED + 21);
     if (b === 'forest' && rnd < .72 * dens.tree) trees.push({ x: wx, z: wz, y: h, kind: rnd > .5 ? 'pine' : 'oak', s: .8 + hash2(x, z, SEED + 8) * .7, rot: rnd * 6.28 });
+    else if (b === 'grove' && rnd < .9 * dens.tree) trees.push({ x: wx, z: wz, y: h, kind: rnd > .35 ? 'oak' : 'pine', s: 1 + hash2(x, z, SEED + 8) * .8, rot: rnd * 6.28 });
+    else if (b === 'crag' && rnd < .1 * dens.tree) trees.push({ x: wx, z: wz, y: h, kind: 'pine', s: .6 + rnd * .5, rot: rnd * 6.28 });
     else if (b === 'meadow' && rnd < .08 * dens.tree) trees.push({ x: wx, z: wz, y: h, kind: 'oak', s: .7 + rnd * .5, rot: rnd * 6.28 });
     else if (b === 'hill' && rnd < .2 * dens.tree) trees.push({ x: wx, z: wz, y: h, kind: 'pine', s: .7 + rnd * .4, rot: rnd * 6.28 });
     const rr = hash2(Math.floor(wx) + 3, Math.floor(wz), SEED + 31);
-    if ((b === 'hill' || b === 'shore' || b === 'meadow') && rr < .16 * dens.rock) rocks.push({ x: wx + 1.2, z: wz - .8, y: h, s: .4 + rr * 1.1, rot: rr * 6.28 });
+    if (((b === 'hill' || b === 'shore' || b === 'meadow') && rr < .16 * dens.rock) || (b === 'crag' && rr < .42 * dens.rock)) rocks.push({ x: wx + 1.2, z: wz - .8, y: h, s: .4 + rr * 1.1, rot: rr * 6.28 });
   }
   if (dens.grass > 0) {
     const gs = tier === 'low' ? 14 : tier === 'high' ? 7 : 10;
     for (let z = 2; z < CHUNK - 2; z += gs) for (let x = 2; x < CHUNK - 2; x += gs) {
       const wx = ox + x + hash2(x, z + cz, SEED + 41) * 3, wz = oz + z + hash2(x + cx, z, SEED + 42) * 3;
       const b = biomeAt(wx, wz), h = heightAt(wx, wz);
-      if (b === 'meadow' || b === 'forest' || b === 'shore') {
+      if (b === 'meadow' || b === 'forest' || b === 'shore' || b === 'grove') {
         const g = hash2(Math.floor(wx), Math.floor(wz), SEED + 44);
         if (g < dens.grass * (b === 'meadow' ? .9 : .45)) grass.push({ x: wx, z: wz, y: h, s: .6 + g * .7 });
       }
@@ -200,7 +264,7 @@ export function enemiesForChunk(cx, cz) {
   const b = biomeAt(mx, mz);
   if (b === 'water' || b === 'road') return out;
   const rnd = hash2(cx, cz, SEED + 77);
-  if (rnd > .62 && (b === 'forest' || b === 'hill')) {
+  if (rnd > .62 && (b === 'forest' || b === 'hill' || b === 'grove' || b === 'crag')) {
     const n = rnd > .88 ? 2 : 1;
     for (let i = 0; i < n; i++) {
       const x = mx + (hash2(cx, cz + i, SEED + 80) - .5) * 40;

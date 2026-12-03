@@ -135,6 +135,6 @@ assert.match(game, /G\.mm\.onKill\(e\)/); assert.match(game, /it\.kind\)\.starts
 assert.ok(!/new THREE\.(Point|Spot|Directional|Hemisphere|Ambient|RectArea)Light/.test(rt), 'Dawnmere 2 adds no lights');
 assert.match(rt, /compileAsync/); assert.match(rt, /LOAD_R/);
 const credits = readFileSync(new URL('./assets/CREDITS.md', import.meta.url), 'utf8');
-let total = 0; for (const f of ['vale_town_kit.glb', 'kk_barbarian.glb', 'kk_rogue.glb', 'kk_knight.glb']) { const u = new URL('./assets/models/dawnmere/' + f, import.meta.url); assert.ok(existsSync(u), f); total += statSync(u).size; assert.ok(credits.includes(f), 'credited: ' + f); }
-assert.ok(total < 2.4e6, 'new downloads stay modest: ' + total); assert.match(credits, /CC0/); for (const row of credits.split('\n').filter(l => /^\| `/.test(l))) assert.match(row, /\| CC0 1\.0/, 'every new asset row is CC0: ' + row.slice(0, 40));
+let total = 0; for (const f of ['vale_town_kit.glb']) { const u = new URL('./assets/models/dawnmere/' + f, import.meta.url); assert.ok(existsSync(u), f); total += statSync(u).size; assert.ok(credits.includes(f), 'credited: ' + f); }
+assert.ok(total < 1.2e6, 'new downloads stay modest (Redcaps and guards reuse the folk bodies): ' + total); assert.match(credits, /CC0/); for (const row of credits.split('\n').filter(l => /^\| `/.test(l))) assert.match(row, /\| CC0 1\.0/, 'every new asset row is CC0: ' + row.slice(0, 40));
 console.log('vale-mmo ok', { changed: diff, crag, grove, kb: Math.round(total / 1024) });

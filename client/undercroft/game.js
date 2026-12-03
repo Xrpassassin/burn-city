@@ -27,16 +27,18 @@ import * as VL from './vale-life.mjs';
 import { createWildlife, loadWildlife } from './wildlife.js';
 import { loadWildThreats } from './undead.js';
 import { createPaleHart } from './pale-hart.js';
+import { entryPlan } from './entry.mjs';
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
 const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
 const save0 = R.load(store);
+const ENTRY = entryPlan(Q, save0);   // ?entry=vale (the Descent Gate) | ?world=1 (resume Dawnmere) | the ruin (Ember Stair)
 function autoTier() { if (['low', 'medium', 'high'].includes(Q.get('tier'))) return Q.get('tier'); if (save0.settings.tier) return save0.settings.tier; const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4; if (touch) return mem <= 3 || cores <= 4 ? 'low' : 'medium'; return cores <= 4 ? 'medium' : 'high'; }
 const tier = autoTier();
 if (touch) document.body.classList.add('touch');
 
-const G = window.__ruinG = { tier, touch, save: save0, modal: null, sens: save0.settings.sens || 1, muted: false, explored: new Set(), enemies: [], bolts: [], shots: [], rings: [], fx: [], t: 0, hitstop: 0, shake: 0, listeners: [], running: true, realm: 'ruin', R, worldSlain: new Set() };
+const G = window.__ruinG = { tier, touch, save: save0, modal: null, sens: save0.settings.sens || 1, muted: false, explored: new Set(), enemies: [], bolts: [], shots: [], rings: [], fx: [], t: 0, hitstop: 0, shake: 0, listeners: [], running: true, realm: 'ruin', R, worldSlain: new Set(), entry: ENTRY };
 UI.init(G);
 const on = (el, ev, fn, o) => { el.addEventListener(ev, fn, o); G.listeners.push([el, ev, fn, o]); };
 
@@ -64,7 +66,7 @@ const LORE = ['Below the Ember Crossroads the pale builders left their halls, th
 document.getElementById('loadLore').textContent = LORE[Math.floor(Math.random() * LORE.length)];
 async function boot() {
   const H = G.save.hero, sexes = ['m', 'f'];
-  UI.loading(.04, 'Loading the ruin…');
+  UI.loading(.04, ENTRY.gate ? 'Opening the road to Dawnmere…' : 'Loading the ruin…');
   const gl = new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader();
   const [folk, critters, propsG, crystalG, skullpileG, skullG, arsenal] = await Promise.all([loadFolk(sexes, f => UI.loading(.05 + f * .2)),
     loadCritters(),
@@ -117,15 +119,15 @@ function startPlay(fresh) {
   G.mode = 'play'; document.body.classList.remove('creating'); const H = G.save.hero, S = G.stats = R.stats(H), P = G.player; setSpell((G.save.settings && G.save.settings.spell) || G.spellId || 'firebolt');
   if (!P.actor || G.previewSel) { G.previewSel = null; buildHeroActor(); }
   P.hp = S.hp; P.mp = S.mp; P.st = S.st; spawnEnemies();
-  UI.banner('The Ruin of Vael Ithren', fresh ? `${H.name} the ${R.RACES[H.race].n} ${R.classOf(H).n} descends` : 'The stair groans as you descend');
-  SFX.ambience(true); SFX.setReverb(Q.has('world') ? 0 : .3); if (!G.scape) G.scape = createSoundscape({ tier: G.tier });
-  if (Q.has('tut')) G.save.tutorial = { done: false, skipped: false, step: 0 };
-  if (Tut.shouldGuide(G.save) && !Q.has('world')) Tut.start(G, { touch });
-  else G.save.ruin.seen.tut = true;
-  if (R.questState(G.save, 'lumen') === 'none' && !Q.has('world')) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
+  if (!ENTRY.gate) UI.banner('The Ruin of Vael Ithren', fresh ? `${H.name} the ${R.RACES[H.race].n} ${R.classOf(H).n} descends` : 'The stair groans as you descend');
+  SFX.ambience(!ENTRY.vale); SFX.setReverb(ENTRY.vale ? 0 : .3); if (!G.scape) G.scape = createSoundscape({ tier: G.tier });
+  if (ENTRY.resetTut) G.save.tutorial = { done: false, skipped: false, step: 0 };
+  if (ENTRY.guide && Tut.shouldGuide(G.save)) Tut.start(G, { touch });
+  else if (!ENTRY.gate) G.save.ruin.seen.tut = true;   // the Descent Gate leaves the tutorial exactly as it was
+  if (R.questState(G.save, 'lumen') === 'none' && !ENTRY.vale) setTimeout(() => { if (G.realm !== 'world') UI.msg('No quest yet? Warden Ossia in the Ledger Hall is looking for the Heartstone.', 'b'); }, 4000);
   if (H.pending) setTimeout(() => maybeLevelUp(true), 1200);
   R.store(store, G.save);
-  if (Q.has('world') && G.save.hero) enterVale({ reveal: Q.has('reveal'), hour: valeHour(Q.has('reveal')) });
+  if (ENTRY.vale && G.save.hero) enterVale({ reveal: Q.has('reveal'), hour: valeHour(Q.has('reveal')), spawn: ENTRY.spawn });
 }
 function spawnEnemies() {
   for (const e of G.enemies) e.dispose(); G.enemies = [];
@@ -423,7 +425,7 @@ function interact(it) {
   if (it.kind === 'gate') { UI.notice('Sealed lumen gate', '<p><i>An inscription runs around the glyph:</i></p><p style="font-style:italic">"Three stones keep the door. Wake one and its neighbours stir. Only when all three burn will the way open."</p><p style="font-size:14px">Touch the pedestals in the sanctum. Each touch flips that stone <b>and the ones beside it</b>.</p>'); return; }
   if (it.kind === 'heart') { takeHeart(G.W); for (const m of R.questEvent(G.save, { type: 'heartstone' })) UI.msg(m, 'b'); sfx('quest'); UI.banner('The Heartstone', R.questState(G.save, 'lumen') === 'ready' ? 'Bring it to Warden Ossia' : 'Its light pushes back the dark'); gainXp(60); persist(); return; }
   if (it.kind === 'exit') { if (Tut.canClimb(G.save)) climbOut(); else G.leave(); return; }
-  if (it.kind === 'mouth') { persist(); UI.banner('Back into the ruin', ''); setTimeout(() => { const u = new URL(location.href); u.searchParams.delete('world'); u.searchParams.delete('poi'); location.replace(u.pathname + u.search); }, 400); return; }
+  if (it.kind === 'mouth') { persist(); UI.banner('Back into the ruin', ''); setTimeout(() => { const u = new URL(location.href); u.searchParams.delete('world'); u.searchParams.delete('poi'); u.searchParams.delete('entry'); location.replace(u.pathname + u.search); }, 400); return; }
   if (it.kind === 'shrine' && AQ.topics(G.save, 'shrine').length) { talkTo('shrine'); return; }
   if (it.kind === 'shrine') { const S = G.stats; P.hp = Math.min(S.hp, P.hp + S.hp * .25); P.mp = Math.min(S.mp, P.mp + S.mp * .25); UI.banner('Ember hush', 'A little light returns to you'); sfx('heal'); return; }
   if (it.kind === 'inn' || it.kind === 'villager') { talkTo(it.kind === 'inn' ? 'odran' : it.id, it.kind === 'inn'); return; }
@@ -631,7 +633,7 @@ function useWaystone(id) {
     UI.banner(p2.n, 'The waystone sets you down'); persist(); fade.classList.remove('on');
   }, 400);
 }
-async function enterVale({ reveal = true, hour } = {}) {
+async function enterVale({ reveal = true, hour, spawn } = {}) {
   if (G.realm === 'world') return;
   const fade = valeFade(); fade.classList.add('on');
   await new Promise(r => setTimeout(r, reveal ? 650 : 60));
@@ -648,7 +650,7 @@ async function enterVale({ reveal = true, hour } = {}) {
   const P = G.player;
   const dest = Q.get('poi') && DW.POIS.find(p => p.id === Q.get('poi'));
   if (dest) { P.x = dest.x; P.z = dest.z + (dest.id === 'mouth' ? -14 : 10); P.yaw = dest.id === 'mouth' ? Math.PI : Math.PI; }
-  else if (!reveal && G.save.world.x != null) { P.x = G.save.world.x; P.z = G.save.world.z; P.yaw = G.save.world.yaw || 0; }
+  else if (!reveal && spawn !== 'mouth' && G.save.world.x != null) { P.x = G.save.world.x; P.z = G.save.world.z; P.yaw = G.save.world.yaw || 0; }
   else { P.x = DW.MOUTH.x + 8; P.z = DW.MOUTH.z - 100; P.yaw = DW.SPAWN_YAW; }
   P.y = vale.heightAt(P.x, P.z); cam.yaw = P.yaw + (reveal ? .16 : 0); cam.pitch = reveal ? .04 : .22; cam.dist = reveal ? 9.2 : 5.4; G.camInit = false;
   G.save.world.discovered.mouth = true;
@@ -681,14 +683,14 @@ async function enterVale({ reveal = true, hour } = {}) {
   G.petals = null; syncPetals(); buildLorePlaces(); try { buildCaches(); } catch (e) { console.warn('caches', e); }
   G.wild = wildPack ? createWildlife({ scene, tier: G.tier, pack: wildPack }) : null; G.spawnState = {}; G.lastRing = null;
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
-  if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', 'The road lies open');
+  if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', spawn === 'mouth' ? 'Through the Descent Gate, the road lies open' : 'The road lies open');
   persist();
   IthrenNet.connect({ G, Hero, Rig, R, scene, project });
   if (!G.paleHart) G.paleHart = createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life, UI, SFX, G, persist });
   G.paleHart.attach();
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
-G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=ruin'; }, 450); };
+G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=' + (ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
 G.setTier = t => { G.save.settings.tier = t; persist(); const u = new URL(location.href); u.searchParams.set('tier', t); if (G.realm === 'world') u.searchParams.set('world', '1'); teardown(); location.replace(u.toString()); };
 G.setSens = s => { G.sens = s; G.save.settings.sens = s; persist(); };
 G.toggleMute = () => { G.muted = !G.muted; SFX.setMuted(G.muted); };

@@ -1,8 +1,9 @@
 // BURN City: THE UNDERCROFT — the Ember Crossroads hub (LAZY: imported by underground-gate.js near the entrance or on Enter).
 // A sunken crossroads plaza under a ribbed dome: pale fluted pillars crowned with lumen crystals, a great iron brazier on a stepped
 // dais, ledger veins (Burn City's glowing lines) cracking through the stone, four vaulted halls lined with skull niches and torches:
-//   north: the Descent Gate (jagged black spires around a swirling fire portal) -> Eternal Grind
-//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly Eternal Grind objectives, LOCAL ONLY, no rewards) + Warden Ossia
+//   north: the Descent Gate (jagged black spires around a swirling lumen portal) -> the Undercroft RPG's main entrance: straight into
+//          the open world of Dawnmere Vale (undercroft/?entry=vale, no tutorial). Eternal Grind is NOT reachable from the Undercroft.
+//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly objectives read from an Eternal Grind save, LOCAL ONLY, no rewards) + Warden Ossia
 //   west:  the Ossuary Chapel: Cinder-Scribe Varro + the Ember Stair down to the Ruins of Vael Ithren (the Undercroft RPG)
 //   south: the stair back up to Burn City
 // Textures: Poly Haven (CC0). Models: Sketchfab CC BY (see assets/underground/ATTRIBUTION.md). Everything else is procedural.
@@ -199,7 +200,7 @@ function buildGateChamber(mdl) {
   addMesh(cylWall(N.r, 0, WH, op, Math.PI * 2 - 2 * op, 48), M.wall, g); addMesh(cylWall(N.r, L.HALL_APEX, WH - L.HALL_APEX, -op, 2 * op, 8), M.wall, g);
   { const fr = worldUV(archFrame(10.4, WH, HW, L.HALL_SPRING, L.HALL_APEX, 1.3, 12), 2); fr.translate(0, 0, Math.sqrt(N.r ** 2 - (HW + .3) ** 2) - .3); addMesh(fr, M.pale, g); }
   addMesh(dome(N.r, WH, .75), M.rock, g);
-  // the Descent Gate: stepped basalt base, two great curved horns, lesser spires, a swirling fire portal
+  // the Descent Gate: stepped basalt base, two great curved horns, lesser spires, a swirling lumen-blue portal (opens on Dawnmere Vale)
   const gz = -10.2; const base = [];
   for (let i = 0; i < 3; i++) base.push(new THREE.BoxGeometry(13 - i * 1.6, .4, 4.6 - i * .8).translate(0, .2 + i * .4, gz));
   addMesh(merge(base), M.basalt, g);
@@ -212,10 +213,10 @@ function buildGateChamber(mdl) {
     const hg = horn(13.5, 1.15, 1.05, .12, 2, s > 0 ? 11 : 23); if (s > 0) hg.scale(-1, 1, 1); hg.translate(0, 1.2, gz);
     const m = addMesh(hg, M.basalt, g); m.position.x = s * 4.3;
     for (const [dx, hh, rr, dz] of [[2.6, 9.5, .7, -1.1], [4.6, 7, .55, .4], [1.4, 6, .45, 1.2]]) { const sg = horn(hh, rr, .35, .2, 1, (s > 0 ? 50 : 70) + hh * 3 | 0); if (s > 0) sg.scale(-1, 1, 1); const sm = addMesh(sg, M.basalt, g); sm.position.set(s * (4.3 + dx), 1.2, gz + dz); } }
-  const pm = portalMat(0xff2a08, 0xffc25a); pm.uniforms.a.value = .8; const portal = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 10.2), pm); portal.position.set(0, 1.2 + 5.2, gz + .3); g.add(portal); S.portals.push(pm);
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xff4a14, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); halo.scale.set(11, 13, 1); halo.material.opacity = .2; halo.position.set(0, 6.5, gz + .1); g.add(halo);
+  const pm = portalMat(0x1c6cff, 0xcfeeff); pm.uniforms.a.value = .8; const portal = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 10.2), pm); portal.position.set(0, 1.2 + 5.2, gz + .3); g.add(portal); S.portals.push(pm);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0x4aa0ff, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); halo.scale.set(11, 13, 1); halo.material.opacity = .2; halo.position.set(0, 6.5, gz + .1); g.add(halo);
   const nF = tierN(6, 10, 14); for (let k = 0; k < nF; k++) { const t = k / (nF - 1), a = Math.PI * (1 - t); const f = flame(.8 + Math.random() * .4); f.position.set(Math.cos(a) * 4.2, 1.2 + .1 + Math.max(0, Math.sin(a)) * .2, gz + .9); if (k % 2 === 0 || nF < 8) { g.add(f); S.flames.push(f); } }
-  const red = new THREE.PointLight(0xff4a1a, tierN(13, 17, 21), 22, 1.6); red.position.set(0, 5.5, gz + 4); g.add(red); S.lights.push(red); S.gateLight = red;
+  const red = new THREE.PointLight(0x5aa8ff, tierN(13, 17, 21), 22, 1.6); red.position.set(0, 5.5, gz + 4); g.add(red); S.lights.push(red); S.gateLight = red;
   { const cl = new THREE.PointLight(0x9cc8ff, tierN(0, 55, 65), 30, 1.3); cl.position.set(0, 8.5, 6); if (cl.intensity) { g.add(cl); S.lights.push(cl); } }   // pale lumen light keeps the stone cool around the fire
   const vd = veinDecal(12, 12, 77, '255,60,20', 1); vd.rotation.x = -Math.PI / 2; vd.position.set(0, .03, gz + 6); g.add(vd);
   const sp = []; for (const s of [-1, 1]) for (const dz of [-3, 3]) sp.push(mtx(s * 9.5, 0, dz - 2, s * .6)); inst(mdl.skullpile.geo, mdl.skullpile.mat, sp);
@@ -310,7 +311,7 @@ function drawBoardTex(x, w, h) {
   for (let i = 0; i < 6; i++) { const cx = 40 + (i % 3) * 325, cy = 150 + Math.floor(i / 3) * 235, rot = (Math.random() - .5) * .06; x.save(); x.translate(cx + 150, cy + 105); x.rotate(rot);
     x.fillStyle = i < 3 ? '#efe4c8' : '#e2d2ae'; x.fillRect(-145, -100, 290, 200); x.fillStyle = '#a02810'; x.beginPath(); x.arc(0, -88, 9, 0, 7); x.fill();
     const n = notes[i]; x.textAlign = 'center'; x.fillStyle = '#7a2a10'; x.font = '700 20px Georgia,serif'; x.fillText(n ? n[0] : (i < 3 ? 'DAILY' : 'WEEKLY'), 0, -52);
-    x.fillStyle = '#2a1a10'; x.font = '22px Georgia,serif'; const words = (n ? n[1].text : 'Create a hero in the Eternal Grind').split(' '); let line = '', y = -18; for (const wd of words) { if (x.measureText(line + wd).width > 250) { x.fillText(line, 0, y); line = ''; y += 28; } line += wd + ' '; } x.fillText(line, 0, y);
+    x.fillStyle = '#2a1a10'; x.font = '22px Georgia,serif'; const words = (n ? n[1].text : 'No deeds tracked yet').split(' '); let line = '', y = -18; for (const wd of words) { if (x.measureText(line + wd).width > 250) { x.fillText(line, 0, y); line = ''; y += 28; } line += wd + ' '; } x.fillText(line, 0, y);
     if (n && n[1].done) { x.strokeStyle = '#a02810'; x.lineWidth = 5; x.strokeRect(-70, 56, 140, 34); x.fillStyle = '#a02810'; x.font = '700 22px Georgia,serif'; x.fillText('DONE', 0, 81); } else if (n) { x.fillStyle = '#5a4030'; x.font = '18px Georgia,serif'; x.fillText(`${Math.round(n[1].got)} / ${n[1].n}`, 0, 82); }
     x.restore(); }
 }
@@ -339,13 +340,13 @@ function contractsHtml(R, sv) {
 function showBoard(focus = 'all') { getRPG().then(R => showBoard0(focus, R), () => showBoard0(focus, null)); }
 function showBoard0(focus, R) {
   const b = readDeeds(); let ch = ''; try { if (R) ch = contractsHtml(R, rpgSave(R)); } catch { ch = ''; } const row = r => `<div class="q${r.done ? ' done' : ''}"><div class="tx">${r.done ? '✔ ' : ''}${esc(r.text)}<div class="bar"><b style="width:${Math.round(r.got / r.n * 100)}%"></b></div></div><div class="pg">${r.done ? 'Done' : `${Math.round(r.got)} / ${r.n}`}</div></div>`;
-  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Eternal Grind hero on this device yet: descend and create one to start tracking.';
-  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Tracked on this device only, from your Eternal Grind progress. Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
-    [{ label: 'Ruins of Vael Ithren', primary: true, run: () => { closePanel(); S.api.launch('ruin'); } }, { label: 'Eternal Grind', run: () => { closePanel(); S.api.launch('gate'); } }, { label: 'Close', run: closePanel }]);
+  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Eternal Grind hero on this device yet, so nothing to track.';
+  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Tracked on this device only, from an Eternal Grind save if one exists. Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
+    [{ label: 'Dawnmere Vale', primary: true, run: () => { closePanel(); S.api.launch('vale'); } }, { label: 'Ruins of Vael Ithren', run: () => { closePanel(); S.api.launch('ruin'); } }, { label: 'Close', run: closePanel }]);
   if (S.boardTex) { drawBoardTex(S.boardTex.image.getContext('2d'), S.boardTex.image.width, S.boardTex.image.height); S.boardTex.needsUpdate = true; }
 }
 const TALK = {
-  warden: { name: 'Warden Ossia', sub: 'Keeper of the Ledger', lines: ['Traveler. The Ledger of Deeds changes with every dawn, and again each week.', 'Read it, then go down through the Descent Gate and make the deep remember your name.'], btn: [['Read the Ledger', () => showBoard('daily')]], quest: 'lumen' },
+  warden: { name: 'Warden Ossia', sub: 'Keeper of the Ledger', lines: ['Traveler. The Ledger of Deeds changes with every dawn, and again each week.', 'Read it, then pass the Descent Gate into Dawnmere Vale and make Ithren remember your name.'], btn: [['Read the Ledger', () => showBoard('daily')]], quest: 'lumen' },
   scribe: { name: 'Cinder-Scribe Varro', sub: 'Chronicler of the Ossuary', lines: ['The pale builders cut these halls long before the city burned above them. Their lumen stones still answer to the dark.', 'The Ember Stair behind me goes down to Vael Ithren, the drowned-dark ruin of the pale builders. I keep the weekly deeds too; they take patience.'], btn: [['Weekly deeds', () => showBoard('weekly')], ['Take the Ember Stair', () => { closePanel(); S.api.launch('ruin'); }]], quest: 'tithe' },
 };
 function talk(id) {
@@ -382,7 +383,7 @@ function markers() {   // gold "!" until you've talked today, then a dim "?"
 export function interactables() {
   return [
     { id: 'stair', x: 0, z: 48.4, r: 3.4, y: Y + 2.4, kicker: 'Stair', title: 'Up to Burn City', actions: [{ label: 'Climb', icon: '⬆', primary: true, run: () => S.api.exit() }] },
-    { id: 'gate', x: 0, z: L.NORTH.z - 6.5, r: 4.8, y: Y + 3.2, kicker: 'Descent Gate', title: 'The Eternal Grind', actions: [{ label: 'Descend', icon: '🔥', primary: true, run: () => S.api.launch('gate') }, { label: 'Deeds', run: () => showBoard() }] },
+    { id: 'gate', x: 0, z: L.NORTH.z - 6.5, r: 4.8, y: Y + 3.2, kicker: 'Descent Gate', title: 'Dawnmere Vale', actions: [{ label: 'Enter', icon: '✦', primary: true, run: () => S.api.launch('vale') }, { label: 'Deeds', run: () => showBoard() }] },
     { id: 'side', x: L.WEST.x - 8.2, z: 0, r: 3.6, y: Y + 2.6, kicker: 'Ember Stair', title: 'Ruins of Vael Ithren', actions: [{ label: 'Descend', icon: '🔥', primary: true, run: () => S.api.launch('ruin') }] },
     { id: 'board', x: L.EAST.x, z: -L.EAST.hd + 2.4, r: 3.4, y: Y + 1.4, kicker: 'Quest board', title: 'Ledger of Deeds', actions: [{ label: 'Read', icon: '📜', primary: true, run: () => showBoard() }] },
     { id: 'warden', x: SPOTS.warden.x, z: SPOTS.warden.z, r: 3, y: Y + 2.1, kicker: '!', title: 'Warden Ossia', actions: [{ label: 'Talk', primary: true, run: () => talk('warden') }] },

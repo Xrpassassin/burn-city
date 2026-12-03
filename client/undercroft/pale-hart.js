@@ -5,6 +5,7 @@
 // Geometry and the tune are original. Folk bodies are the CC0 Quaternius heroes already loaded.
 import { audio } from './sfx.js';
 import { POIS } from './dawnmere-gen.mjs';
+import { tally as tallyDeed } from './deeds.mjs';
 import {
   ROOM, SPOTS, exteriorDoor, collideRoom, rentLabel, rentChoices,
   applyRent, applyRest, restedBuff, REST_SEC, patronLine, PATRONS,
@@ -613,6 +614,7 @@ export function createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life
       hp: P && P.hp, hpM: S.hp, mp: P && P.mp, mpM: S.mp, st: P && P.st, stM: S.st, now: Date.now(),
     });
     state.rest = null;
+    if (r.ok) tallyDeed(G.save, 'rest');   // Ledger of Deeds (local only); persisted with the rest below
     const veil = document.getElementById('hartSleep'); if (veil) veil.remove();
     if (G.modal === 'hartrest') G.modal = null;
     document.body.classList.remove('hart-rest');

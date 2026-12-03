@@ -15,6 +15,7 @@ import { planetApproachPoint, PLANET } from './memes-planet-core.mjs';
 import { advanceFreeFlight, flightCourse, flightDirection, flightState, reachedDestination } from '../space/free-flight.mjs';
 import { installPilot } from './city-space-pilot.mjs';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
+import { pickLaneSlot } from './notify-lane.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld } from './space-roam-core.mjs';
 
@@ -22,6 +23,9 @@ const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
 // Open space above the atmosphere (client/js/space-roam.mjs, loaded only once a pilot boards CB1). ?roam=0 keeps the old City-sky ceiling.
 const roamEnabled = Q.get('roam') !== '0';
+// Enterable zero-g ISS interior (client/js/iss-interior.mjs, loaded only on the first "Enter ISS"). ?iss=0 hides "Enter ISS".
+const issInteriorEnabled = Q.get('iss') !== '0';
+const issLink = Q.has('iss') && Q.get('iss') !== '0';   // ?iss (any other value) is the old "launch straight to the ISS" link
 const SPACE_LAYER = 5;
 const SPACE_WAYPOINTS = [{ id: 'memes-planet', label: 'Meme Planet' }, { id: 'iss', label: 'ISS' }, { id: 'moon', label: 'Moon' },
   { id: 'belt', label: 'Asteroid belt' }, { id: 'earth', label: 'BURN City (Earth)' }];
@@ -267,7 +271,7 @@ function init() {
   }
   // the ISS is always in the sky, so its cheap LOD loads once the City has settled (idle), not at boot
   const idle = window.requestIdleCallback || (f => setTimeout(f, 1));
-  setTimeout(() => idle(() => loadIss('far'), { timeout: 5000 }), Q.has('iss') || Q.get('spacePreview') === '1' ? 0 : 6000);
+  setTimeout(() => idle(() => loadIss('far'), { timeout: 5000 }), issLink || Q.get('spacePreview') === '1' ? 0 : 6000);
 
   // The city keeps only a low-poly, untextured distant globe. The destination has its own document and renderer.
   const planetPos = V(PLANET.x, PLANET.y, PLANET.z);
@@ -480,6 +484,54 @@ function init() {
     return null;
   }
 
+  // ---- inside the ISS (docked only): a compact "Enter ISS" chip in the notify lane, the interior lazy-loads on first entry
+  const issTest = Q.get('isstest') === '1' || Q.get('debug') === '1';
+  let issInside = null, issOpening = null, issChipKey = '', issChipAt = 0;
+  const issChip = document.createElement('button'); issChip.type = 'button'; issChip.id = 'bcIssEnter'; issChip.hidden = true; issChip.textContent = 'Enter ISS';
+  issChip.style.cssText = 'position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:220px;border-radius:12px;border:1px solid #9fd8ff;background:#071c2ae8;color:#e6f6ff;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #9fd8ff44;touch-action:manipulation';
+  document.body.append(issChip);
+  issChip.addEventListener('pointerdown', e => e.stopPropagation());
+  issChip.addEventListener('click', e => { e.stopPropagation(); enterIss(); });
+  function placeIssChip() {
+    const vw = innerWidth, vh = innerHeight; issChip.style.visibility = 'hidden';
+    let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
+    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .bot > button, #bcSpPrompt, #bcNotifyLane > .toast')) {
+      if (el.hidden) continue; const r = el.getBoundingClientRect();
+      if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+    }
+    const slot = pickLaneSlot(reserved, { vw, vh, widths: [Math.min(220, issChip.scrollWidth + 4 || 140), 140], aligns: ['center', 'left', 'right'], heightFor: () => 40, top: 8, bottom: vh - 8 });
+    const s = slot || { x: Math.round((vw - 140) / 2), y: Math.round(vh * .62) + 56, w: 140 };
+    issChip.style.transform = `translate(${s.x}px,${s.y}px)`; issChip.style.width = s.w + 'px'; issChip.style.visibility = ''; issChipAt = performance.now();
+  }
+  function updateIssChip() {
+    const show = issInteriorEnabled && fs?.stage === 'docked' && fs.t > 1.2;
+    const key = show ? 'enter' + (roam?.active ? ':space' : '') : '';
+    if (key !== issChipKey) { issChipKey = key; issChip.hidden = !show; if (show) placeIssChip(); }
+    else if (show && performance.now() - issChipAt > 900) placeIssChip();
+  }
+  async function enterIss() {
+    if (!issInteriorEnabled || fs?.stage !== 'docked' || issOpening) return false;
+    fs.stage = 'iss-enter'; issChip.hidden = true; issChipKey = '';
+    status('Opening the hatch', 'Equalising pressure…');
+    issOpening = (async () => {
+      if (!issInside) {
+        const m = await import('./iss-interior.mjs');
+        issInside = m.createIssInterior({ city: c, onExit: leaveIss, test: issTest });
+      }
+      await issInside.enter();
+      if (fs?.stage === 'iss-enter') { fs.stage = 'iss-inside'; SP.issEntries = (SP.issEntries || 0) + 1; }
+      else issInside.exit();
+    })().catch(e => { SP.error = 'iss interior: ' + String(e && e.stack || e).slice(0, 240); console.warn('iss interior', e); if (fs?.stage === 'iss-enter') { fs.stage = 'docked'; fs.t = 0; } })
+      .finally(() => { issOpening = null; });
+    return issOpening;
+  }
+  function leaveIss() {
+    if (!issInside?.active) return;
+    issInside.exit();
+    if (fs && fs.stage === 'iss-inside') { fs.stage = 'docked'; fs.t = 0; }
+  }
+  const insideIss = () => !!(fs && (fs.stage === 'iss-inside' || (fs.stage === 'iss-enter' && issInside?.active)));
+
   function stepFlight(dt) {
     fs.t += dt; const prevPos = ship.position.clone();
     if (fs.stage === 'pilot-lift') {
@@ -585,8 +637,9 @@ function init() {
       if (roam) {
         if (roam.active && !fs) roam.exit();
         roam.setPrompt(wantedPrompt());
-        roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (!insideIss()) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
       }
+      updateIssChip();
       if ((lodTimer -= dt) <= 0) {
         lodTimer = .4; const ds = C.position.distanceTo(ship.position), sl = shipLevel(ds, !!fs);
         wantShip(sl); if (sl === 'none' && !fs) wantShip('none');
@@ -603,6 +656,11 @@ function init() {
   SP.state = () => ({ stage: fs ? fs.stage : 'parked', flight: fs && fs.f ? { ...fs.f } : null, manual: fs?.manual ? { ...fs.manual } : null, iss: frame.pos.toArray().map(Math.round), levels: { ...SP.levels }, ship: ship.position.toArray().map(Math.round), loads: [...SP.loads], error: SP.error });
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
   // Test hooks (gated): ?spacetest=1 or ?debug=1
+  if (Q.get('isstest') === '1' || Q.get('debug') === '1') SP.iss = {
+    enter: () => enterIss(), leave: () => leaveIss(), chip: () => ({ hidden: issChip.hidden, text: issChip.textContent, transform: issChip.style.transform }),
+    state: () => ({ stage: fs ? fs.stage : 'parked', inside: issInside ? issInside.state() : null, entries: SP.issEntries || 0, error: SP.error }),
+    tp: (...a) => issInside?.tp?.(...a), look: (...a) => issInside?.look?.(...a), act: () => issInside?.act?.()
+  };
   if (Q.get('spacetest') === '1' || Q.get('debug') === '1') SP.roam = {
     load: () => wantRoam(),
     toSpace() { if (fs?.stage !== 'pilot') return false; fs.manual = { ...fs.manual, y: ENTRY_ALTITUDE + 1 }; return true; },
@@ -621,7 +679,7 @@ function init() {
     state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed) } : null,
       prompt: wantedPrompt(), stats: roam?.stats(), entries: SP.spaceEntries || 0, error: SP.error })
   };
-  if (Q.has('iss') || Q.get('spacePreview') === '1') setTimeout(() => SP.launch({ from: 'link' }), 2500);
+  if (issLink || Q.get('spacePreview') === '1') setTimeout(() => SP.launch({ from: 'link' }), 2500);
 }
 
 if (Q.get('space') !== '0') (function wait(n = 0) {

@@ -2,7 +2,7 @@
 // The hub is its own realm off the city map (like Glassroot Grove): the city clamps walkers to ±900 and the server keeps ±2000,
 // so players inside send real coordinates around UG, see each other there, and never draw city players (window.__peerRealm).
 // Local coordinates: origin = the brazier at the plaza centre, +z = south toward the stair up to the city, -z = north toward the
-// Descent Gate, +x = east (Ledger Hall: quest board), -x = west (Ossuary Chapel: the Ember Stair side gate).
+// Descent Gate (the RPG's open-world entrance), +x = east (Ledger Hall: quest board), -x = west (Ossuary Chapel: the Ember Stair side gate).
 export const UG = { x: -1450, z: -1450 };
 export const inUndercroft = (x, z) => x < -1150 && z < -1150 && x > -1995 && z > -1995;
 export const L = {
@@ -21,7 +21,8 @@ export const SPOTS = {
   arrive: { x: 0, z: 44, face: { x: 0, z: 0 } },              // bottom of the stair from the city, facing the plaza
   exitStair: { x: 0, z: 48.6 },
   gate: { x: 0, z: -69.5 },                                   // the Descent Gate (portal plane)
-  fromGate: { x: 0, z: -56, face: { x: 0, z: 0 } },           // back from Eternal Grind: in front of the gate, facing the plaza
+  fromGate: { x: 0, z: -56, face: { x: 0, z: 0 } },           // legacy ?crossroads=1 (Eternal Grind's own return link): in front of the gate
+  fromVale: { x: 0, z: -56, face: { x: 0, z: 0 } },           // back from Dawnmere Vale through the Descent Gate: in front of the gate, facing the plaza
   sideGate: { x: -64.5, z: 0 },
   fromRuin: { x: -58, z: 2.5, face: { x: 0, z: 0 } },          // back up the Ember Stair from the Ruins of Vael Ithren                               // the Ember Stair (west chapel)
   board: { x: 57, z: -7.6 },                                  // Ledger of Deeds (quest board), north wall of the Ledger Hall

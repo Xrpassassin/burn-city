@@ -47,3 +47,7 @@ Birds, butterflies, fireflies, splash rings, rarity glows, loot beams, cache spa
 - `ashwick-quests.mjs`: Ashwick quests, dialogue, Odran's letter and the dialogue view are original writing and code.
 - `ithren-lore.mjs`: Ithren books and notes, containers, loot bundles and bone chips are original writing, code and geometry.
 - `pale-hart.mjs` / `pale-hart.js`: The Pale Hart interior (hearth, bar, tables, benches, alcove bed) is original low-poly geometry. Senn's lute tune is synthesized with WebAudio at runtime (no samples). Odran, Millie and Harl reuse the Quaternius CC0 folk bodies and clips already credited above. No new third-party meshes or audio files.
+
+## Dawnmere Vale 2 (MMO-style foes, biomes and towns, Dec 2026)
+
+KayKit Adventurers (Barbarian, Rogue Hooded, Knight) and KayKit Medieval Hexagon pieces by Kay Lousberg, CC0 1.0. Full table with sources and changes: [`CREDITS.md`](CREDITS.md).

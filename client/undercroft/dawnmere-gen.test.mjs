@@ -14,7 +14,7 @@ assert.equal(h0, h1);
 assert.ok(Math.abs(W.heightAt(12, -40) - W.heightAt(12, -40)) < 1e-12);
 
 for (const p of W.POIS) {
-  if (p.id === 'mirror') continue;
+  if (p.kind === 'lake') continue;   // Mirrorwater + (Dawnmere 2) Stillwater Tarn are water
   const h = W.heightAt(p.x, p.z);
   assert.ok(h > W.WATER + 1, `${p.id} should be dry, h=${h}`);
   assert.ok(W.walkable(p.x, p.z), `${p.id} should be walkable`);
@@ -83,7 +83,7 @@ for (let z = -1000; z <= 1000; z += 32) for (let x = -1000; x <= 1000; x += 32) 
 const frac = dry / (dry + wet);
 assert.ok(frac > 0.78, 'vale should be mostly land, dry fraction=' + frac.toFixed(3));
 for (const p of W.POIS) {
-  if (p.id === 'mirror') continue;
+  if (p.kind === 'lake') continue;   // Mirrorwater + (Dawnmere 2) Stillwater Tarn are water
   for (const [dx, dz] of [[0, 0], [8, 0], [0, 8], [-8, 0], [0, -8]]) {
     assert.ok(W.heightAt(p.x + dx, p.z + dz) > W.WATER + 1, p.id + ' pad should stay dry at ' + dx + ',' + dz);
   }

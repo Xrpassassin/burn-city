@@ -125,9 +125,9 @@ export function loot(title, L, onClose) { const d = overlay('loot', `<div class=
 export function dead(onRespawn) { const d = overlay('dead', `<div class="box" style="text-align:center"><div class="t">YOU HAVE FALLEN</div><p style="font-style:italic;font-size:18px">The ruin keeps its dead. But not you, not yet.</p><button class="btn" id="dR">Rise again</button></div>`); $('dR').onclick = () => { close('dead'); onRespawn(); }; }
 export function notice(title, html, btn = 'Close', onClose) { overlay('note', `<div class="panel parch" style="width:min(520px,94vw)"><h2>${esc(title)}</h2>${html}<p style="text-align:right;margin:10px 0 0"><button class="btn" id="nOk">${esc(btn)}</button></p></div>`); $('nOk').onclick = () => { close('note'); onClose && onClose(); }; }
 
-export function waystone(sites, onGo) {
+export function waystone(sites, onGo, opt = {}) {   // opt: { title, text } (Dawnmere 2 stablemasters reuse this travel list)
   const rows = sites.map(s => `<button class="btn ${s.id === 'here' ? 'dark' : ''}" data-go="${esc(s.id)}" ${s.id === 'here' ? 'disabled' : ''}>${esc(s.n)}</button>`).join(' ');
-  overlay('note', `<div class="panel parch" style="width:min(520px,94vw)"><h2>Dawnmere Waystone</h2><p>The stone remembers the places you have found. Travel is instant. Progress stays on this device.</p><div class="opts" style="display:flex;flex-wrap:wrap;gap:8px">${rows}</div><p style="text-align:right;margin:10px 0 0"><button class="btn dark" id="nOk">Stay</button></p></div>`);
+  overlay('note', `<div class="panel parch" style="width:min(520px,94vw)"><h2>${esc(opt.title || 'Dawnmere Waystone')}</h2><p>${esc(opt.text || 'The stone remembers the places you have found. Travel is instant. Progress stays on this device.')}</p><div class="opts" style="display:flex;flex-wrap:wrap;gap:8px">${rows}</div><p style="text-align:right;margin:10px 0 0"><button class="btn dark" id="nOk">Stay</button></p></div>`);
   $('nOk').onclick = () => close('note');
   document.querySelectorAll('#note [data-go]').forEach(b => b.onclick = () => { const id = b.dataset.go; close('note'); onGo && onGo(id); });
 }

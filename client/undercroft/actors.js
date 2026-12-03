@@ -16,12 +16,22 @@ const ATK = {
   rat: [{ clip: 'Attack', wind: .2, hit: .32, end: .7, reach: 1.3, arc: 1.6, m: 1 }],
   wolf: [{ clip: 'Attack', wind: .24, hit: .36, end: .8, reach: 1.9, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .2, hit: .34, end: .78, reach: 2.5, arc: 1, m: 1.2, n: 'lunge' }],
   boar: [{ clip: 'Attack', wind: .34, hit: .5, end: 1.05, reach: 2, arc: 1.2, m: 1.2, n: 'gore' }],
+  // Dawnmere 2 (vale-mmo): KayKit Adventurers clips share these names
+  brigand: [{ clip: '1H_Melee_Attack_Chop', wind: .4, hit: .52, end: 1.05, reach: 2.25, arc: .7, m: 1.1 }, { clip: '1H_Melee_Attack_Slice_Horizontal', wind: .34, hit: .46, end: .95, reach: 2.2, arc: .95, m: .95 }],
+  cutthroat: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .3, hit: .42, end: .85, reach: 2, arc: .8, m: .9 }],
+  chief: [{ clip: '2H_Melee_Attack_Chop', wind: .6, hit: .76, end: 1.5, reach: 3, arc: .6, m: 1.2, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .48, hit: .62, end: 1.35, reach: 3, arc: 1.25, m: .9, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .5, hit: .74, end: 1.55, reach: 3.2, arc: 3.2, m: 1, n: 'spin' }],
+  alpha: [{ clip: 'Attack', wind: .26, hit: .38, end: .82, reach: 2.2, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .22, hit: .36, end: .8, reach: 2.9, arc: 1, m: 1.25, n: 'lunge' }],
+  thornmother: [{ clip: 'Attack', wind: .5, hit: .66, end: 1.25, reach: 3.6, arc: 1.2, m: 1, n: 'bite' }, { clip: 'Jump', wind: .4, hit: .62, end: 1.3, reach: 4.4, arc: 2.2, m: 1.3, n: 'pounce' }],
 };
+export { ATK };
 export class Enemy {
   constructor(G, def, st) {
     this.G = G; this.k = def.k; this.st = st; this.hp = st.hp; this.max = st.hp; this.poise = st.poise; this.x = MAP.TILE * def.x; this.z = MAP.TILE * def.z; this.y = 0; this.yaw = 0; this.vx = 0; this.vz = 0;
     this.state = def.dormant || def.k === 'boss' ? 'dormant' : 'idle'; this.t = 0; this.cd = 1 + Math.random(); this.def = def; this.alive = true; this.r = def.k === 'boss' ? .8 : def.k === 'spider' ? .55 : def.k === 'rat' ? .32 : def.k === 'boar' ? .6 : .45; this.aggro = false; this.guard = 0;
-    if (def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar') this.a = new Critter(G.critters, def.k);
+    if (st.r) this.r = st.r;   // Dawnmere 2 foes carry their own body radius
+    const mk = G.mmActor && G.mmActor(def.k);   // Dawnmere 2 (vale-mmo.js): KayKit brigands, the alpha, the Thornmother
+    if (mk) this.a = mk;
+    else if (def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar') this.a = new Critter(G.critters, def.k);
     else this.a = makeUndead(G.folk, def.k, G.arsenal);
     if (def.k === 'wraith') { const gl = glow(0x6fd8ff, 2.6, .35); gl.position.y = 1.35; this.a.root.add(gl); this.aura = gl; }
     if (def.k === 'boss') { const gl = glow(0xff4020, 2.8, .4); gl.position.y = 2.2; this.a.root.add(gl); this.aura = gl; }
@@ -35,7 +45,8 @@ export class Enemy {
   seesPlayer() { const P = this.G.player; if (this.G.realm === 'world' || !this.G.W || !this.G.W.grid) return this.dist() < 36; return MAP.los(this.G.W.grid, this.x, this.z, P.x, P.z, this.G.W.block); }
   wake() { if (this.state !== 'dormant') return; this.aggro = true; if (this.k === 'boss') { this.state = 'taunt'; this.t = 0; this.tEnd = this.a.play('Taunt', { once: true }) * .8; this.G.onBossWake(this); return; } const a = this.a.action('Skeletons_Awaken_Standing'); if (a) a.paused = false; this.state = 'awaken'; this.t = 0; this.tEnd = (a && a.getClip().duration * .85) || .8; this.G.sfx('bones', this); }
   takeHit(h) {   // h: {amt, kind:'light'|'heavy'|'fire', crit, from:{x,z}, kb}
-    if (!this.alive) return null; const G = this.G; if (this.state === 'dormant') this.wake(); this.aggro = true;
+    if (!this.alive) return null; const G = this.G; if (this.state === 'leash') { this.evaded = (this.evaded || 0) + 1; return null; }   // running home: evades every hit (MMO leash)
+    if (this.state === 'dormant') this.wake(); this.aggro = true;
     let amt = h.amt * (1 - (this.st.ar || 0)); let blocked = false;
     if (this.guard > 0 && h.kind === 'light') { const fwd = Math.atan2(h.from.x - this.x, h.from.z - this.z), dd = Math.abs(Math.atan2(Math.sin(fwd - this.yaw), Math.cos(fwd - this.yaw))); if (dd < 1.1) { amt *= .25; blocked = true; this.a.play('Block_Hit', { once: true, speed: 1.4 }); this.t = 0; this.state = 'guardhit'; this.tEnd = .35; } }
     if (h.kind === 'heavy' && this.guard > 0) { this.guard = 0; this.poise = 0; }
@@ -54,10 +65,11 @@ export class Enemy {
     // knockback + friction
     if (this.vx || this.vz) { this.x += this.vx * dt; this.z += this.vz * dt; const f = Math.exp(-dt * 9); this.vx *= f; this.vz *= f; if (Math.abs(this.vx) + Math.abs(this.vz) < .02) this.vx = this.vz = 0; }
     const d = this.dist();
+    if (this.mm && this.mm.tick(this, dt, d)) return;   // Dawnmere 2: leash / evade / social aggro (vale-mmo.js)
     if (this.state === 'dormant') { if (this.k === 'boss') { if (G.inArena) this.wake(); } else if (d < 6.5 && this.seesPlayer()) this.wake(); this.place(dt); return; }
     if (this.state === 'awaken' || this.state === 'taunt') { this.faceTo(P.x, P.z, dt, 3); if (this.t > this.tEnd) { this.state = 'chase'; this.cd = .6; } this.place(dt); return; }
     if (this.state === 'stagger' || this.state === 'guardhit') { if (this.t > this.tEnd) { this.state = 'chase'; this.cd = Math.max(this.cd, .35); } this.place(dt); return; }
-    if (this.state === 'idle') { if (d < 13 && (this.seesPlayer() || d < 4)) { this.state = 'chase'; this.aggro = true; G.sfx('alert', this); } else if (this.patrolTo && Math.hypot(this.patrolTo[0] - this.x, this.patrolTo[1] - this.z) > 2.5) { this.moveToward(this.patrolTo[0], this.patrolTo[1], dt, this.st.spd * .42); if (this.a.curName !== 'Walking_A') this.a.play('Walking_A'); } else if (this.a.curName !== 'Idle') this.a.play(this.k === 'wraith' ? 'Idle' : 'Idle'); this.place(dt); return; }
+    if (this.state === 'idle') { if (d < (this.aggroR || 13) && (this.seesPlayer() || d < 4)) { this.state = 'chase'; this.aggro = true; G.sfx('alert', this); } else if (this.patrolTo && Math.hypot(this.patrolTo[0] - this.x, this.patrolTo[1] - this.z) > 2.5) { this.moveToward(this.patrolTo[0], this.patrolTo[1], dt, this.st.spd * .42); if (this.a.curName !== 'Walking_A') this.a.play('Walking_A'); } else if (this.a.curName !== 'Idle') this.a.play(this.k === 'wraith' ? 'Idle' : 'Idle'); this.place(dt); return; }
     if (!P.alive) { if (this.state !== 'idle') { this.state = 'idle'; this.atk = null; this.a.play('Idle'); } this.place(dt); return; }
     this.cd -= dt;
     if (this.state === 'attack') return this.doAttack(dt);
@@ -65,12 +77,13 @@ export class Enemy {
     if (this.state === 'blink') return this.doBlink(dt);
     // chase / reposition
     if (this.k === 'wraith') return this.wraithThink(dt, d);
-    if (this.k === 'archer') return this.archerThink(dt, d);
+    if (this.think) return this.think(dt, d);
+    if (this.k === 'archer' || this.k === 'cutthroat') return this.archerThink(dt, d);
     if (this.k === 'spider' || this.k === 'rat' || this.k === 'wolf' || this.k === 'boar') return this.critterThink(dt, d, this.k);
     if (this.k === 'boss') { if (this.phase === 2) { this.nextSummon -= dt; this.nextRing -= dt; if (this.nextSummon <= 0 && G.minionCount() < 2) { this.nextSummon = 16; return this.startCast('summon'); } if (this.nextRing <= 0 && d > 2.5) { this.nextRing = 8; return this.startCast('ring'); } } }
-    const reach = this.k === 'boss' ? 3 : 1.9;
+    const reach = this.st.reach || (this.k === 'boss' ? 3 : 1.9);
     if (d < reach && this.cd <= 0) { const opts = ATK[this.k]; let pick = opts[Math.floor(Math.random() * opts.length)]; if (this.k === 'boss') pick = d < 2.6 && Math.random() < .4 ? opts[2] : opts[Math.random() < .55 ? 0 : 1]; return this.startAttack(pick); }
-    if (this.k === 'skeleton' && d < 3.2 && P.attacking && this.guard <= 0 && Math.random() < dt * 2.2) { this.guard = .9; this.a.play('Blocking', { fade: .1 }); }
+    if ((this.k === 'skeleton' || this.st.guard) && d < 3.2 && P.attacking && this.guard <= 0 && Math.random() < dt * 2.2) { this.guard = .9; this.a.play('Blocking', { fade: .1 }); }
     if (this.guard > 0 && d < 3.2) { this.faceTo(P.x, P.z, dt); this.place(dt); return; }
     if (d > reach * .85) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 6 ? 1 : .85)); if (this.a.curName !== 'Running_A' && this.a.curName !== 'Walking_A') this.a.play(d > 5 ? 'Running_A' : 'Walking_A', { speed: this.k === 'boss' ? .8 : 1 }); else if (d > 5 && this.a.curName === 'Walking_A') this.a.play('Running_A'); else if (d < 4 && this.a.curName === 'Running_A') this.a.play('Walking_A'); }
     else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle_Combat' && this.a.curName !== '2H_Melee_Idle') this.a.play(this.k === 'boss' ? '2H_Melee_Idle' : 'Idle_Combat'); }
@@ -104,9 +117,9 @@ export class Enemy {
     this.place(dt);
   }
   critterThink(dt, d, kind) {
-    const G = this.G, P = G.player, reach = kind === 'spider' ? 1.8 : kind === 'wolf' ? 1.7 : kind === 'boar' ? 1.8 : 1.2;
+    const G = this.G, P = G.player, reach = this.st.reach || (kind === 'spider' ? 1.8 : kind === 'wolf' ? 1.7 : kind === 'boar' ? 1.8 : 1.2);
     if (d < reach && this.cd <= 0) return this.startAttack(ATK[kind][Math.random() < .4 && ATK[kind][1] ? 1 : 0]);
-    if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 5 ? 1.15 : 1)); const run = kind === 'rat' || kind === 'wolf' || kind === 'boar' ? 'Running_A' : 'Walking_A'; if (this.a.curName !== run && this.a.curName !== 'Walking_A') this.a.play(d > 4 ? run : 'Walking_A'); }
+    if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (d > 5 ? 1.15 : 1)); const run = kind === 'rat' || kind === 'wolf' || kind === 'boar' || kind === 'alpha' ? 'Running_A' : 'Walking_A'; if (this.a.curName !== run && this.a.curName !== 'Walking_A') this.a.play(d > 4 ? run : 'Walking_A'); }
     else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle') this.a.play('Idle'); }
     this.place(dt);
   }

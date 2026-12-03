@@ -14,7 +14,8 @@ export const DAILY = [
   { id: 'd-camp', metric: 'camp', n: 1, text: 'Clear a camp in Dawnmere Vale' },
   { id: 'd-visit', metric: 'visit', n: 3, text: 'Visit 3 landmarks of Dawnmere Vale' },
   { id: 'd-rest', metric: 'rest', n: 1, text: 'Rest a night at the Pale Hart in Ashwick' },
-  { id: 'd-contract', metric: 'contract', n: 1, left: 1, text: 'Finish a contract for Ashwick or the Undercroft' },
+  { id: 'd-foe', metric: 'foe', n: 5, text: 'Drive off 5 Redcap brigands in Dawnmere Vale' },
+  { id: 'd-contract', metric: 'contract', n: 1, left: 1, text: 'Finish a contract for Ashwick, the Crossing or the Undercroft' },
 ];
 export const WEEKLY = [
   { id: 'w-undead', metric: 'undead', n: 40, text: 'Put 40 risen dead back to rest this week' },
@@ -22,6 +23,7 @@ export const WEEKLY = [
   { id: 'w-camp', metric: 'camp', n: 5, text: 'Clear 5 camps in Dawnmere Vale this week' },
   { id: 'w-visit', metric: 'visit', n: 5, text: 'Visit 5 different landmarks this week' },
   { id: 'w-rest', metric: 'rest', n: 3, text: 'Rest at the Pale Hart 3 times this week' },
+  { id: 'w-foe', metric: 'foe', n: 25, text: 'Drive off 25 Redcap brigands this week' },
   { id: 'w-contract', metric: 'contract', n: 2, left: 2, text: 'Finish 2 contracts this week' },
 ];
 function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -36,7 +38,7 @@ export function rpgFrom(raw) {
   let s; try { s = JSON.parse(raw); } catch { return null; }
   if (!s || typeof s !== 'object' || !s.hero || typeof s.hero !== 'object') return null;
   const H = s.hero, created = Number.isFinite(+H.created) ? +H.created : 0;
-  return { name: String(H.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18), created, save: { hero: { created }, deeds: s.deeds, quests: s.quests, ashwick: s.ashwick } };
+  return { name: String(H.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18), created, save: { hero: { created }, deeds: s.deeds, quests: s.quests, ashwick: s.ashwick, vale2: s.vale2 } };
 }
 // state: the board's own stored object (or null); rpgRaw: localStorage[RPG_KEY] string.
 // Returns { state (to store), daily: [...], weekly: [...], hasChar, name }.

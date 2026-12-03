@@ -1,7 +1,8 @@
 // Dawnmere Vale, alive: difficulty rings around Ashwick, camps and roaming patrols, elites, crowd scaling,
 // hidden caches and grottos, and rarity-tiered loot tables. Pure data + functions (Node-testable).
 // Progression stays in the local save; nothing here touches XRP or paid items.
-import { POIS, HALF, heightAt, biomeAt, WATER, roadDist } from './dawnmere-gen.mjs';
+// always the ORIGINAL terrain/POIs (the *Base exports), so Dawnmere 2 (?vale2) never moves a camp, cache or grotto (or a save's opened caches)
+import { POIS_BASE as POIS, HALF, heightAtBase as heightAt, biomeAtBase as biomeAt, WATER, roadDistBase as roadDist } from './dawnmere-gen.mjs';
 
 const P = id => POIS.find(p => p.id === id);
 export const ASHWICK = P('ashwick');

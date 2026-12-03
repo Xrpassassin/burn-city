@@ -3,11 +3,11 @@
 //   save.deeds = { h: hero.created, d: 'YYYY-MM-DD' (UTC), w: 'YYYY-Www' (ISO week, UTC), day: {metric: n, v: {poiId: 1}}, week: {...} }
 // The Undercroft hub only READS it (client/js/underground-quests.mjs) to show the board. LOCAL ONLY, no rewards: a deed is
 // bragging rights on this device. No DOM, no three.js, no imports, so both the RPG and the hub can load it cheaply.
-export const METRICS = ['undead', 'beast', 'camp', 'visit', 'rest', 'contract'];
+export const METRICS = ['undead', 'beast', 'camp', 'visit', 'rest', 'contract', 'foe'];   // 'foe' (Dawnmere 2): living foes such as the Redcap brigands; old saves simply have none
 // every contract the hero can finish: the Undercroft quests (rpg-core QUESTS) + the Ashwick folk quests (ashwick-quests QUESTS)
-export const CONTRACTS = ['lumen', 'tithe', 'bloom', 'debt', 'watch', 'letter'];
+export const CONTRACTS = ['lumen', 'tithe', 'bloom', 'debt', 'watch', 'letter', 'redcaps', 'grimjaw', 'ashmane', 'brood', 'thornmother'];   // + Dawnmere 2 town quests (vale-quests, save.vale2.q)
 // landmarks that count for "visit" deeds (the Mouth is where the Descent Gate drops you, so it never counts)
-export const LANDMARKS = ['shrine', 'ashwick', 'inn', 'camp', 'waystone', 'mirror'];
+export const LANDMARKS = ['shrine', 'ashwick', 'inn', 'camp', 'waystone', 'mirror', 'crossing', 'outpost', 'tarn', 'ravine'];   // + Dawnmere 2 towns and sights
 const pad = n => String(n).padStart(2, '0');
 export function dayKey(d = new Date()) { return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; }
 export function weekKey(d = new Date()) {   // ISO-8601 week, UTC (rolls over Monday 00:00 UTC)
@@ -48,8 +48,8 @@ export function visit(save, id, now = new Date()) {
   if (o && o.h === h && o.day && o.day.v && o.day.v[id] && o.week && o.week.v && o.week.v[id] && o.d === dayKey(now) && o.w === weekKey(now)) return false;
   const D = roll(save, now); let ch = false; for (const s of [D.day, D.week]) { s.v = s.v || {}; if (!s.v[id]) { s.v[id] = 1; ch = true; } } return ch;
 }
-// kill -> which deed it feeds (rpg-core ENEMY kinds: undead flag, everything else is a beast of the vale or the crypts)
-export const killMetric = undead => (undead ? 'undead' : 'beast');
+// kill -> which deed it feeds (rpg-core ENEMY kinds: undead flag, foe flag for living outlaws, everything else is a beast)
+export const killMetric = (undead, foe) => (undead ? 'undead' : foe ? 'foe' : 'beast');
 // read-only progress for one hero at `now` (zeros for an old day/week or another hero)
 export function progress(save, now = new Date()) {
   const D = cleanDeeds(save && save.deeds), h = (save && save.hero && save.hero.created) || 0, same = D.h === h;
@@ -58,6 +58,6 @@ export function progress(save, now = new Date()) {
 }
 // contracts this hero can still finish (rpg-core quests + Ashwick quests)
 export function contractsLeft(save) {
-  const q = (save && save.quests) || {}, a = (save && save.ashwick) || {};
-  return CONTRACTS.filter(id => !((q[id] && q[id].s === 'done') || (a[id] && a[id].s === 'done'))).length;
+  const q = (save && save.quests) || {}, a = (save && save.ashwick) || {}, v = (save && save.vale2 && save.vale2.q) || {};
+  return CONTRACTS.filter(id => !((q[id] && q[id].s === 'done') || (a[id] && a[id].s === 'done') || (v[id] && v[id].s === 'done'))).length;
 }

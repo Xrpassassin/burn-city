@@ -5,6 +5,7 @@ import { RACES as EG_RACES, RAR as EG_RAR } from '../dungeon/sys.js';
 import { SPELLS as EG_SPELLS } from '../dungeon/data.js';
 import { xpThreshold } from '../dungeon/progression-core.mjs';
 import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
+import { cleanVale2 } from './vale-save.mjs';
 
 export const SAVE_KEY = 'bcUndercroftRPG';
 export const SAVE_V = 1;
@@ -166,6 +167,8 @@ export function validate(raw) {
   if (raw.ashwickRel && typeof raw.ashwickRel === 'object') { s.ashwickRel = {}; for (const [id, v] of Object.entries(raw.ashwickRel)) if (/^\w{1,16}$/.test(id) && Number.isFinite(+v)) s.ashwickRel[id] = clampN(Math.round(+v), -5, 5, 0); }
   // Ledger of Deeds counters (deeds.mjs): per-day / per-week, dropped when malformed; older saves simply have none
   if (raw.deeds && typeof raw.deeds === 'object') s.deeds = cleanDeeds(raw.deeds);
+  // Dawnmere 2 (vale-mmo): Crossing/Greywatch quests + the world boss timer; older saves simply have none
+  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };
@@ -334,10 +337,16 @@ export const DROPS = {
   rat: [[.15, 'knives', 3], [.08, 'potion_hp', 1], [.05, 'rusty_blade', 1]],
   wolf: [[.55, 'wolf_pelt', 1], [.06, 'potion_hp', 1]],
   boar: [[.6, 'boar_tusk', 1], [.1, 'potion_hp', 1]],
+  // Dawnmere 2 foes (vale-mmo.mjs)
+  brigand: [[.25, 'arrows', 8], [.12, 'potion_hp', 1], [.06, 'iron_axe', 1], [.05, 'round_shield', 1], [.03, 'bearded_axe', 1]],
+  cutthroat: [[.4, 'bolts', 6], [.15, 'knives', 4], [.06, 'light_crossbow', 1], [.05, 'ember_dagger', 1], [.1, 'lockpick', 1]],
+  chief: [[1, 'bearded_axe', 1], [.5, 'potion_hp_greater', 1], [.25, 'quarry_maul', 1]],
+  alpha: [[1, 'wolf_pelt', 3], [.5, 'potion_hp_greater', 1], [.2, 'moonstone', 1]],
+  thornmother: [[1, 'moonstone', 2], [1, 'potion_hp_greater', 2], [.5, 'gilded_bow', 1], [.35, 'lumen_edge', 1]],
   wraith: [[.25, 'knives', 6], [.15, 'arrows', 10], [.08, 'fang_dagger', 1], [.06, 'steel_sabre', 1], [.05, 'throwing_knives', 1], [.04, 'ashwood_longbow', 1], [.04, 'studded_shield', 1]],
   boss: [[1, 'hollow_bow', 1], [1, 'wardens_heater', 1], [1, 'arrows', 20]],
 };
-export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' ? out : out.slice(0, 2); }
+export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' || kind === 'thornmother' ? out : out.slice(0, 2); }
 
 // ------------------------------------------------------------------ combat helpers (pure)
 export const ENEMY = {
@@ -350,6 +359,12 @@ export const ENEMY = {
   wolf: { n: 'Vale Wolf', hp: 30, dmg: 7, xp: 16, ar: 0, poise: 14, spd: 4.4 },
   boar: { n: 'Tusked Boar', hp: 40, dmg: 9, xp: 18, ar: .08, poise: 26, spd: 3.6 },
   minion: { n: 'Bone Thrall', hp: 22, dmg: 6, xp: 10, ar: 0, poise: 12, spd: 3, undead: 1 },
+  // Dawnmere 2 (vale-mmo.mjs): living foes count as 'foe' deeds, the alpha and the Thornmother as beasts
+  brigand: { n: 'Redcap Brigand', hp: 52, dmg: 10, xp: 32, ar: .12, poise: 30, spd: 3.0, foe: 1, guard: 1 },
+  cutthroat: { n: 'Redcap Cutthroat', hp: 38, dmg: 11, xp: 30, ar: .06, poise: 20, spd: 3.1, foe: 1 },
+  chief: { n: 'Grimjaw, Redcap Chief', hp: 240, dmg: 16, xp: 180, ar: .18, poise: 90, spd: 2.9, foe: 1, guard: 1, r: .62, reach: 2.6 },
+  alpha: { n: 'Ashmane, the Pack Alpha', hp: 150, dmg: 12, xp: 120, ar: .05, poise: 60, spd: 4.6, r: .7, reach: 2.1 },
+  thornmother: { n: 'The Thornmother', hp: 900, dmg: 19, xp: 600, ar: .15, poise: 220, spd: 3.3, r: 1.7, reach: 3.4 },
   boss: { n: 'Vaelor, the Hollow King', hp: 420, dmg: 18, xp: 260, ar: .2, poise: 140, spd: 2.5, undead: 1, boss: 1 },
 };
 // scale an enemy to the hero's level a little (Oblivion-style light level scaling)

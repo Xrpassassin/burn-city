@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  SHADOW_K, APPROACH_K, LEAVE_K, TAU_FLOOR, HORIZON_S, RETURN_S, REARM_S, MAX_WARP, PAST_LEAD_DAYS,
+  SHADOW_K, APPROACH_K, LEAVE_K, RAMP_K, MAX_BLUE, rampK, TAU_FLOOR, HORIZON_S, RETURN_S, REARM_S, MAX_WARP, PAST_LEAD_DAYS,
   horizonRadius, dilation, blueshift, cityRate, timeWarp, shadowAngle, einsteinAngle, deflection, orbitBeta, driftSpeed,
   fmtClock, fmtSpan, pastDay, initial, step, visuals
 } from './blackhole-dive-core.mjs';
@@ -49,10 +49,22 @@ const run = (s, inp, secs, dt = 1 / 30) => { const evs = []; for (let t = 0; t <
 let s = initial();
 assert.equal(s.phase, 'idle');
 ({ s } = run(s, { eligible: true, ...hole, dist: APPROACH_K * R + 5 }, .5)); assert.equal(s.phase, 'idle', 'outside the zone');
-let o = step(s, { dt: .1, eligible: true, ...hole, dist: 5 * R }); s = o.s; assert.deepEqual(o.ev, ['approach']); assert.equal(s.phase, 'approach');
-assert.equal(step(s, { dt: .1, eligible: false, ...hole, dist: 5 * R }).s.phase, 'idle', 'leaving Fly / blocked ends it');
+// close-up only: flying past at 2 R (well outside the sphere) or anywhere further does nothing
+for (const k of [1.5, 2, 3, 5, 9]) assert.equal(step(initial(), { dt: .1, eligible: true, ...hole, dist: k * R }).s.phase, 'idle', `nothing at ${k} R`);
+assert.ok(APPROACH_K <= 1.4 && APPROACH_K > 1 && LEAVE_K > APPROACH_K && LEAVE_K <= 1.5, 'trigger just outside the black sphere');
+assert.equal(rampK(APPROACH_K * R, R), 0); assert.equal(rampK(1.1 * R, R), 1); near(rampK((APPROACH_K - RAMP_K / 2) * R, R), .5, 1e-12, 'smooth ramp');
+let o = step(s, { dt: .1, eligible: true, ...hole, dist: 1.3 * R }); s = o.s; assert.deepEqual(o.ev, ['approach']); assert.equal(s.phase, 'approach');
+assert.equal(step(s, { dt: .1, eligible: false, ...hole, dist: 1.3 * R }).s.phase, 'idle', 'leaving Fly / blocked ends it');
 assert.equal(step(s, { dt: .1, eligible: true, ...hole, dist: (LEAVE_K + .1) * R }).s.phase, 'idle', 'flying away ends it');
-assert.equal(step(s, { dt: .1, eligible: true, ...hole, dist: (APPROACH_K + .3) * R }).s.phase, 'approach', 'hysteresis');
+assert.equal(step(s, { dt: .1, eligible: true, ...hole, dist: (APPROACH_K + LEAVE_K) / 2 * R }).s.phase, 'approach', 'hysteresis');
+// in the hysteresis band and at the very edge everything is still off (no pop)
+let v = visuals({ ...s, tau: dilation(1.4 * R, rs) }, { dist: 1.4 * R }); assert.ok(v.lens === 0 && v.k === 0 && v.warp === 1 && v.tauFx === 1 && !v.hud, 'edge: nothing yet');
+v = visuals({ ...s, tau: dilation(1.25 * R, rs) }, { dist: 1.25 * R }); assert.ok(v.lens > .3 && v.lens < .7 && v.warp > 1 && v.warp < 1.2 && v.tauFx > .9 && v.hud, 'ramping in');
+// rooftop safety: no hole's band ever reaches its own rooftop (+8 m standing camera) even at full burn
+{ const { blackHoleRadius } = await import('./blackhole-radius.mjs'); const { blackHoleAltitude } = await import('./blackhole-altitude.mjs');
+  for (const st of ['verified', 'partial', 'unverified']) for (const f of [0, .01, .2, .5, .9652, 1]) for (const token of ['BURN', 'IMM', 'XRPyro']) {
+    const Rr = blackHoleRadius({ fraction: f, status: st, token }); const y = blackHoleAltitude({ rooftop: 100, radius: Rr, fraction: f, verified: st === 'verified' });
+    assert.ok(y - LEAVE_K * Rr > 100 + 8, `${st} ${token} f=${f}: trigger band ${(y - LEAVE_K * Rr).toFixed(1)} clears roof`); } }
 // hovering at 1.1 rs: your clock vs the City clock follow sqrt(1 − rs/r)
 ({ s } = run(s, { eligible: true, ...hole, dist: 1.1 * rs }, .2, .1));
 const a0 = { p: s.proper, c: s.city };
@@ -61,7 +73,8 @@ near(s.tau, dilation(1.1 * rs, rs), 1e-12);
 assert.ok(s.proper - a0.p > 1.95 && s.proper - a0.p < 2.15, 'proper ≈ real time');
 const ratio = (s.city - a0.c) / (s.proper - a0.p);
 near(ratio, 1 / dilation(1.1 * rs, rs), 1e-6, 'City clock runs 1/τ faster');
-let v = visuals(s, { dist: 1.1 * rs }); assert.equal(v.lens, 1); assert.ok(v.warp > 3 && v.warp <= MAX_WARP && v.hud);
+v = visuals(s, { dist: 1.1 * rs }); assert.equal(v.lens, 1); assert.ok(v.warp > 2 && v.warp <= MAX_WARP && MAX_WARP <= 3 && v.hud, 'capped speed-up');
+assert.ok(MAX_BLUE <= 2.5); assert.ok(s.tau < .31, 'HUD still gets the real τ');
 // cross
 o = step(s, { dt: .05, eligible: true, ...hole, dist: rs * .99 }); s = o.s; assert.deepEqual(o.ev, ['cross']); assert.equal(s.phase, 'horizon');
 let r1 = run(s, { eligible: true, token: 'BURN', R, dist: 0 }, HORIZON_S - .1, .05); s = r1.s; assert.equal(s.phase, 'horizon');
@@ -103,6 +116,8 @@ assert.doesNotMatch(src, /new THREE\.(Point|Spot|Directional|Hemisphere|Ambient)
 assert.doesNotMatch(src, /S\.fog\.(density|color)\s*=|U\.(storm|wet|day)\.value\s*=/, 'never writes market weather');
 assert.match(src, /defines: \{ STEPS \}/, 'one program per session, step count chosen once by tier');
 assert.match(src, /TIER === 'low' \? 0/, 'low tier: analytic lens, no ray march');
+assert.match(src, /window\.__jet\?\.fly && !c\.P\?\.onGround/, 'jetpack must be airborne; walkers never trigger');
+assert.match(src, /pass\.enabled = on;/, 'lens pass off (zero cost) when not active');
 assert.match(app, /import '\.\/blackhole-dive\.mjs'/); assert.match(app, /window\.__timeWarp/); assert.match(app, /replay:async\(\)=>/);
 assert.match(lock, /api\.holes = /); assert.match(lock, /st\.hidden !== k/);
 assert.doesNotMatch(lock.split('api.holes')[1] || '', /blackHoleRadius\(/, 'hooks do not resize holes');

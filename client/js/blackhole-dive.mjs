@@ -1,6 +1,9 @@
 // Black-hole dive: fly into a token singularity, feel real time dilation, cross the event horizon into BURN City's past.
 // Pure maths/state: blackhole-dive-core.mjs. Visual only: never touches hole sizing, market data or market weather.
-// - Lens: ONE screen-space ShaderPass inserted after the City's `sanitize` pass at boot (disabled until a pilot is within 9 R of a hole,
+// - Up close only: nothing (lens, time speed-up, blue-shift, audio, drift, HUD) until a FLYING pilot is within 1.35 R of a hole's
+//   centre (just outside the black sphere); it all ramps in by 1.1 R (core APPROACH_K / RAMP_K). Walking / driving / grounded
+//   jetpack players are never eligible.
+// - Lens: ONE screen-space ShaderPass inserted after the City's `sanitize` pass at boot (disabled, zero cost, until a pilot is that close,
 //   compiled with compileAsync at boot, so no mid-session program). Medium/high tiers integrate photon paths around the hole
 //   (Schwarzschild null geodesics written as x'' = −1.5 h² x / r⁵, the formulation in Riccardo Antonelli's "Schwarzschild ray
 //   tracing" write-up for starless; the equation only: no starless code is used here, starless itself is GPL-3.0) with a thin
@@ -8,14 +11,14 @@
 //   from Tanner Helland's published curve fit); low tier uses the analytic shadow (Synge) + weak-field deflection (2 rs / b), flat disk.
 //   All GLSL here is original to Burn City (repo licence); credits in city-credits.html.
 // - Time: dτ/dt = sqrt(1 − rs/r). The HUD shows your clock vs the City clock; the outside world animates faster (window.__timeWarp,
-//   capped 6×), CSS animations (ticker) speed up, background light is blue-shifted, music + a synth drone drop in pitch.
+//   capped 3× on screen; the HUD keeps the real ratio), CSS animations (ticker) speed up, background light is blue-shifted, music + a synth drone drop in pitch.
 // - Horizon: spaghettification tunnel → fade → Replay (js/replay.js, the real day-by-day city history) opens two weeks before the
 //   token's launch day with an era stamp. "Escape the singularity" (or Replay's ✕ Live) → white-hole flash → back outside the hole
 //   in Fly mode, with how much City time passed while you were gone.
 // Flags: ?bhdive=0 kill switch · ?bhtest=1 or ?debug=1 → window.__bhDive test hooks.
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { step, initial, visuals, dilation, shadowAngle, driftSpeed, fmtClock, fmtSpan, pastDay, cityRate, SHADOW_K, HORIZON_S, RETURN_S } from './blackhole-dive-core.mjs';
+import { step, initial, visuals, MAX_BLUE, dilation, shadowAngle, driftSpeed, fmtClock, fmtSpan, pastDay, cityRate, SHADOW_K, HORIZON_S, RETURN_S } from './blackhole-dive-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const TEST = Q.get('bhtest') === '1' || Q.get('debug') === '1';
@@ -130,7 +133,8 @@ function init(c) {
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     const pp = window.__citySpace?.pilotPos?.();
     if (pp) return { p: pp, how: 'cb1' };
-    if (mode === 'fly' || mode === 'explore') return { p: C.position, how: mode };
+    if (mode === 'fly') return { p: C.position, how: mode };
+    if (mode === 'explore' && window.__jet?.fly && !c.P?.onGround) return { p: C.position, how: mode };   // jetpack airborne only: walkers never trigger it
     return null;
   }
   function blocked() {
@@ -175,14 +179,14 @@ function init(c) {
   function render(vis) {
     const on = vis.lens > 0 || vis.tunnel > 0 || vis.fade > 0 || vis.flash > 0;
     pass.enabled = on;
-    window.__ammLock?.hide?.((vis.lens > 0 || s.phase === 'past') && s.token ? s.token : null);   // in the past the token isn't born yet
+    window.__ammLock?.hide?.((vis.lens >= .6 || s.phase === 'past') && s.token ? s.token : null);   // keep the drawn sphere until the lens has mostly faded in   // in the past the token isn't born yet
     if (!on) return;
     const h = holeOf(s.token) || (from && from.hole); if (!h) { pass.enabled = false; return; }
     C.updateMatrixWorld(); M.copy(C.matrixWorld).invert();
     uni.uInvProj.value.copy(C.projectionMatrixInverse); uni.uCamWorld.value.copy(C.matrixWorld); uni.uViewProj.value.multiplyMatrices(C.projectionMatrix, M);
     H.set(h.x, h.y, h.z); uni.uHole.value.copy(H).sub(C.position);
     const rs = h.R / SHADOW_K, r = Math.max(rs * 1.02, uni.uHole.value.length());
-    uni.uRs.value = rs; uni.uShadow.value = shadowAngle(r, rs); uni.uBlue.value = s.phase === 'approach' ? Math.min(5, 1 / Math.max(.2, dilation(r, rs))) : 1;
+    uni.uRs.value = rs; uni.uShadow.value = shadowAngle(r, rs); uni.uBlue.value = s.phase === 'approach' ? 1 + (Math.min(MAX_BLUE, 1 / Math.max(.2, dilation(r, rs))) - 1) * (vis.k || 0) : 1;
     uni.uLens.value = vis.lens; uni.uTunnel.value = vis.tunnel; uni.uFade.value = vis.fade; uni.uFlash.value = vis.flash; uni.uT.value = U?.t?.value || 0;
     uni.uTint.value.set(...(TINT[s.token] || TINT.BURN)); uni.uAsp.value = innerWidth / innerHeight;
     const fc = c.S?.fog?.color; if (fc) uni.uSky.value.set(fc.r, fc.g, fc.b);
@@ -191,7 +195,8 @@ function init(c) {
   function hudFor(vis, dt) {
     const show = vis.hud || s.phase === 'past' || payoffT > 0;
     if (hud.hidden === show) hud.hidden = !show;
-    document.body.classList.toggle('bh-dive', s.phase !== 'idle');
+    const op = s.phase === 'approach' && !(payoffT > 0) ? Math.min(1, (vis.k || 0) * 1.6).toFixed(2) : '1'; if (hud.style.opacity !== op) hud.style.opacity = op;
+    document.body.classList.toggle('bh-dive', s.phase !== 'idle' && (s.phase !== 'approach' || vis.k > 0));
     if (!show) return;
     put('bhTitle', `⚫ ${NAMES[s.token] || s.token || ''} singularity`);
     const rate = s.phase === 'approach' ? cityRate(s.tau) : s.phase === 'return' ? 1 / dilation(4, 1) : 1 / .005;
@@ -231,7 +236,6 @@ function init(c) {
       else if (e === 'leavePast') { wantEscape = false; esc.hidden = true; stamp.hidden = true; if (rp && rp.on) rp.close({ instant: true }); rp?.cancelTween?.(); placed = false; c.sfx?.whoosh?.(); }
       else if (e === 'home') { payoff = s.payoff; payoffT = 9;
         stamp.innerHTML = `BACK IN THE PRESENT<small>You were gone ${fmtSpan(payoff.proper)} · BURN City aged ${fmtSpan(payoff.city)}</small>`; stamp.hidden = false; stamp.classList.remove('out'); stampT = 0; }
-      else if (e === 'leave') { payoffT = 0; }
     }
     const vis = visuals(s, { dist: inp.dist });
     if (s.phase === 'horizon' && from) {   // scripted fall toward the centre while the tunnel plays
@@ -241,12 +245,12 @@ function init(c) {
     }
     if (s.phase === 'return') { if (rp?.on) { rp.close({ instant: true }); rp.cancelTween?.(); } if (!placed && s.t >= RETURN_S * .35) { placed = true; placeOutside(); } }
     if (s.phase === 'approach' && pr && pr.how === 'fly' && s.r < Infinity && target) {   // gentle drift toward the centre (Fly mode only, no real gravity)
-      const v = driftSpeed(s.r, s.rs); if (v > 0) C.position.addScaledVector(D.set(target.x, target.y, target.z).sub(C.position).normalize(), v * dt);
+      const v = driftSpeed(s.r, s.rs) * (vis.k || 0); if (v > 0) C.position.addScaledVector(D.set(target.x, target.y, target.z).sub(C.position).normalize(), v * dt);
     }
     if (s.phase === 'past') { stampT += dt; if (stampT > 5.5 && !stamp.classList.contains('out')) stamp.classList.add('out'); if (stampT > 6.5) stamp.hidden = true; if ((stampT * 4 | 0) !== ((stampT - dt) * 4 | 0)) placeEscape(); }
     if (payoffT > 0) { payoffT = Math.max(0, payoffT - dt); stampT += dt; if (payoffT < 1.2 && !stamp.classList.contains('out')) stamp.classList.add('out'); if (payoffT <= 0) stamp.hidden = true; }
     setWarp(s.phase === 'past' ? 1 : vis.warp);
-    sound(s.phase === 'approach' ? s.tau : s.phase === 'horizon' ? .02 : 1, s.phase === 'approach' || s.phase === 'horizon');
+    sound(vis.tauFx, (s.phase === 'approach' && vis.k > 0) || s.phase === 'horizon');
     render(vis); hudFor(vis, dt);
   }
   (window.__preRender = window.__preRender || []).push((dt) => { try { frame(dt); } catch (e) { if (!init.err) { init.err = String(e && e.stack || e).slice(0, 300); console.warn('bh dive', e); } } });

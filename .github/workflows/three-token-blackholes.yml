@@ -10,6 +10,7 @@ on:
       - 'client/js/amm-lock.js'
       - 'client/js/verified-ecosystem-supply-visual*'
       - 'client/js/issuer-return-card.mjs'
+      - 'client/js/blackhole-dive*'
       - '.github/workflows/three-token-blackholes.yml'
   workflow_dispatch:
 jobs:
@@ -29,3 +30,4 @@ jobs:
       - run: node client/js/blackhole-radius.test.mjs
       - run: node test/blackhole-size-and-pending.test.js
       - run: node test/three-token-live-wiring.test.js
+      - run: node client/js/blackhole-dive-core.test.mjs

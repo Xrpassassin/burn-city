@@ -120,12 +120,13 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     launch: estatesLaunch,
     returnTo: 'estates-island-entrance'
   });
-  if (typeof launchers['orbital-flight'] === 'function') registry.register({
-    id: 'orbital-flight',
-    label: 'CB1 Flight to the ISS',
-    status: 'available',
-    launch: launchers['orbital-flight'],
-    returnTo: 'airport'
-  });
+  for (const [id, label] of [
+    ['orbital-flight', 'CB1 Flight to the ISS'],
+    ['cb1-free-flight', 'CB1 Free Flight'],
+    ['memes-planet', 'Circle of XRPL Memes']
+  ]) {
+    if (typeof launchers[id] !== 'function') continue;
+    registry.register({ id, label, status: 'available', launch: launchers[id], returnTo: 'airport' });
+  }
   return registry;
 }

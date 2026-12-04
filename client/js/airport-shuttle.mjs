@@ -5,9 +5,11 @@
 // Window-seat and cockpit buttons remain quick snaps. Sounds are synthesized with WebAudio (nothing downloaded, nothing to
 // credit), very quiet, strongly distance-attenuated, and they follow the city's sound button/master gain.
 // Player-piloted flight is NOT in this file (see PR notes). Disable with ?shuttle=0.
+import { attachJobNpc, jobEvent } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+const pilotMind=attachJobNpc('burn-air-pilot','pilot','BURN Air 1 pilot','airport:gate-four');
 const Q = new URLSearchParams(location.search);
 const DT = .25, DWELL = 100, BOARD_CLOSE = 12;   // seconds: parked/boarding window per cycle; doors close this long before pushback
 const GATE_I = 3;
@@ -332,7 +334,7 @@ function init(A) {
 
   (window.__preRender = window.__preRender || []).push(dt => {
     try {
-      const ph = phaseNow(); place(ph);
+      const ph = phaseNow(); place(ph); if(ph<1)jobEvent(pilotMind,'work','airport:flight');
       if (ride) {
         if (!ride.flew && !pose.parked) ride.flew = true;
         if (ride.flew && pose.parked) { exit('Welcome back to BURN City'); }

@@ -6,6 +6,7 @@
 // is the existing wilds.js system, run against this world through wilds.js `zoneApi` (setZone). Content: wilds-deep-data.js.
 // Perf: dense trees are instanced per 80 m chunk (frustum + distance culled), fog closes in at ~100 m, the camera far plane drops to
 // 320 m, and tree colliders are pooled around the player (groundAt walks every collider each step).
+import { attachJobNpc } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { TEST, DEEP, dEll, colorize, solid, jitter, M, canvasTex, signTex } from './wilds-gate.js';
 import { mats } from './wilds-creatures.js';
@@ -131,7 +132,7 @@ async function build(progress) {
     if (n.id === 'orrick_vale') g.add(new THREE.Mesh(M([solid(new THREE.CylinderGeometry(.32, .36, .1, 12).translate(0, 1.95, 0), 0x6a5034), solid(new THREE.CylinderGeometry(.2, .22, .2, 12).translate(0, 2.05, 0), 0x6a5034)]), MAT));
     else g.add(new THREE.Mesh(M([solid(new THREE.BoxGeometry(.36, .42, .16).translate(0, 1.2, .2), 0x5a4030), solid(new THREE.BoxGeometry(.05, .05, .05).translate(.12, 1.32, .29), 0x5ff0d0)]), MAT));
     addStatic(n.x, n.z, .45, 2, true); const tg = Z.tag(n.name + ' · ' + n.role, 'npc');
-    const npc = { ...n, rig: g, tagEl: tg, face: () => { const P = C().P; g.userData.faceT = Math.atan2(-(P.pos.x - n.x), -(P.pos.z - n.z)); g.userData.faceUntil = performance.now() + 6000; } };
+    const npc = { ...n, mind:attachJobNpc(n.id.replaceAll('_','-'),'warden',n.name,'wilds-deep'), rig: g, tagEl: tg, face: () => { const P = C().P; g.userData.faceT = Math.atan2(-(P.pos.x - n.x), -(P.pos.z - n.z)); g.userData.faceUntil = performance.now() + 6000; } };
     if (n.id === 'sable_kest') npc.onClaim = () => Z.toast('Sable Kest: "Next time, bring two companions who trust you."', 3600);
     S.npcs.push(npc); }
   // --- motes: drifting teal spores around the camera (one Points draw)

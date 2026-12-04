@@ -8,7 +8,12 @@ const source = readFileSync(new URL('../client/undercroft/game.js', import.meta.
 const input = source.split('// ------------------------------------------------------------------ input')[1]
   .split('// ------------------------------------------------------------------ helpers')[0];
 class Control extends EventTarget {
-  classList = { add() {}, remove() {} };
+  classes = new Set();
+  classList = {
+    add: name => this.classes.add(name),
+    remove: name => this.classes.delete(name),
+    contains: name => this.classes.has(name),
+  };
   style = {};
   querySelector() { return new Control(); }
   setPointerCapture() {}
@@ -21,9 +26,11 @@ const UI = {
   menu() { G.modal = 'menu'; opens++; },
   close() { G.modal = null; },
 };
-vm.runInNewContext(input, {
-  G, UI, window: new Control(), canvas: new Control(),
-  document: { getElementById: el },
+const viewport = new Control();
+const document = Object.assign(new Control(), { getElementById: el });
+const { inp } = vm.runInNewContext(input + '\n({ inp });', {
+  G, UI, window: viewport, canvas: new Control(),
+  document,
   THREE: { Vector3: class {} }, SFX: { initAudio() {} }, touch: true,
   on: (target, type, listener, options) => target.addEventListener(type, listener, options),
 });
@@ -51,8 +58,20 @@ G.modal = 'loot'; send('click');
 assert.equal(G.modal, 'loot', 'do not replace another active panel');
 G.modal = null; G.mode = 'create'; send('click');
 assert.equal(G.modal, null, 'do not open during character creation');
-G.mode = 'play'; send('click');
-assert.equal(G.modal, 'menu', 'native keyboard/accessibility activation also works');
+G.mode = 'play';
+const picker = el('spellPick');
+picker.innerHTML = 'open picker';
+for (const key of [' ', 'Enter']) {
+  const keydown = new Event('keydown', { cancelable: true });
+  Object.defineProperties(keydown, { key: { value: key }, target: { value: { id: 'bMenu' } } });
+  viewport.dispatchEvent(keydown);
+  assert.equal(keydown.defaultPrevented, false, 'leave activation to the native button');
+  assert.equal(inp.dodge, false, 'Space on menu must not dodge');
+}
+send('click');
+assert.equal(G.modal, 'menu', 'native keyboard/accessibility click also works');
+assert.ok(picker.classList.contains('hide'), 'opening the menu closes the spell picker');
+assert.equal(picker.innerHTML, '');
 send('click'); assert.equal(G.modal, null, 'menu toggle closes an open menu');
 const html = readFileSync(new URL('../client/undercroft/index.html', import.meta.url), 'utf8');
 assert.match(html, /<button\b[^>]*type="button"[^>]*id="bMenu"[^>]*aria-label=/);

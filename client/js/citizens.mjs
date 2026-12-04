@@ -1,7 +1,7 @@
 // City citizens: replaces the capsule pedestrians (app.js peds + citylife shoppers) with CC BY 3D people.
 //  * FAR LOD: ~1.2k-tri mesh per model, walk cycle baked into a vertex-animation texture, drawn as ONE InstancedMesh
 //    per model (4 draw calls for the whole crowd). The capsule simulations keep moving the crowd; we only read
-//    their instance matrices, so routes, shop visits and counts are unchanged.
+//    their instance counts; AION gives every visible actor an independent daily routine and safe route.
 //  * NEAR LOD: <=10k-tri rigged GLB with Walk/Idle clips, swapped in for the few agents closest to the camera
 //    (a small pool, see BUDGET in citizens-core.mjs).
 //  * NAMED citizens: driven by client/data/citizens/<id>.json life scripts (daily schedule between named places).
@@ -14,6 +14,9 @@ import { initMotion, stepMotion, makeGrid, avoidPush, wrap } from './citizens-mo
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
+import { npcRecall } from './npc-life-core.mjs';
+import { createCitizenLives } from './npc-city-routines.mjs';
+import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation } from './npc-life.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -80,7 +83,7 @@ async function loadFar(m, cap) {
 async function init() {
   const c = window.__city, L = window.__cityLife;
   const B = budgetFor(c.TIER, c.MOBILE);
-  const aionMode = Q.get('aion');
+  const aionMode = Q.get('aion') ?? '3';
   const aionEnabled = aionMode === '1' || aionMode === '2' || aionMode === '3';
   const coffee = aionMode === '3' && L.shops.find(shop => shop.id === 'coffee');
   let aionStorage = null;
@@ -129,6 +132,13 @@ async function init() {
     const p = targetFor(district?.assignment(s.id)?.place ?? activeEntry(s.schedule, nowMin()).place) || { x: 0, z: 52 };
     agents.push(initMotion({ named: s, memory: aionEnabled ? makeCitizenMemory(s.id, aionStorage) : null, model: s.modelId, tint: new THREE.Color(1.8, 1.8, 1.8), x: p.x + 3, z: p.z + 3, yaw: 0, n: { x: p.x + 3, z: p.z + 3, yaw: 0 }, walkWeight: 0, hidden: false, place: null, tgt: null, stuck: 0, last: 0 }, rnd(named.indexOf(s), 7), rnd(named.indexOf(s), 2), rnd(named.indexOf(s), 9)));
   }
+  const lives = aionEnabled ? createCitizenLives(c, L) : null;
+  CC.agents = agents;   // read-only list for npc-chat.mjs tap picking (x/z/hidden/mind)
+  for (const a of agents) if (lives) {
+    const id = a.named?.id || (a.src === shop ? 'shopper-' : 'resident-') + a.i;
+    const role = a.named?.faction === 'Precinct 1' || id === 'airport-officer' ? 'officer' : a.named?.faction === 'Cinder Crew' ? 'gang' : a.src === shop ? 'shopper' : 'resident';
+    lives.attach(a, id, { name: a.named?.name, personality: a.named?.personality, role });
+  }
   for (const { id } of models) c.S.add(FAR[id].mesh);
   const hideCapsules = () => { if (c.pedMesh) c.pedMesh.visible = false; if (L && L.shopperMesh) L.shopperMesh.visible = false; };
   hideCapsules();
@@ -155,7 +165,7 @@ async function init() {
   const css = document.createElement('style'); css.textContent = `.czTag{position:fixed;left:0;top:0;pointer-events:none;z-index:4;font:700 11px system-ui;color:#ffe2b8;text-shadow:0 0 4px #000;white-space:nowrap;transform:translate(-50%,-100%)}
 .czBub{position:fixed;left:0;top:0;pointer-events:none;z-index:4;max-width:220px;background:#16101ae6;border:1px solid #ff9b4a88;color:#fff;border-radius:10px;padding:6px 9px;font:12px/1.3 system-ui;opacity:0;transition:opacity .4s}.czBub.on{opacity:1}
 @media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czTag{font-size:9.5px}}`; document.head.append(css);
-  for (const a of agents) if (a.named) { a.tag = document.createElement('div'); a.tag.className = 'czTag'; a.bub = document.createElement('div'); a.bub.className = 'czBub'; document.body.append(a.tag, a.bub); a.next = 0; }
+  for (const a of agents) if (a.named || a.mind) { a.tag = document.createElement('div'); a.tag.className = 'czTag'; a.bub = document.createElement('div'); a.bub.className = 'czBub'; document.body.append(a.tag, a.bub); a.next = 0; }
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
   const closureSign = district ? document.createElement('div') : null;
   if (closureSign) {
@@ -184,21 +194,22 @@ async function init() {
       const other = districtAgents.get(a.named.id === 'roe' ? 'jax' : 'roe');
       a.n.yaw = Math.atan2(other.n.x - a.n.x, other.n.z - a.n.z);
     }
-    if (!a.tgt || a.arrived) return;
-    const n = a.n, dx = a.tgt.x - n.x, dz = a.tgt.z - n.z, d = Math.hypot(dx, dz);
-    if (d < (districtPoints?.[a.place] ? .35 : 1.2)) {
-      a.arrived = true;
-      if (!districtPoints?.[a.place]) observeVisit(a.memory, a.place, aionStorage);
+    if (lives && a.mind) {
+      if (a.tgt) lives.tick(a, dt, now, { id: a.place, ...a.tgt, activity: e.activity });
       return;
     }
-    const s = Math.min(d, 1.35 * dt); n.x += dx / d * s; n.z += dz / d * s; n.yaw = Math.atan2(dx, dz);
-    for (const o of c.colliders) { if (!o.r) continue; const ex = n.x - o.x, ez = n.z - o.z, mm = o.r + .5; if (Math.abs(ex) > mm || Math.abs(ez) > mm) continue; const ee = Math.hypot(ex, ez); if (ee < mm) { n.x += ex / (ee || 1) * (mm - ee); n.z += ez / (ee || 1) * (mm - ee); } }
-    if (now - a.last > 3000) { if (a.lp && Math.hypot(n.x - a.lp.x, n.z - a.lp.z) < .6) { n.x += (Math.random() - .5) * 4; n.z += (Math.random() - .5) * 4; a.stuck++; if (a.stuck > 6) { n.x = a.tgt.x; n.z = a.tgt.z; a.stuck = 0; } } a.lp = { x: n.x, z: n.z }; a.last = now; }
+    if (!a.tgt || a.arrived) return;
+    const n = a.n, dx = a.tgt.x - n.x, dz = a.tgt.z - n.z, d = Math.hypot(dx, dz);
+    if (d < 1.2) { a.arrived = true; observeVisit(a.memory, a.place, aionStorage); return; }
+    const s = Math.min(d, 1.35 * dt), next = { x: n.x + dx / d * s, z: n.z + dz / d * s };
+    if (cityNpcNavigation().segment(n, next)) { n.x = next.x; n.z = next.z; n.yaw = Math.atan2(dx, dz); }
+
   }
   const lifeLayer = makeLifeLayer(THREE);
   function tick() {
     requestAnimationFrame(tick); if (window.__cityPaused) return;
     const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; if (dt <= 0) return;
+    if (lives) pumpNpcRoutes(now);
     hideCapsules();   // keep the legacy capsule crowd hidden; anything that re-shows it would overlay the 3D people
     const cam = c.C; cam.updateMatrixWorld(); pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fr.setFromProjectionMatrix(pm);
     const cx = cam.position.x, cz = cam.position.z;
@@ -216,6 +227,7 @@ async function init() {
     for (const a of agents) {
       let tx, tz, tyaw;
       if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
+      else if (lives && a.mind) { lives.tick(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else {
         const e = a.src.instanceMatrix.array, o = a.i * 16;
         a.hidden = o >= e.length || e[o] * e[o] + e[o + 1] * e[o + 1] + e[o + 2] * e[o + 2] < 1e-6;
@@ -225,7 +237,12 @@ async function init() {
       const close = Math.abs(a.x - cx) < 45 && Math.abs(a.z - cz) < 45;
       const push = close ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
       const prevYaw = a.yaw;
-      const step = stepMotion(a, tx, tz, tyaw, dt, push);
+      const oldX = a.x, oldZ = a.z;
+      let step = stepMotion(a, tx, tz, tyaw, dt, push);
+      if (lives && !cityNpcNavigation().segment({ x: oldX, z: oldZ }, a)) {
+        a.x = oldX; a.z = oldZ; a.v = 0; step = 0;
+        if (a.navigation) { a.navigation.x = oldX; a.navigation.z = oldZ; a.navigation.status = 'blocked'; a.navigation.retry = now + 1500; }
+      }
       a.y = a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
       // feet step while pivoting on the spot, so turns are not a slide
       const pivot = a.v < .35 ? Math.abs(wrap(a.yaw - prevYaw)) * .22 : 0;
@@ -234,6 +251,7 @@ async function init() {
       a.walkWeight += (ww * ww * (3 - 2 * ww) - a.walkWeight) * (1 - Math.exp(-12 * dt));
       a.still = a.v < .08 ? (a.still || 0) + dt : 0;
     }
+    if (lives) lives.perceive(agents, now);
     if ((pickT -= dt) <= 0) {
       pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis));
       for (const s of slots) if (s.agent && !sel.has(agents.indexOf(s.agent))) { lifeLayer.restore(s); s.agent.slot = null; s.agent = null; s.root.visible = false; }
@@ -267,19 +285,20 @@ async function init() {
         v.z >= 1 || Math.abs(v.x) >= 1 || Math.abs(v.y) >= 1;
       closureSign.style.transform = `translate(${(v.x + 1) * W / 2}px,${(1 - v.y) * H / 2}px) translate(-50%,-100%)`;
     } else if (closureSign) closureSign.hidden = true;
-    for (const a of agents) if (a.named) {
-      const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = d < 28 && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+    let crowdTags = 0;
+    for (const a of agents) if (a.named || a.mind) {
+      const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && d < (a.named ? 28 : 9) && (a.named || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
-      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = a.named.name + (a.named.faction ? ' · ' + a.named.faction : '') + (a.entry && a.entry.activity ? ' · ' + a.entry.activity : '');
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.entry?.activity || a.lifeState ? ' · ' + (a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
-      if (d < 10 && now > a.next) { const D = a.named.dialogue || []; const line = district?.recall(a.named.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
+      if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }
-    CC.stats = { agents: agents.length, far: drawn, near: nearSet, named: named.length, budget: B };
+    CC.stats = { agents: agents.length, far: drawn, near: nearSet, named: named.length, learning: agents.filter(a => a.mind).length, navigation: lives ? cityNpcNavigation().stats : null, budget: B };
   }
   CC.district = district; CC.agents = agents; CC.slots = slots; CC.far = FAR; CC.ready = true; tick();
 }
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const nowMin = cityNpcMinutes;
 
 if (Q.get('citizens') !== '0') (function wait(n = 0) {
   const c = window.__city, L = window.__cityLife;

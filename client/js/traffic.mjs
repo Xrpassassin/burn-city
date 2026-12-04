@@ -3,6 +3,7 @@
 // instanced draw (+1 draw for all their lights), turn arrows, Market Street wired into the road graph, and Main Street
 // shops with hours, lit windows and awnings. The simulation lives in traffic-core.mjs (pure, node-tested).
 // Kill switch: ?traffic=classic (the old left-hand loop cars, no new markings or shop hours). HANDOFF: "Traffic realism".
+import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
@@ -276,17 +277,36 @@ function build() {
   const realtime = () => { try { return localStorage.getItem('bc_f_realtime') !== '0' && !Q.has('tod'); } catch (e) { return false; } };
   const hourQ = Q.get('traffichour');
   let hour = 12, hourT = 0, visN = 0, tAcc = 0;
+  const npcWalkers=new Map();
+  TR.canNpcStep=(id,from,to)=>{
+    npcWalkers.set(id,{x:from.x,z:from.z,at:performance.now()});
+    if(!window.__onRoad?.(to.x,to.z,.2))return true;
+    for(const car of sim.cars){if(!car.on)continue;const dx=to.x-car.x,dz=to.z-car.z,forward=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx);
+      if(side<2.1&&forward>-car.len/2-1&&forward<car.len/2+Math.max(.75,car.v*2.5))return false;}
+    for(const J of sim.G.juncs){if(Math.hypot(to.x-J.x,to.z-J.z)>14)continue;for(const [si,group] of J.grp){
+      const road=base[si]||st[si]; if(!road||TC.distToStreet(road,to.x,to.z)>3)continue;
+      const crossing=window.__onRoad?.(from.x,from.z,0);
+      if(!crossing&&J.signal!==false&&!TC.signalState(J.off,tSig,group).walk)return false;
+      J.xw.forEach((crossing,k)=>{if(crossing.street===si)J.ped[k]=tSig;});
+    }}return true;
+  };
+  const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
+  const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;
+    for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);
+    npcBuckets.clear();for(const p of npcWalkers.values()){const k=npcCell(p.x,p.z);if(!npcBuckets.has(k))npcBuckets.set(k,[]);npcBuckets.get(k).push(p);}
     const EV = window.__cityEvents, units = EV && EV.units ? EV.units() : null;
-    sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, ped: occ });
+    sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
     const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
     for (const car of sim.cars) {
+      if (!car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
+      if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
       if (!car.on) continue; const dx = car.x - cam.x, dz = car.z - cam.z; if (dx * dx + dz * dz > LOD * LOD) continue;
       sph.center.set(car.x, 1, car.z); sph.radius = car.len * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
       qq.setFromAxisAngle(UP, Math.atan2(car.hx, car.hz)); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col); veh.setColorAt(k, col); iType.array[k] = car.type;

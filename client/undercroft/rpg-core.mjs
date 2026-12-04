@@ -4,6 +4,8 @@
 import { RACES as EG_RACES, RAR as EG_RAR } from '../dungeon/sys.js';
 import { SPELLS as EG_SPELLS } from '../dungeon/data.js';
 import { xpThreshold } from '../dungeon/progression-core.mjs';
+import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
+import { cleanVale2 } from './vale-save.mjs';
 
 export const SAVE_KEY = 'bcUndercroftRPG';
 export const SAVE_V = 1;
@@ -122,6 +124,11 @@ export const ITEMS = {
   scribes_mantle: { n: "Scribe's Ember Mantle", t: 'armor', ar: 7, val: 150, r: 2, mp: 30, d: 'Varro\'s own mantle, singed at the hem.' },
   potion_hp: { n: 'Healing Draught', t: 'potion', heal: 50, val: 10, r: 0, stack: 1 },
   potion_mp: { n: 'Magicka Draught', t: 'potion', mana: 50, val: 10, r: 0, stack: 1 },
+  potion_hp_greater: { n: 'Greater Healing Draught', t: 'potion', heal: 110, val: 30, r: 1, stack: 1 },
+  amber: { n: 'Dawnmere Amber', t: 'misc', val: 25, r: 1, stack: 1, d: 'Honey-gold resin with a beetle inside. Odran pays well for it.' },
+  moonstone: { n: 'Mirrorwater Moonstone', t: 'misc', val: 60, r: 2, stack: 1, d: 'Pale, cool, and faintly bright in the dark.' },
+  wolf_pelt: { n: 'Wolf Pelt', t: 'misc', val: 8, r: 0, stack: 1 },
+  boar_tusk: { n: 'Boar Tusk', t: 'misc', val: 6, r: 0, stack: 1 },
   lockpick: { n: 'Lockpick', t: 'tool', val: 2, r: 0, stack: 1 },
   bone_dust: { n: 'Bone Dust', t: 'misc', val: 3, r: 0, stack: 1 },
   lumen_shard: { n: 'Lumen Shard', t: 'misc', val: 15, r: 1, stack: 1 },
@@ -145,13 +152,23 @@ export const QUESTS = {
 };
 
 // ------------------------------------------------------------------ save
-export function emptySave() { return { v: SAVE_V, hero: null, quests: { lumen: { s: 'none' }, tithe: { s: 'none', n: 0 } }, ruin: { chests: {}, solved: false, boss: false, slain: false, seen: {} }, settings: {} }; }
+export function emptySave() { return { v: SAVE_V, hero: null, quests: { lumen: { s: 'none' }, tithe: { s: 'none', n: 0 } }, ruin: { chests: {}, solved: false, boss: false, slain: false, seen: {} }, settings: {}, tutorial: { done: false, skipped: false, step: 0 }, world: { discovered: {}, hour: 6.6, x: null, z: null, yaw: null } }; }
 const clampN = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
 export function validate(raw) {
   const s = emptySave(); if (!raw || typeof raw !== 'object') return s;
   if (raw.quests && typeof raw.quests === 'object') for (const q of Object.keys(QUESTS)) { const r = raw.quests[q]; if (r && ['none', 'active', 'ready', 'done'].includes(r.s)) s.quests[q] = { s: r.s, n: clampN(r.n, 0, 999, 0) }; }
   if (raw.ruin && typeof raw.ruin === 'object') { s.ruin.solved = !!raw.ruin.solved; s.ruin.boss = !!raw.ruin.boss; s.ruin.slain = !!(raw.ruin.slain || raw.ruin.boss); for (const k of ['chests', 'seen']) if (raw.ruin[k] && typeof raw.ruin[k] === 'object') for (const [id, v] of Object.entries(raw.ruin[k])) if (/^[\w-]{1,24}$/.test(id)) s.ruin[k][id] = !!v; }
-  if (raw.settings && typeof raw.settings === 'object') s.settings = { tier: ['low', 'medium', 'high'].includes(raw.settings.tier) ? raw.settings.tier : undefined, sens: clampN(raw.settings.sens, .3, 3, 1) };
+  if (raw.settings && typeof raw.settings === 'object') s.settings = { tier: ['low', 'medium', 'high'].includes(raw.settings.tier) ? raw.settings.tier : undefined, sens: clampN(raw.settings.sens, .3, 3, 1), spell: SPELLS[raw.settings.spell] ? raw.settings.spell : undefined };
+  if (raw.tutorial && typeof raw.tutorial === 'object') { s.tutorial.done = !!raw.tutorial.done; s.tutorial.skipped = !!raw.tutorial.skipped; s.tutorial.step = clampN(Math.floor(raw.tutorial.step), 0, 24, 0); }
+  if (raw.world && typeof raw.world === 'object') { s.world.hour = clampN(raw.world.hour, 0, 24, 6.6); if (raw.world.x != null && raw.world.z != null && Number.isFinite(+raw.world.x) && Number.isFinite(+raw.world.z)) { /* null must not coerce to (0,0) */ s.world.x = +raw.world.x; s.world.z = +raw.world.z; s.world.yaw = clampN(raw.world.yaw, -12, 12, 0); } if (raw.world.discovered && typeof raw.world.discovered === 'object') for (const [id, v] of Object.entries(raw.world.discovered)) if (/^[\w-]{1,24}$/.test(id)) s.world.discovered[id] = !!v; if (raw.world.opened && typeof raw.world.opened === 'object') { s.world.opened = {}; for (const [id, v] of Object.entries(raw.world.opened)) if (/^\w{1,24}$/.test(id) && v) s.world.opened[id] = true; } if (raw.world.campCleared) s.world.campCleared = true; if (raw.world.campKills) s.world.campKills = clampN(Math.floor(raw.world.campKills), 0, 99, 0); if (raw.world.hartRent) s.world.hartRent = true; if (raw.world.hartFree) s.world.hartFree = true; if (Number.isFinite(+raw.world.hartRestedUntil) && +raw.world.hartRestedUntil > 0) s.world.hartRestedUntil = clampN(+raw.world.hartRestedUntil, 0, 9e15, 0); }
+  // Ashwick side quests (ashwick-quests.mjs) and villager regard; malformed entries are dropped
+  if (raw.ashwick && typeof raw.ashwick === 'object') { s.ashwick = {}; for (const [id, v] of Object.entries(raw.ashwick)) { if (!/^\w{1,16}$/.test(id) || !v || typeof v !== 'object' || !['active', 'done'].includes(v.s)) continue; const e = { s: v.s, step: String(v.step || '').replace(/[^\w]/g, '').slice(0, 12) }; if (v.c) e.c = String(v.c).replace(/[^\w]/g, '').slice(0, 12); if (Number.isFinite(+v.n)) e.n = clampN(Math.floor(+v.n), 0, 9, 0); if (Array.isArray(v.p)) e.p = v.p.slice(0, 8).map(x => !!x); s.ashwick[id] = e; } }
+  if (raw.lore && typeof raw.lore === 'object') { s.lore = {}; for (const [id, v] of Object.entries(raw.lore)) if (/^\w{1,24}$/.test(id) && v) s.lore[id] = true; }
+  if (raw.ashwickRel && typeof raw.ashwickRel === 'object') { s.ashwickRel = {}; for (const [id, v] of Object.entries(raw.ashwickRel)) if (/^\w{1,16}$/.test(id) && Number.isFinite(+v)) s.ashwickRel[id] = clampN(Math.round(+v), -5, 5, 0); }
+  // Ledger of Deeds counters (deeds.mjs): per-day / per-week, dropped when malformed; older saves simply have none
+  if (raw.deeds && typeof raw.deeds === 'object') s.deeds = cleanDeeds(raw.deeds);
+  // Dawnmere 2 (vale-mmo): Crossing/Greywatch quests + the world boss timer; older saves simply have none
+  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };
@@ -281,7 +298,7 @@ export function canTurnIn(save, id) { return !!(save.hero && save.quests[id] && 
 export function turnIn(save, id) {
   if (!canTurnIn(save, id)) return null; const Q = QUESTS[id], H = save.hero;
   if (id === 'lumen') takeItem(H, 'heartstone');
-  save.quests[id].s = 'done'; H.gold += Q.reward.gold; const it = addItem(H, Q.reward.item); const lv = gainXp(H, Q.reward.xp);
+  save.quests[id].s = 'done'; tallyDeed(save, 'contract'); H.gold += Q.reward.gold; const it = addItem(H, Q.reward.item); const lv = gainXp(H, Q.reward.xp);
   return { xp: Q.reward.xp, gold: Q.reward.gold, item: Q.reward.item, itemName: ITEMS[Q.reward.item].n, levels: lv.levels, uid: it && it.u };
 }
 export function journal(save) {
@@ -314,16 +331,40 @@ export function lootChest(save, id) {
 export const DROPS = {
   minion: [[.18, 'arrows', 6], [.08, 'knives', 4], [.05, 'rusty_blade', 1]],
   skeleton: [[.22, 'arrows', 8], [.12, 'bolts', 5], [.1, 'iron_sword', 1], [.07, 'iron_axe', 1], [.06, 'ash_spear', 1], [.06, 'round_shield', 1], [.05, 'hunting_bow', 1], [.04, 'iron_hammer', 1], [.03, 'steel_claymore', 1]],
+  archer: [[.4, 'arrows', 10], [.1, 'hunting_bow', 1], [.08, 'leather_cuirass', 1], [.06, 'iron_sword', 1]],
+  draugr: [[.15, 'iron_axe', 1], [.1, 'iron_hammer', 1], [.08, 'iron_plate', 1], [.08, 'heater_shield', 1], [.12, 'arrows', 8]],
+  spider: [[.2, 'knives', 4], [.08, 'fang_dagger', 1], [.12, 'potion_hp', 1]],
+  rat: [[.15, 'knives', 3], [.08, 'potion_hp', 1], [.05, 'rusty_blade', 1]],
+  wolf: [[.55, 'wolf_pelt', 1], [.06, 'potion_hp', 1]],
+  boar: [[.6, 'boar_tusk', 1], [.1, 'potion_hp', 1]],
+  // Dawnmere 2 foes (vale-mmo.mjs)
+  brigand: [[.25, 'arrows', 8], [.12, 'potion_hp', 1], [.06, 'iron_axe', 1], [.05, 'round_shield', 1], [.03, 'bearded_axe', 1]],
+  cutthroat: [[.4, 'bolts', 6], [.15, 'knives', 4], [.06, 'light_crossbow', 1], [.05, 'ember_dagger', 1], [.1, 'lockpick', 1]],
+  chief: [[1, 'bearded_axe', 1], [.5, 'potion_hp_greater', 1], [.25, 'quarry_maul', 1]],
+  alpha: [[1, 'wolf_pelt', 3], [.5, 'potion_hp_greater', 1], [.2, 'moonstone', 1]],
+  thornmother: [[1, 'moonstone', 2], [1, 'potion_hp_greater', 2], [.5, 'gilded_bow', 1], [.35, 'lumen_edge', 1]],
   wraith: [[.25, 'knives', 6], [.15, 'arrows', 10], [.08, 'fang_dagger', 1], [.06, 'steel_sabre', 1], [.05, 'throwing_knives', 1], [.04, 'ashwood_longbow', 1], [.04, 'studded_shield', 1]],
   boss: [[1, 'hollow_bow', 1], [1, 'wardens_heater', 1], [1, 'arrows', 20]],
 };
-export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' ? out : out.slice(0, 2); }
+export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' || kind === 'thornmother' ? out : out.slice(0, 2); }
 
 // ------------------------------------------------------------------ combat helpers (pure)
 export const ENEMY = {
   skeleton: { n: 'Risen Sentinel', hp: 46, dmg: 9, xp: 26, ar: .1, poise: 30, spd: 2.7, undead: 1 },
+  archer: { n: 'Bone Marksman', hp: 34, dmg: 10, xp: 28, ar: .06, poise: 22, spd: 2.6, undead: 1 },
+  draugr: { n: 'Ashen Draugr', hp: 62, dmg: 12, xp: 44, ar: .18, poise: 42, spd: 2.4, undead: 1 },
   wraith: { n: 'Lumen Wraith', hp: 38, dmg: 11, xp: 40, ar: 0, poise: 18, spd: 2.4, undead: 1 },
+  spider: { n: 'Crypt Spider', hp: 28, dmg: 8, xp: 18, ar: 0, poise: 14, spd: 3.4 },
+  rat: { n: 'Tomb Rat', hp: 16, dmg: 5, xp: 8, ar: 0, poise: 8, spd: 3.6 },
+  wolf: { n: 'Vale Wolf', hp: 30, dmg: 7, xp: 16, ar: 0, poise: 14, spd: 4.4 },
+  boar: { n: 'Tusked Boar', hp: 40, dmg: 9, xp: 18, ar: .08, poise: 26, spd: 3.6 },
   minion: { n: 'Bone Thrall', hp: 22, dmg: 6, xp: 10, ar: 0, poise: 12, spd: 3, undead: 1 },
+  // Dawnmere 2 (vale-mmo.mjs): living foes count as 'foe' deeds, the alpha and the Thornmother as beasts
+  brigand: { n: 'Redcap Brigand', hp: 52, dmg: 10, xp: 32, ar: .12, poise: 30, spd: 3.0, foe: 1, guard: 1 },
+  cutthroat: { n: 'Redcap Cutthroat', hp: 38, dmg: 11, xp: 30, ar: .06, poise: 20, spd: 3.1, foe: 1 },
+  chief: { n: 'Grimjaw, Redcap Chief', hp: 240, dmg: 16, xp: 180, ar: .18, poise: 90, spd: 2.9, foe: 1, guard: 1, r: .62, reach: 2.6 },
+  alpha: { n: 'Ashmane, the Pack Alpha', hp: 150, dmg: 12, xp: 120, ar: .05, poise: 60, spd: 4.6, r: .7, reach: 2.1 },
+  thornmother: { n: 'The Thornmother', hp: 900, dmg: 19, xp: 600, ar: .15, poise: 220, spd: 3.3, r: 1.7, reach: 3.4 },
   boss: { n: 'Vaelor, the Hollow King', hp: 420, dmg: 18, xp: 260, ar: .2, poise: 140, spd: 2.5, undead: 1, boss: 1 },
 };
 // scale an enemy to the hero's level a little (Oblivion-style light level scaling)

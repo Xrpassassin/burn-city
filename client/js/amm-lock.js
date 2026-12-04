@@ -156,9 +156,11 @@ export function initAmmLock(c) {
     // Draw only VERIFIED permanent LP in the tube centre. Stale, escrow,
     // partial/unknown and reported-only percentages never look gold.
     bridges.forEach(publishLock);
-    let visibleSingularities = 0;
+    let visibleSingularities = 0; const live = [];
     tokNames.forEach((k, i) => { const v = tokOf(k), n = N[k], on = v.f > 0, R = blackHoleRadius({fraction:v.f,status:v.st,token:k}); singPos(n, R, v.f, v.st === 'verified' || v.st === 'estimated' || v.st === 'manual', _v);
-      if(on) { const slot=visibleSingularities++;
+      if(on) live.push({ token: k, x: _v.x, y: _v.y, z: _v.z, R });
+      // the black-hole dive (blackhole-dive.mjs) draws the hole it is lensing itself, so that one token's mesh steps aside
+      if(on && st.hidden !== k) { const slot=visibleSingularities++;
         _m.compose(_v,_q.identity(),_s.setScalar(R));sing.setMatrixAt(slot,_m);
         // BURN purple, IMM turquoise, XRPyro ember-orange; one batched shader and one singularity per token.
         const tint = k==='IMM' ? [.08,.78,.83] : k==='XRPyro' ? [1.,.3,.07] : [.52,.2,.98];
@@ -167,7 +169,7 @@ export function initAmmLock(c) {
       }
       let pk = pickers[k]; if (on) { if (!pk) { pk = pickers[k] = new THREE.Mesh(pickGeo, pickMat); pk.userData = { kind: 'ammlock', token: k }; S.add(pk); pick.push(pk); } pk.position.copy(_v); pk.scale.setScalar(R > 16 ? R * 1.15 : R * 1.6); pk.visible = true; }
       else if (pk) { pk.position.set(0, -999, 0); } });
-    sing.count = disks.count = visibleSingularities;
+    sing.count = disks.count = visibleSingularities; st.live = live;
     sing.instanceMatrix.needsUpdate = true; sph.attributes.bp.needsUpdate = true; disks.instanceMatrix.needsUpdate = true;
   }
   // follow towers that rescale with market cap + the minor-pool toggle: cheap re-apply every 2 s (CPU, ~70 matrices)
@@ -249,6 +251,9 @@ export function initAmmLock(c) {
     objs: (DBG || TEST) ? [sing, disks].filter(Boolean) : undefined,
     apply: (DBG || TEST) ? apply : undefined, load: (DBG || TEST) ? load : undefined,
   };
+  // black-hole dive hooks (visual only: positions/radii exactly as drawn; hide() just skips one token's mesh while the dive's lens draws it)
+  api.holes = () => (st.live || []).map(h => ({ ...h }));
+  api.hide = token => { const k = token || null; if (st.hidden === k) return; st.hidden = k; apply(); };
   window.__ammLock = api;   // read by app.js hooks (cards / tip / showInfo); figures only, no test controls
   return api;
 }

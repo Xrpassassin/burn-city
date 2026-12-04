@@ -1,18 +1,20 @@
 // BURN City: THE UNDERCROFT — the Ember Crossroads hub (LAZY: imported by underground-gate.js near the entrance or on Enter).
 // A sunken crossroads plaza under a ribbed dome: pale fluted pillars crowned with lumen crystals, a great iron brazier on a stepped
 // dais, ledger veins (Burn City's glowing lines) cracking through the stone, four vaulted halls lined with skull niches and torches:
-//   north: the Descent Gate (jagged black spires around a swirling fire portal) -> Eternal Grind
-//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly Eternal Grind objectives, LOCAL ONLY, no rewards) + Warden Ossia
+//   north: the Descent Gate (jagged black spires around a swirling lumen portal) -> the Undercroft RPG's main entrance: straight into
+//          the open world of Dawnmere Vale (undercroft/?entry=vale, no tutorial). Eternal Grind is NOT reachable from the Undercroft.
+//   east:  the Ledger Hall: the Ledger of Deeds (daily / weekly Dawnmere Vale deeds read from the Undercroft RPG save, LOCAL ONLY, no rewards) + Warden Ossia
 //   west:  the Ossuary Chapel: Cinder-Scribe Varro + the Ember Stair down to the Ruins of Vael Ithren (the Undercroft RPG)
 //   south: the stair back up to Burn City
 // Textures: Poly Haven (CC0). Models: Sketchfab CC BY (see assets/underground/ATTRIBUTION.md). Everything else is procedural.
 // Perf: one texture set per surface (512 px + no normal maps on low), repeated pieces are InstancedMesh, low tier thins fog,
 // particles, veins, skulls and lights. unload() disposes every geometry/material/texture, the DOM panels and the audio.
+import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { worldUV, canvasTex, glowTex, flame, flicker, crystalMat, veinTex, merge, pointedArch, archFrame, flutedShaft, ASSET, portalMat, tierN, TEST } from './underground-gate.js';
 import { UG, L, SPOTS, pillarSpots, toWorld, floorLocal } from './underground-layout.mjs';
-import { board, STORE_KEY } from './underground-quests.mjs';
+import { board, STORE_KEY, RPG_KEY } from './underground-quests.mjs';
 import { buildWalker, poseWalker } from './walker.js';
 
 const C = () => window.__city;
@@ -198,7 +200,7 @@ function buildGateChamber(mdl) {
   addMesh(cylWall(N.r, 0, WH, op, Math.PI * 2 - 2 * op, 48), M.wall, g); addMesh(cylWall(N.r, L.HALL_APEX, WH - L.HALL_APEX, -op, 2 * op, 8), M.wall, g);
   { const fr = worldUV(archFrame(10.4, WH, HW, L.HALL_SPRING, L.HALL_APEX, 1.3, 12), 2); fr.translate(0, 0, Math.sqrt(N.r ** 2 - (HW + .3) ** 2) - .3); addMesh(fr, M.pale, g); }
   addMesh(dome(N.r, WH, .75), M.rock, g);
-  // the Descent Gate: stepped basalt base, two great curved horns, lesser spires, a swirling fire portal
+  // the Descent Gate: stepped basalt base, two great curved horns, lesser spires, a swirling lumen-blue portal (opens on Dawnmere Vale)
   const gz = -10.2; const base = [];
   for (let i = 0; i < 3; i++) base.push(new THREE.BoxGeometry(13 - i * 1.6, .4, 4.6 - i * .8).translate(0, .2 + i * .4, gz));
   addMesh(merge(base), M.basalt, g);
@@ -211,10 +213,10 @@ function buildGateChamber(mdl) {
     const hg = horn(13.5, 1.15, 1.05, .12, 2, s > 0 ? 11 : 23); if (s > 0) hg.scale(-1, 1, 1); hg.translate(0, 1.2, gz);
     const m = addMesh(hg, M.basalt, g); m.position.x = s * 4.3;
     for (const [dx, hh, rr, dz] of [[2.6, 9.5, .7, -1.1], [4.6, 7, .55, .4], [1.4, 6, .45, 1.2]]) { const sg = horn(hh, rr, .35, .2, 1, (s > 0 ? 50 : 70) + hh * 3 | 0); if (s > 0) sg.scale(-1, 1, 1); const sm = addMesh(sg, M.basalt, g); sm.position.set(s * (4.3 + dx), 1.2, gz + dz); } }
-  const pm = portalMat(0xff2a08, 0xffc25a); pm.uniforms.a.value = .8; const portal = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 10.2), pm); portal.position.set(0, 1.2 + 5.2, gz + .3); g.add(portal); S.portals.push(pm);
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xff4a14, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); halo.scale.set(11, 13, 1); halo.material.opacity = .2; halo.position.set(0, 6.5, gz + .1); g.add(halo);
+  const pm = portalMat(0x1c6cff, 0xcfeeff); pm.uniforms.a.value = .8; const portal = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 10.2), pm); portal.position.set(0, 1.2 + 5.2, gz + .3); g.add(portal); S.portals.push(pm);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0x4aa0ff, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); halo.scale.set(11, 13, 1); halo.material.opacity = .2; halo.position.set(0, 6.5, gz + .1); g.add(halo);
   const nF = tierN(6, 10, 14); for (let k = 0; k < nF; k++) { const t = k / (nF - 1), a = Math.PI * (1 - t); const f = flame(.8 + Math.random() * .4); f.position.set(Math.cos(a) * 4.2, 1.2 + .1 + Math.max(0, Math.sin(a)) * .2, gz + .9); if (k % 2 === 0 || nF < 8) { g.add(f); S.flames.push(f); } }
-  const red = new THREE.PointLight(0xff4a1a, tierN(13, 17, 21), 22, 1.6); red.position.set(0, 5.5, gz + 4); g.add(red); S.lights.push(red); S.gateLight = red;
+  const red = new THREE.PointLight(0x5aa8ff, tierN(13, 17, 21), 22, 1.6); red.position.set(0, 5.5, gz + 4); g.add(red); S.lights.push(red); S.gateLight = red;
   { const cl = new THREE.PointLight(0x9cc8ff, tierN(0, 55, 65), 30, 1.3); cl.position.set(0, 8.5, 6); if (cl.intensity) { g.add(cl); S.lights.push(cl); } }   // pale lumen light keeps the stone cool around the fire
   const vd = veinDecal(12, 12, 77, '255,60,20', 1); vd.rotation.x = -Math.PI / 2; vd.position.set(0, .03, gz + 6); g.add(vd);
   const sp = []; for (const s of [-1, 1]) for (const dz of [-3, 3]) sp.push(mtx(s * 9.5, 0, dz - 2, s * .6)); inst(mdl.skullpile.geo, mdl.skullpile.mat, sp);
@@ -278,7 +280,7 @@ function npc(id, spot, look, robe) {
   const rm = new THREE.MeshStandardMaterial({ color: robe, roughness: .85 }); const r = new THREE.Mesh(new THREE.CylinderGeometry(.24, .5, 1.05, 12, 1, true), rm); r.position.y = .52; w.add(r);
   const hood = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 8, 0, Math.PI * 2, 0, Math.PI * .62), rm); hood.position.y = 1.62; hood.scale.set(1.1, 1.15, 1.2); w.add(hood);
   const mk = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex('!', '#ffb040'), transparent: true, depthWrite: false, toneMapped: false })); mk.scale.setScalar(.75); mk.position.set(spot.x, Y + 2.55, spot.z); S.root.add(mk);
-  S.npcs.push({ id, g: w, mk, spot }); collider(spot.x, spot.z, .55, 2);
+  S.npcs.push({ id, mind:attachJobNpc('undercroft-'+id,id,id==='warden'?'Warden Ossia':'Cinder-Scribe Varro','undercroft'), g: w, mk, spot }); collider(spot.x, spot.z, .55, 2);
 }
 function particles() {
   const mk = (n, col, size, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); const m = new THREE.PointsMaterial({ color: col, size, map: glowTex(), transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true }); const p = new THREE.Points(g, m); p.frustumCulled = false; S.root.add(p); return p; };
@@ -298,7 +300,7 @@ function resetDrip(p, i, init) { const hall = i % 4, t = 24 + Math.random() * 20
 // ---------------------------------------------------------------- the Ledger of Deeds (board texture + panel)
 function readDeeds() {
   let st = null; try { st = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch { st = null; }
-  let raw = null; try { raw = localStorage.getItem('egSave'); } catch { raw = null; }   // READ ONLY: Eternal Grind's save is never written here
+  let raw = null; try { raw = localStorage.getItem(RPG_KEY); } catch { raw = null; }   // READ ONLY: the RPG records its own deeds; the board never writes that save
   const b = board(st, raw); try { localStorage.setItem(STORE_KEY, JSON.stringify(b.state)); } catch { } return b;
 }
 function drawBoardTex(x, w, h) {
@@ -309,7 +311,7 @@ function drawBoardTex(x, w, h) {
   for (let i = 0; i < 6; i++) { const cx = 40 + (i % 3) * 325, cy = 150 + Math.floor(i / 3) * 235, rot = (Math.random() - .5) * .06; x.save(); x.translate(cx + 150, cy + 105); x.rotate(rot);
     x.fillStyle = i < 3 ? '#efe4c8' : '#e2d2ae'; x.fillRect(-145, -100, 290, 200); x.fillStyle = '#a02810'; x.beginPath(); x.arc(0, -88, 9, 0, 7); x.fill();
     const n = notes[i]; x.textAlign = 'center'; x.fillStyle = '#7a2a10'; x.font = '700 20px Georgia,serif'; x.fillText(n ? n[0] : (i < 3 ? 'DAILY' : 'WEEKLY'), 0, -52);
-    x.fillStyle = '#2a1a10'; x.font = '22px Georgia,serif'; const words = (n ? n[1].text : 'Create a hero in the Eternal Grind').split(' '); let line = '', y = -18; for (const wd of words) { if (x.measureText(line + wd).width > 250) { x.fillText(line, 0, y); line = ''; y += 28; } line += wd + ' '; } x.fillText(line, 0, y);
+    x.fillStyle = '#2a1a10'; x.font = '22px Georgia,serif'; const words = (n ? n[1].text : 'No deeds tracked yet').split(' '); let line = '', y = -18; for (const wd of words) { if (x.measureText(line + wd).width > 250) { x.fillText(line, 0, y); line = ''; y += 28; } line += wd + ' '; } x.fillText(line, 0, y);
     if (n && n[1].done) { x.strokeStyle = '#a02810'; x.lineWidth = 5; x.strokeRect(-70, 56, 140, 34); x.fillStyle = '#a02810'; x.font = '700 22px Georgia,serif'; x.fillText('DONE', 0, 81); } else if (n) { x.fillStyle = '#5a4030'; x.font = '18px Georgia,serif'; x.fillText(`${Math.round(n[1].got)} / ${n[1].n}`, 0, 82); }
     x.restore(); }
 }
@@ -338,17 +340,19 @@ function contractsHtml(R, sv) {
 function showBoard(focus = 'all') { getRPG().then(R => showBoard0(focus, R), () => showBoard0(focus, null)); }
 function showBoard0(focus, R) {
   const b = readDeeds(); let ch = ''; try { if (R) ch = contractsHtml(R, rpgSave(R)); } catch { ch = ''; } const row = r => `<div class="q${r.done ? ' done' : ''}"><div class="tx">${r.done ? '✔ ' : ''}${esc(r.text)}<div class="bar"><b style="width:${Math.round(r.got / r.n * 100)}%"></b></div></div><div class="pg">${r.done ? 'Done' : `${Math.round(r.got)} / ${r.n}`}</div></div>`;
-  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Eternal Grind hero on this device yet: descend and create one to start tracking.';
-  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Tracked on this device only, from your Eternal Grind progress. Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
-    [{ label: 'Ruins of Vael Ithren', primary: true, run: () => { closePanel(); S.api.launch('ruin'); } }, { label: 'Eternal Grind', run: () => { closePanel(); S.api.launch('gate'); } }, { label: 'Close', run: closePanel }]);
+  const who = b.hasChar ? `Tracking <b>${esc(b.name || 'your hero')}</b>` : 'No Dawnmere hero on this device yet. Pass the Descent Gate into Dawnmere Vale to make one; deeds start counting there.';
+  panel(`<h3>Ledger of Deeds</h3><div class="sub">${who}</div>${ch}${focus !== 'weekly' ? `<div class="h">Daily · resets 00:00 UTC</div>${b.daily.map(row).join('')}` : ''}${focus !== 'daily' ? `<div class="h">Weekly · resets Monday UTC</div>${b.weekly.map(row).join('')}` : ''}<div class="note">Counted by the Dawnmere Vale RPG on this device only (kills, camps, landmarks, Pale Hart rests, contracts). Deeds are bragging rights: no items, gold or rewards are given. Contracts pay out XP, gold and gear inside the ruin game only (saved on this device).</div>`,
+    [{ label: 'Dawnmere Vale', primary: true, run: () => { closePanel(); S.api.launch('vale'); } }, { label: 'Ruins of Vael Ithren', run: () => { closePanel(); S.api.launch('ruin'); } }, { label: 'Close', run: closePanel }]);
   if (S.boardTex) { drawBoardTex(S.boardTex.image.getContext('2d'), S.boardTex.image.width, S.boardTex.image.height); S.boardTex.needsUpdate = true; }
 }
 const TALK = {
-  warden: { name: 'Warden Ossia', sub: 'Keeper of the Ledger', lines: ['Traveler. The Ledger of Deeds changes with every dawn, and again each week.', 'Read it, then go down through the Descent Gate and make the deep remember your name.'], btn: [['Read the Ledger', () => showBoard('daily')]], quest: 'lumen' },
+  warden: { name: 'Warden Ossia', sub: 'Keeper of the Ledger', lines: ['Traveler. The Ledger of Deeds changes with every dawn, and again each week.', 'Read it, then pass the Descent Gate into Dawnmere Vale and make Ithren remember your name.'], btn: [['Read the Ledger', () => showBoard('daily')]], quest: 'lumen' },
   scribe: { name: 'Cinder-Scribe Varro', sub: 'Chronicler of the Ossuary', lines: ['The pale builders cut these halls long before the city burned above them. Their lumen stones still answer to the dark.', 'The Ember Stair behind me goes down to Vael Ithren, the drowned-dark ruin of the pale builders. I keep the weekly deeds too; they take patience.'], btn: [['Weekly deeds', () => showBoard('weekly')], ['Take the Ember Stair', () => { closePanel(); S.api.launch('ruin'); }]], quest: 'tithe' },
 };
 function talk(id) {
-  const t = TALK[id]; try { const k = 'bcUgTalked'; const o = JSON.parse(localStorage.getItem(k) || '{}'); o[id] = new Date().toISOString().slice(0, 10); localStorage.setItem(k, JSON.stringify(o)); } catch { }
+  const mind=attachJobNpc('undercroft-'+id,id,TALK[id].name);
+  const greeting=jobGreeting(mind,'undercroft');
+  const t = {...TALK[id], greeting}; try { const k = 'bcUgTalked'; const o = JSON.parse(localStorage.getItem(k) || '{}'); o[id] = new Date().toISOString().slice(0, 10); localStorage.setItem(k, JSON.stringify(o)); } catch { }
   markers();
   if (t.quest) { getRPG().then(R => questTalk(id, t, R), () => talk0(t)); return; }
   talk0(t);
@@ -359,13 +363,13 @@ function talk0(t) {
 // quest giver dialog: offer -> in progress -> turn in -> thanks (rpg-core does all the bookkeeping)
 function questTalk(id, t, R) {
   const sv = rpgSave(R), qid = t.quest, Q = R.QUESTS[qid], st = R.questState(sv, qid);
-  const head = `<h3>${esc(t.name)}</h3><div class="sub">${esc(t.sub)}</div>`, rw = `<div class="note">Reward: ${Q.reward.xp} XP · ${Q.reward.gold} gold · ${esc(R.ITEMS[Q.reward.item].n)} (inside the ruin game, saved on this device)</div>`;
+  const head = `<h3>${esc(t.name)}</h3><div class="sub">${esc(t.sub)}</div>${t.greeting ? '<p>'+esc(t.greeting)+'</p>' : ''}`, rw = `<div class="note">Reward: ${Q.reward.xp} XP · ${Q.reward.gold} gold · ${esc(R.ITEMS[Q.reward.item].n)} (inside the ruin game, saved on this device)</div>`;
   const stair = { label: 'Take the Ember Stair', run: () => { closePanel(); S.api.launch('ruin'); } }, bye = { label: 'Farewell', run: closePanel };
   if (st === 'none') return panel(`${head}<p>${esc(t.lines[0])}</p><div class="h">${Q.kind === 'main' ? 'Quest' : 'Side quest'} · ${esc(Q.n)}</div><p>${esc(Q.d)}</p>${rw}`,
     [{ label: 'Accept', primary: true, run: () => { R.acceptQuest(sv, qid); rpgStore(R, sv); S.api.toast(`Quest accepted: ${Q.n}`); questTalk(id, t, R); } }, ...t.btn.slice(0, 1).map(([label, run]) => ({ label, run })), bye]);
   if (st === 'ready' && R.canTurnIn(sv, qid)) {
     const thanks = qid === 'lumen' ? 'The Heartstone. Warm again, and humming. Vael Ithren will remember the hand that carried it out.' : 'Eight of them back in the dust. I have written your name in the chronicle, in good ink.';
-    return panel(`${head}<p>${esc(thanks)}</p>`, [{ label: 'Turn in', primary: true, run: () => { const r = R.turnIn(sv, qid); rpgStore(R, sv); if (!r) return closePanel(); S.api.toast(`${Q.n} complete: +${r.xp} XP, +${r.gold} gold, ${r.itemName}`);
+    return panel(`${head}<p>${esc(thanks)}</p>`, [{ label: 'Turn in', primary: true, run: () => { const r = R.turnIn(sv, qid); if(r)jobEvent(attachJobNpc('undercroft-'+id,id,t.name),'help','undercroft','local-player'); rpgStore(R, sv); if (!r) return closePanel(); S.api.toast(`${Q.n} complete: +${r.xp} XP, +${r.gold} gold, ${r.itemName}`);
       panel(`${head}<div class="h">Quest complete · ${esc(Q.n)}</div><p>+${r.xp} XP · +${r.gold} gold</p><p>Received: <b>${esc(r.itemName)}</b>. Equip it from your inventory in the ruin.</p>${r.levels ? `<p style="color:#ffcf8a">Level up waiting: rest in the ruin to choose your boon.</p>` : ''}`, [stair, bye]); } }, bye]);
   }
   if (st === 'done') return panel(`${head}<p>${esc(qid === 'lumen' ? 'The lumen burns steady because of you. Deeper halls are waking; when the stairs are cleared, I will need you again.' : 'The chronicle has your page. Come back when the dead stir again.')}</p>`, [...t.btn.map(([label, run], i) => ({ label, primary: i === 0, run })), bye]);
@@ -379,7 +383,7 @@ function markers() {   // gold "!" until you've talked today, then a dim "?"
 export function interactables() {
   return [
     { id: 'stair', x: 0, z: 48.4, r: 3.4, y: Y + 2.4, kicker: 'Stair', title: 'Up to Burn City', actions: [{ label: 'Climb', icon: '⬆', primary: true, run: () => S.api.exit() }] },
-    { id: 'gate', x: 0, z: L.NORTH.z - 6.5, r: 4.8, y: Y + 3.2, kicker: 'Descent Gate', title: 'The Eternal Grind', actions: [{ label: 'Descend', icon: '🔥', primary: true, run: () => S.api.launch('gate') }, { label: 'Deeds', run: () => showBoard() }] },
+    { id: 'gate', x: 0, z: L.NORTH.z - 6.5, r: 4.8, y: Y + 3.2, kicker: 'Descent Gate', title: 'Dawnmere Vale', actions: [{ label: 'Enter', icon: '✦', primary: true, run: () => S.api.launch('vale') }, { label: 'Deeds', run: () => showBoard() }] },
     { id: 'side', x: L.WEST.x - 8.2, z: 0, r: 3.6, y: Y + 2.6, kicker: 'Ember Stair', title: 'Ruins of Vael Ithren', actions: [{ label: 'Descend', icon: '🔥', primary: true, run: () => S.api.launch('ruin') }] },
     { id: 'board', x: L.EAST.x, z: -L.EAST.hd + 2.4, r: 3.4, y: Y + 1.4, kicker: 'Quest board', title: 'Ledger of Deeds', actions: [{ label: 'Read', icon: '📜', primary: true, run: () => showBoard() }] },
     { id: 'warden', x: SPOTS.warden.x, z: SPOTS.warden.z, r: 3, y: Y + 2.1, kicker: '!', title: 'Warden Ossia', actions: [{ label: 'Talk', primary: true, run: () => talk('warden') }] },

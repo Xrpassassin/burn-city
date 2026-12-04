@@ -145,17 +145,24 @@ export function createEstateOwnerMarkers({THREE,parent,lots=[]}={}){
    const saleMat=saleTex?mat('for-sale',0xf4ead4,{map:saleTex,roughness:.55}):mat('for-sale-solid',0xf4ead4,{roughness:.55});
    const salePost=mat('sale-post',0x5a3e2a,{roughness:.9});
    const saleTrim=mat('sale-trim',0xc6a663,{roughness:.45,metalness:.4});
-   for(const lot of unsold){
-    if(!lot?.position||!lot.buildingFootprint)continue;
+   // One instanced draw per part (post / board / cap) for every unsold lot:
+   // three separate meshes per lot cost ~99 draw calls on the island (#704).
+   const parts=[['post',salePost,.72,0,[.08,1.44,.08]],['sign',saleMat,1.42,.02,[.92,.78,.04]],['cap',saleTrim,1.84,.02,[1,.05,.07]]];
+   const signs=unsold.filter(lot=>lot?.position&&lot.buildingFootprint).map(lot=>{
     const pos=saleSignPos(lot);
-    const ox=lot.position.x,oy=lot.position.y||0,oz=lot.position.z;
-    const sx=ox+pos.x,sz=oz+pos.z;
-    const post=new THREE.Mesh(box(),salePost);post.name='for-sale-post-'+lot.propertyId;
-    post.position.set(sx,oy+.72,sz);post.scale.set(.08,1.44,.08);root.add(post);
-    const board=new THREE.Mesh(box(),saleMat);board.name='for-sale-sign-'+lot.propertyId;
-    board.position.set(sx,oy+1.42,sz+.02);board.scale.set(.92,.78,.04);root.add(board);
-    const cap=new THREE.Mesh(box(),saleTrim);cap.name='for-sale-cap-'+lot.propertyId;
-    cap.position.set(sx,oy+1.84,sz+.02);cap.scale.set(1,.05,.07);root.add(cap);
+    return {id:lot.propertyId,x:lot.position.x+pos.x,y:lot.position.y||0,z:lot.position.z+pos.z};
+   });
+   const tmp=THREE.InstancedMesh&&THREE.Object3D?new THREE.Object3D():null;
+   for(const [part,material,y,dz,[w,h,d]] of parts){
+    if(tmp&&signs.length>1){
+     const mesh=new THREE.InstancedMesh(box(),material,signs.length);
+     mesh.name='for-sale-'+part+'s';mesh.userData.forSaleIds=signs.map(s=>s.id);
+     signs.forEach((s,i)=>{tmp.position.set(s.x,s.y+y,s.z+dz);tmp.scale.set(w,h,d);tmp.updateMatrix();mesh.setMatrixAt(i,tmp.matrix);});
+     mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere?.();root.add(mesh);
+    }else for(const s of signs){
+     const mesh=new THREE.Mesh(box(),material);mesh.name='for-sale-'+part+'-'+s.id;
+     mesh.position.set(s.x,s.y+y,s.z+dz);mesh.scale.set(w,h,d);root.add(mesh);
+    }
    }
   }
   return true;

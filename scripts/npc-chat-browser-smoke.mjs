@@ -1,0 +1,105 @@
+// node scripts/npc-chat-browser-smoke.mjs [outDir]
+// Browser check for client/js/npc-chat.mjs: tapping/clicking an NPC opens the chat sheet, a message round-trips
+// through a mocked /api/npcs/chat (typing indicator, reply), keys don't leak to the game, Esc/✕ close, a drag
+// doesn't open it. Runs the real module against a real three.js camera; files are served from disk via page.route.
+import { chromium, devices } from 'playwright';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+const ROOT = process.env.BC_CLIENT || join(dirname(fileURLToPath(import.meta.url)), '..', 'client');
+const OUT = process.argv[2] || '/tmp/npc-chat-smoke'; mkdirSync(OUT, { recursive: true });
+const ORIGIN = 'http://bc.test';
+const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+const HARNESS = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js"}}</script>
+<style>html,body{margin:0;height:100%;background:#111;overflow:hidden}canvas{display:block;width:100vw;height:100vh;touch-action:none}</style></head><body>
+<canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+const cv = document.getElementById('c');
+const C = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .1, 1000); C.position.set(0, 1.7, 7); C.lookAt(0, 1, 0); C.updateMatrixWorld(); C.updateProjectionMatrix();
+const bub = document.createElement('div'); bub.className = 'czBub'; document.body.append(bub);
+window.__city = { C, R: { domElement: cv } };
+window.__cityCitizens = { agents: [
+  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: 'maya', name: 'Maya Brooks', role: 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
+  { x: 30, y: 0, z: -5, hidden: true, mind: { profile: { id: 'dex', name: 'Dex', role: 'resident' } } } ] };
+window.__gameKeys = 0; addEventListener('keydown', () => window.__gameKeys++);
+let down = null; cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+// Same guard order as app.js: drag threshold first, then the NPC pick, then the rest of the city's picking.
+cv.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; if (window.__npcChatPick && window.__npcChatPick(e)) return; window.__missed = (window.__missed || 0) + 1; });
+const m = await import('./js/npc-chat.mjs'); m.startNpcChat({ server: '' });
+window.__npcAt = () => { const v = new THREE.Vector3(0, .95, 0).project(C); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
+window.__ready = true;
+</script></body></html>`;
+const VIEWS = [
+  { name: 'iphone13', ctx: { ...devices['iPhone 13'] } },          // 390x664
+  { name: 'iphone-se', ctx: { ...devices['iPhone SE'] } },          // 320x568
+  { name: 'desktop', ctx: { viewport: { width: 1280, height: 800 } } },
+];
+const browser = await chromium.launch();
+let failures = 0;
+try {
+  for (const v of VIEWS) {
+    const ctx = await browser.newContext({ ...v.ctx, serviceWorkers: 'block' });
+    const page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(String(e)));
+    const sent = [];
+    await ctx.route('**/*', async route => {
+      const u = new URL(route.request().url());
+      if (u.origin !== ORIGIN) return route.abort();
+      if (u.pathname === '/api/npcs/chat') {
+        const b = JSON.parse(route.request().postData() || '{}'); sent.push(b);
+        await new Promise(ok => setTimeout(ok, 500));   // long enough to see the typing indicator
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, npc: { id: b.npcId, name: 'Maya Brooks', role: 'resident' }, reply: 'Morning! Hot Beans has the best coffee on the block.', ai: false, reason: 'no_key' }) });
+      }
+      if (u.pathname === '/__npcchat.html') return route.fulfill({ status: 200, contentType: 'text/html', body: HARNESS });
+      const f = join(ROOT, decodeURIComponent(u.pathname));
+      if (!f.startsWith(ROOT) || !existsSync(f)) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ status: 200, contentType: TYPES[extname(f)] || 'application/octet-stream', body: readFileSync(f) });
+    });
+    try {
+      await page.goto(ORIGIN + '/__npcchat.html'); await page.waitForFunction(() => window.__ready, null, { timeout: 15000 });
+      const touch = !!v.ctx.hasTouch, [x, y] = await page.evaluate(() => window.__npcAt());
+      // empty space: nothing opens
+      if (touch) await page.touchscreen.tap(8, 8); else await page.mouse.click(8, 8);
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'tap on empty ground opens nothing');
+      // a drag that ends on the NPC (camera/joystick drag) must not open the chat
+      await page.mouse.move(x - 80, y); await page.mouse.down(); await page.mouse.move(x, y, { steps: 4 }); await page.mouse.up();
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'drag does not open chat');
+      if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      await page.locator('#npcChat').waitFor({ state: 'visible', timeout: 3000 });
+      assert.equal(await page.locator('#npcChat .npcc-who b').textContent(), 'Maya Brooks');
+      assert.match(await page.locator('#npcChat .npcc-who small').textContent(), /Resident · Getting breakfast/);
+      const box = await page.locator('#npcChat').boundingBox(), vp = page.viewportSize();
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + .5 && box.y + box.height <= vp.height + .5, 'sheet fits the viewport ' + JSON.stringify(box));
+      assert.ok(box.height <= vp.height * .6, 'sheet stays compact');
+      const fs = await page.locator('#npcChat input').evaluate(e => parseFloat(getComputedStyle(e).fontSize)); assert.ok(fs >= 16, 'input >=16px (no iOS zoom)');
+      await page.locator('#npcChat input').click();
+      const before = await page.evaluate(() => window.__gameKeys);
+      await page.keyboard.type('Where can I get coffee? wasd');
+      assert.equal(await page.evaluate(() => window.__gameKeys), before, 'typing never reaches the game keys');
+      await page.keyboard.press('Enter');
+      await page.locator('#npcChat .npcc-typing').waitFor({ state: 'visible', timeout: 2000 });
+      await page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' }).waitFor({ timeout: 5000 });
+      assert.equal(await page.locator('#npcChat .npcc-typing').count(), 0, 'typing indicator removed');
+      assert.equal(sent.length, 1); assert.equal(sent[0].npcId, 'maya'); assert.equal(sent[0].text, 'Where can I get coffee? wasd'); assert.ok(Array.isArray(sent[0].history));
+      assert.match(await page.locator('.czBub').textContent(), /Hot Beans/, 'reply also shows as the NPC speech bubble');
+      await page.screenshot({ path: join(OUT, v.name + '-open.png') });
+      // second message carries the first exchange as history
+      await page.locator('#npcChat input').fill('Thanks!'); await page.locator('#npcChat button[type=submit]').click();
+      await page.waitForFunction(() => document.querySelectorAll('#npcChat .npcc-m.npc').length >= 2, null, { timeout: 5000 });
+      assert.deepEqual(sent[1].history.map(h => h.role), ['user', 'npc']);
+      if (touch) await page.locator('#npcChat .npcc-x').tap(); else await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#npcChat').isVisible(), false, (touch ? '✕' : 'Esc') + ' closes');
+      // reopening keeps the conversation
+      if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      await page.locator('#npcChat').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#npcChat .npcc-m.me').count(), 2, 'history kept per NPC');
+      assert.deepEqual(errors, []);
+      console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
+    } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }
+    await ctx.close();
+  }
+} finally { await browser.close(); }
+if (failures) { console.error(failures + ' view(s) failed'); process.exit(1); }
+console.log('npc-chat browser smoke: tap/click opens the sheet, mocked chat round-trips, keys isolated, Esc/✕ close, drag ignored (iPhone 13, iPhone SE, desktop)');

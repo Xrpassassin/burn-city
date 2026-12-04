@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Circle of XRPL Memes · BURN City</title>
+<link rel="icon" href="../icons/favicon-32.png">
+<link rel="stylesheet" href="planet.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
+<script defer src="../data.js"></script>
+<script type="module" src="planet.mjs"></script>
+</head>
+<body>
+<header>
+  <h1>Circle of XRPL Memes</h1>
+  <a id="returnCity" href="../">Return to BURN City</a>
+</header>
+<main>
+  <section id="viewport" aria-label="Meme planet map">
+    <p id="flightStatus" role="status">Approaching the planet…</p>
+    <div id="mapControls" hidden>
+      <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
+      <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
+      <button type="button" id="resetView">Reset view</button>
+      <button type="button" id="landAtPlaza">Land at plaza</button>
+    </div>
+    <div id="surfaceHud" hidden>
+      <div class="surface-top">
+        <p id="surfaceReadout"></p>
+        <p id="surfaceHelp"></p>
+        <button type="button" id="cancelLanding">Orbital map</button>
+      </div>
+      <div id="surfaceInspection" hidden></div>
+      <div class="surface-stick">
+        <div id="surfaceStick" aria-hidden="true"><i></i></div>
+        <span id="stickLabel">Steer</span>
+      </div>
+      <div id="landingAltitude">
+        <button type="button" data-lift="1">Ascend</button>
+        <button type="button" data-lift="-1">Descend</button>
+        <button type="button" id="landingAssist">Auto-land</button>
+      </div>
+      <button type="button" id="surfaceInteract" hidden></button>
+    </div>
+  </section>
+  <aside id="planetDirectory" aria-label="Planet directory">
+    <h2>District directory</h2>
+    <button type="button" id="backToSurface" hidden>Back to surface</button>
+    <div id="districts" aria-label="Districts"></div>
+    <label for="tokens">Token tower</label>
+    <select id="tokens" disabled><option value="">Select a tower</option></select>
+    <p id="directoryStatus" role="status">Loading meme rankings…</p>
+    <button type="button" id="retry" hidden>Retry</button>
+    <p id="poolLegend" hidden>AMM arcs · width shows liquidity · gold shows verified LP lock</p>
+    <p id="dataCredit" class="credit">Data by <a href="https://xrpl.to" target="_blank" rel="noopener">xrpl.to</a> · <a href="https://xrplmeta.org" target="_blank" rel="noopener">XRPLMeta</a></p>
+    <div id="towerInfo" aria-live="polite" hidden>
+      <h3 id="towerName"></h3>
+      <dl>
+        <dt>District</dt><dd id="towerDistrict"></dd>
+        <dt>Market cap</dt><dd id="towerMcap"></dd>
+        <dt>Liquidity</dt><dd id="towerLiquidity"></dd>
+        <dt>LP burned</dt><dd id="towerLock"></dd>
+      </dl>
+    </div>
+  </aside>
+</main>
+</body>
+</html>

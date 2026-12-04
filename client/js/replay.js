@@ -64,16 +64,16 @@ export function init(B){
   function ticks(){const t=q('#rpTicks');t.innerHTML='';const y0=+H.d0.slice(0,4),y1=new Date().getUTCFullYear();
     for(let y=y0+1;y<=y1;y++){const i=Math.round((Date.UTC(y,0,1)-Date.parse(H.d0+'T00:00:00Z'))/864e5);if(i>0&&i<H.n)t.insertAdjacentHTML('beforeend',`<span style="left:${(i/(H.n-1)*100).toFixed(2)}%">${y}</span>`)}}
   function setPlay(p){play=p;q('#rpPlay').textContent=p?'❚❚':'▶';q('#rpPlay').classList.toggle('on',p)}
-  async function open(){if(on)return;document.body.classList.add('rpOn','replay');q('#rpDate').textContent='loading…';
+  async function open(o={}){if(on)return;document.body.classList.add('rpOn','replay');q('#rpDate').textContent='loading…';
     try{H=await loadHistory()}catch(e){q('#rpDate').textContent='history unavailable';return}
     rng.max=H.n-1;ticks();on=true;B.setMode('orbit');
     saved={rot:orbit.autoRotateSpeed,cam:C.position.clone(),tgt:orbit.target.clone(),minorVis:B.minorVisible()};
     E.nodes.forEach(n=>{if(!n.group)return;n.h0=n.h;n.w0=n.w;n._rb=[n.burn_txs,n.liveBurns,n.liveAmt];n.liveBurns=0;n.liveAmt=[];n.group.scale.set(1,1,1)});
     orbit.autoRotateSpeed=.18;camTw={t:0,fc:C.position.clone(),ft:orbit.target.clone(),tc:B.overview().cam,tt:B.overview().tgt};
-    x=0;last=-1;apply(0);E.nodes.forEach(n=>{if(n.group&&n.rp&&n.rp.vis)n.group.scale.set(n.rp.sx,n.rp.sy,n.rp.sx)});relayout();setPlay(true)}
-  function close(){if(!on)return;on=false;setPlay(false);document.body.classList.remove('rpOn','replay');call.classList.remove('on');
+    x=0;if(o.at!=null){const a=typeof o.at==='function'?o.at(H):o.at;x=Math.max(0,Math.min(H.n-1,+a||0))}last=Math.floor(x)-1;apply(x);E.nodes.forEach(n=>{if(n.group&&n.rp&&n.rp.vis)n.group.scale.set(n.rp.sx,n.rp.sy,n.rp.sx)});relayout();setPlay(true)}
+  function close(o={}){if(!on)return;on=false;setPlay(false);document.body.classList.remove('rpOn','replay');call.classList.remove('on');
     E.nodes.forEach(n=>{if(!n.group)return;n.group.visible=true;n.group.scale.set(1,1,1);n.h=n.h0;n.w=n.w0;[n.burn_txs,n.liveBurns,n.liveAmt]=n._rb;n.rp=null;if(n.lblEl)n.lblEl.style.visibility=''});
-    bridges.forEach(b=>b.group.visible=!b.minor||saved.minorVis);layoutMarks();orbit.autoRotateSpeed=saved.rot;camTw={t:0,fc:C.position.clone(),ft:orbit.target.clone(),tc:saved.cam,tt:saved.tgt,end:1}}
+    bridges.forEach(b=>b.group.visible=!b.minor||saved.minorVis);layoutMarks();orbit.autoRotateSpeed=saved.rot;camTw={t:0,fc:C.position.clone(),ft:orbit.target.clone(),tc:saved.cam,tt:saved.tgt,end:1};if(o.instant)camTw=null}
   function update(dt){
     if(camTw){camTw.t=Math.min(1,camTw.t+dt/1.6);const e=camTw.t<.5?2*camTw.t*camTw.t:1-Math.pow(-2*camTw.t+2,2)/2;C.position.lerpVectors(camTw.fc,camTw.tc,e);orbit.target.lerpVectors(camTw.ft,camTw.tt,e);if(camTw.t>=1)camTw=null}
     if(!on)return;
@@ -88,5 +88,5 @@ export function init(B){
   rng.oninput=()=>{if(!on)return;setPlay(false);const nx=+rng.value;last=Math.floor(nx);callQ.length=0;x=nx;apply(x);markT=.05};
   q('#rpX').onclick=close;
   addEventListener('keydown',e=>{if(!on)return;if(e.key==='Escape')close();else if(e.key===' '&&e.target===document.body){e.preventDefault();q('#rpPlay').click()}});
-  return {open,close,update,get on(){return on}};
+  return {open,close,update,cancelTween(){camTw=null},get on(){return on},get day(){return x},get history(){return H}};
 }

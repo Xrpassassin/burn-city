@@ -4,8 +4,10 @@
 //   - within PREFETCH_M of the entrance: quietly import('./underground-hub.js') (module code only)
 //   - Enter (compact chip, E or tap): loading veil -> the hub builds (textures, models, lights), the city is hidden + paused
 //     (never destroyed: hide + stash, restored exactly), the player stands at the foot of the stair in the Ember Crossroads.
-//   - inside: the Descent Gate and the Ember Stair open Eternal Grind (dungeon/?from=crossroads); Eternal Grind's own
-//     "Return to the Crossroads" comes back to ?crossroads=1 and lands you in front of the gate. Eternal Grind saves are untouched.
+//   - inside: the Descent Gate is the Undercroft RPG's main entrance, straight into the open world of Dawnmere Vale
+//     (undercroft/?from=crossroads&entry=vale, no tutorial; climbing out returns to ?crossroads=vale in front of the gate). The west
+//     Ember Stair opens the ruin + tutorial (undercroft/?from=crossroads, returns to ?crossroads=ruin). Eternal Grind is NOT reachable
+//     from here (Dec 2026); its own "Return to the Crossroads" (?crossroads=1) still lands harmlessly in front of the gate.
 //   - leaving by the stair: city back on, standing at the entrance; UNLOAD_S later the hub is disposed (GPU, DOM, audio, colliders).
 // The hub is its own realm off the city map (UG in underground-layout.mjs): players inside see each other (presence + chat bubbles),
 // city players never draw them (window.__peerRealm is wrapped, Glassroot Grove keeps working).
@@ -161,7 +163,7 @@ function buildEntrance(lot) {
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.42, .22, .3, 10), iron); bowl.position.set(s * 2.25, 1.88, -2.6); root.add(bowl);
     const f = flame(.85); f.position.set(s * 2.25, 2.0, -2.6); root.add(f); EN.flames.push(f); }
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 1.0), new THREE.MeshStandardMaterial({ map: canvasTex(512, 256, (x, w, h) => { x.fillStyle = '#d8cfbf'; x.fillRect(0, 0, w, h); for (let i = 0; i < 600; i++) { x.fillStyle = `rgba(60,40,30,${Math.random() * .12})`; x.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 6, 1 + Math.random() * 3); }
-      x.strokeStyle = '#8a6a4a'; x.lineWidth = 6; x.strokeRect(10, 10, w - 20, h - 20); x.textAlign = 'center'; x.fillStyle = '#3a2416'; x.font = '700 64px Georgia,serif'; x.fillText('UNDERCROFT', w / 2, 120); x.font = 'italic 30px Georgia,serif'; x.fillStyle = '#7a3a18'; x.fillText('Ember Crossroads · Eternal Grind', w / 2, 190); }), roughness: .9, emissive: 0x2a1408, emissiveIntensity: .4 }));
+      x.strokeStyle = '#8a6a4a'; x.lineWidth = 6; x.strokeRect(10, 10, w - 20, h - 20); x.textAlign = 'center'; x.fillStyle = '#3a2416'; x.font = '700 64px Georgia,serif'; x.fillText('UNDERCROFT', w / 2, 120); x.font = 'italic 30px Georgia,serif'; x.fillStyle = '#7a3a18'; x.fillText('Ember Crossroads · Ruins of Ithren', w / 2, 190); }), roughness: .9, emissive: 0x2a1408, emissiveIntensity: .4 }));
   sign.position.set(0, 6.35, -2.05); sign.scale.setScalar(.95); root.add(sign); EN.mats.push(sign.material);
   // ledger veins: glowing cracks down the facade and along the treads
   const vt = veinTex(19); const vm = new THREE.MeshBasicMaterial({ map: vt, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, color: 0xff7a2a }); EN.mats.push(vm); EN.veinMat = vm;
@@ -271,7 +273,7 @@ async function enter(spotName = 'arrive') {
   if (G.active || G.busy || !ENABLED) return false; const c = C(); if (!c) return false;
   if (window.__estatesIslandLive && window.__estatesIslandLive.active) return false;
   G.busy = true; G.modal = 'loading'; chipHide(); travelLock(true); if (c.getMode() !== 'explore') window.__setBurnMode && window.__setBurnMode('explore');
-  showVeil('The Undercroft', 'Ember Crossroads · gateway to the Eternal Grind'); veilProgress(.05); const t0 = performance.now();
+  showVeil('The Undercroft', 'Ember Crossroads · gateway to the Ruins of Ithren'); veilProgress(.05); const t0 = performance.now();
   try {
     let fake = .05; const tick = setInterval(() => { fake = Math.min(.25, fake + .02); if (G.veilP < fake) veilProgress(fake); }, 120);
     const m = await prefetch(); clearInterval(tick); veilProgress(.28);
@@ -279,7 +281,7 @@ async function enter(spotName = 'arrive') {
     veilProgress(1); await new Promise(r => setTimeout(r, 180));
     cityOff(); m.enter(); place(SPOTS[spotName] || SPOTS.arrive); G.active = true; G.trips++; G.leftAt = 0; G.enterMs = Math.round(performance.now() - t0);
     hideVeil(); G.modal = null;
-    setTimeout(() => api.toast(spotName === 'fromGate' ? 'Back in the Ember Crossroads. The Gate hums behind you.' : spotName === 'fromRuin' ? 'Back up the Ember Stair. Cinder-Scribe Varro looks up from his chronicle.' : 'THE UNDERCROFT · Ember Crossroads. The Descent Gate lies north; the Ledger of Deeds east.'), 500);
+    setTimeout(() => api.toast(spotName === 'fromGate' || spotName === 'fromVale' ? 'Back in the Ember Crossroads. The Gate hums behind you.' : spotName === 'fromRuin' ? 'Back up the Ember Stair. Cinder-Scribe Varro looks up from his chronicle.' : 'THE UNDERCROFT · Ember Crossroads. The Descent Gate to Dawnmere lies north; the Ember Stair west.'), 500);
   } catch (e) { G.err = 'enter ' + String(e && e.stack || e).slice(0, 400); console.warn('undercroft', e); abort(); }
   G.busy = false; return G.active;
 }
@@ -297,16 +299,16 @@ function exit() {
     G.leftAt = performance.now(); G.quietUntil = performance.now() + 4000; veilProgress(1); hideVeil(); G.modal = null; G.busy = false;
   }, 450);
 }
-function launchEG(kind = 'gate') {
-  if (G.busy) return; G.busy = true; G.modal = 'loading'; chipHide();
-  if (kind === 'ruin') {   // the Undercroft RPG: its own lazy page, returns to ?crossroads=ruin
-    showVeil('Ruins of Vael Ithren', 'Down the Ember Stair', 'Cold air, old stone, and a light that should not still be burning.'); veilProgress(.4);
-    setTimeout(() => veilProgress(.9), 350); setTimeout(() => { location.href = 'undercroft/?from=crossroads'; }, 900); return;
-  }
-  showVeil('The Eternal Grind', kind === 'side' ? 'Down the Ember Stair' : 'Through the Descent Gate', 'Fire takes the threshold. Something below takes notice.'); veilProgress(.4);
-  try { G.mod && G.mod.sfxGate && G.mod.sfxGate(); } catch (e) { }
-  setTimeout(() => veilProgress(.9), 350);
-  setTimeout(() => { location.href = 'dungeon/?from=crossroads' + (kind === 'side' ? '&via=ember-stair' : ''); }, 900);
+// Both doors open the Undercroft RPG (its own lazy page). Eternal Grind is not reachable from the Undercroft: any other kind is ignored.
+export const LAUNCH = {
+  vale: { url: 'undercroft/?from=crossroads&entry=vale', veil: ['Dawnmere Vale', 'Through the Descent Gate', 'The lumen takes the threshold. Grass, wind, and the first light of Ithren.'] },   // returns to ?crossroads=vale
+  ruin: { url: 'undercroft/?from=crossroads', veil: ['Ruins of Vael Ithren', 'Down the Ember Stair', 'Cold air, old stone, and a light that should not still be burning.'] },          // returns to ?crossroads=ruin
+};
+function launchEG(kind = 'vale') {
+  const L2 = LAUNCH[kind]; if (!L2 || G.busy) return false; G.busy = true; G.modal = 'loading'; chipHide();
+  showVeil(...L2.veil); veilProgress(.4);
+  if (kind === 'vale') try { G.mod && G.mod.sfxGate && G.mod.sfxGate(); } catch (e) { }
+  setTimeout(() => veilProgress(.9), 350); setTimeout(() => { location.href = L2.url; }, 900); return true;
 }
 function unloadHub() { if (!G.mod || !G.mod.isLoaded() || G.active) return; try { G.mod.unload(); } catch (e) { G.err = 'unload ' + e; } G.unloads++; G.leftAt = 0; }
 
@@ -366,9 +368,10 @@ function frame(dt, t) {
     (window.__preRender = window.__preRender || []).push((dt, t) => { try { frame(dt, t); } catch (e) { if (!G.ferr2) { G.ferr2 = String(e && e.stack || e).slice(0, 400); console.warn('undercroft', e); } } });
     addEventListener('keydown', e => { if (e.code !== 'KeyE' || e.repeat || /INPUT|TEXTAREA/.test((e.target && e.target.tagName) || '')) return; if ((G.active || chip.key === 'enter') && !G.modal && chipPrimary()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     (window.__mmHooks = window.__mmHooks || []).push((mm, sc, cw) => { const px = G.lot.x * sc, pz = G.lot.z * sc; mm.save(); mm.shadowColor = '#9fd0ff'; mm.shadowBlur = 8; mm.fillStyle = '#cfe6ff'; mm.beginPath(); mm.arc(px, pz, Math.max(2.5, 4 * sc), 0, 7); mm.fill(); mm.restore(); mm.fillStyle = '#d8ecff'; mm.font = Math.round(cw / 30) + 'px system-ui'; mm.textAlign = 'center'; mm.fillText('Undercroft', px, pz + 12); });
-    (window.__tourHooks = window.__tourHooks || []).push(V3 => { const cam = G.loc(-6, 16); return [V3(cam.x, 5, cam.z), V3(G.lot.x, 2.5, G.lot.z), 'The Undercroft: a pale-stone stair down to the Ember Crossroads, the social hub beneath the city and the way into the Eternal Grind']; });
+    (window.__tourHooks = window.__tourHooks || []).push(V3 => { const cam = G.loc(-6, 16); return [V3(cam.x, 5, cam.z), V3(G.lot.x, 2.5, G.lot.z), 'The Undercroft: a pale-stone stair down to the Ember Crossroads, the social hub beneath the city and the way into the Ruins of Ithren']; });
     G.state = 'ready';
-    if (Q.get('crossroads') === 'ruin') { try { const u = new URL(location.href); u.searchParams.delete('crossroads'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { } setTimeout(() => enter('fromRuin'), 600); }
+    if (Q.get('crossroads') === 'vale') { try { const u = new URL(location.href); u.searchParams.delete('crossroads'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { } setTimeout(() => enter('fromVale'), 600); }
+    else if (Q.get('crossroads') === 'ruin') { try { const u = new URL(location.href); u.searchParams.delete('crossroads'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { } setTimeout(() => enter('fromRuin'), 600); }
     else if (Q.get('crossroads') === '1') { try { const u = new URL(location.href); u.searchParams.delete('crossroads'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { } setTimeout(() => enter('fromGate'), 600); }
   } catch (e) { G.err = String(e && e.stack || e).slice(0, 400); console.warn('undercroft gate', e); }
 })();

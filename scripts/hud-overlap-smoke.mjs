@@ -74,14 +74,16 @@ try {
     const errs = []; page.on('pageerror', e => errs.push(e.message.slice(0, 160)));
     await page.goto(BASE + '/?recap=1&hubtest=1', { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.waitForFunction(() => window.__ready, null, { timeout: 120000 }).catch(() => {});
-    await page.waitForFunction(() => document.documentElement.classList.contains('hz') && !document.documentElement.classList.contains('hz-pre'), null, { timeout: 20000 })
+    await page.waitForFunction(() => document.documentElement.classList.contains('hz') && !document.documentElement.classList.contains('hz-pre'), null, { timeout: 45000 })
       .catch(() => fails.push(vp.name + ': HUD never finished its arrival'));
     // seed the AEGIS ticker so the top strip is part of the layout (as ui-v8-smoke does)
     await page.evaluate(async () => { try { const m = await import('./js/aegis-news.mjs'); m.updateAegisNewsFeed({ level: 1, lines: ['City Watch update one', 'City Watch update two'] }); } catch {} });
     await page.waitForTimeout(5000); // recap pill arrives ~4s after load
     // the notification lane re-places itself twice a second: give a lane-only overlap one second to settle
     const settled = async () => { let r = await page.evaluate(collect, HUD);
-      if (r.overlaps.length && r.overlaps.every(o => o.includes('#bcNotifyLane'))) { await page.waitForTimeout(1000); r = await page.evaluate(collect, HUD); }
+      // The lane only re-measures every 500 ms of page time, and a SwiftShader frame can take seconds, so poll up to 6 s.
+      // A persistent overlap with anything else still fails at once; a lane that never moves off still fails here.
+      for (let i = 0; i < 6 && r.overlaps.length && r.overlaps.every(o => o.includes('#bcNotifyLane')); i++) { await page.waitForTimeout(1000); r = await page.evaluate(collect, HUD); }
       return r; };
     const states = [['arrival', await settled()]];
     if (OUT) await shot(page, { path: `${OUT}/${vp.name}-arrival.png` });

@@ -35,6 +35,10 @@ const CLIP = {
   Dodge_Forward: ['Roll', 2.2], Dodge_Backward: ['Roll', 2.2], Dodge_Left: ['Roll', 2.2], Dodge_Right: ['Roll', 2.2],
   Spellcast_Shoot: ['Spell_Simple_Shoot', .8], Spellcast_Raise: ['Spell_Simple_Enter', .8], Spellcast_Long: ['OverhandThrow', 1],
   Interact: ['Interact', 1.9], PickUp: ['Chest_Open', 1.2], Use_Item: ['Consume', 1.1], Cheer: ['Yes', 1], Preview: ['Idle_Loop', 1],
+  HartRest: ['Idle_Loop', 1],
+  Idle_Combat: ['Sword_Idle', 1], '2H_Melee_Attack_Slice': ['Sword_Regular_B', .55], '2H_Melee_Attack_Spin': ['TreeChopping_Loop', .9],
+  Taunt: ['Yes', .85], Skeletons_Awaken_Standing: ['Spell_Simple_Enter', .7], Skeletons_Awaken_Floor: ['Spell_Simple_Enter', .7],
+  Spellcast_Summon: ['Spell_Simple_Enter', .8], '1H_Ranged_Aiming': ['Pistol_Aim_Neutral', 1], '1H_Ranged_Shoot': ['Pistol_Shoot', 1.2],
 };
 
 let CACHE = {};
@@ -52,7 +56,7 @@ export function disposeFolk() { for (const p of Object.values(CACHE)) p.then(g =
 
 // grey "steel" copy of an outfit texture (one canvas pass, cached)
 let STEEL = {};
-function steelMap(tex) { if (!tex || !tex.image) return tex; const id = tex.uuid; if (STEEL[id]) return STEEL[id]; const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+export function steelMap(tex) { if (!tex || !tex.image) return tex; const id = tex.uuid; if (STEEL[id]) return STEEL[id]; const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
   const d = g.getImageData(0, 0, c.width, c.height), a = d.data; for (let i = 0; i < a.length; i += 4) { const l = (a[i] * .3 + a[i + 1] * .59 + a[i + 2] * .11) / 255, v = Math.min(255, Math.pow(l, .8) * 330); a[i] = a[i + 1] = a[i + 2] = v; } g.putImageData(d, 0, 0);
   const t = new THREE.CanvasTexture(c); t.flipY = tex.flipY; t.colorSpace = tex.colorSpace; t.wrapS = tex.wrapS; t.wrapT = tex.wrapT; return STEEL[id] = t; }
 
@@ -170,8 +174,31 @@ export class Hero {
     const b2 = L.getWorldPosition(IK.b2), c2 = Hn.getWorldPosition(IK.c2); rot(L, IK.v1.copy(c2).sub(b2), IK.v2.copy(wt).sub(b2));
     const cur = Hn.getWorldQuaternion(IK.w1); cur.slerp(Rd, w); const pq = L.getWorldQuaternion(IK.w2).invert(); Hn.quaternion.copy(pq.multiply(cur)); Hn.updateMatrixWorld(true);
   }
+  stowGear(hide) {
+    const r = this.rig; if (!r) return; r._stowed = hide;
+    if (r.w) r.w.visible = !hide;
+    if (r.sh) r.sh.visible = !hide;
+    if (r.qv) r.qv.visible = !hide;
+    if (r.str) r.str.visible = !hide;
+    if (r.ammo) r.ammo.visible = false;
+    if (this.blob) this.blob.visible = !hide;
+  }
   update(dt) {
-    this.t += dt; this.mixer.update(dt); if (this.rig) this.rig.apply();
+    this.t += dt; this.mixer.update(dt);
+    // HartRest: the pack has no lie clip, so the idle body is pitched onto its back. Peers
+    // playing the same clip name get the same pose. The weapon IK stays out of the way.
+    if (this.curName === 'HartRest') {
+      // No lie clip in the pack. Pitch the idle body onto its back; head goes toward local −Z.
+      // Peers playing HartRest hide the same weapon, shield, and ground blob.
+      const k = this.restK == null ? 1 : this.restK;
+      this.model.rotation.x = -Math.PI / 2 * k;
+      this.model.position.y = Math.sin(this.t * 1.3) * 0.01 * k;
+      this.stowGear(true);
+    } else {
+      if (this.model.rotation.x) { this.model.rotation.x = 0; this.model.position.y = 0; }
+      this.stowGear(false);
+      if (this.rig) this.rig.apply();
+    }
     if (this.tailSway) { const cat = this.tailKind === 'cat'; this.tailSway.rotation.y = Math.sin(this.t * (cat ? 1.6 : 1)) * (cat ? .35 : .14); this.tailSway.rotation.x = cat ? Math.sin(this.t * .8) * .08 : 0; }
     if (this.flash > 0) { this.flash -= dt; const f = Math.max(0, this.flash / .14); for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0).lerp(this.flashCol, f); m.emissiveIntensity = (m.userData.ei0 || 0) + f * 1.6; } if (this.flash <= 0) for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0); m.emissiveIntensity = m.userData.ei0; } }
   }

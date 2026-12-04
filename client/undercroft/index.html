@@ -24,9 +24,19 @@
   <div id="prompt" class="gilt hide"><span class="k" id="pK">E</span><span><span class="v" id="pV">Open</span> <span id="pT">Chest</span></span></div>
   <div id="acts"><div class="ic" id="aWpn">⚔<small>LMB · hold heavy</small></div><div class="ic" id="aFire">🔥<div class="cd" id="cdFire"></div><small>1 Firebolt</small></div><div class="ic" id="aHeal">✚<div class="cd" id="cdHeal"></div><small>2 Heal</small></div><div class="ic" id="aPot">🧪<small id="potN">H Potion</small></div></div>
   <div id="touch"><div id="joy"><i></i></div>
-    <div class="tb" id="bAtk">⚔<small>ATTACK</small></div><div class="tb" id="bBlk">🛡<small>BLOCK</small></div><div class="tb" id="bDod">➶<small>DODGE</small></div><div class="tb" id="bSwap">⇄<small>SWAP</small></div>
-    <div class="tb" id="bFire">🔥<small>FIRE</small><div class="cd" id="cdFire2"></div></div><div class="tb" id="bHeal">✚<small>HEAL</small><div class="cd" id="cdHeal2"></div></div><div class="tb" id="bPot">🧪</div>
-    <button type="button" class="tb" id="bMenu" aria-label="Open character menu and settings">☰</button></div>
+    <div id="qbar">
+      <div class="tb qs" id="bSwap" title="Swap weapon">⇄</div>
+      <div class="tb qs" id="bPot" title="Healing draught">🧪<small id="potBadge">×0</small></div>
+      <div class="tb qs" id="bPotMp" title="Magicka draught">💧<small id="mpBadge">×0</small></div>
+    </div>
+    <button type="button" class="tb" id="bMenu" aria-label="Open character menu and settings">☰</button>
+    <div id="combat">
+      <div class="tb" id="bAtk">⚔</div>
+      <div class="tb" id="bBlk">🛡</div>
+      <div class="tb" id="bSpell">🔥<div class="cd" id="cdSpell"></div><span class="chev" id="bSpellMore" title="Choose spell">▾</span></div>
+      <div class="tb hint" id="bDod" title="Dodge: double-tap or swipe the right side">➶</div>
+    </div>
+    <div id="spellPick" class="hide"></div></div>
   <div class="tut gilt hide" id="tut"></div>
 </div>
 <div id="ovs"></div>

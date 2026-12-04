@@ -1,5 +1,7 @@
 // Shill-bot NPCs: a few client-only walkers that read out FACTUAL tokenomics of the nearest tower, templated only from the site's
 // own data (data.js / burned.js). Missing fields are skipped. No opinions, predictions or advice. Not visitors, not on the minimap.
+import { chooseNpcPlace } from './npc-life-core.mjs';
+import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 const W = () => window.__city, N = 4, $ = id => document.getElementById(id);
 const fS = v => v >= 1e12 ? (v / 1e12).toFixed(2) + 'T' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : (+v).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -25,18 +27,20 @@ function mk(i) { const c = W(), g = new THREE.Group(), body = new THREE.MeshStan
   add(new THREE.BoxGeometry(.6, .8, .4), body, 1.05); const head = add(new THREE.BoxGeometry(.45, .38, .4), body, 1.7); add(new THREE.BoxGeometry(.32, .08, .02), glow, 1.72, 0, -.21);
   add(new THREE.CylinderGeometry(.02, .02, .3), body, 2.03); add(new THREE.SphereGeometry(.06, 8, 6), glow, 2.2);
   const legs = [add(new THREE.BoxGeometry(.18, .6, .18), body, .3, -.15), add(new THREE.BoxGeometry(.18, .6, .18), body, .3, .15)]; legs.forEach(l => l.geometry.translate(0, -.0, 0));
-  c.S.add(g); const tag = document.createElement('div'); tag.className = 'npcTag'; tag.textContent = '🤖 NPC'; const bub = document.createElement('div'); bub.className = 'npcBub'; document.body.append(tag, bub);
+  c.S.add(g); const tag = document.createElement('div'); tag.className = 'npcTag'; tag.textContent = '🤖 Ledger guide'; const bub = document.createElement('div'); bub.className = 'npcBub'; document.body.append(tag, bub);
   const n = c.E.nodes.filter(x => x.name !== 'XRP' && x.pos)[i % 8] || c.E.nodes[0]; g.position.set(n.pos.x + 12, 0, n.pos.z + 12);
-  return { g, legs, tag, bub, tgt: null, next: performance.now() + 3000 + i * 2500, hide: 0, ph: Math.random() * 6 } }
-function pickTgt(b) { const ns = W().E.nodes.filter(n => n.pos && !n.minor), n = ns[(Math.random() * ns.length) | 0], a = Math.random() * 6.283, r = (n.distR || 30) * (.55 + Math.random() * .3);
+  const mind = attachJobNpc('ledger-guide-'+i,'guide',null,'spawn');
+  const safe = cityNpcNavigation().stand(g.position); if(safe)g.position.set(safe.x,0,safe.z);
+  return { mind, x:g.position.x, z:g.position.z, g, legs, tag, bub, tgt: null, next: performance.now() + 3000 + i * 2500, hide: 0, ph: Math.random() * 6 } }
+function pickTgt(b) { const ns = W().E.nodes.filter(n => n.pos && !n.minor), choice = chooseNpcPlace(b.mind, ns.map(n=>({id:'tower:'+String(n.name).replace(/[^a-zA-Z0-9 ._-]/g,'').slice(0,30),x:n.pos.x,z:n.pos.z,node:n})), 'guide-'+Math.floor(Date.now()/600000)), n = choice?.node; if(!n)return; b.place=choice.id; const a = Math.random() * 6.283, r = (n.distR || 30) * (.55 + Math.random() * .3);
   b.tgt = new THREE.Vector3(n.pos.x + Math.cos(a) * r, 0, n.pos.z + Math.sin(a) * r); if (window.__estate && window.__estate.inLake(b.tgt.x, b.tgt.z, 6) || window.__onRoad && window.__onRoad(b.tgt.x, b.tgt.z, .5)) b.tgt = null }   // targets on sidewalks/blocks, never mid-road
 const _v = new THREE.Vector3(); let last = performance.now();
 function tick() { requestAnimationFrame(tick); if (window.__cityPaused) return; const c = W(); if (!c) return; const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; const w = innerWidth, h = innerHeight;
-  for (const b of bots) { const p = b.g.position; if (!b.tgt) pickTgt(b);
-    if (b.tgt) { const dx = b.tgt.x - p.x, dz = b.tgt.z - p.z, d = Math.hypot(dx, dz); if (d < 1.5) b.tgt = null; else { const s = Math.min(d, 2.4 * dt); p.x += dx / d * s; p.z += dz / d * s; b.g.rotation.y = Math.atan2(-dx, -dz); b.ph += dt * 8 } }
-    for (const k of c.colliders) { if (!k.r) continue; const ex = p.x - k.x, ez = p.z - k.z, m = k.r + .5; if (Math.abs(ex) > m || Math.abs(ez) > m) continue; const e = Math.hypot(ex, ez); if (e < m) { p.x += ex / (e || 1) * (m - e); p.z += ez / (e || 1) * (m - e); b.tgt = null } }
+  for (const b of bots) { const p = b.g.position; if (!b.tgt && now>(b.retryTargetAt||0)) pickTgt(b);
+    if (b.tgt && b.mind) { b.x=p.x;b.z=p.z;const r=routeJobNpc(b,b.tgt,dt,b.mind.profile.pace,now);p.x=r.x;p.z=r.z;b.g.rotation.y=r.yaw;b.ph+=dt*8;
+      if(r.status==='arrived'){jobEvent(b.mind,'visit',b.place||'tower-walk');b.tgt=null;}else if(r.status==='unreachable'){jobEvent(b.mind,'blocked',b.place||'tower-walk');b.tgt=null;b.retryTargetAt=now+2000;cityNpcNavigation().cancel(r);}}
     b.legs[0].rotation.x = Math.sin(b.ph) * .5; b.legs[1].rotation.x = -Math.sin(b.ph) * .5;
-    if (now > b.next) { b.next = now + 8000 + Math.random() * 7000; let best = null, bd = 1e9; for (const n of c.E.nodes) { if (!n.pos || n.name === 'XRP') continue; const d = Math.hypot(n.pos.x - p.x, n.pos.z - p.z); if (d < bd) { bd = d; best = n } }
+    if (now > b.next) { b.next = now + 8000 + (b.mind?.profile.patience || .5) * 7000; let best = null, bd = 1e9; for (const n of c.E.nodes) { if (!n.pos || n.name === 'XRP') continue; const d = Math.hypot(n.pos.x - p.x, n.pos.z - p.z); if (d < bd) { bd = d; best = n } }
       const F = best ? facts(best) : []; if (F.length) { b.bub.textContent = F[(Math.random() * F.length) | 0]; b.bub.classList.add('on'); b.hide = now + 5500 } }
     if (b.hide && now > b.hide) { b.bub.classList.remove('on'); b.hide = 0 }
     const dc = c.C.position.distanceTo(p), vis = dc < 70; _v.copy(p).setY(2.6).project(c.C); const on = vis && _v.z < 1 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;

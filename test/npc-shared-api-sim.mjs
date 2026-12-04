@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHmac} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {createNpcSharedSync} from '../client/js/npc-shared-sync.mjs';
+const temp=mkdtempSync(join(tmpdir(),'npc-api-'));
+const socket=createServer().listen(0,'127.0.0.1');await once(socket,'listening');const port=socket.address().port;await new Promise(ok=>socket.close(ok));
+const base='http://127.0.0.1:'+port,secret='npc-tests-only-token-signing-key',reader='npc-tests-only-feedback-reader-key';
+const A='rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY',B='rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+const sign=acct=>{const b=Buffer.from(JSON.stringify({acct,exp:Date.now()+600000})).toString('base64url');return b+'.'+createHmac('sha256',secret).update(b).digest('base64url');};
+const child=spawn(process.execPath,['server/server.js'],{env:{...process.env,PORT:String(port),DATA_DIR:temp,DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',LAUNCHPAD_LIVE:'0',LOGOS:'0',NPC_FEEDBACK_READ_TOKEN:reader,TOKEN_SECRET:secret},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);
+try{
+  let ready=false;for(let i=0;i<300;i++){try{const r=await fetch(base+'/health');if(r.ok){ready=true;break;}}catch{}await new Promise(ok=>setTimeout(ok,100));}assert.ok(ready,'isolated game server starts');
+  assert.equal((await fetch(base+'/api/npcs/observe',{method:'POST',headers:{'content-type':'application/json'},body:'{"events":[]}'})).status,401);
+  assert.equal((await fetch(base+'/api/npcs/feedback')).status,401);
+  assert.equal((await fetch(base+'/api/npcs/world?since=-1')).status,400);
+  let tokenA=sign(A);const tokenB=sign(B);const viewA=new Map(),viewB=new Map(),privateA=[],privateB=[];
+  const a=createNpcSharedSync({base,token:()=>tokenA,onWorld:rows=>rows.forEach(r=>viewA.set(r.id,r)),onPersonal:rows=>privateA.push(rows)});
+  const b=createNpcSharedSync({base,token:()=>tokenB,onWorld:rows=>rows.forEach(r=>viewB.set(r.id,r)),onPersonal:rows=>privateB.push(rows)});
+  assert.equal(await a.sync(),true);assert.equal(await b.sync(),true);
+  assert.equal(a.observe('maya','blocked','shop:coffee'),true);assert.equal(a.observe('maya','blocked','shop:coffee'),false);await a.flush();assert.equal(a.state.pending,1);
+  b.observe('maya','blocked','shop:coffee');await b.flush();assert.equal(b.state.confirmed,1);
+  await a.sync();await b.sync();assert.deepEqual(viewA.get('maya').state,viewB.get('maya').state,'two devices see the same learned state');
+  a.observe('maya','greeting','shop:coffee','local-player');await a.flush();assert.equal(privateA.at(-1)[0].familiar,1);assert.deepEqual(privateB.at(-1),[],'another player is not greeted as an old friend');
+  const phone=createNpcSharedSync({base,token:()=>tokenA,onPersonal:rows=>privateA.push(rows)});await phone.sync();assert.equal(privateA.at(-1)[0].familiar,1,'same wallet on a new device retains private familiarity');
+  tokenA=tokenB;a.identity();assert.deepEqual(privateA.at(-1),[],'wallet switching clears prior private history immediately');
+  const rejected=await fetch(base+'/api/npcs/observe',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+tokenB},body:JSON.stringify({events:[{npc:'maya',kind:'help',place:'ember-bar',key:'forged-receipt'}]})});assert.equal((await rejected.json()).results[0].status,'invalid');
+  const feedback=await fetch(base+'/api/npcs/feedback',{headers:{'x-npc-feedback-token':reader}});assert.equal(feedback.status,200);assert.equal((await feedback.json()).scope.includes('Shared server'),true);
+  const exported=spawn(process.execPath,['scripts/npc-feedback.cjs','--server',base,'--json'],{env:{...process.env,NPC_FEEDBACK_READ_TOKEN:reader},stdio:['ignore','pipe','pipe']});let out='';exported.stdout.on('data',d=>out+=d);const [exit]=await once(exported,'exit');assert.equal(exit,0);assert.equal(JSON.parse(out).schema,'burn-city-npc-suggestions/1');assert.ok(!out.includes(reader));
+  a.stop();b.stop();phone.stop();
+  console.log('NPC HTTP + two clients: signed reports, corroborated state, private cross-device familiarity, wallet switch and coding-reader CLI passed');
+}catch(e){console.error(logs.slice(-3000));throw e;}finally{child.kill('SIGTERM');await once(child,'exit');rmSync(temp,{recursive:true,force:true});}

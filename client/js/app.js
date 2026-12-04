@@ -29,6 +29,7 @@ import './market-boulevard.mjs';   // Market Street boulevard into the meme quar
 import './traffic.mjs';   // traffic realism: right-hand lanes, signal phases, queues, turns, peds at crosswalks, shop hours (?traffic=classic = the old loop cars)
 import './airport.js';
 import './airport-shuttle.mjs';   // BURN Air 1: shared scenic flight, ride + cabin/cockpit camera, quiet WebAudio sounds (?shuttle=0 disables)
+import './blackhole-dive.mjs';   // fly into a token black hole: lensing, time dilation, the horizon opens BURN City's past (Replay); ?bhdive=0 disables
 import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City sky and on the airport pad, in-City docking flight; ?space=0 disables, see city-credits.html
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
@@ -1983,7 +1984,8 @@ updCounter();
 // ---------- Replay: real day-by-day city history (js/replay.js lazily loads history.js) ----------
 let RP=null;
 window.__BC={E,N,bridges,layoutMarks,orbit,C,$,setMode:m=>setMode(m),minorVisible:()=>$('minor').checked,
- overview:()=>({cam:fitW(V3(352,235,348),V3(0,22,0)),tgt:V3(0,22,0)})};
+ overview:()=>({cam:fitW(V3(352,235,348),V3(0,22,0)),tgt:V3(0,22,0)}),
+ replay:async()=>{RP=RP||(await import('./replay.js')).init(window.__BC);return RP}};   // replay(): the shared Replay instance (black-hole dive opens BURN City's past through it)
 $('tlOpen').onclick=async()=>{try{RP=RP||(await import('./replay.js')).init(window.__BC);RP.open()}catch(e){console.warn('replay',e)}};
 if(Q.get('replay')==='1')setTimeout(()=>$('tlOpen').click(),1500);
 function updTL(dt){if(RP)RP.update(dt)}
@@ -2033,7 +2035,7 @@ const PERF=Q.has('perf')?(()=>{const el=document.createElement('div');el.id='per
  const ins=[...perfInputSamples].sort((a,b)=>a-b),inputP95=ins[Math.floor(ins.length*.95)]||0,i=R.info,m=performance.memory;
  const o={fps:+(n/acc).toFixed(1),ms:+avg.toFixed(1),p95:+p95.toFixed(1),inputP95:+inputP95.toFixed(1),inputSamples:ins.length,calls:i.render.calls,tris:i.render.triangles,geo:i.memory.geometries,tex:i.memory.textures,heapMB:m?Math.round(m.usedJSHeapSize/1048576):null,tier:TIER,pr:+R.getPixelRatio().toFixed(2),res:innerWidth+'x'+innerHeight,tower:!!window.__burnTowerOpen};
  window.__perf=o;el.textContent=`${o.fps} fps  ${o.ms} ms (frame p95 ${o.p95})\ninput→frame p95 ${o.inputP95} ms (${o.inputSamples} samples)\ncalls ${o.calls}  tris ${(o.tris/1000).toFixed(0)}k\ngeo ${o.geo}  tex ${o.tex}${o.heapMB!=null?'  heap '+o.heapMB+'MB':''}\n${o.tier} · pr ${o.pr} · ${o.res}${o.tower?' · tower':''}`;acc=0;n=0}})():null;
-function frame(){requestAnimationFrame(frame);if(perfPendingInputAt){perfInputSamples.push(Math.max(0,performance.now()-perfPendingInputAt));if(perfInputSamples.length>240)perfInputSamples.shift();perfPendingInputAt=0}R.info.reset();const _rd=clk.getDelta();clk.__raw=Math.min(_rd,.25);const dt=Math.min(_rd,.05),t=clk.elapsedTime;U.t.value=t;fr++;
+function frame(){requestAnimationFrame(frame);if(perfPendingInputAt){perfInputSamples.push(Math.max(0,performance.now()-perfPendingInputAt));if(perfInputSamples.length>240)perfInputSamples.shift();perfPendingInputAt=0}R.info.reset();const _rd=clk.getDelta();clk.__raw=Math.min(_rd,.25);const TW=window.__timeWarp>1?Math.min(8,window.__timeWarp):1;if(TW>1)clk.__tw=(clk.__tw||0)+Math.min(_rd,.05)*(TW-1);const dt=Math.min(_rd,.05),t=clk.elapsedTime+(clk.__tw||0);   // TW: black-hole time dilation (blackhole-dive.mjs) runs the outside world's clock faster; the player's own dt stays realU.t.value=t;fr++;
  if($('todCycle').checked)$('tod').value=(.5-.5*Math.cos(t*.02)).toFixed(3);const day=+$('tod').value;U.day.value=day;
  if(wMode==='cycle'){const seq=['clear','fog','rain','storm'];wTarget=W[seq[Math.floor(t/30)%4]]}
  for(const k in wCur)wCur[k]+=(wTarget[k]-wCur[k])*Math.min(1,dt*wRate);SKY(dt,t,wCur,+$('tod').value);
@@ -2044,7 +2046,7 @@ function frame(){requestAnimationFrame(frame);if(perfPendingInputAt){perfInputSa
  if(aud.rg)aud.rg.gain.value=Math.min(1,wCur.rain)*.35;
  if(shoot.t<0&&day<.5&&Math.random()<dt*.08){shoot.t=0;shoot.a=V3((Math.random()-.5)*3000,900+Math.random()*500,-1500-Math.random()*800);shoot.d=V3(-Math.random()-.5,-.35,Math.random()*.4).normalize()}
  if(shoot.t>=0){shoot.t+=dt;const a=shoot.a.clone().addScaledVector(shoot.d,shoot.t*1400);shoot.line.geometry.setFromPoints([a,a.clone().addScaledVector(shoot.d,-160)]);shoot.line.material.opacity=Math.max(0,1-shoot.t);if(shoot.t>1){shoot.t=-1;shoot.line.material.opacity=0}}
- const _cp=!!window.__cityPaused;if(!_cp){anim.forEach(f=>f(t,dt))}updFX(t,dt*FXW);pumpEvents(t);if(!_cp){updTL(dt);search.forEach(f=>f(t));updCars(dt);updGround(dt);steam(dt);drones(t);freighter(t)}   // __cityPaused: The Wilds deep area (city hidden) skips the city's per-frame work
+ const _cp=!!window.__cityPaused;if(!_cp){anim.forEach(f=>f(t,dt))}updFX(t,dt*FXW*TW);pumpEvents(t);if(!_cp){updTL(dt);search.forEach(f=>f(t));updCars(Math.min(.1,dt*TW));updGround(Math.min(.1,dt*TW));steam(dt);drones(t);freighter(t)}   // __cityPaused: The Wilds deep area (city hidden) skips the city's per-frame work
  if(DRONE)DRONE.show(mode==='fly');
  if(window.__burnTowerOpen&&window.__towerFrame){window.__towerFrame(dt,t);me.set(P.pos,avatar.rotation.y,'idle',P.district)}   // inside PYRETHEUM: the interior drives the camera from the same input; the avatar waits at the door
  else if(mode==='explore')updExplore(dt);else if(mode==='fly')updFly(dt);

@@ -655,6 +655,9 @@ function init() {
   });
   SP.state = () => ({ stage: fs ? fs.stage : 'parked', flight: fs && fs.f ? { ...fs.f } : null, manual: fs?.manual ? { ...fs.manual } : null, iss: frame.pos.toArray().map(Math.round), levels: { ...SP.levels }, ship: ship.position.toArray().map(Math.round), loads: [...SP.loads], error: SP.error });
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
+  // black-hole dive (blackhole-dive.mjs): flying CB1 through an event horizon parks the ship back on its pad (City-sky pilot only)
+  SP.pilotPos = () => (fs?.stage === 'pilot' ? ship.position : null);
+  SP.abort = () => { if (fs?.stage !== 'pilot') return false; finish(); return true; };
   // Test hooks (gated): ?spacetest=1 or ?debug=1
   if (Q.get('isstest') === '1' || Q.get('debug') === '1') SP.iss = {
     enter: () => enterIss(), leave: () => leaveIss(), chip: () => ({ hidden: issChip.hidden, text: issChip.textContent, transform: issChip.style.transform }),

@@ -141,7 +141,10 @@ G.minionCount = () => G.enemies.filter(e => e.k === 'minion' && e.alive).length;
 const inp = { f: 0, r: 0, keys: {}, sprint: false, atkDown: false, atkT: 0, heavyFired: false, block: false, dodge: false, fire: false, heal: false, use: false, pot: false, lookX: 0, lookY: 0 };
 const cam = { yaw: Math.PI, pitch: .22, dist: 4.5, cur: new THREE.Vector3(), shakeV: new THREE.Vector3() };
 on(window, 'keydown', e => {
-  if (e.target && e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); SFX.initAudio();
+  if (e.target && e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (e.target?.id === 'bMenu' && (k === ' ' || k === 'enter')) return; // Keep native button activation, not the dodge shortcut.
+  SFX.initAudio();
   if (G.modal === 'lock' && (k === ' ' || k === 'e')) { e.preventDefault(); G.lockKey && G.lockKey(); return; }
   if (G.modal === 'loot' && (k === 'e' || k === 'enter' || k === ' ')) { e.preventDefault(); G.lootKey && G.lootKey(); return; }
   if (G.modal === 'dlg' && (k === 'escape' || k === 'tab')) { e.preventDefault(); endTalk(); return; }
@@ -177,7 +180,15 @@ function tbtn(id, down, up) { const b = document.getElementById(id); on(b, 'poin
 tbtn('bAtk', () => { if (G.modal) return; inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; }, () => { if (inp.atkDown && !inp.heavyFired) inp.light = true; inp.atkDown = false; });
 tbtn('bBlk', () => { inp.block = true; }, () => { inp.block = false; });
 tbtn('bDod', () => { inp.dodge = true; }); tbtn('bSwap', () => { inp.swap = true; }); tbtn('bPot', () => { inp.pot = true; }); tbtn('bPotMp', () => { inp.potMp = true; });
-tbtn('bMenu', () => { if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal) UI.menu('char'); closeSpellPick(); });
+// Wait for the native click so the newly opened backdrop cannot swallow the same touch.
+on(document.getElementById('bMenu'), 'click', e => {
+  e.stopPropagation();
+  if (G.mode !== 'play') return;
+  SFX.initAudio();
+  if (G.modal === 'menu') UI.close('menu');
+  else if (!G.modal) UI.menu('char');
+  closeSpellPick();
+});
 // spell slot: tap casts the equipped spell; long-press or the chevron opens a picker (Fire, Heal, and any later spells)
 G.spellId = 'firebolt';
 function spellList() { return Object.entries(R.SPELLS); }

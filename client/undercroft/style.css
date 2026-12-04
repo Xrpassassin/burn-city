@@ -96,7 +96,9 @@ button{font-family:var(--title);cursor:pointer}
 #qbar{position:absolute;left:calc(10px + var(--safe-l));top:calc(140px + var(--safe-t));right:auto;display:flex;gap:6px;pointer-events:none;z-index:10}
 #qbar .tb{position:relative;width:34px;height:34px;font-size:15px;pointer-events:auto}
 #qbar .tb small{position:absolute;bottom:-2px;right:-2px;margin:0;min-width:14px;padding:0 3px;border-radius:7px;background:#1a140ccc;border:1px solid #d8b26a88;font-size:8px;color:#f3dfa2;line-height:12px;text-align:center}
-#bMenu{right:calc(10px + var(--safe-r));top:calc(10px + var(--safe-t));width:36px;height:36px;font-size:16px;border-radius:8px}
+#bMenu{right:calc(10px + var(--safe-r));top:calc(10px + var(--safe-t));width:36px;height:36px;font-size:16px;border-radius:8px;padding:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#bMenu:active{background:radial-gradient(circle,rgba(90,61,24,.85),rgba(29,20,11,.8));border-color:var(--gold2)}
+#bMenu:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 #spellPick{position:absolute;right:calc(132px + var(--safe-r));bottom:calc(64px + var(--safe-b));display:flex;flex-direction:column;gap:6px;z-index:11;pointer-events:auto;padding:6px;border-radius:10px;background:rgba(12,8,6,.55);border:1px solid rgba(216,178,106,.35)}
 #spellPick .tb{position:relative;width:42px;height:42px;font-size:18px}
 #spellPick .tb.on{border-color:#ffd99a}

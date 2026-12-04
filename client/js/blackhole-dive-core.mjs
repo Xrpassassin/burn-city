@@ -9,14 +9,19 @@
 // Inside the horizon a distant clock is undefined (infinite); the game caps the ratio at 1/TAU_FLOOR so the payoff stays a number.
 
 export const SHADOW_K = 3 * Math.sqrt(3) / 2;          // 2.598: shadow radius / rs
-export const APPROACH_K = 9;                            // lensing + HUD switch on within 9 R of the centre (≈ 23 rs)
-export const LEAVE_K = 9.6;                             // hysteresis so the effect doesn't flicker at the edge
+// Up close only (Derrik, Dec 3 2026: the effects were "way too much" around the city): nothing happens until the pilot is
+// within 1.35 R of the centre (0.35 R outside the black sphere; BURN ≈ 17 units off its surface, ≈ 3.5 rs), then every effect
+// ramps in over RAMP_K·R and is at full strength from 1.1 R in. Ordinary city play / flying past never reaches it.
+export const APPROACH_K = 1.35;                         // effects start (lens strength 0) here
+export const LEAVE_K = 1.45;                            // hysteresis so the effect doesn't flicker at the edge
+export const RAMP_K = 0.25;                             // fade-in band: 0 at 1.35 R → full at 1.1 R
 export const TAU_FLOOR = 0.005;                         // max 200× city time per second of yours (game cap at the horizon)
 export const HORIZON_S = 3.2;                           // spaghettification tunnel after crossing
 export const RETURN_S = 2.4;                            // white-hole burst back to the present
 export const REARM_S = 4;                               // after coming home, the horizon can't be crossed again for 4 s
 export const PAST_LEAD_DAYS = 14;                       // arrive two weeks before the token was born
-export const MAX_WARP = 6;                              // the outside world animates at most 6× faster on screen
+export const MAX_WARP = 3;                              // the outside world animates at most 3× faster on screen (HUD keeps the real ratio)
+export const MAX_BLUE = 2.5;                            // cap on the on-screen blue-shift tint (real value is 1/τ)
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -106,20 +111,21 @@ export function step(prev, inp = {}) {
   }
   return { s, ev };
 }
+export const rampK = (dist, R) => (R > 0 && Number.isFinite(dist) ? clamp((APPROACH_K * R - dist) / (RAMP_K * R), 0, 1) : 0);
 // Visual knobs for the shell, all 0..1 except warp: lens strength, tunnel strength, fade (black), flash (white).
 export function visuals(s, inp = {}) {
-  const out = { lens: 0, tunnel: 0, fade: 0, flash: 0, warp: 1, hud: false };
+  // k: 0..1 close-up ramp; warp/fx (tauFx: τ blended toward 1, for music/drone) scale with it so nothing pops in.
+  const out = { lens: 0, tunnel: 0, fade: 0, flash: 0, warp: 1, hud: false, k: 0, tauFx: 1 };
   if (s.phase === 'approach') {
-    const R = s.R || 1;
-    out.lens = clamp((LEAVE_K * R - (inp.dist ?? s.r)) / (0.6 * R), 0, 1);
-    out.warp = timeWarp(s.tau); out.hud = true;
+    const R = s.R || 1, k = rampK(inp.dist ?? s.r, R);
+    out.k = k; out.lens = k; out.warp = 1 + (timeWarp(s.tau) - 1) * k; out.tauFx = 1 - (1 - s.tau) * k; out.hud = k > 0;
   } else if (s.phase === 'horizon') {
     const k = s.t / HORIZON_S;
-    out.lens = 1; out.tunnel = clamp(k * 2.2, 0, 1); out.fade = clamp((k - 0.72) / 0.28, 0, 1); out.warp = MAX_WARP; out.hud = true;
+    out.k = 1; out.tauFx = .02; out.lens = 1; out.tunnel = clamp(k * 2.2, 0, 1); out.fade = clamp((k - 0.72) / 0.28, 0, 1); out.warp = MAX_WARP; out.hud = true;
   } else if (s.phase === 'return') {
     const k = s.t / RETURN_S;
     out.flash = k < 0.35 ? clamp(k / 0.12, 0, 1) : clamp(1 - (k - 0.35) / 0.65, 0, 1);
-    out.lens = k > 0.35 ? 1 : 0; out.hud = true;
+    out.lens = k > 0.35 ? 1 : 0; out.hud = true; out.k = 1;
   }
   return out;
 }

@@ -7,6 +7,7 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import { installPedSignals } from './city-ped-signals-render.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -79,6 +80,19 @@ function build() {
   const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
   let sim = TC.createSim({ streets: base, junctions, cap, seed: 11 });
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
+  let pedSignals = null;
+  if(!Q.has('nopedheads')) try {
+    const lampPosts=window.__props?.lights??[];
+    pedSignals=installPedSignals({scene:grp,graph:sim.G,tier,free:(x,z,r)=>
+      !c.colliders.some(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+r+.35) &&
+      !L.taken.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+r+.8) &&
+      !lampPosts.some(([a,b])=>Math.hypot(x-a,z-b)<.9) &&
+      !window.__estate?.beach?.contains(x,z,r) &&
+      !window.__estate?.inLake?.(x,z,r) && Math.abs(c.groundAt(x,z,3))<.18
+    });
+    for(const p of pedSignals.placements) for(const e of p.ends)c.colliders.push({x:e.x,z:e.z,r:.12,h:2.7});
+  } catch (e) { console.warn('pedestrian signals',e); }
+  TR.pedSignals=pedSignals;
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
   const N = cap, geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
@@ -292,8 +306,14 @@ function build() {
   };
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
+  let lastPedTick=-1;
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
+    const pedTick=Math.floor(tSig*10);
+    if(pedSignals&&pedTick!==lastPedTick){
+      lastPedTick=pedTick;pedSignals.update(tSig);
+      if(pedSignals.root)pedSignals.root.visible=c.C.position.y<86;
+    }
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;
     for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);

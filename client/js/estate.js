@@ -29,7 +29,7 @@ function lakeFrame(nodes, avoid = []) {
   return { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV };
 }
 export function estateLake(nodes, avoid = []) { const f = lakeFrame(nodes, avoid); return (x, z, pad = 0) => f.inside(x, z, f.lakeC, pad); }
-export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null }) {
+export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null, cityGround = null }) {
   const { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV } = lakeFrame(nodes, avoid);
   // The small city-view island is a visual proxy. The playable community is reached
   // only through the separate Estates entry; its footprint is excluded from water.
@@ -201,13 +201,19 @@ float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 vec2 wv(vec2 d,float k,float a,float s,vec2 p){return d*k*a*cos(dot(d,p)*k+t*s);}
 void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/${D.toFixed(1)}, aa=atan(vv,uu); float r=length(vec2(uu,vv))/(1.+.12*sin(3.*aa+1.3)+.07*sin(5.*aa+.4)+.035*sin(9.*aa+2.1)); vec2 p=vW.xz*.08;
-  float w=n(p+vec2(t*.25,t*.18))*.6+n(p*2.3-vec2(t*.4,-t*.3))*.4;
+  // Ground footprint of a screen pixel. At grazing angles the short waves and
+  // pinprick glints cover less than a pixel and otherwise crawl as the camera moves.
+  float pixel=max(length(dFdx(vW.xz)),length(dFdy(vW.xz)));
+  float detail=1.-smoothstep(.35,2.2,pixel);
+  float broad=1.-smoothstep(1.1,5.5,pixel);
+  float w=mix(.5,n(p+vec2(t*.25,t*.18))*.6+n(p*2.3-vec2(t*.4,-t*.3))*.4,broad);
   // surface slope: a few travelling waves (choppier in storms) + ripple rings from casts, bites, splashes and boat wakes + rain
   float ch=1.+storm*1.6+wet*.5; vec2 P=vW.xz, g=vec2(0);
-  g+=wv(normalize(vec2(1.,.35)),.55,.05*ch,1.3,P); g+=wv(normalize(vec2(-.4,1.)),.9,.03*ch,1.9,P); g+=wv(normalize(vec2(.8,-.6)),1.7,.014*ch,2.7,P); g+=wv(normalize(vec2(-.9,-.2)),3.1,.007*ch,3.6,P);
-  g+=(vec2(n(p*3.+t*.5),n(p*3.+vec2(5.2,1.3)-t*.45))-.5)*.08*ch;
-  for(int i=0;i<NR;i++){ vec2 d=P-rp[i].xy; float rr=length(d), age=t-rp[i].z; if(age<0.||age>4.5) continue; float ph=rr-age*3.2; float env=exp(-ph*ph*.8)*exp(-age*.75)*rp[i].w; g+=d/max(rr,.05)*sin(ph*5.)*env*.9; }
-  if(wet>.02){ vec2 gg=P*.45, ci=floor(gg), cf=fract(gg)-.5-(vec2(h(ci+3.1),h(ci+7.7))-.5)*.5; float ph=fract(t*1.1+h(ci)), d=length(cf); g+=cf/max(d,.01)*sin((d-ph*.45)*45.)*exp(-ph*4.)*(1.-smoothstep(0.,.12,abs(d-ph*.45)))*wet*.5; }
+  g+=(wv(normalize(vec2(1.,.35)),.55,.05*ch,1.3,P)+wv(normalize(vec2(-.4,1.)),.9,.03*ch,1.9,P))*broad;
+  g+=(wv(normalize(vec2(.8,-.6)),1.7,.014*ch,2.7,P)+wv(normalize(vec2(-.9,-.2)),3.1,.007*ch,3.6,P))*detail;
+  g+=(vec2(n(p*3.+t*.5),n(p*3.+vec2(5.2,1.3)-t*.45))-.5)*.08*ch*detail;
+  for(int i=0;i<NR;i++){ vec2 d=P-rp[i].xy; float rr=length(d), age=t-rp[i].z; if(age<0.||age>4.5) continue; float ph=rr-age*3.2; float env=exp(-ph*ph*.8)*exp(-age*.75)*rp[i].w; g+=d/max(rr,.05)*sin(ph*5.)*env*.9*detail; }
+  if(wet>.02){ vec2 gg=P*.45, ci=floor(gg), cf=fract(gg)-.5-(vec2(h(ci+3.1),h(ci+7.7))-.5)*.5; float ph=fract(t*1.1+h(ci)), d=length(cf); g+=cf/max(d,.01)*sin((d-ph*.45)*45.)*exp(-ph*4.)*(1.-smoothstep(0.,.12,abs(d-ph*.45)))*wet*.5*detail; }
   vec3 N=normalize(vec3(-g.x,1.,-g.y)), V=normalize(vW-cameraPosition), R=reflect(V,N); R.y=abs(R.y)+.02;
   float fr=.03+.97*pow(1.-max(dot(-V,N),0.),5.);
   vec3 deep=mix(vec3(.04,.2,.36),vec3(.1,.4,.6),day), col=(deep+vec3(.04,.12,.16)*w)*mix(.42,.72,day);
@@ -224,9 +230,13 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
     float m=(1.-smoothstep(rad*.3,rad,dd))*smoothstep(-1.,4.,y)*(1.-smoothstep(hh*.7,hh,y))/(1.+s*.004); refl+=tcl[i]*m*(.75+.25*sin(y*.9+t*1.5+float(i)))*1.7*(1.-day*.55); }
 #endif
   refl=min(refl,vec3(.95));
-  col=mix(col,refl,clamp(fr*1.2+.12,0.,.9))+lights*.6*(1.-day*.7)*(1.-fr*.5);
-  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25;col=min(col,vec3(1.1));
-  col=mix(col,vec3(.12,.45,.55),smoothstep(.92,1.,r)*.5); gl_FragColor=vec4(col,1.);
+  col=mix(col,refl,clamp(fr*1.2+.12,0.,.9))+lights*.6*(1.-day*.7)*(1.-fr*.5)*broad;
+  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25*detail;col=min(col,vec3(1.1));
+  col=mix(col,vec3(.12,.45,.55),smoothstep(.92,1.,r)*.5);
+  // Keep the surf tint on the water itself rather than depth-testing a second
+  // surface a few centimeters higher. Fade the narrow lip before it aliases.
+  col=mix(col,vec3(.27,.39,.39),smoothstep(.982,.998,r)*.22*broad);
+  gl_FragColor=vec4(col,1.);
 #include <fog_fragment>
  gl_FragColor.rgb=mix(gl_FragColor.rgb,col,.9);
 }` });
@@ -239,11 +249,25 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   window.__lakeFish = FS; window.__water = water;
   const NS = low ? 64 : 120, ring = (k, sc = 1) => { const pts = []; for (let i = 0; i < NS; i++) { const a = i / NS * Math.PI * 2, rr = rho(a) * sc; pts.push(new THREE.Vector2(Math.cos(a) * Wd * rr + Math.sign(Math.cos(a)) * k, Math.sin(a) * D * rr + Math.sign(Math.sin(a)) * k)); } return pts; };
   const toWorld = g => { const P = g.attributes.position; for (let i = 0; i < P.count; i++) { const u = P.getX(i), v = P.getY(i); P.setXYZ(i, lakeC.x + side.x * u + dir.x * v, 0, lakeC.z + side.z * u + dir.z * v); } g.computeBoundingSphere(); return g; };
-  const lakeShape = new THREE.Shape(ring(0)), shoreShape = new THREE.Shape(ring(11)), edgeShape = new THREE.Shape(ring(1.2)); edgeShape.holes.push(new THREE.Path(ring(-0.6)));
+  const lakeShape = new THREE.Shape(ring(0)), shoreShape = new THREE.Shape(ring(11));
+  if (cityGround) {
+    // The city's depth-biased pavement must not extend under the lake/island:
+    // at distance that nearly flat sheet can draw over the grass and shore.
+    const {radius, segments}=cityGround.geometry.parameters;
+    const circle=Array.from({length:segments},(_,i)=>{
+      const a=i/segments*Math.PI*2;return new THREE.Vector2(Math.cos(a)*radius,Math.sin(a)*radius);
+    });
+    const pavement=new THREE.Shape(circle);
+    pavement.holes.push(new THREE.Path(ring(0,.985).map(({x:u,y:v})=>
+      new THREE.Vector2(lakeC.x+side.x*u+dir.x*v,-(lakeC.z+side.z*u+dir.z*v)))));
+    cityGround.geometry.dispose();
+    cityGround.geometry=new THREE.ShapeGeometry(pavement);
+  }
   const islandHole=[];for(let i=0;i<96;i++){const a=-i/96*Math.PI*2;islandHole.push(new THREE.Vector2(Math.cos(a)*cityIsland.islandRadiusX,Math.sin(a)*cityIsland.islandRadiusZ));}
   lakeShape.holes.push(new THREE.Path(islandHole));
-  const lake = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(lakeShape)), water); lake.position.y = 0.22; lake.renderOrder = 2; G.add(lake);
-  const shore = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(shoreShape)), new THREE.MeshBasicMaterial({ color: 0xc8b68d, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false })); shore.position.y = 0.18; shore.renderOrder = 1; G.add(shore);
+  shoreShape.holes.push(new THREE.Path(islandHole));
+  const lake = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(lakeShape)), water); lake.name='estates-city-lake-water'; lake.position.y = 0.22; lake.renderOrder = 2; G.add(lake);
+  const shore = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(shoreShape)), new THREE.MeshBasicMaterial({ color: 0xc8b68d, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false })); shore.name='estates-city-lake-sand'; shore.position.y = 0.18; shore.renderOrder = 1; G.add(shore);
   // Thin sand transition outside the water boundary, without changing swimming/fishing geometry.
   // Graded concentric beach shelves: water-adjacent wet sand transitions into dry sand,
   // then muted ground. Geometry is decorative; the authoritative water boundary stays unchanged.
@@ -258,15 +282,19 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
     const band=new THREE.Mesh(toWorld(new THREE.ShapeGeometry(bandShape)),new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
     band.position.y=y;band.renderOrder=1;G.add(band);
   }
-  // A subdued translucent surf lip replaces the previously bright hard outline.
-  const edge = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(edgeShape)), new THREE.MeshBasicMaterial({ color: 0xc6d9ce, transparent: true, opacity: 0.28, fog: false, side: THREE.DoubleSide })); edge.position.y = 0.26; G.add(edge);
   lake.material.side = THREE.DoubleSide;
   // A compact neighborhood silhouette makes the gateway visible from the city.
-  const proxy=new THREE.Group();proxy.position.copy(lakeC);proxy.rotation.y=yaw;G.add(proxy);
-  const islandGround=new THREE.Mesh(new THREE.CircleGeometry(1,96),new THREE.MeshLambertMaterial({color:0x526d3b}));
-  islandGround.rotation.x=-Math.PI/2;islandGround.scale.set(cityIsland.islandRadiusX,cityIsland.islandRadiusZ,1);islandGround.position.y=.3;proxy.add(islandGround);
+  const proxy=new THREE.Group();proxy.name='estates-city-island-proxy';proxy.position.copy(lakeC);proxy.rotation.y=yaw;G.add(proxy);
+  // Use a closed, opaque shore instead of a paper-thin disk above another
+  // sheet of sand. Its bank overlaps the water cutout slightly at water level,
+  // so a shallow camera cannot see the city ground through the join.
+  const grass=new THREE.MeshLambertMaterial({color:0x526d3b,emissive:0x18221a});
+  const bank=new THREE.MeshLambertMaterial({color:0x807153,emissive:0x18140f});
+  const islandGround=new THREE.Mesh(new THREE.CylinderGeometry(.96,1.015,.66,96),[bank,grass,bank]);
+  islandGround.name='estates-city-island-bank';
+  islandGround.scale.set(cityIsland.islandRadiusX,1,cityIsland.islandRadiusZ);islandGround.position.y=.44;proxy.add(islandGround);
   const proxyWall=new THREE.MeshLambertMaterial({color:0xb4ad98}),proxyRoof=new THREE.MeshLambertMaterial({color:0x50423a});
-  const neighborhood=new THREE.Group();neighborhood.scale.set(2,1.5,1.8);proxy.add(neighborhood);
+  const neighborhood=new THREE.Group();neighborhood.scale.set(2,1.5,1.8);neighborhood.position.y=.33;proxy.add(neighborhood);
   for(const [x,z,w,h,d] of [[-20,-3,9,5,7],[0,4,11,7,8],[19,-2,9,5,7],[-8,-10,6,4,5],[12,10,6,4,5]]){
     const house=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),proxyWall);house.position.set(x,h/2+.3,z);neighborhood.add(house);
     const roof=new THREE.Mesh(new THREE.ConeGeometry(Math.max(w,d)*.7,2.1,4),proxyRoof);roof.rotation.y=Math.PI/4;roof.position.set(x,h+1.3,z);neighborhood.add(roof);
@@ -282,7 +310,7 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   const beam=new THREE.Mesh(new THREE.BoxGeometry(9.7,.65,.8),lightMat);beam.position.y=6;gateway.add(beam);
   const signCanvas=document.createElement('canvas');signCanvas.width=1024;signCanvas.height=256;const sx=signCanvas.getContext('2d');
   sx.fillStyle='#101b24';sx.fillRect(0,0,1024,256);sx.textAlign='center';sx.fillStyle='#ffe0a2';sx.font='900 76px system-ui,sans-serif';sx.fillText('ESTATES ISLAND',512,105);sx.font='700 48px system-ui,sans-serif';sx.fillText('ENTER HERE',512,185);
-  const gateSign=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),side:THREE.DoubleSide,toneMapped:false}));gateSign.position.set(0,8,0);gateway.add(gateSign);
+  const gateSign=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),toneMapped:false}));gateSign.name='estates-city-entry-sign';gateSign.position.set(0,8,0);gateSign.rotation.y=Math.PI;gateway.add(gateSign);
   const gateHit=new THREE.Mesh(new THREE.BoxGeometry(12,8,2),new THREE.MeshBasicMaterial({visible:false}));gateHit.position.set(0,4,0);gateHit.userData={kind:'estate',label:'Enter Estates Island'};gateway.add(gateHit);pick.push(gateHit);
   const proxyBridge=new THREE.Mesh(new THREE.BoxGeometry(8,.5,bridgeLength),postMat);proxyBridge.position.set(0,.55,0);gateway.add(proxyBridge);
   const railMat=new THREE.MeshStandardMaterial({color:0x83969b,metalness:.65,roughness:.35});

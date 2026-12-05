@@ -1,0 +1,20 @@
+{
+  "name": "ithren-dawnmere-vale-mobile",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "description": "Capacitor wrapper (Android + iOS) for Ithren: Dawnmere Vale. The web game is copied into www/ by ../build.mjs --mobile.",
+  "scripts": {
+    "sync": "node ../build.mjs --out ../dist --mobile && npx cap sync",
+    "android:debug": "npm run sync && cd android && ./gradlew assembleDebug",
+    "android:bundle": "npm run sync && cd android && ./gradlew bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/app": "^7.0.1",
+    "@capacitor/core": "^7.4.0",
+    "@capacitor/ios": "^7.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.0"
+  }
+}

@@ -44,8 +44,8 @@ export function districtGraph(report, focus=ALL){
   const columns=Math.max(4,Math.ceil(Math.sqrt(blocks.length)));
   blocks.forEach((n,i)=>{
     const col=i%columns,row=Math.floor(i/columns), rows=Math.ceil(blocks.length/columns);
-    n.x=(col-(columns-1)/2)*12+(col%2?0.8:-0.8);
-    n.z=(row-(rows-1)/2)*12+(row%2?0.8:-0.8);
+    n.x=(col-Math.floor(columns/2))*16+8;
+    n.z=(row-Math.floor(rows/2))*16+8;
   });
   return {nodes:blocks,edges:traffic};
 }

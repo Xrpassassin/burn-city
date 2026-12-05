@@ -58,7 +58,7 @@ alone never determine token identity.
 Wallet City uses the production renderer and composer with a separate client-local scene
 lease. The public city simulation loop is paused while that lease is active, so private
 wallet positions/routes are never added to the public scene or sent to multiplayer.
-It reuses the main city's credited sci-fi building templates, postprocessing, walker and
+It reuses the main city's credited sci-fi building templates, road surface shader, postprocessing, walker and
 movement helpers. On exit, logout or identity change it restores the public render pass,
 resets inputs, and discards the loaded private geometry. Wallet City only mounts when
 the main city is ready and no conflicting interior, boat, Estates or Wilds mode owns it.

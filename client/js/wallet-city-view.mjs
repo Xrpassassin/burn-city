@@ -52,13 +52,25 @@ function makeView(holder,onSelect,city){
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(210,210),new THREE.MeshStandardMaterial({color:0x1a2335,roughness:1}));
   ground.rotation.x=-Math.PI/2;ground.position.y=-.035;scene.add(ground);
   const streets=new THREE.Group();scene.add(streets);
-  const asphalt=material(0x242e3e,0x000000), stripe=new THREE.MeshBasicMaterial({color:0x8097ae,transparent:true,opacity:.57});
-  for(let x=-90;x<=90;x+=12)for(const cross of [false,true]){
-    const road=new THREE.Mesh(new THREE.BoxGeometry(3.4,.018,180),asphalt);
-    const mark=new THREE.Mesh(new THREE.BoxGeometry(.055,.019,180),stripe);
-    road.position.set(cross?0:x,.012,cross?x:0);mark.position.copy(road.position);mark.position.y+=.015;
-    if(cross){road.rotation.y=Math.PI/2;mark.rotation.y=Math.PI/2;}streets.add(road,mark);
+  const sharedRoad=city.streetMaterial?.clone?.();
+  const asphalt=sharedRoad||material(0x242e3e,0x000000);
+  const stripe=sharedRoad?null:new THREE.MeshBasicMaterial({color:0x8097ae,transparent:true,opacity:.57});
+  const roadLayout=new THREE.BufferGeometry();
+  const roadX=[],roadUV=[],roadJ=[],index=[];
+  // Coordinates are metres across/along, exactly as in BURN City's road surface shader.
+  for(let x=-96;x<=96;x+=16)for(const cross of [false,true]){
+    const k=roadX.length/3;
+    for(const [a,b] of [[4.8,0],[-4.8,0],[4.8,180],[-4.8,180]]){
+      roadX.push(cross?b-90:x+a,cross?.09:.08,cross?x+a:b-90);
+      roadUV.push(a,b);roadJ.push(99,99,0,0);
+    }
+    if(cross)index.push(k,k+1,k+2,k+1,k+3,k+2);else index.push(k,k+2,k+1,k+1,k+2,k+3);
+    if(stripe){const mark=new THREE.Mesh(new THREE.BoxGeometry(.055,.019,180),stripe);
+      mark.position.set(cross?0:x,.11,cross?x:0);if(cross)mark.rotation.y=Math.PI/2;streets.add(mark);}
   }
+  roadLayout.setAttribute('position',new THREE.Float32BufferAttribute(roadX,3));roadLayout.setAttribute('uv',new THREE.Float32BufferAttribute(roadUV,2));
+  roadLayout.setAttribute('aj',new THREE.Float32BufferAttribute(roadJ,4));roadLayout.setIndex(index);roadLayout.computeVertexNormals();
+  streets.add(new THREE.Mesh(roadLayout,asphalt));
   const labels=el('div',null,'wc-tags');labels.setAttribute('aria-hidden','true');holder.append(labels);
   let group, display=[], pickable=[],beams=[], pointer=null, radius=50, disposed=false, onFoot=false, buildings=[], walk=new Set();
   const avatar=buildPlayerWalker({lite:!!city.MOBILE});avatar.visible=false;scene.add(avatar);
@@ -79,7 +91,7 @@ function makeView(holder,onSelect,city){
   }
   function street(){
     onFoot=true;avatar.visible=true;controls.enablePan=false;
-    const near=buildings.find(o=>o.x>0&&o.z>0);feet.set(near?near.x-6:0,0,near?near.z+6:0);avatar.position.copy(feet);
+    const near=buildings.find(o=>o.x>0&&o.z>0);feet.set(near?near.x-8:0,0,near?near.z+8:0);avatar.position.copy(feet);
     controls.minDistance=3;controls.maxPolarAngle=Math.PI*.485;
     controls.target.copy(feet).add(new THREE.Vector3(0,1.65,0));
     camera.position.copy(feet).add(new THREE.Vector3(2,2.8,5.8));controls.update();
@@ -163,6 +175,7 @@ function makeView(holder,onSelect,city){
   },{signal:events.signal});
   addEventListener('blur',()=>walk.clear(),{signal:events.signal});
   const draw=(dt,t)=>{
+    if(sharedRoad?.uniforms?.t)sharedRoad.uniforms.t.value=t;
     walking(dt,t);controls.update();camera.updateMatrixWorld();
     for(const b of beams)b.marker.position.copy(b.curve.getPoint((t*.18+b.phase)%1));
     const rect=screen.getBoundingClientRect(),box=holder.getBoundingClientRect();

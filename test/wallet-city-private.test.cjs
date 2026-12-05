@@ -1,0 +1,55 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const {mkdtempSync,rmSync,mkdirSync,writeFileSync}=require('node:fs');
+const os=require('node:os'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
+const {createWalletCity}=require('../server/wallet-city');
+const A='rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',B='rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv',C='rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY';
+const secret=crypto.randomBytes(32);
+const sample={markets:{TEST:{leaders:[{key:A,label:'fixture marker',net:14}]}},edges:[]};
+const mac=value=>crypto.createHmac('sha256',secret).update(value).digest('base64url');
+function issue(acct,expiry=Date.now()+60000){const p=Buffer.from(JSON.stringify({acct,exp:expiry})).toString('base64url');return p+'.'+mac(p);}
+function verify(token){const [p,sig]=token.split('.');if(sig!==mac(p))return null;const obj=JSON.parse(Buffer.from(p,'base64url'));return obj.exp>Date.now()?obj:null;}
+test('private Wallet City routes allow exactly two verified sessions and never cache',async t=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),'bc-wallet-city-'));
+  const env={WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B,WALLET_CITY_REPORT_B64:Buffer.from(JSON.stringify(sample)).toString('base64')};
+  const handle=createWalletCity({env,dir,verifyToken:verify});
+  const server=http.createServer((req,res)=>{
+    const url=new URL(req.url,'http://test');
+    const json=(status,body)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(body));};
+    if(!handle(req,res,url,(_,s,b)=>json(s,b)))json(404,{error:'not_found'});
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.close();rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const hit=(sub,auth,opts)=>fetch(base+'/api/wallet-city/'+sub,{headers:auth?{authorization:'Bearer '+auth}:{},...opts});
+  for (const route of ['access','report']) {
+    for (const auth of [undefined,issue(C),issue(A,0),'garbage']) {
+      const r=await hit(route,auth); assert.equal(r.status,404); assert.deepEqual(await r.json(),{error:'not_found'});
+    }
+    assert.equal((await hit(route+'?acct='+A,issue(C))).status,404);
+    assert.equal((await hit(route,issue(A),{method:'POST'})).status,404);
+  }
+  for(const addr of [A,B]){
+    const report=await hit('report',issue(addr));assert.equal(report.status,200);
+    assert.match(report.headers.get('cache-control'),/no-store/);assert.deepEqual(await report.json(),sample);
+    const access=await hit('access',issue(addr));assert.deepEqual(await access.json(),{allowed:true});
+  }
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;assert.equal((await hit('access',issue(A))).status,404);
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B+','+C;assert.equal((await hit('report',issue(A))).status,404);
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B;
+  env.WALLET_CITY_REPORT_B64='not valid !';assert.equal((await hit('report',issue(A))).status,404);
+  delete env.WALLET_CITY_REPORT_B64;assert.equal((await hit('access',issue(A))).status,404);
+  mkdirSync(path.join(dir,'private'));writeFileSync(path.join(dir,'private','wallet-city.json'),JSON.stringify(sample));
+  assert.deepEqual(await (await hit('report',issue(B))).json(),sample);
+});
+test('layout joins shared addresses without merging by label and keeps link types precise',async()=>{
+  const {districtGraph,receiptUrl}=await import('../client/js/wallet-city-core.mjs');
+  const data={markets:{FIRST:{leaders:[{key:A,label:'same label',net:10}]},SECOND:{leaders:[{key:A,label:'same label',net:20},{key:B,label:'same label',net:3}]}},edges:[{market:'FIRST',source:A,destination:B,kind:'Activation',xrp:1,receipt:'javascript:alert(1)'},{market:'SECOND',source:B,destination:A,kind:'Proceeds traced',xrp:12,minimum_from_sale_xrp:9}]};
+  const all=districtGraph(data);assert.equal(all.nodes.length,4);assert.equal(all.nodes.find(n=>n.key===A).weight,20);
+  assert.equal(all.edges.find(e=>e.kind==='activation').receipt,'');assert.equal(all.edges.find(e=>e.kind==='proceeds').bound,9);
+  assert.equal(districtGraph(data,'FIRST').edges.some(e=>e.kind==='proceeds'),false);
+  assert.equal(receiptUrl('https://xrpscan.com.evil/tx/'+'A'.repeat(64)),'');
+  assert.equal(receiptUrl('https://xrpscan.com/tx/'+'A'.repeat(64)),'https://xrpscan.com/tx/'+'A'.repeat(64));
+});

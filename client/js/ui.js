@@ -1,3 +1,4 @@
+import { installWalletCityEntry } from './wallet-city-entry.mjs';
 // Burn City UI v7: groups the toolbar, overflow menu, status row, gear column, and body state classes the CSS layout keys off.
 // Only moves existing elements (handlers and ids stay intact), so other modules keep working.
 const $ = id => document.getElementById(id);
@@ -57,6 +58,7 @@ if (btns) {
     if (open && focus) focusEntry(last);
     if (!open && restore && wasOpen) moreBtn.focus();
   };
+  installWalletCityEntry({menu:more,opener:moreBtn,closeMenu:()=>setOpen(false)});
   moreBtn.onclick = e => {
     e.stopPropagation();
     setOpen(!more.classList.contains('open'), { focus: e.detail === 0 });

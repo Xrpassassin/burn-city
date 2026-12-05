@@ -103,6 +103,7 @@ function limited(ip) { const n = Date.now(), h = hits.get(ip) || []; const r = h
 // (the only iframes are external YouTube / Aegis embeds inside our pages), so framing is denied outright.
 const STATIC_SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
+const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const inClient = f => f === CLIENT_DIR || f.startsWith(CLIENT_DIR + path.sep);   // base + separator: a sibling like ../clientX never matches
 function serveStatic(req, res, url) {   // static site files: served before the API rate limits (a page load pulls ~100 modules)
@@ -136,6 +137,7 @@ const server = http.createServer(async (req, res) => {
   if (serveStatic(req, res, url)) return;
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
+    if (walletCity(req, res, url, json)) return;
     if (url.pathname === '/api/history') { if (gate('hist:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
       const u = Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, '')), a = String(url.searchParams.get('acct') || u?.acct || '');
       return json(res, 200, { ...require('./history').forAcct(a, { before: url.searchParams.get('before'), limit: +url.searchParams.get('limit') || 25 }), mine: !!u && u.acct === a }); }

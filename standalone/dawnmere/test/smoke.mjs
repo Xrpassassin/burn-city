@@ -79,6 +79,17 @@ try {
     result.fight = r; if (r.err || !(r.hp < r.hp0)) throw new Error('fight ' + JSON.stringify(r));
     await shot('04-fight');
   });
+  await step('hotbar: Cleave (5) + Second Wind (6) with cooldowns', async () => {
+    await wait(() => document.querySelector('#ab_cleave') && window.__ruinG.player.state === 'move', 20000);
+    await G(() => { const g = window.__ruinG; g.player.st = g.stats.st; });   // the fight drained stamina; Cleave costs a heavy swing and a quarter
+    await page.keyboard.press('5');
+    await wait(() => window.__ruinG.abCd && window.__ruinG.abCd.cleave > 0, 10000).catch(async e => { throw new Error('cleave did not fire ' + JSON.stringify(await G(() => { const g = window.__ruinG; return { st: g.player.st, state: g.player.state, kind: g.stats.kind, modal: g.modal, mode: g.mode, cd: g.abCd }; }))); });
+    await G(() => { window.__ruinG.player.st = 5; });
+    await page.keyboard.press('6');
+    await wait(() => window.__ruinG.abCd.rally > 0 && window.__ruinG.player.st > 30, 10000);
+    result.hotbar = await G(() => ({ cleave: +window.__ruinG.abCd.cleave.toFixed(1), rally: +window.__ruinG.abCd.rally.toFixed(1), sweep: getComputedStyle(document.querySelector('#ab_rally .cd')).getPropertyValue('--p') }));
+    await shot('04b-hotbar');
+  });
   await step('save', async () => {
     await G(() => window.__ruinG.persist());
     const s = await G(() => { const v = JSON.parse(localStorage.getItem('dv.slot.1') || 'null'); return v && v.hero && v.hero.name; });

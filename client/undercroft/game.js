@@ -29,6 +29,7 @@ import { loadWildThreats } from './undead.js';
 import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
 import * as Deeds from './deeds.mjs';
+import * as AB from './abilities.mjs';   // hotbar abilities (Cleave, Second Wind); ?abilities=0 = off
 import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
@@ -152,6 +153,7 @@ on(window, 'keydown', e => {
   if (G.modal === 'dlg' && (k === 'escape' || k === 'tab')) { e.preventDefault(); endTalk(); return; }
   if (k === 'tab' || k === 'i' || k === 'j' || k === 'm' || k === 'escape') { e.preventDefault(); if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal && k !== 'escape') { document.exitPointerLock && document.exitPointerLock(); UI.menu(k === 'j' ? 'jrn' : k === 'm' ? 'map' : k === 'i' ? 'inv' : 'char'); } return; }
   if (G.modal) return; inp.keys[k] = true;
+  if (AB.ON) { const ab = AB.keyAbility(k); if (ab) inp.ab = ab; }
   if (k === ' ') { e.preventDefault(); inp.dodge = true; } if (k === '1' || k === 'q') inp.fire = true; if (k === '2' || k === 'r') inp.heal = true; if (k === 'c') inp.spell = true; if (k === 'e' || k === 'f') inp.use = true; if (k === 'h') inp.pot = true; if (k === '4' || k === 'g') inp.potMp = true; if (k === 'x' || k === '3') inp.swap = true;
 });
 on(window, 'keyup', e => { inp.keys[e.key.toLowerCase()] = false; });
@@ -222,25 +224,37 @@ function persist() { if (G.realm === 'world' && G.player && G.save.world) { G.sa
 
 // ------------------------------------------------------------------ player actions
 const kindOf = () => KINDS[G.stats.kind] || KINDS.one;
-function startAttack(heavy) {
+function startAttack(heavy, ab = null) {
   const P = G.player, S = G.stats, K = kindOf(); if (K.ranged && S.kind !== 'thrown') return;
   if (S.kind === 'thrown' && !R.countItem(G.save.hero, S.ammo)) { noAmmo(); return; }
   heavy = heavy && !!K.heavy; const cost = S.wst * (heavy ? 2.4 : 1), winded = P.st < cost; P.st = Math.max(0, P.st - cost); P.stDelay = .9;
   const t = S.kind === 'thrown' ? aimTarget() : softTarget(heavy ? 5 : 4.5); if (t) P.yaw = Math.atan2(t.x - P.x, t.z - P.z); else if (Math.hypot(inp.f, inp.r) > .2 && S.kind !== 'thrown') P.yaw = Math.atan2(...moveDir().slice(0, 2)); else P.yaw = cam.yaw;
   const e = heavy ? K.heavy : K.light[P.combo % K.light.length], [clip, k, hf, endF] = e, sp = k * S.atkSpd;
   const dur = P.actor.play(clip, { once: true, speed: sp, fade: .08, force: true }); P.state = 'attack'; P.t = 0;
-  P.atk = { heavy, dur, hitAt: dur * hf, chainAt: dur * Math.min(.72, hf + .22), end: dur * (endF || .9), done: false, winded, tgt: t }; P.combo = heavy ? 0 : P.combo + 1; P.attacking = true; P.queued = false;
+  P.atk = { heavy, dur, hitAt: dur * hf, chainAt: dur * Math.min(.72, hf + .22), end: dur * (endF || .9), done: false, winded, tgt: t, ab }; P.combo = heavy ? 0 : P.combo + 1; P.attacking = true; P.queued = false;
   sfx(heavy ? 'heavy' : S.kind === 'thrown' ? 'whoosh' : 'swing', null, .9);
 }
+// ---------------------------------------------------------------- hotbar abilities (abilities.mjs): Cleave = a wide heavy swing, Second Wind = stamina + health
+function useAbility(id, canAct) {
+  const P = G.player, S = G.stats, K = kindOf(), A = AB.ABILITIES[id], cd = G.abCd || (G.abCd = AB.createCooldowns()); if (!A || !P || !P.alive || G.mode !== 'play') return false;
+  const why = AB.blocked(cd, id, { canAct, ranged: !!K.ranged || S.kind === 'thrown', heavy: !!K.heavy, st: P.st, stCost: S.wst * 2.4, hp: P.hp, hpMax: S.hp, stMax: S.st });
+  if (why) { if (AB.REASON[why]) UI.msg(`${A.n} ${AB.REASON[why]}.`); if (why !== 'busy') sfx('pedoff'); return false; }
+  AB.start(cd, id); G.abHud && G.abHud.flash(id);
+  if (A.melee) { startAttack(true, id); spark(P.x, 1.1, P.z, 0xffc070, 16); G.shake = Math.max(G.shake, .12); }
+  else if (id === 'rally') { const r = AB.rally(P, S); UI.num({ x: P.x, y: 2.1, z: P.z }, '+' + Math.round(r.hp), 'heal'); spark(P.x, 1.2, P.z, 0x9effa0, 14); sfx('skill'); P.stDelay = 0; }
+  return true;
+}
+G.useAbility = id => useAbility(id, true);
 function resolveSwing() {
   const P = G.player, S = G.stats, a = P.atk; if (S.kind === 'thrown') { shoot(1, a.tgt); return; }
-  const reach = S.reach + (a.heavy ? .35 : 0), arc = { spear: .5, dagger: .85, two: 1.3, staff: 1.15 }[S.kind] || 1.0; let hits = 0;
+  const abm = AB.swingMods(a.ab);   // Cleave: wider arc, longer reach, more damage, hits every foe in the arc
+  const reach = S.reach + (a.heavy ? .35 : 0) + (abm ? abm.reach : 0), arc = abm ? abm.arc : { spear: .5, dagger: .85, two: 1.3, staff: 1.15 }[S.kind] || 1.0; let hits = 0;
   for (const e of G.enemies) { if (!e.alive) continue; const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz) - e.r; if (d > reach) continue; if (Math.abs(angDiff(Math.atan2(dx, dz), P.yaw)) > arc * (a.heavy ? 1.15 : 1) && d > .6) continue;
-    const m = R.meleeDamage(S, a.heavy); let amt = m.amt * (a.winded ? .5 : 1) * (.9 + Math.random() * .2); if (e.state === 'stagger' && !a.heavy) amt *= 1.15; if (S.kind === 'dagger' && (e.state === 'idle' || e.state === 'dormant' || e.state === 'stagger')) amt *= 1.5;   // daggers: bonus on unaware / staggered foes
+    const m = R.meleeDamage(S, a.heavy); let amt = m.amt * (a.winded ? .5 : 1) * (.9 + Math.random() * .2) * (abm ? abm.dmg : 1); if (e.state === 'stagger' && !a.heavy) amt *= 1.15; if (S.kind === 'dagger' && (e.state === 'idle' || e.state === 'dormant' || e.state === 'stagger')) amt *= 1.5;   // daggers: bonus on unaware / staggered foes
     const r = e.takeHit({ amt, kind: a.heavy ? 'heavy' : 'light', crit: m.crit, from: P, kb: (a.heavy ? 1.6 : .9) * S.stagger, poise: S.stagger }); if (!r) continue; hits++;
     UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : m.crit ? 'crit' : ''); UI.hitMarker(m.crit); sfx(r.blocked ? 'block' : m.crit ? 'crit' : 'hit', e);
     spark(e.x, (e.k === 'boss' ? 2.6 : 1.3) + e.y, e.z, r.blocked ? 0x9fd0ff : 0xffd0a0, a.heavy ? 14 : 8); if (!r.blocked && e.st.undead) chips(e.x, (e.k === 'boss' ? 2.2 : 1.2) + e.y, e.z, a.heavy || m.crit ? 7 : 4, e.y || 0);
-    if (r.staggered) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.8 : 2.3) + e.y, z: e.z }, 'Staggered!', 'crit'); spark(e.x, 1.6 + e.y, e.z, 0xffe08a, 10); G.stagHit = true; } if (m.crit) G.critHit = true; if (S.kind === 'spear' && !a.heavy) break; }
+    if (r.staggered) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.8 : 2.3) + e.y, z: e.z }, 'Staggered!', 'crit'); spark(e.x, 1.6 + e.y, e.z, 0xffe08a, 10); G.stagHit = true; } if (m.crit) G.critHit = true; if (S.kind === 'spear' && !a.heavy && !abm) break; }
   if (hits) { G.hitstop = G.stagHit ? .15 : a.heavy ? .11 : G.critHit ? .09 : .06; G.stagHit = G.critHit = false; G.shake = Math.max(G.shake, a.heavy ? .22 : .1); skill(S.wsk, .8 + (a.heavy ? .5 : 0) + (hits - 1) * .3); }
 }
 // ---------------------------------------------------------------- ranged: aim (hold) -> draw -> release -> arrow / bolt / knife with gravity
@@ -736,6 +750,7 @@ function updatePlayer(dt) {
   else if (inp.light && canAct) startAttack(false);
   else if (inp.light && P.state === 'attack') P.queued = true;
   else if (inp.fire && canAct) { setSpell('firebolt'); castFire(); } else if (inp.heal && canAct) { setSpell('heal'); castHeal(); } else if (inp.spell && canAct) { if (G.spellId === 'heal') castHeal(); else castFire(); }
+  if (AB.ON) { AB.tick(G.abCd || (G.abCd = AB.createCooldowns()), dt); if (inp.ab) { useAbility(inp.ab, canAct); inp.ab = null; } }
   if (inp.pot) drink('potion_hp'); if (inp.potMp) drink('potion_mp');
   if (inp.use && P.state === 'move') { const it = nearestInteract(); if (it) interact(it); }
   inp.dodge = inp.light = inp.fire = inp.heal = inp.spell = inp.pot = inp.potMp = inp.use = inp.swap = false; P.cdShot = Math.max(0, (P.cdShot || 0) - dt);
@@ -860,6 +875,7 @@ function updateHud(dt) {
   // target bar: boss when awake, otherwise the enemy under the crosshair / last hit
   const wb = G.worldBoss && G.worldBoss.alive && G.worldBoss.aggro ? G.worldBoss : null;   // Dawnmere 2 world boss gets the big bar too
   let tg = G.boss && G.boss.alive ? G.boss : wb || softTarget(14, .35, true); if (tg && tg.alive && (tg.aggro || tg === G.boss)) UI.target({ name: tg.st.n + (tg.st.lvl ? ' · Lv ' + tg.st.lvl : ''), f: tg.hp / tg.max, boss: tg === G.boss || tg === wb }); else UI.target(null);
+  if (AB.ON && G.abCd) { if (!G.abHud) G.abHud = AB.mountHotbar(document, id => { inp.ab = id; }); G.abHud && G.abHud.update(G.abCd); }
   UI.cooldowns(P.cdFire / R.SPELLS.firebolt.cd, P.cdHeal / R.SPELLS.heal.cd, R.countItem(H, 'potion_hp'), R.countItem(H, 'potion_mp'), G.spellId === 'heal' ? P.cdHeal / R.SPELLS.heal.cd : P.cdFire / R.SPELLS.firebolt.cd);
   const it = P.alive && !G.modal ? nearestInteract() : null; UI.prompt(it); G.curInteract = it;
   // weapon chip + ranged reticle (locks onto the auto-aim target)

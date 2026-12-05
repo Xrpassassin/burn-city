@@ -3,6 +3,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), { WebS
 const Retain = require('./retain'), Fish = require('./fish'), LB = require('./leaderboard'), Ranked = require('./ranked'), { items } = require('./shop');
 const Nft = require('./nft'), Social = require('./social'), C = require('./config'), Pay = require('./payments'), { Room } = require('./game'), S = require('./store'), City = require('./city'), Eco = require('./eco');
 
+const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
 const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet');
 const { inspectEstateTokenLines } = require('./estate-token-lines');
 const { preparePlxTrustlineRequest } = require('./estate-plx-xaman');
@@ -103,7 +104,6 @@ function limited(ip) { const n = Date.now(), h = hits.get(ip) || []; const r = h
 // (the only iframes are external YouTube / Aegis embeds inside our pages), so framing is denied outright.
 const STATIC_SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
-const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
 const inClient = f => f === CLIENT_DIR || f.startsWith(CLIENT_DIR + path.sep);   // base + separator: a sibling like ../clientX never matches
 function serveStatic(req, res, url) {   // static site files: served before the API rate limits (a page load pulls ~100 modules)

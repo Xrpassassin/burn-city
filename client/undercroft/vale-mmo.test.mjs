@@ -116,10 +116,10 @@ assert.equal(MQ.pick(s, 'hale', 'brood', 'accept').started, false, 'only the giv
 // contracts feed the Ledger of Deeds and the saved state survives validate()
 D.tally(s, 'contract'); assert.equal(D.contractsLeft(s), D.CONTRACTS.length - 1);
 const mem = new Map(), store = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
-s.vale2.boss = now; R.store(store, s); const back = R.load(store); assert.deepEqual(back.vale2, { q: { redcaps: { s: 'done', n: 6 }, brood: { s: 'active', n: 0 } }, boss: now });
+s.vale2.boss = now; R.store(store, s); const back = R.load(store); assert.deepEqual(back.vale2, { q: { redcaps: { s: 'done', n: 6 }, brood: { s: 'active', n: 0 } }, boss: now, st: {}, rel: {}, fl: {}, tr: [] }, 'story fields start empty');
 mem.set(R.SAVE_KEY, JSON.stringify({ v: 1, hero: null })); assert.equal(R.load(store).vale2, undefined, 'older saves have no block');
 mem.set(R.SAVE_KEY, JSON.stringify({ v: 1, hero: null, vale2: { q: { '<x>': { s: 'done' }, ok: { s: 'weird' }, brood: { s: 'ready', n: 1e9 } }, boss: 'soon' } }));
-assert.deepEqual(R.load(store).vale2, { q: { brood: { s: 'ready', n: 99 } } }, 'malformed entries dropped');
+assert.deepEqual(R.load(store).vale2, { q: { brood: { s: 'ready', n: 99 } }, st: {}, rel: {}, fl: {}, tr: [] }, 'malformed entries dropped');
 
 // ---------- deeds: brigands are foes, wolves beasts, the dead undead; new landmarks count
 assert.equal(D.killMetric(R.ENEMY.brigand.undead, R.ENEMY.brigand.foe), 'foe'); assert.equal(D.killMetric(R.ENEMY.alpha.undead, R.ENEMY.alpha.foe), 'beast'); assert.equal(D.killMetric(1, 0), 'undead');

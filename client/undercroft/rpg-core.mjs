@@ -133,6 +133,13 @@ export const ITEMS = {
   bone_dust: { n: 'Bone Dust', t: 'misc', val: 3, r: 0, stack: 1 },
   lumen_shard: { n: 'Lumen Shard', t: 'misc', val: 15, r: 1, stack: 1 },
   heartstone: { n: 'The Heartstone', t: 'quest', val: 0, r: 3, d: 'The last lit lumen of Vael Ithren. Warden Ossia wants it back.' },
+  // Fernhollow story (vale-story.mjs) quest items
+  torn_writ: { n: 'Torn Writ', t: 'quest', val: 0, r: 1, d: 'A drover\u2019s pass, torn, sealed in green wax pressed with a thorn.' },
+  thorn_letter: { n: 'Thorn-Sealed Letter', t: 'quest', val: 0, r: 1, stack: 1, d: 'Red ink, green wax. Whoever wrote it pays the Redcaps.' },
+  grimjaw_ledger: { n: 'Grimjaw\u2019s Ledger', t: 'quest', val: 0, r: 2, d: 'Tallies of stolen goods, and a column headed simply: \u201cfor the Mother\u201d.' },
+  hale_letter: { n: 'Warden Hale\u2019s Letter', t: 'quest', val: 0, r: 1, d: 'Sealed with the Crossing\u2019s acorn. For Captain Varn\u2019s eyes.' },
+  thornsilk: { n: 'Thornsilk Gland', t: 'quest', val: 0, r: 1, stack: 1, d: 'Green, warm, and faintly ticking. Greywatch\u2019s alchemist wants them.' },
+  maudry_ring: { n: 'Fenwick Wedding Ring', t: 'quest', val: 0, r: 2, d: 'Plain gold, worn thin. Inside: \u201cM & J, at the mill\u201d.' },
 };
 
 // ------------------------------------------------------------------ quests
@@ -168,7 +175,7 @@ export function validate(raw) {
   // Ledger of Deeds counters (deeds.mjs): per-day / per-week, dropped when malformed; older saves simply have none
   if (raw.deeds && typeof raw.deeds === 'object') s.deeds = cleanDeeds(raw.deeds);
   // Dawnmere 2 (vale-mmo): Crossing/Greywatch quests + the world boss timer; older saves simply have none
-  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);
+  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);   // also the Fernhollow story block (st/rel/fl/tr, vale-story.mjs)
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };

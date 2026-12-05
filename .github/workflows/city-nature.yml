@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - client/js/city-nature-*
+      - client/js/city-ped-signals-*
+      - client/js/street-tree-geometry.mjs
+      - client/js/streetprops.js
+      - client/js/traffic.mjs
       - client/js/app.js
       - .github/workflows/city-nature.yml
 jobs:
@@ -14,3 +18,5 @@ jobs:
         with:
           node-version: '22'
       - run: node client/js/city-nature-plan.test.mjs
+      - run: node client/js/city-ped-signals.test.mjs
+      - run: node client/js/street-tree-geometry.test.mjs

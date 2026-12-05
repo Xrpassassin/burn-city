@@ -371,7 +371,8 @@ G.onEnemyDeath = e => {
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
   { const items = []; if (e.st.undead && Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
     let gold = 0; if (G.realm === 'world') { const ring = e.ring != null ? e.ring : VL.ringAt(e.x, e.z), L = VL.rollLoot({ ring, ITEMS: R.ITEMS, bonus: e.elite ? (e.elite.named ? .45 : .25) : 0, gear: e.elite ? 1 : .12 }); if (e.elite || Math.random() < .55) { gold = L.gold; items.push(...L.items); } if (e.camp) G.onCampKill && G.onCampKill(e); }
-    if (items.length || gold) { if (e.k === 'boss') { for (const [id, q] of items) R.addItem(H, id, q); } else { spawnDrop(e, items, gold); const best = items.find(([id]) => ['weapon', 'shield'].includes(R.ITEMS[id].t)); UI.msg(`${e.st.n} dropped ${best ? R.ITEMS[best[0]].n : 'something'}.`, best ? 'g' : ''); } } }
+    R.rollItems(items, { ring: G.realm === 'world' ? (e.ring != null ? e.ring : VL.ringAt(e.x, e.z)) : 1, bonus: e.elite ? (e.elite.named ? .3 : .15) : 0 });   // loot depth: gear tiers + affixes (loot.mjs)
+    if (items.length || gold) { if (e.k === 'boss') { for (const [id, q, ex] of items) R.addItem(H, id, q, ex); } else { spawnDrop(e, items, gold); const best = items.find(([id]) => ['weapon', 'shield'].includes(R.ITEMS[id].t)); UI.msg(`${e.st.n} dropped ${best ? R.itemName(best[0], best[2]) : 'something'}.`, best ? 'g' : ''); } } }
   if (e.k === 'boss') { R.questEvent(G.save, { type: 'boss' }); G.boss = null; setBossDoor(G.W, false); freeHeart(G.W); G.W.chests.throne.obj.visible = true; UI.banner('The Hollow King falls', 'The Heartstone burns bright again'); sfx('quest'); for (const m of G.enemies) if (m.k === 'minion' && m.alive) m.die(); setTimeout(() => UI.msg('Take the Heartstone from the altar.', 'b'), 2500); }
   persist();
 };
@@ -547,7 +548,7 @@ function spawnDrop(e, items, gold = 0, rarity = null) {
   d.it = { kind: 'drop', d, x: d.x, z: d.z, r: 2, verb: 'Take', label: (rar ? VL.RARITY[rar].n.toLowerCase() + ' ' : '') + (items.length > 1 || gold ? 'loot' : R.ITEMS[items[0][0]].n), when: () => d.rest };
   const list = G.realm === 'world' && G.vale ? G.vale.interact : G.W.interact; list.push(d.it); d.list = list; (G.drops = G.drops || []).push(d);
 }
-function takeDrop(d) { const H = G.save.hero; if (d.gold) { H.gold += d.gold; UI.msg(`+${d.gold} gold`, 'g'); } for (const [id, q] of d.items) { R.addItem(H, id, q); const D = R.ITEMS[id]; UI.msg(`Took ${D.n}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
+function takeDrop(d) { const H = G.save.hero; if (d.gold) { H.gold += d.gold; UI.msg(`+${d.gold} gold`, 'g'); } for (const [id, q, ex] of d.items) { R.addItem(H, id, q, ex); const D = R.ITEMS[id]; UI.msg(`Took ${R.itemName(id, ex)}${q > 1 ? ' ×' + q : ''}.`, D.t === 'weapon' || D.t === 'shield' ? 'g' : ''); } sfx('coins', d); scene.remove(d.g); const i = d.list.indexOf(d.it); if (i >= 0) d.list.splice(i, 1); G.drops = G.drops.filter(x => x !== d); persist(); }
 function clearDrops() { for (const d of G.drops || []) scene.remove(d.g); G.drops = []; for (const c of G.chips || []) scene.remove(c.m); G.chips = []; }
 function updateLoot(dt) {
   for (const m of glowMats) m.opacity = .22 + Math.sin(G.t * 4) * .12;

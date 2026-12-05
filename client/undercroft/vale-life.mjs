@@ -97,4 +97,5 @@ export function rollLoot({ ring = 0, bonus = 0, gear = .35, ITEMS, r = Math.rand
   if (ITEMS.amber && r() < .12 + ring * .05 + bonus) { const gem = r() < .3 + bonus ? 'moonstone' : 'amber'; out.items.push([gem, 1]); out.rarity = Math.max(out.rarity, ITEMS[gem].r); }
   return out;
 }
-export const rarityOf = (items, ITEMS) => items.reduce((m, [id]) => Math.max(m, (ITEMS[id] && ITEMS[id].r) || 0), 0);
+// an entry may carry a rolled gear instance ([id, q, { x: tier }], loot.mjs): its tier wins over the base rarity
+export const rarityOf = (items, ITEMS) => Math.min(RARITY.length - 1, items.reduce((m, [id, , ex]) => Math.max(m, ex && ex.x != null ? ex.x : (ITEMS[id] && ITEMS[id].r) || 0), 0));

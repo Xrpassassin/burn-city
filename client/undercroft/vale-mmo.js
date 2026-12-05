@@ -18,6 +18,7 @@ import { ringAt } from './vale-life.mjs';
 import { POIS } from './dawnmere-gen.mjs';
 import { ON as STORY } from './vale-story.mjs';
 import { createTown } from './vale-town.js';
+import { createLootUI } from './loot-ui.js';
 
 const MD = new URL('./assets/models/dawnmere/', import.meta.url).href;
 const V = () => new THREE.Vector3();
@@ -58,6 +59,7 @@ export function createMMO(ctx) {
   const V2 = G.vale, root = new THREE.Group(); root.name = 'dawnmere2'; V2.root.add(root);
   const lite = G.tier === 'low', S = { warm: false, kit: null, loading: false, built: false, sites: {}, t: 0, npcs: [], guards: [], adds: [], rings: [] };
   const sfx = (n, at) => G.sfx && G.sfx(n, at);
+  const LUI = createLootUI({ G, UI, R, persist, sfx });   // Brannoc's / Tilda's buy-sell windows (?loot2=0 = none)
   // collision: buildings block the hero (footprint circles), on top of the heightfield
   const baseCollide = V2.collide; V2.collide = (x, z, r, ox, oz) => { const [a, b] = baseCollide(x, z, r, ox, oz); return MM.pushOut(a, b, r || .4); };
 
@@ -93,7 +95,7 @@ export function createMMO(ctx) {
   function buildTown() {
     if (!STORY || S.town) return;
     try { S.town = createTown({ G, root, UI, R, Deeds, persist, gainXp, endTalk, MM, mmNpcs: () => S.npcs, mkSprite, MK, ride, sfx, lite,
-      mqOpen: (npc, qid) => MQ.open(G.save, npc, qid), mqChoose: (npc, qid, cid) => mqPick(npc, qid, cid) }); S.town.build(); }
+      mqOpen: (npc, qid) => MQ.open(G.save, npc, qid), mqChoose: (npc, qid, cid) => mqPick(npc, qid, cid), trade: LUI.shop }); S.town.build(); }
     catch (e) { console.warn('Fernhollow story', e); S.town = null; }
   }
   function buildGuards() {
@@ -165,11 +167,21 @@ export function createMMO(ctx) {
       if (Site.kinds.some(k => MM.FOLK_KINDS.includes(k)) && !S.warm) continue;   // folk foes spawn only after their programs are warm
       if (crowd > 30) continue;
       const kinds = lite ? Site.kinds.slice(0, Math.max(1, Math.ceil(Site.kinds.length * .67))) : Site.kinds, spots = MM.groupSpots(Site);
-      st.cleared = null; kinds.forEach((k, i) => { let x = pos.x + spots[i][0], z = pos.z + spots[i][1]; if (!V2.walkable(x, z)) { x = pos.x; z = pos.z; } st.live.push(spawn(Site, k, x, z)); });
+      if (Site.rare && !(S.forceRare === Site.rare || MM.rareReady(Math.random, Site.rare))) { st.cleared = now; continue; }   // a named rare shows up only sometimes; re-rolled after its respawn time
+      st.cleared = null; kinds.forEach((k, i) => { let x = pos.x + spots[i][0], z = pos.z + spots[i][1]; if (!V2.walkable(x, z)) { x = pos.x; z = pos.z; } const e = spawn(Site, k, x, z); if (Site.rare) makeRare(e, Site.rare, d); st.live.push(e); });
     }
+  }
+  // a named rare: elite-scaled stats, bigger, a gold ring, its own name; kills still count as the base kind
+  function makeRare(e, id, d) {
+    const D = MM.RARES[id], H = G.save.hero, lvl = Math.max(D.lvl[0], Math.min(D.lvl[1], H.lvl || 1)), b = { ...R.enemyStats(e.k, lvl), lvl };
+    e.st = { ...b, n: D.title, hp: Math.round(b.hp * D.hp), dmg: b.dmg * D.dmg, xp: Math.round(b.xp * D.xp), poise: (b.poise || 20) * 1.6 }; e.hp = e.max = e.st.hp; e.poise = e.st.poise; e.rare = id; e.elite = { named: true, title: D.n };
+    e.a.root.scale.multiplyScalar(D.scale); e.aggroR = 18; e.leash = 60;
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(.7, .85, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb830, transparent: true, opacity: .7, depthWrite: false })); ring2.position.y = .06; e.a.root.add(ring2);
+    if (d < 170) UI.msg(`${D.n} is abroad nearby. ${D.d}`, 'b'); S.forceRare = null;
   }
   function onKill(e) {
     if (e.home !== 'vale2') return;
+    if (e.rare) { const D = MM.RARES[e.rare]; if (G.spawnDrop) G.spawnDrop(e, [[D.drop, 1]]); UI.banner(D.n + ' falls', 'Legendary: ' + R.ITEMS[D.drop].n); sfx('quest'); }
     if (S.town) S.town.onKill(e);
     for (const m of MQ.onKill(G.save, e.k)) { UI.msg(m, 'b'); if (/done\./.test(m)) sfx('quest'); }
     const Site = MM.SITES.find(s => s.id === e.site), st = S.sites[e.site];
@@ -250,12 +262,12 @@ export function createMMO(ctx) {
     for (const B of MM.BOARDS) if (B.sp) { const any = MQ.IDS.some(id => MQ.QUESTS[id].town === B.town && MQ.available(G.save, id)); B.sp.visible = any && Math.hypot(B.x - P.x, B.z - P.z) < 80; }
   }
   function dispose() {
-    S.dead = true; V2.collide = baseCollide; G.mmActor = null; G.worldBoss = null;
+    S.dead = true; V2.collide = baseCollide; G.mmActor = null; G.worldBoss = null; LUI.dispose();
     if (S.town) { try { S.town.dispose(); } catch (e) { } S.town = null; }
     for (const L of S.npcs) { if (L.own) continue; root.remove(L.a.root); L.a.dispose && L.a.dispose(); } for (const g of S.guards) { root.remove(g.a.root); g.a.dispose(); }
     for (const r of S.rings) { root.remove(r.m); r.m.material.dispose(); } ringGeo.dispose(); for (const m of Object.values(MK)) { m.map.dispose(); m.dispose(); }
     S.npcs = []; S.guards = []; S.rings = []; disposeGear();
   }
-  const api = { update, onKill, use, journal, marks, dispose, ensureLoaded, state: S, spawn, AI };
+  const api = { update, onKill, use, journal, marks, dispose, ensureLoaded, state: S, spawn, AI, forceRare: id => { S.forceRare = id; const st = S.sites[MM.SITES.find(s => s.rare === id).id]; if (st) st.cleared = null; }, loot: LUI };
   return api;
 }

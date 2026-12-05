@@ -33,7 +33,18 @@ export const SITES = [
   { id: 'm_brood1', n: 'Thornback brood', x: -655, z: 627, kinds: ['spider', 'spider', 'spider'], spread: 5, respawn: 240, social: 1 },
   { id: 'm_brood2', n: 'Thornback brood', x: -845, z: 523, kinds: ['spider', 'spider', 'spider'], spread: 5, respawn: 240, social: 1 },
   { id: 'm_boss', n: 'The Thornmother', poi: 'ravine', x: -770, z: 560, kinds: ['thornmother'], spread: 0, respawn: 1800, persist: 'boss', boss: 1 },
+  // named rares (loot depth): a lone named foe that shows up only sometimes (RARES[id].p per respawn cycle) and always drops its unique
+  { id: 'r_gnarl', n: 'Old Gnarl', x: -600, z: 60, kinds: ['wolf'], spread: 0, respawn: 900, rare: 'gnarl' },
+  { id: 'r_vessa', n: 'Vessa Redhand', x: 440, z: 540, kinds: ['cutthroat'], spread: 0, respawn: 900, rare: 'vessa' },
+  { id: 'r_warden', n: 'The Broodwarden', x: -720, z: 640, kinds: ['spider'], spread: 0, respawn: 900, rare: 'broodwarden' },
 ];
+// named rares: kills still count as their base kind (quests, deeds); stats scale like elites; the unique drop is an ITEMS entry with r 4
+export const RARES = {
+  gnarl: { n: 'Old Gnarl', title: 'Old Gnarl, the Grey', p: .35, hp: 2.8, dmg: 1.4, xp: 4, scale: 1.45, lvl: [5, 7], drop: 'gnarl_fang', d: 'A scarred grey wolf older than the roads.' },
+  vessa: { n: 'Vessa Redhand', title: 'Vessa Redhand, Redcap captain', p: .35, hp: 3, dmg: 1.35, xp: 4, scale: 1.08, lvl: [6, 8], drop: 'redhand', d: 'Grimjaw\u2019s best shot, and she knows it.' },
+  broodwarden: { n: 'The Broodwarden', title: 'The Broodwarden', p: .35, hp: 3.2, dmg: 1.4, xp: 4.5, scale: 1.6, lvl: [7, 9], drop: 'thornguard', d: 'The Thornmother\u2019s eldest, armoured in old silk.' },
+};
+export const rareReady = (r = Math.random, id) => r() < RARES[id].p;
 export const SITE_SPAWN_R = 150, SITE_DESPAWN_R = 240;
 export function sitePos(S, t = 0) {
   if (S.type !== 'patrol') return { x: S.x, z: S.z };

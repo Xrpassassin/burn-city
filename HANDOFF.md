@@ -1380,3 +1380,27 @@ Dawnmere Vale felt empty and flat. This pass dresses it without new downloads, n
   (procedural score only). Test hooks (`?ugtest=1`): `G.vale.dress.state()`, `window.__valeMusic.state()`.
 - Known gaps: grass does not bend away from the hero; clouds are one flat layer (no volumetrics); grass is not drawn inside the
   ruin/interiors (not needed); the music has no separate in-game slider on the web build (the 🔊 toggle governs it).
+
+## Dawnmere: smarter foes (Dec 5, 2026, hark/vale-foes; Derrik asked)
+Foe tactics on top of the existing Enemy state machine, Dawnmere Vale only (realm 'world'); the ruin is unchanged.
+- Files: `client/undercroft/foe-ai.mjs` (pure helpers + `tick(e, dt, d)`), `foe-fx.js` (ground telegraph decals), `foe-ai.test.mjs`;
+  hooks in `actors.js` (`FA.tick` right after the Dawnmere 2 `mm.tick`, steering in `moveToward`, footprint push-out in `tryMove`,
+  pounce leap in `startAttack`/`doAttack`, `ATK.thornmother[1].leap`, `this.pounceAtk`) and `game.js` (`G.foeFx` built on the first
+  vale frame and compiled then, `G.telegraph` → `G.foeFx.telegraph` for the Thornmother, `G.foeSay` floating text, dispose).
+- Steering: look-ahead feelers (0.4/0.9/1.6/3.2 m) against `walkable` + town `FOOTPRINTS` (vale-mmo.mjs), up to ±2.4 rad detours,
+  detour side held 0.8 s so foes don't dither; `tryMove` never leaves a foe inside a building.
+- Patrols: idle foes without a route (not `e.patrol`, not Dawnmere 2 site foes) wander 3–9 m around their spawn, pausing 4–9 s.
+- Flanking: melee foes engaging the hero get bearing slots (≤ ~86° apart, a full ring at 5+, centred on where they came from, same
+  angular order so paths don't cross), orbit round to the slot instead of cutting through, then use their normal attacks.
+  Not for archers, cutthroats, wraiths, bosses, the Redcap chief or foes with their own `think`.
+- Retreat: Redcap brigands/cutthroats, wolves, boars and rats flee once at low health (`COWARD`), shout "Flees!", pull idle kin
+  within 22 m in, and rally after 3.4 s. Undead, spiders and bosses never flee.
+- Calling allies: an engaged foe pulls idle foes of its faction (`FACTION`: undead / beast / brood / redcap) within 14 m in, one hop.
+- Leash: non-site foes dragged > 46 m from spawn (hero > 8 m away) run home evading hits ("Evade") and heal. Site foes keep the
+  Dawnmere 2 leash in vale-mmo.js.
+- Thornmother: pounce from 5–11 m (7 s cooldown) and her in-range pounce show a red ring at the landing spot (hero position led by
+  their velocity, clamped to a 7 m leap) that fills over the wind-up, then she leaps onto it; her bite shows a red cone. One
+  transparent unlit material per decal, no lights. Also: white wildflowers are now cream (they read as paper squares).
+- Kill switch: `?foeai=0` (foes exactly as before). Test hooks (`?ugtest=1`): `G.foeFx.active()`, `G.aiFlank`, `e.aiFlee`, `e.nav`.
+- Known gaps: steering is local (no long-range pathfinding; a foe can still get stuck in a dead-end gully), flank slots ignore
+  terrain at the slot, no ranged-foe kiting changes.

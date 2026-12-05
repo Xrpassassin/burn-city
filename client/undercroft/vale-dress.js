@@ -26,7 +26,7 @@ export const GRASS_BIOME = {
   grove: { d: .5, c: [.24, .42, .15] },
 };
 export const FLOWER_BIOME = { meadow: .9, shore: .25, hill: .3, forest: .15, grove: .1 };
-const FLOWER_COLS = [[1, .86, .25], [.98, .97, .92], [.72, .52, .95], [1, .45, .55], [.55, .72, 1], [1, .62, .22]];
+const FLOWER_COLS = [[1, .86, .25], [1, .9, .62], [.72, .52, .95], [1, .45, .55], [.55, .72, 1], [1, .62, .22]];
 
 // deterministic 0..1 hash (cell + slot), stable across re-scatters so grass never "swims"
 export function hcell(ix, iz, i, s = 0) { let n = (ix * 374761393 + iz * 668265263 + i * 2147483647 + s * 1274126177) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); n ^= n >>> 16; return (n >>> 0) / 4294967296; }

@@ -31,6 +31,7 @@ import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
 import * as Deeds from './deeds.mjs';
 import * as AB from './abilities.mjs';   // hotbar abilities (Cleave, Second Wind); ?abilities=0 = off
+import { createFoeFx } from './foe-fx.js';   // ground telegraphs for foe-ai.mjs (Thornmother pounce ring / bite cone)
 import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
@@ -364,7 +365,8 @@ function explode(b, x, y, z) { const o = b.o; spark(x, y, z, o.col, 18); for (le
 G.enemyBolt = e => { const P = G.player, from = new THREE.Vector3(e.x + Math.sin(e.yaw) * .6, 1.5 + e.y, e.z + Math.cos(e.yaw) * .6), to = new THREE.Vector3(P.x + P.vx * .3, 1.2, P.z + P.vz * .3); spawnBolt(from, to.sub(from).normalize(), { speed: 10, col: 0x6fd8ff, col2: 0x2a6cff, core: 0xe8fbff, enemy: true, dmg: e.st.dmg * .9, src: e, home: 1.1, r: .14, light: 18 }); sfx('frost', e); };
 G.gravefire = (x, z, e) => { const m = new THREE.Mesh(new THREE.RingGeometry(.1, 2.6, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff3010, transparent: true, opacity: .0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); m.position.set(x, .05, z); scene.add(m); G.rings.push({ m, x, z, t: 0, at: 1.15, e, done: false }); sfx('ring', { x, z }); };
 G.summon = boss => { let n = 0; for (let k = 0; k < 30 && n < 2; k++) { const a = Math.random() * 6.28, r = 2.5 + Math.random() * 2, x = boss.x + Math.sin(a) * r, z = boss.z + Math.cos(a) * r, [tx, tz] = MAP.tileOf(x, z); if (!MAP.passable(G.W.grid, tx, tz, G.W.block)) continue; const e = new Enemy(G, { k: 'minion', x: x / MAP.TILE, z: z / MAP.TILE }, R.enemyStats('minion', G.save.hero.lvl)); e.state = 'awaken'; e.t = 0; e.tEnd = e.a.play('Skeletons_Awaken_Floor', { once: true, speed: 1.6 }) * .8; e.aggro = true; G.enemies.push(e); spark(x, .3, z, 0xff5020, 14); n++; } sfx('bones', boss); };
-G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind === 'bolt' ? 0x8fe0ff : 0xff5a20, 2.2); };
+G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind === 'bolt' ? 0x8fe0ff : 0xff5a20, 2.2); if (G.foeFx && e.k === 'thornmother' && e.state === 'attack') G.foeFx.telegraph(e, e.atk, t); };
+G.foeSay = (e, txt) => UI.num({ x: e.x, y: 2.2 + (e.y || 0), z: e.z }, txt, 'blk');
 G.onBossWake = boss => { setBossDoor(G.W, true); UI.banner('Vaelor, the Hollow King', 'Last warden of Vael Ithren'); sfx('roar', boss); G.boss = boss; };
 G.onEnemyDeath = e => {
   const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead, e.st.foe)); if (G.mm) G.mm.onKill(e);
@@ -420,6 +422,8 @@ function updateAtmosphere(dt) {
   const indoors = !!(G.paleHart && G.paleHart.inside);
   updateSpawner(dt);
   if (G.mm) G.mm.update(dt);
+  if (G.foeFx == null && G.vale) G.foeFx = createFoeFx({ scene, heightAt: G.vale.heightAt, compile: o => G.compileFor(o) }) || false;
+  if (G.foeFx) G.foeFx.update(dt);
   if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
   for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
   if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
@@ -927,7 +931,7 @@ function teardown() {
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
   if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
   if (G.mm) { try { G.mm.dispose(); } catch (e) { } G.mm = null; }
-  if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.vale) { G.vale.dispose(); G.vale = null; }
+  if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.foeFx) { G.foeFx.dispose(); G.foeFx = null; } if (G.vale) { G.vale.dispose(); G.vale = null; }
   if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
   texCache.forEach(p => p.then(t => t.dispose())); if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); bloom.dispose && bloom.dispose(); }

@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import * as MAP from './ruin-map.mjs';
 import { glow } from './world.js';
 import { makeUndead, Critter } from './undead.js';
+import * as FA from './foe-ai.mjs';   // Dawnmere foe tactics: steering, flanks, retreat, ally calls, leash, Thornmother pounce; ?foeai=0 = off
+import { FOOTPRINTS } from './vale-mmo.mjs';
+import { VALE2 } from './dawnmere-gen.mjs';
+const FOOTS = VALE2 ? FOOTPRINTS : [];
 
 export function disposeShared() { }
 
@@ -21,7 +25,7 @@ const ATK = {
   cutthroat: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .3, hit: .42, end: .85, reach: 2, arc: .8, m: .9 }],
   chief: [{ clip: '2H_Melee_Attack_Chop', wind: .6, hit: .76, end: 1.5, reach: 3, arc: .6, m: 1.2, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .48, hit: .62, end: 1.35, reach: 3, arc: 1.25, m: .9, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .5, hit: .74, end: 1.55, reach: 3.2, arc: 3.2, m: 1, n: 'spin' }],
   alpha: [{ clip: 'Attack', wind: .26, hit: .38, end: .82, reach: 2.2, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .22, hit: .36, end: .8, reach: 2.9, arc: 1, m: 1.25, n: 'lunge' }],
-  thornmother: [{ clip: 'Attack', wind: .5, hit: .66, end: 1.25, reach: 3.6, arc: 1.2, m: 1, n: 'bite' }, { clip: 'Jump', wind: .4, hit: .62, end: 1.3, reach: 4.4, arc: 2.2, m: 1.3, n: 'pounce' }],
+  thornmother: [{ clip: 'Attack', wind: .5, hit: .66, end: 1.25, reach: 3.6, arc: 1.2, m: 1, n: 'bite' }, { clip: 'Jump', wind: .4, hit: .62, end: 1.3, reach: 4.4, arc: 2.2, m: 1.3, n: 'pounce', leap: true }],
 };
 export { ATK };
 export class Enemy {
@@ -39,6 +43,7 @@ export class Enemy {
     if (this.state === 'dormant') { if (def.k === 'boss') this.a.play('2H_Melee_Idle'); else { this.a.play('Skeletons_Awaken_Standing', { once: true }); this.a.mixer.update(.01); const aw = this.a.action('Skeletons_Awaken_Standing'); if (aw) aw.paused = true; } }
     else this.a.play(def.k === 'wraith' || def.k === 'spider' || def.k === 'rat' || def.k === 'wolf' || def.k === 'boar' ? 'Idle' : 'Idle_Combat');
     this.phase = 1; this.nextSummon = 6; this.nextRing = 5; this.blinkCd = 0;
+    if (def.k === 'thornmother') this.pounceAtk = ATK.thornmother[1];
   }
   dist() { const P = this.G.player; return Math.hypot(P.x - this.x, P.z - this.z); }
   faceTo(x, z, dt, rate = 8) { const want = Math.atan2(x - this.x, z - this.z); let d = want - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, dt * rate); }
@@ -66,6 +71,7 @@ export class Enemy {
     if (this.vx || this.vz) { this.x += this.vx * dt; this.z += this.vz * dt; const f = Math.exp(-dt * 9); this.vx *= f; this.vz *= f; if (Math.abs(this.vx) + Math.abs(this.vz) < .02) this.vx = this.vz = 0; }
     const d = this.dist();
     if (this.mm && this.mm.tick(this, dt, d)) return;   // Dawnmere 2: leash / evade / social aggro (vale-mmo.js)
+    if (FA.FOEAI && G.realm === 'world' && G.vale && FA.tick(this, dt, d)) return;   // foe tactics (foe-ai.mjs)
     if (this.state === 'dormant') { if (this.k === 'boss') { if (G.inArena) this.wake(); } else if (d < 6.5 && this.seesPlayer()) this.wake(); this.place(dt); return; }
     if (this.state === 'awaken' || this.state === 'taunt') { this.faceTo(P.x, P.z, dt, 3); if (this.t > this.tEnd) { this.state = 'chase'; this.cd = .6; } this.place(dt); return; }
     if (this.state === 'stagger' || this.state === 'guardhit') { if (this.t > this.tEnd) { this.state = 'chase'; this.cd = Math.max(this.cd, .35); } this.place(dt); return; }
@@ -89,10 +95,11 @@ export class Enemy {
     else { this.faceTo(P.x, P.z, dt); if (this.a.curName !== 'Idle_Combat' && this.a.curName !== '2H_Melee_Idle') this.a.play(this.k === 'boss' ? '2H_Melee_Idle' : 'Idle_Combat'); }
     this.place(dt);
   }
-  startAttack(atk) { this.state = 'attack'; this.atk = atk; this.t = 0; this.hitDone = false; const sp = this.k === 'boss' ? (this.phase === 2 ? 1.05 : .92) : 1; this.atkSpd = sp; this.a.play(atk.clip, { once: true, speed: sp, fade: .1 }); this.G.telegraph(this, atk.wind / sp); }
+  startAttack(atk) { this.state = 'attack'; this.atk = atk; this.t = 0; this.hitDone = false; this.leapTo = atk.leap && FA.FOEAI && this.G.realm === 'world' ? FA.pounceTarget(this.x, this.z, this.G.player.x, this.G.player.z, this.G.player.vx || 0, this.G.player.vz || 0, atk.wind) : null; const sp = this.k === 'boss' ? (this.phase === 2 ? 1.05 : .92) : 1; this.atkSpd = sp; this.a.play(atk.clip, { once: true, speed: sp, fade: .1 }); this.G.telegraph(this, atk.wind / sp); }
   doAttack(dt) { const G = this.G, P = G.player, a = this.atk, sp = this.atkSpd; if (this.t < a.wind / sp) this.faceTo(P.x, P.z, dt, 6);
+    if (this.leapTo && this.t >= a.wind / sp && this.t < a.hit / sp) { const [lx, lz] = this.leapTo, dx = lx - this.x, dz = lz - this.z, dl = Math.hypot(dx, dz), left = Math.max(dt, a.hit / sp - this.t), st = Math.min(dl, dl / left * dt); if (dl > .05) { this.tryMove(dx / dl * st, dz / dl * st); this.faceTo(lx, lz, dt, 10); } }   // pounce: leap onto the telegraphed spot
     if (!this.hitDone && this.t >= a.hit / sp) { this.hitDone = true; G.enemyStrike(this, { reach: a.reach * (this.k === 'boss' ? 1 : 1), arc: a.arc, dmg: this.st.dmg * a.m, name: a.n }); }
-    if (this.t >= a.end / sp) { this.state = 'chase'; this.cd = this.k === 'boss' ? .7 + Math.random() * .6 : .9 + Math.random() * .9; this.atk = null; }
+    if (this.t >= a.end / sp) { this.state = 'chase'; this.cd = this.k === 'boss' ? .7 + Math.random() * .6 : .9 + Math.random() * .9; this.atk = null; this.leapTo = null; }
     this.place(dt); }
   wraithThink(dt, d) { const G = this.G, P = G.player; this.blinkCd -= dt; const sees = this.seesPlayer();
     if (d < 2.6 && this.blinkCd <= 0) { this.blinkCd = 6; return this.startBlink(); }
@@ -128,12 +135,15 @@ export class Enemy {
     if (!this.blinked && this.t >= .35) { this.blinked = true; for (let k = 0; k < 24; k++) { const a = Math.random() * 6.28, r = 5 + Math.random() * 3, x = P.x + Math.sin(a) * r, z = P.z + Math.cos(a) * r, [tx, tz] = MAP.tileOf(x, z); if (MAP.passable(G.W.grid, tx, tz, G.W.block) && MAP.los(G.W.grid, x, z, P.x, P.z, G.W.block) && MAP.roomAt(G.W.grid, x, z) === MAP.roomAt(G.W.grid, this.x, this.z)) { this.x = x; this.z = z; break; } } }
     if (this.t >= .7) { this.state = 'chase'; this.cd = Math.min(this.cd, .4); for (const m of this.a.mats) m.opacity = .62; } this.place(dt); }
   moveToward(tx, tz, dt, spd) { const G = this.G, P = G.player, d = Math.hypot(tx - this.x, tz - this.z); let dx, dz;
-    if (G.realm === 'world' || !G.W || !G.W.grid) { if (d < .01) return; dx = (tx - this.x) / d; dz = (tz - this.z) / d; this.tryMove(dx * spd * dt, dz * spd * dt); this.faceTo(this.x + dx, this.z + dz, dt); return; }
+    if (G.realm === 'world' || !G.W || !G.W.grid) { if (d < .01) return; dx = (tx - this.x) / d; dz = (tz - this.z) / d;
+      if (FA.FOEAI && G.vale) { const v = FA.steerDir(this.x, this.z, tx, tz, (x, z) => FA.blockedAt(x, z, this.r, G.vale.walkable, FOOTS), this.nav || (this.nav = {}), dt); if (!v) { this.faceTo(tx, tz, dt); return; } dx = v[0]; dz = v[1]; }   // walk around buildings, water and cliffs
+      this.tryMove(dx * spd * dt, dz * spd * dt); this.faceTo(this.x + dx, this.z + dz, dt); return; }
     if (d < 7 && MAP.los(G.W.grid, this.x, this.z, tx, tz, G.W.block)) { dx = (tx - this.x) / d; dz = (tz - this.z) / d; }
     else { const F = G.flow; const [cx, cz] = MAP.tileOf(this.x, this.z); let best = null, bd = F ? F[cz * MAP.W + cx] : -1; if (F && bd >= 0) for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) { const nx = cx + ox, nz = cz + oz; if (!MAP.inside(nx, nz)) continue; const v = F[nz * MAP.W + nx]; if (v >= 0 && v < bd && (!(ox && oz) || (MAP.passable(G.W.grid, cx + ox, cz, G.W.block) && MAP.passable(G.W.grid, cx, cz + oz, G.W.block)))) { bd = v; best = [nx, nz]; } }
       if (!best) { this.faceTo(tx, tz, dt); return; } const wx2 = (best[0] + .5) * MAP.TILE, wz2 = (best[1] + .5) * MAP.TILE, l = Math.hypot(wx2 - this.x, wz2 - this.z) || 1; dx = (wx2 - this.x) / l; dz = (wz2 - this.z) / l; }
     this.tryMove(dx * spd * dt, dz * spd * dt); this.faceTo(this.x + dx, this.z + dz, dt); }
-  tryMove(mx, mz) { const nx = this.x + mx, nz = this.z + mz; if (this.G.realm === 'world' && this.G.vale && !this.G.vale.walkable(nx, nz)) { if (this.G.vale.walkable(nx, this.z)) this.x = nx; else if (this.G.vale.walkable(this.x, nz)) this.z = nz; return; } this.x = nx; this.z = nz; }
+  tryMove(mx, mz) { const nx = this.x + mx, nz = this.z + mz; if (this.G.realm === 'world' && this.G.vale && !this.G.vale.walkable(nx, nz)) { if (this.G.vale.walkable(nx, this.z)) this.x = nx; else if (this.G.vale.walkable(this.x, nz)) this.z = nz; return; } this.x = nx; this.z = nz;
+    if (FA.FOEAI && this.G.realm === 'world' && FOOTS.length) for (const f of FOOTS) { const dx = this.x - f.x, dz = this.z - f.z, dd = Math.hypot(dx, dz), m = f.r + this.r; if (dd < m && dd > 1e-6) { this.x = f.x + dx / dd * m; this.z = f.z + dz / dd * m; } } }   // never inside a building
   place(dt) { const G = this.G; if (G.realm === 'world' && G.vale) { this.y = G.vale.heightAt(this.x, this.z) + (this.k === 'wraith' ? .35 + Math.sin(this.t * 2 + this.x) * .12 : 0); this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; return; } [this.x, this.z] = MAP.collide(G.W.grid, this.x, this.z, this.r, G.W.block); if (this.k === 'wraith') this.y = .35 + Math.sin(this.t * 2 + this.x) * .12; this.a.root.position.set(this.x, this.a.root.position.y < -.01 ? this.a.root.position.y : this.y, this.z); this.a.root.rotation.y = this.yaw; }
   dispose() { this.G.scene.remove(this.a.root); this.a.dispose(); }
 }

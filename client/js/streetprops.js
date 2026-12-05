@@ -5,6 +5,7 @@
 // skateable without looking like a skatepark. Placement is deterministic (same layout for every player).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildCityTreeGeometry, makeCityTreeMaterial } from './street-tree-geometry.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 const COL = { metal: 0x3a3f48, steel: 0xb9c0c8, conc: 0xcfc6bb, wood: 0xa8633a, leaf: 0x3fae7a, leaf2: 0x6fd08c, trunk: 0x5a3a28, glass: 0x9fd8ff, red: 0xe0442a, cyan: 0x5fe6ff, orange: 0xff8a2a, dark: 0x22252b, white: 0xeef2f6 };
@@ -21,8 +22,20 @@ const merge = parts => mergeGeometries(parts, false);
 
 // ---- prop models (local: x = along the street, z = away from the road, y up)
 const MODELS = {
-  bench: () => merge([box(1.8, .08, .5, 0, .45, 0, COL.wood), box(1.8, .5, .07, 0, .72, .24, COL.wood), box(.08, .45, .45, -.8, .225, 0, COL.metal), box(.08, .45, .45, .8, .225, 0, COL.metal), box(1.82, .02, .03, 0, .49, -.25, COL.cyan)]),
-  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, COL.trunk), cyl(.09, .12, 1.6, 0, 1.3, 0, COL.trunk, 7), ball(.95, 0, 2.45, 0, COL.leaf, 1), ball(.6, .45, 2.05, .25, COL.leaf2, 1), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
+  bench: () => merge([
+    ...[-.18,-.06,.06,.18].map((z,i)=>box(1.8,.055,.103,0,.45,z,i%2?0x8a6449:0x967157)),
+    ...[.56,.69,.82].map((y,i)=>box(1.8,.101,.055,0,y,.22,i%2?0x8a6449:0x967157)),
+    ...[-.78,.78].flatMap(x=>[box(.06,.45,.43,x,.225,0,COL.metal),box(.055,.29,.055,x,.59,.197,COL.metal),box(.065,.043,.38,x,.63,0,COL.metal)])
+  ]),
+  planter: () => merge([
+    box(2.4,.55,1.2,0,.275,0,0xa29b8a),box(2.2,.06,1,0,.55,0,0x4c4133),
+    box(2.42,.045,.06,0,.555,-.6,0xb2aa9c),box(2.42,.045,.06,0,.555,.6,0xb2aa9c)
+  ]),
+  mail: () => merge([
+    box(.54,.79,.45,0,.576,0,0x354b5a),box(.56,.11,.48,0,1.01,0,0x405967),
+    box(.36,.046,.022,0,.89,-.237,0x151d22),box(.24,.075,.024,0,.735,-.237,0xc6c8b8),
+    ...[-.16,.16].map(x=>box(.105,.21,.28,x,.11,0,0x3d4243))
+  ]),
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
   hydrant: () => merge([cyl(.16, .2, .62, 0, .31, 0, COL.red, 10), ball(.17, 0, .65, 0, COL.red, 1), colored(new THREE.CylinderGeometry(.07, .07, .42, 8).rotateZ(Math.PI / 2).translate(0, .42, 0), COL.steel), cyl(.21, .21, .05, 0, .05, 0, COL.dark, 10)]),
   rack: () => merge([...[-.7, -.23, .23, .7].map(x => colored(new THREE.TorusGeometry(.3, .03, 6, 12, Math.PI).translate(x, .08, 0), COL.steel)), box(1.7, .04, .04, 0, .38, 0, COL.steel)]),
@@ -92,10 +105,10 @@ function build() {
       if (distToStreet(st, x, z, s) < 7.5) continue;   // keep intersections clear
       const r = hsh(Math.round(x), Math.round(z));
       // lamps on a steady rhythm, the rest from a weighted mix
-      const k = (slot % 3 === 0) ? 'lamp' : r < .2 ? 'bench' : r < .38 ? 'planter' : r < .5 ? 'bin' : r < .6 ? 'hydrant' : r < .68 ? 'rack' : r < .72 ? 'shelter' : r < .755 ? 'plaza' : null;
+      const k = (slot % 3 === 0) ? 'lamp' : r < .2 ? 'bench' : r < .38 ? 'planter' : r < .5 ? 'bin' : r < .6 ? 'hydrant' : r < .68 ? 'rack' : r < .735 ? 'shelter' : r < .785 ? 'plaza' : r < .855 ? 'mail' : null;
       if (!k) continue;
-      const rad = { lamp: .4, bench: 1, planter: 1.3, bin: .4, hydrant: .3, rack: 1, shelter: 2.3, plaza: 3.4 }[k];
-      const off = k === 'plaza' ? 2.2 : k === 'shelter' ? .6 : 0;   // big pieces sit a little further back
+      const rad = { lamp: .4, bench: 1, planter: 1.3, bin: .4, hydrant: .3, rack: 1, shelter: 2.3, plaza: 3.4, mail: .38 }[k];
+      const off = k === 'plaza' ? 2.2 : k === 'shelter' ? .6 : k === 'planter' ? .5 : 0;   // big pieces sit a little further back
       const px = x + nx * off, pz = z + nz * off;
       if (!free(px, pz, rad)) continue;
       taken.push({ x: px, z: pz, r: rad });
@@ -108,7 +121,7 @@ function build() {
   }
   // instanced meshes
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35, envMapIntensity: 1 });
-  const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .1, metalness: .2, transparent: true, opacity: .45 });
+  const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .1, metalness: .2, transparent: true, opacity: .38, depthWrite:false });
   const grp = new THREE.Group(); grp.name = 'streetprops'; S.add(grp);
   const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
   const counts = {};
@@ -117,6 +130,37 @@ function build() {
     const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : mat, L.length);
     L.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); im.setMatrixAt(i, m4); });
     im.computeBoundingSphere(); im.castShadow = tier === 'high' && (k === 'planter' || k === 'lamp'); im.receiveShadow = false; grp.add(im);
+  }
+  // Planter bases retain their skate ledges and trunk footprints; two species,
+  // a seeded yaw and a modest size spread keep nearby trees from looking cloned.
+  const treeMat=makeCityTreeMaterial();
+  for(const [j,kind] of ['oak','willow'].entries()){
+    const L=lists.planter.filter(o=>Number(hsh(o.x,o.z)>.48)===j);
+    if(!L.length)continue;
+    const im=new THREE.InstancedMesh(buildCityTreeGeometry({kind,low:tier==='low'}),treeMat,L.length);
+    im.name='street-planter-tree-'+kind;
+    L.forEach((o,i)=>{
+      const seed=hsh(o.x*2,o.z*.71),scale=.78+seed*.26;
+      qn.setFromAxisAngle(up,seed*6.283);
+      m4.compose(v.set(o.x,.56,o.z),qn,one.set(scale,scale,scale));
+      im.setMatrixAt(i,m4);
+    });
+    one.set(1,1,1);im.computeBoundingSphere();grp.add(im);
+  }
+  if(lists.shelter.length){
+    const canvas=document.createElement('canvas');canvas.width=256;canvas.height=72;
+    const g=canvas.getContext('2d');g.fillStyle='#203442';g.fillRect(0,0,256,72);
+    g.fillStyle='#e4e1ce';g.fillRect(0,66,256,6);
+    g.font='bold 27px system-ui';g.textAlign='center';g.fillText('BURN CITY TRANSIT',128,43);
+    const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;
+    const boards=new THREE.InstancedMesh(new THREE.PlaneGeometry(1.98,.55).rotateY(Math.PI).translate(0,2.21,-.71),
+      new THREE.MeshBasicMaterial({map}),lists.shelter.length);
+    boards.name='burn-city-transit-boards';
+    lists.shelter.forEach((o,i)=>{
+      qn.setFromAxisAngle(up,o.yaw);
+      m4.compose(v.set(o.x,0,o.z),qn,one);boards.setMatrixAt(i,m4);
+    });
+    boards.computeBoundingSphere();grp.add(boards);
   }
   if (flames.length) {
     const fm = new THREE.InstancedMesh(flameGeo(), flameMat(c.U), flames.length);
@@ -133,6 +177,7 @@ function addPhysics(c, SK, k, x, z, yaw) {
   const col = (lx, lz, r, h) => { const p = W(lx, lz); c.colliders.push({ x: p.x, z: p.z, r, h }); };
   if (k === 'lamp') col(0, 0, .2, 4.4);
   if (k === 'bin') col(0, 0, .32, .95);
+  if (k === 'mail') col(0, 0, .32, 1.08);
   if (k === 'hydrant') col(0, 0, .22, .7);
   if (k === 'shelter') { col(-1.95, .9, .12, 2.7); col(1.95, .9, .12, 2.7); }
   if (k === 'planter') { col(0, 0, .2, 3); }   // trunk only: the box itself is a skate ledge (height field)

@@ -24,7 +24,7 @@ export const QUESTS = {
     d: 'Captain Isolde Varn needs the spiders at the mouth of Thornback Ravine culled: eight of them.',
     offer: 'Greywatch watches the ravine. The ravine watches back. Spiders, big as hounds, more every week. Cull eight at the mouth of Thornback Ravine and my outriders can sleep.',
     mid: n => `${n} of eight. The ravine mouth is just south of the outpost.`, ready: 'Eight. Good. You have a steady hand. Take these, and listen: something bigger lives deeper in.' },
-  thornmother: { n: 'The Thornmother', giver: 'isolde', town: 'outpost', after: 'brood', of: ['thornmother'], need: 1, xp: 650, gold: 220, items: [['gilded_aegis', 1], ['moonstone', 1]], where: site('m_boss'), lvl: 10, boss: 1,
+  thornmother: { n: 'The Thornmother', giver: 'isolde', town: 'outpost', after: 'brood', alsoAfter: 'm6', of: ['thornmother'], need: 1, xp: 650, gold: 220, items: [['gilded_aegis', 1], ['moonstone', 1]], where: site('m_boss'), lvl: 10, boss: 1,
     d: 'The brood has a mother. Captain Varn wants the Thornmother killed in the hollow of Thornback Ravine. She is a world terror: bring friends.',
     offer: 'The brood has a mother. We call her the Thornmother; she nests where the ravine widens, and she is the size of a barn. No one hero should try this alone. If you find friends, Greywatch will make you rich.',
     mid: () => 'She nests where Thornback Ravine widens. Mind the green ground: it bursts. And she calls her brood when hurt.', ready: 'She\u2019s dead? Gods of the ember. Take the Aegis. Greywatch owes you a debt it cannot pay.' },
@@ -35,7 +35,8 @@ for (const g of GIVERS) if (!NPCS.some(n => n.id === g)) throw new Error('quest 
 
 export function qs(save) { save.vale2 = cleanVale2(save.vale2); return save.vale2.q; }
 export const stateOf = (save, id) => (save && save.vale2 && save.vale2.q && save.vale2.q[id]) || null;
-const unlocked = (save, id) => { const a = QUESTS[id].after; return !a || (stateOf(save, a) || {}).s === 'done'; };
+// alsoAfter: a Fernhollow story quest (vale-story.mjs, save.vale2.st) that opens this contract too
+const unlocked = (save, id) => { const Q = QUESTS[id], a = Q.after, b = Q.alsoAfter; return !a || (stateOf(save, a) || {}).s === 'done' || (!!b && ((save && save.vale2 && save.vale2.st && save.vale2.st[b]) || {}).s === 'done'); };
 export const available = (save, id) => !stateOf(save, id) && unlocked(save, id);
 
 // quests a giver offers right now: [{ id, label, s }]

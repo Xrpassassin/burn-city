@@ -16,6 +16,8 @@ import { dressFolk, disposeGear, mergeFolkParts } from './vale-gear.js';
 import * as MAP from './ruin-map.mjs';
 import { ringAt } from './vale-life.mjs';
 import { POIS } from './dawnmere-gen.mjs';
+import { ON as STORY } from './vale-story.mjs';
+import { createTown } from './vale-town.js';
 
 const MD = new URL('./assets/models/dawnmere/', import.meta.url).href;
 const V = () => new THREE.Vector3();
@@ -83,9 +85,16 @@ export function createMMO(ctx) {
   }
   // ---- town folk + guards
   function buildFolk() {
-    for (const N of MM.NPCS) { try { const a = new Hero(G.folk, N.look); mergeFolkParts(a);   // outfit pieces + hair share draws a.root.position.set(N.x, V2.heightAt(N.x, N.z), N.z); a.root.rotation.y = N.yaw; a.play('Idle'); root.add(a.root);
+    for (const N of MM.NPCS) { try { const a = new Hero(G.folk, N.look); mergeFolkParts(a); /* outfit pieces + hair share draws */ a.root.position.set(N.x, V2.heightAt(N.x, N.z), N.z); a.root.rotation.y = N.yaw; a.play('Idle'); root.add(a.root);
       const L = { N, a, x: N.x, z: N.z, yaw: N.yaw, talkT: 0, sp: mkSprite() }; L.sp.position.set(N.x, V2.heightAt(N.x, N.z) + 2.45, N.z);
-      V2.interact.push({ kind: 'mm-npc', id: N.id, x: N.x, z: N.z, r: 2.7, verb: 'Talk', label: 'to ' + N.n + ', ' + N.role }); S.npcs.push(L); } catch (e) { console.warn('Dawnmere 2 folk', N.id, e); } }
+      L.it = { kind: 'mm-npc', id: N.id, x: N.x, z: N.z, r: 2.7, verb: 'Talk', label: 'to ' + N.n + ', ' + N.role }; V2.interact.push(L.it); S.npcs.push(L); } catch (e) { console.warn('Dawnmere 2 folk', N.id, e); } }
+  }
+  // Fernhollow story + townsfolk routines (vale-town.js): adopts Hale/Wrenna/Tobin into the day cycle, adds six more folk. ?story=0 = off
+  function buildTown() {
+    if (!STORY || S.town) return;
+    try { S.town = createTown({ G, root, UI, R, Deeds, persist, gainXp, endTalk, MM, mmNpcs: () => S.npcs, mkSprite, MK, ride, sfx, lite,
+      mqOpen: (npc, qid) => MQ.open(G.save, npc, qid), mqChoose: (npc, qid, cid) => mqPick(npc, qid, cid) }); S.town.build(); }
+    catch (e) { console.warn('Fernhollow story', e); S.town = null; }
   }
   function buildGuards() {
     const list = lite ? MM.GUARDS.slice(0, 2).concat(MM.GUARDS.filter(g => g.town === 'outpost').slice(0, 1)) : MM.GUARDS;
@@ -161,6 +170,7 @@ export function createMMO(ctx) {
   }
   function onKill(e) {
     if (e.home !== 'vale2') return;
+    if (S.town) S.town.onKill(e);
     for (const m of MQ.onKill(G.save, e.k)) { UI.msg(m, 'b'); if (/done\./.test(m)) sfx('quest'); }
     const Site = MM.SITES.find(s => s.id === e.site), st = S.sites[e.site];
     if (MM.ROSTER[e.k] && MM.ROSTER[e.k].boss) { G.save.vale2 = G.save.vale2 || { q: {} }; G.save.vale2.boss = Date.now(); G.worldBoss = null; UI.banner('The Thornmother is slain', 'Thornback Ravine falls quiet · she returns in 30 minutes'); sfx('quest'); for (const a of S.adds) if (a.alive) a.die(); S.adds = []; }
@@ -178,12 +188,16 @@ export function createMMO(ctx) {
       if (id === 'bye') return endTalk();
       if (id === 'ride') { endTalk(); return ride(N); }
       if (id.startsWith('q:')) { const qid = id.slice(2), o = MQ.open(G.save, N.id, qid); return UI.dialog({ name: N.n, role: N.role, line: o.line, items: o.choices.map(c => ({ id: 'c:' + qid + ':' + c.id, label: c.label, kind: 'c' })), onPick }); }
-      if (id.startsWith('c:')) { const [, qid, cid] = id.split(':'), r = MQ.pick(G.save, N.id, qid, cid), Q = MQ.QUESTS[qid];
-        if (r.started) { UI.banner(Q.n, 'Quest accepted · added to your journal'); sfx('quest'); }
-        if (r.done) { UI.banner(Q.n, 'Quest complete'); sfx('quest'); if (r.gold) UI.msg(`+${r.gold} gold`, 'g'); for (const [it, q] of r.items) UI.msg(`Received ${R.ITEMS[it].n}${q > 1 ? ' ×' + q : ''}.`, 'g'); if (r.xp) gainXp(r.xp); Deeds.tally(G.save, 'contract'); }
-        persist(); return show(r.line || greet); }
+      if (id.startsWith('c:')) { const [, qid, cid] = id.split(':'); return show(mqPick(N.id, qid, cid) || greet); }
     };
     show(greet);
+  }
+  // accept / hand in a Crossing or Greywatch contract (shared by the classic talk view and the Fernhollow talk view)
+  function mqPick(npc, qid, cid) {
+    const r = MQ.pick(G.save, npc, qid, cid), Q = MQ.QUESTS[qid];
+    if (r.started) { UI.banner(Q.n, 'Quest accepted · added to your journal'); sfx('quest'); }
+    if (r.done) { UI.banner(Q.n, 'Quest complete'); sfx('quest'); if (r.gold) UI.msg(`+${r.gold} gold`, 'g'); for (const [it, q] of r.items) UI.msg(`Received ${R.ITEMS[it].n}${q > 1 ? ' ×' + q : ''}.`, 'g'); if (r.xp) gainXp(r.xp); Deeds.tally(G.save, 'contract'); }
+    persist(); return r.line;
   }
   function ride(N) {
     const sites = [{ id: 'here', n: MM.poi(N.town).n + ' (here)' }];
@@ -199,21 +213,21 @@ export function createMMO(ctx) {
     document.exitPointerLock && document.exitPointerLock(); UI.notice(town.n + ' · Bounty board', rows + boss);
   }
   function use(it) {
-    if (it.kind === 'mm-npc') { const L = S.npcs.find(l => l.N.id === it.id); if (L) talk(L); return true; }
+    if (it.kind === 'mm-npc') { const L = S.npcs.find(l => l.N.id === it.id); if (L) { if (S.town) S.town.talk(L); else talk(L); } return true; }
     if (it.kind === 'mm-board') { board(MM.BOARDS.find(b => b.id === it.id)); return true; }
     return false;
   }
   // ---- journal + markers
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  function journal() { const J = MQ.journal(G.save); if (!J.length) return ''; return '<h4>Fernhollow &amp; Greywatch</h4>' + J.map(q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.s === 'done' ? '✓' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· ${esc(q.town)} · ${esc(q.giver)}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div></div>`).join(''); }
-  const marks = () => MQ.markers(G.save);
+  function journal() { const T = S.town ? S.town.journal() : '', inT = S.town ? S.town.logged() : [], J = MQ.journal(G.save).filter(q => !inT.includes(q.id)); if (!J.length) return T; return T + '<h4>Fernhollow &amp; Greywatch contracts</h4>' + J.map(q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.s === 'done' ? '✓' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· ${esc(q.town)} · ${esc(q.giver)}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div></div>`).join(''); }
+  const marks = () => MQ.markers(G.save).concat(S.town ? S.town.marks() : []);
 
   // ---- lazy loading + warmup
   async function ensureLoaded() {
     if (S.loading) return; S.loading = true;
     try {
       const kit = await loadTownKit(); if (S.dead) return;
-      S.kit = kit; buildPlaces(); buildFolk(); buildGuards();
+      S.kit = kit; buildPlaces(); buildFolk(); buildTown(); buildGuards();
       // warm every new program once (kit + folk foes with their headgear + beasts) so nothing compiles mid-fight
       const tmp = MM.FOLK_KINDS.map(k => G.mmActor(k)).filter(Boolean); for (const k of ['alpha', 'thornmother']) { const c = G.mmActor(k); if (c) tmp.push(c); }
       const deco = [new THREE.Mesh(new THREE.RingGeometry(.7, .85, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb830, transparent: true, opacity: .7, depthWrite: false })), new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0x7aff4a, transparent: true, opacity: .5, depthWrite: false, toneMapped: false }))];
@@ -226,17 +240,19 @@ export function createMMO(ctx) {
   function update(dt) {
     if (S.dead) return; const P = G.player; S.t -= dt; updateRings(dt);
     const far = lite ? 55 : 95;   // town folk and guards draw (and animate) only near the hero: low tier keeps its draw-call cap
-    for (const L of S.npcs) { const d = Math.hypot(L.x - P.x, L.z - P.z); L.a.root.visible = d < far; if (d < far) { L.a.update(dt); if (L.talkT > 0 && L.talkT < 1e8) { L.talkT -= dt; if (L.talkT <= 0) L.a.root.rotation.y = L.N.yaw; } } }
+    if (S.town) S.town.update(dt);   // adopted townsfolk walk, animate and wear their markers there
+    for (const L of S.npcs) { if (L.town) continue; const d = Math.hypot(L.x - P.x, L.z - P.z); L.a.root.visible = d < far; if (d < far) { L.a.update(dt); if (L.talkT > 0 && L.talkT < 1e8) { L.talkT -= dt; if (L.talkT <= 0) L.a.root.rotation.y = L.N.yaw; } } }
     for (const g of S.guards) { const d = Math.hypot(g.g.x - P.x, g.g.z - P.z); g.a.root.visible = d < far; if (d < far) g.a.update(dt); }
     if (S.t > 0) return; S.t = .5;
     if (!S.loading && (S.retry = (S.retry || 0) - .5) <= 0 && NEAR.some(p => Math.hypot(p.x - P.x, p.z - P.z) < LOAD_R)) ensureLoaded();
     updateSites(performance.now() / 1000);
-    for (const L of S.npcs) { const m = MQ.marker(G.save, L.N.id); L.sp.visible = !!m && Math.hypot(L.x - P.x, L.z - P.z) < 80; if (m) L.sp.material = MK[m]; }
+    for (const L of S.npcs) { if (L.town) continue; const m = S.town ? S.town.marker(L.N.id) : MQ.marker(G.save, L.N.id); L.sp.visible = !!m && Math.hypot(L.x - P.x, L.z - P.z) < 80; if (m) L.sp.material = MK[m]; }
     for (const B of MM.BOARDS) if (B.sp) { const any = MQ.IDS.some(id => MQ.QUESTS[id].town === B.town && MQ.available(G.save, id)); B.sp.visible = any && Math.hypot(B.x - P.x, B.z - P.z) < 80; }
   }
   function dispose() {
     S.dead = true; V2.collide = baseCollide; G.mmActor = null; G.worldBoss = null;
-    for (const L of S.npcs) { root.remove(L.a.root); L.a.dispose && L.a.dispose(); } for (const g of S.guards) { root.remove(g.a.root); g.a.dispose(); }
+    if (S.town) { try { S.town.dispose(); } catch (e) { } S.town = null; }
+    for (const L of S.npcs) { if (L.own) continue; root.remove(L.a.root); L.a.dispose && L.a.dispose(); } for (const g of S.guards) { root.remove(g.a.root); g.a.dispose(); }
     for (const r of S.rings) { root.remove(r.m); r.m.material.dispose(); } ringGeo.dispose(); for (const m of Object.values(MK)) { m.map.dispose(); m.dispose(); }
     S.npcs = []; S.guards = []; S.rings = []; disposeGear();
   }

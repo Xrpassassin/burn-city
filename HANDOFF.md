@@ -1350,3 +1350,33 @@ in the shared RPG code, so the live Undercroft and the standalone build both get
 - **Flags**: `?loot2=0` (no rolls, affixes/tiers ignored but kept in the save, no paperdoll or vendor windows). No paid loot boxes; gold only; the premium store stays off in live City.
 - **Tests**: `loot.test.mjs` (in `test:undercroft`): roll rules over 1,200 rolls, tier odds, apply/immutability, cleanInst junk, rpg-core round trip + stats effects + old-save migration, drop rolls + glow tier, prices (sell < buy at every regard, quest items unsellable), smith stock stable per day and never legendary, rares ↔ sites ↔ uniques, kill switch. Smoke: /workspace/work/quest/smoke2.mjs (vendors buy/sell, paperdoll, drop tiers, forced Vessa kill + unique pickup).
 - **Known gaps**: no item comparison tooltip; affixes do not change the weapon's look; vendor stock is per device per day (not shared in multiplayer); sold-out rows reset on reload.
+
+## Dawnmere milestone 2b+: a living vale (grass, flowers, sky, water) + Derrik's music (Dec 4, 2026, hark/vale-alive; Derrik asked)
+Dawnmere Vale felt empty and flat. This pass dresses it without new downloads, new lights or mid-play shader links.
+- Files: `client/undercroft/vale-dress.js` (+ `vale-dress.test.mjs`), `client/undercroft/vale-music.js` (+ `vale-music.test.mjs`);
+  hooks in `dawnmere.js` (import, `dressTerrain`/`dressWater` on the shared terrain/water materials, `vale.dress` built in
+  `createVale` and updated in `vale.update`, `SKY_KEYS_FX`, fog −18%) and `game.js` (weather rain/fog → `V.rain`/`V.fogK` for the
+  sky, warm-up also links LOD-hidden `modelTrees`/`undergrowth`, `G.music` in `updateAtmosphere`).
+- Grass + wildflowers: two InstancedMeshes (one draw each, no shadow pass) on a toroidal grid of 6 m cells around the hero
+  (K = 9/13/17 cells per side on low/medium/high). Walking one cell re-scatters one row; a waystone jump refills nearest cells
+  first, 12 cells per frame. The scatter is a deterministic hash per cell, so refilled grass never moves. Density and tint per
+  biome (`GRASS_BIOME`, `FLOWER_BIOME`): none on water/road or under the waterline. Blades shrink to nothing at the field edge
+  (`uFade`) so cells pop in unseen. Programs `vale-grass`, `vale-flowers` (constants live in uniforms).
+- Sky: a drifting fbm cloud layer (canvas texture, tinted by the sky palette, thicker in rain/fog, darker at night), stars
+  (Points, fixed size) and a moon opposite the sun at night, a sun glow by day. Richer day/night keys (`SKY_KEYS_FX`): bluer
+  noons, warmer golden hours, moonlit nights.
+- Ground: `vale-terrain` adds macro/micro colour noise, dry patches, rock on steep slopes and dark wet banks; water
+  (`vale-water`) gets moving wave normals and a fresnel tint toward the sky.
+- Perf: the nature sway shader is now ONE program (`uSwayK` uniform instead of a baked constant per model): first sight of
+  Thornback Ravine linked 18 new programs on high before, 3 after. Low-tier draw calls +3–6%, triangles +4–14% (meadow/forest/tarn).
+- Music (Derrik Hicks owns the rights; credited in `client/undercroft/assets/CREDITS.md`, the standalone credits screen and
+  `LICENSES/MUSIC.txt`): "Whispers of the Wilderness" while exploring, crossfade (1.4 s in / 4 s out) to "Beneath the Hollow" in
+  combat inside forest/grove (held 12 s after the fight leaves the trees); silent indoors and in the inn. The files are the City
+  Wilds' `client/music/wilds/*.mp3` (`../music/wilds/` from the RPG page; the standalone build copies them via `SHARED`). Streams
+  through media elements into the RPG's Web Audio graph: the standalone's music bus (Music slider) or the master bus (🔊 mute).
+  While a track plays, the soundscape's synth pad and combat drums rest (`G.scape.music = false`); wind/birds/water/rain stay.
+  A same-page `window.__cityMusic` is faded out on start and back in on dispose. The battle track is fetched after 8 s of exploring.
+- Kill switches: `?valefx=0` (the vale exactly as before: sky keys, fog, materials, per-model sway programs), `?valemusic=0`
+  (procedural score only). Test hooks (`?ugtest=1`): `G.vale.dress.state()`, `window.__valeMusic.state()`.
+- Known gaps: grass does not bend away from the hero; clouds are one flat layer (no volumetrics); grass is not drawn inside the
+  ruin/interiors (not needed); the music has no separate in-game slider on the web build (the 🔊 toggle governs it).

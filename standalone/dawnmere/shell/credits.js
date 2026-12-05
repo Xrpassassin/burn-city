@@ -4,7 +4,8 @@
 export const CREDITS = [
   { h: 'Ithren: Dawnmere Vale', rows: [
     ['Game design, code, world, quests and writing', 'Original work by the Ithren team'],
-    ['Music and sound', 'Procedurally synthesised at runtime (Web Audio). No samples or recordings.'],
+    ['Music', 'Music by Derrik Hicks: “Whispers of the Wilderness” and “Beneath the Hollow”. All rights reserved; used with permission.'],
+    ['Ambience and sound effects', 'Procedurally synthesised at runtime (Web Audio).'],
     ['Terrain, towns, the Pale Hart, headgear, race features, staff/crossbow/quiver pieces', 'Original procedural and low-poly work'] ] },
   { h: 'Characters and animation (CC0 1.0)', rows: [
     ['Universal Base Characters', 'Quaternius · quaternius.com'],

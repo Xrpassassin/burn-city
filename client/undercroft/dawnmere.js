@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import * as W from './dawnmere-gen.mjs';
 import { ChunkStream } from './chunks.js';
+export { VALEFX } from './vale-dress.js';
+import { VALEFX, SKY_KEYS_FX, createValeDress, dressTerrain, dressWater } from './vale-dress.js';   // ?valefx=0 = the vale as it was
 
 const COL = [
   [0.07, 0.16, 0.22], // water
@@ -40,8 +42,9 @@ function lerpHex(a, b, t) {
 const SKY_HEX = new Set(['zenith', 'horizon', 'fog', 'sun', 'amb']);
 export function skyAt(hour) {
   const h = ((hour % 24) + 24) % 24;
-  let i = 0; while (i + 1 < SKY_KEYS.length && SKY_KEYS[i + 1].t <= h) i++;
-  const A = SKY_KEYS[i], B = SKY_KEYS[i + 1] || SKY_KEYS[i];
+  const KEYS = VALEFX ? SKY_KEYS_FX : SKY_KEYS;
+  let i = 0; while (i + 1 < KEYS.length && KEYS[i + 1].t <= h) i++;
+  const A = KEYS[i], B = KEYS[i + 1] || KEYS[i];
   const span = (B.t - A.t) || 1, t = (h - A.t) / span;
   const mix = ka => SKY_HEX.has(ka) ? lerpHex(A[ka], B[ka], t) : A[ka] + (B[ka] - A[ka]) * t;
   return { zenith: mix('zenith'), horizon: mix('horizon'), fog: mix('fog'), sun: mix('sun'), amb: mix('amb'), hemi: mix('hemi'), dir: mix('dir'), exp: mix('exp') };
@@ -264,16 +267,17 @@ const SWAY = { pine_a: .012, pine_b: .012, oak_a: .018, birch_a: .02, bush: .05,
 export const windU = { value: 0 };
 function swayMat(m, k) {
   m = m.clone(); m.userData.shared = true;
-  m.onBeforeCompile = sh => { sh.uniforms.uTime = windU; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  const swayK = { value: k };   // per-material uniform: every nature model shares ONE sway program (a baked constant linked one per model, mid-play)
+  m.onBeforeCompile = sh => { sh.uniforms.uTime = windU; sh.uniforms.uSwayK = swayK; sh.vertexShader = 'uniform float uTime; uniform float uSwayK;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
   vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
 #else
   vec3 ip = vec3(0.0);
 #endif
-  float sw = ${k.toFixed(3)} * max(0.0, position.y) * max(0.0, position.y);
+  float sw = uSwayK * max(0.0, position.y) * max(0.0, position.y);
   transformed.x += sin(uTime * 1.7 + ip.x * 0.13 + ip.z * 0.07) * sw;
   transformed.z += cos(uTime * 1.3 + ip.z * 0.11 + ip.x * 0.05) * sw * 0.6;`); };
-  m.customProgramCacheKey = () => 'sway' + k; return m;
+  m.customProgramCacheKey = () => VALEFX ? 'sway' : 'sway' + k; return m;
 }
 function toFloat(g) { for (const k of Object.keys(g.attributes)) { const a = g.attributes[k]; if (a.isInterleavedBufferAttribute || !(a.array instanceof Float32Array) || a.normalized) { const n = a.count, c = a.itemSize, out = new Float32Array(n * c); for (let i = 0; i < n; i++) for (let j = 0; j < c; j++) out[i * c + j] = a.getComponent ? a.getComponent(i, j) : [a.getX, a.getY, a.getZ, a.getW][j].call(a, i); g.setAttribute(k, new THREE.BufferAttribute(out, c)); } } return g; }
 export function bakeNature(gltf) {
@@ -303,7 +307,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
   const root = new THREE.Group(); root.name = 'dawnmere'; scene.add(root);
   const shared = [];
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: 0, flatShading: false, emissive: 0x0c1408, emissiveIntensity: .18 });
-  terrainMat.userData.shared = true; shared.push(terrainMat);
+  terrainMat.userData.shared = true; shared.push(terrainMat); if (VALEFX) dressTerrain(terrainMat, W.WATER);
   const pineM = new THREE.MeshStandardMaterial({ color: 0x2a4a28, roughness: .9 }); pineM.userData.shared = true; shared.push(pineM);
   const oakM = new THREE.MeshStandardMaterial({ color: 0x3a5a2a, roughness: .9 }); oakM.userData.shared = true; shared.push(oakM);
   const trunkHint = new THREE.MeshStandardMaterial({ color: 0x4a3824, roughness: .9 }); trunkHint.userData.shared = true; shared.push(trunkHint);
@@ -320,6 +324,8 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
 
   const waterGeo = new THREE.CircleGeometry(1100, 40); waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x1a4a58, roughness: .12, metalness: .22, transparent: true, opacity: .88 });
+  const waterU = { uTime: windU, uSky: { value: new THREE.Color(0x9ab8d8) } };
+  if (VALEFX) { waterMat.color.set(0x1d5866); waterMat.roughness = .06; dressWater(waterMat, waterU); }
   const water = new THREE.Mesh(waterGeo, waterMat); water.position.y = W.WATER; water.receiveShadow = true; root.add(water);
 
   const pois = new THREE.Group(); root.add(pois);
@@ -355,7 +361,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
 
   const far = tier === 'low' ? 620 : tier === 'high' ? 980 : 800;
   camera.far = far; camera.near = .15; camera.updateProjectionMatrix();
-  const fogDen = tier === 'low' ? 0.0035 : tier === 'high' ? 0.0024 : 0.0030;
+  const fogDen = (tier === 'low' ? 0.0035 : tier === 'high' ? 0.0024 : 0.0030) * (VALEFX ? .82 : 1);
   scene.fog = new THREE.FogExp2(0xd8b898, fogDen);
   const fogBase = fogDen;
 
@@ -432,10 +438,12 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
     const night = pal.dir < .4;
     for (const m of winMats) m.emissiveIntensity = night ? 1.1 : 0.2;
     if (renderer && pal.exp) renderer.toneMappingExposure = pal.exp;
-    vale.pal = pal;
+    vale.pal = pal; if (VALEFX) waterU.uSky.value.set(pal.horizon).lerp(new THREE.Color(pal.zenith), .25);
   }
   vale.applySky = applySky;
   applySky();
+  // dense grass + flowers, clouds, stars, moon and sun glow (vale-dress.js), built now so the vale warm-up compiles them
+  vale.dress = VALEFX ? createValeDress({ scene, camera, tier, W, windU }) : null;
 
   // place a nature-kit prop (fence, cart, bonfire, rock, bush...) as plain meshes sharing the baked geometry
   vale.prop = (name, x, z, { yaw = 0, s = 1, y = null } = {}) => { const parts = NAT[name]; if (!parts) return null; const g = new THREE.Group(); for (const p of parts) g.add(new THREE.Mesh(p.g, p.m)); g.position.set(x, y == null ? W.heightAt(x, z) : y, z); g.rotation.y = yaw; g.scale.setScalar(s); root.add(g); return g; };
@@ -451,6 +459,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
     applySky();
     vale.stream.setCenter(px, pz);
     sky.position.set(px, 0, pz);
+    if (vale.dress) vale.dress.update(dt, px, pz, { pal: vale.pal, sunDir: vale.sunDir, night: vale.night || 0, rain: vale.rain || 0, fog: vale.fogK || 0 });
     water.position.x = px; water.position.z = pz;
     const t = performance.now() * 0.001;
     pois.traverse(o => {
@@ -463,6 +472,7 @@ export function createVale({ scene, renderer, camera, tier, hour = 6.6, nature =
 
   vale.dispose = () => {
     vale.stream.dispose();
+    if (vale.dress) vale.dress.dispose();
     scene.remove(root, sky, hemi, sun, amb);
     if (sun.target.parent) sun.target.parent.remove(sun.target);
     disposeObj(root); disposeObj(sky);

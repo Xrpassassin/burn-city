@@ -25,6 +25,10 @@ for (const f of fs.readdirSync(path.join(REPO, 'client/undercroft'))) if (/\.(m?
 // shipped assets all have a licence on the credits screen (CC0 / CC BY / OFL / MIT)
 const credits = fs.readFileSync(path.join(HERE, '../shell/credits.js'), 'utf8');
 for (const who of ['Quaternius', 'Kay Lousberg', 'Poly Haven', 'chrismartin1337', 'Abimael Gonzalez', 'Nick Scott', 'Cinzel', 'EB Garamond', 'three.js']) assert.ok(credits.includes(who), 'credits: ' + who);
+// Derrik Hicks' music ships with its own rights notice and credit, and the files the vale music streams are in the build
+assert.ok(credits.includes('Music by Derrik Hicks'), 'credits: music'); assert.match(files.get('LICENSES/MUSIC.txt') || '', /Music by Derrik Hicks/);
+for (const f of ['music/wilds/whispers-of-the-wilderness.mp3', 'music/wilds/beneath-the-hollow.mp3']) assert.ok(Buffer.isBuffer(files.get(f)) && files.get(f).length > 1e6, f);
+assert.match(files.get('undercroft/vale-music.js'), /\.\.\/music\/wilds\/whispers-of-the-wilderness\.mp3/);
 for (const f of ['OFL-Cinzel.txt', 'OFL-EBGaramond.txt', 'CC-BY-4.0.txt', 'CC0-1.0.txt', 'three.js-LICENSE.txt']) assert.ok(files.has('LICENSES/' + f), f);
 // no GPL in shipped code
 for (const [k, v] of files) if (typeof v === 'string' && /\.(m?js|cjs)$/.test(k)) assert.doesNotMatch(v, /GNU General Public License|SPDX-License-Identifier:\s*GPL/i, k);

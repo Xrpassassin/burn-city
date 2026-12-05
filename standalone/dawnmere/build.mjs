@@ -23,7 +23,8 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? (args[i + 1] 
 
 // files the game needs outside client/undercroft (checked by the smoke: any 404 fails it)
 const SHARED = ['dungeon/sys.js', 'dungeon/data.js', 'dungeon/progression-core.mjs',
-  'assets/underground/models/crystal.glb', 'assets/underground/models/skullpile.glb', 'assets/underground/models/skull-lo.glb'];
+  'assets/underground/models/crystal.glb', 'assets/underground/models/skullpile.glb', 'assets/underground/models/skull-lo.glb',
+  'music/wilds/whispers-of-the-wilderness.mp3', 'music/wilds/beneath-the-hollow.mp3'];   // Derrik Hicks' Wilds score (vale-music.js; rights his, see LICENSES/MUSIC.txt)
 const TEXT = /\.(m?js|cjs|html|css|json|md|txt|svg)$/i;
 
 function walk(dir, base = dir, out = []) {

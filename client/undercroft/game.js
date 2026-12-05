@@ -19,6 +19,7 @@ import * as Vale from './dawnmere.js';
 import * as DW from './dawnmere-gen.mjs';
 import { IthrenNet } from './ithren-net.js';
 import { createSoundscape } from './soundscape.js';
+import { createValeMusic } from './vale-music.js';   // Derrik's Wilds tracks in Dawnmere Vale; ?valemusic=0 = procedural score only
 import { createWeather } from './weather.js';
 import * as Life from './ashwick-life.mjs';
 import * as AQ from './ashwick-quests.mjs';
@@ -422,6 +423,7 @@ function updateAtmosphere(dt) {
   if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
   for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
   if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
+  if (G.weather) { V.rain = G.weather.rain; V.fogK = G.weather.fog; }
   for (const L of G.folkLife || []) {
     if (indoors) { L.a.root.visible = false; continue; }
     const at = Life.scheduleAt(L.f, hour), dx = at.x - L.x, dz = at.z - L.z, d = Math.hypot(dx, dz);
@@ -434,6 +436,9 @@ function updateAtmosphere(dt) {
   }
   const inn = DW.POIS.find(p => p.id === 'inn'), innD = Math.hypot(P.x - inn.x, P.z - inn.z);
   const water = Math.max(0, 1 - Math.min(DW.riverDist(P.x, P.z), Math.max(0, Math.hypot((P.x - DW.LAKE.x) / DW.LAKE.rx, (P.z - DW.LAKE.z) / DW.LAKE.rz) - 1) * 100) / 70);
+  if (!G.music) G.music = createValeMusic({ audio: SFX.audio });
+  const tune = G.music.update({ dt, inVale: true, indoors, inn: innD < 12, combat: inCombat(), biome: DW.biomeAt(P.x, P.z), muted: G.muted });
+  if (G.scape) G.scape.music = !tune;
   if (G.scape) G.scape.update({ realm: 'world', dt, hour, water, rain: G.weather ? G.weather.rain : 0, wind: .3 + Math.min(.6, Math.max(0, ((P.y || 0) - 18) / 30)), combat: inCombat(), inn: innD < 12, muted: G.muted });
 }
 function interact(it) {
@@ -720,7 +725,8 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   // bodies with their own outfits, so each kind links its own programs the first time one spawns)
   if (WARMFIX) setTimeout(async () => { if (G.realm !== 'world' || G.warming) return; G.warming = true; const tmp = [];
     for (const k of ['skeleton', 'archer', 'draugr', 'wraith', 'minion', 'spider', 'rat', 'wolf', 'boar']) { try { const e = new Enemy(G, { k, x: 0, z: 0 }, R.enemyStats(k, 1)); e.a.root.position.set(G.player.x, -500, G.player.z); tmp.push(e); } catch (er) { } }
-    try { await G.compileFor(scene); } catch (er) { } for (const e of tmp) { try { e.dispose(); } catch (er) { } } G.warming = false; }, 1500);
+    const hid = []; if (Vale.VALEFX && G.vale) G.vale.root.traverse(o => { if (!o.visible && (o.name === 'modelTrees' || o.name === 'undergrowth' || /^vale-(stars|moon|sun)$/.test(o.name))) { o.visible = true; hid.push(o); } });   // LOD-hidden trees/bushes link their programs now, not on first sight
+    try { await G.compileFor(scene); } catch (er) { } for (const o of hid) o.visible = false; for (const e of tmp) { try { e.dispose(); } catch (er) { } } G.warming = false; }, 1500);
   if (DW.VALE2 && !G.mm) { try { const MMR = await import('./vale-mmo.js'); G.mm = MMR.createMMO({ G, scene, renderer, camera, UI, R, Deeds, persist, gainXp, endTalk, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), travelTo: id => useWaystone(id) }); } catch (e) { console.warn('Dawnmere 2', e); G.mm = null; } }
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
@@ -904,18 +910,18 @@ function loop() {
   else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (G.worldNpcs) for (const a of G.worldNpcs) a.update(dt); if (G.realm === 'world' && G.ithren) G.ithren.tick(dt, G); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
   if (G.realm !== 'world' && G.W && G.W.grid) updateWorld(G.W, G.t, gdt || dt * .2, G.player || { x: 0, z: 0 }, camera);
   if (G.vale && G.player) { G.vale.update(paused ? 0 : gdt || dt, G.player.x, G.player.z); updateAtmosphere(paused ? 0 : dt); if (G.paleHart) G.paleHart.tick(dt); }
-  else if (G.scape && G.player) G.scape.update({ realm: 'ruin', dt, combat: inCombat(), muted: G.muted });
+  else if (G.scape && G.player) { if (G.music) { G.music.stop(); G.scape.music = true; } G.scape.update({ realm: 'ruin', dt, combat: inCombat(), muted: G.muted }); }
   if (G.player) updateCamera(dt);
   UI.updateNums(dt, project);
   if (composer) composer.render(); else renderer.render(scene, camera);
-  if (TEST) { G.info = renderer.info.render; G.mem = renderer.info.memory; }
+  if (TEST) { window.__valeMusic = G.music; G.info = renderer.info.render; G.mem = renderer.info.memory; }
 }
 // ------------------------------------------------------------------ teardown (GPU, listeners, audio)
 let torn = false;
 function teardown() {
   if (torn) return; torn = true; G.running = false; cancelAnimationFrame(raf);
   try { IthrenNet.disconnect(); } catch (e) { }
-  try { if (G.paleHart) G.paleHart.dispose(); if (G.scape) G.scape.dispose(); if (G.weather) G.weather.dispose(); } catch (e) { }
+  try { if (G.paleHart) G.paleHart.dispose(); if (G.scape) G.scape.dispose(); if (G.music) G.music.dispose(); if (G.weather) G.weather.dispose(); } catch (e) { }
   for (const [el, ev, fn, o] of G.listeners) el.removeEventListener(ev, fn, o); G.listeners = [];
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }

@@ -22,3 +22,9 @@ Terrain (Thornback Heights and its ravine, Eldergrove, Barrowdown, Stillwater Ta
 
 ## Tools
 Processed with [glTF Transform](https://gltf-transform.dev) (MIT) and [sharp](https://sharp.pixelplumbing.com) (Apache-2.0); neither ships with the game.
+
+## Music (Dec 4, 2026)
+**Music by Derrik Hicks.** "Whispers of the Wilderness" plays while you explore Dawnmere Vale and "Beneath the Hollow" during combat in its forests (`vale-music.js`, files in `client/music/wilds/`, shared with the City's Wilds). Derrik owns the rights and approved their use in the RPG and its standalone build; they are not under an open licence (the standalone ships `LICENSES/MUSIC.txt`). Kill switch `?valemusic=0` returns the procedural score.
+
+## The living vale (Dec 4, 2026)
+Grass and wildflower fields, clouds, stars, the moon, the sun glow, ground variation and water ripples (`vale-dress.js`) are original procedural work (geometry, canvas textures and shader code written for Burn City). No third-party assets or code.

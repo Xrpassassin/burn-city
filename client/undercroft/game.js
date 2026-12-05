@@ -132,7 +132,7 @@ function buildHeroActor(model, race, H = G.save.hero, cls) {
   // weapon + shield from the arsenal (Rig places them in the hands every frame, IK for two-handed / bows / spears)
   const W = H ? (R.equipped(H, 'weapon') || R.ITEMS.rusty_blade) : R.ITEMS[C.weapon], two = R.TWO_HANDED[W.kind];
   const shD = H ? (!two && R.equipped(H, 'shield')) : (!two && C.off && R.ITEMS[C.off]);
-  a.rig = new Rig(a, G.arsenal, { kind: W.kind || 'one', model: W.model || 'sword', shield: shD ? shD.model : null, tint: W.glow || 0, quiver: W.ammo === 'arrows' });
+  a.rig = new Rig(a, G.arsenal, { kind: W.kind || 'one', model: W.model || 'sword', shield: shD ? shD.model : null, tint: W.glow || 0, quiver: W.ammo === 'arrows', tier: W.x || 0, shTier: shD ? shD.x || 0 : 0 });   // tier: rarity sheen (arsenal.js)
   a.play(G.mode === 'create' ? 'Preview' : 'Idle'); P.kind = W.kind || 'one'; P.loaded = true; return a;
 }
 // ------------------------------------------------------------------ play

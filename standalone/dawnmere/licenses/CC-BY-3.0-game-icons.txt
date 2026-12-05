@@ -1,0 +1,8 @@
+UI icons: game-icons.net (https://game-icons.net, https://github.com/game-icons/icons)
+Licensed under Creative Commons Attribution 3.0 Unported (CC BY 3.0): https://creativecommons.org/licenses/by/3.0/
+
+Authors of the icons used: Lorc (crossed-swords, breastplate, crystal-shine, power-lightning, stopwatch, skeleton-key,
+claw-hammer, pocket-bow, castle, drop, fox-head, bull, lantern-flame, scroll-unfurled, book-cover, sword-spin, wind-slap,
+round-bottom-flask, skull-crossed-bones, pointing, cycle), Delapouite (two-coins, speaker, hamburger-menu, sparkles),
+Skoll (hearts, bullseye), Sbed (fire, health-normal), Willdabeast (round-shield), Felbrigg (dodge).
+Changes: path data rounded to one decimal place; icons are drawn in the surrounding text colour.

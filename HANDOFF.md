@@ -1445,3 +1445,34 @@ Load, touch layout, adaptive quality, PC input and robustness for the Undercroft
 - Known gaps: iOS audio and the adaptive governor are unverified on real hardware (SwiftShader only); no fullscreen button on the
   touch HUD (no slot that is free in every orientation; iPhone Safari has no element fullscreen anyway); gamepad.mjs duplicates
   standalone/dawnmere/shell/gamepad.js (keep the two in sync).
+
+## Dawnmere polish: doors + lit windows, barks + free talk, compare tooltip, rarity sheen, sold-out save, SVG icons (Dec 5, 2026, hark/vale-polish; Derrik asked)
+Fernhollow Crossing feels lived-in and the UI reads cleaner. Every piece has its own kill switch; all are Dawnmere/Undercroft only.
+- Doors + windows (`?townlife=0` = old vanish-on-the-step, dark windows, no barks): `vale-routines.mjs` `DOOR_LOCAL` / `DOORS` /
+  `doorFor(spot)` / `doorGlow(t)` / `windowLight(hour)` (KayKit houses face local +Z; door centres measured from vale_town_kit.glb).
+  `vale-town.js`: sleepers route to their doorstep, the door opens (one additive InstancedMesh `vale-doors`, 1 draw, MeshBasic,
+  no lights), they walk in and hide; at wake-up they step out the same way. Window glass is the kit palette swatch col 6 row 1;
+  the kit material's `userData.lit.uLit` uniform lights it by hour (no new program). Folk asleep before the hero arrives start inside.
+- Barks + small talk (`vale-banter.mjs`, pure): 9 lines per named townsperson by time of day and Thorn Writ stage; a passer-by
+  within 7 m calls one out (`#vbark`, one at a time, each person ≤ every 80 s). Talk view adds "How goes it?".
+- Free talk (`?valeai=0` = off): "Say something…" appears only when `/api/npcs/chat/status` reports `ai:true`. `vale-ai.js` posts
+  `npcId:'vale:<id>'` + a small `ctx` (hour, stage, regard); `server/vale-npc-chat.mjs` builds a strict in-world persona + lore
+  prompt, routed through `server/npc-chat.mjs` `valeChat` (same per-player/IP/day/global limits, injection filter, no AION memory).
+  Any non-answer (`ai:false`) shows a scripted line. Replies are cosmetic: they never touch quests, items, gold or regard.
+  The standalone replaces vale-ai.js with an offline stub (`REPLACE_FILES` in standalone/dawnmere/patches.mjs: the standalone
+  build rejects files containing `/api/`, `gemini` or crypto words).
+- Compare tooltip (`?compare=0`): `loot-ui.js` `compareTip(G, R, body, resolve)` on any row with `data-cu` (inventory uid) or
+  `data-cs` (smith stock index): hover with a real mouse (pointermove, pointerType 'mouse'), tap to pin on touch. Deltas use
+  `.cmp-up` / `.cmp-dn` (never `.dn`, that's the floating damage-number class).
+- Rarity sheen (`?gearglow=0`): `arsenal.js` Rig clones the arsenal material with the tier colour as emissive (`SHEEN` intensity by
+  tier, Rare+ breathes); emissive is a uniform, so no new program on equip (checked: 0 links on equip and at night).
+- Sold-out stock persists: `save.vale2.sold = { d: day, v: { npc: [row] } }` (`cleanVale2` keeps/validates it); a new day restocks.
+- Icons (`?icons=0`): `icons.js` swaps UI pictographs for inline SVG symbols from game-icons.net (CC BY 3.0, credited in
+  assets/CREDITS.md, standalone credits + licenses/CC-BY-3.0-game-icons.txt) through one MutationObserver. Its regex is global:
+  always reset `RE.lastIndex` before `test` (a stale index once skipped the short Cleave / Second Wind touch labels).
+- Store art: `standalone/dawnmere/tools/capture.mjs` has a bright `fernhollow-morning` town scene (used by art.mjs for the Steam
+  main + vertical capsules); HUD-off shots also hide `#vbark`, `#cmpTip`, `#qtrack`. Leave `tarn-dusk` out of kitsrc.
+- Tests: `node client/undercroft/vale-polish.test.mjs` (in `npm run test:undercroft`). Browser smoke: /workspace/work/vpol/smoke.mjs
+  (V=iphone|desktop; icons, bark, small/free talk, compare hover/tap, sold-out save, sheen, doors at night + morning, new programs).
+- Known gaps: free-talk quality depends on the free Gemini tier (daily cap shared with City NPC chat); SwiftShader walks folk home
+  slowly, so the smoke parks sleepers at their doorstep.

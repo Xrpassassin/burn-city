@@ -59,8 +59,33 @@ export function scheduleAt(id, hour, { routines = true, kitWatch = false } = {})
     for (let i = 0; i < loop.length; i++) { if (d <= segs[i]) { const a = loop[i], b = loop[(i + 1) % loop.length], k = d / (segs[i] || 1); return { act, x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k, visible: true, loop: true }; } d -= segs[i]; }
     return { act, x: loop[0][0], z: loop[0][1], visible: true, loop: true };
   }
-  const s = spot(e[2]); return { act, x: s[0], z: s[1], visible: act !== 'sleep' };
+  const s = spot(e[2]); return { act, x: s[0], z: s[1], visible: act !== 'sleep', spot: e[2] };
 }
+
+// ---------- doors (Dec 5, 2026 polish): sleepers walk in through their front door instead of vanishing on the step.
+// Every KayKit house faces local +Z; [x, z] is the door centre in the model's own units (bbox-centred, before scale),
+// measured from vale_town_kit.glb. Only buildings someone sleeps in need one.
+export const DOOR_LOCAL = { building_home_A_green: [0, .33], building_home_B_green: [.13, .3], building_tavern_green: [-.2, .37], building_barracks_green: [0, .66] };
+// doors in town-relative metres: { n, at: door centre, out: a step outside (clear of the footprint), in: inside the walls,
+// yaw: the way the door faces (outward), foot }
+export const DOORS = (() => { const out = [];
+  for (const p of TOWNS[TOWN_ID].pieces) { const L = DOOR_LOCAL[p.n]; if (!L || !(p.foot > 0)) continue;
+    const c = Math.cos(p.y), s = Math.sin(p.y), lx = L[0] * p.s, lz = L[1] * p.s, ax = p.dx + lx * c + lz * s, az = p.dz - lx * s + lz * c;
+    const nx = s, nz = c, cd = Math.hypot(ax - p.dx, az - p.dz), o = Math.max(1.1, p.foot + .75 - cd);
+    out.push({ n: p.n, at: [ax, az], out: [ax + nx * o, az + nz * o], in: [ax - nx * 1.5, az - nz * 1.5], yaw: Math.atan2(nx, nz), foot: [p.dx, p.dz, p.foot] }); }
+  return out; })();
+// the door a sleep spot belongs to (the nearest one), or null
+const DOOR_OF = new Map();
+export function doorFor(spotName) { if (DOOR_OF.has(spotName)) return DOOR_OF.get(spotName); const s = SPOTS[spotName]; let best = null, bd = 1e9;
+  if (s) for (const D of DOORS) { const d = Math.hypot(D.out[0] - s[0], D.out[1] - s[1]); if (d < bd) { bd = d; best = D; } }
+  best = bd < 14 ? best : null; DOOR_OF.set(spotName, best); return best; }
+// how bright a door's light spill is t seconds after it opened (0 shut .. 1 open): opens fast, holds, swings shut
+export const DOOR_OPEN_S = 1.9;
+export function doorGlow(t) { if (!(t >= 0) || t > DOOR_OPEN_S) return 0; return t < .35 ? t / .35 : t < 1.2 ? 1 : 1 - (t - 1.2) / (DOOR_OPEN_S - 1.2); }
+// how many windows are lit at an hour (0..1): dusk lights them, a few go dark after midnight, dawn puts them out
+export function windowLight(hour) { const h = wrap(hour);
+  if (h >= 18.5 && h < 20) return (h - 18.5) / 1.5 * .9; if (h >= 20 && h < 23.5) return .9; if (h >= 23.5) return .9 - (h - 23.5) * .5;
+  if (h < 4.5) return .65 - h / 4.5 * .3; if (h < 6) return .35 * (1 - (h - 4.5) / 1.5); return 0; }
 
 // segment vs footprint circles (with a margin): true when the straight walk is clear
 export function clear(a, b, list = footprints(), m = .55) {

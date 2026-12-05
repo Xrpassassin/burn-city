@@ -34,3 +34,6 @@ The icons in the HUD, menus, vendor windows and dialogs (`icons.js`, inline SVG;
 
 ## Townsfolk polish (Dec 5, 2026)
 Door light, lit windows, barks and small talk (`vale-town.js`, `vale-routines.mjs`, `vale-banter.mjs`), the item comparison tooltip and the rarity sheen on weapons in hand are original work; no third-party assets.
+
+## Self-learning foes (Dec 5, 2026)
+The self-learning foes (`foe-learn.mjs`, `foe-learn.js`, the duel sim `foe-learn-sim.mjs`) are original Burn City code: a player-habit model, a contextual multi-armed bandit using Thompson sampling (Thompson, 1933) with Beta posteriors and Gamma sampling by the Marsaglia–Tsang method (2000), and a capped difficulty director. These are published algorithms implemented from scratch; no third-party code or library was copied or added, and nothing calls a paid or online AI service. Everything runs on the player's device.

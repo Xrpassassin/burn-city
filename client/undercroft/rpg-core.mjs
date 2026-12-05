@@ -6,6 +6,7 @@ import { SPELLS as EG_SPELLS } from '../dungeon/data.js';
 import { xpThreshold } from '../dungeon/progression-core.mjs';
 import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
 import { cleanVale2 } from './vale-save.mjs';
+import { cleanLearn } from './foe-learn.mjs';
 import * as LOOT from './loot.mjs';
 
 export const SAVE_KEY = 'bcUndercroftRPG';
@@ -170,7 +171,7 @@ export function validate(raw) {
   const s = emptySave(); if (!raw || typeof raw !== 'object') return s;
   if (raw.quests && typeof raw.quests === 'object') for (const q of Object.keys(QUESTS)) { const r = raw.quests[q]; if (r && ['none', 'active', 'ready', 'done'].includes(r.s)) s.quests[q] = { s: r.s, n: clampN(r.n, 0, 999, 0) }; }
   if (raw.ruin && typeof raw.ruin === 'object') { s.ruin.solved = !!raw.ruin.solved; s.ruin.boss = !!raw.ruin.boss; s.ruin.slain = !!(raw.ruin.slain || raw.ruin.boss); for (const k of ['chests', 'seen']) if (raw.ruin[k] && typeof raw.ruin[k] === 'object') for (const [id, v] of Object.entries(raw.ruin[k])) if (/^[\w-]{1,24}$/.test(id)) s.ruin[k][id] = !!v; }
-  if (raw.settings && typeof raw.settings === 'object') s.settings = { tier: ['low', 'medium', 'high'].includes(raw.settings.tier) ? raw.settings.tier : undefined, sens: clampN(raw.settings.sens, .3, 3, 1), spell: SPELLS[raw.settings.spell] ? raw.settings.spell : undefined };
+  if (raw.settings && typeof raw.settings === 'object') s.settings = { tier: ['low', 'medium', 'high'].includes(raw.settings.tier) ? raw.settings.tier : undefined, sens: clampN(raw.settings.sens, .3, 3, 1), spell: SPELLS[raw.settings.spell] ? raw.settings.spell : undefined, adaptive: raw.settings.adaptive === false ? false : undefined };
   if (raw.tutorial && typeof raw.tutorial === 'object') { s.tutorial.done = !!raw.tutorial.done; s.tutorial.skipped = !!raw.tutorial.skipped; s.tutorial.step = clampN(Math.floor(raw.tutorial.step), 0, 24, 0); }
   if (raw.world && typeof raw.world === 'object') { s.world.hour = clampN(raw.world.hour, 0, 24, 6.6); if (raw.world.x != null && raw.world.z != null && Number.isFinite(+raw.world.x) && Number.isFinite(+raw.world.z)) { /* null must not coerce to (0,0) */ s.world.x = +raw.world.x; s.world.z = +raw.world.z; s.world.yaw = clampN(raw.world.yaw, -12, 12, 0); } if (raw.world.discovered && typeof raw.world.discovered === 'object') for (const [id, v] of Object.entries(raw.world.discovered)) if (/^[\w-]{1,24}$/.test(id)) s.world.discovered[id] = !!v; if (raw.world.opened && typeof raw.world.opened === 'object') { s.world.opened = {}; for (const [id, v] of Object.entries(raw.world.opened)) if (/^\w{1,24}$/.test(id) && v) s.world.opened[id] = true; } if (raw.world.campCleared) s.world.campCleared = true; if (raw.world.campKills) s.world.campKills = clampN(Math.floor(raw.world.campKills), 0, 99, 0); if (raw.world.hartRent) s.world.hartRent = true; if (raw.world.hartFree) s.world.hartFree = true; if (Number.isFinite(+raw.world.hartRestedUntil) && +raw.world.hartRestedUntil > 0) s.world.hartRestedUntil = clampN(+raw.world.hartRestedUntil, 0, 9e15, 0); }
   // Ashwick side quests (ashwick-quests.mjs) and villager regard; malformed entries are dropped
@@ -180,7 +181,9 @@ export function validate(raw) {
   // Ledger of Deeds counters (deeds.mjs): per-day / per-week, dropped when malformed; older saves simply have none
   if (raw.deeds && typeof raw.deeds === 'object') s.deeds = cleanDeeds(raw.deeds);
   // Dawnmere 2 (vale-mmo): Crossing/Greywatch quests + the world boss timer; older saves simply have none
-  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);   // also the Fernhollow story block (st/rel/fl/tr, vale-story.mjs)
+  if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);
+  // self-learning foes (foe-learn.mjs): player model + tactic posteriors + director; older saves simply have none
+  if (raw.learn && typeof raw.learn === 'object') s.learn = cleanLearn(raw.learn);   // also the Fernhollow story block (st/rel/fl/tr, vale-story.mjs)
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };

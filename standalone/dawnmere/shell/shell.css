@@ -1,0 +1,51 @@
+/* Ithren: Dawnmere Vale standalone shell: title, menus, settings, pause, camp, ending. Matches the game's gilt + parchment HUD. */
+.dv-ov{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#0008,#000d);padding:calc(12px + var(--safe-t)) calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l));animation:dvIn .25s ease}
+@keyframes dvIn{from{opacity:0}to{opacity:1}}
+.dv-ov.dv-title{background:radial-gradient(ellipse at 50% 38%,#3a2412 0%,#140c07 55%,#050405 100%) ,#050405}
+.dv-ov.dv-title:before{content:"";position:absolute;inset:0;background:url(title-bg.webp) center/cover no-repeat;opacity:.55;filter:saturate(.9)}
+.dv-ov.dv-title .dv-panel{background:none;border:none;box-shadow:none;position:relative}
+.dv-panel{position:relative;width:min(460px,94vw);max-height:calc(100vh - 24px);overflow:auto;padding:20px 22px;background:linear-gradient(180deg,#1b140c,#100b07);border:1px solid var(--gold3);box-shadow:inset 0 0 0 1px #000,inset 0 0 0 3px #3a2a14,0 10px 40px #000c;border-radius:4px;color:var(--parch)}
+.dv-panel.wide{width:min(720px,96vw)}
+.dv-panel h2{font-family:var(--title);color:var(--gold2);letter-spacing:.08em;margin:.1em 0 .5em;font-size:22px}
+.dv-panel h3{font-family:var(--title);color:var(--gold);font-size:15px;letter-spacing:.06em;margin:1em 0 .3em}
+.dv-logo{text-align:center;margin:0 0 18px;user-select:none}
+.dv-sig{width:64px;height:64px;margin:0 auto 6px;border:2px solid var(--gold);transform:rotate(45deg);box-shadow:0 0 22px #f2b25a55,inset 0 0 14px #f2b25a44;position:relative}
+.dv-sig:after{content:"";position:absolute;inset:16px;background:radial-gradient(circle,#fff4cf,#f2b25a 45%,transparent 70%);border-radius:50%}
+.dv-name{font-family:var(--title);font-weight:700;font-size:clamp(40px,9vw,78px);letter-spacing:.22em;color:var(--gold2);text-shadow:0 0 24px #f2b25a66,0 3px 0 #000;line-height:1}
+.dv-sub{font-family:var(--title);font-size:clamp(13px,2.4vw,18px);letter-spacing:.42em;color:#d9c49a;margin-top:6px}
+.dv-h{font-family:var(--title);text-align:left;letter-spacing:.12em;margin:14px 0 6px;font-size:13px;color:var(--gold)}
+.dv-menu{display:flex;flex-direction:column;gap:9px;align-items:stretch;width:min(300px,80vw);margin:0 auto}
+.dv-act{font-family:var(--title);font-size:15px;letter-spacing:.06em;color:var(--parch);background:linear-gradient(180deg,#2a1e10,#1a120a);border:1px solid var(--gold3);padding:10px 16px;border-radius:3px;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+.dv-act:hover,.dv-act.dv-focus{background:linear-gradient(180deg,#4a3418,#2a1d0e);border-color:var(--gold2);color:#fff6dc}
+.dv-act.primary{border-color:var(--gold);color:var(--gold2)}
+.dv-act.on{background:linear-gradient(180deg,#6a4c20,#3a2a12);color:#fff6dc;border-color:var(--gold2)}
+.dv-act.danger{border-color:#8a3a2a;color:#f0b0a0}
+.dv-act:active{transform:translateY(1px)}
+.dv-focus{outline:2px solid var(--gold2)!important;outline-offset:2px;box-shadow:0 0 12px #f2b25a88!important}
+.dv-ver{text-align:center;margin-top:18px;font-size:13px;color:#a8977a}
+.dv-row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}
+.dv-row.l{justify-content:flex-start;margin-top:4px}
+.dv-row .dv-act{padding:8px 13px;font-size:14px}
+.dv-note{font-size:14px;color:#c9b894;font-style:italic;margin:.5em 0}
+.dv-slot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid #3a2a14;margin:6px 0;background:#0005;border-radius:3px}
+.dv-slot.empty{opacity:.75}.dv-slot small{color:#bba889}.dv-slot>div:last-child{display:flex;gap:6px;flex-shrink:0}
+.dv-slot .dv-act{padding:7px 12px;font-size:13px}
+.dv-scroll{max-height:min(56vh,520px);overflow:auto;padding-right:6px}.dv-scroll.short{max-height:min(46vh,420px)}
+.dv-cred{display:flex;justify-content:space-between;gap:16px;font-size:14px;padding:3px 0;border-bottom:1px solid #2a1e10}.dv-cred span:last-child{text-align:right;color:#c9b894}
+.dv-ach{display:flex;flex-direction:column;padding:7px 4px;border-bottom:1px solid #2a1e10;opacity:.55}.dv-ach.got{opacity:1}.dv-ach.got b{color:var(--gold2)}.dv-ach small{color:#bba889}
+.dv-tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}.dv-tab{padding:7px 12px;font-size:13px}
+.dv-sl{display:grid;grid-template-columns:160px 1fr 52px;align-items:center;gap:10px;margin:10px 0;font-size:15px}.dv-sl b{text-align:right;font-family:var(--title);font-size:13px;color:var(--gold2)}
+.dv-sl input{accent-color:#d8b26a;width:100%}
+.dv-ck{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:15px;cursor:pointer}.dv-ck input{width:18px;height:18px;accent-color:#d8b26a}
+.dv-bind{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid #2a1e10;font-size:15px}.dv-bind .dv-act{min-width:110px;padding:6px 10px;font-size:13px}
+.dv-npc{border-left:2px solid var(--gold3);padding:4px 0 6px 12px;margin:12px 0}.dv-npc b{font-family:var(--title);color:var(--gold2)}.dv-npc p{margin:.3em 0 .6em;font-style:italic}
+.dv-toast{position:fixed;right:calc(16px + var(--safe-r));top:calc(70px + var(--safe-t));z-index:90;padding:10px 14px;min-width:220px;background:linear-gradient(180deg,#2a1e10,#140d07);border:1px solid var(--gold);box-shadow:0 6px 24px #000a;border-radius:3px;display:flex;flex-direction:column;transition:opacity .6s,transform .6s;animation:dvIn .3s}
+.dv-toast b{font-family:var(--title);color:var(--gold2);font-size:14px}.dv-toast small{color:var(--parch);font-size:14px}.dv-toast.out{opacity:0;transform:translateY(-8px)}
+#dvFps{position:fixed;right:calc(8px + var(--safe-r));bottom:calc(4px + var(--safe-b));z-index:95;font:12px monospace;color:#d8b26a;text-shadow:0 1px 0 #000;pointer-events:none}
+#dvPauseBtn{position:fixed;top:calc(8px + var(--safe-t));right:calc(10px + var(--safe-r));z-index:12;width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;pointer-events:auto}
+#dvRotate{display:none}
+@media (orientation:portrait) and (pointer:coarse){#dvRotate{display:flex;position:fixed;inset:0;z-index:99;flex-direction:column;align-items:center;justify-content:center;background:#07060af2;color:var(--gold2);font-family:var(--title);text-align:center}#dvRotate div{font-size:64px;animation:dvSpin 2.4s ease-in-out infinite}}
+@keyframes dvSpin{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(90deg)}}
+body.dv-title-on #hud,body.dv-title-on #load{display:none}
+body.dv-pad #xh{opacity:1!important}
+@media (max-height:520px){.dv-name{font-size:44px}.dv-sig{width:40px;height:40px}.dv-menu{gap:6px}.dv-act{padding:7px 12px;font-size:14px}.dv-logo{margin-bottom:10px}}

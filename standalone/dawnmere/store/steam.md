@@ -1,0 +1,66 @@
+# Ithren: Dawnmere Vale: Steam store kit (draft for review)
+
+Nothing here has been submitted. Steamworks signup, the $100 Steam Direct fee, tax/bank forms and the App ID are the owner's call.
+
+## Name
+**Ithren: Dawnmere Vale**
+("Dawnmere" alone is already used by other titles, so the name leads with "Ithren". Check the final name again on Steam before paying the fee.)
+
+## Short description (≤ 300 characters)
+Climb out of a dead city with a stone of light and into a vale that has forgotten its wardens. A third-person fantasy action RPG: real-time sword, bow and spell combat, two towns of quests, an open vale to explore by day and night, and a ravine-dwelling world boss.
+
+## Long description
+**The Heartstone kept the dead of Vael Ithren asleep. Now it is dark, and they walk.**
+
+Make a hero from eight folk and a dozen callings, take the Warden's charge, and descend the Ember Stair into the Ruin of Vael Ithren: lamp-lit halls, a pedestal puzzle, locked chests, risen sentinels and the Hollow King on his throne. Bring back the stone, then climb out into **Dawnmere Vale**, a 2 × 2 km open region with its own day and night, weather, wildlife and roads.
+
+**Fight like you mean it.** Light and heavy attacks, blocks and perfect parries, dodge rolls with real timing, bows you draw and loose, crossbows you reload, thrown knives, Firebolt and Heal. Foes stagger, block, keep their range, call their friends, and run home to heal if you drag them too far.
+
+**A vale with things to do.** Ashwick and its inn, the Pale Hart, where you can rent a bed and hear the gossip. Fernhollow Crossing on the East Road, where Warden Hale has a Redcap problem. Greywatch Outpost on the edge of Thornback Ravine, where Captain Isolde Varn has a bigger one.
+
+**Hunt the named and the huge.** Grimjaw, chief of the Redcaps, who enrages when he is losing. Ashmane, the ash-maned pack alpha, whose howl drives his wolves on. And the Thornmother, a spider the size of a barn, whose ground bursts with green web and whose brood answers when she calls.
+
+**Grow by doing.** Skills rise as you use them; levels let you pick boons. Loot comes in rarities, from rusty blades to gilded aegis shields. Find caches, grottos and the lost books of Ithren.
+
+**Your way.** Full gamepad support, rebindable keys, graphics settings from low to high, three local save slots, and no online requirement at all.
+
+## Key features (bullets)
+- Third-person real-time combat: light/heavy attacks, blocking and perfect parries, dodge rolls, bows, crossbows, spells
+- A handcrafted dungeon (the Ruin of Vael Ithren) and an open 2 × 2 km vale with day/night and weather
+- Three towns, quest-givers with branching dialogue, named elites and a world boss
+- Use-based skills, level-up boons, loot rarities, lockpicking, caches and lore books
+- Gamepad support, rebindable keys, scalable graphics, three save slots, fully offline
+- 10 achievements
+
+## Suggested tags (Steam allows up to 20; first 5 weigh most)
+Action RPG, RPG, Fantasy, Third Person, Open World, Singleplayer, Exploration, Medieval, Dungeon Crawler, Hack and Slash, Action-Adventure, Magic, Swordplay, Archery, Indie, 3D, Stylized, Atmospheric, Story Rich, Controller
+
+## Genre
+Action, RPG, Indie, Adventure
+
+## System requirements (draft, to confirm on real hardware)
+| | Minimum | Recommended |
+|---|---|---|
+| OS | Windows 10 64-bit / Ubuntu 22.04 / SteamOS | Windows 11 64-bit |
+| CPU | 4-core, 2.0 GHz (e.g. Intel i5-6500 / Ryzen 3 1200) | 6-core, 3.0 GHz |
+| RAM | 4 GB | 8 GB |
+| GPU | WebGL 2 / OpenGL ES 3.0 class, 2 GB (GTX 750 Ti, Radeon RX 460, Intel UHD 620 on Low) | GTX 1060 / RX 580 or better |
+| Storage | 450 MB | 450 MB |
+| Notes | Runs on the Low preset at 1080p on integrated graphics (unverified on real hardware) | High preset (shadows + bloom), 60 fps target |
+
+## Content survey notes (Steamworks "Mature Content Survey")
+- Violence: fantasy violence against undead, bandits, wolves, spiders and a giant spider. No blood or gore (hits show sparks and bone chips). No dismemberment.
+- No sexual content, nudity, drugs, gambling, real-money transactions, loot boxes, ads or online interaction.
+- Language: mild ("Gods of the ember").
+- Suggested rating: roughly PEGI 12 / ESRB T (fantasy violence). IARC questionnaire answers: violence = fantasy, realistic-looking humans fight (bandits): yes; blood: no.
+- Uses AI-generated content: **No** for in-game content (all assets are open-licensed or original; see credits). If the store art is ever regenerated with AI tools, the AI disclosure must be updated.
+- Data collection: none (no network code; saves are local).
+
+## Steam features to tick
+Single-player · Steam Achievements (10, ids in `shell/shell.js` ACH; enable the Steamworks bridge in `desktop/steam.cjs`) · Full controller support (after testing on a Steam Deck) · Steam Cloud (optional: point Auto-Cloud at the Electron userData folder `Local Storage/`) · Family Sharing.
+
+## Graphical assets (generated by `tools/art.mjs` from in-game screenshots)
+header 920×430 · small capsule 462×174 · main capsule 1232×706 · vertical capsule 748×896 · library capsule 600×900 · library hero 3840×1240 (no text) · library logo 1280×720 (transparent) · page background 1438×810 · community icon 184×184 · client icon 32×32 · 5+ screenshots 1920×1080.
+
+## Pricing (suggestion only)
+$9.99–$14.99 at launch once the content roadmap's next milestones (ravine dungeon, skill tree, vendors) land; $7.99 if it ships with today's content (about 3–5 hours).

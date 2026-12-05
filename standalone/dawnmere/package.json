@@ -1,0 +1,13 @@
+{
+  "name": "ithren-dawnmere-vale",
+  "productName": "Ithren: Dawnmere Vale",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "description": "Standalone build of the Dawnmere Vale RPG (desktop, web, mobile). Built from client/undercroft by build.mjs; see README.md.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs --zip",
+    "build:desktop": "node build.mjs --zip --desktop linux,win",
+    "test": "node test/patches.test.mjs"
+  }
+}

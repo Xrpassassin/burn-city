@@ -55,6 +55,11 @@ const camera = new THREE.PerspectiveCamera(touch ? 62 : 58, innerWidth / innerHe
 G.scene = scene; G.camera = camera; G.renderer = renderer;
 let composer = null, bloom = null;
 if (tier !== 'low') { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), tier === 'high' ? .62 : .5, .55, .78); composer.addPass(bloom); composer.addPass(new OutputPass()); }
+// Warm-ups must compile programs for the target they are drawn into: with bloom on, everything renders into the composer's
+// linear buffer, so compiling against the screen (sRGB output) built the wrong variants and the real ones still linked
+// mid-play (the first-render stall at Thornback Ravine). ?warmfix=0 restores the old screen-target warm-up.
+const WARMFIX = Q.get('warmfix') !== '0';
+G.compileFor = (obj = scene, cam = camera, sc = scene) => { const prev = renderer.getRenderTarget(); if (WARMFIX && composer) renderer.setRenderTarget(composer.readBuffer); let p = null; try { p = renderer.compileAsync ? renderer.compileAsync(obj, cam, sc) : (renderer.compile(obj, cam, sc), null); } catch (e) { } finally { renderer.setRenderTarget(prev); } return p || Promise.resolve(); };
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (composer) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); } }
 resize(); on(window, 'resize', resize);
 const texLoader = new THREE.TextureLoader(), texCache = new Map();
@@ -89,7 +94,7 @@ async function boot() {
   else if (G.save.ruin.slain) { freeHeart(G.W); G.W.chests.throne.obj.visible = true; }   // Hollow King already down: the Heartstone waits on the altar
   UI.loading(.95, 'Lighting the lumen…');
   // warm up shaders
-  renderer.compile(scene, camera);
+  if (WARMFIX) await G.compileFor(scene); else renderer.compile(scene, camera);
   G.player = { x: wx(MAP.SPAWN.x), z: wx(MAP.SPAWN.z), y: 0, yaw: MAP.SPAWN.face, vx: 0, vz: 0, alive: true, hp: 100, mp: 50, st: 100, state: 'move', t: 0, combo: 0, cdFire: 0, cdHeal: 0, cdPot: 0, stDelay: 0, iframe: false, blocking: false, blockT: 0, attacking: false };
   cam.yaw = Math.PI; cam.pitch = .22;
   G.ready = true; UI.ready(); SFX.initAudio();
@@ -696,6 +701,11 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   IthrenNet.connect({ G, Hero, Rig, R, scene, project });
   if (!G.paleHart) G.paleHart = createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life, UI, SFX, G, persist });
   G.paleHart.attach();
+  // warm the vale for the bloom target: its first chunks, folk, the Pale Hart and one of every roaming foe (undead wear the folk
+  // bodies with their own outfits, so each kind links its own programs the first time one spawns)
+  if (WARMFIX) setTimeout(async () => { if (G.realm !== 'world' || G.warming) return; G.warming = true; const tmp = [];
+    for (const k of ['skeleton', 'archer', 'draugr', 'wraith', 'minion', 'spider', 'rat', 'wolf', 'boar']) { try { const e = new Enemy(G, { k, x: 0, z: 0 }, R.enemyStats(k, 1)); e.a.root.position.set(G.player.x, -500, G.player.z); tmp.push(e); } catch (er) { } }
+    try { await G.compileFor(scene); } catch (er) { } for (const e of tmp) { try { e.dispose(); } catch (er) { } } G.warming = false; }, 1500);
   if (DW.VALE2 && !G.mm) { try { const MMR = await import('./vale-mmo.js'); G.mm = MMR.createMMO({ G, scene, renderer, camera, UI, R, Deeds, persist, gainXp, endTalk, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), travelTo: id => useWaystone(id) }); } catch (e) { console.warn('Dawnmere 2', e); G.mm = null; } }
   requestAnimationFrame(() => fade.classList.remove('on'));
 }

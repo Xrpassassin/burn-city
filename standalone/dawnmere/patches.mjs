@@ -68,6 +68,10 @@ export const REPLACE_FILES = {
   'undercroft/ithren-net.js': `// Offline stand-in for the live game's presence module: the standalone build is single-player and never opens a socket.
 export const IthrenNet = { peers: new Map(), connect() {}, disconnect() {}, state() { return { offline: true }; } };
 `,
+  'undercroft/vale-ai.js': `// Offline stand-in for free talk with the townsfolk: the standalone build has no server, so the talk view offers only the
+// scripted small talk (vale-banter.mjs).
+export const ValeAI = { off: true, available() { return Promise.resolve(false); }, async ask() { return { reply: null, ai: false, reason: 'offline' }; } };
+`,
 };
 
 // Comment wording in the live code that names the City's economy (comments only; replaced everywhere it occurs).

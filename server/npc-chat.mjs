@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createNpcMind, npcRecall } from '../client/js/npc-life-core.mjs';
 import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
 import { canonicalNpcProfile } from './npc-world.mjs';
+import { valeProfile, buildValePrompt } from './vale-npc-chat.mjs';
 
 export const CHAT_LIMITS = Object.freeze({
   textMax: 280, historyMax: 6, historyTextMax: 300, replyMax: 420, noteMax: 120,
@@ -335,9 +336,38 @@ CREATE TABLE IF NOT EXISTS npc_chat_count(k TEXT PRIMARY KEY, day TEXT NOT NULL,
     if (typeof guest === 'string' && /^[A-Za-z0-9_-]{8,40}$/.test(guest)) return 'g' + digest(salt + ':g:' + guest).slice(0, 32);
     return 'i' + digest(salt + ':i:' + ip).slice(0, 32);
   }
-  async function chat({ npcId, text, history, acct = null, guest = null, ip = '0' } = {}) {
+  // Undercroft RPG townsfolk (npcId 'vale:<id>', server/vale-npc-chat.mjs): strict in-world persona, same limits and daily cap,
+  // no AION memory. No model reply -> { reply: null, ai: false }: the game falls back to its own scripted lines.
+  async function valeChat({ npcId, text, history, acct, guest, ip, ctx, now }) {
+    const profile = valeProfile(npcId); if (!profile) return { status: 400, body: { error: 'unknown_npc' } };
+    if (typeof text !== 'string' || !text.trim()) return { status: 400, body: { error: 'empty_text' } };
+    if (text.length > CHAT_LIMITS.textMax * 2) return { status: 400, body: { error: 'text_too_long', max: CHAT_LIMITS.textMax } };
+    const clean = cleanText(text); if (!clean) return { status: 400, body: { error: 'empty_text' } };
+    const npc = { id: profile.id, name: profile.name, role: profile.role };
+    const pk = playerKey({ acct, guest, ip }), ik = 'i' + digest(salt + ':ip:' + ip).slice(0, 32);
+    if (windowHit('p:' + pk, CHAT_LIMITS.playerPerMin, now) || windowHit('ip:' + ik, CHAT_LIMITS.ipPerMin, now) || dayCount('p:' + pk, now) >= CHAT_LIMITS.playerPerDay || dayCount('ip:' + ik, now) >= CHAT_LIMITS.ipPerDay) { stats.limited++; return { status: 200, body: { ok: true, npc, ai: false, reason: 'rate_limited', reply: null } }; }
+    dayBump('p:' + pk, now); dayBump('ip:' + ik, now);
+    let reason = null, reply = '';
+    if (provider() === 'off') reason = 'ai_off';
+    else if (!hasKey()) reason = 'no_key';
+    else if (now < cooldownUntil) reason = 'cooldown';
+    else if (dayCount('global', now) >= dailyCap()) reason = 'daily_cap';
+    else if (windowHit('global', globalRpm(), now)) reason = 'busy';
+    else if (isInjection(clean)) reason = 'off_topic';
+    else {
+      dayBump('global', now);
+      try { ({ reply } = parseText(await callModel(buildValePrompt(profile, ctx), buildMessages(history, maskProfanity(clean))))); if (reply) { stats.ai++; failStreak = 0; } else reason = 'empty_reply'; }
+      catch (e) { const code = e?.name === 'AbortError' ? 'timeout' : e?.code || 'ai_error';
+        if (code === 'rate_limited') { stats.providerLimited++; reason = 'provider_limited'; cooldownUntil = now + Math.max(15000, Math.min(300000, (e.retryAfter || 0) * 1000 || CHAT_LIMITS.cooldownMs)); }
+        else { stats.errors++; reason = code === 'blocked' ? 'blocked' : code === 'timeout' ? 'timeout' : 'ai_error'; if (code !== 'blocked' && ++failStreak >= 3) { cooldownUntil = now + CHAT_LIMITS.cooldownMs; failStreak = 0; } } }
+    }
+    if (!reply) { stats.fallback++; return { status: 200, body: { ok: true, npc, ai: false, reason, reply: null } }; }
+    return { status: 200, body: { ok: true, npc, ai: true, provider: provider(), model: model(), reply: maskProfanity(reply).slice(0, CHAT_LIMITS.replyMax) } };
+  }
+  async function chat({ npcId, text, history, acct = null, guest = null, ip = '0', ctx = null } = {}) {
     const now = clock();
     if (!enabled()) return { status: 503, body: { enabled: false, error: 'npc_chat_disabled' } };
+    if (typeof npcId === 'string' && npcId.startsWith('vale:')) return valeChat({ npcId, text, history, acct, guest, ip, ctx, now });
     const profile = canonicalNpcProfile(npcId);
     if (!profile) return { status: 400, body: { error: 'unknown_npc' } };
     if (typeof text !== 'string' || !text.trim()) return { status: 400, body: { error: 'empty_text' } };
@@ -394,9 +424,9 @@ CREATE TABLE IF NOT EXISTS npc_chat_count(k TEXT PRIMARY KEY, day TEXT NOT NULL,
     if (url.pathname !== '/api/npcs/chat') return false;
     if (req.method !== 'POST') { json(res, 405, { error: 'post_only' }); return true; }
     let input; try { input = await body(); } catch { json(res, 413, { error: 'too_large' }); return true; }
-    if (!input || typeof input !== 'object' || Object.keys(input).some(k => !['npcId', 'text', 'history', 'guest'].includes(k))) { json(res, 400, { error: 'invalid_chat' }); return true; }
+    if (!input || typeof input !== 'object' || Object.keys(input).some(k => !['npcId', 'text', 'history', 'guest', 'ctx'].includes(k))) { json(res, 400, { error: 'invalid_chat' }); return true; }
     const user = (() => { try { return who?.(); } catch { return null; } })();
-    const out = await chat({ npcId: input.npcId, text: input.text, history: input.history, guest: input.guest, acct: user?.acct || null, ip: String(ip || '0') });
+    const out = await chat({ npcId: input.npcId, text: input.text, history: input.history, guest: input.guest, ctx: input.ctx, acct: user?.acct || null, ip: String(ip || '0') });
     json(res, out.status, out.body); return true;
   }
   return { chat, handle, sweep, stats: () => ({ ...stats }), recall, close() { if (!supplied) db.close(); } };

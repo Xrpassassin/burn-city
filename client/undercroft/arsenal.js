@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { TIERS } from './loot.mjs';
 const URL_ARSENAL = new URL('assets/models/arsenal.glb', import.meta.url).href;
 
 // Quaternius palette (linear) so procedural pieces match the pack
@@ -80,6 +81,8 @@ export const KINDS = {
 // --------------------------------------------------------------- the rig: puts weapons in hands every frame (after the mixer)
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _v1 = V(), _v2 = V(), _v3 = V(), _v4 = V(), UP = new THREE.Vector3(0, 1, 0);
+const GEARGLOW = (() => { try { return !/[?&]gearglow=0\b/.test(location.search); } catch (e) { return true; } })();
+export const SHEEN = [0, .07, .12, .18, .26];   // emissive intensity by tier (Common .. Legendary)
 export class Rig {
   // hero: Hero; lib: arsenal; o: { model, kind, shield, quiver }
   constructor(hero, lib, o) {
@@ -87,9 +90,17 @@ export class Rig {
     this.pose = { draw: 0, aim: 0, thrust: 0, two: 0, loaded: 1, nock: 1, carry: 1 }; this.objs = [];
     this.w = lib.make(o.model); this.objs.push(this.w);
     if (o.tint) this.w.traverse(m => { if (m.isMesh && m.material === lib.mat) { m.material = lib.mat.clone(); m.material.emissive = new THREE.Color(o.tint); m.material.emissiveIntensity = .55; hero.mats.push(m.material); } });
+    // rarity sheen (Dec 5, 2026 polish): Uncommon+ pieces in hand get a faint emissive in their tier colour that breathes slowly
+    // on Rare+. Same material type as the arsenal's, so no new shader program: emissive/intensity are uniforms. ?gearglow=0 = off.
+    if (!o.tint && o.tier >= 1 && GEARGLOW) this.sheen = [];
+    if (this.sheen) { const c = new THREE.Color(TIERS[Math.min(4, o.tier)].col), base = SHEEN[Math.min(4, o.tier)];
+      const dye = obj => obj && obj.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c.clone(); mt.emissiveIntensity = base; mt.userData.e0 = mt.emissive.clone(); mt.userData.ei0 = base; hero.mats.push(mt); this.sheen.push(mt); });
+      dye(this.w); this.sheenBase = base; this.sheenPulse = o.tier >= 2; }
+    if (o.shTier >= 1 && GEARGLOW) this.shTier = o.shTier;
     this.holder = { r: hero.handHolder('r'), l: hero.handHolder('l') };
     this.place('hand');
-    if (o.shield) { this.sh = lib.make(o.shield); this.objs.push(this.sh); this.holder.l.add(this.sh); this.sh.rotation.set(0, -Math.PI / 2, 0); this.sh.position.set(-.075, .03, 0); }
+    if (o.shield) { this.sh = lib.make(o.shield); this.objs.push(this.sh);
+      if (this.shTier) { const c = new THREE.Color(TIERS[Math.min(4, this.shTier)].col), base = SHEEN[Math.min(4, this.shTier)]; this.sh.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c; mt.emissiveIntensity = base; mt.userData.e0 = c.clone(); mt.userData.ei0 = base; hero.mats.push(mt); }); } this.holder.l.add(this.sh); this.sh.rotation.set(0, -Math.PI / 2, 0); this.sh.position.set(-.075, .03, 0); }
     if (this.kind.ranged === 'arrow' || o.quiver) { this.qv = lib.make('quiver'); this.objs.push(this.qv); const sp = hero.bone('spine_03'); const hq = hero.boneHolder(sp); hq.add(this.qv); this.qv.position.set(.1, -.18, -.16); this.qv.rotation.set(-.25, 0, -.35); }
     if (this.kind.ranged === 'arrow') { this.ammo = lib.make('arrow'); this.objs.push(this.ammo); hero.root.add(this.ammo); this.ammo.visible = false;
       this.str = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(), V()]), new THREE.LineBasicMaterial({ color: 0xe8e0d0 })); this.str.frustumCulled = false; hero.root.add(this.str); this.objs.push(this.str); }
@@ -116,6 +127,7 @@ export class Rig {
       const w = this.w; w.updateMatrixWorld(true); const t = w.localToWorld(_v1.set(0, this.M.g2, 0)); const ax = _v2.set(0, 1, 0).transformDirection(w.matrixWorld);
       h.grip('l', t, ax, null, k.two ? 1 : p.two); }
     if (this.str) this.string();
+    if (this.sheenPulse && !(this.h.flash > 0)) { const k = this.sheenBase * (1 + .45 * Math.sin(performance.now() / 650)); for (const m of this.sheen) m.emissiveIntensity = k; }
   }
   // body-space helpers
   bp(name, out) { return this.h.root.worldToLocal(this.h.bone(name).getWorldPosition(out)); }

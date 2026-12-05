@@ -25,6 +25,9 @@ export const CREDITS = [
     ['“Pile of Skulls”', 'Abimael Gonzalez · sketchfab.com/abimaelgonzalez'],
     ['“Forgotten Skull”', 'Nick Scott · sketchfab.com/Nickjjscott'],
     ['Licence', 'creativecommons.org/licenses/by/4.0'] ] },
+  { h: 'Icons (CC BY 3.0, recoloured)', rows: [
+    ['UI icons from game-icons.net', 'Lorc, Delapouite, Skoll, Sbed, Willdabeast, Felbrigg'],
+    ['Licence', 'creativecommons.org/licenses/by/3.0'] ] },
   { h: 'Fonts (SIL Open Font License 1.1)', rows: [
     ['Cinzel', 'Natanael Gama, The Cinzel Project Authors'],
     ['EB Garamond', 'Georg Duffner, Octavio Pardo, The EB Garamond Project Authors'] ] },

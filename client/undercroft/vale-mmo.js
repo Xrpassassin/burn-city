@@ -18,6 +18,7 @@ import { ringAt } from './vale-life.mjs';
 import { POIS } from './dawnmere-gen.mjs';
 import { ON as STORY } from './vale-story.mjs';
 import { createTown } from './vale-town.js';
+import { windowLight } from './vale-routines.mjs';
 import { createLootUI } from './loot-ui.js';
 
 const MD = new URL('./assets/models/dawnmere/', import.meta.url).href;
@@ -42,6 +43,7 @@ export function loadTownKit() {
       ge.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); ge.computeBoundingBox(); parts[node.name] = ge;
     }
     const m = new THREE.MeshStandardMaterial({ map: mat && mat.map, roughness: .86, metalness: 0 }); m.userData.shared = false;
+    if (TOWNLIFE && m.map) litWindows(m);   // window glass glows warm at night (uniforms only: one program, ?townlife=0 = dark)
     return { parts, mat: m };
   }).catch(e => { KIT = null; throw e; });
 }
@@ -50,6 +52,22 @@ function placeGeo(kit, p, heightAt) {
   let y = heightAt(p.x, p.z); for (const [ox, oz] of [[hw, hd], [-hw, hd], [hw, -hd], [-hw, -hd]]) { const c = Math.cos(p.y), s = Math.sin(p.y); y = Math.min(y, heightAt(p.x + ox * c + oz * s, p.z - ox * s + oz * c)); }
   g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(p.x, y - .05, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.y), new THREE.Vector3(p.s, p.s, p.s))); return g;
 }
+
+// lit windows: the kit's window-glass palette swatch (column 6, row 1 of the 8x4 KayKit palette) gets a warm emissive at night.
+// Per-window variety from a hash of the world cell, so some houses go dark after midnight. uLit = windowLight(hour) (0..1).
+const TOWNLIFE = (() => { try { return !/[?&]townlife=0\b/.test(location.search); } catch (e) { return true; } })();
+function litWindows(m) {
+  const U = m.userData.lit = { uLit: { value: 0 }, uT: { value: 0 } };
+  m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTLPos;').replace('#include <project_vertex>', '#include <project_vertex>\nvTLPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTLPos;\nuniform float uLit;\nuniform float uT;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { vec2 q = vMapUv; float wq = step(.75, q.x) * step(q.x, .875) * step(.25, q.y) * step(q.y, .5);
+        float hh = fract(sin(dot(floor(vTLPos * .55), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        totalEmissiveRadiance += wq * step(hh, uLit) * vec3(1., .64, .3) * (1.55 + .2 * sin(uT * 5.3 + hh * 40.)); }`); };
+  m.customProgramCacheKey = () => 'vale-town-lit';
+}
+export const windowsLit = () => TOWNLIFE;
 
 // ---------- quest markers: "!" new quest, "?" ready to hand in, grey "…" in progress
 function markTex(ch, col) { const c = document.createElement('canvas'); c.width = 64; c.height = 96; const x = c.getContext('2d'); x.font = 'bold 84px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 8; x.strokeStyle = '#2a1a04'; x.strokeText(ch, 32, 52); x.fillStyle = col; x.fillText(ch, 32, 52); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
@@ -94,7 +112,7 @@ export function createMMO(ctx) {
   // Fernhollow story + townsfolk routines (vale-town.js): adopts Hale/Wrenna/Tobin into the day cycle, adds six more folk. ?story=0 = off
   function buildTown() {
     if (!STORY || S.town) return;
-    try { S.town = createTown({ G, root, UI, R, Deeds, persist, gainXp, endTalk, MM, mmNpcs: () => S.npcs, mkSprite, MK, ride, sfx, lite,
+    try { S.town = createTown({ G, root, UI, R, Deeds, persist, gainXp, endTalk, MM, mmNpcs: () => S.npcs, mkSprite, MK, ride, sfx, lite, camera,
       mqOpen: (npc, qid) => MQ.open(G.save, npc, qid), mqChoose: (npc, qid, cid) => mqPick(npc, qid, cid), trade: LUI.shop }); S.town.build(); }
     catch (e) { console.warn('Fernhollow story', e); S.town = null; }
   }
@@ -252,6 +270,7 @@ export function createMMO(ctx) {
   function update(dt) {
     if (S.dead) return; const P = G.player; S.t -= dt; updateRings(dt);
     const far = lite ? 55 : 95;   // town folk and guards draw (and animate) only near the hero: low tier keeps its draw-call cap
+    if (S.kit && S.kit.mat.userData.lit) { const U = S.kit.mat.userData.lit; U.uLit.value = windowLight(V2.hour != null ? V2.hour : 12); U.uT.value += dt; }
     if (S.town) S.town.update(dt);   // adopted townsfolk walk, animate and wear their markers there
     for (const L of S.npcs) { if (L.town) continue; const d = Math.hypot(L.x - P.x, L.z - P.z); L.a.root.visible = d < far; if (d < far) { L.a.update(dt); if (L.talkT > 0 && L.talkT < 1e8) { L.talkT -= dt; if (L.talkT <= 0) L.a.root.rotation.y = L.N.yaw; } } }
     for (const g of S.guards) { const d = Math.hypot(g.g.x - P.x, g.g.z - P.z); g.a.root.visible = d < far; if (d < far) g.a.update(dt); }

@@ -70,3 +70,17 @@ test('movement district has only wallet buildings and recorded routes, with exac
   assert.equal(graph.edges[0].unit,'ONE');assert.equal(graph.edges[0].from,A);assert.equal(graph.edges[0].to,B);
   assert.equal(districtGraph(report,'TWO').edges.length,1);
 });
+test('private world leases the existing render pass, shares one frame loop and restores on exit',async()=>{
+  const {createPrivateCityLayer}=await import('../client/js/city-private-layer.mjs');
+  const mainScene={},mainCamera={},other={},depthOfField={enabled:true},pass={scene:mainScene,camera:mainCamera};
+  let blocks=false,inputs=0,ticks=0;
+  const a=createPrivateCityLayer({pass,mainScene,mainCamera,depthOfField,blocked:()=>blocks,clearInput:()=>++inputs});
+  const district={scene:{isScene:true},camera:{isCamera:true},frame:()=>++ticks};
+  blocks=true;assert.equal(a.mount(district),null);blocks=false;
+  pass.camera=other;assert.equal(a.mount(district),null);pass.camera=mainCamera;
+  const exit=a.mount(district);assert.equal(typeof exit,'function');assert.equal(inputs,1);
+  assert.equal(a.active,true);assert.equal(pass.scene,district.scene);assert.equal(a.mount(district),null);
+  assert.equal(depthOfField.enabled,false);assert.equal(a.tick(.016,1.2),true);assert.equal(ticks,1);
+  assert.equal(exit(),true);assert.equal(exit(),false);assert.equal(inputs,2);
+  assert.deepEqual(pass,{scene:mainScene,camera:mainCamera});assert.equal(depthOfField.enabled,true);assert.equal(a.tick(1,2),false);
+});

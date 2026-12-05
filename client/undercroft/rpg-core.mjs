@@ -6,6 +6,7 @@ import { SPELLS as EG_SPELLS } from '../dungeon/data.js';
 import { xpThreshold } from '../dungeon/progression-core.mjs';
 import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
 import { cleanVale2 } from './vale-save.mjs';
+import * as LOOT from './loot.mjs';
 
 export const SAVE_KEY = 'bcUndercroftRPG';
 export const SAVE_V = 1;
@@ -140,6 +141,10 @@ export const ITEMS = {
   hale_letter: { n: 'Warden Hale\u2019s Letter', t: 'quest', val: 0, r: 1, d: 'Sealed with the Crossing\u2019s acorn. For Captain Varn\u2019s eyes.' },
   thornsilk: { n: 'Thornsilk Gland', t: 'quest', val: 0, r: 1, stack: 1, d: 'Green, warm, and faintly ticking. Greywatch\u2019s alchemist wants them.' },
   maudry_ring: { n: 'Fenwick Wedding Ring', t: 'quest', val: 0, r: 2, d: 'Plain gold, worn thin. Inside: \u201cM & J, at the mill\u201d.' },
+  // named-rare uniques (loot depth, vale-mmo RARES): legendary tier (r 4), never rolled into random loot (vale-life poolFrom skips r > 3)
+  gnarl_fang: { n: 'Gnarl\u2019s Fang', t: 'weapon', kind: 'dagger', model: 'dagger2', sk: 'blade', dmg: 13, spd: 1.45, reach: 1.85, st: 5, val: 240, r: 4, crit: 18, d: 'A yellowed wolf fang set in a bone hilt. It bites deeper than steel.' },
+  redhand: { n: 'Redhand', t: 'weapon', kind: 'crossbow', model: 'crossbow', sk: 'marksman', dmg: 31, spd: .86, reach: 40, st: 4, ammo: 'bolts', val: 280, r: 4, crit: 8, d: 'Vessa\u2019s crossbow, its stock stained red where her hand sat.' },
+  thornguard: { n: 'Thornguard', t: 'shield', model: 'shield_celtic', ar: 12, blk: .22, val: 260, r: 4, hp: 15, d: 'Wood bound in green brood-silk, harder than iron and lighter than it looks.' },
 };
 
 // ------------------------------------------------------------------ quests
@@ -182,7 +187,7 @@ export function validate(raw) {
     for (const k of ['hp', 'mp', 'st']) H.boons[k] = clampN(Math.floor(h.boons && h.boons[k]), 0, 99, 0);
     const base = startSkills(H.race, classOf(H), H.sign);
     for (const id of SKILL_IDS) { const r = h.skills && h.skills[id]; H.skills[id] = { v: clampN(Math.floor(r && r.v), 1, 100, base[id]), x: clampN(r && r.x, 0, 1000, 0) }; }
-    if (Array.isArray(h.inv)) for (const it of h.inv.slice(0, 80)) if (it && ITEMS[it.id]) H.inv.push({ id: it.id, u: String(it.u || uid()).slice(0, 16), q: clampN(Math.floor(it.q), 1, 999, 1) });
+    if (Array.isArray(h.inv)) for (const it of h.inv.slice(0, 80)) if (it && ITEMS[it.id]) H.inv.push({ id: it.id, u: String(it.u || uid()).slice(0, 16), q: clampN(Math.floor(it.q), 1, 999, 1), ...LOOT.cleanInst(it, ITEMS[it.id]) });
     for (const sl of ['weapon', 'armor', 'shield', 'alt']) { const u = h.eq && h.eq[sl]; if (u && H.inv.some(i => i.u === u && ITEMS[i.id].t === (sl === 'alt' ? 'weapon' : sl))) H.eq[sl] = u; }
     if (H.eq.alt && H.eq.alt === H.eq.weapon) delete H.eq.alt;
     H.ars = 1; if (!h.ars) grantKit(H, classOf(H), false);   // saves from before the arsenal: hand out the class shield / ranged kit once
@@ -220,10 +225,11 @@ function grantKit(H, C, fresh) {
 }
 export const TWO_HANDED = { two: 1, spear: 1, staff: 1, bow: 1, crossbow: 1 };
 export const RANGED = { bow: 1, crossbow: 1, thrown: 1 };
-export function addItem(H, id, q = 1) {
+// inst: optional loot.mjs instance fields { x: tier, a: affixes } for a gear piece (cleaned like a saved entry)
+export function addItem(H, id, q = 1, inst = null) {
   const D = ITEMS[id]; if (!D) return null;
   if (D.stack) { const ex = H.inv.find(i => i.id === id); if (ex) { ex.q += q; return ex; } }
-  const it = { id, u: uid(), q: D.stack ? q : 1 }; H.inv.push(it);
+  const it = { id, u: uid(), q: D.stack ? q : 1, ...LOOT.cleanInst(inst, D) }; H.inv.push(it);
   for (let k = 1; k < (D.stack ? 1 : q); k++) H.inv.push({ id, u: uid(), q: 1 });
   return it;
 }
@@ -245,20 +251,32 @@ export function swapWeapon(H) {
   if (!H.eq.alt || !H.inv.some(i => i.u === H.eq.alt)) { const o = H.inv.find(i => ITEMS[i.id].t === 'weapon' && i.u !== H.eq.weapon); if (!o) return false; H.eq.alt = o.u; }
   const w = H.eq.weapon; H.eq.weapon = H.eq.alt; if (w) H.eq.alt = w; else delete H.eq.alt; return true;
 }
-export const equipped = (H, slot) => { const it = H && H.inv.find(i => i.u === H.eq[slot]); return it ? ITEMS[it.id] : null; };
+export const equipped = (H, slot) => { const it = H && H.inv.find(i => i.u === H.eq[slot]); return it ? itemDef(it) : null; };
+// loot depth (loot.mjs): an inventory entry's effective definition (base + affixes, decorated name, tier), its tier, names
+export const itemDef = it => it ? LOOT.apply(ITEMS[it.id], it) : null;
+export const tierOf = it => it ? LOOT.tierOf(ITEMS[it.id], it) : 0;
+export const itemName = (id, inst) => ITEMS[id] ? LOOT.apply(ITEMS[id], inst || null).n : id;
+// take one specific entry (by its uid): vendors buy back exactly the piece you picked
+export function takeByU(H, u) { const it = H.inv.find(i => i.u === u); if (!it) return null; it.q -= 1; if (it.q <= 0) { H.inv.splice(H.inv.indexOf(it), 1); for (const sl in H.eq) if (H.eq[sl] === u) delete H.eq[sl]; } return it; }
+// give gear entries of a loot list ([[id, q, inst?]...]) a rolled tier + affixes (ring 0..3, bonus for elites); returns the list
+export function rollItems(items, { ring = 0, bonus = 0, r = Math.random } = {}) {
+  for (const e of items) { const D = ITEMS[e[0]]; if (e[2] || !D || !LOOT.GEAR.includes(D.t)) continue; const inst = LOOT.roll(D, LOOT.rollTier(r, ring, bonus), r); if (inst) e[2] = inst; }
+  return items;
+}
 
 // derived stats
 export function stats(H) {
   const R = RACES[H.race], C = classOf(H), S = SIGNS[H.sign].b, w = equipped(H, 'weapon') || ITEMS.rusty_blade, a = equipped(H, 'armor') || { ar: 0 }, sk = id => H.skills[id].v, L = H.lvl - 1;
-  const hp = Math.round((90 + C.hp + L * 9 + H.boons.hp * 10 + (S.hp || 0) + (a.hp || 0)) * R.m.hp);
-  const mp = Math.round((50 + C.mp + L * 5 + H.boons.mp * 10 + (S.mp || 0) + (a.mp || 0)) * R.m.mp);
-  const st = Math.round(100 + C.st + L * 5 + H.boons.st * 10 + (S.st || 0));
   const kind = w.kind || 'one', wsk = w.sk || 'blade', ranged = !!RANGED[kind], sh = !TWO_HANDED[kind] && equipped(H, 'shield');
+  const wd = equipped(H, 'weapon'), gear = k => (a[k] || 0) + (wd ? wd[k] || 0 : 0) + (sh ? sh[k] || 0 : 0);   // health / magicka / stamina from any worn piece (affixes)
+  const hp = Math.round((90 + C.hp + L * 9 + H.boons.hp * 10 + (S.hp || 0) + gear('hp')) * R.m.hp);
+  const mp = Math.round((50 + C.mp + L * 5 + H.boons.mp * 10 + (S.mp || 0) + gear('mp')) * R.m.mp);
+  const st = Math.round(100 + C.st + L * 5 + H.boons.st * 10 + (S.st || 0) + gear('stam'));
   const dmg = w.dmg * (1 + sk(wsk) / 60) * (ranged ? 1 : R.m.atk);
   const ar = Math.round(((a.ar || 0) * (1 + sk('armor') / 50) + (sh ? sh.ar : 0)) * R.m.def);
   return {
     hp, mp, st, dmg, ar, armorRed: Math.min(.6, ar / (ar + 40)),
-    crit: (5 + (w.crit || 0) + (S.crit || 0) + R.m.crit) / 100,
+    crit: (5 + (w.crit || 0) + (a.crit || 0) + (sh ? sh.crit || 0 : 0) + (S.crit || 0) + R.m.crit) / 100,
     atkSpd: (w.spd || 1) * (ranged ? 1 + sk('marksman') / 300 : 1), kind, wsk, ranged, reach: w.reach || 2.2, wst: Math.max(3, (w.st || 7) * (1 - sk(wsk) / 300)), ammo: w.ammo || null, stagger: w.stagger || 1,
     wModel: w.model || 'sword', shModel: sh ? sh.model : null, glow: w.glow || 0, spd: R.m.spd * (1 + sk('acrobatics') / 400),
     blockRed: Math.min(.92, (sh ? .55 : .42) + sk('block') / 250 + (sh ? sh.blk : 0)), blockSt: Math.max(4, 14 - sk('block') / 10),

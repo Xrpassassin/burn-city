@@ -218,7 +218,7 @@ export function createMMO(ctx) {
       const tmp = MM.FOLK_KINDS.map(k => G.mmActor(k)).filter(Boolean); for (const k of ['alpha', 'thornmother']) { const c = G.mmActor(k); if (c) tmp.push(c); }
       const deco = [new THREE.Mesh(new THREE.RingGeometry(.7, .85, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb830, transparent: true, opacity: .7, depthWrite: false })), new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0x7aff4a, transparent: true, opacity: .5, depthWrite: false, toneMapped: false }))];
       for (const a of tmp) { a.root.position.set(G.player.x, -500, G.player.z); root.add(a.root); } for (const m of deco) { m.position.set(G.player.x, -500, G.player.z); root.add(m); }
-      try { if (renderer.compileAsync) await renderer.compileAsync(root, camera, scene); } catch (e) { }
+      try { if (G.compileFor) await G.compileFor(root, camera, scene); else if (renderer.compileAsync) await renderer.compileAsync(root, camera, scene); } catch (e) { }
       for (const a of tmp) { root.remove(a.root); a.dispose(); } S.warm = true; for (const m of deco) { root.remove(m); m.material.dispose(); if (m.geometry !== ringGeo) m.geometry.dispose(); }
     } catch (e) { console.warn('Dawnmere 2 assets', e); S.loading = false; S.retry = 20; }
   }

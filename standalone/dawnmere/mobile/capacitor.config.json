@@ -1,0 +1,8 @@
+{
+  "appId": "com.ithren.dawnmerevale",
+  "appName": "Ithren: Dawnmere Vale",
+  "webDir": "www",
+  "server": { "androidScheme": "https", "iosScheme": "capacitor" },
+  "android": { "allowMixedContent": false, "captureInput": true, "webContentsDebuggingEnabled": false, "backgroundColor": "#07060a" },
+  "ios": { "contentInset": "never", "backgroundColor": "#07060a", "scrollEnabled": false }
+}

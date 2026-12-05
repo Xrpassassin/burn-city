@@ -1,7 +1,7 @@
 // Gamepad support (standard mapping: Xbox / PlayStation / Switch Pro / Steam Deck via Steam Input).
 // In the world: left stick move, right stick look, RB/RT attack (hold = heavy / draw a bow), LB/LT block, A use, B dodge,
 // X cast the equipped spell, Y healing draught, D-pad up Firebolt / down Heal / left magicka draught / right swap weapon,
-// L3 toggles sprint, Start pauses, View/Back opens the character menu.
+// L3 toggles sprint, R3 Cleave, Start pauses, View/Back opens the character menu.
 // In menus: D-pad / left stick move a highlight between buttons, A presses, B backs out (Escape), LB/RB switch tabs.
 const DEAD = .18, BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const CLICKABLE = 'button,.btn,input[type=range],input[type=checkbox],select,[data-eq],[data-use],[data-tab],[data-tier],[role=button],.dv-act,.tb';
@@ -49,7 +49,7 @@ export function createPad({ getG, uiRoot, onStart, settings }) {
     if (!G || G.mode !== 'play') return;
     if (down(BTN.START)) { onStart && onStart(); return; }
     if (down(BTN.BACK)) { key('Tab'); return; }
-    for (const [i, e] of [[BTN.A, 'use'], [BTN.B, 'dodge'], [BTN.X, 'spell'], [BTN.Y, 'pot'], [BTN.UP, 'fire'], [BTN.DOWN, 'heal'], [BTN.LEFT, 'potMp'], [BTN.RIGHT, 'swap'], [BTN.R3, 'swap']]) if (down(i)) P.edges.add(e);
+    for (const [i, e] of [[BTN.A, 'use'], [BTN.B, 'dodge'], [BTN.X, 'spell'], [BTN.Y, 'pot'], [BTN.UP, 'fire'], [BTN.DOWN, 'heal'], [BTN.LEFT, 'potMp'], [BTN.RIGHT, 'swap'], [BTN.R3, 'ab:cleave']]) if (down(i)) P.edges.add(e);
     if (down(BTN.L3)) P.sprint = !P.sprint;
     const atk = b[BTN.RB] || b[BTN.RT], atkWas = was[BTN.RB] || was[BTN.RT]; if (atk && !atkWas) P.edges.add('atkDown'); if (!atk && atkWas) P.edges.add('atkUp');
     const blk = b[BTN.LB] || b[BTN.LT], blkWas = was[BTN.LB] || was[BTN.LT]; if (blk !== blkWas) P.edges.add(blk ? 'blkDown' : 'blkUp');
@@ -68,6 +68,7 @@ export function createPad({ getG, uiRoot, onStart, settings }) {
       if (e === 'atkDown') { inp.atkDown = true; inp.atkT = 0; inp.heavyFired = false; }
       else if (e === 'atkUp') { if (inp.atkDown && !inp.heavyFired) inp.light = true; inp.atkDown = false; }
       else if (e === 'blkDown') inp.block = true; else if (e === 'blkUp') inp.block = false;
+      else if (e.startsWith('ab:')) inp.ab = e.slice(3);   // hotbar ability (R3 = Cleave)
       else inp[e] = true;
     }
     P.edges.clear();

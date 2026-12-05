@@ -1319,3 +1319,18 @@ Derrik: "Imagine we can fly into one [of our black holes] … like a real black 
 - **Desktop**: `desktop/main.cjs` serves `web/` from `app://dawnmere/` (secure standard scheme; file:// breaks fetch/module workers), no navigation away, window prefs in userData; `preload.cjs` exposes only `window.dvNative`; `steam.cjs` optional Steamworks bridge (OFF unless `DV_STEAM=1` + the MIT `steamworks.js` package). Electron 39.8.10 zips are downloaded into `~/.cache/dawnmere-electron`. The sandbox is aarch64: x64 builds can't run here; the identical `--desktop linux-arm64` build was booted under Xvfb (title → new game → save in userData, no errors).
 - **Tools**: `tools/capture.mjs` (store screenshots at any size, `--probe` = shader-link counter incl. render-time links + new program keys), `tools/art.mjs` (Steam capsules/hero/logo, Play feature graphic, icons from screenshots with the game's Cinzel font). Store texts in `standalone/dawnmere/store/`.
 - **Known gaps**: no installer/exe icon for Windows yet (needs rcedit/wine or electron-builder); macOS build untested (needs signing + notarising on a Mac); 60 fps on mid hardware is unverified (sandbox is software GL); shadow-map (`depth`) programs still link on first shadow draw on High; online/MMO mode, premium currency and mobile wrapper are later milestones.
+
+## Dawnmere milestone 2a: hotbar abilities with cooldowns (Dec 4, 2026, hark/vale-hotbar, sw bc-v266-vale-hotbar; Derrik asked)
+First slice of "the first hour should feel like a classic MMO/RPG": two martial skills on the action bar next to Firebolt/Heal,
+in the shared RPG code, so the live Undercroft and the standalone build both get them.
+- Files: `client/undercroft/abilities.mjs` (data, cooldowns, gating, HUD mount), `abilities.test.mjs`; hooks in `game.js`
+  (keydown → `inp.ab`, `useAbility()`, `startAttack(heavy, ab)` → `P.atk.ab`, `resolveSwing` reads `AB.swingMods`, per-frame
+  `AB.tick` + `G.abHud.update`), help text in `ui.js`. Standalone: bindable actions in `shell/store.js`, gamepad R3 = Cleave.
+- Cleave (5 / Z, 8 s): a heavy swing with a ~180° arc, +0.55 m reach, ×1.35 damage, hits every foe in the arc (spears too);
+  costs a heavy swing's stamina, needs ≥1.25× of it; melee weapons with a heavy only. Second Wind (6 / V, 30 s): +50% max
+  stamina and +12% max health (capped), refused when already fresh.
+- HUD: desktop icons appended to `#acts` (`#ab_cleave`, `#ab_rally`, cooldown sweep via `--p`), touch buttons in `#combat`
+  (`#abT_*`, left of ⚔). Messages say why an ability can't fire (cooldown / weapon / stamina).
+- Kill switch: `?abilities=0` (no keys, no buttons, combat unchanged). Cooldowns are runtime-only; nothing new is saved, so
+  saves need no migration. Test hook: `G.useAbility(id)`, `G.abCd`.
+- Known gaps: no Second Wind on gamepad yet; emoji icons (like the rest of the bar) render as boxes where the OS has no emoji font.

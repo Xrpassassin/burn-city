@@ -22,7 +22,7 @@ export function wipe(n) { LS.removeItem('dv.slot.' + n); LS.removeItem('dv.meta.
 export const ACTIONS = [
   ['forward', 'Move forward', 'w'], ['back', 'Move back', 's'], ['left', 'Strafe left', 'a'], ['right', 'Strafe right', 'd'],
   ['sprint', 'Sprint', 'shift'], ['dodge', 'Dodge roll', ' '], ['use', 'Use / talk', 'e'], ['fire', 'Firebolt', '1'], ['heal', 'Heal', '2'],
-  ['cast', 'Cast equipped spell', 'c'], ['pot', 'Healing draught', 'h'], ['potMp', 'Magicka draught', '4'], ['swap', 'Swap weapon', 'x'],
+  ['cleave', 'Cleave', '5'], ['rally', 'Second Wind', '6'], ['cast', 'Cast equipped spell', 'c'], ['pot', 'Healing draught', 'h'], ['potMp', 'Magicka draught', '4'], ['swap', 'Swap weapon', 'x'],
   ['menu', 'Character menu', 'tab'], ['inv', 'Inventory', 'i'], ['jrn', 'Journal', 'j'], ['map', 'Map', 'm'],
 ];
 export const DEFAULTS = { quality: 'auto', scale: 1, fullscreen: false, win: '1600x900', fps: false, master: .9, music: .7, sfx: .9, sens: 1, padSens: 1, padInvertY: false, binds: {} };

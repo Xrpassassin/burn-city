@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#100e12">
+  <meta name="description" content="The read-only BURN City board for Bitx launches and IGNITE liquidity pairings.">
+  <title>Ignition Board · BURN City</title>
+  <link rel="icon" href="../icons/favicon-32.png">
+  <link rel="stylesheet" href="./board.css">
+  <script type="module" src="./board.mjs"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="shell mast-inner">
+      <a class="brand" href="../" aria-label="BURN City home"><span class="brand-tile" aria-hidden="true">B</span> BURN CITY</a>
+      <a class="return" href="../">← Back to the city</a>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="hero-note"><span class="status-dot" aria-hidden="true"></span> ECOSYSTEM / LAUNCH MONITOR</div>
+      <h1 id="page-title">Ignition <em>Board</em></h1>
+      <p>Follow Bitx launches as they move toward an IGNITE liquidity pair. No wallet connection. No trades placed here.</p>
+      <a class="external" href="https://launchpad.bitx.fyi/" target="_blank" rel="noopener noreferrer">Visit the Bitx launchpad <span aria-hidden="true">↗</span></a>
+    </section>
+    <div class="stack" aria-label="FUSE and IGNITE roles">
+      <article class="layer">
+        <div class="layer-id"><b>01</b><span>FOUNDATION</span></div>
+        <h2>FUSE</h2>
+        <p>Already launched. The planned backing asset for the IGNITE layer.</p>
+      </article>
+      <article class="layer ignite">
+        <div class="layer-id"><b>02</b><span>PAIRING LAYER</span></div>
+        <h2>IGNITE <small id="ignite-tag">Upcoming</small></h2>
+        <p>The planned pairing token for eligible Bitx launches. Backing and redemption terms have not been published here.</p>
+      </article>
+    </div>
+    <section class="feed" aria-labelledby="feed-title" aria-describedby="feed-message">
+      <header class="feed-header">
+        <div>
+          <p class="eyebrow">BITX → IGNITE</p>
+          <h2 id="feed-title">Launch queue</h2>
+        </div>
+        <button type="button" id="refresh">Refresh</button>
+      </header>
+      <p id="feed-message" role="status" aria-live="polite">Waiting for a verified launch feed.</p>
+      <div class="totals" aria-label="Launch totals">
+        <div><span id="n-all">—</span><span>Verified launches</span></div>
+        <div><span id="n-wait">—</span><span>Waiting or in review</span></div>
+        <div><span id="n-pools">—</span><span>Confirmed pools</span></div>
+      </div>
+      <div class="filters" role="group" aria-label="Filter launch queue" hidden>
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="queue" aria-pressed="false">In queue</button>
+        <button type="button" data-filter="pool" aria-pressed="false">Pools</button>
+      </div>
+      <ul id="entries" class="entries" aria-label="Launch records"></ul>
+      <p id="empty" class="empty">The live queue will appear once the Bitx feed is connected. No pool activity is being claimed.</p>
+      <noscript><p>The launch queue uses JavaScript to load the board's read-only feed.</p></noscript>
+    </section>
+  </main>
+  <footer class="shell">BURN CITY <span>XRPL · Read-only ecosystem monitor</span></footer>
+</body>
+</html>

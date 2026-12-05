@@ -9,13 +9,13 @@ const all = Object.values(HZ_ZONES).flat();
 assert.equal(new Set(all).size, all.length, 'an element is in two zones');
 for (const essential of ['#hud', '#rChip', '#minimap', '#aegisNews', '#joy', '#tbtns', '#moreBtn']) assert.ok(all.includes(essential), essential + ' has a zone');
 // the ⋯ menu has the seven categories, in order, and keeps every pre-existing menu entry (nothing removed)
-assert.deepEqual(HZ_MENU.map(g => g.cat), ['Play & games', 'Estates', 'Social & chat', 'Inventory', 'Rewards', 'Settings & music', 'Info & help']);
+assert.deepEqual(HZ_MENU.map(g => g.cat), ['Play & games', 'Estates', 'Ecosystem', 'Social & chat', 'Inventory', 'Rewards', 'Settings & music', 'Info & help']);
 const order = menuOrder();
 for (const id of ['tour', 'guideBtn', 'musicBtn', 'audio', 'socialBtn', 'bagBtn', 'copyLink', 'installBtn'])
   assert.ok(order.includes(id), id + ' stays in the menu');
 assert.equal(new Set(order).size, order.length, 'menu ids are unique');
 // shortcuts only click existing controls (no new game actions)
-for (const g of HZ_MENU) for (const it of g.items) if (it.label && !it.info) assert.ok(it.target || it.action === 'settings', it.id + ' is a shortcut');
+for (const g of HZ_MENU) for (const it of g.items) if (it.label && !it.info) assert.ok(it.target || it.href || it.action === 'settings', it.id + ' is a shortcut');
 // overlap helper
 const R = (name, left, top, w, h) => ({ name, left, top, right: left + w, bottom: top + h });
 assert.deepEqual(overlaps([R('a', 0, 0, 10, 10), R('b', 10, 0, 10, 10)]), []);
@@ -28,4 +28,6 @@ const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 assert.ok(sw.includes("'hud-zones.css'") && sw.includes("'js/hud-zones.mjs'"), 'precached');
 const { HUD_PANELS } = await import('./notify-lane.mjs');
 assert.ok(HUD_PANELS.includes('[data-hz-zone]'), 'notify lane avoids the HUD zones');
-console.log('HUD zones: 5 corner zones, 7 menu categories, nothing removed, lane-registered');
+console.log('HUD zones: 5 corner zones, 8 menu categories, nothing removed, lane-registered');
+
+assert.equal(HZ_MENU.flatMap(g => g.items).find(it => it.id === 'hzIgnition').href, 'ignition/');

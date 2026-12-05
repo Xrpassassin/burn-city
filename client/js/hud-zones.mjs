@@ -25,6 +25,8 @@ export const HZ_MENU = [
     { id: 'tour' }] },
   { cat: 'Estates', items: [
     { id: 'hzEstates', icon: 'home', label: 'Estates', target: '#estatesPreviewLink' }] },
+  { cat: 'Ecosystem', items: [
+    { id: 'hzIgnition', icon: 'bolt', label: 'Ignition Board', href: 'ignition/' }] },
   { cat: 'Social & chat', items: [
     { id: 'hzChat', icon: 'message-circle', label: 'City chat', target: '#cityChat .cch', when: '#cityChat.on' },
     { id: 'socialBtn' }] },
@@ -107,10 +109,11 @@ export function installHudZones(win = globalThis.window) {
     if (it.info) { el = doc.createElement('div'); el.className = 'hz-info'; el.setAttribute('role', 'presentation'); el.append(iconSvg('bolt', doc), doc.createElement('span')); }
     else {
       el = doc.createElement('button'); el.type = 'button'; el.setAttribute('role', 'menuitem');
-      el.dataset.l = it.label; el.append(iconSvg(it.icon, doc)); el.className = 'hz-short';
+      el.dataset.l = it.label; el.setAttribute('aria-label', it.label); el.append(iconSvg(it.icon, doc)); el.className = 'hz-short';
       el.addEventListener('click', e => {
         e.stopPropagation();
         if (it.action === 'settings') { const hud = $('#hud'), sec = $('#secSettings'); if (sec) sec.open = true; hud?.classList.add('open'); sec?.querySelector('summary')?.focus?.(); }
+        else if (it.href) { win.location.assign(it.href); }
         else { const t = $(it.target); if (t) t.click(); }
         setTimeout(() => { const m = menu(); if (m?.classList.contains('open')) $('#moreBtn')?.click(); }, 60);
       });

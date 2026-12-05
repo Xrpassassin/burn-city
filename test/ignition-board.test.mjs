@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { entryTotals, filterRows, ledgerTxUrl, normalizeFeed } from '../client/ignition/feed-core.mjs';
+import { HZ_MENU } from '../client/js/hud-zones.mjs';
+
+const instant='2026-12-05T00:00:00Z',now=Date.parse(instant),issuer='r'+'A'.repeat(27),
+  token={issuer,currency:'ASH'},igniteAsset={currency:'49474E4954450000000000000000000000000000',issuer:'r'+'C'.repeat(27)};
+const saved=JSON.parse(readFileSync(new URL('../client/ignition/feed.json',import.meta.url),'utf8'));
+assert.deepEqual(normalizeFeed(saved,now),{state:'not_connected',rows:[],stale:false,asOf:null,igniteAsset:null});
+const base={...token,status:'waiting_funding',ticker:'ASH',launchTx:'1'.repeat(64),observedAt:instant};
+const paired={...base,status:'pool_confirmed',issuer:'r'+'D'.repeat(27),launchTx:'2'.repeat(64),poolTx:'3'.repeat(64)};
+const fixture={version:1,state:'connected',asOf:instant,igniteAsset,launches:[base,paired]};
+const model=normalizeFeed(fixture,now);
+assert.deepEqual(entryTotals(model.rows),{all:2,queue:1,pool:1});
+assert.equal(filterRows(model.rows,'pool')[0].poolTx,paired.poolTx);
+assert.equal(filterRows(model.rows,'queue')[0].poolTx,null);
+assert.equal(normalizeFeed(fixture,now+16*60000).stale,true);
+assert.throws(()=>normalizeFeed(fixture,now-3*60000));
+assert.throws(()=>normalizeFeed({...saved,launches:[base]},now));
+assert.throws(()=>normalizeFeed({...fixture,igniteAsset:null},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[{...paired,poolTx:base.launchTx},base]},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[base,{...base,ticker:'COPY',launchTx:'6'.repeat(64)}]},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[{...paired,poolTx:undefined}]},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[{...base,poolTx:paired.poolTx}]},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[{...base,ticker:'<img src=x>'}]},now));
+assert.throws(()=>normalizeFeed({...fixture,launches:[{...base,observedAt:'2026-12-06T00:00:00Z'}]},now));
+assert.throws(()=>ledgerTxUrl('javascript:alert(1)'));
+assert.equal(ledgerTxUrl(paired.poolTx),`https://xrpscan.com/tx/${paired.poolTx}`);
+assert.equal(HZ_MENU.flatMap(g=>g.items).find(x=>x.id==='hzIgnition').href,'ignition/');
+console.log('Ignition Board: offline default, token identity, receipt validation, status filters, and HUD route passed');

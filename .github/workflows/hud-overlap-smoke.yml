@@ -5,6 +5,9 @@ on:
       - 'client/index.html'
       - 'client/hud-zones.css'
       - 'client/js/hud-zones.mjs'
+      - 'client/ignition/**'
+      - 'test/ignition-board.test.mjs'
+      - 'scripts/ignition-board-browser-smoke.mjs'
       - 'client/ui.css'
       - 'client/ui-v8.css'
       - 'client/ui-forge.css'
@@ -28,8 +31,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: HUD zones unit test
-        run: node client/js/hud-zones.test.mjs
+      - name: HUD zones and Ignition Board unit tests
+        run: |
+          node client/js/hud-zones.test.mjs
+          node test/ignition-board.test.mjs
       - name: Install Chromium and browser harness
         timeout-minutes: 10
         run: |
@@ -46,6 +51,8 @@ jobs:
           exit 1
       - name: No HUD overlaps at 360x640, 390x844, 430x932, 844x390, 768x1024, 1280x800, 1920x1080
         run: node scripts/hud-overlap-smoke.mjs http://127.0.0.1:8080 /tmp/hud-overlap
+      - name: Ignition Board navigation and feed smoke
+        run: node scripts/ignition-board-browser-smoke.mjs http://127.0.0.1:8080/
       - name: Upload HUD screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -62,6 +62,7 @@ if (tier !== 'low') { composer = new EffectComposer(renderer); composer.addPass(
 // linear buffer, so compiling against the screen (sRGB output) built the wrong variants and the real ones still linked
 // mid-play (the first-render stall at Thornback Ravine). ?warmfix=0 restores the old screen-target warm-up.
 const WARMFIX = Q.get('warmfix') !== '0';
+const FASTVALE = Q.get('fastvale') !== '0';   // Dawnmere entries: prefetch the vale during boot, never draw/warm the ruin a returning hero skips
 G.compileFor = (obj = scene, cam = camera, sc = scene) => { const prev = renderer.getRenderTarget(); if (WARMFIX && composer) renderer.setRenderTarget(composer.readBuffer); let p = null; try { p = renderer.compileAsync ? renderer.compileAsync(obj, cam, sc) : (renderer.compile(obj, cam, sc), null); } catch (e) { } finally { renderer.setRenderTarget(prev); } return p || Promise.resolve(); };
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (composer) { composer.setSize(w, h); bloom.resolution.set(w / 2, h / 2); } }
 resize(); on(window, 'resize', resize);
@@ -82,6 +83,9 @@ async function boot() {
     loadCritters(),
     gl.loadAsync('assets/models/dungeon_props.glb'), gl.loadAsync('../assets/underground/models/crystal.glb'), gl.loadAsync('../assets/underground/models/skullpile.glb'), gl.loadAsync('../assets/underground/models/skull-lo.glb'), loadArsenal()]);
   G.arsenal = arsenal; G.critters = critters;
+  // straight into Dawnmere (Descent Gate / resume): fetch the vale's models now, while the ruin builds and its shaders compile
+  // (or while a new hero is being made), instead of only after the fade; ?fastvale=0 = load them in enterVale as before
+  if (ENTRY.vale && FASTVALE) { loadNature(); loadWildlife(); G.wildThreatsP = loadWildThreats(critters).catch(e => console.warn('wild threats', e)); }
   G.folk = folk; G.extra = [propsG, crystalG, skullpileG, skullG];
   const props = {}; for (const c of propsG.scene.children) props[c.name] = c;
   const bake = (g, h) => { let mesh = null; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; }); const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld); geo.computeBoundingBox(); const b = geo.boundingBox, s = h / (b.max.y - b.min.y); geo.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2).scale(s, s, s); if (!geo.attributes.normal) geo.computeVertexNormals(); return { geo, mat: mesh.material }; };
@@ -96,8 +100,11 @@ async function boot() {
   if (G.save.ruin.boss) { takeHeart(G.W); const tc = G.W.chests.throne; tc.obj.visible = true; }
   else if (G.save.ruin.slain) { freeHeart(G.W); G.W.chests.throne.obj.visible = true; }   // Hollow King already down: the Heartstone waits on the altar
   UI.loading(.95, 'Lighting the lumen…');
-  // warm up shaders
-  if (WARMFIX) await G.compileFor(scene); else renderer.compile(scene, camera);
+  // a returning hero headed straight for Dawnmere never sees the ruin: keep it hidden (nothing of it is drawn or linked)
+  // and skip its shader warm-up; the vale has its own warm-up after the fade (several seconds saved on a phone)
+  const skipRuin = FASTVALE && ENTRY.vale && !!G.save.hero; G.skipRuin = skipRuin;
+  if (skipRuin) { if (G.W.root) G.W.root.visible = false; }
+  else if (WARMFIX) await G.compileFor(scene); else renderer.compile(scene, camera);   // warm up shaders
   G.player = { x: wx(MAP.SPAWN.x), z: wx(MAP.SPAWN.z), y: 0, yaw: MAP.SPAWN.face, vx: 0, vz: 0, alive: true, hp: 100, mp: 50, st: 100, state: 'move', t: 0, combo: 0, cdFire: 0, cdHeal: 0, cdPot: 0, stDelay: 0, iframe: false, blocking: false, blockT: 0, attacking: false };
   cam.yaw = Math.PI; cam.pitch = .22;
   G.ready = true; UI.ready(); SFX.initAudio();
@@ -128,7 +135,7 @@ function buildHeroActor(model, race, H = G.save.hero, cls) {
 function startPlay(fresh) {
   G.mode = 'play'; document.body.classList.remove('creating'); const H = G.save.hero, S = G.stats = R.stats(H), P = G.player; setSpell((G.save.settings && G.save.settings.spell) || G.spellId || 'firebolt');
   if (!P.actor || G.previewSel) { G.previewSel = null; buildHeroActor(); }
-  P.hp = S.hp; P.mp = S.mp; P.st = S.st; spawnEnemies();
+  P.hp = S.hp; P.mp = S.mp; P.st = S.st; if (!G.skipRuin) spawnEnemies();
   if (!ENTRY.gate) UI.banner('The Ruin of Vael Ithren', fresh ? `${H.name} the ${R.RACES[H.race].n} ${R.classOf(H).n} descends` : 'The stair groans as you descend');
   SFX.ambience(!ENTRY.vale); SFX.setReverb(ENTRY.vale ? 0 : .3); if (!G.scape) G.scape = createSoundscape({ tier: G.tier });
   if (ENTRY.resetTut) G.save.tutorial = { done: false, skipped: false, step: 0 };
@@ -671,6 +678,7 @@ function useWaystone(id) {
 }
 async function enterVale({ reveal = true, hour, spawn } = {}) {
   if (G.realm === 'world') return;
+  G.skipRuin = false;
   const fade = valeFade(); fade.classList.add('on');
   await new Promise(r => setTimeout(r, reveal ? 650 : 60));
   for (const e of G.enemies) e.dispose(); G.enemies = []; clearDrops();
@@ -680,7 +688,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   G.W = { interact: [], chests: {}, grid: null, arena: { x: 0, z: 0, r: 0 }, block: null };
   SFX.ambience(false); SFX.setReverb(0); fill.intensity = 0; G.realm = 'world'; G.tut = null; UI.tutorial(null);
   const hr = hour != null && Number.isFinite(+hour) ? +hour : (Number.isFinite(+Q.get('hour')) ? +Q.get('hour') : (reveal ? 6.55 : (G.save.world.hour || 6.6)));
-  const [natG, wildPack] = await Promise.all([loadNature(), loadWildlife(), loadWildThreats(G.critters).catch(e => console.warn('wild threats', e))]);
+  const [natG, wildPack] = await Promise.all([loadNature(), loadWildlife(), G.wildThreatsP || loadWildThreats(G.critters).catch(e => console.warn('wild threats', e))]); G.wildThreatsP = null;
   const vale = Vale.createVale({ scene, renderer, camera, tier: G.tier, hour: hr, nature: natG });
   G.vale = vale; G.drawWorldMap = Vale.drawWorldMap;
   const P = G.player;

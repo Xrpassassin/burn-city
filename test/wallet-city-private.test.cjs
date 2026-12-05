@@ -39,6 +39,11 @@ test('private Wallet City routes allow exactly two verified sessions and never c
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;assert.equal((await hit('access',issue(A))).status,404);
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B+','+C;assert.equal((await hit('report',issue(A))).status,404);
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B;
+  const {gzipSync}=require('node:zlib');
+  env.WALLET_CITY_REPORT_B64='gzip:'+gzipSync(Buffer.from(JSON.stringify(sample))).toString('base64');
+  assert.deepEqual(await (await hit('report',issue(B))).json(),sample);
+  env.WALLET_CITY_REPORT_B64='gzip:'+gzipSync(Buffer.alloc(129*1024)).toString('base64');
+  assert.equal((await hit('report',issue(B))).status,404);
   env.WALLET_CITY_REPORT_B64='not valid !';assert.equal((await hit('report',issue(A))).status,404);
   delete env.WALLET_CITY_REPORT_B64;assert.equal((await hit('access',issue(A))).status,404);
   mkdirSync(path.join(dir,'private'));writeFileSync(path.join(dir,'private','wallet-city.json'),JSON.stringify(sample));

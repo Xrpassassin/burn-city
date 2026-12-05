@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
 const MISSING = Object.freeze({error:'not_found'});
 const API = new Set(['/api/wallet-city/access','/api/wallet-city/report']);
@@ -9,8 +10,11 @@ function readSnapshot(env, dir) {
   const encoded = env.WALLET_CITY_REPORT_B64 || '';
   let bytes;
   if (encoded) {
-    if (encoded.length > Math.ceil(MAX_BYTES/3)*4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
-    bytes = Buffer.from(encoded,'base64');
+    const gzip=encoded.startsWith('gzip:');
+    const payload=gzip?encoded.slice(5):encoded;
+    if (payload.length > Math.ceil(MAX_BYTES/3)*4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return null;
+    bytes = Buffer.from(payload,'base64');
+    if (gzip) bytes=gunzipSync(bytes,{maxOutputLength:MAX_BYTES});
   } else {
     const file = path.join(dir,'private','wallet-city.json');
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);

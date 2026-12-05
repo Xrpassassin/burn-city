@@ -3,6 +3,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), { WebS
 const Retain = require('./retain'), Fish = require('./fish'), LB = require('./leaderboard'), Ranked = require('./ranked'), { items } = require('./shop');
 const Nft = require('./nft'), Social = require('./social'), C = require('./config'), Pay = require('./payments'), { Room } = require('./game'), S = require('./store'), City = require('./city'), Eco = require('./eco');
 
+const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
 const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet');
 const { inspectEstateTokenLines } = require('./estate-token-lines');
 const { preparePlxTrustlineRequest } = require('./estate-plx-xaman');
@@ -136,6 +137,7 @@ const server = http.createServer(async (req, res) => {
   if (serveStatic(req, res, url)) return;
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
+    if (walletCity(req, res, url, json)) return;
     if (url.pathname === '/api/history') { if (gate('hist:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
       const u = Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, '')), a = String(url.searchParams.get('acct') || u?.acct || '');
       return json(res, 200, { ...require('./history').forAcct(a, { before: url.searchParams.get('before'), limit: +url.searchParams.get('limit') || 25 }), mine: !!u && u.acct === a }); }

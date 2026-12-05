@@ -28,3 +28,6 @@ Processed with [glTF Transform](https://gltf-transform.dev) (MIT) and [sharp](ht
 
 ## The living vale (Dec 4, 2026)
 Grass and wildflower fields, clouds, stars, the moon, the sun glow, ground variation and water ripples (`vale-dress.js`) are original procedural work (geometry, canvas textures and shader code written for Burn City). No third-party assets or code.
+
+## Self-learning foes (Dec 5, 2026)
+The self-learning foes (`foe-learn.mjs`, `foe-learn.js`, the duel sim `foe-learn-sim.mjs`) are original Burn City code: a player-habit model, a contextual multi-armed bandit using Thompson sampling (Thompson, 1933) with Beta posteriors and Gamma sampling by the Marsaglia–Tsang method (2000), and a capped difficulty director. These are published algorithms implemented from scratch; no third-party code or library was copied or added, and nothing calls a paid or online AI service. Everything runs on the player's device.

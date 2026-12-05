@@ -133,7 +133,7 @@ export function createMMO(ctx) {
     if (!this.ph2 && ph2) { this.ph2 = true; UI.banner('The Thornmother shrieks', 'Her brood answers'); sfx('roar', this); this.broodT = 0; }
     if (this.webT <= 0 && d < 24 && P.alive) { this.webT = ph2 ? 5.5 : 8.5; webBurst(P.x + P.vx * .4, P.z + P.vz * .4, this); }
     if (this.broodT <= 0 && S.adds.filter(a => a.alive).length < (ph2 ? 4 : 2)) { this.broodT = ph2 ? 11 : 17; for (let i = 0; i < 2; i++) { const a = i * Math.PI + Math.random(), x = this.x + Math.cos(a) * 4.5, z = this.z + Math.sin(a) * 4.5; const e = spawn({ id: 'm_boss', band: [8, 10] }, 'spider', V2.walkable(x, z) ? x : this.x, V2.walkable(x, z) ? z : this.z, { hx: this.hx, hz: this.hz, add: 1 }); e.state = 'chase'; e.aggro = true; S.adds.push(e); } sfx('bones', this); }
-    const reach = this.st.reach || 3.4; if (d < reach && this.cd <= 0) return this.startAttack(ATK.thornmother[Math.random() < .35 ? 1 : 0]);
+    const reach = this.st.reach || 3.4; if (d < reach && this.cd <= 0) return this.startAttack(ATK.thornmother[Math.random() < (this.aiPounceP || .35) ? 1 : 0]);   // aiPounceP: learned pounce/bite mix (foe-learn.js)
     if (d > reach * .8) { this.moveToward(P.x, P.z, dt, this.st.spd * (ph2 ? 1.15 : 1)); if (this.a.curName !== 'Walking_A') this.a.play('Walking_A', { speed: 1.3 }); }
     else { this.faceTo(P.x, P.z, dt, 4); if (this.a.curName !== 'Idle') this.a.play('Idle'); }
     this.place(dt);

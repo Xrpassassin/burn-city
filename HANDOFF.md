@@ -1404,3 +1404,41 @@ Foe tactics on top of the existing Enemy state machine, Dawnmere Vale only (real
 - Kill switch: `?foeai=0` (foes exactly as before). Test hooks (`?ugtest=1`): `G.foeFx.active()`, `G.aiFlank`, `e.aiFlee`, `e.nav`.
 - Known gaps: steering is local (no long-range pathfinding; a foe can still get stuck in a dead-end gully), flank slots ignore
   terrain at the slot, no ranged-foe kiting changes.
+
+## Dawnmere: self-learning foes (Dec 5, 2026, hark/vale-learn; Derrik asked for "open source code self learning ai")
+Foes in Dawnmere Vale learn the player's habits over fights and pick tactics that work against them. Everything runs in the
+browser on the device (plain JS, no library, no server, no paid or online AI); learned weights live in the RPG save.
+- Files: `client/undercroft/foe-learn.mjs` (pure: player model, Thompson-sampling contextual bandit, tactic planner `plan()`,
+  boss tempo, director, save cleaner `cleanLearn`), `foe-learn.js` (runtime: 4 Hz sampling, engagement windows, rewards,
+  steering, `G.enemyStrike` wrapper), `foe-learn-sim.mjs` (node duel sim: one foe vs 5 scripted hero styles, the game's combat
+  rules in miniature, shared `plan()`), `foe-learn.test.mjs` (in `test:undercroft`).
+- Hooks: `foe-ai.mjs` tick calls `G.foeLearn.steer(e, dt, d)` after flee/leash/pounce and before flank slots; `actors.js`
+  `startAttack` multiplies `sp` by `G.foeLearn.tempo(this, atk)`; `vale-mmo.js` bossThink pounce chance = `this.aiPounceP || .35`;
+  `game.js` creates it next to `G.foeFx` (`createFoeLearn(G, { persist })`, `update(dt)`, dispose in teardown, `G.setAdaptive`);
+  `rpg-core.mjs` validate keeps `save.learn` (cleanLearn) and `settings.adaptive` (false only when turned off); `ui.js` Options
+  "Adaptive foes: on/off" button (`#oAdapt`).
+- Player model (`save.learn.m`): running averages of attack rate, heavy/Cleave share, ranged share (bow aim, Firebolt, thrown),
+  dodge rate, block share, strafe side (+ right / - left, relative to the nearest foe), keeps-distance, backs-off-at-low-HP,
+  heals-at-low-HP. Context = 4 bits (ranged | heavy | blocker | dodger).
+- Tactics per group (`TACTICS`): redcap press/flank/bait/harass/guard/swarm/delay/cutoff; beast press/flank/harass/swarm/cutoff;
+  brood press/flank/swarm/delay; undead press/flank/guard/delay/cutoff; cutthroats kite/skirmish/close; skeleton archers
+  kite/skirmish. `press`/`kite` = the #774 behaviour (plan returns null). Not learned: bosses, wraiths, the chief, the alpha
+  (anything with its own `think`). One pick per foe per window (≤ 8 s, closed on death/disengage); reward = damage dealt to the
+  hero, minus damage taken, + forcing a heal, + staying alive (`rewardOf`). Arrow/bolt damage that no melee strike explains is
+  credited to engaged ranged foes. Faction-wide evidence is shared at half weight with every context.
+- Bounds: Beta posteriors start at [1,1], decay ×0.992 toward the prior on each update, α+β ≤ 60; at most 6 contexts per group
+  (least-used evicted); stored to 2 decimals. A heavily trained block is ~4–6 KB of JSON.
+- Thornmother: per attack (bite, pounce) she learns which wind-up timing lands (`TEMPO` 1.12/1/0.88/0.76 animation speed), never
+  a wind-up shorter than 0.4 s, the telegraph decal always shows the real wind-up; her in-range pounce share leans toward what
+  lands (0.2–0.5, default 0.35).
+- Director (`save.learn.d`): fight outcome p (death 0, win 0.45 + 0.55×HP left) vs target 0.62 moves a level L in [-1,1]:
+  attack cooldown ×(1 − 0.12L), damage ×(1 + 0.08L), attack tokens (foes swinging at once near the hero) 1/2/3; after 2 deaths in
+  a row L ≤ −0.5 and foes stop using learned tricks until fights are won again.
+- Perf: decisions at 3.3 Hz per foe, sampling at 4 Hz, no meshes/materials/lights (zero new programs); ~3 µs per foe per frame in node.
+- Kill switches: `?learnai=0` (runtime not created; foes exactly as #774) and Options > Adaptive foes off (frame-for-frame #774 in
+  the test). `?foeai=0` still turns off the whole tactics layer (learning included, since steer is called from foe-ai).
+- Debug (`?ugtest=1`): `__ruinG.foeLearn.info()` → { on, ctx, style, knobs, best, stats, tempo, active }.
+- Neural policy (spec item 4) skipped: in the duel sim the bandit already reaches 0.43–0.55 reward vs 0.14–0.24 for pressing and
+  each style's best fixed tactic tops out at 0.32–0.65, so a pretrained policy would mostly learn the sim's scripted players and
+  not adapt per player. Revisit only with recorded real fights.
+- Known gaps: learning is per device (not synced); rewards are per foe, not per pack; tactics move foes with local steering only.

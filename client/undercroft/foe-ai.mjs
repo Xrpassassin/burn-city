@@ -113,6 +113,8 @@ export function tick(e, dt, d) {
   }
   // the Thornmother closes the gap with a telegraphed pounce
   if (e.k === 'thornmother' && e.cd <= 0 && d > T.pounceMin && d < T.pounceMax && (e.aiPounceCd || 0) <= G.t && e.startAttack && e.pounceAtk) { e.aiPounceCd = G.t + T.pounceCd; e.startAttack(e.pounceAtk); return true; }
+  // self-learning tactics (foe-learn.js; ?learnai=0 or Options > Adaptive foes off = skipped)
+  if (G.foeLearn && G.foeLearn.steer(e, dt, d)) return true;
   // flank: melee foes take a slot around the hero before closing in
   if (NO_FLANK.has(e.k) || e.think) return false;
   const reach = e.st.reach || 1.9; if (d > T.flankMax) return false;

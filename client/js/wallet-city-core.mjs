@@ -1,6 +1,6 @@
 export const ALL='All markets';
 const colors={wallet:0x88b8f1,service:0x66d1bb,issuer:0xffb873};
-const categories={'Proceeds traced':'proceeds','Activation':'activation','Token transfer':'token','Later payment':'payment','XRP transfer':'payment'};
+const categories={'Proceeds traced':'proceeds','Activation':'activation','Token transfer':'token','Later payment':'payment','XRP transfer':'payment','LP deposit':'liquidity','LP withdrawal':'liquidity'};
 export function receiptUrl(value){
   return typeof value==='string'&&/^https:\/\/xrpscan\.com\/tx\/[a-fA-F0-9]{64}$/.test(value)?value:'';
 }
@@ -33,7 +33,7 @@ export function districtGraph(report, focus=ALL){
       const receipt=receiptUrl(e.receipt);
       if(focus===ALL&&receipt&&receipts.has(receipt))continue;
       if(receipt)receipts.add(receipt);
-      const raw=amountString(e.amount), unit=raw?(e.unit==='XRP'?'XRP':market):'XRP', value=magnitude(raw||e.xrp);
+      const raw=amountString(e.amount), unit=raw?(/^[A-Za-z0-9]{2,12}$/.test(e.unit||'')?e.unit:market):'XRP', value=magnitude(raw||e.xrp);
       traffic.push({id:'route:'+traffic.length,from,to,market,label:e.kind||'Connection',
         kind:categories[e.kind]||'payment',weight:value,raw,unit,bound:magnitude(e.minimum_from_sale_xrp),
         detail:String(e.detail||'').slice(0,500),receipt});

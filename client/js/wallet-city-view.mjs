@@ -6,7 +6,7 @@ import {buildPlayerWalker,poseWalker} from './walker.js';
 import {MOTION,createMotion,stepGait,speedFor,turnToward} from './player-motion.mjs';
 import {ALL,districtGraph} from './wallet-city-core.mjs';
 
-const palette={proceeds:0x58efb4,payment:0x9aafff,activation:0xffce77,token:0xc189ff};
+const palette={proceeds:0x58efb4,payment:0x9aafff,activation:0xffce77,token:0xc189ff,liquidity:0x69def5};
 const css=`
 .wallet-city{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:0;color:#f2f6ff;background:#0b121f;font:16px system-ui;overflow:auto}
 .wallet-city::backdrop{background:transparent}
@@ -230,7 +230,7 @@ export function openWalletCity(report,{onClose,isCurrent}={}){
     const head=el('h2',n?n.label:route?'Wallet route':'Wallet directory');
     const instruction=el('p',n?n.key:route?'Verified ledger receipt for this route.':'Tap a wallet building or glowing route to inspect it.','wc-instructions');
     aside.replaceChildren(head,instruction);
-    const coverage=report.markets?.[market];if(coverage?.movement_only){aside.append(el('p',`Ledger ${coverage.last_ledger} · ${coverage.wallets_scanned} wallets scanned · ${coverage.wallet_histories_complete} complete histories · ${coverage.observed_transfers} observed transfers`,'wc-instructions'));}
+    const coverage=report.markets?.[market];if(coverage?.scope_label)aside.append(el('p',coverage.scope_label,'wc-instructions'));if(coverage?.movement_only){aside.append(el('p',`Ledger ${coverage.last_ledger} · ${coverage.wallets_scanned} wallets scanned · ${coverage.wallet_histories_complete} complete histories · ${coverage.observed_transfers} observed transfers`,'wc-instructions'));}
     if(n)for(const [asset,m] of Object.entries(n.assets||{})){const bits=[];if(m.balance)bits.push(m.balance+' '+asset+' held');if(Number(m.turnover)>0)bits.push(xrp(m.turnover)+' observed XRP AMM turnover'); if(m.lpEvents)bits.push(m.lpEvents+' LP events');if(Number.isFinite(Number(m.net)))bits.push(xrp(m.net)+' net swaps (not profit)');if(bits.length)aside.append(el('p',bits.join(' · '),'wc-instructions'));}
     const list=el('div',null,'wc-list');
     for(const b of graph.nodes.filter(v=>!query||v.label.toLowerCase().includes(query)||v.key.toLowerCase().includes(query))){const x=el('button',b.label);x.type='button';x.setAttribute('aria-pressed',String(selected===b.key));x.onclick=()=>{selected=b.key===selected?null:b.key;renderAside();[...aside.querySelectorAll('button')].find(v=>v.textContent===b.label)?.focus();};list.append(x);}

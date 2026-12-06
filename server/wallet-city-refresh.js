@@ -2,8 +2,10 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const {collectExpanded}=require('./wallet-city-expansion');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
+const SCOPE_REVISION=2;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -111,7 +113,7 @@ function sampleEvents(events){
  for(const e of events.values())grouped[e.kind].push(e);
  return Object.entries(grouped).flatMap(([k,v])=>v.sort((a,b)=>+b.amount- +a.amount||b.date-a.date||a.hash.localeCompare(b.hash)).slice(0,k==='Activation'?5:12));
 }
-async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(155000)}={}){
+async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),expand=collectExpanded}={}){
  // Every market and historical seed is kept private. RPC windows query only public addresses
  // observed for the four issuer-pinned core assets, never the authorization allowlist.
  const get=async(method,p)=>{
@@ -202,7 +204,15 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(155000)}
     leaders:focus.map(key=>({key,label:short(key),balance:map.get(key)??(holdersComplete?'0':undefined),role:key===asset[0]?'Issuer':'Wallet',watched_market_actor:liquid.includes(key),turnover_xrp:trades.has(key)?dropsText(trades.get(key)):undefined,lp_events:liquidity.get(key)}))};
   for(const e of sampleEvents(events))baseEdges.push(toEdge(name,e));
  }
- const next={...seed,markets,edges:baseEdges,as_of:iso(tip.time),ledger_index:tip.index,ledger_hash:tip.hash,refresh_source:'validated_hourly'};
+ const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment});
+ for(const [name,market,movement] of more){
+  if(!Object.hasOwn(markets,name)&&Object.keys(markets).length>=12)continue;
+  const filtered=baseEdges.filter(e=>e.market!==name);
+  if(filtered.length+movement.length>500||Buffer.byteLength(JSON.stringify({markets:{...markets,[name]:market},edges:[...filtered,...movement]}))>MAX-4096)continue;
+  markets[name]=market;
+  baseEdges.length=0;baseEdges.push(...filtered,...movement);
+ }
+ const next={...seed,markets,edges:baseEdges,as_of:iso(tip.time),ledger_index:tip.index,ledger_hash:tip.hash,refresh_source:'validated_hourly',refresh_scope_revision:SCOPE_REVISION};
  if(Buffer.byteLength(JSON.stringify(next),'utf8')>MAX||baseEdges.length>500)throw Error('wallet_snapshot_size');
  return next;
 }
@@ -236,7 +246,7 @@ function createRefresh({env=process.env,dir,getSeed,run=buildSnapshot,now=Date.n
   if(!seed||!Object.keys(ASSETS).every(k=>seed.markets?.[k]?.movement_only===true)||!Number.isSafeInteger(seed.ledger_index))return false;
   latest=latest??readCache(file,seed,now());
   const old=latest&&latest.ledger_index>=seed.ledger_index?latest:seed;
-  if(old!==seed&&now()-Date.parse(old.as_of)<HOUR*.92)return false;
+  if(old!==seed&&old.refresh_scope_revision===SCOPE_REVISION&&now()-Date.parse(old.as_of)<HOUR*.92)return false;
   const next=await run(old);
   if(stopped||!enabled(env)||!Number.isSafeInteger(next.ledger_index)||next.ledger_index<=old.ledger_index)return false;
   publish(file,next);latest=next;

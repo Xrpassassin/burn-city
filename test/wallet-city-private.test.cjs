@@ -44,6 +44,32 @@ test('private Wallet City routes allow exactly two verified sessions and never c
     assert.equal((await hit(route,issue(C,0))).status,401);
     assert.equal((await hit(route,undefined)).status,401);
   }
+  const {isValidClassicAddress}=require('xrpl');
+  const D='rrrrrrrrrrrrrrrrrrrrrhoLvTp',E='rrrrrrrrrrrrrrrrrrrrBZbvji',F='rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+  assert.ok([A,B,C,D,E,F].every(isValidClassicAddress));
+  env.WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS=D+','+E;
+  for(const addr of [A,B,C,D,E]) assert.equal((await hit('access',issue(addr))).status,200);
+  for(const route of ['access','report','holders']){
+    assert.equal((await hit(route,issue(F))).status,403);
+    assert.equal((await hit(route,issue(D,0))).status,401);
+    assert.equal((await hit(route)).status,401);
+    assert.notEqual((await hit(route,issue(D))).status,403);
+  }
+  for(const invalid of [D+','+D,D+','+A,D+','+C,D+',invalid',D+',',Array(9).fill(D).join(',')]){
+    env.WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS=invalid;
+    assert.equal((await hit('access',issue(D))).status,403);
+    for(const addr of [A,B,C]) assert.equal((await hit('access',issue(addr))).status,200);
+  }
+  env.WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS=D+','+E;
+  env.FLY_APP_NAME='preview';
+  assert.equal((await hit('access',issue(D))).status,403);
+  assert.equal((await hit('access',issue(E))).status,403);
+  env.FLY_APP_NAME='burn-city-game';
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;
+  assert.equal((await hit('access',issue(D))).status,403);
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B;
+  delete env.WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS;
+  assert.equal((await hit('access',issue(D))).status,403);
   env.WALLET_CITY_GUEST_ACCOUNT=C+','+A;
   assert.equal((await hit('report',issue(C))).status,403);
   assert.equal((await hit('report',issue(A))).status,200);

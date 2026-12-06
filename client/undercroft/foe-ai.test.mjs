@@ -111,4 +111,10 @@ globalThis.location = { search: '?entry=vale&foeai=0' };
 const off = await import('./foe-ai.mjs?killswitch'); assert.equal(off.FOEAI, false);
 const fx0 = await import('./foe-fx.js?killswitch'); // foe-fx imports the flag from the first instance; the module guard is checked via source
 assert.match(read('./foe-fx.js'), /if \(!FOEAI\) return null;/);
+// the pounce lands as an area hit over the telegraphed ring: same radius as the decal, no facing arc (game.js skips the arc
+// test when arc >= 3). Before, a hero who kept moving ended up behind her at 1-1.4 m and took 0 damage (arc 2.2).
+{ const act = read('./actors.js'), fxs = read('./foe-fx.js');
+  assert.match(act, /this\.leapTo \? \{ reach: a\.reach \* \.55, arc: 9,/, 'pounce strike = ring radius, any direction');
+  assert.match(fxs, /r = atk\.reach \* \.55/, 'ring decal radius matches the pounce strike');
+  assert.match(read('./game.js'), /if \(a\.arc < 3 && Math\.abs\(angDiff/, 'enemyStrike skips the arc test for arc >= 3'); }
 console.log(`foe-ai ok: steering (${big.n}), flanks, retreat, ally calls, patrol, leash, pounce, telegraphs, kill switch`);

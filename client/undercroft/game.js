@@ -31,7 +31,8 @@ import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
 import * as Deeds from './deeds.mjs';
 import * as AB from './abilities.mjs';   // hotbar abilities (Cleave, Second Wind); ?abilities=0 = off
-import { createFoeFx } from './foe-fx.js';   // ground telegraphs for foe-ai.mjs (Thornmother pounce ring / bite cone)
+import { createFoeFx } from './foe-fx.js';
+import { createFoeLearn } from './foe-learn.js';   // self-learning foes (foe-learn.mjs): player model, tactic bandit, director; ?learnai=0 / Options > Adaptive foes   // ground telegraphs for foe-ai.mjs (Thornmother pounce ring / bite cone)
 import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
 import { createBrowserFit } from './browser-fit.mjs';   // adaptive quality, context loss, save on hide, lazy gamepad, fullscreen + controls card
 
@@ -435,6 +436,8 @@ function updateAtmosphere(dt) {
   if (G.mm) G.mm.update(dt);
   if (G.foeFx == null && G.vale) G.foeFx = createFoeFx({ scene, heightAt: G.vale.heightAt, compile: o => G.compileFor(o) }) || false;
   if (G.foeFx) G.foeFx.update(dt);
+  if (G.foeLearn == null && G.vale) G.foeLearn = createFoeLearn(G, { persist }) || false;
+  if (G.foeLearn) G.foeLearn.update(dt);
   if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
   for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
   if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
@@ -749,6 +752,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
 G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=' + (ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
 G.setTier = t => { G.save.settings.tier = t; persist(); const u = new URL(location.href); u.searchParams.set('tier', t); if (G.realm === 'world') u.searchParams.set('world', '1'); teardown(); location.replace(u.toString()); };
 G.setSens = s => { G.sens = s; G.save.settings.sens = s; persist(); };
+G.setAdaptive = on => { G.save.settings.adaptive = on ? undefined : false; if (G.foeLearn) G.foeLearn.setOn(on); persist(); };
 G.toggleMute = () => { G.muted = !G.muted; SFX.setMuted(G.muted); };
 G.objective = () => { const s = G.save; if (G.realm === 'world') { for (const id of ['ashwick', 'shrine', 'waystone', 'camp']) { if (!s.world.discovered[id]) { const p2 = DW.POIS.find(p => p.id === id); return p2 ? { x: p2.x, z: p2.z } : null; } } return null; } if (s.ruin.boss && !s.hero) return null; if (s.ruin.boss) return R.countItem(s.hero, 'heartstone') ? { x: wx(MAP.EXIT.x), z: wx(MAP.EXIT.z) } : null; if (G.W && G.W.heartFree) return { x: wx(MAP.ALTAR.x), z: wx(MAP.ALTAR.z) }; if (!s.ruin.solved) { const P = G.player; return P.z > wx(34) ? { x: wx(8), z: wx(30) } : { x: wx(19.5), z: wx(28.5) }; } return { x: wx(19.5), z: wx(7) }; };
 
@@ -944,7 +948,7 @@ function teardown() {
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
   if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
   if (G.mm) { try { G.mm.dispose(); } catch (e) { } G.mm = null; }
-  if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.foeFx) { G.foeFx.dispose(); G.foeFx = null; } if (G.vale) { G.vale.dispose(); G.vale = null; }
+  if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.foeFx) { G.foeFx.dispose(); G.foeFx = null; } if (G.foeLearn) { G.foeLearn.dispose(); G.foeLearn = null; } if (G.vale) { G.vale.dispose(); G.vale = null; }
   if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
   for (const b of G.baked || []) b.geo.dispose(); sparkGeo.dispose(); disposeShared();
   texCache.forEach(p => p.then(t => t.dispose())); if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); bloom.dispose && bloom.dispose(); }

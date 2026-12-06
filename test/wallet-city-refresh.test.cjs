@@ -73,3 +73,19 @@ test('non-overlapping scheduler persists last good report privately across resta
  assert.ok(logs.every(x=>!x.includes('private fixture marker')));
  offline.stop();
 });
+test('major swap feed identifies both directions from matched pool and wallet deltas, excludes mixed fills and LP',()=>{
+ const {discoverPool}=require('../server/wallet-city-refresh');
+ const [issuer,currency]=names.BURN;
+ const XRP=(who,old,next)=>({ModifiedNode:{LedgerEntryType:'AccountRoot',PreviousFields:{Balance:old},FinalFields:{Account:who,Balance:next}}});
+ const token=(who,old,next)=>({ModifiedNode:{LedgerEntryType:'RippleState',PreviousFields:{Balance:{value:old}},FinalFields:{LowLimit:{issuer:who},HighLimit:{issuer},Balance:{value:next,currency}}}});
+ const sample=(i,buy,kind='OfferCreate',mixed=false)=>({
+  hash:String(i).repeat(64),validated:true,tx_json:{Account:A,TransactionType:kind,Fee:'12',date:400000},
+  meta:{TransactionResult:'tesSUCCESS',AffectedNodes:[
+   XRP(A,'8000000',buy?'6999988':'8999988'),XRP(B,'9000000',buy?'10000000':'8000000'),
+   token(A,'30',buy?'35':'25'),token(B,'500',buy?(mixed?'494':'495'):'505'),
+  ]}
+ });
+ const rows=[sample(1,true),sample(2,false),sample(1,true),sample(3,true,'OfferCreate',true),sample(4,false,'AMMWithdraw')];
+ const result=discoverPool(rows,B,names.BURN,390000,420000);
+ assert.deepEqual(result.major_swaps.map(s=>[s.side,s.token,s.xrp,s.hash[0]]),[['Buy','5','1','1'],['Sell','5','1','2']]);
+});

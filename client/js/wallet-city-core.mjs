@@ -1,4 +1,13 @@
 export const ALL='All markets';
+// Count distinct proven XRP payments only, not grouped/proceeds estimates.
+export function exchangeFlows(routes,key) {
+  const seen=new Set(),inbound=[],outbound=[];
+  for(const r of routes){
+    if((r.from!==key&&r.to!==key)||r.unit!=='XRP'||!['xrp','activation','proceeds'].includes(r.kind)||!r.receipt||seen.has(r.receipt))continue;
+    seen.add(r.receipt);(r.to===key?inbound:outbound).push(r);
+  }
+  return {inbound,outbound};
+}
 const colors={wallet:0x88b8f1,service:0x66d1bb,issuer:0xffb873};
 const categories={'Proceeds traced':'proceeds','Activation':'activation','Token transfer':'token','Later payment':'payment','XRP transfer':'payment','LP deposit':'liquidity','LP withdrawal':'liquidity'};
 export function receiptUrl(value){
@@ -62,14 +71,17 @@ export const ROUTE_KINDS=Object.freeze({
   activation:{name:'Activation (first funding)',color:0xffc65a},
   proceeds:{name:'Proceeds traced (historical dataset)',color:0x58efb4},
   liquidity:{name:'LP deposit / withdrawal',color:0x69def5},
+  buy:{name:'Buy · token from pool',color:0x4aefa4},
+  sell:{name:'Sell · token to pool',color:0xff6d87},
 });
-const KIND_OF={'Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity'};
+const KIND_OF={'Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','AMM buy':'buy','AMM sell':'sell'};
 export function routeKind(e){return KIND_OF[e?.kind]||'xrp';}
 // What a route may claim. Only the historical dataset's own "Proceeds traced" rows say "sale".
 export function routeNote(kind){
   return kind==='activation'?'First-funding link only. It does not prove both wallets have the same owner.':
     kind==='xrp'?'Direct XRP transfer. Not verified as sale proceeds, profit or a cash-out.':
     kind==='token'?'Direct token transfer. Not a trade, sale or profit.':
+    kind==='buy'||kind==='sell'?'Executed XRP AMM swap. The arrow shows where the token went, not the XRP.':
     kind==='liquidity'?'Liquidity added to or removed from a pool.':
     'Historical community dataset: a lower bound traced to a sale, as that dataset recorded it.';
 }
@@ -115,7 +127,7 @@ export function plazaSpots(n){
  * Returns {districts, wallets(Map key->wallet), sites[], routes[]}. A site is one wallet building in
  * one district; a wallet in several districts has one site per district (sites share the key).
  */
-export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL}={}){
+export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeAltitude=0}={}){
   const entries=Object.entries(report?.markets||{}).slice(0,12);
   const districts=[],byMarket=new Map();let plaza=0;
   const spots=plazaSpots(entries.length);
@@ -132,7 +144,8 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL}={}){
     let w=wallets.get(key);
     if(!w){w={key,label:String(label||key).slice(0,100),role:'wallet',markets:new Set(),assets:{},weight:0};wallets.set(key,w);}
     else if(label&&w.label===w.key)w.label=String(label).slice(0,100);
-    if(role==='issuer'||role==='service')w.role=role;
+    if(Object.hasOwn(report?.exchanges||{},key)){w.role='service';w.label=String(report.exchanges[key]).slice(0,40);}
+    else if(role==='issuer')w.role=role;
     return w;
   };
   const edgesBy=new Map();
@@ -145,13 +158,22 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL}={}){
       w.assets[market]={balance:amountString(r.balance),turnover:amountString(r.turnover_xrp),lpEvents:Number.isInteger(r.lp_events)?r.lp_events:0,net:Number.isFinite(Number(r.net))?Number(r.net):null};
     }
     for(const e of (edgesBy.get(market)||[]).slice(0,60)){
-      const s=wallet(e?.source,e?.source_name),t=wallet(e?.destination,e?.destination_name,/uphold|coinbase|bitstamp|binance|kraken|exchange/i.test(e?.destination_name||'')?'service':undefined);
+      const s=wallet(e?.source,e?.source_name),t=wallet(e?.destination,e?.destination_name);
       if(s)s.markets.add(market);if(t)t.markets.add(market);
     }
   }
   const placed=[];
   const siteFor=(w,market)=>{
-    const id=w.key+'@'+market;if(sites.has(id))return sites.get(id);
+    const exchange=w.role==='service';
+    const id=w.key+'@'+(exchange?'exchange':market);if(sites.has(id))return sites.get(id);
+    if(exchange){
+      const top=anchors.reduce((best,a)=>Math.max(best,a.h||0),0);
+      const angle=-Math.PI/4+Object.keys(report.exchanges).indexOf(w.key)*.22;
+      const outer=anchors.reduce((best,a)=>Math.max(best,Math.hypot(a.x,a.z)+(a.w||0)),0);
+      const r=Math.max(240,outer+56);
+      const s={id,key:w.key,market:'Exchanges',x:Math.cos(angle)*r,z:Math.sin(angle)*r,size:5,h:exchangeAltitude>0?Math.max(72,exchangeAltitude):Math.max(72,top+28),role:w.role};
+      sites.set(id,s);return s;
+    }
     const d=byMarket.get(market);if(!d)return null;
     const size=w.role==='issuer'?3.4:w.role==='service'?3:1.9+Math.min(1.3,Math.log1p(w.weight)*.12);
     const h=w.role==='issuer'?16:w.role==='service'?9:5+Math.min(14,Math.log1p(w.weight)*1.4)+(hashStr(w.key)%5)*.8;
@@ -198,7 +220,7 @@ export function traceWallet(graph,key,hops=3){
   for(const r of graph.routes)if(r.from===key||r.to===key){routes.add(r.id);wallets.add(r.from);wallets.add(r.to);}
   for(let h=0;h<hops&&frontier.length;h++){
     const next=[];
-    for(const r of graph.routes)if(frontier.includes(r.from)){routes.add(r.id);wallets.add(r.to);if(!seen.has(r.to)){seen.add(r.to);next.push(r.to);}}
+    for(const r of graph.routes)if(graph.wallets.get(r.from)?.role!=='service'&&frontier.includes(r.from)){routes.add(r.id);wallets.add(r.to);if(!seen.has(r.to)){seen.add(r.to);next.push(r.to);}}
     frontier=next;
   }
   return {routes,wallets};

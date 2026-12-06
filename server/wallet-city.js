@@ -2,10 +2,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createRefresh}=require('./wallet-city-refresh');
+const {createHolders}=require('./wallet-city-holders');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
+// Recognized public service wallet, never a customer account or an owner allowlist.
+const EXCHANGES=Object.freeze({rMdG3ju8pgyVh29ELPWaDuA74CpWW6Fxns:'Uphold'});
 const MISSING = Object.freeze({error:'not_found'});
-const API = new Set(['/api/wallet-city/access','/api/wallet-city/report']);
+const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders']);
 const classic = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 function readSnapshot(env, dir) {
   const encoded = env.WALLET_CITY_REPORT_B64 || '';
@@ -37,7 +40,7 @@ function readSnapshot(env, dir) {
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
-function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address) }) {
+function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}) }) {
   const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
   return function handle(req,res,url,json) {
     if (!API.has(url.pathname)) return false;
@@ -60,9 +63,15 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     const guestAllowed=guest&&!two.includes(guest)&&isClassicAddress(guest)&&session.acct===guest;
     if (!two.includes(session.acct)&&!guestAllowed) return deny(403);
     try {
+      if(url.pathname.endsWith('/holders')){
+        const [status,body]=holders.read(url.searchParams);
+        json(res,status,body);return true;
+      }
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:report);
+      const catalog=holders.markets();
+      const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)));
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

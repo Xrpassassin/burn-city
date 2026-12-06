@@ -74,3 +74,18 @@ test('client modules carry no report data or allowlist, and the world never touc
   assert.match(world,/compileAsync/);assert.match(world,/InstancedMesh/);assert.doesNotMatch(world,/PointLight|SpotLight|new THREE\.\w*Light/);
   assert.match(world,/restoreAmm\(\)/);
 });
+test('one high exchange rock serves both directions across districts; tracing stops at the exchange',async()=>{
+  const {cityGraph,exchangeFlows,traceWallet}=await import('../client/js/wallet-city-core.mjs');
+  const report=syntheticReport(),x=W(9);
+  report.exchanges={[x]:'Verified Exchange'};
+  const edge=(market,source,destination,h)=>({market,source,destination,kind:'XRP transfer',amount:'5',unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64)});
+  report.edges.push(edge('BURN',W(1),x,'E'),edge('IMM',W(1),x,'E'),edge('IMM',x,W(6),'F'));
+  const g=cityGraph(report,{anchors:cityAnchors(),exchangeAltitude:180});
+  const rocks=g.sites.filter(s=>s.key===x);
+  assert.equal(rocks.length,1);assert.equal(rocks[0].h,180);assert.equal(rocks[0].market,'Exchanges');
+  assert.equal(g.routes.filter(r=>r.toSite===rocks[0].id).length,2);
+  const {inbound,outbound}=exchangeFlows(g.routes,x);
+  assert.equal(inbound.length,1);assert.equal(outbound.length,1);
+  assert.ok(!traceWallet(g,W(1)).routes.has(outbound[0].id));
+  assert.ok(traceWallet(g,x).routes.has(outbound[0].id));
+});

@@ -130,4 +130,4 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
  }
  return entries;
 }
-module.exports={collectExpanded,estateEvents,flowDelta};
+module.exports={PROJECTS,IMG,textUnits,collectExpanded,estateEvents,flowDelta};

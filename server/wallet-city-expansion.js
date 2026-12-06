@@ -3,7 +3,7 @@ const {isValidClassicAddress:address}=require('xrpl');
 const P=require('./estate-monthly-config');
 const ESTATES=require('./config').ESTATE_TREASURY;
 const IMG=[P.IMG_ISSUER,'IMG'],RLUSD=[P.RLUSD_ISSUER,P.RLUSD_HEX],XRP={currency:'XRP'};
-const {PROJECT_ASSETS:PROJECTS,PROJECT_QUOTES}=require('./wallet-city-roster');
+const {PROJECT_ASSETS:PROJECTS,PROJECT_QUOTES,COMMUNITY_ASSETS}=require('./wallet-city-roster');
 const BACKING={
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
  IMM:['rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP','IMM'],
@@ -96,7 +96,7 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
     leaders:[{key:treasury,label:'Estates treasury',balance:found?.balance},{key:pool,label:'Estates IMG/RLUSD pool'}]},pick(edges)]);
   }
  }catch{/* The previously verified snapshot, if any, remains on independent provider failures. */}
- for(const [name,asset] of Object.entries({...PROJECTS,...extra})){
+ for(const [name,asset] of Object.entries({...COMMUNITY_ASSETS,...PROJECTS,...extra})){
   try{
    const [issuer,currency]=asset, {map,complete}=await holdings(issuer,currency);
    let pool=null,quoteName=null;

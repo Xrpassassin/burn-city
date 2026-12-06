@@ -54,7 +54,9 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
-  const markets=[...new Set([...primary,...available])].slice(0,16);
+  const community=(report.community_markets||[]).filter(m=>available.has(m));
+  const watched=new Set(community);
+  const markets=[...new Set([...primary,...community,...available])].slice(0,18);
   const preferred=new Set(primary);
   function reportForFocus(data,focus){
     if(!primary.length||focus!==ALL)return data;
@@ -64,12 +66,12 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
   const title=el('b','Wallet City');
   const pick=el('select');pick.setAttribute('aria-label','Filter by token');
   const overview=el('option',primary.length?'Ecosystem overview':'All tokens');overview.value=ALL;pick.append(overview);
-  const core=el('optgroup'),archive=el('optgroup');core.label='BURN ecosystem';archive.label='Archive and secondary';
+  const core=el('optgroup'),watch=el('optgroup'),archive=el('optgroup');core.label='BURN ecosystem';watch.label='Community watch';archive.label='Archive and secondary';
   for(const m of markets){
     const o=el('option',m+(report.markets[m]?' · '+marketFreshness(report,m).state:''));o.value=m;
-    if(primary.length)(preferred.has(m)?core:archive).append(o);else pick.append(o);
+    if(primary.length)(preferred.has(m)?core:watched.has(m)?watch:archive).append(o);else pick.append(o);
   }
-  if(core.children.length)pick.append(core);if(archive.children.length)pick.append(archive);
+  if(core.children.length)pick.append(core);if(watch.children.length)pick.append(watch);if(archive.children.length)pick.append(archive);
   const phone=matchMedia('(max-width:740px)').matches;
   const traceBtn=btn(phone?'Trace':'Trace wallet',()=>{if(!selectedWallet()||!world)return;const on=!world.traceSet;world.trace(on?selectedWallet():null);traceBtn.setAttribute('aria-pressed',String(on));if(selected)showSelected();});
   traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');

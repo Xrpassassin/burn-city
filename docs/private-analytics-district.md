@@ -117,8 +117,7 @@ index or guaranteed complete view, and only a selection of large verified routes
   the DRGN district says reserve wallets are unconfirmed and charts holder activity only.
   NFT holdings, similar balances, or payment chains do not establish common ownership.
 - The hourly scanner refreshes these additional views independently and retains a prior
-  view on an unavailable feed. Historical CHICKEN, RED ROOSTER, and BOP snapshots remain
-  historical. Do not convert launch-list entries into tracked markets without screening.
+  view on an unavailable feed. CHICKEN, KYC, KYC3 and RED ROOSTER use the regular scoped wallet and XRP AMM refresh under Community watch; the earlier audit exports are unchanged. BOP retains secondary coverage. Do not convert launch-list entries into tracked markets without screening.
 
 
 ## Optional read-only guest

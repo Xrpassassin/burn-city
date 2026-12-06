@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createRefresh}=require('./wallet-city-refresh');
-const {MAX_MARKETS,priorityKeys,approvedExtras}=require('./wallet-city-roster');
+const {MAX_MARKETS,COMMUNITY,priorityKeys,approvedExtras}=require('./wallet-city-roster');
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
 const { gunzipSync } = require('node:zlib');
@@ -77,7 +77,7 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       if(!report)return hide();
       const catalog=holders.markets();
       const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)));
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

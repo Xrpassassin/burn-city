@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {collectExpanded,estateEvents,flowDelta}=require('../server/wallet-city-expansion');
-const {payment}=require('../server/wallet-city-refresh');
+const {payment,MARKET_ASSETS}=require('../server/wallet-city-refresh');
 const cfg=require('../server/estate-monthly-config');
 const A='rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',B='rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv';
 const IMG={issuer:cfg.IMG_ISSUER,currency:'IMG'},RL={issuer:cfg.RLUSD_ISSUER,currency:cfg.RLUSD_HEX};
@@ -23,11 +23,18 @@ test('Estate LP rails require verified two-asset pool and actual treasury balanc
 });
 test('scope never asks for RLUSD holder lists or infers a Dragon Proof reserve',async()=>{
  const calls=[];
+ const [issuer,currency]=MARKET_ASSETS.KYC;
+ const transfer=root({TransactionType:'Payment',Account:issuer,Destination:B});
+ transfer.meta.delivered_amount={issuer,currency,value:'3.5'};
  const entries=await collectExpanded({treasury:A,env:{},tip:{index:18,time:220000},cutoff:200000,first:17,payment,
   get:async(method,p)=>{calls.push([method,p]);return {validated:true,ledger_index:18,amm:{account:cfg.IMG_RLUSD_POOL},lines:[]};},
   holdings:async(i)=>{assert.notEqual(i,RL.issuer);return {map:new Map([[B,'20']]),complete:true};},
-  wallet:async()=>({ok:true,complete:true,rows:[]}),mapBounded:async(a,n,fn)=>Promise.all(a.map(fn))});
- assert.deepEqual(entries.map(x=>x[0]),['IMG','RLUSD','DRGN','RACC','OURO','FIRE']);
+  wallet:async()=>({ok:true,complete:true,rows:[transfer]}),mapBounded:async(a,n,fn)=>Promise.all(a.map(fn))});
+ assert.deepEqual(entries.map(x=>x[0]),['IMG','RLUSD','CHICKEN','KYC','KYC3','RED ROOSTER','DRGN','RACC','OURO','FIRE']);
  assert.deepEqual(calls.filter(x=>x[0]==='account_lines').map(x=>x[1].account),[A]);
+ const [kyc,kyc3]=['KYC','KYC3'].map(key=>entries.find(x=>x[0]===key));
+ assert.equal(kyc[2][0].amount,'3.5');
+ assert.equal(kyc3[2].length,0);
+ assert.deepEqual(calls.filter(([method,p])=>method==='amm_info'&&p.asset2?.issuer===issuer).map(([,p])=>p.asset2.currency),[currency]);
  assert.match(entries.find(x=>x[0]==='DRGN')[1].scope_label,/not yet confirmed/);
 });

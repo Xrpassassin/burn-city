@@ -1,9 +1,16 @@
 'use strict';
 const {isValidClassicAddress}=require('xrpl');
-const MAX_MARKETS=16;
+const MAX_MARKETS=18;
 const PRIORITY=Object.freeze(['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
 const PROJECT_QUOTES=Object.freeze({DRGN:'BURN',FIRE:'DRGN'});
-const ARCHIVE=Object.freeze(['CHICKEN','RED ROOSTER','BOP','RLUSD']);
+const ARCHIVE=Object.freeze(['BOP','RLUSD']);
+const COMMUNITY_ASSETS=Object.freeze({
+ CHICKEN:['rHiyGzWBVv9D6PgQhw3LZBV8Ef91pV4ux4','434849434B454E00000000000000000000000000'],
+ KYC:['rsEftKAxbr4WcGhARxos3prt6QHv41SE4p','KYC'],
+ KYC3:['rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn','4B59433300000000000000000000000000000000'],
+ 'RED ROOSTER':['r9YQQHSo8iBonosLT8CTVpVcB1MF3Qz92C','RED'],
+});
+const COMMUNITY=Object.freeze(Object.keys(COMMUNITY_ASSETS));
 const PROJECT_ASSETS=Object.freeze({
  DRGN:['rCV6yeR2BUc5V29GNPbB5NDwh82UEczgD','4452474E00000000000000000000000000000000'],
  RACC:['ratLwDashNhXpNHP8XEhX2bf8CF1tGtUvu','5241434300000000000000000000000000000000'],
@@ -15,8 +22,8 @@ function approvedExtras(env,fixed={}){
  if(!raw||raw.length>2048)return {};
  let list;
  try{list=JSON.parse(raw);}catch{return {};}
- if(!Array.isArray(list)||list.length>MAX_MARKETS-PRIORITY.length-ARCHIVE.length)return {};
- const names=new Set([...PRIORITY,...ARCHIVE,'PYRO','XRP','ALL','ALL MARKETS','ECOSYSTEM'].map(x=>x.toUpperCase()));
+ if(!Array.isArray(list)||list.length>MAX_MARKETS-PRIORITY.length-COMMUNITY.length-ARCHIVE.length)return {};
+ const names=new Set([...PRIORITY,...COMMUNITY,...ARCHIVE,'PYRO','XRP','ALL','ALL MARKETS','ECOSYSTEM'].map(x=>x.toUpperCase()));
  const ids=new Set(Object.values(fixed).map(a=>a.join(':')));
  const rows=[];
  for(const row of list){
@@ -30,4 +37,4 @@ function approvedExtras(env,fixed={}){
  return Object.fromEntries(rows);
 }
 const priorityKeys=(extra={})=>[...PRIORITY,...Object.keys(extra)];
-module.exports={MAX_MARKETS,PRIORITY,ARCHIVE,PROJECT_ASSETS,PROJECT_QUOTES,approvedExtras,priorityKeys};
+module.exports={MAX_MARKETS,PRIORITY,ARCHIVE,COMMUNITY,COMMUNITY_ASSETS,PROJECT_ASSETS,PROJECT_QUOTES,approvedExtras,priorityKeys};

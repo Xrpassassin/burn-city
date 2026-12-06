@@ -24,6 +24,7 @@ export const SHOTS = [
   { id: 'greywatch-dusk', at: [-522, 652], face: -2.76, hour: 17.4, cam: { pitch: .1, dist: 6.5 }, hud: false },
   { id: 'thornmother', at: [-748, 548], face: -2.0, hour: 14, cam: { pitch: .24, dist: 7.5 }, hud: true, foes: true },
   { id: 'vale-vista', at: [-140, -150], face: -0.5, hour: 7.2, cam: { pitch: .06, dist: 7 }, hud: false },
+  { id: 'fernhollow-morning', at: [250, 292], face: 1.2, hour: 8.6, cam: { pitch: .1, dist: 6.5 }, hud: false },   // bright town scene (store main/vertical capsule)
   { id: 'tarn-dusk', at: [530, 150], face: 1.1, hour: 17.9, cam: { pitch: .08, dist: 6 }, hud: false },
 ];
 const srv = await serve(WEB, 0), BASE = `http://127.0.0.1:${srv.address().port}`;
@@ -42,7 +43,7 @@ await page.fill('#cName', 'Aelis');
 for (let i = 0; i < 5; i++) { await page.evaluate(() => document.querySelector('#cNext').click()); await page.waitForTimeout(400); }
 await wait(() => document.querySelector('#nOk')); await page.evaluate(() => document.querySelector('#nOk').click());
 await page.evaluate(() => { const g = window.__ruinG; if (g.tut) g.Tut.skip(g); const R = g.renderer, r0 = R.render.bind(R); R.render = (...a) => { window.__inRender = true; try { return r0(...a); } finally { window.__inRender = false; } }; });
-const hud = on => page.addStyleTag({ content: on ? '#dvFps,#dvPauseBtn{display:none!important}' : '#hud,#dvFps,#dvPauseBtn,.dn,#msgs,#banner,#prompt,.tut,#ithrenPeers{display:none!important}' });
+const hud = on => page.addStyleTag({ content: on ? '#dvFps,#dvPauseBtn{display:none!important}' : '#hud,#dvFps,#dvPauseBtn,.dn,#msgs,#banner,#prompt,.tut,#ithrenPeers,#vbark,#cmpTip,#qtrack{display:none!important}' });
 const results = [];
 for (const S of SHOTS) {
   if (ONLY && !ONLY.includes(S.id)) continue;

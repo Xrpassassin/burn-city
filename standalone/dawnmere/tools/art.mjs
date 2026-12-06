@@ -30,8 +30,8 @@ const JOBS = [
   // Steam (partner.steamgames.com graphical assets)
   { f: 'steam/header_capsule_920x430.png', w: 920, h: 430, bg: 'crossing-noon', pos: 'center 40%', logo: [96, 'left:50%;top:50%;transform:translate(-50%,-46%)'] },
   { f: 'steam/small_capsule_462x174.png', w: 462, h: 174, bg: 'redcap-fight', pos: 'center 55%', logo: [56, 'left:50%;top:50%;transform:translate(-50%,-46%)'], noSub: false },
-  { f: 'steam/main_capsule_1232x706.png', w: 1232, h: 706, bg: 'thornmother', logo: [124, 'left:50%;top:44%;transform:translate(-50%,-50%)'] },
-  { f: 'steam/vertical_capsule_748x896.png', w: 748, h: 896, bg: 'redcap-fight', pos: '55% center', dir: '0deg', logo: [96, 'left:50%;top:22%;transform:translate(-50%,-50%)'] },
+  { f: 'steam/main_capsule_1232x706.png', w: 1232, h: 706, bg: 'fernhollow-morning', pos: 'center 45%', logo: [124, 'left:50%;top:44%;transform:translate(-50%,-50%)'] },
+  { f: 'steam/vertical_capsule_748x896.png', w: 748, h: 896, bg: 'fernhollow-morning', pos: '50% center', dir: '0deg', logo: [96, 'left:50%;top:22%;transform:translate(-50%,-50%)'] },
   { f: 'steam/library_capsule_600x900.png', w: 600, h: 900, bg: 'greywatch-dusk', pos: '45% center', dir: '0deg', logo: [80, 'left:50%;top:20%;transform:translate(-50%,-50%)'] },
   { f: 'steam/library_hero_3840x1240.png', w: 3840, h: 1240, bg: 'greywatch-dusk', pos: 'center 45%', logo: null },
   { f: 'steam/library_logo_1280x720.png', w: 1280, h: 720, bg: null, logo: [200, 'left:50%;top:50%;transform:translate(-50%,-50%)'], transparent: true },

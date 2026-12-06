@@ -85,3 +85,24 @@ export function cleanInst(raw, D) {
   if (Array.isArray(raw.a)) { const a = []; for (const e of raw.a.slice(0, 10)) { if (!Array.isArray(e) || a.length >= 3) continue; const A = AFFIXES[e[0]]; if (!A || !fits(A, D.t, D) || a.some(([b]) => b === e[0] || AFFIXES[b].stat === A.stat || (A.pre && AFFIXES[b].pre))) continue; const v = +e[1]; if (!Number.isFinite(v) || v <= 0) continue; a.push([e[0], Math.min(maxOf(A), v)]); } if (a.length) o.a = a; }
   return o;
 }
+
+// item comparison (Dec 5, 2026 polish): the hovered/tapped piece vs the one worn in that slot. Rows only for stats either has.
+// k: stat, n: label, f: format, dir: +1 higher is better, -1 lower is better (stamina cost per swing)
+const pct = v => Math.round(v * 100) + '%', fx = d => v => (+v).toFixed(d);
+export const CMP_STATS = [
+  { k: 'dmg', n: 'Damage', f: fx(0), dir: 1 }, { k: 'spd', n: 'Speed', f: fx(2), dir: 1 }, { k: 'reach', n: 'Reach', f: v => (+v).toFixed(2) + ' m', dir: 1 },
+  { k: 'st', n: 'Stamina per swing', f: fx(0), dir: -1, only: 'weapon' }, { k: 'crit', n: 'Critical', f: v => (+v).toFixed(0) + '%', dir: 1 }, { k: 'stagger', n: 'Stagger', f: pct, dir: 1 },
+  { k: 'spell', n: 'Firebolt', f: v => '+' + pct(v), dir: 1 }, { k: 'ar', n: 'Armor', f: fx(0), dir: 1 }, { k: 'blk', n: 'Block', f: pct, dir: 1 },
+  { k: 'hp', n: 'Health', f: v => '+' + (+v).toFixed(0), dir: 1 }, { k: 'mp', n: 'Magicka', f: v => '+' + (+v).toFixed(0), dir: 1 }, { k: 'stam', n: 'Stamina', f: v => '+' + (+v).toFixed(0), dir: 1 },
+];
+// A = candidate (effective def), B = worn (effective def or null). [{ k, n, a, b, d, better: 1 | -1 | 0, txt }]
+export function compare(A, B) {
+  if (!A) return []; const out = [], num = (D, k) => D && Number.isFinite(+D[k]) ? +D[k] : 0;
+  for (const S of CMP_STATS) { if (S.only && A.t !== S.only) continue; const a = num(A, S.k), b = num(B, S.k); if (!a && !b) continue;
+    const d = +(a - b).toFixed(4), better = Math.abs(d) < 1e-6 ? 0 : Math.sign(d) * S.dir;
+    const dt = !B || !d ? '' : (d > 0 ? '+' : '\u2212') + S.f(Math.abs(d)).replace(/^\+/, '');
+    out.push({ k: S.k, n: S.n, a, b, d, better, txt: S.f(a), dtxt: dt }); }
+  return out;
+}
+// the equipment slot a definition is worn in (weapon, shield, armor) or null
+export const slotOf = D => D && GEAR.includes(D.t) ? D.t : null;

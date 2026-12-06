@@ -28,3 +28,9 @@ Processed with [glTF Transform](https://gltf-transform.dev) (MIT) and [sharp](ht
 
 ## The living vale (Dec 4, 2026)
 Grass and wildflower fields, clouds, stars, the moon, the sun glow, ground variation and water ripples (`vale-dress.js`) are original procedural work (geometry, canvas textures and shader code written for Burn City). No third-party assets or code.
+
+## UI icons (Dec 5, 2026)
+The icons in the HUD, menus, vendor windows and dialogs (`icons.js`, inline SVG; they replace emoji that render as empty boxes on systems without an emoji font) are from [game-icons.net](https://game-icons.net) ([github.com/game-icons/icons](https://github.com/game-icons/icons)), licensed **CC BY 3.0** (https://creativecommons.org/licenses/by/3.0/): crossed-swords, breastplate, crystal-shine, power-lightning, stopwatch, skeleton-key, claw-hammer, pocket-bow, castle, drop, fox-head, bull, lantern-flame, scroll-unfurled, book-cover, sword-spin, wind-slap, round-bottom-flask, skull-crossed-bones, pointing, cycle by **Lorc**; two-coins, speaker, hamburger-menu, sparkles by **Delapouite**; hearts, bullseye by **Skoll**; fire, health-normal by **Sbed**; round-shield by **Willdabeast**; dodge by **Felbrigg**. Change: path data rounded to one decimal and drawn in the text colour.
+
+## Townsfolk polish (Dec 5, 2026)
+Door light, lit windows, barks and small talk (`vale-town.js`, `vale-routines.mjs`, `vale-banter.mjs`), the item comparison tooltip and the rarity sheen on weapons in hand are original work; no third-party assets.

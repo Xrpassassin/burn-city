@@ -98,3 +98,12 @@ index or guaranteed complete view, and only a selection of large verified routes
 - The hourly scanner refreshes these additional views independently and retains a prior
   view on an unavailable feed. Historical CHICKEN, RED ROOSTER, and BOP snapshots remain
   historical. Do not convert launch-list entries into tracked markets without screening.
+
+
+## Optional read-only guest
+BURN City can grant one individually approved guest access without editing the two
+owner wallets. On the canonical production app only, set `WALLET_CITY_GUEST_ACCOUNT`
+to one valid public XRPL classic address. The guest must use the same signed Xaman
+login and sees the same read-only report. Empty, invalid or duplicate guest settings
+grant nothing; the two owners' existing access is unchanged. Staging the setting does
+not grant access until it is deployed. To revoke, remove the guest setting and deploy.

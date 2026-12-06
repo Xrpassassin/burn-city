@@ -40,3 +40,16 @@ test('burns require successful exact asset returns and a matching trust-line deb
  assert.equal(poolQuote(quote,{index:10},ASSETS.BURN).xrp_per_token,'0.005');
  assert.equal(poolQuote(quote,{index:11},ASSETS.BURN),null);
 });
+test('paired FIRE trades quote DRGN explicitly instead of assuming XRP',()=>{
+ const {tokenPairSwaps}=require('../server/wallet-city-categories');
+ const {PROJECT_ASSETS:P}=require('../server/wallet-city-roster');
+ const line=(who,[issuer,currency],before,after)=>({
+  ModifiedNode:{LedgerEntryType:'RippleState',FinalFields:{LowLimit:{issuer:who},HighLimit:{issuer},Balance:{currency,value:after}},PreviousFields:{Balance:{value:before}}}});
+ const row={validated:true,hash:'8'.repeat(64),tx_json:{TransactionType:'OfferCreate',Account:A,date:100},
+  meta:{TransactionResult:'tesSUCCESS',AffectedNodes:[
+   line(A,P.FIRE,'1','3'),line(POOL,P.FIRE,'18','16'),line(A,P.DRGN,'22','16'),line(POOL,P.DRGN,'120','126'),
+  ]}};
+ const s=tokenPairSwaps([row,row],POOL,P.FIRE,P.DRGN,80,110);
+ assert.deepEqual(s.map(x=>[x.side,x.token,x.quoted,x.xrp]),[['Buy','2','6',undefined]]);
+ assert.equal(tokenPairSwaps([row],POOL,P.FIRE,P.RACC,80,110).length,0);
+});

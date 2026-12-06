@@ -70,4 +70,21 @@ function summarizeActors(swaps,deposits){
  const take=sign=>cap(results.filter(r=>sign*r.n>0n),r=>sign*r.n,6).map(({n,...r})=>r);
  return {providers,sellers,active,gains:take(1n),losses:take(-1n)};
 }
-module.exports={isPoolDeposit,summarizeActors};
+// A secondary issued-token pair can show exact executions without pretending
+// its quote currency is XRP or calculating cross-asset P&L.
+function tokenPairSwaps(rows,pool,base,quote,cutoff,close){
+ const {isValidClassicAddress}=require('xrpl');
+ const seen=new Set(),items=[];
+ for(const r of rows){
+  const t=r?.tx_json||r?.tx,m=r?.meta,hash=(r?.hash||t?.hash||'').toUpperCase(),a=t?.Account;
+  if(r?.validated!==true||!SHA.test(hash)||seen.has(hash)||m?.TransactionResult!=='tesSUCCESS'||!Array.isArray(m.AffectedNodes)||
+   !Number.isSafeInteger(t?.date)||t.date<cutoff||t.date>close||!['Payment','OfferCreate'].includes(t.TransactionType)||
+   !isValidClassicAddress(a)||[pool,base[0],quote[0]].includes(a))continue;
+  seen.add(hash);
+  const x=flowDelta(m,a,base),y=flowDelta(m,a,quote),px=flowDelta(m,pool,base),py=flowDelta(m,pool,quote);
+  if(!x||!y||x+px||y+py||(x>0n)===(y>0n))continue;
+  items.push({side:x>0n?'Buy':'Sell',wallet:a,token:textUnits(x),quoted:textUnits(y),hash,at:new Date((t.date+946684800)*1000).toISOString(),size:abs(y)});
+ }
+ return ['Buy','Sell'].flatMap(side=>cap(items.filter(t=>t.side===side),t=>t.size,4).map(({size,...t})=>t));
+}
+module.exports={isPoolDeposit,summarizeActors,tokenPairSwaps};

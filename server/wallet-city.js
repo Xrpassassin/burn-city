@@ -2,6 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createRefresh}=require('./wallet-city-refresh');
+const {MAX_MARKETS,priorityKeys,approvedExtras}=require('./wallet-city-roster');
+const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
@@ -36,7 +38,7 @@ function readSnapshot(env, dir) {
   const report=JSON.parse(bytes.toString('utf8'));
   if (!report || typeof report!=='object' || Array.isArray(report) || !report.markets || !Array.isArray(report.edges)) return null;
   const keys=Object.keys(report.markets);
-  if (!keys.length || keys.length>12 || report.edges.length>500) return null;
+  if (!keys.length || keys.length>MAX_MARKETS || report.edges.length>500) return null;
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
@@ -71,7 +73,7 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       if(!report)return hide();
       const catalog=holders.markets();
       const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)));
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog}),...(Object.keys(exchanges).length&&{exchanges})});
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

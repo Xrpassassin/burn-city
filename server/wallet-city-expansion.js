@@ -3,10 +3,7 @@ const {isValidClassicAddress:address}=require('xrpl');
 const P=require('./estate-monthly-config');
 const ESTATES=require('./config').ESTATE_TREASURY;
 const IMG=[P.IMG_ISSUER,'IMG'],RLUSD=[P.RLUSD_ISSUER,P.RLUSD_HEX],XRP={currency:'XRP'};
-const PROJECTS={
- DRGN:['rCV6yeR2BUc5V29GNPbB5NDwh82UEczgD','4452474E00000000000000000000000000000000'],
- RACC:['ratLwDashNhXpNHP8XEhX2bf8CF1tGtUvu','5241434300000000000000000000000000000000'],
-};
+const {PROJECT_ASSETS:PROJECTS,PROJECT_QUOTES}=require('./wallet-city-roster');
 const BACKING={
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
  IMM:['rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP','IMM'],
@@ -75,7 +72,7 @@ function pick(edges){
  for(const e of edges){const k=e.kind+':'+e.unit;if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(e);}
  return [...buckets.values()].flatMap(x=>x.sort((a,b)=>+b.amount- +a.amount||a.receipt.localeCompare(b.receipt)).slice(0,7)).slice(0,24);
 }
-async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env=process.env,treasury=ESTATES}){
+async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env=process.env,treasury=ESTATES,extra={}}){
  const entries=[];
  const poolFor=async(a,b)=>{
   const r=await get('amm_info',{asset:a,asset2:b,ledger_index:tip.index});
@@ -99,10 +96,13 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
     leaders:[{key:treasury,label:'Estates treasury',balance:found?.balance},{key:pool,label:'Estates IMG/RLUSD pool'}]},pick(edges)]);
   }
  }catch{/* The previously verified snapshot, if any, remains on independent provider failures. */}
- for(const [name,asset] of Object.entries(PROJECTS)){
+ for(const [name,asset] of Object.entries({...PROJECTS,...extra})){
   try{
    const [issuer,currency]=asset, {map,complete}=await holdings(issuer,currency);
-   let pool=null;try{pool=await poolFor(XRP,selector(asset));}catch{}
+   let pool=null,quoteName=null;
+   try{pool=await poolFor(XRP,selector(asset));}catch{}
+   const quote=PROJECT_QUOTES[name],paired=PROJECTS[quote]||BACKING[quote];
+   if(!pool&&paired)try{pool=await poolFor(selector(paired),selector(asset));if(pool)quoteName=quote;}catch{}
    const holders=[...map].filter(([a])=>a!==pool).sort((a,b)=>+b[1]- +a[1]||a[0].localeCompare(b[0])).slice(0,12).map(x=>x[0]);
    const configured=name==='DRGN'?String(env.WALLET_CITY_DRGN_RESERVES||'').split(',').map(x=>x.trim()).filter(Boolean):[];
    const reserve=configured.length<=4&&configured.every(address)?[...new Set(configured)]:[];
@@ -121,8 +121,8 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
      if(f?.unit==='TOKEN'&&(reserve.includes(f.from)||reserve.includes(f.to)))remember(f,unit,row);
     }
    }
-   entries.push([name,{issuer,currency,pool,movement_only:true,scope_label:name==='DRGN'?
-     (reserve.length?'DRGN holders and configured reserve-wallet movements; no backing valuation.':'DRGN holders only; reserve wallets are not yet confirmed.'):'RACC wallet activity; matching addresses link to other districts.',
+   entries.push([name,{issuer,currency,pool,movement_only:true,...(Object.hasOwn(extra,name)&&{configured_extra:true}),...(quoteName&&{quote_name:quoteName}),scope_label:name==='DRGN'?
+     (reserve.length?'DRGN holders and configured reserve-wallet movements; no backing valuation.':'DRGN holders only; reserve wallets are not yet confirmed.'):name+' observed wallet activity; matching addresses link to other districts.',
     observed_holders:map.size,holders_complete:complete,wallets_scanned:track.length,wallet_histories_complete:histories.filter(h=>h.complete).length,
     first_ledger:first,last_ledger:tip.index,observed_transfers:rows.size,
     leaders:track.map(key=>({key,label:reserve.includes(key)?'DRGN reserve '+(reserve.indexOf(key)+1):label(key),role:key===issuer?'Issuer':'Wallet',balance:map.get(key)}))},pick([...rows.values()])]);

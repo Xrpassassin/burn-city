@@ -4,8 +4,9 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {isValidClassicAddress}=require('xrpl');
 const {MARKET_ASSETS:CATALOG,rpc,safeTip,HOSTS,enabled}=require('./wallet-city-refresh');
+const {ARCHIVE,approvedExtras,priorityKeys}=require('./wallet-city-roster');
 const {asUnits}=require('./wallet-city-expansion');
-const DAY=86400000;
+const DAY=86400000, ARRIVAL_WINDOW=7*DAY;
 const PAGE=40, INTERVAL=6*3600000, MAX_PAGES=100, EPOCH=946684800;
 const decimal=/^\d{1,96}(?:\.\d{1,96})?(?:e[+-]?\d{1,3})?$/i;
 const validBalance=v=>typeof v==='string'&&decimal.test(v)&&+v>0&&Number.isFinite(+v);
@@ -62,14 +63,30 @@ async function publish(file,value){
  try{await fs.writeFile(temporary,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temporary,file);}
  finally{await fs.unlink(temporary).catch(()=>{});}
 }
-function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console,history=true}){
+function captureArrivals(value,previous){
+ if(!previous?.rows||!Number.isSafeInteger(previous.ledger)||previous.ledger>=value.ledger)return value;
+ const old=new Map(previous.rows.map(r=>[r.address,r]));
+ const now=Date.parse(value.as_of),cut=now-ARRIVAL_WINDOW;
+ const rows=value.rows.map(row=>{
+  const last=old.get(row.address);
+  if(!last)return {...row,appeared_at:value.as_of,appeared_ledger:value.ledger};
+  const when=Date.parse(last.appeared_at);
+  return Number.isFinite(when)&&when>=cut&&when<=now&&Number.isSafeInteger(last.appeared_ledger)&&last.appeared_ledger<=previous.ledger?
+   {...row,appeared_at:last.appeared_at,appeared_ledger:last.appeared_ledger}:row;
+ });
+ return {...value,rows,compared_ledger:previous.ledger};
+}
+function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
+ const extra=approvedExtras(env,CATALOG);
+ catalog=catalog||{...CATALOG,...extra};
+ const order=[...new Set([...priorityKeys(extra).filter(n=>Object.hasOwn(catalog,n)),...Object.keys(catalog)])];
  const snapshots=new Map(),older=new Map();
  const active=()=>enabled(env)&&env.WALLET_CITY_HOLDERS!=='0';
  let stopped=false,timer,ongoing;
  const file=(name,archive=false)=>path.join(dir,'private','holders',...(archive?['history']:[]),name+'.json');
  function read(params){
   const market=params.get('market'),rawPage=params.get('page')??'0',q=params.get('q')??'',view=params.get('view')??'all';
-  if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q)||!['all','diamond'].includes(view))return [400,{error:'invalid_holder_query'}];
+  if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q)||!['all','diamond','arrivals'].includes(view))return [400,{error:'invalid_holder_query'}];
   const v=snapshots.get(market);
   if(!active()||!v)return [503,{error:'holder_snapshot_unavailable'}];
   // A page from a newer snapshot can shift rows; tell the client to begin again.
@@ -90,17 +107,22 @@ function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console,history
    });
    baselineMeta={baseline_ledger:b.ledger,baseline_as_of:b.as_of,days:Math.floor(age)};
   }
+  if(view==='arrivals'){
+   if(!Number.isSafeInteger(v.compared_ledger))return [503,{error:'comparison_pending'}];
+   rows=rows.filter(r=>r.appeared_at).sort((a,b)=>b.appeared_ledger-a.appeared_ledger||a.rank-b.rank);
+   baselineMeta={compared_ledger:v.compared_ledger,days:7};
+  }
   const matches=q?rows.filter(r=>r.address.toLowerCase().includes(q.toLowerCase())):rows;
   return [200,{market,issuer:v.issuer,currency:v.currency,ledger:v.ledger,hash:v.hash,as_of:v.as_of,total:rows.length,matches:matches.length,...baselineMeta,
    page:Number(rawPage),next:offset+PAGE<matches.length,rows:matches.slice(offset,offset+PAGE)}];
  }
  async function run(){
-  const names=Object.keys(catalog);
+  const names=order;
   for(const name of names){
    if(snapshots.has(name))continue;
    const saved=await load(file(name),catalog[name]);if(saved&&!stopped)snapshots.set(name,saved);
   }
-  const due=names.filter(n=>Date.now()-Date.parse(snapshots.get(n)?.as_of||0)>INTERVAL*.9||!snapshots.has(n));
+  const due=names.filter(n=>Date.now()-Date.parse(snapshots.get(n)?.as_of||0)>(ARCHIVE.includes(n)?DAY:INTERVAL)*.9||!snapshots.has(n));
   if(stopped)return;
   const deadline=AbortSignal.timeout(360000);
   let tip;
@@ -114,7 +136,7 @@ function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console,history
     try{
      const result=await scanHolders(asset,tip,host,AbortSignal.any([deadline,AbortSignal.timeout(35000)]),{query});
      if(stopped||!active()||result.ledger<=(snapshots.get(name)?.ledger||0))break;
-     const value={issuer:asset[0],currency:asset[1],...result};
+     const value=captureArrivals({issuer:asset[0],currency:asset[1],...result},snapshots.get(name));
      await publish(file(name),value);
      snapshots.set(name,value);saved=true;break;
     }catch{}
@@ -166,6 +188,6 @@ function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console,history
   timer.unref?.();
  }
  if(active())schedule(75_000);
- return {read,refresh,markets:()=>active()?Object.keys(catalog):[],stop(){stopped=true;clearTimeout(timer);}};
+ return {read,refresh,markets:()=>active()?order:[],stop(){stopped=true;clearTimeout(timer);}};
 }
-module.exports={CATALOG,scanHolders,createHolders};
+module.exports={CATALOG,scanHolders,createHolders,captureArrivals};

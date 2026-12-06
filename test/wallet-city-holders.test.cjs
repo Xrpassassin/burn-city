@@ -59,3 +59,24 @@ test('Diamond Hands requires a complete 30+ day checkpoint and keeps only balanc
  assert.deepEqual(data.rows.map(r=>[r.address,r.balance,r.previous]),[[A,'90','100']]);
  assert.equal(req({baseline:old.index+1})[0],409);
 });
+test('fresh positive balances appear automatically only after comparable completed scans and expire after seven days',()=>{
+ const {captureArrivals}=require('../server/wallet-city-holders');
+ const stamp=(ledger,day,addresses)=>({ledger,as_of:new Date(Date.UTC(2026,11,day)).toISOString(),rows:addresses.map((address,i)=>({address,rank:i+1,balance:'10'}))});
+ const a=captureArrivals(stamp(100,1,[A]));
+ assert.equal(a.rows[0].appeared_at,undefined);
+ const b=captureArrivals(stamp(200,2,[A,B]),a);
+ assert.equal(b.compared_ledger,100);assert.equal(b.rows[0].appeared_at,undefined);assert.equal(b.rows[1].appeared_ledger,200);
+ const c=captureArrivals(stamp(300,3,[A,B,wallet(4)]),b);
+ assert.deepEqual(c.rows.map(r=>r.appeared_ledger),[undefined,200,300]);
+ const d=captureArrivals(stamp(900,10,[A,B,wallet(4)]),c);
+ assert.deepEqual(d.rows.map(r=>r.appeared_ledger),[undefined,undefined,300]);
+});
+test('holder roster stays ecosystem-first and new exact assets are opt-in without ticker matches',()=>{
+ const {approvedExtras,priorityKeys,ARCHIVE}=require('../server/wallet-city-roster');
+ const env=rows=>({WALLET_CITY_ECOSYSTEM_ASSETS:JSON.stringify(rows)});
+ assert.deepEqual(priorityKeys(),['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
+ assert.equal(ARCHIVE.includes('CHICKEN'),true);
+ assert.deepEqual(approvedExtras(env([['NEWTOKEN',A,'NEW']]),CATALOG),{NEWTOKEN:[A,'NEW']});
+ for(const row of [['FIRE',A,'FAK'],['NEW','not_an_address','NEW'],['OTHER',...CATALOG.FIRE],['NATIVE',A,'XRP'],['ALL',A,'NEW']])
+  assert.deepEqual(approvedExtras(env([row]),CATALOG),{});
+});

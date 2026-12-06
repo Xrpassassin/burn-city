@@ -24,7 +24,12 @@ export function installWalletCityEntry({menu, opener, closeMenu}) {
         const {openWalletCity}=await import('./wallet-city-view.mjs');
         if (serial!==openRequest || token!==signedToken())return;
         closeMenu();
-        stop=openWalletCity(data,{onClose:()=>{stop=null;opener?.focus();},isCurrent:()=>token===signedToken()});
+        stop=openWalletCity(data,{onClose:()=>{stop=null;opener?.focus();},isCurrent:()=>token===signedToken(),
+          loadHolders:async params=>{
+            if(token!==signedToken())throw Error('stale Wallet City session');
+            const r=await api('holders?'+params,token);
+            return {status:r.status,data:r.ok?await r.json():null};
+          }});
       } catch { /* Offline and stale sessions never display a private snapshot. */ }
       finally {if(button)button.disabled=false;}
     });

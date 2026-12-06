@@ -1,0 +1,45 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {encodeAccountID}=require('xrpl');
+const {scanHolders,createHolders,CATALOG}=require('../server/wallet-city-holders');
+const wallet=i=>encodeAccountID(Buffer.alloc(20,i));
+const hash='9'.repeat(64);
+const tip={index:108800400,hash,time:Math.floor(Date.now()/1000)-946684800};
+const [issuer,currency]=CATALOG.BURN,A=wallet(240),B=wallet(241);
+const line=(account,balance,c=currency)=>({account,balance,currency:c});
+const reply=(lines,extra={})=>({validated:true,ledger_index:tip.index,ledger_hash:hash,account:issuer,lines,...extra});
+test('holder scan pins all pages, keeps only positive balances for this issue, and ranks exact decimals',async()=>{
+ const query=async(m,p)=>{
+  assert.equal(p.ledger_hash,hash);assert.equal(p.account,issuer);
+  return !p.marker?reply([line(A,'-1.000000000000001'),line(wallet(1),'625'),line(wallet(2),'-3','IMG'),line(wallet(3),'0')],{marker:{page:2}}):
+   reply([line(B,'-1000000000000002e-15'),line(wallet(4),'-42e-20')]);
+ };
+ const s=await scanHolders(CATALOG.BURN,tip,'fixture',AbortSignal.timeout(5000),{query});
+ assert.deepEqual(s.rows.map(r=>[r.address,r.balance,r.rank]),[[B,'1000000000000002e-15',1],[A,'1.000000000000001',2],[wallet(4),'42e-20',3]]);
+ for(const opts of [
+  {query:async()=>reply([],{ledger_hash:'0'.repeat(64)})},
+  {query:async()=>reply([],{marker:'repeated'})},
+  {query:async()=>reply([line(A,'-5'),line(A,'-5')])},
+  {maxPages:1,query:async()=>reply([],{marker:'incomplete'})},
+ ])await assert.rejects(scanHolders(CATALOG.BURN,tip,'fixture',AbortSignal.timeout(5000),opts),/holder_/);
+});
+test('published holder directory pages and searches locally, pins pagination and retains the last complete scan',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wc-holders-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B};
+ const query=async(m,p)=>m==='ledger'?{validated:true,ledger_index:tip.index,ledger:{close_time:tip.time,ledger_hash:hash}}:
+  p.marker?reply(Array.from({length:7},(_,i)=>line(wallet(i+51),'-'+(i+51)))):reply(Array.from({length:50},(_,i)=>line(wallet(i+1),'-'+(i+1))),{marker:'next'});
+ const opts={env,dir,catalog:{BURN:CATALOG.BURN},logger:{info(){},warn(){}}};
+ const index=createHolders({...opts,query});
+ const ask=(o={},instance=index)=>instance.read(new URLSearchParams({market:'BURN',...o}));
+ assert.deepEqual(ask(),[503,{error:'holder_snapshot_unavailable'}]);
+ await index.refresh();assert.equal(ask()[1].total,57);assert.equal(ask()[1].rows[0].address,wallet(57));
+ assert.equal(ask()[1].next,true);assert.equal(ask({page:1})[1].rows.length,17);
+ assert.equal(ask({q:wallet(6)})[1].rows[0].rank,52);
+ assert.equal(ask({ledger:tip.index-1})[0],409);assert.equal(ask({market:'../BURN'})[0],400);
+ assert.equal(ask({page:'-1'})[0],400);assert.equal(ask({q:'.*'})[0],400);
+ assert.equal((await fs.stat(path.join(dir,'private/holders/BURN.json'))).mode&0o777,0o600);
+ index.stop();
+ const offline=createHolders({...opts,query:async()=>{throw Error('RPC down');}});
+ await offline.refresh();assert.equal(ask({},offline)[1].total,57);offline.stop();
+});

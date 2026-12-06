@@ -403,7 +403,7 @@ function init() {
     roamLoading = import('./space-roam.mjs').then(m => {
       roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
       if (frontierEnabled) import('../space/pilot-game.mjs').then(game => {
-        frontier = game.createPilotGame({ root: roam.root, camera: C, layer: SPACE_LAYER });
+        frontier = game.createPilotGame({ root: roam.root, scene: S, camera: C, layer: SPACE_LAYER, walkPorts: Q.get('stationwalk') !== '0' });
         SP.frontier = () => frontier.stats();
       }).catch(e => { SP.frontierError = String(e?.message || e); console.warn('orbital frontier', e); });
       return roam.ready;
@@ -649,7 +649,7 @@ function init() {
       if (roam) {
         if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
         roam.setPrompt(wantedPrompt());
-        if (!insideIss()) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (!insideIss() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
       }
       updateIssChip();
       if ((lodTimer -= dt) <= 0) {

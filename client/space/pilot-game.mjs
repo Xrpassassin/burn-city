@@ -3,6 +3,7 @@ import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, ad
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
   pilotProgress, wingContribution, releasePilot } from './pilot-crew.mjs';
 import { SITES, distance, inActionRange, assistFlight, hostilePosition, repairDamage } from './pilot-sortie.mjs';
+import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
 
 const SAVE = 'burn-city.orbital-frontier.v1', V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -91,7 +92,7 @@ const css = `
 @media(max-width:600px){#bcOrbital .of-controls{bottom:calc(env(safe-area-inset-bottom) + 185px)}#bcOrbital .of-blip{font-size:11px}#bcOrbital .of-station{inset:calc(env(safe-area-inset-top) + 8px) 8px calc(env(safe-area-inset-bottom) + 8px)}}
 `;
 
-export function createPilotGame({ root, camera, layer }) {
+export function createPilotGame({ root, scene, camera, layer, walkPorts = true }) {
   const saved = getSaved();
   let market = createMarketState(saved.market), wing = createWing(saved.wing);
   let stats = getShipStats(market), shield = stats.shield, hull = stats.hull;
@@ -147,17 +148,34 @@ export function createPilotGame({ root, camera, layer }) {
   const panel = node('section', null, 'of-station'); panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-labelledby', 'bcOrbitalPort');
   const header = node('header'), headingWrap = node('div'), heading = node('h2'), recap = node('p');
   heading.id = 'bcOrbitalPort'; headingWrap.append(heading, recap);
-  const undock = button('Undock', closePort); header.append(headingWrap, undock);
+  const undock = button('Undock', leaveService); header.append(headingWrap, undock);
   const tabs = node('div', null, 'of-tabs'), list = node('div', null, 'of-list');
   for (const id of ['Exchange', 'Outfit', 'Cantina', 'Wing']) {
     const b = button(id, () => { tab = id; showPort(); }); b.dataset.tab = id; tabs.append(b);
   }
   panel.append(header, tabs, list); hud.append(brief, blip, controls, panel);
+  const physical = walkPorts && scene ? createStationWalk({scene,camera,onAction:useStationTerminal}) : null;
+  function useStationTerminal(id) {
+    if (!station || !physical?.active) return;
+    if (id === 'airlock') { closePort(); return; }
+    const title = { exchange:'Exchange',outfit:'Outfit',cantina:'Cantina',wing:'Wing' }[id];
+    if (!title) return;
+    physical.panel(true); tab = title; tabs.hidden = true; undock.textContent = 'Return to station';
+    notice = ''; panel.hidden = false; showPort(); undock.focus();
+  }
+  function leaveService() {
+    if (!physical?.active) { closePort(); return; }
+    panel.hidden = true; physical.panel(false); physical.focusInteract();
+  }
   for (const event of ['pointerdown', 'click']) hud.addEventListener(event, e => e.stopPropagation());
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || panel.hidden || !station) return;
+    e.preventDefault(); e.stopImmediatePropagation(); leaveService();
+  }, true);
   panel.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { e.preventDefault(); closePort(); return; }
     if (e.key !== 'Tab') return;
-    const all = Array.from(panel.querySelectorAll('button:not(:disabled),select:not(:disabled)'));
+    const all = Array.from(panel.querySelectorAll('button:not(:disabled),select:not(:disabled)'))
+      .filter(el => !el.closest('[hidden]'));
     if (!all.length) return;
     if (e.shiftKey && document.activeElement === all[0]) { e.preventDefault(); all.at(-1).focus(); }
     else if (!e.shiftKey && document.activeElement === all.at(-1)) { e.preventDefault(); all[0].focus(); }
@@ -174,7 +192,7 @@ export function createPilotGame({ root, camera, layer }) {
     if (!station) return;
     const before = document.activeElement, scrollTop = list.scrollTop;
     const wasAction = list.contains(before);
-    heading.textContent = station.name;
+    heading.textContent = physical?.active ? station.name + ' · ' + tab : station.name;
     recap.textContent = `${fnum(market.credits)} CR · cargo ${stats.cargoUsed}/${stats.cargoLimit} · ${notice || 'Orbital credits are earned in-game only'}`;
     for (const b of tabs.children) b.setAttribute('aria-pressed', String(tab === b.dataset.tab));
     list.replaceChildren();
@@ -230,10 +248,10 @@ export function createPilotGame({ root, camera, layer }) {
       }
     }
     list.scrollTop = scrollTop;
-    if (wasAction) tabs.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    if (wasAction) (tabs.hidden ? undock : tabs.querySelector('[aria-pressed="true"]'))?.focus({ preventScroll: true });
   }
   function closePort() {
-    station = null; panel.hidden = true; controls.hidden = false; controls.inert = false;
+    physical?.leave(); station = null; panel.hidden = true; controls.hidden = false; controls.inert = false; brief.hidden = false;
     notice = 'Undocked. Pick a destination, or steer manually.';
     if (active && lastMenuFocus) lastMenuFocus.focus({ preventScroll: true });
     lastMenuFocus = null; refresh();
@@ -250,7 +268,13 @@ export function createPilotGame({ root, camera, layer }) {
     auto = false; brake = true; timer = 0;
     if (aim.kind === 'station') {
       station = aim; shield = stats.shield; hull = stats.hull;
-      notice = ''; tab = 'Exchange'; lastMenuFocus = engage; panel.hidden = false; controls.hidden = true; controls.inert = true; showPort(); undock.focus();
+      notice = ''; tab = 'Exchange'; lastMenuFocus = engage; controls.hidden = true; controls.inert = true;
+      if (physical?.enter(station.id)) {
+        brief.hidden = true; blip.hidden = true;
+        if (document.activeElement === engage) engage.blur();
+      } else {
+        tabs.hidden = false; undock.textContent = 'Undock'; panel.hidden = false; showPort(); undock.focus();
+      }
     } else if (aim.kind === 'ore' && remaining[aim.id].units > 0) {
       task = 'mine'; notice = 'Mining beam linked. Keep position.';
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
@@ -263,7 +287,7 @@ export function createPilotGame({ root, camera, layer }) {
     const site = aim.kind === 'ore' ? remaining[aim.id] : enemies[aim.id];
     const locked = aim.kind === 'ore' ? site.units <= 0 : aim.kind === 'hostile' && site.hull <= 0;
     const can = !!f && inActionRange(f, aim, current()) && (!brake || aim.kind === 'hostile' || f.speed <= 18);
-    const text = task ? 'Cease action' : locked ? 'Recovering' : !can ? 'Approach' : ({ station: 'Dock & trade', ore: 'Mine ore', hostile: 'Engage pirate' })[aim.kind];
+    const text = task ? 'Cease action' : locked ? 'Recovering' : !can ? 'Approach' : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Mine ore', hostile: 'Engage pirate' })[aim.kind];
     if (engage.textContent !== text) engage.textContent = text;
     engage.disabled = !task && (!can || locked);
     order.hidden = !wing.pilots.length; order.value = wing.order;
@@ -279,6 +303,7 @@ export function createPilotGame({ root, camera, layer }) {
     enter() { if (active) return; active = true; group.visible = true; hud.hidden = false; brake = false; refresh(); },
     exit() { if (!active) return; active = false; throttle = null; closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
+    get walkingPort() { return !!physical?.active; },
     get customHull() { return active && market.ship !== 'cb1'; },
     get flightLabel() { return active ? ITEMS[market.ship].name + ' · Orbital Frontier' : null; },
     controls(input, flight) {
@@ -302,6 +327,7 @@ export function createPilotGame({ root, camera, layer }) {
     frame(dt, flight) {
       if (!active) return;
       dt = Math.max(0, Math.min(.075, dt)); elapsed += dt; f = flight;
+      if (physical?.active) { physical.frame(dt); return; }
       if (task && !inActionRange(f, aim, current())) { task = null; timer = 0; notice = 'Lost lock. Move closer.'; }
       let hit = false, mining = false;
       if (task === 'mine') {
@@ -387,6 +413,6 @@ export function createPilotGame({ root, camera, layer }) {
       }
     },
     stats: () => ({ credits: market.credits, cargo: { ...market.cargo }, hull, shield, stations: SITES.length,
-      wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, destination: aim.id, action: task, flying: active })
+      wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, interior: physical?.stats()||null, destination: aim.id, action: task, flying: active })
   };
 }

@@ -16,7 +16,7 @@ export function receiptUrl(value){
 const magnitude=v=>Number.isFinite(Number(v))?Math.max(0,Number(v)):0;
 const amountString=v=>typeof v==='string'&&/^(?:\d+)(?:\.\d+)?(?:e[+-]?\d{1,3})?$/i.test(v)?v:'';
 export function districtGraph(report, focus=ALL){
-  const entries=Object.entries(report?.markets||{}).slice(0,12), selected=entries.filter(([k])=>focus===ALL||k===focus);
+  const entries=Object.entries(report?.markets||{}).slice(0,16), selected=entries.filter(([k])=>focus===ALL||k===focus);
   const nodes=new Map(), traffic=[];
   const wallet=(key,label,weight=0,role='wallet')=>{
     if(typeof key!=='string'||!key)return null;
@@ -81,7 +81,7 @@ export function routeNote(kind){
   return kind==='activation'?'First-funding link only. It does not prove both wallets have the same owner.':
     kind==='xrp'?'Direct XRP transfer. Not verified as sale proceeds, profit or a cash-out.':
     kind==='token'?'Direct token transfer. Not a trade, sale or profit.':
-    kind==='buy'||kind==='sell'?'Executed XRP AMM swap. The arrow shows where the token went, not the XRP.':
+    kind==='buy'||kind==='sell'?'Executed AMM swap. The arrow follows the district token, not the asset it traded for.':
     kind==='liquidity'?'Liquidity added to or removed from a pool.':
     'Historical community dataset: a lower bound traced to a sale, as that dataset recorded it.';
 }
@@ -128,7 +128,7 @@ export function plazaSpots(n){
  * one district; a wallet in several districts has one site per district (sites share the key).
  */
 export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeAltitude=0}={}){
-  const entries=Object.entries(report?.markets||{}).slice(0,12);
+  const entries=Object.entries(report?.markets||{}).slice(0,16);
   const districts=[],byMarket=new Map();let plaza=0;
   const spots=plazaSpots(entries.length);
   for(const [market] of entries){

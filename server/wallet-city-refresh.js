@@ -3,11 +3,12 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits}=require('./wallet-city-expansion');
+const {MAX_MARKETS,ARCHIVE,approvedExtras}=require('./wallet-city-roster');
 const {collectBurns}=require('./wallet-city-burns');
-const {isPoolDeposit,summarizeActors}=require('./wallet-city-categories');
+const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
-const SCOPE_REVISION=4;
+const SCOPE_REVISION=5;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -130,7 +131,7 @@ function sampleEvents(events){
  for(const e of events.values())grouped[e.kind].push(e);
  return Object.entries(grouped).flatMap(([k,v])=>v.sort((a,b)=>+b.amount- +a.amount||b.date-a.date||a.hash.localeCompare(b.hash)).slice(0,k==='Activation'?5:12));
 }
-async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),expand=collectExpanded}={}){
+async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),expand=collectExpanded,env=process.env}={}){
  // Every market and historical seed is kept private. RPC windows query only public addresses
  // observed for the four issuer-pinned core assets, never the authorization allowlist.
  const get=async(method,p)=>{
@@ -148,9 +149,12 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(point.index!==next)throw Error('wallet_wrong_ledger');
   if(point.time<cutoff)lo=next;else hi=next;
  }
- const first=hi, baseEdges=seed.edges.filter(e=>!Object.hasOwn(ASSETS,e.market));
+ const extra=approvedExtras(env,MARKET_ASSETS);
+ const retired=new Set(Object.entries(seed.markets).filter(([name,m])=>m.configured_extra&&
+  (!Object.hasOwn(extra,name)||m.issuer!==extra[name][0]||m.currency!==extra[name][1])).map(([name])=>name));
+ const first=hi, baseEdges=seed.edges.filter(e=>!Object.hasOwn(ASSETS,e.market)&&!retired.has(e.market));
  const quoteResults=new Map();
- const markets=Object.fromEntries(Object.entries(seed.markets).map(([k,v])=>[k,{...v}]));
+ const markets=Object.fromEntries(Object.entries(seed.markets).filter(([k])=>!retired.has(k)).map(([k,v])=>[k,{...v}]));
  // Reuse paginated wallet queries across districts in the same turn to avoid rate/CPU spikes.
  const pending=new Map();
  async function wallet(a) {
@@ -220,23 +224,25 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   markets[name]={movement_only:true,issuer:asset[0],currency:asset[1],pool,observed_holders:map.size,holders_complete:holdersComplete,
     pool_history_complete:poolRows.complete,wallets_scanned:focus.length,wallet_histories_complete:scanned.filter(s=>s.complete).length,observed_transfers:events.size,first_ledger:first,last_ledger:tip.index,
     leaders:focus.map(key=>({key,label:short(key),balance:map.get(key)??(holdersComplete?'0':undefined),role:key===asset[0]?'Issuer':'Wallet',watched_market_actor:liquid.includes(key),turnover_xrp:trades.has(key)?dropsText(trades.get(key)):undefined,lp_events:liquidity.get(key)}))};
-  if(poolRows.ok)Object.assign(markets[name],{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:poolRows.complete}});
+  if(poolRows.ok)Object.assign(markets[name],{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),complete:poolRows.complete}});
   else if(prior.swap_scope&&Array.isArray(prior.major_swaps))Object.assign(markets[name],{major_swaps:prior.major_swaps,actor_categories:prior.actor_categories,swap_scope:prior.swap_scope});
   for(const e of sampleEvents(events))baseEdges.push(toEdge(name,e));
  }
- const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment});
+ const marketAssets={...MARKET_ASSETS,...extra};
+ const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env,extra});
  for(const [name,market,movement] of more){
-  if(!Object.hasOwn(markets,name)&&Object.keys(markets).length>=12)continue;
+  if(!Object.hasOwn(markets,name)&&Object.keys(markets).length>=MAX_MARKETS)continue;
   const filtered=baseEdges.filter(e=>e.market!==name);
   if(filtered.length+movement.length>500||Buffer.byteLength(JSON.stringify({markets:{...markets,[name]:market},edges:[...filtered,...movement]}))>MAX-4096)continue;
   markets[name]=market;
   baseEdges.length=0;baseEdges.push(...filtered,...movement);
  }
  // Refresh trades independently of the historical address-book and project movements.
- for(const [name,asset] of Object.entries(MARKET_ASSETS)){
+ for(const [name,asset] of Object.entries(marketAssets)){
   if(Object.hasOwn(ASSETS,name)||!Object.hasOwn(markets,name))continue;
-  const old=seed.markets[name],m=markets[name];
-  if(old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,actor_categories:old.actor_categories,swap_scope:old.swap_scope});
+  const old=retired.has(name)?null:seed.markets[name],m=markets[name];
+  if(!m.quote_name&&old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,actor_categories:old.actor_categories,swap_scope:old.swap_scope});
+  if(ARCHIVE.includes(name)&&Number.isFinite(Date.parse(old?.swap_scope?.as_of))&&tip.time+EPOCH-Date.parse(old.swap_scope.as_of)/1000<86400)continue;
   try{
    const [issuer,currency]=asset;
    const p=await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer,currency},ledger_index:tip.index});
@@ -245,16 +251,23 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
    const pool=p.amm.account,h=await wallet(pool);
    if(!h.ok)continue;
    const {major_swaps,actor_categories}=discoverPool(h.rows,pool,asset,cutoff,tip.time);
-   Object.assign(m,{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:h.complete}});
+   Object.assign(m,{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),complete:h.complete}});
   }catch{/* Keep the older trade coverage if the pool endpoint fails. */}
  }
- for(const [name,data] of Object.entries(markets))if(seed.markets[name]?.burn_scope) data.burn_scope=seed.markets[name].burn_scope;
- for(const [name,burn_scope] of await collectBurns({tip,get,first,markets,assets:MARKET_ASSETS,quoteResults}))markets[name].burn_scope=burn_scope;
+ for(const [name,m] of Object.entries(markets)){
+  if(!m.quote_name||!m.pool||!marketAssets[m.quote_name]||!marketAssets[name])continue;
+  const h=await wallet(m.pool);
+  if(!h.ok)continue;
+  m.pair_swaps=tokenPairSwaps(h.rows,m.pool,marketAssets[name],marketAssets[m.quote_name],cutoff,tip.time);
+  m.pair_scope={pool:m.pool,quote_name:m.quote_name,first_ledger:first,last_ledger:tip.index,complete:h.complete};
+ }
+ for(const [name,data] of Object.entries(markets))if(!retired.has(name)&&seed.markets[name]?.burn_scope) data.burn_scope=seed.markets[name].burn_scope;
+ for(const [name,burn_scope] of await collectBurns({tip,get,first,markets,assets:marketAssets,quoteResults}))markets[name].burn_scope=burn_scope;
  // Prioritize the map over the optional trade feed if approaching the private snapshot limit.
  const estimate=()=>Buffer.byteLength(JSON.stringify({markets,edges:baseEdges}));
  for(const m of Object.values(markets).reverse()){
   if(estimate()<MAX-4096)break;
-  delete m.actor_categories;delete m.burn_scope;
+  delete m.actor_categories;delete m.burn_scope;delete m.pair_swaps;delete m.pair_scope;
  }
  for(const m of Object.values(markets).reverse()){
   if(estimate()<MAX-4096)break;
@@ -272,7 +285,7 @@ function readCache(filename,seed,now){
   finally{fs.closeSync(fd);}
   if(value?.refresh_source!=='validated_hourly'||!Number.isSafeInteger(value.ledger_index)||value.ledger_index<seed.ledger_index||
     !SHA.test(value.ledger_hash||'')||!Number.isFinite(Date.parse(value.as_of))||Date.parse(value.as_of)>now+60000||
-    !value.markets||Object.keys(value.markets).length>12||!Array.isArray(value.edges)||value.edges.length>500||
+    !value.markets||Object.keys(value.markets).length>MAX_MARKETS||!Array.isArray(value.edges)||value.edges.length>500||
     !Object.keys(seed.markets).every(k=>Array.isArray(value.markets[k]?.leaders))||
     !Object.entries(ASSETS).every(([k,a])=>value.markets[k]?.issuer===a[0]&&value.markets[k]?.currency===a[1]))return null;
   return value;
@@ -295,7 +308,7 @@ function createRefresh({env=process.env,dir,getSeed,run=buildSnapshot,now=Date.n
   latest=latest??readCache(file,seed,now());
   const old=latest&&latest.ledger_index>=seed.ledger_index?latest:seed;
   if(old!==seed&&old.refresh_scope_revision===SCOPE_REVISION&&now()-Date.parse(old.as_of)<HOUR*.92)return false;
-  const next=await run(old);
+  const next=await run(old,{env});
   if(stopped||!enabled(env)||!Number.isSafeInteger(next.ledger_index)||next.ledger_index<=old.ledger_index)return false;
   publish(file,next);latest=next;
   logger.info('[wallet-city] refreshed validated ecosystem snapshot at ledger '+next.ledger_index);return true;

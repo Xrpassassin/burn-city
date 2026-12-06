@@ -36,6 +36,22 @@ test('private Wallet City routes allow exactly two verified sessions and never c
     assert.match(report.headers.get('cache-control'),/no-store/);assert.deepEqual(await report.json(),sample);
     const access=await hit('access',issue(addr));assert.deepEqual(await access.json(),{allowed:true});
   }
+  env.WALLET_CITY_GUEST_ACCOUNT=C;
+  assert.equal((await hit('report',issue(C))).status,404);
+  env.FLY_APP_NAME='burn-city-game';
+  for(const route of ['access','report']){
+    assert.equal((await hit(route,issue(C))).status,200);
+    assert.equal((await hit(route,issue(C,0))).status,404);
+    assert.equal((await hit(route,undefined)).status,404);
+  }
+  env.WALLET_CITY_GUEST_ACCOUNT=C+','+A;
+  assert.equal((await hit('report',issue(C))).status,404);
+  assert.equal((await hit('report',issue(A))).status,200);
+  env.WALLET_CITY_GUEST_ACCOUNT=C;
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;
+  assert.equal((await hit('report',issue(C))).status,404);
+  delete env.WALLET_CITY_GUEST_ACCOUNT;
+  delete env.FLY_APP_NAME;
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;assert.equal((await hit('access',issue(A))).status,404);
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B+','+C;assert.equal((await hit('report',issue(A))).status,404);
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B;

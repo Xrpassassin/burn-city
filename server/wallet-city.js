@@ -49,7 +49,11 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     if (!raw) return hide();
     let session;
     try { session=verifyToken(raw[1]); } catch { return hide(); }
-    if (!session?.acct || !two.includes(session.acct)) return hide();
+    // An optional single guest never changes or repairs the two-owner allowlist.
+    // The guest slot exists only on the canonical BURN City deployment.
+    const guest=env.FLY_APP_NAME==='burn-city-game'?String(env.WALLET_CITY_GUEST_ACCOUNT||'').trim():'';
+    const guestAllowed=guest&&!two.includes(guest)&&isClassicAddress(guest)&&session?.acct===guest;
+    if (!session?.acct || (!two.includes(session.acct)&&!guestAllowed)) return hide();
     try {
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();

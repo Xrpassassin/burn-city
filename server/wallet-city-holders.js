@@ -86,6 +86,17 @@ function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
  const file=(name,archive=false)=>path.join(dir,'private','holders',...(archive?['history']:[]),name+'.json');
  function read(params){
   const market=params.get('market'),rawPage=params.get('page')??'0',q=params.get('q')??'',view=params.get('view')??'all';
+  if(view==='wallet'){
+   const address=params.get('address');
+   if(typeof address!=='string'||!isValidClassicAddress(address))return [400,{error:'invalid_holder_query'}];
+   if(!active()||!snapshots.size)return [503,{error:'holder_snapshot_unavailable'}];
+   const positions=[];
+   for(const [market,snapshot] of snapshots){
+    const row=snapshot.rows.find(r=>r.address===address);
+    if(row)positions.push({market,balance:row.balance,ledger:snapshot.ledger,as_of:snapshot.as_of});
+   }
+   return [200,{address,positions,indexed:snapshots.size,tracked:order.length}];
+  }
   if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q)||!['all','diamond','arrivals'].includes(view))return [400,{error:'invalid_holder_query'}];
   const v=snapshots.get(market);
   if(!active()||!v)return [503,{error:'holder_snapshot_unavailable'}];

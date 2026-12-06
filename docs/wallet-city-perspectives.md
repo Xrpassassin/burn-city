@@ -27,3 +27,11 @@ The private overview prioritizes **BURN, RACC, IMM, IMG, XRPyro, FUSE, DRGN, OUR
 The authorized deploy operator can set `WALLET_CITY_ECOSYSTEM_ASSETS` to a JSON array of up to three additional `["DISPLAY NAME","rIssuer","LEDGER_CURRENCY"]` entries. This is an explicit ecosystem allowlist, not open discovery or a public listing. The existing jobs automatically pull the approved issue's holder list, movements, categories and available market data after restart. The config rejects invalid, duplicate or shadowing identities. Removing a configured extra removes its active derived district on refresh; it does not transfer assets or change the public BURN City catalog.
 
 For tokens without a direct XRP AMM, the pinned DRGN/BURN and FIRE/DRGN pools show the clean paired swaps in the actual asset exchanged. Those pair trades are not given synthetic XRP P&L.
+
+### Graveyard, burn towers and AMM connections
+
+A stone memorial means an observed clean XRP-pool sale took that exact trust line from positive to zero, and a complete holdings scan at the report's validated ledger found no positive balance. A known later burn-to-zero suppresses the memorial. The card links to the sell-out receipt and shows gross XRP received, not profit; sampled payments to known exchanges are shown separately and do not prove off-chain withdrawals. An absent memorial is not a claim that the wallet did not sell out.
+
+Verified direct issuer burns receive a fire crown. Tower height increases on a compressed scale with the latest verified indicative XRP value in the report; if the report has no matching quote, the tower is not scaled by an assumed valuation. The burn list is bounded and is not lifetime history. Click a wallet to see its positive balances across all currently indexed tracked tokens, with a ledger per balance. This is an exact-address lookup, not an ownership cluster.
+
+In any token district, AMM connections shows the pool as a teal hub. The green and pink lines represent the direction of the token on observed swaps, including verified exit sales. Cyan shows observed XRP-pool deposits with a receipt, not current LP holdings.

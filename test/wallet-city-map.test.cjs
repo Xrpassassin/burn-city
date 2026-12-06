@@ -91,8 +91,13 @@ test('one high exchange rock serves both directions across districts; tracing st
 });
 test('verified burn records place wallets at their existing token district with distinct crown tiers',async()=>{
  const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
- const r=syntheticReport();r.markets.BURN.burn_scope={quote:{xrp_per_token:'1'},burners:[{wallet:W(8),amount:'100'},{wallet:W(1),amount:'40'},{wallet:W(2),amount:'1'}]};
+ const r=syntheticReport();r.ledger_index=220;r.markets.BURN.burn_scope={quote:{ledger:220,xrp_per_token:'1'},burners:[{wallet:W(8),amount:'100'},{wallet:W(1),amount:'40'},{wallet:W(2),amount:'1'}]};
+ r.markets.BURN.graveyard={ledger:220,wallets:[{wallet:W(9)}]};
  const g=cityGraph(r,{anchors:cityAnchors(),focus:'BURN'});
+ const site=k=>g.sites.find(s=>s.key===k&&s.market==='BURN');
+ assert.ok(site(W(8)).h>site(W(1)).h&&site(W(1)).h>site(W(2)).h);
+ assert.ok(site(W(9)).soldOut&&site(W(9)).h<site(W(2)).h);
+ assert.equal(site(W(8)).soldOut,false);
  const tier=k=>g.sites.find(s=>s.key===k&&s.market==='BURN')?.burnTier;
  assert.equal(tier(W(8)),3);assert.equal(tier(W(1)),2);assert.equal(tier(W(2)),1);
  assert.ok(g.districts.find(s=>s.market==='BURN').anchored);

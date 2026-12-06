@@ -32,6 +32,19 @@ function textUnits(n){
  n=n<0n?-n:n;const p=String(n).padStart(121,'0'),b=p.slice(-120).replace(/0+$/,'');
  return p.slice(0,-120)+(b?'.'+b:'');
 }
+// A genuine positive-to-zero balance change on this wallet's exact issuer line.
+function exhausted(meta,who,[issuer,currency],amount){
+ if(typeof amount!=='bigint'||amount<=0n)return false;
+ const matches=[];
+ for(const w of meta?.AffectedNodes||[]){
+  const n=w?.ModifiedNode||w?.DeletedNode,f=n?.FinalFields;
+  if(n?.LedgerEntryType!=='RippleState'||f?.Balance?.currency!==currency)continue;
+  const low=f.LowLimit?.issuer,high=f.HighLimit?.issuer,sign=low===who&&high===issuer?1n:high===who&&low===issuer?-1n:null;
+  if(sign===null)continue;
+  matches.push([asUnits(n.PreviousFields?.Balance?.value),asUnits(f.Balance.value),sign]);
+ }
+ return matches.length===1&&matches[0][1]===0n&&matches[0][0]!==null&&matches[0][0]*matches[0][2]===amount;
+}
 function flowDelta(meta,who,[issuer,currency]){
  let delta=0n;
  for(const w of meta.AffectedNodes||[]){
@@ -130,4 +143,4 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
  }
  return entries;
 }
-module.exports={PROJECTS,IMG,textUnits,asUnits,collectExpanded,estateEvents,flowDelta};
+module.exports={PROJECTS,IMG,textUnits,asUnits,collectExpanded,estateEvents,flowDelta,exhausted};

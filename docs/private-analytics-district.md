@@ -83,3 +83,18 @@ snapshot. The latest successful output is stored atomically under
 authorization. A newer seed supersedes an older cached ledger. Other seed markets and their
 evidence are carried forward unchanged. This is rolling activity, not an all-time ledger
 index or guaranteed complete view, and only a selection of large verified routes are drawn.
+
+### Additional verified scopes
+- **IMG/RLUSD** follows only the configured Estates treasury and the issuer-pinned
+  IMG/RLUSD AMM verified from the same ledger. It doesn't query RLUSD issuer-wide holders
+  or chase exchange or customer funds. Both legs of actual treasury LP additions/withdrawals
+  use the validated treasury trust-line deltas. An XRP payment touching the treasury is
+  shown as a transfer, not an assumed property purchase or reward.
+- **DRGN** and **RACC** use their exact public XRPL issuer and currency identifiers. The
+  Dragon Proof reserve can be enabled only by an operator explicitly configuring verified
+  comma-separated classic addresses (max four) in `WALLET_CITY_DRGN_RESERVES`; until then
+  the DRGN district says reserve wallets are unconfirmed and charts holder activity only.
+  NFT holdings, similar balances, or payment chains do not establish common ownership.
+- The hourly scanner refreshes these additional views independently and retains a prior
+  view on an unavailable feed. Historical CHICKEN, RED ROOSTER, and BOP snapshots remain
+  historical. Do not convert launch-list entries into tracked markets without screening.

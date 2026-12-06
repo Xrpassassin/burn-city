@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const {createRefresh}=require('./wallet-city-refresh');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
 const MISSING = Object.freeze({error:'not_found'});
@@ -37,6 +38,7 @@ function readSnapshot(env, dir) {
   return report;
 }
 function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address) }) {
+  const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
   return function handle(req,res,url,json) {
     if (!API.has(url.pathname)) return false;
     const hide=()=>{ json(res,404,MISSING); return true; };
@@ -49,7 +51,7 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     try { session=verifyToken(raw[1]); } catch { return hide(); }
     if (!session?.acct || !two.includes(session.acct)) return hide();
     try {
-      const report=readSnapshot(env,dir);
+      const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();
       json(res,200,url.pathname.endsWith('/access')?{allowed:true}:report);
       return true;

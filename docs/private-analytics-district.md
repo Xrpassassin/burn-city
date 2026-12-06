@@ -62,3 +62,24 @@ It reuses the main city's credited sci-fi building templates, road surface shade
 movement helpers. On exit, logout or identity change it restores the public render pass,
 resets inputs, and discards the loaded private geometry. Wallet City only mounts when
 the main city is ready and no conflicting interior, boat, Estates or Wilds mode owns it.
+
+## Automatic tracked-market refresh on BURN City
+
+The production `burn-city-game` Fly app automatically refreshes the four pinned ecosystem
+markets on startup and then about hourly when the existing valid two-wallet access list and
+ecosystem snapshot are configured. It does not start on Pirate, previews or development.
+Set `WALLET_CITY_AUTO_REFRESH=0` to stop it; the configured seed remains available. No new
+service, credentials, dependency or machine are needed.
+
+The Node process queries the two fixed XRPL public RPC hosts. It never sends a session token,
+the two-wallet allowlist, report labels or the historical community dataset to those hosts.
+Refreshes are read-only, bounded and non-overlapping. They use the latest validated ledger
+and the trailing 24 hours; track up to 12 current top non-pool holders, up to eight observed
+market actors, and the issuer per token; and use the main XRP pool to discover major traders
+or LP participants. Large XRP movements are labelled as transfers, not assumed trade
+proceeds. Missing coverage is reported; a failed or stale refresh retains the previous
+snapshot. The latest successful output is stored atomically under
+`DATA_DIR/private/wallet-city-refresh.json` (0600) and is read only after two-wallet request
+authorization. A newer seed supersedes an older cached ledger. Other seed markets and their
+evidence are carried forward unchanged. This is rolling activity, not an all-time ledger
+index or guaranteed complete view, and only a selection of large verified routes are drawn.

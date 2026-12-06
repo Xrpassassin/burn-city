@@ -24,6 +24,8 @@ const planetEnabled = Q.get('memes') !== '0';
 // Open space above the atmosphere (client/js/space-roam.mjs, loaded only once a pilot boards CB1). ?roam=0 keeps the old City-sky ceiling.
 const roamEnabled = Q.get('roam') !== '0';
 const frontierEnabled = Q.get('spacegame') !== '0';
+// Space War (client/space/space-combat.mjs): real-time dogfights + squadron on top of Orbital Frontier. ?spacewar=0 = Orbital Frontier as before.
+const warEnabled = frontierEnabled && Q.get('spacewar') !== '0';
 // Enterable zero-g ISS interior (client/js/iss-interior.mjs, loaded only on the first "Enter ISS"). ?iss=0 hides "Enter ISS".
 const issInteriorEnabled = Q.get('iss') !== '0';
 const issLink = Q.has('iss') && Q.get('iss') !== '0';   // ?iss (any other value) is the old "launch straight to the ISS" link
@@ -397,7 +399,14 @@ function init() {
   }
 
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
-  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false;
+  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null;
+  // with Space War the flight waypoint list also carries the Orbital Frontier sites (one nav list instead of two)
+  const spaceWaypoints = () => war && frontier ? [SPACE_WAYPOINTS.find(w => w.id === 'iss'), ...frontier.sites.map(x => ({ id: x.id, label: x.name + (x.kind === 'hostile' ? ' ⚔' : '') })),
+    ...SPACE_WAYPOINTS.filter(w => w.id !== 'iss')] : SPACE_WAYPOINTS;
+  function respawnAtIss() {
+    const o = issSpacePosition(Date.now() / 1000), at = { x: o.pos.x - o.dir.x * 220, y: o.pos.y + 30, z: o.pos.z - o.dir.z * 220 };
+    fs.space = spaceState(at, Math.atan2(o.pos.x - at.x, at.z - o.pos.z), 0, 0);
+  }
   function wantRoam() {
     if (!roamEnabled || roamLoading) return roamLoading;
     roamLoading = import('./space-roam.mjs').then(m => {
@@ -405,6 +414,11 @@ function init() {
       if (frontierEnabled) import('../space/pilot-game.mjs').then(game => {
         frontier = game.createPilotGame({ root: roam.root, scene: S, camera: C, layer: SPACE_LAYER, walkPorts: Q.get('stationwalk') !== '0' });
         SP.frontier = () => frontier.stats();
+        if (warEnabled) return import('../space/space-combat.mjs').then(m => {
+          war = m.createSpaceWar({ city: c, root: roam.root, layer: SPACE_LAYER, frontier, test: Q.get('spacetest') === '1' || Q.get('debug') === '1' });
+          frontier.attachWar(war); SP.war = war;
+          if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
+        }).catch(e => { SP.warError = String(e?.message || e); console.warn('space war', e); });
       }).catch(e => { SP.frontierError = String(e?.message || e); console.warn('orbital frontier', e); });
       return roam.ready;
     }).then(() => { roamReady = true; }).catch(e => { SP.error = 'roam: ' + String(e && e.stack || e).slice(0, 240); console.warn('space roam', e); });
@@ -421,7 +435,7 @@ function init() {
       const iss0 = issSpacePosition(Date.now() / 1000).pos;   // come out of the atmosphere nose-on to the ISS, the nearest stop
       fs.space = spaceState(SPAWN, Math.atan2(iss0.x - SPAWN.x, SPAWN.z - iss0.z), SPAWN.pitch, Math.max(fs.manual.speed, 180));
       fs.stage = 'space'; fs.entering = false; fs.autoClimb = false; fs.t = 0;
-      pilot.setWaypoints(SPACE_WAYPOINTS); pilot.show(true);
+      pilot.setWaypoints(spaceWaypoints()); pilot.show(true);
       const w = toWorld(fs.space); ship.position.set(w.x, w.y, w.z);
       const d = spaceDirection(fs.space.yaw, fs.space.pitch); dirS.set(d.x, d.y, d.z);
       camPos.copy(ship.position).addScaledVector(dirS, -60).addScaledVector(UP, 16); C.position.copy(camPos);
@@ -441,19 +455,23 @@ function init() {
     frontier?.enter();
     const seated = !!(frontier?.docked||frontier?.drilling);
     if (frontierSeated !== seated) { frontierSeated = seated; pilot.show(!seated); }
-    const input = pilot.read();
+    if (war) frontier.aimAt(pilot.waypoint);
+    let input = pilot.read();
+    if (war) input = war.controls(input, fs.space);
     fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t);
     const f = fs.space, w = toWorld(f);
     ship.position.set(w.x, w.y, w.z);
     const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
     faceAlong(ship, facingDir); ship.rotateZ(-f.roll);
     chase(dt, facingDir, 58 + 22 * streakAmount(f.speed));
+    const site = war && frontier.sites.find(x => x.id === pilot.waypoint);
     const sel = BODIES.find(b => b.id === pilot.waypoint) || BODIES[0];
-    const course = flightCourse(f, markerPoint(sel, f, t));
+    const course = flightCourse(f, site || markerPoint(sel, f, t));
     const near = spaceDestinations(f, t)[0];
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
-    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
+    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site ? course.range : spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
+    if (war && war.frame(dt, { flight: f, seated })?.respawn) respawnAtIss();
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
   }
   const PLANET_SPACE = BODIES.find(b => b.id === 'memes-planet');
@@ -648,6 +666,7 @@ function init() {
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
       if (roam) {
         if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
+        if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: fs?.stage === 'docked' && roam.active });
         roam.setPrompt(wantedPrompt());
         if (!insideIss() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
       }

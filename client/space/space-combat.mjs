@@ -1,0 +1,383 @@
+// Space War runtime: real-time dogfights + squadron for Orbital Frontier (rules in space-combat-core.mjs, sheets in space-fleet-ui.mjs).
+// Rendering budget: 4 instanced draws (allies, enemies, bolts, flashes), 2 programs (one lit + one basic), warmed with
+// compileAsync at load; no lights are added (the City's lights already have the space layer enabled). Kill switch: ?spacewar=0.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as W from './space-combat-core.mjs';
+import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
+import { flightCourse } from './free-flight.mjs';
+import { createFleetUi } from './space-fleet-ui.mjs';
+
+const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚' };
+const hex = c => '#' + c.toString(16).padStart(6, '0');
+
+function craftGeometry() {
+  // one merged hull (tip toward -Z): fuselage cone, swept wings, twin burners
+  const parts = [];
+  const body = new THREE.ConeGeometry(4.2, 20, 6); body.rotateX(-Math.PI / 2); parts.push(body);
+  for (const s of [-1, 1]) {
+    const wing = new THREE.BoxGeometry(10, 1.2, 6); wing.rotateZ(s * -.2); wing.translate(s * 6, -.6, 3.5); parts.push(wing);
+    const burner = new THREE.CylinderGeometry(1.5, 2.2, 3.6, 6); burner.rotateX(Math.PI / 2); burner.translate(s * 3.8, 0, 9); parts.push(burner);
+  }
+  const g = mergeGeometries(parts.map(p => p.toNonIndexed())); g.computeVertexNormals(); return g;
+}
+
+const CSS = `
+#bcSw{position:fixed;inset:0;pointer-events:none;z-index:46;color:#e2f6ff;font:600 12px/1.25 system-ui;display:none}
+body.bc-space.bc-sw #bcSw{display:block}body:not(.bc-sw-on) #bcSw>:not(.chip){display:none!important}
+#bcSw [hidden]{display:none!important}
+#bcSw button{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;font:inherit;color:inherit;background:#06141ecc;border:1px solid #6fd8ff88;border-radius:10px;cursor:pointer}
+#bcSw .vit{position:absolute;left:max(10px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top) + 8px);display:grid;gap:3px;padding:6px 8px;border-radius:9px;background:#040d15a8;min-width:96px}
+#bcSw .bar{height:5px;width:96px;border-radius:3px;background:#ffffff1c;overflow:hidden}#bcSw .bar i{display:block;height:100%;width:var(--v,100%);border-radius:3px;transition:width .15s}
+#bcSw .bar.h i{background:linear-gradient(90deg,#ff5d4a,#ffb15c)}#bcSw .bar.s i{background:linear-gradient(90deg,#38c6ff,#9ff4ff)}
+#bcSw .cr{font:700 11px system-ui;letter-spacing:.02em;color:#bfe9ff;white-space:nowrap}
+#bcSw .wings{display:flex;gap:3px;min-height:0}#bcSw .wings b{font:700 11px/14px system-ui;width:15px;height:15px;text-align:center;border-radius:4px;background:#ffffff14;opacity:var(--o,1)}
+#bcSw .wings b.down{filter:grayscale(1);opacity:.4;text-decoration:line-through}
+#bcSw .feed{display:grid;gap:1px;font:600 11px system-ui;color:#ffe09a;max-width:min(62vw,300px)}#bcSw .feed span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bcSw .tac{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 262px);display:flex;flex-direction:column-reverse;gap:5px}
+#bcSw .tac>button{min-height:42px;padding:0 12px;font:700 12px system-ui;text-align:left}
+#bcSw .tac .menu{display:flex;flex-direction:column;gap:4px}#bcSw .tac .menu button{min-height:40px;padding:0 12px;white-space:nowrap;text-align:left}
+#bcSw .tac .menu button[aria-pressed=true]{background:#14465acc;border-color:#9ff4ff}
+#bcSw .tac kbd{font:600 10px system-ui;opacity:.6;margin-left:6px}
+#bcSw .wpn{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 200px);width:116px;height:116px}
+#bcSw .wpn .fire{position:absolute;right:0;bottom:0;width:66px;height:66px;border-radius:50%;font:800 13px system-ui;background:#3a0d0dcc;border-color:#ff8a7a}
+#bcSw .wpn .fire.on{background:#7a1a14ee}
+#bcSw .wpn .sp{position:absolute;left:0;bottom:2px;width:44px;height:44px;border-radius:50%;font:800 15px system-ui;background:conic-gradient(#9ff4ff55 var(--cd,360deg),#06141ecc 0)}
+#bcSw .wpn .tg{position:absolute;right:15px;top:0;width:40px;height:40px;border-radius:50%;font:700 11px system-ui}
+#bcSw .mk{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:1.5px solid currentColor;transform-origin:center;opacity:.85}
+#bcSw .mk.tgt{width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #ff4d4d;border-radius:4px}
+#bcSw .mk .hp{position:absolute;left:0;right:0;bottom:-6px;height:3px;background:#ffffff30}#bcSw .mk .hp i{display:block;height:100%;width:var(--v,100%);background:#ff6a5a}
+#bcSw .arrow{position:absolute;left:0;top:0;width:0;height:0;border:9px solid transparent;border-left:14px solid #ff4d4d;margin:-9px 0 0 -7px}
+#bcSw .dmg{position:absolute;inset:0;box-shadow:inset 0 0 70px #ff2a1a;opacity:0;transition:opacity .25s}
+#bcSw .chip{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 76px);min-height:42px;padding:0 16px;font:700 13px system-ui;white-space:nowrap;border-color:#9fd8ff}
+/* minimal space HUD polish (only while Space War runs) */
+body.bc-space.bc-sw [data-hz-zone]:not(#bcNotifyLane),body.bc-space.bc-sw #recap,body.bc-space.bc-sw #music,body.bc-space.bc-sw #cityChat,body.bc-space.bc-sw #touch,body.bc-space.bc-sw #hud,body.bc-space.bc-sw #btns{display:none!important}
+body.bc-sw-on #bcOrbital .of-brief,body.bc-sw-on #bcOrbital .of-controls>select:first-child,body.bc-sw-on #bcOrbital .of-controls.of-nav-body{display:none!important}
+body.bc-sw-on #bcOrbital .of-controls{bottom:calc(env(safe-area-inset-bottom) + 200px);gap:4px;width:min(330px,calc(100vw - 150px))}
+body.bc-sw-on #bcOrbital .of-controls button{min-height:38px;font-size:12px;padding:4px 10px}
+body.bc-sw-on #bcOrbital .of-controls p{font:600 11px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.bc-sw-on #bcOrbital .of-blip{font-size:11px;padding:2px 6px}
+body.bc-space.bc-sw #bcSpaceHud .top{top:calc(env(safe-area-inset-top) + 8px);padding:4px 10px;border-radius:9px;max-width:min(calc(100vw - 150px),340px);background:#040d15a8;border-color:#43eaff33}
+body.bc-sw-on #bcSpaceHud .top{left:auto;right:max(10px,env(safe-area-inset-right));transform:none;text-align:right}
+body.bc-space.bc-sw #bcSpaceHud .top b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.bc-space.bc-sw #bcSpaceHud .top small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.bc-sw-on #bcSpaceHud .pilot-select{top:calc(env(safe-area-inset-top) + 56px);width:min(210px,56vw)}
+body.bc-sw-on #bcSpaceHud .pilot-select select{min-height:34px;font-size:13px;padding:2px 8px;background:#06141ecc;border-color:#43eaff88}
+body.bc-sw-on #bcSpaceHud #bcSpCue{font-size:11px;padding:2px 6px}
+body.bc-sw-on #bcSpaceHud .pilot label{font-size:11px;padding:1px 6px;justify-self:end;background:none}body.bc-sw-on #bcSpaceHud .pilot-steer>span{display:none}
+body.bc-space.bc-sw #bcSpaceHud .ret{min-height:36px;font-size:12px;padding:4px 12px}
+body.bc-sw-fight #bcOrbital .of-controls,body.bc-sw-fight #bcSpaceHud .top,body.bc-sw-fight #bcSpaceHud .pilot-select,body.bc-sw-fight #bcSpaceHud .ret,body.bc-sw-fight #bcOrbital .of-blip{display:none!important}
+@media(min-width:900px){#bcSw .wpn{bottom:calc(env(safe-area-inset-bottom) + 190px)}#bcSw .tac{bottom:calc(env(safe-area-inset-bottom) + 220px)}}
+`;
+
+export function createSpaceWar({ city, root, layer, frontier, test = false }) {
+  const { R, S, C } = city;
+  let save = W.createSave((() => { try { return JSON.parse(localStorage.getItem(W.SAVE_KEY) || 'null'); } catch { return null; } })());
+  const store = () => { try { localStorage.setItem(W.SAVE_KEY, JSON.stringify(save)); } catch {} };
+  const now = () => Date.now();
+  const credits = () => frontier.market.credits;
+  const setCredits = n => frontier.setMarket({ ...frontier.market, credits: Math.max(0, Math.round(n)) });
+
+  // ---------- 3D: 4 instanced draws ----------
+  const group = new THREE.Group(); root.add(group);
+  const geo = craftGeometry();
+  const lit = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .35, roughness: .55, flatShading: true });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const inst = (g, m, n) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); group.add(o); return o; };
+  const allies = inst(geo, lit, MAX_ALLIES), foes = inst(geo, lit, MAX_FOES);
+  const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS);
+  const flashes = inst(new THREE.IcosahedronGeometry(1, 1), glow, MAX_FLASH);
+  group.traverse(o => o.layers.set(layer));
+  const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), COL = new THREE.Color();
+  // warm both programs now, while nothing is fighting (tip 25: no mid-session program links)
+  allies.count = foes.count = bolts.count = flashes.count = 1;
+  try { R.compileAsync(group, C, S).catch(() => {}).finally(() => { allies.count = foes.count = bolts.count = flashes.count = 0; }); }
+  catch { allies.count = foes.count = bolts.count = flashes.count = 0; }
+  const flashList = [];
+  const flash = (at, color, size, life = .45) => { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { ...at }, color, size, life, t: 0 }); };
+
+  // ---------- DOM ----------
+  const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
+  const hud = document.createElement('div'); hud.id = 'bcSw';
+  hud.innerHTML = `<div class="dmg"></div>
+<div class="vit" aria-label="Ship status"><div class="bar h" title="Hull"><i></i></div><div class="bar s" title="Shield"><i></i></div><div class="cr"></div><div class="wings" aria-label="Squadron"></div><div class="feed" aria-live="polite"></div></div>
+<div class="marks"></div><div class="arrow" hidden></div>
+<div class="tac" hidden><button type="button" class="cur" aria-expanded="false" aria-label="Squadron orders"></button><div class="menu" hidden></div></div>
+<div class="wpn" hidden><button type="button" class="tg" aria-label="Next target (T)">TGT</button><button type="button" class="sp" aria-label="Special (R)"></button><button type="button" class="fire" aria-label="Fire (F)">FIRE</button></div>
+<button type="button" class="chip" hidden>Hangar · Crew</button>`;
+  document.body.append(hud); document.body.classList.add('bc-sw');
+  const $ = s => hud.querySelector(s);
+  const barH = $('.bar.h i'), barS = $('.bar.s i'), crEl = $('.cr'), wingsEl = $('.wings'), feedEl = $('.feed'), marks = $('.marks'), arrow = $('.arrow');
+  const tac = $('.tac'), tacCur = $('.tac .cur'), tacMenu = $('.tac .menu'), wpn = $('.wpn'), fireBtn = $('.fire'), spBtn = $('.sp'), tgBtn = $('.tg'), chip = $('.chip'), dmg = $('.dmg');
+  for (const ev of ['pointerdown', 'click']) hud.addEventListener(ev, e => e.stopPropagation());
+  const markEls = Array.from({ length: MAX_FOES }, () => { const i = document.createElement('i'); i.className = 'mk'; i.hidden = true; i.innerHTML = '<span class="hp"><i></i></span>'; marks.append(i); return i; });
+  for (const t of Object.values(W.TACTICS)) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.t = t.id; b.innerHTML = `${t.label}<kbd>${t.key}</kbd>`;
+    b.addEventListener('click', () => { setTactic(t.id); tacMenu.hidden = true; tacCur.setAttribute('aria-expanded', 'false'); }); tacMenu.append(b);
+  }
+  tacCur.addEventListener('click', () => { tacMenu.hidden = !tacMenu.hidden; tacCur.setAttribute('aria-expanded', String(!tacMenu.hidden)); });
+  let firing = false, wantSpecial = false, cycle = false;
+  const hold = (el, on, off) => { el.addEventListener('pointerdown', e => { el.setPointerCapture?.(e.pointerId); on(); });
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, off); };
+  hold(fireBtn, () => { firing = true; fireBtn.classList.add('on'); }, () => { firing = false; fireBtn.classList.remove('on'); });
+  spBtn.addEventListener('pointerdown', () => { wantSpecial = true; });
+  tgBtn.addEventListener('pointerdown', () => { cycle = true; });
+  let keyFire = false;
+  const typing = e => e.target.closest?.('input, textarea, select, [contenteditable]');
+  addEventListener('keydown', e => {
+    if (!flying || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'KeyF') { keyFire = true; e.preventDefault(); }
+    else if (e.code === 'KeyR') wantSpecial = true;
+    else if (e.code === 'KeyT') cycle = true;
+    else if (/^Digit[1-4]$/.test(e.code) && launchedCount() > 0) setTactic(Object.keys(W.TACTICS)[+e.code.slice(5) - 1]);
+    else return;
+    e.stopImmediatePropagation();
+  }, true);
+  addEventListener('keyup', e => { if (e.code === 'KeyF') keyFire = false; }, true);
+  addEventListener('blur', () => { keyFire = firing = false; });
+
+  // ---------- battle state ----------
+  const b = W.createBattle(); b.tactic = save.tactic;
+  let flying = false, vit = null, wasSeated = false, spawnIn = 8, zoneCd = {}, feed = [], lastLevel = W.playerLevel(save), dmgAt = 0, saveIn = 0, entered = 0;
+  function setTactic(id) {
+    if (!W.TACTICS[id]) return;
+    b.tactic = save.tactic = id; store();
+    if (id === 'hold' && b.player) b.anchor = { x: b.player.x, y: b.player.y, z: b.player.z };
+    tacCur.innerHTML = `⚑ ${W.TACTICS[id].short} <kbd>▴</kbd>`;
+    for (const x of tacMenu.children) x.setAttribute('aria-pressed', String(x.dataset.t === id));
+    say(`Squadron: ${W.TACTICS[id].label}`);
+  }
+  function loadout() { return W.playerLoadout(frontier.shipStats, frontier.market.ship); }
+  function crewOnBoard() {
+    const t = now();
+    return frontier.wing.pilots.filter(p => !(save.crewWounded[p.id] > t)).map(p => {
+      const spec = CREW_ROSTER.find(x => x.id === p.id);
+      return { key: 'c:' + p.id, crew: p.id, name: spec.name, ...W.crewCombat(spec, pilotProgress(p).level) };
+    });
+  }
+  function rosterWanted() {
+    const crew = crewOnBoard();
+    const troops = W.launchable(save, now(), crew.length).map(t => ({ key: 't:' + t.uid, troop: t.uid, name: t.name, ...W.troopCombat(t, save.unpaid) }));
+    return [...crew, ...troops].slice(0, MAX_ALLIES - 1);
+  }
+  const launchedCount = () => b.ships.filter(s => s.kind === 'wing' && s.hull > 0).length;
+  function syncWings() {
+    const want = rosterWanted(), keys = new Set(want.map(w => w.key));
+    b.ships = b.ships.filter(s => s.kind !== 'wing' || keys.has(s.key));
+    const have = new Set(b.ships.filter(s => s.kind === 'wing').map(s => s.key));
+    want.forEach((w, i) => { if (!have.has(w.key)) W.addWing(b, w, i); });
+    b.ships.filter(s => s.kind === 'wing').forEach((s, i) => { s.slot = i; });
+  }
+  function clearFoes() { b.ships = b.ships.filter(s => s.team !== 'enemy'); b.bolts = []; }
+  function say(text, t = 3.2) { feed.push({ text, t }); if (feed.length > 2) feed.shift(); }
+  // the notify lane does not know about this corner HUD (tip 36), so important messages use the same caption, held longer
+  function notify(text) { say(text, 6.5); }
+  function spawn(zoneId, near) {
+    const lv = W.playerLevel(save), seed = (now() / 1000 | 0) ^ (zoneId.length * 977);
+    const out = W.spawnPatrol(b, zoneId, lv, seed, near);
+    if (out.length) { const z = W.ZONES.find(x => x.id === zoneId); say(`${W.FACTIONS[z.faction].name} ×${out.length} inbound`); }
+    return out;
+  }
+  const ahead = (d) => ({ x: b.player.x + b.player.dir.x * d, y: b.player.y + b.player.dir.y * d, z: b.player.z + b.player.dir.z * d });
+  function onKill(e) {
+    setCredits(credits() + e.credits);
+    const ups = b.ships.filter(s => s.kind === 'wing' && s.hull > 0);
+    const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
+    save = W.awardKill(save, e.xp, ups.filter(s => s.troop).map(s => s.troop));
+    if (ups.some(s => s.crew)) frontier.setWing(awardWingXp(frontier.wing, Math.max(1, Math.round(e.xp / 2)), 'combat'));
+    say(`+${e.credits} cr · ${W.ENEMIES[e.ship.type]?.name || 'Pirate'}`);
+    flash(e.at, 0xffa040, 26, .8);
+    const lv = W.playerLevel(save);
+    if (lv > lastLevel) { notify(`Level ${lv}` + (W.partyCap(lv) > W.partyCap(lastLevel) ? ` · squadron cap ${W.partyCap(lv)}` : ''), 'level'); lastLevel = lv; }
+    if (save.troops.some((t, i) => !before[i] && W.upgradeOptions(t).some(o => o.ready))) notify('A wingman can be promoted at the ISS hangar', 'promote');
+    saveIn = .5;
+  }
+  function onWingDown(e) {
+    const s = e.ship, until = now() + W.WOUND_MS;
+    if (s.troop) { const t = save.troops.find(x => x.uid === s.troop); if (t) t.wounded = until; }
+    if (s.crew) save.crewWounded[s.crew] = until;
+    say(`${s.name} ejected · wounded`); flash(e.at, 0x9fe8ff, 20, .7); store();
+  }
+  function onPlayerDown(e) {
+    const loss = W.deathPenalty(credits()); setCredits(credits() - loss);
+    flash(e.at, 0xff6040, 40, 1);
+    clearFoes(); b.ships = b.ships.filter(s => s.kind !== 'wing'); vit = null; b.anchor = null;
+    notify(`Ship lost · towed to the ISS (−${loss} cr). Wingmen regroup there.`, 'down');
+    return { respawn: true };
+  }
+
+  // ---------- fleet sheets (ISS dock only) ----------
+  const fleet = createFleetUi({
+    get save() { return save; }, setSave(s) { save = W.createSave(s); store(); },
+    frontier, now, onClose() {}, onShipChange() { vit = null; },
+  });
+  chip.addEventListener('click', () => fleet.open());
+
+  // ---------- HUD update ----------
+  let hudIn = 0;
+  function drawHud(fight) {
+    const p = b.player, lo = loadout();
+    if (p) { barH.style.setProperty('--v', (100 * p.hull / p.maxHull).toFixed(1) + '%'); barS.style.setProperty('--v', (100 * p.shield / Math.max(1, p.maxShield)).toFixed(1) + '%'); }
+    const cr = `${fmt(credits())} cr · Lv ${W.playerLevel(save)}${save.unpaid ? ' · unpaid' : ''}`; if (crEl.textContent !== cr) crEl.textContent = cr;
+    // wing icons: launched (hull as opacity), wounded greyed
+    const t = now(), icons = [];
+    for (const s of b.ships) if (s.kind === 'wing') icons.push(`<b style="color:${hex(W.CLASSES[s.cls].color)};--o:${(.35 + .65 * s.hull / s.maxHull).toFixed(2)}" title="${s.name}">${ICON[s.cls]}</b>`);
+    for (const tr of save.troops) if (W.isWounded(tr, t)) icons.push(`<b class="down" title="${tr.name} (wounded)">${ICON[W.TROOPS[tr.type].cls]}</b>`);
+    for (const [id, until] of Object.entries(save.crewWounded)) if (until > t) icons.push(`<b class="down" title="${id} (wounded)">✚</b>`);
+    const html = icons.join(''); if (wingsEl.innerHTML !== html) wingsEl.innerHTML = html;
+    const fh = feed.map(f => `<span>${f.text}</span>`).join(''); if (feedEl.innerHTML !== fh) feedEl.innerHTML = fh;
+    tac.hidden = !launchedCount(); wpn.hidden = !fight;
+    const cd = p ? (1 - p.specialCd / W.CLASSES[p.cls].cd) * 360 : 360;
+    spBtn.style.setProperty('--cd', cd.toFixed(0) + 'deg'); spBtn.textContent = { overdrive: '⚡', missiles: '➶', barrage: '✸', repair: '✚' }[lo.special];
+    spBtn.setAttribute('aria-label', `Special: ${lo.special} (R)`);
+  }
+  function drawMarks(fight) {
+    const list = fight ? b.ships.filter(s => s.team === 'enemy' && s.hull > 0) : [];
+    C.updateMatrixWorld();
+    const v = new THREE.Vector3(), vw = innerWidth, vh = innerHeight, tgt = b.playerTarget || b.assist;
+    let arrowOn = false;
+    markEls.forEach((el, i) => {
+      const s = list[i]; if (!s) { el.hidden = true; return; }
+      v.set(s.x, s.y, s.z).add(root.position); const view = v.clone().applyMatrix4(C.matrixWorldInverse); v.project(C);
+      const on = view.z < 0 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
+      const isT = s === tgt;
+      if (!on) { el.hidden = true; if (isT) { arrowOn = true; const a = Math.atan2(view.z < 0 ? v.y : -view.y, view.z < 0 ? v.x : -view.x);
+        const r = Math.min(vw, vh) * .42; arrow.style.transform = `translate(${vw / 2 + Math.cos(a) * r}px,${vh / 2 - Math.sin(a) * r}px) rotate(${-a}rad)`; } return; }
+      el.hidden = false; el.classList.toggle('tgt', isT);
+      el.style.color = hex(W.FACTIONS[s.faction].color);
+      el.style.transform = `translate(${((v.x + 1) / 2 * vw).toFixed(0)}px,${((1 - v.y) / 2 * vh).toFixed(0)}px)${isT ? '' : ' rotate(45deg)'}`;
+      el.firstChild.hidden = !isT; if (isT) el.firstChild.firstChild.style.setProperty('--v', (100 * s.hull / s.maxHull).toFixed(0) + '%');
+    });
+    arrow.hidden = !arrowOn;
+  }
+  function draw3d(dt) {
+    let na = 0, nf = 0;
+    for (const s of b.ships) {
+      if (s.kind === 'player' || s.hull <= 0) continue;
+      const mesh = s.team === 'ally' ? allies : foes, i = s.team === 'ally' ? na++ : nf++;
+      if (i >= mesh.instanceMatrix.count) continue;
+      P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
+      M.lookAt(P, T, UP); const k = s.cls === 'gunship' ? 1.5 : s.cls === 'interceptor' ? .85 : 1.05; M.scale(SC.set(k, k, k)); M.setPosition(P);
+      mesh.setMatrixAt(i, M);
+      COL.setHex(s.team === 'ally' ? W.CLASSES[s.cls].color : W.FACTIONS[s.faction].color); mesh.setColorAt(i, COL);
+    }
+    allies.count = na; foes.count = nf;
+    let nb = 0;
+    for (const o of b.bolts) {
+      P.set(o.x, o.y, o.z); T.set(o.x + o.d.x, o.y + o.d.y, o.z + o.d.z); M.lookAt(P, T, UP);
+      if (o.missile) M.scale(SC.set(2.2, 2.2, .5)); M.setPosition(P); bolts.setMatrixAt(nb, M);
+      COL.setHex(o.missile ? 0xffe27a : o.team === 'ally' ? 0x7af0ff : 0xff5a4a); bolts.setColorAt(nb, COL); nb++;
+    }
+    bolts.count = nb;
+    let nx = 0;
+    for (let i = flashList.length - 1; i >= 0; i--) { const f = flashList[i]; f.t += dt; if (f.t >= f.life) flashList.splice(i, 1); }
+    for (const f of flashList) {
+      const u = f.t / f.life; M.makeScale(f.size * (.4 + u), f.size * (.4 + u), f.size * (.4 + u)); M.setPosition(f.at.x, f.at.y, f.at.z);
+      flashes.setMatrixAt(nx, M); COL.setHex(f.color).multiplyScalar(1 - u); flashes.setColorAt(nx, COL); nx++;
+    }
+    flashes.count = nx;
+    for (const m of [allies, foes, bolts, flashes]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  }
+  function nextTarget() {
+    const list = b.ships.filter(s => s.team === 'enemy' && s.hull > 0).sort((a, c) => W.dist(a, b.player) - W.dist(c, b.player));
+    if (!list.length) return null;
+    const i = list.indexOf(b.playerTarget); return list[(i + 1) % list.length];
+  }
+  const inCombat = () => !!b.player && b.ships.some(s => s.team === 'enemy' && s.hull > 0 && W.dist(s, b.player) < 3200);
+  function setFlying(on) {
+    if (flying === on) return; flying = on;
+    document.body.classList.toggle('bc-sw-on', on);
+    if (!on) { document.body.classList.remove('bc-sw-fight'); firing = keyFire = false; tacMenu.hidden = true; }
+    else { entered = 0; spawnIn = Math.max(spawnIn, 8); }
+  }
+
+  const api = {
+    controls(input, f) {
+      // gentle aim assist while the trigger is held and the stick is near centre (phones)
+      const shoot = firing || keyFire, t = b.assist || b.playerTarget;
+      if (!flying || !shoot || !t || Math.abs(input.x || 0) > .3 || Math.abs(input.y || 0) > .3) return input;
+      const lead = W.leadPoint(b.player, t, W.BOLT_SPEED), c = flightCourse(f, lead);
+      if (Math.abs(c.yaw) > .5 || Math.abs(c.pitch) > .5) return input;
+      return { ...input, x: (input.x || 0) + clamp(c.yaw * 2.2, -.6, .6), y: (input.y || 0) + clamp(c.pitch * 2.4, -.6, .6) };
+    },
+    // ctx: { flight (zone-local, or null when not flying free), seated (docked/drilling in a frontier station), dockedIss }
+    frame(dt, ctx = {}) {
+      dt = clamp(dt, 0, .08);
+      const f = ctx.flight;
+      chip.hidden = !ctx.dockedIss || fleet.isOpen;
+      if (!ctx.dockedIss && fleet.isOpen) fleet.close();
+      if (ctx.dockedIss && !wasSeated) { save = W.healAll(save); store(); vit = null; }
+      wasSeated = !!ctx.dockedIss || !!ctx.seated;
+      if (!f || ctx.seated) { setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
+      setFlying(true); entered += dt;
+      const lo = loadout();
+      if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
+      else { Object.assign(b.player, { cls: lo.cls, maxHull: lo.maxHull, maxShield: lo.maxShield, dps: lo.dps, rate: lo.rate, range: lo.range }); W.syncPlayer(b, f, dt); }
+      syncWings();
+      // ambient patrols in faction zones; leave them behind and they give up
+      if ((spawnIn -= dt) <= 0) {
+        spawnIn = 5;
+        const lv = W.playerLevel(save), z = W.zoneAt(b.player, lv), t = b.time;
+        if (z && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
+        const foesNow = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
+        if (foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
+      }
+      if (cycle) { b.playerTarget = nextTarget(); cycle = false; }
+      const fight = inCombat();
+      if (fight && !b.playerTarget) b.playerTarget = nextTarget();
+      const events = W.stepBattle(b, dt, { fire: firing || keyFire, special: wantSpecial });
+      wantSpecial = false;
+      let out = null;
+      if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
+      for (const e of events) {
+        if (e.type === 'kill') onKill(e);
+        else if (e.type === 'wingDown') onWingDown(e);
+        else if (e.type === 'playerDown') out = onPlayerDown(e);
+        else if (e.type === 'hit') { flash(e.at, e.team === 'ally' ? 0x8ff6ff : 0xff7050, 5, .25); if (e.ship.kind === 'player') dmgAt = .35; }
+        else if (e.type === 'heal') flash(e.ship, 0x9cff9c, 14, .5);
+      }
+      // wages tick on flight time
+      const w = W.tickWages(save, dt, credits());
+      if (w.paid !== null) { save = w.save; if (w.paid) { setCredits(w.credits); say(`Wages paid: −${w.paid} cr`); } else notify(`Payday missed (${w.short} cr due). Morale is low until you pay at the ISS.`, 'unpaid'); store(); }
+      else save = w.save;
+      if ((saveIn -= dt) <= 0 && saveIn > -1) { store(); saveIn = -2; }
+      for (const x of feed) x.t -= dt; feed = feed.filter(x => x.t > 0);
+      if (b.player) frontier.setVitals(b.player.hull, b.player.shield);
+      dmgAt = Math.max(0, dmgAt - dt); dmg.style.opacity = (dmgAt * 1.6).toFixed(2);
+      document.body.classList.toggle('bc-sw-fight', fight);
+      draw3d(dt);
+      if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight); }
+      drawMarks(fight);
+      return out;
+    },
+    engageSite(site) {
+      if (!b.player || !W.SITE_ZONE[site.id]) return false;
+      if (b.ships.some(s => s.team === 'enemy' && s.hull > 0 && W.dist(s, site) < 2500)) return false;
+      return spawn(W.SITE_ZONE[site.id], { x: site.x, y: site.y, z: site.z }).length > 0;
+    },
+    onDock() { save = W.healAll(save); store(); vit = null; clearFoes(); },
+    inCombat,
+    get fleet() { return fleet; },
+    stats: () => ({ flying, fight: inCombat(), tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
+      player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
+      enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
+      wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
+      feed: feed.map(f => f.text), troops: save.troops.map(t => ({ ...t, level: W.troopLevel(t.xp), tier: W.TROOPS[t.type].tier })), unpaid: save.unpaid, kills: save.kills,
+      bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count] }),
+  };
+  setTactic(save.tactic); feed = [];
+  if (test) Object.assign(api, {
+    spawn: (zoneId, d = 900) => b.player ? spawn(zoneId, ahead(d)).length : 0,
+    tactic: id => setTactic(id), fire: on => { firing = !!on; }, special: () => { wantSpecial = true; }, cycle: () => { cycle = true; },
+    give: (cr = 0, xp = 0) => { if (cr) setCredits(credits() + cr); if (xp) { save.xp += xp; lastLevel = W.playerLevel(save); store(); } },
+    troopXp: xp => { save.troops.forEach(t => { t.xp += xp; }); store(); },
+    hurt: n => { if (b.player) W.applyDamage(b.player, n); },
+    clear: () => clearFoes(),
+    // move enemies right in front of the player so a headless fight resolves quickly
+    bunch: (d = 450) => { for (const s of b.ships) if (s.team === 'enemy') { const a = ahead(d); s.x = a.x + (s.uid % 3 - 1) * 40; s.y = a.y + (s.uid % 2) * 25; s.z = a.z; } },
+  });
+  return api;
+}

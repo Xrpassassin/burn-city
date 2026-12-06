@@ -27,3 +27,7 @@ Cinder Gate has a central concourse and convoy gallery. Helios Refinery has an i
 - `client/space/pilot-market.mjs`: catalog, quote and cargo rules. `pilot-crew.mjs`: recruiting, orders, experience and skills. `pilot-sortie.mjs`: site positions, flight assist, interaction gating and arcade encounters. `pilot-game.mjs`: space-only world objects and HUD. `pilot-station-core.mjs`: interior plans, walls, and counter interactions; `pilot-station.mjs`: station view, controls, map and furnishings. `pilot-drill.mjs` and `pilot-drill-core.mjs`: drill scope, touch/keyboard controls, alignment, depth, stability and settlement.
 - `npm run test:orbital` runs model tests and the existing flight, ISS, and orbital regression tests.
 - Current combat is a compact single-pilot arcade loop, with allies in formation and visible fire; no multiplayer, dynamic faction simulation or procgen galaxy. The three hull silhouettes and station meshes are small procedural assets intended for further art polish.
+
+## Space War layer
+
+Real-time dogfights and a hireable squadron sit on top of the frontier (see HANDOFF "Space War"). Dock at the ISS for the Hangar, Tavern and Squadron sheets; pirates patrol Iron Drift, the belt, the Veil and the Moon. `?spacewar=0` restores the frontier exactly as described above.

@@ -1,0 +1,461 @@
+// Space War core (pure, no three.js; unit-tested in space-combat-core.test.mjs).
+// Galaxy-on-Fire-style dogfights + a Mount & Blade-style squadron for Orbital Frontier:
+// ship classes, pirate factions/patrols, the troop tree (Recruit → T2 class → Veteran → Elite),
+// wages, wounds, party cap by player level, tactic orders and the battle step itself.
+// Everything is single-player and browser-local: in-game credits only, no wallet, no payments.
+// Steering is a small seek/arrive/separation boid (Craig Reynolds' published steering behaviours,
+// written from the equations; no third-party code).
+import { BODIES } from '../js/space-roam-core.mjs';
+
+export const SAVE_KEY = 'burn-city.space-war.v1';
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const len = (x, y, z) => Math.hypot(x, y, z);
+export const dist = (a, b) => len(a.x - b.x, a.y - b.y, a.z - b.z);
+function norm(v) { const l = len(v.x, v.y, v.z) || 1; return { x: v.x / l, y: v.y / l, z: v.z / l }; }
+const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+// ---------- ship classes ----------
+const cls = (id, name, blurb, m) => Object.freeze({ id, name, blurb, ...m });
+export const CLASSES = Object.freeze({
+  fighter: cls('fighter', 'Fighter', 'Balanced dogfighter. Special: Overdrive (double fire rate).',
+    { hull: 1, shield: 1, speed: 1, turn: 1.15, dmg: 1, rate: 6, range: 760, special: 'overdrive', cd: 14, color: 0x5fd3ff }),
+  interceptor: cls('interceptor', 'Interceptor', 'Fastest hull, light guns. Special: homing missile pair.',
+    { hull: .8, shield: .9, speed: 1.22, turn: 1.3, dmg: .8, rate: 7, range: 700, special: 'missiles', cd: 9, color: 0x7dffb0 }),
+  gunship: cls('gunship', 'Gunship', 'Slow and tanky with heavy cannons. Special: flak barrage.',
+    { hull: 1.55, shield: 1.3, speed: .82, turn: .8, dmg: 1.9, rate: 3, range: 860, special: 'barrage', cd: 12, color: 0xffc35a }),
+  support: cls('support', 'Support', 'Repairs the squadron. Special: repair pulse; passive drone repairs.',
+    { hull: 1.1, shield: 1.4, speed: .95, turn: .95, dmg: .7, rate: 5, range: 720, special: 'repair', cd: 16, color: 0xd59bff }),
+});
+// Orbital Frontier hulls (pilot-market.mjs ITEMS) → combat class.
+export const HULL_CLASS = Object.freeze({ cb1: 'fighter', talon: 'fighter', raptor: 'interceptor', prospector: 'gunship',
+  warden: 'gunship', mender: 'support', vanguard: 'support' });
+export const classOfHull = id => CLASSES[HULL_CLASS[id] || 'fighter'];
+
+// Player combat numbers from the frontier ship stats (getShipStats) + hull id.
+export function playerLoadout(stats, hullId) {
+  const c = classOfHull(hullId);
+  const dps = Math.max(14, (stats?.weapon || 0) * 1.2) * c.dmg;
+  return { cls: c.id, maxHull: Math.round((stats?.hull || 100) * (c.id === 'gunship' ? 1.1 : 1)),
+    maxShield: Math.round((20 + (stats?.shield || 0)) * c.shield), dps, rate: c.rate, range: c.range, special: c.special, cd: c.cd };
+}
+
+// ---------- factions + patrols ----------
+export const FACTIONS = Object.freeze({
+  corsairs: Object.freeze({ id: 'corsairs', name: 'Rust Corsairs', color: 0xff6a3d }),
+  raiders: Object.freeze({ id: 'raiders', name: 'Veil Raiders', color: 0xd36bff }),
+  syndicate: Object.freeze({ id: 'syndicate', name: 'Iron Syndicate', color: 0xffd447 }),
+});
+const foe = (id, faction, name, c, hull, shield, dps, speed, credits, xp) => Object.freeze({ id, faction, name, cls: c, hull, shield, dps, speed, credits, xp });
+export const ENEMIES = Object.freeze(Object.fromEntries([
+  foe('cor-skiff', 'corsairs', 'Corsair Skiff', 'fighter', 42, 10, 5, 300, 28, 12),
+  foe('cor-brute', 'corsairs', 'Corsair Brute', 'gunship', 110, 30, 8, 225, 70, 28),
+  foe('rai-dart', 'raiders', 'Raider Dart', 'interceptor', 36, 16, 6, 380, 40, 16),
+  foe('rai-hex', 'raiders', 'Raider Hexer', 'support', 72, 40, 4, 300, 60, 24),
+  foe('syn-lancer', 'syndicate', 'Syndicate Lancer', 'fighter', 70, 40, 9, 320, 75, 30),
+  foe('syn-dread', 'syndicate', 'Syndicate Dreadnought', 'gunship', 230, 80, 14, 210, 170, 60),
+].map(e => [e.id, e])));
+// Patrol zones: the belt and Iron Drift (corsairs), the Veil (raiders), the Moon (syndicate).
+const moon = BODIES.find(b => b.id === 'moon'), belt = BODIES.find(b => b.id === 'belt');
+const zone = (id, faction, name, x, y, z, radius, minLevel, pool) => Object.freeze({ id, faction, name, x, y, z, radius, minLevel, pool: Object.freeze(pool) });
+export const ZONES = Object.freeze([
+  zone('drift', 'corsairs', 'Iron Drift pirates', 1300, 470, -1500, 900, 1, ['cor-skiff', 'cor-skiff', 'cor-brute']),
+  zone('belt', 'corsairs', 'Belt corsairs', belt.x, belt.y + 120, belt.z + belt.radius * .55, 1300, 1, ['cor-skiff', 'cor-brute', 'cor-skiff', 'rai-dart']),
+  zone('veil', 'raiders', 'Veil raiders', -2100, 1050, -4400, 1100, 2, ['rai-dart', 'rai-dart', 'rai-hex', 'cor-skiff']),
+  zone('moon', 'syndicate', 'Syndicate blockade', moon.x - 900, moon.y - 600, moon.z + moon.radius + 700, 1400, 3, ['syn-lancer', 'syn-lancer', 'syn-dread', 'rai-hex']),
+]);
+// Orbital Frontier hostile sites (pilot-sortie.mjs SITES) → faction patrol.
+export const SITE_ZONE = Object.freeze({ drifter: 'drift', raider: 'veil', corsair: 'belt' });
+
+export function rng(seed) { let s = (seed >>> 0) || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+// Pick 2..5 enemy types for a patrol, scaled by player level. Deterministic for a seed.
+export function patrolFor(zoneId, level = 1, seed = 1) {
+  const z = ZONES.find(x => x.id === zoneId); if (!z) return [];
+  const r = rng(seed), n = clamp(2 + Math.floor((level - 1) / 2) + (r() < .35 ? 1 : 0), 2, 5);
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(z.pool[Math.min(z.pool.length - 1, Math.floor(r() * (i === 0 ? 2 : z.pool.length)))]);
+  return out;
+}
+export function zoneAt(p, level = 99) {
+  let best = null, bd = Infinity;
+  for (const z of ZONES) { const d = dist(p, z); if (d < z.radius && d < bd && level >= z.minLevel) { best = z; bd = d; } }
+  return best;
+}
+
+// ---------- player progression ----------
+export const PLAYER_LEVELS = Object.freeze([0, 60, 150, 280, 450, 670, 940, 1260, 1640, 2080, 2600, 3200]);
+export const levelFromXp = (xp, table = PLAYER_LEVELS) => { let l = 1; for (let i = 1; i < table.length; i++) if (xp >= table[i]) l = i + 1; return l; };
+export const partyCap = level => Math.min(6, 3 + Math.floor((Math.max(1, level) - 1) / 3));
+
+// ---------- troop tree (M&B style) ----------
+const troop = (id, name, tier, c, cost, wage, up, upCost, hull, dps) => Object.freeze({ id, name, tier, cls: c, cost, wage, upgrades: Object.freeze(up), upCost, hull, dps });
+export const TROOPS = Object.freeze(Object.fromEntries([
+  troop('recruit', 'Recruit Pilot', 1, 'fighter', 40, 2, ['wingman', 'scout', 'gunner', 'medic'], 30, 55, 4),
+  troop('wingman', 'Wingman', 2, 'fighter', 150, 4, ['vet-wingman'], 90, 75, 6),
+  troop('scout', 'Scout', 2, 'interceptor', 150, 4, ['vet-hunter'], 90, 60, 5.5),
+  troop('gunner', 'Gunner', 2, 'gunship', 170, 5, ['vet-bulwark'], 90, 115, 7),
+  troop('medic', 'Field Medic', 2, 'support', 160, 4, ['vet-tender'], 90, 85, 3.5),
+  troop('vet-wingman', 'Veteran Wingman', 3, 'fighter', 0, 7, ['ace'], 200, 100, 9),
+  troop('vet-hunter', 'Veteran Hunter', 3, 'interceptor', 0, 7, ['phantom'], 200, 80, 8.5),
+  troop('vet-bulwark', 'Veteran Bulwark', 3, 'gunship', 0, 8, ['dreadnought'], 200, 160, 10),
+  troop('vet-tender', 'Veteran Tender', 3, 'support', 0, 7, ['archon'], 200, 115, 5),
+  troop('ace', 'Elite Ace', 4, 'fighter', 0, 12, [], 0, 135, 13),
+  troop('phantom', 'Elite Phantom', 4, 'interceptor', 0, 12, [], 0, 105, 12),
+  troop('dreadnought', 'Elite Dreadnought', 4, 'gunship', 0, 13, [], 0, 220, 14),
+  troop('archon', 'Elite Archon', 4, 'support', 0, 12, [], 0, 155, 7),
+].map(t => [t.id, t])));
+// Troop level from XP; the next tier needs this troop level.
+export const TROOP_LEVELS = Object.freeze([0, 20, 50, 90, 140, 200, 270, 350, 440, 540, 650, 780]);
+export const TIER_LEVEL = Object.freeze({ 2: 3, 3: 6, 4: 9 });
+export const troopLevel = xp => levelFromXp(xp, TROOP_LEVELS);
+const NAMES = ['Kade', 'Juno', 'Rhee', 'Vasko', 'Ilya', 'Teo', 'Mika', 'Sable', 'Dax', 'Wren', 'Orla', 'Pike', 'Zara', 'Bram', 'Lio', 'Nell', 'Cato', 'Rue', 'Fenn', 'Yara'];
+export const WOUND_MS = 120000;
+export const PAYDAY_S = 360;   // wages every 6 minutes of flight time
+
+export function createSave(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const troops = [];
+  const seen = new Set();
+  for (const t of Array.isArray(s.troops) ? s.troops.slice(0, 12) : []) {
+    if (!t || !TROOPS[t.type] || !Number.isSafeInteger(t.uid) || seen.has(t.uid)) continue;
+    seen.add(t.uid);
+    troops.push({ uid: t.uid, type: t.type, name: String(t.name || 'Pilot').slice(0, 16), xp: Number.isSafeInteger(t.xp) && t.xp > 0 ? Math.min(t.xp, 99999) : 0,
+      wounded: Number.isFinite(t.wounded) && t.wounded > 0 ? t.wounded : 0 });
+  }
+  const crewWounded = {};
+  for (const [k, v] of Object.entries(s.crewWounded || {})) if (typeof k === 'string' && Number.isFinite(v) && v > 0) crewWounded[k] = v;
+  return { v: 1, xp: Number.isSafeInteger(s.xp) && s.xp > 0 ? Math.min(s.xp, 999999) : 0, troops,
+    tactic: TACTICS[s.tactic] ? s.tactic : 'follow', payClock: Number.isFinite(s.payClock) ? clamp(s.payClock, 0, PAYDAY_S) : 0,
+    unpaid: !!s.unpaid, nextUid: Math.max(1, Number.isSafeInteger(s.nextUid) ? s.nextUid : 1, ...troops.map(t => t.uid + 1)),
+    hireSeed: Number.isSafeInteger(s.hireSeed) ? s.hireSeed : 7, kills: Number.isSafeInteger(s.kills) ? s.kills : 0, crewWounded };
+}
+export const playerLevel = save => levelFromXp(save.xp);
+
+// Tavern board at the ISS: 4 offers, refreshed when hireSeed changes (after each payday).
+export function tavernOffers(save) {
+  const r = rng(save.hireSeed * 7919 + 3), level = playerLevel(save), out = [];
+  for (let i = 0; i < 4; i++) {
+    const vet = level >= 3 && r() < .3;
+    const type = vet ? ['wingman', 'scout', 'gunner', 'medic'][Math.floor(r() * 4)] : 'recruit';
+    out.push({ slot: i, type, name: NAMES[Math.floor(r() * NAMES.length)], cost: TROOPS[type].cost, xp: vet ? TROOP_LEVELS[TIER_LEVEL[2] - 1] : 0 });
+  }
+  return out;
+}
+const fail = (save, credits, error) => ({ ok: false, save, credits, error });
+
+export function hireTroop(save0, slot, credits, crewCount = 0, now = 0) {
+  const save = createSave(save0), offer = tavernOffers(save)[slot];
+  if (!offer) return fail(save, credits, 'no-offer');
+  if (save.troops.length + crewCount >= partyCap(playerLevel(save))) return fail(save, credits, 'party-full');
+  if (!Number.isSafeInteger(credits) || credits < offer.cost) return fail(save, credits, 'insufficient-credits');
+  save.troops.push({ uid: save.nextUid++, type: offer.type, name: offer.name, xp: offer.xp, wounded: 0 });
+  save.hireSeed = (save.hireSeed * 31 + slot + 1 + (now % 97)) % 1000003;   // that offer is taken: reshuffle the board
+  return { ok: true, save, credits: credits - offer.cost };
+}
+export function dismissTroop(save0, uid) { const save = createSave(save0); save.troops = save.troops.filter(t => t.uid !== uid); return save; }
+
+export function upgradeOptions(t) {
+  const spec = TROOPS[t?.type]; if (!spec || !spec.upgrades.length) return [];
+  const need = TIER_LEVEL[spec.tier + 1];
+  return spec.upgrades.map(id => ({ id, name: TROOPS[id].name, cls: TROOPS[id].cls, cost: spec.upCost, needLevel: need, ready: troopLevel(t.xp) >= need }));
+}
+export function upgradeTroop(save0, uid, to, credits) {
+  const save = createSave(save0), t = save.troops.find(x => x.uid === uid);
+  if (!t) return fail(save, credits, 'unknown-troop');
+  const opt = upgradeOptions(t).find(o => o.id === to);
+  if (!opt) return fail(save, credits, 'not-an-upgrade');
+  if (!opt.ready) return fail(save, credits, 'level-required');
+  if (!Number.isSafeInteger(credits) || credits < opt.cost) return fail(save, credits, 'insufficient-credits');
+  t.type = to;
+  return { ok: true, save, credits: credits - opt.cost };
+}
+export const wagesDue = save => createSave(save).troops.reduce((n, t) => n + TROOPS[t.type].wage, 0);
+// Advance the payday clock by flight seconds; pays automatically. Unpaid squadrons fight at reduced morale until paid.
+export function tickWages(save0, dt, credits) {
+  const save = createSave(save0);
+  save.payClock += Math.max(0, dt);
+  if (save.payClock < PAYDAY_S) return { save, credits, paid: null };
+  save.payClock = 0; save.hireSeed = (save.hireSeed * 17 + 11) % 1000003;
+  const due = wagesDue(save);
+  if (credits >= due) { save.unpaid = false; return { save, credits: credits - due, paid: due }; }
+  save.unpaid = due > 0; return { save, credits, paid: 0, short: due };
+}
+export function payNow(save0, credits) {
+  const save = createSave(save0), due = wagesDue(save);
+  if (!save.unpaid) return { ok: true, save, credits };
+  if (credits < due) return fail(save, credits, 'insufficient-credits');
+  save.unpaid = false; return { ok: true, save, credits: credits - due };
+}
+export const isWounded = (t, now) => t.wounded > now;
+export function healAll(save0) { const save = createSave(save0); save.troops.forEach(t => { t.wounded = 0; }); save.crewWounded = {}; return save; }
+// Troops that launch: not wounded, up to the party cap (named crew fill seats first).
+export function launchable(save, now, crewCount = 0) {
+  const cap = Math.max(0, partyCap(playerLevel(save)) - crewCount);
+  return save.troops.filter(t => !isWounded(t, now)).slice(0, cap);
+}
+// Combat numbers for a troop (level adds 3%/level on top of the tier stats; unpaid = -20% damage).
+export function troopCombat(t, unpaid = false) {
+  const spec = TROOPS[t.type], c = CLASSES[spec.cls], lv = troopLevel(t.xp), k = 1 + .03 * (lv - 1);
+  return { cls: spec.cls, maxHull: Math.round(spec.hull * k), maxShield: Math.round(spec.hull * .45 * c.shield * k), dps: spec.dps * 1.5 * k * (unpaid ? .8 : 1),
+    speed: 330 * c.speed, turn: 1.6 * c.turn, range: c.range * .85, rate: Math.max(2, c.rate - 2) };
+}
+// Named Orbital Frontier pilots (pilot-crew.mjs) fly as heroes in the same battles.
+export const CREW_CLASS = Object.freeze({ Interceptor: 'interceptor', Vanguard: 'gunship', Prospector: 'support' });
+export function crewCombat(spec, level = 1) {
+  const c = CLASSES[CREW_CLASS[spec.role] || 'fighter'], k = 1 + .05 * (level - 1);
+  return { cls: c.id, maxHull: Math.round(95 * c.hull * k), maxShield: Math.round(45 * c.shield * k), dps: (5 + spec.stats.damage * 2.2) * k,
+    speed: 340 * c.speed, turn: 1.7 * c.turn, range: c.range * .9, rate: Math.max(2, c.rate - 1) };
+}
+
+// ---------- tactics ----------
+export const TACTICS = Object.freeze({
+  follow: Object.freeze({ id: 'follow', key: '1', label: 'Follow me', short: 'Follow' }),
+  attack: Object.freeze({ id: 'attack', key: '2', label: 'Attack my target', short: 'Attack' }),
+  hold: Object.freeze({ id: 'hold', key: '3', label: 'Hold position', short: 'Hold' }),
+  free: Object.freeze({ id: 'free', key: '4', label: 'Free fire', short: 'Free' }),
+});
+const FOLLOW_GUARD = 420, HOLD_GUARD = 520, FREE_RANGE = 2600;
+
+// Formation slot i behind the player (V formation).
+export function formationSlot(player, i) {
+  const d = player.dir, side = i % 2 ? -1 : 1, row = Math.floor(i / 2) + 1;
+  // wide echelon beside and just behind the player, clear of the chase camera (58 m back, 15 m up)
+  const right = norm({ x: -d.z, y: 0, z: d.x });
+  return { x: player.x - d.x * 12 * row + right.x * side * 48 * row, y: player.y - d.y * 12 * row + 4 + 5 * row, z: player.z - d.z * 12 * row + right.z * side * 48 * row };
+}
+function nearest(from, list, maxD = Infinity, around = from) {
+  let best = null, bd = maxD;
+  for (const e of list) { if (e.hull <= 0) continue; const d = dist(around, e); if (d < bd) { bd = d; best = e; } }
+  return best;
+}
+// What a wingman wants this frame: { target, point } (pure, tested per tactic).
+export function wingIntent(w, tactic, b) {
+  const p = b.player, foes = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
+  if (tactic === 'attack') {
+    const t = (b.playerTarget && b.playerTarget.hull > 0 && b.playerTarget.team === 'enemy') ? b.playerTarget : nearest(p, foes, FREE_RANGE);
+    return { target: t, point: t || formationSlot(p, w.slot) };
+  }
+  if (tactic === 'hold') {
+    const a = b.anchor || p, t = nearest(a, foes, HOLD_GUARD);
+    return { target: t, point: t || { x: a.x + Math.cos(b.time * .3 + w.slot * 1.7) * 160, y: a.y + 30 + 12 * w.slot, z: a.z + Math.sin(b.time * .3 + w.slot * 1.7) * 160 } };
+  }
+  if (tactic === 'free') { const t = nearest(w, foes, FREE_RANGE); return { target: t, point: t || formationSlot(p, w.slot) }; }
+  // follow: stay in formation, engage only what threatens the player
+  const t = nearest(p, foes, FOLLOW_GUARD);
+  return { target: t, point: t && dist(t, p) < FOLLOW_GUARD * .8 ? t : formationSlot(p, w.slot) };
+}
+// Enemy AI: chase the nearest ally (player weighted), break off when too close.
+export function enemyIntent(e, b) {
+  const allies = b.ships.filter(s => s.team === 'ally' && s.hull > 0);
+  let best = null, bd = 2200;
+  for (const a of allies) { const d = dist(e, a) * (a.kind === 'player' ? .8 : 1); if (d < bd) { bd = d; best = a; } }
+  if (!best) return { target: null, point: e.home || e };
+  if (e.evade > 0) return { target: best, point: { x: e.x + e.dir.x * 300 + (e.uid % 2 ? 120 : -120), y: e.y + 80, z: e.z + e.dir.z * 300 } };
+  return { target: best, point: { x: best.x + (best.dir?.x || 0) * 60, y: best.y + (best.dir?.y || 0) * 60, z: best.z + (best.dir?.z || 0) * 60 } };
+}
+
+// ---------- damage ----------
+export function applyDamage(s, dmg) {
+  const n = Math.max(0, dmg), soak = Math.min(s.shield, n);
+  s.shield -= soak; s.hull = Math.max(0, s.hull - (n - soak)); s.lastHit = 0;
+  return s.hull <= 0;
+}
+export const SHIELD_REGEN_DELAY = 4, SHIELD_REGEN = .06;   // fraction of max per second
+
+// Lead a moving target for a projectile of speed v (first-order intercept).
+export function leadPoint(from, t, v) {
+  const tv = t.vel || { x: 0, y: 0, z: 0 };
+  const dx = t.x - from.x, dy = t.y - from.y, dz = t.z - from.z;
+  const time = Math.min(2, len(dx, dy, dz) / v);
+  return { x: t.x + tv.x * time, y: t.y + tv.y * time, z: t.z + tv.z * time };
+}
+// Auto-aim: best enemy within a cone ahead of the player (cosine >= coneCos) and in range.
+export function aimAssist(player, ships, range, coneCos = .9) {
+  let best = null, bs = -Infinity;
+  for (const s of ships) {
+    if (s.team !== 'enemy' || s.hull <= 0) continue;
+    const d = dist(player, s); if (d > range * 1.15) continue;
+    const c = dot(player.dir, norm({ x: s.x - player.x, y: s.y - player.y, z: s.z - player.z }));
+    if (c < coneCos) continue;
+    const score = c * 2 - d / range;
+    if (score > bs) { bs = score; best = s; }
+  }
+  return best;
+}
+// Segment-sphere test for fast bolts.
+export function segHit(a, b, c, r) {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z, l2 = abx * abx + aby * aby + abz * abz || 1;
+  const t = clamp(((c.x - a.x) * abx + (c.y - a.y) * aby + (c.z - a.z) * abz) / l2, 0, 1);
+  return len(a.x + abx * t - c.x, a.y + aby * t - c.y, a.z + abz * t - c.z) <= r;
+}
+
+// ---------- battle ----------
+export const BOLT_SPEED = 1500, MISSILE_SPEED = 650, MAX_BOLTS = 180, MAX_ENEMIES = 10;
+const RADIUS = { fighter: 11, interceptor: 9, gunship: 16, support: 13 };
+export function createBattle() {
+  return { time: 0, ships: [], bolts: [], events: [], player: null, playerTarget: null, anchor: null, uid: 1, tactic: 'follow', rewards: { credits: 0, xp: 0 } };
+}
+function ship(b, o) {
+  const s = { uid: b.uid++, vel: { x: 0, y: 0, z: 0 }, dir: o.dir || { x: 0, y: 0, z: -1 }, cool: (b.uid % 7) * .04, lastHit: 99, evade: 0, specialCd: 0,
+    radius: RADIUS[o.cls] || 11, ...o };
+  s.hull = s.maxHull; s.shield = s.maxShield; b.ships.push(s); return s;
+}
+export function setPlayer(b, flight, loadout, vit) {
+  let p = b.player;
+  if (!p) { p = b.player = ship(b, { kind: 'player', team: 'ally', cls: loadout.cls, maxHull: loadout.maxHull, maxShield: loadout.maxShield, dps: loadout.dps, rate: loadout.rate, range: loadout.range }); }
+  Object.assign(p, { cls: loadout.cls, maxHull: loadout.maxHull, maxShield: loadout.maxShield, dps: loadout.dps, rate: loadout.rate, range: loadout.range, radius: RADIUS[loadout.cls] + 2 });
+  if (vit) { p.hull = Math.min(vit.hull, p.maxHull); p.shield = Math.min(vit.shield, p.maxShield); }
+  syncPlayer(b, flight, 0);
+  return p;
+}
+export function syncPlayer(b, f, dt) {
+  const p = b.player; if (!p || !f) return;
+  const d = { x: Math.sin(f.yaw) * Math.cos(f.pitch), y: Math.sin(f.pitch), z: -Math.cos(f.yaw) * Math.cos(f.pitch) };
+  if (dt > 0) p.vel = { x: (f.x - p.x) / dt, y: (f.y - p.y) / dt, z: (f.z - p.z) / dt };
+  if (dt > 0 && len(p.vel.x, p.vel.y, p.vel.z) > 3000) p.vel = { x: d.x * f.speed, y: d.y * f.speed, z: d.z * f.speed };
+  p.x = f.x; p.y = f.y; p.z = f.z; p.dir = d; p.speed = f.speed;
+}
+export function addWing(b, o, slot) {
+  const p = b.player, at = formationSlot(p, slot);
+  return ship(b, { kind: 'wing', team: 'ally', slot, x: at.x, y: at.y, z: at.z, dir: { ...p.dir }, ...o });
+}
+export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
+  const z = typeof zoneOrId === 'string' ? ZONES.find(x => x.id === zoneOrId) : zoneOrId; if (!z) return [];
+  const types = patrolFor(z.id, level, seed), r = rng(seed * 13 + 5), lv = 1 + .08 * Math.max(0, level - z.minLevel), out = [];
+  const c = near || z;
+  for (const id of types) {
+    if (b.ships.filter(s => s.team === 'enemy').length >= MAX_ENEMIES) break;
+    const e = ENEMIES[id], a = r() * Math.PI * 2, R = 700 + r() * 300;
+    const at = { x: c.x + Math.cos(a) * R, y: c.y + (r() - .5) * 160, z: c.z + Math.sin(a) * R };
+    out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: c.x, y: c.y, z: c.z },
+      maxHull: Math.round(e.hull * lv), maxShield: Math.round(e.shield * lv), dps: e.dps * 1.15 * lv, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn,
+      range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2), credits: Math.round(e.credits * lv), xp: Math.round(e.xp * lv),
+      dir: norm({ x: (b.player?.x ?? c.x) - at.x, y: 0, z: (b.player?.z ?? c.z) - at.z }) }));
+  }
+  return out;
+}
+function fire(b, s, target, opts = {}) {
+  if (b.bolts.length >= MAX_BOLTS) return;
+  const speed = opts.missile ? MISSILE_SPEED : BOLT_SPEED;
+  let aim = target ? leadPoint(s, target, speed) : { x: s.x + s.dir.x * 100, y: s.y + s.dir.y * 100, z: s.z + s.dir.z * 100 };
+  let d = norm({ x: aim.x - s.x, y: aim.y - s.y, z: aim.z - s.z });
+  const spread = opts.spread ?? (s.kind === 'player' ? .006 : .028);
+  const j = (k) => (Math.sin(b.time * 91.7 + s.uid * 13.1 + k) * spread);
+  d = norm({ x: d.x + j(1), y: d.y + j(2), z: d.z + j(3) });
+  const dmg = opts.dmg ?? s.dps / s.rate;
+  b.bolts.push({ x: s.x + d.x * (s.radius + 4), y: s.y + d.y * (s.radius + 4), z: s.z + d.z * (s.radius + 4), d, speed, dmg, team: s.team, from: s.uid,
+    life: opts.missile ? 3.2 : (s.range * 1.2) / speed, missile: !!opts.missile, target: opts.missile ? target : null });
+}
+function steer(s, point, dt, speedCap) {
+  const want = norm({ x: point.x - s.x, y: point.y - s.y, z: point.z - s.z });
+  const k = clamp((s.turn || 1.4) * dt, 0, 1);
+  s.dir = norm({ x: s.dir.x + (want.x - s.dir.x) * k, y: s.dir.y + (want.y - s.dir.y) * k, z: s.dir.z + (want.z - s.dir.z) * k });
+  const d = dist(s, point);
+  const v = clamp(speedCap ?? s.speed, 40, 900) * clamp(d / 160, .35, 1);
+  s.vel = { x: s.dir.x * v, y: s.dir.y * v, z: s.dir.z * v };
+}
+function separate(b, s, dt) {
+  for (const o of b.ships) {
+    if (o === s || o.hull <= 0 || o.team !== s.team) continue;
+    const dx = s.x - o.x, dy = s.y - o.y, dz = s.z - o.z, d = len(dx, dy, dz);
+    if (d > 0 && d < 34) { const k = (34 - d) / d * 2.5 * dt; s.x += dx * k; s.y += dy * k; s.z += dz * k; }
+  }
+}
+function avoidBodies(s) {
+  for (const body of BODIES) {
+    if (!body.margin) continue;
+    const dx = s.x - body.x, dy = s.y - body.y, dz = s.z - body.z, d = len(dx, dy, dz), m = body.radius + body.margin;
+    if (d < m) { const k = m / (d || 1); s.x = body.x + dx * k; s.y = body.y + dy * k; s.z = body.z + dz * k; }
+  }
+}
+// Player input: { fire, special, target (ship or null) }. Returns events since last step.
+export function stepBattle(b, dt, input = {}) {
+  dt = clamp(dt, 0, .08); b.time += dt; b.events = [];
+  const p = b.player;
+  if (input.target !== undefined) b.playerTarget = input.target;
+  if (b.playerTarget && b.playerTarget.hull <= 0) b.playerTarget = null;
+  for (const s of b.ships) {
+    if (s.hull <= 0) continue;
+    s.cool -= dt; s.specialCd = Math.max(0, s.specialCd - dt); s.lastHit += dt; s.evade = Math.max(0, s.evade - dt); s.over = Math.max(0, (s.over || 0) - dt);
+    if (s.lastHit > SHIELD_REGEN_DELAY) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
+    if (s.kind === 'player') continue;
+    const intent = s.team === 'ally' ? wingIntent(s, b.tactic, b) : enemyIntent(s, b);
+    s.target = intent.target;
+    const chasing = intent.point === intent.target && intent.target;
+    // in formation, match the player's speed; chasing, close in but don't ram
+    const cap = !chasing && s.team === 'ally' ? Math.max(120, (p?.speed || 0) * 1.15 + dist(s, intent.point) * .9) : s.speed;
+    const standoff = chasing ? { x: intent.point.x - s.dir.x * 140, y: intent.point.y - s.dir.y * 140, z: intent.point.z - s.dir.z * 140 } : intent.point;
+    steer(s, standoff, dt, cap);
+    s.x += s.vel.x * dt; s.y += s.vel.y * dt; s.z += s.vel.z * dt;
+    separate(b, s, dt); avoidBodies(s);
+    if (s.team === 'enemy' && s.target && dist(s, s.target) < 90) s.evade = 1.1;
+    const t = s.target;
+    if (t && s.cool <= 0) {
+      const d = dist(s, t), c = dot(s.dir, norm({ x: t.x - s.x, y: t.y - s.y, z: t.z - s.z }));
+      if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; }
+    }
+    if (s.cls === 'support' && s.specialCd <= 0) {   // drone repairs: patch the most damaged friend nearby
+      const hurt = b.ships.filter(o => o.team === s.team && o.hull > 0 && o.hull < o.maxHull && dist(o, s) < 450).sort((a, c) => a.hull / a.maxHull - c.hull / c.maxHull)[0];
+      if (hurt) { hurt.hull = Math.min(hurt.maxHull, hurt.hull + 14); s.specialCd = 6; b.events.push({ type: 'heal', ship: hurt, by: s }); }
+    }
+  }
+  // player guns + special
+  if (p && p.hull > 0) {
+    const assist = aimAssist(p, b.ships, p.range);
+    b.assist = assist;
+    if (input.fire && p.cool <= 0) {
+      const t = assist || (b.playerTarget && dot(p.dir, norm({ x: b.playerTarget.x - p.x, y: b.playerTarget.y - p.y, z: b.playerTarget.z - p.z })) > .8 ? b.playerTarget : null);
+      const over = p.over > 0 ? 2 : 1;
+      fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) }); p.cool = 1 / (p.rate * over);
+      b.events.push({ type: 'shot' });
+    }
+    if (input.special && p.specialCd <= 0) {
+      const tgt = b.playerTarget || assist || nearest(p, b.ships.filter(s => s.team === 'enemy'), 1500);
+      const c = CLASSES[p.cls];
+      if (c.special === 'overdrive') p.over = 4;
+      else if (c.special === 'missiles') { if (tgt) { fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6 }); fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6, spread: .08 }); } }
+      else if (c.special === 'barrage') for (let i = 0; i < 9; i++) fire(b, p, tgt, { dmg: p.dps * .45, spread: .07 + i * .002 });
+      else if (c.special === 'repair') for (const o of b.ships) if (o.team === 'ally' && o.hull > 0 && dist(o, p) < 600) { o.hull = Math.min(o.maxHull, o.hull + o.maxHull * .35); o.shield = o.maxShield; }
+      p.specialCd = c.cd; b.events.push({ type: 'special', id: c.special });
+    }
+  }
+  // bolts
+  const keep = [];
+  for (const o of b.bolts) {
+    if (o.missile && o.target && o.target.hull > 0) {
+      const want = norm({ x: o.target.x - o.x, y: o.target.y - o.y, z: o.target.z - o.z }), k = clamp(3.2 * dt, 0, 1);
+      o.d = norm({ x: o.d.x + (want.x - o.d.x) * k, y: o.d.y + (want.y - o.d.y) * k, z: o.d.z + (want.z - o.d.z) * k });
+    }
+    const a = { x: o.x, y: o.y, z: o.z };
+    o.x += o.d.x * o.speed * dt; o.y += o.d.y * o.speed * dt; o.z += o.d.z * o.speed * dt; o.life -= dt;
+    let hit = null;
+    for (const s of b.ships) { if (s.team === o.team || s.hull <= 0) continue; if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } }
+    if (hit) {
+      const dead = applyDamage(hit, o.dmg);
+      b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team });
+      if (dead) kill(b, hit, o.from);
+      continue;
+    }
+    if (o.life > 0) keep.push(o);
+  }
+  b.bolts = keep;
+  if (b.ships.some(s => s.hull <= 0 && s.kind !== 'player')) b.ships = b.ships.filter(s => s.hull > 0 || s.kind === 'player');
+  return b.events;
+}
+function kill(b, s, by) {
+  if (s.kind === 'enemy') {
+    b.rewards.credits += s.credits; b.rewards.xp += s.xp;
+    b.events.push({ type: 'kill', ship: s, by, credits: s.credits, xp: s.xp, at: { x: s.x, y: s.y, z: s.z } });
+  } else if (s.kind === 'wing') b.events.push({ type: 'wingDown', ship: s, at: { x: s.x, y: s.y, z: s.z } });
+  else b.events.push({ type: 'playerDown', at: { x: s.x, y: s.y, z: s.z } });
+}
+export const enemiesLeft = b => b.ships.filter(s => s.team === 'enemy' && s.hull > 0).length;
+// Death: small credit loss (10%, max 200), nothing permanent.
+export const deathPenalty = credits => Math.min(200, Math.floor(Math.max(0, credits) * .1));
+// Spread a kill's XP over the player (full) and every launched wingman that is alive (full; M&B style).
+export function awardKill(save0, xp, wingUids) {
+  const save = createSave(save0);
+  save.xp += xp; save.kills += 1;
+  for (const t of save.troops) if (wingUids.includes(t.uid)) t.xp = Math.min(99999, t.xp + xp);
+  return save;
+}

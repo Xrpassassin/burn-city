@@ -100,6 +100,8 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   let stats = getShipStats(market), shield = stats.shield, hull = stats.hull;
   let active = false, f = null, throttle = null, aim = SITES[0], auto = false, brake = false, station = null, tab = 'Exchange';
   let lastWing = null, combatHelp, miningHelp;
+  // Space War (space-combat.mjs) takes over real-time combat when attached: hostile sites spawn patrols, it owns hull/shield.
+  let war = null, navBody = false;
   const effects = (mode) => {
     if (lastWing !== wing) { lastWing = wing; combatHelp = miningHelp = null; }
     return mode === 'mining' ? (miningHelp ||= wingContribution(wing, mode)) : (combatHelp ||= wingContribution(wing, mode));
@@ -117,6 +119,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   const wings = Array.from({ length: 6 }, () => { const m = craft(0x7bedb7); m.visible = false; group.add(m); return m; });
   const hullModels = new Map([
     ['prospector', [0xffbd70, [1.65, .95, 1.05]]], ['raptor', [0x51d9f6, [1.14, .7, 1.35]]], ['vanguard', [0xb2a3ff, [1.9, 1.25, 1.5]]],
+    ['talon', [0x5fd3ff, [1.05, .8, 1.15]]], ['mender', [0xd59bff, [1.4, 1.05, 1.2]]], ['warden', [0xffc35a, [2.05, 1.2, 1.6]]],
   ].map(([id, [color, scale]]) => {
     const m = craft(color); m.scale.set(...scale); m.visible = false; group.add(m); return [id, m];
   }));
@@ -287,7 +290,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     }
     auto = false; brake = true;
     if (aim.kind === 'station') {
-      station = aim; shield = stats.shield; hull = stats.hull;
+      station = aim; shield = stats.shield; hull = stats.hull; war?.onDock?.(station.id);
       notice = ''; tab = 'Exchange'; lastMenuFocus = engage; controls.hidden = true; controls.inert = true;
       if (physical?.enter(station.id)) {
         brief.hidden = true; blip.hidden = true;
@@ -300,6 +303,8 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       if (!drill) return;
       task='mine'; controls.hidden=true;brief.hidden=true;blip.hidden=true;
       notice='';drillHud.open(aim.name);drillHud.render(drill,0);
+    } else if (aim.kind === 'hostile' && war) {
+      notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : 'Patrol already engaged.';
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
       task = 'fight'; notice = 'Weapons hot. Point your nose at the target for full damage. Thrust to evade.';
     }
@@ -316,7 +321,8 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: 'Engage pirate' })[aim.kind];
     if (engage.textContent !== text) engage.textContent = text;
     engage.disabled = !task && (!can || locked);
-    order.hidden = !wing.pilots.length; order.value = wing.order;
+    order.hidden = !wing.pilots.length || !!war; order.value = wing.order;
+    controls.classList.toggle('of-nav-body', navBody);
     autoButton.setAttribute('aria-pressed', String(auto));
     const details = `${fnum(market.credits)} CR · HULL ${Math.ceil(hull)} · SHIELD ${Math.ceil(shield)} · CARGO ${stats.cargoUsed}/${stats.cargoLimit}`;
     if (readout.textContent !== details) readout.textContent = details;
@@ -329,6 +335,22 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     enter() { if (active) return; active = true; group.visible = true; hud.hidden = false; brake = false; refresh(); },
     exit() { if (!active) return; active = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
+    // ---- Space War hooks (space-combat.mjs / space-fleet-ui.mjs)
+    attachWar(w) { war = w; },
+    get market() { return market; },
+    setMarket(m) { market = createMarketState(m); stats = getShipStats(market); store(); refresh(); },
+    get wing() { return wing; },
+    setWing(w) { wing = createWing(w); store(); refresh(); },
+    get shipStats() { return stats; },
+    setVitals(h, s) { hull = h; shield = s; },
+    // nav merged into the flight waypoint list: a site id aims the frontier; any other id (a body) hides its controls
+    aimAt(id) {
+      const s = SITES.find(x => x.id === id); navBody = !s;
+      if (s && s !== aim) { aim = s; select.value = s.id; task = null; auto = false; notice = ''; refresh(); }
+      return !!s;
+    },
+    get aim() { return aim; },
+    sites: SITES,
     get walkingPort() { return !!physical?.active; },
     get drilling() { return !!drill; },
     get customHull() { return active && market.ship !== 'cb1'; },
@@ -393,7 +415,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         const o = sights.get(s.id), ore = remaining[s.id], foe = enemies[s.id];
         if (ore && ore.back && elapsed > ore.back) { ore.back = 0; ore.units = s.units; }
         if (foe && foe.back && elapsed > foe.back) { foe.back = 0; foe.hull = s.hull; }
-        o.visible = (!ore || ore.units > 0) && (!foe || foe.hull > 0);
+        o.visible = (!ore || ore.units > 0) && (!foe || foe.hull > 0) && !(war && foe);
         if (s.kind === 'hostile') {
           const p = hostilePosition(s, elapsed, f, s === aim && hit);
           o.position.set(p.x, p.y, p.z); o.lookAt(f.x, f.y, f.z); o.rotateY(Math.PI);
@@ -405,7 +427,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       const contributions = effects(mining ? 'mining' : 'combat').pilots;
       wings.forEach((o, i) => {
         const pilot = wing.pilots[i];
-        o.visible = !!pilot && !station; if (!o.visible) return;
+        o.visible = !!pilot && !station && !war; if (!o.visible) return;
         const side = i % 2 ? -1 : 1, gap = (Math.floor(i / 2) + 1) * 20;
         const fire = hit && contributions.some(p => p.id === pilot.id && p.damage > 0);
         const work = mining && contributions.some(p => p.id === pilot.id && p.mining > 0);
@@ -426,7 +448,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         const p = local.project(camera);
         const e = view.z < -1 ? edgeMarker(p.x, p.y, false, { x: .74, y: .61 })
           : edgeMarker(view.x || 0, view.y || -.001, false, { x: .74, y: .61 });
-        blip.hidden = !!station||!!drill;
+        blip.hidden = !!station||!!drill||navBody;
         blip.style.transform = `translate(${((e.x + 1) / 2 * innerWidth).toFixed(0)}px,${((1 - e.y) / 2 * innerHeight).toFixed(0)}px) translate(-50%,-50%)`;
         blip.style.color = '#' + palette[aim.kind].toString(16);
         const marker = (e.on ? '◈ ' : '◇ ') + aim.name;

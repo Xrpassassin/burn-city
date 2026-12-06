@@ -55,13 +55,34 @@ alone never determine token identity.
 
 
 ## Existing city engine
-Wallet City uses the production renderer and composer with a separate client-local scene
-lease. The public city simulation loop is paused while that lease is active, so private
-wallet positions/routes are never added to the public scene or sent to multiplayer.
-It reuses the main city's credited sci-fi building templates, road surface shader, postprocessing, walker and
-movement helpers. On exit, logout or identity change it restores the public render pass,
-resets inputs, and discards the loaded private geometry. Wallet City only mounts when
-the main city is ready and no conflicting interior, boat, Estates or Wilds mode owns it.
+Wallet City is BURN City with a different data layer. More → Wallet City keeps the live City
+world (layout, streets, terrain, lighting, landmarks, camera, walker and desktop/mobile
+controls) and adds a client-local layer to it:
+
+- Each tracked token district is centred on the exact world position of the BURN City tower
+  with the same issuer + currency, read at runtime from the City's own `E.nodes` (never copied).
+  Without pinned identifiers, a market anchors only to a tower whose issuer is its listed Issuer
+  wallet and whose name matches; a symbol alone never picks a place. A market with no tower gets
+  a plaza on free land west of the city labelled "no BURN City landmark".
+- Wallets are instanced buildings placed around their district on free plots (off the City's
+  roads, towers, buildings, props and lake). An address in several districts has a building in
+  each, with a pink crown, a "same wallet in N districts" label and dashed links while selected.
+- The AMM pool rails, swirls, ships and plaques are hidden while Wallet City is open and restored
+  on exit. Directional wallet routes replace them: blue XRP transfers, purple token transfers,
+  dashed gold activations (first funding), green historical "proceeds traced" rows, cyan LP
+  events. Arrows and moving lights show direction; width compares amounts only within the
+  same asset. Tap a building or route (or walk up and press Use) for amount, asset, time,
+  per-token freshness and the verified XRPSCAN receipt; filter by token; trace a wallet's
+  routes and the money it sent onward (3 hops).
+- Labels never call a transfer a sale, profit or cash-out; an activation is shown as a funding
+  link, not shared ownership.
+
+Nothing in the layer is sent to presence, chat or any request, and the report lives only in
+the open view's memory. Leaving (← BURN City / ✕ Exit), signing out, changing wallet, or
+entering a tower/boat/Estates/Wilds mode removes every object, hook, collider and label it
+added and restores the AMM layer. `?walletcity=list` keeps the cards but skips the 3D layer;
+`?walletcity=0` hides the menu entry. Unauthorised requests get 401 (signed out, bad or
+expired session) or 403 (signed in, not approved) with no report fields.
 
 ## Automatic tracked-market refresh on BURN City
 

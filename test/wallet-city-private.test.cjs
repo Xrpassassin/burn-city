@@ -25,10 +25,10 @@ test('private Wallet City routes allow exactly two verified sessions and never c
   const base='http://127.0.0.1:'+server.address().port;
   const hit=(sub,auth,opts)=>fetch(base+'/api/wallet-city/'+sub,{headers:auth?{authorization:'Bearer '+auth}:{},...opts});
   for (const route of ['access','report']) {
-    for (const auth of [undefined,issue(C),issue(A,0),'garbage']) {
-      const r=await hit(route,auth); assert.equal(r.status,404); assert.deepEqual(await r.json(),{error:'not_found'});
+    for (const [auth,status,error] of [[undefined,401,'sign_in_required'],[issue(C),403,'not_approved'],[issue(A,0),401,'sign_in_required'],['garbage',401,'sign_in_required']]) {
+      const r=await hit(route,auth); assert.equal(r.status,status); assert.deepEqual(await r.json(),{error});
     }
-    assert.equal((await hit(route+'?acct='+A,issue(C))).status,404);
+    assert.equal((await hit(route+'?acct='+A,issue(C))).status,403);
     assert.equal((await hit(route,issue(A),{method:'POST'})).status,404);
   }
   for(const addr of [A,B]){
@@ -37,23 +37,23 @@ test('private Wallet City routes allow exactly two verified sessions and never c
     const access=await hit('access',issue(addr));assert.deepEqual(await access.json(),{allowed:true});
   }
   env.WALLET_CITY_GUEST_ACCOUNT=C;
-  assert.equal((await hit('report',issue(C))).status,404);
+  assert.equal((await hit('report',issue(C))).status,403);
   env.FLY_APP_NAME='burn-city-game';
   for(const route of ['access','report']){
     assert.equal((await hit(route,issue(C))).status,200);
-    assert.equal((await hit(route,issue(C,0))).status,404);
-    assert.equal((await hit(route,undefined)).status,404);
+    assert.equal((await hit(route,issue(C,0))).status,401);
+    assert.equal((await hit(route,undefined)).status,401);
   }
   env.WALLET_CITY_GUEST_ACCOUNT=C+','+A;
-  assert.equal((await hit('report',issue(C))).status,404);
+  assert.equal((await hit('report',issue(C))).status,403);
   assert.equal((await hit('report',issue(A))).status,200);
   env.WALLET_CITY_GUEST_ACCOUNT=C;
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;
-  assert.equal((await hit('report',issue(C))).status,404);
+  assert.equal((await hit('report',issue(C))).status,403);
   delete env.WALLET_CITY_GUEST_ACCOUNT;
   delete env.FLY_APP_NAME;
-  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;assert.equal((await hit('access',issue(A))).status,404);
-  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B+','+C;assert.equal((await hit('report',issue(A))).status,404);
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+A;assert.equal((await hit('access',issue(A))).status,403);
+  env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B+','+C;assert.equal((await hit('report',issue(A))).status,403);
   env.WALLET_CITY_ALLOWED_ACCOUNTS=A+','+B;
   const {gzipSync}=require('node:zlib');
   env.WALLET_CITY_REPORT_B64='gzip:'+gzipSync(Buffer.from(JSON.stringify(sample))).toString('base64');

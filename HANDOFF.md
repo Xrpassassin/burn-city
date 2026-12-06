@@ -1518,3 +1518,34 @@ browser on the device (plain JS, no library, no server, no paid or online AI); l
   as an area hit over the telegraphed ring (reach × .55, same radius as the foe-fx.js decal, `arc: 9` = no facing test); wind-up
   and telegraph unchanged (0.4 s). Probe: /workspace/work/learn/pounce.mjs (BASE, Q) → 14/14 land with and without ?learnai=0.
 - Known gaps: learning is per device (not synced); rewards are per foe, not per pack; tactics move foes with local steering only.
+
+## Wallet City on BURN City's map (Dec 5, 2026, hark/wallet-city-layout, sw bc-v276-wallet-map; Derrik asked; PR left unmerged for review)
+- What: More → Wallet City now upgrades the live City in place instead of drawing its own grid. Same world, streets, lighting,
+  landmarks, camera, walker and desktop/mobile controls; the AMM layer is hidden and a client-local wallet layer is added.
+- Files: `client/js/wallet-city-core.mjs` (pure, node-tested: `cityGraph` districts/sites/routes, `anchorFor`, `marketFreshness`,
+  `routeKind`/`routeNote`, `traceWallet`; the old `districtGraph` is kept), `client/js/wallet-city-world.mjs` (three.js layer:
+  6 instanced meshes + 1 dashed line set, AMM hide/restore, tap/near/minimap/preRender hooks, colliders, labels),
+  `client/js/wallet-city-view.mjs` (HUD + detail card, `?walletcity=list` kill switch), `client/js/wallet-city-entry.mjs`
+  (`?walletcity=0` hides the entry), `server/wallet-city.js` (401 signed out/bad/expired, 403 not approved, 404 non-GET/no report),
+  tests `test/wallet-city-map.test.cjs` + `test/wallet-city-synthetic.cjs` (synthetic addresses from fixed bytes).
+- Anchoring: a district sits at the exact `n.pos` of the City tower whose `key` is `issuer-currency` (read live from `E.nodes`).
+  No pinned ids → only a tower whose issuer is the market's single `role:'Issuer'` leader AND whose name matches. Never by symbol.
+  Unmatched markets get plazas on free land west of the city (`plazaSpots`, a 2.78–3.26 rad, r 548+) labelled "no BURN City landmark".
+- Placement: `freeSpotTest` = City colliders (grid-hashed), `window.__onRoad`, tower pads (w×2.05+2), lake/island. A wallet with no
+  free plot is listed, never drawn on a road. Buildings push colliders while open and splice them out on close.
+- app.js hooks (small): names on AMM objects (`AMM swirls`, `AMM swirl sparks`, `AMM pool ships`, `AMM pool ship lights`,
+  `AMM forever plaques`), `window.__tapHooks` loop at the top of the canvas pointerup (before NPC chat/ships), `pickShip` and
+  `whaleToast` skip while ships are hidden. `city-private-layer.mjs` (the old separate-scene lease) is no longer used by Wallet City
+  but left in place.
+- Perf: no lights, no shader text, all `MeshBasicMaterial` + one `MeshStandardMaterial` (lit-window `emissiveMap` canvas texture);
+  programs warmed with `R.compileAsync(group, C, S)` against `comp.readBuffer` with every part visible (selection link too).
+  Measured with the synthetic report: 6 layer draws; total frame draws went DOWN (iPhone 13 medium 356 → 265) because the AMM
+  rails/swirls/ships are hidden. Route lights move per frame (CPU, `instanceMatrix` only); reduced-motion parks them.
+- Privacy: report lives only in the view closure; nothing goes to presence/chat/requests; close() removes group, hooks, colliders,
+  labels, CSS and the `?debug=1` hook `window.__walletCity` ({ready, graph, world, select, goTo, state, siteScreen, close}).
+  Closes on exit, sign-out/wallet change (1 s check + `bc:wallet-changed`), pagehide, or a tower/boat/Estates/Wilds mode.
+- Local acceptance smoke (real UI taps, synthetic report via env on a local server; never real data):
+  /workspace/work/wcity/srv.sh DIR PORT NAME + /workspace/work/wcity/smoke.mjs PORT iphone|desktop TAG [extra query]; it also
+  captures every WS frame and every non-wallet-city response and greps them for the synthetic marker + addresses.
+- Known gaps: walking in the sandbox runs at ~1 fps under SwiftShader (the smoke walks a few metres and teleports the rest);
+  route arcs between far districts are drawn but long; labels are DOM (≤ 9 near wallets + district tags).

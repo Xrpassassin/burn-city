@@ -42,18 +42,23 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
   return function handle(req,res,url,json) {
     if (!API.has(url.pathname)) return false;
     const hide=()=>{ json(res,404,MISSING); return true; };
+    // Signed out / bad or expired session: 401. Signed in but not an approved wallet: 403.
+    // Neither answer carries report data; the client hides the menu on either.
+    const deny=(status)=>{ json(res,status,status===401?{error:'sign_in_required'}:{error:'not_approved'}); return true; };
     if(req.method!=='GET')return hide();
-    const two=String(env.WALLET_CITY_ALLOWED_ACCOUNTS||'').split(',').map(a=>a.trim());
-    if(two.length!==2 || two[0]===two[1] || !two.every(isClassicAddress))return hide();
     const raw=/^Bearer ([A-Za-z0-9_-]{1,1600}\.[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization||'');
-    if (!raw) return hide();
+    if (!raw) return deny(401);
     let session;
-    try { session=verifyToken(raw[1]); } catch { return hide(); }
+    try { session=verifyToken(raw[1]); } catch { return deny(401); }
+    if (!session?.acct) return deny(401);
+    const two=String(env.WALLET_CITY_ALLOWED_ACCOUNTS||'').split(',').map(a=>a.trim());
+    // A broken allowlist approves nobody (never "everybody").
+    if(two.length!==2 || two[0]===two[1] || !two.every(isClassicAddress))return deny(403);
     // An optional single guest never changes or repairs the two-owner allowlist.
     // The guest slot exists only on the canonical BURN City deployment.
     const guest=env.FLY_APP_NAME==='burn-city-game'?String(env.WALLET_CITY_GUEST_ACCOUNT||'').trim():'';
-    const guestAllowed=guest&&!two.includes(guest)&&isClassicAddress(guest)&&session?.acct===guest;
-    if (!session?.acct || (!two.includes(session.acct)&&!guestAllowed)) return hide();
+    const guestAllowed=guest&&!two.includes(guest)&&isClassicAddress(guest)&&session.acct===guest;
+    if (!two.includes(session.acct)&&!guestAllowed) return deny(403);
     try {
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();

@@ -21,7 +21,7 @@
     "test:npc-walk": "node client/js/npc-gait.test.mjs && node client/js/ember-bar-sip.test.mjs && node test/npc-model-integrity.test.mjs && node scripts/city-citizens/fix-keys-strap.mjs --check && node client/js/wilds-creatures-gait.test.mjs && node client/arena/homefront-survivor-gait.test.mjs && node client/arena/zombie-gait.test.mjs && node client/js/walker-phase.test.mjs && node client/js/npc-limbs.test.mjs && node test/npc-human-motion.test.mjs && node client/arena/zombie-human-motion.test.mjs && node client/arena/zombie-horde.test.mjs && node client/js/npc-idle-life.test.mjs && node client/js/citizens-human-gait.test.mjs && node scripts/city-citizens/fix-leg-joints.mjs --check && node scripts/city-citizens/fix-hand-thigh.mjs --check",
     "test:boulevard": "node client/js/market-boulevard-core.test.mjs",
     "test:security-hardening": "node test/security-hardening.test.mjs && node test/security-hardening-sim.js && npm run -s test:wallet-city",
-    "test:wallet-city": "node --test test/wallet-city-private.test.cjs test/wallet-city-http.test.cjs test/wallet-city-refresh.test.cjs test/wallet-city-expansion.test.cjs",
+    "test:wallet-city": "node --test test/wallet-city-map.test.cjs test/wallet-city-private.test.cjs test/wallet-city-http.test.cjs test/wallet-city-refresh.test.cjs test/wallet-city-expansion.test.cjs",
     "test:wilds-pathfinding": "node client/js/wilds-pathfinding-core.test.mjs",
     "test:skate": "node client/js/skate-physics-core.test.mjs",
     "test:fishing-rules": "node client/js/fishing-rules.test.mjs",

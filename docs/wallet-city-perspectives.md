@@ -20,7 +20,7 @@ Open **Wallet categories** for a token. Wallets can be in multiple views; none o
 
 ## Ecosystem-first tracking
 
-The private overview prioritizes **BURN, RACC, IMM, IMG, XRPyro, FUSE, DRGN, OURO, FIRE**. CHICKEN, RED ROOSTER, BOP and the treasury-scoped RLUSD view stay available under Archive and secondary. The archive holder and XRP trade scans run less frequently. A ticker by itself never adds a token. OURO is pinned to the XRPburn rewards token; FIRE is pinned to the issue in the validated DRGN/FIRE pool.
+The private overview prioritizes **BURN, RACC, IMM, IMG, XRPyro, FUSE, DRGN, OURO, FIRE**. CHICKEN, KYC, KYC3 and RED ROOSTER appear under **Community watch** and do not change the default overview. Their holder indexes use the normal six-hour schedule and the movement and XRP AMM samples use the hourly schedule. KYC and KYC3 are distinct ledger issues. BOP and treasury-scoped RLUSD remain under Archive and secondary, where holder and XRP trade scans run less frequently. A ticker by itself never adds a token. OURO is pinned to the XRPburn rewards token; FIRE is pinned to the issue in the validated DRGN/FIRE pool.
 
 **New holdings** automatically compares complete holder snapshots and lists wallets that entered or re-entered a token's positive-balance list in the past seven days. The first snapshot establishes a baseline; a second is needed before there is a comparison. The date is when the change was observed, not the account's creation or the exact time of the first trade.
 

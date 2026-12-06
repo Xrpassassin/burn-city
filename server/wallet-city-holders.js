@@ -4,7 +4,7 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {isValidClassicAddress}=require('xrpl');
 const {MARKET_ASSETS:CATALOG,rpc,safeTip,HOSTS,enabled}=require('./wallet-city-refresh');
-const {ARCHIVE,approvedExtras,priorityKeys}=require('./wallet-city-roster');
+const {ARCHIVE,COMMUNITY,approvedExtras,priorityKeys}=require('./wallet-city-roster');
 const {asUnits}=require('./wallet-city-expansion');
 const DAY=86400000, ARRIVAL_WINDOW=7*DAY;
 const PAGE=40, INTERVAL=6*3600000, MAX_PAGES=100, EPOCH=946684800;
@@ -79,7 +79,7 @@ function captureArrivals(value,previous){
 function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
  const extra=approvedExtras(env,CATALOG);
  catalog=catalog||{...CATALOG,...extra};
- const order=[...new Set([...priorityKeys(extra).filter(n=>Object.hasOwn(catalog,n)),...Object.keys(catalog)])];
+ const order=[...new Set([...[...priorityKeys(extra),...COMMUNITY].filter(n=>Object.hasOwn(catalog,n)),...Object.keys(catalog)])];
  const snapshots=new Map(),older=new Map();
  const active=()=>enabled(env)&&env.WALLET_CITY_HOLDERS!=='0';
  let stopped=false,timer,ongoing;

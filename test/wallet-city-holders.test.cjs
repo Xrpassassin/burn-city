@@ -72,10 +72,17 @@ test('fresh positive balances appear automatically only after comparable complet
  assert.deepEqual(d.rows.map(r=>r.appeared_ledger),[undefined,undefined,300]);
 });
 test('holder roster stays ecosystem-first and new exact assets are opt-in without ticker matches',()=>{
- const {approvedExtras,priorityKeys,ARCHIVE}=require('../server/wallet-city-roster');
+ const {approvedExtras,priorityKeys,ARCHIVE,COMMUNITY,COMMUNITY_ASSETS}=require('../server/wallet-city-roster');
  const env=rows=>({WALLET_CITY_ECOSYSTEM_ASSETS:JSON.stringify(rows)});
  assert.deepEqual(priorityKeys(),['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
- assert.equal(ARCHIVE.includes('CHICKEN'),true);
+ assert.deepEqual(COMMUNITY,['CHICKEN','KYC','KYC3','RED ROOSTER']);
+ assert.deepEqual(ARCHIVE,['BOP','RLUSD']);
+ for(const key of COMMUNITY){assert.deepEqual(CATALOG[key],COMMUNITY_ASSETS[key]);}
+ assert.notEqual(CATALOG.KYC[0],CATALOG.KYC3[0]);
+ assert.equal(CATALOG.KYC[1],'KYC');
+ assert.equal(CATALOG.KYC3[1],'4B59433300000000000000000000000000000000');
+ assert.deepEqual(approvedExtras(env([['KYC',A,'NEW']]),CATALOG),{});
+ assert.deepEqual(approvedExtras(env([['ALT',...CATALOG.KYC3]]),CATALOG),{});
  assert.deepEqual(approvedExtras(env([['NEWTOKEN',A,'NEW']]),CATALOG),{NEWTOKEN:[A,'NEW']});
  for(const row of [['FIRE',A,'FAK'],['NEW','not_an_address','NEW'],['OTHER',...CATALOG.FIRE],['NATIVE',A,'XRP'],['ALL',A,'NEW']])
   assert.deepEqual(approvedExtras(env([row]),CATALOG),{});

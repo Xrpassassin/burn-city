@@ -3,12 +3,12 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits}=require('./wallet-city-expansion');
-const {MAX_MARKETS,ARCHIVE,approvedExtras}=require('./wallet-city-roster');
+const {MAX_MARKETS,ARCHIVE,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
 const {collectBurns}=require('./wallet-city-burns');
 const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
-const SCOPE_REVISION=5;
+const SCOPE_REVISION=6;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -17,8 +17,7 @@ const ASSETS=Object.freeze({
  FUSE:['rwVxHQwjSsETPdXPzqCzMgipUqZxH2mNXt','4655534500000000000000000000000000000000'],
 });
 const MARKET_ASSETS=Object.freeze({...ASSETS,...PROJECTS,
- CHICKEN:['rHiyGzWBVv9D6PgQhw3LZBV8Ef91pV4ux4','434849434B454E00000000000000000000000000'],
- 'RED ROOSTER':['r9YQQHSo8iBonosLT8CTVpVcB1MF3Qz92C','RED'],
+ ...COMMUNITY_ASSETS,
  BOP:['rGF1o7dsC776Hov8qKkPCN1wkVh18sz5bf','BOP'],
  IMG,
 });

@@ -32,6 +32,10 @@ export const ITEMS = makeCatalog([
   ['prospector', 'Prospector Hauler', 'Hulls', 750, { hull: 145, cargoLimit: 68, wingSlots: 2 }],
   ['raptor', 'Raptor Interceptor', 'Hulls', 1050, { hull: 180, cargoLimit: 40, wingSlots: 3 }],
   ['vanguard', 'Vanguard Carrier', 'Hulls', 1800, { hull: 240, cargoLimit: 82, wingSlots: 4 }],
+  // Space War combat hulls (class in space-combat-core.mjs HULL_CLASS); sold at stations and the ISS hangar.
+  ['talon', 'Talon Fighter', 'Hulls', 620, { hull: 150, cargoLimit: 24, wingSlots: 3 }],
+  ['mender', 'Mender Support', 'Hulls', 980, { hull: 170, cargoLimit: 30, wingSlots: 4 }],
+  ['warden', 'Warden Gunship', 'Hulls', 1450, { hull: 260, cargoLimit: 36, wingSlots: 3 }],
 ]);
 const station = (id, name, region, description, local, gear) => Object.freeze({
   id, name, region, description, local: Object.freeze(local), gear: Object.freeze(gear),
@@ -39,13 +43,13 @@ const station = (id, name, region, description, local, gear) => Object.freeze({
 export const STATIONS = Object.freeze({
   cinder: station('cinder', 'Cinder Gate', 'Near Orbit', 'A well-supplied port close to home. Good prices on food and structural parts.',
     { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, 'intact-core': 115, circuits: 108 },
-    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'cb1', 'prospector']),
+    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'cb1', 'prospector', 'talon', 'mender']),
   helios: station('helios', 'Helios Refinery', 'Foundry Belt', 'Ore is plentiful here. The refinery crew pays a premium for food, fuel and medical supplies.',
     { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127, 'intact-core': 143 },
-    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'cb1', 'prospector']),
+    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'cb1', 'prospector', 'warden']),
   veil: station('veil', 'Veil Outpost', 'Outer Reach', 'A remote patrol base that exports rare ore and avionics, and pays extra for supplies.',
     { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129, 'intact-core': 106 },
-    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'cb1', 'raptor', 'vanguard']),
+    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden']),
 });
 
 const cap = 9_999_999;

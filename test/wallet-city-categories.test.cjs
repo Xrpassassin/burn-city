@@ -36,6 +36,9 @@ test('burns require successful exact asset returns and a matching trust-line deb
  const a=sumBurns([row,row,{...row,validated:false},{...row,ledger_index:11},{...row,hash:'B'.repeat(64),tx_json:{...row.tx_json,Destination:B}},
   {...row,hash:'C'.repeat(64),meta:{...row.meta,delivered_amount:{issuer,currency,value:'100'}}}],ASSETS.BURN,9,10);
  assert.deepEqual(a,[{wallet:A,amount:'90',count:1,receipt:row.hash}]);
+ const full=JSON.parse(JSON.stringify(row));full.meta.TransactionIndex=4;full.meta.delivered_amount.value='100';
+ full.meta.AffectedNodes[0].ModifiedNode.FinalFields.Balance.value='0';
+ assert.deepEqual(sumBurns([full],ASSETS.BURN,9,10)[0].exhausted,{ledger:10,index:4,receipt:row.hash});
  const quote={validated:true,ledger_index:10,amm:{account:POOL,amount:'500000000',amount2:{issuer,currency,value:'100000'}}};
  assert.equal(poolQuote(quote,{index:10},ASSETS.BURN).xrp_per_token,'0.005');
  assert.equal(poolQuote(quote,{index:11},ASSETS.BURN),null);

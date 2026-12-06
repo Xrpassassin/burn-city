@@ -1,7 +1,7 @@
 'use strict';
 const {isValidClassicAddress}=require('xrpl');
 const {isBlackholedInfo}=require('../client/js/goldlock.js');
-const {asUnits,textUnits,flowDelta}=require('./wallet-city-expansion');
+const {asUnits,textUnits,flowDelta,exhausted}=require('./wallet-city-expansion');
 const validHash=/^[a-f\d]{64}$/i;
 function sumBurns(rows,asset,first,last){
  const [issuer,currency]=asset,seen=new Set(),burners=new Map();
@@ -15,10 +15,13 @@ function sumBurns(rows,asset,first,last){
   if(!q||q<0n||-flowDelta(m,t.Account,asset)!==q||seen.has(hash))continue;
   seen.add(hash);
   const v=burners.get(t.Account)||{wallet:t.Account,total:0n,count:0,receipt:hash};
+  const index=m.TransactionIndex;
+  if(Number.isSafeInteger(index)&&exhausted(m,t.Account,asset,q)&&(!v.exhausted||ledger>v.exhausted.ledger||ledger===v.exhausted.ledger&&index>v.exhausted.index))
+   v.exhausted={ledger,index,receipt:hash};
   v.count++;v.total+=q;burners.set(t.Account,v);
  }
  return [...burners.values()].sort((a,b)=>a.total===b.total?a.wallet.localeCompare(b.wallet):a.total>b.total?-1:1)
-  .slice(0,10).map(({wallet,total,count,receipt})=>({wallet,amount:textUnits(total),count,receipt}));
+  .slice(0,14).map(({total,...v})=>({...v,amount:textUnits(total)}));
 }
 function poolQuote(result,tip,[issuer,currency]){
  const a=result?.amm;

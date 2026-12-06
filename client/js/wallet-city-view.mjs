@@ -80,6 +80,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
   const legend=el('div',null,'wc-legend');
   for(const k of ['xrp','token','activation','proceeds','liquidity']){const s=el('span');const i=el('i');i.style.background=hex(ROUTE_KINDS[k].color);i.style.color=hex(ROUTE_KINDS[k].color);if(k==='activation')i.className='dash';s.append(i,k==='activation'?'Funding rails · wallet activation':ROUTE_KINDS[k].name);legend.append(s);}
   {const s=el('span');const i=el('i');i.style.background='#ff7ae0';s.append(i,'same wallet in several districts');legend.append(s);}
+  legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
   hud.append(title,pick,traceBtn,dirBtn,back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
@@ -100,18 +101,27 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
       leaders:[{...m.leaders.find(x=>x.key===holder.address),key:holder.address,balance:holder.balance},...m.leaders.filter(x=>x.key!==holder.address)]}}}:source;
     let edges=data.edges;
     if(perspective==='funding')edges=edges.filter(e=>e.kind==='Activation');
+    let poolHub=null;
     if(perspective==='trades'){
       const scope=m?.swap_scope||m?.pair_scope,pool=scope?.pool,quote=scope?.quote_name||'XRP';
-      edges=pool?(m.major_swaps||m.pair_swaps||[]).filter(t=>t.side==='Buy'||t.side==='Sell').map(t=>({
+      if(pool)poolHub={key:pool,label:market+'/'+quote+' AMM',role:'Pool'};
+      const exits=m?.graveyard&&m.graveyard.ledger===data.ledger_index?(m.graveyard.wallets||[]):[];
+      const dedup=new Map();
+      for(const t of [...(m?.major_swaps||m?.pair_swaps||[]),...exits.map(t=>({...t,side:'Sell'}))])dedup.set(t.hash,t);
+      edges=pool?[...dedup.values()].filter(t=>t.side==='Buy'||t.side==='Sell').map(t=>({
         market,kind:t.side==='Buy'?'AMM buy':'AMM sell',unit:market,amount:t.token,xrp:t.xrp,time:t.at,
         source:t.side==='Buy'?pool:t.wallet,destination:t.side==='Buy'?t.wallet:pool,
         ...(t.side==='Buy'?{source_name:market+'/'+quote+' pool'}:{destination_name:market+'/'+quote+' pool'}),
         receipt:receiptUrl('https://xrpscan.com/tx/'+t.hash),detail:(t.xrp??t.quoted)+' '+quote+' exchanged',
-      })):[];
+      })): [];
+      if(pool&&m?.swap_scope)for(const r of m.actor_categories?.providers||[]){
+        edges.push({market,kind:'LP deposit',source:r.wallet,destination:pool,destination_name:poolHub.label,
+          receipt:receiptUrl('https://xrpscan.com/tx/'+r.receipt),detail:r.count+' observed deposit'+(r.count===1?'':'s')+' · last recorded receipt; current LP holdings not verified'});
+      }
     }
     const featuredMarket=data.markets[market];
-    const mapped=featured.length&&featuredMarket?{...data.markets,[market]:{...featuredMarket,
-      leaders:[...featured.map(key=>featuredMarket.leaders.find(l=>l.key===key)||{key}),...featuredMarket.leaders.filter(l=>!featured.includes(l.key))]}}:data.markets;
+    const mapped=(featured.length||poolHub)&&featuredMarket?{...data.markets,[market]:{...featuredMarket,
+      leaders:[...(poolHub?[poolHub]:[]),...featured.filter(key=>key!==poolHub?.key).map(key=>featuredMarket.leaders.find(l=>l.key===key)||{key}),...featuredMarket.leaders.filter(l=>l.key!==poolHub?.key&&!featured.includes(l.key))]}}:data.markets;
     const view=reportForFocus({...data,markets:mapped,edges},market);
     graph=world?world.setFocus(market,view):cityGraph(view,{focus:market});
     traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
@@ -130,7 +140,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
   function showWallet(key){
     const w=graph.wallets.get(key);if(!w)return showDirectory();
     if(w.role==='service')return showExchange(key);
-    const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='service'?'Service or exchange wallet (by its recorded name)':'Wallet','muted')];
+    const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='pool'?'AMM liquidity hub':'Wallet','muted')];
     if(selectedHolder?.address===key)nodes.push(el('p','Holder rank #'+selectedHolder.rank+' · balance at ledger '+selectedHolder.asset.ledger,'note'));
     if(w.markets.length>1)nodes.push(el('p','Same wallet in '+w.markets.length+' districts: '+w.markets.join(', ')+'. One address, shown as a building in each district (pink crown).','note'));
     for(const m of w.markets){
@@ -139,7 +149,9 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
         .filter(([id])=>actors?.[id]?.some(r=>r.wallet===key)).map(x=>x[1]);
       if(badges.length)nodes.push(el('p',m+' · '+badges.join(' · '),'wc-badge'));
       const b=data?.burn_scope?.burners?.find(r=>r.wallet===key);
-      if(b)nodes.push(el('p','Prometheus Crown · '+b.amount+' '+m+' verified burned'+burnValue(b,data.burn_scope),'wc-badge'));
+      if(b)nodes.push(el('p','Prometheus Crown · '+b.amount+' '+m+' verified burned'+burnValue(b,data.burn_scope)+(b.exhausted?' · burn took balance to zero at ledger '+b.exhausted.ledger:''),'wc-badge'),receiptFor(b.exhausted?.receipt||b.receipt));
+      const s=data?.graveyard&&data.graveyard.ledger===report.ledger_index&&data.graveyard.wallets.find(r=>r.wallet===key);
+      if(s)nodes.push(el('p',m+' · Sold out: '+s.token+' sold for '+s.xrp+' XRP before the network fee. No positive balance at ledger '+data.graveyard.ledger+'.','note'),receiptFor(s.hash));
     }
     for(const [m,a] of Object.entries(w.assets)){
       const bits=[];if(a.balance)bits.push(a.balance+' '+m+' held');if(Number(a.turnover)>0)bits.push(a.turnover+' XRP observed AMM turnover');if(a.lpEvents)bits.push(a.lpEvents+' LP events');if(a.net!=null)bits.push(a.net.toLocaleString('en-US',{maximumFractionDigits:6})+' XRP net swaps (not profit)');
@@ -152,7 +164,29 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     const row=el('div',null,'row');
     if(world){row.append(btn(world.traceSet?'Clear trace':'Trace this wallet',()=>{const on=!world.traceSet;world.trace(on?key:null);traceBtn.setAttribute('aria-pressed',String(on));showWallet(key);}));
     row.append(btn('Walk here',()=>goTo(key)));nodes.push(row);}
+    const payments=(report.edges||[]).filter(e=>e.source===key&&Object.hasOwn(report.exchanges||{},e.destination)&&['XRP transfer','Later payment'].includes(e.kind)&&e.unit==='XRP'&&receiptUrl(e.receipt));
+    if(payments.length){
+      const unique=[...new Map(payments.map(e=>[e.receipt,e])).values()];
+      nodes.push(el('p','Observed exchange transfers in this sample. These do not prove sale proceeds or a withdrawal to cash.','muted'));
+      for(const e of unique.slice(0,8)){const a=el('a',e.amount+' XRP → '+report.exchanges[e.destination]);a.href=receiptUrl(e.receipt);a.target='_blank';a.rel='noopener noreferrer';nodes.push(a);}
+    }
+    const holdings=el('div');
+    if(holderMarkets.size&&w.role==='wallet'){nodes.push(holdings);holdings.append(el('p','Checking tracked holdings…','muted'));}
     frame(...nodes);
+    if(holdings.isConnected)void loadHolders(new URLSearchParams({view:'wallet',address:key})).then(({data})=>{
+      if(closed||isCurrent?.()===false||!holdings.isConnected||selectedWallet()!==key)return;
+      if(!data||data.address!==key){holdings.replaceChildren(el('p','Holdings snapshot unavailable.','muted'));return;}
+      const items=data.positions||[];
+      holdings.replaceChildren(el('p','Tracked holdings · '+items.length+' tokens','wc-badge'));
+      for(const entry of items){
+        const jump=btn(entry.balance+' '+entry.market+' · ledger '+entry.ledger,()=>{
+          if(!available.has(entry.market))return;
+          pick.value=market=entry.market;perspective='links';featured=[key];selectedHolder=null;rebuild();select(key);
+        });
+        holdings.append(jump);
+      }
+      holdings.append(el('p',data.indexed+' of '+data.tracked+' tracked markets indexed. Balances are from their listed snapshots.','muted'));
+    }).catch(()=>{if(holdings.isConnected)holdings.replaceChildren(el('p','Holdings snapshot unavailable.','muted'));});
   }
   function showExchange(key){
     const w=graph.wallets.get(key),{inbound,outbound}=exchangeFlows(graph.routes,key);
@@ -167,10 +201,10 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     if(world)nodes.push(btn(world.traceSet?'Clear highlight':'Highlight exchange routes',()=>{world.trace(world.traceSet?null:key);traceBtn.setAttribute('aria-pressed',String(!!world.traceSet));showExchange(key);}));
     frame(...nodes);
   }
-  const categoryTitles={arrivals:'New holdings',diamond:'Diamond Hands',providers:'Liquidity providers',sellers:'Sellers',active:'Chart players',pnl:'Profit & loss',burns:'Prometheus Crowns'};
+  const categoryTitles={arrivals:'New holdings',diamond:'Diamond Hands',providers:'Liquidity providers',sellers:'Sellers',active:'Chart players',pnl:'Profit & loss',burns:'Prometheus Crowns',grave:'Graveyard'};
   function burnValue(r,scope){
     const x=Number(r.amount)*Number(scope.quote?.xrp_per_token);
-    return Number.isFinite(x)&&x>0?' · ≈ '+x.toLocaleString('en-US',{maximumSignificantDigits:5})+' XRP at snapshot price':'';
+    return Number.isFinite(x)&&x>0?' · ≈ '+x.toLocaleString('en-US',{maximumSignificantDigits:5})+' XRP at ledger '+scope.quote.ledger:'';
   }
   function plotActors(token,keys,id){
     market=token;pick.value=token;selected=null;selectedHolder=null;featured=keys.slice(0,15);perspective='links';
@@ -204,8 +238,19 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     };
     if(kind==='diamond'||kind==='arrivals'){void showHolders(token,0,'',null,kind);return;}
     const burns=data?.burn_scope;
+    if(kind==='grave'){
+      const g=data?.graveyard&&data.graveyard.ledger===report.ledger_index?data.graveyard:null;
+      nodes.push(el('p','A memorial requires a verified XRP-pool sale that took the exact token balance to zero, with no positive holdings at the latest checked ledger. Burns and ordinary transfers do not qualify.','note'));
+      if(!g?.wallets?.length){nodes.push(el('p','No verified sell-outs in the current sample.','muted'));frame(...nodes);return;}
+      const ul=el('ul');
+      for(const r of g.wallets){
+        const li=el('li');li.append(btn(r.token+' '+token+' sold for '+r.xrp+' XRP',()=>plotActors(token,[r.wallet],r.wallet)),el('div',nameOf(r.wallet),'mono'),receiptFor(r.hash));ul.append(li);
+      }
+      nodes.push(el('p','Holdings checked at ledger '+g.ledger+' · XRP proceeds before the network fee, not profit.','muted'),ul);
+      frame(...nodes);return;
+    }
     if(kind==='burns'){
-      nodes.push(el('p','Only verified direct returns to a black-holed issuer count. Every verified burn earns an ember; spot estimates of 10 and 100 XRP unlock the two ring tiers.','note'));
+      nodes.push(el('p','Only verified direct returns to a black-holed issuer count. Verified burn towers grow with current indicative XRP value. Unpriced burns get a base tower and ember.','note'));
       if(burns){
         nodes.push(el('p','Ledgers '+burns.first+'–'+burns.last+(burns.complete?'':' · partial history back to ledger '+(burns.scanned_from||'not recorded')+'; amounts are lower bounds'),'muted'));
         nodes.push(el('p',burns.quote?'XRP estimates use the reserve-ratio spot price at ledger '+burns.quote.ledger+'. They aren’t proceeds or a price guarantee.':'No verified XRP pool quote; amounts shown in token units only.','muted'));
@@ -331,7 +376,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     rail.setAttribute('aria-pressed',String(perspective==='funding'));filters.append(rail);
     if(perspective==='trades'){
       filters.append(btn('← Wallet links',()=>{perspective='links';rebuild();showDirectory();}));
-      nodes.push(el('p','Green buy: pool → wallet. Pink sell: wallet → pool. Arrows follow the token, not the XRP.','note'));
+      nodes.push(el('p','Green buy: pool → wallet. Pink sell: wallet → pool. Cyan: verified LP deposit, not current LP ownership. Swap arrows follow the token, not the XRP.','note'));
     }
     if(perspective==='funding')nodes.push(el('p','Gold rail runs from the funding wallet to the wallet it first activated.','note'));
     for(const w of graph.wallets.values())if(w.role==='service'&&graph.routes.some(r=>r.from===w.key||r.to===w.key))filters.append(btn(w.label+' ↗',()=>select(w.key)));
@@ -340,7 +385,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     const holders=el('div',null,'row');
     if(market!==ALL){
       if(holderMarkets.has(market))holders.append(btn('All '+market+' holders',()=>void showHolders(market)));
-      holders.append(btn('Major buys & sells',()=>showTrades(market)),btn('Wallet categories',()=>showCategories(market)));
+      holders.append(btn('Major buys & sells',()=>showTrades(market)),btn('Wallet categories',()=>showCategories(market)),
+        btn('AMM connections',()=>{perspective='trades';selected=null;featured=[];rebuild();showDirectory();}));
     }
     if(market===ALL&&holderMarkets.size){
       const picker=el('select');picker.setAttribute('aria-label','Token holder directory');

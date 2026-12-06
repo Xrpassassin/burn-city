@@ -28,14 +28,16 @@ test('published holder directory pages and searches locally, pins pagination and
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wc-holders-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B};
  const query=async(m,p)=>m==='ledger'?{validated:true,ledger_index:tip.index,ledger:{close_time:tip.time,ledger_hash:hash}}:
-  p.marker?reply(Array.from({length:7},(_,i)=>line(wallet(i+51),'-'+(i+51)))):reply(Array.from({length:50},(_,i)=>line(wallet(i+1),'-'+(i+1))),{marker:'next'});
- const opts={env,dir,history:false,catalog:{BURN:CATALOG.BURN},logger:{info(){},warn(){}}};
+  p.account===CATALOG.IMM[0]?reply([{account:wallet(6),balance:'-900',currency:'IMM'}],{account:CATALOG.IMM[0]}):p.marker?reply(Array.from({length:7},(_,i)=>line(wallet(i+51),'-'+(i+51)))):reply(Array.from({length:50},(_,i)=>line(wallet(i+1),'-'+(i+1))),{marker:'next'});
+ const opts={env,dir,history:false,catalog:{BURN:CATALOG.BURN,IMM:CATALOG.IMM},logger:{info(){},warn(){}}};
  const index=createHolders({...opts,query});
  const ask=(o={},instance=index)=>instance.read(new URLSearchParams({market:'BURN',...o}));
  assert.deepEqual(ask(),[503,{error:'holder_snapshot_unavailable'}]);
  await index.refresh();assert.equal(ask()[1].total,57);assert.equal(ask()[1].rows[0].address,wallet(57));
  assert.equal(ask()[1].next,true);assert.equal(ask({page:1})[1].rows.length,17);
  assert.equal(ask({q:wallet(6)})[1].rows[0].rank,52);
+ assert.deepEqual(ask({view:'wallet',address:wallet(6)})[1].positions.map(x=>[x.market,x.balance,x.ledger]),[['BURN','6',tip.index],['IMM','900',tip.index]]);
+ assert.equal(ask({view:'wallet',address:'bad'})[0],400);
  assert.equal(ask({ledger:tip.index-1})[0],409);assert.equal(ask({market:'../BURN'})[0],400);
  assert.equal(ask({page:'-1'})[0],400);assert.equal(ask({q:'.*'})[0],400);
  assert.equal((await fs.stat(path.join(dir,'private/holders/BURN.json'))).mode&0o777,0o600);

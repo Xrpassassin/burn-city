@@ -74,18 +74,37 @@ test('non-overlapping scheduler persists last good report privately across resta
  offline.stop();
 });
 test('major swap feed identifies both directions from matched pool and wallet deltas, excludes mixed fills and LP',()=>{
- const {discoverPool}=require('../server/wallet-city-refresh');
+ const {discoverPool,graveyard}=require('../server/wallet-city-refresh');
  const [issuer,currency]=names.BURN;
  const XRP=(who,old,next)=>({ModifiedNode:{LedgerEntryType:'AccountRoot',PreviousFields:{Balance:old},FinalFields:{Account:who,Balance:next}}});
  const token=(who,old,next)=>({ModifiedNode:{LedgerEntryType:'RippleState',PreviousFields:{Balance:{value:old}},FinalFields:{LowLimit:{issuer:who},HighLimit:{issuer},Balance:{value:next,currency}}}});
- const sample=(i,buy,kind='OfferCreate',mixed=false)=>({
-  hash:String(i).repeat(64),validated:true,tx_json:{Account:A,TransactionType:kind,Fee:'12',date:400000},
-  meta:{TransactionResult:'tesSUCCESS',AffectedNodes:[
+ const sample=(i,buy,kind='OfferCreate',mixed=false,end=false)=>({
+  hash:String(i).repeat(64),validated:true,ledger_index:100+i,tx_json:{Account:A,TransactionType:kind,Fee:'12',date:400000},
+  meta:{TransactionResult:'tesSUCCESS',TransactionIndex:i,AffectedNodes:[
    XRP(A,'8000000',buy?'6999988':'8999988'),XRP(B,'9000000',buy?'10000000':'8000000'),
-   token(A,'30',buy?'35':'25'),token(B,'500',buy?(mixed?'494':'495'):'505'),
+   token(A,end?'5':'30',buy?'35':end?'0':'25'),token(B,'500',buy?(mixed?'494':'495'):'505'),
   ]}
  });
  const rows=[sample(1,true),sample(2,false),sample(1,true),sample(3,true,'OfferCreate',true),sample(4,false,'AMMWithdraw')];
  const result=discoverPool(rows,B,names.BURN,390000,420000);
+ assert.deepEqual(result.exitSales,[]);
+ const exited=discoverPool([sample(5,false,'OfferCreate',false,true)],B,names.BURN,390000,420000);
+ assert.deepEqual(exited.exitSales.map(x=>[x.wallet,x.token,x.xrp,x.ledger]),[[A,'5','1',105]]);
  assert.deepEqual(result.major_swaps.map(s=>[s.side,s.token,s.xrp,s.hash[0]]),[['Buy','5','1','1'],['Sell','5','1','2']]);
+});
+
+test('sell-out requires exact positive-to-zero line and no positive balance at the pinned holdings snapshot',()=>{
+ const {exhausted,asUnits}=require('../server/wallet-city-expansion');
+ const {graveyard}=require('../server/wallet-city-refresh');
+ const [issuer,currency]=names.BURN;
+ const make=(prior,after,code=currency)=>({AffectedNodes:[{ModifiedNode:{LedgerEntryType:'RippleState',
+  PreviousFields:{Balance:{value:prior}},FinalFields:{LowLimit:{issuer},HighLimit:{issuer:A},Balance:{currency:code,value:after}}}}]});
+ assert.equal(exhausted(make('-10','0'),A,names.BURN,asUnits('10')),true);
+ for(const meta of [make('-10','-0.00001'),make('10','0'),make(undefined,'0'),make('-10','0','USD')]){
+  assert.equal(exhausted(meta,A,names.BURN,asUnits('10')),false);
+ }
+ const tip={index:202,time:410000},sale={wallet:A,token:'10',xrp:'2',ledger:200,index:9,hash:'A'.repeat(64),side:'Sell',drops:2000000n,fee:12n};
+ assert.equal(graveyard([sale],{map:new Map(),complete:false},tip),null);
+ assert.deepEqual(graveyard([sale],{map:new Map([[A,'0.01']]),complete:true},tip).wallets,[]);
+ assert.equal(graveyard([sale],{map:new Map(),complete:true},tip).wallets[0].xrp,'2');
 });

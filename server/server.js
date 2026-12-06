@@ -102,6 +102,7 @@ function limited(ip) { const n = Date.now(), h = hits.get(ip) || []; const r = h
 
 // Security headers for every static page/asset (JSON API responses use SEC above). No page of ours is iframed
 // (the only iframes are external YouTube / Aegis embeds inside our pages), so framing is denied outright.
+const StaticZ = require('./static-compress');   // brotli/gzip for static files (STATIC_COMPRESS=0 off)
 const STATIC_SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
@@ -119,13 +120,17 @@ function serveStatic(req, res, url) {   // static site files: served before the 
       // app code/html/css/json always revalidate (ETag -> cheap 304) so a deploy reaches every player on their next load; vendor libs, images and audio cache for a day
       const st = fs.statSync(f), etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`, ext = path.extname(f).toLowerCase(), fresh = /\/vendor\//.test(f) || /^\.(png|jpe?g|webp|gif|svg|ico|mp3|m4a|ogg|woff2?)$/.test(ext);
       const hdr = { ...STATIC_SEC, 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': fresh ? 'public, max-age=86400' : 'no-cache', etag };
+      if (StaticZ.compressible(ext, st.size)) hdr.vary = 'Accept-Encoding';
       if (req.headers['if-none-match'] === etag) { res.writeHead(304, hdr); res.end(); return true; }
       // byte ranges for audio/video: iOS Safari will not play an <audio> source that can't seek by range
       const rg = /^\.(mp3|m4a|ogg|wav|mp4)$/.test(ext) && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ''); if (/^\.(mp3|m4a|ogg|wav|mp4)$/.test(ext)) hdr['accept-ranges'] = 'bytes';
       if (rg && (rg[1] || rg[2])) { let a = rg[1] ? +rg[1] : Math.max(0, st.size - +rg[2]), b = rg[1] && rg[2] ? Math.min(+rg[2], st.size - 1) : st.size - 1;
         if (a >= st.size || a > b) { res.writeHead(416, { ...hdr, 'content-range': `bytes */${st.size}` }); res.end(); return true; }
         res.writeHead(206, { ...hdr, 'content-range': `bytes ${a}-${b}/${st.size}`, 'content-length': b - a + 1 }); if (req.method === 'HEAD') { res.end(); return true; } fs.createReadStream(f, { start: a, end: b }).pipe(res); return true; }
-      hdr['content-length'] = st.size; res.writeHead(200, hdr); if (req.method === 'HEAD') { res.end(); return true; } fs.createReadStream(f).pipe(res); return true;
+      const sendRaw = () => { hdr['content-length'] = st.size; res.writeHead(200, hdr); if (req.method === 'HEAD') { res.end(); return; } fs.createReadStream(f).pipe(res); };
+      // js/css/html/json/glb go out brotli/gzip-compressed (cached on local disk per etag; server/static-compress.js, STATIC_COMPRESS=0 = off)
+      if (StaticZ.compressible(ext, st.size)) { StaticZ.serveCompressed(req, res, f, st, ext, hdr).then(ok => { if (!ok && !res.headersSent) sendRaw(); }, () => { if (!res.headersSent) sendRaw(); }); return true; }
+      sendRaw(); return true;
     }
   } catch { }
   return false;

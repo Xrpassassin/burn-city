@@ -1404,3 +1404,44 @@ Foe tactics on top of the existing Enemy state machine, Dawnmere Vale only (real
 - Kill switch: `?foeai=0` (foes exactly as before). Test hooks (`?ugtest=1`): `G.foeFx.active()`, `G.aiFlank`, `e.aiFlee`, `e.nav`.
 - Known gaps: steering is local (no long-range pathfinding; a foe can still get stuck in a dead-end gully), flank slots ignore
   terrain at the slot, no ranged-foe kiting changes.
+
+## Dawnmere in the browser: phones + PCs (Dec 5, 2026, hark/vale-browser; Derrik asked for it to be great on phones and PCs)
+Load, touch layout, adaptive quality, PC input and robustness for the Undercroft RPG page. No quest/story/loot/foe logic touched.
+- Static compression: `server/static-compress.js` (brotli q5 / gzip, each file+etag+encoding compressed once off the event loop and
+  cached on local disk in $TMPDIR/bc-zcache or STATIC_COMPRESS_DIR; text + GLB only; files that shrink < 8% stay raw;
+  `STATIC_COMPRESS=0` off) used by `serveStatic` in server.js; `server/static-compress.test.js` (in `npm test`).
+- Fast vale entry (game.js, `?fastvale=0` off): a Descent Gate / resume entry prefetches the vale's GLBs during boot and a returning
+  hero never builds-draws-warms the hidden ruin (`G.skipRuin`, no ruin enemies). Returning hero to playable on an emulated
+  iPhone 13 over throttled 4G (9 Mbit/s, 60 ms): 28.7 s → 19.6 s, 14.3 → 8.0 MB on the wire (tool /workspace/work/vb/load.mjs).
+- iOS audio (sfx.js, `?audiounlock=0` off): every touch/click/key resumes the AudioContext (iOS parks it 'interrupted' after a
+  lock/call), the first gesture plays a 1-sample buffer, `navigator.audioSession.type='playback'` (Safari 17+, plays with the
+  ringer on silent), the context suspends on tab hidden and resumes on return; vale-music.js pauses its <audio> streams on hidden
+  and replays them on return. `SFX.audioState()` for debugging. Not tested on a real iPhone.
+- Touch layout: `client/undercroft/touch-fit.css` (linked after style.css, every rule under `html body.touch`, `?touchfit=0` removes
+  it). All HUD/panel tap targets ≥ 44 px at 390x664, 664x390, 320x568, 568x320; the combat cluster is laid out as non-overlapping
+  boxes (Attack 64, Block/Spell 48, Dodge/abilities 44; the old Attack × Spell overlap is gone); the spell picker opens as a row
+  above the cluster; landscape: the tappable Talk/Open prompt moves to the bottom between the thumbs, thinner letterbox, taller
+  dialogue box; safe-area insets on overlays and the dialogue box; vendor/notice panels keep their Done button stuck to the panel
+  bottom (`.panel:has(#nOk)`). Audit tool: /workspace/work/vb/layout.mjs BASE TAG (small/off/overlap per view, scroll-aware).
+- `client/undercroft/browser-fit.mjs` (hooks in game.js: `createBrowserFit` after `resize()`, `BF.frame(dt)` after the render,
+  `BF.onVale()` after `G.vale = vale`, `BF.drive(inp, cam, dt)` after the keyboard read; `G.bf.state()` debug):
+  - Adaptive quality: a frame-time governor (2 s windows, > 22 ms steps down, < 18.2 ms for 10 s steps up, doubling wait on
+    ping-pong; lone > 250 ms stalls ignored). Levels: DPR ×.85, ×.72 (never above the tier cap, floor .75 on touch), then the
+    bloom pass `enabled=false` (composer kept, no recompiles), then the grass/flower fade radius ×.75/×.55 via
+    `vale.dress.setFade(k)` (vale-dress.js; a uniform). Off on software WebGL (SwiftShader/llvmpipe) so CI screenshots stay
+    the same; `?aq=0` off, `?aq=1` force on; `G.bf.setLevel(n)`.
+  - Hybrid devices: a touch-capable device (touchscreen laptop, iPad with keyboard) now takes WASD and a real mouse
+    (attack/block/pointer lock: `mouseOK()` in game.js); the HUD follows the input in use (body.touch toggles on a touch vs a
+    key/mouse click; typing in a text field never switches). `?hybrid=0` = the old touch-only behaviour.
+  - Gamepad: `client/undercroft/gamepad.mjs` (copy of the standalone shell's mapping) is imported only on `gamepadconnected`
+    (`?gamepad=0` off). The standalone build patches the loader off (`PAD = false`) because its shell drives its own pad.
+  - Fullscreen toggle + "?" controls card (top-left on the keyboard/mouse HUD; F1 or ? opens the card; hidden on the touch HUD).
+  - WebGL context loss (`?ctxloss=0` off): save at once, show a note, reload when the context is restored or after 3 s, once
+    the tab is visible (the hero reloads where they stood). Save also on `visibilitychange` hidden and `freeze` (the 20 s
+    in-loop autosave and the pagehide save stay).
+- Tests: `client/undercroft/browser-fit.test.mjs` (governor, level order, touch-fit sizes/overlaps; in `test:undercroft`),
+  `standalone/dawnmere/test/patches.test.mjs` (the HOST.input patch now anchors on `BF.drive(...)`). Smoke:
+  /workspace/work/vb/fit.mjs BASE TAG desk,hyb,aq (help card, lazy pad, save on hide, context loss, hybrid WASD/mouse, AQ levels).
+- Known gaps: iOS audio and the adaptive governor are unverified on real hardware (SwiftShader only); no fullscreen button on the
+  touch HUD (no slot that is free in every orientation; iPhone Safari has no element fullscreen anyway); gamepad.mjs duplicates
+  standalone/dawnmere/shell/gamepad.js (keep the two in sync).

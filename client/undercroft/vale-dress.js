@@ -170,6 +170,10 @@ export function createValeDress({ scene, camera, tier, W, windU }) {
     }
     stars.visible = stars.material.opacity > .01; moon.visible = moon.material.opacity > .01; sunG.visible = sunG.material.opacity > .01;   // no draw call for what can't be seen
   };
+  // adaptive quality (browser-fit.mjs): shrink the grass/flower fade radius (k 0.5..1 of the tier's radius); blades past it
+  // collapse to zero height, so the GPU shades far fewer fragments. A uniform only: no recompile, no re-scatter.
+  const fade0 = U.uFade.value; D.setFade = k => { U.uFade.value = fade0 * Math.max(.5, Math.min(1, +k || 1)); return U.uFade.value; };
+  D.fadeK = () => U.uFade.value / fade0;
   D.state = () => ({ grass: grass.n, flowers: flowers.n, grassCells: grass.filled, queued: grass.queue.length, stars: +stars.material.opacity.toFixed(2), moon: +moon.material.opacity.toFixed(2), sun: +sunG.material.opacity.toFixed(2), clouds: !!clouds });
   D.dispose = () => { scene.remove(grp); grp.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.alphaMap && o.material.alphaMap.dispose(); o.material.dispose(); } }); };
   return D;

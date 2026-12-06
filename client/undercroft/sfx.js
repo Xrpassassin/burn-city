@@ -1,6 +1,29 @@
 // Procedural WebAudio sound (no files): swings, hits, blocks, fire, heal, bones, chests, locks, ambience and a level-up fanfare.
 let AC = null, master = null, amb = null, muted = false, wet = null;
-export function initAudio() { if (AC) { if (AC.state === 'suspended') AC.resume(); return; } try { AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = muted ? 0 : .6; master.connect(AC.destination); wetBus(); } catch (e) { AC = null; } }
+export function initAudio() { if (AC) { kick(); return; } try { session(); AC = new (window.AudioContext || window.webkitAudioContext)(); master = AC.createGain(); master.gain.value = muted ? 0 : .6; master.connect(AC.destination); wetBus(); kick(); } catch (e) { AC = null; } }
+// ---- browser audio unlock (iOS Safari above all): the context is created at boot, outside a gesture, so it starts
+// 'suspended'; iOS also parks it ('interrupted') after a lock, a call or a tab switch. Every touch / click / key resumes
+// it, and the first one plays a 1-sample silent buffer (older WebKit only unlocks on a sound started inside a gesture).
+// navigator.audioSession 'playback' (Safari 17+) lets the music play with the ringer switch on silent, like a video would.
+// The tab going hidden suspends the context (no audio behind a locked phone, saves battery); coming back resumes it.
+// Kill switch: ?audiounlock=0 (the old resume-on-our-own-buttons only).
+const UNLOCK = !(globalThis.location && /[?&]audiounlock=0(&|$)/.test(location.search || ''));
+let unlocked = false, hiddenStop = false, kicks = 0;
+function session() { try { if (UNLOCK && navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) { } }
+function kick() {
+  if (!AC) return; if (AC.state !== 'running' && AC.state !== 'closed' && !(typeof document !== 'undefined' && document.hidden)) { kicks++; try { const p = AC.resume(); p && p.catch && p.catch(() => { }); } catch (e) { } }
+  if (!unlocked && UNLOCK) { try { const s = AC.createBufferSource(); s.buffer = AC.createBuffer(1, 1, 22050); s.connect(AC.destination); s.start(0); unlocked = true; } catch (e) { } }
+}
+if (UNLOCK && typeof addEventListener === 'function' && typeof document !== 'undefined') {
+  for (const ev of ['touchend', 'pointerdown', 'pointerup', 'keydown', 'click']) addEventListener(ev, () => { if (AC) { session(); kick(); } }, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!AC || AC.state === 'closed') return;
+    if (document.hidden) { if (AC.state === 'running') { hiddenStop = true; AC.suspend().catch(() => { }); } }
+    else if (hiddenStop || AC.state !== 'running') { hiddenStop = false; kick(); }   // desktop resumes now; iOS on the next touch
+  });
+  addEventListener('pageshow', e => { if (e.persisted && AC) kick(); });   // back from the bfcache
+}
+export const audioState = () => ({ state: AC ? AC.state : 'none', unlocked, kicks, session: (typeof navigator !== 'undefined' && navigator.audioSession && navigator.audioSession.type) || null, unlock: UNLOCK });
 // Ruin echo: a generated stone-hall impulse on a send from the master bus (0 = open air).
 function wetBus() { const len = AC.sampleRate * 2.2 | 0, b = AC.createBuffer(2, len, AC.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2) * (i < 900 && i % 211 < 3 ? 3 : 1); }
   const cv = AC.createConvolver(); cv.buffer = b; wet = AC.createGain(); wet.gain.value = 0; master.connect(cv); cv.connect(wet); wet.connect(AC.destination); }

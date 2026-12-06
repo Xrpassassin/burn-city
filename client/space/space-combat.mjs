@@ -42,6 +42,7 @@ body.bc-space.bc-sw #bcSw{display:block}body:not(.bc-sw-on) #bcSw>:not(.chip){di
 #bcSw .tac .menu{display:flex;flex-direction:column;gap:4px}#bcSw .tac .menu button{min-height:40px;padding:0 12px;white-space:nowrap;text-align:left}
 #bcSw .tac .menu button[aria-pressed=true]{background:#14465acc;border-color:#9ff4ff}
 #bcSw .tac kbd{font:600 10px system-ui;opacity:.6;margin-left:6px}
+#bcSw .tac .s{display:none}@media(max-width:600px),(pointer:coarse){#bcSw .tac .l,#bcSw .tac kbd{display:none}#bcSw .tac .s{display:inline}#bcSw .tac .menu button{min-width:92px}}
 #bcSw .wpn{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 200px);width:116px;height:116px}
 #bcSw .wpn .fire{position:absolute;right:0;bottom:0;width:66px;height:66px;border-radius:50%;font:800 13px system-ui;background:#3a0d0dcc;border-color:#ff8a7a}
 #bcSw .wpn .fire.on{background:#7a1a14ee}
@@ -56,7 +57,7 @@ body.bc-space.bc-sw #bcSw{display:block}body:not(.bc-sw-on) #bcSw>:not(.chip){di
 /* minimal space HUD polish (only while Space War runs) */
 body.bc-space.bc-sw [data-hz-zone]:not(#bcNotifyLane),body.bc-space.bc-sw #recap,body.bc-space.bc-sw #music,body.bc-space.bc-sw #cityChat,body.bc-space.bc-sw #touch,body.bc-space.bc-sw #hud,body.bc-space.bc-sw #btns{display:none!important}
 body.bc-sw-on #bcOrbital .of-brief,body.bc-sw-on #bcOrbital .of-controls>select:first-child,body.bc-sw-on #bcOrbital .of-controls.of-nav-body{display:none!important}
-body.bc-sw-on #bcOrbital .of-controls{bottom:calc(env(safe-area-inset-bottom) + 200px);gap:4px;width:min(330px,calc(100vw - 150px))}
+body.bc-sw-on #bcOrbital .of-controls{bottom:calc(env(safe-area-inset-bottom) + 192px);gap:4px;width:min(330px,calc(100vw - 150px))}
 body.bc-sw-on #bcOrbital .of-controls button{min-height:38px;font-size:12px;padding:4px 10px}
 body.bc-sw-on #bcOrbital .of-controls p{font:600 11px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.bc-sw-on #bcOrbital .of-blip{font-size:11px;padding:2px 6px}
@@ -115,7 +116,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   for (const ev of ['pointerdown', 'click']) hud.addEventListener(ev, e => e.stopPropagation());
   const markEls = Array.from({ length: MAX_FOES }, () => { const i = document.createElement('i'); i.className = 'mk'; i.hidden = true; i.innerHTML = '<span class="hp"><i></i></span>'; marks.append(i); return i; });
   for (const t of Object.values(W.TACTICS)) {
-    const b = document.createElement('button'); b.type = 'button'; b.dataset.t = t.id; b.innerHTML = `${t.label}<kbd>${t.key}</kbd>`;
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.t = t.id; b.innerHTML = `<span class="l">${t.label}</span><span class="s">${t.short}</span><kbd>${t.key}</kbd>`;
     b.addEventListener('click', () => { setTactic(t.id); tacMenu.hidden = true; tacCur.setAttribute('aria-expanded', 'false'); }); tacMenu.append(b);
   }
   tacCur.addEventListener('click', () => { tacMenu.hidden = !tacMenu.hidden; tacCur.setAttribute('aria-expanded', String(!tacMenu.hidden)); });
@@ -260,7 +261,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const mesh = s.team === 'ally' ? allies : foes, i = s.team === 'ally' ? na++ : nf++;
       if (i >= mesh.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
-      M.lookAt(P, T, UP); const k = s.cls === 'gunship' ? 1.5 : s.cls === 'interceptor' ? .85 : 1.05; M.scale(SC.set(k, k, k)); M.setPosition(P);
+      M.lookAt(P, T, UP); const k = s.cls === 'gunship' ? 1.05 : s.cls === 'interceptor' ? .6 : .72; M.scale(SC.set(k, k, k)); M.setPosition(P);
       mesh.setMatrixAt(i, M);
       COL.setHex(s.team === 'ally' ? W.CLASSES[s.cls].color : W.FACTIONS[s.faction].color); mesh.setColorAt(i, COL);
     }

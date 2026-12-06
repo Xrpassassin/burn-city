@@ -119,7 +119,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   const wings = Array.from({ length: 6 }, () => { const m = craft(0x7bedb7); m.visible = false; group.add(m); return m; });
   const hullModels = new Map([
     ['prospector', [0xffbd70, [1.65, .95, 1.05]]], ['raptor', [0x51d9f6, [1.14, .7, 1.35]]], ['vanguard', [0xb2a3ff, [1.9, 1.25, 1.5]]],
-    ['talon', [0x5fd3ff, [1.05, .8, 1.15]]], ['mender', [0xd59bff, [1.4, 1.05, 1.2]]], ['warden', [0xffc35a, [2.05, 1.2, 1.6]]],
+    ['talon', [0x5fd3ff, [.6, .46, .66]]], ['mender', [0xd59bff, [.74, .56, .66]]], ['warden', [0xffc35a, [1.02, .62, .84]]],
   ].map(([id, [color, scale]]) => {
     const m = craft(color); m.scale.set(...scale); m.visible = false; group.add(m); return [id, m];
   }));

@@ -3,9 +3,11 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits}=require('./wallet-city-expansion');
+const {collectBurns}=require('./wallet-city-burns');
+const {isPoolDeposit,summarizeActors}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
-const SCOPE_REVISION=3;
+const SCOPE_REVISION=4;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -88,12 +90,14 @@ function deltas(nodes,who,[issuer,currency]) {
  return [x,y];
 }
 function discoverPool(rows,pool,asset,cutoff,close){
- const trades=new Map(),liquidity=new Map(),seen=new Set(),swaps=[];
+ const trades=new Map(),liquidity=new Map(),seen=new Set(),swaps=[],deposits=[];
  for(const row of rows){
   const t=row?.tx_json||row?.tx,m=row?.meta,h=(row?.hash||t?.hash||'').toUpperCase(),who=t?.Account;
   if(row?.validated!==true||m?.TransactionResult!=='tesSUCCESS'||!SHA.test(h)||seen.has(h)||t.date<cutoff||t.date>close||
      !Number.isSafeInteger(t.date)||!isValidClassicAddress(who)||who===pool||who===asset[0]||!Array.isArray(m.AffectedNodes))continue;
   seen.add(h);
+  const position={ledger:row.ledger_index??t.ledger_index,index:m.TransactionIndex};
+  if(isPoolDeposit(t,m,pool,asset))deposits.push({...position,wallet:who,hash:h});
   if(['AMMDeposit','AMMWithdraw'].includes(t.TransactionType)){
    const touched=m.AffectedNodes.some(x=>{const n=x.ModifiedNode||x.CreatedNode||x.DeletedNode;return n?.LedgerEntryType==='AMM'&&(n.FinalFields||n.NewFields)?.Account===pool;});
    if(touched)liquidity.set(who,(liquidity.get(who)||0)+1);
@@ -108,12 +112,12 @@ function discoverPool(rows,pool,asset,cutoff,close){
   // Only attribute clean two-sided fills. Mixed order-book/path trades are omitted.
   const pd=flowDelta(m,pool,asset),wd=flowDelta(m,who,asset);
   if(px+ax===0n&&pd!==0n&&pd+wd===0n&&Math.sign(Number(ax))!==Math.sign(Number(wd))){
-   swaps.push({side:wd>0n?'Buy':'Sell',wallet:who,token:textUnits(wd),xrp:dropsText(a),hash:h,at:iso(t.date),drops:a});
+   swaps.push({side:wd>0n?'Buy':'Sell',wallet:who,token:textUnits(wd),xrp:dropsText(a),hash:h,at:iso(t.date),drops:a,fee:BigInt(t.Fee),...position});
   }
  }
  const major=side=>swaps.filter(s=>s.side===side).sort((a,b)=>a.drops===b.drops?a.hash.localeCompare(b.hash):a.drops>b.drops?-1:1)
-  .slice(0,4).map(({drops,...s})=>s);
- return {trades,liquidity,major_swaps:[...major('Buy'),...major('Sell')]};
+  .slice(0,4).map(({drops,fee,ledger,index,...s})=>s);
+ return {trades,liquidity,major_swaps:[...major('Buy'),...major('Sell')],actor_categories:summarizeActors(swaps,deposits)};
 }
 const dropsText=q=>String(q/1000000n)+(q%1000000n?'.'+String(q%1000000n).padStart(6,'0').replace(/0+$/,''):'');
 function toEdge(m,e){
@@ -145,6 +149,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(point.time<cutoff)lo=next;else hi=next;
  }
  const first=hi, baseEdges=seed.edges.filter(e=>!Object.hasOwn(ASSETS,e.market));
+ const quoteResults=new Map();
  const markets=Object.fromEntries(Object.entries(seed.markets).map(([k,v])=>[k,{...v}]));
  // Reuse paginated wallet queries across districts in the same turn to avoid rate/CPU spikes.
  const pending=new Map();
@@ -200,7 +205,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   // without passing old turnover metrics off as fresh data.
   const previousMarketActors=prior.leaders.filter(x=>isValidClassicAddress(x.key)&&(x.watched_market_actor===true||positive(x.turnover_xrp)||(Number.isInteger(x.lp_events)&&x.lp_events>0))).slice(0,8).map(x=>x.key);
   const poolRows=pool?await wallet(pool):{rows:[],complete:false,ok:false};
-  const {trades,liquidity,major_swaps}=discoverPool(poolRows.rows,pool,asset,cutoff,tip.time);
+  const {trades,liquidity,major_swaps,actor_categories}=discoverPool(poolRows.rows,pool,asset,cutoff,tip.time);
   const active=[...trades.keys()].sort((a,b)=>trades.get(a)===trades.get(b)?a.localeCompare(b):trades.get(a)>trades.get(b)?-1:1).slice(0,8);
   const lp=[...liquidity.keys()].sort((a,b)=>liquidity.get(b)-liquidity.get(a)||a.localeCompare(b)).slice(0,4);
   const liquid=[...new Set([...active,...lp,...previousMarketActors])].slice(0,8);
@@ -215,8 +220,8 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   markets[name]={movement_only:true,issuer:asset[0],currency:asset[1],pool,observed_holders:map.size,holders_complete:holdersComplete,
     pool_history_complete:poolRows.complete,wallets_scanned:focus.length,wallet_histories_complete:scanned.filter(s=>s.complete).length,observed_transfers:events.size,first_ledger:first,last_ledger:tip.index,
     leaders:focus.map(key=>({key,label:short(key),balance:map.get(key)??(holdersComplete?'0':undefined),role:key===asset[0]?'Issuer':'Wallet',watched_market_actor:liquid.includes(key),turnover_xrp:trades.has(key)?dropsText(trades.get(key)):undefined,lp_events:liquidity.get(key)}))};
-  if(poolRows.ok)Object.assign(markets[name],{major_swaps,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:poolRows.complete}});
-  else if(prior.swap_scope&&Array.isArray(prior.major_swaps))Object.assign(markets[name],{major_swaps:prior.major_swaps,swap_scope:prior.swap_scope});
+  if(poolRows.ok)Object.assign(markets[name],{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:poolRows.complete}});
+  else if(prior.swap_scope&&Array.isArray(prior.major_swaps))Object.assign(markets[name],{major_swaps:prior.major_swaps,actor_categories:prior.actor_categories,swap_scope:prior.swap_scope});
   for(const e of sampleEvents(events))baseEdges.push(toEdge(name,e));
  }
  const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment});
@@ -231,19 +236,26 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
  for(const [name,asset] of Object.entries(MARKET_ASSETS)){
   if(Object.hasOwn(ASSETS,name)||!Object.hasOwn(markets,name))continue;
   const old=seed.markets[name],m=markets[name];
-  if(old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,swap_scope:old.swap_scope});
+  if(old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,actor_categories:old.actor_categories,swap_scope:old.swap_scope});
   try{
    const [issuer,currency]=asset;
    const p=await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer,currency},ledger_index:tip.index});
    if(p.validated!==true||p.ledger_index!==tip.index||!isValidClassicAddress(p.amm?.account))continue;
+   quoteResults.set(name,p);
    const pool=p.amm.account,h=await wallet(pool);
    if(!h.ok)continue;
-   const {major_swaps}=discoverPool(h.rows,pool,asset,cutoff,tip.time);
-   Object.assign(m,{major_swaps,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:h.complete}});
+   const {major_swaps,actor_categories}=discoverPool(h.rows,pool,asset,cutoff,tip.time);
+   Object.assign(m,{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,complete:h.complete}});
   }catch{/* Keep the older trade coverage if the pool endpoint fails. */}
  }
+ for(const [name,data] of Object.entries(markets))if(seed.markets[name]?.burn_scope) data.burn_scope=seed.markets[name].burn_scope;
+ for(const [name,burn_scope] of await collectBurns({tip,get,first,markets,assets:MARKET_ASSETS,quoteResults}))markets[name].burn_scope=burn_scope;
  // Prioritize the map over the optional trade feed if approaching the private snapshot limit.
  const estimate=()=>Buffer.byteLength(JSON.stringify({markets,edges:baseEdges}));
+ for(const m of Object.values(markets).reverse()){
+  if(estimate()<MAX-4096)break;
+  delete m.actor_categories;delete m.burn_scope;
+ }
  for(const m of Object.values(markets).reverse()){
   if(estimate()<MAX-4096)break;
   delete m.major_swaps;delete m.swap_scope;

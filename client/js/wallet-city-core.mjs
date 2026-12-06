@@ -148,11 +148,18 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
     else if(role==='issuer')w.role=role;
     return w;
   };
+  const leadersFor=market=>{
+    const m=report.markets[market],rows=(m?.leaders||[]).slice(0,26);
+    for(const r of (m?.burn_scope?.burners||[]).slice(0,4)){
+      if(rows.length<26&&!rows.some(l=>l.key===r.wallet))rows.push({key:r.wallet});
+    }
+    return rows;
+  };
   const edgesBy=new Map();
   for(const e of report?.edges||[]){if(!edgesBy.has(e?.market))edgesBy.set(e?.market,[]);edgesBy.get(e?.market).push(e);}
   // Membership first (all markets), so a shared wallet is marked shared even under a token filter.
   for(const [market,data] of entries){
-    for(const r of (data?.leaders||[]).slice(0,26)){
+    for(const r of leadersFor(market)){
       const w=wallet(r?.key,r?.label,r?.role==='Issuer'?'issuer':undefined);if(!w)continue;
       w.markets.add(market);w.weight=Math.max(w.weight,Math.abs(Number(r.net??r.turnover_xrp??0))||0);
       w.assets[market]={balance:amountString(r.balance),turnover:amountString(r.turnover_xrp),lpEvents:Number.isInteger(r.lp_events)?r.lp_events:0,net:Number.isFinite(Number(r.net))?Number(r.net):null};
@@ -185,13 +192,18 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
     }
     // Never on a road or a landmark: an unplaceable wallet is listed, not drawn.
     if(!spot)return null;
-    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h,shared:w.markets.size>1,role:w.role};
+    const scope=report.markets[market]?.burn_scope,burn=scope?.burners?.find(row=>row.wallet===w.key);
+    const burnXrp=Number(burn?.amount)*Number(scope?.quote?.xrp_per_token);
+    // Use the same XRP thresholds in every district. A verified burn with no price
+    // still gets an ember; an unpriced or tiny burn never gets an inflated halo.
+    const burnTier=Number(burn?.amount)>0?(Number.isFinite(burnXrp)&&burnXrp>=100?3:Number.isFinite(burnXrp)&&burnXrp>=10?2:1):0;
+    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h,burnTier,shared:w.markets.size>1,role:w.role};
     placed.push(s);sites.set(id,s);return s;
   };
   const groups=new Map();
   for(const [market] of entries){
     if(!shown.has(market))continue;
-    for(const r of (report.markets[market]?.leaders||[]).slice(0,26)){const w=wallets.get(r?.key);if(w)siteFor(w,market);}
+    for(const r of leadersFor(market)){const w=wallets.get(r?.key);if(w)siteFor(w,market);}
     for(const e of (edgesBy.get(market)||[]).slice(0,60)){
       const a=wallets.get(e?.source),b=wallets.get(e?.destination);if(!a||!b||a===b)continue;
       const sa=siteFor(a,market),sb=siteFor(b,market);if(!sa||!sb)continue;

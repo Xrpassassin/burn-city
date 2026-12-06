@@ -89,3 +89,11 @@ test('one high exchange rock serves both directions across districts; tracing st
   assert.ok(!traceWallet(g,W(1)).routes.has(outbound[0].id));
   assert.ok(traceWallet(g,x).routes.has(outbound[0].id));
 });
+test('verified burn records place wallets at their existing token district with distinct crown tiers',async()=>{
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const r=syntheticReport();r.markets.BURN.burn_scope={quote:{xrp_per_token:'1'},burners:[{wallet:W(8),amount:'100'},{wallet:W(1),amount:'40'},{wallet:W(2),amount:'1'}]};
+ const g=cityGraph(r,{anchors:cityAnchors(),focus:'BURN'});
+ const tier=k=>g.sites.find(s=>s.key===k&&s.market==='BURN')?.burnTier;
+ assert.equal(tier(W(8)),3);assert.equal(tier(W(1)),2);assert.equal(tier(W(2)),1);
+ assert.ok(g.districts.find(s=>s.market==='BURN').anchored);
+});

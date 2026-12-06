@@ -23,7 +23,7 @@ export const BODIES = Object.freeze([
   { id: 'moon', name: 'Moon', kind: 'moon', x: 5200, y: 2600, z: -9800, radius: 1100, prompt: 900, margin: 80,
     action: 'scan', label: 'Scan the Moon', info: 'Moon · no landing site yet' },
   { id: 'belt', name: 'Asteroid belt', kind: 'belt', x: 2600, y: 700, z: -4600, radius: 1500, width: 360, prompt: 450,
-    action: 'scan', label: 'Scan the asteroid belt', info: 'Asteroid belt · mining is not open yet' }
+    action: 'scan', label: 'Scan the asteroid belt', info: 'Asteroid belt · use the Orbital Frontier navigator to find mapped ore deposits' }
 ].map(Object.freeze));
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -99,7 +99,7 @@ export function advanceSpaceFlight(f, delta, controls = {}, t = 0) {
   let pitch = clamp(f.pitch + tilt * 1.1 * dt, -1.35, 1.35);
   const roll = blend(f.roll, clamp(turn * .55 + (controls.roll || 0) * .8, -1, 1), 5, dt);
   const throttle = clamp(controls.throttle ?? 0, 0, 1);
-  const targetSpeed = controls.brake ? 0 : controls.boost ? SPACE_SPEED.boost : throttle * SPACE_SPEED.cruise;
+  const targetSpeed = controls.brake ? 0 : controls.boost ? SPACE_SPEED.boost * clamp(controls.boostScale ?? 1, .8, 1.6) : throttle * SPACE_SPEED.cruise;
   const speed = blend(f.speed, targetSpeed, controls.brake ? 4.5 : controls.boost ? 1.4 : 1.8, dt);
   const pull = boundsPull(f);
   if (pull > 0) {

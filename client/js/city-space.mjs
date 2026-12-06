@@ -23,6 +23,7 @@ const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
 // Open space above the atmosphere (client/js/space-roam.mjs, loaded only once a pilot boards CB1). ?roam=0 keeps the old City-sky ceiling.
 const roamEnabled = Q.get('roam') !== '0';
+const frontierEnabled = Q.get('spacegame') !== '0';
 // Enterable zero-g ISS interior (client/js/iss-interior.mjs, loaded only on the first "Enter ISS"). ?iss=0 hides "Enter ISS".
 const issInteriorEnabled = Q.get('iss') !== '0';
 const issLink = Q.has('iss') && Q.get('iss') !== '0';   // ?iss (any other value) is the old "launch straight to the ISS" link
@@ -320,7 +321,7 @@ function init() {
   };
   function leaveSpace() {
     if (!roam?.active) return;
-    roam.exit(); pilot.setWaypoints(cityWaypoints);
+    frontier?.exit(); frontierSeated = false; roam.exit(); pilot.setWaypoints(cityWaypoints);
     // hand back to the City high over the airport, then the usual return glide lands on the pad
     ship.position.set(PAD.x + 320, ENTRY_ALTITUDE - 60, PAD.z + 320);
     camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
@@ -396,11 +397,15 @@ function init() {
   }
 
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
-  let roam = null, roamLoading = null, roamReady = false;
+  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false;
   function wantRoam() {
     if (!roamEnabled || roamLoading) return roamLoading;
     roamLoading = import('./space-roam.mjs').then(m => {
       roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
+      if (frontierEnabled) import('../space/pilot-game.mjs').then(game => {
+        frontier = game.createPilotGame({ root: roam.root, scene: S, camera: C, layer: SPACE_LAYER, walkPorts: Q.get('stationwalk') !== '0' });
+        SP.frontier = () => frontier.stats();
+      }).catch(e => { SP.frontierError = String(e?.message || e); console.warn('orbital frontier', e); });
       return roam.ready;
     }).then(() => { roamReady = true; }).catch(e => { SP.error = 'roam: ' + String(e && e.stack || e).slice(0, 240); console.warn('space roam', e); });
     return roamLoading;
@@ -433,7 +438,11 @@ function init() {
   }
   function stepSpace(dt) {
     const t = Date.now() / 1000;
-    fs.space = advanceSpaceFlight(fs.space, dt, pilot.read(), t);
+    frontier?.enter();
+    const seated = !!(frontier?.docked||frontier?.drilling);
+    if (frontierSeated !== seated) { frontierSeated = seated; pilot.show(!seated); }
+    const input = pilot.read();
+    fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t);
     const f = fs.space, w = toWorld(f);
     ship.position.set(w.x, w.y, w.z);
     const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
@@ -444,7 +453,8 @@ function init() {
     const near = spaceDestinations(f, t)[0];
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
     pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
-    status('CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
+    frontier?.frame(dt, f);
+    status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
   }
   const PLANET_SPACE = BODIES.find(b => b.id === 'memes-planet');
   function stepSpaceLand(dt) {
@@ -469,14 +479,16 @@ function init() {
     if (fs.stage !== 'space') return;
     const now = nearestPrompt(fs.space, Date.now() / 1000);
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
-    if (p.action === 'dock') { fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
-    else if (p.action === 'land' && planetEnabled) { fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
+    if (frontier?.docked || frontier?.drilling) return;
+    if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
+    else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
   function wantedPrompt() {
     if (!fs || !roam) return null;
     if (fs.stage === 'pilot' && roamEnabled && !fs.autoClimb && !fs.entering)
       return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
     if (fs.stage === 'space') {
+      if (frontier?.docked || frontier?.drilling) return null;
       const p = nearestPrompt(fs.space, Date.now() / 1000);
       return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
     }
@@ -635,9 +647,9 @@ function init() {
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
       if (roam) {
-        if (roam.active && !fs) roam.exit();
+        if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
         roam.setPrompt(wantedPrompt());
-        if (!insideIss()) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (!insideIss() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
       }
       updateIssChip();
       if ((lodTimer -= dt) <= 0) {
@@ -646,7 +658,7 @@ function init() {
         if (lvl === 'lod') loadIss('lod'); if (lvl === 'near' || (fs && ['ascent', 'dock', 'docked'].includes(fs.stage))) loadIss('near');
         SP._ship = sl;
       }
-      showShip(SP._ship || 'none');
+      showShip(fs?.stage === 'space' && frontier?.customHull ? 'none' : SP._ship || 'none');
     } catch (e) { if (!SP.error) { SP.error = String(e && e.stack || e).slice(0, 300); console.warn('city space', e); } }
   });
   (window.__interactors = window.__interactors || []).push(p => {

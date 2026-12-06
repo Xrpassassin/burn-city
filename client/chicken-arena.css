@@ -1,0 +1,23 @@
+.chicken-arena-card {
+  box-sizing: border-box; position: fixed; inset: auto 0 max(8px, env(safe-area-inset-bottom)) 0;
+  width: min(calc(100vw - 16px), 460px); max-height: calc(100dvh - 16px); margin: 0 auto;
+  overflow: auto; padding: 12px 14px; border: 1px solid #996e49; border-radius: 13px;
+  background: #19121a; color: #fff0d7; font-family: system-ui, sans-serif;
+  text-align: left; box-shadow: 0 8px 26px #05030bba; color-scheme: dark;
+}
+.chicken-arena-card::backdrop { background: transparent; }
+.chicken-arena-card header, .chicken-arena-card .actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chicken-arena-card h2 { font: 700 1.45rem Georgia,serif; margin: 0 0 6px; }
+.chicken-arena-card small { font-size: .67rem; color: #e2c29e; }
+.chicken-arena-card .matchup { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.chicken-arena-card [data-side] { min-width: 0; padding: 6px 8px; border: 1px solid var(--team); background: #281d25; border-radius: 7px; }
+.chicken-arena-card [data-side=red] { --team: #f68b74; }
+.chicken-arena-card [data-side=blue] { --team: #73c9da; }
+.chicken-arena-card [data-side] > * { display: block; }
+.chicken-arena-card [data-side] > span { font-size: .73rem; color: var(--team); }
+.chicken-arena-card progress { width: 100%; height: 9px; margin-top: 3px; accent-color: var(--team); }
+.chicken-arena-card .call { min-height: 1.2em; margin: 8px 0; font-size: .85rem; }
+.chicken-arena-card button { font: inherit; cursor: pointer; min-height: 44px; padding: 5px 8px; color: #fff3df; border: 1px solid #b4875d; background: #3d2a33; border-radius: 7px; }
+.chicken-arena-card button:disabled { opacity: .48; cursor: default; }
+.chicken-arena-card .actions button { flex: 1; }
+.chicken-arena-card .close { min-width: 44px; font-size: 1.2rem; }

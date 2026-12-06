@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'client/blacktide/**'
+      - 'client/js/pirate-party-barge*.mjs'
+      - 'client/js/chicken-arena*.mjs'
+      - 'client/assets/chicken-arena/**'
+      - 'client/chicken-arena.css'
+      - 'server/chicken-arena-*.js'
       - 'client/js/walking-input*.mjs'
       - 'client/js/walking-pad*.mjs'
       - 'package.json'
@@ -15,6 +20,11 @@ on:
       - feat/blacktide-npc-cannon-combat
     paths:
       - 'client/blacktide/**'
+      - 'client/js/pirate-party-barge*.mjs'
+      - 'client/js/chicken-arena*.mjs'
+      - 'client/assets/chicken-arena/**'
+      - 'client/chicken-arena.css'
+      - 'server/chicken-arena-*.js'
       - 'client/js/walking-input*.mjs'
       - 'client/js/walking-pad*.mjs'
       - 'package.json'
@@ -29,3 +39,5 @@ jobs:
         with:
           node-version: 22
       - run: npm run test:blacktide
+      - run: node client/js/pirate-party-barge-layout.test.mjs
+      - run: node --test client/js/chicken-arena-core.test.mjs server/chicken-arena-settlement.test.js

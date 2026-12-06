@@ -61,8 +61,8 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     glow:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     link:new THREE.LineDashedMaterial({color:SHARED,dashSize:2,gapSize:1.4,transparent:true,opacity:.95,depthWrite:false}),
   };
-  const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),rock:new THREE.DodecahedronGeometry(1,0),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
-  let report=null,meshes=null,graph=null,curves=[],selection=null,trace=null,colliderAdds=[],focus='All markets';
+  const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),ember:new THREE.OctahedronGeometry(1,0),halo:new THREE.TorusGeometry(1,.07,5,16).rotateX(Math.PI/2),rock:new THREE.DodecahedronGeometry(1,0),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
+  let report=null,meshes=null,graph=null,curves=[],selection=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets';
   const hidden=[];let active=true;
   const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),v2=new THREE.Vector3(),sc=new THREE.Vector3(),col=new THREE.Color(),Z=new THREE.Vector3(0,0,1);
   function hideAmm(){
@@ -105,6 +105,21 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     const rock=new THREE.InstancedMesh(geos.rock,mats.rock,Math.max(1,rocks.length));rock.name='wallet-exchange-rocks';rock.count=rocks.length;
     rocks.forEach((s,i)=>{m4.compose(v.set(s.x,s.h,s.z),q.setFromAxisAngle(Z,.46),sc.set(s.size*.85,s.size*.56,s.size));rock.setMatrixAt(i,m4);rock.setColorAt(i,col.setHex(ROLE.service));});
     body.count=crown.count=buildings.length;
+    const embers=buildings.filter(s=>s.burnTier>0),halos=embers.filter(s=>s.burnTier>=2);
+    const ember=new THREE.InstancedMesh(geos.ember,mats.crown,Math.max(1,embers.length));
+    const halo=new THREE.InstancedMesh(geos.halo,mats.crown,Math.max(1,halos.reduce((n,s)=>n+(s.burnTier===3?2:1),0)));
+    ember.name='Prometheus Crowns';halo.name='Prometheus Crown fire rings';ember.count=embers.length;
+    embers.forEach((s,i)=>{
+      m4.compose(v.set(s.x,s.h+.8+s.burnTier*.3,s.z),q.identity(),sc.set(.35+s.burnTier*.16,.6+s.burnTier*.53,.35+s.burnTier*.16));
+      ember.setMatrixAt(i,m4);ember.setColorAt(i,col.setHex(s.burnTier===3?0xffe091:0xff862f));
+    });
+    let haloCount=0;
+    for(const s of halos)for(let level=0;level<s.burnTier-1;level++){
+      const radius=s.size*(.59+level*.14);
+      m4.compose(v.set(s.x,s.h+1.14+level*.86,s.z),q.identity(),sc.set(radius,radius,radius));
+      halo.setMatrixAt(haloCount,m4);halo.setColorAt(haloCount++,col.setHex(level?0xffc66d:0xff6631));
+    }
+    halo.count=haloCount;
     const sharedSites=sites.filter(s=>s.shared),shared=new THREE.InstancedMesh(geos.shared,mats.shared,Math.max(1,sharedSites.length));
     const seg=new THREE.InstancedMesh(geos.seg,mats.seg,(nr+routes.filter(r=>r.kind==='activation').length)*SEG),arrow=new THREE.InstancedMesh(geos.arrow,mats.arrow,nr*2),glow=new THREE.InstancedMesh(geos.glow,mats.glow,nr);
     const pick=new THREE.InstancedMesh(geos.pick,mats.glow,nr*SEG);pick.visible=false;   // fat, never drawn: easy taps on thin routes
@@ -118,16 +133,16 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     sharedSites.forEach((s,i)=>{m4.compose(v.set(s.x,s.h+1.8,s.z),q.identity(),sc.set(.8,1.1,.8));shared.setMatrixAt(i,m4);shared.setColorAt(i,col.setHex(SHARED));});
     shared.count=sharedSites.length;
     curves=routes.map((r,i)=>arc(siteById.get(r.fromSite),siteById.get(r.toSite),i));
-    meshes={body,crown,rock,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
+    meshes={body,crown,rock,ember,halo,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
     meshes.link.frustumCulled=false;
-    for(const m of [body,crown,rock,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
+    for(const m of [body,crown,rock,ember,halo,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
     seg.renderOrder=0;glow.renderOrder=1;
     paintRoutes();
-    group.add(body,crown,rock,shared,seg,arrow,glow,pick,meshes.link);
+    group.add(body,crown,rock,ember,halo,shared,seg,arrow,glow,pick,meshes.link);
     return graph;
   }
   function routeColor(r){
-    const lit=!trace||trace.routes.has(r.id),sel=selection===r.id;
+    const lit=spotlight?(spotlight.has(r.from)||spotlight.has(r.to)):!trace||trace.routes.has(r.id),sel=selection===r.id;
     col.setHex(ROUTE_KINDS[r.kind].color);
     if(sel)col.lerp(new THREE.Color(0xffffff),.45);else if(!lit)col.multiplyScalar(.16);
     return col;
@@ -174,13 +189,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     if(!meshes)return;
     const {body,link}=meshes,key=selection&&!selection.startsWith('route:')?selection:null,pts=[];
     graph.sites.filter(s=>s.role!=='service').forEach((s,i)=>{
-      const on=!trace||trace.wallets.has(s.key);
+      const on=spotlight?spotlight.has(s.key):!trace||trace.wallets.has(s.key);
       col.setHex(ROLE[s.role]||ROLE.wallet).multiplyScalar(s.key===key?1.35:on?.85:.3);body.setColorAt(i,col);
     });
     if(body.instanceColor)body.instanceColor.needsUpdate=true;
     const {rock}=meshes;
     graph.sites.filter(s=>s.role==='service').forEach((s,i)=>{
-      const on=!trace||trace.wallets.has(s.key);
+      const on=spotlight?spotlight.has(s.key):!trace||trace.wallets.has(s.key);
       rock.setColorAt(i,col.setHex(ROLE.service).multiplyScalar(s.key===key?1.55:on?.83:.24));
     });
     if(rock.instanceColor)rock.instanceColor.needsUpdate=true;
@@ -268,9 +283,10 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     async open(data,initialFocus){
       report=data;build(initialFocus);hideAmm();await warm();if(active)S.add(group);return graph;
     },
-    setFocus(f,data=report){report=data;selection=null;trace=null;build(f);return graph;},
+    setFocus(f,data=report){report=data;selection=null;trace=null;spotlight=null;build(f);return graph;},
     select(id){selection=id||null;paintRoutes();},
-    trace(key){trace=key?traceWallet(graph,key):null;paintRoutes();return trace;},
+    spotlight(keys){spotlight=keys?.length?new Set(keys):null;trace=null;paintRoutes();},
+    trace(key){spotlight=null;trace=key?traceWallet(graph,key):null;paintRoutes();return trace;},
     get graph(){return graph;},get focus(){return focus;},get traceSet(){return trace;},
     site(key){return graph?.sites.find(s=>s.key===key)||null;},
     curve(routeId){const i=graph?.routes.findIndex(r=>r.id===routeId);return i>=0?curves[i]:null;},

@@ -4,6 +4,8 @@ const path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {isValidClassicAddress}=require('xrpl');
 const {MARKET_ASSETS:CATALOG,rpc,safeTip,HOSTS,enabled}=require('./wallet-city-refresh');
+const {asUnits}=require('./wallet-city-expansion');
+const DAY=86400000;
 const PAGE=40, INTERVAL=6*3600000, MAX_PAGES=100, EPOCH=946684800;
 const decimal=/^\d{1,96}(?:\.\d{1,96})?(?:e[+-]?\d{1,3})?$/i;
 const validBalance=v=>typeof v==='string'&&decimal.test(v)&&+v>0&&Number.isFinite(+v);
@@ -60,22 +62,36 @@ async function publish(file,value){
  try{await fs.writeFile(temporary,JSON.stringify(value),{mode:0o600,flag:'wx'});await fs.rename(temporary,file);}
  finally{await fs.unlink(temporary).catch(()=>{});}
 }
-function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console}){
- const snapshots=new Map();
+function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console,history=true}){
+ const snapshots=new Map(),older=new Map();
  const active=()=>enabled(env)&&env.WALLET_CITY_HOLDERS!=='0';
  let stopped=false,timer,ongoing;
- const file=name=>path.join(dir,'private','holders',name+'.json');
+ const file=(name,archive=false)=>path.join(dir,'private','holders',...(archive?['history']:[]),name+'.json');
  function read(params){
-  const market=params.get('market'),rawPage=params.get('page')??'0',q=params.get('q')??'';
-  if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q))return [400,{error:'invalid_holder_query'}];
+  const market=params.get('market'),rawPage=params.get('page')??'0',q=params.get('q')??'',view=params.get('view')??'all';
+  if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q)||!['all','diamond'].includes(view))return [400,{error:'invalid_holder_query'}];
   const v=snapshots.get(market);
   if(!active()||!v)return [503,{error:'holder_snapshot_unavailable'}];
   // A page from a newer snapshot can shift rows; tell the client to begin again.
   const pin=params.get('ledger');
   if(pin!==null&&pin!==String(v.ledger))return [409,{error:'holder_snapshot_changed'}];
   const offset=Number(rawPage)*PAGE;
-  const matches=q?v.rows.filter(r=>r.address.toLowerCase().includes(q.toLowerCase())):v.rows;
-  return [200,{market,issuer:v.issuer,currency:v.currency,ledger:v.ledger,hash:v.hash,as_of:v.as_of,total:v.rows.length,matches:matches.length,
+  let rows=v.rows,baselineMeta={};
+  if(view==='diamond'){
+   const b=older.get(market);
+   const age=b?(Date.parse(v.as_of)-Date.parse(b.as_of))/DAY:0;
+   if(age<30||age>45)return [503,{error:'holder_history_unavailable'}];
+   const archivePin=params.get('baseline');
+   if(archivePin!==null&&archivePin!==String(b.ledger))return [409,{error:'holder_snapshot_changed'}];
+   const prev=new Map(b.rows.map(r=>[r.address,r.balance]));
+   rows=rows.flatMap(r=>{
+    const previous=prev.get(r.address),a=asUnits(r.balance),b=previous&&asUnits(previous);
+    return a&&b&&a*10n>=b*9n?[{...r,previous}]:[];
+   });
+   baselineMeta={baseline_ledger:b.ledger,baseline_as_of:b.as_of,days:Math.floor(age)};
+  }
+  const matches=q?rows.filter(r=>r.address.toLowerCase().includes(q.toLowerCase())):rows;
+  return [200,{market,issuer:v.issuer,currency:v.currency,ledger:v.ledger,hash:v.hash,as_of:v.as_of,total:rows.length,matches:matches.length,...baselineMeta,
    page:Number(rawPage),next:offset+PAGE<matches.length,rows:matches.slice(offset,offset+PAGE)}];
  }
  async function run(){
@@ -85,7 +101,7 @@ function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console}){
    const saved=await load(file(name),catalog[name]);if(saved&&!stopped)snapshots.set(name,saved);
   }
   const due=names.filter(n=>Date.now()-Date.parse(snapshots.get(n)?.as_of||0)>INTERVAL*.9||!snapshots.has(n));
-  if(!due.length||stopped)return;
+  if(stopped)return;
   const deadline=AbortSignal.timeout(360000);
   let tip;
   for(const host of HOSTS){try{tip=safeTip(await query('ledger',{ledger_index:'validated'},host,deadline));break;}catch{}}
@@ -105,6 +121,40 @@ function createHolders({env,dir,catalog=CATALOG,query=rpc,logger=console}){
    }
    if(saved)logger.info('[wallet-city] holder index '+name+' at ledger '+tip.index+' ('+snapshots.get(name).rows.length+')');
    else logger.warn('[wallet-city] holder index not updated for '+name+'; keeping last complete snapshot');
+  }
+  if(!history||stopped||!active())return;
+  for(const name of names){
+   if(older.has(name))continue;
+   const saved=await load(file(name,true),catalog[name]);if(saved&&!stopped)older.set(name,saved);
+  }
+  const oldDue=names.filter(n=>snapshots.has(n)&&(!older.has(n)||
+   (Date.parse(snapshots.get(n).as_of)-Date.parse(older.get(n).as_of))/DAY>37));
+  if(!oldDue.length)return;
+  const ancientDeadline=AbortSignal.timeout(270000);
+  let baseline;
+  for(const gap of [675000,775000,575000]){
+   if(stopped||ancientDeadline.aborted||tip.index<=gap)break;
+   for(const host of HOSTS){
+    try{
+     const past=safeTip(await query('ledger',{ledger_index:tip.index-gap},host,ancientDeadline));
+     const age=(tip.time-past.time)/86400;
+     if(past.index===tip.index-gap&&age>=30&&age<=37){baseline=past;break;}
+    }catch{}
+   }
+   if(baseline)break;
+  }
+  if(!baseline)return;
+  for(const name of oldDue){
+   if(stopped||ancientDeadline.aborted||!active())break;
+   const asset=catalog[name];
+   for(const host of HOSTS){
+    try{
+     const next=await scanHolders(asset,baseline,host,AbortSignal.any([ancientDeadline,AbortSignal.timeout(22000)]),{query});
+     if(stopped||!active()||next.ledger<=(older.get(name)?.ledger||0))break;
+     const value={issuer:asset[0],currency:asset[1],...next};
+     await publish(file(name,true),value);older.set(name,value);break;
+    }catch{}
+   }
   }
  }
  function refresh(){

@@ -29,7 +29,7 @@ test('published holder directory pages and searches locally, pins pagination and
  const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B};
  const query=async(m,p)=>m==='ledger'?{validated:true,ledger_index:tip.index,ledger:{close_time:tip.time,ledger_hash:hash}}:
   p.marker?reply(Array.from({length:7},(_,i)=>line(wallet(i+51),'-'+(i+51)))):reply(Array.from({length:50},(_,i)=>line(wallet(i+1),'-'+(i+1))),{marker:'next'});
- const opts={env,dir,catalog:{BURN:CATALOG.BURN},logger:{info(){},warn(){}}};
+ const opts={env,dir,history:false,catalog:{BURN:CATALOG.BURN},logger:{info(){},warn(){}}};
  const index=createHolders({...opts,query});
  const ask=(o={},instance=index)=>instance.read(new URLSearchParams({market:'BURN',...o}));
  assert.deepEqual(ask(),[503,{error:'holder_snapshot_unavailable'}]);
@@ -42,4 +42,20 @@ test('published holder directory pages and searches locally, pins pagination and
  index.stop();
  const offline=createHolders({...opts,query:async()=>{throw Error('RPC down');}});
  await offline.refresh();assert.equal(ask({},offline)[1].total,57);offline.stop();
+});
+test('Diamond Hands requires a complete 30+ day checkpoint and keeps only balances with at least 90% retained',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wc-diamond-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B};
+ const old={index:tip.index-675000,hash:'8'.repeat(64),time:tip.time-31*86400};
+ const query=async(m,p)=>{
+  if(m==='ledger'){const v=p.ledger_index==='validated'?tip:old;return {validated:true,ledger_index:v.index,ledger:{close_time:v.time,ledger_hash:v.hash}};}
+  if(p.ledger_hash===old.hash)return reply([line(A,'-100'),line(B,'-100'),line(wallet(5),'-2')],{ledger_index:old.index,ledger_hash:old.hash});
+  return reply([line(A,'-90'),line(B,'-89.9999'),line(wallet(2),'-250')]);
+ };
+ const index=createHolders({env,dir,catalog:{BURN:CATALOG.BURN},query,logger:{warn(){},info(){}}});t.after(()=>index.stop());
+ const req=(o={})=>index.read(new URLSearchParams({market:'BURN',view:'diamond',...o}));
+ await index.refresh();
+ const [status,data]=req();assert.equal(status,200);assert.equal(data.days,31);
+ assert.deepEqual(data.rows.map(r=>[r.address,r.balance,r.previous]),[[A,'90','100']]);
+ assert.equal(req({baseline:old.index+1})[0],409);
 });

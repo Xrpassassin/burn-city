@@ -98,7 +98,7 @@ Ember._sdk = fakeSdk; Jet._sdk = fakeSdk;
   fs.mkdirSync(path.join(root, 'server')); fs.mkdirSync(path.join(root, 'client', 'arena'), { recursive: true }); fs.mkdirSync(path.join(root, 'clientX'));
   fs.writeFileSync(path.join(root, 'client', 'index.html'), '<!doctype html>'); fs.writeFileSync(path.join(root, 'client', 'arena', 'index.html'), 'x');
   fs.writeFileSync(path.join(root, 'clientX', 'secret.txt'), 'secret');
-  const serveStatic = vm.runInNewContext(src.slice(a, b) + '\nserveStatic;', { path, fs, URL, decodeURIComponent, __dirname: path.join(root, 'server'), Eco: { serve: () => false } });
+  const serveStatic = vm.runInNewContext(src.slice(a, b) + '\nserveStatic;', { path, fs, URL, decodeURIComponent, __dirname: path.join(root, 'server'), Eco: { serve: () => false }, StaticZ: require('../server/static-compress') });
   const get = (p, method = 'GET') => { const res = new PassThrough(); res.writeHead = (code, h) => { res.code = code; res.h = h; }; const handled = serveStatic({ method, headers: {} }, res, new URL('http://x' + p)); return { handled, code: res.code, h: res.h || {} }; };
   for (const p of ['/', '/index.html', '/arena', '/arena/']) {
     const r = get(p); assert.equal(r.handled, true, p);

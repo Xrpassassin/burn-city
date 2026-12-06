@@ -23,8 +23,11 @@ export const PATCHES = [
     replace: "if (it.kind === 'exit') { if (HOST && HOST.exit) { inp.f = inp.r = 0; HOST.exit(); return; } if (Tut.canClimb(G.save)) climbOut(); else G.leave(); return; }" },
   { file: 'undercroft/game.js', find: "G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', '');",
     replace: "G.leave = () => { if (HOST && HOST.leave) { persist(); HOST.leave(); return; } persist(); UI.banner('Climbing the stair', '');" },
-  { file: 'undercroft/game.js', find: "if (inp.keys) { const k = inp.keys; if (!touch) { inp.f = (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0); inp.r = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0); } }",
-    replace: "if (inp.keys) { const k = inp.keys; if (!touch) { inp.f = (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0); inp.r = (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0); } } if (HOST && HOST.input) HOST.input(inp, cam, dt);" },
+  { file: 'undercroft/game.js', find: " BF.drive(inp, cam, dt);",
+    replace: " BF.drive(inp, cam, dt); if (HOST && HOST.input) HOST.input(inp, cam, dt);" },
+  // the shell drives its own gamepad (shell/gamepad.js through HOST.input): the live game's lazy pad loader stays off
+  { file: 'undercroft/browser-fit.mjs', find: "const PAD = Q.get('gamepad') !== '0';",
+    replace: "const PAD = false;   // standalone: shell/gamepad.js drives the pad" },
   { file: 'undercroft/game.js', find: "if (TEST) Object.assign(G, { MM, R,",
     replace: "if (HOST) Object.assign(G, { host: HOST, getComposer: () => composer, climbOut, useWaystone, onLevel, toggleMute: G.toggleMute });\nif (TEST || HOST) Object.assign(G, { MM, R," },
   // enemies slide around town buildings instead of walking through them (footprints from vale-mmo.mjs)

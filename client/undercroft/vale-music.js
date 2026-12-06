@@ -28,10 +28,14 @@ export function createValeMusic({ audio, makeAudio = () => new Audio() } = {}) {
     bus = A.AC.createGain(); bus.gain.value = 1; bus.connect(A.music || A.master);
     unlock = () => { if (A.AC.state === 'suspended') A.AC.resume().catch(() => { }); for (const k in tracks) if (tracks[k].on && tracks[k].el.paused) tracks[k].el.play().catch(() => { }); };
     for (const ev of ['pointerdown', 'touchend', 'keydown']) addEventListener(ev, unlock, true);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', vis);
     // the City's music player (same page only, e.g. a future embed) hands over to the vale and gets it back on leave
     const cm = globalThis.__cityMusic; cityWas = !!(cm && cm.playing && cm.playing()); if (cityWas && cm.fadeOut) cm.fadeOut(1800);
     return true;
   }
+  // tab hidden / phone locked: pause the streams (sfx.js suspends the context); back: replay the tracks that were on
+  // (an element once played inside a gesture may play again without one, so iOS resumes here or on the next touch)
+  function vis() { if (document.hidden) { for (const k in tracks) if (!tracks[k].el.paused) tracks[k].el.pause(); } else if (unlock) unlock(); }
   function track(k) {
     if (tracks[k]) return tracks[k];
     const el = makeAudio(); el.preload = 'auto'; el.loop = true; el.crossOrigin = 'anonymous'; try { el.setAttribute('playsinline', ''); } catch (e) { } el.src = MUSIC_SRC[k];
@@ -64,6 +68,7 @@ export function createValeMusic({ audio, makeAudio = () => new Audio() } = {}) {
     for (const k in tracks) { const tr = tracks[k]; try { tr.el.pause(); tr.el.removeAttribute('src'); tr.el.load(); } catch (e) { } try { tr.node && tr.node.disconnect(); tr.g.disconnect(); } catch (e) { } }
     tracks = {}; cur = want = null; if (bus) { try { bus.disconnect(); } catch (e) { } } bus = null;
     if (unlock) { for (const ev of ['pointerdown', 'touchend', 'keydown']) removeEventListener(ev, unlock, true); unlock = null; }
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', vis);
     const cm = globalThis.__cityMusic; if (cityWas && cm && cm.fadeIn) cm.fadeIn(2000); cityWas = false;
   };
   M.state = () => ({ enabled: M.enabled, cur, want, ...Object.fromEntries(Object.entries(tracks).map(([k, t]) => [k, { on: t.on, paused: t.el.paused, src: String(t.el.src).split('/').pop(), g: +t.g.gain.value.toFixed(2), time: +(t.el.currentTime || 0).toFixed(1) }])) });

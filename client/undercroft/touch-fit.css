@@ -1,0 +1,61 @@
+/* Touch fit for the Ruin / Dawnmere RPG on phones (portrait + landscape, 320–664 px).
+   Loaded after style.css (and after the runtime <style> blocks win only on equal specificity, so every rule here is
+   scoped under `html body.touch`). Goals: every tap target ≥ 44 px (Apple HIG), no two controls overlapping, controls
+   inside the safe area (notch / home indicator), panel close buttons always reachable. Desktop (no body.touch) is
+   untouched. Kill switch: ?touchfit=0 removes this sheet (game.js). Audit: /workspace/work/vb/layout.mjs. */
+
+/* ---- combat cluster (bottom right). Rectangles never overlap (the audit checks boxes, not circles):
+   Attack 64 in the corner, Block to its left, Spell above it, Dodge on the diagonal, the two hotbar abilities in a
+   column left of Block. Total ~172 x 120 px, clear of the 96 px joystick even at 320 px wide. */
+html body.touch #combat{width:172px;height:120px}
+html body.touch #combat #bAtk{right:0;bottom:0;width:64px;height:64px;font-size:26px}
+html body.touch #combat #bBlk{right:72px;bottom:0;width:48px;height:48px;font-size:20px}
+html body.touch #combat #bSpell{right:0;bottom:72px;width:48px;height:48px;font-size:20px}
+html body.touch #combat #bSpell .chev{width:18px;height:18px;line-height:18px;font-size:9px;top:-4px;right:-4px}
+html body.touch #combat #bDod{right:76px;bottom:76px;width:44px;height:44px;font-size:17px;opacity:.7;border-width:1.5px}
+html body.touch #combat .tb.ab{width:44px;height:44px;font-size:18px}
+html body.touch #combat #abT_cleave{right:128px;bottom:0}
+html body.touch #combat #abT_rally{right:128px;bottom:52px}
+/* spell picker opens as a row above the cluster instead of a column beside it (it used to cover the abilities) */
+html body.touch #spellPick{right:calc(12px + var(--safe-r));bottom:calc(148px + var(--safe-b));flex-direction:row;gap:10px;padding:6px 8px 16px}
+html body.touch #spellPick .tb{width:48px;height:48px}
+
+/* ---- quick bar (swap / potions) under the vitals card */
+html body.touch #qbar{gap:8px}
+html body.touch #qbar .tb{width:44px;height:44px;font-size:17px}
+html body.touch #qbar .tb small{font-size:9px;line-height:13px}
+
+/* ---- menu button and the things that sit under it */
+html body.touch #bMenu{width:44px;height:44px;font-size:19px}
+html body.touch #wpn{top:calc(60px + var(--safe-t))}
+/* the quest tracker header is the tap to fold it: a 44 px row whose extra height is invisible padding */
+html body.touch #qtrack .qh{min-height:44px;display:flex;align-items:center;justify-content:flex-end;margin:-14px 0 -12px;box-sizing:border-box}
+html body.touch #qtrack{top:calc(84px + var(--safe-t,0px))}
+
+/* ---- overlay panels: safe area on every side, 44 px buttons, close always reachable */
+html body.touch .ov{padding-left:calc(10px + var(--safe-l));padding-right:calc(10px + var(--safe-r))}
+html body.touch #ovs .btn,html body.touch #ovs .tabs button{min-height:44px;min-width:44px;box-sizing:border-box}
+html body.touch #ovs .tabs button{padding:8px 11px}
+html body.touch #ovs .tk{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;box-sizing:border-box}
+html body.touch #ovs .x{min-width:44px;min-height:44px;box-sizing:border-box}
+html body.touch .dlg .dt button{min-height:44px}
+html body.touch .dlg .dbox{padding-left:calc(16px + var(--safe-l));padding-right:calc(16px + var(--safe-r))}
+/* notice panels (vendors, waystones, loot notes) scroll; their Done / Close row sticks to the bottom of the panel */
+html body.touch #ovs .panel:has(#nOk){padding-bottom:0}
+html body.touch #ovs .panel:has(#nOk)>p:last-child{position:sticky;bottom:0;margin:10px -22px 0 !important;padding:8px 22px calc(10px + var(--safe-b));background:linear-gradient(#e9d7ac00,#e9d7acf2 30%);z-index:2}
+html body.touch #ovs .panel:has(#nOk) #nOk{min-width:96px}
+
+/* ---- short landscape phones: thinner letterbox and a taller dialogue box so the topics fit */
+@media (max-height:440px){
+  html body.touch .dlg .lb.t{height:4vh}html body.touch .dlg .lb.b{height:3vh}
+  html body.touch .dlg .dbox{max-height:80vh;margin-bottom:calc(3vh + var(--safe-b));padding-top:8px;padding-bottom:8px}
+  html body.touch .dlg .dl{font-size:15px;margin:4px 0 6px}
+  html body.touch .dlg .dt{gap:4px}
+  html body.touch .dlg .dt button{padding:6px 12px;font-size:14px}
+  html body.touch .ov .panel{max-height:calc(100vh - 16px - var(--safe-t) - var(--safe-b))}
+  /* the tappable "Talk / Open" prompt sat across the hotbar abilities at mid height: put it at the bottom, between the
+     joystick and the combat cluster, where the thumbs already are */
+  html body.touch #prompt{top:auto;bottom:calc(12px + var(--safe-b));min-height:44px;box-sizing:border-box;font-size:13.5px;padding:5px 10px 5px 6px;width:max-content;max-width:calc(100vw - 2 * (192px + max(var(--safe-l), var(--safe-r))))}
+}
+/* very narrow phones (iPhone SE 1st gen, 320 px): the quest tracker narrows so it clears the vitals card */
+@media (max-width:340px){html body.touch #qtrack{width:min(40vw,150px)}}

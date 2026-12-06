@@ -1,0 +1,75 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createRefresh,buildSnapshot,payment,enabled}=require('../server/wallet-city-refresh');
+const A='rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',B='rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv';
+const H='A'.repeat(64);
+const names={
+ BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
+ IMM:['rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP','IMM'],
+ XRPyro:['rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va','58525079726F0000000000000000000000000000'],
+ FUSE:['rwVxHQwjSsETPdXPzqCzMgipUqZxH2mNXt','4655534500000000000000000000000000000000']
+};
+const seed={markets:Object.fromEntries(Object.entries(names).map(([k,[issuer,currency]])=>[k,{issuer,currency,movement_only:true,leaders:[]}])),edges:[{market:'CHICKEN',kind:'Activation'}],ledger_index:100999};
+seed.markets.CHICKEN={leaders:[{key:B,label:'historical private entry'}]};
+const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B};
+function fixture(delivered,add={}){
+ return {validated:true,hash:H,tx_json:{TransactionType:'Payment',Account:A,Destination:B,date:400000,...add},
+  meta:{TransactionResult:'tesSUCCESS',delivered_amount:delivered,AffectedNodes:[]}};
+}
+test('only the canonical app with exactly two validated accounts runs the refresh',()=>{
+ assert.equal(enabled(env),true);
+ for(const change of [{FLY_APP_NAME:'pirate'},{FLY_APP_NAME:''},{WALLET_CITY_AUTO_REFRESH:'0'},
+  {WALLET_CITY_ALLOWED_ACCOUNTS:A},{WALLET_CITY_ALLOWED_ACCOUNTS:A+','+A},{WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B+',invalid'}]){
+  assert.equal(enabled({...env,...change}),false);
+ }
+});
+test('validated delivered amounts are exact and unsupported paths do not become direct movement',()=>{
+ assert.equal(payment(fixture('500001',{Amount:'900000'}),names.BURN).amount,'0.500001');
+ const issued={issuer:names.BURN[0],currency:names.BURN[1],value:'0.001234567890123'};
+ assert.equal(payment(fixture(issued),names.BURN).amount,issued.value);
+ assert.equal(payment(fixture(issued),names.IMM),null);
+ assert.equal(payment(fixture('500000',{Paths:[[{currency:'USD'}]]}),names.BURN),null);
+ assert.equal(payment({...fixture('500000'),validated:false},names.BURN),null);
+ const automatic=fixture('1000000');automatic.meta.AffectedNodes=[{CreatedNode:{LedgerEntryType:'AccountRoot',NewFields:{Account:B}}}];
+ assert.equal(payment(automatic,names.BURN).kind,'Activation');
+});
+function rpcForFixture({failHistory=false}={}){
+ const index=101000,t=400000;
+ return async(method,p)=>{
+  if(method==='ledger'){const n=p.ledger_index==='validated'?index:p.ledger_index;return {validated:true,ledger_index:n,ledger:{close_time:t-(index-n)*4,ledger_hash:H}};}
+  if(method==='account_lines'){const token=Object.values(names).find(x=>x[0]===p.account);return {validated:true,ledger_index:index,lines:[{account:A,currency:token[1],balance:'-23'}]};}
+  if(method==='account_tx'&&!failHistory)return {ledger_index_min:p.ledger_index_min,ledger_index_max:p.ledger_index_max,transactions:p.account===A?[fixture('1230000'),fixture('1230000')]:[]};
+  throw Error('fixture service unavailable');
+ };
+}
+test('refresh uses one validated ledger range, deduplicates receipts, and keeps the other markets',async()=>{
+ const fresh=await buildSnapshot(seed,{query:rpcForFixture()});
+ assert.equal(fresh.ledger_index,101000);
+ assert.deepEqual(fresh.markets.CHICKEN,seed.markets.CHICKEN);
+ assert.ok(fresh.edges.some(e=>e.market==='CHICKEN'));
+ assert.equal(fresh.edges.filter(e=>e.market==='IMM').length,1);
+ assert.equal(fresh.markets.BURN.wallet_histories_complete,2);
+ assert.equal(fresh.markets.FUSE.leaders[0].balance,'23');
+ await assert.rejects(buildSnapshot(seed,{query:rpcForFixture({failHistory:true})}),/coverage/);
+});
+test('non-overlapping scheduler persists last good report privately across restarts and failures',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bc-wc-refresh-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let delay,requests=0,logs=[];
+ const validNow=Date.parse('2000-01-07T00:00:00Z');
+ const snapshot=await buildSnapshot(seed,{query:rpcForFixture()});
+ const options={env,dir,getSeed:()=>seed,setTimer:(cb,d)=>{delay=d;return {unref(){}};},
+ clearTimer:()=>{},now:()=>validNow,logger:{warn:s=>logs.push(s),info:s=>logs.push(s)}};
+ const live=createRefresh({...options,run:async()=>{requests++;return snapshot;}});
+ assert.equal(delay,12000);
+ const a=live.refresh(),b=live.refresh();assert.equal(a,b);
+ assert.equal(await a,true);assert.equal(requests,1);assert.equal(live.read(seed).ledger_index,101000);
+ const file=path.join(dir,'private','wallet-city-refresh.json');
+ assert.equal(fs.statSync(file).mode&0o777,0o600);live.stop();
+ const offline=createRefresh({...options,run:async()=>{throw Error('private fixture marker');}});
+ assert.equal(offline.read(seed).ledger_index,101000);assert.equal(await offline.refresh(),false);
+ assert.equal(offline.read(seed).ledger_index,101000);
+ assert.ok(logs.every(x=>!x.includes('private fixture marker')));
+ offline.stop();
+});

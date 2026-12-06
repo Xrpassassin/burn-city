@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, addCargo, fitItem, getShipStats } from './pilot-market.mjs';
+import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, fitItem, getShipStats } from './pilot-market.mjs';
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
   pilotProgress, wingContribution, releasePilot } from './pilot-crew.mjs';
 import { SITES, distance, inActionRange, assistFlight, hostilePosition, repairDamage } from './pilot-sortie.mjs';
+import { drillAligned, startDrill, stepDrill, settleDrill, stowableOre } from './pilot-drill-core.mjs';
+import { createDrillHud } from './pilot-drill.mjs';
 import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
 
@@ -102,7 +104,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     if (lastWing !== wing) { lastWing = wing; combatHelp = miningHelp = null; }
     return mode === 'mining' ? (miningHelp ||= wingContribution(wing, mode)) : (combatHelp ||= wingContribution(wing, mode));
   };
-  let task = null, timer = 0, notice = 'Select a destination or let the flight assist fly the approach.', elapsed = 0, updateIn = 0, lastMenuFocus = null;
+  let task = null, drill = null, drillSeed = 0, notice = 'Select a destination or let the flight assist fly the approach.', elapsed = 0, updateIn = 0, lastMenuFocus = null;
   const remaining = Object.fromEntries(SITES.filter(s => s.kind === 'ore').map(s => [s.id, { units: s.units, back: 0 }]));
   const enemies = Object.fromEntries(SITES.filter(s => s.kind === 'hostile').map(s => [s.id, { hull: s.hull, back: 0 }]));
   const store = () => { try { localStorage.setItem(SAVE, JSON.stringify({ market, wing })); } catch {} };
@@ -154,6 +156,20 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const b = button(id, () => { tab = id; showPort(); }); b.dataset.tab = id; tabs.append(b);
   }
   panel.append(header, tabs, list); hud.append(brief, blip, controls, panel);
+  const drillHud = createDrillHud(() => finishDrill());
+  function finishDrill() {
+    if(!drill)return;
+    const state=drill, field=remaining[aim.id], out=settleDrill(state,market);
+    drill=null;task=null;field.units=Math.max(0,field.units-out.spent);
+    if(!field.units)field.back=elapsed+55;
+    if(out.ore||out.core){
+      market=out.market;stats=getShipStats(market);wing=awardWingXp(wing,out.ore*8+(out.core?10:0),'mining');store();
+    }
+    notice=state.status==='fracture'?'The rock fractured. Loose ore from this attempt was lost.'
+      :out.ore||out.core ? `${out.ore} ore stowed${out.core?' + intact core':''}.${state.core&&!out.core?' No room for the core.':''}`
+        :'Drill retracted. No ore recovered.';
+    controls.hidden=false; brief.hidden=false; drillHud.close();refresh();
+  }
   const physical = walkPorts && scene ? createStationWalk({scene,camera,onAction:useStationTerminal}) : null;
   function useStationTerminal(id) {
     if (!station || !physical?.active) return;
@@ -261,11 +277,15 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     return hostilePosition(aim, elapsed, f, task === 'fight');
   }
   function act() {
-    if (!active || !f || station) return;
-    if (task) { task = null; timer = 0; notice = 'Action cancelled.'; refresh(); return; }
+    if (!active || !f || station || drill) return;
+    if (task) { task = null; notice = 'Action cancelled.'; refresh(); return; }
     if (aim.kind === 'ore' && stats.mining <= 0) { notice = 'Fit a mining laser at a station first.'; refresh(); return; }
     if (!inActionRange(f, aim, current()) || brake && aim.kind !== 'hostile' && f.speed > 18) return;
-    auto = false; brake = true; timer = 0;
+    if (aim.kind==='ore') {
+      if(f.speed>21||!drillAligned(f,aim))return;
+      if (!stowableOre(market,aim.item)) { notice='The hold is full. Sell cargo at a station.';refresh();return; }
+    }
+    auto = false; brake = true;
     if (aim.kind === 'station') {
       station = aim; shield = stats.shield; hull = stats.hull;
       notice = ''; tab = 'Exchange'; lastMenuFocus = engage; controls.hidden = true; controls.inert = true;
@@ -276,7 +296,10 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         tabs.hidden = false; undock.textContent = 'Undock'; panel.hidden = false; showPort(); undock.focus();
       }
     } else if (aim.kind === 'ore' && remaining[aim.id].units > 0) {
-      task = 'mine'; notice = 'Mining beam linked. Keep position.';
+      drill=startDrill(aim.item,remaining[aim.id].units,stats.mining,effects('mining').mining,(++drillSeed*1.67+aim.x*.02)%143);
+      if (!drill) return;
+      task='mine'; controls.hidden=true;brief.hidden=true;blip.hidden=true;
+      notice='';drillHud.open(aim.name);drillHud.render(drill,0);
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
       task = 'fight'; notice = 'Weapons hot. Point your nose at the target for full damage. Thrust to evade.';
     }
@@ -286,8 +309,11 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const r = f ? distance(f, current()) : null;
     const site = aim.kind === 'ore' ? remaining[aim.id] : enemies[aim.id];
     const locked = aim.kind === 'ore' ? site.units <= 0 : aim.kind === 'hostile' && site.hull <= 0;
-    const can = !!f && inActionRange(f, aim, current()) && (!brake || aim.kind === 'hostile' || f.speed <= 18);
-    const text = task ? 'Cease action' : locked ? 'Recovering' : !can ? 'Approach' : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Mine ore', hostile: 'Engage pirate' })[aim.kind];
+    const within=!!f&&inActionRange(f,aim,current());
+    const facingOre=aim.kind!=='ore'||!!f&&f.speed<=21&&drillAligned(f,aim);
+    const can=within&&facingOre&&(!brake||aim.kind==='hostile'||f.speed<=18);
+    const text=task ? 'Cease action' : locked ? 'Recovering' : !can ? (within&&!facingOre?'Slow & face the rock':'Approach')
+      : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: 'Engage pirate' })[aim.kind];
     if (engage.textContent !== text) engage.textContent = text;
     engage.disabled = !task && (!can || locked);
     order.hidden = !wing.pilots.length; order.value = wing.order;
@@ -301,20 +327,20 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   }
   return {
     enter() { if (active) return; active = true; group.visible = true; hud.hidden = false; brake = false; refresh(); },
-    exit() { if (!active) return; active = false; throttle = null; closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
+    exit() { if (!active) return; active = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
     get walkingPort() { return !!physical?.active; },
+    get drilling() { return !!drill; },
     get customHull() { return active && market.ship !== 'cb1'; },
     get flightLabel() { return active ? ITEMS[market.ship].name + ' · Orbital Frontier' : null; },
     controls(input, flight) {
       if (!active) return input;
-      if (station) return { brake: true };
+      if (station || drill) return { brake: true };
       const thrustChanged = throttle != null && Math.abs(input.throttle - throttle) > .02;
       throttle = input.throttle;
       if (Math.abs(input.x || 0) > .15 || Math.abs(input.y || 0) > .15 || input.boost || thrustChanged) {
         auto = false;
         if (input.boost || thrustChanged || task !== 'fight') brake = false;
-        if (task === 'mine' && (input.boost || thrustChanged)) { task = null; timer = 0; notice = 'Mining beam disconnected.'; }
       }
       if (input.brake) { auto = false; brake = true; }
       if (auto) {
@@ -328,18 +354,13 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       if (!active) return;
       dt = Math.max(0, Math.min(.075, dt)); elapsed += dt; f = flight;
       if (physical?.active) { physical.frame(dt); return; }
-      if (task && !inActionRange(f, aim, current())) { task = null; timer = 0; notice = 'Lost lock. Move closer.'; }
-      let hit = false, mining = false;
-      if (task === 'mine') {
-        const field = remaining[aim.id], help = effects('mining');
-        mining = true; timer += dt * stats.mining * (1 + help.mining);
-        if (timer >= aim.seconds) {
-          timer -= aim.seconds;
-          if (setMarket(addCargo(market, aim.item, 1))) {
-            field.units--; wing = awardWingXp(wing, 8, 'mining'); store(); notice = 'Ore aboard. Sell it at a station.';
-            if (field.units <= 0) { field.back = elapsed + 55; task = null; notice = 'Deposit depleted.'; }
-          } else { task = null; notice = 'Cargo hold full. Sell some cargo first.'; }
-        }
+      if (task==='fight' && !inActionRange(f,aim,current())) { task=null;notice='Lost lock. Move closer.'; }
+      let hit=false,mining=false;
+      if (drill) {
+        mining=true;
+        if(!document.hidden)drill=stepDrill(drill,drillHud.input(),dt);
+        if(drill.status!=='cutting')finishDrill();
+        else drillHud.render(drill,Math.min(drill.loose,stowableOre(market,aim.item)));
       } else if (task === 'fight') {
         hit = true;
         const foe = enemies[aim.id], help = effects('combat');
@@ -405,7 +426,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         const p = local.project(camera);
         const e = view.z < -1 ? edgeMarker(p.x, p.y, false, { x: .74, y: .61 })
           : edgeMarker(view.x || 0, view.y || -.001, false, { x: .74, y: .61 });
-        blip.hidden = !!station;
+        blip.hidden = !!station||!!drill;
         blip.style.transform = `translate(${((e.x + 1) / 2 * innerWidth).toFixed(0)}px,${((1 - e.y) / 2 * innerHeight).toFixed(0)}px) translate(-50%,-50%)`;
         blip.style.color = '#' + palette[aim.kind].toString(16);
         const marker = (e.on ? '◈ ' : '◇ ') + aim.name;
@@ -413,6 +434,6 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       }
     },
     stats: () => ({ credits: market.credits, cargo: { ...market.cargo }, hull, shield, stations: SITES.length,
-      wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, interior: physical?.stats()||null, destination: aim.id, action: task, flying: active })
+      wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, drill:drill?{...drill}:null, interior: physical?.stats()||null, destination: aim.id, action: task, flying: active })
   };
 }

@@ -439,7 +439,7 @@ function init() {
   function stepSpace(dt) {
     const t = Date.now() / 1000;
     frontier?.enter();
-    const seated = !!frontier?.docked;
+    const seated = !!(frontier?.docked||frontier?.drilling);
     if (frontierSeated !== seated) { frontierSeated = seated; pilot.show(!seated); }
     const input = pilot.read();
     fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t);
@@ -479,7 +479,7 @@ function init() {
     if (fs.stage !== 'space') return;
     const now = nearestPrompt(fs.space, Date.now() / 1000);
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
-    if (frontier?.docked) return;
+    if (frontier?.docked || frontier?.drilling) return;
     if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
     else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
@@ -488,7 +488,7 @@ function init() {
     if (fs.stage === 'pilot' && roamEnabled && !fs.autoClimb && !fs.entering)
       return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
     if (fs.stage === 'space') {
-      if (frontier?.docked) return null;
+      if (frontier?.docked || frontier?.drilling) return null;
       const p = nearestPrompt(fs.space, Date.now() / 1000);
       return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
     }

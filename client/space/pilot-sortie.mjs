@@ -5,9 +5,9 @@ export const SITES = Object.freeze([
   site('cinder', 'station', 'Cinder Gate', 315, 385, -210, 180),
   site('helios', 'station', 'Helios Refinery', 2440, 850, -3580, 205),
   site('veil', 'station', 'Veil Outpost', -1960, 910, -3860, 205),
-  site('iron-belt', 'ore', 'Iron Drift', 1020, 415, -1150, 195, { item: 'iron', units: 7, seconds: 1.7 }),
-  site('cobalt-belt', 'ore', 'Cobalt Seam', 2000, 695, -3000, 200, { item: 'cobalt', units: 6, seconds: 2.1 }),
-  site('iridium-belt', 'ore', 'Iridium Pocket', -1450, 790, -3090, 200, { item: 'iridium', units: 4, seconds: 3 }),
+  site('iron-belt', 'ore', 'Iron Drift', 1020, 415, -1150, 195, { item: 'iron', units: 7 }),
+  site('cobalt-belt', 'ore', 'Cobalt Seam', 2000, 695, -3000, 200, { item: 'cobalt', units: 6 }),
+  site('iridium-belt', 'ore', 'Iridium Pocket', -1450, 790, -3090, 200, { item: 'iridium', units: 4 }),
   site('drifter', 'hostile', 'Cinder Drifter', 1690, 530, -2010, 345, { hull: 68, dps: 5, bounty: 135, xp: 40 }),
   site('raider', 'hostile', 'Veil Raider', -2180, 1140, -4730, 360, { hull: 146, dps: 12, bounty: 305, xp: 75 }),
   site('corsair', 'hostile', 'Belt Corsair', 3340, 1010, -4410, 365, { hull: 218, dps: 17, bounty: 450, xp: 110 }),
@@ -21,7 +21,12 @@ export const inActionRange = (flight, site, target = site) => !!flight && distan
 export function assistFlight(flight, site) {
   const c = flightCourse(flight, site);
   const turning = Math.abs(c.yaw) + Math.abs(c.pitch);
-  if (c.range <= site.range * .74) return { arrived: true, controls: { brake: true } };
+  if (c.range <= site.range * .74) {
+    if (site.kind === 'ore' && turning > .23) {
+      return { arrived: false, controls: { brake: true, x: clamp(c.yaw * 2.4, -1, 1), y: clamp(c.pitch * 2.6, -1, 1) } };
+    }
+    return { arrived: true, controls: { brake: true } };
+  }
   return { arrived: false, controls: {
     x: clamp(c.yaw * 2.4, -1, 1), y: clamp(c.pitch * 2.6, -1, 1),
     throttle: turning > .85 ? .08 : clamp((c.range - site.range * .69) / 660, .14, 1),

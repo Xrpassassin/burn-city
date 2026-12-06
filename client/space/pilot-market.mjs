@@ -6,6 +6,7 @@ export const ITEMS = makeCatalog([
   ['iron', 'Iron ore', 'Ore', 16, { volume: 1 }],
   ['cobalt', 'Cobalt ore', 'Ore', 32, { volume: 2 }],
   ['iridium', 'Iridium ore', 'Ore', 66, { volume: 3 }],
+  ['intact-core', 'Intact asteroid core', 'Ore', 185, { volume: 3, recoveredOnly: true }],
   ['silica', 'Silica concentrate', 'Ore', 12, { volume: 1 }],
   ['ice', 'Water ice', 'Ore', 20, { volume: 2 }],
   ['titanium', 'Titanium ore', 'Ore', 44, { volume: 2 }],
@@ -37,13 +38,13 @@ const station = (id, name, region, description, local, gear) => Object.freeze({
 });
 export const STATIONS = Object.freeze({
   cinder: station('cinder', 'Cinder Gate', 'Near Orbit', 'A well-supplied port close to home. Good prices on food and structural parts.',
-    { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, circuits: 108 },
+    { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, 'intact-core': 115, circuits: 108 },
     ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'cb1', 'prospector']),
   helios: station('helios', 'Helios Refinery', 'Foundry Belt', 'Ore is plentiful here. The refinery crew pays a premium for food, fuel and medical supplies.',
-    { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127 },
+    { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127, 'intact-core': 143 },
     ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'cb1', 'prospector']),
   veil: station('veil', 'Veil Outpost', 'Outer Reach', 'A remote patrol base that exports rare ore and avionics, and pays extra for supplies.',
-    { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129 },
+    { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129, 'intact-core': 106 },
     ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'cb1', 'raptor', 'vanguard']),
 });
 
@@ -93,7 +94,7 @@ export function getStationQuote(stationId, itemId) {
   if (!port || !item) return null;
   if (item.volume) {
     const buy = Math.max(2, Math.round(item.price * (port.local[item.id] ?? 100) / 100));
-    return { buy, sell: Math.max(1, Math.floor(buy * 0.8)) };
+    return { buy: item.recoveredOnly ? null : buy, sell: Math.max(1, Math.floor(buy * 0.8)) };
   }
   // Outlets don't all carry the same models, but buy surplus tech below every retail price.
   return { buy: port.gear.includes(item.id) ? item.price : null, sell: Math.floor(item.price * 0.48) };

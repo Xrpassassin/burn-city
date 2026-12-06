@@ -311,6 +311,8 @@
   "client/assets/space/iss-lod.gltf": "003546cace701a5427fb331c3ef91b20065c6f58570727d8642c1307fc556e42",
   "client/assets/space/iss.bin": "96369a41441b06f371320455caaaf0101dd8e2e1c8141532da8ef00b58264903",
   "client/assets/space/iss.gltf": "89d2b3e75c0fc28415a483556148153e54255ac156d41a061960e9d16e688594",
+  "client/assets/space/ships/ships-lo.glb": "dcfb2deeca7668225a064b364f3eee5f2e15699c79ff02bf7a0220d2b3ba4aba",
+  "client/assets/space/ships/ships.glb": "4b45aa8ae69844d621416eca864e623478911d736583710b7b1161eb7af74589",
   "client/assets/underground/models/brazier.glb": "7c8165e5b63c9e0943f7b518094928a93319ebe2a95981abc57db6eab7f6e3ec",
   "client/assets/underground/models/candle.glb": "308c3ddf97815f8db4722341e8f7b109fad1fcdb254c2508e3dcce5e349823e6",
   "client/assets/underground/models/crystal.glb": "b1a548165eeeb4a780ce41d7f9ce112f16be4c665f0ccc756a1e6cc380e249de",

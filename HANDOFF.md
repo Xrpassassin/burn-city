@@ -1534,7 +1534,7 @@ browser on the device (plain JS, no library, no server, no paid or online AI); l
 - Placement: `freeSpotTest` = City colliders (grid-hashed), `window.__onRoad`, tower pads (w×2.05+2), lake/island. A wallet with no
   free plot is listed, never drawn on a road. Buildings push colliders while open and splice them out on close.
 - app.js hooks (small): names on AMM objects (`AMM swirls`, `AMM swirl sparks`, `AMM pool ships`, `AMM pool ship lights`,
-  `AMM forever plaques`), `window.__tapHooks` loop at the top of the canvas pointerup (before NPC chat/ships), `pickShip` and
+  `AMM forever plaques`; the pool "LP locked" labels (`.lockLbl`) are hidden by CSS), `window.__tapHooks` loop at the top of the canvas pointerup (before NPC chat/ships), `pickShip` and
   `whaleToast` skip while ships are hidden. `city-private-layer.mjs` (the old separate-scene lease) is no longer used by Wallet City
   but left in place.
 - Perf: no lights, no shader text, all `MeshBasicMaterial` + one `MeshStandardMaterial` (lit-window `emissiveMap` canvas texture);

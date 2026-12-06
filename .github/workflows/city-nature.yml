@@ -4,6 +4,7 @@ on:
     paths:
       - client/js/city-nature-*
       - client/js/app.js
+      - client/js/city-wall-collision.test.mjs
       - .github/workflows/city-nature.yml
 jobs:
   test:
@@ -14,3 +15,4 @@ jobs:
         with:
           node-version: '22'
       - run: node client/js/city-nature-plan.test.mjs
+      - run: node client/js/city-wall-collision.test.mjs

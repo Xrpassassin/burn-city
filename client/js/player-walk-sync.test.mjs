@@ -105,7 +105,7 @@ const ph=readFileSync(new URL('./nft-avatar-placeholder.js',import.meta.url),'ut
 const dpa=readFileSync(new URL('./default-player-avatar.mjs',import.meta.url),'utf8');
 assert.equal((app.match(/poseWalker\(avatar,/g)||[]).length,1,'the local walker is posed only through poseMe');
 assert((app.match(/\bposeMe\(dt,/g)||[]).length>=3,'city, Estates island and home interiors all pose the local player');
-assert(/function poseMe[^]*?L\.nftCharacter&&L\.nftCharacter\.userData\.anim\)L\.nftCharacter\.userData\.anim\(t,amp>\.05,!!P\.climb,run,L\.groundSpeed,up,false,state,motion\)/.test(app),'NFT holders animate on every path with speed + airborne');
+assert(/function poseMe[^]*?L\.nftCharacter&&L\.nftCharacter\.userData\.anim\)L\.nftCharacter\.userData\.anim\(t,amp>\.05,false,run,L\.groundSpeed,up,false,state,motion\)/.test(app),'NFT holders animate on every path with speed + airborne');
 assert(/defaultAvatar\?\.update\([^;]*,\s*speed,\s*motion\)/.test(walker),'poseWalker forwards ground speed to the mixer');
 assert(/air \? 'Air'/.test(walker),'poseWalker plays Air while airborne');
 assert(!/locomotionTimeScale|timeScale = locomotion/.test(dpa),'no clamped timeScale: phase is driven by distance');

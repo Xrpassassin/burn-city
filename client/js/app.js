@@ -1487,15 +1487,15 @@ function tlOn(){return !!(window.__wildsTravelLocked&&window.__wildsTravelLocked
 function poseMe(dt,amp,run,air=false,state=null){const L=avatar.userData,t=performance.now()/1000,q=L.lastPos||(L.lastPos={x:P.pos.x,z:P.pos.z});
  const raw=dt>0?Math.hypot(P.pos.x-q.x,P.pos.z-q.z)/dt:0;q.x=P.pos.x;q.z=P.pos.z;
  const prev=L.groundSpeed||0;L.groundSpeed=raw>40?prev:prev+(raw-prev)*(1-Math.exp(-Math.max(0,dt)*12)); // ignore teleports
- L.airT=air?(L.airT||0)+dt:0;const up=air&&(L.airT>.12||P.vel.y>2),sp=P.climb?1.6:L.groundSpeed;   // climbing steps at a walk
+ L.airT=air?(L.airT||0)+dt:0;const up=air&&(L.airT>.12||P.vel.y>2),sp=L.groundSpeed;
  const motion={verticalSpeed:P.vel.y};
  poseWalker(avatar,P.walk,amp,t,run,sp,up,state,motion);
- if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,!!P.climb,run,L.groundSpeed,up,false,state,motion);}
+ if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,false,run,L.groundSpeed,up,false,state,motion);}
 function setMode(m){if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
  $('touch').classList.toggle('on',MOBILE&&(m==='explore'||m==='fly'));['tUp','tDown'].forEach(i=>$(i).style.display=m==='fly'?'':'none');['tJump','tRun','tUse'].forEach(i=>$(i).style.display=m==='explore'?'':'none');
  if(m!=='orbit'&&prev!==m){const d=C.getWorldDirection(new THREE.Vector3());yp.yaw=Math.atan2(-d.x,-d.z);yp.pitch=Math.asin(Math.max(-1,Math.min(1,d.y)))}
  if(m==='explore'){if(prev==='fly'){/* drop the walker right under the drone, same heading; over the lake -> nearest shore */const q=C.position,es=window.__estate;let x=q.x,z=q.z;if(es&&es.inCityIsland?.(x,z)){x=es.islandEntrance.x;z=es.islandEntrance.z;}else if(es&&es.inLake(x,z)){let dx=x-es.lakeC.x,dz=z-es.lakeC.z;if(Math.hypot(dx,dz)<1){dx=-es.dir.x;dz=-es.dir.z}const dl=Math.hypot(dx,dz);for(let k=0;k<400&&(es.inLake(x,z)||es.inCityIsland?.(x,z));k++){x+=dx/dl;z+=dz/dl}x+=dx/dl*2;z+=dz/dl*2}
-  x=Math.max(-900,Math.min(900,x));z=Math.max(-900,Math.min(900,z));{const g0=groundAt(x,z,q.y);P.pos.set(x,Math.max(g0,Math.min(q.y-2.5,g0+30)),z)}P.vel.set(0,0,0);P.onGround=false;P.climb=null;P.spawned=1;avatar.rotation.y=yp.yaw}
+  x=Math.max(-900,Math.min(900,x));z=Math.max(-900,Math.min(900,z));{const g0=groundAt(x,z,q.y);P.pos.set(x,Math.max(g0,Math.min(q.y-2.5,g0+30)),z)}P.vel.set(0,0,0);P.onGround=false;P.spawned=1;avatar.rotation.y=yp.yaw}
  else if(!P.spawned){P.pos.set(0,0,52);P.spawned=1;yp.yaw=0;yp.pitch=-.12}}
  if((m==='explore'||m==='fly')&&document.pointerLockElement){window.__lockSwap=1;document.exitPointerLock()}
  if(m==='orbit'){if(document.pointerLockElement)document.exitPointerLock();orbit.target.copy(C.position).add(C.getWorldDirection(new THREE.Vector3()).multiplyScalar(80));orbit.target.y=Math.max(5,orbit.target.y)}
@@ -1542,7 +1542,7 @@ window.__estateEnter=async(propertyId)=>{
  document.getElementById('info').style.display='none';
  window.__estateInteriorId=propertyId;
  for(const q of Object.values(window.__estateRooms))q.group.visible=q.id===propertyId;
- P.pos.copy(r.spawn); P.vel.set(0,0,0); P.onGround=true; P.climb=null; P.spawned=1;
+ P.pos.copy(r.spawn); P.vel.set(0,0,0); P.onGround=true; P.spawned=1;
  yp.yaw=r.yaw+Math.PI; yp.pitch=0; avatar.rotation.y=yp.yaw;
  // Persistent in-room orientation cue: show the exact residence ID and a clear exit prompt.
  let hud=document.getElementById('estateInteriorHud');
@@ -1553,7 +1553,7 @@ window.__estateEnter=async(propertyId)=>{
 };
 window.__estateExit=()=>{
  const id=window.__estateInteriorId,r=window.__estateRooms&&window.__estateRooms[id]; if(!r)return;
- P.pos.copy(r.exterior); P.pos.y=.5; P.vel.set(0,0,0); P.onGround=true; P.climb=null;
+ P.pos.copy(r.exterior); P.pos.y=.5; P.vel.set(0,0,0); P.onGround=true;
  r.group.visible=false; window.__estateInteriorId=null; window.__estateAccess=null; window.__estateTourMode=false;
  document.getElementById('estateInteriorHud')?.remove();
  yp.yaw=r.yaw; yp.pitch=0; avatar.rotation.y=yp.yaw;
@@ -1657,7 +1657,7 @@ function webStep(dt,mv){webBtn.style.display=mode==='explore'&&!(window.__boat&&
   if(WEB.a&&!held){webDrop();WEB.cd=.4;return false}
   if(!WEB.a&&rise&&WEB.cd<=0){const a=webAnchor();if(!a)return false;WEB.a=a;WEB.hand=WEB.hand?0:1;WEB.L=a.distanceTo(P.pos);const carry=WEB.mom.lengthSq()>.01;
    P.vel.x=carry?WEB.mom.x:(P.vel.x||mv.x);P.vel.z=carry?WEB.mom.z:(P.vel.z||mv.z);WEB.mom.set(0,0,0);
-   {const t=a.clone().sub(P.pos).normalize();P.vel.addScaledVector(t,16);P.vel.y=Math.max(P.vel.y,7)}P.onGround=false;P.climb=null}
+   {const t=a.clone().sub(P.pos).normalize();P.vel.addScaledVector(t,16);P.vel.y=Math.max(P.vel.y,7)}P.onGround=false}
   if(!WEB.a)return false;
   // pendulum: gravity + a little steering + slow reel-in, then the rope constraint removes outward velocity
   P.vel.y-=20*dt;P.vel.x+=mv.x*1.2*dt;P.vel.z+=mv.z*1.2*dt;WEB.L=Math.max(5,WEB.L-10*dt);
@@ -1667,7 +1667,7 @@ function webStep(dt,mv){webBtn.style.display=mode==='explore'&&!(window.__boat&&
   if(P.vel.x||P.vel.z)avatar.rotation.y=Math.atan2(-P.vel.x,-P.vel.z);return true}
 window.__web={WEB,webSet,webAnchor,railPts};
 function canMoonwalk(){
- return mode==='explore'&&P.onGround&&!P.climb&&!P.fp&&!WEB.a&&!JET.fly&&!JET.on&&!tlOn()&&
+ return mode==='explore'&&P.onGround&&!P.fp&&!WEB.a&&!JET.fly&&!JET.on&&!tlOn()&&
  !window.__estatesIslandLive?.active&&!window.__boat?.active&&!window.__skate?.active&&!window.__burnTowerOpen&&!window.__exploreLock?.()
  ? avatar.rotation.y : null;
 }
@@ -1714,30 +1714,23 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  }
  if(window.__estatesIslandLive&&window.__estatesIslandLive.tick(dt,f,s,run))return;
  if(window.__skate&&window.__skate.active){window.__skate.drive(dt,f,s);const dir=dirOf();if(P.fp){C.position.copy(P.pos).setY(P.pos.y+1.6);C.lookAt(C.position.clone().add(dir))}else{const want=P.pos.clone().setY(P.pos.y+2.2).addScaledVector(dir,-6.2);want.y=Math.max(want.y,P.pos.y+.8,.6);C.position.lerp(want,1-Math.pow(.0005,dt));C.lookAt(P.pos.clone().setY(P.pos.y+1.3).addScaledVector(dir,4))}P.near=null;$('prompt').style.display='none';me.set(P.pos,avatar.rotation.y,'idle',P.district);return}   // skateboarding rides on top of explore, like the boat
- if(window.__boat&&window.__boat.active){const st=window.__boat.drive(dt,f,s);P.pos.copy(st);P.vel.set(0,0,0);P.onGround=true;P.climb=null;avatar.position.copy(st);avatar.rotation.y=window.__boat.cur.h;avatar.visible=true;$('prompt').style.display='none';me.set(P.pos,avatar.rotation.y,'idle',P.district);return}
+ if(window.__boat&&window.__boat.active){const st=window.__boat.drive(dt,f,s);P.pos.copy(st);P.vel.set(0,0,0);P.onGround=true;avatar.position.copy(st);avatar.rotation.y=window.__boat.cur.h;avatar.visible=true;$('prompt').style.display='none';me.set(P.pos,avatar.rotation.y,'idle',P.district);return}
  const fw=new THREE.Vector3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw)),rt=new THREE.Vector3(-fw.z,0,fw.x);const mv=fw.multiplyScalar(f).add(rt.multiplyScalar(s));const ml=Math.min(1,mv.length());
  if(moonwalk.active&&(canMoonwalk()==null||ml>.05||keys.Space||tb.jump||keys.KeyE||tb.use))moonwalk.stop();
  if(moonwalk.active){mv.set(Math.sin(moonwalk.yaw),0,Math.cos(moonwalk.yaw)).multiplyScalar(moonwalk.speed);avatar.rotation.y=moonwalk.yaw}
  if(ml>.05){mv.normalize().multiplyScalar(sp*ml);avatar.rotation.y=turnToward(avatar.rotation.y,Math.atan2(-mv.x,-mv.z),dt)}
  if(!webStep(dt,mv)){ const ox=P.pos.x,oz=P.pos.z,hv=JET.fly?JET.v:mv;P.pos.x+=hv.x*dt;P.pos.z+=hv.z*dt;if(wet(P.pos.x,P.pos.z)){if(moonwalk.active)moonwalk.stop();if(!wet(P.pos.x,oz))P.pos.z=oz;else if(!wet(ox,P.pos.z))P.pos.x=ox;else if(!wet(ox,oz)){P.pos.x=ox;P.pos.z=oz}}if(jetStep(dt,mv)){}else if((keys.Space||tb.jump)&&P.onGround){P.vel.y=MOTION.jump;P.onGround=false}P.vel.y-=MOTION.gravity*dt;P.pos.y+=P.vel.y*dt;if(WEB.mom.lengthSq()>.01){const wx=P.pos.x,wz=P.pos.z;P.pos.x+=WEB.mom.x*dt;P.pos.z+=WEB.mom.z*dt;if(wet(P.pos.x,P.pos.z)){P.pos.x=wx;P.pos.z=wz;WEB.mom.set(0,0,0)}if(P.onGround)WEB.mom.multiplyScalar(Math.pow(.01,dt))}}
  const g=groundAt(P.pos.x,P.pos.z,P.pos.y);if(P.pos.y<=g){P.pos.y=g;P.vel.y=0;P.onGround=true}else P.onGround=P.pos.y-g<.05;
- const emX=P.pos.x,emZ=P.pos.z;collide(P.pos);if(moonwalk.active&&Math.hypot(P.pos.x-emX,P.pos.z-emZ)>.015)moonwalk.stop(); if(window.__estateInteriorGuard&&window.__estateInteriorGuard(P.pos,P.vel)){P.onGround=true;P.climb=null;}
- // climbing: push into a tower wall -> climb the face; jump/back off detaches; mantle at the roof edge
- {let cw=null;const fv=new THREE.Vector3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));if(f>.3&&!WEB.a)for(const c of colliders){if(!c.r||c.nc||P.pos.y>=c.h-.05)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<c.r+.6&&(dx*fv.x+dz*fv.z)/(d||1)>.3){cw=c;break}}
-  if(cw&&(keys.Space||tb.jump)&&P.climb){P.climb=null;P.vel.y=5;const dx=P.pos.x-cw.x,dz=P.pos.z-cw.z,d=Math.hypot(dx,dz)||1;P.pos.x+=dx/d*1.2;P.pos.z+=dz/d*1.2;cw=null}
-  if(cw){P.climb=cw;P.vel.y=0;P.onGround=false;P.pos.y+=(run?12:8.5)*dt;P.walk+=dt*20;
-   if(P.pos.y>=cw.h-.05){const dx=cw.x-P.pos.x,dz=cw.z-P.pos.z,d=Math.hypot(dx,dz)||1;P.pos.y=cw.h;P.pos.x+=dx/d*1.4;P.pos.z+=dz/d*1.4;P.climb=null;P.onGround=true}}
-  else P.climb=null}
- {const XL=window.__exploreLim||900;P.pos.x=Math.max(-XL,Math.min(XL,P.pos.x));P.pos.z=Math.max(-XL,Math.min(XL,P.pos.z))}if(window.__hwGuard&&window.__hwGuard(P.pos,P.vel)){P.onGround=true;P.climb=null}
- P.walk+=dt*ml*(run?MOTION.runCadence:MOTION.walkCadence);const L=avatar.userData;poseMe(dt,Math.min(1,ml)*(P.onGround?1:.25),run,!P.onGround&&!P.climb,WEB.a?'Swing':P.climb?'Climb':moonwalk.active?'Moonwalk':null);
- if(P.climb){const c2=Math.sin(P.walk*1.4);L.arms[0].rotation.x=-2.6+c2*.5;L.arms[1].rotation.x=-2.6-c2*.5;L.legs[0].rotation.x=.6+c2*.4;L.legs[1].rotation.x=.6-c2*.4}
- avatar.position.copy(P.pos);avatar.position.y+=(moonwalk.active||L.defaultAvatar?.ready?0:Math.abs(Math.sin(P.walk))*.06*ml)+(P.climb?Math.sin(P.walk*1.4)*.05:0);/* animated rigs carry their own pelvis bob */avatar.visible=!P.fp;webPose(dt);const dir=dirOf();
+ const emX=P.pos.x,emZ=P.pos.z;collide(P.pos);if(moonwalk.active&&Math.hypot(P.pos.x-emX,P.pos.z-emZ)>.015)moonwalk.stop(); if(window.__estateInteriorGuard&&window.__estateInteriorGuard(P.pos,P.vel)){P.onGround=true;}
+ {const XL=window.__exploreLim||900;P.pos.x=Math.max(-XL,Math.min(XL,P.pos.x));P.pos.z=Math.max(-XL,Math.min(XL,P.pos.z))}if(window.__hwGuard&&window.__hwGuard(P.pos,P.vel)){P.onGround=true}
+ P.walk+=dt*ml*(run?MOTION.runCadence:MOTION.walkCadence);const L=avatar.userData;poseMe(dt,Math.min(1,ml)*(P.onGround?1:.25),run,!P.onGround,WEB.a?'Swing':moonwalk.active?'Moonwalk':null);
+ avatar.position.copy(P.pos);avatar.position.y+=(moonwalk.active||L.defaultAvatar?.ready?0:Math.abs(Math.sin(P.walk))*.06*ml);/* animated rigs carry their own pelvis bob */avatar.visible=!P.fp;webPose(dt);const dir=dirOf();
  if(P.fp){C.position.copy(P.pos).setY(P.pos.y+1.7);C.lookAt(C.position.clone().add(dir))}
  else{const want=P.pos.clone().setY(P.pos.y+2.3).addScaledVector(dir,-exploreCamDistance);want.y=Math.max(want.y,P.pos.y+.6,.6);const estateCam=window.__estateCameraGuard&&window.__estateCameraGuard(want);C.position.lerp(estateCam||want,1-Math.pow(.0005,dt));C.lookAt(P.pos.clone().setY(P.pos.y+1.6).addScaledVector(dir,4))}
  let best=null,bd=1e9;E.nodes.forEach(n=>{const d=Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z);if(d<n.distR&&d<bd){bd=d;best=n}});const dn=best?best.name:'';
  if(dn!==P.district){P.district=dn;if(dn){const b=$('banner');b.innerHTML=`${dn} DISTRICT<small>${fmt(best.tvl)} XRP pool TVL · ${best.pools} pools${best.pro24h!=null?' · 24h '+pct(best.pro24h):''}</small>`;b.style.color='#'+best.col.getHexString();b.style.textShadow='0 0 14px #'+best.col.getHexString();b.style.opacity=1;clearTimeout(P.bt);P.bt=setTimeout(()=>b.style.opacity=0,2800)}}
  P.near=nearestInteract();$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
- me.set(P.pos,avatar.rotation.y,P.climb?'climb':ml>.05?(run?'run':'walk'):'idle',dn)}
+ me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
 function nearestInteract(){let best=null,bd=10;const p=P.pos;
  E.nodes.forEach(n=>{const d=Math.hypot(p.x-n.pos.x,p.z-n.pos.z)-n.w*1.2;if(d<bd){bd=d;best=n.name==='BURN'&&window.__openBurnTowerInterior?{label:'Enter PYRETHEUM',u:{node:n},tower:'burn'}:{label:'Inspect '+n.name+' tower',u:{node:n}}}});
  bridges.forEach(b=>{if(!b.group.visible)return;const d=Math.hypot(b.term.position.x-p.x,b.term.position.z-p.z);if(d<4&&d<bd+3){bd=d-3;best={label:`Pool terminal ${b.p.a}⇄${b.p.b}`,u:{pool:b.p}}}

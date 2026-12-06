@@ -3,6 +3,7 @@ const PROD = 'https://burn-city-game.fly.dev';
 function signedToken(){try{return localStorage.getItem('bcToken')||'';}catch{return '';}}
 export function installWalletCityEntry({menu, opener, closeMenu}) {
   const loc=window.location;
+  if(new URLSearchParams(loc.search).get('walletcity')==='0')return;   // kill switch: no menu entry, no access check
   // Never inherit ?citysrv= or any other user-chosen origin for this private report.
   const base=trustedServer(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(loc.hostname)?loc.origin:PROD,PROD,loc);
   let button,stop,current='',accessRequest=0,openRequest=0;

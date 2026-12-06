@@ -1,0 +1,76 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {syntheticReport,W,MARKER}=require('./wallet-city-synthetic.cjs');
+// The real BURN City layout data (client/data.js), positioned like the City places towers: the test
+// gives each node a position from its index, since the map only needs "the same x/z as the tower".
+function cityAnchors(){
+  const window={};new Function('window',fs.readFileSync(path.join(__dirname,'../client/data.js'),'utf8'))(window);
+  return window.ECO.nodes.filter(n=>n.key&&n.key.includes('-')).map((n,i)=>({key:n.key,name:n.name,x:100+i*37.5,z:-60+i*11.25,w:5,r:30,h:40}));
+}
+test('districts anchor at the exact tower coordinates for the same issuer+currency, never by symbol',async()=>{
+  const {cityGraph,anchorFor}=await import('../client/js/wallet-city-core.mjs');
+  const anchors=cityAnchors(),report=syntheticReport();
+  const g=cityGraph(report,{anchors});
+  const burn=anchors.find(a=>a.name==='BURN'),imm=anchors.find(a=>a.name==='IMM'),img=anchors.find(a=>a.name==='IMG');
+  const d=Object.fromEntries(g.districts.map(x=>[x.market,x]));
+  assert.equal(d.BURN.anchored,true);assert.equal(d.BURN.x,burn.x);assert.equal(d.BURN.z,burn.z);
+  assert.equal(d.IMM.x,imm.x);assert.equal(d.IMM.z,imm.z);
+  assert.ok(img,'IMG tower exists in the city data');
+  assert.equal(d.IMG.anchored,false,'a market called IMG without issuer pins is not placed at the IMG tower');
+  assert.ok(Math.hypot(d.IMG.x-img.x,d.IMG.z-img.z)>100);
+  // Issuer-role leader + same name is enough; the name alone is not.
+  const only={markets:{IMG:{leaders:[{key:img.key.split('-')[0],role:'Issuer'}]}},edges:[]};
+  assert.equal(anchorFor(only,'IMG',anchors),img);
+  assert.equal(anchorFor({markets:{IMG:{leaders:[{key:W(9),role:'Issuer'}]}}},'IMG',anchors),null);
+});
+test('buildings avoid blocked land, each wallet is one address with one building per district',async()=>{
+  const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+  const anchors=cityAnchors(),report=syntheticReport();
+  const blocked=(x,z)=>Math.abs(x-Math.round(x/20)*20)<4;   // fake roads every 20 m
+  const g=cityGraph(report,{anchors,isFree:(x,z,r)=>!blocked(x,z)&&Math.abs(x-Math.round(x/20)*20)>=r+1});
+  assert.ok(g.sites.length>=6);
+  for(const s of g.sites){assert.ok(Math.abs(s.x-Math.round(s.x/20)*20)>=s.size+1,'off the fake road');}
+  for(let i=0;i<g.sites.length;i++)for(let j=i+1;j<g.sites.length;j++){const a=g.sites[i],b=g.sites[j];assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>a.size+b.size,'no overlap');}
+  const bravo=g.sites.filter(s=>s.key===W(2));
+  assert.deepEqual(bravo.map(s=>s.market).sort(),['BURN','IMM']);
+  assert.ok(bravo.every(s=>s.shared));assert.equal(g.wallets.get(W(2)).markets.length,2);
+  assert.equal(g.sites.find(s=>s.key===W(1)).shared,false);
+  // The routes of one district start and end at that district's buildings.
+  const r=g.routes.find(x=>x.market==='IMM');assert.equal(r.fromSite,W(2)+'@IMM');
+  // Nothing free anywhere: wallets are listed, never drawn on a road.
+  assert.equal(cityGraph(report,{anchors,isFree:()=>false}).sites.length,0);
+});
+test('routes: direction, kinds, per-asset width, time, receipts, freshness and honest notes',async()=>{
+  const {cityGraph,traceWallet,routeNote,marketFreshness,ROUTE_KINDS}=await import('../client/js/wallet-city-core.mjs');
+  const report=syntheticReport(),g=cityGraph(report,{anchors:cityAnchors()});
+  const xrp=g.routes.filter(r=>r.kind==='xrp'),tok=g.routes.find(r=>r.kind==='token'&&r.market==='BURN'),act=g.routes.find(r=>r.kind==='activation'&&r.market==='BURN');
+  assert.equal(xrp.length,2);assert.equal(xrp[0].from,W(1));assert.equal(xrp[0].to,W(2));
+  assert.ok(xrp[0].width>xrp[1].width,'250.5 XRP is wider than 12 XRP');
+  assert.equal(tok.unit,'BURN');assert.equal(tok.width,.54,'largest of its own asset, not compared with XRP');
+  assert.equal(g.routes.find(r=>r.market==='IMM').width,.54);
+  assert.equal(act.width,.1);assert.equal(act.label,'Activation (first funding)');
+  assert.equal(xrp[0].time,'2026-12-05T17:10:00.000Z');assert.match(xrp[0].receipt,/^https:\/\/xrpscan\.com\/tx\/[0-9A-F]{64}$/);
+  assert.equal(marketFreshness(report,'BURN').state,'refreshed');assert.equal(marketFreshness(report,'IMM').state,'retained');
+  assert.equal(marketFreshness(report,'IMG').state,'historical');
+  assert.equal(xrp[0].fresh,'refreshed');assert.equal(g.routes.find(r=>r.market==='IMG').fresh,'historical');
+  assert.match(routeNote('activation'),/not prove/);
+  for(const k of ['xrp','token','activation','liquidity'])assert.doesNotMatch(ROUTE_KINDS[k].name+' '+routeNote(k).replace(/Not (verified as )?(a trade, )?sale proceeds, profit or a cash-out\.|Not a trade, sale or profit\./,''),/\b(sale|profit|cash-?out)\b/i);
+  const t=traceWallet(g,W(1));
+  assert.ok(t.wallets.has(W(7)),'follows outgoing money downstream (1→3→7)');assert.ok(!t.wallets.has(W(6))||t.routes.size>3);
+  const f=cityGraph(report,{anchors:cityAnchors(),focus:'IMM'});
+  assert.ok(f.routes.every(r=>r.market==='IMM'));assert.ok(f.sites.every(s=>s.market==='IMM'));
+  assert.equal(f.wallets.get(W(2)).markets.length,2,'still marked shared under a token filter');
+  assert.ok(!JSON.stringify(f.districts).includes(MARKER));
+});
+test('client modules carry no report data or allowlist, and the world never touches presence',async()=>{
+  const dir=path.join(__dirname,'../client/js');
+  for(const f of ['wallet-city-core.mjs','wallet-city-world.mjs','wallet-city-view.mjs','wallet-city-entry.mjs']){
+    const src=fs.readFileSync(path.join(dir,f),'utf8');
+    assert.doesNotMatch(src,/r[1-9A-HJ-NP-Za-km-z]{24,34}/,f+' has no hard-coded address');
+    assert.doesNotMatch(src,/localStorage\.setItem|sessionStorage|NET\.|me\.set|__cityMsg|WebSocket/,f+' never persists or broadcasts');
+  }
+  const world=fs.readFileSync(path.join(dir,'wallet-city-world.mjs'),'utf8');
+  assert.match(world,/compileAsync/);assert.match(world,/InstancedMesh/);assert.doesNotMatch(world,/PointLight|SpotLight|new THREE\.\w*Light/);
+  assert.match(world,/restoreAmm\(\)/);
+});

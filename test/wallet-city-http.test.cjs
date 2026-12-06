@@ -32,8 +32,8 @@ test('running BURN City serves the report only with one of the two signed wallet
     const r=await get('/api/wallet-city/report',token(acct));assert.equal(r.status,200);
     assert.equal(r.headers.get('cache-control'),'no-store');assert.deepEqual(await r.json(),report);
   }
-  for(const [p,k] of [['/api/wallet-city/report',undefined],['/api/wallet-city/report',token(C)],['/api/wallet-city/report',token(A,0)],['/api/wallet-city/report?token='+token(A),undefined],['/private/wallet-city.json',undefined]]){
-    const r=await get(p,k);assert.equal(r.status,404);assert.ok(!(await r.text()).includes(marker));
+  for(const [p,k,status] of [['/api/wallet-city/report',undefined,401],['/api/wallet-city/report',token(C),403],['/api/wallet-city/access',token(C),403],['/api/wallet-city/report',token(A,0),401],['/api/wallet-city/report?token='+token(A),undefined,401],['/private/wallet-city.json',undefined,404]]){
+    const r=await get(p,k);assert.equal(r.status,status,p);const body=await r.text();assert.ok(!body.includes(marker));assert.ok(!body.includes(A)&&!body.includes(B));
   }
   const homepage=await get('/');assert.equal(homepage.status,200);assert.ok(!(await homepage.text()).includes(marker));
   const client=await get('/js/wallet-city-view.mjs');assert.equal(client.status,200);assert.ok(!(await client.text()).includes(marker));

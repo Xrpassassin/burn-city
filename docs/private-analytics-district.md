@@ -128,3 +128,12 @@ to one valid public XRPL classic address. The guest must use the same signed Xam
 login and sees the same read-only report. Empty, invalid or duplicate guest settings
 grant nothing; the two owners' existing access is unchanged. Staging the setting does
 not grant access until it is deployed. To revoke, remove the guest setting and deploy.
+
+
+Additional approved read-only guests can be set as a comma-separated list of
+up to eight distinct classic addresses in `WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS`
+on the same Fly app. Leave the existing owner and legacy guest settings intact.
+Do not repeat an owner or the legacy guest in this list. Invalid or duplicate
+entries disable the entire additional list, without revoking existing access.
+Remove an address from the list and deploy the setting to revoke future access.
+Keep the list in private Fly configuration, never in GitHub or the client.

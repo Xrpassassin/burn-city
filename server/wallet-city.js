@@ -59,11 +59,15 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     const two=String(env.WALLET_CITY_ALLOWED_ACCOUNTS||'').split(',').map(a=>a.trim());
     // A broken allowlist approves nobody (never "everybody").
     if(two.length!==2 || two[0]===two[1] || !two.every(isClassicAddress))return deny(403);
-    // An optional single guest never changes or repairs the two-owner allowlist.
-    // The guest slot exists only on the canonical BURN City deployment.
-    const guest=env.FLY_APP_NAME==='burn-city-game'?String(env.WALLET_CITY_GUEST_ACCOUNT||'').trim():'';
+    // Guest configuration is production-only and cannot override the owner check.
+    const production=env.FLY_APP_NAME==='burn-city-game';
+    const guest=production?String(env.WALLET_CITY_GUEST_ACCOUNT||'').trim():'';
     const guestAllowed=guest&&!two.includes(guest)&&isClassicAddress(guest)&&session.acct===guest;
-    if (!two.includes(session.acct)&&!guestAllowed) return deny(403);
+    const additional=production?String(env.WALLET_CITY_ADDITIONAL_GUEST_ACCOUNTS||'').trim():'';
+    const extra=additional&&additional.length<=320?additional.split(',').map(a=>a.trim()):[];
+    const extraAllowed=extra.length<=8&&new Set(extra).size===extra.length&&
+      extra.every(a=>isClassicAddress(a)&&!two.includes(a)&&a!==guest)&&extra.includes(session.acct);
+    if (!two.includes(session.acct)&&!guestAllowed&&!extraAllowed) return deny(403);
     try {
       if(url.pathname.endsWith('/holders')){
         const [status,body]=holders.read(url.searchParams);

@@ -10,3 +10,55 @@ Use private server configuration on the existing BURN City Fly app, not GitHub, 
 - Test from both authorized wallet sessions and a separate unauthorized session. On the same site open **More → Wallet City**. Unauthorized, unsigned and expired requests must not receive a report, and the option must be absent. The API is never service-worker cached. Removing either report or exact two-wallet configuration disables access. Existing downloaded data cannot be remotely revoked.
 
 Run `npm run test:wallet-city`. Static code contains neither the production wallet configuration nor the snapshot. The city is rendered only on demand; a report is never written to local storage.
+
+## Ecosystem wallet movement refresh
+The district's buildings are ledger addresses. Rails are observed successful direct payments
+or destination-account creation, not trades, shared ownership or profit. Gold is account
+creation, purple issued-token transfers, blue ordinary XRP, and green the existing scoped
+proceeds investigation. Amount labels use delivered amounts. Rail width compares transfers
+in the same denomination, not XRP-converted market value. The all-markets view avoids
+drawing the same receipt twice; a single token district displays more detail.
+
+The Python 3.11+ collector uses the public XRPL JSON-RPC API. Run it on a trusted host that
+can write the server-owned private data directory, never in public CI. It uses no secrets,
+wallet signing, DEX trades, issuer impersonation, or external address books.
+
+    umask 077
+    python3 scripts/wallet-city/refresh.py /data/private/wallet-city.json \
+      --base /data/private/community-wallet-city.json \
+      --archive /data/private/ecosystem-transfer-receipts.json
+
+Keep the original community dataset as the immutable base. The output is replaced atomically
+only after all markets return non-empty holder data; if RPC pages were truncated, the report
+includes per-market coverage counts. Omit the optional archive if you don't need every
+observed unaggregated receipt. Both files are mode 0600. The current server reads the data
+file on each authorized request when WALLET_CITY_REPORT_B64 is not present. Keep the
+current secret-based snapshot until the private file is provisioned and then switch the
+existing server to file mode; do not remove the two-wallet allowlist. Do not use a cron
+on an isolated host if it can't write the BURN City volume. With the collector installed
+next to the private volume, an hourly scheduler can run the same command with an overlap
+lock. The build deliberately does not schedule or enable the production refresher by itself.
+A default refresh uses 24 recent hours, an account-lines balance snapshot, up to 12 large
+non-pool holders and 8 top attributable signer accounts in the main XRP pool, plus the
+issuer and up to four sampled LP participants. It follows direct transfers involving these
+wallets to observed destinations, without recursively treating destinations as controlled
+by the senders. This is not a complete all-time ledger index, DEX P&L report, or ownership
+map. Cross-currency payments are excluded from direct payment rails. Exchange depositor
+identities and downstream movements inside custodians cannot be determined from these data.
+
+Run `npm run test:wallet-city` and `(cd scripts/wallet-city && python3 -m unittest)`.
+
+To add more verified issuers, pass a private JSON registry with `--registry`, mapping display
+names to `["issuer classic address","3-character or 40-hex currency"]`. Within the existing
+12-district service cap, refreshes use the same evidence rules for each new token. Symbols
+alone never determine token identity.
+
+
+## Existing city engine
+Wallet City uses the production renderer and composer with a separate client-local scene
+lease. The public city simulation loop is paused while that lease is active, so private
+wallet positions/routes are never added to the public scene or sent to multiplayer.
+It reuses the main city's credited sci-fi building templates, road surface shader, postprocessing, walker and
+movement helpers. On exit, logout or identity change it restores the public render pass,
+resets inputs, and discards the loaded private geometry. Wallet City only mounts when
+the main city is ready and no conflicting interior, boat, Estates or Wilds mode owns it.

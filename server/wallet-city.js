@@ -6,6 +6,7 @@ const {MAX_MARKETS,COMMUNITY,priorityKeys,approvedExtras}=require('./wallet-city
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
 const {page:chickenPage,exchangePage}=require('./wallet-city-chicken');
+const {ROUTE:firekeeperRoute,createFirekeeperHandler}=require('./wallet-city-firekeeper');
 const {EXCHANGES}=require('./wallet-city-trails');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
@@ -42,9 +43,11 @@ function readSnapshot(env, dir) {
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
-function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}) }) {
+function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), checkFirekeeper }) {
   const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
+  const firekeeper=createFirekeeperHandler({env,verifyToken,readReport:()=>live.read(readSnapshot(env,dir)),checkOwnership:checkFirekeeper});
   return function handle(req,res,url,json) {
+    if(url.pathname===firekeeperRoute){void firekeeper(req,res,url,json);return true;}
     if (!API.has(url.pathname)) return false;
     const hide=()=>{ json(res,404,MISSING); return true; };
     // Signed out / bad or expired session: 401. Signed in but not an approved wallet: 403.

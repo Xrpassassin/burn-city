@@ -188,8 +188,6 @@ const CSS = `
 #bcMenuGear:hover,#bcMenuGear:focus-visible{opacity:1;transform:scale(1.06);outline:none;box-shadow:0 0 0 2px #ffc54d,0 0 18px rgba(255,140,40,.55)}
 #bcMenuGear svg{pointer-events:none;width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #bcMenuGear[hidden]{display:none}
-#bcMenuGear::before{content:'';position:absolute;inset:-3px;border-radius:50%}
-@media (max-width:379px){#bcMenuGear{width:38px;height:38px}#bcMenuGear svg{width:21px;height:21px}}
 #bcMenuGear.gm-tucked{opacity:0;pointer-events:none}
 #vMenu [data-gm]{border-color:#ffc54d!important}
 `;

@@ -3,6 +3,7 @@
 import { gofView, onGof, op, why } from './gof-net.mjs';
 import { STATIONS, SYSTEMS, GOODS, FACTIONS } from './gof-core.mjs';
 import { CAST, MISSIONS } from './saga-core.mjs';
+import { RACES, HOSTILE_REP } from './races-core.mjs';
 
 let styled = false;
 export function gofCss() {
@@ -86,7 +87,7 @@ export function openTerminal(stationId, { tab = 'market', onClose, onShip } = {}
     if (cur === 'market') {
       for (const g of v.market) {
         const r = el('div', 'gofRow'); r.dataset.good = g.id;
-        const n = el('div', 'n', g.name); n.append(el('small', '', `${g.buy ? 'buy ' + g.buy : 'not sold'} · sell ${g.sell} · held ${g.held}${g.vol > 1 ? ' · ' + g.vol + ' slots' : ''}`));
+        const n = el('div', 'n', g.name); n.append(el('small', '', `${g.buy ? 'buy ' + g.buy : 'not sold'} · sell ${g.sell} · held ${g.held}${g.vol > 1 ? ' · ' + g.vol + ' slots' : ''}${g.shock ? ' · ▲ convoy raided' : ''}`));
         r.append(n, btn('Buy', () => act({ op: 'trade', good: g.id, side: 'buy', qty: 1 }, x => `Bought 1 ${g.name} for ${x.total} cr`), { disabled: busy || !g.buy || v.credits < g.buy || v.used + g.vol > v.stats.cargo }),
           btn(g.held > 1 ? 'Sell all' : 'Sell', () => act({ op: 'trade', good: g.id, side: 'sell', qty: Math.max(1, g.held) }, x => `Sold for ${x.total} cr${x.capped ? ' (daily profit cap reached)' : ''}`), { disabled: busy || !g.held }));
         body.append(r);
@@ -122,6 +123,12 @@ export function openTerminal(stationId, { tab = 'market', onClose, onShip } = {}
         r.append(f.member ? btn('Leave', () => act({ op: 'leave' }, 'You left the faction'), { disabled: busy }) : btn('Join', () => act({ op: 'join', faction: f.id }, `Welcome to the ${f.name}`), { disabled: busy || !f.join.ok || v.docked !== f.home }));
         body.append(r);
       }
+      // the two NPC races (races-core.mjs): rep only, never joinable; raids mark you hostile for a while
+      for (const rc of Object.values(RACES)) {
+        if (v.rep?.[rc.id] == null) continue; const r = el('div', 'gofRow wide'); r.dataset.race = rc.id; const n = el('div', 'n', rc.name[0].toUpperCase() + rc.name.slice(1)); n.append(el('span', 'gofTag', rc.tag));
+        n.append(el('small', '', `${rc.blurb} Rep ${v.rep[rc.id]} · ${v.rep[rc.id] <= HOSTILE_REP ? 'hostile: they attack on sight' : 'not hostile'} · home ${rc.home.name}`)); body.append(r); r.append(n);
+      }
+      const hs = Object.entries(v.hostile || {}); if (hs.length) body.append(el('div', 'gofRow wide', 'Wanted for convoy raids: ' + hs.map(([f, until]) => `${FACTIONS[f]?.name || RACES[f]?.short || f} (${Math.max(1, Math.round((until - Date.now()) / 60000))} min)`).join(' · ')));
     }
   }
   const off = onGof(render); render();

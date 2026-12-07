@@ -15,6 +15,8 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ORIGIN = V(SPACE_ORIGIN.x, SPACE_ORIGIN.y, SPACE_ORIGIN.z);
 const SUN = V(SUN_DIR.x, SUN_DIR.y, SUN_DIR.z);
 const SKY_R = 30000;
+export const SKYBOX_ON = (() => { try { return new URLSearchParams(location.search).get('skybox') !== '0'; } catch { return true; } })();
+const SKY_DIR = new URL('../assets/space/sky/', import.meta.url);
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296); }
 
@@ -138,6 +140,7 @@ function css() {
   document.head.append(s);
 }
 
+const WHITE = new THREE.Color(0xffffff);
 export function createSpaceRoam({ city, onAction }) {
   const c = city, S = c.S, C = c.C, low = c.TIER === 'low';
   css();
@@ -149,6 +152,21 @@ export function createSpaceRoam({ city, onAction }) {
   const skyMesh = add(new THREE.Mesh(new THREE.SphereGeometry(SKY_R, 48, 24),
     new THREE.MeshBasicMaterial({ map: skyTexture(low), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false })), sky);
   skyMesh.renderOrder = -20; skyMesh.frustumCulled = false;
+  // Deep Space skybox (client/assets/space/sky, CC-BY-4.0 Jungle Jim; ?skybox=0 keeps the procedural sky above): swaps the
+  // dome's geometry + map once loaded (same MeshBasic program: map was already on), texture uploaded before the swap.
+  const skybox = { on: SKYBOX_ON, status: SKYBOX_ON ? 'loading' : 'off', lo: !!(c.MOBILE || low) };
+  if (SKYBOX_ON) (async () => {
+    try {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+      const g = await new GLTFLoader().loadAsync(new URL(skybox.lo ? 'sky-deep-lo.glb' : 'sky-deep.glb', SKY_DIR).href);
+      let m = null; g.scene.traverse(o => { if (o.isMesh && !m) m = o; }); if (!m?.material?.map) throw new Error('no sky mesh');
+      const geo = m.geometry.clone(); geo.scale(SKY_R, SKY_R, SKY_R); geo.computeBoundingSphere();
+      const map = m.material.map; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 1;
+      try { c.R?.initTexture?.(map); } catch {}
+      const old = skyMesh.material.map, oldGeo = skyMesh.geometry; skyMesh.geometry = geo; skyMesh.material.map = map; skyMesh.material.needsUpdate = false;
+      old?.dispose?.(); oldGeo.dispose(); skybox.status = 'ready';
+    } catch (e) { skybox.status = 'error'; skybox.error = String(e?.message || e).slice(0, 120); console.warn('space skybox', e); }
+  })();
   {
     const r = rng(11), n = low ? 600 : 1300, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -336,11 +354,11 @@ export function createSpaceRoam({ city, onAction }) {
   // prompts go away and the sky takes the system's tint (material colour only: no new program).
   let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt];
   function setHome(on, tint = 0xffffff) {
-    home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint);
+    home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint); if (skybox.status === 'ready' && !home) skyMesh.material.color.lerp(WHITE, .45);   // the photo sky takes a lighter hue
     for (const m of marks.values()) m.el.style.display = home ? '' : 'none';
   }
   const api = { root, ready, enter, exit, frame, setPrompt, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
-    stats: () => ({ calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: prompt && { ...prompt }, place: lastPlace }) };
+    skybox, stats: () => ({ skybox: skybox.status, calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: prompt && { ...prompt }, place: lastPlace }) };
   return api;
 }
 

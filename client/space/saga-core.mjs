@@ -60,6 +60,7 @@ export const NODES = O({
   d_idle: O({ who: 'dax', text: 'Engines are warm. Say the word and I\'m on your wing.', textF: O({ league: 'League colours look good on you. Engines are warm.', corsairs: 'Corsair tag, huh? Don\'t expect me to fly a raid. Engines are warm, though.', covenant: 'The Covenant, really? Fine. Burn bright, I\'ll cover your six.' }), textL: 'Engines are warm. Flying with you feels like the old League days.', textD: 'Engines are warm. Just tell me who we\'re shooting today.',
     choices: O([c('Stay sharp.', null)]) }),
   m2_vey: O({ who: 'vey', text: 'The Ember Ledger? Sure, it came through my gate. Logs cost money out here, pilot. Or favours.',
+    textRep: O({ lattice: O({ below: -30, text: 'You\'re the one shooting Lattice drones? Their machines keep my rig\'s lights on. Logs cost double for you. Or favours.' }), vorr: O({ below: -40, text: 'Word is the Vorr have a bounty on your hull. Bad for business. Fine, talk fast: the Ember Ledger, yes?' }) }),
     choices: O([c('[Pay 150 cr] Here. Now talk.', 'm2_logs', { cr: -150, req: O({ credits: 150 }) }),
       c('Your miners look short-handed. I\'ll haul you six loads of ore.', null, { a: 6, obj: 'm2_ore', dax: 'Good call. These people are barely holding on.', ap: 5 }),
       c('Talk, or I tell the Corsairs you sold them out.', 'm2_logs', { a: -10, ap: -5, dax: 'That was ugly. Effective, but ugly.' }),
@@ -87,7 +88,8 @@ export const NODES = O({
       c('On second thought, release them or I start shooting.', 'm4_free', { a: -8, rep: O({ corsairs: -10 }) })]) }),
   m4_free: O({ who: 'krell', text: 'Fine. Take them. But the Veil remembers faces.',
     choices: O([c('Home, then.', null, { set: 'rescued', obj: 'm5' })]) }),
-  m5_sela: O({ who: 'sela', text: 'You brought them home. Thirty names back on my roster.', textL: 'You brought them home, and you did it clean. The League won\'t forget that, and neither will I.', textD: 'You brought them home. I won\'t ask how. I\'ve heard the stories.',
+  m5_sela: O({ who: 'sela', text: 'You brought them home. Thirty names back on my roster.',
+    textRep: O({ vorr: O({ above: 20, text: 'You brought them home, and the Vorr let you pass. I don\'t know how you made friends with the Hive, and I\'m not sure I want to.' }) }), textL: 'You brought them home, and you did it clean. The League won\'t forget that, and neither will I.', textD: 'You brought them home. I won\'t ask how. I\'ve heard the stories.',
     textF: O({ corsairs: 'You brought them home, wearing a Corsair tag. I don\'t know whether to thank you or arrest you.', covenant: 'You brought them home. The Covenant will call it the flame\'s will. I call it good flying.' }),
     alt: O({ betrayed: 'Our routes are compromised. Haulers are being hit all over the system. You wouldn\'t know anything about that?' }),
     choices: O([c('Just doing the job.', 'm5_end'), c('About that bonus...', 'm5_end', { a: -1 }), c('[If you sold it] ...I sold the ledger.', 'm5_end', { a: 6, rep: O({ league: -5 }), req: O({ flag: 'betrayed' }) })]) }),
@@ -151,6 +153,7 @@ export const alignLabel = (a, faction = null) => { const f = FLAVOUR[faction] ||
 export function nodeText(id, s) {
   const n = NODES[id]; if (!n) return '';
   for (const [f, t] of Object.entries(n.alt || {})) if (s?.flags?.[f]) return t;
+  for (const [race, r] of Object.entries(n.textRep || {})) { const v = s?.reps?.[race]; if (v != null && (r.below != null ? v <= r.below : v >= r.above)) return r.text; }   // NPC race rep (races-core) colours a few lines
   if (n.textF && s?.faction && n.textF[s.faction]) return n.textF[s.faction];
   if (n.textL && (s?.align || 0) >= 20) return n.textL;
   if (n.textD && (s?.align || 0) <= -20) return n.textD;
@@ -166,8 +169,8 @@ export function choiceLock(ch, s, credits = 0) {
   return null;
 }
 // the node a conversation presents (choices annotated, hidden ones removed)
-export function present(id, s, credits = 0, faction = null) {
-  if (faction) s = { ...s, faction };
+export function present(id, s, credits = 0, faction = null, reps = null) {
+  if (faction || reps) s = { ...s, faction: faction || s.faction, reps: reps || s.reps };
   const n = NODES[id]; if (!n) return null;
   const choices = n.choices.map((ch, i) => ({ i, t: ch.t, lock: choiceLock(ch, s, credits) })).filter(ch => ch.lock !== 'hidden');
   return { id, who: n.who, name: CAST[n.who]?.name || '', comm: !!CAST[n.who]?.comm, color: CAST[n.who]?.color, text: nodeText(id, s), choices };

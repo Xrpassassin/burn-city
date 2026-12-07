@@ -34,5 +34,6 @@ export async function op(body) {
 export const REASONS = Object.freeze({ credits: 'Not enough credits', hold_full: 'Cargo hold is full', not_docked: 'Dock first', not_sold_here: 'Not sold here', not_enough: 'You don\'t have that many',
   cooldown: 'Too soon, try again in a moment', daily_cap: 'Daily limit reached (resets at midnight Arizona time)', rep_low: 'Your reputation is too low', members_only: 'Faction members only',
   too_many: 'You already have 3 missions', not_ready: 'Not finished yet', wrong_system: 'That station is in another system', hostile: 'They refuse to let you dock', no_gate: 'No gate to that system',
-  locked: 'Locked', not_at_home: 'Join at the faction\'s home station', maxed: 'Already maxed', no_shipyard: 'No shipyard here', offline: 'Station link offline', closed: 'Trade network closed', slow_down: 'Slow down a moment' });
+  locked: 'Locked', not_at_home: 'Join at the faction\'s home station', maxed: 'Already maxed', no_shipyard: 'No shipyard here', offline: 'Station link offline', closed: 'Trade network closed', slow_down: 'Slow down a moment',
+  too_far: 'Get closer to the convoy', already_raided: 'That convoy was already hit on this run', too_soon: 'Still fighting: down the escorts first', no_raid: 'No raid in progress', bad_mode: 'Not possible right now' });
 export const why = r => REASONS[r] || String(r || 'Not possible right now').replace(/_/g, ' ');

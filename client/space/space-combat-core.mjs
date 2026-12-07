@@ -44,6 +44,12 @@ export const FACTIONS = Object.freeze({
   corsairs: Object.freeze({ id: 'corsairs', name: 'Rust Corsairs', color: 0xff6a3d }),
   raiders: Object.freeze({ id: 'raiders', name: 'Veil Raiders', color: 0xd36bff }),
   syndicate: Object.freeze({ id: 'syndicate', name: 'Iron Syndicate', color: 0xffd447 }),
+  // NPC races + convoy escorts (client/space/races-core.mjs, space-races.mjs); spawned only by spawnTypes, never by zone patrols
+  vorr: Object.freeze({ id: 'vorr', name: 'Vorr', color: 0x8dff5a }),
+  lattice: Object.freeze({ id: 'lattice', name: 'Lattice', color: 0x5ad1ff }),
+  league: Object.freeze({ id: 'league', name: 'Burn League', color: 0xffb35c }),
+  covenant: Object.freeze({ id: 'covenant', name: 'Ember Covenant', color: 0xc9f27a }),
+  traders: Object.freeze({ id: 'traders', name: 'Convoy', color: 0xd8d0c0 }),
 });
 const foe = (id, faction, name, c, hull, shield, dps, speed, credits, xp) => Object.freeze({ id, faction, name, cls: c, hull, shield, dps, speed, credits, xp });
 export const ENEMIES = Object.freeze(Object.fromEntries([
@@ -53,6 +59,15 @@ export const ENEMIES = Object.freeze(Object.fromEntries([
   foe('rai-hex', 'raiders', 'Raider Hexer', 'support', 72, 40, 4, 300, 60, 24),
   foe('syn-lancer', 'syndicate', 'Syndicate Lancer', 'fighter', 70, 40, 9, 320, 75, 30),
   foe('syn-dread', 'syndicate', 'Syndicate Dreadnought', 'gunship', 230, 80, 14, 210, 170, 60),
+  foe('vorr-stinger', 'vorr', 'Vorr Stinger', 'fighter', 50, 10, 6, 340, 35, 14),
+  foe('vorr-reaver', 'vorr', 'Vorr Reaver', 'gunship', 140, 40, 10, 230, 80, 32),
+  foe('lattice-drone', 'lattice', 'Lattice Drone', 'interceptor', 40, 25, 5, 390, 30, 12),
+  foe('lattice-sentinel', 'lattice', 'Lattice Sentinel', 'support', 120, 80, 6, 260, 70, 30),
+  foe('lea-escort', 'league', 'League Escort', 'fighter', 70, 30, 7, 330, 0, 14),
+  foe('cov-escort', 'covenant', 'Covenant Escort', 'gunship', 120, 30, 8, 240, 0, 20),
+  // convoy freighters: unarmed, slow, tough (raid targets; a destroyed freighter = a 'destroy' raid)
+  ...[['frt-star', 'League Star Freighter'], ['frt-bulk', 'Covenant Bulk Hauler'], ['frt-felipe', 'Covenant Ore Barge'], ['frt-old', 'Corsair Blockade Runner'], ['frt-flatbed', 'Vorr Relic Hauler'], ['frt-rigger', 'Lattice G9 Rigger']]
+    .map(([id, n]) => foe(id, 'traders', n, 'gunship', 420, 60, 0, 110, 0, 20)),
 ].map(e => [e.id, e])));
 // Patrol zones: the belt and Iron Drift (corsairs), the Veil (raiders), the Moon (syndicate).
 const moon = BODIES.find(b => b.id === 'moon'), belt = BODIES.find(b => b.id === 'belt');
@@ -331,6 +346,19 @@ export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
       maxHull: Math.round(e.hull * lv), maxShield: Math.round(e.shield * lv), dps: e.dps * 1.15 * lv, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn,
       range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2), credits: Math.round(e.credits * lv), xp: Math.round(e.xp * lv),
       dir: norm({ x: (b.player?.x ?? c.x) - at.x, y: 0, z: (b.player?.z ?? c.z) - at.z }) }));
+  }
+  return out;
+}
+// Explicit ship list (race fleets, convoys): same stats path as patrols. Returns the ships spawned.
+export function spawnTypes(b, types, near, level = 1, seed = 1) {
+  const r = rng(seed * 7 + 3), out = [];
+  for (const id of types) {
+    const e = ENEMIES[id]; if (!e) continue;
+    if (b.ships.filter(s => s.team === 'enemy').length >= MAX_ENEMIES) break;
+    const a = r() * Math.PI * 2, R = 260 + r() * 240, at = { x: near.x + Math.cos(a) * R, y: near.y + (r() - .5) * 120, z: near.z + Math.sin(a) * R };
+    out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: near.x, y: near.y, z: near.z },
+      maxHull: e.hull, maxShield: e.shield, dps: e.dps * 1.15, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn, range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2),
+      credits: e.credits, xp: e.xp, dir: norm({ x: (b.player?.x ?? near.x) - at.x, y: 0, z: (b.player?.z ?? near.z) - at.z }) }));
   }
   return out;
 }

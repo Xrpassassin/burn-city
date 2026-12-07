@@ -13,9 +13,11 @@ import { edgeMarker, formatRange, spaceState } from '../js/space-roam-core.mjs';
 import { registerArea } from '../js/datapad-core.mjs';
 import { getDatapad } from '../js/datapad.mjs';
 import { LINKS, FACTIONS } from './gof-core.mjs';
+import { RACES as RACE_INFO } from './races-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 export const SAGA_ON = Q.get('saga') !== '0';
+const RACES_Q = Q.get('races') !== '0';   // NPC races + fleets + convoys (space-races.mjs)
 const say = (text, key = 'gof') => window.__bcNotify?.({ text, key, kind: 'hint' });
 
 export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) {
@@ -81,6 +83,10 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
     finally { for (const o of hidden) o.visible = false; }
   })();
 
+  // ---- NPC races, fleets, convoys (lazy; ?races=0 = none)
+  let races = null;
+  const racesReady = RACES_Q ? import('./space-races.mjs').then(m => { races = m.createRaces({ city: c, war, layer, parent: root, system: () => system, say, op, view: gofView }); return races.ready; })
+    .catch(e => { console.warn('space races', e); }) : Promise.resolve();
   // ---- state
   let system = 'burn', docked = null, mining = null, lastReach = 0, spawnCd = 0, bountyTag = 'gof-bounty';
   const homeExtras = () => [iss?.(), ...roam.root.children.filter(o => o.name === 'burn_station' || o.name === 'orbital_frontier')].filter(Boolean);
@@ -126,12 +132,15 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
   function prompt(f) {
     if (docked || mining || dialogueOpen()) return null;
     const S0 = SYSTEMS[system];
+    if (races?.raid) { const rp = races.prompt(f); if (rp) return rp; }
     for (const [to, p] of Object.entries(S0.gates)) { const d = d3(f, p) - 120; if (d < GATE_PROMPT) return { id: 'gate:' + to, action: 'gof-jump', to, label: 'Jump to ' + SYSTEMS[to].name, sub: formatRange(Math.max(0, d)) }; }
     for (const id of S0.stations) { if (id === 'burn-station') continue; const st = STATIONS[id], d = d3(f, st.pos) - st.radius; if (d < DOCK_PROMPT) return { id: 'dock:' + id, action: 'gof-dock', station: id, label: 'Dock at ' + st.name, sub: formatRange(Math.max(0, d)) }; }
+    const rp = races?.prompt(f); if (rp) return system === 'burn' ? { ...rp, weak: true } : rp;
     const e = sys[system]; if (e.rocks) { const t = performance.now() / 1000; let best = -1, bd = 220; e.rockPos.forEach((p, i) => { if (e.rockLive[i] > t) return; const d = d3(f, p) - p.s; if (d < bd) { bd = d; best = i; } }); if (best >= 0) return { id: 'rock:' + best, action: 'gof-mine', rock: best, label: 'Mine asteroid', sub: formatRange(Math.max(0, bd)) }; }
     return null;
   }
   async function act(p, f) {
+    if (p.action?.startsWith('gof-races-')) { races?.act(p, f); return; }
     if (p.action === 'gof-jump') {
       roam.flash(420); const r = await op({ op: 'jump', to: p.to });
       if (r.ok && r.arrival) { applySystem(r.view.system); setFlight(spaceState(r.arrival, r.arrival.yaw, 0, 120)); say('Jumped to ' + SYSTEMS[r.view.system].name, 'gof-jump'); }
@@ -161,17 +170,18 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
   // ---- HUD markers (gates, outposts, field, saga) in the roam marker style
   const hud = document.createElement('div'); hud.id = 'bcGofMarks'; hud.className = 'gofMarks'; document.body.append(hud);
   const markEls = new Map();
-  function markList() {
+  function markList(f) {
     const S0 = SYSTEMS[system], out = Object.entries(S0.gates).map(([to, p]) => ({ id: 'gate:' + to, name: '⟐ ' + SYSTEMS[to].short + ' gate', p, c: '#ffa64a' }));
     for (const id of S0.stations) if (id !== 'burn-station') out.push({ id: 'st:' + id, name: STATIONS[id].name, p: STATIONS[id].pos, c: '#ffd27a' });
     if (S0.field) out.push({ id: 'field', name: 'Ore field', p: S0.field, c: '#c8a98a' });
+    if (races && f) out.push(...races.marks(f));
     const sr = sagaReach(); if (sr) out.push({ id: 'saga', name: '◆ ' + (sr.o.side ? 'Recorder' : 'Wreck'), p: sr.o.at, c: '#7fd8ff' });
     return out;
   }
   const P3 = new THREE.Vector3();
   function markers(f, show) {
     hud.hidden = !show; if (!show) return;
-    const list = markList(), seen = new Set(), vw = innerWidth, vh = innerHeight;
+    const list = markList(f), seen = new Set(), vw = innerWidth, vh = innerHeight;
     for (const m of list) {
       seen.add(m.id); let e = markEls.get(m.id);
       if (!e) { e = document.createElement('div'); e.className = 'sr-m gofm'; e.innerHTML = '<i></i><span></span>'; e.style.setProperty('--c', m.c); hud.append(e); markEls.set(m.id, e); }
@@ -197,6 +207,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
       if (d3(f, mining.at) - mining.at.s > 320) { mining = null; beam.visible = false; say('Mining interrupted: too far', 'gof-mine'); }
       else if (mining.t > 1.6) finishMine();
     }
+    races?.frame(dt, f);
     markers(f, true); padFrame();
     // saga marker arrival
     const sr = sagaReach();
@@ -210,14 +221,15 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     }
     // bounty/defend missions in this system: keep one tagged pirate group around
     const v = gofView();
-    if ((spawnCd -= dt) <= 0) { spawnCd = 6; const need = v?.missions?.find(m => (m.type === 'bounty' || m.type === 'defend') && m.system === system && !m.ready);
+    if ((spawnCd -= dt) <= 0) { spawnCd = 6; const need = v?.missions?.find(m => (m.type === 'bounty' || m.type === 'defend') && (m.foe || 'corsairs') === 'corsairs' && m.system === system && !m.ready);
       if (need && system !== 'burn' && (war?.ev?.alive?.(bountyTag) || 0) === 0 && war?.ev?.flying) { const S0 = SYSTEMS[system], at = S0.pirates?.at || S0.field || { x: 0, y: 600, z: -2000 }; const k = spawnPirates(Math.min(3, need.units - need.progress), { x: (at.x + f.x) / 2, y: (at.y + f.y) / 2, z: (at.z + f.z) / 2 }, bountyTag); if (k) { say(`${k} pirates on your scope`, 'gof-bounty'); spawnCd = 40; } } }
   }
-  function hide() { hud.hidden = true; if (mining) { mining = null; beam.visible = false; } if (padOn && !window.__bstInside) { pad.setContext(null); padOn = false; } }
+  function hide() { races?.hide(); hud.hidden = true; if (mining) { mining = null; beam.visible = false; } if (padOn && !window.__bstInside) { pad.setContext(null); padOn = false; } }
   // ---- datapad in space: the sector map (3 systems + gates), objectives, ship/cargo/faction stats
   const pad = getDatapad(); let padOn = false;
   const MAPK = 100, GAL = registerArea({ id: 'galaxy', name: 'Sector map', levels: [{ id: 0, name: 'Sectors', bounds: { x0: -160, z0: -100, x1: 160, z1: 40 } }],
-    points: Object.values(SYSTEMS).map(s0 => ({ id: 'sys:' + s0.id, level: 0, x: s0.map.x * MAPK, z: s0.map.z * MAPK, kind: 'system', label: s0.name + (s0.danger > 2 ? ' ☠' : '') })) });
+    points: [...Object.values(SYSTEMS).map(s0 => ({ id: 'sys:' + s0.id, level: 0, x: s0.map.x * MAPK, z: s0.map.z * MAPK, kind: 'system', label: s0.name + (s0.danger > 2 ? ' ☠' : '') })),
+      ...(RACES_Q ? Object.values(RACE_INFO).map(r => ({ id: 'race:' + r.id, level: 0, x: SYSTEMS[r.home.system].map.x * MAPK + 14, z: SYSTEMS[r.home.system].map.z * MAPK - 12, kind: 'base', label: r.home.name + ' (' + r.short + ')' })) : [])] });
   function drawGalaxy(g, level, fit) {
     g.strokeStyle = '#ff9a4a88'; g.lineWidth = 2; g.setLineDash([6, 5]);
     for (const [a, b] of LINKS) { const p = fit.to(SYSTEMS[a].map.x * MAPK, SYSTEMS[a].map.z * MAPK), q = fit.to(SYSTEMS[b].map.x * MAPK, SYSTEMS[b].map.z * MAPK); g.beginPath(); g.moveTo(p.u, p.v); g.lineTo(q.u, q.v); g.stroke(); }
@@ -236,6 +248,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     const S0 = SYSTEMS[system], out = Object.keys(S0.gates).map(to => ({ id: 'gof:gate:' + to, label: '⟐ Gate · ' + SYSTEMS[to].name }));
     for (const id of S0.stations) if (id !== 'burn-station') out.push({ id: 'gof:st:' + id, label: STATIONS[id].name });
     if (S0.field) out.push({ id: 'gof:field', label: 'Ore field' });
+    if (races) out.push(...races.waypoints());
     const sr = sagaReach(); if (sr) out.push({ id: 'gof:saga', label: '◆ ' + (sr.o.side ? 'Lio\'s recorder' : 'Ember Ledger wreck') });
     return out;
   }
@@ -245,14 +258,16 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
     if (k.startsWith('st:')) return STATIONS[k.slice(3)]?.pos || null;
     if (k === 'field') return S0.field || null;
     if (k === 'saga') return sagaReach()?.o.at || null;
+    if (k.startsWith('race:')) return races?.navPoint(k) || null;
     return null;
   }
   function controls(input) { return docked || mining || dialogueOpen() ? { ...input, x: 0, y: 0, throttle: 0, boost: false, brake: true } : input; }
   return {
     root, ready, prompt, act, frame, hide, waypoints, navPoint, controls, applySystem,
     get system() { return system; }, get away() { return system !== 'burn'; }, get docked() { return docked; }, get busy() { return !!(docked || mining || dialogueOpen() || terminalOpen()); },
-    stats: () => ({ system, docked, mining: !!mining, draws: c.R?.info?.render?.calls, rocks: sys[system].rocks ? sys[system].rockPos.length : 0, view: gofView() }),
-    tp(kind, id) { const S0 = SYSTEMS[system]; const p = kind === 'gate' ? S0.gates[id] : kind === 'station' ? STATIONS[id]?.pos : kind === 'field' ? sys[system].rockPos?.find((r, i) => !(sys[system].rockLive[i] > performance.now() / 1000)) : kind === 'saga' ? sagaReach()?.o.at : null; if (!p) return false; const off = kind === 'saga' ? 60 : kind === 'field' ? 120 : 300; setFlight(spaceState({ x: p.x, y: p.y + 20, z: p.z + off }, 0, 0, 0)); return true; },
+    get races() { return races; }, racesReady,
+    stats: () => ({ races: races?.stats() || null, system, docked, mining: !!mining, draws: c.R?.info?.render?.calls, rocks: sys[system].rocks ? sys[system].rockPos.length : 0, view: gofView() }),
+    tp(kind, id) { const S0 = SYSTEMS[system]; const p = kind === 'gate' ? S0.gates[id] : kind === 'station' ? STATIONS[id]?.pos : kind === 'field' ? sys[system].rockPos?.find((r, i) => !(sys[system].rockLive[i] > performance.now() / 1000)) : kind === 'saga' ? sagaReach()?.o.at : ['fleet', 'convoy', 'base'].includes(kind) ? races?.where(kind, id) : null; if (!p) return false; const off = kind === 'saga' ? 60 : kind === 'field' ? 120 : kind === 'base' ? 700 : kind === 'fleet' || kind === 'convoy' ? 450 : 300; setFlight(spaceState({ x: p.x, y: p.y + 20, z: p.z + off }, 0, 0, 0)); return true; },
     spawnPirates, undock, dispose() { off(); hud.remove(); root.removeFromParent(); }
   };
 }

@@ -6,14 +6,20 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import * as G from '../client/space/gof-core.mjs';
 import * as SG from '../client/space/saga-core.mjs';
+import * as RC from '../client/space/races-core.mjs';
 
 export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000 });
 
 export function createSpaceGof({ file = null, now = () => Date.now(), log = console, salt = 'space-gof' } = {}) {
+  G.setRacesOn(process.env.SPACE_RACES !== '0');
   let store = { players: {} };
   if (file) { try { const j = JSON.parse(readFileSync(file, 'utf8')); if (j && typeof j.players === 'object') store = j; } catch { /* first run */ } }
+  // shared NPC world (races-core): fleet ships alive, border skirmishes, convoy raids, price shocks
+  let world = RC.cleanWorld(store.world, now() / 1000);
+  const W = () => { world = RC.stepWorld(world, now() / 1000); return world; };
+  const shockFn = (st, g) => RC.shockAt(world, st, g, now());
   let dirty = false, timer = null;
-  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
+  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; store.world = world; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
   const touch = () => { dirty = true; if (!timer) { timer = setTimeout(flush, 2000); timer.unref?.(); } };
   const digest = s => createHash('sha256').update(salt + ':' + s).digest('hex').slice(0, 32);
   // acct (Xaman-verified) > guest id (bc_npc_guest, same as NPC chat) > ip
@@ -34,9 +40,9 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   function limited(k, n) { const t = now(), h = (hits.get(k) || []).filter(x => t - x < 60e3); h.push(t); hits.set(k, h); if (hits.size > 20000) hits.clear(); return h.length > n; }
 
   function viewOf(s) {
-    const t = now(), v = G.view(s, t), sg = s.saga;
+    const t = now(); W(); const v = G.view(s, t, shockFn), sg = s.saga;
     v.saga = { obj: sg.obj, side: sg.side, align: sg.align, label: SG.alignLabel(sg.align, s.faction), flags: { ...sg.flags }, comp: { ...sg.comp }, kills: sg.kills,
-      objectives: SG.objectives(sg), node: sg.node ? SG.present(sg.node, sg, s.credits, s.faction) : null,
+      objectives: SG.objectives(sg), node: sg.node ? SG.present(sg.node, sg, s.credits, s.faction, s.rep) : null,
       perks: SG.ALIGN_PERKS.map(p => ({ ...p, on: SG.perkOn(p, sg.align) })) };
     v.serverTime = t;
     return v;
@@ -62,14 +68,17 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
       case 'jump': return G.jump(s, String(body.to || ''), t);
       case 'dock': { const r = G.dock(s, String(body.station || ''), t); if (!r.ok) return r; const e = sagaEvent(r.state, { kind: 'dock', station: body.station }); return { ok: true, state: e.state, node: e.node }; }
       case 'undock': return G.undock(s);
-      case 'trade': return G.trade(s, String(body.good || ''), body.side, body.qty | 0, t);
+      case 'trade': return G.trade(s, String(body.good || ''), body.side, body.qty | 0, t, shockFn);
       case 'mine': return G.mine(s, Number(body.rock), t);
       case 'ship': return G.buyShip(s, String(body.ship || ''));
       case 'upgrade': return G.upgrade(s, String(body.slot || ''));
       case 'accept': return G.accept(s, String(body.mission || ''), t);
       case 'abandon': return G.abandon(s, String(body.mission || ''));
       case 'complete': return G.complete(s, String(body.mission || ''), t);
-      case 'kill': { const r = G.kill(s, body.faction, t); if (!r.ok) return r; let st = r.state; if (typeof body.tag === 'string' && body.tag.startsWith('saga:')) st = { ...st, saga: SG.sagaKill(st.saga) }; return { ok: true, state: st }; }
+      case 'kill': { const r = G.kill(s, body.faction, t); if (!r.ok) return r; let st = r.state;
+        if (typeof body.tag === 'string' && body.tag.startsWith('fleet:')) { const f = RC.FLEETS.find(x => x.id === body.tag.slice(6)); if (f && f.system === s.system) world = RC.fleetLoss(W(), f.id, t / 1000); } if (typeof body.tag === 'string' && body.tag.startsWith('saga:')) st = { ...st, saga: SG.sagaKill(st.saga) }; return { ok: true, state: st }; }
+      case 'raid-start': if (process.env.SPACE_RACES === '0') return { ok: false, reason: 'closed' }; return RC.raidStart(s, W(), String(body.convoy || ''), { x: Number(body.x), y: Number(body.y), z: Number(body.z), system: s.system }, t);
+      case 'raid': { if (process.env.SPACE_RACES === '0') return { ok: false, reason: 'closed' }; const r = RC.raidFinish(s, W(), String(body.convoy || ''), body.mode, t); if (!r.ok) return r; world = r.world; touch(); return { ok: true, state: r.state, got: r.got, witnesses: r.witnesses, dest: r.dest }; }
       case 'join': return G.joinFaction(s, String(body.faction || ''), t);
       case 'leave': return G.leaveFaction(s);
       case 'talk': {   // talking to a station crew member: does the saga have a conversation for them?
@@ -94,6 +103,11 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
 
   async function handle(req, res, url, { json, body, who, ip }) {
     if (!url.pathname.startsWith('/api/space/gof')) return false;
+    if (url.pathname === '/api/space/gof/races' && process.env.SPACE_RACES !== '0' && process.env.SPACE_GOF !== '0') {   // fleets/convoys/bases for one system (positions = f(server time))
+      if (limited('ip:' + ip, LIMITS.ipPerMin)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
+      const sys = G.SYSTEMS[url.searchParams.get('system')] ? url.searchParams.get('system') : 'burn';
+      json(res, 200, { ok: true, ...RC.systemView(W(), sys, now() / 1000) }); return true;
+    }
     if (process.env.SPACE_GOF === '0') { json(res, 503, { ok: false, error: 'closed' }); return true; }
     const acct = (() => { try { return who()?.acct || null; } catch { return null; } })();
     const guest = req.headers['x-bc-guest'] || url.searchParams.get('guest');

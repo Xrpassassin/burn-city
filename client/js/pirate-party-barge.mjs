@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createChickenArena } from './chicken-arena.mjs';
 import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat } from './pirate-party-barge-layout.mjs';
 
 const assets = new URL('../assets/bar/', import.meta.url);
@@ -237,6 +238,11 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   buildPier(group, berth);
   const deck = buildDeck(root, berth, shoreSign, Y);
   const boardZ = SHIP_MODEL.boardF * S;
+  // The clear strip between the main hatch and the forecastle stairs.
+  const ringX = shoreSign * S * .67, ringZ = S * 1.245, ringScale = Math.min(1,S / 12);
+  const chickenArena = createChickenArena({ root, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
+    sign(ring, 'THE ROOST', 0, 2.05, 2.62, Math.PI, 3.9);
+  } });
   if (low) {
     // Phones: no extra real-time light. A PointLight here would join every lit material's shader
     // city-wide (one recompile when the lake loads, plus per-pixel cost everywhere), so fake the pools.
@@ -316,8 +322,11 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   let cheer = 0;
   const bar = toWorld(deck.bar[0], Y, deck.bar[1]);
   const danceFloor = toWorld(deck.dance[0], Y, deck.dance[1]);
+  const roost = toWorld(ringX, Y, ringZ - 3.6 * ringScale);
   function interact(pos) {
     if (Math.abs(pos.y - Y) > 1.25) return null;
+    const roostDistance = Math.hypot(pos.x - roost.x, pos.z - roost.z);
+    if (roostDistance < 2.9) return { d: roostDistance, label: 'Watch a chicken exhibition', act: chickenArena.open };
     const barDistance = Math.hypot(pos.x - bar.x, pos.z - bar.z);
     if (barDistance < 2.7) return {
       d: barDistance, label: 'Toast with the bartender',
@@ -353,6 +362,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       if (audio.volume === 0 && !audio.paused) audio.pause();
       if (audio.volume > 0 && audio.paused) playMusic();
     }
+    chickenArena.update(dt, Math.hypot(camera.x - roost.x, camera.z - roost.z), active);
     if (distance > 320) return;
     loadCharacters();
     for (const character of characters) {

@@ -1,0 +1,7 @@
+blacktide-hen.glb
+Source: Chicken (animated), Čestmír Dammer (CDmir) and TinyWorlds, created for Kelgar.
+https://opengameart.org/content/chicken-animated
+License: CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+Adaptation: Blender glTF export of the hen, eyes and armature with Idle1, Walk,
+Pecking1 and Pecking2 clips. Original photo-derived textures were not included;
+flat-color arena materials were added. The original model scale was preserved.

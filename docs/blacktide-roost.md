@@ -1,0 +1,36 @@
+# The Roost on the Blacktide party ship
+
+Board the existing party ship from its lake gangway. From the main deck, walk toward
+the bow and look for **THE ROOST**. Use the regular interaction (E on keyboard or
+the on-screen action on a phone), then select **Start exhibition**. The game draws
+two different mutations. Birds wait inside separate deck cages; the gates open
+before they walk out, then close after both return. **New lineup** rerolls the
+birds and their stats. Closing
+the scorecard doesn't start or pay another match.
+
+The current exhibition is local to the device. Mutations affect the simulation:
+Copper Comb has a strong charge, Ghost Feathers gets an early dodge bonus, and
+Double Yolk can land a feint or lose stamina arguing. Birds compete on stamina and
+recover after a bout. There is no blood, death animation, or user payment.
+
+## Multiplayer handoff
+
+`server/chicken-arena-settlement.js` is a tested accounting function, not a live
+match service. Do not wire it to the real economy. Use only free, nontransferable
+arena play credits; never accept or pay XRP, real IMG, tokens or redeemable value.
+
+- Use authenticated server-side IDs, one team per player, credit reservations,
+  and a round lifecycle (open → locked → settled or refunded). Don't trust client
+  player IDs or balances. Hide the lobby until that lifecycle is ready.
+- Authoritatively lock the full roster before the draw. At least one distinct
+  funded player on each side is required. The draw is 50/50 and does not use
+  chicken stats. Shared animations should replay the already settled result.
+- In one durable, idempotent transaction, persist the draw, receipts, credit
+  debits/refunds, and matched-stake proportional payouts before publishing a round.
+  The function prorates unmatched stake back on the larger side and calculates a
+  simulated 3.22% sink; keep that labeled as simulation, not an on-chain burn.
+- Add integration tests for concurrent joins, one-sided timeout, disconnect,
+  crash/restart, duplicated settlement, replayed receipts, and two browser clients.
+  Public rounds need a consistently authoritative service across Fly instances.
+
+Asset provenance is in `client/assets/chicken-arena/SOURCES.txt`.

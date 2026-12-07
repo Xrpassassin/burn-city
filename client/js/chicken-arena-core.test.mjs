@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { draftChickens, runExhibition } from './chicken-arena-core.mjs';
+
+test('rosters use different fighters/mutations and fights are bounded, random and nonnegative', () => {
+  let v = 5403;
+  const random = () => ((v = (Math.imul(v,1664525)+1013904223)>>>0) / 2**32);
+  const outcomes = new Set(), mutations = new Set(), events = new Set();
+  for (let i=0; i<200; i++) {
+    const birds = draftChickens(random);
+    assert.notEqual(birds[0].name,birds[1].name);
+    assert.notEqual(birds[0].mutation.id,birds[1].mutation.id);
+    for (const bird of birds) {
+      mutations.add(bird.mutation.id);
+      for (const stat of Object.values(bird.stats)) assert.ok(stat >= 1 && stat <= 10);
+    }
+    const { full, beats, winner } = runExhibition(birds,random);
+    outcomes.add(winner);
+    assert.ok(beats.length && beats.length <= 15);
+    let previous=full;
+    for (const beat of beats) {
+      assert.ok(beat.energy.every((e,i)=>e>=0 && e <= previous[i]));
+      events.add(beat.kind);
+      previous=beat.energy;
+    }
+    assert.equal(winner, previous[0] === previous[1] ? null : Number(previous[1]>previous[0]));
+  }
+  assert.deepEqual([...mutations].sort(),['copper','double','ghost']);
+  assert.ok(outcomes.has(0) && outcomes.has(1));
+  assert.deepEqual([...events].sort(),['bicker','dodge','peck','special']);
+});
+test('CC0 model includes the requested animations, a rig and no external images', async () => {
+  const bytes=await readFile(new URL('../assets/chicken-arena/blacktide-hen.glb',import.meta.url));
+  assert.equal(bytes.toString('ascii',0,4),'glTF');
+  const data=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  assert.deepEqual(data.animations.map(a=>a.name).sort(),['Idle1','Pecking1','Pecking2','Walk']);
+  assert.ok(data.skins[0].joints.length > 12);
+  assert.ok(!data.images?.length);
+  assert.ok(data.buffers.every(b=>!b.uri));
+  assert.ok(bytes.length < 500_000);
+});
+
+test('the holding cages unlock before the chickens move, and do not close until they are back inside', async () => {
+  const {cageStage,CAGE_X,CORNER_X,STAGING_SECONDS} = await import('./chicken-arena-core.mjs');
+  assert.deepEqual(cageStage('entry',0),{gate:0,x:CAGE_X,done:false});
+  assert.deepEqual(cageStage('entry',STAGING_SECONDS),{gate:1,x:CORNER_X,done:true});
+  assert.deepEqual(cageStage('return',0),{gate:1,x:CORNER_X,done:false});
+  assert.deepEqual(cageStage('return',STAGING_SECONDS),{gate:0,x:CAGE_X,done:true});
+  for (const direction of ['entry','return']) for(let i=0;i<=100;i++){
+    const pose=cageStage(direction,STAGING_SECONDS*i/100);
+    if(pose.gate<1)assert.equal(pose.x,CAGE_X);
+    if(pose.x<CAGE_X)assert.equal(pose.gate,1);
+  }
+});

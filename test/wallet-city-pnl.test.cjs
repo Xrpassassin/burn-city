@@ -1,0 +1,80 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {encodeAccountID}=require('xrpl');
+const {calculate,normalizedRow,createWalletPnl,buildWalletPnl}=require('../server/wallet-city-pnl');
+const {createWalletCity}=require('../server/wallet-city');
+const wallet=i=>encodeAccountID(Buffer.alloc(20,i));
+const [W,A,B,M,X]=[31,32,33,34,35].map(wallet),currency='COI',asset=i=>({issuer:i,currency});
+function line(i,before,after){
+ return {ModifiedNode:{LedgerEntryType:'RippleState',PreviousFields:{Balance:{value:String(before)}},FinalFields:{Balance:{currency,value:String(after)},LowLimit:{issuer:W},HighLimit:{issuer:i}}}};
+}
+function row(n,i,before,after,{x=0,type='OfferCreate',from=W,fee='10'}={}){
+ const t={Account:from,TransactionType:type,Fee:fee,date:820000000+n,TakerGets:after>before?'10000000':asset(i),TakerPays:after>before?asset(i):'10000000'};
+ const roots=x?[{ModifiedNode:{LedgerEntryType:'AccountRoot',PreviousFields:{Balance:'100000000'},FinalFields:{Account:W,Balance:String(100000000+x)}}}]:[];
+ return {validated:true,ledger_index:1000+n,hash:n.toString(16).padStart(64,'0'),tx_json:t,meta:{TransactionResult:'tesSUCCESS',TransactionIndex:0,AffectedNodes:[...roots,line(i,before,after)]}};
+}
+const catalog={MATCH:[A,currency]},hold=(i,n)=>new Map([[i+':'+currency,{issuer:i,currency,units:BigInt(n)*10n**120n}]]);
+test('FIFO admits exact issuer buys/sells, fees, zero balance, and never assumes gift basis or cross-issuer match',()=>{
+ const entries=[
+  row(4,A,60,0,{x:17999990}),row(2,A,100,130,{type:'Payment',from:B}),
+  row(1,A,0,100,{x:-20000010}),row(3,A,130,60,{x:20999990}),
+  row(9,B,0,5,{type:'AMMWithdraw'}),
+ ];
+ const result=calculate(W,entries,hold(B,5),{catalog});
+ const a=result.tokens.find(t=>t.issuer===A),b=result.tokens.find(t=>t.issuer===B);
+ assert.equal(a.status,'former');assert.equal(a.balance,'0');assert.equal(a.label,'MATCH');
+ assert.equal(a.matched_sale_units,'100');assert.equal(a.unmatched_sale_units,'30');
+ assert.equal(a.bought_xrp,'20.00001');assert.equal(a.sold_xrp,'38.99998');
+ assert.equal(a.realized_xrp,'9.999975');
+ assert.equal(b.status,'held');assert.equal(b.balance,'5');assert.equal(b.unknown_held_units,'5');assert.equal(b.realized_xrp,null);
+});
+test('partial history/opening inventory stays unknown, transfers consume lots without claiming a sale',()=>{
+ const rows=[row(1,A,10,20,{x:-10000010}),row(2,A,20,15,{type:'Payment'}),row(3,A,15,5,{x:19999990})];
+ const a=calculate(W,rows,hold(A,5),{catalog}).tokens[0];
+ assert.equal(a.status,'held');assert.equal(a.known_held_units,'5');assert.equal(a.matched_sale_units,'5');assert.equal(a.unmatched_sale_units,'5');
+ assert.equal(a.realized_xrp,'4.99999');
+ assert.equal(calculate(W,rows,hold(A,8)).tokens[0].known_held_units,'0','unreconciled inventory has no inferred basis');
+ assert.equal(normalizedRow(row(2,A,10,0,{type:'Payment',x:3999990}),W).trade,null,'not a self swap');
+ assert.equal(normalizedRow(row(2,A,10,0,{type:'AMMDeposit',x:3999990}),W).trade,null);
+});
+test('ledger queries pin the snapshot, mark known unsold units, and do not claim lifetime treatment without activation',async()=>{
+ const hash='F'.repeat(64), index=1020;
+ const query=async(method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:hash,close_time:820000020}};
+  if(method==='account_tx'){assert.equal(p.ledger_index_max,index);return {account:W,validated:true,ledger_index_min:325,ledger_index_max:index,transactions:[row(1,A,0,10,{x:-10000010})]};}
+  if(method==='account_lines'){assert.equal(p.ledger_hash,hash);return {account:W,validated:true,ledger_hash:hash,ledger_index:index,lines:[{account:A,currency,balance:'10'}]};}
+  assert.equal(method,'amm_info');assert.equal(p.ledger_index,index);assert.deepEqual(p.asset2,asset(A));
+  return {validated:true,ledger_index:index,amm:{amount:'30000000',amount2:{...asset(A),value:'20'}}};
+ };
+ const r=await buildWalletPnl(W,{query});
+ assert.equal(r.complete_history,false);assert.equal(r.balances_verified,true);
+ assert.equal(r.tokens[0].unrealized_xrp,'4.99999');
+ assert.equal(r.tokens[0].realized_xrp,null);
+ assert.doesNotThrow(()=>JSON.stringify(r));
+});
+test('endpoint is behind the same invite gate; a Firekeeper-only wallet cannot trigger a history query',async()=>{
+ let requested=0;
+ const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B,WALLET_CITY_AUTO_REFRESH:'0'};
+ const handle=createWalletCity({env,dir:'/unused/pnl',verifyToken:t=>({acct:t.startsWith('invite.')?A:X}),checkFirekeeper:async()=>true,
+  holders:{markets:()=>[],read:()=>[503,{}]},pnl:async key=>{requested++;return [200,{wallet:key}];}});
+ const send=token=>new Promise(resolve=>handle({method:'GET',headers:token?{authorization:'Bearer '+token+'.'+'Z'.repeat(43)}:{}},null,
+  new URL('https://localhost/api/wallet-city/pnl?wallet='+W),(_res,s,d)=>resolve([s,d])));
+ assert.equal((await send())[0],401);assert.equal((await send('nft'))[0],403);assert.equal(requested,0);
+ assert.deepEqual(await send('invite'),[200,{wallet:W}]);assert.equal(requested,1);
+});
+test('history lookups reject invalid addresses and limit concurrent work and retry pressure',async()=>{
+ let pending;const pnl=createWalletPnl({env:{FLY_APP_NAME:'burn-city-game'},build:()=>new Promise(resolve=>{pending=resolve;})});
+ assert.equal((await pnl('not-wallet',A))[0],400);
+ const job=pnl(W,A);await Promise.resolve();assert.equal((await pnl(M,A))[0],429);
+ pending({wallet:W});assert.equal((await job)[0],200);assert.equal((await pnl(W,A))[0],200);
+});
+
+test('passive offer execution requires the wallet’s changed exact-pair offer, not merely an incoming XRP payment',()=>{
+ const r=row(4,A,10,0,{x:10000000,type:'Payment',from:B});
+ assert.equal(normalizedRow(r,W).trade,null);
+ r.meta.AffectedNodes.push({ModifiedNode:{LedgerEntryType:'Offer',PreviousFields:{TakerGets:{...asset(A),value:'10'}},
+  FinalFields:{Account:W,TakerGets:{...asset(A),value:'0'},TakerPays:'0'}}});
+ assert.deepEqual(normalizedRow(r,W).trade,{gross:10000000n,fee:0n,side:'sell'});
+ r.meta.AffectedNodes[2].ModifiedNode.FinalFields.TakerGets={...asset(B),value:'0'};
+ assert.equal(normalizedRow(r,W).trade,null);
+});

@@ -8,7 +8,7 @@ export function installWalletCityEntry({menu, opener, closeMenu}) {
   const base=trustedServer(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(loc.hostname)?loc.origin:PROD,PROD,loc);
   let button,stop,current='',accessRequest=0,openRequest=0;
   let keeperButton,keeperStop,keeperTimer=null,keeperDeadline=null,keeperRequest=0,keeperNotice,noticeTimer;
-  const api=(path,token)=>fetch(base+'/api/wallet-city/'+path,{headers:{authorization:'Bearer '+token},credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500)});
+  const api=(path,token,timeout=6500)=>fetch(base+'/api/wallet-city/'+path,{headers:{authorization:'Bearer '+token},credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(timeout)});
   function tellKeeper(message){
     if(!keeperNotice){
       keeperNotice=document.createElement('div');keeperNotice.setAttribute('role','status');keeperNotice.className='firekeeper-entry-status';
@@ -82,6 +82,11 @@ export function installWalletCityEntry({menu, opener, closeMenu}) {
         if (serial!==openRequest || token!==signedToken())return;
         keeperCleanup();closeMenu();
         stop=openWalletCity(data,{onClose:()=>{stop=null;opener?.focus();},isCurrent:()=>token===signedToken(),
+          loadPnl:async key=>{
+            if(token!==signedToken())throw Error('stale Wallet City session');
+            const r=await api('pnl?'+new URLSearchParams({wallet:key}),token,26000);
+            return {status:r.status,data:r.ok?await r.json():null};
+          },
           loadHolders:async params=>{
             if(token!==signedToken())throw Error('stale Wallet City session');
             const r=await api('holders?'+params,token);

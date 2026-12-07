@@ -44,7 +44,7 @@ const when=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString();};
 const amount=r=>r.raw?(Number(r.raw).toLocaleString('en-US',{maximumFractionDigits:8})+' '+r.unit):'amount not recorded';
 const blocked=()=>!!(window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||window.__wildsTravelLocked?.());
 
-export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
+export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}){
   const city=window.__city;
   if(!city?.S||!city?.R||blocked())throw Error('BURN City is busy');
   const style=el('style',css);document.head.append(style);
@@ -190,6 +190,51 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
     const b=btn((dir==='out'?'→ ':'← ')+nameOf(other)+' · '+amount(r)+' · '+r.label,()=>select(r.id));
     b.style.borderLeft='4px solid '+hex(ROUTE_KINDS[r.kind].color);b.dataset.route=r.id;b.dataset.dir=dir;return b;
   }
+  function showWalletPnl(key,label){
+    const navigation=el('div',null,'row');navigation.append(btn('← Wallet',()=>showWallet(key)));
+    const content=el('div');
+    const status=el('p','Checking the wallet’s public XRPL history…','muted');
+    status.setAttribute('role','status');
+    content.append(status);
+    frame(el('h2','Profit & loss by token'),el('p',label+' · '+key,'mono'),navigation,content);
+    void loadPnl(key).then(({status:code,data})=>{
+      if(closed||isCurrent?.()===false||!content.isConnected)return;
+      if(code!==200||data?.wallet!==key){
+        content.replaceChildren(el('p',code===429?'The wallet history queue is busy. Try again shortly.':code===400?'That isn’t a valid XRPL account address.':'The ledger history is unavailable. No estimate was made.','muted'),btn('Retry',()=>showWalletPnl(key,label)));return;
+      }
+      const format=n=>n==null?'Unavailable':(Number(n)>0?'+':'')+n+' XRP';
+      const filter=el('select');filter.setAttribute('aria-label','Filter token P&L');
+      for(const [v,label] of [['all','All observed tokens'],['held','Currently held'],['former','Previously held']]){const o=el('option',label);o.value=v;filter.append(o);}
+      const search=el('input');search.type='search';search.placeholder='Find token or issuer';search.setAttribute('aria-label',search.placeholder);
+      const list=el('ul');
+      const foot=el('p','Matched XRP trades use FIFO and include fees. Transfers and complex trades have unknown cost where it can’t be proven. Open P&L uses the XRP pool spot price for known-cost units only, before slippage.','note');
+      const summary=el('p',(data.complete_history?'Scanned back to account activation.':'Partial ledger history'+(data.history_from?' since '+when(data.history_from):'')+'. Older tokens may be missing.')+' '+data.transactions.toLocaleString()+' transactions · ledger '+data.ledger+'.'+(!data.balances_verified?' Current balances could not be verified.':''),'muted');
+      const sanitize=(data.tokens||[]).slice(0,160);
+      function draw(){
+        const q=search.value.trim().toLowerCase();
+        const rows=sanitize.filter(r=>(filter.value==='all'||r.status===filter.value)&&(!q||[r.label,r.issuer,r.currency].some(v=>String(v).toLowerCase().includes(q))));
+        list.replaceChildren();
+        for(const r of rows){
+          const li=el('li'), h=el('strong',r.label);
+          li.append(h,el('div',r.issuer+' · '+r.currency,'mono'),
+            el('div',r.status==='held'?r.balance+' held':r.status==='former'?'Previously held · balance 0':'Current balance unverified','muted'),
+            el('p','Realized: '+format(r.realized_xrp),'wc-badge'));
+          if(r.status==='held')li.append(el('p','Open: '+format(r.unrealized_xrp)));
+          li.append(el('p','Observed XRP buys: '+r.bought_xrp+' · sales: '+r.sold_xrp+' (after fees)','muted'));
+          if(Number(r.unmatched_sale_units)>0||Number(r.unknown_held_units)>0)
+            li.append(el('p','Unknown cost: '+r.unmatched_sale_units+' sold · '+(r.unknown_held_units??'unverified')+' held','note'));
+          if(!r.reconciled)li.append(el('p','Some balance changes couldn’t be reconciled. Estimates exclude the affected cost basis.','note'));
+          if(r.last_sale)li.append(receiptFor(r.last_sale));
+          list.append(li);
+        }
+        if(!rows.length)list.append(el('li','No observed tokens match this view.','muted'));
+      }
+      for(const e of ['keydown','keyup'])search.addEventListener(e,event=>event.stopPropagation());
+      search.addEventListener('input',draw);filter.addEventListener('change',draw);
+      const row=el('div',null,'row');row.append(filter,search);
+      content.replaceChildren(summary,foot,row,list,...(data.total_tokens>sanitize.length?[el('p','Showing the first '+sanitize.length+' of '+data.total_tokens+' observed tokens.','muted')]:[]));draw();
+    }).catch(()=>{if(content.isConnected&&isCurrent?.()!==false)content.replaceChildren(el('p','The ledger history is unavailable.','muted'),btn('Retry',()=>showWalletPnl(key,label)));});
+  }
   function showWallet(key){
     const w=graph.wallets.get(key);if(!w)return showDirectory();
     if(w.role==='service')return showExchange(key);
@@ -224,6 +269,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
       nodes.push(el('p','Observed exchange transfers in this sample. These do not prove sale proceeds or a withdrawal to cash.','muted'));
       for(const e of unique.slice(0,8)){const a=el('a',e.amount+' XRP → '+report.exchanges[e.destination]);a.href=receiptUrl(e.receipt);a.target='_blank';a.rel='noopener noreferrer';nodes.push(a);}
     }
+    if(loadPnl&&w.role==='wallet')nodes.splice(3,0,btn('Profit & loss by token',()=>showWalletPnl(key,w.label)));
     const holdings=el('div');
     if(holderMarkets.size&&w.role==='wallet'){nodes.push(holdings);holdings.append(el('p','Checking tracked holdings…','muted'));}
     frame(...nodes);
@@ -600,7 +646,16 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
       for(const k of keys.filter(k=>!query||k.toLowerCase().includes(query)||nameOf(k).toLowerCase().includes(query)).slice(0,60)){const li=el('li');li.append(btn(nameOf(k)+(graph.wallets.get(k).markets.length>1?' · '+graph.wallets.get(k).markets.length+' districts':''),()=>{select(k);goTo(k);}));ul.append(li);}};
     find.addEventListener('input',()=>{query=find.value.trim().toLowerCase();fill();});fill();
     const unplaced=[...graph.wallets.keys()].filter(k=>!graph.sites.some(s=>s.key===k)).length;
-    nodes.push(find,ul);if(unplaced)nodes.push(el('p',unplaced+' tracked wallets have no free building plot here and are listed only in their routes.','muted'));
+    nodes.push(find,ul);
+    if(loadPnl){
+      const addressInput=el('input');addressInput.type='search';addressInput.placeholder='XRPL address for token P&L';addressInput.setAttribute('aria-label',addressInput.placeholder);addressInput.maxLength=35;
+      const scan=btn('Look up token P&L',()=>{const key=addressInput.value.trim();if(/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(key))showWalletPnl(key,'XRPL wallet');});
+      scan.disabled=true;
+      addressInput.addEventListener('input',()=>{scan.disabled=!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(addressInput.value.trim());});
+      for(const type of ['keydown','keyup'])addressInput.addEventListener(type,e=>{e.stopPropagation();if(type==='keydown'&&e.key==='Enter'&&!scan.disabled)scan.click();});
+      const lookup=el('div',null,'row');lookup.append(addressInput,scan);nodes.splice(nodes.indexOf(find),0,lookup);
+    }
+    if(unplaced)nodes.push(el('p',unplaced+' tracked wallets have no free building plot here and are listed only in their routes.','muted'));
     frame(...nodes);
   }
   // Stand the player next to a wallet building (in its district for that token when there is one).

@@ -748,7 +748,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     for(const key of Object.keys(city.input.keys))city.input.keys[key]=0;
     ui.dialog.close();
     try{
-      if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,onExit:open}))open();
+      if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,canvas:city.R.domElement,onExit:open}))open();
     }catch(error){
       console.warn('Chicken Run preview',error);
       open();

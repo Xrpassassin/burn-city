@@ -174,7 +174,7 @@ function pose(f,b,t,dt){
   f.mixer.update(dt);
 }
 
-export function openChickenRun({asset,avatar,bird,xp,onExit}){
+export function openChickenRun({asset,avatar,bird,xp,canvas,onExit}){
   if(active||!asset)return false;
   if(!document.querySelector('link[data-chicken-run]')){
     const link=document.createElement('link');
@@ -219,6 +219,8 @@ export function openChickenRun({asset,avatar,bird,xp,onExit}){
   function exit(){
     if(active?.dialog!==dialog)return;
     active=null;clean.abort();
+    document.body.classList.remove('chicken-run-open');
+    canvas?.classList.remove('chicken-run-world');
     if(dialog.open)dialog.close();
     dialog.remove();world.dispose();onExit?.();
   }
@@ -316,6 +318,8 @@ export function openChickenRun({asset,avatar,bird,xp,onExit}){
   dialog.tabIndex=-1;
   document.body.append(dialog);
   active={dialog,draw};
+  canvas?.classList.add('chicken-run-world');
+  document.body.classList.add('chicken-run-open');
   try{dialog.showModal();}catch(error){exit();throw error;}
   return true;
 }

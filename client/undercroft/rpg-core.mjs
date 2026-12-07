@@ -8,6 +8,8 @@ import { cleanDeeds, tally as tallyDeed } from './deeds.mjs';
 import { cleanVale2 } from './vale-save.mjs';
 import { cleanLearn } from './foe-learn.mjs';
 import * as LOOT from './loot.mjs';
+import * as TAL from './talents.mjs';   // talents v1: hero.tal ranks, stat passives (?talents=0 = off)
+import { cleanDeep } from './ravine-deep.mjs';   // Thornback Deep (ravine dungeon) run state: save.deep
 
 export const SAVE_KEY = 'bcUndercroftRPG';
 export const SAVE_V = 1;
@@ -145,6 +147,10 @@ export const ITEMS = {
   // named-rare uniques (loot depth, vale-mmo RARES): legendary tier (r 4), never rolled into random loot (vale-life poolFrom skips r > 3)
   gnarl_fang: { n: 'Gnarl\u2019s Fang', t: 'weapon', kind: 'dagger', model: 'dagger2', sk: 'blade', dmg: 13, spd: 1.45, reach: 1.85, st: 5, val: 240, r: 4, crit: 18, d: 'A yellowed wolf fang set in a bone hilt. It bites deeper than steel.' },
   redhand: { n: 'Redhand', t: 'weapon', kind: 'crossbow', model: 'crossbow', sk: 'marksman', dmg: 31, spd: .86, reach: 40, st: 4, ammo: 'bolts', val: 280, r: 4, crit: 8, d: 'Vessa\u2019s crossbow, its stock stained red where her hand sat.' },
+  // Thornback Deep (ravine-deep.mjs): the Herald's unique, an epic plate from its deep loot tier, and the quest proof
+  heralds_thorn: { n: 'Herald\u2019s Thorn', t: 'weapon', kind: 'two', model: 'greataxe', sk: 'blunt', dmg: 25, spd: .8, reach: 2.8, st: 12, val: 320, r: 4, crit: 6, d: 'Black iron grown through with living briar. It hums when blood is near.' },
+  briarsteel_plate: { n: 'Briarsteel Plate', t: 'armor', ar: 17, val: 210, r: 4, hp: 20, heavy: 1, d: 'Plate forged in the Deep, laced with thorn that never rusts.' },
+  thorn_sigil: { n: 'The Herald\u2019s Sigil', t: 'quest', val: 0, r: 2, d: 'A thorn of black iron on a chain. Captain Varn will want to see it.' },
   thornguard: { n: 'Thornguard', t: 'shield', model: 'shield_celtic', ar: 12, blk: .22, val: 260, r: 4, hp: 15, d: 'Wood bound in green brood-silk, harder than iron and lighter than it looks.' },
 };
 
@@ -183,7 +189,9 @@ export function validate(raw) {
   // Dawnmere 2 (vale-mmo): Crossing/Greywatch quests + the world boss timer; older saves simply have none
   if (raw.vale2 && typeof raw.vale2 === 'object') s.vale2 = cleanVale2(raw.vale2);
   // self-learning foes (foe-learn.mjs): player model + tactic posteriors + director; older saves simply have none
-  if (raw.learn && typeof raw.learn === 'object') s.learn = cleanLearn(raw.learn);   // also the Fernhollow story block (st/rel/fl/tr, vale-story.mjs)
+  if (raw.learn && typeof raw.learn === 'object') s.learn = cleanLearn(raw.learn);
+  // Thornback Deep run state (ravine-deep.mjs): checkpoint, lever, clears; older saves simply have none
+  if (raw.deep && typeof raw.deep === 'object') s.deep = cleanDeep(raw.deep);   // also the Fernhollow story block (st/rel/fl/tr, vale-story.mjs)
   const h = raw.hero; if (h && typeof h === 'object' && RACES[h.race] && (CLASSES[h.cls] || h.cls === 'custom') && SIGNS[h.sign]) {
     const H = { name: String(h.name || 'Wanderer').replace(/[<>&"]/g, '').slice(0, 18) || 'Wanderer', race: h.race, cls: h.cls, sign: h.sign, lvl: clampN(Math.floor(h.lvl), 1, MAX_LVL, 1), xp: clampN(h.xp, 0, 1e7, 0), gold: clampN(Math.floor(h.gold), 0, 1e7, 0), boons: { hp: 0, mp: 0, st: 0 }, pending: clampN(Math.floor(h.pending), 0, MAX_LVL, 0), skills: {}, inv: [], eq: {}, kills: {}, created: clampN(h.created, 0, 9e15, 0), look: cleanLook(h.look) };
     if (h.cls === 'custom') H.custom = { major: customClass(h.custom && h.custom.major).major, model: customClass([], h.custom && h.custom.model).model };
@@ -194,6 +202,7 @@ export function validate(raw) {
     for (const sl of ['weapon', 'armor', 'shield', 'alt']) { const u = h.eq && h.eq[sl]; if (u && H.inv.some(i => i.u === u && ITEMS[i.id].t === (sl === 'alt' ? 'weapon' : sl))) H.eq[sl] = u; }
     if (H.eq.alt && H.eq.alt === H.eq.weapon) delete H.eq.alt;
     H.ars = 1; if (!h.ars) grantKit(H, classOf(H), false);   // saves from before the arsenal: hand out the class shield / ranged kit once
+    H.tal = TAL.cleanTalents(h.tal, H.lvl);   // talents v1: ranks only; points come from the level (old saves arrive with unspent points)
     if (h.kills && typeof h.kills === 'object') for (const [k, v] of Object.entries(h.kills)) if (/^\w{1,16}$/.test(k)) H.kills[k] = clampN(Math.floor(v), 0, 1e6, 0);
     s.hero = H;
   }
@@ -213,7 +222,7 @@ export function startSkills(race, cls, sign) {
 export function cleanLook(l) { l = l && typeof l === 'object' ? l : {}; const i = v => clampN(Math.floor(v), 0, 7, 0); return { sex: l.sex === 'f' ? 'f' : 'm', skin: i(l.skin), hair: i(l.hair), hairCol: i(l.hairCol) }; }
 export function newHero({ name, race, cls, sign, custom, look }) {
   if (!RACES[race]) race = 'human'; if (!(CLASSES[cls] || cls === 'custom')) cls = 'sentinel'; if (!SIGNS[sign]) sign = 'bulwark';
-  const H = { name: String(name || 'Wanderer').replace(/[<>&"]/g, '').trim().slice(0, 18) || 'Wanderer', race, cls, sign, lvl: 1, xp: 0, gold: 25, boons: { hp: 0, mp: 0, st: 0 }, pending: 0, skills: {}, inv: [], eq: {}, kills: {}, created: Date.now(), look: cleanLook(look) };
+  const H = { name: String(name || 'Wanderer').replace(/[<>&"]/g, '').trim().slice(0, 18) || 'Wanderer', race, cls, sign, lvl: 1, xp: 0, gold: 25, boons: { hp: 0, mp: 0, st: 0 }, pending: 0, skills: {}, inv: [], eq: {}, kills: {}, tal: {}, created: Date.now(), look: cleanLook(look) };
   if (cls === 'custom') { const c = customClass(custom && custom.major, custom && custom.model); H.custom = { major: c.major, model: c.model }; }
   const C = classOf(H), sk = startSkills(race, C, sign); for (const id of SKILL_IDS) H.skills[id] = { v: sk[id], x: 0 };
   const w = addItem(H, C.weapon), a = addItem(H, C.armor); H.eq.weapon = w.u; H.eq.armor = a.u; H.ars = 1; grantKit(H, C, true);
@@ -277,7 +286,7 @@ export function stats(H) {
   const st = Math.round(100 + C.st + L * 5 + H.boons.st * 10 + (S.st || 0) + gear('stam'));
   const dmg = w.dmg * (1 + sk(wsk) / 60) * (ranged ? 1 : R.m.atk);
   const ar = Math.round(((a.ar || 0) * (1 + sk('armor') / 50) + (sh ? sh.ar : 0)) * R.m.def);
-  return {
+  return TAL.applyStats({
     hp, mp, st, dmg, ar, armorRed: Math.min(.6, ar / (ar + 40)),
     crit: (5 + (w.crit || 0) + (a.crit || 0) + (sh ? sh.crit || 0 : 0) + (S.crit || 0) + R.m.crit) / 100,
     atkSpd: (w.spd || 1) * (ranged ? 1 + sk('marksman') / 300 : 1), kind, wsk, ranged, reach: w.reach || 2.2, wst: Math.max(3, (w.st || 7) * (1 - sk(wsk) / 300)), ammo: w.ammo || null, stagger: w.stagger || 1,
@@ -287,7 +296,7 @@ export function stats(H) {
     fire: SPELLS.firebolt.dmg * (1 + sk('destruction') / 50) * (1 + (S.fire || 0)) * (1 + (w.spell || 0)), fireCost: Math.round(SPELLS.firebolt.cost * (1 - sk('destruction') / 250)),
     heal: (SPELLS.heal.pct * hp + SPELLS.heal.flat) * (1 + sk('restoration') / 80) * (1 + (S.heal || 0)), healCost: Math.round(SPELLS.heal.cost * (1 - sk('restoration') / 250)),
     lockZone: Math.min(.42, .12 + sk('security') / 300), shield: !!sh, model: C.model,
-  };
+  }, H);   // talents v1 passives (talents.mjs)
 }
 
 // ------------------------------------------------------------------ progression
@@ -370,11 +379,16 @@ export const DROPS = {
   cutthroat: [[.4, 'bolts', 6], [.15, 'knives', 4], [.06, 'light_crossbow', 1], [.05, 'ember_dagger', 1], [.1, 'lockpick', 1]],
   chief: [[1, 'bearded_axe', 1], [.5, 'potion_hp_greater', 1], [.25, 'quarry_maul', 1]],
   alpha: [[1, 'wolf_pelt', 3], [.5, 'potion_hp_greater', 1], [.2, 'moonstone', 1]],
+  // Thornback Deep (ravine-deep.mjs): its own drop tier (rolled at ring 3, see ravine-deep DEEP_RING)
+  zealot: [[.3, 'bolts', 6], [.2, 'potion_hp', 1], [.08, 'ember_dagger', 1], [.07, 'steel_sabre', 1], [.05, 'fang_dagger', 1], [.06, 'lumen_shard', 1]],
+  warden: [[.22, 'potion_hp_greater', 1], [.1, 'heater_shield', 1], [.07, 'wardens_heater', 1], [.07, 'steel_longsword', 1], [.06, 'iron_plate', 1], [.05, 'quarry_maul', 1]],
+  lurker: [[.25, 'knives', 5], [.18, 'potion_hp', 1], [.1, 'moonstone', 1]],
+  herald: [[1, 'heralds_thorn', 1], [1, 'potion_hp_greater', 2], [.5, 'briarsteel_plate', 1], [.35, 'gilded_aegis', 1], [.35, 'lumen_edge', 1]],
   thornmother: [[1, 'moonstone', 2], [1, 'potion_hp_greater', 2], [.5, 'gilded_bow', 1], [.35, 'lumen_edge', 1]],
   wraith: [[.25, 'knives', 6], [.15, 'arrows', 10], [.08, 'fang_dagger', 1], [.06, 'steel_sabre', 1], [.05, 'throwing_knives', 1], [.04, 'ashwood_longbow', 1], [.04, 'studded_shield', 1]],
   boss: [[1, 'hollow_bow', 1], [1, 'wardens_heater', 1], [1, 'arrows', 20]],
 };
-export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' || kind === 'thornmother' ? out : out.slice(0, 2); }
+export function rollDrops(kind, r = Math.random) { const out = []; for (const [p, id, q] of DROPS[kind] || []) if (r() < p) out.push([id, q]); return kind === 'boss' || kind === 'thornmother' || kind === 'herald' ? out : out.slice(0, 2); }
 
 // ------------------------------------------------------------------ combat helpers (pure)
 export const ENEMY = {
@@ -393,6 +407,11 @@ export const ENEMY = {
   chief: { n: 'Grimjaw, Redcap Chief', hp: 240, dmg: 16, xp: 180, ar: .18, poise: 90, spd: 2.9, foe: 1, guard: 1, r: .62, reach: 2.6 },
   alpha: { n: 'Ashmane, the Pack Alpha', hp: 150, dmg: 12, xp: 120, ar: .05, poise: 60, spd: 4.6, r: .7, reach: 2.1 },
   thornmother: { n: 'The Thornmother', hp: 900, dmg: 19, xp: 600, ar: .15, poise: 220, spd: 3.3, r: 1.7, reach: 3.4 },
+  // Thornback Deep (ravine-deep.mjs): the Mother's cult below the ravine and its Herald (boss)
+  zealot: { n: 'Thornbound Zealot', hp: 58, dmg: 12, xp: 46, ar: .06, poise: 26, spd: 3.3, foe: 1 },
+  warden: { n: 'Briar Warden', hp: 92, dmg: 14, xp: 64, ar: .22, poise: 48, spd: 2.7, foe: 1, guard: 1 },
+  lurker: { n: 'Silk Lurker', hp: 44, dmg: 11, xp: 38, ar: .04, poise: 20, spd: 3.8, r: .62, reach: 1.9 },
+  herald: { n: 'Ysolde, Herald of the Mother', hp: 820, dmg: 18, xp: 700, ar: .16, poise: 200, spd: 3.0, foe: 1, r: .62, reach: 3.0 },
   boss: { n: 'Vaelor, the Hollow King', hp: 420, dmg: 18, xp: 260, ar: .2, poise: 140, spd: 2.5, undead: 1, boss: 1 },
 };
 // scale an enemy to the hero's level a little (Oblivion-style light level scaling)

@@ -4,6 +4,8 @@ import * as MAP from './ruin-map.mjs';
 import { FOLK, SEXES } from './hero.js';
 import { paperdoll, affixLines, compareTip } from './loot-ui.js';
 import { startIcons } from './icons.js';
+import * as TAL from './talents.mjs';
+import { talentPanel } from './talents-ui.js';
 const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let G = null; const nums = [];
 export function init(g) { G = g; buildCompass(); startIcons(); }   // icons.js: emoji -> inline SVG (?icons=0 = off)
@@ -80,7 +82,7 @@ export function levelUp(H, onPick) {
 
 // ---------- menu (character / inventory / journal / map / options)
 export function menu(tab = 'char') {
-  const d = overlay('menu', `<div class="panel parch"><button class="x" id="mX">✕</button><div class="tabs">${[['char', 'Character'], ['inv', 'Inventory'], ['jrn', 'Journal'], ['map', 'Map'], ['opt', 'Options']].map(([k, n]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${n}</button>`).join('')}</div><div id="mBody"></div></div>`);
+  const d = overlay('menu', `<div class="panel parch"><button class="x" id="mX">✕</button><div class="tabs">${[['char', 'Character'], ['inv', 'Inventory'], ...(TAL.ON ? [['tal', 'Talents' + (TAL.free(G.save.hero) ? ' \u2022' : '')]] : []), ['jrn', 'Journal'], ['map', 'Map'], ['opt', 'Options']].map(([k, n]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${n}</button>`).join('')}</div><div id="mBody"></div></div>`);
   $('mX').onclick = () => close('menu'); d.onclick = e => { if (e.target === d) close('menu'); };
   d.querySelectorAll('[data-t]').forEach(b => b.onclick = () => menu(b.dataset.t));
   const H = G.save.hero, S = R.stats(H), C = R.classOf(H), body = $('mBody');
@@ -96,6 +98,7 @@ export function menu(tab = 'char') {
     compareTip(G, R, body);   // hover / tap a gear row: its stats vs what is worn (loot-ui.js; off with ?compare=0)
     body.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { G.equip(b.dataset.eq); menu('inv'); }); body.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { G.drink(b.dataset.use); menu('inv'); });
     if (G.weaponIcons) G.weaponIcons(body); }
+  if (tab === 'tal' && TAL.ON) talentPanel(G, body, () => menu('tal'), msg);   // talents v1 (talents-ui.js)
   if (tab === 'jrn') body.innerHTML = (G.ashJournal ? G.ashJournal() : '') + R.journal(G.save).map(q => `<div class="q ${q.s === 'done' ? 'done' : ''}"><h3>${q.kind === 'main' ? '◆' : '◇'} ${esc(q.n)} <span style="font-size:13px;font-weight:400">· ${q.s === 'none' ? 'not yet taken' : q.s === 'done' ? 'completed' : q.s === 'ready' ? 'ready to turn in' : 'active'}</span></h3><div class="s">${esc(q.step)}</div><div style="font-size:14px">${esc(q.d)}</div><div style="font-size:13px">Reward: ${q.reward.xp} XP · ${q.reward.gold} gold · ${esc(R.ITEMS[q.reward.item].n)}</div></div>`).join('') + `<p style="font-size:13px"><i>Quests are taken and turned in at the Ember Crossroads: Warden Ossia in the Ledger Hall and Cinder-Scribe Varro in the Ossuary Chapel. Progress is saved on this device.</i></p>`;
   if (tab === 'map') {
     if (G.realm === 'world' && G.vale && G.drawWorldMap) { body.innerHTML = `<canvas id="mapc" width="512" height="512" style="width:100%;height:auto;background:#c9b083"></canvas><p style="font-size:13px;text-align:center"><i>Dawnmere Vale, in Ithren. Discovered places are marked. Progress is saved on this device only.</i></p>`; G.drawWorldMap($('mapc'), G.vale, G.player, G.save.world.discovered || {}, G.questMarks ? G.questMarks() : []); }

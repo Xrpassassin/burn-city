@@ -59,3 +59,4 @@ html body.touch #ovs .panel:has(#nOk) #nOk{min-width:96px}
 }
 /* very narrow phones (iPhone SE 1st gen, 320 px): the quest tracker narrows so it clears the vitals card */
 @media (max-width:340px){html body.touch #qtrack{width:min(40vw,150px)}}
+html body.touch #combat #abT_warcry{right:128px;bottom:104px}

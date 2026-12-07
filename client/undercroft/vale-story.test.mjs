@@ -9,6 +9,7 @@ import * as VS from './vale-story.mjs';
 import * as R from './rpg-core.mjs';
 import { cleanVale2 } from './vale-save.mjs';
 
+const RD = await import('./ravine-deep.mjs');   // Thornback Deep foes (the 'deep' quest)
 assert.equal(VS.ON, true, 'story is on by default');
 // ---------- data integrity
 for (const [k, P] of Object.entries(VS.PLACES)) assert.ok(MM.onVale(P.x, P.z), `story place ${k} is walkable vale ground`);
@@ -16,7 +17,7 @@ for (const id of VS.IDS) {
   const Q = VS.QUESTS[id]; assert.ok(VS.NAMES[Q.giver], `${id} giver has a name`); if (Q.ret) assert.ok(VS.NAMES[Q.ret], `${id} ret has a name`);
   for (const a of Q.after || []) assert.ok(VS.QUESTS[a] || MQ.QUESTS[a], `${id} after ${a} exists`);
   for (const S of Q.steps) { if (S.t === 'talk') assert.ok(VS.NAMES[S.to], `${id} talks to a known npc`); if (S.t === 'visit') assert.ok(VS.PLACES[S.at], `${id} visits a known place`); if (S.item) assert.ok(R.ITEMS[S.item], `${id} step item ${S.item}`);
-    if (S.t === 'kill') for (const k of S.of) assert.ok(MM.ROSTER[k] || ['spider'].includes(k), `${id} kills a known kind ${k}`); }
+    if (S.t === 'kill') for (const k of S.of) assert.ok(MM.ROSTER[k] || RD.ROSTER[k] || ['spider'].includes(k), `${id} kills a known kind ${k}`); }
   for (const tk of [Q.take, Q.take2]) if (tk) assert.ok(R.ITEMS[tk[0]], `${id} takes a known item`);
   for (const c of (Q.choices || []).concat(Q.alts || [])) for (const [it] of c.items || []) assert.ok(R.ITEMS[it], `${id} choice item ${it}`);
   for (const [it] of (Q.reward.items || [])) assert.ok(R.ITEMS[it], `${id} reward item ${it}`);

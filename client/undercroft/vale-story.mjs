@@ -9,6 +9,7 @@ import * as R from './rpg-core.mjs';
 import * as MQ from './vale-quests.mjs';
 import { poi } from './vale-mmo.mjs';
 import { cleanVale2 } from './vale-save.mjs';
+import { ON as DEEP_ON } from './ravine-deep.mjs';   // Thornback Deep (?dungeon=0 = no 'deep' quest)
 
 export const ON = (() => { try { return !/[?&]story=0\b/.test(globalThis.location ? globalThis.location.search : ''); } catch (e) { return true; } })();
 
@@ -32,6 +33,7 @@ export const PLACES = {
   wagon: { x: 528, z: 198, r: 9, n: 'the broken wagon by Stillwater Tarn' },
   denEdge: { x: -700, z: 140, r: 22, n: 'the edge of Ashmane\u2019s Den' },
   overlook: { x: -720, z: 560, r: 20, n: 'the Thornback Ravine overlook' },
+  deepGate: { x: -925, z: 466, r: 12, n: 'the thorn-sealed door in Thornback Ravine' },   // ravine-deep.mjs ENTRANCE
 };
 
 const S = (t, o) => ({ t, ...o });
@@ -88,6 +90,16 @@ export const QUESTS = {
     reward: { xp: 400, gold: 0 }, end: 1 },
 
   // ---------- side quests with choices
+  // Thornback Deep (ravine-deep.mjs): the ravine dungeon. Taking it opens the door; the Herald carries the sigil.
+  deep: { n: 'Below the Thorn', kind: 'side', giver: 'isolde', lvl: 8, needs: 'dungeon',
+    d: 'Greywatch scouts found a door of black wood and green wax in the floor of Thornback Ravine, and heard chanting below it. Captain Varn wants to know who keeps the Mother\u2019s faith down there, and wants them stopped.',
+    offer: 'My scouts found a door in the ravine floor, near the west end, sealed in green wax. Two went down. One came back, talking about a woman in a hood who speaks for the Mother. Go down. Find her. Bring me proof she will not speak again.',
+    steps: [S('visit', { at: 'deepGate', txt: 'Find the thorn-sealed door near the west end of Thornback Ravine.', find: 'Black wood, green wax, a thorn pressed into every seal. Cold air breathes up through the cracks. The wax gives way under your hand.' }),
+      S('kill', { of: ['herald'], need: 1, item: 'thorn_sigil', p: 1, at: 'deepGate', txt: 'Descend into Thornback Deep and silence the Herald of the Mother' })],
+    ready: 'Her sigil. Black iron, still warm. Then the Mother has one voice fewer. Greywatch will not forget this.', take: ['thorn_sigil', 1],
+    choices: [{ id: 'gold', label: 'Greywatch\u2019s bounty. (180 gold)', gold: 180, rel: { isolde: 1 } },
+      { id: 'mail', label: 'A Greywatch officer\u2019s kit. (Warden\u2019s Heater, 2 greater draughts)', items: [['wardens_heater', 1], ['potion_hp_greater', 2]], rel: { isolde: 2 } }],
+    reward: { xp: 450, gold: 40 } },
   ring: { n: 'The Miller\u2019s Ring', kind: 'side', giver: 'maudry', lvl: 4,
     d: 'Redcaps robbed Maudry Fenwick on the road last spring and took her late husband\u2019s wedding ring. One of the brigands may still wear it.',
     offer: 'They took Jory\u2019s ring off my hand on the East Road. Laughed while they did it. He\u2019s three winters gone and it\u2019s the last of him I had. If you\u2019re killing Redcaps anyway\u2026 one of them has it. Plain gold. You\u2019ll know.',
@@ -147,7 +159,7 @@ export const relOf = (save, npc) => (V(save).rel && V(save).rel[npc]) || 0;
 export const flag = (save, f) => !!(V(save).fl && V(save).fl[f]);
 function rel(save, npc, d) { const s = st(save); s.rel[npc] = Math.max(-5, Math.min(5, (s.rel[npc] || 0) + d)); }
 const doneAny = (save, id) => QUESTS[id] ? (stateOf(save, id) || {}).s === 'done' : (MQ.stateOf(save, id) || {}).s === 'done';
-export const unlocked = (save, id) => (QUESTS[id].after || []).every(a => doneAny(save, a));
+export const unlocked = (save, id) => (QUESTS[id].needs !== 'dungeon' || DEEP_ON) && (QUESTS[id].after || []).every(a => doneAny(save, a));
 export const available = (save, id) => ON && !stateOf(save, id) && unlocked(save, id);
 const heroLvl = save => (save && save.hero && save.hero.lvl) || 1;
 export const has = (save, item) => (save && save.hero ? R.countItem(save.hero, item) : 0);
@@ -297,7 +309,7 @@ export function markers(save, npcPos = () => null) {
     const S2 = Q.steps[s.i || 0]; if (!S2) continue;
     if (S2.t === 'visit') out.push({ q: id, x: PLACES[S2.at].x, z: PLACES[S2.at].z, label: Q.n });
     else if (S2.t === 'talk') { const p = npcPos(S2.to); if (p) out.push({ q: id, x: p.x, z: p.z, label: Q.n }); }
-    else if (S2.t === 'kill') { const w = S2.of.includes('spider') ? poi('ravine') : poi('hideout'); out.push({ q: id, x: w.x, z: w.z, label: Q.n }); }
+    else if (S2.t === 'kill') { const w = S2.at ? PLACES[S2.at] : S2.of.includes('spider') ? poi('ravine') : poi('hideout'); out.push({ q: id, x: w.x, z: w.z, label: Q.n }); }
   }
   return out;
 }

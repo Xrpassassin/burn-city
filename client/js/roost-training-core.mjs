@@ -13,6 +13,10 @@ export const trainingStats = source => Object.fromEntries(keys.map(k=>{
   const n=source?.[k];
   return [k,Number.isInteger(n)?cap(n,0,24):0];
 }));
+export function combinedTraining(earned, paid){
+  const a=trainingStats(earned),b=trainingStats(paid);
+  return Object.fromEntries(keys.map(k=>[k,cap(a[k]+b[k],0,24)]));
+}
 export const trainingLevel = (xp,key) => Math.floor((trainingStats(xp)[key]??0)/8);
 export function newRun(id) {
   if(!Object.hasOwn(TRACKS,id))throw new RangeError('Unknown training lane');

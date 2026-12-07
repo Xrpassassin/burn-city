@@ -7,6 +7,7 @@ const { randomBytes } = require('node:crypto');
 const { isValidClassicAddress, getBalanceChanges } = require('xrpl');
 const { CATALOG, ISSUER, CURRENCY, MEMO, checkPurchaseReceipt } = require('./chicken-arena-catalog');
 const Claims = require('./treasury-tx-claims');
+const {makeSkillOrders}=require('./chicken-arena-skill-orders');
 const {ROOST_FINISHES, ROOST_ACCESSORIES, roostCompanionName} = require('../client/js/chicken-arena-core.mjs');
 const { signingRequest, signedQuote, terminalHistory } = require('./chicken-arena-signing');
 
@@ -43,7 +44,7 @@ function returnedIssuerUnits(meta, buyer, amount) {
   } catch { return false; }
 }
 
-function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim }) {
+function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim, skillPrice=()=>null }) {
   // The adapter must get transactions from the server's configured mainnet
   // client. Never pass a tx/result supplied by a browser into settlement.
   if (!file || network !== 'mainnet' || typeof lookupValidatedTx !== 'function') throw new Error('ownership_config');
@@ -72,7 +73,7 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
   db.exec('BEGIN IMMEDIATE');
   try {
     const columns=new Set(db.prepare('PRAGMA table_info(roost_orders)').all().map(x=>x.name));
-    for(const [column,type] of [['expired_at','INTEGER'],['payload_uuid','TEXT'],['signed_hash','TEXT']]){
+    for(const [column,type] of [['expired_at','INTEGER'],['payload_uuid','TEXT'],['signed_hash','TEXT'],['payload_link','TEXT']]){
       if(!columns.has(column))db.exec('ALTER TABLE roost_orders ADD COLUMN '+column+' '+type);
     }
     const birdColumns=new Set(db.prepare('PRAGMA table_info(roost_birds)').all().map(x=>x.name));
@@ -83,6 +84,7 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_payload_uuid ON roost_orders(payload_uuid)');
     db.exec('COMMIT');
   } catch(err){ db.exec('ROLLBACK');db.close();throw err; }
+  const skills=makeSkillOrders({db,lookupValidatedTx,claim,price:skillPrice});
   const transaction = fn => {
     db.exec('BEGIN IMMEDIATE');
     try { const value = fn(); db.exec('COMMIT'); return value; }
@@ -129,12 +131,12 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     return signingRequest(instructions(row),network);
   }
 
-  function bindPayload(buyer,id,uuid){
+  function bindPayload(buyer,id,uuid,link=null){
     if(typeof uuid!=='string'||!UUID.test(uuid))return false;
     return transaction(()=>{
       const row=rowFor.get(buyer,id);
       if(!row || row.tx_hash || row.expired_at!==null || (row.payload_uuid && row.payload_uuid!==uuid))return false;
-      return db.prepare('UPDATE OR IGNORE roost_orders SET payload_uuid=? WHERE id=?').run(uuid,id).changes===1;
+      return db.prepare('UPDATE OR IGNORE roost_orders SET payload_uuid=?,payload_link=COALESCE(payload_link,?) WHERE id=?').run(uuid,link,id).changes===1;
     });
   }
 
@@ -233,7 +235,10 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
   }
 
   return {
-    close: () => db.close(), quote, settle, setWardrobe, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
+    close: () => db.close(), quote, settle, setWardrobe,
+    skillQuote:skills.quote, settleSkill:skills.settle, skillOrders:skills,
+    skillXpForOwned:(buyer,id)=>birdFor.get(buyer,id)?skills.xpFor(id):null,
+    signingLink: (buyer,id) => rowFor.get(buyer,id)?.payload_link??null, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
     ordersFor: buyer => db.prepare('SELECT * FROM roost_orders WHERE buyer=? ORDER BY tag DESC').all(buyer).map(summary),
     birdsFor: buyer => db.prepare('SELECT * FROM roost_birds WHERE owner=? ORDER BY acquired_at,id').all(buyer),
   };

@@ -55,7 +55,7 @@ function covers(range, lo, hi) {
 // Use one trusted history server for the entire query. A marker at the page
 // cap, a shrunk range, a missing validation flag or an ambiguous payment
 // never permits replacement of the order.
-async function terminalHistory(request, row) {
+async function terminalHistory(request,row,{destination=ISSUER,currency=CURRENCY,memo=MEMO}={}) {
   const lo=row.first_ledger, hi=row.last_ledger;
   if (typeof request !== 'function' || !Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) ||
       lo <= 0 || hi < lo || hi-lo>=20) return {status:'pending'};
@@ -79,11 +79,11 @@ async function terminalHistory(request, row) {
         const hash=String(entry.hash || tx?.hash || '').toUpperCase();
         if(entry.validated!==true || !tx || !Number.isSafeInteger(ix) || ix<lo || ix>hi ||
             !HASH.test(hash) || !entry.meta?.TransactionResult) return {status:'pending'};
-        if (tx.Account!==row.buyer || tx.TransactionType!=='Payment' || tx.Destination!==ISSUER ||
+        if (tx.Account!==row.buyer || tx.TransactionType!=='Payment' || tx.Destination!==destination ||
             entry.meta.TransactionResult!=='tesSUCCESS') continue;
         const amount=tx.DeliverMax??tx.Amount;
-        if(hash===row.signed_hash || tx.DestinationTag===row.tag || exactlyOneMemo(tx,MEMO,row.id) ||
-           (tx.Sequence===row.account_sequence && amount?.currency===CURRENCY)) candidates.add(hash);
+        if(hash===row.signed_hash || tx.DestinationTag===row.tag || exactlyOneMemo(tx,memo,row.id) ||
+           (tx.Sequence===row.account_sequence && amount?.currency===currency)) candidates.add(hash);
       }
       marker=h.marker;
       if(marker==null){

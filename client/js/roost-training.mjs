@@ -1,7 +1,7 @@
-import { TRACKS, trainingStats, trainingLevel, newRun, tickTraining, jumpRun, jumpHeight, awardTraining } from './roost-training-core.mjs';
+import { TRACKS, trainingStats, combinedTraining, trainingLevel, newRun, tickTraining, jumpRun, jumpHeight, awardTraining } from './roost-training-core.mjs';
 const STORAGE='bc.roost.preview.training.1';
-const load=()=>{try{return trainingStats(JSON.parse(localStorage.getItem(STORAGE)));}catch{return trainingStats(null);}};
-const save=xp=>{try{localStorage.setItem(STORAGE,JSON.stringify(xp));}catch{}};
+const load=key=>{try{return trainingStats(JSON.parse(localStorage.getItem(key)));}catch{return trainingStats(null);}};
+const save=(key,xp)=>{try{localStorage.setItem(key,JSON.stringify(xp));}catch{}};
 
 export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   const panel=dialog.querySelector('[data-roost-training]');
@@ -9,7 +9,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   panel.innerHTML=`<summary>Chicken training yard · Free</summary>
     <p>Run over crates, time quick strokes through current gates, and start flaps early to reach air hoops. Use Space, ↑, or the action button.</p>
     <label>Course <select data-course></select></label>
-    <p data-skill-ranks></p>
+    <p data-training-bird>Practice chicken</p><p data-skill-ranks></p>
     <div class="roost-run-actions"><button type="button" data-start-run>Start run</button><button type="button" data-jump-run disabled>Jump</button></div>
     <div class="roost-run-lane" aria-hidden="true"><div class="roost-run-ground"></div><span data-run-bird>🐔</span></div>
     <p role="status" data-run-result>No wallet required. Running, swimming, and flying carry over to Chicken Run.</p>
@@ -27,8 +27,8 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   });
   const rows=Object.entries(TRACKS);
   for(const [id,t] of rows)course.add(new Option(`${t.name} · ${t.skill}`,id));
-  let xp=load(), run=null, crates=[], frame=null, prev=0, locked=false;
-  const ranks=()=>{stats.textContent=rows.map(([k,t])=>`${t.skill} Lv ${trainingLevel(xp,k)}/3 (${xp[k]} XP)`).join(' · ');};
+  let key=STORAGE, xp=load(key), paid=null, run=null, crates=[], frame=null, prev=0, locked=false;
+  const ranks=()=>{const effective=combinedTraining(xp,paid);stats.textContent=rows.map(([k,t])=>`${t.skill} Lv ${trainingLevel(effective,k)}/3 (${effective[k]} XP)`).join(' · ');};
   const instructions={
     swimming:['Stroke','Stroke just before each current gate.'],
     flying:['Flap','Flap early to rise through each hoop.'],
@@ -61,9 +61,9 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
     run=tickTraining(run,(at-prev)/1000);prev=at;draw();
     if(run.done){
       const completed=run;
-      xp=awardTraining(xp,completed);save(xp);ranks();stop();
+      xp=awardTraining(xp,completed);save(key,xp);ranks();stop();
       result.textContent=`${completed.cleared} clean · ${completed.hits} bumps · +${completed.cleared} ${TRACKS[completed.id].skill} XP before cap`;
-      onAdvance(xp);
+      onAdvance(combinedTraining(xp,paid));
     } else frame=requestAnimationFrame(update);
   }
   const hop=()=>{if(run)run=jumpRun(run);};
@@ -87,5 +87,11 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   });
   panel.addEventListener('toggle',()=>{if(!panel.open&&run){stop();result.textContent='Run stopped. No XP awarded.';}});
   dialog.addEventListener('close',()=>{if(run){stop();result.textContent='Run stopped. No XP awarded.';}});
-  return {xp:()=>xp, lock(v){locked=v;if(v&&run){stop();result.textContent='Run stopped for the exhibition.';}course.disabled=start.disabled=sample.disabled=v;}};
+  return {xp:()=>combinedTraining(xp,paid), selectBird(owned){
+    const next=owned?.owner&&owned?.id?`${STORAGE}:${owned.owner}:${owned.id}`:STORAGE;
+    panel.querySelector('[data-training-bird]').textContent=owned?.name||'Practice chicken';
+    paid=owned?.skillXp??null;
+    if(next!==key){stop();key=next;xp=load(key);showCourse();}
+    ranks();return combinedTraining(xp,paid);
+  }, lock(v){locked=v;if(v&&run){stop();result.textContent='Run stopped for the exhibition.';}course.disabled=start.disabled=sample.disabled=v;}};
 }

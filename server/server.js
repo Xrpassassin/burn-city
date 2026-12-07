@@ -49,6 +49,7 @@ setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
 const RoostFeed = require('./roost-feed');
+const roostFlock=require('./chicken-arena-checkout-http').createRoostFlockHttp({config:C,pay:Pay});
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
 // NPC history uses its own SQLite database and cannot touch payment or estate state.
@@ -192,6 +193,7 @@ const server = http.createServer(async (req, res) => {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
     }
     if (url.pathname === '/api/homefront' || url.pathname === '/api/homefront/action' || url.pathname === '/api/homefront/visit' || url.pathname === '/api/homefront/world' || url.pathname.startsWith('/api/homefront/world/')) { if (await Homefront.handle(req, res, url, { json, gate, ip, body, who, store: homefrontOverworld.store })) return; }
+    if (url.pathname.startsWith('/api/roost-flock') && await roostFlock.handle(req,res,url,{json,gate,ip,body,who})) return;
     if ((url.pathname === '/api/roost-feed' || url.pathname.startsWith('/api/roost-feed/')) && await RoostFeed.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/ember-bar' || url.pathname.startsWith('/api/ember-bar/')) && await EmberBar.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/jetpack' || url.pathname.startsWith('/api/jetpack/')) && await Jetpack.handle(req, res, url, { json, gate, ip, body, who })) return;   // jetpacks + real-XRP invoices (server/jetpack.js), off unless JETPACK_PAYMENTS=1

@@ -2,10 +2,11 @@
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
 // beyond the local layer that close() removes. Leaving, signing out or switching wallet restores the city.
-import {ALL,MAX_MARKETS,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
+import {ALL,MAX_MARKETS,ROUTE_KINDS,routeKind,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
 import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
 import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
 import {lpPositionMap} from './wallet-city-lp-view.mjs';
+import {ecoDistrict,ECO_COLORS} from './wallet-city-eco-view.mjs';
 import {topDistrict,xrpltoCredit} from './wallet-city-top-view.mjs';
 import {trailEdges} from './wallet-city-trails.mjs';
 import {createWalletWorld} from './wallet-city-world.mjs';
@@ -48,14 +49,14 @@ const when=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString();};
 const amount=r=>r.raw?(Number(r.raw).toLocaleString('en-US',{maximumFractionDigits:8})+' '+r.unit):'amount not recorded';
 const blocked=()=>!!(window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||window.__wildsTravelLocked?.());
 
-export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders,loadTop}={}){
+export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders,loadTop,loadEcoRanks}={}){
   const city=window.__city;
   if(!city?.S||!city?.R||blocked())throw Error('BURN City is busy');
   const style=el('style',css);document.head.append(style);
   const hud=el('div',null,'wcity-hud');hud.setAttribute('role','region');hud.setAttribute('aria-label','Wallet City');hud.id='walletCityHud';
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
-  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null;
+  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null,eco=null;
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
@@ -85,7 +86,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   const phone=matchMedia('(max-width:740px)').matches;
   const traceBtn=btn(phone?'Trace':'Trace wallet',()=>{if(!selectedWallet()||!world)return;const on=!world.traceSet;world.trace(on?selectedWallet():null);traceBtn.setAttribute('aria-pressed',String(on));if(selected)showSelected();});
   traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
-  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView||lpView||ranking)rebuild();selected=null;world?.select(null);showDirectory();});
+  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView||lpView||ranking||eco)rebuild();selected=null;world?.select(null);showDirectory();});
   const allToggle=btn('All tracking',()=>{
     allMode=!allMode;allSnapshot=allMode?allTracking(report):null;
     allToggle.setAttribute('aria-pressed',String(allMode));
@@ -101,23 +102,24 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   {const s=el('span');const i=el('i');i.style.color='#bfa2ff';i.className='dash';s.append(i,'Same-address holdings · no transfer');legend.append(s);}
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
-  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',showTrailDirectory));
+  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',()=>{if(eco)rebuild();showTrailDirectory();}));
   if(loadTop)hud.append(btn('Top 50',showTop));
-  if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',showPortals));
+  if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}));
   hud.append(back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
   const selectedWallet=()=>selected&&!selected.startsWith('route:')?selected:null;
-  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!ranking||!!linkedView||!!lpView||!selectedWallet();showSelected();}
+  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!eco||!!ranking||!!linkedView||!!lpView||!selectedWallet();showSelected();}
   function showSelected(){
-    if(!selected)return ranking?syncTop():showDirectory();
+    if(!selected)return eco?showEcoRows():ranking?syncTop():showDirectory();
     if(selected.startsWith('route:')){const r=graph.routes.find(x=>x.id===selected);return r?showRoute(r):showDirectory();}
     if(ranking)return showTopWallet(selected);
+    if(eco)return showEcoWallet(selected);
     showWallet(selected);
   }
   function rebuild(){
-    linkedView=null;lpView=null;ranking=null;
+    linkedView=null;lpView=null;ranking=null;eco=null;
     const holder=selectedHolder?.market===market?selectedHolder:null;
     const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
     const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
@@ -357,13 +359,144 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(existing){display(200,existing);return;}
     void loadPoolHolders(key).then(r=>display(r.status,r.data)).catch(()=>display(503,null));
   }
+  function showEcoHome(){
+    if(!loadEcoRanks||!graph||closed)return;
+    if(eco||ranking){rebuild();selected=null;}
+    const list=el('ul');
+    for(const name of primary){const li=el('li');li.append(btn(name,()=>openEco(name)));list.append(li);}
+    frame(el('h2','Ecosystem leaders'),el('p','The BURN ecosystem roster stays here regardless of its market-wide rank. Open a district to see the top 50 holders, top 50 traders by seven-day XRP volume, and receipt-backed movements.','note'),list);
+  }
+  function openEco(name){
+    if(!primary.includes(name)||closed)return;
+    if(eco||ranking)rebuild();
+    const current={name,asset:null,holders:null,traders:null,status:{holders:0,traders:0},mode:'both',focus:null,district:null,scans:new Map(),scanStatus:new Map()};
+    eco=current;selected=null;
+    showEcoRows();
+    for(const view of ['holders','traders']){
+      void Promise.resolve().then(()=>loadEcoRanks(new URLSearchParams({market:name,view}))).catch(()=>({status:503,data:null})).then(({status,data})=>{
+        if(closed||eco!==current||isCurrent?.()===false)return;
+        if(status===401||status===403)return close();
+        current.status[view]=status;
+        if(data?.market===name&&Array.isArray(data.rows)){
+          const asset=current.asset;
+          if(!asset||asset.issuer===data.issuer&&asset.currency===data.currency){
+            current.asset={market:name,issuer:data.issuer,currency:data.currency};current[view]=data;
+          }
+        }
+        if(!card.querySelector('[data-eco-ranks]'))return;
+        paintEco();showEcoRows();
+      });
+    }
+  }
+  function paintEco(focus=null){
+    if(!eco?.asset)return;
+    const {asset,holders,traders,mode}=eco;
+    const d=ecoDistrict(report,asset,holders,traders,mode,focus,eco.scans.get(focus));
+    eco.district=d;eco.focus=focus;selected=focus;
+    graph=world?world.setFocus(asset.market,d.report):cityGraph(d.report,{focus:asset.market});
+    world?.select(focus,asset.market);traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
+  }
+  function ecoSummary(data,view){
+    if(!data)return eco.status[view]===0?'Loading…':'No ranking available.';
+    const count=data.rows.length+' ranked '+(view==='holders'?'holder addresses':'trader addresses');
+    return count+' · '+(data.source==='validated_ledger'?'validated ledger '+data.ledger+' · '+when(data.as_of):
+      (data.stale?'last available indexed snapshot · ':'indexed, fetched ')+when(data.fetched_at));
+  }
+  function ecoFmt(n){return Number(n).toLocaleString('en-US',{maximumFractionDigits:6});}
+  function showEcoRows(){
+    if(!eco)return showEcoHome();
+    const state=eco,{name,mode,district}=state;
+    const wrap=el('div');wrap.dataset.ecoRanks='true';
+    const nav=el('div',null,'row');
+    nav.append(btn('← Ecosystem',showEcoHome));
+    for(const [key,label] of [['both','Both'],['holder','Holders'],['trader','Traders']]){
+      const b=btn(label,()=>{if(eco!==state)return;state.mode=key;paintEco();showEcoRows();});b.setAttribute('aria-pressed',String(mode===key));nav.append(b);
+    }
+    const scope=el('div',null,'row');
+    for(const [key,label] of [['holder','Holders'],['trader','Traders'],['both','Both ranks']]){
+      const tag=el('span',null,'wc-badge'),chip=el('i',null,'chip');chip.style.background=hex(ECO_COLORS[key]);tag.append(chip,label);scope.append(tag);
+    }
+    wrap.append(scope,el('p','Holder rank is token balance. Trader rank is the past seven days’ XRP trading volume, not profit. Pool and exchange accounts aren’t people.','note'));
+    if(state.holders?.source==='xrpl.to'||state.traders?.source==='xrpl.to')wrap.append(xrpltoCredit());
+    if(district?.rows.length)wrap.append(btn('Browse '+district.rows.length+' recorded movements',()=>showEcoMovements()));
+    if(['holders','traders'].some(v=>state.status[v]&&(!state[v])))wrap.append(btn('Retry rankings',()=>openEco(name)));
+    for(const [key,view,title,rows] of [['holder','holders','Top holders',district?.holders],['trader','traders','Top traders · 7 days',district?.traders]]){
+      if(mode!=='both'&&mode!==key)continue;
+      const list=el('ul');wrap.append(el('h3',title),el('p',ecoSummary(state[view],view),'muted'),list);
+      for(const r of rows||[]){
+        const li=el('li'),placed=graph.sites.some(s=>s.key===r.address);
+        li.append(btn('#'+r.rank+' · '+(key==='holder'?r.balance+' '+name:ecoFmt(r.volume_xrp)+' XRP · '+r.trades+' trades'),()=>{
+          select(r.address);if(placed)goTo(r.address,name);
+        }),el('div',r.address+(district.positions.get(r.address)?.holder&&district.positions.get(r.address)?.trader?' · on both lists':''),'mono'));
+        if(!placed)li.append(el('div','Listed only; no clear building plot.','muted'));
+        list.append(li);
+      }
+    }
+    frame(el('h2',name+' · Ecosystem leaders'),...(state.asset?[el('p',state.asset.issuer+' · '+state.asset.currency,'mono')]:[]),nav,wrap);
+  }
+  function showEcoWallet(key){
+    const {district,name}=eco;
+    const r=district?.positions.get(key),w=graph.wallets.get(key);
+    const nav=el('div',null,'row');nav.append(btn('← Ranked wallets',()=>{paintEco();showEcoRows();}));
+    if(district&&key)nav.append(btn('Focus money flows',()=>focusEcoMovements(key)));
+    if(loadPnl&&w?.role==='wallet')nav.append(btn('Profit & loss by token',()=>showWalletPnl(key,key,()=>showEcoWallet(key))));
+    frame(el('h2',w?.label||key),el('p',key,'mono'),nav,
+      ...(r?.holder?[el('p','#'+r.holder.rank+' holder · '+r.holder.balance+' '+name,'wc-badge')]:[]),
+      ...(r?.trader?[el('p','#'+r.trader.rank+' trader · '+ecoFmt(r.trader.volume_xrp)+' XRP over 7 days · '+r.trader.trades+' trades','wc-badge'),xrpltoCredit()]:[]),
+      ...(eco.holders?.source==='xrpl.to'&&r?.holder&&!r?.trader?[xrpltoCredit()]:[]),
+      el('p','Rank reflects this token only. Use Focus money flows for recorded inbound and outbound ledger receipts.','note'));
+  }
+  function focusEcoMovements(key){
+    const state=eco;
+    paintEco(key);
+    if(!state?.district.positions.has(key)||state.scans.has(key)||state.scanStatus.get(key)==='loading')return showEcoMovements(key);
+    state.scanStatus.set(key,'loading');showEcoMovements(key);
+    void Promise.resolve().then(()=>loadEcoRanks(new URLSearchParams({market:state.name,view:'flows',wallet:key}))).catch(()=>({status:503,data:null})).then(({status,data})=>{
+      if(closed||eco!==state||isCurrent?.()===false)return;
+      if(status===401||status===403)return close();
+      state.scanStatus.set(key,status);
+      if(data?.wallet===key&&data.market===state.name&&data.issuer===state.asset.issuer&&data.currency===state.asset.currency){
+        state.scans.set(key,data);
+      }
+      if(state.focus!==key||!card.querySelector('[data-eco-movements]'))return;
+      paintEco(key);showEcoMovements(key);
+    });
+  }
+  function showEcoMovements(key=null,page=0){
+    if(!eco?.district)return showEcoRows();
+    const {name,district}=eco;
+    const list=el('ul'),nav=el('div',null,'row'),drawn=graph.routes.filter(e=>e.receipt).length;
+    nav.append(btn('← Ranked wallets',()=>{paintEco();showEcoRows();}));
+    if(key)nav.append(btn('← Wallet',()=>showEcoWallet(key)));
+    list.dataset.ecoMovements='true';
+    const scan=eco.scans.get(key),status=eco.scanStatus.get(key);
+    const scanNote=scan?el('p','Validated ledger '+scan.ledger+' · '+scan.transactions+' recent transactions scanned. '+(scan.reached_boundary?'Reached the seven-day cutoff or end of returned history.':'Scan capped before the end of the seven-day window.')+' Direct payments and clean AMM executions only; ambiguous routes are omitted.','muted'):
+      status==='loading'?el('p','Checking this wallet’s recent public ledger receipts…','muted'):
+      status?el('p','Recent ledger scan unavailable; showing recorded receipts only.','muted'):null;
+    if(status&&status!=='loading'&&!scan)nav.append(btn('Retry ledger scan',()=>focusEcoMovements(key)));
+    const size=20,rows=district.rows;
+    for(const e of rows.slice(page*size,(page+1)*size)){
+      const li=el('li');const a=el('a',e.kind+(e.amount?' · '+e.amount+' '+(e.unit||name):''));
+      a.href=receiptUrl(e.receipt);a.target='_blank';a.rel='noopener noreferrer';
+      const asName=k=>district.report.exchanges?.[k]?district.report.exchanges[k]+' · '+k:k;
+      li.append(a,el('div',asName(e.source)+(e.destination?' → '+asName(e.destination):''),'mono'));
+      if(e.time)li.append(el('div',when(e.time),'muted'));
+      const route=graph.routes.find(r=>r.receipt===e.receipt&&r.from===e.source&&r.to===e.destination&&r.kind===routeKind(e));
+      if(route)li.append(btn('Show arrow',()=>select(route.id)));
+      list.append(li);
+    }
+    if(page>0)nav.append(btn('Previous',()=>showEcoMovements(key,page-1)));
+    if((page+1)*size<rows.length)nav.append(btn('Next',()=>showEcoMovements(key,page+1)));
+    frame(el('h2',name+' · Recorded money flows'),...(key?[el('p',key,'mono')]:[]),nav,
+      el('p',rows.length+' recorded movements · '+drawn+' arrows on the map. Receipt list includes transfers even when there’s no clear plot. This is indexed activity, not complete account history; exchange deposits don’t prove a cash-out.','note'),...(scanNote?[scanNote]:[]),list);
+  }
   async function topRead(view,token){
     const q=new URLSearchParams({view});if(token)q.set('token',token);
     try{return await loadTop(q);}catch{return {status:503,data:null};}
   }
   async function showTop(){
     if(!loadTop||closed||!graph)return;
-    if(ranking){rebuild();selected=null;}
+    if(ranking||eco){rebuild();selected=null;}
     const status=el('p','Loading XRPL market ranks…','muted'),list=el('ul');
     frame(el('h2','Top 50 XRPL tokens'),el('p','Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
     const serial=holderSerial;
@@ -471,7 +604,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
   function showPortals(){
-    if(linkedView||lpView||ranking)rebuild();
+    if(linkedView||lpView||ranking||eco)rebuild();
     const routes=graph?.routes||[];
     const list=el('ul');
     for(const [key,label] of Object.entries(report.exchanges||{}).sort((a,b)=>a[1].localeCompare(b[1])||a[0].localeCompare(b[0]))){
@@ -798,6 +931,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const nodes=[head,path,el('p',amount(r)+' · '+r.market+' district'),
       el('p',r.time?'Validated '+when(r.time):'Time not recorded in this snapshot','muted'),
       el('p',fresh.label,'muted'),el('p',routeNote(r.kind),'note')];
+    if(eco)nodes.push(btn('← Recorded movements',()=>showEcoMovements(eco.focus)));
     if(perspective==='follow'&&activeTrail)nodes.push(btn('Back to this trail',()=>showTrail(activeTrail)));
     if(r.bound)nodes.push(el('p','At least '+r.bound.toLocaleString('en-US')+' XRP traced to the sale (historical dataset).','muted'));
     if(r.detail)nodes.push(el('p',r.detail,'muted'));
@@ -871,6 +1005,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(!graph)return;
     const nodes=[el('h2','Wallets'+(market===ALL?'':' · '+market)),el('p','Tap a wallet building or a route. Activations are funding links, not proof of shared ownership.','muted')];
     const filters=el('div',null,'row');
+    if(loadEcoRanks&&primary.length)filters.append(btn(market!==ALL&&preferred.has(market)?'Top holders & traders':'Ecosystem leaders',
+      market!==ALL&&preferred.has(market)?()=>openEco(market):showEcoHome));
     const rail=btn('Funding rails only',()=>{perspective=perspective==='funding'?'links':'funding';rebuild();showDirectory();});
     rail.setAttribute('aria-pressed',String(perspective==='funding'));filters.append(rail);
     if(perspective==='trades'){

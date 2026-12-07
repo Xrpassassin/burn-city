@@ -7,12 +7,12 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   const panel=dialog.querySelector('[data-roost-training]');
   panel.hidden=false;
   panel.innerHTML=`<summary>Chicken training yard · Free</summary>
-    <p>Run over crates, time quick strokes through current gates, and start flaps early to reach air hoops. Use Space, ↑, or the action button.</p>
+    <p>Run over crates, time quick strokes through current gates, flap through air hoops, and scramble up cargo-net rungs. Use Space, ↑, or the action button.</p>
     <label>Course <select data-course></select></label>
     <p data-training-bird>Practice chicken</p><p data-skill-ranks></p>
     <div class="roost-run-actions"><button type="button" data-start-run>Start run</button><button type="button" data-jump-run disabled>Jump</button></div>
     <div class="roost-run-lane" aria-hidden="true"><div class="roost-run-ground"></div><span data-run-bird>🐔</span></div>
-    <p role="status" data-run-result>No wallet required. Running, swimming, and flying carry over to Chicken Run.</p>
+    <p role="status" data-run-result>No wallet required. Running, swimming, flying, and climbing carry over to Chicken Run.</p>
     <p>Training is saved in this browser. No ranked results or token rewards.</p>
     <button type="button" data-kyc3-feed>Try KYC3-themed grain</button>
     <p role="status" data-kyc3-note>Free sample for the holding row. No token use or skill boost.</p>`;
@@ -32,6 +32,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   const instructions={
     swimming:['Stroke','Stroke just before each current gate.'],
     flying:['Flap','Flap early to rise through each hoop.'],
+    climbing:['Climb','Time a scramble just before the next cargo-net rung.'],
     default:['Jump','Jump as each crate approaches.']
   };
   function showCourse(){
@@ -50,7 +51,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   };
   function draw(){
     const heights=TRACKS[run.id].beats;
-    bird.style.bottom=`${11+jumpHeight(run)*(run.id==='swimming'?14:run.id==='flying'?66:43)}px`;
+    bird.style.bottom=`${11+jumpHeight(run)*(run.id==='swimming'?14:run.id==='flying'?66:run.id==='climbing'?54:43)}px`;
     for(let j=0;j<crates.length;j++){
       const x=23+(heights[j]-run.time)*52;
       const crate=crates[j];crate.style.left=`${x}%`;crate.hidden=x< -5||x>103;

@@ -5,6 +5,7 @@ export const COURSE = Object.freeze([
   Object.freeze({skill:'speed', name:'Dirt straight', end:39, pace:7.8}),
   Object.freeze({skill:'swimming', name:'Tidewater canal', end:72, pace:5.9}),
   Object.freeze({skill:'flying', name:'Breakwater flight', end:109, pace:8.6}),
+  Object.freeze({skill:'climbing', name:'Cargo-net climb', end:126, pace:4.4}),
   Object.freeze({skill:'speed', name:'Home straight', end:140, pace:7.8})
 ]);
 export const FINISH=COURSE.at(-1).end;
@@ -15,16 +16,16 @@ const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
 // or token-backed ownership. Their looks and specialties follow them between
 // the public house race and a player's practice race.
 export const NPC_RACE_BIRDS=Object.freeze([
-  {key:'rusty',trainer:'Dockhand Nessa',name:'Rusty',style:'Early sprinter',strength:5,aggression:.27,sprint:.85,feathers:0xb65837,coat:0x344657,levels:{speed:2,swimming:0,flying:0}},
-  {key:'skipper',trainer:'Ember Bartender',name:'Skipper',style:'Patient swimmer',strength:6,aggression:.18,sprint:.48,feathers:0xe5c08e,coat:0x693b34,levels:{speed:0,swimming:2,flying:1}},
-  {key:'crowbar',trainer:'Blackbeard',name:'Crowbar',style:'Scrappy flyer',strength:8,aggression:.88,sprint:.58,feathers:0x51495a,coat:0x30303a,levels:{speed:0,swimming:0,flying:2}},
-  {key:'mooncomb',trainer:'Lookout Rook',name:'Mooncomb',style:'Late closer',strength:5,aggression:.35,sprint:.34,feathers:0xe6e4df,coat:0x354b45,levels:{speed:1,swimming:1,flying:1}}
+  {key:'rusty',trainer:'Dockhand Nessa',name:'Rusty',style:'Early sprinter',strength:5,aggression:.27,sprint:.85,feathers:0xb65837,coat:0x344657,levels:{speed:2,swimming:0,flying:0,climbing:1}},
+  {key:'skipper',trainer:'Ember Bartender',name:'Skipper',style:'Patient swimmer',strength:6,aggression:.18,sprint:.48,feathers:0xe5c08e,coat:0x693b34,levels:{speed:0,swimming:2,flying:1,climbing:0}},
+  {key:'crowbar',trainer:'Blackbeard',name:'Crowbar',style:'Scrappy flyer',strength:8,aggression:.88,sprint:.58,feathers:0x51495a,coat:0x30303a,levels:{speed:0,swimming:0,flying:2,climbing:1}},
+  {key:'mooncomb',trainer:'Lookout Rook',name:'Mooncomb',style:'Late closer',strength:5,aggression:.35,sprint:.34,feathers:0xe6e4df,coat:0x354b45,levels:{speed:1,swimming:1,flying:0,climbing:2}}
 ].map(entry=>Object.freeze({...entry,levels:Object.freeze(entry.levels)})));
 
 export function newRace({bird, xp, manual=false, seed=1, house=false}={}) {
   const state={t:-3,manual:!house&&manual,house,originalSeed:seed>>>0||1,seed:seed>>>0||1,finish:[],events:[],birds:[]};
   const player={name:bird?.name||'Deckhand',style:manual?'Manual':'Autopilot',strength:clamp(Number(bird?.stats?.power)||5,1,12),aggression:.55,sprint:.55,
-    levels:Object.fromEntries(['speed','swimming','flying','stamina'].map(k=>[k,trainingLevel(xp,k)]))};
+    levels:Object.fromEntries(['speed','swimming','flying','climbing','stamina'].map(k=>[k,trainingLevel(xp,k)]))};
   const first=Math.floor(random(state)*NPC_RACE_BIRDS.length);
   const roster=Array.from({length:house?LANES:LANES-1},(_,n)=>NPC_RACE_BIRDS[(first+n)%NPC_RACE_BIRDS.length]);
   state.birds=(house?roster:[player,...roster]).map((base,id)=>{

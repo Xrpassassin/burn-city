@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {createChickenCheckout}=require('./chicken-arena-checkout');
 const {openOwnership}=require('./chicken-arena-ownership');
-const {SKILLS,ASSET,DEST,priceOf}=require('./chicken-arena-skill-orders');
+const {SKILLS,ASSET,DEST,KYC3_LEVEL_PRICE}=require('./chicken-arena-skill-orders');
 const ACTIONS=new Map([['/api/roost-flock','status'],['/api/roost-flock/quote','quote'],['/api/roost-flock/check','check'],['/api/roost-flock/wardrobe','wardrobe'],['/api/roost-flock/train/quote','skillQuote'],['/api/roost-flock/train/check','skillCheck']]);
 const TRUSTED=new Set(['wss://xrplcluster.com','wss://s1.ripple.com','wss://s2.ripple.com']);
 function createRoostFlockHttp({config,pay,env=process.env}){
@@ -11,12 +11,12 @@ function createRoostFlockHttp({config,pay,env=process.env}){
  const eligible=(mode,acct)=>mode==='pilot'?pilot.has(acct):mode==='1'&&env.ROOST_CHECKOUT_PROVIDER_VERIFIED==='1';
  const common=()=>mainnet()&&config.DRY_RUN===false&&!!config.XUMM_KEY&&!!config.XUMM_SECRET;
  const enabled=acct=>common()&&eligible(env.ROOST_BLACK_CHECKOUT,acct);
- const validSkillPrice=()=>priceOf(env.ROOST_KYC3_SKILL_PRICE??null);
+ const validSkillPrice=()=>KYC3_LEVEL_PRICE;
  const skillsEnabled=acct=>common()&&eligible(env.ROOST_KYC3_SKILL_CHECKOUT,acct)&&!!validSkillPrice();
  let service;
  const get=()=>{
   if(!service){
-   const store=openOwnership({file:path.join(config.DATA_DIR,'roost-owned-birds.db'),network:'mainnet',skillPrice:()=>env.ROOST_KYC3_SKILL_PRICE||null,
+   const store=openOwnership({file:path.join(config.DATA_DIR,'roost-owned-birds.db'),network:'mainnet',skillPrice:validSkillPrice,
     lookupValidatedTx:async hash=>(await (await pay.ledger()).request({command:'tx',transaction:hash,api_version:2})).result});
    const pending=new Map();
    const sale=createChickenCheckout({store,ledger:pay.ledger,sdk:pay.sdk,salesEnabled:enabled,pending,otherOrders:store.skillOrders.ordersFor});

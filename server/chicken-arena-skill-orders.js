@@ -6,7 +6,8 @@ const {balanceDelta,sameAmount,value,token}=require('./estate-liquidity-ledger')
 const DEST='rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb';
 const ASSET=Object.freeze({currency:'4B59433300000000000000000000000000000000',issuer:'rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn'});
 const MEMO='burncity/roost-skill';
-const SKILLS=Object.freeze(['speed','swimming','flying','stamina']);
+const KYC3_LEVEL_PRICE='290000';
+const SKILLS=Object.freeze(['speed','swimming','flying','climbing']);
 const SKILL_SET=new Set(SKILLS);
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH=/^[A-F0-9]{64}$/;
@@ -144,4 +145,4 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
   signingLink:(owner,id)=>select.get(id,owner)?.payload_link??null,
   signingStatus:(owner,id)=>{const r=select.get(id,owner);return r?{uuid:r.payload_uuid,hash:r.signed_hash}:null;}};
 }
-module.exports={makeSkillOrders,priceOf,DEST,ASSET,MEMO,SKILLS};
+module.exports={makeSkillOrders,priceOf,DEST,ASSET,MEMO,SKILLS,KYC3_LEVEL_PRICE};

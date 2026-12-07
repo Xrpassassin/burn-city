@@ -11,8 +11,9 @@ trusted for ranked play; there are no ranked rewards, payouts or entry fees.
   approved BLACK issuer. Neither choice changes its default skill levels.
 - KYC3: one verified payment to the Estates wallet applies one level (8 XP)
   to exactly one branch of one owned chicken: Running, Swimming, Flying, or
-  Stamina. The public price must be supplied by the operator after approval;
-  no default price and no pricing from a browser.
+  Climbing. Stamina remains a free endurance drill. The approved fixed price is **290,000 KYC3 per level**; never
+  take a price from the browser. Twelve levels cost **3,480,000 KYC3**
+  before any free training, plus XRP ledger fees. USD value can change.
 - Paid orders bind the exact wallet, asset and issuer, amount, recipient,
   memo, tag, sequence and ledger window. Signing links are bound to the
   correct authenticated wallet. The UI asks the player to review in Xaman
@@ -30,8 +31,8 @@ production mode, and persistent SQLite storage.
 1. Use **pilot mode** first with a wallet whose owner explicitly agrees to the
    separate checkout transaction. Set `ROOST_CHECKOUT_PILOT_WALLETS` to the
    approved public wallet address(es) and `ROOST_BLACK_CHECKOUT=pilot`.
-   For KYC3, set `ROOST_KYC3_SKILL_CHECKOUT=pilot` only after
-   `ROOST_KYC3_SKILL_PRICE` is approved as an integer KYC3 amount.
+   For KYC3, set `ROOST_KYC3_SKILL_CHECKOUT=pilot` independently to
+   test the approved **290,000 KYC3** amount with an authorized wallet.
 2. Verify both flows with the real provider using the pilot: inspect the
    Xaman signing-only envelope and record one validated receipt, confirm the
    bird or level is awarded once, confirm after a reload/restart that it is

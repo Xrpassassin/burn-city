@@ -1,5 +1,7 @@
 const API='/api/roost-flock';
 const ORD=/^RC[0-9A-F]{24}$/;
+const SKILL_ORDER=/^RS[0-9A-F]{24}$/;
+const labels=Object.freeze({speed:'Running',swimming:'Swimming',flying:'Flying',climbing:'Climbing'});
 const session=()=>{try{return localStorage.getItem('bcToken')||'';}catch{return '';}};
 const pickKey=account=>'bc.roost.owned.selected.'+account;
 const getPick=account=>{try{return localStorage.getItem(pickKey(account))||'';}catch{return '';}};

@@ -59,3 +59,8 @@
 .chicken-arena-card .roost-style label { display:grid; grid-template-columns:minmax(80px,1fr) minmax(66px,1fr) 85px; align-items:center; gap:3px; font-size:.72rem; min-height:36px; }
 .chicken-arena-card .roost-style input { width:100%; margin:0; accent-color:#ffc77b; }
 .chicken-arena-card .roost-style output { text-align:right; color:#ffc77b; }
+
+.roost-run-lane[data-terrain=climbing] {
+  background: repeating-linear-gradient(145deg, transparent 0 8px,#825d3b 9px 10px),linear-gradient(#4a3526,#2a2019);
+}
+.roost-run-lane[data-terrain=climbing] .roost-run-crate {bottom:40px;height:7px;background:#e4b371}

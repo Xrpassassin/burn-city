@@ -11,6 +11,13 @@ export const DECK_WORLD_Y=TRACK_BASE_Y+STANDS.deck;
 export const APPROACH_START_Y=.08;
 export const approachLength=offset=>offset+6+STANDS.x-STANDS.halfX+.30;
 export const approachY=(v,offset)=>APPROACH_START_Y+(DECK_WORLD_Y-APPROACH_START_Y)*Math.max(0,Math.min(1,v/approachLength(offset)));
+export function cargoElevation(progress){
+  if(progress<=109||progress>=135)return 0;
+  if(progress<112)return (progress-109)*.12;
+  if(progress<124)return .36+(progress-112)*.25;
+  if(progress<=126)return 3.36;
+  return 3.36*(135-progress)/9;
+}
 export function ovalPose(progress,lateral=0){
   const h=OVAL_STRAIGHT/2, r=OVAL_RADIUS, arc=Math.PI*r;
   const station=progress+OVAL_STRAIGHT+arc+8, d=((station%FINISH)+FINISH)%FINISH;

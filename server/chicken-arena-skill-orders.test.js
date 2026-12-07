@@ -1,0 +1,91 @@
+'use strict';
+const {test,after}=require('node:test'),assert=require('node:assert/strict'),{DatabaseSync}=require('node:sqlite'),{Wallet}=require('xrpl');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const folder=fs.mkdtempSync(path.join(os.tmpdir(),'roost-skill-test-'));
+process.env.DATA_DIR=folder;after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+const {makeSkillOrders,DEST,ASSET}=require('./chicken-arena-skill-orders');
+let account;
+function proof(tx,hash){
+ const low=(a,b)=>a.toLowerCase()<b.toLowerCase(); // either orientation in a synthetic RippleState node is supported
+ const delta=(holder,from,to)=>{
+   const a=low(holder,ASSET.issuer),format=value=>({currency:ASSET.currency,value:a?value:value==='0'?'0':'-'+value});
+   return {ModifiedNode:{LedgerEntryType:'RippleState',
+    PreviousFields:{Balance:format(from)},FinalFields:{Balance:format(to),LowLimit:{issuer:a?holder:ASSET.issuer},HighLimit:{issuer:a?ASSET.issuer:holder}}}};
+ };
+ return {validated:true,hash,ledger_index:110,tx_json:tx,meta:{TransactionResult:'tesSUCCESS',
+   delivered_amount:tx.Amount,AffectedNodes:[delta(account,'12','9'),delta(DEST,'0','3')]}};
+}
+test('one verified exact KYC3 receipt trains one chosen branch of one owned bird once',async()=>{
+ account=Wallet.generate().classicAddress;
+ const other=Wallet.generate().classicAddress;
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE roost_birds(id TEXT PRIMARY KEY,owner TEXT NOT NULL)');
+ db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('owned',account);
+ db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('another',account);
+ let configured=null,r;const successful=new Set();
+ const svc=makeSkillOrders({db,price:()=>configured,lookupValidatedTx:async()=>r,claim:(hash)=>{if(successful.has(hash))return{ok:false};successful.add(hash);return{ok:true};}});
+ const head={sequence:8,validatedLedger:100};
+ try{
+  assert.equal(svc.quote(account,'owned','speed',head).status,'price_not_set');
+  configured='3';
+  assert.equal(svc.quote(other,'owned','speed',head).status,'not_found');
+  assert.equal(svc.quote(account,'owned','buy_wins',head).status,'invalid');
+  const q=svc.quote(account,'owned','flying',head);
+  assert.equal(q.transaction.Amount.value,'3');assert.equal(q.transaction.Destination,DEST);
+  assert.equal(svc.quote(account,'owned','speed',head).id,q.id);
+  const hash='E'.repeat(64);r=proof(q.transaction,hash);
+  r.meta.delivered_amount={...r.meta.delivered_amount,value:'2'};
+  assert.equal((await svc.settle(account,q.id,hash)).status,'invalid_receipt');
+  r=proof(q.transaction,hash);
+  assert.equal((await svc.settle(other,q.id,hash)).status,'not_found');
+  assert.equal((await svc.settle(account,q.id,hash)).xp.flying,8);
+  assert.equal((await svc.settle(account,q.id,hash)).xp.flying,8);
+  assert.equal(svc.xpFor('owned').speed,0);assert.equal(svc.xpFor('another').flying,0);
+ }finally{db.close();}
+});
+
+test('KYC3 checkout verifies issuer and recipient lines and validates signed quote before submitting',async()=>{
+ const {createChickenCheckout}=require('./chicken-arena-checkout');
+ const buyer=Wallet.generate();account=buyer.classicAddress;
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE roost_birds(id TEXT PRIMARY KEY,owner TEXT NOT NULL)');
+ db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('owned',account);
+ let tx,signature,validation,submits=0,chargeAllowed=false,fee=1000000000;
+ const runtime=makeSkillOrders({db,price:()=>'3',lookupValidatedTx:async()=>validation,claim:()=>({ok:true})});
+ const store={...runtime,quote(owner,skill,{bird,...ctx}){
+  const r=runtime.quote(owner,bird,skill,ctx);return {...r,order:runtime.ordersFor(owner).find(o=>o.id===r.id)};
+ }};
+ const uuid='da123456-abcd-1234-abcd-123456789abc';
+ const client={async request(q){
+  if(q.command==='server_info')return {result:{info:{validated_ledger:{seq:100},complete_ledgers:'1-100'}}};
+  if(q.command==='ledger')return {result:{ledger_index:100,validated:true}};
+  if(q.command==='account_info')return {result:{ledger_index:100,validated:true,
+   account_data:q.account===ASSET.issuer?{Account:q.account,TransferRate:fee}:{Account:q.account,Sequence:8}}};
+  if(q.command==='account_lines')return {result:{account:q.account,ledger_index:100,validated:true,lines:[
+    {account:ASSET.issuer,currency:ASSET.currency,limit:'100',balance:q.account===DEST?'0':'12'}]}};
+  if(q.command==='submit'){assert.equal(q.tx_blob,signature.tx_blob);submits++;return {result:{engine_result:'tesSUCCESS'}};}
+  throw Error(q.command);
+ }};
+ const runtimeApi=createChickenCheckout({store,ledger:async()=>client,salesEnabled:()=>chargeAllowed,
+  sdk:()=>({payload:{
+   create:async p=>{tx=p.txjson;assert.equal(p.options.submit,false);return {uuid,next:{always:'https://xumm.app/sign/'+uuid}};},
+   get:async()=>({meta:{uuid,resolved:true,signed:true},response:{txid:signature.hash,hex:signature.tx_blob}})
+  }}),product:{currency:ASSET.currency,issuer:ASSET.issuer,recipient:DEST,orderId:/^RS[A-F0-9]{24}$/,
+    ticker:'KYC3',grains:true,catalog:()=>({flying:{amount:'3'}})}});
+ const run=(action,data={})=>runtimeApi.run({acct:account,action,data});
+ try {
+  assert.equal((await run('quote',{bird:'owned',sku:'flying'})).status,409);
+  chargeAllowed=true;fee=1100000000;
+  assert.equal((await run('quote',{bird:'owned',sku:'flying'})).body.error,'kyc3_receive_unavailable');
+  fee=1000000000;
+  const q=await run('quote',{bird:'owned',sku:'flying'});
+  assert.equal(q.status,200);assert.equal(tx.Amount.value,'3');assert.equal(tx.Destination,DEST);
+  signature=buyer.sign({...tx,Fee:'12'});
+  assert.equal((await run('check',{id:q.body.order.id})).body.status,'pending');assert.equal(submits,1);
+  assert.equal(runtime.xpFor('owned').flying,0);
+  validation=proof(tx,signature.hash);
+  assert.equal((await run('check',{id:q.body.order.id})).body.xp.flying,8);
+  assert.equal((await run('check',{id:q.body.order.id})).body.xp.flying,8);
+  assert.equal(submits,1);
+ }finally{db.close();}
+});

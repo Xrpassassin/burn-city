@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FINISH,laneX} from './chicken-run-core.mjs';
-import {ovalPose,findChickenWaterfront,approachLength,approachY,DECK_WORLD_Y} from './chicken-run-oval-layout.mjs';
+import {ovalPose,findChickenWaterfront,cargoElevation,approachLength,approachY,DECK_WORLD_Y} from './chicken-run-oval-layout.mjs';
 
 test('the 140 m centerline is a closed stadium lap with continuous position and tangent',()=>{
  const first=ovalPose(0),last=ovalPose(FINISH);
@@ -48,4 +48,8 @@ test('the spectator ramp starts on dry ground and lands exactly on the deck',()=
   assert.equal(approachY(span,offset),DECK_WORLD_Y);
   assert((approachY(span,offset)-approachY(0,offset))/span<.18);
  }
+});
+
+test('climbing has a real ascent and returns to the original lap elevation',()=>{
+ assert.equal(cargoElevation(109),0);assert(cargoElevation(118)>1.5);assert(cargoElevation(125)>3);assert(cargoElevation(130)<2);assert.equal(cargoElevation(140),0);
 });

@@ -107,10 +107,10 @@ export function buildRaceFigures(root,asset,bird={}){
 
 export function poseRaceBird(f,b,t,dt){
   const running=t>0&&b.finishedAt===null,peck=t-b.peckAt<.42;
-  const p=ovalBirdPose(b.p,b.x,b.id,t,running),{flight:flap,swim}=p;
+  const p=ovalBirdPose(b.p,b.x,b.id,t,running),{flight:flap,swim,climb}=p;
   const steering=(laneX(b.lane)-b.x)*.18;
   f.position.position.set(p.x,p.y,p.z);
-  f.position.rotation.set(flap?-.15*Math.cos((b.p-72)*Math.PI/37):swim?.12:0,
+  f.position.rotation.set(flap?-.15*Math.cos((b.p-72)*Math.PI/37):swim?.12:climb?-.23:0,
     p.yaw+(peck?-b.peckDir*.69:steering),flap?steering*.75:0);
   f.marker.position.set(p.x,p.markerY,p.z);
   const name=peck?'Pecking1':running&&!flap&&!swim?'Walk':'Idle1';
@@ -119,7 +119,7 @@ export function poseRaceBird(f,b,t,dt){
     f.motions[name]?.reset().setEffectiveTimeScale(peck?2:1).setEffectiveWeight(1).fadeIn(.08).play();
     f.current=name;
   }
-  if(name==='Walk')f.motions.Walk?.setEffectiveTimeScale(b.boost>0?2.4:1.75);
+  if(name==='Walk')f.motions.Walk?.setEffectiveTimeScale(climb?1.28:b.boost>0?2.4:1.75);
   f.mixer.update(dt);
 }
 
@@ -136,7 +136,7 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
   dialog.innerHTML=`
   <header><div><small>BLACKTIDE RACE CLUB</small><h2>Chicken Run</h2></div><button type="button" data-exit>${fromTrack?'Back to waterfront':'Back to Roost'}</button></header>
   <section class="cr-hud" aria-label="Race HUD">
-    <p data-stage>Dirt · Canal · Flight · Dirt</p><p data-standings></p>
+    <p data-stage>Dirt · Canal · Flight · Climb · Dirt</p><p data-standings></p>
     <label data-energy hidden>Energy <meter min="0" max="1" value="1"></meter></label>
     <ol data-ranks hidden></ol>
   </section>

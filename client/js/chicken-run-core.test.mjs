@@ -13,7 +13,7 @@ test('four lanes and deterministic finishing times and finishing order',()=>{
   assert.deepEqual(raceOrder(a),a.birds.slice().sort((a,b)=>a.finishedAt-b.finishedAt||a.id-b.id).map(x=>x.id));
 });
 test('training keys match land, water and air; water skill does not make a faster runner',()=>{
-  assert.deepEqual(COURSE.map(s=>s.skill),['speed','swimming','flying','speed']);
+  assert.deepEqual(COURSE.map(s=>s.skill),['speed','swimming','flying','climbing','speed']);
   assert.equal(segmentAt(39).skill,'swimming');
   assert.equal(segmentAt(72).skill,'flying');
   const d = (start,xp) => {
@@ -25,10 +25,12 @@ test('training keys match land, water and air; water skill does not make a faste
   assert.equal(d(12,{swimming:24}),d(12,{}));
   assert(d(44,{swimming:24})>d(44,{}));
   assert(d(77,{flying:24})>d(77,{}));
-  assert(d(120,{speed:24})>d(120,{}));
+  assert(d(131,{speed:24})>d(131,{}));
+  assert(d(117,{climbing:24})>d(117,{}));
+  assert.equal(d(12,{climbing:24}),d(12,{}));
 });
 test('new drills preserve earlier XP and award only their own completed skill',()=>{
-  const delays={speed:.35,swimming:.19,flying:.525};
+  const delays={speed:.35,swimming:.19,flying:.525,climbing:.425};
   for(const [id,delay] of Object.entries(delays)){
     let r=newRun(id), xp=trainingStats({speed:16,stamina:4});
     assert.deepEqual(awardTraining(xp,r),xp);

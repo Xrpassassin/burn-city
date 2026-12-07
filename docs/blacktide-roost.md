@@ -38,7 +38,7 @@ Asset provenance is in `client/assets/chicken-arena/SOURCES.txt`.
 ## Holding row
 
 Six chickens wait in reserve pens behind the corner cages, within the
-ring footprint. Each exhibition starts with a four-bird roster. **Call up
+ring footprint. Each rotation starts with an eight-bird roster. **Call up
 reserves** swaps the pairs without rerolling names, mutations, or stats. The
 feed buttons run a cosmetic grain-peck only and leave the roster and fight
 outcome alone. Free feeding remains available, no wallet required.
@@ -70,7 +70,18 @@ sample chicken with selectable feather finishes. The sample can enter an
 exhibition but is not a purchased asset; there is no wallet write, exchangeable
 reward, ownership registry, NFT, or marketplace in this preview.
 
+## Fight presentation
+
+In-ring health bars show the remaining endurance of each bird on each beat;
+the scorecard has exact values and a local sound toggle for the original
+synthesized clucks. The winner wears a rotating gold crown and struts before
+returning to its cage; a draw crowns neither bird. Reduced motion suppresses
+the strut. No reward, permanent bonus, or token transfer is involved.
+
 ## Requirements for real ownership and resale (not enabled)
+
+Approved starter price: **1 BLACK**. Deluxe finish: **5 BLACK** with no changes
+to stats. Both may be resold at a separately specified, fixed price.
 
 Use a server-owned bird ID and owner, with the look saved on the bird, not
 browser storage. A first purchase must bind the quoted exact amount and

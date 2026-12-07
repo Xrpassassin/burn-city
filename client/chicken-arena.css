@@ -35,3 +35,7 @@
 .chicken-arena-card .roost-dressing { margin-top:8px; border:1px solid #664a37; border-radius:7px; padding:6px 8px; }
 .chicken-arena-card .roost-dressing p { margin:4px 0; font-size:.8rem; }
 .chicken-arena-card .roost-dressing select { min-height:44px; color:inherit; background:#282030; }
+
+.chicken-arena-card [data-roost-sound] { font-size:.76rem; }
+.chicken-arena-card [data-side] .roost-victory { color:#ffd673; font-weight:700; }
+.chicken-arena-card [data-side] [hidden] { display:none; }

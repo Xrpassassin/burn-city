@@ -1,0 +1,26 @@
+// Unit test for the City wallet chip: address abbreviation, state from the shared token keys, kill switch, wiring.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const { shortAddr, walletState, walletChipEnabled } = await import('./wallet-chip.mjs');
+const A = 'rPyrLQMkLRiKxHQxpq2a1cPXYiAHU8Kq2';
+assert.equal(shortAddr(A), 'rPyr…8Kq2');
+for (const bad of ['', null, 'xPyr123', 'rPyr…8Kq2', 'r0OIl0000000000000000000000000', '<img>']) assert.equal(shortAddr(bad), '', String(bad));
+const mem = o => ({ getItem: k => (k in o ? o[k] : null) });
+assert.deepEqual(walletState(mem({ bcToken: 't', bcAcct: A })), { connected: true, account: A });
+assert.equal(walletState(mem({ bcAcct: A })).connected, false, 'no token = not connected');
+assert.equal(walletState(mem({ bcToken: 't', bcAcct: 'nope' })).connected, false, 'bad account = not connected');
+assert.equal(walletState({ getItem() { throw new Error('blocked'); } }).connected, false, 'storage errors are safe');
+assert.equal(walletChipEnabled(''), true);
+assert.equal(walletChipEnabled('?walletchip=0'), false);
+assert.equal(walletChipEnabled('?walletchip=1&debug=1'), true);
+const src = fs.readFileSync(new URL('./wallet-chip.mjs', import.meta.url), 'utf8');
+assert.ok(src.includes("import('./estates-xaman-signin.mjs')"), 'reuses the existing Xaman sign-in');
+assert.ok(!/fetch\(/.test(src), 'no network calls of its own');
+assert.match(src, /removeItem\('bcToken'\); storage\?\.removeItem\('bcAcct'\)/, 'disconnect clears only the token keys');
+const hz = fs.readFileSync(new URL('./hud-zones.mjs', import.meta.url), 'utf8');
+assert.ok(hz.includes("import('./wallet-chip.mjs')"), 'hooked from hud-zones');
+const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+assert.ok(sw.includes("'js/wallet-chip.mjs'"), 'precached');
+const smoke = fs.readFileSync(new URL('../../scripts/hud-overlap-smoke.mjs', import.meta.url), 'utf8');
+assert.ok(smoke.includes("'#bcWalletChip'"), 'covered by the HUD overlap smoke');
+console.log('wallet chip: abbreviation, state, kill switch, wiring ok');

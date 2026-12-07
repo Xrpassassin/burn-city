@@ -22,7 +22,7 @@ const VIEWPORTS = [
 ].filter(v => !ONLY || ONLY.includes(v.name));
 // Every HUD element that owns screen space. A container's own box stands for its children (#btns holds the nav buttons).
 const HUD = ['#hud', '#rChip', '#btns', '#moreBtn', '#status', '#minimap', '#aegisNews', '#recap', '#joy', '#tJump', '#tRun', '#tUse',
-  '#tUp', '#tDown', '#gearBar', '#cityChat', '#keysBtn', '#banner', '#vHint', '#tapTip', '#help', '#skGearBtn', '#bcNotifyLane'];
+  '#tUp', '#tDown', '#gearBar', '#cityChat', '#keysBtn', '#banner', '#vHint', '#tapTip', '#help', '#skGearBtn', '#bcWalletChip', '#bcNotifyLane'];
 // Functions that must stay reachable from the HUD: on the bar, as a visible control, or as an entry in the ⋯ menu.
 const REACH = [['Movement & games', '#bcMoveGamesOpen', '#hzGames'], ['Estates', '#estatesPreviewLink', '#hzEstates'],
   ['Rewards', '#rChip', '#hzRewards'], ['Music', null, '#musicBtn'], ['Sound', null, '#audio'], ['Social', null, '#socialBtn'],

@@ -226,7 +226,7 @@ export function createSpaceRoam({ city, onAction }) {
 
   // ---- HUD: destination markers + the proximity prompt
   const hud = document.createElement('div'); hud.id = 'bcSpRoam'; hud.hidden = true; document.body.append(hud);
-  const COLORS = { 'memes-planet': '#6ff3ff', iss: '#ffffff', earth: '#ffb067', moon: '#d6d2c8', belt: '#c8a98a' };
+  const COLORS = { 'memes-planet': '#6ff3ff', iss: '#ffffff', earth: '#ffb067', moon: '#d6d2c8', belt: '#c8a98a', 'burn-station': '#ff8a3a' };
   const marks = new Map(BODIES.map(b => {
     const el = document.createElement('div'); el.className = 'sr-m'; el.style.setProperty('--c', COLORS[b.id] || '#fff');
     el.innerHTML = '<i></i><span></span>'; hud.append(el); return [b.id, { el, label: el.querySelector('span'), last: '' }];

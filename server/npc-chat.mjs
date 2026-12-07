@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createNpcMind, npcRecall } from '../client/js/npc-life-core.mjs';
 import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
 import { canonicalNpcProfile } from './npc-world.mjs';
+import { STATION_CONTEXT } from '../client/js/burn-station-core.mjs';
 import { valeProfile, buildValePrompt } from './vale-npc-chat.mjs';
 
 export const CHAT_LIMITS = Object.freeze({
@@ -89,6 +90,7 @@ function heuristicNotes(text) {
 
 // ---------- AION context ----------
 function routineNow(profile, now) {
+  if (String(profile.id).startsWith('bst-')) return 'On shift aboard Burn Station';
   const a = authored.get(profile.id), minute = phxMinute(now);
   if (a?.schedule?.length) {
     const ordered = [...a.schedule].sort((x, y) => x.time.localeCompare(y.time)); let e = ordered.at(-1);
@@ -115,9 +117,10 @@ function experienceLines(mind, now) {
 export function buildPrompt({ profile, mind, worldMems = [], playerMems = [], now = Date.now() }) {
   const a = authored.get(profile.id) || {}, role = profile.role === 'gang' ? 'Cinder Crew member' : profile.role;
   const time = phxMinute(now), hh = String(Math.floor(time / 60)).padStart(2, '0'), mm = String(time % 60).padStart(2, '0');
-  const exp = experienceLines(mind, now);
+  const exp = experienceLines(mind, now), station = String(profile.id).startsWith('bst-');
   const sys = [
-    `You are ${profile.name}, a ${role} who lives in Burn City, a neon city built on the XRP Ledger where every tower is a token and bridges are liquidity pools.`,
+    station ? `You are ${profile.name}, a ${role} aboard Burn Station, in orbit above Burn City (a neon city built on the XRP Ledger where every tower is a token).` : `You are ${profile.name}, a ${role} who lives in Burn City, a neon city built on the XRP Ledger where every tower is a token and bridges are liquidity pools.`,
+    station ? STATION_CONTEXT : '',
     profile.personality ? `Personality: ${profile.personality}` : `Temperament: ${profile.sociability > .5 ? 'outgoing' : 'reserved'}, ${profile.curiosity > .5 ? 'curious' : 'set in your ways'}, ${profile.patience > .5 ? 'patient' : 'impatient'}.`,
     a.faction ? `Affiliation: ${a.faction}.` : '',
     `It is ${hh}:${mm} city time. Right now you are: ${routineNow(profile, now)}. Mood: ${mind?.mood || 'calm'}.`,

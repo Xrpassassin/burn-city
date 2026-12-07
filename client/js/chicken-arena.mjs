@@ -3,7 +3,7 @@ import { mountRoostFeed } from './roost-feed.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, ROOST_ACCESSORIES, previewExhibitionBird, roostCompanionName, tickRoostCompanion } from './chicken-arena-core.mjs';
+import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, ROOST_ACCESSORIES, previewExhibitionBird, roostCompanionName, tickRoostCompanion, roostPuntDistance, roostPuntPose, ROOST_PUNT_RANGE } from './chicken-arena-core.mjs';
 
 const modelURL = new URL('../assets/chicken-arena/blacktide-hen.glb', import.meta.url);
 const cssURL = new URL('../chicken-arena.css', import.meta.url);
@@ -134,7 +134,7 @@ function roostSound() {
         const Context=window.AudioContext||window.webkitAudioContext;
         if (!Context) return;
         if (!audio) { audio=new Context();bus=audio.createGain();bus.gain.value=.22;bus.connect(audio.destination); }
-        if (audio.state!=='running') void audio.resume().catch(()=>{});
+        if (audio.state!=='running') return audio.resume().catch(()=>{});
       } catch { /* Audio is optional. */ }
     },
     toggle() {
@@ -368,7 +368,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   let selectedFinish='', selectedOutfit={};
   const companionNode=preview&&companionScene ? new THREE.Group():null;
   const companionIx=anchors.length;
-  let following=false, trail=null, companionName='Deckhand';
+  let following=false, trail=null, companionName='Deckhand', punt=null, nextPunt=0;
   if(companionNode){
     try{companionName=roostCompanionName(localStorage.getItem('bc.roost.preview.name'));}catch{}
     companionNode.name='Roost preview companion';
@@ -478,16 +478,43 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
 
   function updateCompanion(dt, pos) {
     if(!companionNode)return;
-    trail=tickRoostCompanion(trail,following&&!running&&loaded ? pos : null,dt);
+    trail=tickRoostCompanion(trail,following&&!running&&loaded ? pos : null,punt ? 0 : dt);
     companionNode.visible=!!trail;
-    if(!trail)return;
+    if(!trail){punt=null;companionNode.rotation.x=0;return;}
     if(!companionNode.userData.mixer)chicken(companionIx,dressedBird());
     companionNode.position.set(trail.pos.x,trail.pos.y+.025,trail.pos.z);
     const step=trail.pace;
     animate(companionNode,step==='idle'?'Idle1':'Walk');
     companionNode.userData.current?.setEffectiveTimeScale(step==='sprint'?1.85:1);
-    companionNode.rotation.y=trail.yaw;
+    companionNode.rotation.set(0,trail.yaw,0);
+    if(punt){
+      const pose=roostPuntPose((performance.now()-punt.at)/1000,reduced.matches);
+      if(pose.done)punt=null;
+      else {
+        animate(companionNode,'Idle1');
+        companionNode.position.set(punt.pos.x+punt.dx*pose.slide,punt.pos.y+.025+pose.rise,punt.pos.z+punt.dz*pose.slide);
+        companionNode.rotation.set(pose.pitch,punt.yaw,0,'YXZ');
+      }
+    }
     companionNode.userData.mixer?.update(dt);
+  }
+  function puntDistance(pos){
+    if(!following||running||!trail||!companionNode?.visible||ui?.dialog.open||punt||performance.now()<nextPunt)return Infinity;
+    return roostPuntDistance(pos,trail.pos);
+  }
+  function interactCompanion(pos){
+    const distance=puntDistance(pos);
+    if(distance>ROOST_PUNT_RANGE)return null;
+    // Nudge priority below doors, vendors and the Roost entrance.
+    return {d:distance+1.65,label:`Kick ${companionName} · playful punt`,act(){
+      const d=puntDistance(pos);
+      if(d>ROOST_PUNT_RANGE)return;
+      const at=performance.now(), yaw=d>.05?Math.atan2(trail.pos.x-pos.x,trail.pos.z-pos.z):trail.yaw;
+      punt={at,yaw,pos:trail.pos,dx:Math.sin(yaw),dz:Math.cos(yaw)};
+      nextPunt=at+1850;
+      Promise.resolve(sound.arm()).then(()=>sound.cluck(1,2));
+    }};
+
   }
   function lineup(rotate=false) {
     if (running) return;
@@ -640,5 +667,5 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     loadBirds();
   }
   lineup();
-  return { ring, open, update, updateCompanion };
+  return { ring, open, update, updateCompanion, interactCompanion };
 }

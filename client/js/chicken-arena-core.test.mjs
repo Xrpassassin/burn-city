@@ -112,3 +112,18 @@ test('companion follows grounded footprints, catches up, and resets on large cha
  assert.equal(step(state,null,.1),null);
  assert.deepEqual(step(state,p(200,0,10),.1).pos,p(200,0,10));
 });
+
+test('playful punt is short-range and has a bounded, reversible pose', async()=>{
+ const {roostPuntDistance:d,roostPuntPose:pose,ROOST_PUNT_RANGE:r,ROOST_PUNT_SECONDS:s}=await import('./chicken-arena-core.mjs');
+ const p={x:1,y:0,z:0}, bird={x:0,y:0,z:0};
+ assert.ok(d(p,bird)<r);
+ assert.ok(d({...p,x:4},bird)>r);
+ assert.equal(d({...p,y:2},bird),Infinity);
+ assert.equal(pose(0).rise,0);
+ assert.equal(pose(s/2).pitch,-Math.PI);
+ assert.ok(pose(s/2).rise>1 && pose(s/2).slide<.5);
+ assert.deepEqual(pose(s/2,true),{rise:.18,slide:0,pitch:0,done:false});
+ assert.equal(pose(s).rise,0);
+ assert.equal(pose(s).slide,0);
+ assert.equal(pose(s).done,true);
+});

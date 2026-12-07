@@ -324,7 +324,8 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   const danceFloor = toWorld(deck.dance[0], Y, deck.dance[1]);
   const roost = toWorld(ringX, Y, ringZ - 3.6 * ringScale);
   function interact(pos) {
-    if (Math.abs(pos.y - Y) > 1.25) return null;
+    const companion=chickenArena.interactCompanion(pos);
+    if (Math.abs(pos.y - Y) > 1.25) return companion;
     const roostDistance = Math.hypot(pos.x - roost.x, pos.z - roost.z);
     if (roostDistance < 2.9) return { d: roostDistance, label: 'Watch a chicken exhibition', act: chickenArena.open };
     const barDistance = Math.hypot(pos.x - bar.x, pos.z - bar.z);
@@ -350,7 +351,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
         }
       },
     };
-    return null;
+    return companion;
   }
 
   function update(dt, camera, active, walker = null) {

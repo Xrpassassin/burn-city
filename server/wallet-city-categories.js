@@ -72,7 +72,7 @@ function summarizeActors(swaps,deposits){
 }
 // A secondary issued-token pair can show exact executions without pretending
 // its quote currency is XRP or calculating cross-asset P&L.
-function tokenPairSwaps(rows,pool,base,quote,cutoff,close){
+function tokenPairSwaps(rows,pool,base,quote,cutoff,close,limit=4){
  const {isValidClassicAddress}=require('xrpl');
  const seen=new Set(),items=[];
  for(const r of rows){
@@ -85,6 +85,6 @@ function tokenPairSwaps(rows,pool,base,quote,cutoff,close){
   if(!x||!y||x+px||y+py||(x>0n)===(y>0n))continue;
   items.push({side:x>0n?'Buy':'Sell',wallet:a,token:textUnits(x),quoted:textUnits(y),hash,at:new Date((t.date+946684800)*1000).toISOString(),size:abs(y)});
  }
- return ['Buy','Sell'].flatMap(side=>cap(items.filter(t=>t.side===side),t=>t.size,4).map(({size,...t})=>t));
+ return ['Buy','Sell'].flatMap(side=>cap(items.filter(t=>t.side===side),t=>t.size,limit).map(({size,...t})=>t));
 }
 module.exports={isPoolDeposit,summarizeActors,tokenPairSwaps};

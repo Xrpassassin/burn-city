@@ -89,3 +89,29 @@ queues and one-hour memory caching; a stale result can stay visible up to 24 hou
 when the provider is unavailable. No request transmits sessions, private labels,
 or a viewer wallet address to the index. Set `WALLET_CITY_TOP50=0` to disable
 the endpoint. The invite-only gate remains unchanged; no new access is granted.
+
+### Ecosystem leaders (invite-only)
+
+From **Wallet City → Wallets** (called **List** on a phone), open **Ecosystem
+leaders**, or choose a BURN ecosystem token and open **Top holders & traders**.
+The existing ecosystem roster is independent of the market-wide Top 50. These
+rankings use the exact configured issuer and currency. The holder list prefers
+a current complete, validated holder snapshot; otherwise it uses the XRPL.to
+indexed rich list. The trader list is XRPL.to's seven-day XRP volume, not
+profit, not a wash-trading assessment, and not a list of individuals.
+
+Mint marks holder buildings, amber marks trader buildings, and paired
+mint/amber markers mark an address on both lists. Pools and exchanges retain
+their own visual types. The map shows receipt-backed movements with direction
+and a linked transaction; the full available receipt list is separate from
+the rendering cap. Focus a ranked wallet to check up to 360 recent transactions
+within a seven-day window, adding verified direct XRP and district-token
+payments and clean swaps involving the exact pool. This is not complete history:
+ambiguous routes, private exchange activity and transfers beyond the scan
+window are not inferred. The interface reports source, time and coverage.
+
+Rankings and flows stay behind the existing allowlist. Only pinned public
+issuer/currency pairs go to the ranking provider. The extra ledger scan can
+query only an address already present in that issuer's public rank data.
+Provider rate limits, cache staleness and no-result states do not become zero
+activity. Set `WALLET_CITY_ECO_RANKS=0` to disable the endpoint.

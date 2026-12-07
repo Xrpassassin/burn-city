@@ -230,6 +230,12 @@ function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
   timer.unref?.();
  }
  if(active())schedule(75_000);
- return {read,refresh,markets:()=>active()?order:[],stop(){stopped=true;clearTimeout(timer);}};
+ function top(market){
+  const s=active()&&snapshots.get(market);
+  if(!s)return null;
+  return {issuer:s.issuer,currency:s.currency,ledger:s.ledger,as_of:s.as_of,total:s.rows.length,
+   rows:s.rows.slice(0,50).map(({address,balance,rank})=>({address,balance,rank}))};
+ }
+ return {read,refresh,top,markets:()=>active()?order:[],stop(){stopped=true;clearTimeout(timer);}};
 }
 module.exports={CATALOG,scanHolders,createHolders,captureArrivals};

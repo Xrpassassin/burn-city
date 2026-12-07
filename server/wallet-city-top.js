@@ -89,4 +89,4 @@ function createTop({env=process.env,request=XrplTo.request,pool=fetchPoolHolders
   pending.set(key,work);return work;
  };
 }
-module.exports={createTop,readTokens,readHolders};
+module.exports={createTop,readTokens,readHolders,getIndex:get};

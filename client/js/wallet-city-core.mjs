@@ -70,6 +70,7 @@ export const ROUTE_KINDS=Object.freeze({
   xrp:{name:'XRP transfer',color:0x8fb4ff},
   saleXrp:{name:'XRP received from AMM sale',color:0xffd183},
   buyXrp:{name:'XRP paid to AMM',color:0x8af5bf},
+  tradeQuote:{name:'AMM quote token',color:0xf6d48e},
   token:{name:'Token transfer',color:0xc68bff},
   activation:{name:'Activation (first funding)',color:0xffc65a},
   proceeds:{name:'Proceeds traced (historical dataset)',color:0x58efb4},
@@ -78,13 +79,14 @@ export const ROUTE_KINDS=Object.freeze({
   buy:{name:'Buy · token from pool',color:0x4aefa4},
   sell:{name:'Sell · token to pool',color:0xff6d87},
 });
-const KIND_OF={'XRP sale receipt':'saleXrp','XRP buy cost':'buyXrp','Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','LP holding':'lpHolding','AMM buy':'buy','AMM sell':'sell'};
+const KIND_OF={'XRP sale receipt':'saleXrp','XRP buy cost':'buyXrp','Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','LP holding':'lpHolding','Trade quote':'tradeQuote','AMM buy':'buy','AMM sell':'sell'};
 export function routeKind(e){return KIND_OF[e?.kind]||'xrp';}
 // What a route may claim. Only the historical dataset's own "Proceeds traced" rows say "sale".
 export function routeNote(kind){
   return kind==='activation'?'First-funding link only. It does not prove both wallets have the same owner.':
     kind==='saleXrp'?'Clean AMM sale. The arrow shows the gross XRP from the pool to the seller; the network fee is separate.':
     kind==='buyXrp'?'Clean AMM buy. The arrow shows gross XRP paid into the pool before the network fee.':
+    kind==='tradeQuote'?'Quote-token leg of a clean two-sided AMM swap.':
     kind==='xrp'?'Direct XRP transfer. Not verified as sale proceeds, profit or a cash-out.':
     kind==='token'?'Direct token transfer. Not a trade, sale or profit.':
     kind==='buy'||kind==='sell'?'Executed AMM swap. The arrow follows the district token, not the asset it traded for.':
@@ -162,7 +164,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     return w;
   };
   const leadersFor=market=>{
-    const m=report.markets[market],rows=(m?.leaders||[]).slice(0,m?.ranked_district===true&&focus===market?63:26);
+    const m=report.markets[market],rows=(m?.leaders||[]).slice(0,focus===market&&m?.ecosystem_ranks===true?101:focus===market&&m?.ranked_district===true?63:26);
     const pool=m?.swap_scope?.pool||m?.pair_scope?.pool||m?.pool;
     if(typeof pool==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pool)&&
        !rows.some(r=>r.key===pool&&r.role==='Pool')){
@@ -182,7 +184,8 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
       const w=wallet(r?.key,r?.label,r?.role==='Issuer'?'issuer':r?.role==='Pool'?'pool':undefined);if(!w)continue;
       w.markets.add(market);w.weight=Math.max(w.weight,Math.abs(Number(r.net??r.turnover_xrp??0))||0);
       w.assets[market]={balance:amountString(r.balance),turnover:amountString(r.turnover_xrp),lpEvents:Number.isInteger(r.lp_events)?r.lp_events:0,net:Number.isFinite(Number(r.net))?Number(r.net):null,
-        holdingRank:report.markets[market]?.ranked_district===true&&Number.isInteger(r.holdingRank)&&r.holdingRank>=1&&r.holdingRank<=50?r.holdingRank:null};
+        holdingRank:(report.markets[market]?.ranked_district===true||report.markets[market]?.ecosystem_ranks===true)&&Number.isInteger(r.holdingRank)&&r.holdingRank>=1&&r.holdingRank<=50?r.holdingRank:null,
+        traderRank:report.markets[market]?.ecosystem_ranks===true&&Number.isInteger(r.traderRank)&&r.traderRank>=1&&r.traderRank<=50?r.traderRank:null};
     }
     for(const e of (edgesBy.get(market)||[]).slice(0,60)){
       const s=wallet(e?.source,e?.source_name),t=wallet(e?.destination,e?.destination_name);
@@ -214,7 +217,8 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     }
     const d=byMarket.get(market);if(!d)return null;
     const size=w.role==='pool'?5.4:w.role==='issuer'?3.4:1.9+Math.min(1.3,Math.log1p(w.weight)*.12);
-    const rank=w.assets[market]?.holdingRank;
+    const asset=w.assets[market],rank=asset?.holdingRank??asset?.traderRank;
+    const rankRole=report.markets[market]?.ecosystem_ranks===true&&w.role==='wallet'?(asset?.holdingRank?(asset.traderRank?'both':'holder'):asset?.traderRank?'trader':null):null;
     const standardHeight=w.role==='issuer'?16:w.role==='pool'?4:rank?5+(51-rank)*.30:5+Math.min(14,Math.log1p(w.weight)*1.4)+(hashStr(w.key)%5)*.8;
     const a0=(hashStr(w.key+market)%360)*Math.PI/180;let spot=null;
     const free=(x,z)=>isFree(x,z,size)&&placed.every(p=>Math.hypot(p.x-x,p.z-z)>p.size+size+1.6);
@@ -229,7 +233,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     const grave=report.markets[market]?.graveyard;
     const soldOut=w.role==='wallet'&&grave&&grave.ledger===report.ledger_index&&!!grave?.wallets?.some(row=>row.wallet===w.key);
     const h=burnVisual.tier?burnVisual.height:soldOut?2.5:standardHeight;
-    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?16:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role};
+    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?16:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role,...(rankRole&&{rankRole})};
     placed.push(s);sites.set(id,s);return s;
   };
   for(const key of portalKeys){const w=wallet(key,report.exchanges[key]);if(w)siteFor(w,'Exchanges');}

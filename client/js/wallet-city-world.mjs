@@ -1,3 +1,4 @@
+import {ECO_COLORS} from './wallet-city-eco-view.mjs';
 // Wallet City inside the live BURN City scene: the same world, camera, lights and walker, with a
 // client-local layer of wallet buildings and directional wallet routes in place of the AMM rails.
 // Nothing here is added to presence, chat or any request: the layer is local three.js objects only,
@@ -172,21 +173,31 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       m4.compose(v.set(s.x,0,s.z),q.identity(),sc.set(s.size,s.h,s.size));body.setMatrixAt(i,m4);
       body.setColorAt(i,col.setHex((s.soldOut?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(.85));
       m4.compose(v.set(s.x,s.h-.2,s.z),q.identity(),sc.set(s.size*1.08,1,s.size*1.08));crown.setMatrixAt(i,m4);
-      crown.setColorAt(i,col.setHex(s.shared?SHARED:s.soldOut?0x9ea5be:s.role==='pool'?0x2af1cf:(ROLE[s.role]||ROLE.wallet)));
+      crown.setColorAt(i,col.setHex(s.rankRole?ECO_COLORS[s.rankRole]:s.shared?SHARED:s.soldOut?0x9ea5be:s.role==='pool'?0x2af1cf:(ROLE[s.role]||ROLE.wallet)));
     });
     sharedSites.forEach((s,i)=>{m4.compose(v.set(s.x,s.h+1.8,s.z),q.identity(),sc.set(.8,1.1,.8));shared.setMatrixAt(i,m4);shared.setColorAt(i,col.setHex(SHARED));});
     shared.count=sharedSites.length;
+    const ranked=buildings.filter(s=>s.rankRole),rankMarks=new THREE.InstancedMesh(geos.shared,mats.shared,Math.max(1,ranked.length*2));
+    rankMarks.name='Ecosystem ranking markers';let rankCount=0;
+    for(const s of ranked){
+      const markers=s.rankRole==='both'?['holder','trader']:[s.rankRole];
+      markers.forEach((type,i)=>{
+        m4.compose(v.set(s.x+(markers.length===2?(i?0.65:-0.65):0),s.h+1.45,s.z),q.identity(),sc.set(.43,.65,.43));
+        rankMarks.setMatrixAt(rankCount,m4);rankMarks.setColorAt(rankCount++,col.setHex(ECO_COLORS[type]));
+      });
+    }
+    rankMarks.count=rankCount;
     curves=routes.map((r,i)=>{
       const a=siteById.get(r.fromSite),b=siteById.get(r.toSite);
       return arc(r.kind==='lpHolding'?{...a,h:a.h+3}:a,b,i);
     });
-    meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,stones,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
+    meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,stones,shared,rankMarks,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
     meshes.link.name='Same-wallet holding links (not transactions)';
     meshes.link.frustumCulled=false;
-    for(const m of [body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
+    for(const m of [body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,rankMarks,seg,arrow,glow,pick]){m.frustumCulled=false;}
     seg.renderOrder=0;glow.renderOrder=1;
     paintRoutes();
-    group.add(body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,seg,arrow,glow,pick,meshes.link);
+    group.add(body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,rankMarks,seg,arrow,glow,pick,meshes.link);
     return graph;
   }
   function routeColor(r){
@@ -302,7 +313,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   };
   const mmHook=(mm,s)=>{
     if(!active||!graph)return;
-    for(const site of graph.sites){mm.fillStyle=site.role==='service'?'#78ffd9':site.role==='pool'?'#ffad62':site.shared?'#ff7ae0':'#9cc8ff';mm.fillRect(site.x*s-1.5,site.z*s-1.5,3,3);}
+    for(const site of graph.sites){mm.fillStyle=site.role==='service'?'#78ffd9':site.role==='pool'?'#ffad62':site.rankRole?'#'+ECO_COLORS[site.rankRole].toString(16):site.shared?'#ff7ae0':'#9cc8ff';mm.fillRect(site.x*s-1.5,site.z*s-1.5,3,3);}
   };
   // Per-frame: keep the AMM layer hidden, move route lights, place labels.
   const tags=document.createElement('div');tags.className='wc-tags';tags.setAttribute('aria-hidden','true');document.body.append(tags);

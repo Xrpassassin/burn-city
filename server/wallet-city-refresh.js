@@ -92,7 +92,7 @@ function deltas(nodes,who,[issuer,currency]) {
  }
  return [x,y];
 }
-function discoverPool(rows,pool,asset,cutoff,close,observe=()=>{}){
+function discoverPool(rows,pool,asset,cutoff,close,observe=()=>{},includeClean=false){
  const trades=new Map(),liquidity=new Map(),seen=new Set(),swaps=[],deposits=[],exitSales=new Map();
  for(const row of rows){
   const t=row?.tx_json||row?.tx,m=row?.meta,h=(row?.hash||t?.hash||'').toUpperCase(),who=t?.Account;
@@ -125,7 +125,7 @@ function discoverPool(rows,pool,asset,cutoff,close,observe=()=>{}){
  }
  const major=side=>swaps.filter(s=>s.side===side).sort((a,b)=>a.drops===b.drops?a.hash.localeCompare(b.hash):a.drops>b.drops?-1:1)
   .slice(0,4).map(({drops,fee,...s})=>s);
- return {trades,liquidity,major_swaps:[...major('Buy'),...major('Sell')],actor_categories:summarizeActors(swaps,deposits),exitSales:[...exitSales.values()]};
+ return {trades,liquidity,major_swaps:[...major('Buy'),...major('Sell')],actor_categories:summarizeActors(swaps,deposits),exitSales:[...exitSales.values()],...(includeClean&&{clean_swaps:swaps.map(({drops,fee,...s})=>s)})};
 }
 function graveyard(sales,holdings,tip){
  if(!holdings?.complete)return null;

@@ -9,6 +9,8 @@ on:
       - 'client/assets/chicken-arena/**'
       - 'client/chicken-arena.css'
       - 'server/chicken-arena-*.js'
+      - 'server/roost-feed*.js'
+      - 'client/js/roost-feed.mjs'
       - 'client/js/walking-input*.mjs'
       - 'client/js/walking-pad*.mjs'
       - 'package.json'
@@ -25,6 +27,8 @@ on:
       - 'client/assets/chicken-arena/**'
       - 'client/chicken-arena.css'
       - 'server/chicken-arena-*.js'
+      - 'server/roost-feed*.js'
+      - 'client/js/roost-feed.mjs'
       - 'client/js/walking-input*.mjs'
       - 'client/js/walking-pad*.mjs'
       - 'package.json'
@@ -41,3 +45,5 @@ jobs:
       - run: npm run test:blacktide
       - run: node client/js/pirate-party-barge-layout.test.mjs
       - run: node --test client/js/chicken-arena-core.test.mjs server/chicken-arena-settlement.test.js
+      - run: npm ci --ignore-scripts
+      - run: node --test server/roost-feed.test.js

@@ -48,6 +48,7 @@ const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefront
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
+const RoostFeed = require('./roost-feed');
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
 // NPC history uses its own SQLite database and cannot touch payment or estate state.
@@ -180,6 +181,7 @@ const server = http.createServer(async (req, res) => {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
     }
     if (url.pathname === '/api/homefront' || url.pathname === '/api/homefront/action' || url.pathname === '/api/homefront/visit' || url.pathname === '/api/homefront/world' || url.pathname.startsWith('/api/homefront/world/')) { if (await Homefront.handle(req, res, url, { json, gate, ip, body, who, store: homefrontOverworld.store })) return; }
+    if ((url.pathname === '/api/roost-feed' || url.pathname.startsWith('/api/roost-feed/')) && await RoostFeed.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/ember-bar' || url.pathname.startsWith('/api/ember-bar/')) && await EmberBar.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/jetpack' || url.pathname.startsWith('/api/jetpack/')) && await Jetpack.handle(req, res, url, { json, gate, ip, body, who })) return;   // jetpacks + real-XRP invoices (server/jetpack.js), off unless JETPACK_PAYMENTS=1
     if (url.pathname.startsWith('/api/cams') && await Cams.handle(req, res, url, { json, gate, ip, body })) return;
@@ -798,6 +800,7 @@ if (!C.DRY_RUN && C.TREASURY) require('./watch').start(Pay.ledger);
 const xsdk = () => { const { XummSdk } = require('xumm-sdk'); return new XummSdk(C.XUMM_KEY, C.XUMM_SECRET); };
 Ranked.Q.start({ ledger: Pay.ledger, live: () => Ranked.live() && !C.DRY_RUN, wallet: () => { if (!C.TREASURY_SEED) return null; try { return require('xrpl').Wallet.fromSeed(C.TREASURY_SEED); } catch { return null; } } });
 setInterval(() => { try { Ranked.sweepRefunds(); } catch (e) { console.error('refunds', e.message); } Ranked.sweepSessions(Pay.ledger, xsdk).catch(() => {}); Pay.sweepBuys().catch(() => {}); }, 30000);
+setInterval(() => { RoostFeed.sweep().catch(() => {}); }, 60000).unref();
 setInterval(() => { EmberBar.sweep().catch(() => {}); }, 60000).unref();   // Ember Bar: settle signed drink orders when the player left mid-checkout
 server.headersTimeout = 15e3; server.requestTimeout = 30e3; server.keepAliveTimeout = 10e3;   // slow-loris protection
 AegisClips.start({ online: () => City.count() });

@@ -34,3 +34,27 @@ arena play credits; never accept or pay XRP, real IMG, tokens or redeemable valu
   Public rounds need a consistently authoritative service across Fly instances.
 
 Asset provenance is in `client/assets/chicken-arena/SOURCES.txt`.
+
+## Holding row
+
+Two more chickens wait in the reserve pens behind the corner cages, within the
+ring footprint. Each exhibition starts with a four-bird roster. **Call up
+reserves** swaps the pairs without rerolling names, mutations, or stats. The
+feed buttons run a cosmetic grain-peck only and leave the roster and fight
+outcome alone. Free feeding remains available, no wallet required.
+
+## Optional treasury tip
+
+The separate **Tip 0.05 XRP** control buys cosmetic grain for the selected
+reserve pen. Xaman must approve the 50,000-drop XRP payment (the network fee is
+separate). The server binds each invoice to the existing city wallet sign-in,
+configured BURN City treasury (`TREASURY_ADDRESS`), network, a unique tag, and
+a dedicated memo. Only exact, validated XRP delivery settles a receipt. One
+receipt serves grain once; reopening the Roost can resume an uncollected feed.
+Neither free nor paid feeding changes fight stats, results, or eligibility.
+No wager, prize, burn, seed, or outgoing treasury payment is connected.
+
+`ROOST_FEED_PAYMENTS=0` disables new tips without blocking free feeding or
+collection of already-paid grain. The signed-payment flow needs the existing
+Xaman credentials and the matching XRPL network. Never test with mainnet funds
+without a wallet owner's explicit approval; CI stubs Xaman and the ledger.

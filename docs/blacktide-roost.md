@@ -66,7 +66,7 @@ birds rotate in pairs; the current XRP feeding affordance still supports its
 original two pens, and all six reserves can be fed for free.
 
 For QA, append `?roostpreview=1` to the web game. The Roost dialog shows a
-sample chicken with selectable feather finishes. The sample can enter an
+sample chicken with layered feather finishes, goggles and neckwear. The sample can enter an
 exhibition but is not a purchased asset; there is no wallet write, exchangeable
 reward, ownership registry, NFT, or marketplace in this preview.
 

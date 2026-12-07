@@ -86,3 +86,11 @@ test('feather finishes change only appearance; mock ownership is not a perk',()=
  assert.equal(a.stats,bird.stats);assert.equal(a.mutation,bird.mutation);
  assert.equal(c.palette.feathers,undefined);assert.equal(a.name,'Your Chicken (preview)');
 });
+
+test('layered wearables do not affect any exhibition event or winner',()=>{
+ const [bird,rival]=draftRoostRoster(()=>.6);
+ const customized=previewExhibitionBird(bird,'ember',{face:'brass',neck:'captain'});
+ assert.deepEqual(customized.outfit,{face:'brass',neck:'captain'});
+ assert.deepEqual(runExhibition([customized,rival],()=>.67),runExhibition([bird,rival],()=>.67));
+ assert.deepEqual(previewExhibitionBird(bird,'natural',{face:'__proto__',neck:'x'}).outfit,{face:'none',neck:'none'});
+});

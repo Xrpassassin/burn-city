@@ -1,14 +1,19 @@
 'use strict';
 const {isValidClassicAddress}=require('xrpl');
-const MAX_MARKETS=18;
+const MAX_MARKETS=19;
 const PRIORITY=Object.freeze(['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
 const PROJECT_QUOTES=Object.freeze({DRGN:'BURN',FIRE:'DRGN'});
 const ARCHIVE=Object.freeze(['BOP','RLUSD']);
-const COMMUNITY_ASSETS=Object.freeze({
+const FIREKEEPER_COMMUNITY_ASSETS=Object.freeze({
  CHICKEN:['rHiyGzWBVv9D6PgQhw3LZBV8Ef91pV4ux4','434849434B454E00000000000000000000000000'],
  KYC:['rsEftKAxbr4WcGhARxos3prt6QHv41SE4p','KYC'],
  KYC3:['rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn','4B59433300000000000000000000000000000000'],
  'RED ROOSTER':['r9YQQHSo8iBonosLT8CTVpVcB1MF3Qz92C','RED'],
+});
+const FIREKEEPER_COMMUNITY=Object.freeze(Object.keys(FIREKEEPER_COMMUNITY_ASSETS));
+// Added to the invite-only tracker, not to the separate Firekeeper edition.
+const COMMUNITY_ASSETS=Object.freeze({...FIREKEEPER_COMMUNITY_ASSETS,
+ OPULENCE:['rs5wxrBTSErywDDfPs5NY4Zorrca5QMGVd','4F70756C656E6365000000000000000000000000'],
 });
 const COMMUNITY=Object.freeze(Object.keys(COMMUNITY_ASSETS));
 const PROJECT_ASSETS=Object.freeze({
@@ -37,4 +42,4 @@ function approvedExtras(env,fixed={}){
  return Object.fromEntries(rows);
 }
 const priorityKeys=(extra={})=>[...PRIORITY,...Object.keys(extra)];
-module.exports={MAX_MARKETS,PRIORITY,ARCHIVE,COMMUNITY,COMMUNITY_ASSETS,PROJECT_ASSETS,PROJECT_QUOTES,approvedExtras,priorityKeys};
+module.exports={MAX_MARKETS,PRIORITY,ARCHIVE,COMMUNITY,FIREKEEPER_COMMUNITY,COMMUNITY_ASSETS,PROJECT_ASSETS,PROJECT_QUOTES,approvedExtras,priorityKeys};

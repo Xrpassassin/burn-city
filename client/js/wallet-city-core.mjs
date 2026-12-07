@@ -1,4 +1,5 @@
 export const ALL='All markets';
+export const MAX_MARKETS=19; // Matches server/wallet-city-roster.js
 // Count distinct proven XRP payments only, not grouped/proceeds estimates.
 export function exchangeFlows(routes,key) {
   const seen=new Set(),inbound=[],outbound=[];
@@ -16,7 +17,7 @@ export function receiptUrl(value){
 const magnitude=v=>Number.isFinite(Number(v))?Math.max(0,Number(v)):0;
 const amountString=v=>typeof v==='string'&&/^(?:\d+)(?:\.\d+)?(?:e[+-]?\d{1,3})?$/i.test(v)?v:'';
 export function districtGraph(report, focus=ALL){
-  const entries=Object.entries(report?.markets||{}).slice(0,18), selected=entries.filter(([k])=>focus===ALL||k===focus);
+  const entries=Object.entries(report?.markets||{}).slice(0,MAX_MARKETS), selected=entries.filter(([k])=>focus===ALL||k===focus);
   const nodes=new Map(), traffic=[];
   const wallet=(key,label,weight=0,role='wallet')=>{
     if(typeof key!=='string'||!key)return null;
@@ -136,7 +137,7 @@ export function burnAppearance(burn,scope,ledger){
   return {tier:xrp>=100?3:xrp>=10?2:1,height:8+24*(1-1/(1+Math.log1p(xrp)/6))};
 }
 export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeAltitude=0}={}){
-  const entries=Object.entries(report?.markets||{}).slice(0,18);
+  const entries=Object.entries(report?.markets||{}).slice(0,MAX_MARKETS);
   const districts=[],byMarket=new Map();let plaza=0;
   const spots=plazaSpots(entries.length);
   for(const [market] of entries){

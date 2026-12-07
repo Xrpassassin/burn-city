@@ -77,12 +77,15 @@ test('holder roster stays ecosystem-first and new exact assets are opt-in withou
  const {approvedExtras,priorityKeys,ARCHIVE,COMMUNITY,COMMUNITY_ASSETS}=require('../server/wallet-city-roster');
  const env=rows=>({WALLET_CITY_ECOSYSTEM_ASSETS:JSON.stringify(rows)});
  assert.deepEqual(priorityKeys(),['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
- assert.deepEqual(COMMUNITY,['CHICKEN','KYC','KYC3','RED ROOSTER']);
+ assert.deepEqual(COMMUNITY,['CHICKEN','KYC','KYC3','RED ROOSTER','OPULENCE']);
  assert.deepEqual(ARCHIVE,['BOP','RLUSD']);
  for(const key of COMMUNITY){assert.deepEqual(CATALOG[key],COMMUNITY_ASSETS[key]);}
  assert.notEqual(CATALOG.KYC[0],CATALOG.KYC3[0]);
  assert.equal(CATALOG.KYC[1],'KYC');
  assert.equal(CATALOG.KYC3[1],'4B59433300000000000000000000000000000000');
+ assert.deepEqual(CATALOG.OPULENCE,['rs5wxrBTSErywDDfPs5NY4Zorrca5QMGVd','4F70756C656E6365000000000000000000000000']);
+ assert.deepEqual(approvedExtras(env([['ALIAS',...CATALOG.OPULENCE]]),CATALOG),{});
+ assert.equal(Object.keys(approvedExtras(env([['EXTRA1',A,'NEW'],['EXTRA2',A,'EX2'],['EXTRA3',A,'EX3']]),CATALOG)).length,3);
  assert.deepEqual(approvedExtras(env([['KYC',A,'NEW']]),CATALOG),{});
  assert.deepEqual(approvedExtras(env([['ALT',...CATALOG.KYC3]]),CATALOG),{});
  assert.deepEqual(approvedExtras(env([['NEWTOKEN',A,'NEW']]),CATALOG),{NEWTOKEN:[A,'NEW']});

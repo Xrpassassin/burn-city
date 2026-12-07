@@ -2,7 +2,7 @@
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
 // beyond the local layer that close() removes. Leaving, signing out or switching wallet restores the city.
-import {ALL,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
+import {ALL,MAX_MARKETS,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
 import {trailEdges} from './wallet-city-trails.mjs';
 import {createWalletWorld} from './wallet-city-world.mjs';
 
@@ -57,7 +57,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders}={}){
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
   const community=(report.community_markets||[]).filter(m=>available.has(m));
   const watched=new Set(community);
-  const markets=[...new Set([...primary,...community,...available])].slice(0,18);
+  const markets=[...new Set([...primary,...community,...available])].slice(0,MAX_MARKETS);
   const preferred=new Set(primary);
   const trailRows=(Array.isArray(report.xrp_trails)?report.xrp_trails:[]).slice(0,16)
     .filter(t=>available.has(t?.market)&&trailEdges(t,report.exchanges).length);

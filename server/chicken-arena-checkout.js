@@ -1,6 +1,6 @@
 'use strict';
 const {isValidClassicAddress}=require('xrpl');
-const {CATALOG,CURRENCY,ISSUER}=require('./chicken-arena-catalog');
+const {CATALOG,CURRENCY,ISSUER,BLACK_SIGN_MINUTES}=require('./chicken-arena-catalog');
 const {value}=require('./estate-liquidity-ledger');
 const ORDER=/^RC[A-F0-9]{24}$/;
 const safeLink=url=>{
@@ -78,7 +78,7 @@ function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product=
      if(!payload)return result(200,{order:q.order,link:safeLink(store.signingLink(acct,q.order.id))});
      // Unique provider identifier excludes multi-instance issuance of different
      // quotes; a link is never returned until the ownership store binds it.
-     const session=await sdk().payload.create({...payload,options:{...payload.options,expire:1},
+     const session=await sdk().payload.create({...payload,options:{...payload.options,expire:grains?1:BLACK_SIGN_MINUTES},
       custom_meta:{identifier:q.order.id,instruction:grains?`The Roost: add one ${q.order.sku==='speed'?'running':q.order.sku} level to your selected chicken for ${q.order.price} KYC3 paid to the Estates wallet. No prize. The XRP network fee is separate.`:`The Roost: buy a ${q.order.sku} chicken for ${catalog()[q.order.sku].amount} ${ticker}, returned to its issuer. The XRP network fee is separate.`}});
      const link=safeLink(session?.next?.always);
      const boundLink=link&&typeof session.uuid==='string'&&new URL(link).pathname.toLowerCase()===('/sign/'+session.uuid.toLowerCase());

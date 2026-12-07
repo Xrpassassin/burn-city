@@ -90,7 +90,7 @@ test('fixed BLACK purchase survives closure and late receipt, with one persisten
     quote=market.quote(owner,'deluxe',{sequence:851,validatedLedger:1000,now:100});
     assert.equal(quote.transaction.Amount.value,'5');
     assert.equal(quote.transaction.Destination,ISSUER);
-    assert.equal(quote.transaction.LastLedgerSequence,1020);
+    assert.equal(quote.transaction.LastLedgerSequence,1120);
     const repeat=market.quote(owner,'starter',{sequence:852,validatedLedger:1001,now:200});
     assert.equal(repeat.reused,true);
     assert.deepEqual(repeat.transaction,quote.transaction);
@@ -107,10 +107,10 @@ test('fixed BLACK purchase survives closure and late receipt, with one persisten
       FinalFields:{Balance:{currency:CURRENCY,value:'2'},LowLimit:{issuer:owner},HighLimit:{issuer:ISSUER}},
       PreviousFields:{Balance:{currency:CURRENCY,value:'7'}}}};
     const tx={...quote.transaction};
-    receiptResult={validated:true,hash:receipt,ledger_index:1021,tx_json:tx,
+    receiptResult={validated:true,hash:receipt,ledger_index:1121,tx_json:tx,
       meta:{TransactionResult:'tesSUCCESS',delivered_amount:tx.Amount,AffectedNodes:[line]}};
     assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'invalid_receipt');
-    receiptResult.ledger_index=1018;
+    receiptResult.ledger_index=1118;
     receiptResult.meta.AffectedNodes=[];
     assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'invalid_receipt');
     const negative=structuredClone(line);
@@ -194,11 +194,11 @@ test('Roost requires a closed, complete, paginated range before issuing a replac
   try {
     const a=store.quote(owner,'starter',{sequence:40,validatedLedger:1000,now:500});
     const id=a.order.id;
-    const server=(complete_ledgers='900-1050',seq=1030)=>({result:{info:{complete_ledgers,validated_ledger:{seq}}}});
-    const history=(req,values={})=>({result:{account:owner,ledger_index_min:1001,ledger_index_max:1020,
+    const server=(complete_ledgers='900-1150',seq=1130)=>({result:{info:{complete_ledgers,validated_ledger:{seq}}}});
+    const history=(req,values={})=>({result:{account:owner,ledger_index_min:1001,ledger_index_max:1120,
       validated:true,transactions:[],...(req.marker ? {} : {marker:{ledger:1019,seq:2}}),...values}});
     assert.equal((await store.resolve(owner,id,async()=>server('900-1010,1012-1050'))).status,'pending');
-    assert.equal((await store.resolve(owner,id,async()=>server('900-1050',1020))).status,'pending');
+    assert.equal((await store.resolve(owner,id,async()=>server('900-1150',1120))).status,'pending');
     const read=(values={},data=server())=>async req=>req.command==='server_info'?data:history(req,values);
     assert.equal((await store.resolve(owner,id,read({ledger_index_min:1002}))).status,'pending');
     assert.equal((await store.resolve(owner,id,read({marker:{ledger:1019,seq:2}}))).status,'pending');
@@ -208,7 +208,7 @@ test('Roost requires a closed, complete, paginated range before issuing a replac
     assert.equal((await store.resolve(owner,id,read({transactions:[possible]}))).status,'pending');
     const conflicting={...possible,hash:'F'.repeat(64)};
     assert.equal((await store.resolve(owner,id,read({transactions:[possible,conflicting]}))).status,'review');
-    assert.equal(store.quote(owner,'starter',{sequence:42,validatedLedger:1030,now:1e6}).order.id,id);
+    assert.equal(store.quote(owner,'starter',{sequence:42,validatedLedger:1130,now:1e6}).order.id,id);
     let calls=0;
     const complete=async req=>{
       if(req.command==='server_info')return server();
@@ -218,7 +218,7 @@ test('Roost requires a closed, complete, paginated range before issuing a replac
     assert.equal((await store.resolve(owner,id,complete,1e6)).status,'expired');
     assert.equal(calls,2);
     assert.equal(store.ordersFor(owner)[0].expired,true);
-    const newQuote=store.quote(owner,'deluxe',{sequence:42,validatedLedger:1030,now:1e6});
+    const newQuote=store.quote(owner,'deluxe',{sequence:42,validatedLedger:1130,now:1e6});
     assert.notEqual(newQuote.order.id,id);
     assert.equal(newQuote.transaction.Amount.value,'5');
   } finally {store.close();}

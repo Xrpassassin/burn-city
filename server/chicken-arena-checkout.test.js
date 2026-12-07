@@ -12,11 +12,11 @@ const fixture=()=>Wallet.generate();
 test('sign-in checkout binds exact BLACK quote, submits only checked signature and awards exactly one bird',async()=>{
  const wallet=fixture(),acct=wallet.classicAddress,wrong=fixture().classicAddress;
  const uuid='acbd1234-abcd-1234-abcd-123456789abc';
- let txjson,signature,validated,submitted=0,unbound=false,enabled=true;
+ let txjson,signature,validated,submitted=0,head=100,unbound=false,enabled=true;
  const client={async request(q){
   switch(q.command){
-   case 'ledger':return {result:{validated:true,ledger_index:100}};
-   case 'server_info':return {result:{info:{validated_ledger:{seq:100},complete_ledgers:'1-100'}}};
+   case 'ledger':return {result:{validated:true,ledger_index:head}};
+   case 'server_info':return {result:{info:{validated_ledger:{seq:head},complete_ledgers:'1-'+head}}};
    case 'account_info':return {result:{validated:true,ledger_index:100,account_data:{Account:acct,Sequence:8}}};
    case 'account_lines':return {result:{validated:true,ledger_index:100,account:acct,lines:[{account:ISSUER,currency:CURRENCY,balance:'10'}]}};
    case 'submit':
@@ -29,7 +29,7 @@ test('sign-in checkout binds exact BLACK quote, submits only checked signature a
  const store=openOwnership({file:':memory:',network:'mainnet',lookupValidatedTx:async hash=>hash===signature?.hash?validated:null});
  const sdk=()=>({payload:{
   create:async x=>{
-   txjson=x.txjson;assert.equal(x.options.submit,false);assert.equal(x.options.force_network,'MAINNET');
+   txjson=x.txjson;assert.equal(x.options.submit,false);assert.equal(x.options.expire,5);assert.equal(x.options.force_network,'MAINNET');
    assert.equal(txjson.Amount.value,'1');assert.equal(txjson.Destination,ISSUER);
    return {uuid,next:{always:'https://xaman.app/sign/'+uuid}};
   },
@@ -47,9 +47,10 @@ test('sign-in checkout binds exact BLACK quote, submits only checked signature a
   assert.equal((await run('status')).body.birds.length,0);
   signature=wallet.sign({...txjson,Fee:'12'});
   unbound=true;assert.equal((await run('check',{id})).body.status,'pending');assert.equal(submitted,0);
+  head=145; // Signing, switching apps and returning can take several minutes.
   unbound=false;await run('check',{id});await run('check',{id});assert.equal(submitted,1);
   assert.equal((await run('status')).body.birds.length,0);
-  validated={hash:signature.hash,validated:true,ledger_index:105,tx_json:txjson,
+  validated={hash:signature.hash,validated:true,ledger_index:146,tx_json:txjson,
    meta:{TransactionResult:'tesSUCCESS',delivered_amount:txjson.Amount,AffectedNodes:[{ModifiedNode:{LedgerEntryType:'RippleState',
     PreviousFields:{Balance:{currency:CURRENCY,value:'10'}},FinalFields:{Balance:{currency:CURRENCY,value:'9'},LowLimit:{issuer:acct},HighLimit:{issuer:ISSUER}}}}]}};
   enabled=false;

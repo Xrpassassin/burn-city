@@ -19,7 +19,7 @@ trusted for ranked play; there are no ranked rewards, payouts or entry fees.
   correct authenticated wallet. The UI asks the player to review in Xaman
   and tap Check payment. The server only submits the checked signed blob;
   it then verifies validated ledger evidence before granting an asset or level.
-  A pending or declined order isn't replaced until complete validated history
+  The BLACK signing link lasts five minutes, and the payment has a fixed 120-ledger window. A pending or declined order isn't replaced until complete validated history
   proves it cannot settle. No price is paid for practice workouts.
 
 ## Keep disabled until verified

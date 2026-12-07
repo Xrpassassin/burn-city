@@ -66,7 +66,7 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   const trainHref=skillOrder?safeLink(skills.link):null;skillLink.hidden=!trainHref;
   if(trainHref)skillLink.href=trainHref;else skillLink.removeAttribute('href');
   skillProgress.hidden=!skillOrder;
-  msg.textContent=order||skillOrder?'A payment is pending. Check it or reopen its original signing link; don’t pay twice.':
+  msg.textContent=order||skillOrder?'After signing in Xaman, return here and tap Check payment to finish. Don’t pay twice.':
    enabled?(auth?'Choose a bird to train and race.':'Connect your wallet in BURN City to buy a bird.'):
    'BLACK checkout is not available. You can still train and race a practice chicken.';
   publish();
@@ -113,11 +113,11 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
    }
    if(r.data.status==='paid'&&r.data.bird?.id){putPick(account,r.data.bird.id);await refresh();msg.textContent='Payment confirmed. Your chicken is ready to race.';return;}
    if(r.data.status==='saved'){await refresh();msg.textContent='Name saved.';return;}
-   if(r.data.status==='expired'){await refresh();msg.textContent='The original order expired without a confirmed payment.';return;}
+   if(r.data.status==='expired'){await refresh();msg.textContent='The original order expired without a confirmed payment. You can choose a chicken again.';return;}
    if(r.data.order&&ORD.test(r.data.order.id)){
     order=r.data.order;progress.hidden=false;buy.hidden=true;
     const href=safeLink(r.data.link);link.hidden=!href;if(href)link.href=href;
-    msg.textContent=href?'Review the exact BLACK amount and issuer return in Xaman. After signing, tap Check payment.':
+    msg.textContent=href?'Review and sign in Xaman, then return here and tap Check payment to finish. The signing link lasts five minutes.':
       'The original order is still pending. Check again after ledger confirmation.';
    }else if(r.data.status==='declined_wait_for_ledger')msg.textContent='You declined. Wait for the ledger window to close before starting again.';
    else msg.textContent='No validated payment yet. Check again; don’t pay twice.';

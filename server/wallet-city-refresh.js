@@ -11,7 +11,7 @@ const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-cate
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
 const MAX_CHICKEN_BYTES=256*1024, MAX_CACHE=MAX+MAX_CHICKEN_BYTES;
-const SCOPE_REVISION=9;
+const SCOPE_REVISION=10;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],

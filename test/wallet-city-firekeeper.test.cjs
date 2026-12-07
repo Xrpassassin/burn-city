@@ -50,6 +50,7 @@ test('public market projection cannot serialize private evidence or stale/mismat
  const rows=marketOverview(sample),burn=rows.find(r=>r.market==='BURN'),chicken=rows.find(r=>r.market==='CHICKEN');
  assert.deepEqual(burn.market_sample,{as_of:new Date(clock).toISOString(),complete:true,buy_rows:1,sell_rows:1,gross_xrp:'5.100001'});
  assert.equal(chicken.market_sample,undefined);
+ assert.ok(!rows.some(r=>r.market==='OPULENCE'), 'invite-only district is not added to Firekeeper Edition');
  assert.equal(marketOverview({...sample,ledger_index:idx+1}).find(r=>r.market==='BURN').market_sample,undefined);
  const text=JSON.stringify(rows);
  for(const never of [A,B,G,hash,'private','edges','wallet','secret'])assert.ok(!text.includes(never));
@@ -73,7 +74,7 @@ test('NFT ownership is independent of existing members, revokes without a positi
  assert.equal(checks,0);
  const passed=await req(ROUTE,'fire');assert.equal(passed.status,200);assert.equal(passed.body.edition,'firekeeper');
  assert.deepEqual(Object.keys(passed.body),['allowed','edition','markets']);
- for(const privatePath of ['/access','/report','/holders?market=CHICKEN&view=actors','/holders?market=CHICKEN&view=exchanges'])
+ for(const privatePath of ['/access','/report','/holders?market=CHICKEN&view=actors','/holders?market=CHICKEN&view=exchanges','/holders?market=OPULENCE'])
   assert.equal((await req('/api/wallet-city'+privatePath,'fire')).status,403);
  assert.equal(checks,1);
  owner=N;

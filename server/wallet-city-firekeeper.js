@@ -2,11 +2,11 @@
 const {isValidClassicAddress,parseNFTokenID}=require('xrpl');
 const {FIREKEEPER}=require('./nft-collections');
 const {rpc,safeTip,HOSTS,MARKET_ASSETS}=require('./wallet-city-refresh');
-const {PRIORITY,COMMUNITY}=require('./wallet-city-roster');
+const {PRIORITY,FIREKEEPER_COMMUNITY}=require('./wallet-city-roster');
 const EPOCH=946684800, NID=/^[A-Fa-f0-9]{64}$/;
 const ROUTE='/api/wallet-city/firekeeper';
 const BEARER=/^Bearer ([A-Za-z0-9_-]{1,1600}\.[A-Za-z0-9_-]{43})$/;
-const MARKETS=[...PRIORITY,...COMMUNITY];
+const MARKETS=[...PRIORITY,...FIREKEEPER_COMMUNITY];
 
 function holderToken(n){
  if(n?.Issuer!==FIREKEEPER.issuer||n?.NFTokenTaxon!==FIREKEEPER.taxon||!NID.test(n.NFTokenID||''))return false;
@@ -48,7 +48,7 @@ const decimal=n=>String(n/1000000n)+(n%1000000n?'.'+String(n%1000000n).padStart(
 function marketOverview(report){
  return MARKETS.filter(m=>Object.hasOwn(MARKET_ASSETS,m)).map(market=>{
   const [issuer,currency]=MARKET_ASSETS[market], view=report?.markets?.[market],scope=view?.swap_scope;
-  const item={market,issuer,currency,group:COMMUNITY.includes(market)?'community':'ecosystem'};
+  const item={market,issuer,currency,group:FIREKEEPER_COMMUNITY.includes(market)?'community':'ecosystem'};
   if(report?.refresh_source!=='validated_hourly'||view?.issuer!==issuer||view?.currency!==currency||
      !Number.isSafeInteger(report.ledger_index)||scope?.last_ledger!==report.ledger_index||!Number.isSafeInteger(scope?.first_ledger)||
      scope.first_ledger>scope.last_ledger||!Number.isFinite(Date.parse(scope.as_of))||!Array.isArray(view.major_swaps))return item;

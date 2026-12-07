@@ -103,3 +103,9 @@ in the city, quickening its gait when behind. It hides while you boat, leave
 the city, or send it into an exhibition; it rejoins on foot. Return it via
 the wardrobe. Only the preview name is stored in the browser. No wallet,
 server ownership, other-player replication, or new payment is involved.
+
+While the sample chicken is following you, you can use **Kick [name]** when
+nearby (E or the mobile action prompt). It's a short cartoon tumble and
+cluck. The chicken lands at its original footprint and keeps following;
+no damage, stats, score, ownership, or payment is involved. Reduced-motion
+settings replace the tumble with a small hop.

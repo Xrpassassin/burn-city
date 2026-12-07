@@ -136,3 +136,21 @@ export function tickRoostCompanion(previous, player, seconds) {
   }
   return {pos,latest:sample,path,yaw,pace:moving?pace:'idle'};
 }
+
+export const ROOST_PUNT_SECONDS = .8;
+export const ROOST_PUNT_RANGE = 2.2;
+
+export function roostPuntDistance(player, bird) {
+  if (!player || !bird || ![player.x,player.y,player.z,bird.x,bird.y,bird.z].every(Number.isFinite) ||
+      Math.abs(player.y-bird.y)>.65) return Infinity;
+  return Math.hypot(player.x-bird.x,player.z-bird.z);
+}
+
+// Visual only: the bird returns to the exact grounded footprint it started
+// from. No collision displacement, health changes, or score are applied.
+export function roostPuntPose(seconds, reduceMotion=false) {
+  const t=Math.min(1,Math.max(0,seconds/ROOST_PUNT_SECONDS));
+  const hop=4*t*(1-t);
+  return {rise:hop*(reduceMotion ? .18 : 1.05), slide:reduceMotion?0:hop*.48,
+    pitch:reduceMotion?0:-Math.PI*2*t, done:t>=1};
+}

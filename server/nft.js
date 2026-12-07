@@ -4,11 +4,7 @@
 const fs = require('fs'), path = require('path'), C = require('./config'), S = require('./store');
 const XrplTo = require('./xrplto');   // shared xrpl.to queue + daily budget (nft = lowest priority); X-Api-Key when XRPLTO_API_KEY is set
 let sharp = null; try { sharp = require('sharp'); sharp.cache(false); sharp.concurrency(1); } catch { }
-const COLS = {   // sources: xrpl.to collection API + xrpburn.com "Sovereign NFT Vaults" links + ledger NFTokenIDs
-  'rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV:1': { key: 'fk', name: 'Firekeepers' },          // xrp.cafe/collection/burn-the-sacred-20
-  'rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV:589': { key: '589', name: '589 Protocol' },      // xrp.cafe/collection/burn-589-protocol
-  'rXYdhW4ZHdzt27VuHJgNwbD1aJjcKZJ9M:0': { key: 'racc', name: 'RACC' },                // xrp.cafe/collection/left-hand-savag3 ("Raccoon Guy 123", $RACC)
-};
+const {COLS}=require('./nft-collections');
 const GW = ['https://gateway.pinata.cloud/ipfs/', 'https://ipfs.filebase.io/ipfs/', 'https://ipfs.io/ipfs/'];
 const MARKET_API = 'https://api.xrpl.to/v1/nft/';
 const DIR = S.file('nft'); fs.mkdirSync(DIR, { recursive: true });

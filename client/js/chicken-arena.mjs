@@ -433,7 +433,8 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   const fighters = anchors.slice(0,2);
   const markers=fighters.map((_,i)=>fightMarker(ring,i)), sound=roostSound();
   const tables = anchors.map(() => []);
-  const preview = new URLSearchParams(location.search).get('roostpreview')==='1';
+  // The normal city shows the Roost. Live checkout is gated independently by the server.
+  const preview = new URLSearchParams(location.search).get('roostpreview')!=='0';
   let selectedFinish='', selectedOutfit={}, trainingXP=null, ownedBird=null;
   const companionNode=preview&&companionScene ? new THREE.Group():null;
   const companionIx=anchors.length;

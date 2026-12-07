@@ -134,7 +134,7 @@ async function init() {
       });
     }
     P.partyBarge = partyBarge;
-    if(partyBarge&&Q.get('roostpreview')==='1'){
+    if(partyBarge&&Q.get('roostpreview')!=='0'){
       chickenWaterfront=createChickenWaterfront({scene:c.S,parent:grp,lake:e,shoreAt:f.shoreAt,
         decks:window.__decks,colliders:c.colliders,barge:partyBarge,low:c.MOBILE||c.TIER==='low',openRace:partyBarge.openChickenRun});
       P.chickenWaterfront=chickenWaterfront;

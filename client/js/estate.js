@@ -263,9 +263,14 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   lake.material.side = THREE.DoubleSide;
   // A compact neighborhood silhouette makes the gateway visible from the city.
   const proxy=new THREE.Group();proxy.position.copy(lakeC);proxy.rotation.y=yaw;G.add(proxy);
-  const islandGround=new THREE.Mesh(new THREE.CircleGeometry(1,96),new THREE.MeshLambertMaterial({color:0x526d3b}));
+  // The city ground (app.js, y .02) is transparent with polygonOffset -2 so it never z-fights the street
+  // layers; at a few hundred metres that offset outran the island's 28 cm height and the paved ground
+  // painted over the whole island, flickering as the camera moved. A stronger offset on this opaque
+  // disc keeps it in front (same slope, larger pull), with no extra draw or program. Standard, not
+  // Lambert, so it is lit like the City's other props instead of reading near-black.
+  const islandGround=new THREE.Mesh(new THREE.CircleGeometry(1,96),new THREE.MeshStandardMaterial({color:0x526d3b,roughness:.95,metalness:0,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}));
   islandGround.rotation.x=-Math.PI/2;islandGround.scale.set(cityIsland.islandRadiusX,cityIsland.islandRadiusZ,1);islandGround.position.y=.3;proxy.add(islandGround);
-  const proxyWall=new THREE.MeshLambertMaterial({color:0xb4ad98}),proxyRoof=new THREE.MeshLambertMaterial({color:0x50423a});
+  const proxyWall=new THREE.MeshStandardMaterial({color:0xb4ad98,roughness:.85,metalness:0}),proxyRoof=new THREE.MeshStandardMaterial({color:0x50423a,roughness:.8,metalness:0});
   const neighborhood=new THREE.Group();neighborhood.scale.set(2,1.5,1.8);proxy.add(neighborhood);
   for(const [x,z,w,h,d] of [[-20,-3,9,5,7],[0,4,11,7,8],[19,-2,9,5,7],[-8,-10,6,4,5],[12,10,6,4,5]]){
     const house=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),proxyWall);house.position.set(x,h/2+.3,z);neighborhood.add(house);

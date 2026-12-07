@@ -23,18 +23,21 @@ function share(n,total){
  return String(a/1000000n)+(b?'.'+b:'');
 }
 
-async function fetchPoolHolders(pool,scope,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(13000),pages=8}={}){
+async function fetchPoolHolders(pool,scope,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(13000),pages=8,width=WIDTH,allowXrpPair=false}={}){
  let host,tip,amm,pair,lp,issued;
+ const byPair=allowXrpPair&&pool===null&&scope.length===1&&address(scope[0]?.issuer||'');
+ if(!byPair&&!address(pool||''))throw Error('lp_unknown_pool');
  const catalog=new Map([...Object.entries(MARKET_ASSETS).map(([key,[i,c]])=>[i+':'+c,key]),...scope.map(s=>[s.issuer+':'+s.currency,s.market])]);
  for(const candidate of hosts){
   try{
    const t=safeTip(await query('ledger',{ledger_index:'validated'},candidate,signal));
-   const r=await query('amm_info',{amm_account:pool,ledger_index:t.index},candidate,signal);
+   const params=byPair?{asset:{currency:scope[0].currency,issuer:scope[0].issuer},asset2:{currency:'XRP'}}:{amm_account:pool};
+   const r=await query('amm_info',{...params,ledger_index:t.index},candidate,signal);
    const a=r.amm,l=a?.lp_token,n=asUnits(l?.value),p=[pairAsset(a?.amount,catalog),pairAsset(a?.amount2,catalog)];
-   if(r.validated!==true||r.ledger_index!==t.index||a?.account!==pool||l?.issuer!==pool||
+   if(r.validated!==true||r.ledger_index!==t.index||!address(a?.account||'')||!byPair&&a.account!==pool||l?.issuer!==a.account||byPair&&!p.some(v=>v?.currency==='XRP'&&!v.issuer)||
       !/^03[A-F0-9]{38}$/.test(l?.currency||'')||n===null||n<=0n||p.some(v=>!v)||
       !scope.every(s=>p.some(v=>v.issuer===s.issuer&&v.currency===s.currency)))continue;
-   host=candidate;tip=t;amm=a;pair=p;lp=l;issued=n;break;
+   pool=a.account;host=candidate;tip=t;amm=a;pair=p;lp=l;issued=n;break;
   }catch{}
  }
  if(!amm)throw Error('lp_pool_unavailable');
@@ -63,7 +66,7 @@ async function fetchPoolHolders(pool,scope,{query=rpc,hosts=HOSTS,signal=AbortSi
  const holders=[...map].sort((a,b)=>a[1]===b[1]?a[0].localeCompare(b[0]):a[1]>b[1]?-1:1);
  return {pool,ledger:tip.index,as_of:new Date((EPOCH+tip.time)*1000).toISOString(),pair,
   lp_currency:lp.currency,issued:textUnits(issued),complete,observed_holders:holders.length,
-  rows:holders.slice(0,WIDTH).map(([wallet,balance])=>({wallet,balance:textUnits(balance),share_pct:share(balance,issued)}))};
+  rows:holders.slice(0,Math.min(50,width)).map(([wallet,balance])=>({wallet,balance:textUnits(balance),share_pct:share(balance,issued)}))};
 }
 function createPoolHolders({env=process.env,build=fetchPoolHolders,now=Date.now}={}){
  const pending=new Map(),saved=new Map();let began=-Infinity;

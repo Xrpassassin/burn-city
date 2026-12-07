@@ -53,7 +53,7 @@ function pump() {
     let called = false;
     try { const why = deny(job.prio); if (why) { S.denied[job.prio]++; save(); job.reject(err(why)); return; }
       called = true; last = Date.now(); S.used[job.prio]++; save();
-      const r = await fetchImpl(job.url, { headers: headers(job.headers), signal: AbortSignal.timeout(job.timeout) });
+      const r = await fetchImpl(job.url, { headers: headers(job.headers), redirect: job.redirect, signal: AbortSignal.timeout(job.timeout) });
       const rem = r.headers && r.headers.get ? r.headers.get('x-ratelimit-daily-remaining') : null;
       if (rem != null && rem !== '' && Number.isFinite(+rem)) { S.remoteRemaining = +rem; S.remoteAt = Date.now(); }
       if (r.status === 429) { S.r429++;
@@ -70,10 +70,10 @@ function pump() {
 }
 let seq = 0;
 // request(url, { prio: 'eco'|'memes'|'nft', headers, timeout }) -> Response (any status except 429). Throws .code budget|cooldown|busy|http_429.
-function request(url, { prio = 'nft', headers: h = {}, timeout = 20e3, maxQueue = Infinity } = {}) {
+function request(url, { prio = 'nft', headers: h = {}, timeout = 20e3, redirect, maxQueue = Infinity } = {}) {
   if (!(prio in PRIO)) prio = 'nft';
   const why = deny(prio) || (queue.length >= maxQueue ? 'busy' : null); if (why) { S.denied[prio]++; save(); return Promise.reject(err(why)); }
-  return new Promise((resolve, reject) => { queue.push({ url, prio, p: PRIO[prio], n: seq++, headers: h, timeout, resolve, reject }); pump(); });
+  return new Promise((resolve, reject) => { queue.push({ url, prio, p: PRIO[prio], n: seq++, headers: h, timeout, redirect, resolve, reject }); pump(); });
 }
 // small persisted "last ran at" marks so scheduled xrpl.to passes survive restarts (Fly redeploys several times a day)
 function lastRun(name) { load(); return +(S.runs || {})[name] || 0; }

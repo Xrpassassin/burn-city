@@ -6,6 +6,7 @@ import {ALL,MAX_MARKETS,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchange
 import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
 import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
 import {lpPositionMap} from './wallet-city-lp-view.mjs';
+import {topDistrict,xrpltoCredit} from './wallet-city-top-view.mjs';
 import {trailEdges} from './wallet-city-trails.mjs';
 import {createWalletWorld} from './wallet-city-world.mjs';
 
@@ -47,14 +48,14 @@ const when=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString();};
 const amount=r=>r.raw?(Number(r.raw).toLocaleString('en-US',{maximumFractionDigits:8})+' '+r.unit):'amount not recorded';
 const blocked=()=>!!(window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||window.__wildsTravelLocked?.());
 
-export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders}={}){
+export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders,loadTop}={}){
   const city=window.__city;
   if(!city?.S||!city?.R||blocked())throw Error('BURN City is busy');
   const style=el('style',css);document.head.append(style);
   const hud=el('div',null,'wcity-hud');hud.setAttribute('role','region');hud.setAttribute('aria-label','Wallet City');hud.id='walletCityHud';
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
-  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null;
+  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null;
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
@@ -84,7 +85,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   const phone=matchMedia('(max-width:740px)').matches;
   const traceBtn=btn(phone?'Trace':'Trace wallet',()=>{if(!selectedWallet()||!world)return;const on=!world.traceSet;world.trace(on?selectedWallet():null);traceBtn.setAttribute('aria-pressed',String(on));if(selected)showSelected();});
   traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
-  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView||lpView)rebuild();selected=null;world?.select(null);showDirectory();});
+  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView||lpView||ranking)rebuild();selected=null;world?.select(null);showDirectory();});
   const allToggle=btn('All tracking',()=>{
     allMode=!allMode;allSnapshot=allMode?allTracking(report):null;
     allToggle.setAttribute('aria-pressed',String(allMode));
@@ -101,20 +102,22 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
   hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',showTrailDirectory));
+  if(loadTop)hud.append(btn('Top 50',showTop));
   if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',showPortals));
   hud.append(back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
   const selectedWallet=()=>selected&&!selected.startsWith('route:')?selected:null;
-  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!linkedView||!!lpView||!selectedWallet();showSelected();}
+  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!ranking||!!linkedView||!!lpView||!selectedWallet();showSelected();}
   function showSelected(){
-    if(!selected)return showDirectory();
+    if(!selected)return ranking?syncTop():showDirectory();
     if(selected.startsWith('route:')){const r=graph.routes.find(x=>x.id===selected);return r?showRoute(r):showDirectory();}
+    if(ranking)return showTopWallet(selected);
     showWallet(selected);
   }
   function rebuild(){
-    linkedView=null;lpView=null;
+    linkedView=null;lpView=null;ranking=null;
     const holder=selectedHolder?.market===market?selectedHolder:null;
     const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
     const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
@@ -206,8 +209,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const b=btn((r.kind==='lpHolding'?'↔ ':dir==='out'?'→ ':'← ')+nameOf(other)+' · '+amount(r)+' · '+r.label,()=>select(r.id));
     b.style.borderLeft='4px solid '+hex(ROUTE_KINDS[r.kind].color);b.dataset.route=r.id;b.dataset.dir=dir;return b;
   }
-  function showWalletPnl(key,label){
-    const navigation=el('div',null,'row');navigation.append(btn('← Wallet',()=>showWallet(key)));
+  function showWalletPnl(key,label,back=()=>showWallet(key)){
+    const navigation=el('div',null,'row');navigation.append(btn('← Wallet',back));
     const content=el('div');
     const status=el('p','Checking the wallet’s public XRPL history…','muted');
     status.setAttribute('role','status');
@@ -216,7 +219,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     void loadPnl(key).then(({status:code,data})=>{
       if(closed||isCurrent?.()===false||!content.isConnected)return;
       if(code!==200||data?.wallet!==key){
-        content.replaceChildren(el('p',code===429?'The wallet history queue is busy. Try again shortly.':code===400?'That isn’t a valid XRPL account address.':'The ledger history is unavailable. No estimate was made.','muted'),btn('Retry',()=>showWalletPnl(key,label)));return;
+        content.replaceChildren(el('p',code===429?'The wallet history queue is busy. Try again shortly.':code===400?'That isn’t a valid XRPL account address.':'The ledger history is unavailable. No estimate was made.','muted'),btn('Retry',()=>showWalletPnl(key,label,back)));return;
       }
       const format=n=>n==null?'Unavailable':(Number(n)>0?'+':'')+n+' XRP';
       const filter=el('select');filter.setAttribute('aria-label','Filter token P&L');
@@ -354,6 +357,104 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(existing){display(200,existing);return;}
     void loadPoolHolders(key).then(r=>display(r.status,r.data)).catch(()=>display(503,null));
   }
+  async function topRead(view,token){
+    const q=new URLSearchParams({view});if(token)q.set('token',token);
+    try{return await loadTop(q);}catch{return {status:503,data:null};}
+  }
+  async function showTop(){
+    if(!loadTop||closed||!graph)return;
+    if(ranking){rebuild();selected=null;}
+    const status=el('p','Loading XRPL market ranks…','muted'),list=el('ul');
+    frame(el('h2','Top 50 XRPL tokens'),el('p','Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
+    const serial=holderSerial;
+    const {status:code,data}=await topRead('tokens');
+    if(closed||serial!==holderSerial||isCurrent?.()===false)return;
+    if(code===401||code===403)return close();
+    if(!data?.tokens?.length){status.replaceChildren(el('p','Ranking temporarily unavailable.'),btn('Retry',showTop));return;}
+    status.textContent=(data.stale?'Last available ranking · ':'Ranking fetched ')+when(data.fetched_at);
+    for(const a of data.tokens){
+      const li=el('li');
+      li.append(btn('#'+a.rank+' · '+a.name,()=>showTopToken(a)),el('div',a.issuer+' · '+a.currency,'mono'));list.append(li);
+    }
+  }
+  function paintTop(){
+    const {district:d}=ranking;
+    graph=world?world.setFocus(d.market,d.report):cityGraph(d.report,{focus:d.market});
+    selected=null;world?.select(null);traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
+  }
+  function showTopToken(asset){
+    ranking={asset,holders:null,lp:null,holderCode:null,poolCode:null};
+    const scope=ranking;scope.district=topDistrict(asset,null,null);paintTop();
+    showTopRows();
+    for(const [view,field,code] of [['holders','holders','holderCode'],['pool','lp','poolCode']]){
+      void topRead(view,asset.id).then(r=>{
+        if(closed||ranking!==scope||isCurrent?.()===false)return;
+        if(r.status===401||r.status===403)return close();
+        scope[code]=r.status;scope[field]=r.data?.token===asset.id?r.data:null;
+        if(!card.querySelector('[data-top-rows]'))return;
+        syncTop();
+      });
+    }
+  }
+  function syncTop(){
+    const {asset,holders,lp}=ranking;
+    ranking.district=topDistrict(asset,holders,lp);
+    paintTop();showTopRows();
+  }
+  function showTopRows(){
+    const {asset,holders,lp,holderCode,poolCode,district}=ranking;
+    const lists=el('div');lists.dataset.topRows='true';
+    lists.append(el('p','Taller wallet buildings mark higher holder ranks. Cyan pipes show current LP positions, not transfers or past deposits. Pool and custodial addresses are not individual people.','note'));
+    if(!holders)lists.append(el('p',holderCode===null?'Loading largest holders…':'Holder snapshot temporarily unavailable.','muted'));
+    else{
+      lists.append(el('p',holders.rows.length+' largest indexed balances · '+(holders.stale?'last available · ':'fetched ')+when(holders.fetched_at),'wc-badge'));
+      const ul=el('ul');
+      for(const r of district.rows){
+        const li=el('li'),exists=graph.sites.some(s=>s.key===r.address);
+        li.append(btn('#'+r.rank+' · '+r.balance+' '+asset.name,()=>{select(r.address);if(exists)goTo(r.address,district.market);}),
+          el('div',r.address+(r.pool_hint?' · indexed AMM address':''),'mono'));
+        if(!exists)li.append(el('div','Listed only; no map plot available.','muted'));
+        ul.append(li);
+      }
+      if(!holders.rows.length)ul.append(el('li','No indexed positive balances.','muted'));
+      lists.append(ul);
+    }
+    // Put the AMM button above the holder list so it's visible on phones.
+    const nav=el('div',null,'row');nav.append(btn('← Top 50',showTop));
+    if(district.pool)nav.append(btn('XRP AMM & LP holders',showTopPool));
+    const existing=markets.find(m=>report.markets[m]?.issuer===asset.issuer&&report.markets[m]?.currency===asset.currency);
+    if(existing)nav.append(btn('Open '+existing+' tracked district',()=>{market=existing;pick.value=existing;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();}));
+    if(!district.pool&&poolCode!==null)nav.append(el('span','No verified XRP AMM snapshot','muted'));
+    else if(!district.pool)nav.append(el('span','Checking XRP AMM…','muted'));
+    if((holderCode&&holderCode!==200)||(poolCode&&poolCode!==200))nav.append(btn('Retry token',()=>showTopToken(asset)));
+    frame(el('h2','#'+asset.rank+' · '+asset.name),el('p',asset.issuer+' · '+asset.currency,'mono'),nav,xrpltoCredit(),lists);
+  }
+  function showTopWallet(key){
+    if(ranking.district.pool===key)return showTopPool();
+    const {asset,district,lp}=ranking;
+    const holder=district.rows.find(r=>r.address===key),position=lp?.rows?.find(r=>r.wallet===key);
+    const nav=el('div',null,'row');nav.append(btn('← Ranked wallets',syncTop));
+    if(loadPnl)nav.append(btn('Profit & loss by token',()=>showWalletPnl(key,key,()=>showTopWallet(key))));
+    frame(el('h2',asset.name+' · '+(holder?'holder #'+holder.rank:'LP wallet')),el('p',key,'mono'),nav,
+      ...(holder?[el('p',holder.balance+' '+asset.name+' indexed balance'),xrpltoCredit()]:[]),
+      ...(position?[el('p',position.balance+' LP tokens · '+position.share_pct+'% of issued LP · ledger '+lp.ledger,'note')]:[]));
+  }
+  function showTopPool(){
+    const {district,lp}=ranking;
+    if(!district.pool||!lp)return showTopRows();
+    world?.select(district.pool,district.market);
+    const list=el('ul');
+    for(const [i,r] of lp.rows.entries()){
+      const li=el('li'),pipe=graph.routes.find(v=>v.kind==='lpHolding'&&v.from===r.wallet);
+      li.append(el('strong','#'+(i+1)+' · '+r.balance+' LP · '+r.share_pct+'%'),el('div',r.wallet,'mono'));
+      if(pipe)li.append(btn('Show cyan pipe',()=>select(pipe.id)));
+      list.append(li);
+    }
+    if(!list.childElementCount)list.append(el('li','No positive LP balances observed.','muted'));
+    frame(el('h2',district.label),el('p',district.pool,'mono'),btn('← Ranked wallets',syncTop),
+      el('p',((lp.stale?'Last available snapshot · ':'')+(lp.complete?'Largest '+lp.rows.length+' LP positions':'Partial scan: largest '+lp.rows.length+' positions observed'))+' · ledger '+lp.ledger+' · '+when(lp.as_of),'wc-badge'),
+      el('p','The map draws up to 12 pipes, sized by LP balance. The list shows up to 50.','note'),list);
+  }
   function showLinkedHoldings(){
     if(!linkedView)return showDirectory();
     const {key,label,positions}=linkedView;
@@ -370,7 +471,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
   function showPortals(){
-    if(linkedView||lpView)rebuild();
+    if(linkedView||lpView||ranking)rebuild();
     const routes=graph?.routes||[];
     const list=el('ul');
     for(const [key,label] of Object.entries(report.exchanges||{}).sort((a,b)=>a[1].localeCompare(b[1])||a[0].localeCompare(b[0]))){

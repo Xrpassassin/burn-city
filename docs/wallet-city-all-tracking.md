@@ -64,3 +64,28 @@ road, tower and collider placement checks. Machines reserve their plots before
 ordinary wallet buildings; no physical collider is added for a floating machine,
 portal, or LP line. If no safe plot is available, the list remains available without
 drawing an obstruction.
+
+### XRPL Top 50 (invite-only)
+
+Use **Wallet City → Top 50**. This is a separate layer and does not add third-party
+estimates to the receipts or replace the BURN ecosystem view. It shows the 50
+highest-cap trust-line token issuances in the XRPL.to index and up to 50 of each
+issuance's largest positive indexed balances. Native XRP and MPTs are out of
+scope. Issuer + currency identifies the asset, not its display name. The index
+can include AMMs and pooled/custodial accounts; no customer attribution is made.
+Market and balance data are fetched on demand; shown times are fetch times, not
+a verified ledger checkpoint.
+
+One ranked district renders at a time. A separate XRPL request verifies the
+token's exact XRP-paired pool and reads LP balances at one validated ledger.
+No displayed pool does not prove there is none. The AMM pane lists up to 50 LP
+balances; up to 12 cyan pipes render to avoid clutter. Partial scans are marked.
+Neither ranked holdings nor LP lines enter the existing receipts or money
+traces. If the exact issuance already has a tracked district, its standard
+history remains available via a separate button.
+
+The rank/holder reads use the existing shared low-priority XRPL.to budget, bounded
+queues and one-hour memory caching; a stale result can stay visible up to 24 hours
+when the provider is unavailable. No request transmits sessions, private labels,
+or a viewer wallet address to the index. Set `WALLET_CITY_TOP50=0` to disable
+the endpoint. The invite-only gate remains unchanged; no new access is granted.

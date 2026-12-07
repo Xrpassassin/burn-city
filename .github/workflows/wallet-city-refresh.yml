@@ -21,4 +21,4 @@ jobs:
       - run: npm ci
       - run: npm run test:security-hardening
 
-      - run: node --test test/wallet-city-trails.test.cjs test/wallet-city-chicken.test.cjs test/wallet-city-firekeeper.test.cjs
+      - run: node --test test/wallet-city-trails.test.cjs test/wallet-city-chicken.test.cjs test/wallet-city-firekeeper.test.cjs test/wallet-city-top.test.cjs

@@ -10,10 +10,11 @@ const {ROUTE:firekeeperRoute,createFirekeeperHandler}=require('./wallet-city-fir
 const {EXCHANGES}=require('./wallet-city-trails');
 const {createWalletPnl}=require('./wallet-city-pnl');
 const {createPoolHolders}=require('./wallet-city-lp');
+const {createTop}=require('./wallet-city-top');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
 const MISSING = Object.freeze({error:'not_found'});
-const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders','/api/wallet-city/pnl','/api/wallet-city/pool-holders']);
+const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders','/api/wallet-city/pnl','/api/wallet-city/pool-holders','/api/wallet-city/top']);
 const classic = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 function readSnapshot(env, dir) {
   const encoded = env.WALLET_CITY_REPORT_B64 || '';
@@ -45,7 +46,7 @@ function readSnapshot(env, dir) {
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
-function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), pnl=createWalletPnl({env}), poolHolders=createPoolHolders({env}), checkFirekeeper }) {
+function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), pnl=createWalletPnl({env}), poolHolders=createPoolHolders({env}), top=createTop({env}), checkFirekeeper }) {
   const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
   const firekeeper=createFirekeeperHandler({env,verifyToken,readReport:()=>live.read(readSnapshot(env,dir)),checkOwnership:checkFirekeeper});
   return function handle(req,res,url,json) {
@@ -74,6 +75,10 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       extra.every(a=>isClassicAddress(a)&&!two.includes(a)&&a!==guest)&&extra.includes(session.acct);
     if (!two.includes(session.acct)&&!guestAllowed&&!extraAllowed) return deny(403);
     try {
+      if(url.pathname==='/api/wallet-city/top'){
+        void Promise.resolve().then(()=>top(url.searchParams)).then(([status,value])=>json(res,status,value),()=>json(res,503,{error:'top_unavailable'}));
+        return true;
+      }
       if(url.pathname==='/api/wallet-city/pool-holders'){
         const report=live.read(readSnapshot(env,dir));
         void Promise.resolve().then(()=>poolHolders(url.searchParams.get('pool'),report))

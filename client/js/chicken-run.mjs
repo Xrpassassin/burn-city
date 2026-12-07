@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { FINISH, LANES, laneX, manualAction, newRace, raceOrder, segmentAt, tickRace } from './chicken-run-core.mjs';
+import { buildChickenOval, ovalBirdPose, STANDS_CAM, STANDS_LOOK } from './chicken-run-oval.mjs';
+import { ovalPose, STANDS } from './chicken-run-oval-layout.mjs';
 
 let active=null;
 export const chickenRunActive=()=>active!==null;
@@ -23,99 +25,43 @@ function cloneVisual(source){
   try{return clone(source);}finally{for(const [node,data] of records)node.userData=data;}
 }
 
-function buildScene(asset, avatar, bird) {
-  const scene=new THREE.Scene();
+function buildScene(asset, avatar, bird, stage) {
+  const scene=new THREE.Scene(),root=new THREE.Group();
+  const camera=new THREE.PerspectiveCamera(57,1,.08,250);
   scene.background=new THREE.Color(0x93bcc5);
   scene.fog=new THREE.FogExp2(0x93bcc5,.010);
-  const camera=new THREE.PerspectiveCamera(57,1,.08,250);
-  const resources=new Set(), own=x=>(resources.add(x),x);
-  const paint=(color, roughness=.86)=>own(new THREE.MeshStandardMaterial({color,roughness}));
-  const box=own(new THREE.BoxGeometry(1,1,1));
-  const sand=paint(0xb08653), path=paint(0x9d643e), pilings=paint(0x313839),
-    boards=paint(0x60412e), cream=paint(0xf3cf90), brass=paint(0xf6a153), red=paint(0xa85442),
-    water=paint(0x256e82,.4), foam=paint(0x79c7c5), sea=paint(0x477b8a,.55), rock=paint(0x636e73),
-    dark=paint(0x2e2b2c), canopy=paint(0x693436);
-  const block=(material,x,y,z,w,h,d,root=scene)=>{
-    const mesh=new THREE.Mesh(box,material);
-    mesh.scale.set(w,h,d);mesh.position.set(x,y,z);root.add(mesh);return mesh;
-  };
   scene.add(new THREE.HemisphereLight(0xffeee1,0x778a90,2));
   const sun=new THREE.DirectionalLight(0xffd09e,2.35);
   sun.position.set(-25,45,-15);scene.add(sun);
-  block(sea,0,-1.3,75,230,.25,270);
-  block(path,0,-.29,13,8,.58,52);
-  block(sand,0,-.28,125.5,8,.56,33);
-  block(water,0,-.16,55.5,8,.24,33);
-  block(rock,0,-1.06,90.5,8,.1,37);
-  for(const side of [-1,1]){
-    block(boards,side*4.47,-.13,64,1.1,.44,158);
-    block(pilings,side*4.97,.54,64,.09,.1,158);
-    for(let k=-10;k<146;k+=6){
-      block(pilings,side*5.03,.02,k,.35,2.1,.36);
-      if(k%12===2){
-        block(brass,side*5.03,1.12,k,.28,.16,.29);
-        block(cream,side*5.03,1.24,k,.18,.12,.17);
-      }
-    }
+  scene.add(root);
+  // Use an exact visual copy of the build in the city, rather than drawing the
+  // entire city a second time on phones. The public house races still run in
+  // the real waterfront; play sessions remain local single-player.
+  const shell=stage?.copyForRace?.();
+  const oval=shell?null:buildChickenOval(root);
+  if(shell)root.add(shell.course,shell.stands);
+  const sea=new THREE.Mesh(new THREE.PlaneGeometry(300,300),new THREE.MeshStandardMaterial({color:0x477b8a,roughness:.55}));
+  sea.rotation.x=-Math.PI/2;sea.position.y=-.86;root.add(sea);
+  if(stage){
+    const shore=new THREE.Mesh(new THREE.PlaneGeometry(84,170),new THREE.MeshStandardMaterial({color:0xcbb283,roughness:.9}));
+    shore.rotation.x=-Math.PI/2;shore.position.set(-stage.place.offset-42,-1.10,0);root.add(shore);
+    sea.geometry.dispose();sea.geometry=new THREE.PlaneGeometry(300,300).translate(150-stage.place.offset,0,0);
   }
-  for(let z=-5;z<140;z+=3.6){
-    if(z>=39&&z<109)continue;
-    for(let lane=0;lane<LANES-1;lane++)block(cream,(laneX(lane)+laneX(lane+1))/2,.012,z,.052,.024,1.45);
-  }
-  const ripples=[];
-  for(let i=0;i<35;i++){
-    const x=((i*3.73)%7)-3.5,z=40+(i*4.17)%31;
-    const wave=block(foam,x,-.023,z,.44+(i%2)*.24,.01,.05);
-    ripples.push({wave,x,z,phase:i*1.45});
-  }
-  for(let z=76;z<108;z+=8){
-    block(pilings,0,-.72,z,8,.14,.22);
-    for(const side of [-1,1]){
-      block(brass,side*3.8,1.85,z,.13,3.3,.14);
-      block(brass,side*2.0,3.54,z,3.65,.13,.14);
-      block(cream,side*3.8,3.58,z,.37,.31,.4);
-    }
-  }
-  for(const z of [0,FINISH]){
-    for(let i=0;i<12;i++)block(i%2?cream:dark,i*.66-3.63,.041,z,.66,.058,.55);
-    for(const side of [-1,1])block(pilings,side*4.05,1.55,z,.27,3.1,.27);
-    block(red,0,3.16,z,8.3,.39,.26);
-    block(brass,0,3.4,z,8.3,.07,.26);
-  }
-  // Low timber stands on the starboard edge, not in the racers’ flight path.
-  for(let row=0;row<4;row++){
-    block(boards,-6.18-row*1.1,row*.45-.08,11,1.28,.36,18.5);
-    block(cream,-6.25-row*1.1,row*.45+.13,11,1.08,.14,18);
-  }
-  for(const z of [2,20]){
-    block(pilings,-9.85,1.8,z,.19,4.8,.19);
-    block(pilings,-6.0,1.8,z,.19,4.8,.19);
-  }
-  block(canopy,-7.88,4.23,11,4.5,.25,18.7);
-  for(let i=0;i<14;i++){
-    const px=(i%2?1:-1)*(13+i%4*5), z=((i*13.7)%160)-3;
-    const s=2+(i%4)*.7;
-    const shoal=block(rock,px,-.63,z,s,s*.42,s*.77);
-    shoal.rotation.y=i*.75;
-  }
-
   if(avatar){
     const spectator=cloneVisual(avatar);
-    spectator.visible=true; spectator.position.set(-7.42,.66,9);
+    spectator.visible=true;spectator.position.set(STANDS.x+.4,STANDS.deck,4);
     spectator.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2);
-    // Use the same active avatar, posed at the bench, without moving the city player.
-    const legs=avatar.userData.legs||[];
-    for(const leg of legs){
-      const steps=[];let node=leg;
-      while(node&&node!==avatar){steps.unshift(node.parent?.children.indexOf(node));node=node.parent;}
-      if(node===avatar){
-        const seated=steps.reduce((parent,index)=>parent?.children[index],spectator);
-        if(seated)seated.rotation.x=Math.PI/2;
-      }
-    }
-    scene.add(spectator);
+    root.add(spectator);
   }
-
+  const flock=buildRaceFigures(root,asset,bird);
+  return {scene,camera,root,figures:flock.figures,dispose(){
+    flock.dispose();oval?.dispose();
+    for(const o of root.children)if(o.geometry?.type==='PlaneGeometry'){o.geometry.dispose();o.material.dispose();}
+    root.removeFromParent();
+  }};
+}
+export function buildRaceFigures(root,asset,bird={}){
+  const resources=new Set(),own=x=>(resources.add(x),x);
   const figures=COLORS.map((color,i)=>{
     const position=new THREE.Group(), figure=clone(asset.scene), mixer=new THREE.AnimationMixer(figure);
     figure.scale.setScalar(.13);
@@ -140,30 +86,23 @@ function buildScene(asset, avatar, bird) {
     const disc=own(new THREE.MeshBasicMaterial({color:i===0?0xffce61:0xb7dbe2,side:THREE.DoubleSide,transparent:true,opacity:i===0?.85:.25,depthWrite:false}));
     const marker=new THREE.Mesh(ringGeometry,disc);
     marker.rotation.x=-Math.PI/2;
-    scene.add(marker,position);position.add(figure);
+    root.add(marker,position);position.add(figure);
     return {figure,position,mixer,motions,marker,current:null};
   });
-  return {scene,camera,figures,ripples,dispose(){
-    for(const f of figures){f.mixer.stopAllAction();f.mixer.uncacheRoot(f.figure);}
+  return {figures,dispose(){
+    for(const f of figures){f.mixer.stopAllAction();f.mixer.uncacheRoot(f.figure);f.position.removeFromParent();f.marker.removeFromParent();}
     for(const resource of resources)resource.dispose();
   }};
 }
 
-function flightAltitude(p){
-  if(p<=72||p>=109)return 0;
-  const t=(p-72)/37;
-  return Math.sin(Math.PI*t)**.78*4.3;
-}
-function pose(f,b,t,dt){
-  const leg=segmentAt(b.p), flap=b.p>72&&b.p<109, swim=leg.skill==='swimming';
-  const running=t>0&&b.finishedAt===null;
-  const peck=t-b.peckAt<.42;
-  const y=swim?-.08:flightAltitude(b.p);
-  f.position.position.set(b.x,y+(running?Math.sin(t*(flap?15:swim?8:14)+b.id)*(flap?.12:swim?.06:.028):0),b.p);
+export function poseRaceBird(f,b,t,dt){
+  const running=t>0&&b.finishedAt===null,peck=t-b.peckAt<.42;
+  const p=ovalBirdPose(b.p,b.x,b.id,t,running),{flight:flap,swim}=p;
   const steering=(laneX(b.lane)-b.x)*.18;
+  f.position.position.set(p.x,p.y,p.z);
   f.position.rotation.set(flap?-.15*Math.cos((b.p-72)*Math.PI/37):swim?.12:0,
-    peck? -b.peckDir*.69 : steering,flap?steering*.75:0);
-  f.marker.position.set(b.x,flap?-.94:Math.max(.06,y+.10),b.p);
+    p.yaw+(peck?-b.peckDir*.69:steering),flap?steering*.75:0);
+  f.marker.position.set(p.x,p.markerY,p.z);
   const name=peck?'Pecking1':running&&!flap&&!swim?'Walk':'Idle1';
   if(f.current!==name){
     f.motions[f.current]?.fadeOut(.08);
@@ -174,17 +113,18 @@ function pose(f,b,t,dt){
   f.mixer.update(dt);
 }
 
-export function openChickenRun({asset,avatar,bird,xp,canvas,onExit}){
+export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=false,stage:waterfront}){
   if(active||!asset)return false;
   if(!document.querySelector('link[data-chicken-run]')){
     const link=document.createElement('link');
     link.rel='stylesheet';link.href=cssURL.href;link.dataset.chickenRun='';document.head.append(link);
   }
-  const world=buildScene(asset,avatar,bird);
+  const world=buildScene(asset,avatar,bird,waterfront);
+
   const dialog=document.createElement('dialog');
   dialog.className='chicken-run';dialog.setAttribute('aria-label','Chicken Run');
   dialog.innerHTML=`
-  <header><div><small>BLACKTIDE RACE CLUB</small><h2>Chicken Run</h2></div><button type="button" data-exit>Back to Roost</button></header>
+  <header><div><small>BLACKTIDE RACE CLUB</small><h2>Chicken Run</h2></div><button type="button" data-exit>${fromTrack?'Back to waterfront':'Back to Roost'}</button></header>
   <section class="cr-hud" aria-label="Race HUD">
     <p data-stage>Dirt · Canal · Flight · Dirt</p><p data-standings></p>
     <label data-energy hidden>Energy <meter min="0" max="1" value="1"></meter></label>
@@ -213,8 +153,12 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit}){
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:clean.signal});
   const viewport=new THREE.Vector2(), target=new THREE.Vector3(), eye=new THREE.Vector3(), look=new THREE.Vector3();
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-  let race=newRace({bird,xp}), started=false, fromStands=false, accumulator=0, hudAt=-99, lastEvent=null, done=false, visualTime=0;
-  const initialCamera=()=>{world.camera.position.set(-9,4.7,-7.8);look.set(-1,1,8);world.camera.lookAt(look);};
+  let race=newRace({bird,xp}), started=false, fromStands=false, accumulator=0, hudAt=-99, lastEvent=null, done=false;
+  const initialCamera=()=>{
+    world.camera.position.set(STANDS_CAM.x,STANDS_CAM.y,STANDS_CAM.z);
+    look.set(STANDS_LOOK.x,STANDS_LOOK.y,STANDS_LOOK.z);
+    world.root.localToWorld(world.camera.position);world.root.localToWorld(look);world.camera.lookAt(look);
+  };
   initialCamera();
   function exit(){
     if(active?.dialog!==dialog)return;
@@ -255,28 +199,25 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit}){
   }
   function draw(renderer,dt) {
     if(!dialog.open){exit();return;}
-    visualTime+=dt;
     if(started&&!done&&!document.hidden){
       accumulator+=Math.min(dt,.12);
       while(accumulator>=NUM){tickRace(race,NUM);accumulator-=NUM;}
       done=race.finish.length===LANES;
       if(done||race.t>=hudAt+.10){updateHud();hudAt=race.t;}
     }
-    for(let i=0;i<LANES;i++)pose(world.figures[i],race.birds[i],race.t,dt);
-    if(!reduce.matches)for(const {wave,x,z,phase} of world.ripples){
-      wave.position.x=x+Math.sin(visualTime*1.2+phase)*.3;wave.position.z=z+Math.cos(visualTime*.86+phase)*.38;
-    }
+    for(let i=0;i<LANES;i++)poseRaceBird(world.figures[i],race.birds[i],race.t,dt);
     renderer.getSize(viewport);
     const aspect=viewport.x/Math.max(1,viewport.y);
     const b=race.birds[0], y=world.figures[0].position.position.y;
-    if(!started){
-      eye.set(-10.9,3.05,.6);target.set(-4.6,1.1,6.6);
-    }else if(fromStands){
-      eye.set(-11.8,6.8,1.8);target.set(-3.6,.9,10.2);
+    if(!started||fromStands){
+      eye.set(STANDS_CAM.x,STANDS_CAM.y,STANDS_CAM.z);
+      target.set(STANDS_LOOK.x,STANDS_LOOK.y,STANDS_LOOK.z);
     }else{
-      eye.set(b.x,2.55+y*.82,b.p-(aspect<.8?7.8:6.15));
-      target.set(b.x*.72,.83+y*.95,b.p+6.7);
+      const behind=ovalPose(b.p-(aspect<.8?7.6:6.1),b.x*.84),ahead=ovalPose(b.p+5.1,b.x*.7);
+      eye.set(behind.x,2.65+y*.87,behind.z);
+      target.set(ahead.x,.76+y*.96,ahead.z);
     }
+    world.root.localToWorld(eye);world.root.localToWorld(target);
     const blend=reduce.matches?1:1-Math.exp(-7.8*dt);
     world.camera.position.lerp(eye,blend);look.lerp(target,blend);world.camera.lookAt(look);
     if(world.camera.aspect!==aspect){

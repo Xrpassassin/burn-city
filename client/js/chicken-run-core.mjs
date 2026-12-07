@@ -11,22 +11,25 @@ export const FINISH=COURSE.at(-1).end;
 export const segmentAt=p=>COURSE.find(s=>p<s.end)??COURSE.at(-1);
 export const laneX=lane=>(1.5-lane)*1.65;
 const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
-const bots=[
-  {name:'Rusty', style:'Early sprinter', strength:5, aggression:.27, sprint:.85, levels:{speed:2,swimming:0,flying:0}},
-  {name:'Skipper', style:'Patient swimmer', strength:6, aggression:.18, sprint:.48, levels:{speed:0,swimming:2,flying:1}},
-  {name:'Crowbar', style:'Scrappy flyer', strength:8, aggression:.88, sprint:.58, levels:{speed:0,swimming:0,flying:2}},
-  {name:'Mooncomb', style:'Late closer', strength:5, aggression:.35, sprint:.34, levels:{speed:1,swimming:1,flying:1}}
-];
+// These are persistent game-character identities, not randomly named bots
+// or token-backed ownership. Their looks and specialties follow them between
+// the public house race and a player's practice race.
+export const NPC_RACE_BIRDS=Object.freeze([
+  {key:'rusty',trainer:'Dockhand Nessa',name:'Rusty',style:'Early sprinter',strength:5,aggression:.27,sprint:.85,feathers:0xb65837,coat:0x344657,levels:{speed:2,swimming:0,flying:0}},
+  {key:'skipper',trainer:'Ember Bartender',name:'Skipper',style:'Patient swimmer',strength:6,aggression:.18,sprint:.48,feathers:0xe5c08e,coat:0x693b34,levels:{speed:0,swimming:2,flying:1}},
+  {key:'crowbar',trainer:'Blackbeard',name:'Crowbar',style:'Scrappy flyer',strength:8,aggression:.88,sprint:.58,feathers:0x51495a,coat:0x30303a,levels:{speed:0,swimming:0,flying:2}},
+  {key:'mooncomb',trainer:'Lookout Rook',name:'Mooncomb',style:'Late closer',strength:5,aggression:.35,sprint:.34,feathers:0xe6e4df,coat:0x354b45,levels:{speed:1,swimming:1,flying:1}}
+].map(entry=>Object.freeze({...entry,levels:Object.freeze(entry.levels)})));
 
-export function newRace({bird, xp, manual=false, seed=1}={}) {
-  const state={t:-3,manual,seed:seed>>>0||1,finish:[],events:[],birds:[]};
+export function newRace({bird, xp, manual=false, seed=1, house=false}={}) {
+  const state={t:-3,manual:!house&&manual,house,originalSeed:seed>>>0||1,seed:seed>>>0||1,finish:[],events:[],birds:[]};
   const player={name:bird?.name||'Deckhand',style:manual?'Manual':'Autopilot',strength:clamp(Number(bird?.stats?.power)||5,1,12),aggression:.55,sprint:.55,
     levels:Object.fromEntries(['speed','swimming','flying','stamina'].map(k=>[k,trainingLevel(xp,k)]))};
-  const first=Math.floor(random(state)*bots.length);
-  const roster=Array.from({length:3},(_,n)=>bots[(first+n)%bots.length]);
-  state.birds=[player,...roster].map((base,id)=>{
+  const first=Math.floor(random(state)*NPC_RACE_BIRDS.length);
+  const roster=Array.from({length:house?LANES:LANES-1},(_,n)=>NPC_RACE_BIRDS[(first+n)%NPC_RACE_BIRDS.length]);
+  state.birds=(house?roster:[player,...roster]).map((base,id)=>{
     const lane=(id+1)%LANES;
-    return {...base,id,p:0,lane,x:laneX(lane),energy:1,boost:0,stun:0,cooldown:0,decisionAt:0,paceBias:id? .94+random(state)*.09:1,
+    return {...base,id,p:0,lane,x:laneX(lane),energy:1,boost:0,stun:0,cooldown:0,decisionAt:0,paceBias:base.trainer? .94+random(state)*.09:1,
       peckAt:-9,peckDir:0,finishedAt:null};
   });
   return state;
@@ -45,7 +48,7 @@ function peck(s,b,side){
   if(b.cooldown>0||b.stun>0)return false;
   b.peckAt=s.t;b.peckDir=side;b.cooldown=1.65;
   const target=rival(s,b,side);
-  if(!target){if(b.id===0)emit(s,{from:b.id,kind:'miss'});return false;}
+  if(!target){if(!s.house&&b.id===0)emit(s,{from:b.id,kind:'miss'});return false;}
   const margin=target.strength-b.strength;
   const counter=margin>0&&target.stun===0&&target.cooldown<.4&&random(s)<Math.min(.72,.25+margin*.075);
   if(counter){b.stun=Math.max(b.stun,.8);target.cooldown=1;target.peckAt=s.t;target.peckDir=-side;}

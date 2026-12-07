@@ -54,7 +54,7 @@ function buildScene(asset, avatar, bird, stage) {
     root.add(spectator);
   }
   const flock=buildRaceFigures(root,asset,bird);
-  return {scene,camera,root,figures:flock.figures,dispose(){
+  return {scene,camera,root,figures:flock.figures,applyRoster:flock.applyRoster,dispose(){
     flock.dispose();oval?.dispose();
     for(const o of root.children)if(o.geometry?.type==='PlaneGeometry'){o.geometry.dispose();o.material.dispose();}
     root.removeFromParent();
@@ -63,7 +63,7 @@ function buildScene(asset, avatar, bird, stage) {
 export function buildRaceFigures(root,asset,bird={}){
   const resources=new Set(),own=x=>(resources.add(x),x);
   const figures=COLORS.map((color,i)=>{
-    const position=new THREE.Group(), figure=clone(asset.scene), mixer=new THREE.AnimationMixer(figure);
+    const position=new THREE.Group(), figure=clone(asset.scene), mixer=new THREE.AnimationMixer(figure), featherMats=[];
     figure.scale.setScalar(.13);
     figure.traverse(mesh=>{
       if(mesh.isSkinnedMesh)mesh.frustumCulled=false;
@@ -72,6 +72,7 @@ export function buildRaceFigures(root,asset,bird={}){
         if(base.name!=='Arena feathers'&&base.name!=='Arena comb')return base;
         const material=own(base.clone());
         if(base.name==='Arena feathers'){
+          featherMats.push(material);
           material.color.set(i===0?(bird.palette?.feathers??color):color);
           const look=bird.look;
           if(i===0&&look)material.color.lerp(new THREE.Color(look.alignment<0?0x4b2539:0xf8ddb2),
@@ -87,9 +88,18 @@ export function buildRaceFigures(root,asset,bird={}){
     const marker=new THREE.Mesh(ringGeometry,disc);
     marker.rotation.x=-Math.PI/2;
     root.add(marker,position);position.add(figure);
-    return {figure,position,mixer,motions,marker,current:null};
+    return {figure,position,mixer,motions,marker,featherMats,current:null};
   });
-  return {figures,dispose(){
+  function applyRoster(birds){
+    figures.forEach((f,i)=>{
+      const {key,name,trainer,feathers}=birds[i];
+      f.position.name=trainer?`${name} · ${trainer}’s chicken`:name;
+      f.marker.material.opacity=trainer?.25:.85;
+      f.marker.material.color.set(trainer?0xb7dbe2:0xffce61);
+      if(key)for(const material of f.featherMats)material.color.set(feathers);
+    });
+  }
+  return {figures,applyRoster,dispose(){
     for(const f of figures){f.mixer.stopAllAction();f.mixer.uncacheRoot(f.figure);f.position.removeFromParent();f.marker.removeFromParent();}
     for(const resource of resources)resource.dispose();
   }};
@@ -130,7 +140,8 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
     <label data-energy hidden>Energy <meter min="0" max="1" value="1"></meter></label>
     <ol data-ranks hidden></ol>
   </section>
-  <section class="cr-setup"><p>Race three house rivals. Your bird runs, swims, and flies using its Training Yard skills.</p>
+  <section class="cr-setup"><p>Race three local trainers’ chickens. Your bird uses its Training Yard skills.</p>
+    <div class="cr-rivals"><small>MEET YOUR RIVALS</small><ul data-rivals></ul></div>
     <label><input type="checkbox" data-manual> Manual Mode</label>
     <p data-mode-help>Autopilot: your bird chooses its own lanes, sprints, and pecks.</p>
     <button type="button" data-start>Start race</button>
@@ -148,17 +159,28 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
   const q=selector=>dialog.querySelector(selector), choose=q('[data-manual]');
   const start=q('[data-start]'), stage=q('[data-stage]'), names=q('[data-standings]'), log=q('[data-log]');
   const energy=q('[data-energy]'), meter=energy.querySelector('meter'), ranks=q('[data-ranks]');
-  const setup=q('.cr-setup'), bottom=q('.cr-bottom'), controls=q('.cr-control'), retry=q('[data-retry]'), view=q('[data-view]');
+  const setup=q('.cr-setup'), rivalList=q('[data-rivals]'), bottom=q('.cr-bottom'), controls=q('.cr-control'), retry=q('[data-retry]'), view=q('[data-view]');
   const clean=new AbortController();
   const on=(target,event,fn)=>target.addEventListener(event,fn,{signal:clean.signal});
   const viewport=new THREE.Vector2(), target=new THREE.Vector3(), eye=new THREE.Vector3(), look=new THREE.Vector3();
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-  let race=newRace({bird,xp}), started=false, fromStands=false, accumulator=0, hudAt=-99, lastEvent=null, done=false;
+  let race=newRace({bird,xp,seed:Math.floor(Math.random()*0x100000000)}), started=false, fromStands=false, accumulator=0, hudAt=-99, lastEvent=null, done=false;
   const initialCamera=()=>{
     world.camera.position.set(STANDS_CAM.x,STANDS_CAM.y,STANDS_CAM.z);
     look.set(STANDS_LOOK.x,STANDS_LOOK.y,STANDS_LOOK.z);
     world.root.localToWorld(world.camera.position);world.root.localToWorld(look);world.camera.lookAt(look);
   };
+  function applyRoster(){
+    world.applyRoster(race.birds);
+    const rows=[];
+    for(const b of race.birds.filter(x=>x.trainer)){
+      const li=document.createElement('li');
+      li.textContent=`${b.name} · ${b.trainer} · ${b.style}`;
+      rows.push(li);
+    }
+    rivalList.replaceChildren(...rows);
+  }
+  applyRoster();
   initialCamera();
   function exit(){
     if(active?.dialog!==dialog)return;
@@ -170,7 +192,10 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
   }
   function restart(){
     started=true;done=false;fromStands=false;accumulator=0;hudAt=-99;lastEvent=null;
-    race=newRace({bird,xp,manual:choose.checked,seed:Math.floor(Math.random()*0x100000000)});
+    // Keep the advertised rivals and lanes when entering. Subsequent laps
+    // against these trainers are retries, not a hidden roster reroll.
+    race=newRace({bird,xp,manual:choose.checked,seed:race.originalSeed});
+    applyRoster();
     setup.hidden=true;bottom.hidden=false;controls.hidden=!race.manual;retry.hidden=true;
     energy.hidden=false;ranks.hidden=true;view.textContent='View stands';
     log.textContent=race.manual?'Arrows change lanes · Q/E peck · Space sprints':'Autopilot · Watch your bird make its own moves';
@@ -190,7 +215,7 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
     if(done&&!ranks.childElementCount){
       for(const id of order){
         const other=race.birds[id], li=document.createElement('li');
-        li.textContent=`${other.name}${id?' · House bot':''} · ${other.finishedAt.toFixed(2)} s`;
+        li.textContent=`${other.name}${other.trainer?' · '+other.trainer:' · Your chicken'} · ${other.finishedAt.toFixed(2)} s`;
         ranks.append(li);
       }
       ranks.hidden=false;controls.hidden=true;retry.hidden=false;

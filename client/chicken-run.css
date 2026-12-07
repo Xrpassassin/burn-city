@@ -38,3 +38,6 @@ dialog.chicken-run {
 .roost-run-lane[data-terrain=swimming] .roost-run-crate {background:#61d7dc;height:14px;border-radius:50%;bottom:7px}
 .roost-run-lane[data-terrain=flying] {background:linear-gradient(#294968,#202538)}
 .roost-run-lane[data-terrain=flying] .roost-run-crate {bottom:58px;height:24px;border-radius:50%;background:transparent;border:2px solid #ffc477}
+
+.cr-rivals ul {margin:3px 0 0;padding-left:19px;color:#ffe1b2;font-size:12px}
+.cr-rivals li {padding-block:1px}

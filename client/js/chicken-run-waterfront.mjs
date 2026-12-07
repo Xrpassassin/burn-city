@@ -4,7 +4,7 @@ import { buildWalker } from './walker.js';
 import { chickenRunActive, buildRaceFigures, poseRaceBird } from './chicken-run.mjs';
 import { buildChickenOval, STANDS_DECK, STANDS_CUE } from './chicken-run-oval.mjs';
 import { findChickenWaterfront, OVAL_RADIUS, OVAL_HALF_WIDTH, OVAL_STRAIGHT, STANDS, TRACK_BASE_Y, DECK_WORLD_Y, approachLength, approachY } from './chicken-run-oval-layout.mjs';
-import { newRace, tickRace } from './chicken-run-core.mjs';
+import { newRace, tickRace, raceOrder, NPC_RACE_BIRDS } from './chicken-run-core.mjs';
 
 const MODEL=new URL('../assets/chicken-arena/blacktide-hen.glb',import.meta.url);
 const SLOT=45,STEP=1/60;
@@ -23,7 +23,10 @@ export function createChickenWaterfront({scene,parent,lake,shoreAt,decks,collide
   crowd.visible=house.visible=false;
   for(let i=0;i<(low?4:7);i++){
     const row=i%3,x=STANDS.x-1.08-row*.61,z=(i%2?-1:1)*(3.6+i*.92);
-    const npc=buildWalker({lite:true,skin:i%4,suit:[0x354257,0x693b34,0x354b45][row],accent:0xf0b176});
+    const trainer=NPC_RACE_BIRDS[i];
+    const npc=buildWalker({lite:true,skin:i%4,suit:trainer?.coat??[0x354257,0x693b34,0x354b45][row],accent:0xf0b176});
+    npc.name=trainer?.trainer??'Waterfront spectator';
+    npc.userData.chickenKey=trainer?.key;
     npc.position.set(x,STANDS_DECK+.36+row*.31,z);
     npc.rotation.y=-Math.PI/2;npc.scale.setScalar(.90);
     for(const leg of npc.userData.legs||[])leg.rotation.x=Math.PI/2;
@@ -37,6 +40,29 @@ export function createChickenWaterfront({scene,parent,lake,shoreAt,decks,collide
   decks.push({base:boardwalk,dir:place.cross,side:place.axis,v0:0,v1:run,hw:2.07,heightAt:v=>approachY(v,place.offset)});
   const platform=place.toWorld(STANDS.x,0);
   decks.push({base:platform,dir:place.axis,side:place.cross,v0:-STANDS.halfZ,v1:STANDS.halfZ,hw:STANDS.halfX,h:rise});
+  const panel=document.createElement('canvas');panel.width=768;panel.height=400;
+  const ctx=panel.getContext('2d'), map=new THREE.CanvasTexture(panel);
+  map.colorSpace=THREE.SRGBColorSpace;
+  const board=new THREE.Mesh(new THREE.PlaneGeometry(10.8,5.6),new THREE.MeshBasicMaterial({map}));
+  board.name='Chicken Run house standings';board.position.set(18.3,3.15,0);board.rotation.y=-Math.PI/2;
+  root.add(board);
+  let previousBoard='';
+  function boardStandings(race){
+    const order=raceOrder(race);
+    const status=race.t<0?'AT THE START':race.finish.length===race.birds.length?'FINAL RESULTS':'HOUSE RACE';
+    const key=status+order.join('');
+    if(key===previousBoard)return;previousBoard=key;
+    ctx.fillStyle='#181718';ctx.fillRect(0,0,768,400);
+    ctx.strokeStyle='#b17440';ctx.lineWidth=6;ctx.strokeRect(10,10,748,380);
+    ctx.fillStyle='#ffc785';ctx.font='bold 36px system-ui';ctx.fillText(status,30,59);
+    ctx.fillStyle='#fff0d1';ctx.font='bold 38px system-ui';
+    order.forEach((i,rank)=>{
+      const b=race.birds[i];
+      ctx.fillText(`${rank+1}. ${b.name} · ${b.trainer}`,34,123+rank*68,695);
+    });
+    map.needsUpdate=true;
+  }
+  boardStandings(newRace({house:true}));
   let loaded=null, loading=false, failedAt=0, race=null, slot=-1, stepNo=0;
   function update(dt,cam,available){
     const near=available&&Math.hypot(cam.x-place.x,cam.z-place.z)<(low?78:126);
@@ -50,15 +76,18 @@ export function createChickenWaterfront({scene,parent,lake,shoreAt,decks,collide
     if(!loaded)return;
     const seconds=Date.now()/1000,index=Math.floor(seconds/SLOT),target=Math.floor((seconds-index*SLOT)/STEP);
     if(index!==slot||target<stepNo){
-      slot=index;stepNo=0;race=newRace({bird:{name:'Dockside Dash',stats:{power:6}},seed:index});
+      slot=index;stepNo=0;race=newRace({house:true,seed:index});loaded.applyRoster(race.birds);
     }
     for(;stepNo<target;stepNo++)tickRace(race,STEP);
+    boardStandings(race);
     for(let i=0;i<loaded.figures.length;i++)poseRaceBird(loaded.figures[i],race.birds[i],race.t,dt);
     const nearFinish=race.birds.some(b=>b.p>121&&b.finishedAt===null);
     crowd.children.forEach((npc,i)=>{
       npc.rotation.y=-Math.PI/2+Math.sin(race.t*.55+i)*.21;
       const arm=npc.userData.arms?.[i%2];
-      if(arm)arm.rotation.x=nearFinish?-1.27-Math.sin(race.t*8+i)*.34:-.13;
+      const ownBird=race.birds.find(b=>b.key===npc.userData.chickenKey);
+      const cheering=ownBird?ownBird.p>113&&ownBird.finishedAt===null:nearFinish;
+      if(arm)arm.rotation.x=cheering?-1.27-Math.sin(race.t*8+i)*.34:-.13;
     });
   }
   function interact(pos){

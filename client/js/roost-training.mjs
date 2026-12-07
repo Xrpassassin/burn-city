@@ -3,12 +3,13 @@ const STORAGE='bc.roost.preview.training.1';
 const load=key=>{try{return trainingStats(JSON.parse(localStorage.getItem(key)));}catch{return trainingStats(null);}};
 const save=(key,xp)=>{try{localStorage.setItem(key,JSON.stringify(xp));}catch{}};
 
-export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
+export function mountRoostTraining(dialog, onAdvance, onSampleFeed, onYard) {
   const panel=dialog.querySelector('[data-roost-training]');
   panel.hidden=false;
   panel.innerHTML=`<summary>Chicken training yard · Free</summary>
     <p>Run over crates, time quick strokes through current gates, flap through air hoops, and scramble up cargo-net rungs. Use Space, ↑, or the action button.</p>
-    <label>Course <select data-course></select></label>
+    <button type="button" data-open-yard>Play the 3D Training Grounds</button>
+    <label>Quick drill <select data-course></select></label>
     <p data-training-bird>Practice chicken</p><p data-skill-ranks></p>
     <div class="roost-run-actions"><button type="button" data-start-run>Start run</button><button type="button" data-jump-run disabled>Jump</button></div>
     <div class="roost-run-lane" aria-hidden="true"><div class="roost-run-ground"></div><span data-run-bird>🐔</span></div>
@@ -16,6 +17,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
     <p>Training is saved in this browser. No ranked results or token rewards.</p>
     <button type="button" data-kyc3-feed>Try KYC3-themed grain</button>
     <p role="status" data-kyc3-note>Free sample for the holding row. No token use or skill boost.</p>`;
+  panel.querySelector('[data-open-yard]').addEventListener('click',()=>onYard?.());
   const course=panel.querySelector('[data-course]'), start=panel.querySelector('[data-start-run]');
   const jump=panel.querySelector('[data-jump-run]'), stats=panel.querySelector('[data-skill-ranks]');
   const bird=panel.querySelector('[data-run-bird]'), lane=panel.querySelector('.roost-run-lane');
@@ -88,7 +90,14 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   });
   panel.addEventListener('toggle',()=>{if(!panel.open&&run){stop();result.textContent='Run stopped. No XP awarded.';}});
   dialog.addEventListener('close',()=>{if(run){stop();result.textContent='Run stopped. No XP awarded.';}});
-  return {xp:()=>combinedTraining(xp,paid), selectBird(owned){
+  return {awardYard(id, cleared){
+    if(!['swimming','flying','climbing'].includes(id))return 0;
+    const before=combinedTraining(xp,paid)[id];
+    const award=Number.isInteger(cleared)?Math.min(3,Math.max(0,cleared)):0;
+    xp=awardTraining(xp,{id,done:true,cleared:Math.min(award,24-before)});
+    save(key,xp);ranks();onAdvance(combinedTraining(xp,paid));
+    return combinedTraining(xp,paid)[id]-before;
+  },xp:()=>combinedTraining(xp,paid), selectBird(owned){
     const next=owned?.owner&&owned?.id?`${STORAGE}:${owned.owner}:${owned.id}`:STORAGE;
     panel.querySelector('[data-training-bird]').textContent=owned?.name||'Practice chicken';
     paid=owned?.skillXp??null;

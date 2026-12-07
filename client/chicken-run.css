@@ -41,3 +41,9 @@ dialog.chicken-run {
 
 .cr-rivals ul {margin:3px 0 0;padding-left:19px;color:#ffe1b2;font-size:12px}
 .cr-rivals li {padding-block:1px}
+
+.chicken-run .roost-yard-controls{width:100%;justify-content:space-between;align-items:flex-end}
+.roost-yard-stick{width:72px;height:72px;box-sizing:border-box;display:grid;place-items:center;touch-action:none;
+ user-select:none;border-radius:50%;border:1px solid #ffc27b;background:#25190fbf}
+.roost-yard-stick i{pointer-events:none;width:27px;height:27px;border-radius:50%;background:#fecb8c;opacity:.9}
+.roost-yard-controls [data-move]{touch-action:none}

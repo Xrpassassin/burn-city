@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { openChickenRun } from './chicken-run.mjs';
+import { chickenRunActive, openChickenRun } from './chicken-run.mjs';
+import { openRoostYard } from './roost-yard.mjs';
 import { mountRoostFlock } from './roost-flock.mjs';
 import { mountRoostTraining } from './roost-training.mjs';
 import { withTraining } from './roost-training-core.mjs';
@@ -251,7 +252,7 @@ function createBirdGear(bind, figure) {
   };
 }
 
-function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound, companion, onTraining, onRace, onOwned) {
+function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound, companion, onTraining, onRace, onOwned, onYard) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -370,7 +371,7 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
   }
   const tip = mountRoostFeed({dialog, host: dialog.querySelector('[data-roost-tip]'), onServed: onFeed, canServe});
   document.body.append(dialog);
-  const training=preview?mountRoostTraining(dialog,onTraining,()=>onFeed(0,true)):null;
+  const training=preview?mountRoostTraining(dialog,onTraining,()=>onFeed(0,true),onYard):null;
   const flockHost=dialog.querySelector('[data-roost-flock]');
   flockHost.hidden=!preview;
   const owned=preview?mountRoostFlock({host:flockHost,onSelect:bird=>onOwned(bird,training.selectBird(bird)),getXp:()=>training.xp()}):null;
@@ -455,7 +456,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     return withTraining({...previewExhibitionBird(previewBird,selectedFinish||'natural',selectedOutfit),name:companionName,look:roostLook(selectedOutfit.look)},ownedBird?null:trainingXP);
   };
   const activeFlock=()=>ownedBird||selectedFinish||following||Object.values(trainingXP||{}).some(Boolean)?[dressedBird(),...flock.slice(1)]:flock;
-  let ui, loaded, loading, queuedRace, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
+  let ui, loaded, loading, queuedRace, queuedYard, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const resetPose = (x=CORNER_X, facingOut=false) => fighters.forEach((node,i) => {
     const side = 1 - i * 2;
@@ -533,9 +534,11 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
         ui.reserves(flock.slice(2), true);
         ui.call.textContent = 'The birds are waiting in their cages.';
       }
-      if(queuedRace){const stage=queuedRace;queuedRace=null;openRace(stage);}
+      if(queuedYard!==undefined){const fromGate=queuedYard;queuedYard=undefined;void openYard(fromGate);}
+      else if(queuedRace){const stage=queuedRace;queuedRace=null;openRace(stage);}
     }).catch(error => {
       loadFailed = true;
+      if(queuedYard!==undefined){queuedYard=undefined;window.__bcToast?.('Training birds could not load. Tap the yard sign to retry.','#ffc381');}
       if(queuedRace){queuedRace=null;window.__bcToast?.('The race flock could not load. Tap Chicken Run to retry.','#ffc381');}
       if (ui) ui.call.textContent = 'The flock missed the boat. Close and reopen to retry.';
       console.warn('Blacktide chicken arena model', error);
@@ -753,7 +756,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   }
   let openingRace=false;
   async function openRace(stage){
-    if(!preview||openingRace)return;
+    if(!preview||openingRace||openingYard||chickenRunActive())return;
     const fromTrack=!!stage?.root;
     if(running){window.__bcToast?.('The Roost exhibition is still running.','#ffc381');return;}
     if(!loaded){
@@ -783,8 +786,30 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       else window.__bcToast?.('Chicken Run couldn’t start. Tap the race sign to retry.','#ffc381');
     }finally{openingRace=false;}
   }
+  let openingYard=false;
+  async function openYard(fromGate=false){
+    if(!preview||openingYard||openingRace||chickenRunActive())return;
+    if(running){window.__bcToast?.('Wait for the exhibition to finish.','#ffc381');return;}
+    if(!loaded){queuedYard=fromGate;loadFailed=false;loadBirds();return;}
+    const city=window.__city;
+    if(!city?.R||city.getMode()!=='explore')return;
+    openingYard=true;
+    try{
+      initUi();
+      await ui.owned?.refresh();
+      if(city.getMode()!=='explore'||window.__estatesIslandLive?.active||window.__burnTowerOpen)return;
+      for(const key of Object.keys(city.input.keys))city.input.keys[key]=0;
+      if(ui.dialog.open)ui.dialog.close();
+      if(!openRoostYard({asset:loaded,bird:dressedBird(),canvas:city.R.domElement,
+        award:(id,xp)=>ui.training.awardYard(id,xp),onExit:fromGate?undefined:open})&&!fromGate)open();
+    }catch(error){
+      console.warn('Roost Training Grounds',error);
+      if(!fromGate)open();
+      window.__bcToast?.('The training grounds could not open. Please try again.','#ffc381');
+    }finally{openingYard=false;}
+  }
   function initUi(){
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace,(owned,xp)=>{ownedBird=owned;trainingXP=xp;lineup();}); trainingXP=ui.training?.xp(); lineup(); }
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace,(owned,xp)=>{ownedBird=owned;trainingXP=xp;lineup();},()=>openYard(false)); trainingXP=ui.training?.xp(); lineup(); }
   }
   function open() {
     initUi();
@@ -793,5 +818,5 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     loadBirds();
   }
   lineup();
-  return { ring, open, openRace, update, updateCompanion, interactCompanion };
+  return { ring, open, openRace, openYard, update, updateCompanion, interactCompanion };
 }

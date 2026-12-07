@@ -62,7 +62,7 @@ html.hz body:has(#iosHint) #recap:not(#_){bottom:calc(var(--bottom) + var(--tap)
   html.hz #more:not(#_){top:calc(var(--hz-row2) + var(--tap) + var(--hz-gap))!important;max-height:calc(100dvh - var(--hz-row2) - var(--tap) - var(--hz-gap) - var(--bottom) - 8px)}
   html.hz body.uiHudOpen #rChip,html.hz body.uiHudOpen #moreBtn,html.hz body.uiHudOpen #minimap{visibility:hidden}
   /* contextual: Board/Web column under the minimap (Explore only) */
-  html.hz body.touch #gearBar:not(#_){top:calc(var(--hz-map-top) + var(--hz-map) + var(--hz-gap))!important;right:var(--right)!important}
+  html.hz body.touch #gearBar:not(#_){top:calc(var(--hz-map-top) + var(--hz-map) + var(--hz-gap) + var(--hz-wc,0px))!important;right:var(--right)!important}
   html.hz #recap:not(#_){max-height:calc(100dvh - var(--hz-map-top) - var(--hz-map) - 16px - var(--bottom))!important}
   /* district banner: under the nav row, beside the minimap column */
   html.hz #banner:not(#_){top:calc(var(--hz-row2) + var(--tap) + var(--hz-gap))!important;left:var(--left)!important;right:calc(var(--right) + var(--hz-map) + var(--hz-gap))!important;
@@ -107,7 +107,7 @@ html.hz body:has(#iosHint) #recap:not(#_){bottom:calc(var(--bottom) + var(--tap)
   html.hz #rChip:not(#_){top:calc(var(--hz-id-b,120px) + var(--hz-gap))!important;bottom:auto!important;left:var(--left)!important;right:auto!important}
   html.hz #keysBtn:not(#_){left:var(--left)!important}
   html.hz body:not(.touch) #recap:not(#_){bottom:calc(var(--bottom) + var(--ctl) + var(--hz-gap))!important}
-  html.hz body.touch #gearBar:not(#_){top:calc(var(--hz-map-top) + var(--hz-map) + var(--hz-gap))!important}
+  html.hz body.touch #gearBar:not(#_){top:calc(var(--hz-map-top) + var(--hz-map) + var(--hz-gap) + var(--hz-wc,0px))!important}
   html.hz #recap:not(#_){max-height:calc(100dvh - var(--hz-id-b,200px) - var(--tap) - 70px - var(--bottom))!important}
   html.hz #help:not(#_){max-width:calc(100vw - 2*var(--left) - 360px)}
   /* district banner: centred under both top clusters, between the currency pill and the minimap */

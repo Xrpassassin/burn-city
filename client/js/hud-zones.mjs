@@ -83,7 +83,7 @@ export function installHudZones(win = globalThis.window) {
     const hh = hdr && shown(hdr) ? hdr.getBoundingClientRect() : hr;
     let trb = 0; for (const el of [btns, st, more]) if (shown(el)) trb = Math.max(trb, el.getBoundingClientRect().bottom);
     // right column bottom (minimap, then the Explore gear column) — City chat hangs under it on touch
-    let rcb = 0; for (const s of ['#minimap', '#gearBar']) { const el = $(s); if (shown(el)) rcb = Math.max(rcb, el.getBoundingClientRect().bottom); }
+    let rcb = 0; for (const s of ['#minimap', '#bcWalletChip', '#gearBar']) { const el = $(s); if (shown(el)) rcb = Math.max(rcb, el.getBoundingClientRect().bottom); }
     const vars = {
       '--hz-id-w': px(hr ? hr.width : 0),            // identity pill width (row 1, next to the currency pill)
       '--hz-id-b': px(hr ? hr.bottom : 0),           // identity block bottom (desktop: currency goes under it)
@@ -191,4 +191,8 @@ export function installHudZones(win = globalThis.window) {
   return api;
 }
 
-if (typeof window !== 'undefined' && window.document) installHudZones(window);
+if (typeof window !== 'undefined' && window.document) {
+  installHudZones(window);
+  // City wallet chip under the minimap (display + existing Xaman sign-in only; ?walletchip=0 turns it off)
+  import('./wallet-chip.mjs').then(m => m.installWalletChip(window)).catch(e => console.warn('[wallet-chip]', e));
+}

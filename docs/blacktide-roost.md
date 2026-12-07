@@ -94,3 +94,25 @@ A player resale would be a separate fixed-price sale of the bird, not a bet,
 cash-out, or guaranteed buyback. Price, currency, buyer/seller trust-line
 checks, reservation expiry, exclusive transfer, and receipt reconciliation
 need approval and review before launching. Keep payment paths out of Steam.
+
+### Offline ownership and receipt milestone
+
+The internal ownership store binds a first-sale order to the signed-in buyer,
+server catalog, memo, destination tag, account sequence, and finite ledger
+window. The UI timer is not a settlement cutoff. A receipt found after a tab
+close, app restart, or quote timeout still grants the same bird if it landed
+inside the original ledger window. Issuer returns require the exact buyer
+trust-line debit, not just the amount printed on the transaction. Shared claim
+replay and the grant are idempotent; the bird and paid order commit together.
+
+This milestone does not publish a signing link, accept funds, or expose any
+checkout route. Before enabling a separate rollout, verify Xaman preserves
+the pinned sequence and last ledger; add a history-backed reconciler for
+missing callbacks; and test both successful and definitively expired orders.
+Never offer a replacement payment after an elapsed wall-clock timer alone.
+A replacement needs authoritative finality and complete ledger history.
+Label the payment an issuer return, not a verified permanent burn. Resale
+must preserve the bird ID and outfit and is a separate workflow.
+
+See [XRPL reliable submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission)
+and [Payment issuer rules](https://xrpl.org/docs/references/protocol/transactions/types/payment).

@@ -77,3 +77,60 @@ test('no unsigned checkout writes, personalized orders are no-store, client cann
   assert.equal(calls.at(-1).txjson.Account,owner);
   assert.notEqual(calls.at(-1).txjson.Destination,other);
 });
+
+test('fixed BLACK purchase survives closure and late receipt, with one persistent bird', async () => {
+  const {openOwnership} = require('./chicken-arena-ownership');
+  const {ISSUER,CURRENCY}=require('./chicken-arena-catalog');
+  const receipt = 'C'.repeat(64);
+  let receiptResult, quote, lookupCount=0;
+  const cfg = {file:path.join(data,'owned-birds.db'),network:'mainnet',
+    lookupValidatedTx:async () => { lookupCount++;return receiptResult; }};
+  let market=openOwnership(cfg);
+  try {
+    quote=market.quote(owner,'deluxe',{sequence:851,validatedLedger:1000,now:100});
+    assert.equal(quote.transaction.Amount.value,'5');
+    assert.equal(quote.transaction.Destination,ISSUER);
+    assert.equal(quote.transaction.LastLedgerSequence,1020);
+    const repeat=market.quote(owner,'starter',{sequence:852,validatedLedger:1001,now:200});
+    assert.equal(repeat.reused,true);
+    assert.deepEqual(repeat.transaction,quote.transaction);
+    assert.equal((await market.settle(other,quote.order.id,receipt)).status,'not_found');
+    assert.equal(lookupCount,0);
+    assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'pending');
+    market.close();
+    market=openOwnership(cfg);
+    const expired=market.quote(owner,'starter',{sequence:854,validatedLedger:3000,now:9e7});
+    assert.equal(expired.transaction,null);
+    assert.equal(expired.order.id,quote.order.id);
+    // With the buyer as LowLimit, balance is positive from the buyer's side.
+    const line={ModifiedNode:{LedgerEntryType:'RippleState',
+      FinalFields:{Balance:{currency:CURRENCY,value:'2'},LowLimit:{issuer:owner},HighLimit:{issuer:ISSUER}},
+      PreviousFields:{Balance:{currency:CURRENCY,value:'7'}}}};
+    const tx={...quote.transaction};
+    receiptResult={validated:true,hash:receipt,ledger_index:1021,tx_json:tx,
+      meta:{TransactionResult:'tesSUCCESS',delivered_amount:tx.Amount,AffectedNodes:[line]}};
+    assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'invalid_receipt');
+    receiptResult.ledger_index=1018;
+    receiptResult.meta.AffectedNodes=[];
+    assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'invalid_receipt');
+    const negative=structuredClone(line);
+    negative.ModifiedNode.FinalFields.Balance.value='-2';
+    negative.ModifiedNode.PreviousFields.Balance.value='3';
+    receiptResult.meta.AffectedNodes=[negative];
+    assert.equal((await market.settle(owner,quote.order.id,receipt)).status,'invalid_receipt');
+    receiptResult.meta.AffectedNodes=[line];
+    // The claims DB can persist first if the app crashes during settlement.
+    assert.equal(claims.claim(receipt,'roost-chicken',quote.order.id).ok,true);
+    const [a,b]=await Promise.all([market.settle(owner,quote.order.id,receipt,9e7),market.settle(owner,quote.order.id,receipt,9e7+1)]);
+    assert.equal(a.status,'paid');
+    assert.deepEqual(a,b);
+    assert.equal(a.bird.finish,'midnight');
+    assert.equal(market.birdsFor(other).length,0);
+    market.close();
+    market=openOwnership(cfg);
+    assert.equal(market.ordersFor(owner)[0].paid,true);
+    assert.equal(market.birdsFor(owner).length,1);
+    assert.deepEqual(market.birdsFor(owner)[0],a.bird);
+    assert.equal((await market.settle(owner,quote.order.id,receipt)).bird.id,quote.order.id);
+  } finally { market.close(); }
+});

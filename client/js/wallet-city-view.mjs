@@ -32,7 +32,7 @@ const css=`
 .wc-tags span{position:absolute;left:0;top:0;white-space:nowrap;font:11px/1.2 system-ui,sans-serif;padding:2px 6px;border-radius:6px;background:#0c1424d0;color:#e6f1ff}
 .wc-tags span.d{color:#ffe1b5;font-weight:700;font-size:12px}.wc-tags span.shared{border:1px solid #ff7ae0}.wc-tags span.sel{background:#4a1f45;border:1px solid #ff9be9}
 body.wallet-city-on #labels .lockLbl{visibility:hidden}
-@media(max-width:740px){.wcity-hud{left:8px;width:auto;max-width:calc(100vw - 150px);top:calc(env(safe-area-inset-top) + 108px);font-size:12px;gap:4px;padding:4px 5px;flex-wrap:nowrap}
+@media(max-width:740px){.wcity-hud{left:8px;width:auto;max-width:calc(100vw - 150px);top:calc(env(safe-area-inset-top) + 108px);font-size:12px;gap:4px;padding:4px 5px;flex-wrap:wrap}
  .wcity-hud b,.wcity-hud .wc-legend,.wcity-hud .muted{display:none}
  .wcity-hud button,.wcity-hud select{min-height:32px;padding:3px 6px;white-space:nowrap}.wcity-hud select{max-width:96px}
  .wcity-card{left:8px;right:8px;width:auto;top:auto;bottom:calc(env(safe-area-inset-bottom) + 178px);max-height:30dvh}}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { draftChickens, runExhibition } from './chicken-arena-core.mjs';
+import { callUpReserves, draftChickens, draftRoostRoster, runExhibition } from './chicken-arena-core.mjs';
 
 test('rosters use different fighters/mutations and fights are bounded, random and nonnegative', () => {
   let v = 5403;
@@ -51,5 +51,20 @@ test('the holding cages unlock before the chickens move, and do not close until 
     const pose=cageStage(direction,STAGING_SECONDS*i/100);
     if(pose.gate<1)assert.equal(pose.x,CAGE_X);
     if(pose.x<CAGE_X)assert.equal(pose.gate,1);
+  }
+});
+
+test('calling up the holding row rotates four unique birds without rerolling their stats', () => {
+  let v = 62;
+  const random = () => ((v = (Math.imul(v,1664525)+1013904223)>>>0) / 2**32);
+  for (let i = 0; i < 100; i++) {
+    const roster = draftRoostRoster(random);
+    assert.equal(new Set(roster.map(bird => bird.name)).size, 4);
+    assert.notEqual(roster[0].mutation, roster[1].mutation);
+    assert.notEqual(roster[2].mutation, roster[3].mutation);
+    const called = callUpReserves(roster);
+    assert.equal(called[0], roster[2]);
+    assert.equal(called[1], roster[3]);
+    assert.deepEqual(callUpReserves(called), roster);
   }
 });

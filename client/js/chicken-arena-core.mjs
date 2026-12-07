@@ -18,6 +18,20 @@ export function draftChickens(random = Math.random) {
     }));
 }
 
+// Four stable birds: two in the corners and two in the holding row.
+export function draftRoostRoster(random = Math.random) {
+  const starters = draftChickens(random);
+  const waitingNames = names.filter(n => !starters.some(bird => bird.name === n));
+  const first = pick(waitingNames, random);
+  const second = pick(waitingNames.filter(n => n !== first), random);
+  const reserves = draftChickens(random);
+  return [...starters, { ...reserves[0], name: first }, { ...reserves[1], name: second }];
+}
+
+export function callUpReserves(flock) {
+  return [flock[2], flock[3], flock[0], flock[1]];
+}
+
 // Non-graphic exhibition: an endurance contest, not a payout or authoritative shared result.
 export function runExhibition(chickens, random = Math.random) {
   const full = chickens.map(({ stats }) => 18 + stats.stamina * 2);

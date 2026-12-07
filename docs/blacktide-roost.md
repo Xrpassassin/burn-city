@@ -34,3 +34,12 @@ arena play credits; never accept or pay XRP, real IMG, tokens or redeemable valu
   Public rounds need a consistently authoritative service across Fly instances.
 
 Asset provenance is in `client/assets/chicken-arena/SOURCES.txt`.
+
+## Holding row
+
+Two more chickens wait in the reserve pens behind the corner cages, within the
+ring footprint. Each exhibition starts with a four-bird roster. **Call up
+reserves** swaps the pairs without rerolling names, mutations, or stats. The
+feed buttons run a cosmetic grain-peck only and leave the roster and fight
+outcome alone. The preview is free; an optional 0.05 XRP feed must remain
+separate from matches, prizes, odds, and placement. No payment is wired here.

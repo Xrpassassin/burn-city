@@ -68,6 +68,7 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
 EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
+const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
 const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole supply (/api/amm-lock)   // Blacktide pirate region: gold doubloons + cargo trade (/api/bt/*)
@@ -144,6 +145,11 @@ const server = http.createServer(async (req, res) => {
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
     if (walletCity(req, res, url, json)) return;
+    if (url.pathname === '/api/market-hologram' && req.method === 'GET') {
+      if (gate('hologram:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
+      const [status,value]=await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'));
+      return json(res,status,value);
+    }
     if (url.pathname === '/api/history') { if (gate('hist:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
       const u = Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, '')), a = String(url.searchParams.get('acct') || u?.acct || '');
       return json(res, 200, { ...require('./history').forAcct(a, { before: url.searchParams.get('before'), limit: +url.searchParams.get('limit') || 25 }), mine: !!u && u.acct === a }); }

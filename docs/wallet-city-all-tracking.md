@@ -115,3 +115,23 @@ issuer/currency pairs go to the ranking provider. The extra ledger scan can
 query only an address already present in that issuer's public rank data.
 Provider rate limits, cache staleness and no-result states do not become zero
 activity. Set `WALLET_CITY_ECO_RANKS=0` to disable the endpoint.
+
+### Personal Market Hologram
+
+In Explore, a non-colliding, local-only three-sided holo follows each player.
+Use **More → Market Hologram** in BURN City or **Chart** in Wallet City for a
+larger view, manual face selection or to hide the follower. The preference is
+local to the browser. The follower rotates periodically unless reduced motion
+is enabled. In BURN City it defaults to BURN and follows the token card you
+open; in Wallet City it follows the selected token, defaulting to BURN.
+Holograms do not share positions, chart choices, or personal data with others.
+
+One public index request supplies five-minute XRP candles; the server
+aggregates hour, day and week views. Candles refresh on a ten-minute cache
+window and availability is explicit. Carried no-trade bars are muted;
+missing price bars remain blank. The chart may also show the exact token's
+latest BURN City quote from the existing live market feed; it is not used to
+replace trade candles. Only known public token issues are accepted. This does
+not read private wallet activity, infer any return, or show a guaranteed quote.
+See the visible XRPL.to credit. `MARKET_HOLOGRAM=0` disables price serving;
+`?hologram=0` disables the client layer for troubleshooting.

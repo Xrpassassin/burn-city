@@ -604,6 +604,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       ui.lineup(birds,birds.map(({stats}) => 18 + stats.stamina * 2));
       ui.call.textContent = loaded ? 'The birds are waiting in their cages.' : 'Bringing the flock up from below deck…';
       ui.start.disabled = !loaded;
+      ui.race.disabled = !loaded || running;
       ui.start.textContent = 'Start exhibition';
     }
   }

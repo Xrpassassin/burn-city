@@ -445,7 +445,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   const previewBird=flock[0];
   const dressedBird=()=>withTraining({...previewExhibitionBird(previewBird,selectedFinish||'natural',selectedOutfit),name:companionName,look:roostLook(selectedOutfit.look)},trainingXP);
   const activeFlock=()=>selectedFinish||following||Object.values(trainingXP||{}).some(Boolean)?[dressedBird(),...flock.slice(1)]:flock;
-  let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
+  let ui, loaded, loading, queuedRace, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const resetPose = (x=CORNER_X, facingOut=false) => fighters.forEach((node,i) => {
     const side = 1 - i * 2;
@@ -523,8 +523,10 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
         ui.reserves(flock.slice(2), true);
         ui.call.textContent = 'The birds are waiting in their cages.';
       }
+      if(queuedRace){const stage=queuedRace;queuedRace=null;openRace(stage);}
     }).catch(error => {
       loadFailed = true;
+      if(queuedRace){queuedRace=null;window.__bcToast?.('The race flock could not load. Tap Chicken Run to retry.','#ffc381');}
       if (ui) ui.call.textContent = 'The flock missed the boat. Close and reopen to retry.';
       console.warn('Blacktide chicken arena model', error);
     }).finally(() => { loading = null; });
@@ -739,29 +741,44 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       : `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
     return true;
   }
-  function openRace(){
-    if(!preview||!loaded||running)return;
+  function openRace(stage){
+    if(!preview)return;
+    const fromTrack=!!stage?.root;
+    if(running){window.__bcToast?.('The Roost exhibition is still running.','#ffc381');return;}
+    if(!loaded){
+      if(fromTrack){queuedRace=stage;loadFailed=false;loadBirds();window.__bcToast?.('Bringing the racers to the waterfront…','#ffc381',{key:'chicken-run-load'});}
+      return;
+    }
     const city=window.__city;
     if(!city?.R){
-      ui.call.textContent='Chicken Run is available from the BURN City pirate ship.';
+      if(ui)ui.call.textContent='Chicken Run is available from BURN City.';
       return;
     }
     for(const key of Object.keys(city.input.keys))city.input.keys[key]=0;
-    ui.dialog.close();
+    if(!ui){
+      // Build the existing training panel once to load its persisted skill XP.
+      initUi();
+    }
+    if(ui.dialog.open)ui.dialog.close();
     try{
-      if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,canvas:city.R.domElement,onExit:open}))open();
+      if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,
+        canvas:city.R.domElement,stage:fromTrack?stage:window.__cityProps?.chickenWaterfront,
+        fromTrack,onExit:fromTrack?undefined:open})&&!fromTrack)open();
     }catch(error){
       console.warn('Chicken Run preview',error);
-      open();
-      ui.call.textContent='Chicken Run couldn’t start. Try reopening the Roost.';
+      if(!fromTrack){open();ui.call.textContent='Chicken Run couldn’t start. Try reopening the Roost.';}
+      else window.__bcToast?.('Chicken Run couldn’t start. Tap the race sign to retry.','#ffc381');
     }
   }
-  function open() {
+  function initUi(){
     if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace); trainingXP=ui.training?.xp(); lineup(); }
+  }
+  function open() {
+    initUi();
     if (!ui.dialog.open) { sound.arm(); ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();
   }
   lineup();
-  return { ring, open, update, updateCompanion, interactCompanion };
+  return { ring, open, openRace, update, updateCompanion, interactCompanion };
 }

@@ -327,7 +327,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     const companion=chickenArena.interactCompanion(pos);
     if (Math.abs(pos.y - Y) > 1.25) return companion;
     const roostDistance = Math.hypot(pos.x - roost.x, pos.z - roost.z);
-    if (roostDistance < 2.9) return { d: roostDistance, label: 'Watch a chicken exhibition', act: chickenArena.open };
+    if (roostDistance < 2.9) return { d: roostDistance, label: new URLSearchParams(location.search).get('roostpreview')==='1'?'The Roost · Exhibitions & Chicken Run':'Watch a chicken exhibition', act: chickenArena.open };
     const barDistance = Math.hypot(pos.x - bar.x, pos.z - bar.z);
     if (barDistance < 2.7) return {
       d: barDistance, label: 'Toast with the bartender',
@@ -377,5 +377,5 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 5+(mind?.profile.sociability||.5)*2+(mind?.places.get('party-ship')?.value||0) : 2) + phase)) * (music ? .17 : .045);
     }
   }
-  return { root, site, berth, pirates, characters, interact, update, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
+  return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

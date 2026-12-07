@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COURSE, FINISH, laneX, manualAction, newRace, raceOrder, segmentAt, tickRace } from './chicken-run-core.mjs';
+import { COURSE, FINISH, NPC_RACE_BIRDS, laneX, manualAction, newRace, raceOrder, segmentAt, tickRace } from './chicken-run-core.mjs';
 import { TRACKS, awardTraining, jumpRun, newRun, tickTraining, trainingLevel, trainingStats } from './roost-training-core.mjs';
 
 const simulate=(race,n)=>{for(let i=0;i<n;i++)tickRace(race,1/60);return race;};
@@ -93,4 +93,26 @@ test('the player bird attacks autonomously across seeds and rival strategies cre
   assert.equal(identities.size,5);
   assert(autoPecks.has(0));
   assert(autoPecks.size>=3);
+});
+
+test('house races feature four stable trainer-owned rivals, three join every local practice race',()=>{
+ const expected=new Map(NPC_RACE_BIRDS.map(b=>[b.key,b]));
+ const house=newRace({house:true,manual:true,seed:42});
+ assert.equal(new Set(house.birds.map(b=>b.trainer)).size,4);
+ assert.equal(house.manual,false);
+ assert.equal(manualAction(house,'boost'),false);
+ const local=newRace({seed:42});assert.equal(local.birds[0].trainer,undefined);
+ assert.deepEqual(local.birds.slice(1).map(b=>b.key),house.birds.slice(0,3).map(b=>b.key));
+ for(const b of house.birds){
+   const n=expected.get(b.key);assert.equal(b.trainer,n.trainer);
+   assert.equal(b.name,n.name);assert.equal(b.feathers,n.feathers);
+   assert.deepEqual(b.levels,n.levels);
+ }
+ simulate(house,2400);assert.equal(house.finish.length,4);
+});
+test('manual retry keeps the announced rivals in the same lanes',()=>{
+ const preview=newRace({seed:0});
+ const retry=newRace({seed:preview.originalSeed,manual:true});
+ assert.deepEqual(preview.birds.slice(1).map(b=>[b.key,b.lane,b.trainer]),
+   retry.birds.slice(1).map(b=>[b.key,b.lane,b.trainer]));
 });

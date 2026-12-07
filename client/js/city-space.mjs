@@ -32,6 +32,10 @@ const issInteriorEnabled = Q.get('iss') !== '0';
 const issLink = Q.has('iss') && Q.get('iss') !== '0';   // ?iss (any other value) is the old "launch straight to the ISS" link
 // Burn Station fleet base (client/js/burn-station.mjs exterior, burn-station-interior.mjs decks). ?station=0 removes it entirely.
 const stationEnabled = roamEnabled && Q.get('station') !== '0';
+// Galaxy on Fire v1 (client/space/gof.mjs): jump gates to the Ashfall Belt + Crimson Veil, outposts, mining, server-owned
+// trade/missions/factions; KOTOR saga dialogue (?saga=0). ?gof=0 = space exactly as before. Space presence: ?spacemmo=0.
+const gofEnabled = roamEnabled && Q.get('gof') !== '0';
+const mmoEnabled = roamEnabled && Q.get('spacemmo') !== '0';
 const stationTest = Q.get('stationtest') === '1' || Q.get('debug') === '1';
 const SPACE_LAYER = 5;
 const SPACE_WAYPOINTS = [{ id: 'memes-planet', label: 'Meme Planet' }, { id: 'iss', label: 'ISS' }, { id: 'moon', label: 'Moon' },
@@ -341,7 +345,7 @@ function init() {
     camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
     setFrame(issOrbit(Date.now() / 1000));
   }
-  function startReturn() { if (!fs || fs.stage === 'return') return; leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
+  function startReturn() { if (!fs || fs.stage === 'return') return; if (gof?.away) { gof.applySystem('burn'); import('../space/gof-net.mjs').then(n => n.op({ op: 'jump', to: 'burn' })); } leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
   addEventListener('pageshow', event => {
     if (event.persisted && fs?.stage === 'destination-arrived') startReturn();
   });
@@ -411,9 +415,10 @@ function init() {
   }
 
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
-  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null, station = null;
+  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null, station = null, gof = null, gofSys = 'burn', mmo = null;
   // with Space War the flight waypoint list also carries the Orbital Frontier sites (one nav list instead of two)
-  const spaceWaypoints = () => war && frontier ? [SPACE_WAYPOINTS.find(w => w.id === 'iss'), ...frontier.sites.map(x => ({ id: x.id, label: x.name + (x.kind === 'hostile' ? ' ⚔' : '') })),
+  const spaceWaypoints = () => gof?.away ? gof.waypoints() : [...spaceWaypointsHome(), ...(gof ? gof.waypoints() : [])];
+  const spaceWaypointsHome = () => war && frontier ? [SPACE_WAYPOINTS.find(w => w.id === 'iss'), ...frontier.sites.map(x => ({ id: x.id, label: x.name + (x.kind === 'hostile' ? ' ⚔' : '') })),
     ...SPACE_WAYPOINTS.filter(w => w.id !== 'iss')] : SPACE_WAYPOINTS;
   function respawnAtIss() {
     const o = issSpacePosition(Date.now() / 1000), at = { x: o.pos.x - o.dir.x * 220, y: o.pos.y + 30, z: o.pos.z - o.dir.z * 220 };
@@ -433,11 +438,25 @@ function init() {
           war = m.createSpaceWar({ city: c, root: roam.root, layer: SPACE_LAYER, frontier, test: Q.get('spacetest') === '1' || Q.get('debug') === '1' });
           frontier.attachWar(war); SP.war = war;
           if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
+          loadGof();
         }).catch(e => { SP.warError = String(e?.message || e); console.warn('space war', e); });
+        loadGof();
       }).catch(e => { SP.frontierError = String(e?.message || e); console.warn('orbital frontier', e); });
+      if (!frontierEnabled) loadGof();
+      if (mmoEnabled) import('../space/space-mmo.mjs').then(m => { mmo = m.startSpaceMmo({ city: c, root: roam.root, layer: SPACE_LAYER, test: Q.get('spacemmotest') === '1' || Q.get('debug') === '1' }); SP.mmo = mmo; })
+        .catch(e => { SP.mmoError = String(e?.message || e); console.warn('space mmo', e); });
       return roam.ready;
     }).then(() => { roamReady = true; }).catch(e => { SP.error = 'roam: ' + String(e && e.stack || e).slice(0, 240); console.warn('space roam', e); });
     return roamLoading;
+  }
+  let gofLoading = null;
+  function loadGof() {
+    if (!gofEnabled || gofLoading || (warEnabled && frontierEnabled && !war && !SP.warError)) return;
+    gofLoading = import('../space/gof.mjs').then(m => {
+      gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, layer: SPACE_LAYER }); SP.gof = gof;
+      SP.gofSystemName = () => ({ burn: 'Burn system', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
+      if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
+    }).catch(e => { SP.gofError = String(e?.stack || e).slice(0, 300); console.warn('gof', e); });
   }
   const dirS = V(0, 0, -1), shipLocal = () => toLocal(ship.position);
   function enterSpace() {
@@ -473,20 +492,25 @@ function init() {
     if (war) frontier.aimAt(pilot.waypoint);
     let input = pilot.read();
     if (war) input = war.controls(input, fs.space);
+    if (gof) input = gof.controls(input);
     fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t);
     const f = fs.space, w = toWorld(f);
     ship.position.set(w.x, w.y, w.z);
     const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
     faceAlong(ship, facingDir); ship.rotateZ(-f.roll);
     chase(dt, facingDir, 58 + 22 * streakAmount(f.speed));
-    const site = war && frontier.sites.find(x => x.id === pilot.waypoint);
+    if (gof && gof.system !== gofSys) { gofSys = gof.system; pilot.setWaypoints(spaceWaypoints()); }
+    const gp = gof?.navPoint(pilot.waypoint);
+    const site = !gp && !gof?.away && war && frontier.sites.find(x => x.id === pilot.waypoint);
     const sel = BODIES.find(b => b.id === pilot.waypoint) || BODIES[0];
-    const course = flightCourse(f, site || markerPoint(sel, f, t));
+    const course = flightCourse(f, gp || site || markerPoint(sel, f, t));
     const near = spaceDestinations(f, t)[0];
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
-    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site ? course.range : spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
+    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
     if (war && war.frame(dt, { flight: f, seated })?.respawn) respawnAtIss();
+    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn');
+    if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
   }
   const PLANET_SPACE = BODIES.find(b => b.id === 'memes-planet');
@@ -516,6 +540,8 @@ function init() {
       return;
     }
     if (fs.stage !== 'space') return;
+    if (p.action?.startsWith('gof-')) { gof?.act(p, fs.space); return; }
+    if (gof?.away) return;
     const now = nearestPrompt(fs.space, Date.now() / 1000);
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
     if (frontier?.docked || frontier?.drilling) return;
@@ -529,6 +555,8 @@ function init() {
       return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
     if (fs.stage === 'space') {
       if (frontier?.docked || frontier?.drilling) return null;
+      const g = gof?.prompt(fs.space); if (g) return g;
+      if (gof?.away || gof?.busy) return null;
       const p = nearestPrompt(fs.space, Date.now() / 1000);
       return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
     }
@@ -595,7 +623,7 @@ function init() {
     stationOpening = (async () => {
       if (!stationInside) {
         const m = await import('./burn-station-interior.mjs');
-        stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest });
+        stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest, mmo: () => mmo, gof: gofEnabled });
       }
       await stationInside.enter();
       if (fs?.stage === 'bst-enter') { fs.stage = 'bst-inside'; SP.stationEntries = (SP.stationEntries || 0) + 1; }
@@ -733,6 +761,7 @@ function init() {
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
+      if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation()) mmo?.idle(); }
       if (roam) {
         if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
         if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: (fs?.stage === 'docked' || ['bst-docked', 'bst-enter', 'bst-inside'].includes(fs?.stage)) && roam.active });

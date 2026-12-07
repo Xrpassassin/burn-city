@@ -305,7 +305,7 @@ export function createSpaceRoam({ city, onAction }) {
     if (hemi) hemi.intensity = 1.25; if (amb) amb.intensity = .55;
     earthMat.uniforms.uT.value += dt;
     belt.rotation.y += dt * .004;
-    belt.visible = cam.distanceTo(belt.getWorldPosition(tmp)) < 12000;
+    belt.visible = home && cam.distanceTo(belt.getWorldPosition(tmp)) < 12000;
     // speed lines ride the camera
     const amt = streakAmount(speed);
     streaks.visible = amt > .01; streaks.position.copy(cam); streaks.quaternion.copy(C.quaternion);
@@ -332,7 +332,14 @@ export function createSpaceRoam({ city, onAction }) {
       if (txt !== m.last) { m.last = txt; m.label.textContent = txt; }
     }
   }
-  const api = { root, ready, enter, exit, frame, setPrompt, flash, unflash, get active() { return active; }, layer: SPACE_LAYER,
+  // Galaxy on Fire systems (client/space/gof.mjs): away from the Burn system the home bodies, their markers and their
+  // prompts go away and the sky takes the system's tint (material colour only: no new program).
+  let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt];
+  function setHome(on, tint = 0xffffff) {
+    home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint);
+    for (const m of marks.values()) m.el.style.display = home ? '' : 'none';
+  }
+  const api = { root, ready, enter, exit, frame, setPrompt, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
     stats: () => ({ calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: prompt && { ...prompt }, place: lastPlace }) };
   return api;
 }

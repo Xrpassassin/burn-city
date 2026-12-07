@@ -66,6 +66,9 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
   setInterval(()=>{try{chat.sweep();}catch(e){console.error('[npc-chat] cleanup failed',e.message);}},10*60000).unref();
   return chat;
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
+// Space: Galaxy on Fire economy + KOTOR saga (/api/space/gof, server-authoritative, in-game credits only; SPACE_GOF=0 closes it) and space presence (ws ?mode=space, SPACE_MMO=0).
+const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json')})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
+const SpaceMmo = require('./space-mmo');
 // PYRETHEUM Penthouse (/api/tower/penthouse*): holder-only VIP lounge; Firekeepers / 589 Protocol checked on-ledger (server/penthouse.mjs). PENTHOUSE=0 closes it.
 const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({holdings:Nft.holdings,ledger:Nft.mainLedger,charFor:Nft.charFor,file:path.join(C.DATA_DIR,'penthouse.json')})).catch(e=>{console.error('[penthouse] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
@@ -213,6 +216,7 @@ const server = http.createServer(async (req, res) => {
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
+    if (url.pathname.startsWith('/api/space/gof')) { const g = await spaceGofRuntime; if (!g) return json(res, 503, { ok: false, error: 'space_gof_unavailable' }); if (await g.handle(req, res, url, { json, body, who, ip })) return; }
     if (url.pathname.startsWith('/api/tower/penthouse')) { if (limited(ip)) return json(res, 429, { allowed: false, error: 'slow_down' });
       const ph = await penthouseRuntime; if (!ph) return json(res, 503, { allowed: false, error: 'penthouse_unavailable' }); if (await ph.handle(req, res, url, { json, body, who })) return; }
     if (url.pathname === '/api/tower/residence') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
@@ -632,6 +636,7 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
+  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};

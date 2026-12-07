@@ -198,15 +198,45 @@ export function doorOpenTarget(door, p, riding = null) {
   return d < 1.6 ? 1 : d < 2.6 ? (2.6 - d) : 0;
 }
 
+// ---------- Galaxy on Fire terminals (client/space/gof-ui.mjs) + datapad labels (client/js/datapad-core.mjs)
+// term: which GoF terminal tab the point opens (null = label only). Positions sit next to walkable cells (core test checks).
+export const STATION_POINTS = Object.freeze([
+  { id: 'market', level: 1, x: -2.2, z: 11.8, kind: 'market', label: 'Market terminal', term: 'market' },
+  { id: 'board', level: 2, x: -10.5, z: 5.6, kind: 'board', label: 'Mission board', term: 'missions' },
+  { id: 'shipyard', level: 0, x: -20, z: -14, kind: 'shipyard', label: 'Shipyard terminal', term: 'ship' },
+].map(Object.freeze));
+// labels that only show on the datapad map
+export const STATION_LABELS = Object.freeze([
+  { id: 'hangar', level: 0, x: -7, z: -11.2, kind: 'hangar', label: 'Hangar pad · your ship' },
+  { id: 'exit', level: 0, x: -7, z: -2.2, kind: 'exit', label: 'Exit · board ship' },
+  { id: 'cantina', level: 1, x: -5, z: 8.5, kind: 'cantina', label: 'Cantina' },
+  { id: 'lift-s0', level: 0, x: -6.97, z: 14.5, kind: 'lift', label: 'South lift' }, { id: 'lift-s1', level: 1, x: -6.97, z: 14.5, kind: 'lift', label: 'South lift' },
+  { id: 'lift-s2', level: 2, x: -6.97, z: 14.5, kind: 'lift', label: 'South lift' }, { id: 'lift-n1', level: 1, x: -10.47, z: -4, kind: 'lift', label: 'North lift' },
+  { id: 'lift-n2', level: 2, x: -10.47, z: -4, kind: 'lift', label: 'North lift' },
+].map(Object.freeze));
+// saga cast names (saga-core CAST) for crew datapad ids
+const CREW_ALIAS = Object.freeze({ 'bst-commander': 'sela', 'bst-ace': 'dax' });
+export function datapadArea() {
+  const crewPts = STATION_CREW.map(c => { const p = c.post || { x: c.route[1]?.[0] ?? c.route[0][0], z: c.route[1]?.[1] ?? c.route[0][1] };
+    return { id: 'crew:' + (CREW_ALIAS[c.id] || c.id), level: c.level, x: p.x, z: p.z, kind: 'crew', label: c.name.replace(/^(Dock Chief|Engineer|Recruiter|Ace pilot|Commander|Navigator) /, '') }; });
+  return { id: 'burn-station', name: 'Burn Station',
+    levels: [{ id: 0, name: 'Hangar', bounds: { x0: -28, z0: -31, x1: 14, z1: 19 } }, { id: 1, name: 'Commons', bounds: { x0: -20, z0: -14.5, x1: 4.5, z1: 28.5 } }, { id: 2, name: 'Command', bounds: { x0: -20, z0: -8.6, x1: -1, z1: 19.3 } }],
+    points: [...STATION_POINTS, ...STATION_LABELS, ...crewPts],
+    tour: [{ id: 'market', point: 'market', text: 'Find the market · Commons deck' },
+      { id: 'board', point: 'board', text: 'Read the mission board · Command deck' },
+      { id: 'sela', point: 'crew:sela', text: 'Meet Commander Sela Hart · Command', reach: false }] };
+}
+
 // ---------- areas / prompts
 export function areaAt(level, x, z) {
   for (const a of AREAS) if (a.level === level && x >= a.box[0] && z >= a.box[1] && x <= a.box[2] && z <= a.box[3]) return a.name;
   return DECKS[level]?.name || 'Burn Station';
 }
 // one prompt at a time: lift > crew action > talk > leave via ship
-export function promptAt(nav, p, crew = []) {
+export function promptAt(nav, p, crew = [], points = []) {
   const lift = liftAt(nav, p.level, p.x, p.z);
   if (lift) return { id: 'lift', label: lift.name, lift };
+  for (const q of points) if (q.level === p.level && Math.hypot(q.x - p.x, q.z - p.z) < 2.2) return { id: 'point', point: q.id, term: q.term, label: q.label };
   let best = null, bd = 2.4;
   for (const c of crew) { if (c.level !== p.level) continue; const d = Math.hypot(c.x - p.x, c.z - p.z); if (d < bd) { bd = d; best = c; } }
   if (best) return { id: 'crew', label: best.act ? best.actLabel : 'Talk to ' + best.name.split(' ').slice(-2).join(' '), crew: best.id, act: best.act || 'talk', talkLabel: 'Talk' };

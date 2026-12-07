@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
+import { loadRaceModels, resolveModel } from './race-models.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
 import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels } from './space-ship-models.mjs';
@@ -105,9 +106,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   // compiled with compileAsync BEFORE they replace the procedural meshes, so nothing links mid-fight.
   let ships = null, pendingShips = null;
   const shipInfo = { status: SHIP_MODELS_ON ? 'loading' : 'off', lo: !!(city.MOBILE || city.TIER === 'low'), error: null, programs: 0 };
-  if (SHIP_MODELS_ON) loadShipModels({ lo: shipInfo.lo }).then(({ models }) => {
+  if (SHIP_MODELS_ON) Promise.all([loadShipModels({ lo: shipInfo.lo }), loadRaceModels({ lo: shipInfo.lo }).catch(() => new Map())]).then(([{ models }, raceModels]) => {
     const mg = new THREE.Group(); mg.name = 'space-war-ships'; group.add(mg);
-    const mk = (id, n) => { const m = models.get(id), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
+    const mk = (id, n) => { const m = resolveModel(id, models, raceModels), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
       o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); o.count = 1; o.layers.set(layer); mg.add(o); return o; };
     const ally = Object.fromEntries(Object.entries(ALLY_MODEL).map(([cls, id]) => [cls, mk(id, MAX_ALLIES)]));
     const foe = Object.fromEntries(Object.entries(ENEMY_MODEL).map(([t, id]) => [t, mk(id, MAX_FOES)]));
@@ -429,6 +430,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         return out.length;
       },
       alive: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).length,
+      aliveTypes: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).map(s => s.type),
+      spawnTypes(types, point, tag) { if (!b.player) return 0; const out = W.spawnTypes(b, types, point, W.playerLevel(save), (now() / 1000 | 0) ^ types.length); for (const s of out) s.ev = tag; return out.length; },
+      despawn(tag) { const n = b.ships.filter(s => s.ev === tag).length; b.ships = b.ships.filter(s => s.ev !== tag); return n; },
       onKill: f => { killHooks.push(f); },
       award(cr, why) { cr = clamp(Math.round(cr) || 0, 0, 200); if (cr) { setCredits(credits() + cr); say(`+${cr} cr · ${why}`); } return cr; },
       repair() { save = W.healAll(save); store(); if (b.player) { b.player.hull = b.player.maxHull; b.player.shield = b.player.maxShield; } vit = b.player ? vit : null; return true; },

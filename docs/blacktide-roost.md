@@ -37,8 +37,8 @@ Asset provenance is in `client/assets/chicken-arena/SOURCES.txt`.
 
 ## Holding row
 
-Two more chickens wait in the reserve pens behind the corner cages, within the
-ring footprint. Each exhibition starts with a four-bird roster. **Call up
+Six chickens wait in reserve pens behind the corner cages, within the
+ring footprint. Each rotation starts with an eight-bird roster. **Call up
 reserves** swaps the pairs without rerolling names, mutations, or stats. The
 feed buttons run a cosmetic grain-peck only and leave the roster and fight
 outcome alone. Free feeding remains available, no wallet required.
@@ -58,3 +58,39 @@ No wager, prize, burn, seed, or outgoing treasury payment is connected.
 collection of already-paid grain. The signed-payment flow needs the existing
 Xaman credentials and the matching XRPL network. Never test with mainnet funds
 without a wallet owner's explicit approval; CI stubs Xaman and the ledger.
+
+## Flock loft and cosmetic preview
+
+Two corner cages plus six reserve cages, two of them stacked. The same eight
+birds rotate in pairs; the current XRP feeding affordance still supports its
+original two pens, and all six reserves can be fed for free.
+
+For QA, append `?roostpreview=1` to the web game. The Roost dialog shows a
+sample chicken with selectable feather finishes. The sample can enter an
+exhibition but is not a purchased asset; there is no wallet write, exchangeable
+reward, ownership registry, NFT, or marketplace in this preview.
+
+## Fight presentation
+
+In-ring health bars show the remaining endurance of each bird on each beat;
+the scorecard has exact values and a local sound toggle for the original
+synthesized clucks. The winner wears a rotating gold crown and struts before
+returning to its cage; a draw crowns neither bird. Reduced motion suppresses
+the strut. No reward, permanent bonus, or token transfer is involved.
+
+## Requirements for real ownership and resale (not enabled)
+
+Approved starter price: **1 BLACK**. Deluxe finish: **5 BLACK** with no changes
+to stats. Both may be resold at a separately specified, fixed price.
+
+Use a server-owned bird ID and owner, with the look saved on the bird, not
+browser storage. A first purchase must bind the quoted exact amount and
+issuer/currency to a single buyer-approved receipt; grant one bird only after
+ledger verification. Verify the chosen issuer-return destination before
+describing it as a permanent burn. All match outcomes must remain independent
+of purchase, mint, sale, and rewards. Cosmetics never change stats.
+
+A player resale would be a separate fixed-price sale of the bird, not a bet,
+cash-out, or guaranteed buyback. Price, currency, buyer/seller trust-line
+checks, reservation expiry, exclusive transfer, and receipt reconciliation
+need approval and review before launching. Keep payment paths out of Steam.

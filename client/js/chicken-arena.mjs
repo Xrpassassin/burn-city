@@ -3,7 +3,7 @@ import { mountRoostFeed } from './roost-feed.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition } from './chicken-arena-core.mjs';
+import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, previewExhibitionBird } from './chicken-arena-core.mjs';
 
 const modelURL = new URL('../assets/chicken-arena/blacktide-hen.glb', import.meta.url);
 const cssURL = new URL('../chicken-arena.css', import.meta.url);
@@ -49,11 +49,12 @@ function placeRing(root) {
 }
 
 const cageIron=matte(0x766351), tray=matte(0x5a4232);
-function holdingCage(ring, side, sideIndex, reserve=false) {
+function holdingCage(ring, [x,y,z], pen) {
+  const side=Math.sign(x), sideIndex=pen%2, reserve=pen>=2;
   const root=new THREE.Group();
   root.name=`Roost ${sideIndex?'blue':'red'} holding cage`;
-  root.position.set(side*CAGE_X,.365,reserve?1.84:0);
-  if (reserve) root.name = 'Roost reserve pen';
+  root.position.set(x,y,z);
+  if (reserve) root.name = `Roost reserve pen ${pen-1}`;
   ring.add(root);
   const door=new THREE.Group();
   door.name='Roost sliding cage gate';
@@ -92,7 +93,76 @@ function holdingCage(ring, side, sideIndex, reserve=false) {
   return door;
 }
 
-function scorecard(onStart, onReroll, onFeed, canServe) {
+// Billboard stays level while the bird ducks, pecks, or turns.
+function fightMarker(ring, i) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128; canvas.height = 24;
+  const ctx = canvas.getContext('2d'), texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const bar = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, toneMapped: false }));
+  bar.scale.set(.93,.175,1);
+  ring.add(bar);
+  const crown = new THREE.Group(), gold = matte(0xffc54a,0x583006);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(.17,.152,.075,7),gold);
+  crown.add(base);
+  for (let tooth=0; tooth<7; tooth++) {
+    const a=tooth*Math.PI*2/7;
+    const point=new THREE.Mesh(new THREE.ConeGeometry(.052,.143,4),gold);
+    point.position.set(.126*Math.cos(a),.09,.126*Math.sin(a));
+    point.rotation.y=-a;
+    crown.add(point);
+  }
+  ring.add(crown);
+  bar.visible=crown.visible=false;
+  return { bar, crown, fill(value, max) {
+    const part=Math.min(1,Math.max(0,value/max));
+    ctx.fillStyle='#0e0a13';ctx.fillRect(0,0,128,24);
+    ctx.strokeStyle='#fff0d7';ctx.strokeRect(1,1,126,22);
+    ctx.fillStyle=part<=.25?'#ffc559':i===0?'#ff8e73':'#76d6ed';
+    ctx.fillRect(4,4,120*part,16);
+    texture.needsUpdate=true;
+  } };
+}
+
+// Original synthesized clucks, kept quiet and enabled only by a Roost gesture.
+function roostSound() {
+  let audio, bus, enabled=true;
+  return {
+    arm() {
+      if (!enabled) return;
+      try {
+        const Context=window.AudioContext||window.webkitAudioContext;
+        if (!Context) return;
+        if (!audio) { audio=new Context();bus=audio.createGain();bus.gain.value=.22;bus.connect(audio.destination); }
+        if (audio.state!=='running') void audio.resume().catch(()=>{});
+      } catch { /* Audio is optional. */ }
+    },
+    toggle() {
+      enabled=!enabled;
+      if(bus) bus.gain.value=enabled ? .22 : 0;
+      return enabled;
+    },
+    cluck(side, count=1) {
+      if (!enabled || audio?.state!=='running') return;
+      for(let j=0;j<count;j++) {
+        const t=audio.currentTime+.011+j*.088, f=(side===0?530:670)*(1+j*.09);
+        const voice=audio.createOscillator(), envelope=audio.createGain(), throat=audio.createBiquadFilter();
+        voice.type='triangle'; throat.type='bandpass';throat.frequency.value=1250;throat.Q.value=.83;
+        voice.frequency.setValueAtTime(f,t);
+        voice.frequency.exponentialRampToValueAtTime(f*1.22,t+.023);
+        voice.frequency.exponentialRampToValueAtTime(f*.61,t+.079);
+        envelope.gain.setValueAtTime(.001,t);
+        envelope.gain.exponentialRampToValueAtTime(.36,t+.012);
+        envelope.gain.exponentialRampToValueAtTime(.001,t+.083);
+        voice.connect(throat).connect(envelope).connect(bus);
+        voice.onended=()=>{voice.disconnect();throat.disconnect();envelope.disconnect();};
+        voice.start(t);voice.stop(t+.087);
+      }
+    },
+  };
+}
+
+function scorecard(onStart, onReroll, onFeed, canServe, selectFinish, preview, sound) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -103,25 +173,47 @@ function scorecard(onStart, onReroll, onFeed, canServe) {
   dialog.setAttribute('aria-label', 'Blacktide Roost chicken arena');
   // Static markup only. Fighter and result strings are written as text.
   dialog.innerHTML = `<header><div><small>BLACKTIDE PARTY SHIP</small><h2>The Roost</h2></div>
-    <form method="dialog"><button class="close" aria-label="Close arena">×</button></form></header>
+    <form method="dialog"><button type="button" data-roost-sound aria-pressed="true">Sound on</button> <button class="close" aria-label="Close arena">×</button></form></header>
     <div class="matchup"><div data-side="red"></div><div data-side="blue"></div></div>
     <p class="call" role="status" aria-live="polite"></p>
     <div class="actions"><button type="button" data-fight>Start exhibition</button><button type="button" data-reroll>Call up reserves</button></div>
     <fieldset class="roost-reserves"><legend>Holding row</legend><div class="actions" data-reserves></div></fieldset>
+    <details class="roost-dressing" data-roost-dressing hidden><summary>Try a chicken · Preview</summary>
+      <p>Choose a feather finish for the first slot. Preview only: no purchase or persistent ownership.</p>
+      <label>Feather finish <select data-roost-finish></select></label>
+    </details>
     <div class="roost-tip" data-roost-tip></div>
     <p class="roost-feed-note" role="status" aria-live="polite"></p>
     <small>Cartoon exhibition · No wagers or wallet required</small>`;
   const cards = [...dialog.querySelectorAll('[data-side]')].map(node => {
     const title = document.createElement('strong'), desc = document.createElement('span');
     const stats = document.createElement('span'), meter = document.createElement('progress');
-    node.append(title, desc, stats, meter);
-    return { title, desc, stats, meter };
+    const hp=document.createElement('span'), badge=document.createElement('span');
+    badge.className='roost-victory'; badge.textContent='♛ Roost champion';badge.hidden=true;
+    node.append(title, desc, stats, meter, hp, badge);
+    return { title, desc, stats, meter, hp, badge };
+  });
+  const soundButton=dialog.querySelector('[data-roost-sound]');
+  soundButton.addEventListener('click',()=>{
+    const on=sound.toggle();
+    soundButton.ariaPressed=String(on);
+    soundButton.textContent=on?'Sound on':'Sound off';
+    if(on) sound.arm();
   });
   const start = dialog.querySelector('[data-fight]');
   const reroll = dialog.querySelector('[data-reroll]');
   const call = dialog.querySelector('.call');
   const waiting = dialog.querySelector('[data-reserves]');
-  const feedButtons = [0,1].map(i => {
+  const dressing=dialog.querySelector('[data-roost-dressing]'), finish=dressing.querySelector('select');
+  if(preview){
+    dressing.hidden=false;
+    const opt=document.createElement('option');opt.value='';opt.textContent='House lineup';finish.append(opt);
+    for(const [key,item] of Object.entries(ROOST_FINISHES)){
+      const o=document.createElement('option');o.value=key;o.textContent=item.name;finish.append(o);
+    }
+    finish.addEventListener('change',()=>selectFinish(finish.value));
+  }
+  const feedButtons = ROOST_PENS.slice(2).map((_,i) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => onFeed(i));
@@ -137,23 +229,32 @@ function scorecard(onStart, onReroll, onFeed, canServe) {
   document.body.append(dialog);
   return {
     tip,
-    dialog, call, start, reroll, cards, feedNote: dialog.querySelector('.roost-feed-note'),
+    dialog, call, start, reroll, cards, finish, feedNote: dialog.querySelector('.roost-feed-note'),
     reserves(flock, ready) {
       feedButtons.forEach((button,i) => {
         button.textContent = `Feed ${flock[i].name} · Free`;
         button.disabled = !ready;
       });
     },
+    winner(i) { cards.forEach((card,j)=>{card.badge.hidden=i!==j;}); },
+    health(values) {
+      cards.forEach((card,i)=>{
+        card.meter.value=values[i];
+        card.hp.textContent=`Health ${values[i]} / ${card.meter.max}`;
+      });
+    },
     lineup(birds, full) {
+      this.winner(null);
       birds.forEach(({name, mutation, stats}, i) => {
         const card = cards[i];
         card.title.textContent = name;
         card.desc.textContent = mutation.name;
         card.desc.title = mutation.hint;
         card.stats.textContent = `PWR ${stats.power} · SPD ${stats.speed} · STA ${stats.stamina}`;
-        card.meter.setAttribute('aria-label', `${name} stamina`);
-        card.meter.max = full[i]; card.meter.value = full[i];
+        card.meter.setAttribute('aria-label', `${name} health`);
+        card.meter.max = full[i];
       });
+      this.health(full);
     },
   };
 }
@@ -166,20 +267,25 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   root.add(ring);
   placeRing(ring);
   mark(ring);
-  const doors = [1,-1].map((side,i)=>holdingCage(ring,side,i));
-  [1,-1].forEach((side,i) => holdingCage(ring,side,i,true));
-  const anchors = [1,-1,1,-1].map((side,i) => {
-    const pivot = new THREE.Group();
-    pivot.name = i < 2 ? `Roost ${i?'blue':'red'} bird` : 'Roost reserve bird';
-    pivot.position.set(side * CAGE_X,.415,i>=2?1.84:0);
+  const doors = ROOST_PENS.map((loc,i)=>holdingCage(ring,loc,i)).slice(0,2);
+  box(ring,blackwood,3.18,.16,1.51,0,2.60,1.84);
+  const anchors = ROOST_PENS.map(([x,y,z],i) => {
+    const pivot = new THREE.Group(), side=Math.sign(x);
+    pivot.name = i < 2 ? `Roost ${i?'blue':'red'} bird` : `Roost reserve bird ${i-1}`;
+    pivot.position.set(x,y+.05,z);
     pivot.rotation.y = -side * Math.PI/2;
     ring.add(pivot);
     return pivot;
   });
   const fighters = anchors.slice(0,2);
-  const tables = [[], [], [], []];
+  const markers=fighters.map((_,i)=>fightMarker(ring,i)), sound=roostSound();
+  const tables = anchors.map(() => []);
+  const preview = new URLSearchParams(location.search).get('roostpreview')==='1';
+  let selectedFinish='';
   let flock = draftRoostRoster();
-  let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0;
+  const previewBird=flock[0];
+  const activeFlock=()=>selectedFinish?[previewExhibitionBird(previewBird,selectedFinish),...flock.slice(1)]:flock;
+  let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const resetPose = (x=CORNER_X, facingOut=false) => fighters.forEach((node,i) => {
     const side = 1 - i * 2;
@@ -220,10 +326,11 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     const { extra, extraMat } = node.userData;
     if (!extra) return;
     extra.visible = data.mutation.id === 'double';
-    extraMat.color.setHex(data.mutation.color);
+    const feathers=data.palette?.feathers??data.mutation.color;
+    extraMat.color.setHex(feathers);
     for (const mat of tables[i]) {
-      if (mat.name === 'Arena feathers') mat.color.setHex(data.mutation.color);
-      if (mat.name === 'Arena comb') mat.color.setHex(data.mutation.id === 'copper' ? 0xc5793f : 0xcb473b);
+      if (mat.name === 'Arena feathers') mat.color.setHex(feathers);
+      if (mat.name === 'Arena comb') mat.color.setHex(data.palette?.comb??(data.mutation.id === 'copper' ? 0xc5793f : 0xcb473b));
     }
     animate(node,'Idle1');
   }
@@ -240,7 +347,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (loaded || loading || loadFailed) return;
     loading = new GLTFLoader().loadAsync(modelURL.href).then(asset => {
       loaded = asset;
-      flock.forEach((bird,i) => chicken(i,bird));
+      activeFlock().forEach((bird,i) => chicken(i,bird));
       if (ui) {
         ui.start.disabled = running;
         ui.reserves(flock.slice(2), true);
@@ -255,11 +362,13 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   function lineup(rotate=false) {
     if (running) return;
     if (rotate) flock = callUpReserves(flock);
-    birds = flock.slice(0,2);
+    birds = activeFlock().slice(0,2);
     result = null;
+    champion=null;
+    for(const {bar,crown} of markers)bar.visible=crown.visible=false;
     staging = null;
     gates(0);resetPose(CAGE_X);
-    flock.forEach((bird,i) => chicken(i,bird));
+    activeFlock().forEach((bird,i) => chicken(i,bird));
     if (ui) {
       ui.reserves(flock.slice(2), !!loaded);
       ui.lineup(birds,birds.map(({stats}) => 18 + stats.stamina * 2));
@@ -270,23 +379,45 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   }
   function start() {
     if (running || !loaded) return;
+    sound.arm();
+    champion=null;
     resetPose(CAGE_X);
     result = runExhibition(birds);
     elapsed = 0; lastBeat = -1; running = true; staging = 'entry'; stageElapsed = 0;
     ui.lineup(birds,result.full);
-    ui.start.disabled = ui.reroll.disabled = true;
+    markers.forEach((marker,i)=>marker.fill(result.full[i],result.full[i]));
+    ui.start.disabled = ui.reroll.disabled = ui.finish.disabled = true;
     ui.call.textContent = 'The bell rings. The cage gates are opening.';
   }
   function update(dt, cameraDistance, active) {
     if (active && cameraDistance < 62) loadBirds();
     if (!active && ui?.dialog.open) ui.dialog.close();
     if (!active || cameraDistance > 90 || !loaded) return;
-    anchors.forEach(node => node.userData.mixer?.update(dt));
+    anchors.forEach((node,i) => { if(i<2||cameraDistance<28) node.userData.mixer?.update(dt); });
+    for(let i=0;i<2;i++) {
+      const {bar,crown}=markers[i], p=fighters[i].position;
+      bar.visible=running&&!staging;
+      bar.position.set(p.x,p.y+2.29,p.z);
+      crown.visible=champion===i;
+      crown.position.set(p.x,p.y+2.11,p.z);
+      if(crown.visible&&!reduced.matches)crown.rotation.y+=Math.min(.1,Math.max(0,dt))*1.7;
+    }
     if (!running) return;
     const delta=Math.min(.1,Math.max(0,dt));
     if(staging){
       stageElapsed+=delta;
       const pose=cageStage(staging,reduced.matches?2:stageElapsed);
+      if(staging==='victory'){
+        resetPose();
+        const bird=fighters[champion];
+        if(!reduced.matches){
+          animate(bird,'Walk');
+          bird.position.z=Math.sin(stageElapsed*9)*.18;
+          bird.rotation.y=-Math.PI/2+champion*Math.PI+stageElapsed*Math.PI*2;
+        }
+        if(stageElapsed>1.25||reduced.matches){staging='return';stageElapsed=0;}
+        return;
+      }
       gates(pose.gate);
       const returning=staging==='return';
       resetPose(pose.x,returning);
@@ -296,7 +427,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
         if(returning){
           running=false;
           gates(0);resetPose(CAGE_X);
-          ui.start.disabled=ui.reroll.disabled=false;
+          ui.start.disabled=ui.reroll.disabled=ui.finish.disabled=false;
           ui.start.textContent='Rematch';
         }
       }
@@ -305,10 +436,13 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     elapsed += delta;
     const ix = Math.floor(elapsed / BEAT_SECONDS);
     if (ix >= result.beats.length) {
-      staging='return';stageElapsed=0;
+      champion=result.winner;
+      ui.winner(champion);
+      staging=champion===null?'return':'victory';stageElapsed=0;
+      if(champion!==null&&ui.dialog.open)sound.cluck(champion,4);
       resetPose(CORNER_X,true);
       ui.call.textContent = result.winner === null ? 'A draw! Both birds head back to their cages.'
-        : `${birds[result.winner].name} wins! Both birds head back to their cages.`;
+        : `${birds[result.winner].name} wins the Roost crown!`;
       return;
     }
     const beat = result.beats[ix];
@@ -320,7 +454,9 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
         : beat.kind === 'dodge' ? `${other.name} sidesteps the peck!`
         : beat.kind === 'special' ? `${n.name} pulls off ${n.mutation.move.toLowerCase()}!`
         : `${n.name} lands a peck.`;
-      ui.cards.forEach((card,i) => { card.meter.value = beat.energy[i]; });
+      ui.health(beat.energy);
+      markers.forEach((marker,i)=>marker.fill(beat.energy[i],result.full[i]));
+      if(ui.dialog.open)sound.cluck(beat.kind==='dodge'?beat.defender:beat.attacker,beat.kind==='special'||beat.kind==='bicker'?2:1);
       if (!reduced.matches) {
         animate(anchors[beat.attacker],beat.kind === 'special' ? 'Pecking2' : 'Pecking1',true);
         animate(anchors[beat.defender], beat.kind === 'dodge' ? 'Walk' : 'Idle1');
@@ -342,7 +478,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (feedDone) { mixer.removeEventListener('finished', feedDone); delete node.userData.feedDone; }
   }
   function feed(i) {
-    if (!loaded) return;
+    if (!loaded || !Number.isInteger(i) || i<0 || i>=ROOST_PENS.length-2) return;
     const node = anchors[i+2], bird = flock[i+2];
     if (!reduced.matches) {
       const action = node.userData.motions.Pecking1;
@@ -362,8 +498,8 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     ui.feedNote.textContent = `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
   }
   function open() {
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded); lineup(); }
-    if (!ui.dialog.open) { ui.dialog.showModal(); void ui.tip.refresh(); }
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, finish=>{if(!running){selectedFinish=finish;lineup();}}, preview, sound); lineup(); }
+    if (!ui.dialog.open) { sound.arm(); ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();
   }

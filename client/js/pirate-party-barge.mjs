@@ -241,7 +241,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   // The clear strip between the main hatch and the forecastle stairs.
   const ringX = shoreSign * S * .67, ringZ = S * 1.245, ringScale = Math.min(1,S / 12);
   const chickenArena = createChickenArena({ root, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
-    sign(ring, 'THE ROOST', 0, 2.05, 2.62, Math.PI, 3.9);
+    sign(ring, 'THE ROOST', 0, 4.95, 2.62, Math.PI, 3.9);
   } });
   if (low) {
     // Phones: no extra real-time light. A PointLight here would join every lit material's shader

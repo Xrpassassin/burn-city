@@ -5,6 +5,7 @@ export const KINDS = Object.freeze({
   market: Object.freeze({ glyph: '¤', name: 'Market' }), hangar: Object.freeze({ glyph: '✈', name: 'Hangar' }), board: Object.freeze({ glyph: '▤', name: 'Mission board' }),
   cantina: Object.freeze({ glyph: '☕', name: 'Cantina' }), crew: Object.freeze({ glyph: '●', name: 'Crew' }), exit: Object.freeze({ glyph: '⇪', name: 'Exit' }),
   lift: Object.freeze({ glyph: '⇅', name: 'Lift' }), shipyard: Object.freeze({ glyph: '⚙', name: 'Shipyard' }), system: Object.freeze({ glyph: '✶', name: 'System' }),
+  base: Object.freeze({ glyph: '⬢', name: 'Race base' }),
 });
 const areas = new Map();
 // area: { id, name, levels:[{ id, name, bounds:{x0,z0,x1,z1} }], points:[{ id, level, x, z, kind, label }], tour?:[{ id, point, text }] }

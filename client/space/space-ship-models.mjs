@@ -12,7 +12,10 @@ export const SHIP_DIR = new URL('../assets/space/ships/', import.meta.url);
 export const ALLY_MODEL = Object.freeze({ fighter: 'talon', interceptor: 'raptor', gunship: 'warden', support: 'mender' });
 export const HULL_MODEL = Object.freeze({ talon: 'talon', raptor: 'raptor', prospector: 'prospector', warden: 'warden', mender: 'mender', vanguard: 'vanguard' });
 // one silhouette per enemy type, faction colour variant baked into the texture
-export const ENEMY_MODEL = Object.freeze({ 'cor-skiff': 'cor-skiff', 'cor-brute': 'cor-brute', 'rai-dart': 'rai-dart', 'rai-hex': 'rai-hex', 'syn-lancer': 'syn-lancer', 'syn-dread': 'syn-dread' });
+export const ENEMY_MODEL = Object.freeze({ 'cor-skiff': 'cor-skiff', 'cor-brute': 'cor-brute', 'rai-dart': 'rai-dart', 'rai-hex': 'rai-hex', 'syn-lancer': 'syn-lancer', 'syn-dread': 'syn-dread',
+  // NPC races + convoys: ids in client/space/race-models.mjs (own GLB or a pack hull fallback)
+  'vorr-stinger': 'vorr-stinger', 'vorr-reaver': 'vorr-reaver', 'lattice-drone': 'lattice-drone', 'lattice-sentinel': 'lattice-sentinel', 'lea-escort': 'lea-escort', 'cov-escort': 'cov-escort',
+  'frt-star': 'frt-star', 'frt-bulk': 'frt-bulk', 'frt-felipe': 'frt-felipe', 'frt-old': 'frt-old', 'frt-flatbed': 'frt-flatbed', 'frt-rigger': 'frt-rigger' });
 export const MODEL_IDS = Object.freeze(['talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard', 'cor-skiff', 'cor-brute', 'rai-dart', 'rai-hex', 'syn-lancer', 'syn-dread']);
 // hangar thumbnails: one 896x128 sprite strip (hull-thumbs.webp), 128 px per cell in this order
 export const THUMB_ORDER = Object.freeze(['cb1', 'talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard']);
@@ -32,6 +35,7 @@ function fill(m, key) {
   return m;
 }
 
+export { fill as shipFill };
 let pending = null;
 // resolves { lo, models: Map id → { geometry, material, hero, length } }; rejects on any load error (callers keep procedural)
 export function loadShipModels({ lo = false } = {}) {

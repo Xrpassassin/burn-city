@@ -70,8 +70,11 @@ ok('ships + equipment stats, prices and upgrades', () => {
 });
 ok('mission board: courier, bounty, defend, mining; pay scales with difficulty; accept/complete', () => {
   const ep = G.boardEpoch(sec), b = G.board('burn-station', ep);
-  assert.deepEqual(b.map(m => m.type).sort(), ['bounty', 'courier', 'defend', 'mining']);
+  assert.deepEqual(b.slice(0, 4).map(m => m.type).sort(), ['bounty', 'courier', 'defend', 'mining']);
+  assert.ok(b.some(m => m.foe === 'vorr') && b.some(m => m.type === 'escort'), 'race bounty + convoy escort');
+  assert.ok(G.board('redline', ep).some(m => m.type === 'raid' && m.target === 'league'), 'Redline pays for convoy raids');
   for (const m of b) assert.equal(m.pay, G.MISSION_TYPES[m.type].base * m.diff);
+  assert.equal(b[0].diff, 1, 'first job is always ★1');
   assert.deepEqual(G.board('burn-station', ep), b, 'deterministic');
   let s = G.migrate({ rep: { league: 30 } }); s.docked = 'burn-station';
   const courier = b.find(m => m.type === 'courier');
@@ -83,7 +86,7 @@ ok('mission board: courier, bounty, defend, mining; pay scales with difficulty; 
   r = G.complete(s, courier.id, T0 + 60000); assert.ok(r.ok); assert.equal(r.paid, G.missionPay(s, courier)); assert.ok(r.state.rep.league > 30);
   // bounty progress via kills in the right system
   s = { ...G.migrate({ rep: { league: 30 } }), docked: 'burn-station' };
-  const bounty = b.find(m => m.type === 'bounty'); s = G.accept(s, bounty.id, T0).state; s = { ...s, system: bounty.system, docked: null };
+  const bounty = b.find(m => m.type === 'bounty' && m.foe === 'corsairs'); s = G.accept(s, bounty.id, T0).state; s = { ...s, system: bounty.system, docked: null };
   let t = T0; for (let i = 0; i < bounty.units; i++) { r = G.kill(s, 'corsairs', t += 2000); assert.ok(r.ok); s = r.state; }
   assert.equal(G.kill(s, 'corsairs', t + 100).reason, 'cooldown');
   assert.ok(G.complete(s, bounty.id, t).ok);
@@ -112,8 +115,8 @@ ok('factions: 3 with home, tag, rank; join by rep or story; faction-only mission
   s.rep.league = 30; let r = G.joinFaction(s, 'league', T0); assert.ok(r.ok); s = r.state;
   assert.equal(s.faction, 'league'); assert.equal(G.tagFor(s), 'LEAGUE · Specialist');
   assert.equal(G.joinFaction({ ...s, rep: { ...s.rep, corsairs: 40 } }, 'corsairs', T0).reason, 'not_at_home');
-  const b = G.board('burn-station', G.boardEpoch(sec), 'league'); assert.equal(b.length, 5); assert.ok(b.at(-1).factionOnly);
-  assert.equal(G.board('burn-station', G.boardEpoch(sec)).length, 4);
+  const b = G.board('burn-station', G.boardEpoch(sec), 'league'); assert.equal(b.length, 7); assert.ok(b.at(-1).factionOnly);
+  assert.equal(G.board('burn-station', G.boardEpoch(sec)).length, 6);
   assert.equal(G.missionOpen(G.migrate(null), b.at(-1)).reason, 'members_only');
   assert.ok(G.leaveFaction(s).ok); assert.equal(G.leaveFaction(s).state.faction, null);
 });

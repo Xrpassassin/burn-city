@@ -6,6 +6,7 @@ import { npcProfile, createNpcMind, learnNpc, saveNpcMind } from '../client/js/n
 import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
 import { npcSuggestionReport } from '../client/js/npc-suggestions.mjs';
 import { STATION_CREW } from '../client/js/burn-station-core.mjs';
+import { VIP_CREW } from '../client/js/penthouse-core.mjs';
 const WORLD_KINDS = new Set(['visit','blocked','danger','social','music','work']);
 const PRIVATE_KINDS = new Set(['greeting']);
 const PLACE = /^[A-Za-z0-9 :._-]{1,80}$/;
@@ -19,6 +20,8 @@ for (const id of JSON.parse(readFileSync(new URL('../client/data/citizens/index.
 for(const p of DISTRICT_CAST)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.faction==='Precinct 1'?'officer':'gang'});
 // Burn Station crew (client/js/burn-station-core.mjs): talkable through the same free NPC chat
 for(const p of STATION_CREW)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
+// PYRETHEUM penthouse crew (client/js/penthouse-core.mjs)
+for(const p of VIP_CREW)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
 for(const [id,role,name] of [['airport-officer','officer','Airport officer'],['ember-bartender','bartender','Ember Bar bartender'],['blackbeard','pirate','Blackbeard'],['undercroft-warden','warden','Warden Ossia'],['undercroft-scribe','scribe','Cinder-Scribe Varro'],['mara-venn','warden','Mara Venn'],['orrick-vale','warden','Orrick Vale'],['sable-kest','warden','Sable Kest'],['airport-airline-pilot','pilot','Airline pilot'],['burn-air-pilot','pilot','BURN Air 1 pilot']])seeds.set(id,{role,name});
 const pools = [['resident-',384,'resident'],['shopper-',40,'shopper'],['traffic-driver-',260,'driver'],['airport-traveler-',48,'traveler'],['airport-driver-',24,'driver'],['airport-tug-',3,'driver'],['airport-banner-pilot-',2,'pilot'],['party-pirate-',24,'pirate'],['ledger-guide-',4,'guide']];
 export function canonicalNpcProfile(id) {

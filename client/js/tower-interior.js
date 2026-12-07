@@ -19,6 +19,7 @@ import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { getPlayerModel } from './player-model-choice.mjs';
 import * as NftPick from './nftpick.js';
 import * as EmberBar from './ember-bar.mjs';
+import * as Penthouse from './penthouse.mjs';   // holder-only VIP lounge in the penthouse shell (?penthouse=0 = off)
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
 
 const Q = new URLSearchParams(location.search);
@@ -244,7 +245,7 @@ function build() {
   // pilasters with gold reveals on the long walls
   for (let z = -HZ + 6; z < HZ - 2; z += 6) for (const s of [-1, 1]) { if (z > -1 && z < 9) continue; const x = s * (HX - .25); box(x - .25, x + .25, 0, CEIL, z - .55, z + .55, M.wall, true); box(x - s * .27 - .01, x - s * .27 + .01, .3, CEIL - .6, z - .02, z + .02, M.gold, false); }
 
-  mezzanine(); columns(); stairs(); reactor(); entrance(); lobby(); sanctum(); portals(); barAndLounge(); concealed(); residentialSpaces(); rooftopSkyLounge();
+  mezzanine(); columns(); stairs(); reactor(); entrance(); lobby(); sanctum(); portals(); barAndLounge(); concealed(); residentialSpaces(); rooftopSkyLounge(); Penthouse.build(penthouseApi());
   // floor inlays: brushed gold channels from the dais to each threshold, with a fine amber light line beside them
   for (const [x0, x1, z0, z1] of [[-.06, .06, 6.3, HZ], [-.06, .06, -HZ, -6.3], [6.3, EDGE, -.06, .06], [-EDGE, -6.3, -.06, .06]]) {
     box(x0, x1, 0, .004, z0, z1, M.inlay, false);
@@ -930,6 +931,7 @@ function interact(id) {
     case 'lift': showLiftMenu(); break;
     case 'hidden': toast('Something is behind this stone. Not yet.'); break;
     case 'exit': close(); break;
+    default: Penthouse.interact(id);
   }
 }
 function showDirectory() {
@@ -1052,6 +1054,7 @@ function showLiftMenu() {
     const b = btn(label); Object.assign(b.style, { display: 'block', width: '100%', margin: '7px 0', textAlign: 'left' });
     b.addEventListener('click', () => destination === 'residences' ? interact('residences') : travelTo(destination)); panel.appendChild(b);
   }
+  if (Penthouse.on) { const b = btn('✦ PENTHOUSE · VIP LOUNGE (HOLDERS)'); Object.assign(b.style, { display: 'block', width: '100%', margin: '7px 0', textAlign: 'left' }); b.addEventListener('click', () => Penthouse.enter()); panel.appendChild(b); }
   const privateButton = btn('CHECK MIDNIGHTBLUFF ACCESS', true);
   Object.assign(privateButton.style, { display: 'block', width: '100%', margin: '7px 0', textAlign: 'left' });
   privateButton.addEventListener('click', () => interact('elevator')); panel.appendChild(privateButton);
@@ -1105,7 +1108,7 @@ function travelTo(destination) {
     mezz: { x: -5, y: MEZZ, z: -22.3, yaw: 0, message: 'Arrived at the mezzanine walkway.' },
     aegis: { x: 0, y: MEZZ, z: -30.2, yaw: 0, message: 'Arrived at Aegis Sanctum.' },
     lounge: { x: 13.6, y: MEZZ, z: 15.25, yaw: -Math.PI / 2, message: 'Arrived at the Dionysian Lounge.' },
-    penthouse: { x: 34, y: MEZZ, z: 0, yaw: 0, message: 'Welcome home, Firekeeper.' },
+    penthouse: { x: 34, y: MEZZ, z: 0, yaw: -Math.PI / 2, message: 'Welcome home, Firekeeper.' },   // faces the skyline window (penthouse.mjs)
     suite: { x: 57, y: MEZZ, z: 0, yaw: 0, message: 'Welcome to your private members suite.' },
     rooftop: { x: 0, y: CEIL + 4, z: 0, yaw: 0, message: 'Welcome to the BURN Tower Sky Lounge.' }
   };
@@ -1182,6 +1185,13 @@ function openResidences() {
   }).catch(() => textPanel('PRIVATE RESIDENCES', 'The wallet ownership service could not be reached. Entry is denied until verification succeeds.'));
 }
 
+// Penthouse hooks (client/js/penthouse.mjs): building helpers + the tower's panel/toast/travel, nothing else.
+function penthouseApi() {
+  return { THREE, scene, M, MEZZ, box, solid, station, animated, P, SRV, TOUCH, travelTo, textPanel, toast, btn,
+    get camera() { return camera; }, get city() { return CITY; },
+    showPanel(el) { panel?.remove(); panel = el; root?.appendChild(el); }, closePanel() { panel?.remove(); panel = null; },
+    async warm() { try { if (CITY?.R?.compileAsync) await CITY.R.compileAsync(scene, camera); } catch (e) { } } };
+}
 function textPanel(title, text, action, buttonLabel) {
   panel?.remove(); panel = document.createElement('div'); panel.className = 'burn-tower-panel';
   Object.assign(panel.style, { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 'min(430px,calc(100vw - 32px))', padding: '22px', background: 'linear-gradient(145deg,#141016f5,#08070af5)', border: '1px solid #7a5a34', borderRadius: '14px', boxShadow: '0 20px 60px #000a', color: '#efe3d2', zIndex: 10, pointerEvents: 'auto' });
@@ -1193,6 +1203,7 @@ function textPanel(title, text, action, buttonLabel) {
 function btn(label, quiet) { const b = document.createElement('button'); b.textContent = label; Object.assign(b.style, { cursor: 'pointer', minHeight: '44px', padding: '10px 13px', border: '1px solid ' + (quiet ? '#4a3d33' : '#b0864e'), borderRadius: '9px', background: quiet ? '#100d12' : '#2a1d12', color: quiet ? '#bfae9c' : '#f2d8ae', fontWeight: '700', letterSpacing: '.08em', pointerEvents: 'auto' }); return b; }
 function toast(msg) {
   let el = root.querySelector('.burn-tower-toast'); if (!el) { el = document.createElement('div'); el.className = 'burn-tower-toast'; Object.assign(el.style, { position: 'absolute', left: '50%', top: 'max(84px,calc(env(safe-area-inset-top) + 84px))', transform: 'translateX(-50%)', background: '#0d0a0eed', border: '1px solid #6e5230', borderRadius: '10px', padding: '9px 14px', color: '#efdcbf', zIndex: 5, textAlign: 'center', maxWidth: '88vw', transition: 'opacity .3s' }); root.appendChild(el); }
+  const hb = hud && hud.isConnected ? hud.getBoundingClientRect() : null; el.style.top = hb && hb.right > innerWidth / 2 - 160 ? Math.round(hb.bottom + 8) + 'px' : 'max(84px,calc(env(safe-area-inset-top) + 84px))';   // phones: below the HUD card, never over EXIT
   el.textContent = msg; el.style.opacity = '1'; clearTimeout(msgTimer); msgTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
 }
 function showAegis() {
@@ -1218,7 +1229,7 @@ function privateElevator() {   // UI only: the server is the authority (see /api
 // While inside, every city overlay is hidden (visibility, so nothing underneath can take a tap) except the canvas,
 // the shared prompt, the touch joystick/buttons and multiplayer chat. The exceptions sit inside the hiding selector itself:
 // a separate 'visibility:visible' rule loses on specificity ((1,1,1) < (1,1,2)), which hid the joystick and USE on phones.
-const TOWER_CSS = 'body.in-tower>*:not(canvas):not(#burnTowerInterior):not(#prompt):not(#touch):not(#chat){visibility:hidden!important}body.in-tower #tUp,body.in-tower #tDown,body.in-tower #tSkate,body.in-tower #minimap{display:none!important}';
+const TOWER_CSS = 'body.in-tower>*:not(canvas):not(#burnTowerInterior):not(#prompt):not(#touch):not(#chat):not(#npcChat){visibility:hidden!important}body.in-tower #tUp,body.in-tower #tDown,body.in-tower #tSkate,body.in-tower #minimap{display:none!important}';
 let onKey = null, onDown = null, onMove = null, onUp = null, styleEl = null;
 function hangMyNft() {
   let mine = null; try { mine = NftPick.current(); } catch (e) { }
@@ -1260,7 +1271,7 @@ function addHud() {
 }
 function bindInput() {
   const cv = CITY.R.domElement; let down = null;
-  onKey = e => { if (e.code === 'Escape') { if (panel) { panel.remove(); panel = null; } else close(); } };
+  onKey = e => { if (window.__npcChatOpen) return; if (e.code === 'Escape') { if (panel) { panel.remove(); panel = null; } else close(); } };
   // desktop: left-drag looks (right-drag already looks through the city's handler); a click without a drag uses what's under the cursor
   onDown = e => { if (e.pointerType === 'mouse' && e.button === 0) down = { x: e.clientX, y: e.clientY, moved: 0 }; else if (e.pointerType !== 'mouse') down = { x: e.clientX, y: e.clientY, moved: 0 }; };
   onMove = e => { if (!down || e.pointerType !== 'mouse' || !(e.buttons & 1)) return; const yp = CITY.input.yp; yp.yaw -= e.movementX * .0028; yp.pitch = Math.max(-1.45, Math.min(1.3, yp.pitch - e.movementY * .0028)); down.moved += Math.abs(e.movementX) + Math.abs(e.movementY); };

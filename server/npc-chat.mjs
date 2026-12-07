@@ -11,6 +11,7 @@ import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
 import { canonicalNpcProfile } from './npc-world.mjs';
 import { STATION_CONTEXT } from '../client/js/burn-station-core.mjs';
 import { valeProfile, buildValePrompt } from './vale-npc-chat.mjs';
+import { isVipId, needsHolder, isExplicit, deflection, VIP_CONTEXT, VIP_RULES, BOUNCER_CONTEXT } from '../client/js/penthouse-core.mjs';
 
 export const CHAT_LIMITS = Object.freeze({
   textMax: 280, historyMax: 6, historyTextMax: 300, replyMax: 420, noteMax: 120,
@@ -91,6 +92,7 @@ function heuristicNotes(text) {
 // ---------- AION context ----------
 function routineNow(profile, now) {
   if (String(profile.id).startsWith('bst-')) return 'On shift aboard Burn Station';
+  if (isVipId(profile.id)) return profile.id === 'vip-bouncer' ? 'Working the velvet rope by the private lift' : 'Working the PYRETHEUM penthouse lounge';
   const a = authored.get(profile.id), minute = phxMinute(now);
   if (a?.schedule?.length) {
     const ordered = [...a.schedule].sort((x, y) => x.time.localeCompare(y.time)); let e = ordered.at(-1);
@@ -114,13 +116,16 @@ function experienceLines(mind, now) {
   return lines.slice(0, 6);
 }
 
-export function buildPrompt({ profile, mind, worldMems = [], playerMems = [], now = Date.now() }) {
+export function buildPrompt({ profile, mind, worldMems = [], playerMems = [], now = Date.now(), vip = null }) {
   const a = authored.get(profile.id) || {}, role = profile.role === 'gang' ? 'Cinder Crew member' : profile.role;
   const time = phxMinute(now), hh = String(Math.floor(time / 60)).padStart(2, '0'), mm = String(time % 60).padStart(2, '0');
   const exp = experienceLines(mind, now), station = String(profile.id).startsWith('bst-');
   const sys = [
     station ? `You are ${profile.name}, a ${role} aboard Burn Station, in orbit above Burn City (a neon city built on the XRP Ledger where every tower is a token).` : `You are ${profile.name}, a ${role} who lives in Burn City, a neon city built on the XRP Ledger where every tower is a token and bridges are liquidity pools.`,
     station ? STATION_CONTEXT : '',
+    // PYRETHEUM penthouse crew (client/js/penthouse-core.mjs): VIP persona + hard limits; vip = server-verified holder info
+    isVipId(profile.id) ? (profile.id === 'vip-bouncer' ? BOUNCER_CONTEXT : VIP_CONTEXT) + '\n' + VIP_RULES : '',
+    vip?.nft ? `The visitor is a verified holder of ${vip.nft.name} (${vip.nft.collection}); greet them like a valued regular and mention it naturally.` : '',
     profile.personality ? `Personality: ${profile.personality}` : `Temperament: ${profile.sociability > .5 ? 'outgoing' : 'reserved'}, ${profile.curiosity > .5 ? 'curious' : 'set in your ways'}, ${profile.patience > .5 ? 'patient' : 'impatient'}.`,
     a.faction ? `Affiliation: ${a.faction}.` : '',
     `It is ${hh}:${mm} city time. Right now you are: ${routineNow(profile, now)}. Mood: ${mind?.mood || 'calm'}.`,
@@ -269,7 +274,7 @@ export const PROVIDERS = Object.freeze({
 });
 
 // ---------- the service ----------
-export function createNpcChat({ filename = ':memory:', db: supplied = null, world = null, sharedEnabled = () => true, env = process.env, fetcher = (...a) => globalThis.fetch(...a), clock = Date.now, log = console } = {}) {
+export function createNpcChat({ filename = ':memory:', db: supplied = null, world = null, sharedEnabled = () => true, env = process.env, fetcher = (...a) => globalThis.fetch(...a), clock = Date.now, log = console, vipAccess = async () => ({ allowed: false }) } = {}) {
   const db = supplied || new DatabaseSync(filename);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
 CREATE TABLE IF NOT EXISTS npc_chat_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -379,6 +384,12 @@ CREATE TABLE IF NOT EXISTS npc_chat_count(k TEXT PRIMARY KEY, day TEXT NOT NULL,
     if (!clean) return { status: 400, body: { error: 'empty_text' } };
     const pk = playerKey({ acct, guest, ip }), ik = 'i' + digest(salt + ':ip:' + ip).slice(0, 32);
     const npc = { id: profile.id, name: profile.name, role: profile.role };
+    let vip = null;
+    if (needsHolder(profile.id)) {   // holder-only crew: the server decides (signed token + on-ledger holdings), never the client
+      try { vip = acct ? await vipAccess(acct) : null; } catch { vip = null; }
+      if (!vip?.allowed) return { status: 200, body: { ok: true, npc, ai: false, reason: 'vip_only', reply: `${profile.name} smiles politely. "Members only up here, love. Tank at the rope can tell you how to get in."` } };
+    }
+    if (isVipId(profile.id) && isExplicit(clean)) return { status: 200, body: { ok: true, npc, ai: false, reason: 'deflected', reply: deflection(profile.id, clean.length) } };
     const limited = windowHit('p:' + pk, CHAT_LIMITS.playerPerMin, now) || windowHit('ip:' + ik, CHAT_LIMITS.ipPerMin, now) || dayCount('p:' + pk, now) >= CHAT_LIMITS.playerPerDay || dayCount('ip:' + ik, now) >= CHAT_LIMITS.ipPerDay;
     const mind = mindOf(profile), playerMems = recall(profile.id, pk, clean, now);
     if (limited) { stats.limited++; return { status: 200, body: { ok: true, npc, ai: false, reason: 'rate_limited', reply: profile.sociability > .5 ? 'Whoa, slow down! Give me a minute to catch my breath.' : 'Let me think on that a while. Come back in a bit.' } }; }
@@ -393,7 +404,8 @@ CREATE TABLE IF NOT EXISTS npc_chat_count(k TEXT PRIMARY KEY, day TEXT NOT NULL,
     else {
       dayBump('global', now);
       try {
-        ({ reply, memo } = parseText(await callModel(buildPrompt({ profile, mind, worldMems, playerMems, now }), buildMessages(history, maskProfanity(clean)))));
+        ({ reply, memo } = parseText(await callModel(buildPrompt({ profile, mind, worldMems, playerMems, now, vip }), buildMessages(history, maskProfanity(clean)))));
+        if (reply && isVipId(profile.id) && isExplicit(reply)) { reply = deflection(profile.id, clean.length + 1); memo = ''; }
         if (reply) { ai = true; stats.ai++; failStreak = 0; } else reason = 'empty_reply';
       } catch (e) {
         const code = e?.name === 'AbortError' ? 'timeout' : e?.code || 'ai_error';

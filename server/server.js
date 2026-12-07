@@ -62,10 +62,12 @@ const npcRuntime = Promise.all([import('./npc-world.mjs'), import('./npc-http.mj
 }).catch(e=>{console.error('[npc-world] unavailable',e.message);return null;});
 // Talk to NPCs (/api/npcs/chat): NPC_CHAT_PROVIDER gemini (default, GEMINI_API_KEY or GeminiAPI) | anthropic | off; AION-memory replies otherwise; NPC_CHAT=0 kill switch.
 const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
-  const chat=m.createNpcChat({filename:path.join(C.DATA_DIR,'npc-world.db'),world:npcWorld,sharedEnabled:()=>process.env.NPC_SHARED_MEMORY!=='0'});
+  const chat=m.createNpcChat({filename:path.join(C.DATA_DIR,'npc-world.db'),world:npcWorld,sharedEnabled:()=>process.env.NPC_SHARED_MEMORY!=='0',vipAccess:async acct=>{const ph=await penthouseRuntime;return ph?ph.access(acct):{allowed:false,reason:'closed'};}});
   setInterval(()=>{try{chat.sweep();}catch(e){console.error('[npc-chat] cleanup failed',e.message);}},10*60000).unref();
   return chat;
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
+// PYRETHEUM Penthouse (/api/tower/penthouse*): holder-only VIP lounge; Firekeepers / 589 Protocol checked on-ledger (server/penthouse.mjs). PENTHOUSE=0 closes it.
+const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({holdings:Nft.holdings,ledger:Nft.mainLedger,charFor:Nft.charFor,file:path.join(C.DATA_DIR,'penthouse.json')})).catch(e=>{console.error('[penthouse] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
 EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
 const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
@@ -211,6 +213,8 @@ const server = http.createServer(async (req, res) => {
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
+    if (url.pathname.startsWith('/api/tower/penthouse')) { if (limited(ip)) return json(res, 429, { allowed: false, error: 'slow_down' });
+      const ph = await penthouseRuntime; if (!ph) return json(res, 503, { allowed: false, error: 'penthouse_unavailable' }); if (await ph.handle(req, res, url, { json, body, who })) return; }
     if (url.pathname === '/api/tower/residence') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
       return json(res, 503, { error: 'not_available_yet', residences: [] }); }   // Pyretheum private residences: NFT ownership check not built yet (client shows a clean message)
     if (url.pathname === '/api/tower/midnightbluff') { const u = who(); if (!u) return json(res, 401, { allowed: false, error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { allowed: false, error: 'slow_down' });

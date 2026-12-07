@@ -4,12 +4,14 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits,exhausted}=require('./wallet-city-expansion');
 const {MAX_MARKETS,ARCHIVE,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
+const {collector:chickenCollector}=require('./wallet-city-chicken');
 const {buildTrails}=require('./wallet-city-trails');
 const {collectBurns}=require('./wallet-city-burns');
 const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
-const SCOPE_REVISION=8;
+const MAX_CHICKEN_BYTES=256*1024, MAX_CACHE=MAX+MAX_CHICKEN_BYTES;
+const SCOPE_REVISION=9;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -90,7 +92,7 @@ function deltas(nodes,who,[issuer,currency]) {
  }
  return [x,y];
 }
-function discoverPool(rows,pool,asset,cutoff,close){
+function discoverPool(rows,pool,asset,cutoff,close,observe=()=>{}){
  const trades=new Map(),liquidity=new Map(),seen=new Set(),swaps=[],deposits=[],exitSales=new Map();
  for(const row of rows){
   const t=row?.tx_json||row?.tx,m=row?.meta,h=(row?.hash||t?.hash||'').toUpperCase(),who=t?.Account;
@@ -98,7 +100,7 @@ function discoverPool(rows,pool,asset,cutoff,close){
      !Number.isSafeInteger(t.date)||!isValidClassicAddress(who)||who===pool||who===asset[0]||!Array.isArray(m.AffectedNodes))continue;
   seen.add(h);
   const position={ledger:row.ledger_index??t.ledger_index,index:m.TransactionIndex};
-  if(isPoolDeposit(t,m,pool,asset))deposits.push({...position,wallet:who,hash:h});
+  if(isPoolDeposit(t,m,pool,asset)){deposits.push({...position,wallet:who,hash:h});observe(who,'lp',{...position,hash:h});}
   if(['AMMDeposit','AMMWithdraw'].includes(t.TransactionType)){
    const touched=m.AffectedNodes.some(x=>{const n=x.ModifiedNode||x.CreatedNode||x.DeletedNode;return n?.LedgerEntryType==='AMM'&&(n.FinalFields||n.NewFields)?.Account===pool;});
    if(touched)liquidity.set(who,(liquidity.get(who)||0)+1);
@@ -114,7 +116,7 @@ function discoverPool(rows,pool,asset,cutoff,close){
   const pd=flowDelta(m,pool,asset),wd=flowDelta(m,who,asset);
   if(px+ax===0n&&pd!==0n&&pd+wd===0n&&Math.sign(Number(ax))!==Math.sign(Number(wd))){
    const trade={side:wd>0n?'Buy':'Sell',wallet:who,token:textUnits(wd),xrp:dropsText(a),hash:h,at:iso(t.date),drops:a,fee:BigInt(t.Fee),...position};
-   swaps.push(trade);
+   swaps.push(trade);observe(who,trade.side.toLowerCase(),trade);
    if(wd<0n&&Number.isSafeInteger(position.ledger)&&Number.isSafeInteger(position.index)&&exhausted(m,who,asset,-wd)){
     const prior=exitSales.get(who);
     if(!prior||trade.ledger>prior.ledger||trade.ledger===prior.ledger&&trade.index>prior.index)exitSales.set(who,trade);
@@ -163,7 +165,8 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
  const retired=new Set(Object.entries(seed.markets).filter(([name,m])=>m.configured_extra&&
   (!Object.hasOwn(extra,name)||m.issuer!==extra[name][0]||m.currency!==extra[name][1])).map(([name])=>name));
  const first=hi, baseEdges=seed.edges.filter(e=>!Object.hasOwn(ASSETS,e.market)&&!retired.has(e.market));
- const quoteResults=new Map(), trailPayments=new Map();
+ const quoteResults=new Map(), trailPayments=new Map(), chickenPayments=new Map(), chicken=chickenCollector();
+ let chickenScope=null;
  const markets=Object.fromEntries(Object.entries(seed.markets).filter(([k])=>!retired.has(k)).map(([k,v])=>[k,{...v}]));
  // Reuse paginated wallet queries across districts in the same turn to avoid rate/CPU spikes.
  const pending=new Map();
@@ -244,12 +247,23 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   for(const e of sampleEvents(events))baseEdges.push(toEdge(name,e));
  }
  const marketAssets={...MARKET_ASSETS,...extra};
- const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env,extra});
+ const more=await expand({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env,extra,onPayment(name,e){
+  if(name!=='CHICKEN')return;
+  if(e.unit==='TOKEN'){
+   chicken.add(e.from,'sent',e);
+   chicken.add(e.to,'received',e);
+  }else if(e.unit==='XRP'){
+   const row={...e,at:iso(e.date)};
+   trailPayments.set(e.hash,row);chickenPayments.set(e.hash,row);
+  }
+ }});
  for(const [name,market,movement] of more){
   if(!Object.hasOwn(markets,name)&&Object.keys(markets).length>=MAX_MARKETS)continue;
   const filtered=baseEdges.filter(e=>e.market!==name);
   if(filtered.length+movement.length>500||Buffer.byteLength(JSON.stringify({markets:{...markets,[name]:market},edges:[...filtered,...movement]}))>MAX-4096)continue;
   markets[name]=market;
+  if(name==='CHICKEN')chickenScope={first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),pool_complete:false,
+    wallets_scanned:market.wallets_scanned,wallet_histories_complete:market.wallet_histories_complete};
   baseEdges.length=0;baseEdges.push(...filtered,...movement);
  }
  // Refresh trades independently of the historical address-book and project movements.
@@ -265,7 +279,10 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
    quoteResults.set(name,p);
    const pool=p.amm.account,h=await wallet(pool);
    if(!h.ok)continue;
-   const {major_swaps,actor_categories,exitSales}=discoverPool(h.rows,pool,asset,cutoff,tip.time);
+   const {major_swaps,actor_categories,exitSales}=discoverPool(h.rows,pool,asset,cutoff,tip.time,name==='CHICKEN'?chicken.add:undefined);
+   if(name==='CHICKEN'&&m.last_ledger===tip.index&&m.issuer===issuer&&m.currency===currency)
+    chickenScope={first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),pool_complete:h.complete,
+     wallets_scanned:m.wallets_scanned,wallet_histories_complete:m.wallet_histories_complete};
    let verified=balanceSnapshots.get(asset.join(':'));
    if(!verified&&exitSales.length&&name!=='RLUSD')try{verified=await holdings(...asset);}catch{}
    m.graveyard=name==='RLUSD'?null:graveyard(exitSales,verified,tip);
@@ -299,7 +316,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   delete m.major_swaps;delete m.swap_scope;
   if(estimate()>=MAX-4096)delete m.graveyard;
  }
- const {xrp_trails:_oldTrails,...previous}=seed;
+ const {xrp_trails:_oldTrails,chicken_activity:_oldActivity,...previous}=seed;
  const next={...previous,markets,edges:baseEdges,as_of:iso(tip.time),ledger_index:tip.index,ledger_hash:tip.hash,refresh_source:'validated_hourly',refresh_scope_revision:SCOPE_REVISION};
  if(Buffer.byteLength(JSON.stringify(next),'utf8')>MAX||baseEdges.length>500)throw Error('wallet_snapshot_size');
  const trails=[];
@@ -307,13 +324,29 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(Buffer.byteLength(JSON.stringify({...next,xrp_trails:[...trails,trail]}),'utf8')<=MAX)trails.push(trail);
  }
  if(trails.length)next.xrp_trails=trails;
+ if(chickenScope){
+  const events=[...chickenPayments.values(),...trailPayments.values()];
+  const chickenHolders=balanceSnapshots.get(COMMUNITY_ASSETS.CHICKEN.join(':'))?.map;
+  const boundaries=new Set(Object.values(markets).flatMap(m=>[m?.pool,m?.swap_scope?.pool,m?.issuer]).filter(Boolean));
+  chicken.observeFunding(events,chickenHolders,boundaries);
+  chicken.observeExchanges(events,chickenHolders);
+  const index=chicken.read(chickenScope);
+  while(Buffer.byteLength(JSON.stringify(index),'utf8')>=MAX_CHICKEN_BYTES-64&&index.rows.length){
+   index.truncated=true;
+   if(index.rows.length>170)index.rows.length=Math.floor(index.rows.length*.8);
+   else if(index.funding.length>80)index.funding.length=Math.floor(index.funding.length*.8);
+   else if(index.deposits.length>80)index.deposits.length=Math.floor(index.deposits.length*.8);
+   else index.rows.length=Math.floor(index.rows.length*.8);
+  }
+  if(Buffer.byteLength(JSON.stringify(index),'utf8')<MAX_CHICKEN_BYTES-64)next.chicken_activity=index;
+ }
  return next;
 }
 function readCache(filename,seed,now){
  try{
   const fd=fs.openSync(filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   let value;
-  try{const st=fs.fstatSync(fd);if(!st.isFile()||st.size>MAX)return null;value=JSON.parse(fs.readFileSync(fd,'utf8'));}
+  try{const st=fs.fstatSync(fd);if(!st.isFile()||st.size>MAX_CACHE)return null;value=JSON.parse(fs.readFileSync(fd,'utf8'));}
   finally{fs.closeSync(fd);}
   if(value?.refresh_source!=='validated_hourly'||!Number.isSafeInteger(value.ledger_index)||value.ledger_index<seed.ledger_index||
     !SHA.test(value.ledger_hash||'')||!Number.isFinite(Date.parse(value.as_of))||Date.parse(value.as_of)>now+60000||

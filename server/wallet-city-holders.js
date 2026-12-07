@@ -97,6 +97,30 @@ function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
    }
    return [200,{address,positions,indexed:snapshots.size,tracked:order.length}];
   }
+  if(view==='coholdings'){
+   if(market!=='CHICKEN'||!Object.hasOwn(catalog,market))return [400,{error:'invalid_holder_query'}];
+   const root=snapshots.get(market);
+   if(!active()||!root)return [503,{error:'holder_snapshot_unavailable'}];
+   const addresses=new Set(root.rows.map(r=>r.address)), overlaps=[];
+   const otherName=params.get('other');
+   if(otherName!==null){
+    if(otherName===market||!Object.hasOwn(catalog,otherName)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage))return [400,{error:'invalid_holder_query'}];
+    const other=snapshots.get(otherName);
+    if(!other)return [503,{error:'holder_snapshot_unavailable'}];
+    const ledger=params.get('ledger'),baseline=params.get('baseline');
+    if(ledger!==null&&ledger!==String(other.ledger)||baseline!==null&&baseline!==String(root.ledger))return [409,{error:'holder_snapshot_changed'}];
+    const rows=other.rows.filter(r=>addresses.has(r.address)),offset=Number(rawPage)*PAGE;
+    return [200,{market:otherName,issuer:other.issuer,currency:other.currency,ledger:other.ledger,chicken_ledger:root.ledger,
+     total:rows.length,page:Number(rawPage),next:offset+PAGE<rows.length,rows:rows.slice(offset,offset+PAGE)}];
+   }
+   for(const [name,other] of snapshots){
+    if(name===market)continue;
+    const count=other.rows.reduce((n,r)=>n+Number(addresses.has(r.address)),0);
+    if(count)overlaps.push({market:name,holders:count,issuer:other.issuer,currency:other.currency,ledger:other.ledger,as_of:other.as_of});
+   }
+   overlaps.sort((a,b)=>b.holders-a.holders||a.market.localeCompare(b.market));
+   return [200,{market,total:addresses.size,ledger:root.ledger,as_of:root.as_of,indexed:snapshots.size-1,rows:overlaps.slice(0,12)}];
+  }
   if(!Object.hasOwn(catalog,market)||!/^(?:0|[1-9]\d{0,3})$/.test(rawPage)||!(/^[a-z0-9]{0,35}$/i).test(q)||!['all','diamond','arrivals'].includes(view))return [400,{error:'invalid_holder_query'}];
   const v=snapshots.get(market);
   if(!active()||!v)return [503,{error:'holder_snapshot_unavailable'}];

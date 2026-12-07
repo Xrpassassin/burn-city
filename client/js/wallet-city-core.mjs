@@ -162,7 +162,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     return w;
   };
   const leadersFor=market=>{
-    const m=report.markets[market],rows=(m?.leaders||[]).slice(0,26);
+    const m=report.markets[market],rows=(m?.leaders||[]).slice(0,m?.ranked_district===true&&focus===market?63:26);
     const pool=m?.swap_scope?.pool||m?.pair_scope?.pool||m?.pool;
     if(typeof pool==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pool)&&
        !rows.some(r=>r.key===pool&&r.role==='Pool')){
@@ -181,7 +181,8 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     for(const r of leadersFor(market)){
       const w=wallet(r?.key,r?.label,r?.role==='Issuer'?'issuer':r?.role==='Pool'?'pool':undefined);if(!w)continue;
       w.markets.add(market);w.weight=Math.max(w.weight,Math.abs(Number(r.net??r.turnover_xrp??0))||0);
-      w.assets[market]={balance:amountString(r.balance),turnover:amountString(r.turnover_xrp),lpEvents:Number.isInteger(r.lp_events)?r.lp_events:0,net:Number.isFinite(Number(r.net))?Number(r.net):null};
+      w.assets[market]={balance:amountString(r.balance),turnover:amountString(r.turnover_xrp),lpEvents:Number.isInteger(r.lp_events)?r.lp_events:0,net:Number.isFinite(Number(r.net))?Number(r.net):null,
+        holdingRank:report.markets[market]?.ranked_district===true&&Number.isInteger(r.holdingRank)&&r.holdingRank>=1&&r.holdingRank<=50?r.holdingRank:null};
     }
     for(const e of (edgesBy.get(market)||[]).slice(0,60)){
       const s=wallet(e?.source,e?.source_name),t=wallet(e?.destination,e?.destination_name);
@@ -213,7 +214,8 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     }
     const d=byMarket.get(market);if(!d)return null;
     const size=w.role==='pool'?5.4:w.role==='issuer'?3.4:1.9+Math.min(1.3,Math.log1p(w.weight)*.12);
-    const standardHeight=w.role==='issuer'?16:w.role==='pool'?4:5+Math.min(14,Math.log1p(w.weight)*1.4)+(hashStr(w.key)%5)*.8;
+    const rank=w.assets[market]?.holdingRank;
+    const standardHeight=w.role==='issuer'?16:w.role==='pool'?4:rank?5+(51-rank)*.30:5+Math.min(14,Math.log1p(w.weight)*1.4)+(hashStr(w.key)%5)*.8;
     const a0=(hashStr(w.key+market)%360)*Math.PI/180;let spot=null;
     const free=(x,z)=>isFree(x,z,size)&&placed.every(p=>Math.hypot(p.x-x,p.z-z)>p.size+size+1.6);
     for(let r=d.inner+size+(w.role==='pool'?9:0);r<=d.outer*(w.role==='pool'?1.9:1.6)&&!spot;r+=2.4){

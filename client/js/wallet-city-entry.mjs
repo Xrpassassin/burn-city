@@ -82,6 +82,11 @@ export function installWalletCityEntry({menu, opener, closeMenu}) {
         if (serial!==openRequest || token!==signedToken())return;
         keeperCleanup();closeMenu();
         stop=openWalletCity(data,{onClose:()=>{stop=null;opener?.focus();},isCurrent:()=>token===signedToken(),
+          loadTop:async params=>{
+            if(token!==signedToken())throw Error('stale Wallet City session');
+            const r=await api('top?'+params,token,16000);
+            return {status:r.status,data:r.ok?await r.json():null};
+          },
           loadPoolHolders:async key=>{
             if(token!==signedToken())throw Error('stale Wallet City session');
             const r=await api('pool-holders?'+new URLSearchParams({pool:key}),token,15500);

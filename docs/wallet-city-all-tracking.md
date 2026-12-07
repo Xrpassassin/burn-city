@@ -49,3 +49,18 @@ AMM addresses are shown as floating furnace machines, modeled after the supplied
 concept art. Each distinct pool appears once, with the known pair on its label
 when available. A machine represents a verified pool address, not a person, buy
 recommendation, fee claim, or promise that proceeds go to burns.
+
+### Current liquidity positions
+
+Select a furnace and choose **Show liquidity providers**. The invite-only lookup
+reads the exact pool's issued LP token and its positive holder balances at one
+validated ledger. Cyan overhead pipes represent the 12 largest positions found,
+with pipe width relative to other positions in that pool. They carry no arrows or
+money-trace edges. LP tokens may have changed hands; present ownership is not
+evidence of an original deposit. A short or capped scan is labeled partial.
+
+Wallet City checks wider footprints for furnaces and portal positions against its
+road, tower and collider placement checks. Machines reserve their plots before
+ordinary wallet buildings; no physical collider is added for a floating machine,
+portal, or LP line. If no safe plot is available, the list remains available without
+drawing an obstruction.

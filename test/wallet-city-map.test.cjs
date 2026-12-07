@@ -83,7 +83,7 @@ test('one low XRP-hub portal serves both directions across districts; tracing st
   const hub={x:45,z:93,w:8};
   const g=cityGraph(report,{anchors:cityAnchors(),exchangeHub:hub});
   const portals=g.sites.filter(s=>s.key===x);
-  assert.equal(portals.length,1);assert.equal(portals[0].h,15);assert.equal(portals[0].market,'Exchanges');
+  assert.equal(portals.length,1);assert.equal(portals[0].h,17);assert.equal(portals[0].market,'Exchanges');
   assert.ok(Math.hypot(portals[0].x-hub.x,portals[0].z-hub.z)<65);
   assert.equal(g.routes.filter(r=>r.toSite===portals[0].id).length,2);
   const {inbound,outbound}=exchangeFlows(g.routes,x);
@@ -111,7 +111,7 @@ test('known XRPL pool gets one floating machine across its two token districts',
  r.markets.IMM.pair_scope={pool:p,quote_name:'BURN'};
  const g=cityGraph(r,{anchors:cityAnchors()});
  const machines=g.sites.filter(s=>s.role==='pool');
- assert.equal(machines.length,1);assert.equal(machines[0].key,p);assert.equal(machines[0].h,12);
+ assert.equal(machines.length,1);assert.equal(machines[0].key,p);assert.equal(machines[0].h,16);
  assert.deepEqual(g.wallets.get(p).markets,['BURN','IMM']);
  assert.equal(g.routes.some(t=>t.from===p||t.to===p),false,'a machine does not imply a trade');
 });

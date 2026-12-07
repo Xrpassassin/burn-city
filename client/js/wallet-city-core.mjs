@@ -74,10 +74,11 @@ export const ROUTE_KINDS=Object.freeze({
   activation:{name:'Activation (first funding)',color:0xffc65a},
   proceeds:{name:'Proceeds traced (historical dataset)',color:0x58efb4},
   liquidity:{name:'LP deposit / withdrawal',color:0x69def5},
+  lpHolding:{name:'Current LP position',color:0x3ce8f3},
   buy:{name:'Buy · token from pool',color:0x4aefa4},
   sell:{name:'Sell · token to pool',color:0xff6d87},
 });
-const KIND_OF={'XRP sale receipt':'saleXrp','XRP buy cost':'buyXrp','Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','AMM buy':'buy','AMM sell':'sell'};
+const KIND_OF={'XRP sale receipt':'saleXrp','XRP buy cost':'buyXrp','Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','LP holding':'lpHolding','AMM buy':'buy','AMM sell':'sell'};
 export function routeKind(e){return KIND_OF[e?.kind]||'xrp';}
 // What a route may claim. Only the historical dataset's own "Proceeds traced" rows say "sale".
 export function routeNote(kind){
@@ -87,6 +88,7 @@ export function routeNote(kind){
     kind==='xrp'?'Direct XRP transfer. Not verified as sale proceeds, profit or a cash-out.':
     kind==='token'?'Direct token transfer. Not a trade, sale or profit.':
     kind==='buy'||kind==='sell'?'Executed AMM swap. The arrow follows the district token, not the asset it traded for.':
+    kind==='lpHolding'?'Current LP token balance at the snapshot. This connector is not a payment or proof that the holder originally deposited.':
     kind==='liquidity'?'Liquidity added to or removed from a pool.':
     'Historical community dataset: a lower bound traced to a sale, as that dataset recorded it.';
 }
@@ -198,23 +200,23 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
       const i=portalSlots.get(w.key),count=portalKeys.length;
       const angle=-Math.PI/4+i*Math.PI*2/Math.max(count,5);
       const radius=Math.max(39,hub.w*2.05+15,10*count/(2*Math.PI)),size=4;
-      let x,z,rot=angle;
-      for(let attempt=0;attempt<=9;attempt++){
-        rot=angle+(attempt===0?0:(attempt%2?1:-1)*Math.ceil(attempt/2)*.045);
-        const r=radius+Math.floor(attempt/4)*7;
-        x=hub.x+Math.cos(rot)*r;z=hub.z+Math.sin(rot)*r;
-        if(isFree(x,z,size))break;
+      let spot=null;
+      for(let ring=0;ring<4&&!spot;ring++)for(let step=0;step<17&&!spot;step++){
+        const rot=angle+(step===0?0:(step%2?1:-1)*Math.ceil(step/2)*.065),r=radius+ring*8;
+        const x=hub.x+Math.cos(rot)*r,z=hub.z+Math.sin(rot)*r;
+        if(isFree(x,z,size+1.2)&&placed.every(p=>Math.hypot(p.x-x,p.z-z)>p.size+size+2))spot={x,z};
       }
-      // Floating portal centers are intentionally below the skyline and above the roads.
-      const s={id,key:w.key,market:'Exchanges',x,z,size,h:15+(i%2)*3,yaw:Math.atan2(hub.x-x,hub.z-z),role:w.role};
-      sites.set(id,s);return s;
+      // If no clear location exists, keep the receipt in the directory, not in the road.
+      if(!spot)return null;
+      const s={id,key:w.key,market:'Exchanges',...spot,size,h:17+(i%2)*3,yaw:Math.atan2(hub.x-spot.x,hub.z-spot.z),role:w.role};
+      placed.push(s);sites.set(id,s);return s;
     }
     const d=byMarket.get(market);if(!d)return null;
-    const size=w.role==='issuer'?3.4:w.role==='service'?3:1.9+Math.min(1.3,Math.log1p(w.weight)*.12);
+    const size=w.role==='pool'?5.4:w.role==='issuer'?3.4:1.9+Math.min(1.3,Math.log1p(w.weight)*.12);
     const standardHeight=w.role==='issuer'?16:w.role==='pool'?4:5+Math.min(14,Math.log1p(w.weight)*1.4)+(hashStr(w.key)%5)*.8;
     const a0=(hashStr(w.key+market)%360)*Math.PI/180;let spot=null;
     const free=(x,z)=>isFree(x,z,size)&&placed.every(p=>Math.hypot(p.x-x,p.z-z)>p.size+size+1.6);
-    for(let r=d.inner+size;r<=d.outer*1.6&&!spot;r+=2.4){
+    for(let r=d.inner+size+(w.role==='pool'?9:0);r<=d.outer*(w.role==='pool'?1.9:1.6)&&!spot;r+=2.4){
       const steps=Math.max(10,Math.round(r*2*Math.PI/4));
       for(let i=0;i<steps;i++){const a=a0+i/steps*Math.PI*2,x=d.x+Math.cos(a)*r,z=d.z+Math.sin(a)*r;if(free(x,z)){spot={x,z};break;}}
     }
@@ -225,10 +227,13 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     const grave=report.markets[market]?.graveyard;
     const soldOut=w.role==='wallet'&&grave&&grave.ledger===report.ledger_index&&!!grave?.wallets?.some(row=>row.wallet===w.key);
     const h=burnVisual.tier?burnVisual.height:soldOut?2.5:standardHeight;
-    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?12:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role};
+    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?16:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role};
     placed.push(s);sites.set(id,s);return s;
   };
   for(const key of portalKeys){const w=wallet(key,report.exchanges[key]);if(w)siteFor(w,'Exchanges');}
+  for(const [market] of entries)if(shown.has(market)){
+    for(const r of leadersFor(market)){const w=wallets.get(r?.key);if(w?.role==='pool')siteFor(w,market);}
+  }
   const groups=new Map();
   for(const [market] of entries){
     if(!shown.has(market))continue;
@@ -259,10 +264,10 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
 // Trace: every route touching the wallet, then follow its outgoing money up to `hops` wallets downstream.
 export function traceWallet(graph,key,hops=3){
   const routes=new Set(),wallets=new Set([key]),seen=new Set([key]);let frontier=[key];
-  for(const r of graph.routes)if(r.from===key||r.to===key){routes.add(r.id);wallets.add(r.from);wallets.add(r.to);}
+  for(const r of graph.routes)if(r.kind!=='lpHolding'&&(r.from===key||r.to===key)){routes.add(r.id);wallets.add(r.from);wallets.add(r.to);}
   for(let h=0;h<hops&&frontier.length;h++){
     const next=[];
-    for(const r of graph.routes)if(graph.wallets.get(r.from)?.role!=='service'&&frontier.includes(r.from)){routes.add(r.id);wallets.add(r.to);if(!seen.has(r.to)){seen.add(r.to);next.push(r.to);}}
+    for(const r of graph.routes)if(r.kind!=='lpHolding'&&graph.wallets.get(r.from)?.role!=='service'&&frontier.includes(r.from)){routes.add(r.id);wallets.add(r.to);if(!seen.has(r.to)){seen.add(r.to);next.push(r.to);}}
     frontier=next;
   }
   return {routes,wallets};

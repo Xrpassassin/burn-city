@@ -3,7 +3,9 @@
 Board the existing party ship from its lake gangway. From the main deck, walk toward
 the bow and look for **THE ROOST**. Use the regular interaction (E on keyboard or
 the on-screen action on a phone), then select **Start exhibition**. The game draws
-two different mutations. **New lineup** rerolls the birds and their stats. Closing
+two different mutations. Birds wait inside separate deck cages; the gates open
+before they walk out, then close after both return. **New lineup** rerolls the
+birds and their stats. Closing
 the scorecard doesn't start or pay another match.
 
 The current exhibition is local to the device. Mutations affect the simulation:

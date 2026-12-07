@@ -3,6 +3,7 @@
 import * as W from './space-combat-core.mjs';
 import { ITEMS, fitItem } from './pilot-market.mjs';
 import { CREW_ROSTER, pilotProgress } from './pilot-crew.mjs';
+import { SHIP_MODELS_ON, thumbStyle } from './space-ship-models.mjs';
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚' };
@@ -21,6 +22,7 @@ const CSS = `
 #bcSwSheet .list{overflow:auto;overscroll-behavior:contain;padding:8px 12px 14px;display:grid;gap:6px;align-content:start}
 #bcSwSheet .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 10px;border-radius:10px;background:#0f202b}
 #bcSwSheet .row .ic{font:800 16px system-ui;width:26px;text-align:center}
+#bcSwSheet .row .ic.th{width:58px;height:58px;margin:-6px -4px -6px -6px;font-size:0;border-radius:8px;position:relative}#bcSwSheet .row .ic.th::after{content:attr(data-g);position:absolute;left:1px;bottom:0;font:800 11px system-ui;color:var(--c)}
 #bcSwSheet .row .tx{flex:1 1 150px;min-width:0}#bcSwSheet .row b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bcSwSheet .row small{display:block;color:#9fc3cf;font-size:11.5px}
 #bcSwSheet .row .ac{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}#bcSwSheet .row .ac:empty{display:none}
 #bcSwSheet .xp{height:4px;border-radius:2px;background:#ffffff1a;margin-top:4px;overflow:hidden}#bcSwSheet .xp i{display:block;height:100%;background:#8ff0c4;width:var(--v)}
@@ -46,9 +48,11 @@ export function createFleetUi(ctx) {
   const credits = () => F.market.credits;
   const setCredits = n => F.setMarket({ ...F.market, credits: n });
   const crewCount = () => F.wing.pilots.length;
-  function row(icon, color, title, small, actions = [], xp = null) {
+  function row(icon, color, title, small, actions = [], xp = null, thumb = null) {
     const r = document.createElement('div'); r.className = 'row';
     const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = icon; ic.style.color = color;
+    // hull thumbnail (pre-rendered sprite of the real model) with the class glyph kept as a corner badge
+    if (thumb) { ic.className = 'ic th'; ic.style.cssText = thumb; ic.style.setProperty('--c', color); ic.dataset.g = icon; ic.setAttribute('aria-hidden', 'true'); }
     const tx = document.createElement('div'); tx.className = 'tx';
     const b = document.createElement('b'); b.textContent = title; const s = document.createElement('small'); s.textContent = small; tx.append(b, s);
     if (xp != null) { const x = document.createElement('div'); x.className = 'xp'; x.innerHTML = '<i></i>'; x.firstChild.style.setProperty('--v', Math.round(xp * 100) + '%'); tx.append(x); }
@@ -80,7 +84,7 @@ export function createFleetUi(ctx) {
               if (credits() < it.price) { msg.textContent = ERR['insufficient-credits']; return; }
               F.setMarket({ ...m, credits: m.credits - it.price, inventory: { ...m.inventory, [id]: 1 } }); msg.textContent = `${it.name} bought. Tap Fly to switch.`;
             }, credits() < it.price)];
-        row(ICON[c.id], hexc(c.color), it.name, `${c.name} · ${it.hull} hull · ${it.wingSlots} wings · ${SPECIAL[c.special]}`, acts);
+        row(ICON[c.id], hexc(c.color), it.name, `${c.name} · ${it.hull} hull · ${it.wingSlots} wings · ${SPECIAL[c.special]}`, acts, null, SHIP_MODELS_ON ? thumbStyle(id) : null);
       }
       note('Weapons, shields and boosters are fitted at the Orbital Frontier stations (Outfit).');
     } else if (tab === 'tavern') {

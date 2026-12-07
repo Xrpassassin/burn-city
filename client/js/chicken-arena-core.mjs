@@ -39,3 +39,16 @@ export function runExhibition(chickens, random = Math.random) {
   const winner = energy[0] === energy[1] ? null : Number(energy[1] > energy[0]);
   return { winner, full, beats };
 }
+
+// Normalized staging shared by both corners. Movement only occurs with the gate open.
+export const CAGE_X = 2.41;
+export const CORNER_X = 1.15;
+export const STAGING_SECONDS = 1.65;
+const unit = t => Math.min(1, Math.max(0,t));
+const ease = t => { const k = unit(t); return k*k*(3-2*k); };
+export function cageStage(direction, seconds) {
+  const t=unit(seconds/STAGING_SECONDS), step=.27;
+  const progress=direction==='return'?1-t:t;
+  const walk=ease((progress-step)/(1-step));
+  return {gate:ease(progress/step), x:CAGE_X+(CORNER_X-CAGE_X)*walk, done:t>=1};
+}

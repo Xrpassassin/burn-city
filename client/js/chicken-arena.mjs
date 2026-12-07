@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { BEAT_SECONDS, draftChickens, runExhibition } from './chicken-arena-core.mjs';
+import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftChickens, runExhibition } from './chicken-arena-core.mjs';
 
 const modelURL = new URL('../assets/chicken-arena/blacktide-hen.glb', import.meta.url);
 const cssURL = new URL('../chicken-arena.css', import.meta.url);
@@ -44,6 +45,49 @@ function placeRing(root) {
   }
   for (const x of [-1.8,1.8]) box(root,blackwood,.14,1.75,.16,x,1.11,2.68);
   box(root, brass, 1.98,.14,.46,0,.15,-2.89);
+}
+
+const cageIron=matte(0x766351), tray=matte(0x5a4232);
+function holdingCage(ring, side, sideIndex) {
+  const root=new THREE.Group();
+  root.name=`Roost ${sideIndex?'blue':'red'} holding cage`;
+  root.position.set(side*CAGE_X,.365,0);
+  ring.add(root);
+  const door=new THREE.Group();
+  door.name='Roost sliding cage gate';
+  door.position.x=-side*.72;
+  root.add(door);
+  // Group the bars and fittings by material instead of one draw per bar.
+  const shellParts=new Map(),doorParts=new Map();
+  const add=(batch,mat,w,h,d,x,y,z)=>{
+    const geo=new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+    if(!batch.has(mat))batch.set(mat,[]);
+    batch.get(mat).push(geo);
+  };
+  const flush=(batch,part)=>{
+    for(const [mat,geos] of batch){
+      part.add(new THREE.Mesh(mergeGeometries(geos),mat));
+      for(const geo of geos)geo.dispose();
+    }
+  };
+  add(shellParts,tray,1.41,.045,1.39,0,.015,0);
+  for(const x of [-.72,.72])for(const z of [-.72,.72]){
+    add(shellParts,blackwood,.11,2.09,.11,x,1.04,z);
+    add(shellParts,brass,.14,.16,.14,x,2.08,z);
+  }
+  for(let i=-2;i<=2;i++){
+    for(const z of [-.71,.71])add(shellParts,cageIron,.041,2,.036,i*.23,1.03,z);
+    add(shellParts,cageIron,.041,2,.041,side*.72,1.03,i*.23);
+    add(shellParts,cageIron,1.41,.037,.044,0,2.08,i*.255);
+    add(doorParts,cageIron,.047,1.91,.046,0,1.035,i*.236);
+  }
+  for(const y of [.1,1.99]){
+    add(doorParts,brass,.085,.065,1.33,0,y,0);
+    for(const z of [-.72,.72])add(shellParts,cageIron,1.41,.053,.058,0,y,z);
+  }
+  add(shellParts,sideMats[sideIndex],.24,.11,.04,0,1.95,-.75);
+  flush(shellParts,root);flush(doorParts,door);
+  return door;
 }
 
 function scorecard(onStart, onReroll) {
@@ -101,21 +145,24 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   root.add(ring);
   placeRing(ring);
   mark(ring);
-  const anchors = [1,-1].map(side => {
+  const doors = [1,-1].map((side,i)=>holdingCage(ring,side,i));
+  const anchors = [1,-1].map((side,i) => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 2.15,.385,0);
+    pivot.name=`Roost ${i?'blue':'red'} bird`;
+    pivot.position.set(side * CAGE_X,.415,0);
     pivot.rotation.y = -side * Math.PI/2;
     ring.add(pivot);
     return pivot;
   });
   const tables = [[], []];
-  let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, celebration = 0;
+  let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const resetPose = () => anchors.forEach((node,i) => {
+  const resetPose = (x=CORNER_X, facingOut=false) => anchors.forEach((node,i) => {
     const side = 1 - i * 2;
-    node.position.set(side * 2.15,.385,0);
-    node.rotation.set(0,-side * Math.PI/2,0);
+    node.position.set(side * x,.415,0);
+    node.rotation.set(0,(facingOut?side:-side) * Math.PI/2,0);
   });
+  const gates = ratio => doors.forEach(door=>{door.position.y=ratio*2.05;});
   function chicken(i, data) {
     const node = anchors[i];
     if (!node.children.length && loaded) {
@@ -171,7 +218,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
       birds.forEach((bird,i) => chicken(i,bird));
       if (ui) {
         ui.start.disabled = running;
-        ui.call.textContent = 'The flock is ready.';
+        ui.call.textContent = 'The birds are waiting in their cages.';
       }
     }).catch(error => {
       loadFailed = true;
@@ -183,57 +230,57 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (running) return;
     birds = draftChickens();
     result = null;
-    celebration = 0;
-    resetPose();
+    staging = null;
+    gates(0);resetPose(CAGE_X);
     birds.forEach((bird,i) => chicken(i,bird));
     if (ui) {
       ui.lineup(birds,birds.map(({stats}) => 18 + stats.stamina * 2));
-      ui.call.textContent = loaded ? 'The flock is ready.' : 'Bringing the flock up from below deck…';
+      ui.call.textContent = loaded ? 'The birds are waiting in their cages.' : 'Bringing the flock up from below deck…';
       ui.start.disabled = !loaded;
       ui.start.textContent = 'Start exhibition';
     }
   }
   function start() {
     if (running || !loaded) return;
-    resetPose();
+    resetPose(CAGE_X);
     result = runExhibition(birds);
-    elapsed = 0; lastBeat = -1; running = true; celebration = 0;
+    elapsed = 0; lastBeat = -1; running = true; staging = 'entry'; stageElapsed = 0;
     ui.lineup(birds,result.full);
     ui.start.disabled = ui.reroll.disabled = true;
-    ui.call.textContent = 'The bell rings.';
+    ui.call.textContent = 'The bell rings. The cage gates are opening.';
   }
   function update(dt, cameraDistance, active) {
     if (active && cameraDistance < 62) loadBirds();
     if (!active && ui?.dialog.open) ui.dialog.close();
     if (!active || cameraDistance > 90 || !loaded) return;
     anchors.forEach(node => node.userData.mixer?.update(dt));
-    if (!running) {
-      if (celebration > 0 && !reduced.matches) {
-        celebration = Math.max(0,celebration - dt);
-        const t = 1 - celebration / 1.15;
-        const lost = 1 - result.winner;
-        const side = 1 - lost * 2;
-        anchors[lost].position.x = side * (2.15 + t * .58);
-        anchors[lost].rotation.y = side * Math.PI/2;
-        anchors[result.winner].position.y = .385 + Math.abs(Math.sin(t * Math.PI * 2)) * .22 * (1-t);
-        if (!celebration) animate(anchors[lost],'Idle1');
+    if (!running) return;
+    const delta=Math.min(.1,Math.max(0,dt));
+    if(staging){
+      stageElapsed+=delta;
+      const pose=cageStage(staging,reduced.matches?2:stageElapsed);
+      gates(pose.gate);
+      const returning=staging==='return';
+      resetPose(pose.x,returning);
+      for(const n of anchors)animate(n,!reduced.matches&&pose.gate>.999&&!pose.done?'Walk':'Idle1');
+      if(pose.done){
+        staging=null;
+        if(returning){
+          running=false;
+          gates(0);resetPose(CAGE_X);
+          ui.start.disabled=ui.reroll.disabled=false;
+          ui.start.textContent='Rematch';
+        }
       }
       return;
     }
-    elapsed += Math.min(.1, Math.max(0,dt));
+    elapsed += delta;
     const ix = Math.floor(elapsed / BEAT_SECONDS);
     if (ix >= result.beats.length) {
-      running = false;
-      resetPose();
-      anchors.forEach(node => animate(node,'Idle1'));
-      if (result.winner !== null && !reduced.matches) {
-        celebration = 1.15;
-        animate(anchors[1-result.winner],'Walk');
-      }
-      ui.call.textContent = result.winner === null ? 'A draw! Both birds strut away.'
-        : `${birds[result.winner].name} wins! The other bird shakes it off and waddles away.`;
-      ui.start.disabled = ui.reroll.disabled = false;
-      ui.start.textContent = 'Rematch';
+      staging='return';stageElapsed=0;
+      resetPose(CORNER_X,true);
+      ui.call.textContent = result.winner === null ? 'A draw! Both birds head back to their cages.'
+        : `${birds[result.winner].name} wins! Both birds head back to their cages.`;
       return;
     }
     const beat = result.beats[ix];
@@ -255,11 +302,11 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
       const swing = Math.sin(Math.PI*(elapsed/BEAT_SECONDS-ix));
       const lead = anchors[beat.attacker], rear = anchors[beat.defender];
       const side = 1-beat.attacker*2;
-      lead.position.x = side*(2.15 - swing*(beat.kind === 'bicker' ? .14 : 1.65));
+      lead.position.x = side*(CORNER_X - swing*(beat.kind === 'bicker' ? .14 : .72));
       lead.rotation.z = beat.kind === 'bicker' ? Math.sin(elapsed*24)*.15 : 0;
       rear.position.z = beat.kind === 'dodge' ? swing * .67 : 0;
-      rear.position.x = -side*(2.15 - swing*(beat.kind === 'dodge' ? .65 : 1.23));
-      rear.position.y = .385 + swing * (beat.kind === 'dodge' ? .16 : .055);
+      rear.position.x = -side*(CORNER_X - swing*(beat.kind === 'dodge' ? .22 : .31));
+      rear.position.y = .415 + swing * (beat.kind === 'dodge' ? .16 : .055);
     }
   }
   function open() {

@@ -5,10 +5,11 @@ const {createRefresh}=require('./wallet-city-refresh');
 const {MAX_MARKETS,COMMUNITY,priorityKeys,approvedExtras}=require('./wallet-city-roster');
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
+const {page:chickenPage,exchangePage}=require('./wallet-city-chicken');
+const {ROUTE:firekeeperRoute,createFirekeeperHandler}=require('./wallet-city-firekeeper');
+const {EXCHANGES}=require('./wallet-city-trails');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
-// Recognized public service wallet, never a customer account or an owner allowlist.
-const EXCHANGES=Object.freeze({rMdG3ju8pgyVh29ELPWaDuA74CpWW6Fxns:'Uphold'});
 const MISSING = Object.freeze({error:'not_found'});
 const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders']);
 const classic = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
@@ -42,9 +43,11 @@ function readSnapshot(env, dir) {
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
-function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}) }) {
+function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), checkFirekeeper }) {
   const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
+  const firekeeper=createFirekeeperHandler({env,verifyToken,readReport:()=>live.read(readSnapshot(env,dir)),checkOwnership:checkFirekeeper});
   return function handle(req,res,url,json) {
+    if(url.pathname===firekeeperRoute){void firekeeper(req,res,url,json);return true;}
     if (!API.has(url.pathname)) return false;
     const hide=()=>{ json(res,404,MISSING); return true; };
     // Signed out / bad or expired session: 401. Signed in but not an approved wallet: 403.
@@ -70,14 +73,20 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     if (!two.includes(session.acct)&&!guestAllowed&&!extraAllowed) return deny(403);
     try {
       if(url.pathname.endsWith('/holders')){
-        const [status,body]=holders.read(url.searchParams);
+        const params=url.searchParams;
+        const pageReader=params.get('view')==='actors'?chickenPage:params.get('view')==='exchanges'?exchangePage:null;
+        const report=pageReader?live.read(readSnapshot(env,dir)):null;
+        const [status,body]=pageReader?pageReader(report?.chicken_activity,params,report?.markets?.CHICKEN):holders.read(params);
         json(res,status,body);return true;
       }
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();
       const catalog=holders.markets();
-      const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)));
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
+      const {chicken_activity:activity,...reportBody}=report;
+      const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)||
+        (Array.isArray(report.xrp_trails)&&report.xrp_trails.some(t=>Array.isArray(t?.hops)&&t.hops.some(h=>h?.to===key)))));
+      for(const e of activity?.deposits||[])if(Object.hasOwn(EXCHANGES,e.to))exchanges[e.to]=EXCHANGES[e.to];
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

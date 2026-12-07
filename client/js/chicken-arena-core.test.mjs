@@ -40,3 +40,16 @@ test('CC0 model includes the requested animations, a rig and no external images'
   assert.ok(data.buffers.every(b=>!b.uri));
   assert.ok(bytes.length < 500_000);
 });
+
+test('the holding cages unlock before the chickens move, and do not close until they are back inside', async () => {
+  const {cageStage,CAGE_X,CORNER_X,STAGING_SECONDS} = await import('./chicken-arena-core.mjs');
+  assert.deepEqual(cageStage('entry',0),{gate:0,x:CAGE_X,done:false});
+  assert.deepEqual(cageStage('entry',STAGING_SECONDS),{gate:1,x:CORNER_X,done:true});
+  assert.deepEqual(cageStage('return',0),{gate:1,x:CORNER_X,done:false});
+  assert.deepEqual(cageStage('return',STAGING_SECONDS),{gate:0,x:CAGE_X,done:true});
+  for (const direction of ['entry','return']) for(let i=0;i<=100;i++){
+    const pose=cageStage(direction,STAGING_SECONDS*i/100);
+    if(pose.gate<1)assert.equal(pose.x,CAGE_X);
+    if(pose.x<CAGE_X)assert.equal(pose.gate,1);
+  }
+});

@@ -19,11 +19,11 @@ Wallet City report. Nothing here modifies the production app or its volume.
    or the production app. Approve its costs before provisioning.
 2. For this app only, create a short-lived app-scoped deploy token using the
    [Fly token documentation](https://fly.io/docs/security/tokens/). Store it as
-   `FLY_IMAGE_RELEASE_PREVIEW_API_TOKEN` in the GitHub `image-release-preview` environment,
-   not chat, command output, source, or the production environment. Set the environment
-   to permit only the reviewed `main` branch. If the GitHub plan does not support the
-   required controls, run the same preview deploy steps from a trusted operator session.
-3. Run **Fly image release rehearsal** on reviewed `main`. Confirm
+   `FLY_IMAGE_RELEASE_PREVIEW_API_TOKEN` in the trusted operator's temporary local
+   environment, not chat, workflow secrets, command output, or source. GitHub CI never
+   gets the token. Do not use a production or Fly organization token here.
+3. Once **Fly image release rehearsal** passes, run
+   `scripts/deploy-image-release-preview.sh` from a clean, reviewed checkout. Confirm
    `/api/deploy-version` reports `source: image-release` and the exact commit, then
    check `/health` and `/api/status`. No production data, tokens, or financial jobs
    are needed.
@@ -43,9 +43,11 @@ Wallet City report. Nothing here modifies the production app or its volume.
   change with repository visibility and plan. Do not move a production deploy token to an
   unprotected Actions secret. If required reviewer rules won't survive, use a trusted
   operator's out-of-band, app-scoped deployment instead.
-- Update the existing recovery workflow and Estates production preflight, earmark workflow,
-  and `scripts/estate-live-ops.cjs` to recognize the authenticated `image-release` source
-  with the exact expected SHA. Keep their current approval, payout and wallet boundaries.
+- Update the recovery workflow and Estates production checks to recognize the authenticated
+  `image-release` source with the exact expected SHA. Audit every live operator's reference
+  to `/data/gh/cur`: the old folder may still exist but will no longer be the running release.
+  Add the specific audited operator scripts to the image if needed (the current Dockerfile
+  copies only web and server source). Keep approval, payout and wallet boundaries unchanged.
   These checks are intentionally unchanged during the preview.
 - Rehearse release and rollback before doing a controlled production cutover. Deploy the same
   already-live commit as a reviewed image first, using the existing volume and `BURN_IMAGE_RELEASE=1`.

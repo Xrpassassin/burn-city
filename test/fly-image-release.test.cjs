@@ -30,17 +30,22 @@ test('image startup ignores the old volume script, verifies its marker and does 
   assert.equal(call('').stdout.trim(), 'old-boot');
 });
 
-test('remote rehearsal uses an app-specific preview token and can never run on a pull request', () => {
+test('CI is credential-free and the operator deploy is constrained to the isolated preview', () => {
   const cfg = fs.readFileSync('fly.image-release-preview.toml','utf8');
   const workflow = fs.readFileSync('.github/workflows/fly-private-release-preview.yml','utf8');
+  const script = fs.readFileSync('scripts/deploy-image-release-preview.sh','utf8');
   assert.match(cfg, /^app = "burn-city-image-release-preview"$/m);
   assert.match(cfg, /^\s*DRY_RUN = "true"$/m);
   assert.match(cfg, /^\s*XRPL_NETWORK = "testnet"$/m);
   assert.doesNotMatch(cfg, /\[+mounts|bcg_data|burn-city-game/);
-  const [testRun, remote] = workflow.split(/\n  deploy-preview:\n/);
-  assert.match(testRun, /--network none/);
-  assert.doesNotMatch(testRun, /secrets\./);
-  assert.match(remote, /workflow_dispatch.*refs\/heads\/main/);
-  assert.match(remote, /secrets\.FLY_IMAGE_RELEASE_PREVIEW_API_TOKEN/);
-  assert.doesNotMatch(remote, /--app burn-city-game|secrets\.FLY_IOV2|secrets\.FLY_IO\s/);
+  assert.match(workflow, /--network none/);
+  assert.doesNotMatch(workflow, /secrets\.|flyctl deploy/);
+  assert.match(script, /FLY_IMAGE_RELEASE_PREVIEW_API_TOKEN/);
+  assert.match(script, /^APP=burn-city-image-release-preview$/m);
+  assert.doesNotMatch(script, /FLY_IOV2|--app burn-city-game/);
+  const bad = spawnSync('bash', ['scripts/deploy-image-release-preview.sh'], {
+    encoding: 'utf8', env: { ...process.env, FLY_IMAGE_RELEASE_PREVIEW_API_TOKEN: '' }
+  });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /preview-only Fly token/);
 });

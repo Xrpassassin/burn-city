@@ -134,3 +134,80 @@ test('fixed BLACK purchase survives closure and late receipt, with one persisten
     assert.equal((await market.settle(owner,quote.order.id,receipt)).bird.id,quote.order.id);
   } finally { market.close(); }
 });
+
+test('Roost accepts only matching Xaman signing-only blobs and remembers the hash after reopening', () => {
+  const {openOwnership}=require('./chicken-arena-ownership');
+  const {Wallet,decode,encode}=require('xrpl');
+  // Unfunded, ephemeral local fixture. Nothing is sent to Xaman or XRPL.
+  const fixture=Wallet.generate();
+  const acct=fixture.classicAddress, uuid='01c8b6ef-8fc7-4a1d-9796-ca2a82475c5d';
+  const cfg={file:path.join(data,'signed-birds.db'),network:'mainnet',lookupValidatedTx:async()=>null};
+  let store=openOwnership(cfg);
+  try {
+    const {order}=store.quote(acct,'starter',{sequence:40,validatedLedger:1000,now:500});
+    const request=store.signRequestFor(acct,order.id,1001,500);
+    assert.deepEqual(request.options,{submit:false,force_network:'MAINNET'});
+    assert.equal(store.bindPayload(other,order.id,uuid),false);
+    assert.equal(store.bindPayload(acct,order.id,uuid),true);
+    assert.equal(store.signRequestFor(acct,order.id,1001,500),null);
+    const response=(fields={})=>{
+      const signed=fixture.sign({...request.txjson,Fee:'12',...fields});
+      return {meta:{uuid,resolved:true,signed:true},response:{txid:signed.hash,hex:signed.tx_blob}};
+    };
+    for(const change of [{Sequence:41},{LastLedgerSequence:1021},{Destination:other},{DestinationTag:55},
+      {Amount:{...request.txjson.Amount,value:'5'}},{Fee:'1001'},{Flags:0x20000},{Memos:[]}]){
+      assert.equal(store.stageSigned(acct,order.id,response(change),1000),null);
+    }
+    const ok=response();
+    assert.equal(store.stageSigned(acct,order.id,{...ok,meta:{...ok.meta,uuid:uuid.replace('01','11')}},1000),null);
+    assert.equal(store.stageSigned(acct,order.id,{...ok,response:{...ok.response,dispatched_nodetype:'TESTNET'}},1000),null);
+    const bad=decode(ok.response.hex);
+    bad.TxnSignature='00'.repeat(bad.TxnSignature.length/2);
+    assert.equal(store.stageSigned(acct,order.id,{...ok,response:{...ok.response,hex:encode(bad)}},1000),null);
+    assert.equal(store.stageSigned(acct,order.id,ok,1000).hash,ok.response.txid);
+    assert.equal(store.stageSigned(acct,order.id,response({Fee:'13'}),1000),null);
+    store.close();
+    store=openOwnership(cfg);
+    assert.deepEqual(store.signingStatus(acct,order.id),{uuid,hash:ok.response.txid});
+    assert.equal(store.stageSigned(acct,order.id,ok,1000).blob,ok.response.hex);
+    assert.equal(store.quote(acct,'starter',{sequence:40,validatedLedger:1001,now:500}).transaction,null);
+    assert.equal(store.signingStatus(other,order.id),null);
+  } finally {store.close();}
+});
+
+test('Roost requires a closed, complete, paginated range before issuing a replacement quote', async ()=>{
+  const {openOwnership}=require('./chicken-arena-ownership');
+  const {ISSUER,CURRENCY}=require('./chicken-arena-catalog');
+  const store=openOwnership({file:path.join(data,'history-birds.db'),network:'mainnet',lookupValidatedTx:async()=>null});
+  try {
+    const a=store.quote(owner,'starter',{sequence:40,validatedLedger:1000,now:500});
+    const id=a.order.id;
+    const server=(complete_ledgers='900-1050',seq=1030)=>({result:{info:{complete_ledgers,validated_ledger:{seq}}}});
+    const history=(req,values={})=>({result:{account:owner,ledger_index_min:1001,ledger_index_max:1020,
+      validated:true,transactions:[],...(req.marker ? {} : {marker:{ledger:1019,seq:2}}),...values}});
+    assert.equal((await store.resolve(owner,id,async()=>server('900-1010,1012-1050'))).status,'pending');
+    assert.equal((await store.resolve(owner,id,async()=>server('900-1050',1020))).status,'pending');
+    const read=(values={},data=server())=>async req=>req.command==='server_info'?data:history(req,values);
+    assert.equal((await store.resolve(owner,id,read({ledger_index_min:1002}))).status,'pending');
+    assert.equal((await store.resolve(owner,id,read({marker:{ledger:1019,seq:2}}))).status,'pending');
+    const tx={Account:owner,TransactionType:'Payment',Destination:ISSUER,Sequence:40,DestinationTag:a.transaction.DestinationTag,
+      DeliverMax:{currency:CURRENCY,issuer:ISSUER,value:'1'}};
+    const possible={tx_json:tx,validated:true,hash:'E'.repeat(64),ledger_index:1007,meta:{TransactionResult:'tesSUCCESS'}};
+    assert.equal((await store.resolve(owner,id,read({transactions:[possible]}))).status,'pending');
+    const conflicting={...possible,hash:'F'.repeat(64)};
+    assert.equal((await store.resolve(owner,id,read({transactions:[possible,conflicting]}))).status,'review');
+    assert.equal(store.quote(owner,'starter',{sequence:42,validatedLedger:1030,now:1e6}).order.id,id);
+    let calls=0;
+    const complete=async req=>{
+      if(req.command==='server_info')return server();
+      calls++;
+      return history(req);
+    };
+    assert.equal((await store.resolve(owner,id,complete,1e6)).status,'expired');
+    assert.equal(calls,2);
+    assert.equal(store.ordersFor(owner)[0].expired,true);
+    const newQuote=store.quote(owner,'deluxe',{sequence:42,validatedLedger:1030,now:1e6});
+    assert.notEqual(newQuote.order.id,id);
+    assert.equal(newQuote.transaction.Amount.value,'5');
+  } finally {store.close();}
+});

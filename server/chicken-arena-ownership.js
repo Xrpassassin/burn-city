@@ -7,11 +7,13 @@ const { randomBytes } = require('node:crypto');
 const { isValidClassicAddress, getBalanceChanges } = require('xrpl');
 const { CATALOG, ISSUER, CURRENCY, MEMO, checkPurchaseReceipt } = require('./chicken-arena-catalog');
 const Claims = require('./treasury-tx-claims');
+const { signingRequest, signedQuote, terminalHistory } = require('./chicken-arena-signing');
 
 const UINT = 0xffffffff;
 const positive32 = n => Number.isSafeInteger(n) && n > 0 && n <= UINT;
 const HASH = /^[A-F0-9]{64}$/;
 const ORDER = /^RC[A-F0-9]{24}$/;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hex = s => Buffer.from(s, 'utf8').toString('hex').toUpperCase();
 
 // With Destination == issuer, the Payment field can describe a counterparty,
@@ -54,9 +56,8 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
       id TEXT NOT NULL UNIQUE, buyer TEXT NOT NULL, sku TEXT NOT NULL,
       account_sequence INTEGER NOT NULL, first_ledger INTEGER NOT NULL, last_ledger INTEGER NOT NULL,
       created_at INTEGER NOT NULL, display_until INTEGER NOT NULL,
-      tx_hash TEXT UNIQUE
+      tx_hash TEXT UNIQUE, expired_at INTEGER, payload_uuid TEXT, signed_hash TEXT
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS roost_one_open_per_buyer ON roost_orders(buyer) WHERE tx_hash IS NULL;
     CREATE TABLE IF NOT EXISTS roost_birds (
       id TEXT PRIMARY KEY REFERENCES roost_orders(id), owner TEXT NOT NULL,
       sku TEXT NOT NULL, finish TEXT NOT NULL, face TEXT NOT NULL DEFAULT 'none',
@@ -64,6 +65,19 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     );
     CREATE INDEX IF NOT EXISTS roost_birds_by_owner ON roost_birds(owner,acquired_at);
   `);
+  // A draft database created before signing support still opens with all
+  // unsettled orders intact.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const columns=new Set(db.prepare('PRAGMA table_info(roost_orders)').all().map(x=>x.name));
+    for(const [column,type] of [['expired_at','INTEGER'],['payload_uuid','TEXT'],['signed_hash','TEXT']]){
+      if(!columns.has(column))db.exec('ALTER TABLE roost_orders ADD COLUMN '+column+' '+type);
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_open_quote ON roost_orders(buyer) WHERE tx_hash IS NULL AND expired_at IS NULL');
+    db.exec('DROP INDEX IF EXISTS roost_one_open_per_buyer');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_payload_uuid ON roost_orders(payload_uuid)');
+    db.exec('COMMIT');
+  } catch(err){ db.exec('ROLLBACK');db.close();throw err; }
   const transaction = fn => {
     db.exec('BEGIN IMMEDIATE');
     try { const value = fn(); db.exec('COMMIT'); return value; }
@@ -74,7 +88,8 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
   const summary = row => ({
     id: row.id, sku: row.sku, displayUntil: row.display_until,
     firstLedger: row.first_ledger, lastLedger: row.last_ledger,
-    paid: row.tx_hash !== null,
+    paid: row.tx_hash !== null, expired: row.expired_at !== null && row.tx_hash === null,
+    signed: row.signed_hash !== null,
   });
   const instructions = row => ({
     TransactionType:'Payment', Account:row.buyer, Destination:ISSUER,
@@ -89,7 +104,7 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     if (!isValidClassicAddress(buyer) || buyer === ISSUER || !Object.hasOwn(CATALOG,sku) ||
         !positive32(sequence) || !positive32(validatedLedger) || !positive32(validatedLedger+20)) throw new Error('invalid_quote');
     return transaction(() => {
-      let row = db.prepare('SELECT * FROM roost_orders WHERE buyer=? AND tx_hash IS NULL').get(buyer);
+      let row = db.prepare('SELECT * FROM roost_orders WHERE buyer=? AND tx_hash IS NULL AND expired_at IS NULL').get(buyer);
       const reused = !!row;
       if (!row) {
         const id = 'RC' + randomBytes(12).toString('hex').toUpperCase();
@@ -98,7 +113,61 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
         row = rowFor.get(buyer,id);
       }
       const current = validatedLedger < row.last_ledger && now <= row.display_until;
-      return { order:summary(row), reused, transaction:current ? instructions(row) : null };
+      return { order:summary(row), reused, transaction:current && !row.signed_hash ? instructions(row) : null };
+    });
+  }
+
+  function signRequestFor(buyer,id,validatedLedger,now=Date.now()){
+    const row=rowFor.get(buyer,id);
+    if(!row || row.tx_hash || row.expired_at!==null || row.signed_hash || row.payload_uuid ||
+       !positive32(validatedLedger) || validatedLedger<row.first_ledger-1 || validatedLedger>=row.last_ledger || now>row.display_until) return null;
+    return signingRequest(instructions(row),network);
+  }
+
+  function bindPayload(buyer,id,uuid){
+    if(typeof uuid!=='string'||!UUID.test(uuid))return false;
+    return transaction(()=>{
+      const row=rowFor.get(buyer,id);
+      if(!row || row.tx_hash || row.expired_at!==null || (row.payload_uuid && row.payload_uuid!==uuid))return false;
+      return db.prepare('UPDATE OR IGNORE roost_orders SET payload_uuid=? WHERE id=?').run(uuid,id).changes===1;
+    });
+  }
+
+  function stageSigned(buyer,id,payload,maxFeeDrops){
+    return transaction(()=>{
+      const row=rowFor.get(buyer,id);
+      if(!row?.payload_uuid || row.tx_hash || row.expired_at!==null)return null;
+      const signed=signedQuote(payload,{uuid:row.payload_uuid,transaction:instructions(row),maxFeeDrops,network});
+      if(!signed || (row.signed_hash && signed.hash!==row.signed_hash))return null;
+      db.prepare('UPDATE roost_orders SET signed_hash=? WHERE id=?').run(signed.hash,id);
+      // Keep the bearer authorization out of SQLite. The signing service's
+      // payload UUID can recover the same signed blob, checked again before use.
+      return signed;
+    });
+  }
+
+  function signingStatus(buyer,id){
+    const row=rowFor.get(buyer,id);
+    return row ? {uuid:row.payload_uuid,hash:row.signed_hash} : null;
+  }
+
+  async function resolve(buyer,id,request,now=Date.now()){
+    const row=rowFor.get(buyer,id);
+    if(!row)return {status:'not_found'};
+    if(row.tx_hash)return {status:'paid',bird:birdFor.get(buyer,id)};
+    if(row.expired_at!==null)return {status:'expired'};
+    const history=await terminalHistory(request,row);
+    if(history.status==='reconcile'){
+      const outcome=await settle(buyer,id,history.hash,now);
+      return outcome.status==='invalid_receipt'||outcome.status==='receipt_used' ? {status:'review'} : outcome;
+    }
+    if(history.status!=='expired')return history;
+    return transaction(()=>{
+      const current=rowFor.get(buyer,id);
+      if(current.tx_hash)return {status:'paid',bird:birdFor.get(buyer,id)};
+      if(current.signed_hash!==row.signed_hash)return {status:'pending'};
+      db.prepare('UPDATE roost_orders SET expired_at=? WHERE id=? AND expired_at IS NULL').run(now,id);
+      return {status:'expired'};
     });
   }
 
@@ -132,7 +201,7 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
   }
 
   return {
-    close: () => db.close(), quote, settle,
+    close: () => db.close(), quote, settle, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
     ordersFor: buyer => db.prepare('SELECT * FROM roost_orders WHERE buyer=? ORDER BY tag DESC').all(buyer).map(summary),
     birdsFor: buyer => db.prepare('SELECT * FROM roost_birds WHERE owner=? ORDER BY acquired_at,id').all(buyer),
   };

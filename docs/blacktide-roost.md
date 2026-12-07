@@ -116,3 +116,25 @@ must preserve the bird ID and outfit and is a separate workflow.
 
 See [XRPL reliable submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission)
 and [Payment issuer rules](https://xrpl.org/docs/references/protocol/transactions/types/payment).
+
+The signing adapter only produces a request with `submit: false` and has no
+broadcast method. It accepts a signed blob only for the order's bound Xaman
+payload UUID and exactly matching payment (including sequence, ledger window
+and a capped fee). The draft restricts signing to a single master key; a later
+integration may support other authorized signer types after separate tests.
+The payload UUID and computed hash survive restarts; the bearer signed blob is
+not stored in the database or exposed by a status lookup. Recover it from the
+same Xaman payload and recheck it before use.
+
+The expiration adapter checks the complete validated range and scans bounded
+account history with pagination. A missing page, changed range, outage, or
+ambiguous issuer payment leaves the order unresolved. A candidate payment
+must still pass receipt verification. If history conclusively contains no
+matching payment after ledger expiry, the player can get a fresh quote.
+No real or testnet wallet was used for these fixture tests. A future adapter
+must also verify the ledger connection's network, use the same trusted
+history endpoint for the complete scan, serialize Xaman payload creation,
+and return only a bound sign link to the correct authenticated wallet.
+
+See [Xaman payload lifecycle](https://docs.xaman.dev/concepts/payloads-sign-requests/lifecycle)
+and [XRPL account history](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx).

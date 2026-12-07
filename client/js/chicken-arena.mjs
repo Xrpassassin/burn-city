@@ -3,7 +3,7 @@ import { mountRoostFeed } from './roost-feed.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition } from './chicken-arena-core.mjs';
+import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, previewExhibitionBird } from './chicken-arena-core.mjs';
 
 const modelURL = new URL('../assets/chicken-arena/blacktide-hen.glb', import.meta.url);
 const cssURL = new URL('../chicken-arena.css', import.meta.url);
@@ -49,11 +49,12 @@ function placeRing(root) {
 }
 
 const cageIron=matte(0x766351), tray=matte(0x5a4232);
-function holdingCage(ring, side, sideIndex, reserve=false) {
+function holdingCage(ring, [x,y,z], pen) {
+  const side=Math.sign(x), sideIndex=pen%2, reserve=pen>=2;
   const root=new THREE.Group();
   root.name=`Roost ${sideIndex?'blue':'red'} holding cage`;
-  root.position.set(side*CAGE_X,.365,reserve?1.84:0);
-  if (reserve) root.name = 'Roost reserve pen';
+  root.position.set(x,y,z);
+  if (reserve) root.name = `Roost reserve pen ${pen-1}`;
   ring.add(root);
   const door=new THREE.Group();
   door.name='Roost sliding cage gate';
@@ -92,7 +93,7 @@ function holdingCage(ring, side, sideIndex, reserve=false) {
   return door;
 }
 
-function scorecard(onStart, onReroll, onFeed, canServe) {
+function scorecard(onStart, onReroll, onFeed, canServe, selectFinish, preview) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -108,6 +109,10 @@ function scorecard(onStart, onReroll, onFeed, canServe) {
     <p class="call" role="status" aria-live="polite"></p>
     <div class="actions"><button type="button" data-fight>Start exhibition</button><button type="button" data-reroll>Call up reserves</button></div>
     <fieldset class="roost-reserves"><legend>Holding row</legend><div class="actions" data-reserves></div></fieldset>
+    <details class="roost-dressing" data-roost-dressing hidden><summary>Try a chicken · Preview</summary>
+      <p>Choose a feather finish for the first slot. Preview only: no purchase or persistent ownership.</p>
+      <label>Feather finish <select data-roost-finish></select></label>
+    </details>
     <div class="roost-tip" data-roost-tip></div>
     <p class="roost-feed-note" role="status" aria-live="polite"></p>
     <small>Cartoon exhibition · No wagers or wallet required</small>`;
@@ -121,7 +126,16 @@ function scorecard(onStart, onReroll, onFeed, canServe) {
   const reroll = dialog.querySelector('[data-reroll]');
   const call = dialog.querySelector('.call');
   const waiting = dialog.querySelector('[data-reserves]');
-  const feedButtons = [0,1].map(i => {
+  const dressing=dialog.querySelector('[data-roost-dressing]'), finish=dressing.querySelector('select');
+  if(preview){
+    dressing.hidden=false;
+    const opt=document.createElement('option');opt.value='';opt.textContent='House lineup';finish.append(opt);
+    for(const [key,item] of Object.entries(ROOST_FINISHES)){
+      const o=document.createElement('option');o.value=key;o.textContent=item.name;finish.append(o);
+    }
+    finish.addEventListener('change',()=>selectFinish(finish.value));
+  }
+  const feedButtons = ROOST_PENS.slice(2).map((_,i) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => onFeed(i));
@@ -137,7 +151,7 @@ function scorecard(onStart, onReroll, onFeed, canServe) {
   document.body.append(dialog);
   return {
     tip,
-    dialog, call, start, reroll, cards, feedNote: dialog.querySelector('.roost-feed-note'),
+    dialog, call, start, reroll, cards, finish, feedNote: dialog.querySelector('.roost-feed-note'),
     reserves(flock, ready) {
       feedButtons.forEach((button,i) => {
         button.textContent = `Feed ${flock[i].name} · Free`;
@@ -166,19 +180,23 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   root.add(ring);
   placeRing(ring);
   mark(ring);
-  const doors = [1,-1].map((side,i)=>holdingCage(ring,side,i));
-  [1,-1].forEach((side,i) => holdingCage(ring,side,i,true));
-  const anchors = [1,-1,1,-1].map((side,i) => {
-    const pivot = new THREE.Group();
-    pivot.name = i < 2 ? `Roost ${i?'blue':'red'} bird` : 'Roost reserve bird';
-    pivot.position.set(side * CAGE_X,.415,i>=2?1.84:0);
+  const doors = ROOST_PENS.map((loc,i)=>holdingCage(ring,loc,i)).slice(0,2);
+  box(ring,blackwood,3.18,.16,1.51,0,2.60,1.84);
+  const anchors = ROOST_PENS.map(([x,y,z],i) => {
+    const pivot = new THREE.Group(), side=Math.sign(x);
+    pivot.name = i < 2 ? `Roost ${i?'blue':'red'} bird` : `Roost reserve bird ${i-1}`;
+    pivot.position.set(x,y+.05,z);
     pivot.rotation.y = -side * Math.PI/2;
     ring.add(pivot);
     return pivot;
   });
   const fighters = anchors.slice(0,2);
-  const tables = [[], [], [], []];
+  const tables = anchors.map(() => []);
+  const preview = new URLSearchParams(location.search).get('roostpreview')==='1';
+  let selectedFinish='';
   let flock = draftRoostRoster();
+  const previewBird=flock[0];
+  const activeFlock=()=>selectedFinish?[previewExhibitionBird(previewBird,selectedFinish),...flock.slice(1)]:flock;
   let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const resetPose = (x=CORNER_X, facingOut=false) => fighters.forEach((node,i) => {
@@ -220,10 +238,11 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     const { extra, extraMat } = node.userData;
     if (!extra) return;
     extra.visible = data.mutation.id === 'double';
-    extraMat.color.setHex(data.mutation.color);
+    const feathers=data.palette?.feathers??data.mutation.color;
+    extraMat.color.setHex(feathers);
     for (const mat of tables[i]) {
-      if (mat.name === 'Arena feathers') mat.color.setHex(data.mutation.color);
-      if (mat.name === 'Arena comb') mat.color.setHex(data.mutation.id === 'copper' ? 0xc5793f : 0xcb473b);
+      if (mat.name === 'Arena feathers') mat.color.setHex(feathers);
+      if (mat.name === 'Arena comb') mat.color.setHex(data.palette?.comb??(data.mutation.id === 'copper' ? 0xc5793f : 0xcb473b));
     }
     animate(node,'Idle1');
   }
@@ -240,7 +259,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (loaded || loading || loadFailed) return;
     loading = new GLTFLoader().loadAsync(modelURL.href).then(asset => {
       loaded = asset;
-      flock.forEach((bird,i) => chicken(i,bird));
+      activeFlock().forEach((bird,i) => chicken(i,bird));
       if (ui) {
         ui.start.disabled = running;
         ui.reserves(flock.slice(2), true);
@@ -255,11 +274,11 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   function lineup(rotate=false) {
     if (running) return;
     if (rotate) flock = callUpReserves(flock);
-    birds = flock.slice(0,2);
+    birds = activeFlock().slice(0,2);
     result = null;
     staging = null;
     gates(0);resetPose(CAGE_X);
-    flock.forEach((bird,i) => chicken(i,bird));
+    activeFlock().forEach((bird,i) => chicken(i,bird));
     if (ui) {
       ui.reserves(flock.slice(2), !!loaded);
       ui.lineup(birds,birds.map(({stats}) => 18 + stats.stamina * 2));
@@ -274,14 +293,14 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     result = runExhibition(birds);
     elapsed = 0; lastBeat = -1; running = true; staging = 'entry'; stageElapsed = 0;
     ui.lineup(birds,result.full);
-    ui.start.disabled = ui.reroll.disabled = true;
+    ui.start.disabled = ui.reroll.disabled = ui.finish.disabled = true;
     ui.call.textContent = 'The bell rings. The cage gates are opening.';
   }
   function update(dt, cameraDistance, active) {
     if (active && cameraDistance < 62) loadBirds();
     if (!active && ui?.dialog.open) ui.dialog.close();
     if (!active || cameraDistance > 90 || !loaded) return;
-    anchors.forEach(node => node.userData.mixer?.update(dt));
+    anchors.forEach((node,i) => { if(i<2||cameraDistance<28) node.userData.mixer?.update(dt); });
     if (!running) return;
     const delta=Math.min(.1,Math.max(0,dt));
     if(staging){
@@ -296,7 +315,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
         if(returning){
           running=false;
           gates(0);resetPose(CAGE_X);
-          ui.start.disabled=ui.reroll.disabled=false;
+          ui.start.disabled=ui.reroll.disabled=ui.finish.disabled=false;
           ui.start.textContent='Rematch';
         }
       }
@@ -342,7 +361,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (feedDone) { mixer.removeEventListener('finished', feedDone); delete node.userData.feedDone; }
   }
   function feed(i) {
-    if (!loaded) return;
+    if (!loaded || !Number.isInteger(i) || i<0 || i>=ROOST_PENS.length-2) return;
     const node = anchors[i+2], bird = flock[i+2];
     if (!reduced.matches) {
       const action = node.userData.motions.Pecking1;
@@ -362,7 +381,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     ui.feedNote.textContent = `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
   }
   function open() {
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded); lineup(); }
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, finish=>{if(!running){selectedFinish=finish;lineup();}}, preview); lineup(); }
     if (!ui.dialog.open) { ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();

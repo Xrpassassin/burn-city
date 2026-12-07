@@ -18,18 +18,42 @@ export function draftChickens(random = Math.random) {
     }));
 }
 
-// Four stable birds: two in the corners and two in the holding row.
+// Two corner cages plus six reserves; the third and fourth pairs fill
+// the inner row and its loft, without extending onto the spectator walkway.
+export const ROOST_PENS = Object.freeze([
+  [2.41, .365, 0], [-2.41, .365, 0],
+  [2.41, .365, 1.84], [-2.41, .365, 1.84],
+  [.80, .365, 1.84], [-.80, .365, 1.84],
+  [.80, 2.68, 1.84], [-.80, 2.68, 1.84],
+].map(Object.freeze));
+
+export const ROOST_FINISHES = Object.freeze({
+  natural: Object.freeze({ name: 'Natural' }),
+  midnight: Object.freeze({ name: 'Midnight', feathers: 0x293048, comb: 0xf0b14e }),
+  ember: Object.freeze({ name: 'Ember Red', feathers: 0xa9362d, comb: 0xf3a151 }),
+  copper: Object.freeze({ name: 'Old Copper', feathers: 0xad743f, comb: 0x53c7ba }),
+});
+
+export function previewExhibitionBird(fighter, finish) {
+  const palette=Object.hasOwn(ROOST_FINISHES,finish)?ROOST_FINISHES[finish]:ROOST_FINISHES.natural;
+  return {...fighter, name:'Your Chicken (preview)', palette};
+}
+
 export function draftRoostRoster(random = Math.random) {
   const starters = draftChickens(random);
   const waitingNames = names.filter(n => !starters.some(bird => bird.name === n));
-  const first = pick(waitingNames, random);
-  const second = pick(waitingNames.filter(n => n !== first), random);
-  const reserves = draftChickens(random);
-  return [...starters, { ...reserves[0], name: first }, { ...reserves[1], name: second }];
+  const roster = [...starters];
+  while (roster.length < ROOST_PENS.length) {
+    for (const bird of draftChickens(random)) {
+      const name = waitingNames.splice(Math.floor(random()*waitingNames.length),1)[0];
+      roster.push({ ...bird, name });
+    }
+  }
+  return roster;
 }
 
 export function callUpReserves(flock) {
-  return [flock[2], flock[3], flock[0], flock[1]];
+  return [...flock.slice(2), ...flock.slice(0,2)];
 }
 
 // Non-graphic exhibition: an endurance contest, not a payout or authoritative shared result.

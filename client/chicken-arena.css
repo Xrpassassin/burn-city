@@ -29,3 +29,9 @@
 .chicken-arena-card .roost-tip a:not([hidden]) { display: inline-block; padding: 10px 0; color: #f6c784; }
 .chicken-arena-card .roost-tip p { margin: 4px 0; font-size: .8rem; }
 .chicken-arena-card .roost-tip button:not([hidden]) { margin-top: 6px; }
+
+.chicken-arena-card .roost-reserves [data-reserves] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.chicken-arena-card .roost-reserves button { min-width:0; overflow-wrap:anywhere; }
+.chicken-arena-card .roost-dressing { margin-top:8px; border:1px solid #664a37; border-radius:7px; padding:6px 8px; }
+.chicken-arena-card .roost-dressing p { margin:4px 0; font-size:.8rem; }
+.chicken-arena-card .roost-dressing select { min-height:44px; color:inherit; background:#282030; }

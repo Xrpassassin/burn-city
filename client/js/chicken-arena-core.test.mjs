@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { callUpReserves, draftChickens, draftRoostRoster, runExhibition } from './chicken-arena-core.mjs';
+import { callUpReserves, draftChickens, draftRoostRoster, runExhibition, ROOST_PENS, previewExhibitionBird } from './chicken-arena-core.mjs';
 
 test('rosters use different fighters/mutations and fights are bounded, random and nonnegative', () => {
   let v = 5403;
@@ -54,17 +54,35 @@ test('the holding cages unlock before the chickens move, and do not close until 
   }
 });
 
-test('calling up the holding row rotates four unique birds without rerolling their stats', () => {
+test('calling up the holding row rotates eight unique birds without rerolling their stats', () => {
   let v = 62;
   const random = () => ((v = (Math.imul(v,1664525)+1013904223)>>>0) / 2**32);
   for (let i = 0; i < 100; i++) {
     const roster = draftRoostRoster(random);
-    assert.equal(new Set(roster.map(bird => bird.name)).size, 4);
+    assert.equal(new Set(roster.map(bird => bird.name)).size, 8);
     assert.notEqual(roster[0].mutation, roster[1].mutation);
     assert.notEqual(roster[2].mutation, roster[3].mutation);
     const called = callUpReserves(roster);
     assert.equal(called[0], roster[2]);
     assert.equal(called[1], roster[3]);
-    assert.deepEqual(callUpReserves(called), roster);
+    assert.deepEqual(callUpReserves(callUpReserves(callUpReserves(called))), roster);
   }
+});
+
+test('the loft adds six reserves without expanding onto the spectator walkway',()=>{
+ assert.equal(ROOST_PENS.length,8);
+ assert.equal(new Set(ROOST_PENS.map(p=>p.join(','))).size,8);
+ assert.equal(ROOST_PENS.slice(2).filter(p=>p[1]>2).length,2);
+ for(const [x,y,z] of ROOST_PENS){assert.ok(Math.abs(x)+.8<3.45);assert.ok(z>=0&&z+.8<2.75);}
+ for(let i=0;i<ROOST_PENS.length;i++)for(let j=0;j<i;j++){
+   const [x,y,z]=ROOST_PENS[i], [a,b,c]=ROOST_PENS[j];
+   assert.ok(Math.abs(x-a)>=1.58||Math.abs(y-b)>=2.2||Math.abs(z-c)>=1.58);
+ }
+});
+test('feather finishes change only appearance; mock ownership is not a perk',()=>{
+ const [bird]=draftRoostRoster(()=>.6);
+ const a=previewExhibitionBird(bird,'midnight'),b=previewExhibitionBird(bird,'ember'),c=previewExhibitionBird(bird,'constructor');
+ assert.notEqual(a.palette.feathers,b.palette.feathers);
+ assert.equal(a.stats,bird.stats);assert.equal(a.mutation,bird.mutation);
+ assert.equal(c.palette.feathers,undefined);assert.equal(a.name,'Your Chicken (preview)');
 });

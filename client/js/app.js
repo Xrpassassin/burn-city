@@ -50,6 +50,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
 import {initAmmLock} from './amm-lock.js';
 import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpacity,towerSpiralLane,towerJunctionGradient,towerJunctionOpacity} from './amm-gold-vein-profile.mjs';
+import {createCityBlimp} from './city-blimp.mjs';
 import {installCityNature} from './city-nature-render.mjs';
 import {installCityBirds} from './city-birds-render.mjs';   // verified LP-lock halos + per-token black-hole singularities (/api/amm-lock, +3 draws)
 import {placePromoted,HOME as PROMO_HOME,quarterA0} from './memes-promote-core.mjs';   // promoted meme districts: placement beside the Meme Circle quarter
@@ -1203,18 +1204,12 @@ const drones=(()=>{const D=[];CORE.concat('XRP').filter(c=>N[c]).forEach(c=>{for
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(D.length*3),3));const m=glowMat(0xaaffff,1.4);const p=new THREE.Points(g,m);p.frustumCulled=false;S.add(p);
  let dph=0,dlt=0;const dc0=m.color.clone();
  return t=>{const th=window.__aegisThreat||0;dph+=Math.min(.1,t-dlt)*(1+th*.6);dlt=t;const a=g.attributes.position;D.forEach((d,i)=>a.setXYZ(i,d.n.pos.x+Math.cos(dph*d.sp+d.ph)*d.r,d.y+Math.sin(t*2+i)*.6,d.n.pos.z+Math.sin(dph*d.sp+d.ph)*d.r));a.needsUpdate=true;m.opacity=.6+.4*Math.sin(t*8);if(th>=2&&!window.__reducedMotion)m.color.setHex(Math.floor(t*3)%2?0xff4040:0x4a7aff);else m.color.copy(dc0)}})();
-const freighter=(()=>{const g=new THREE.Group();const hm=new THREE.MeshStandardMaterial({color:0x151c2c,metalness:.8,roughness:.35,emissive:0x05080f});const hull=new THREE.Mesh(new THREE.SphereGeometry(1,24,12),hm);hull.scale.set(26,5.5,7);g.add(hull);
- const fin=new THREE.Mesh(new THREE.BoxGeometry(6,6,.4),hm);fin.position.set(-22,4,0);g.add(fin);const gon=new THREE.Mesh(new THREE.BoxGeometry(12,2.4,4),hm);gon.position.y=-5.5;g.add(gon);
- const lp=[];for(const sgn of[1,-1])for(let i=0;i<24;i++){const x=-20+i*1.7;lp.push(x,-.5,sgn*Math.sqrt(Math.max(0,1-(x/26)**2))*7.05)}
- const lg=new THREE.BufferGeometry();lg.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));g.add(new THREE.Points(lg,glowMat(0xffd9a0,1.8)));
- const eng=new THREE.Sprite(new THREE.SpriteMaterial({map:GT,color:0x66ccff,blending:THREE.AdditiveBlending,depthWrite:false}));eng.position.set(-27,0,0);eng.scale.setScalar(9);g.add(eng);
- const bc=document.createElement('canvas');bc.width=512;bc.height=96;const bx=bc.getContext('2d');window.__blimp={bc,bx,g};bx.fillStyle='#00e5ff';bx.shadowColor='#00e5ff';bx.shadowBlur=16;bx.font='bold 50px monospace';bx.fillText('XRPL FREIGHT ◆ BURN',8,64);
- for(const sgn of[1,-1]){const ban=new THREE.Mesh(new THREE.PlaneGeometry(30,5.6),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(bc),transparent:true,side:2,blending:THREE.AdditiveBlending,depthWrite:false}));ban.position.set(0,-1,sgn*7.3);if(sgn<0)ban.rotation.y=Math.PI;g.add(ban);(window.__blimp.bans=window.__blimp.bans||[]).push(ban)}
- S.add(g);return t=>{const a=t*.035;g.position.set(Math.cos(a)*120,170+Math.sin(t*.3)*4,Math.sin(a)*120);g.rotation.y=-a}})();
+const blimp=createCityBlimp({scene:S,renderer:R,skyLight:()=>U.day.value});
+const freighter=blimp.update;
 
 // ---------- sponsored ads (xrpburn.com paid placements, via ads.js built server-side). Only real active ads; labelled "Sponsored". ----------
 const ADS=((window.ADS&&window.ADS.active)||[]).filter(a=>a&&a.ticker).slice(0,8);
-if(ADS.length){const BL=window.__blimp,bills=pick.filter(m=>m.userData.kind==='billboard');bills.forEach(m=>m.userData.orig=m.material.map);
+if(ADS.length){const bills=pick.filter(m=>m.userData.kind==='billboard');bills.forEach(m=>m.userData.orig=m.material.map);
  const logos={};const loadLogo=a=>{if(!a.logo_url||logos[a.ticker]!==undefined)return;logos[a.ticker]=null;const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.onload=()=>{logos[a.ticker]=im;if(ADS[ai]===a)drawAd(a)};im.onerror=()=>{logos[a.ticker]=false};im.src=a.logo_url};
  const adC=document.createElement('canvas');adC.width=512;adC.height=256;const adX=adC.getContext('2d');const adTex=new THREE.CanvasTexture(adC);
  const esc=t=>String(t||'').slice(0,40);
@@ -1223,10 +1218,9 @@ if(ADS.length){const BL=window.__blimp,bills=pick.filter(m=>m.userData.kind==='b
   x.fillStyle=col;x.fillRect(6,6,180,34);x.fillStyle='#120600';x.font='bold 22px monospace';x.fillText('SPONSORED',18,31);badge(x,a,420,120,58,col);
   x.fillStyle='#fff';x.shadowColor=col;x.shadowBlur=14;x.font='bold 58px monospace';x.fillText('$'+esc(a.ticker).slice(0,9),22,108);x.shadowBlur=0;x.font='26px monospace';x.fillStyle='#ffe2c4';x.fillText(esc(a.name).slice(0,20),22,150);
   x.fillStyle='#cfd8ef';x.font='20px monospace';x.fillText(esc(a.tagline).slice(0,30),22,186);x.fillStyle=col;x.font='bold 22px monospace';x.fillText('TRADE ON XRPBURN.COM ▸',22,228);adTex.needsUpdate=true;
-  if(BL){const b=BL.bx;b.clearRect(0,0,512,96);b.save();b.fillStyle=col;b.shadowColor=col;b.shadowBlur=16;b.font='bold 20px monospace';b.fillText('SPONSORED',8,22);b.font='bold 46px monospace';b.fillText(('$'+esc(a.ticker)+' ◆ '+esc(a.name)).slice(0,19),8,74);b.restore();
-   const im=logos[a.ticker];if(im)try{b.drawImage(im,440,14,68,68)}catch{};BL.bans.forEach(m=>m.material.map.needsUpdate=true)}}
+  blimp.setSponsor(a,logos[a.ticker]);}
  let ai=0,showAd=false;ADS.forEach(loadLogo);drawAd(ADS[0]);
- if(BL){const hit=new THREE.Mesh(new THREE.SphereGeometry(1,8,6),new THREE.MeshBasicMaterial({visible:false}));hit.scale.set(27,7,8);hit.userData={kind:'ad',get ad(){return ADS[ai]}};BL.g.add(hit);pick.push(hit)}
+ for(const panel of blimp.panels){panel.userData={kind:'ad',get ad(){return ADS[ai]}};pick.push(panel)}
  // billboards alternate: 10s token stats, 6s sponsored; blimp always shows the current ad
  let next=0;anim.push(t=>{if(t<next)return;showAd=!showAd;next=t+(showAd?6:10);if(showAd){ai=(ai+1)%ADS.length;drawAd(ADS[ai])}
   bills.forEach(m=>{m.material.map=showAd?adTex:m.userData.orig;m.userData.ad=showAd?ADS[ai]:null})});}

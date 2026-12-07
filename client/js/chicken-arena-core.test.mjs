@@ -94,3 +94,21 @@ test('layered wearables do not affect any exhibition event or winner',()=>{
  assert.deepEqual(runExhibition([customized,rival],()=>.67),runExhibition([bird,rival],()=>.67));
  assert.deepEqual(previewExhibitionBird(bird,'natural',{face:'__proto__',neck:'x'}).outfit,{face:'none',neck:'none'});
 });
+
+test('companion follows grounded footprints, catches up, and resets on large changes',async()=>{
+ const {tickRoostCompanion:step,roostCompanionName:name}=await import('./chicken-arena-core.mjs');
+ assert.equal(name('   Flásh & Moon!  '),'Flásh  Moon');
+ assert.equal(name('🦅'), 'Deckhand');
+ const p=(x,z=0,y=0)=>({x,y,z});
+ let state=step(null,p(0),.1);
+ for(let i=1;i<=12;i++)state=step(state,p(.55*i),.03);
+ assert.equal(state.pace,'sprint');
+ assert.equal(state.pos.z,0);
+ for(let i=1;i<=10;i++)state=step(state,p(6.6,i*.45),.06);
+ for(let i=1;i<=15;i++)state=step(state,p(6.6,4.5),.07);
+ assert.ok(state.pos.z>2 && state.pos.z<4.5);
+ assert.ok(Math.abs(state.pos.x-6.6)<.01);
+ assert.equal(state.pace,'idle');
+ assert.equal(step(state,null,.1),null);
+ assert.deepEqual(step(state,p(200,0,10),.1).pos,p(200,0,10));
+});

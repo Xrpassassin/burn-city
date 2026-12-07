@@ -102,3 +102,37 @@ export function cageStage(direction, seconds) {
   const walk=ease((progress-step)/(1-step));
   return {gate:ease(progress/step), x:CAGE_X+(CORNER_X-CAGE_X)*walk, done:t>=1};
 }
+
+// A short history of the player's actual grounded steps keeps the bird from
+// cutting corners across water, walls, or the side of the gangway.
+export function roostCompanionName(value) {
+  return Array.from(String(value??'').normalize('NFC').replace(/[^\p{L}\p{N}\p{M} '\u2019-]/gu,'').trim())
+    .slice(0,22).join('').trim() || 'Deckhand';
+}
+
+export function tickRoostCompanion(previous, player, seconds) {
+  if (!player || ![player.x,player.y,player.z].every(Number.isFinite)) return null;
+  const sample={x:player.x,y:player.y,z:player.z}, dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+  if (!previous || dist(previous.latest,sample)>6 || dist(previous.pos,sample)>18) {
+    return {pos:sample,latest:sample,path:[],yaw:previous?.yaw??0,pace:'idle'};
+  }
+  let {pos,yaw}=previous;
+  const path=previous.path.slice();
+  const tail=path.at(-1)??pos;
+  if(dist(tail,sample)>.33)path.push(sample);
+  const ahead=dist(pos,sample);
+  const pace=ahead>3.2?'sprint':'walk';
+  let distance=Math.max(0,Math.min(Number.isFinite(seconds)?seconds:0,.1))*(pace==='sprint'?7:3.6), moving=false;
+  // Leave a few footprints between the bird and the player's feet.
+  while(distance>0&&path.length>3){
+    const next=path[0], gap=dist(pos,next);
+    if(gap<.001){path.shift();continue;}
+    const step=Math.min(distance,gap), t=step/gap, dx=next.x-pos.x,dz=next.z-pos.z;
+    if(Math.abs(dx)+Math.abs(dz)>.01)yaw=Math.atan2(dx,dz);
+    pos={x:pos.x+dx*t,y:pos.y+(next.y-pos.y)*t,z:pos.z+dz*t};
+    moving=true;
+    distance-=step;
+    if(step===gap)path.shift();
+  }
+  return {pos,latest:sample,path,yaw,pace:moving?pace:'idle'};
+}

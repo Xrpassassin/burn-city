@@ -39,3 +39,7 @@
 .chicken-arena-card [data-roost-sound] { font-size:.76rem; }
 .chicken-arena-card [data-side] .roost-victory { color:#ffd673; font-weight:700; }
 .chicken-arena-card [data-side] [hidden] { display:none; }
+
+.chicken-arena-card .roost-outfit { display:grid; grid-template-columns:repeat(auto-fit,minmax(116px,1fr)); gap:6px; }
+.chicken-arena-card .roost-outfit label { display:grid; min-width:0; gap:2px; font-size:.79rem; }
+.chicken-arena-card .roost-outfit select { width:100%; }

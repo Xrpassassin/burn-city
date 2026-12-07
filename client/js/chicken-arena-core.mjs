@@ -34,9 +34,21 @@ export const ROOST_FINISHES = Object.freeze({
   copper: Object.freeze({ name: 'Old Copper', feathers: 0xad743f, comb: 0x53c7ba }),
 });
 
-export function previewExhibitionBird(fighter, finish) {
+export const ROOST_ACCESSORIES = Object.freeze({
+  face: Object.freeze({ none: 'None', brass: 'Brass aviators', smoked: 'Smoked flight goggles' }),
+  neck: Object.freeze({ none: 'None', captain: 'Captain’s red scarf', tide: 'Blacktide bandana' }),
+});
+
+export function roostOutfit(face, neck) {
+  return {
+    face: Object.hasOwn(ROOST_ACCESSORIES.face,face)?face:'none',
+    neck: Object.hasOwn(ROOST_ACCESSORIES.neck,neck)?neck:'none',
+  };
+}
+
+export function previewExhibitionBird(fighter, finish, outfit = {}) {
   const palette=Object.hasOwn(ROOST_FINISHES,finish)?ROOST_FINISHES[finish]:ROOST_FINISHES.natural;
-  return {...fighter, name:'Your Chicken (preview)', palette};
+  return {...fighter, name:'Your Chicken (preview)', palette, outfit:roostOutfit(outfit.face,outfit.neck)};
 }
 
 export function draftRoostRoster(random = Math.random) {

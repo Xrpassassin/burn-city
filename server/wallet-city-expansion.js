@@ -85,7 +85,7 @@ function pick(edges){
  for(const e of edges){const k=e.kind+':'+e.unit;if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(e);}
  return [...buckets.values()].flatMap(x=>x.sort((a,b)=>+b.amount- +a.amount||a.receipt.localeCompare(b.receipt)).slice(0,7)).slice(0,24);
 }
-async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env=process.env,treasury=ESTATES,extra={}}){
+async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,payment,env=process.env,treasury=ESTATES,extra={},onPayment=()=>{}}){
  const entries=[];
  const poolFor=async(a,b)=>{
   const r=await get('amm_info',{asset:a,asset2:b,ledger_index:tip.index});
@@ -127,6 +127,7 @@ async function collectExpanded({get,holdings,wallet,mapBounded,tip,cutoff,first,
    for(const v of histories)for(const row of v.rows){
     if(!validated(row,cutoff,tip.time))continue;
     const e=payment(row,asset);
+    if(e)onPayment(name,e);
     if(e&&e.from!==pool&&e.to!==pool&&(s.has(e.from)||s.has(e.to)))remember(e,e.unit==='TOKEN'?name:'XRP',row);
     if(!reserve.length)continue;
     for(const [unit,token] of Object.entries(BACKING)){

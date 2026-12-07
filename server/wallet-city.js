@@ -5,6 +5,7 @@ const {createRefresh}=require('./wallet-city-refresh');
 const {MAX_MARKETS,COMMUNITY,priorityKeys,approvedExtras}=require('./wallet-city-roster');
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
+const {page:chickenPage,exchangePage}=require('./wallet-city-chicken');
 const {EXCHANGES}=require('./wallet-city-trails');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
@@ -69,15 +70,20 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
     if (!two.includes(session.acct)&&!guestAllowed&&!extraAllowed) return deny(403);
     try {
       if(url.pathname.endsWith('/holders')){
-        const [status,body]=holders.read(url.searchParams);
+        const params=url.searchParams;
+        const pageReader=params.get('view')==='actors'?chickenPage:params.get('view')==='exchanges'?exchangePage:null;
+        const report=pageReader?live.read(readSnapshot(env,dir)):null;
+        const [status,body]=pageReader?pageReader(report?.chicken_activity,params,report?.markets?.CHICKEN):holders.read(params);
         json(res,status,body);return true;
       }
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();
       const catalog=holders.markets();
+      const {chicken_activity:activity,...reportBody}=report;
       const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)||
         (Array.isArray(report.xrp_trails)&&report.xrp_trails.some(t=>Array.isArray(t?.hops)&&t.hops.some(h=>h?.to===key)))));
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
+      for(const e of activity?.deposits||[])if(Object.hasOwn(EXCHANGES,e.to))exchanges[e.to]=EXCHANGES[e.to];
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

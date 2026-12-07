@@ -2,7 +2,7 @@
 
 // Public service account, not a customer account or authorization setting.
 const EXCHANGES = Object.freeze({ rMdG3ju8pgyVh29ELPWaDuA74CpWW6Fxns: 'Uphold' });
-const MARKETS = Object.freeze(['BURN','IMM','FUSE']);
+const MARKETS = Object.freeze(['BURN','IMM','FUSE','CHICKEN']);
 const MAX_HOPS = 3;
 const position = t => Number.isSafeInteger(t?.ledger) && t.ledger > 0 && Number.isSafeInteger(t.index) && t.index >= 0;
 const order = (a,b) => a.ledger-b.ledger || a.index-b.index;

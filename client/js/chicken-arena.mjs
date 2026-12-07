@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mountRoostFeed } from './roost-feed.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -91,7 +92,7 @@ function holdingCage(ring, side, sideIndex, reserve=false) {
   return door;
 }
 
-function scorecard(onStart, onReroll, onFeed) {
+function scorecard(onStart, onReroll, onFeed, canServe) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -107,6 +108,7 @@ function scorecard(onStart, onReroll, onFeed) {
     <p class="call" role="status" aria-live="polite"></p>
     <div class="actions"><button type="button" data-fight>Start exhibition</button><button type="button" data-reroll>Call up reserves</button></div>
     <fieldset class="roost-reserves"><legend>Holding row</legend><div class="actions" data-reserves></div></fieldset>
+    <div class="roost-tip" data-roost-tip></div>
     <p class="roost-feed-note" role="status" aria-live="polite"></p>
     <small>Cartoon exhibition · No wagers or wallet required</small>`;
   const cards = [...dialog.querySelectorAll('[data-side]')].map(node => {
@@ -131,8 +133,10 @@ function scorecard(onStart, onReroll, onFeed) {
   for (const event of ['keydown','keyup','pointerdown','pointerup','click','contextmenu','touchstart','touchend']) {
     dialog.addEventListener(event, e => e.stopPropagation());
   }
+  const tip = mountRoostFeed({dialog, host: dialog.querySelector('[data-roost-tip]'), onServed: onFeed, canServe});
   document.body.append(dialog);
   return {
+    tip,
     dialog, call, start, reroll, cards, feedNote: dialog.querySelector('.roost-feed-note'),
     reserves(flock, ready) {
       feedButtons.forEach((button,i) => {
@@ -358,8 +362,8 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     ui.feedNote.textContent = `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
   }
   function open() {
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed); lineup(); }
-    if (!ui.dialog.open) ui.dialog.showModal();
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded); lineup(); }
+    if (!ui.dialog.open) { ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();
   }

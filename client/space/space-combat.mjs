@@ -84,7 +84,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const setCredits = n => frontier.setMarket({ ...frontier.market, credits: Math.max(0, Math.round(n)) });
 
   // ---------- 3D: 4 instanced draws ----------
-  const group = new THREE.Group(); root.add(group);
+  const group = new THREE.Group(); group.name = 'space_war'; root.add(group);
+  let quiet = false;   // Galaxy on Fire systems (gof.mjs): no Burn-system zone patrols while away from it
   const geo = craftGeometry();
   const lit = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .35, roughness: .55, flatShading: true });
   const glow = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
@@ -376,7 +377,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if ((spawnIn -= dt) <= 0) {
         spawnIn = 5;
         const lv = W.playerLevel(save), z = W.zoneAt(b.player, lv), t = b.time;
-        if (z && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
+        if (z && !quiet && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
         const foesNow = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
         if (foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
       }
@@ -439,6 +440,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         save = W.createSave(save); store(); setCredits(credits() - price); return null;
       },
       say: t => say(t, 4),
+      setQuiet: q => { quiet = !!q; if (quiet) clearFoes(); },
     },
     inCombat,
     get fleet() { return fleet; },

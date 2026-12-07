@@ -114,7 +114,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     if (!result.ok) { notice = result.reason || 'Station declined this transaction.'; return false; }
     market = result.state; stats = getShipStats(market); store(); return true;
   };
-  const group = new THREE.Group(); group.visible = false; root.add(group);
+  const group = new THREE.Group(); group.name = 'orbital_frontier'; group.visible = false; root.add(group);
   const sights = new Map(SITES.map(s => { const m = model(s); m.position.set(s.x, s.y, s.z); group.add(m); return [s.id, m]; }));
   const wings = Array.from({ length: 6 }, () => { const m = craft(0x7bedb7); m.visible = false; group.add(m); return m; });
   const hullModels = new Map([

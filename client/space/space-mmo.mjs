@@ -1,0 +1,116 @@
+// Space MMO v1 (client side of server/space-mmo.js, ws ?mode=space): other pilots flying in your star system and other
+// players walking inside Burn Station, with names and their server-verified faction tag. Same pattern as the City/Ithren
+// presence: 5 Hz state out, 5 Hz snapshots in, interpolated here. Rooms cap at 16 per zone shard (server).
+// Draws: space peers 1 (InstancedMesh, ≤ 15), station peers ≤ 8 posed walker bodies (lite). Labels: DOM, nearest 6.
+// The socket opens only while you fly or walk the station, and closes after 20 s idle. ?spacemmo=0 = off.
+import * as THREE from 'three';
+import { buildPlayerWalker, poseWalker } from '../js/walker.js';
+import { guestId } from './gof-net.mjs';
+
+const SEND_MS = 200, IDLE_CLOSE_MS = 20000, MAX_SHIPS = 15, MAX_WALKERS = 8, LABELS = 6;
+function wsUrl() {
+  const host = location.hostname, http = /fly\.dev$|localhost$|^127\.0\.0\.1$/.test(host) ? location.origin : 'https://burn-city-game.fly.dev';
+  const u = new URL(http); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = '/'; u.search = '';
+  u.searchParams.set('mode', 'space'); u.searchParams.set('guest', guestId());
+  try { const t = localStorage.getItem('bcToken'); if (t) u.searchParams.set('token', t); } catch {}
+  return u.toString();
+}
+const myName = () => { try { return (localStorage.getItem('bc_name') || 'Pilot').slice(0, 16); } catch { return 'Pilot'; } };
+const shipId = () => { try { return window.__citySpace?.frontier?.()?.ship || 'cb1'; } catch { return 'cb1'; } };
+
+export function startSpaceMmo({ city, root, layer, test = false }) {
+  const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
+  let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
+  const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
+  let snaps = 0, room = 0, roomN = 0;
+  function connect() {
+    if (ws || performance.now() < retryAt) return;
+    try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
+    ws.onopen = () => { open = true; backoff = 2000; };
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); };
+    ws.onclose = () => { ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
+    ws.onerror = () => {};
+  }
+  function onSnap(m) {
+    snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
+    if (m.zone !== zone) return;
+    for (const p of m.peers || []) {
+      seen.add(p.id); let q = peers.get(p.id);
+      if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
+      Object.assign(q, { n: p.n || 'Pilot', tag: p.tag || '', ship: p.ship, lv: p.lv | 0, a: p.a | 0, tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }, seen: now });
+    }
+    for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
+  }
+  function send(o) { if (open && ws?.readyState === 1 && ws.bufferedAmount < 32000) try { ws.send(JSON.stringify(o)); } catch {} }
+  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; peers.forEach(dropPeer); peers.clear(); } connect(); }
+  function idle() {
+    zone = null; for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; labels.forEach(l => l.hidden = true);
+    if (ws && performance.now() - lastUse > IDLE_CLOSE_MS) { try { ws.close(); } catch {} ws = null; open = false; }
+  }
+  // ---- smoothing: exponential approach to the latest snapshot (snapshots are 200 ms apart)
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  function smooth(q, dt) { const k = 1 - Math.exp(-dt * 6), t = q.tgt; if (!t) return; const cu = q.cur;
+    if (Math.hypot(t.x - cu.x, t.y - cu.y, t.z - cu.z) > (zone === 'bst' ? 6 : 1500)) Object.assign(cu, t);   // teleport/jump: snap
+    cu.x += (t.x - cu.x) * k; cu.y += (t.y - cu.y) * k; cu.z += (t.z - cu.z) * k; cu.yaw += wrap(t.yaw - cu.yaw) * k; cu.pitch += (t.pitch - cu.pitch) * k; }
+
+  // ---- space peers: one InstancedMesh of a small dart hull, engine-lit, coloured by faction tag
+  const hullGeo = (() => { const g = new THREE.ConeGeometry(4, 18, 6); g.rotateX(-Math.PI / 2); const w = new THREE.BoxGeometry(16, 1.2, 5); w.translate(0, 0, 3); const pos = [...g.toNonIndexed().attributes.position.array, ...w.toNonIndexed().attributes.position.array]; const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.computeVertexNormals(); return out; })();
+  const ships = new THREE.InstancedMesh(hullGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, fog: false }), MAX_SHIPS);
+  ships.name = 'space_mmo_peers'; ships.frustumCulled = false; ships.layers.set(layer); root.add(ships);
+  ships.setColorAt(0, new THREE.Color(0xffffff)); ships.count = 1;   // warm the instanced-colour program now, not when the first pilot shows up
+  (async () => { const R = c.R; try { if (R?.compileAsync) await R.compileAsync(ships, C, c.S); } catch {} ships.count = 0; })();
+  const TAGC = { LEAGUE: 0xffb35c, CORSAIR: 0xff6a5a, EMBER: 0xc9f27a }, col = new THREE.Color(), M = new THREE.Matrix4(), Qt = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), P = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1);
+  // ---- labels (name + tag)
+  const css = document.createElement('style'); css.textContent = `.bcMmoTag{position:fixed;left:0;top:0;z-index:39;pointer-events:none;transform-origin:0 0;font:700 11px/1.15 system-ui;color:#fff;text-shadow:0 1px 2px #000,0 0 4px #000;text-align:center;white-space:nowrap}
+.bcMmoTag small{display:block;font:800 9.5px/1.2 system-ui;letter-spacing:.06em;color:var(--c,#ffd79a)}body.bc-sw-fight .bcMmoTag{opacity:.55}`; document.head.append(css);
+  const labels = Array.from({ length: LABELS }, () => { const d = document.createElement('div'); d.className = 'bcMmoTag'; d.hidden = true; d.innerHTML = '<span></span><small></small>'; document.body.append(d); return d; });
+  function label(i, q, wp, lift) {
+    const d = labels[i]; P.copy(wp); P.y += lift; P.project(C);
+    if (P.z > 1 || Math.abs(P.x) > 1.05 || Math.abs(P.y) > 1.05) { d.hidden = true; return; }
+    d.hidden = false; const x = (P.x + 1) / 2 * innerWidth, y = (1 - P.y) / 2 * innerHeight;
+    d.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
+    if (d.dataset.k !== q.n + q.tag) { d.dataset.k = q.n + q.tag; d.firstChild.textContent = q.n; d.lastChild.textContent = q.tag; d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
+  }
+  function flight(dt, f, system) {
+    use('sys:' + (system || 'burn'));
+    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: shipId(), n: myName() }); }
+    const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
+    const camL = P.copy(C.position).sub(root.position).clone();
+    list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
+    for (const q of list) {
+      smooth(q, dt); E.set(q.cur.pitch, -q.cur.yaw, 0); Qt.setFromEuler(E);
+      M.compose(P.set(q.cur.x, q.cur.y, q.cur.z), Qt, S1); ships.setMatrixAt(n, M); ships.setColorAt(n, col.setHex(TAGC[q.tag.split(' ')[0]] || 0x9fd8ff)); n++;
+    }
+    ships.count = n; ships.instanceMatrix.needsUpdate = true; if (ships.instanceColor) ships.instanceColor.needsUpdate = true;
+    const wp = new THREE.Vector3();
+    for (let i = 0; i < LABELS; i++) { const q = list[i]; if (!q) { labels[i].hidden = true; continue; } wp.set(q.cur.x, q.cur.y, q.cur.z).add(root.position); label(i, q, wp, 14); }
+  }
+  // ---- station peers: posed walker bodies (lite), only on your deck
+  const pool = [];
+  function walkerFor(q, sroot) {
+    if (q.w) return q.w; let w = pool.pop();
+    if (!w) { if ([...peers.values()].filter(x => x.w).length >= MAX_WALKERS) return null; w = buildPlayerWalker({ suit: 0x3a4a5e, accent: 0xffb35c, skin: q.id % 5, lite: true }); w.name = 'bst_peer'; }
+    if (w.parent !== sroot) sroot.add(w); w.traverse(o => o.layers.set(11)); w.visible = true; q.w = w; q.ph = 0; return w;
+  }
+  function dropPeer(q) { if (q.w) { q.w.visible = false; pool.push(q.w); q.w = null; } }
+  let layerT = 0;
+  function walk(dt, pose, { root: sroot, floorY }) {
+    use('bst');
+    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: pose.x, y: floorY(pose.level), z: pose.z, yaw: pose.yaw, lv: pose.level, a: pose.moving ? 1 : 0, n: myName() }); }
+    const now = performance.now() / 1000, wp = new THREE.Vector3(); let li = 0;
+    if ((layerT -= dt) <= 0) { layerT = .5; for (const q of peers.values()) q.w?.traverse(o => o.layers.set(11)); }   // models mount asynchronously
+    for (const q of peers.values()) {
+      smooth(q, dt);
+      if (q.lv !== pose.level) { dropPeer(q); continue; }
+      const w = walkerFor(q, sroot); if (!w) continue;
+      w.position.set(q.cur.x, floorY(q.lv), q.cur.z); w.rotation.set(0, -q.cur.yaw, 0);
+      q.ph += dt * (q.a ? 2.4 : 0); poseWalker(w, q.ph, q.a ? 1 : 0, now, false, q.a ? 1.4 : 0, false, null);
+      if (li < LABELS) { wp.set(q.cur.x, floorY(q.lv), q.cur.z).add(sroot.position); label(li++, q, wp, 2.1); }
+    }
+    for (; li < LABELS; li++) labels[li].hidden = true;
+    ships.count = 0;
+  }
+  const api = { flight, walk, idle, stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, walkers: [...peers.values()].filter(q => q.w).length, myId }) };
+  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
+  return api;
+}

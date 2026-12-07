@@ -7,6 +7,7 @@ import * as W from './space-combat-core.mjs';
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
+import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels } from './space-ship-models.mjs';
 
 const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
 const fmt = n => Math.round(n).toLocaleString('en-US');
@@ -97,6 +98,33 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   allies.count = foes.count = bolts.count = flashes.count = 1;
   try { R.compileAsync(group, C, S).catch(() => {}).finally(() => { allies.count = foes.count = bolts.count = flashes.count = 0; }); }
   catch { allies.count = foes.count = bolts.count = flashes.count = 0; }
+  // ---------- open-source ship models (space-ship-models.mjs; ?shipmodels=0 keeps the procedural hull above) ----------
+  // One InstancedMesh per model type (4 ally classes + 6 enemy types; only types in the fight draw), 2 shared programs,
+  // compiled with compileAsync BEFORE they replace the procedural meshes, so nothing links mid-fight.
+  let ships = null, pendingShips = null;
+  const shipInfo = { status: SHIP_MODELS_ON ? 'loading' : 'off', lo: !!(city.MOBILE || city.TIER === 'low'), error: null, programs: 0 };
+  if (SHIP_MODELS_ON) loadShipModels({ lo: shipInfo.lo }).then(({ models }) => {
+    const mg = new THREE.Group(); mg.name = 'space-war-ships'; group.add(mg);
+    const mk = (id, n) => { const m = models.get(id), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
+      o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); o.count = 1; o.layers.set(layer); mg.add(o); return o; };
+    const ally = Object.fromEntries(Object.entries(ALLY_MODEL).map(([cls, id]) => [cls, mk(id, MAX_ALLIES)]));
+    const foe = Object.fromEntries(Object.entries(ENEMY_MODEL).map(([t, id]) => [t, mk(id, MAX_FOES)]));
+    const hulls = Object.fromEntries(Object.entries(HULL_MODEL).map(([h, id]) => [h, mk(id, 1)]));
+    let n0 = 0;
+    const done = () => {
+      const list = [...Object.values(ally), ...Object.values(foe)];
+      for (const o of list) { o.count = 0; o.visible = false; }
+      for (const o of Object.values(hulls)) mg.remove(o);
+      frontier.setHullModels?.(hulls);
+      allies.count = foes.count = 0; allies.visible = foes.visible = false;
+      ships = { ally, foe, list, byFaction: Object.fromEntries(Object.entries(W.ENEMIES).map(([t, e]) => [e.faction, foe[t]])) };
+      shipInfo.status = 'ready'; shipInfo.programs = (R.info.programs?.length || 0) - n0;
+    };
+    // compile with the live camera while it renders the space layer (same light set as in flight → same program hash);
+    // frame() starts it, so a load that lands while docked/in the City waits for the next space frame
+    pendingShips = () => { n0 = R.info.programs?.length || 0; let p; try { p = R.compileAsync(mg, C, S); } catch (e) { p = Promise.reject(e); }
+      return p.then(done, e => { mg.removeFromParent(); shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); }); };
+  }).catch(e => { shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); });
   const flashList = [];
   const flash = (at, color, size, life = .45) => { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { ...at }, color, size, life, t: 0 }); };
 
@@ -254,9 +282,21 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     });
     arrow.hidden = !arrowOn;
   }
+  function drawModels() {
+    for (const o of ships.list) o.count = 0;
+    for (const s of b.ships) {
+      if (s.kind === 'player' || s.hull <= 0) continue;
+      const o = s.team === 'ally' ? ships.ally[s.cls] || ships.ally.fighter : ships.foe[s.type] || ships.byFaction[s.faction];
+      if (!o || o.count >= o.instanceMatrix.count) continue;
+      P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
+      M.lookAt(P, T, UP); M.setPosition(P); o.setMatrixAt(o.count++, M);
+    }
+    for (const o of ships.list) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
+  }
   function draw3d(dt) {
     let na = 0, nf = 0;
-    for (const s of b.ships) {
+    if (ships) drawModels();
+    else for (const s of b.ships) {
       if (s.kind === 'player' || s.hull <= 0) continue;
       const mesh = s.team === 'ally' ? allies : foes, i = s.team === 'ally' ? na++ : nf++;
       if (i >= mesh.instanceMatrix.count) continue;
@@ -312,6 +352,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (!ctx.dockedIss && fleet.isOpen) fleet.close();
       if (ctx.dockedIss && !wasSeated) { save = W.healAll(save); store(); vit = null; }
       wasSeated = !!ctx.dockedIss || !!ctx.seated;
+      if (pendingShips && C.layers.isEnabled(layer)) { const go = pendingShips; pendingShips = null; go(); }
       if (!f || ctx.seated) { setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
       setFlying(true); entered += dt;
       const lo = loadout();
@@ -367,7 +408,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
       feed: feed.map(f => f.text), troops: save.troops.map(t => ({ ...t, level: W.troopLevel(t.xp), tier: W.TROOPS[t.type].tier })), unpaid: save.unpaid, kills: save.kills,
-      bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count] }),
+      bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count],
+      models: { ...shipInfo, draws: ships ? ships.list.filter(o => o.visible).length : 0, instances: ships ? Object.fromEntries(ships.list.filter(o => o.count).map(o => [o.name, o.count])) : {}, hulls: frontier.hullModelIds || null } }),
   };
   setTactic(save.tactic); feed = [];
   if (test) Object.assign(api, {

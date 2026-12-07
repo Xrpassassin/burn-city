@@ -337,6 +337,14 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     get docked() { return !!station; },
     // ---- Space War hooks (space-combat.mjs / space-fleet-ui.mjs)
     attachWar(w) { war = w; },
+    // Space War swaps the procedural hull crafts for open-source ship models (space-ship-models.mjs; ?shipmodels=0 keeps these)
+    setHullModels(map) {
+      for (const [id, obj] of Object.entries(map || {})) {
+        const old = hullModels.get(id); if (!old) continue;
+        group.remove(old); obj.visible = false; obj.layers.set(layer); group.add(obj); hullModels.set(id, obj);
+      }
+    },
+    get hullModelIds() { return [...hullModels].map(([id, o]) => id + ':' + (o.isInstancedMesh ? 'model' : 'craft')); },
     get market() { return market; },
     setMarket(m) { market = createMarketState(m); stats = getShipStats(market); store(); refresh(); },
     get wing() { return wing; },

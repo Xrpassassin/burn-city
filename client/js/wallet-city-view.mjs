@@ -5,6 +5,7 @@
 import {ALL,MAX_MARKETS,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
 import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
 import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
+import {lpPositionMap} from './wallet-city-lp-view.mjs';
 import {trailEdges} from './wallet-city-trails.mjs';
 import {createWalletWorld} from './wallet-city-world.mjs';
 
@@ -46,14 +47,14 @@ const when=iso=>{const d=new Date(iso);return isNaN(d)?'':d.toLocaleString();};
 const amount=r=>r.raw?(Number(r.raw).toLocaleString('en-US',{maximumFractionDigits:8})+' '+r.unit):'amount not recorded';
 const blocked=()=>!!(window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||window.__wildsTravelLocked?.());
 
-export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}){
+export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders}={}){
   const city=window.__city;
   if(!city?.S||!city?.R||blocked())throw Error('BURN City is busy');
   const style=el('style',css);document.head.append(style);
   const hud=el('div',null,'wcity-hud');hud.setAttribute('role','region');hud.setAttribute('aria-label','Wallet City');hud.id='walletCityHud';
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
-  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null;
+  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null;
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
@@ -83,7 +84,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const phone=matchMedia('(max-width:740px)').matches;
   const traceBtn=btn(phone?'Trace':'Trace wallet',()=>{if(!selectedWallet()||!world)return;const on=!world.traceSet;world.trace(on?selectedWallet():null);traceBtn.setAttribute('aria-pressed',String(on));if(selected)showSelected();});
   traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
-  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView)rebuild();selected=null;world?.select(null);showDirectory();});
+  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView||lpView)rebuild();selected=null;world?.select(null);showDirectory();});
   const allToggle=btn('All tracking',()=>{
     allMode=!allMode;allSnapshot=allMode?allTracking(report):null;
     allToggle.setAttribute('aria-pressed',String(allMode));
@@ -106,14 +107,14 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
   const selectedWallet=()=>selected&&!selected.startsWith('route:')?selected:null;
-  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!linkedView||!selectedWallet();showSelected();}
+  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!linkedView||!!lpView||!selectedWallet();showSelected();}
   function showSelected(){
     if(!selected)return showDirectory();
     if(selected.startsWith('route:')){const r=graph.routes.find(x=>x.id===selected);return r?showRoute(r):showDirectory();}
     showWallet(selected);
   }
   function rebuild(){
-    linkedView=null;
+    linkedView=null;lpView=null;
     const holder=selectedHolder?.market===market?selectedHolder:null;
     const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
     const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
@@ -202,7 +203,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const nameOf=key=>graph?.wallets.get(key)?.label||key;
   function routeButton(r,dir){
     const other=dir==='out'?r.to:r.from;
-    const b=btn((dir==='out'?'→ ':'← ')+nameOf(other)+' · '+amount(r)+' · '+r.label,()=>select(r.id));
+    const b=btn((r.kind==='lpHolding'?'↔ ':dir==='out'?'→ ':'← ')+nameOf(other)+' · '+amount(r)+' · '+r.label,()=>select(r.id));
     b.style.borderLeft='4px solid '+hex(ROUTE_KINDS[r.kind].color);b.dataset.route=r.id;b.dataset.dir=dir;return b;
   }
   function showWalletPnl(key,label){
@@ -254,8 +255,13 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
     const w=graph.wallets.get(key);if(!w)return showDirectory();
     if(w.role==='service')return showExchange(key);
     if(linkedView?.key===key)return showLinkedHoldings();
+    if(lpView?.key===key)return showPoolHolders(key,lpView.poolMarket,lpView.label,lpView.data);
     const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='pool'?'Floating AMM machine · liquidity pool':'Wallet','muted')];
-    if(w.role==='pool')nodes.push(el('p','This is a liquidity pool address, not an individual wallet. Its routes show observed trades and liquidity movements.','note'));
+    if(w.role==='pool'){
+      const poolMarket=w.markets.find(k=>[report.markets[k]?.pool,report.markets[k]?.swap_scope?.pool,report.markets[k]?.pair_scope?.pool].includes(key));
+      if(loadPoolHolders&&poolMarket)nodes.push(btn('Show liquidity providers',()=>showPoolHolders(key,poolMarket,w.label)));
+      nodes.push(el('p','This is a liquidity pool address, not an individual wallet. Its routes show observed trades and liquidity movements.','note'));
+    }
     if(selectedHolder?.address===key)nodes.push(el('p','Holder rank #'+selectedHolder.rank+' · balance at ledger '+selectedHolder.asset.ledger,'note'));
     if(w.markets.length>1)nodes.push(el('p','Same wallet in '+w.markets.length+' districts: '+w.markets.join(', ')+'. One address, shown as a building in each district (pink crown).','note'));
     for(const m of w.markets){
@@ -273,7 +279,9 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       const bits=[];if(a.balance)bits.push(a.balance+' '+m+' held');if(Number(a.turnover)>0)bits.push(a.turnover+' XRP observed AMM turnover');if(a.lpEvents)bits.push(a.lpEvents+' LP events');if(a.net!=null)bits.push(a.net.toLocaleString('en-US',{maximumFractionDigits:6})+' XRP net swaps (not profit)');
       nodes.push(el('p',m+': '+(bits.join(' · ')||'tracked')+' · '+marketFreshness(report,m).label,'muted'));
     }
-    const out=graph.routes.filter(r=>r.from===key),inn=graph.routes.filter(r=>r.to===key);
+    const position=graph.routes.find(r=>r.kind==='lpHolding'&&r.from===key);
+    if(position)nodes.push(btn('LP position · '+amount(position),()=>select(position.id)));
+    const out=graph.routes.filter(r=>r.kind!=='lpHolding'&&r.from===key),inn=graph.routes.filter(r=>r.kind!=='lpHolding'&&r.to===key);
     if(out.length){nodes.push(el('p','Outgoing routes')); const ul=el('ul');out.forEach(r=>{const li=el('li');li.append(routeButton(r,'out'));ul.append(li);});nodes.push(ul);}
     if(inn.length){nodes.push(el('p','Incoming routes')); const ul=el('ul');inn.forEach(r=>{const li=el('li');li.append(routeButton(r,'in'));ul.append(li);});nodes.push(ul);}
     if(!out.length&&!inn.length)nodes.push(el('p',market===ALL?'No recorded routes for this wallet.':'No recorded routes in this token filter.','muted'));
@@ -312,6 +320,40 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       holdings.append(el('p',data.indexed+' of '+data.tracked+' tracked markets indexed. Balances are from their listed snapshots.','muted'));
     }).catch(()=>{if(holdings.isConnected)holdings.replaceChildren(el('p','Holdings snapshot unavailable.','muted'));});
   }
+  function showPoolHolders(key,poolMarket,label,existing=null){
+    const panel=el('div'),back=btn('← Pool',()=>{rebuild();select(key);});
+    frame(el('h2','Current LP holders · '+label),el('p',key,'mono'),back,panel);
+    if(!existing)panel.append(el('p','Checking the pool’s LP token balances…','muted'));
+    const display=(code,data)=>{
+      if(closed||isCurrent?.()===false||!panel.isConnected)return;
+      const mapped=code===200&&lpPositionMap(report,poolMarket,key,label,data);
+      if(!mapped){
+        panel.replaceChildren(el('p',code===429?'Pool lookup is busy. Try again shortly.':'No verified LP snapshot available.','muted'),
+          btn('Retry',()=>showPoolHolders(key,poolMarket,label)));return;
+      }
+      if(!existing){
+        lpView={key,poolMarket,label,data};
+        graph=world?world.setFocus(poolMarket,mapped.report):cityGraph(mapped.report,{focus:poolMarket});
+        selected=key;world?.select(key);traceBtn.disabled=true;
+      }
+      const pair=data.pair?.map(a=>a.label).join(' / '),list=el('ul');
+      for(const r of mapped.rows){
+        const li=el('li');
+        li.append(el('strong',r.balance+' LP tokens'+(Number(r.share_pct)>0?' · '+r.share_pct+'% of issued LP':'')),
+          el('div',r.wallet,'mono'));
+        if(world&&graph.sites.some(s=>s.key===r.wallet))li.append(btn('Highlight LP wallet',()=>{world.select(r.wallet);goTo(r.wallet,poolMarket);}));
+        list.append(li);
+      }
+      const missing=world?mapped.rows.filter(r=>!graph.sites.some(s=>s.key===r.wallet)).length:0;
+      panel.replaceChildren(el('p',(pair?pair+' · ':'')+'Ledger '+data.ledger+' · '+when(data.as_of),'muted'),
+        el('p',(data.complete?data.observed_holders+' positive LP-token addresses':data.observed_holders+' addresses observed in a partial scan')+
+          ' · '+mapped.rows.length+' largest listed','wc-badge'),
+        el('p','Cyan pipes show current LP balances, not deposits or promised earnings. Thicker pipes mean larger positions in this pool. LP tokens can change hands.','note'),
+        ...(missing?[el('p',missing+' listed positions could not be placed safely on the map.','muted')]:[]),list);
+    };
+    if(existing){display(200,existing);return;}
+    void loadPoolHolders(key).then(r=>display(r.status,r.data)).catch(()=>display(503,null));
+  }
   function showLinkedHoldings(){
     if(!linkedView)return showDirectory();
     const {key,label,positions}=linkedView;
@@ -328,7 +370,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
   function showPortals(){
-    if(linkedView)rebuild();
+    if(linkedView||lpView)rebuild();
     const routes=graph?.routes||[];
     const list=el('ul');
     for(const [key,label] of Object.entries(report.exchanges||{}).sort((a,b)=>a[1].localeCompare(b[1])||a[0].localeCompare(b[0]))){
@@ -645,7 +687,12 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   function showRoute(r){
     const head=el('h2');const chip=el('span',null,'chip');chip.style.background=hex(ROUTE_KINDS[r.kind].color);head.append(chip,r.label);
     const from=btn(nameOf(r.from),()=>select(r.from)),to=btn(nameOf(r.to),()=>select(r.to));to.dataset.dest='1';
-    const path=el('p');path.append(from,document.createTextNode(' → '),to);
+    const path=el('p');path.append(from,document.createTextNode(r.kind==='lpHolding'?' · holds LP in · ':' → '),to);
+    if(r.kind==='lpHolding'){
+      frame(head,path,el('p',amount(r)),el('p',r.detail,'muted'),el('p',routeNote(r.kind),'note'),
+        btn('← Current LP holders',()=>select(r.to)));
+      return;
+    }
     const fresh=marketFreshness(report,r.market);
     const nodes=[head,path,el('p',amount(r)+' · '+r.market+' district'),
       el('p',r.time?'Validated '+when(r.time):'Time not recorded in this snapshot','muted'),

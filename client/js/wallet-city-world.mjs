@@ -176,7 +176,10 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     });
     sharedSites.forEach((s,i)=>{m4.compose(v.set(s.x,s.h+1.8,s.z),q.identity(),sc.set(.8,1.1,.8));shared.setMatrixAt(i,m4);shared.setColorAt(i,col.setHex(SHARED));});
     shared.count=sharedSites.length;
-    curves=routes.map((r,i)=>arc(siteById.get(r.fromSite),siteById.get(r.toSite),i));
+    curves=routes.map((r,i)=>{
+      const a=siteById.get(r.fromSite),b=siteById.get(r.toSite);
+      return arc(r.kind==='lpHolding'?{...a,h:a.h+3}:a,b,i);
+    });
     meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,stones,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
     meshes.link.name='Same-wallet holding links (not transactions)';
     meshes.link.frustumCulled=false;
@@ -220,7 +223,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       }
       for(let j=0;j<2;j++){
         const t=j?.86:.5;cu.getPoint(t,v);q.setFromUnitVectors(Z,cu.getTangent(t,v2).normalize());
-        const s=Math.max(.32,w*1.5);m4.compose(v,q,sc.set(s,s,s));arrow.setMatrixAt(i*2+j,m4);arrow.setColorAt(i*2+j,routeColor(r));
+        const s=r.kind==='lpHolding'?0:Math.max(.32,w*1.5);m4.compose(v,q,sc.set(s,s,s));arrow.setMatrixAt(i*2+j,m4);arrow.setColorAt(i*2+j,routeColor(r));
       }
       glow.setColorAt(i,routeColor(r));
     });
@@ -266,7 +269,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     graph.routes.forEach((r,i)=>{
       const step=Number.isInteger(r.trailStep);
       const u=reduced?.7:step?cycle%1:((t*(r.kind==='activation'?.08:.16)+i*.137)%1);curves[i].getPoint(u,v);
-      const s=step&&!reduced?(Math.floor(cycle)===r.trailStep?Math.max(.4,r.width*1.5):0):Math.max(.22,r.width*.95);
+      const s=r.kind==='lpHolding'?0:step&&!reduced?(Math.floor(cycle)===r.trailStep?Math.max(.4,r.width*1.5):0):Math.max(.22,r.width*.95);
       m4.compose(v,q.identity(),sc.set(s,s,s));glow.setMatrixAt(i,m4);
     });
     glow.instanceMatrix.needsUpdate=true;

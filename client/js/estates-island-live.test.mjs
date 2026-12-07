@@ -33,6 +33,13 @@ const estate = await readFile(new URL('./estate.js', import.meta.url), 'utf8');
 assert(estate.includes("sx.fillText('ENTER HERE'"), 'the city gateway identifies the island entrance');
 assert(estate.includes('bridgeStart.clone().addScaledVector(dir,bridgeLength/2)'), 'entry is halfway across the city bridge');
 assert(estate.includes('v1:bridgeLength/2+5'), 'city-side walkway reaches the halfway entrance');
+{ // distance glitch: the city ground (polygonOffset -2) must never paint over the city-view island disc
+  const isl=estate.match(/const islandGround=new THREE\.Mesh\([^;]*polygonOffsetFactor:(-?[\d.]+),polygonOffsetUnits:(-?[\d.]+)/);
+  const gnd=app.match(/const groundMat=new THREE\.ShaderMaterial\(\{[^]*?polygonOffsetFactor:(-?[\d.]+),polygonOffsetUnits:(-?[\d.]+)/);
+  assert(isl&&gnd, 'island disc and city ground both declare polygon offsets');
+  assert(+isl[1] < +gnd[1] && +isl[2] < +gnd[2], 'island disc pulls harder toward the camera than the city ground');
+  assert(!/islandGround=new THREE\.Mesh\([^;]*MeshLambertMaterial/.test(estate), 'island disc is lit like the other City props');
+}
 assert(app.includes('sky.userData.estatesKeep=true'), 'city sky remains visible in Estates');
 assert(app.includes('if(es.inCityIsland?.(x,z))return true'), 'the city-view island blocks physical walking entry');
 assert(app.includes('if(es&&es.inCityIsland?.(x,z))'), 'switching from flight cannot land on the city-view island');

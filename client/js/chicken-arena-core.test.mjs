@@ -127,3 +127,42 @@ test('playful punt is short-range and has a bounded, reversible pose', async()=>
  assert.equal(pose(s).slide,0);
  assert.equal(pose(s).done,true);
 });
+
+test('training tracks reward clean jumps only and cap local skills',async()=>{
+ const {TRACKS,newRun,tickTraining,jumpRun,trainingLevel,awardTraining,withTraining}=await import('./roost-training-core.mjs');
+ const finish=(id,tries)=>{
+   let run=newRun(id);
+   for(let i=0;i<5000&&!run.done;i++){
+     const beat=TRACKS[id].beats[run.index];
+     if(tries&&beat-run.time<.36&&beat-run.time>.33)run=jumpRun(run);
+     run=tickTraining(run,.02);
+   }
+   return run;
+ };
+ assert.equal(finish('speed',false).cleared,0);
+ assert.equal(finish('speed',true).cleared,8);
+ assert.equal(finish('agility',true).cleared,8);
+ assert.equal(finish('stamina',true).cleared,10);
+ let xp=awardTraining(null,finish('speed',true));
+ assert.equal(trainingLevel(xp,'speed'),1);
+ assert.equal(trainingLevel(xp,'stamina'),0);
+ xp=awardTraining({speed:23},finish('speed',true));
+ assert.equal(xp.speed,24);
+ assert.equal(awardTraining(null,newRun('speed')).speed,0);
+ const [bird]=draftRoostRoster(()=>.6), trained=withTraining(bird,{speed:24,agility:8,stamina:16});
+ assert.equal(trained.stats.speed,bird.stats.speed+3);
+ assert.equal(trained.stats.stamina,bird.stats.stamina+2);
+ assert.equal(trained.practiceEvasion,.035);
+ assert.equal(bird.practiceEvasion,undefined);
+});
+
+test('appearance intensity and personality cannot change a fight',async()=>{
+ const {roostLook}=await import('./chicken-arena-core.mjs');
+ const [bird,rival]=draftRoostRoster(()=>.6);
+ const evil=roostLook({alignment:-150,temperament:-100,fear:100,intensity:190});
+ const friendly=roostLook({alignment:100,temperament:100,fear:-100,intensity:100});
+ assert.equal(evil.alignment,-100);
+ assert.equal(evil.intensity,100);
+ assert.deepEqual(runExhibition([{...bird,look:evil},rival],()=>.67),
+   runExhibition([{...bird,look:friendly},rival],()=>.67));
+});

@@ -49,7 +49,7 @@ async function get(path,request){
  }finally{await stream.cancel().catch(()=>{});}
  return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
 }
-function createTop({env=process.env,request=XrplTo.request,pool=fetchPoolHolders,now=Date.now}={}){
+function createTop({env=process.env,request=(url,options)=>XrplTo.request(url,options),pool=fetchPoolHolders,now=Date.now}={}){
  const cache=new Map(),pending=new Map();let catalog,listing,lastListTry=-Infinity;
  const iso=ms=>new Date(ms).toISOString();
  const result=(data,ttl)=>[200,{...data.value,fetched_at:iso(data.at),stale:now()-data.at>=ttl}];

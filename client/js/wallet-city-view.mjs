@@ -1,3 +1,4 @@
+import {setWalletHologramScope,openMarketHologram} from './market-hologram.mjs';
 // More → Wallet City: BURN City's own world with a private, client-local wallet layer.
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
@@ -57,6 +58,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
   let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null,eco=null;
+  setWalletHologramScope(report.markets?.BURN&&{name:'BURN',...report.markets.BURN});
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
@@ -105,7 +107,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',()=>{if(eco)rebuild();showTrailDirectory();}));
   if(loadTop)hud.append(btn('Top 50',showTop));
   if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}));
-  hud.append(back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
+  hud.append(btn('Chart',openMarketHologram),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
@@ -154,6 +156,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const featuredMarket=data.markets[market];
     const mapped=(featured.length||poolHub)&&featuredMarket?{...data.markets,[market]:{...featuredMarket,
       leaders:[...(poolHub?[poolHub]:[]),...featured.filter(key=>key!==poolHub?.key).map(key=>featuredMarket.leaders.find(l=>l.key===key)||{key}),...featuredMarket.leaders.filter(l=>l.key!==poolHub?.key&&!featured.includes(l.key))]}}:data.markets;
+    const quote=market===ALL?data.markets.BURN:data.markets[market];
+    setWalletHologramScope(quote&&{name:market===ALL?'BURN':market,issuer:quote.issuer,currency:quote.currency});
     const view=reportForFocus({...data,markets:mapped,edges},market);
     graph=world?world.setFocus(market,view):cityGraph(view,{focus:market});
     traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
@@ -391,6 +395,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   function paintEco(focus=null){
     if(!eco?.asset)return;
     const {asset,holders,traders,mode}=eco;
+    setWalletHologramScope({...asset,name:asset.market});
     const d=ecoDistrict(report,asset,holders,traders,mode,focus,eco.scans.get(focus));
     eco.district=d;eco.focus=focus;selected=focus;
     graph=world?world.setFocus(asset.market,d.report):cityGraph(d.report,{focus:asset.market});
@@ -512,6 +517,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   }
   function paintTop(){
     const {district:d}=ranking;
+    setWalletHologramScope(ranking.asset);
     graph=world?world.setFocus(d.market,d.report):cityGraph(d.report,{focus:d.market});
     selected=null;world?.select(null);traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
   }
@@ -1088,7 +1094,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   const check=setInterval(()=>{if((isCurrent&&!isCurrent())||blocked())close();},1000);
   const onHide=()=>close();addEventListener('pagehide',onHide,{once:true});
   function close(){
-    if(closed)return;closed=true;clearInterval(check);removeEventListener('pagehide',onHide);
+    if(closed)return;closed=true;setWalletHologramScope(null,false);clearInterval(check);removeEventListener('pagehide',onHide);
     world?.close();world=null;graph=null;
     hud.remove();card.remove();style.remove();document.body.classList.remove('wallet-city-on');
     onClose?.();

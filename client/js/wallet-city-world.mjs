@@ -7,6 +7,7 @@
 // bodies use one MeshStandardMaterial with the city's existing lights (no new light, no light slot).
 import * as THREE from 'three';
 import {ROUTE_KINDS,cityGraph,traceWallet} from './wallet-city-core.mjs';
+import {heldBuildingPairs} from './wallet-city-held-links.mjs';
 
 // AMM objects the City names at build time (app.js). Bridges/terminals come from __city.bridges.
 const AMM_NAMES=new Set(['promoted-rails','promoted-rail-cores','AMM verified permanent LP gold core','AMM swirls','AMM swirl sparks','AMM pool ships','AMM pool ship lights','AMM forever plaques']);
@@ -59,10 +60,10 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     seg:new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false,toneMapped:false}),
     arrow:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     glow:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
-    link:new THREE.LineDashedMaterial({color:SHARED,dashSize:2,gapSize:1.4,transparent:true,opacity:.95,depthWrite:false}),
+    link:new THREE.LineDashedMaterial({color:0xbfa2ff,dashSize:3.5,gapSize:2.4,transparent:true,opacity:.95,depthWrite:false}),
   };
   const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),ember:new THREE.OctahedronGeometry(1,0),halo:new THREE.TorusGeometry(1,.07,5,16).rotateX(Math.PI/2),rock:new THREE.DodecahedronGeometry(1,0),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
-  let report=null,meshes=null,graph=null,curves=[],selection=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets',trailSteps=0,trailStart=0,lastT=0;
+  let report=null,meshes=null,graph=null,curves=[],selection=null,selectionMarket=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets',trailSteps=0,trailStart=0,lastT=0;
   const hidden=[];let active=true;
   const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),v2=new THREE.Vector3(),sc=new THREE.Vector3(),col=new THREE.Color(),Z=new THREE.Vector3(0,0,1);
   function hideAmm(){
@@ -143,6 +144,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     shared.count=sharedSites.length;
     curves=routes.map((r,i)=>arc(siteById.get(r.fromSite),siteById.get(r.toSite),i));
     meshes={body,crown,rock,ember,halo,stones,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
+    meshes.link.name='Same-wallet holding links (not transactions)';
     meshes.link.frustumCulled=false;
     for(const m of [body,crown,rock,ember,halo,stones,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
     seg.renderOrder=0;glow.renderOrder=1;
@@ -208,8 +210,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       rock.setColorAt(i,col.setHex(ROLE.service).multiplyScalar(s.key===key?1.55:on?.83:.24));
     });
     if(rock.instanceColor)rock.instanceColor.needsUpdate=true;
-    // The same address in several districts: dashed links between its buildings while it is selected.
-    if(key){const mine=graph.sites.filter(s=>s.key===key);for(let i=1;i<mine.length;i++)pts.push(new THREE.Vector3(mine[0].x,mine[0].h+1,mine[0].z),new THREE.Vector3(mine[i].x,mine[i].h+1,mine[i].z));}
+    // Static violet roof-to-roof arcs share no arrows, pulse, or receipt with money routes.
+    const pairs=key?heldBuildingPairs(graph,key,selectionMarket):[];
+    for(const [i,[a,b]] of pairs.entries()){
+      const curve=arc({...a,h:a.h+1.9},{...b,h:b.h+1.9},i);
+      const sample=curve.getPoints(32);
+      for(let n=1;n<sample.length;n++)pts.push(sample[n-1],sample[n]);
+    }
     link.geometry.dispose();link.geometry=new THREE.BufferGeometry().setFromPoints(pts);link.computeLineDistances();link.visible=pts.length>0;
   }
   function moveLights(t){
@@ -294,8 +301,8 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     async open(data,initialFocus){
       report=data;build(initialFocus);hideAmm();await warm();if(active)S.add(group);return graph;
     },
-    setFocus(f,data=report){report=data;selection=null;trace=null;spotlight=null;build(f);return graph;},
-    select(id){selection=id||null;paintRoutes();},
+    setFocus(f,data=report){report=data;selection=null;selectionMarket=null;trace=null;spotlight=null;build(f);return graph;},
+    select(id,fromMarket=null){selection=id||null;selectionMarket=fromMarket;paintRoutes();},
     spotlight(keys){spotlight=keys?.length?new Set(keys):null;trace=null;paintRoutes();},
     trace(key){spotlight=null;trace=key?traceWallet(graph,key):null;paintRoutes();return trace;},
     get graph(){return graph;},get focus(){return focus;},get traceSet(){return trace;},

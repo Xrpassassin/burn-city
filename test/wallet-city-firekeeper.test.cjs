@@ -74,7 +74,7 @@ test('NFT ownership is independent of existing members, revokes without a positi
  assert.equal(checks,0);
  const passed=await req(ROUTE,'fire');assert.equal(passed.status,200);assert.equal(passed.body.edition,'firekeeper');
  assert.deepEqual(Object.keys(passed.body),['allowed','edition','markets']);
- for(const privatePath of ['/access','/report','/holders?market=CHICKEN&view=actors','/holders?market=CHICKEN&view=exchanges','/holders?market=OPULENCE'])
+ for(const privatePath of ['/access','/report','/holders?market=CHICKEN&view=actors','/holders?market=CHICKEN&view=exchanges','/holders?market=OPULENCE','/holders?view=coverage'])
   assert.equal((await req('/api/wallet-city'+privatePath,'fire')).status,403);
  assert.equal(checks,1);
  owner=N;

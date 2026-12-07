@@ -3,6 +3,8 @@
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
 // beyond the local layer that close() removes. Leaving, signing out or switching wallet restores the city.
 import {ALL,MAX_MARKETS,ROUTE_KINDS,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
+import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
+import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
 import {trailEdges} from './wallet-city-trails.mjs';
 import {createWalletWorld} from './wallet-city-world.mjs';
 
@@ -51,7 +53,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const hud=el('div',null,'wcity-hud');hud.setAttribute('role','region');hud.setAttribute('aria-label','Wallet City');hud.id='walletCityHud';
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
-  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[];
+  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null;
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
@@ -65,7 +67,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const saleLabel=t=>t.market+' sale · '+t.sale.amount+' XRP';
   const trailButton=t=>btn('Follow '+saleLabel(t),()=>openTrail(t));
   function reportForFocus(data,focus){
-    if(!primary.length||focus!==ALL)return data;
+    if(allMode||!primary.length||focus!==ALL)return data;
     return {...data,markets:Object.fromEntries(Object.entries(data.markets).filter(([k])=>preferred.has(k))),edges:data.edges.filter(e=>preferred.has(e.market))};
   }
   // ---- HUD ----
@@ -81,27 +83,38 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const phone=matchMedia('(max-width:740px)').matches;
   const traceBtn=btn(phone?'Trace':'Trace wallet',()=>{if(!selectedWallet()||!world)return;const on=!world.traceSet;world.trace(on?selectedWallet():null);traceBtn.setAttribute('aria-pressed',String(on));if(selected)showSelected();});
   traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
-  const dirBtn=btn(phone?'List':'Wallets',()=>{selected=null;world?.select(null);showDirectory();});
+  const dirBtn=btn(phone?'List':'Wallets',()=>{if(linkedView)rebuild();selected=null;world?.select(null);showDirectory();});
+  const allToggle=btn('All tracking',()=>{
+    allMode=!allMode;allSnapshot=allMode?allTracking(report):null;
+    allToggle.setAttribute('aria-pressed',String(allMode));
+    overview.textContent=allMode?'All tracked tokens':primary.length?'Ecosystem overview':'All tokens';
+    market=ALL;pick.value=ALL;selected=null;selectedHolder=null;featured=[];perspective='links';activeTrail=null;
+    rebuild();allMode?showAllMovements():showDirectory();
+  });
+  allToggle.setAttribute('aria-pressed','false');
   const back=btn(phone?'✕ Exit':'← BURN City',()=>close());back.setAttribute('aria-label','Leave Wallet City');back.id='walletCityExit';
   const legend=el('div',null,'wc-legend');
   for(const k of ['xrp','token','activation','proceeds','liquidity']){const s=el('span');const i=el('i');i.style.background=hex(ROUTE_KINDS[k].color);i.style.color=hex(ROUTE_KINDS[k].color);if(k==='activation')i.className='dash';s.append(i,k==='activation'?'Funding rails · wallet activation':ROUTE_KINDS[k].name);legend.append(s);}
   {const s=el('span');const i=el('i');i.style.background='#ff7ae0';s.append(i,'same wallet in several districts');legend.append(s);}
+  {const s=el('span');const i=el('i');i.style.color='#bfa2ff';i.className='dash';s.append(i,'Same-address holdings · no transfer');legend.append(s);}
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
-  hud.append(title,pick,traceBtn,dirBtn,btn('Follow XRP',showTrailDirectory),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
+  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',showTrailDirectory),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
   const selectedWallet=()=>selected&&!selected.startsWith('route:')?selected:null;
-  function select(id){selected=id;world?.select(id);traceBtn.disabled=!selectedWallet();showSelected();}
+  function select(id,hit){selected=id;world?.select(id,hit?.site?.market||(market!==ALL?market:null));traceBtn.disabled=!!linkedView||!selectedWallet();showSelected();}
   function showSelected(){
     if(!selected)return showDirectory();
     if(selected.startsWith('route:')){const r=graph.routes.find(x=>x.id===selected);return r?showRoute(r):showDirectory();}
     showWallet(selected);
   }
   function rebuild(){
+    linkedView=null;
     const holder=selectedHolder?.market===market?selectedHolder:null;
-    const source=market!==ALL&&!report.markets[market]?{...report,markets:{...report.markets,[market]:{...holder?.asset,leaders:[]}}}:report;
+    const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
+    const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
     const m=source.markets[market];
     const data=holder&&m?{...source,markets:{...source.markets,[market]:{...m,issuer:holder.asset.issuer,currency:holder.asset.currency,
       leaders:[{...m.leaders.find(x=>x.key===holder.address),key:holder.address,balance:holder.balance},...m.leaders.filter(x=>x.key!==holder.address)]}}}:source;
@@ -238,6 +251,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   function showWallet(key){
     const w=graph.wallets.get(key);if(!w)return showDirectory();
     if(w.role==='service')return showExchange(key);
+    if(linkedView?.key===key)return showLinkedHoldings();
     const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='pool'?'AMM liquidity hub':'Wallet','muted')];
     if(selectedHolder?.address===key)nodes.push(el('p','Holder rank #'+selectedHolder.rank+' · balance at ledger '+selectedHolder.asset.ledger,'note'));
     if(w.markets.length>1)nodes.push(el('p','Same wallet in '+w.markets.length+' districts: '+w.markets.join(', ')+'. One address, shown as a building in each district (pink crown).','note'));
@@ -278,6 +292,13 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       if(!data||data.address!==key){holdings.replaceChildren(el('p','Holdings snapshot unavailable.','muted'));return;}
       const items=data.positions||[];
       holdings.replaceChildren(el('p','Tracked holdings · '+items.length+' tokens','wc-badge'));
+      const linked=linkedHoldingsReport(report,key,w.label,items);
+      if(linked)holdings.append(btn('Show linked buildings',()=>{
+        linkedView={...linked,key,label:w.label};
+        graph=world?world.setFocus(ALL,linked.report):cityGraph(linked.report,{focus:ALL});
+        selected=key;world?.select(key,market!==ALL?market:null);traceBtn.disabled=true;
+        showLinkedHoldings();
+      }));
       for(const entry of items){
         const jump=btn(entry.balance+' '+entry.market+' · ledger '+entry.ledger,()=>{
           if(!available.has(entry.market))return;
@@ -287,6 +308,21 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       }
       holdings.append(el('p',data.indexed+' of '+data.tracked+' tracked markets indexed. Balances are from their listed snapshots.','muted'));
     }).catch(()=>{if(holdings.isConnected)holdings.replaceChildren(el('p','Holdings snapshot unavailable.','muted'));});
+  }
+  function showLinkedHoldings(){
+    if(!linkedView)return showDirectory();
+    const {key,label,positions}=linkedView;
+    const li=el('ul');
+    for(const p of positions){
+      const item=el('li');item.append(el('strong',p.market+' · '+p.balance),el('div','Positive balance at ledger '+p.ledger,'muted'));
+      const placed=graph.sites.some(s=>s.key===key&&s.market===p.market);
+      if(placed&&world)item.append(btn('Walk to '+p.market+' building',()=>{world.select(key,p.market);goTo(key,p.market);}));
+      else if(!placed)item.append(el('p','No open building plot here.','muted'));
+      li.append(item);
+    }
+    frame(el('h2','Linked buildings · '+label),el('p',key,'mono'),
+      btn('← Back to wallet map',()=>{rebuild();select(key);}),
+      el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
   function showExchange(key){
     const w=graph.wallets.get(key),{inbound,outbound}=exchangeFlows(graph.routes,key);
@@ -606,6 +642,67 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
     const row=el('div',null,'row');row.append(btn((world?'Follow to ':'Show ')+nameOf(r.to),()=>{goTo(r.to,r.market);select(r.to);}));nodes.push(row);
     frame(...nodes);
   }
+  function allCoverage(){
+    const box=el('div');
+    const rows=el('ul');
+    box.append(el('h2','Holder coverage'),el('p','These are positive wallet balances at each token’s listed snapshot. Former holders without a recorded movement may be missing.','note'),rows);
+    const heading=el('li','Checking holder coverage…','muted');rows.append(heading);
+    if(!loadHolders){heading.textContent='Holder snapshots are unavailable.';return box;}
+    void loadHolders(new URLSearchParams({view:'coverage'})).then(({data})=>{
+      if(closed||isCurrent?.()===false||!box.isConnected)return;
+      if(!Array.isArray(data?.markets)){heading.textContent='Holder snapshots are unavailable.';return;}
+      rows.replaceChildren();
+      for(const r of data.markets){
+        if(!available.has(r.market))continue;
+        const li=el('li'),b=btn(r.market+(r.holders===null?' · waiting for holder index':' · '+r.holders.toLocaleString()+' holder addresses'),()=>showHolders(r.market));
+        b.disabled=r.holders===null;
+        li.append(b,el('div',r.ledger?'Ledger '+r.ledger+' · '+when(r.as_of):'No completed snapshot yet.','muted'));
+        rows.append(li);
+      }
+    }).catch(()=>{if(box.isConnected)heading.textContent='Holder snapshots are unavailable.';});
+    return box;
+  }
+  function showAllMovements(){
+    if(!allSnapshot)return showDirectory();
+    const layer=el('select');layer.setAttribute('aria-label','Movement layer');
+    const token=el('select');token.setAttribute('aria-label','Movement token');
+    const search=el('input');search.type='search';search.maxLength=70;search.placeholder='Wallet, market or receipt';search.setAttribute('aria-label',search.placeholder);
+    const options=(picker,items)=>items.forEach(([v,l])=>{const o=el('option',l);o.value=v;picker.append(o);});
+    options(layer,[['','All movement layers'],...['XRP','Tokens','Funding','Trades','Liquidity','Burns','Exchanges'].map(x=>[x,x])]);
+    options(token,[['','All tracked tokens'],...markets.map(x=>[x,x])]);
+    if(market!==ALL)token.value=market;
+    if(token.value&&token.value!==market)token.value='';
+    const row=el('div',null,'row');row.append(layer,token,search);
+    const note=el('p',null,'muted'),list=el('ul'),nav=el('div',null,'row');
+    let page=0;const pageSize=24;
+    function draw(){
+      const q=search.value.trim().toLowerCase(),kind=layer.value;
+      const match=allSnapshot.rows.filter(r=>(!token.value||r.markets.includes(token.value))&&
+        (!kind||(kind==='Exchanges'?(Object.hasOwn(report.exchanges||{},r.source)||Object.hasOwn(report.exchanges||{},r.destination)):TRACKING_LAYERS[r.kind]===kind))&&
+        (!q||[r.source,r.destination,r.source_name,r.destination_name,r.receipt,...r.markets].some(v=>String(v||'').toLowerCase().includes(q))));
+      const chunk=match.slice(page*pageSize,(page+1)*pageSize);
+      list.replaceChildren();nav.replaceChildren();
+      note.textContent=match.length+' recorded movements'+(match.length?' · '+(page*pageSize+1)+'–'+(page*pageSize+chunk.length):'');
+      for(const r of chunk){
+        const li=el('li');
+        const a=el('a',r.kind+(r.amount&&r.unit?' · '+r.amount+' '+r.unit:''));a.href=r.receipt;a.target='_blank';a.rel='noopener noreferrer';
+        const name=k=>report.exchanges?.[k]?report.exchanges[k]+' · '+k:k;
+        li.append(a,el('div',name(r.source)+(r.destination?' → '+name(r.destination):''),'mono'),
+          el('div',r.markets.join(' · ')+(r.time?' · '+when(r.time):''),'muted'));
+        if(r.detail)li.append(el('p',r.detail,'note'));
+        list.append(li);
+      }
+      if(page>0)nav.append(btn('Previous',()=>{page--;draw();}));
+      if((page+1)*pageSize<match.length)nav.append(btn('Next',()=>{page++;draw();}));
+    }
+    const reset=()=>{page=0;draw();};
+    layer.addEventListener('change',reset);token.addEventListener('change',reset);search.addEventListener('input',reset);
+    for(const e of ['keydown','keyup'])search.addEventListener(e,event=>event.stopPropagation());
+    const top=el('div',null,'row');top.append(btn('Wallets & holder coverage',showDirectory));
+    frame(el('h2','All tracking'),top,
+      el('p','All receipt-backed records in the available snapshots. Most movement feeds are rolling samples, not full ledger history. The map draws fewer routes so it stays usable. Exchange receipts stop at the exchange.','note'),
+      row,note,list,nav);draw();
+  }
   function showDirectory(){
     if(!graph)return;
     const nodes=[el('h2','Wallets'+(market===ALL?'':' · '+market)),el('p','Tap a wallet building or a route. Activations are funding links, not proof of shared ownership.','muted')];
@@ -624,6 +721,10 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
     for(const w of graph.wallets.values())if(w.role==='service'&&graph.routes.some(r=>r.from===w.key||r.to===w.key))filters.append(btn(w.label+' ↗',()=>select(w.key)));
     if(featured.length)filters.append(btn('Clear category highlight',()=>{featured=[];rebuild();showDirectory();}));
     nodes.push(filters);
+    if(allMode){
+      const head=el('div',null,'row');head.append(btn('All recorded movements',showAllMovements));
+      nodes.push(head);
+    }
     const holders=el('div',null,'row');
     if(market!==ALL){
       if(market==='CHICKEN'&&loadHolders)holders.append(btn('Observed wallets & funding',()=>void showChickenActors()),btn('Also held by CHICKEN wallets',()=>void showChickenOverlap()),btn('Exchange deposits',()=>void showChickenExchanges()));
@@ -656,6 +757,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       const lookup=el('div',null,'row');lookup.append(addressInput,scan);nodes.splice(nodes.indexOf(find),0,lookup);
     }
     if(unplaced)nodes.push(el('p',unplaced+' tracked wallets have no free building plot here and are listed only in their routes.','muted'));
+    if(allMode)nodes.splice(2,0,allCoverage());
     frame(...nodes);
   }
   // Stand the player next to a wallet building (in its district for that token when there is one).
@@ -671,7 +773,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   const ready=(async()=>{
     try{
       if(listOnly)throw Error('list mode');
-      world=createWalletWorld(city,{onSelect:id=>select(id)});
+      world=createWalletWorld(city,{onSelect:(id,hit)=>select(id,hit)});
       graph=await world.open(reportForFocus(report,market),market);
       if(closed){world.close();return;}
       const exp=document.querySelector('#btns [data-m="explore"]');if(exp&&city.getMode?.()!=='explore')exp.click();

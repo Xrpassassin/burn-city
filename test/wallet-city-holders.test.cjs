@@ -33,7 +33,10 @@ test('published holder directory pages and searches locally, pins pagination and
  const index=createHolders({...opts,query});
  const ask=(o={},instance=index)=>instance.read(new URLSearchParams({market:'BURN',...o}));
  assert.deepEqual(ask(),[503,{error:'holder_snapshot_unavailable'}]);
- await index.refresh();assert.equal(ask()[1].total,57);assert.equal(ask()[1].rows[0].address,wallet(57));
+ await index.refresh();assert.equal(ask()[1].total,57);
+ const coverage=ask({view:'coverage'})[1];
+ assert.deepEqual(coverage.markets.map(r=>[r.market,r.holders,r.ledger]),[['BURN',57,tip.index],['IMM',1,tip.index]]);
+ assert.ok(!JSON.stringify(coverage).includes(wallet(6)));assert.equal(ask()[1].rows[0].address,wallet(57));
  assert.equal(ask()[1].next,true);assert.equal(ask({page:1})[1].rows.length,17);
  assert.equal(ask({q:wallet(6)})[1].rows[0].rank,52);
  assert.deepEqual(ask({view:'wallet',address:wallet(6)})[1].positions.map(x=>[x.market,x.balance,x.ledger]),[['BURN','6',tip.index],['IMM','900',tip.index]]);

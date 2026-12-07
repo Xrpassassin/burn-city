@@ -293,7 +293,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       const b=data?.burn_scope?.burners?.find(r=>r.wallet===key);
       if(b)nodes.push(el('p','Prometheus Crown · '+b.amount+' '+m+' verified burned'+burnValue(b,data.burn_scope)+(b.exhausted?' · burn took balance to zero at ledger '+b.exhausted.ledger:''),'wc-badge'),receiptFor(b.exhausted?.receipt||b.receipt));
       const historic=inspectedExit?.wallet===key&&inspectedExit.market===m?inspectedExit:null,grave=data?.graveyard;
-      const s=historic||(grave?.ledger===report.ledger_index&&grave?.wallets?.find(r=>r.wallet===key));
+      const s=historic||(grave&&grave.ledger===report.ledger_index&&grave.wallets?.find(r=>r.wallet===key));
       if(s){
         const ledger=historic?.checkedLedger??grave.ledger;
         const value=exitAppearance(s,grave?.quote,ledger,historic?.asOf??grave.as_of);

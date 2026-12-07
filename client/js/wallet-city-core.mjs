@@ -241,7 +241,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     const burnVisual=burnAppearance(burn,scope,report.ledger_index);
     const marketData=report.markets[market],grave=marketData?.graveyard;
     const historic=marketData?.inspected_exit?.wallet===w.key?marketData.inspected_exit:null;
-    const exit=w.role==='wallet'&&(historic||(grave?.ledger===report.ledger_index?grave.wallets?.find(row=>row.wallet===w.key):null));
+    const exit=w.role==='wallet'&&(historic||(grave&&grave.ledger===report.ledger_index?grave.wallets?.find(row=>row.wallet===w.key):null));
     const estimate=historic?exitAppearance(exit,null,historic.checkedLedger,historic.asOf):
       exitAppearance(exit,grave?.quote,grave?.ledger,grave?.as_of);
     const soldOut=!!exit,burnHeight=burnVisual.tier?burnVisual.height:0;

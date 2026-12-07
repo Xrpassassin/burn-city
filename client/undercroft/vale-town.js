@@ -2,6 +2,8 @@
 // the talk view (quest topics, branching chat, services), the quest tracker on the HUD and the quest log in the journal.
 // Rules and writing live in vale-story.mjs and vale-routines.mjs (Node-tested). Created by vale-mmo.js when Dawnmere 2 is on.
 // Kill switches: ?story=0 (this whole module stays off), ?routines=0 (townsfolk stand at their posts all day).
+import * as TAL from './talents.mjs';   // talents v1: Brannoc retrains talents for gold
+import { retrainOffer } from './talents-ui.js';
 import * as VS from './vale-story.mjs';
 import * as VR from './vale-routines.mjs';
 import * as MQ from './vale-quests.mjs';
@@ -151,6 +153,7 @@ export function createTown(ctx) {
       if (TOWNLIFE && S.ai && VB.LINES[N.id]) items.push({ id: 'free', label: 'Say something\u2026', kind: 't' });
       if (N.service === 'ride') items.push({ id: 'ride', label: 'Hire a horse', kind: 't' });
       if (N.vendor && ctx.trade) items.push({ id: 'trade', label: N.vendor === 'smith' ? 'Show me your wares.' : 'Let\u2019s trade.', kind: 't' });
+      if (N.vendor === 'smith' && TAL.ON) items.push({ id: 'retrain', label: 'Retrain my talents.', kind: 't' });   // talents v1: respec for gold
       items.push({ id: 'bye', label: 'Goodbye', kind: 'bye' }); return items;
     };
     const home = text => view(text || VS.greet(G.save, N.id, ctxT()) || 'Well met.', topicsList());
@@ -168,6 +171,8 @@ export function createTown(ctx) {
       if (id === 'bye') return endTalk();
       if (id === 'ride') { endTalk(); return ride(N); }
       if (id === 'trade') { endTalk(); return ctx.trade(N); }
+      if (id === 'retrain') { const o = retrainOffer(G.save.hero); return view(o.line, (o.can ? [{ id: 'retrain-ok', label: `Retrain (${o.cost} gold)`, kind: 'c' }] : []).concat([{ id: 'home', label: 'Something else\u2026', kind: 't' }])); }
+      if (id === 'retrain-ok') { const r = TAL.respec(G.save.hero); if (r.ok) { UI.msg(`-${r.cost} gold. Your talent points are free to spend again.`, 'g'); if (G.onTalents) G.onTalents(); sfx('coins'); return home('There. Go and find better habits.'); } return home(); }
       if (id.startsWith('sq:')) { const [, qid, alt] = id.split(':'), o = VS.open(G.save, N.id, qid, alt); return view(o.line, o.choices.map(c => ({ id: 'sc:' + qid + ':' + c.id, label: c.label, kind: 'c', dis: c.dis, why: c.why }))); }
       if (id.startsWith('sc:')) { const p = id.split(':'), qid = p[1], cid = p.slice(2).join(':'), r = VS.pick(G.save, N.id, qid, cid); reward(r, VS.QUESTS[qid].n); persist(); drawTracker(); return home(r.line); }
       if (id.startsWith('mq:')) { const qid = id.slice(3), o = mqOpen(N.id, qid); return view(o.line, o.choices.map(c => ({ id: 'mc:' + qid + ':' + c.id, label: c.label, kind: 'c' }))); }

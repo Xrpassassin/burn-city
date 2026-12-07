@@ -30,7 +30,9 @@ import { loadWildThreats } from './undead.js';
 import { createPaleHart } from './pale-hart.js';
 import { entryPlan } from './entry.mjs';
 import * as Deeds from './deeds.mjs';
-import * as AB from './abilities.mjs';   // hotbar abilities (Cleave, Second Wind); ?abilities=0 = off
+import * as AB from './abilities.mjs';   // hotbar abilities (Cleave, Second Wind, War Cry); ?abilities=0 = off
+import * as TAL from './talents.mjs';   // talents v1 (points per level, 3 trees, Menu > Talents); ?talents=0 = off
+import * as DEEP from './ravine-deep.mjs';   // Thornback Deep, the ravine dungeon (runtime ravine-deep.js, lazy); ?dungeon=0 = off
 import { createFoeFx } from './foe-fx.js';
 import { createFoeLearn } from './foe-learn.js';   // self-learning foes (foe-learn.mjs): player model, tactic bandit, director; ?learnai=0 / Options > Adaptive foes   // ground telegraphs for foe-ai.mjs (Thornmother pounce ring / bite cone)
 import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
@@ -165,6 +167,7 @@ on(window, 'keydown', e => {
   if (G.modal === 'lock' && (k === ' ' || k === 'e')) { e.preventDefault(); G.lockKey && G.lockKey(); return; }
   if (G.modal === 'loot' && (k === 'e' || k === 'enter' || k === ' ')) { e.preventDefault(); G.lootKey && G.lootKey(); return; }
   if (G.modal === 'dlg' && (k === 'escape' || k === 'tab')) { e.preventDefault(); endTalk(); return; }
+  if (k === 'n' && TAL.ON && G.mode === 'play' && !G.modal) { e.preventDefault(); document.exitPointerLock && document.exitPointerLock(); UI.menu('tal'); return; }
   if (k === 'tab' || k === 'i' || k === 'j' || k === 'm' || k === 'escape') { e.preventDefault(); if (G.mode !== 'play') return; if (G.modal === 'menu') UI.close('menu'); else if (!G.modal && k !== 'escape') { document.exitPointerLock && document.exitPointerLock(); UI.menu(k === 'j' ? 'jrn' : k === 'm' ? 'map' : k === 'i' ? 'inv' : 'char'); } return; }
   if (G.modal) return; inp.keys[k] = true;
   if (AB.ON) { const ab = AB.keyAbility(k); if (ab) inp.ab = ab; }
@@ -230,11 +233,13 @@ function moveYaw() { const [x, z] = moveDir(); return Math.atan2(x, z); }
 function moveDir() { const [fx, fz] = camFwd(), rx = -fz, rz = fx; let x = fx * inp.f + rx * inp.r, z = fz * inp.f + rz * inp.r; const l = Math.hypot(x, z); return l > .01 ? [x / l, z / l, Math.min(1, l)] : [0, 0, 0]; }
 function skill(id, amt = 1) { const H = G.save.hero, r = R.useSkill(H, id, amt); if (r.up) { UI.msg(`${R.SKILLS[id].n} skill increased to ${H.skills[id].v}`, 'g'); sfx('skill'); G.stats = R.stats(H); } if (r.lv && r.lv.levels) onLevel(); return r; }
 function gainXp(n, why) { const b = G.paleHart && G.paleHart.buff && G.paleHart.buff(); const r = R.gainXp(G.save.hero, n * (b ? 1 + b.xp : 1)); if (r.levels) onLevel(); }
-function onLevel() { UI.msg('You feel stronger. A level-up awaits.', 'g'); sfx('levelup'); G.lvlPending = true; }
+function onLevel() { UI.msg('You feel stronger. A level-up awaits.', 'g'); if (TAL.ON) UI.msg(`+1 talent point (${TAL.free(G.save.hero)} to spend: Menu \u203a Talents${touch ? '' : ', N'}).`, 'g'); sfx('levelup'); G.lvlPending = true; }
+// talents changed (spent or retrained): recompute stats, keep the hero's pools in range
+G.onTalents = () => { const H = G.save.hero, P = G.player; G.stats = R.stats(H); if (P) { P.hp = Math.min(P.hp, G.stats.hp); P.st = Math.min(P.st, G.stats.st); } persist(); };
 function maybeLevelUp(force) { const H = G.save.hero; if (!H.pending || G.modal) return; const fighting = G.enemies.some(e => e.alive && e.aggro && Math.hypot(e.x - G.player.x, e.z - G.player.z) < 14); if (fighting && !force) return; document.exitPointerLock && document.exitPointerLock(); sfx('levelup');
   UI.levelUp(H, b => { R.spendLevel(H, b); const old = G.stats; G.stats = R.stats(H); const P = G.player; P.hp = G.stats.hp; P.mp = G.stats.mp; P.st = G.stats.st; UI.msg(`${R.BOONS[b].n}: ${R.BOONS[b].d}. Health, Magicka and Stamina restored.`, 'g'); R.store(store, G.save); if (H.pending) setTimeout(() => maybeLevelUp(true), 400); }); }
 G.banner = (a, b) => UI.banner(a, b);
-function persist() { if (G.realm === 'world' && G.player && G.save.world) { G.save.world.x = G.player.x; G.save.world.z = G.player.z; G.save.world.yaw = G.player.yaw; if (G.vale) G.save.world.hour = G.vale.hour; } R.store(store, G.save); }
+function persist() { if (G.realm === 'world' && G.player && G.save.world) { const dp = G.deep && G.deep.inside ? G.deep.outSpot : null; /* inside Thornback Deep a reload resumes at its door */ G.save.world.x = dp ? dp.x : G.player.x; G.save.world.z = dp ? dp.z : G.player.z; G.save.world.yaw = dp ? dp.yaw : G.player.yaw; if (G.vale) G.save.world.hour = G.vale.hour; } R.store(store, G.save); }
 
 // ------------------------------------------------------------------ player actions
 const kindOf = () => KINDS[G.stats.kind] || KINDS.one;
@@ -256,6 +261,7 @@ function useAbility(id, canAct) {
   AB.start(cd, id); G.abHud && G.abHud.flash(id);
   if (A.melee) { startAttack(true, id); spark(P.x, 1.1, P.z, 0xffc070, 16); G.shake = Math.max(G.shake, .12); }
   else if (id === 'rally') { const r = AB.rally(P, S); UI.num({ x: P.x, y: 2.1, z: P.z }, '+' + Math.round(r.hp), 'heal'); spark(P.x, 1.2, P.z, 0x9effa0, 14); sfx('skill'); P.stDelay = 0; }
+  else if (id === 'warcry') { const A2 = AB.ABILITIES.warcry; G.cryT = A2.buff; for (const e of AB.cryTargets(P, G.enemies)) { if (e.state === 'leash') continue; if (e.elite || e.k === 'boss') { e.poise = Math.max(0, e.poise - 30); } else e.stagger(A2.stag); UI.num({ x: e.x, y: 2.2 + (e.y || 0), z: e.z }, 'Staggered!', 'crit'); } UI.num({ x: P.x, y: 2.3, z: P.z }, 'War Cry!', 'crit'); spark(P.x, 1.4, P.z, 0xffb050, 22); sfx('roar'); G.shake = Math.max(G.shake, .18); }   /* talents v1: War Cry (Blade tree) */
   return true;
 }
 G.useAbility = id => useAbility(id, true);
@@ -264,7 +270,7 @@ function resolveSwing() {
   const abm = AB.swingMods(a.ab);   // Cleave: wider arc, longer reach, more damage, hits every foe in the arc
   const reach = S.reach + (a.heavy ? .35 : 0) + (abm ? abm.reach : 0), arc = abm ? abm.arc : { spear: .5, dagger: .85, two: 1.3, staff: 1.15 }[S.kind] || 1.0; let hits = 0;
   for (const e of G.enemies) { if (!e.alive) continue; const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz) - e.r; if (d > reach) continue; if (Math.abs(angDiff(Math.atan2(dx, dz), P.yaw)) > arc * (a.heavy ? 1.15 : 1) && d > .6) continue;
-    const m = R.meleeDamage(S, a.heavy); let amt = m.amt * (a.winded ? .5 : 1) * (.9 + Math.random() * .2) * (abm ? abm.dmg : 1); if (e.state === 'stagger' && !a.heavy) amt *= 1.15; if (S.kind === 'dagger' && (e.state === 'idle' || e.state === 'dormant' || e.state === 'stagger')) amt *= 1.5;   // daggers: bonus on unaware / staggered foes
+    const m = R.meleeDamage(S, a.heavy); let amt = m.amt * (a.winded ? .5 : 1) * (.9 + Math.random() * .2) * (abm ? abm.dmg : 1) * AB.cryMul(G.cryT); if (e.state === 'stagger' && !a.heavy) amt *= 1.15; if (S.kind === 'dagger' && (e.state === 'idle' || e.state === 'dormant' || e.state === 'stagger')) amt *= 1.5;   // daggers: bonus on unaware / staggered foes
     const r = e.takeHit({ amt, kind: a.heavy ? 'heavy' : 'light', crit: m.crit, from: P, kb: (a.heavy ? 1.6 : .9) * S.stagger, poise: S.stagger }); if (!r) continue; hits++;
     UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : m.crit ? 'crit' : ''); UI.hitMarker(m.crit); sfx(r.blocked ? 'block' : m.crit ? 'crit' : 'hit', e);
     spark(e.x, (e.k === 'boss' ? 2.6 : 1.3) + e.y, e.z, r.blocked ? 0x9fd0ff : 0xffd0a0, a.heavy ? 14 : 8); if (!r.blocked && e.st.undead) chips(e.x, (e.k === 'boss' ? 2.2 : 1.2) + e.y, e.z, a.heavy || m.crit ? 7 : 4, e.y || 0);
@@ -381,7 +387,7 @@ G.telegraph = (e, t, kind) => { if (e.a.eyes) e.a.hit(e.k === 'wraith' || kind =
 G.foeSay = (e, txt) => UI.num({ x: e.x, y: 2.2 + (e.y || 0), z: e.z }, txt, 'blk');
 G.onBossWake = boss => { setBossDoor(G.W, true); UI.banner('Vaelor, the Hollow King', 'Last warden of Vael Ithren'); sfx('roar', boss); G.boss = boss; };
 G.onEnemyDeath = e => {
-  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead, e.st.foe)); if (G.mm) G.mm.onKill(e);
+  const H = G.save.hero; sfx('death', e); gainXp(e.st.xp); UI.msg(`${e.st.n} destroyed. +${e.st.xp} XP`); H.kills[e.k] = (H.kills[e.k] || 0) + 1; Deeds.tally(G.save, Deeds.killMetric(e.st.undead, e.st.foe)); if (G.mm) G.mm.onKill(e); if (G.deep) G.deep.onKill(e);
   if (e.home === 'camp' && G.realm === 'world' && !G.save.world.campCleared) { const w = G.save.world; w.campKills = (w.campKills || 0) + 1; if (!G.enemies.some(m => m !== e && m.alive && m.home === 'camp')) { w.campCleared = true; Deeds.tally(G.save, 'camp'); UI.banner('Hollow Ford Camp', 'The risen reavers are at rest'); if (AQ.stateOf(G.save, 'watch')?.s === 'active') UI.msg('Hollow Ford Watch: tell Tamsin the camp is clear.', 'b'); } persist(); }
   for (const m of R.questEvent(G.save, { type: 'kill', undead: e.st.undead })) { UI.msg(m, 'b'); if (/return/.test(m)) { sfx('quest'); UI.banner('The Bone Tithe', 'Return to Cinder-Scribe Varro'); } }
   { const items = []; if (e.st.undead && Math.random() < (e.k === 'minion' ? .15 : .45)) items.push(['bone_dust', 1]); for (const d of R.rollDrops(e.k)) items.push(d);
@@ -411,6 +417,7 @@ const vign = document.createElement('div'); vign.style.cssText = 'position:fixed
 function hurtFlash() { vign.style.transition = 'none'; vign.style.opacity = 1; requestAnimationFrame(() => { vign.style.transition = 'opacity .6s'; vign.style.opacity = G.player.hp / G.stats.hp < .3 ? .55 : 0; }); }
 function die() { const P = G.player; P.alive = false; P.hp = 0; P.state = 'dead'; P.actor.play('Death_A', { once: true, force: true }); sfx('death'); document.exitPointerLock && document.exitPointerLock(); setTimeout(() => UI.dead(respawn), 1600); }
 function respawn() { const P = G.player, S = G.stats;
+  if (G.deep && G.deep.inside) { G.deep.respawn(); P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0; return; }   /* Thornback Deep: rise at the last kindled brazier */
   if (G.realm === 'world' && G.vale) { const at = spiritHealer(P.x, P.z), d = at || (G.save.world.discovered.waystone ? DW.POIS.find(p => p.id === 'waystone') : DW.MOUTH); if (at) { P.x = at.x; P.z = at.z; } else { P.x = d.x; P.z = d.z + (d.id === 'mouth' ? -8 : 6); } P.y = G.vale.heightAt(P.x, P.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0; UI.msg('You rise again on the grass of Dawnmere.'); return; }
   let at = MAP.SPAWN; if (G.save.ruin.solved) at = { x: 19.5, z: 26.2 }; if (G.boss || G.inArena) at = { x: 19.5, z: 19 };
   P.x = wx(at.x); P.z = wx(at.z); P.vx = P.vz = 0; P.alive = true; P.hp = S.hp; P.mp = S.mp; P.st = S.st; P.state = 'move'; P.actor.play('Idle', { force: true }); vign.style.opacity = 0;
@@ -431,16 +438,16 @@ function stepSound() {
 // Ashwick schedules, weather, and the soundscape: one place so the loop stays readable.
 function updateAtmosphere(dt) {
   const P = G.player, V = G.vale, hour = V.hour;
-  const indoors = !!(G.paleHart && G.paleHart.inside);
+  const deepIn = !!(G.deep && G.deep.inside), indoors = !!(G.paleHart && G.paleHart.inside) || deepIn, WA = deepIn ? G.deep.anchor : P;   /* Thornback Deep: critters and weather stay at its door */
   updateSpawner(dt);
   if (G.mm) G.mm.update(dt);
   if (G.foeFx == null && G.vale) G.foeFx = createFoeFx({ scene, heightAt: G.vale.heightAt, compile: o => G.compileFor(o) }) || false;
   if (G.foeFx) G.foeFx.update(dt);
   if (G.foeLearn == null && G.vale) G.foeLearn = createFoeLearn(G, { persist }) || false;
   if (G.foeLearn) G.foeLearn.update(dt);
-  if (G.wild) G.wild.update({ dt, px: P.x, pz: P.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
+  if (G.wild) G.wild.update({ dt, px: WA.x, pz: WA.z, hour, night: V.night || 0, threats: G.enemies.filter(e => e.alive && e.aggro).slice(0, 6) });
   for (const F of G.cacheFx || []) { const d = Math.hypot(F.C.x - P.x, F.C.z - P.z); F.sp.material.opacity = IL.isOpened(G.save, F.C.id) ? 0 : d < 14 ? (.5 + Math.sin(G.t * 5) * .3) * (1 - d / 14) : 0; }
-  if (G.weather) G.weather.update({ dt, hour, px: P.x, py: P.y || 0, pz: P.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
+  if (G.weather) G.weather.update({ dt, hour, px: WA.x, py: P.y || 0, pz: WA.z, sunDir: V.sunDir, baseFog: V.fogBase || .003, night: V.night || 0, interior: indoors });
   if (G.weather) { V.rain = G.weather.rain; V.fogK = G.weather.fog; }
   for (const L of G.folkLife || []) {
     if (indoors) { L.a.root.visible = false; continue; }
@@ -455,13 +462,14 @@ function updateAtmosphere(dt) {
   const inn = DW.POIS.find(p => p.id === 'inn'), innD = Math.hypot(P.x - inn.x, P.z - inn.z);
   const water = Math.max(0, 1 - Math.min(DW.riverDist(P.x, P.z), Math.max(0, Math.hypot((P.x - DW.LAKE.x) / DW.LAKE.rx, (P.z - DW.LAKE.z) / DW.LAKE.rz) - 1) * 100) / 70);
   if (!G.music) G.music = createValeMusic({ audio: SFX.audio });
-  const tune = G.music.update({ dt, inVale: true, indoors, inn: innD < 12, combat: inCombat(), biome: DW.biomeAt(P.x, P.z), muted: G.muted });
+  const tune = G.music.update({ dt, inVale: true, indoors, inn: innD < 12, combat: inCombat(), biome: DW.biomeAt(WA.x, WA.z), muted: G.muted });
   if (G.scape) G.scape.music = !tune;
   if (G.scape) G.scape.update({ realm: 'world', dt, hour, water, rain: G.weather ? G.weather.rain : 0, wind: .3 + Math.min(.6, Math.max(0, ((P.y || 0) - 18) / 30)), combat: inCombat(), inn: innD < 12, muted: G.muted });
 }
 function interact(it) {
   if (G.paleHart && it && it.kind && String(it.kind).startsWith('hart-')) { G.paleHart.use(it); return; }
-  if (G.mm && it && String(it.kind).startsWith('mm-')) { inp.f = inp.r = 0; if (G.mm.use(it)) return; }   // Dawnmere 2 town folk + bounty boards
+  if (G.mm && it && String(it.kind).startsWith('mm-')) { inp.f = inp.r = 0; if (G.mm.use(it)) return; }
+  if (G.deep && it && String(it.kind).startsWith('deep-')) { inp.f = inp.r = 0; if (G.deep.use(it)) return; }   // Thornback Deep: door, lever, braziers, chest, exits   // Dawnmere 2 town folk + bounty boards
   const P = G.player, H = G.save.hero; P.actor.play(it.kind === 'chest' || it.kind === 'heart' ? 'PickUp' : 'Interact', { once: true, speed: 1.6, force: true }); P.state = 'busy'; P.t = 0; P.busyFor = .5; P.yaw = Math.atan2(it.x - P.x, it.z - P.z);
   if (it.kind === 'chest') { const c = G.W.chests[it.chest]; const open = () => { c.open = true; sfx('chest', c); const L = R.lootChest(G.save, it.chest); if (L) { sfx('coins', c); document.exitPointerLock && document.exitPointerLock(); UI.loot(c.locked ? 'Locked chest' : it.chest === 'throne' ? "The Hollow King's hoard" : 'Chest', L, () => { UI.msg(`Took ${L.gold} gold${L.items.length ? ' and ' + L.items.map(([i, q]) => R.ITEMS[i].n + (q > 1 ? ' ×' + q : '')).join(', ') : ''}.`); persist(); }); } };
     if (c.locked && !G.save.ruin.chests[it.chest]) { if (!R.countItem(H, 'lockpick')) { UI.msg('Locked. You have no lockpicks.'); return; } document.exitPointerLock && document.exitPointerLock();
@@ -608,7 +616,7 @@ function spawnVale(k, x, z, ring, extra = {}) {
 G.valeSpawns = () => [...VL.CAMPS.map(c => ({ ...c, type: 'camp' })), ...VL.GROTTOS.map(g => ({ ...g, g: g.guard, type: 'grotto' })), ...VL.PATROLS.map(p => ({ ...p, x: p.path[0][0], z: p.path[0][1], type: 'patrol' }))];
 function patrolPos(p, t) { const pts = p.path, segs = pts.map((a, i) => { const b = pts[(i + 1) % pts.length]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }), tot = segs.reduce((a, b) => a + b, 0); let d = (t * 1.3) % tot; for (let i = 0; i < pts.length; i++) { if (d <= segs[i]) { const a = pts[i], b = pts[(i + 1) % pts.length], k = d / segs[i]; return { x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k, next: b }; } d -= segs[i]; } return { x: pts[0][0], z: pts[0][1], next: pts[1] }; }
 function updateSpawner(dt) {
-  if (!G.vale || G.realm !== 'world') return; G.spawnT = (G.spawnT || 0) - dt; const P = G.player, now = performance.now() / 1000;
+  if (!G.vale || G.realm !== 'world' || (G.deep && G.deep.inside)) return; G.spawnT = (G.spawnT || 0) - dt; const P = G.player, now = performance.now() / 1000;
   G.spawnState = G.spawnState || {};
   for (const e of G.enemies) if (e.patrol && e.alive && !e.aggro) { const pp = patrolPos(e.patrol, now + e.patrolOff); e.patrolTo = [pp.x + e.offX, pp.z + e.offZ]; }
   if (G.spawnT > 0) return; G.spawnT = 1;
@@ -747,6 +755,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
     const hid = []; if (Vale.VALEFX && G.vale) G.vale.root.traverse(o => { if (!o.visible && (o.name === 'modelTrees' || o.name === 'undergrowth' || /^vale-(stars|moon|sun)$/.test(o.name))) { o.visible = true; hid.push(o); } });   // LOD-hidden trees/bushes link their programs now, not on first sight
     try { await G.compileFor(scene); } catch (er) { } for (const o of hid) o.visible = false; for (const e of tmp) { try { e.dispose(); } catch (er) { } } G.warming = false; }, 1500);
   if (DW.VALE2 && !G.mm) { try { const MMR = await import('./vale-mmo.js'); G.mm = MMR.createMMO({ G, scene, renderer, camera, UI, R, Deeds, persist, gainXp, endTalk, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), travelTo: id => useWaystone(id) }); } catch (e) { console.warn('Dawnmere 2', e); G.mm = null; } }
+  if (DEEP.ON && DW.VALE2 && G.mm && !G.deep) { try { const DR = await import('./ravine-deep.js'); G.deep = DR.createDeep({ G, scene, renderer, camera, cam, UI, R, Deeds, persist, gainXp, fill, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), spawnDrop: (e, items, gold) => spawnDrop(e, items, gold), sfx: (n, at) => sfx(n, at), inCombat }); } catch (e) { console.warn('Thornback Deep', e); G.deep = null; } }
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
 G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=' + (ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
@@ -777,7 +786,7 @@ function updatePlayer(dt) {
   else if (inp.light && canAct) startAttack(false);
   else if (inp.light && P.state === 'attack') P.queued = true;
   else if (inp.fire && canAct) { setSpell('firebolt'); castFire(); } else if (inp.heal && canAct) { setSpell('heal'); castHeal(); } else if (inp.spell && canAct) { if (G.spellId === 'heal') castHeal(); else castFire(); }
-  if (AB.ON) { AB.tick(G.abCd || (G.abCd = AB.createCooldowns()), dt); if (inp.ab) { useAbility(inp.ab, canAct); inp.ab = null; } }
+  if (AB.ON) { AB.setMods(TAL.abilityMods(G.save.hero)); if (G.cryT > 0) G.cryT -= dt; AB.tick(G.abCd || (G.abCd = AB.createCooldowns()), dt); if (inp.ab) { useAbility(inp.ab, canAct); inp.ab = null; } }
   if (inp.pot) drink('potion_hp'); if (inp.potMp) drink('potion_mp');
   if (inp.use && P.state === 'move') { const it = nearestInteract(); if (it) interact(it); }
   inp.dodge = inp.light = inp.fire = inp.heal = inp.spell = inp.pot = inp.potMp = inp.use = inp.swap = false; P.cdShot = Math.max(0, (P.cdShot || 0) - dt);
@@ -893,7 +902,7 @@ function updateHud(dt) {
     const found = DW.discoverPoi(P.x, P.z, G.save.world.discovered);
     for (const id of found) { G.save.world.discovered[id] = true; const p2 = DW.POIS.find(p => p.id === id); UI.banner(p2.n, 'Dawnmere Vale · discovered'); persist(); }
     const near = DW.POIS.filter(p => p.id !== 'inn' && Math.hypot(P.x - p.x, P.z - p.z) < 90).sort((a, b) => Math.hypot(P.x - a.x, P.z - a.z) - Math.hypot(P.x - b.x, P.z - b.z))[0];
-    UI.region(near && G.save.world.discovered[near.id] ? near.n : 'Dawnmere Vale');
+    UI.region(G.deep && G.deep.inside ? G.deep.region() : near && G.save.world.discovered[near.id] ? near.n : 'Dawnmere Vale');
     for (const p2 of DW.POIS) if (Deeds.LANDMARKS.includes(p2.id) && Math.hypot(P.x - p2.x, P.z - p2.z) <= p2.discover && Deeds.visit(G.save, p2.id)) persist();   // Ledger of Deeds: landmarks visited today / this week
   } else {
     const room = G.W && G.W.grid ? MAP.roomAt(G.W.grid, P.x, P.z) : null; UI.region(room && room.n ? room.n : '');
@@ -929,7 +938,7 @@ function loop() {
   if (G.mode === 'create') { const P = G.player; if (P.actor) { P.actor.update(dt); P.yaw += dt * .25; P.actor.root.rotation.y = P.yaw; } }
   else if (G.mode === 'play' && G.save.hero) { updatePlayer(gdt); updateEnemies(gdt); updateBolts(gdt); updateShots(gdt); if (G.worldNpcs) for (const a of G.worldNpcs) a.update(dt); if (G.realm === 'world' && G.ithren) G.ithren.tick(dt, G); if (!paused) { updateHud(dt); if (!G.modal && G.lvlPending && G.save.hero.pending) maybeLevelUp(false); } saveT += dt; if (saveT > 20) { saveT = 0; persist(); } }
   if (G.realm !== 'world' && G.W && G.W.grid) updateWorld(G.W, G.t, gdt || dt * .2, G.player || { x: 0, z: 0 }, camera);
-  if (G.vale && G.player) { G.vale.update(paused ? 0 : gdt || dt, G.player.x, G.player.z); updateAtmosphere(paused ? 0 : dt); if (G.paleHart) G.paleHart.tick(dt); }
+  if (G.vale && G.player) { const VA = G.deep && G.deep.inside ? G.deep.anchor : G.player; /* Thornback Deep: the vale keeps streaming round its door */ G.vale.update(paused ? 0 : gdt || dt, VA.x, VA.z); updateAtmosphere(paused ? 0 : dt); if (G.paleHart) G.paleHart.tick(dt); if (G.deep) G.deep.tick(paused ? 0 : dt); }
   else if (G.scape && G.player) { if (G.music) { G.music.stop(); G.scape.music = true; } G.scape.update({ realm: 'ruin', dt, combat: inCombat(), muted: G.muted }); }
   if (G.player) updateCamera(dt);
   UI.updateNums(dt, project);
@@ -947,6 +956,7 @@ function teardown() {
   for (const e of G.enemies) e.dispose(); G.enemies = []; if (G.player && G.player.actor) { scene.remove(G.player.actor.root); G.player.actor.dispose(); }
   for (const b of G.bolts) scene.remove(b.grp); for (const s of G.shots) scene.remove(s.o); G.shots = []; if (G.arsenal) G.arsenal.dispose(); if (iconRig) iconRig.rt.dispose(); for (const f of G.fx) { scene.remove(f.m); f.m.material.dispose(); }
   if (G.worldNpcs) { for (const a of G.worldNpcs) { scene.remove(a.root); a.dispose && a.dispose(); } G.worldNpcs = []; }
+  if (G.deep) { try { G.deep.dispose(); } catch (e) { } G.deep = null; }
   if (G.mm) { try { G.mm.dispose(); } catch (e) { } G.mm = null; }
   if (G.wild) { G.wild.dispose(); G.wild = null; } G.spawnState = {}; G.cacheFx = []; if (G.foeFx) { G.foeFx.dispose(); G.foeFx = null; } if (G.foeLearn) { G.foeLearn.dispose(); G.foeLearn = null; } if (G.vale) { G.vale.dispose(); G.vale = null; }
   if (G.W && G.W.root) disposeWorld(G.W, scene); disposeFolk(); disposeCritters(); for (const g of G.extra || []) g.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } });
@@ -958,5 +968,5 @@ on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
 // restored from the back/forward cache after teardown (teardown removes G.listeners, so this one is added directly): reload cleanly
 window.addEventListener('pageshow', e => { if (e.persisted && torn) location.reload(); });
 G.teardown = teardown;
-if (TEST) Object.assign(G, { MM, R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet, Life });
+if (TEST) Object.assign(G, { MM, R, MAP, UI, inp, cam, gainXp, interact, startAttack, castFire, castHeal, startDodge, maybeLevelUp, spawnEnemies, nearestInteract, persist, store, THREE, shoot, aimTarget, startAim, enterVale, Tut, Vale, DW, IthrenNet, Life, TAL, AB, DEEP, respawn, die });
 boot().catch(e => { console.error(e); UI.loading(1, 'Could not load the ruin: ' + (e && e.message || e)); });

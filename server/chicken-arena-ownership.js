@@ -5,7 +5,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const { randomBytes } = require('node:crypto');
 const { isValidClassicAddress, getBalanceChanges } = require('xrpl');
-const { CATALOG, ISSUER, CURRENCY, MEMO, checkPurchaseReceipt } = require('./chicken-arena-catalog');
+const { CATALOG, ISSUER, CURRENCY, MEMO, BLACK_SIGN_MINUTES, BLACK_LEDGER_WINDOW, checkPurchaseReceipt } = require('./chicken-arena-catalog');
 const Claims = require('./treasury-tx-claims');
 const {makeSkillOrders}=require('./chicken-arena-skill-orders');
 const {ROOST_FINISHES, ROOST_ACCESSORIES, roostCompanionName} = require('../client/js/chicken-arena-core.mjs');
@@ -109,14 +109,14 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
   // deadline is not permission to create a replacement payable order.
   function quote(buyer, sku, { sequence, validatedLedger, now = Date.now() }) {
     if (!isValidClassicAddress(buyer) || buyer === ISSUER || !Object.hasOwn(CATALOG,sku) ||
-        !positive32(sequence) || !positive32(validatedLedger) || !positive32(validatedLedger+20)) throw new Error('invalid_quote');
+        !positive32(sequence) || !positive32(validatedLedger) || !positive32(validatedLedger+BLACK_LEDGER_WINDOW)) throw new Error('invalid_quote');
     return transaction(() => {
       let row = db.prepare('SELECT * FROM roost_orders WHERE buyer=? AND tx_hash IS NULL AND expired_at IS NULL').get(buyer);
       const reused = !!row;
       if (!row) {
         const id = 'RC' + randomBytes(12).toString('hex').toUpperCase();
         db.prepare('INSERT INTO roost_orders(id,buyer,sku,account_sequence,first_ledger,last_ledger,created_at,display_until) VALUES(?,?,?,?,?,?,?,?)')
-          .run(id,buyer,sku,sequence,validatedLedger+1,validatedLedger+20,now,now+60000);
+          .run(id,buyer,sku,sequence,validatedLedger+1,validatedLedger+BLACK_LEDGER_WINDOW,now,now+BLACK_SIGN_MINUTES*60000);
         row = rowFor.get(buyer,id);
       }
       const current = validatedLedger < row.last_ledger && now <= row.display_until;
@@ -163,7 +163,7 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
     if(!row)return {status:'not_found'};
     if(row.tx_hash)return {status:'paid',bird:birdFor.get(buyer,id)};
     if(row.expired_at!==null)return {status:'expired'};
-    const history=await terminalHistory(request,row);
+    const history=await terminalHistory(request,row,{maxWindow:BLACK_LEDGER_WINDOW});
     if(history.status==='reconcile'){
       const outcome=await settle(buyer,id,history.hash,now);
       return outcome.status==='invalid_receipt'||outcome.status==='receipt_used' ? {status:'review'} : outcome;

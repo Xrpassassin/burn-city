@@ -55,10 +55,10 @@ function covers(range, lo, hi) {
 // Use one trusted history server for the entire query. A marker at the page
 // cap, a shrunk range, a missing validation flag or an ambiguous payment
 // never permits replacement of the order.
-async function terminalHistory(request,row,{destination=ISSUER,currency=CURRENCY,memo=MEMO}={}) {
+async function terminalHistory(request,row,{destination=ISSUER,currency=CURRENCY,memo=MEMO,maxWindow=20}={}) {
   const lo=row.first_ledger, hi=row.last_ledger;
   if (typeof request !== 'function' || !Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) ||
-      lo <= 0 || hi < lo || hi-lo>=20) return {status:'pending'};
+      lo <= 0 || hi < lo || hi-lo>=maxWindow) return {status:'pending'};
   const result = async args => (await request({...args,api_version:2}))?.result;
   try {
     const ready = async () => {

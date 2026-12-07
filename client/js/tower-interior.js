@@ -1203,6 +1203,7 @@ function textPanel(title, text, action, buttonLabel) {
 function btn(label, quiet) { const b = document.createElement('button'); b.textContent = label; Object.assign(b.style, { cursor: 'pointer', minHeight: '44px', padding: '10px 13px', border: '1px solid ' + (quiet ? '#4a3d33' : '#b0864e'), borderRadius: '9px', background: quiet ? '#100d12' : '#2a1d12', color: quiet ? '#bfae9c' : '#f2d8ae', fontWeight: '700', letterSpacing: '.08em', pointerEvents: 'auto' }); return b; }
 function toast(msg) {
   let el = root.querySelector('.burn-tower-toast'); if (!el) { el = document.createElement('div'); el.className = 'burn-tower-toast'; Object.assign(el.style, { position: 'absolute', left: '50%', top: 'max(84px,calc(env(safe-area-inset-top) + 84px))', transform: 'translateX(-50%)', background: '#0d0a0eed', border: '1px solid #6e5230', borderRadius: '10px', padding: '9px 14px', color: '#efdcbf', zIndex: 5, textAlign: 'center', maxWidth: '88vw', transition: 'opacity .3s' }); root.appendChild(el); }
+  const hb = hud && hud.isConnected ? hud.getBoundingClientRect() : null; el.style.top = hb && hb.right > innerWidth / 2 - 160 ? Math.round(hb.bottom + 8) + 'px' : 'max(84px,calc(env(safe-area-inset-top) + 84px))';   // phones: below the HUD card, never over EXIT
   el.textContent = msg; el.style.opacity = '1'; clearTimeout(msgTimer); msgTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
 }
 function showAegis() {

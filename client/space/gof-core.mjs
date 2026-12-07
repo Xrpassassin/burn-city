@@ -68,17 +68,17 @@ export function perks(align = 0) {
   return { trust: align >= 30, beacon: align >= 60, feared: align <= -30, ledger: align <= -60 };
 }
 // quote = { buy, sell } per unit at a station for a good (buy = what the player pays)
-export function quote(stationId, good, tSec, state = null) {
+export function quote(stationId, good, tSec, state = null, shock = 1) {
   const st = STATIONS[stationId], g = GOODS[good]; if (!st || !g) return null;
   const rep = repOf(state, st.faction), pk = perks(state?.saga?.align || 0);
-  const mid = g.base * (st.mod[good] ?? 100) / 100 * drift(stationId, good, tSec);
+  const mid = g.base * (st.mod[good] ?? 100) / 100 * drift(stationId, good, tSec) * shock;   // shock: raided convoys raise prices at their destination
   const repK = rep * .0008;   // ±8 % at ±100
   const buy = st.sells.includes(good) ? Math.max(2, Math.round(mid * 1.05 * (1 - repK))) : null;
   const sell = Math.max(1, Math.floor(mid * .95 * (1 + repK) * (pk.feared && st.faction === 'corsairs' ? 1.06 : 1)));
   return { buy, sell };
 }
-export function market(stationId, tSec, state = null) {
-  return Object.keys(GOODS).map(id => ({ id, name: GOODS[id].name, vol: GOODS[id].vol, ...quote(stationId, id, tSec, state), held: state?.cargo?.[id] || 0 }));
+export function market(stationId, tSec, state = null, shockFn = null) {
+  return Object.keys(GOODS).map(id => ({ id, name: GOODS[id].name, vol: GOODS[id].vol, ...quote(stationId, id, tSec, state, shockFn ? shockFn(stationId, id) : 1), held: state?.cargo?.[id] || 0, shock: shockFn ? shockFn(stationId, id) > 1 : false }));
 }
 
 // ---------- ships + equipment (hull ids are the frontier/Space War ids, so their models + combat classes apply)
@@ -124,6 +124,10 @@ export const FACTIONS = Object.freeze({
   corsairs: Object.freeze({ id: 'corsairs', name: 'Rust Corsairs', tag: 'CORSAIR', home: 'redline', kind: 'pirate', color: '#ff6a5a', blurb: 'Pirates of the Crimson Veil. Raids, smuggling and Redline\'s black market.' }),
   covenant: Object.freeze({ id: 'covenant', name: 'Ember Covenant', tag: 'EMBER', home: 'ashfall-rig', kind: 'burn-cult traders', color: '#c9f27a', blurb: 'Burn-cult free traders of the Ashfall Belt. Every deal feeds the flame.' }),
 });
+// rep is also kept with the two NPC races (races-core.mjs: non-joinable): start Vorr -15 (hostile), Lattice 0 (neutral)
+export const RACE_REP = Object.freeze({ vorr: -15, lattice: 0 });
+export const REP_KEYS = Object.freeze([...Object.keys(FACTIONS), ...Object.keys(RACE_REP)]);
+const PIRATE = new Set(['corsairs', 'raiders', 'syndicate']);
 export const RANKS = Object.freeze([[0, 'Initiate'], [25, 'Specialist'], [50, 'Lieutenant'], [75, 'Captain']]);
 export const JOIN_REP = 25;
 export const rankOf = rep => RANKS.reduce((a, [at, n]) => rep >= at ? n : a, RANKS[0][1]);
@@ -146,13 +150,16 @@ export function canDock(s, stationId) {
   if (rep < -40 && !(st.faction === 'corsairs' && perks(s?.saga?.align || 0).feared)) return { ok: false, reason: 'hostile', rep };
   return { ok: true };
 }
-const bumpRep = (s, f, d) => { s.rep = { ...s.rep, [f]: clamp(repOf(s, f) + d, -100, 100) }; };
+export const bumpRep = (s, f, d) => { s.rep = { ...s.rep, [f]: clamp(repOf(s, f) + d, -100, 100) }; };
 
 // ---------- mission board (4 per station per 30-min epoch, deterministic)
 export const MISSION_TYPES = Object.freeze({
   courier: Object.freeze({ name: 'Courier', base: 150 }), bounty: Object.freeze({ name: 'Bounty', base: 210 }),
   defend: Object.freeze({ name: 'Defend', base: 250 }), mining: Object.freeze({ name: 'Mining contract', base: 130 }),
+  escort: Object.freeze({ name: 'Convoy escort', base: 200 }), raid: Object.freeze({ name: 'Convoy raid', base: 240 }),
 });
+// SPACE_RACES=0 on the server (or setRacesOn(false)) keeps the board to the v1 contracts
+let racesOn = true; export const setRacesOn = v => { racesOn = !!v; };
 export const boardEpoch = tSec => Math.floor(tSec / 1800);
 export const FACTION_JOBS = Object.freeze({
   league: Object.freeze({ type: 'bounty', system: 'ashfall', units: 4, title: 'League patrol: down 4 corsairs in the Ashfall Belt' }),
@@ -174,6 +181,17 @@ export function board(stationId, epoch, member = null) {
     m.rep = { [st.faction]: 3 * d, ...(type === 'bounty' || type === 'defend' ? { corsairs: -2 * d } : {}), ...(st.faction === 'corsairs' ? { league: -d } : {}) };
     out.push(Object.freeze(m));
   });
+  // race + convoy work (races-core.mjs): League hunts the Vorr, the Covenant purges Lattice drones, Redline pays for League convoys
+  if (racesOn) {
+  const extra = st.faction === 'league' ? { type: 'bounty', foe: 'vorr', system: 'crimson', title: 'Vorr incursion: down 3 Vorr ships in the Crimson Veil', units: 3 }
+    : st.faction === 'covenant' ? { type: 'bounty', foe: 'lattice', system: 'ashfall', title: 'Purge 3 Lattice drones in the Ashfall Belt', units: 3 }
+    : { type: 'raid', target: 'league', title: 'Raid a Burn League convoy (loot or destroy it)', units: 1 };
+  const d5 = 1 + Math.floor(r() * 3), esc = st.faction !== 'corsairs';
+  out.push(Object.freeze({ id: `${stationId}:${epoch}:r`, giver: stationId, faction: st.faction, diff: d5, pay: MISSION_TYPES[extra.type].base * d5, ...extra,
+    rep: { [st.faction]: 3 * d5, ...(extra.foe ? { [extra.foe]: -2 * d5 } : {}), ...(extra.target ? { [extra.target]: -2 * d5 } : {}) } }));
+  if (esc) out.push(Object.freeze({ id: `${stationId}:${epoch}:e`, type: 'escort', giver: stationId, faction: st.faction, diff: 1, pay: MISSION_TYPES.escort.base, foe: 'corsairs', system: st.system === 'burn' ? 'ashfall' : st.system, units: 2,
+    title: `Escort the ${st.faction === 'league' ? 'League' : 'Covenant'} convoy: down 2 raiders on its route`, rep: { [st.faction]: 4 } }));
+  }
   const fj = FACTION_JOBS[st.faction];
   if (member === st.faction && fj) out.push(Object.freeze({ id: `${stationId}:${epoch}:f`, giver: stationId, faction: st.faction, diff: 3, pay: MISSION_TYPES[fj.type].base * 3 + 120,
     factionOnly: true, foe: 'corsairs', ...fj, rep: { [st.faction]: 8 } }));
@@ -194,8 +212,8 @@ export function missionPay(s, m) { return Math.round(m.pay * (perks(s?.saga?.ali
 export function dayKey(ms) { return Math.floor((ms / 1000 - DAY_OFFSET) / 86400); }
 export function defaultState() {
   return { v: GOF_VERSION, credits: 600, ship: 'cb1', ships: { cb1: 1 }, eq: { weapon: 1, shield: 1, engine: 1, cargo: 1 }, cargo: {}, basis: {},
-    system: 'burn', docked: null, dockedAt: 0, jumpedAt: 0, rep: { league: 0, corsairs: 0, covenant: 0 }, faction: null, joinedAt: 0, missions: [], done: 0,
-    day: { key: 0, earned: 0, missions: 0, ore: 0, kills: 0 }, cd: { mine: 0, kill: 0 }, saga: null };
+    system: 'burn', docked: null, dockedAt: 0, jumpedAt: 0, rep: { league: 0, corsairs: 0, covenant: 0, ...RACE_REP }, hostile: {}, raids: 0, faction: null, joinedAt: 0, missions: [], done: 0,
+    day: { key: 0, earned: 0, missions: 0, ore: 0, kills: 0, raids: 0 }, cd: { mine: 0, kill: 0 }, saga: null };
 }
 // Accepts any older or junk shape and returns a valid v1 state. v0 (pre-versioned) saves were { credits, cargo, ship }.
 export function migrate(raw) {
@@ -209,10 +227,11 @@ export function migrate(raw) {
   s.system = SYSTEMS[raw.system] ? raw.system : 'burn';
   s.docked = STATIONS[raw.docked] && STATIONS[raw.docked].system === s.system ? raw.docked : null;
   s.dockedAt = int(raw.dockedAt, 0, 9e15, 0); s.jumpedAt = int(raw.jumpedAt, 0, 9e15, 0);
-  s.rep = {}; for (const f of Object.keys(FACTIONS)) s.rep[f] = clamp(Number(raw.rep?.[f]) || 0, -100, 100);
+  s.rep = {}; for (const f of REP_KEYS) s.rep[f] = clamp(Number(raw.rep?.[f] ?? RACE_REP[f] ?? 0) || 0, -100, 100);
+  s.hostile = {}; for (const f of REP_KEYS) if (Number.isFinite(raw.hostile?.[f])) s.hostile[f] = raw.hostile[f];
   s.faction = FACTIONS[raw.faction] ? raw.faction : null; s.joinedAt = int(raw.joinedAt, 0, 9e15, 0);
   s.done = int(raw.done, 0, 1e7, 0);
-  s.day = { key: int(raw.day?.key, 0, 1e9, 0), earned: int(raw.day?.earned, 0, 1e9, 0), missions: int(raw.day?.missions, 0, 1e4, 0), ore: int(raw.day?.ore, 0, 1e6, 0), kills: int(raw.day?.kills, 0, 1e6, 0) };
+  s.day = { key: int(raw.day?.key, 0, 1e9, 0), earned: int(raw.day?.earned, 0, 1e9, 0), missions: int(raw.day?.missions, 0, 1e4, 0), ore: int(raw.day?.ore, 0, 1e6, 0), kills: int(raw.day?.kills, 0, 1e6, 0), raids: int(raw.day?.raids, 0, 1e4, 0) };
   s.cd = { mine: int(raw.cd?.mine, 0, 9e15, 0), kill: int(raw.cd?.kill, 0, 9e15, 0) };
   s.missions = (Array.isArray(raw.missions) ? raw.missions : []).filter(m => m && MISSION_TYPES[m.type] && typeof m.id === 'string').slice(0, CAPS.activeMissions)
     .map(m => ({ ...m, progress: int(m.progress, 0, 999, 0), acceptedAt: int(m.acceptedAt, 0, 9e15, 0) }));
@@ -222,14 +241,15 @@ export function migrate(raw) {
     const n = Math.min(int(raw.cargo?.[k], 0, 999, 0), Math.floor(Math.max(0, room) / GOODS[k].vol));
     if (n) { s.cargo[k] = n; room -= n * GOODS[k].vol; s.basis[k] = clamp(Number(raw.basis?.[k]) || 0, 0, 10000); }
   }
+  s.raid = raw.raid && typeof raw.raid.cv === 'string' && Number.isSafeInteger(raw.raid.cycle) ? { cv: raw.raid.cv.slice(0, 20), cycle: raw.raid.cycle, at: int(raw.raid.at, 0, 9e15, 0) } : null;
   s.saga = raw.saga && typeof raw.saga === 'object' ? raw.saga : null;   // saga-core.cleanSaga validates it
   return s;
 }
 
 // ---------- actions (all pure: (state, args, nowMs) → { ok, state, ... } | { ok:false, reason }). The server applies them.
 const fail = reason => ({ ok: false, reason });
-function rollDay(s, now) { const k = dayKey(now); if (s.day.key !== k) s.day = { key: k, earned: 0, missions: 0, ore: 0, kills: 0 }; return s; }
-const copy = s => ({ ...s, cargo: { ...s.cargo }, basis: { ...s.basis }, rep: { ...s.rep }, day: { ...s.day }, cd: { ...s.cd }, eq: { ...s.eq }, ships: { ...s.ships }, missions: s.missions.map(m => ({ ...m })) });
+function rollDay(s, now) { const k = dayKey(now); if (s.day.key !== k) s.day = { key: k, earned: 0, missions: 0, ore: 0, kills: 0, raids: 0 }; return s; }
+const copy = s => ({ ...s, cargo: { ...s.cargo }, basis: { ...s.basis }, rep: { ...s.rep }, hostile: { ...(s.hostile || {}) }, day: { ...s.day }, cd: { ...s.cd }, eq: { ...s.eq }, ships: { ...s.ships }, missions: s.missions.map(m => ({ ...m })) });
 // credits that count toward the daily earn cap; returns what was actually granted
 function earn(s, amount) {
   const room = Math.max(0, CAPS.earnedPerDay - s.day.earned), got = Math.max(0, Math.min(Math.round(amount), room, CAPS.credits - s.credits));
@@ -253,12 +273,12 @@ export function dock(state, stationId, now) {
 }
 export function undock(state) { const s = copy(state); s.docked = null; return { ok: true, state: s }; }
 
-export function trade(state, good, side, qty, now) {
+export function trade(state, good, side, qty, now, shockFn = null) {
   const s = rollDay(copy(state), now), g = GOODS[good];
   if (!s.docked) return fail('not_docked');
   if (!g || !(side === 'buy' || side === 'sell')) return fail('bad_good');
   if (!Number.isSafeInteger(qty) || qty < 1 || qty > 99) return fail('bad_qty');
-  const q = quote(s.docked, good, now / 1000, s);
+  const q = quote(s.docked, good, now / 1000, s, shockFn ? shockFn(s.docked, good) : 1);
   if (side === 'buy') {
     if (!q.buy) return fail('not_sold_here');
     if (cargoFree(s) < g.vol * qty) return fail('hold_full');
@@ -329,14 +349,20 @@ export function kill(state, faction, now) {
   if (now - s.cd.kill < CAPS.killGapMs) return fail('cooldown');
   if (s.day.kills >= CAPS.killsPerDay) return fail('daily_cap');
   s.cd.kill = now; s.day.kills++;
-  for (const m of s.missions) if ((m.type === 'bounty' || m.type === 'defend') && m.system === s.system && m.progress < m.units) m.progress++;
-  bumpRep(s, 'corsairs', -1);
-  return { ok: true, state: s, faction: String(faction || 'corsairs').slice(0, 16) };
+  const f = String(faction || 'corsairs');
+  const matches = m => (m.foe || 'corsairs') === 'corsairs' ? PIRATE.has(f) : m.foe === f;
+  for (const m of s.missions) if ((m.type === 'bounty' || m.type === 'defend' || m.type === 'escort') && m.system === s.system && m.progress < m.units && matches(m)) m.progress++;
+  if (f === 'vorr') { bumpRep(s, 'vorr', -3); bumpRep(s, 'lattice', 1); bumpRep(s, 'league', 1); }
+  else if (f === 'lattice') { bumpRep(s, 'lattice', -3); bumpRep(s, 'vorr', 1); bumpRep(s, 'covenant', 1); }
+  else if (f === 'traders') { /* an unarmed convoy freighter: the raid op (races-core raidFinish) applies the rep */ }
+  else if (FACTIONS[f] && f !== 'corsairs') { bumpRep(s, f, -3); }
+  else bumpRep(s, 'corsairs', -1);
+  return { ok: true, state: s, faction: f.slice(0, 16) };
 }
 export function missionReady(s, m, now) {
   if (m.type === 'courier') return s.docked === m.to && now - m.acceptedAt >= CAPS.courierMinMs;
   if (m.type === 'mining') return s.docked === m.giver && (s.cargo.ore || 0) >= m.units;
-  return m.progress >= m.units;
+  return m.progress >= m.units;   // bounty / defend / escort / raid
 }
 export function complete(state, missionId, now) {
   const s = rollDay(copy(state), now), m = s.missions.find(x => x.id === missionId);
@@ -362,13 +388,13 @@ export function joinFaction(state, f, now) {
 export function leaveFaction(state) { if (!state.faction) return fail('none'); const s = copy(state); bumpRep(s, s.faction, -20); s.faction = null; return { ok: true, state: s }; }
 
 // public view for the client (no cooldown internals)
-export function view(s, now) {
+export function view(s, now, shockFn = null) {
   const t = now / 1000;
   return { v: s.v, credits: s.credits, ship: s.ship, ships: Object.keys(s.ships), eq: { ...s.eq }, stats: shipStats(s), cargo: { ...s.cargo }, used: cargoUsed(s),
     system: s.system, docked: s.docked, rep: { ...s.rep }, faction: s.faction, tag: tagFor(s),
     factions: Object.values(FACTIONS).map(F => ({ ...F, rep: repOf(s, F.id), rank: rankOf(repOf(s, F.id)), member: s.faction === F.id, join: joinOpen(s, F.id) })), missions: s.missions.map(m => ({ ...m, ready: missionReady(s, m, now) })), done: s.done,
     day: { ...s.day, caps: { earned: CAPS.earnedPerDay, missions: CAPS.missionsPerDay, ore: CAPS.orePerDay } },
-    market: s.docked ? market(s.docked, t, s) : null, board: s.docked ? board(s.docked, boardEpoch(t), s.faction).map(m => ({ ...m, open: missionOpen(s, m), taken: s.missions.some(x => x.id === m.id), pay: missionPay(s, m) })) : null,
+    market: s.docked ? market(s.docked, t, s, shockFn) : null, hostile: Object.fromEntries(Object.entries(s.hostile || {}).filter(([, v]) => v > now)), board: s.docked ? board(s.docked, boardEpoch(t), s.faction).map(m => ({ ...m, open: missionOpen(s, m), taken: s.missions.some(x => x.id === m.id), pay: missionPay(s, m) })) : null,
     shipyard: s.docked && STATIONS[s.docked].shipyard ? Object.values(SHIPS).map(x => ({ id: x.id, name: x.name, price: shipPrice(x.id, s, s.docked), owned: !!s.ships[x.id], cargo: x.cargo, hull: x.hull, cls: x.cls })) : null,
     upgrades: s.docked ? SLOTS.map(k => ({ slot: k, name: EQUIP[k].name, level: s.eq[k], price: upgradePrice(k, s, s.docked) })) : null };
 }

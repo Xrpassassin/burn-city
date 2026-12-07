@@ -5,16 +5,24 @@ import { registerHooks } from 'node:module';
 registerHooks({ resolve(s, c, n) { if (s === 'three') return { url: new URL('../vendor/three/build/three.module.min.js', import.meta.url).href, shortCircuit: true }; return n(s, c); } });
 const SM = await import('./space-ship-models.mjs');
 const W = await import('./space-combat-core.mjs');
+const RM = await import('./race-models.mjs');
 const DIR = new URL('../assets/space/ships/', import.meta.url);
 
 // 1) mapping: every class, every combat hull except cb1 (CB1 GLB), every enemy type has a model in the pack
 for (const c of Object.keys(W.CLASSES)) assert.ok(SM.MODEL_IDS.includes(SM.ALLY_MODEL[c]), 'ally class ' + c);
 for (const h of Object.keys(W.HULL_CLASS)) if (h !== 'cb1') assert.ok(SM.MODEL_IDS.includes(SM.HULL_MODEL[h]), 'hull ' + h);
-for (const t of Object.keys(W.ENEMIES)) assert.ok(SM.MODEL_IDS.includes(SM.ENEMY_MODEL[t]), 'enemy ' + t);
+// enemy types: a pack hull, or a race/convoy registry entry (race-models.mjs) whose own GLB exists or that reuses a pack hull,
+// always with a pack-hull fallback for loading / errors / ?racemodels=0
+const REG = new Set(Object.keys(RM.RACE_MODELS));
+for (const t of Object.keys(W.ENEMIES)) {
+  const id = SM.ENEMY_MODEL[t];
+  if (REG.has(id)) { const m = RM.RACE_MODELS[id]; assert.ok(SM.MODEL_IDS.includes(m.fallback), 'registry fallback ' + id); assert.ok(m.file || SM.MODEL_IDS.includes(m.ship), 'registry model ' + id); if (m.file) readFileSync(new URL(m.file, RM.RACE_DIR)); if (m.lo) readFileSync(new URL(m.lo, RM.RACE_DIR)); }
+  else assert.ok(SM.MODEL_IDS.includes(id), 'enemy ' + t);
+}
 // each class reads differently: distinct models per ally class, per enemy type, and enemies never reuse a player hull model
 assert.equal(new Set(Object.values(SM.ALLY_MODEL)).size, Object.keys(W.CLASSES).length);
 assert.equal(new Set(Object.values(SM.ENEMY_MODEL)).size, Object.keys(W.ENEMIES).length);
-for (const id of Object.values(SM.ENEMY_MODEL)) assert.ok(!Object.values(SM.HULL_MODEL).includes(id), 'pirate reuses a player hull: ' + id);
+for (const id of Object.values(SM.ENEMY_MODEL).filter(id => !REG.has(id))) assert.ok(!Object.values(SM.HULL_MODEL).includes(id), 'pirate reuses a player hull: ' + id);
 assert.equal(SM.SHIP_MODELS_ON, true, 'on by default');
 
 // 2) kill switch: ?shipmodels=0
@@ -89,5 +97,5 @@ for (const s of [credits, sources]) {
 }
 // 6) runtime hooks: kill switch + compile-before-swap + one InstancedMesh per model type
 const rt = readFileSync(new URL('space-combat.mjs', import.meta.url), 'utf8');
-assert.match(rt, /if \(SHIP_MODELS_ON\) loadShipModels/); assert.match(rt, /p = R\.compileAsync\(mg, C, S\)/); assert.match(rt, /pendingShips && C\.layers\.isEnabled\(layer\)/); assert.match(rt, /new THREE\.InstancedMesh\(m\.geometry, m\.material, n\)/);
+assert.match(rt, /if \(SHIP_MODELS_ON\) (Promise\.all\(\[)?loadShipModels/); assert.match(rt, /p = R\.compileAsync\(mg, C, S\)/); assert.match(rt, /pendingShips && C\.layers\.isEnabled\(layer\)/); assert.match(rt, /new THREE\.InstancedMesh\(m\.geometry, m\.material, n\)/);
 console.log('Ship models:', JSON.stringify(report));

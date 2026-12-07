@@ -555,10 +555,10 @@ function init() {
       return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
     if (fs.stage === 'space') {
       if (frontier?.docked || frontier?.drilling) return null;
-      const g = gof?.prompt(fs.space); if (g) return g;
-      if (gof?.away || gof?.busy) return null;
+      const g = gof?.prompt(fs.space); if (g && !g.weak) return g;   // weak = a passing convoy at home: dock/land prompts win
+      if (gof?.away || gof?.busy) return g || null;
       const p = nearestPrompt(fs.space, Date.now() / 1000);
-      return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
+      return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : g || null;
     }
     if ((fs.stage === 'docked' || fs.stage === 'bst-docked') && roam.active) return { id: 'undock', action: 'undock', label: 'Undock · fly free' };
     return null;
@@ -815,6 +815,7 @@ function init() {
       fs.space = spaceState(from, Math.atan2(v.x, -v.z), b.marker || b.kind === 'belt' ? -.3 : 0, 0);
       return true;
     },
+    look(yaw, pitch = 0) { if (fs?.stage !== 'space' || !fs.space) return false; fs.space = spaceState(fs.space, yaw, pitch, 0); return true; },   // test: aim the camera (sky seam checks)
     prompt: () => wantedPrompt(),
     act() { const p = wantedPrompt(); if (p) spaceAction(p); return p; },
     state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed), yaw: +fs.space.yaw.toFixed(3), pitch: +fs.space.pitch.toFixed(3) } : null,

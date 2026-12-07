@@ -25,6 +25,13 @@ function cloneVisual(source){
   try{return clone(source);}finally{for(const [node,data] of records)node.userData=data;}
 }
 
+export function claimChickenView(view){
+  if(active)return false;
+  active=view;
+  return true;
+}
+export function releaseChickenView(view){if(active===view)active=null;}
+
 function buildScene(asset, avatar, bird, stage) {
   const scene=new THREE.Scene(),root=new THREE.Group();
   const camera=new THREE.PerspectiveCamera(57,1,.08,250);
@@ -60,9 +67,9 @@ function buildScene(asset, avatar, bird, stage) {
     root.removeFromParent();
   }};
 }
-export function buildRaceFigures(root,asset,bird={}){
+export function buildRaceFigures(root,asset,bird={},count=COLORS.length){
   const resources=new Set(),own=x=>(resources.add(x),x);
-  const figures=COLORS.map((color,i)=>{
+  const figures=COLORS.slice(0,count).map((color,i)=>{
     const position=new THREE.Group(), figure=clone(asset.scene), mixer=new THREE.AnimationMixer(figure), featherMats=[];
     figure.scale.setScalar(.13);
     figure.traverse(mesh=>{

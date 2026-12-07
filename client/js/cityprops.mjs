@@ -4,6 +4,7 @@
 // Phone-first: every prop is an InstancedMesh (one draw call per material, untextured materials are baked into
 // one vertex-colour material), small textures, distance culling, fewer birds on phones. Disable with ?props=0.
 import * as THREE from 'three';
+import { placeYardEntrance } from './roost-yard.mjs';
 import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -140,6 +141,17 @@ async function init() {
       P.chickenWaterfront=chickenWaterfront;
       if(chickenWaterfront){
         window.__interactors.push(chickenWaterfront.interact);
+        const entrance=placeYardEntrance(grp,chickenWaterfront.gate,chickenWaterfront.place,
+          (x,z)=>c.groundAt(x,z,99),e.inLake,c.colliders,()=>partyBarge.openTrainingYard(true));
+        if(entrance){
+          P.trainingYard=entrance;
+          window.__interactors.push(entrance.interact);
+          (window.__mmHooks ||= []).push((ctx,scale,width)=>{
+            const clamp=v=>Math.max(-width/2+7,Math.min(width/2-7,v));
+            ctx.save();ctx.translate(clamp(entrance.point.x*scale),clamp(entrance.point.z*scale));
+            ctx.fillStyle='#ffc381';ctx.fillRect(-2,-2,4,4);ctx.restore();
+          });
+        }
         (window.__mmHooks ||= []).push((ctx,scale,width)=>{
           const clamp=v=>Math.max(-width/2+7,Math.min(width/2-7,v));
           ctx.save();ctx.translate(clamp(chickenWaterfront.gate.x*scale),clamp(chickenWaterfront.gate.z*scale));

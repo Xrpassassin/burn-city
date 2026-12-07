@@ -86,6 +86,13 @@ function createHolders({env,dir,catalog,query=rpc,logger=console,history=true}){
  const file=(name,archive=false)=>path.join(dir,'private','holders',...(archive?['history']:[]),name+'.json');
  function read(params){
   const market=params.get('market'),rawPage=params.get('page')??'0',q=params.get('q')??'',view=params.get('view')??'all';
+  if(view==='coverage'){
+   if(!active())return [503,{error:'holder_snapshot_unavailable'}];
+   return [200,{markets:order.map(market=>{
+    const s=snapshots.get(market);
+    return {market,holders:s?.rows.length??null,ledger:s?.ledger??null,as_of:s?.as_of??null};
+   })}];
+  }
   if(view==='wallet'){
    const address=params.get('address');
    if(typeof address!=='string'||!isValidClassicAddress(address))return [400,{error:'invalid_holder_query'}];

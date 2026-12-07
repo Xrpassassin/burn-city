@@ -23,5 +23,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:security-hardening
+      - run: node server/xrplto.test.js
 
       - run: node --test test/wallet-city-trails.test.cjs test/wallet-city-chicken.test.cjs test/wallet-city-firekeeper.test.cjs test/wallet-city-top.test.cjs test/wallet-city-eco-ranks.test.cjs test/market-hologram.test.cjs

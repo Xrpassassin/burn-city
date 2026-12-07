@@ -1,0 +1,40 @@
+/* Keep the city renderer, but hide unrelated HUD and touch controls while racing. */
+body.chicken-run-open > :not(.chicken-run):not(.chicken-run-world) {display:none!important;visibility:hidden!important}
+dialog.chicken-run {
+  position:fixed;inset:0;margin:0;max-width:none;max-height:none;
+  width:100%;height:100%;height:100dvh;box-sizing:border-box;
+  border:0;background:transparent;color:#fff0d8;overflow:auto;
+  padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right))
+    max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+  font:600 14px/1.35 system-ui,sans-serif;outline:0;
+}
+.chicken-run[open] {display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.chicken-run::backdrop {background:none}
+.chicken-run [hidden] {display:none!important}
+.chicken-run header {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;width:100%}
+.chicken-run h2 {margin:0;font:800 clamp(27px,6vw,43px)/1 system-ui,sans-serif;letter-spacing:-.04em}
+.chicken-run h2,.chicken-run header small {text-shadow:0 2px 3px #161210,0 0 8px #292521}
+.chicken-run small {display:block;font-size:11px;letter-spacing:.1em;color:#ffe6b7}
+.chicken-run button {
+  min-height:42px;padding:6px 11px;border:1px solid #b48c65;background:#291e19;
+  color:#fff3d7;font:750 13px system-ui;border-radius:9px;touch-action:manipulation;cursor:pointer
+}
+.chicken-run button:is(:hover,:focus-visible) {background:#4b3120;outline:2px solid #ffd180;outline-offset:2px}
+.chicken-run .cr-hud,.chicken-run .cr-setup,.chicken-run .cr-log:not(:empty) {
+  padding:8px 12px;border-radius:9px;background:#201810eb;border:1px solid #c38f5e7a
+}
+.chicken-run p {margin:0 0 5px}
+.chicken-run .cr-hud p:first-child {font-size:16px;color:#ffcc8c}
+.chicken-run .cr-hud meter {width:90px;vertical-align:middle}
+.chicken-run .cr-hud ol {margin:7px 0 0;padding-left:22px;color:#ffe7b9}
+.chicken-run .cr-setup {margin-top:auto;margin-bottom:10px;max-width:min(390px,100%);display:grid;gap:8px}
+.chicken-run .cr-setup button {justify-self:start}
+.chicken-run .cr-log {margin-top:auto;margin-bottom:0;min-height:0}
+.chicken-run .cr-log:empty {display:none}
+.chicken-run .cr-bottom,.chicken-run .cr-control {display:flex;gap:6px;flex-wrap:wrap}
+.chicken-run .cr-bottom:not([hidden]){align-items:flex-end}
+.chicken-run .cr-control button:last-child {background:#78482b}
+.roost-run-lane[data-terrain=swimming] {background:linear-gradient(#16333e 35%,#124d63 70%,#237788)}
+.roost-run-lane[data-terrain=swimming] .roost-run-crate {background:#61d7dc;height:14px;border-radius:50%;bottom:7px}
+.roost-run-lane[data-terrain=flying] {background:linear-gradient(#294968,#202538)}
+.roost-run-lane[data-terrain=flying] .roost-run-crate {bottom:58px;height:24px;border-radius:50%;background:transparent;border:2px solid #ffc477}

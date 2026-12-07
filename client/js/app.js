@@ -21,6 +21,7 @@ import {NFT_PLAYER_AVATARS_ENABLED} from './experience-avatar-policy.mjs';
 import {MOTION,speedFor,turnToward,JETPACK,jetHorizontal,jetVertical} from './player-motion.mjs';   // shared walk/run/jump physics (also used by Homefront)
 import './skate.js';
 import './citylife.js';
+import {chickenRunActive,renderChickenRun} from './chicken-run.mjs';
 import './cityprops.mjs';   // CC BY street props: sliding shop doors, vending/arcade machines, pigeons, ducks, moored boat, see city-credits.html
 import './citizens.mjs';   // CC BY 3D people for the sidewalk crowd (far VAT instancing + near rigged LOD), see city-credits.html
 import './citybuildings2.mjs';   // CC BY sci-fi street buildings around the BURN, IMM, XRPyro, IMG, DRGN and RACC towers (lazy, ?buildings2=0), see city-credits.html
@@ -2029,6 +2030,9 @@ const privateCityLayer=createPrivateCityLayer({pass:comp.passes[0],mainScene:S,m
  clearInput:()=>{for(const k of Object.keys(keys))keys[k]=0;}});
 window.__city.privateLayer=privateCityLayer;
 function frame(){requestAnimationFrame(frame);
+ if(!privateCityLayer.active&&chickenRunActive()){
+   if(renderChickenRun(R,Math.min(.12,clk.getDelta())))return;
+ }
  if(privateCityLayer.active){
    const elapsed=Math.min(.05,clk.getDelta());
    if(privateCityLayer.tick(elapsed,clk.elapsedTime)){R.info.reset();comp.render();return;}

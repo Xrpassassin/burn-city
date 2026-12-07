@@ -7,13 +7,13 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   const panel=dialog.querySelector('[data-roost-training]');
   panel.hidden=false;
   panel.innerHTML=`<summary>Chicken training yard · Free</summary>
-    <p>Jump crates with Space, ↑, or the Jump button. Clean jumps earn skill XP for your local practice bird.</p>
+    <p>Run over crates, time quick strokes through current gates, and start flaps early to reach air hoops. Use Space, ↑, or the action button.</p>
     <label>Course <select data-course></select></label>
     <p data-skill-ranks></p>
     <div class="roost-run-actions"><button type="button" data-start-run>Start run</button><button type="button" data-jump-run disabled>Jump</button></div>
     <div class="roost-run-lane" aria-hidden="true"><div class="roost-run-ground"></div><span data-run-bird>🐔</span></div>
-    <p role="status" data-run-result>Three courses. No wallet required.</p>
-    <p>Training changes local practice only. No ranked matches or token rewards are enabled.</p>
+    <p role="status" data-run-result>No wallet required. Running, swimming, and flying carry over to Chicken Run.</p>
+    <p>Training is saved in this browser. No ranked results or token rewards.</p>
     <button type="button" data-kyc3-feed>Try KYC3-themed grain</button>
     <p role="status" data-kyc3-note>Free sample for the holding row. No token use or skill boost.</p>`;
   const course=panel.querySelector('[data-course]'), start=panel.querySelector('[data-start-run]');
@@ -29,7 +29,19 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   for(const [id,t] of rows)course.add(new Option(`${t.name} · ${t.skill}`,id));
   let xp=load(), run=null, crates=[], frame=null, prev=0, locked=false;
   const ranks=()=>{stats.textContent=rows.map(([k,t])=>`${t.skill} Lv ${trainingLevel(xp,k)}/3 (${xp[k]} XP)`).join(' · ');};
-  ranks();
+  const instructions={
+    swimming:['Stroke','Stroke just before each current gate.'],
+    flying:['Flap','Flap early to rise through each hoop.'],
+    default:['Jump','Jump as each crate approaches.']
+  };
+  function showCourse(){
+    const [label]=instructions[course.value]||instructions.default;
+    lane.dataset.terrain=course.value;
+    jump.textContent=label;
+    if(!run)result.textContent=(instructions[course.value]||instructions.default)[1];
+  }
+  course.addEventListener('change',showCourse);
+  ranks();showCourse();
   const stop=()=>{
     if(frame!==null)cancelAnimationFrame(frame);
     frame=null;run=null;jump.disabled=true;course.disabled=start.disabled=locked;
@@ -38,7 +50,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
   };
   function draw(){
     const heights=TRACKS[run.id].beats;
-    bird.style.bottom=`${11+jumpHeight(run)*43}px`;
+    bird.style.bottom=`${11+jumpHeight(run)*(run.id==='swimming'?14:run.id==='flying'?66:43)}px`;
     for(let j=0;j<crates.length;j++){
       const x=23+(heights[j]-run.time)*52;
       const crate=crates[j];crate.style.left=`${x}%`;crate.hidden=x< -5||x>103;
@@ -63,7 +75,7 @@ export function mountRoostTraining(dialog, onAdvance, onSampleFeed) {
       crate.className='roost-run-crate';lane.append(crate);return crate;
     });
     start.disabled=course.disabled=true;jump.disabled=false;jump.focus();
-    result.textContent='Run in progress. Jump as each crate approaches.';
+    result.textContent=(instructions[run.id]||instructions.default)[1];
     draw();prev=performance.now();frame=requestAnimationFrame(update);
   });
   jump.addEventListener('click',hop);

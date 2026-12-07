@@ -6,6 +6,9 @@ on:
       - 'client/blacktide/**'
       - 'client/js/pirate-party-barge*.mjs'
       - 'client/js/chicken-arena*.mjs'
+      - 'client/js/chicken-run*.mjs'
+      - 'client/js/roost-training*.mjs'
+      - 'client/chicken-run.css'
       - 'client/assets/chicken-arena/**'
       - 'client/chicken-arena.css'
       - 'server/chicken-arena-*.js'
@@ -24,6 +27,9 @@ on:
       - 'client/blacktide/**'
       - 'client/js/pirate-party-barge*.mjs'
       - 'client/js/chicken-arena*.mjs'
+      - 'client/js/chicken-run*.mjs'
+      - 'client/js/roost-training*.mjs'
+      - 'client/chicken-run.css'
       - 'client/assets/chicken-arena/**'
       - 'client/chicken-arena.css'
       - 'server/chicken-arena-*.js'
@@ -44,6 +50,6 @@ jobs:
           node-version: 22
       - run: npm run test:blacktide
       - run: node client/js/pirate-party-barge-layout.test.mjs
-      - run: node --test client/js/chicken-arena-core.test.mjs server/chicken-arena-settlement.test.js
+      - run: node --test client/js/chicken-arena-core.test.mjs client/js/chicken-run-core.test.mjs server/chicken-arena-settlement.test.js
       - run: npm ci --ignore-scripts
       - run: node --test server/roost-feed.test.js

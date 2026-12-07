@@ -109,3 +109,23 @@ nearby (E or the mobile action prompt). It's a short cartoon tumble and
 cluck. The chicken lands at its original footprint and keeps following;
 no damage, stats, score, ownership, or payment is involved. Reduced-motion
 settings replace the tumble with a small hop.
+
+## Training yard preview
+
+Open **Chicken training yard** with `?roostpreview=1`. Three free obstacle
+courses improve Speed (Deck Dash), Agility (Crate Slalom), or Stamina (Long
+Haul). Press Space / Up or tap **Jump**. Clean obstacles earn XP after a
+finished run. Levels cap at three and affect only the browser's practice bird.
+The KYC3-themed grain button is a free cosmetic feed sample; it never reads
+or spends a wallet balance or changes XP. This is not ranked or backed by
+server-owned progression. A ranked release needs authoritative server XP,
+fair matchmaking, and no purchasable combat advantages.
+
+The preview character sliders layer alignment tint, kind or stern brows,
+and scary or soft crest styling over feathers and accessories. The
+intensity control is freely adjustable in preview. A future fixed-price
+KYC3 cosmetic unlock can set a maximum intensity; it must never be read
+by training, matchmaking, or the fight simulation. The treasury trust
+line and KYC3 issuer/destination and burn policy are not configured by
+this update. House bots fill the local exhibition opponent slot; no
+ranked queue, owned cosmetics, or ranked payouts are enabled.

@@ -79,7 +79,7 @@ export function runExhibition(chickens, random = Math.random) {
     const lead = chickens[attacker], other = chickens[defender];
     const pressure = random() < .33;
     const stumble = pressure && lead.mutation.id === 'double' && random() < .25;
-    const evade = !stumble && random() < Math.min(.52, .06 + other.stats.speed * .024 +
+    const evade = !stumble && random() < Math.min(.52, .06 + other.stats.speed * .024 + (other.practiceEvasion || 0) +
       (other.mutation.id === 'ghost' && energy[defender] > full[defender] / 2 ? .14 : 0));
     const bonus = pressure ? (lead.mutation.id === 'copper' ? 3 : lead.mutation.id === 'double' ? 2 : 0) : 0;
     if (stumble) energy[attacker] = Math.max(0, energy[attacker] - 2);
@@ -153,4 +153,14 @@ export function roostPuntPose(seconds, reduceMotion=false) {
   const hop=4*t*(1-t);
   return {rise:hop*(reduceMotion ? .18 : 1.05), slide:reduceMotion?0:hop*.48,
     pitch:reduceMotion?0:-Math.PI*2*t, done:t>=1};
+}
+
+export function roostLook(input) {
+  const read=(key,min,max,fallback)=>{
+    const n=input?.[key];
+    return typeof n==='number'&&Number.isFinite(n)?Math.max(min,Math.min(n,max)):fallback;
+  };
+  const intensity=read('intensity',0,100,60);
+  return {intensity, alignment:read('alignment',-100,100,0), temperament:read('temperament',-100,100,0),
+    fear:read('fear',-100,100,0)};
 }

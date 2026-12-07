@@ -32,3 +32,20 @@ starting point for the links. The card preserves a separate ledger for each
 balance; snapshots may be from different ledgers. Dashed links carry no arrows
 or value and are never counted as payments or shared ownership of different
 addresses.
+
+### Exchange portals
+
+Wallet City places one teal portal for each labeled exchange wallet observed in the
+report. The portals sit around the XRP tower, above the road rather than up at
+black-hole height. Different addresses belonging to the same exchange get distinct
+portals and address suffixes. Open **Exchange portals** to pick a destination,
+highlight its receipts, or walk to street level beneath it.
+
+A portal represents a public ledger address. Only observed direct transfers are
+shown; neither a deposit nor a withdrawal proves a cash-out, and no path is drawn
+through the exchange’s internal customer ledger.
+
+AMM addresses are shown as floating furnace machines, modeled after the supplied
+concept art. Each distinct pool appears once, with the known pair on its label
+when available. A machine represents a verified pool address, not a person, buy
+recommendation, fee claim, or promise that proceeds go to burns.

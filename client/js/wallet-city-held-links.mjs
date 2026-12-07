@@ -15,9 +15,9 @@ export function linkedHoldingsReport(report,key,label,positions){
   // this address's verified placements, not a new transaction route or ownership inference.
   const markets=Object.fromEntries([...eligible].map(m=>{
     const data=report.markets?.[m]||{},h=indexed.get(m);
-    return [m,{...data,leaders:h?[{key,label,balance:h.balance}]:[],graveyard:null,burn_scope:null}];
+    return [m,{...data,leaders:h?[{key,label,balance:h.balance}]:[],graveyard:null,burn_scope:null,pool:null,swap_scope:null,pair_scope:null}];
   }));
-  return {report:{...report,markets,edges:[]},positions:[...indexed.values()]};
+  return {report:{...report,markets,edges:[],exchanges:{}},positions:[...indexed.values()]};
 }
 export function heldBuildingPairs(graph,key,preferred){
   const wallet=graph?.wallets.get(key);

@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import {ROUTE_KINDS,cityGraph,traceWallet} from './wallet-city-core.mjs';
 import {heldBuildingPairs} from './wallet-city-held-links.mjs';
+import {ammMachineGeometries} from './wallet-city-amm-machine.mjs';
 
 // AMM objects the City names at build time (app.js). Bridges/terminals come from __city.bridges.
 const AMM_NAMES=new Set(['promoted-rails','promoted-rail-cores','AMM verified permanent LP gold core','AMM swirls','AMM swirl sparks','AMM pool ships','AMM pool ship lights','AMM forever plaques']);
@@ -17,6 +18,10 @@ const SHARED=0xff7ae0;
 export function cityAnchors(city){
   return (city?.E?.nodes||[]).filter(n=>n?.pos&&typeof n.key==='string'&&n.key.includes('-')&&n.name!=='XRP')
     .map(n=>({key:n.key,name:n.name,x:n.pos.x,z:n.pos.z,w:(n.w||4)*(n.sxz||1),r:n.distR||30,h:Number.isFinite(n.top)?n.top:(n.h||0)}));
+}
+export function xrpPortalHub(city){
+  const xrp=(city?.E?.nodes||[]).find(n=>n?.name==='XRP'&&n.pos);
+  return xrp?{x:xrp.pos.x,z:xrp.pos.z,w:(xrp.w||4)*(xrp.sxz||1)}:null;
 }
 // Placement test on the City's own roads, colliders (towers, blocks, props), lake and landmarks.
 export function freeSpotTest(city,anchors){
@@ -56,13 +61,19 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     body:new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xbfe2ff,emissiveIntensity:.85,emissiveMap:windowTexture(),roughness:.5,metalness:.3}),
     rock:new THREE.MeshStandardMaterial({color:0x98a5bb,roughness:.91,metalness:.19,flatShading:true,emissive:0x123b36,emissiveIntensity:.8}),
     crown:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
+    machineCase:new THREE.MeshStandardMaterial({color:0x424957,metalness:.62,roughness:.46,emissive:0x141218}),
+    machineMetal:new THREE.MeshStandardMaterial({color:0xa3a7a9,metalness:.75,roughness:.33,emissive:0x211b18}),
+    machineCore:new THREE.MeshBasicMaterial({color:0xff8d45,side:THREE.DoubleSide,toneMapped:false}),
+    portalRing:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
+    portalGlass:new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,transparent:true,opacity:.42,depthWrite:false,toneMapped:false}),
     shared:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     seg:new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false,toneMapped:false}),
     arrow:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     glow:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     link:new THREE.LineDashedMaterial({color:0xbfa2ff,dashSize:3.5,gapSize:2.4,transparent:true,opacity:.95,depthWrite:false}),
   };
-  const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),ember:new THREE.OctahedronGeometry(1,0),halo:new THREE.TorusGeometry(1,.07,5,16).rotateX(Math.PI/2),rock:new THREE.DodecahedronGeometry(1,0),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
+  const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),ember:new THREE.OctahedronGeometry(1,0),halo:new THREE.TorusGeometry(1,.07,5,16).rotateX(Math.PI/2),portalRing:new THREE.TorusGeometry(1,.10,8,32),portalGlass:new THREE.CircleGeometry(.89,32),portalHit:new THREE.SphereGeometry(1,10,8),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
+  const machineGeo=ammMachineGeometries();
   let report=null,meshes=null,graph=null,curves=[],selection=null,selectionMarket=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets',trailSteps=0,trailStart=0,lastT=0;
   const hidden=[];let active=true;
   const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),v2=new THREE.Vector3(),sc=new THREE.Vector3(),col=new THREE.Color(),Z=new THREE.Vector3(0,0,1);
@@ -83,7 +94,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   }
   const siteById=new Map();
   function arc(a,b,i){
-    const A=new THREE.Vector3(a.x,a.h+.6,a.z),B=new THREE.Vector3(b.x,b.h+.6,b.z),d=Math.hypot(b.x-a.x,b.z-a.z)||1;
+    const A=new THREE.Vector3(a.x,a.h+(a.role==='service'?0:.6),a.z),B=new THREE.Vector3(b.x,b.h+(b.role==='service'?0:.6),b.z),d=Math.hypot(b.x-a.x,b.z-a.z)||1;
     const bend=((i%5)-2)*1.4,M=new THREE.Vector3((a.x+b.x)/2-(b.z-a.z)/d*bend,Math.max(A.y,B.y)+3+Math.min(40,d*.14),(a.z+b.z)/2+(b.x-a.x)/d*bend);
     // Stay above every tower the arc passes over (top + 3 m), like the City's own rails.
     for(let it=0;it<5;it++){
@@ -95,17 +106,40 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   }
   function build(nextFocus){
     focus=nextFocus;clearMeshes();siteById.clear();
-    const holes=window.__ammLock?.holes?.()||[];
-    const exchangeAltitude=holes.reduce((y,h)=>Number.isFinite(h.y)?Math.max(y,h.y):y,0);
-    graph=cityGraph(report,{anchors,isFree,focus,exchangeAltitude});
+    graph=cityGraph(report,{anchors,isFree,focus,exchangeHub:xrpPortalHub(city)});
     const sites=graph.sites,routes=graph.routes;
     trailSteps=routes.reduce((n,r)=>Number.isInteger(r.trailStep)?Math.max(n,r.trailStep+1):n,0);trailStart=lastT;
-    for(const s of sites){siteById.set(s.id,s);if(s.role==='service')continue;const c={x:s.x,z:s.z,r:s.size*.75,h:s.h};city.colliders.push(c);colliderAdds.push(c);}
-    const buildings=sites.filter(s=>s.role!=='service'),rocks=sites.filter(s=>s.role==='service');
+    for(const s of sites){siteById.set(s.id,s);if(s.role!=='wallet'&&s.role!=='issuer')continue;const c={x:s.x,z:s.z,r:s.size*.75,h:s.h};city.colliders.push(c);colliderAdds.push(c);}
+    const buildings=sites.filter(s=>s.role!=='service'&&s.role!=='pool'),portals=sites.filter(s=>s.role==='service'),pools=sites.filter(s=>s.role==='pool');
     const n=Math.max(1,buildings.length),nr=Math.max(1,routes.length);
     const body=new THREE.InstancedMesh(geos.box,mats.body,n),crown=new THREE.InstancedMesh(geos.crown,mats.crown,n);
-    const rock=new THREE.InstancedMesh(geos.rock,mats.rock,Math.max(1,rocks.length));rock.name='wallet-exchange-rocks';rock.count=rocks.length;
-    rocks.forEach((s,i)=>{m4.compose(v.set(s.x,s.h,s.z),q.setFromAxisAngle(Z,.46),sc.set(s.size*.85,s.size*.56,s.size));rock.setMatrixAt(i,m4);rock.setColorAt(i,col.setHex(ROLE.service));});
+    const portalRing=new THREE.InstancedMesh(geos.portalRing,mats.portalRing,Math.max(1,portals.length));
+    const portalGlass=new THREE.InstancedMesh(geos.portalGlass,mats.portalGlass,Math.max(1,portals.length));
+    const portalHit=new THREE.InstancedMesh(geos.portalHit,mats.glow,Math.max(1,portals.length));
+    portalRing.name='Exchange portal frames';portalGlass.name='Exchange portal glass';portalHit.visible=false;
+    portalRing.count=portalGlass.count=portalHit.count=portals.length;
+    const up=new THREE.Vector3(0,1,0);
+    portals.forEach((s,i)=>{
+      m4.compose(v.set(s.x,s.h,s.z),q.setFromAxisAngle(up,s.yaw),sc.set(s.size*.84,s.size,s.size*.84));
+      portalRing.setMatrixAt(i,m4);portalGlass.setMatrixAt(i,m4);
+      portalRing.setColorAt(i,col.setHex(0x78ffd9));portalGlass.setColorAt(i,col.setHex(0x286b77));
+      m4.compose(v,q.identity(),sc.set(s.size*.9,s.size,s.size*.9));portalHit.setMatrixAt(i,m4);
+    });
+    const machineCase=new THREE.InstancedMesh(machineGeo.case,mats.machineCase,Math.max(1,pools.length));
+    const machineMetal=new THREE.InstancedMesh(machineGeo.metal,mats.machineMetal,Math.max(1,pools.length));
+    const machineCore=new THREE.InstancedMesh(machineGeo.core,mats.machineCore,Math.max(1,pools.length));
+    const machinePick=new THREE.InstancedMesh(geos.portalHit,mats.glow,Math.max(1,pools.length));
+    machineCase.name='Floating AMM furnace machines';machinePick.visible=false;
+    const machines=[machineCase,machineMetal,machineCore,machinePick];
+    for(const m of machines)m.count=pools.length;
+    pools.forEach((s,i)=>{
+      const hub=graph.districts.find(d=>d.market===s.market);
+      const yaw=hub?Math.atan2(hub.x-s.x,hub.z-s.z):0;
+      m4.compose(v.set(s.x,s.h,s.z),q.setFromAxisAngle(up,yaw),sc.setScalar(1.1));
+      for(const m of [machineCase,machineMetal,machineCore])m.setMatrixAt(i,m4);
+      machineCore.setColorAt(i,col.setHex(0xffca90));
+      m4.compose(v,q.identity(),sc.set(4.5,2.3,3.5));machinePick.setMatrixAt(i,m4);
+    });
     body.count=crown.count=buildings.length;
     const embers=buildings.filter(s=>s.burnTier>0),halos=embers.filter(s=>s.burnTier>=2);
     const ember=new THREE.InstancedMesh(geos.ember,mats.crown,Math.max(1,embers.length));
@@ -143,13 +177,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     sharedSites.forEach((s,i)=>{m4.compose(v.set(s.x,s.h+1.8,s.z),q.identity(),sc.set(.8,1.1,.8));shared.setMatrixAt(i,m4);shared.setColorAt(i,col.setHex(SHARED));});
     shared.count=sharedSites.length;
     curves=routes.map((r,i)=>arc(siteById.get(r.fromSite),siteById.get(r.toSite),i));
-    meshes={body,crown,rock,ember,halo,stones,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
+    meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,stones,shared,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
     meshes.link.name='Same-wallet holding links (not transactions)';
     meshes.link.frustumCulled=false;
-    for(const m of [body,crown,rock,ember,halo,stones,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
+    for(const m of [body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,seg,arrow,glow,pick]){m.frustumCulled=false;}
     seg.renderOrder=0;glow.renderOrder=1;
     paintRoutes();
-    group.add(body,crown,rock,ember,halo,stones,shared,seg,arrow,glow,pick,meshes.link);
+    group.add(body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,stones,shared,seg,arrow,glow,pick,meshes.link);
     return graph;
   }
   function routeColor(r){
@@ -199,17 +233,23 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   function paintSites(){
     if(!meshes)return;
     const {body,link}=meshes,key=selection&&!selection.startsWith('route:')?selection:null,pts=[];
-    graph.sites.filter(s=>s.role!=='service').forEach((s,i)=>{
+    graph.sites.filter(s=>s.role!=='service'&&s.role!=='pool').forEach((s,i)=>{
       const on=spotlight?spotlight.has(s.key):!trace||trace.wallets.has(s.key);
       col.setHex((s.soldOut?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(s.key===key?1.35:on?.85:.3);body.setColorAt(i,col);
     });
     if(body.instanceColor)body.instanceColor.needsUpdate=true;
-    const {rock}=meshes;
+    const {portalRing,portalGlass}=meshes;
     graph.sites.filter(s=>s.role==='service').forEach((s,i)=>{
       const on=spotlight?spotlight.has(s.key):!trace||trace.wallets.has(s.key);
-      rock.setColorAt(i,col.setHex(ROLE.service).multiplyScalar(s.key===key?1.55:on?.83:.24));
+      portalRing.setColorAt(i,col.setHex(s.key===key?0xb9fff0:0x78ffd9).multiplyScalar(on?1:.35));
+      portalGlass.setColorAt(i,col.setHex(s.key===key?0x498f9b:0x286b77).multiplyScalar(on?1:.28));
     });
-    if(rock.instanceColor)rock.instanceColor.needsUpdate=true;
+    if(portalRing.instanceColor)portalRing.instanceColor.needsUpdate=true;
+    if(portalGlass.instanceColor)portalGlass.instanceColor.needsUpdate=true;
+    graph.sites.filter(s=>s.role==='pool').forEach((s,i)=>{
+      meshes.machineCore.setColorAt(i,col.setHex(s.key===key?0xfff4cc:0xffca90));
+    });
+    if(meshes.machineCore.instanceColor)meshes.machineCore.instanceColor.needsUpdate=true;
     // Static violet roof-to-roof arcs share no arrows, pulse, or receipt with money routes.
     const pairs=key?heldBuildingPairs(graph,key,selectionMarket):[];
     for(const [i,[a,b]] of pairs.entries()){
@@ -238,9 +278,10 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     const rect=R.domElement.getBoundingClientRect();
     ndc.set((clientX-rect.left)/rect.width*2-1,-(clientY-rect.top)/rect.height*2+1);ray.setFromCamera(ndc,C);
     group.updateMatrixWorld(true);
-    const [b]=ray.intersectObjects([meshes.body,meshes.rock],false),r=ray.intersectObject(meshes.pick,false)[0];
+    const [b]=ray.intersectObjects([meshes.body,meshes.portalHit,meshes.machinePick],false),r=ray.intersectObject(meshes.pick,false)[0];
     if(b&&(!r||b.distance<=r.distance+1)){
-      const site=graph.sites.filter(s=>(s.role==='service')===(b.object===meshes.rock))[b.instanceId];
+      const site=graph.sites.filter(s=>b.object===meshes.portalHit?s.role==='service':
+        b.object===meshes.machinePick?s.role==='pool':s.role!=='service'&&s.role!=='pool')[b.instanceId];
       return {type:'wallet',key:site.key,site};
     }
     if(r){const route=graph.routes[Math.floor(r.instanceId/SEG)];return route?{type:'route',route}:null;}
@@ -252,13 +293,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   };
   const nearHook=(p,bd)=>{
     if(!active||!graph)return null;let best=null,d0=Math.min(bd??9,7);
-    for(const s of graph.sites){if(s.role==='service')continue;const d=Math.hypot(p.x-s.x,p.z-s.z)-s.size*.7;if(d<d0){d0=d;best=s;}}
+    for(const s of graph.sites){if(s.role==='service'||s.role==='pool')continue;const d=Math.hypot(p.x-s.x,p.z-s.z)-s.size*.7;if(d<d0){d0=d;best=s;}}
     if(!best)return null;const w=graph.wallets.get(best.key);
     return {label:'Inspect wallet '+(w?.label||best.key),act:()=>onSelect(best.key,{type:'wallet',key:best.key,site:best})};
   };
   const mmHook=(mm,s)=>{
     if(!active||!graph)return;
-    for(const site of graph.sites){mm.fillStyle=site.shared?'#ff7ae0':'#9cc8ff';mm.fillRect(site.x*s-1.5,site.z*s-1.5,3,3);}
+    for(const site of graph.sites){mm.fillStyle=site.role==='service'?'#78ffd9':site.role==='pool'?'#ffad62':site.shared?'#ff7ae0':'#9cc8ff';mm.fillRect(site.x*s-1.5,site.z*s-1.5,3,3);}
   };
   // Per-frame: keep the AMM layer hidden, move route lights, place labels.
   const tags=document.createElement('div');tags.className='wc-tags';tags.setAttribute('aria-hidden','true');document.body.append(tags);
@@ -270,7 +311,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     for(const d of graph.districts){if(focus!=='All markets'&&d.market!==focus)continue;
       want.push({x:d.x,y:d.anchored?3:6,z:d.z+(d.anchored?d.inner:0),text:d.market+' wallets · '+(d.anchored?'':'no BURN City landmark · ')+d.fresh.label,cls:'d',dist:Math.hypot(d.x-cam.x,d.z-cam.z)});}
     for(const s of graph.sites.filter(s=>s.role==='service')){
-      want.push({x:s.x,y:s.h+s.size,z:s.z,text:graph.wallets.get(s.key).label+' · exchange',cls:'d',dist:Math.hypot(s.x-cam.x,s.z-cam.z)});
+      want.push({x:s.x,y:s.h+s.size,z:s.z,text:graph.wallets.get(s.key).label+' · …'+s.key.slice(-6),cls:'d',dist:Math.hypot(s.x-cam.x,s.z-cam.z)});
     }
     const key=selection&&!selection.startsWith('route:')?selection:null;
     const near=graph.sites.map(s=>({s,dist:Math.hypot(s.x-cam.x,s.z-cam.z)})).filter(o=>o.s.role!=='service'&&(o.dist<70||o.s.key===key)).sort((a,b)=>a.dist-b.dist).slice(0,9);
@@ -314,7 +355,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       if(!active)return;active=false;
       for(const [k,f] of hooks){const a=window[k];const i=a?a.indexOf(f):-1;if(i>=0)a.splice(i,1);}
       clearMeshes();S.remove(group);restoreAmm();tags.remove();
-      for(const g of Object.values(geos))g.dispose();mats.body.emissiveMap?.dispose();for(const m of Object.values(mats))m.dispose();
+      for(const g of [...Object.values(geos),...Object.values(machineGeo)])g.dispose();mats.body.emissiveMap?.dispose();for(const m of Object.values(mats))m.dispose();
       graph=null;curves=[];report=null;
     },
   };

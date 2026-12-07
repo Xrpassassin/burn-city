@@ -74,16 +74,18 @@ test('client modules carry no report data or allowlist, and the world never touc
   assert.match(world,/compileAsync/);assert.match(world,/InstancedMesh/);assert.doesNotMatch(world,/PointLight|SpotLight|new THREE\.\w*Light/);
   assert.match(world,/restoreAmm\(\)/);
 });
-test('one high exchange rock serves both directions across districts; tracing stops at the exchange',async()=>{
+test('one low XRP-hub portal serves both directions across districts; tracing stops at the exchange',async()=>{
   const {cityGraph,exchangeFlows,traceWallet}=await import('../client/js/wallet-city-core.mjs');
   const report=syntheticReport(),x=W(9);
   report.exchanges={[x]:'Verified Exchange'};
   const edge=(market,source,destination,h)=>({market,source,destination,kind:'XRP transfer',amount:'5',unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64)});
   report.edges.push(edge('BURN',W(1),x,'E'),edge('IMM',W(1),x,'E'),edge('IMM',x,W(6),'F'));
-  const g=cityGraph(report,{anchors:cityAnchors(),exchangeAltitude:180});
-  const rocks=g.sites.filter(s=>s.key===x);
-  assert.equal(rocks.length,1);assert.equal(rocks[0].h,180);assert.equal(rocks[0].market,'Exchanges');
-  assert.equal(g.routes.filter(r=>r.toSite===rocks[0].id).length,2);
+  const hub={x:45,z:93,w:8};
+  const g=cityGraph(report,{anchors:cityAnchors(),exchangeHub:hub});
+  const portals=g.sites.filter(s=>s.key===x);
+  assert.equal(portals.length,1);assert.equal(portals[0].h,15);assert.equal(portals[0].market,'Exchanges');
+  assert.ok(Math.hypot(portals[0].x-hub.x,portals[0].z-hub.z)<65);
+  assert.equal(g.routes.filter(r=>r.toSite===portals[0].id).length,2);
   const {inbound,outbound}=exchangeFlows(g.routes,x);
   assert.equal(inbound.length,1);assert.equal(outbound.length,1);
   assert.ok(!traceWallet(g,W(1)).routes.has(outbound[0].id));
@@ -101,4 +103,15 @@ test('verified burn records place wallets at their existing token district with 
  const tier=k=>g.sites.find(s=>s.key===k&&s.market==='BURN')?.burnTier;
  assert.equal(tier(W(8)),3);assert.equal(tier(W(1)),2);assert.equal(tier(W(2)),1);
  assert.ok(g.districts.find(s=>s.market==='BURN').anchored);
+});
+test('known XRPL pool gets one floating machine across its two token districts',async()=>{
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const r=syntheticReport(),p=W(26);
+ r.markets.BURN.pair_scope={pool:p,quote_name:'IMM'};
+ r.markets.IMM.pair_scope={pool:p,quote_name:'BURN'};
+ const g=cityGraph(r,{anchors:cityAnchors()});
+ const machines=g.sites.filter(s=>s.role==='pool');
+ assert.equal(machines.length,1);assert.equal(machines[0].key,p);assert.equal(machines[0].h,12);
+ assert.deepEqual(g.wallets.get(p).markets,['BURN','IMM']);
+ assert.equal(g.routes.some(t=>t.from===p||t.to===p),false,'a machine does not imply a trade');
 });

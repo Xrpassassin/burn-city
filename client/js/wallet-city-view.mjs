@@ -99,7 +99,9 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   {const s=el('span');const i=el('i');i.style.color='#bfa2ff';i.className='dash';s.append(i,'Same-address holdings · no transfer');legend.append(s);}
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
-  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',showTrailDirectory),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
+  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',showTrailDirectory));
+  if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',showPortals));
+  hud.append(back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
   pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
@@ -252,7 +254,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
     const w=graph.wallets.get(key);if(!w)return showDirectory();
     if(w.role==='service')return showExchange(key);
     if(linkedView?.key===key)return showLinkedHoldings();
-    const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='pool'?'AMM liquidity hub':'Wallet','muted')];
+    const nodes=[el('h2',w.label),el('p',key,'mono'),el('p',w.role==='issuer'?'Token issuer':w.role==='pool'?'Floating AMM machine · liquidity pool':'Wallet','muted')];
+    if(w.role==='pool')nodes.push(el('p','This is a liquidity pool address, not an individual wallet. Its routes show observed trades and liquidity movements.','note'));
     if(selectedHolder?.address===key)nodes.push(el('p','Holder rank #'+selectedHolder.rank+' · balance at ledger '+selectedHolder.asset.ledger,'note'));
     if(w.markets.length>1)nodes.push(el('p','Same wallet in '+w.markets.length+' districts: '+w.markets.join(', ')+'. One address, shown as a building in each district (pink crown).','note'));
     for(const m of w.markets){
@@ -324,9 +327,21 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       btn('← Back to wallet map',()=>{rebuild();select(key);}),
       el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
+  function showPortals(){
+    if(linkedView)rebuild();
+    const routes=graph?.routes||[];
+    const list=el('ul');
+    for(const [key,label] of Object.entries(report.exchanges||{}).sort((a,b)=>a[1].localeCompare(b[1])||a[0].localeCompare(b[0]))){
+      const {inbound,outbound}=exchangeFlows(routes,key);
+      const li=el('li');li.append(btn(label+' · …'+key.slice(-6),()=>select(key)),el('div',key,'mono'),
+        el('div',inbound.length+' XRP in · '+outbound.length+' XRP out in this map view','muted'));
+      list.append(li);
+    }
+    frame(el('h2','Exchange portals'),el('p','Hovering around the XRP tower. Each portal is one labeled exchange address; shared exchange accounts do not identify customers or prove cash-outs.','note'),list);
+  }
   function showExchange(key){
     const w=graph.wallets.get(key),{inbound,outbound}=exchangeFlows(graph.routes,key);
-    const nodes=[el('h2',w.label+' · Exchange'),el('p',key,'mono'),
+    const nodes=[el('h2',w.label+' · Exchange portal'),el('p',key,'mono'),btn('← Exchange portals',showPortals),
       el('p','These are distinct verified XRP payments shown in this view. The exchange uses shared wallets; the ledger does not show customer accounts or what happened inside.','note')];
     for(const [heading,rows,dir] of [['Into exchange',inbound,'in'],['Out of exchange',outbound,'out']]){
       nodes.push(el('p',heading+' · '+rows.length+' '+(rows.length===1?'payment':'payments')));
@@ -334,6 +349,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
       for(const r of rows){const li=el('li');li.append(routeButton(r,dir));ul.append(li);}
       if(rows.length)nodes.push(ul);
     }
+    if(world)nodes.push(btn('Walk beneath this portal',()=>goTo(key)));
     if(world)nodes.push(btn(world.traceSet?'Clear highlight':'Highlight exchange routes',()=>{world.trace(world.traceSet?null:key);traceBtn.setAttribute('aria-pressed',String(!!world.traceSet));showExchange(key);}));
     frame(...nodes);
   }
@@ -762,7 +778,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl}={}
   }
   // Stand the player next to a wallet building (in its district for that token when there is one).
   function goTo(key,m){
-    if(!world)return;const s=graph.sites.find(x=>x.key===key&&(!m||x.market===m))||graph.sites.find(x=>x.key===key);if(!s||s.role==='service'||!city.P)return;
+    if(!world)return;const s=graph.sites.find(x=>x.key===key&&(!m||x.market===m))||graph.sites.find(x=>x.key===key);if(!s||!city.P)return;
     const exp=document.querySelector('#btns [data-m="explore"]');if(exp&&city.getMode?.()!=='explore')exp.click();
     for(let i=0;i<12;i++){const a=i/12*Math.PI*2,x=s.x+Math.cos(a)*(s.size+2.2),z=s.z+Math.sin(a)*(s.size+2.2);
       if(city.colliders.every(c=>Math.hypot(c.x-x,c.z-z)>c.r+.6)){city.P.pos.set(x,0,z);if(city.P.vel)city.P.vel.set(0,0,0);if(city.avatar)city.avatar.rotation.y=Math.atan2(-(s.x-x),-(s.z-z));break;}}

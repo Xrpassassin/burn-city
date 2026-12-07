@@ -138,7 +138,7 @@ export function burnAppearance(burn,scope,ledger){
   const xrp=scope?.quote&&scope.quote.ledger===ledger?amount*magnitude(scope.quote.xrp_per_token):0;
   return {tier:xrp>=100?3:xrp>=10?2:1,height:8+24*(1-1/(1+Math.log1p(xrp)/6))};
 }
-export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeAltitude=0}={}){
+export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeHub=null}={}){
   const entries=Object.entries(report?.markets||{}).slice(0,MAX_MARKETS);
   const districts=[],byMarket=new Map();let plaza=0;
   const spots=plazaSpots(entries.length);
@@ -161,6 +161,12 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
   };
   const leadersFor=market=>{
     const m=report.markets[market],rows=(m?.leaders||[]).slice(0,26);
+    const pool=m?.swap_scope?.pool||m?.pair_scope?.pool||m?.pool;
+    if(typeof pool==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pool)&&
+       !rows.some(r=>r.key===pool&&r.role==='Pool')){
+      const quote=m?.swap_scope?'XRP':m?.quote_name||m?.pair_scope?.quote_name;
+      rows.unshift({key:pool,label:quote?market+'/'+quote+' AMM':market+' AMM',role:'Pool'});
+    }
     for(const r of [...(m?.graveyard?.wallets||[]).slice(0,8),...(m?.burn_scope?.burners||[]).slice(0,14)]){
       if(!rows.some(l=>l.key===r.wallet))rows.push({key:r.wallet});
     }
@@ -181,15 +187,26 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
     }
   }
   const placed=[];
+  const hub={x:Number.isFinite(exchangeHub?.x)?exchangeHub.x:0,z:Number.isFinite(exchangeHub?.z)?exchangeHub.z:0,
+    w:Number.isFinite(exchangeHub?.w)?Math.max(0,exchangeHub.w):6};
+  const portalKeys=Object.keys(report?.exchanges||{}).filter(k=>/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(k)).sort();
+  const portalSlots=new Map(portalKeys.map((k,i)=>[k,i]));
   const siteFor=(w,market)=>{
     const exchange=w.role==='service';
-    const id=w.key+'@'+(exchange?'exchange':market);if(sites.has(id))return sites.get(id);
+    const id=w.key+'@'+(exchange?'exchange':w.role==='pool'?'pool':market);if(sites.has(id))return sites.get(id);
     if(exchange){
-      const top=anchors.reduce((best,a)=>Math.max(best,a.h||0),0);
-      const angle=-Math.PI/4+Object.keys(report.exchanges).indexOf(w.key)*.22;
-      const outer=anchors.reduce((best,a)=>Math.max(best,Math.hypot(a.x,a.z)+(a.w||0)),0);
-      const r=Math.max(240,outer+56);
-      const s={id,key:w.key,market:'Exchanges',x:Math.cos(angle)*r,z:Math.sin(angle)*r,size:5,h:exchangeAltitude>0?Math.max(72,exchangeAltitude):Math.max(72,top+28),role:w.role};
+      const i=portalSlots.get(w.key),count=portalKeys.length;
+      const angle=-Math.PI/4+i*Math.PI*2/Math.max(count,5);
+      const radius=Math.max(39,hub.w*2.05+15,10*count/(2*Math.PI)),size=4;
+      let x,z,rot=angle;
+      for(let attempt=0;attempt<=9;attempt++){
+        rot=angle+(attempt===0?0:(attempt%2?1:-1)*Math.ceil(attempt/2)*.045);
+        const r=radius+Math.floor(attempt/4)*7;
+        x=hub.x+Math.cos(rot)*r;z=hub.z+Math.sin(rot)*r;
+        if(isFree(x,z,size))break;
+      }
+      // Floating portal centers are intentionally below the skyline and above the roads.
+      const s={id,key:w.key,market:'Exchanges',x,z,size,h:15+(i%2)*3,yaw:Math.atan2(hub.x-x,hub.z-z),role:w.role};
       sites.set(id,s);return s;
     }
     const d=byMarket.get(market);if(!d)return null;
@@ -208,9 +225,10 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
     const grave=report.markets[market]?.graveyard;
     const soldOut=w.role==='wallet'&&grave&&grave.ledger===report.ledger_index&&!!grave?.wallets?.some(row=>row.wallet===w.key);
     const h=burnVisual.tier?burnVisual.height:soldOut?2.5:standardHeight;
-    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role};
+    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?12:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role};
     placed.push(s);sites.set(id,s);return s;
   };
+  for(const key of portalKeys){const w=wallet(key,report.exchanges[key]);if(w)siteFor(w,'Exchanges');}
   const groups=new Map();
   for(const [market] of entries){
     if(!shown.has(market))continue;

@@ -67,6 +67,7 @@ export function districtGraph(report, focus=ALL){
 // ---------------------------------------------------------------------------
 export const ROUTE_KINDS=Object.freeze({
   xrp:{name:'XRP transfer',color:0x8fb4ff},
+  saleXrp:{name:'XRP received from AMM sale',color:0xffd183},
   token:{name:'Token transfer',color:0xc68bff},
   activation:{name:'Activation (first funding)',color:0xffc65a},
   proceeds:{name:'Proceeds traced (historical dataset)',color:0x58efb4},
@@ -74,11 +75,12 @@ export const ROUTE_KINDS=Object.freeze({
   buy:{name:'Buy · token from pool',color:0x4aefa4},
   sell:{name:'Sell · token to pool',color:0xff6d87},
 });
-const KIND_OF={'Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','AMM buy':'buy','AMM sell':'sell'};
+const KIND_OF={'XRP sale receipt':'saleXrp','Activation':'activation','Token transfer':'token','XRP transfer':'xrp','Later payment':'xrp','Proceeds traced':'proceeds','LP deposit':'liquidity','LP withdrawal':'liquidity','AMM buy':'buy','AMM sell':'sell'};
 export function routeKind(e){return KIND_OF[e?.kind]||'xrp';}
 // What a route may claim. Only the historical dataset's own "Proceeds traced" rows say "sale".
 export function routeNote(kind){
   return kind==='activation'?'First-funding link only. It does not prove both wallets have the same owner.':
+    kind==='saleXrp'?'Clean AMM sale. The arrow shows the gross XRP from the pool to the seller; the network fee is separate.':
     kind==='xrp'?'Direct XRP transfer. Not verified as sale proceeds, profit or a cash-out.':
     kind==='token'?'Direct token transfer. Not a trade, sale or profit.':
     kind==='buy'||kind==='sell'?'Executed AMM swap. The arrow follows the district token, not the asset it traded for.':
@@ -217,6 +219,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeA
       const value=Number(raw||e.xrp)||0;
       const route={id:'route:'+routes.length,from:a.key,to:b.key,fromSite:sa.id,toSite:sb.id,market,kind,label:ROUTE_KINDS[kind].name,
         raw:raw||(Number(e.xrp)>0?String(e.xrp):''),unit,value,time:routeTime(e),receipt:receiptUrl(e.receipt),
+        ...(Number.isInteger(e.trailStep)&&e.trailStep>=0&&e.trailStep<=3&&{trailStep:e.trailStep}),
         bound:Number(e.minimum_from_sale_xrp)>0?Number(e.minimum_from_sale_xrp):0,detail:String(e.detail||'').slice(0,500),
         fresh:byMarket.get(market).fresh.state,width:0};
       routes.push(route);

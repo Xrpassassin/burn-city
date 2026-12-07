@@ -62,7 +62,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     link:new THREE.LineDashedMaterial({color:SHARED,dashSize:2,gapSize:1.4,transparent:true,opacity:.95,depthWrite:false}),
   };
   const geos={box:unitBox(),crown:new THREE.BoxGeometry(1,.35,1),ember:new THREE.OctahedronGeometry(1,0),halo:new THREE.TorusGeometry(1,.07,5,16).rotateX(Math.PI/2),rock:new THREE.DodecahedronGeometry(1,0),shared:new THREE.OctahedronGeometry(1,0),seg:new THREE.BoxGeometry(1,1,1),arrow:new THREE.ConeGeometry(1,2.2,8).rotateX(Math.PI/2),glow:new THREE.SphereGeometry(1,8,6),pick:new THREE.BoxGeometry(1,1,1)};
-  let report=null,meshes=null,graph=null,curves=[],selection=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets';
+  let report=null,meshes=null,graph=null,curves=[],selection=null,trace=null,spotlight=null,colliderAdds=[],focus='All markets',trailSteps=0,trailStart=0,lastT=0;
   const hidden=[];let active=true;
   const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),v=new THREE.Vector3(),v2=new THREE.Vector3(),sc=new THREE.Vector3(),col=new THREE.Color(),Z=new THREE.Vector3(0,0,1);
   function hideAmm(){
@@ -98,6 +98,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     const exchangeAltitude=holes.reduce((y,h)=>Number.isFinite(h.y)?Math.max(y,h.y):y,0);
     graph=cityGraph(report,{anchors,isFree,focus,exchangeAltitude});
     const sites=graph.sites,routes=graph.routes;
+    trailSteps=routes.reduce((n,r)=>Number.isInteger(r.trailStep)?Math.max(n,r.trailStep+1):n,0);trailStart=lastT;
     for(const s of sites){siteById.set(s.id,s);if(s.role==='service')continue;const c={x:s.x,z:s.z,r:s.size*.75,h:s.h};city.colliders.push(c);colliderAdds.push(c);}
     const buildings=sites.filter(s=>s.role!=='service'),rocks=sites.filter(s=>s.role==='service');
     const n=Math.max(1,buildings.length),nr=Math.max(1,routes.length);
@@ -190,7 +191,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     seg.count=(routes.length+fundingCount)*SEG;pick.count=routes.length*SEG;arrow.count=routes.length*2;glow.count=routes.length;
     for(const m of [seg,arrow,glow,pick]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;}
     if(!routes.length){seg.count=arrow.count=glow.count=pick.count=0;}
-    moveLights(0);
+    moveLights(lastT);
     paintSites();
   }
   function paintSites(){
@@ -214,9 +215,12 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
   function moveLights(t){
     if(!meshes)return;
     const {glow}=meshes;
+    const cycle=trailSteps?Math.max(0,t-trailStart)/1.8%trailSteps:0;
     graph.routes.forEach((r,i)=>{
-      const u=reduced?.7:((t*(r.kind==='activation'?.08:.16)+i*.137)%1);curves[i].getPoint(u,v);
-      const s=Math.max(.22,r.width*.95);m4.compose(v,q.identity(),sc.set(s,s,s));glow.setMatrixAt(i,m4);
+      const step=Number.isInteger(r.trailStep);
+      const u=reduced?.7:step?cycle%1:((t*(r.kind==='activation'?.08:.16)+i*.137)%1);curves[i].getPoint(u,v);
+      const s=step&&!reduced?(Math.floor(cycle)===r.trailStep?Math.max(.4,r.width*1.5):0):Math.max(.22,r.width*.95);
+      m4.compose(v,q.identity(),sc.set(s,s,s));glow.setMatrixAt(i,m4);
     });
     glow.instanceMatrix.needsUpdate=true;
   }
@@ -273,7 +277,6 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     }
     for(let i=used;i<tagPool.length;i++)tagPool[i].hidden=true;
   }
-  let lastT=0;
   const frame=(dt,t)=>{if(!active)return;for(const [o] of hidden)if(o.visible)o.visible=false;if(!reduced)moveLights(t);lastT=t;labels();};
   const hooks=[['__tapHooks',tapHook],['__nearHooks',nearHook],['__mmHooks',mmHook],['__preRender',frame]];
   for(const [k,f] of hooks)(window[k]=window[k]||[]).unshift(f);

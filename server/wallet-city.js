@@ -5,10 +5,9 @@ const {createRefresh}=require('./wallet-city-refresh');
 const {MAX_MARKETS,COMMUNITY,priorityKeys,approvedExtras}=require('./wallet-city-roster');
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {createHolders}=require('./wallet-city-holders');
+const {EXCHANGES}=require('./wallet-city-trails');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
-// Recognized public service wallet, never a customer account or an owner allowlist.
-const EXCHANGES=Object.freeze({rMdG3ju8pgyVh29ELPWaDuA74CpWW6Fxns:'Uphold'});
 const MISSING = Object.freeze({error:'not_found'});
 const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders']);
 const classic = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
@@ -76,7 +75,8 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       const report=live.read(readSnapshot(env,dir));
       if(!report)return hide();
       const catalog=holders.markets();
-      const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)));
+      const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)||
+        (Array.isArray(report.xrp_trails)&&report.xrp_trails.some(t=>Array.isArray(t?.hops)&&t.hops.some(h=>h?.to===key)))));
       json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...report,...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }

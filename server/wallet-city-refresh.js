@@ -4,11 +4,12 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits,exhausted}=require('./wallet-city-expansion');
 const {MAX_MARKETS,ARCHIVE,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
+const {buildTrails}=require('./wallet-city-trails');
 const {collectBurns}=require('./wallet-city-burns');
 const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
-const SCOPE_REVISION=7;
+const SCOPE_REVISION=8;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -68,7 +69,7 @@ function payment(row,[issuer,currency]){
   amount=d.value;unit='TOKEN';kind='Token transfer';
  }else return null;
  const tag=Number.isSafeInteger(t.DestinationTag)&&t.DestinationTag>=0?t.DestinationTag:null;
- return {from:t.Account,to:t.Destination,amount,kind,unit,hash:h.toUpperCase(),date:t.date,tag};
+ return {from:t.Account,to:t.Destination,amount,kind,unit,hash:h.toUpperCase(),date:t.date,tag,ledger:row.ledger_index??t.ledger_index,index:m.TransactionIndex};
 }
 function deltas(nodes,who,[issuer,currency]) {
  let x=0n,y=0;
@@ -121,7 +122,7 @@ function discoverPool(rows,pool,asset,cutoff,close){
   }
  }
  const major=side=>swaps.filter(s=>s.side===side).sort((a,b)=>a.drops===b.drops?a.hash.localeCompare(b.hash):a.drops>b.drops?-1:1)
-  .slice(0,4).map(({drops,fee,ledger,index,...s})=>s);
+  .slice(0,4).map(({drops,fee,...s})=>s);
  return {trades,liquidity,major_swaps:[...major('Buy'),...major('Sell')],actor_categories:summarizeActors(swaps,deposits),exitSales:[...exitSales.values()]};
 }
 function graveyard(sales,holdings,tip){
@@ -162,7 +163,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
  const retired=new Set(Object.entries(seed.markets).filter(([name,m])=>m.configured_extra&&
   (!Object.hasOwn(extra,name)||m.issuer!==extra[name][0]||m.currency!==extra[name][1])).map(([name])=>name));
  const first=hi, baseEdges=seed.edges.filter(e=>!Object.hasOwn(ASSETS,e.market)&&!retired.has(e.market));
- const quoteResults=new Map();
+ const quoteResults=new Map(), trailPayments=new Map();
  const markets=Object.fromEntries(Object.entries(seed.markets).filter(([k])=>!retired.has(k)).map(([k,v])=>[k,{...v}]));
  // Reuse paginated wallet queries across districts in the same turn to avoid rate/CPU spikes.
  const pending=new Map();
@@ -229,7 +230,10 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   const events=new Map();
   for(const info of scanned)for(const row of info.rows){
    const e=payment(row,asset);
-   if(e&&e.from!==pool&&e.to!==pool&&e.date>=cutoff&&e.date<=tip.time)events.set(e.hash,e);
+   if(e&&e.date>=cutoff&&e.date<=tip.time){
+    if(e.unit==='XRP'&&e.from!==pool)trailPayments.set(e.hash,{...e,at:iso(e.date)});
+    if(e.from!==pool&&e.to!==pool)events.set(e.hash,e);
+   }
   }
   markets[name]={movement_only:true,issuer:asset[0],currency:asset[1],pool,observed_holders:map.size,holders_complete:holdersComplete,
     pool_history_complete:poolRows.complete,wallets_scanned:focus.length,wallet_histories_complete:scanned.filter(s=>s.complete).length,observed_transfers:events.size,first_ledger:first,last_ledger:tip.index,
@@ -295,8 +299,14 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   delete m.major_swaps;delete m.swap_scope;
   if(estimate()>=MAX-4096)delete m.graveyard;
  }
- const next={...seed,markets,edges:baseEdges,as_of:iso(tip.time),ledger_index:tip.index,ledger_hash:tip.hash,refresh_source:'validated_hourly',refresh_scope_revision:SCOPE_REVISION};
+ const {xrp_trails:_oldTrails,...previous}=seed;
+ const next={...previous,markets,edges:baseEdges,as_of:iso(tip.time),ledger_index:tip.index,ledger_hash:tip.hash,refresh_source:'validated_hourly',refresh_scope_revision:SCOPE_REVISION};
  if(Buffer.byteLength(JSON.stringify(next),'utf8')>MAX||baseEdges.length>500)throw Error('wallet_snapshot_size');
+ const trails=[];
+ for(const trail of buildTrails({markets,payments:trailPayments.values(),first,last:tip.index})){
+  if(Buffer.byteLength(JSON.stringify({...next,xrp_trails:[...trails,trail]}),'utf8')<=MAX)trails.push(trail);
+ }
+ if(trails.length)next.xrp_trails=trails;
  return next;
 }
 function readCache(filename,seed,now){

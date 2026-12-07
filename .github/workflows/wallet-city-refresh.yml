@@ -20,3 +20,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:security-hardening
+
+      - run: node --test test/wallet-city-trails.test.cjs

@@ -57,6 +57,7 @@ export function collect() {
   swap(html.match(/<div class="tip" id="loadTip">[^<]*<\/div>/)[0], '<div class="tip" id="loadTip">Saved automatically to your save slot</div>');
   swap('<link rel="stylesheet" href="style.css">', '<link rel="stylesheet" href="style.css">\n<link rel="stylesheet" href="shell/shell.css">\n<meta name="color-scheme" content="dark">');
   swap('<script type="module" src="game.js"></script>', '<script type="module" src="shell/shell.js"></script>');
+  swap('<script type="module" src="../js/game-menu.mjs"></script>', '');   // the City's Settings gear: the standalone has its own options
   files.set('undercroft/index.html', html);
   // the standalone shell
   for (const rel of walk(path.join(HERE, 'shell'))) { const abs = path.join(HERE, 'shell', rel); files.set('undercroft/shell/' + rel, TEXT.test(rel) ? fs.readFileSync(abs, 'utf8') : fs.readFileSync(abs)); }

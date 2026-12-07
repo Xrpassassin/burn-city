@@ -372,4 +372,4 @@ loop();
   if (p) { p.textContent = 'Save & return to the Crossroads'; p.onclick = () => { try { window.save && window.save(); } catch (e) { } location.href = back; }; }
   const t = document.getElementById('tSave'); if (t && t.parentNode) { const n = document.createElement('div'); n.className = 'dim'; n.id = 'egArrive'; n.style.cssText = 'margin-top:8px;color:#ffb070;font-style:italic';
     n.textContent = q.get('via') === 'ember-stair' ? 'You came down the Ember Stair from the Crossroads.' : 'You stepped through the Descent Gate from the Ember Crossroads.'; t.parentNode.insertBefore(n, t); } })();
-</script></body></html>
+</script><script type="module" src="../js/game-menu.mjs"></script></body></html>

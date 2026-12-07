@@ -17,6 +17,7 @@ on:
       - 'client/js/retain.js'
       - 'client/js/app.js'
       - 'scripts/hud-overlap-smoke.mjs'
+      - 'client/js/game-menu.mjs'
       - '.github/workflows/hud-overlap-smoke.yml'
   workflow_dispatch:
 jobs:

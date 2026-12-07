@@ -22,13 +22,14 @@ const VIEWPORTS = [
 ].filter(v => !ONLY || ONLY.includes(v.name));
 // Every HUD element that owns screen space. A container's own box stands for its children (#btns holds the nav buttons).
 const HUD = ['#hud', '#rChip', '#btns', '#moreBtn', '#status', '#minimap', '#aegisNews', '#recap', '#joy', '#tJump', '#tRun', '#tUse',
-  '#tUp', '#tDown', '#gearBar', '#cityChat', '#keysBtn', '#banner', '#vHint', '#tapTip', '#help', '#skGearBtn', '#bcWalletChip', '#bcNotifyLane'];
+  '#tUp', '#tDown', '#gearBar', '#cityChat', '#keysBtn', '#banner', '#vHint', '#tapTip', '#help', '#skGearBtn', '#bcWalletChip', '#bcNotifyLane', '#bcMenuGear'];
 // Functions that must stay reachable from the HUD: on the bar, as a visible control, or as an entry in the ⋯ menu.
 const REACH = [['Movement & games', '#bcMoveGamesOpen', '#hzGames'], ['Estates', '#estatesPreviewLink', '#hzEstates'],
   ['Rewards', '#rChip', '#hzRewards'], ['Music', null, '#musicBtn'], ['Sound', null, '#audio'], ['Social', null, '#socialBtn'],
   ['How to read the city', null, '#guideBtn'], ['Copy link', null, '#copyLink'], ['Settings', null, '#hzSettings'], ['Market weather', '#wchip', '#hzMarket']];
 // Max share of the screen the persistent HUD may cover (before the triage: 40/28/24/32/32/27/15% in Explore).
-const SHARE_MAX = { 'phone-360': 40, 'phone-390': 30, 'phone-430': 26, 'landscape-844': 33, 'tablet-768': 20, 'desktop-1280': 20, 'desktop-1920': 12 };
+// phone-360 41: +0.85% for the always-on 44 px Settings gear (#bcMenuGear, bc-v297; Derrik asked for it in every mode)
+const SHARE_MAX = { 'phone-360': 41, 'phone-390': 30, 'phone-430': 26, 'landscape-844': 33, 'tablet-768': 20, 'desktop-1280': 20, 'desktop-1920': 12 };
 
 const collect = (HUD) => {
   const vis = el => {
@@ -83,7 +84,8 @@ try {
     const settled = async () => { let r = await page.evaluate(collect, HUD);
       // The lane only re-measures every 500 ms of page time, and a SwiftShader frame can take seconds, so poll up to 6 s.
       // A persistent overlap with anything else still fails at once; a lane that never moves off still fails here.
-      for (let i = 0; i < 6 && r.overlaps.length && r.overlaps.every(o => o.includes('#bcNotifyLane')); i++) { await page.waitForTimeout(1000); r = await page.evaluate(collect, HUD); }
+      for (let i = 0; i < 6 && r.overlaps.length && r.overlaps.every(o => o.includes('#bcNotifyLane') || o.includes('#bcMenuGear')); i++)   // the Settings gear also re-places itself (every 400 ms) off any HUD that grows under it
+ { await page.waitForTimeout(1000); r = await page.evaluate(collect, HUD); }
       return r; };
     const states = [['arrival', await settled()]];
     if (OUT) await shot(page, { path: `${OUT}/${vp.name}-arrival.png` });

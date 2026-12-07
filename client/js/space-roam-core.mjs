@@ -4,6 +4,9 @@
 // the entry point, the Meme Planet, the Moon and an asteroid belt sit further out. Soft bounds turn
 // the ship back instead of hitting a wall.
 import { issOrbit } from './city-space-core.mjs';
+import { STATION_BODY } from './burn-station-core.mjs';
+// Burn Station (burn-station-core.mjs): the fleet base is a dockable body unless ?station=0.
+const STATION_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('station') !== '0';
 
 export const SPACE_ORIGIN = Object.freeze({ x: 0, y: 60000, z: 0 });
 export const ENTRY_ALTITUDE = 1150;          // City y where CB1 leaves the atmosphere (City flight ceiling is 1250)
@@ -23,7 +26,8 @@ export const BODIES = Object.freeze([
   { id: 'moon', name: 'Moon', kind: 'moon', x: 5200, y: 2600, z: -9800, radius: 1100, prompt: 900, margin: 80,
     action: 'scan', label: 'Scan the Moon', info: 'Moon · no landing site yet' },
   { id: 'belt', name: 'Asteroid belt', kind: 'belt', x: 2600, y: 700, z: -4600, radius: 1500, width: 360, prompt: 450,
-    action: 'scan', label: 'Scan the asteroid belt', info: 'Asteroid belt · use the Orbital Frontier navigator to find mapped ore deposits' }
+    action: 'scan', label: 'Scan the asteroid belt', info: 'Asteroid belt · use the Orbital Frontier navigator to find mapped ore deposits' },
+  ...(STATION_ON ? [STATION_BODY] : [])
 ].map(Object.freeze));
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));

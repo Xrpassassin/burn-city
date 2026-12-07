@@ -1,0 +1,61 @@
+name: BURN City game-style Settings menu
+on:
+  pull_request:
+    paths:
+      - 'client/js/game-menu.mjs'
+      - 'client/js/game-menu.test.mjs'
+      - 'client/index.html'
+      - 'client/js/fx2.js'
+      - 'client/js/aegis.js'
+      - 'client/js/hud-zones.mjs'
+      - 'client/js/ui.js'
+      - 'client/arena/index.html'
+      - 'client/arena/homefront.html'
+      - 'client/dungeon/index.html'
+      - 'client/undercroft/index.html'
+      - 'client/memes-planet/index.html'
+      - 'scripts/game-menu-smoke.mjs'
+      - '.github/workflows/game-menu-smoke.yml'
+  workflow_dispatch:
+jobs:
+  game-menu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Settings menu static checks
+        run: node client/js/game-menu.test.mjs
+      - name: Install Chromium and browser harness
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Start read-only local static preview
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client > /tmp/bc-gm-server.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:8080/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/bc-gm-server.log
+          exit 1
+      - name: Menu opens, every tab fits (SE, iPhone 13 portrait + landscape, desktop), settings, keys, reset, classic switch
+        run: node scripts/game-menu-smoke.mjs http://127.0.0.1:8080 /tmp/game-menu
+        env:
+          GM_VIEWPORTS: se,i13,i13l,desk
+          GM_PHASES: city,classic
+      - name: The gear opens Settings on the game pages (Zombies, Homefront, Eternal Grind, Undercroft, Meme Planet)
+        run: node scripts/game-menu-smoke.mjs http://127.0.0.1:8080 /tmp/game-menu
+        env:
+          GM_VIEWPORTS: se,desk
+          GM_PHASES: pages
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-menu-screens
+          path: /tmp/game-menu
+          if-no-files-found: ignore

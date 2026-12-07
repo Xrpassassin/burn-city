@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { openChickenRun } from './chicken-run.mjs';
 import { mountRoostTraining } from './roost-training.mjs';
 import { withTraining } from './roost-training-core.mjs';
 import { mountRoostFeed } from './roost-feed.mjs';
@@ -249,7 +250,7 @@ function createBirdGear(bind, figure) {
   };
 }
 
-function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound, companion, onTraining) {
+function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound, companion, onTraining, onRace) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -263,7 +264,7 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
     <form method="dialog"><button type="button" data-roost-sound aria-pressed="true">Sound on</button> <button class="close" aria-label="Close arena">×</button></form></header>
     <div class="matchup"><div data-side="red"></div><div data-side="blue"></div></div>
     <p class="call" role="status" aria-live="polite"></p>
-    <div class="actions"><button type="button" data-fight>Start exhibition</button><button type="button" data-reroll>Call up reserves</button></div>
+    <div class="actions"><button type="button" data-fight>Start exhibition</button><button type="button" data-reroll>Call up reserves</button> <button type="button" data-chicken-run-entry hidden disabled>Chicken Run · 3D</button></div>
     <fieldset class="roost-reserves"><legend>Holding row</legend><div class="actions" data-reserves></div></fieldset>
     <details class="roost-dressing" data-roost-dressing hidden><summary>Chicken wardrobe · Preview</summary>
       <p>Try a feather finish, eyewear, and neckwear on a sample bird. These change appearance only and are not for sale yet.</p>
@@ -309,6 +310,9 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
   const reroll = dialog.querySelector('[data-reroll]');
   const call = dialog.querySelector('.call');
   const waiting = dialog.querySelector('[data-reserves]');
+  const race = dialog.querySelector('[data-chicken-run-entry]');
+  race.hidden=!preview;
+  if(preview)race.addEventListener('click',onRace);
   const dressing=dialog.querySelector('[data-roost-dressing]');
   const [finish, face, neck]=dressing.querySelectorAll('select');
   const styleControls=[...dressing.querySelectorAll('[data-roost-style]')];
@@ -366,7 +370,7 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
   document.body.append(dialog);
   const training=preview?mountRoostTraining(dialog,onTraining,()=>onFeed(0,true)):null;
   return {
-    training,
+    training, race,
     tip,
     dialog, call, start, reroll, cards, outfitControls, feedNote: dialog.querySelector('.roost-feed-note'),
     reserves(flock, ready) {
@@ -514,6 +518,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       activeFlock().forEach((bird,i) => chicken(i,bird));
       if (ui) {
         ui.start.disabled = running;
+        ui.race.disabled = running;
         ui.companionState(following,!running);
         ui.reserves(flock.slice(2), true);
         ui.call.textContent = 'The birds are waiting in their cages.';
@@ -612,6 +617,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
     ui.lineup(birds,result.full);
     ui.companionState(following,false);
     ui.training?.lock(true);
+    ui.race.disabled=true;
     markers.forEach((marker,i)=>marker.fill(result.full[i],result.full[i]));
     ui.start.disabled = ui.reroll.disabled = true;
     ui.outfitControls.forEach(control=>{control.disabled=true;});
@@ -660,6 +666,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
           ui.start.textContent='Rematch';
           ui.companionState(following,true);
           ui.training?.lock(false);
+          ui.race.disabled=false;
         }
       }
       return;
@@ -731,8 +738,25 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       : `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
     return true;
   }
+  function openRace(){
+    if(!preview||!loaded||running)return;
+    const city=window.__city;
+    if(!city?.R){
+      ui.call.textContent='Chicken Run is available from the BURN City pirate ship.';
+      return;
+    }
+    for(const key of Object.keys(city.input.keys))city.input.keys[key]=0;
+    ui.dialog.close();
+    try{
+      if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,onExit:open}))open();
+    }catch(error){
+      console.warn('Chicken Run preview',error);
+      open();
+      ui.call.textContent='Chicken Run couldn’t start. Try reopening the Roost.';
+    }
+  }
   function open() {
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}); trainingXP=ui.training?.xp(); lineup(); }
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace); trainingXP=ui.training?.xp(); lineup(); }
     if (!ui.dialog.open) { sound.arm(); ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();

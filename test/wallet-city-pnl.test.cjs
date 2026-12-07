@@ -78,3 +78,32 @@ test('passive offer execution requires the wallet’s changed exact-pair offer, 
  r.meta.AffectedNodes[2].ModifiedNode.FinalFields.TakerGets={...asset(B),value:'0'};
  assert.equal(normalizedRow(r,W).trade,null);
 });
+
+test('sell-out follows the last balance movement and never counts a refill, transfer, or unverified zero',()=>{
+ const exit=row(1,A,10,0,{x:4999990}),refill=row(2,A,0,8,{type:'Payment',from:B}),send=row(3,A,8,0,{type:'Payment',from:W});
+ const empty=new Map();
+ assert.equal(calculate(W,[exit],empty).tokens[0]._exit.xrp,'4.99999');
+ assert.equal(calculate(W,[exit],empty).tokens[0]._exit.token,'10');
+ assert.equal(calculate(W,[exit,refill],hold(A,8)).tokens[0]._exit,null);
+ assert.equal(calculate(W,[exit,refill,send],empty).tokens[0]._exit,null);
+ assert.equal(calculate(W,[send],empty).tokens[0]._exit,null);
+ assert.equal(calculate(W,[exit],null).tokens[0]._exit,null);
+});
+test('historical verified exit gets a separate current XRP quote at the pinned ledger',async()=>{
+ const [I,C]=require('../server/wallet-city-refresh').MARKET_ASSETS.BURN, index=1050, hash='B'.repeat(64);
+ const direct=row(1,I,10,0,{x:4999990});
+ direct.tx_json.TakerGets={issuer:I,currency:C};
+ direct.meta.AffectedNodes[1].ModifiedNode.FinalFields.Balance.currency=C;
+ const query=async(method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:hash,close_time:820000020}};
+  if(method==='account_tx')return {account:W,validated:true,ledger_index_min:300,ledger_index_max:index,transactions:[direct],marker:{ledger:900}};
+  if(method==='account_lines')return {account:W,validated:true,ledger_hash:hash,ledger_index:index,lines:[]};
+  assert.deepEqual(p.asset2,{issuer:I,currency:C});assert.equal(p.ledger_index,index);
+  return {validated:true,ledger_index:index,amm:{amount:'30000000',amount2:{issuer:I,currency:C,value:'20'}}};
+ };
+ const data=await buildWalletPnl(W,{query,maxPages:1});
+ assert.equal(data.complete_history,false);
+ assert.equal(data.tokens[0].exit.ghost_xrp,'15');
+ assert.equal(data.tokens[0].exit.xrp,'4.99999');
+ assert.equal(data.tokens[0].exit.ledger,1001);
+});

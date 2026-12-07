@@ -25,7 +25,7 @@ function sumBurns(rows,asset,first,last){
 }
 function poolQuote(result,tip,[issuer,currency]){
  const a=result?.amm;
- if(result?.validated!==true||result.ledger_index!==tip.index||!a||!isValidClassicAddress(a.account))return null;
+ if(result?.validated!==true||result.ledger_index!==tip.index||!a||a.asset_frozen||a.asset2_frozen||!isValidClassicAddress(a.account))return null;
  const [x,t]=typeof a.amount==='string'?[a.amount,a.amount2]:[a.amount2,a.amount];
  if(!/^\d{1,18}$/.test(x||'')||t?.issuer!==issuer||t.currency!==currency||typeof t.value!=='string')return null;
  const reserveX=Number(x)/1e6,reserveToken=Number(t.value), price=reserveX/reserveToken;

@@ -78,7 +78,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
  const get=(id,m)=>{
   let r=records.get(id);
   if(!r){r={id,issuer:m.issuer,currency:m.currency,label:labels.get(id)||currencyName(m.currency),
-    units:0n,lots:[],head:0, matched:0n,unmatched:0n, realized:0n,bought:0n,sold:0n,seen:false,last_sale:null,gap:false};records.set(id,r);}
+    units:0n,lots:[],head:0, matched:0n,unmatched:0n, realized:0n,bought:0n,sold:0n,seen:false,last_sale:null,last_exit:null,gap:false};records.set(id,r);}
   return r;
  };
  const unknown=(r,units)=>{r.units=units;r.lots=units?[{units,cost:null}]:[];r.head=0;};
@@ -94,7 +94,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
  for(const row of sorted)for(const [id,m] of row.moves){
   const r=get(id,m);
   if(r.units!==m.before){if(r.seen||birthProven)r.gap=true;unknown(r,m.before);}
-  r.seen=true;
+  r.seen=true;r.last_exit=null;
   const q=magnitude(m.delta),s=row.trade;
   if(m.delta>0n){r.units+=q;r.lots.push({units:q,cost:s?.side==='buy'?s.gross+s.fee:null});if(s?.side==='buy')r.bought+=s.gross+s.fee;}
   else {
@@ -103,6 +103,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
     const proceeds=s.gross-s.fee;
     r.sold+=proceeds;r.matched+=known;r.unmatched+=q-known;
     r.realized+=proceeds*known/q-cost;r.last_sale=row.hash;
+    if(m.before>0n&&m.after===0n&&proceeds>0n)r.last_exit={hash:row.hash,ledger:row.ledger,at:row.date,token:textUnits(q),xrp:xrp(proceeds),_units:q};
    }
   }
  }
@@ -119,7 +120,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
    matched_sale_units:textUnits(r.matched),unmatched_sale_units:textUnits(r.unmatched),
    known_held_units:held===null?null:textUnits(known),
    unknown_held_units:held===null?null:textUnits(held-known),reconciled:!r.gap,
-   _held:held,_known:known,_cost:cost,
+   _held:held,_known:known,_cost:cost,_exit:held===0n&&!r.gap?r.last_exit:null,
   });
  }
  output.sort((a,b)=>Number(b.status==='held')-Number(a.status==='held')||Number(b.realized_xrp!==null)-Number(a.realized_xrp!==null)||
@@ -175,8 +176,14 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  };
  const [scanned,held]=await Promise.all([history(),balances()]);
  if(!scanned.complete&&!scanned.rows.length&&!held)throw Error('pnl_no_history');
+ const cleanTail=scanned.rows.every(raw=>{
+  const row=normalizedRow(raw,wallet);return row&&row.ledger<=tip.index;
+ });
  const result=calculate(wallet,scanned.rows,held,{birthProven:scanned.birthProven});
- const marked=result.tokens.filter(r=>r._known>0n&&r.reconciled).slice(0,quotes);
+ if(!cleanTail)for(const r of result.tokens)r._exit=null;
+ const exits=result.tokens.filter(r=>r._exit&&Object.values(MARKET_ASSETS).some(([i,c])=>i===r.issuer&&c===r.currency));
+ const heldQuotes=result.tokens.filter(r=>r._known>0n&&r.reconciled);
+ const marked=[...exits.slice(0,Math.ceil(quotes/2)),...heldQuotes,...exits.slice(Math.ceil(quotes/2))].slice(0,quotes);
  await Promise.all(marked.map(async r=>{
   if(signal.aborted)return;
   const issue={issuer:r.issuer,currency:r.currency};
@@ -186,12 +193,16 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    const a=[v.amm?.amount,v.amm?.amount2],coin=a.find(native),token=a.find(x=>asset(x,issue));
    let reserve=asUnits(token?.value);
    if(!coin||BigInt(coin)<=0n||!reserve||reserve<=0n)return;
-   r.unrealized_xrp=xrp(BigInt(coin)*r._known/reserve-r._cost);
+   if(r._known>0n)r.unrealized_xrp=xrp(BigInt(coin)*r._known/reserve-r._cost);
+   if(r._exit)r.ghost_xrp=xrp(BigInt(coin)*r._exit._units/reserve);
   }catch{}
  }));
  return {wallet,ledger:tip.index,as_of:date(tip.time),complete_history:scanned.birthProven,balances_verified:held!==null,
   transactions:result.transactions,history_from:result.first,total_tokens:result.total,
-  tokens:result.tokens.map(({_held,_known,_cost,...r})=>({...r,unrealized_xrp:r.unrealized_xrp??null}))};
+  tokens:result.tokens.map(({_held,_known,_cost,_exit,...r})=>{
+    const {_units,...exit}=_exit||{}, {ghost_xrp,...token}=r;
+    return {...token,unrealized_xrp:r.unrealized_xrp??null,exit:_exit?{...exit,ghost_xrp:ghost_xrp??null}:null};
+  })};
 }
 
 function createWalletPnl({env=process.env,build=buildWalletPnl,now=Date.now}={}){

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createNpcWorld } from './npc-world.mjs';
-import { createNpcChat, cleanText, isInjection, safeNote, buildMessages, parseReply, memoryReply, CHAT_LIMITS, DEFAULT_MODELS } from './npc-chat.mjs';
+import { buildPrompt, createNpcChat, cleanText, isInjection, safeNote, buildMessages, parseReply, memoryReply, CHAT_LIMITS, DEFAULT_MODELS } from './npc-chat.mjs';
 import { canonicalNpcProfile } from './npc-world.mjs';
 import { createNpcMind } from '../client/js/npc-life-core.mjs';
 
@@ -213,5 +213,13 @@ function rig({ env = {}, provider = 'anthropic', reply = 'Hey there, stranger. T
   const heard = R(maya, calm, 'what about the meteor shower?', { worldMems: ['A visitor asked about meteor, shower.'] }); all.push(heard); assert.match(heard, /someone else asked me about meteor/);
   for (const r of all) { assert.ok(r.length > 8 && r.length <= CHAT_LIMITS.replyMax, r); assert.ok(r.split(/(?<=[.!?])\s/).length <= 5, 'short: ' + r); assert.ok(!/undefined|null|NaN|\$\{/.test(r), r); }
   console.log('sample memory replies:\n  ' + all.join('\n  '));
+}
+// Burn Station crew (client/js/burn-station-core.mjs) are known NPCs with a station persona + the real Space War facts
+{
+  const { STATION_CREW } = await import('../client/js/burn-station-core.mjs');
+  for (const c of STATION_CREW) { const p = canonicalNpcProfile(c.id); assert.ok(p, c.id); assert.equal(p.name, c.name); assert.equal(p.role, c.role); }
+  const sys = buildPrompt({ profile: canonicalNpcProfile('bst-recruiter-nyx') });
+  assert.match(sys, /aboard Burn Station/); assert.match(sys, /Rust Corsairs/); assert.match(sys, /Interceptor/); assert.match(sys, /40 credits/); assert.match(sys, /Do not invent rewards/);
+  assert.doesNotMatch(buildPrompt({ profile: canonicalNpcProfile('resident-3') }), /Burn Station/, 'city NPCs keep their own persona');
 }
 console.log('npc-chat: both adapters (Gemini default, Anthropic optional) mocked; prompt (persona + AION + memories), key hygiene, memory write/dedupe/caps/decay, injection isolation, no-key/off/429-cooldown/RPM/daily-cap fallbacks, kill switch, timeout, memory replies, AION mood passed');

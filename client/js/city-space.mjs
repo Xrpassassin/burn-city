@@ -18,6 +18,7 @@ import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld } from './space-roam-core.mjs';
+import { STATION_BODY, DOCK as STATION_DOCK, dockPoint as stationDockPoint } from './burn-station-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
@@ -29,9 +30,12 @@ const warEnabled = frontierEnabled && Q.get('spacewar') !== '0';
 // Enterable zero-g ISS interior (client/js/iss-interior.mjs, loaded only on the first "Enter ISS"). ?iss=0 hides "Enter ISS".
 const issInteriorEnabled = Q.get('iss') !== '0';
 const issLink = Q.has('iss') && Q.get('iss') !== '0';   // ?iss (any other value) is the old "launch straight to the ISS" link
+// Burn Station fleet base (client/js/burn-station.mjs exterior, burn-station-interior.mjs decks). ?station=0 removes it entirely.
+const stationEnabled = roamEnabled && Q.get('station') !== '0';
+const stationTest = Q.get('stationtest') === '1' || Q.get('debug') === '1';
 const SPACE_LAYER = 5;
 const SPACE_WAYPOINTS = [{ id: 'memes-planet', label: 'Meme Planet' }, { id: 'iss', label: 'ISS' }, { id: 'moon', label: 'Moon' },
-  { id: 'belt', label: 'Asteroid belt' }, { id: 'earth', label: 'BURN City (Earth)' }];
+  { id: 'belt', label: 'Asteroid belt' }, { id: 'earth', label: 'BURN City (Earth)' }, ...(stationEnabled ? [{ id: 'burn-station', label: 'Burn Station' }] : [])];
 const spaceLayer = o => o.traverse(x => x.layers.enable(SPACE_LAYER));
 const PLANET_TRAVEL_S = 10;
 const PILOT_LIFT_S = 3.5;
@@ -399,7 +403,7 @@ function init() {
   }
 
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
-  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null;
+  let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null, station = null;
   // with Space War the flight waypoint list also carries the Orbital Frontier sites (one nav list instead of two)
   const spaceWaypoints = () => war && frontier ? [SPACE_WAYPOINTS.find(w => w.id === 'iss'), ...frontier.sites.map(x => ({ id: x.id, label: x.name + (x.kind === 'hostile' ? ' ⚔' : '') })),
     ...SPACE_WAYPOINTS.filter(w => w.id !== 'iss')] : SPACE_WAYPOINTS;
@@ -411,6 +415,8 @@ function init() {
     if (!roamEnabled || roamLoading) return roamLoading;
     roamLoading = import('./space-roam.mjs').then(m => {
       roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
+      if (stationEnabled) import('./burn-station.mjs').then(bs => { station = bs.createBurnStation({ city: c, root: roam.root, layer: SPACE_LAYER }); SP.burnStation = station; })
+        .catch(e => { SP.stationError = String(e?.message || e); console.warn('burn station', e); });
       if (frontierEnabled) import('../space/pilot-game.mjs').then(game => {
         frontier = game.createPilotGame({ root: roam.root, scene: S, camera: C, layer: SPACE_LAYER, walkPorts: Q.get('stationwalk') !== '0' });
         SP.frontier = () => frontier.stats();
@@ -488,6 +494,12 @@ function init() {
     if (p.action === 'climb') { if (fs.stage === 'pilot') fs.autoClimb = true; return; }
     if (p.action === 'scan') { window.__bcNotify?.({ text: p.info || p.label, key: 'space-scan:' + p.id, kind: 'hint' }); return; }
     if (p.action === 'return') { startReturn(); return; }
+    if (p.action === 'undock' && fs.stage === 'bst-docked' && roam?.active) {   // back out of the Burn Station dock, nose away from the hull
+      const out = { x: fs.bstTo.x + (fs.bstTo.x - STATION_BODY.x) * .6, y: fs.bstTo.y + 20, z: fs.bstTo.z + (fs.bstTo.z - STATION_BODY.z) * .6 };
+      fs.space = spaceState(out, Math.atan2(out.x - STATION_BODY.x, -(out.z - STATION_BODY.z)), 0, 0);
+      fs.stage = 'space'; fs.t = 0; pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
+      return;
+    }
     if (p.action === 'undock' && fs.stage === 'docked' && roam?.active) {
       const back = tmp.copy(frame.pos).addScaledVector(frame.dir, -160), l = toLocal(back);
       fs.space = spaceState(l, Math.atan2(-frame.dir.x, frame.dir.z), 0, 0);
@@ -499,6 +511,7 @@ function init() {
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
     if (frontier?.docked || frontier?.drilling) return;
     if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
+    else if (p.action === 'dock-station' && stationEnabled) { frontier?.exit(); fs.stage = 'bst-approach'; fs.t = 0; fs.bstFrom = { ...fs.space }; fs.bstTo = stationDockPoint(fs.space); pilot.show(false); }
     else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
   function wantedPrompt() {
@@ -510,7 +523,7 @@ function init() {
       const p = nearestPrompt(fs.space, Date.now() / 1000);
       return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : null;
     }
-    if (fs.stage === 'docked' && roam.active) return { id: 'undock', action: 'undock', label: 'Undock · fly free' };
+    if ((fs.stage === 'docked' || fs.stage === 'bst-docked') && roam.active) return { id: 'undock', action: 'undock', label: 'Undock · fly free' };
     return null;
   }
 
@@ -521,7 +534,7 @@ function init() {
   issChip.style.cssText = 'position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:220px;border-radius:12px;border:1px solid #9fd8ff;background:#071c2ae8;color:#e6f6ff;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #9fd8ff44;touch-action:manipulation';
   document.body.append(issChip);
   issChip.addEventListener('pointerdown', e => e.stopPropagation());
-  issChip.addEventListener('click', e => { e.stopPropagation(); enterIss(); });
+  issChip.addEventListener('click', e => { e.stopPropagation(); if (fs?.stage === 'bst-docked') enterStation(); else enterIss(); });
   function placeIssChip() {
     const vw = innerWidth, vh = innerHeight; issChip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
@@ -534,9 +547,10 @@ function init() {
     issChip.style.transform = `translate(${s.x}px,${s.y}px)`; issChip.style.width = s.w + 'px'; issChip.style.visibility = ''; issChipAt = performance.now();
   }
   function updateIssChip() {
-    const show = issInteriorEnabled && fs?.stage === 'docked' && fs.t > 1.2;
-    const key = show ? 'enter' + (roam?.active ? ':space' : '') : '';
-    if (key !== issChipKey) { issChipKey = key; issChip.hidden = !show; if (show) placeIssChip(); }
+    const atStation = stationEnabled && fs?.stage === 'bst-docked' && fs.t > 1.2;
+    const show = atStation || (issInteriorEnabled && fs?.stage === 'docked' && fs.t > 1.2);
+    const key = show ? (atStation ? 'station' : 'enter') + (roam?.active ? ':space' : '') : '';
+    if (key !== issChipKey) { issChipKey = key; issChip.hidden = !show; issChip.textContent = atStation ? 'Enter Burn Station' : 'Enter ISS'; if (show) placeIssChip(); }
     else if (show && performance.now() - issChipAt > 900) placeIssChip();
   }
   async function enterIss() {
@@ -562,6 +576,34 @@ function init() {
   }
   const insideIss = () => !!(fs && (fs.stage === 'iss-inside' || (fs.stage === 'iss-enter' && issInside?.active)));
 
+  // ---- inside Burn Station (docked there): same chip, the decks lazy-load on first entry; crew open the Space War sheets
+  let stationInside = null, stationOpening = null;
+  const openFleet = tab => { if (!war?.fleet) return false; war.fleet.open(tab); return true; };
+  async function enterStation() {
+    if (!stationEnabled || fs?.stage !== 'bst-docked' || stationOpening) return false;
+    fs.stage = 'bst-enter'; issChip.hidden = true; issChipKey = '';
+    status('Docking clamps engaged', 'Opening the hangar…');
+    stationOpening = (async () => {
+      if (!stationInside) {
+        const m = await import('./burn-station-interior.mjs');
+        stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest });
+      }
+      await stationInside.enter();
+      if (fs?.stage === 'bst-enter') { fs.stage = 'bst-inside'; SP.stationEntries = (SP.stationEntries || 0) + 1; }
+      else stationInside.exit();
+    })().catch(e => { SP.error = 'burn station: ' + String(e && e.stack || e).slice(0, 240); console.warn('burn station', e); if (fs?.stage === 'bst-enter') { fs.stage = 'bst-docked'; fs.t = 0; } })
+      .finally(() => { stationOpening = null; });
+    return stationOpening;
+  }
+  function leaveStation() {
+    if (!stationInside?.active) return;
+    if (war?.fleet?.isOpen) war.fleet.close();
+    stationInside.exit();
+    if (fs && fs.stage === 'bst-inside') { fs.stage = 'bst-docked'; fs.t = 0; }
+  }
+  const insideStation = () => !!(fs && (fs.stage === 'bst-inside' || (fs.stage === 'bst-enter' && stationInside?.active)));
+  const BST_STAGES = ['bst-approach', 'bst-docked', 'bst-enter', 'bst-inside'];
+
   function stepFlight(dt) {
     fs.t += dt; const prevPos = ship.position.clone();
     if (fs.stage === 'pilot-lift') {
@@ -583,6 +625,18 @@ function init() {
       stepSpace(dt);
     } else if (fs.stage === 'space-land') {
       stepSpaceLand(dt);
+    } else if (fs.stage === 'bst-approach') {   // assisted approach to the Burn Station dock (eased line, nose on the hub)
+      const u = Math.min(1, fs.t / STATION_DOCK.seconds), e = u * u * (3 - 2 * u), a = fs.bstFrom, b = fs.bstTo;
+      const p = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, z: a.z + (b.z - a.z) * e }, w = toWorld(p);
+      ship.position.set(w.x, w.y, w.z);
+      const toward = tmp.set(STATION_BODY.x - p.x, STATION_BODY.y - p.y, STATION_BODY.z - p.z).normalize();
+      faceAlong(ship, toward); chase(dt, toward, 70);
+      status('Docking at Burn Station', 'Fleet control has you · ' + formatRange(Math.max(0, Math.hypot(STATION_BODY.x - p.x, STATION_BODY.y - p.y, STATION_BODY.z - p.z) - STATION_BODY.radius)));
+      if (u >= 1) { fs.stage = 'bst-docked'; fs.t = 0; war?.onDock?.(); $('bcSpRet').textContent = 'Undock · return to BURN City'; }
+    } else if (fs.stage === 'bst-docked') {
+      const cw = toWorld(STATION_BODY), a = fs.t * .07, O = STATION_DOCK.orbit;
+      camTo(camGoal.set(cw.x + O * Math.cos(a), cw.y + STATION_DOCK.orbitUp, cw.z + O * Math.sin(a)), tmp2.set(cw.x, cw.y, cw.z), dt, 1.5);
+      status('Docked at Burn Station', 'Fleet base · Hangar, Cantina, Command deck');
     } else if (fs.stage === 'planet-approach') {
       const p = planetApproachPoint(fs.start, fs.t / PLANET_TRAVEL_S);
       ship.position.set(p.x, p.y, p.z);
@@ -637,7 +691,7 @@ function init() {
     lastFrameTime = time;
     try {
       if (window.__burnTowerOpen) return;
-      if (!fs || ['pilot', 'pilot-lift', 'space', 'space-land'].includes(fs.stage)) setFrame(issNow(Date.now() / 1000));
+      if (!fs || ['pilot', 'pilot-lift', 'space', 'space-land', ...BST_STAGES].includes(fs.stage)) setFrame(issNow(Date.now() / 1000));
       iss.position.copy(frame.pos); iss.lookAt(tmp.copy(frame.pos).add(frame.dir));
       const up = !!roam?.active;   // in open space the ISS is always sunlit
       const sunY = up ? .5 : c.U ? c.U.sunD.value.y : .5, st = issSunTint(sunY), day = up ? .9 : c.U ? c.U.day.value : .5, storm = up ? 0 : c.U ? c.U.storm.value : 0;
@@ -666,11 +720,14 @@ function init() {
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
       if (roam) {
         if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
-        if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: fs?.stage === 'docked' && roam.active });
-        roam.setPrompt(wantedPrompt());
-        if (!insideIss() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: (fs?.stage === 'docked' || ['bst-docked', 'bst-enter', 'bst-inside'].includes(fs?.stage)) && roam.active });
+        roam.setPrompt(insideStation() ? null : wantedPrompt());
+        if (!insideIss() && !insideStation() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (station && roam.active && !insideStation()) station.frame(dt, C.position);
       }
       updateIssChip();
+      // the Space War sheets are shared: name them after the dock you are at
+      if (war?.fleet?.isOpen) { const h = document.getElementById('bcSwTitle'), want = BST_STAGES.includes(fs?.stage) ? 'Burn Station Fleet' : 'ISS Hangar'; if (h && h.textContent !== want) h.textContent = want; }
       if ((lodTimer -= dt) <= 0) {
         lodTimer = .4; const ds = C.position.distanceTo(ship.position), sl = shipLevel(ds, !!fs);
         wantShip(sl); if (sl === 'none' && !fs) wantShip('none');
@@ -694,6 +751,12 @@ function init() {
     enter: () => enterIss(), leave: () => leaveIss(), chip: () => ({ hidden: issChip.hidden, text: issChip.textContent, transform: issChip.style.transform }),
     state: () => ({ stage: fs ? fs.stage : 'parked', inside: issInside ? issInside.state() : null, entries: SP.issEntries || 0, error: SP.error }),
     tp: (...a) => issInside?.tp?.(...a), look: (...a) => issInside?.look?.(...a), act: () => issInside?.act?.()
+  };
+  if (stationTest) SP.station = {
+    enter: () => enterStation(), leave: () => leaveStation(), chip: () => ({ hidden: issChip.hidden, text: issChip.textContent, transform: issChip.style.transform }),
+    state: () => ({ stage: fs ? fs.stage : 'parked', exterior: station?.stats?.() || null, inside: stationInside ? stationInside.state() : null, entries: SP.stationEntries || 0, error: SP.error, stationError: SP.stationError }),
+    tp: (...a) => stationInside?.tp?.(...a), look: (...a) => stationInside?.look?.(...a), act: p => stationInside?.act?.(p), ride: d => stationInside?.ride?.(d), talk: id => stationInside?.talk?.(id),
+    crewAt: id => stationInside?.crewAt?.(id)
   };
   if (Q.get('spacetest') === '1' || Q.get('debug') === '1') SP.roam = {
     load: () => wantRoam(),

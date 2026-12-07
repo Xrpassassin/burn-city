@@ -115,6 +115,10 @@ try{
   if(!bounds||bounds.x<-2||bounds.y<-2||bounds.x+bounds.width>screen.width+2||bounds.y+bounds.height>screen.height+2){
    fail(screen.name,'movement and games drawer is offscreen: '+JSON.stringify(bounds));
   }
+  await page.locator('#bcMgGamesTab').click();
+  const lineup=await page.locator('#bcMgGames [data-game]').evaluateAll(cards=>cards.slice(0,3).map(card=>card.dataset.game));
+  if(lineup.join(',')!=='vael-ithren,chicken-run,space-rpg')fail(screen.name,'featured Games lineup: '+lineup.join(','));
+  if(await page.locator('#bcMgGames [data-game="blacktide"]').count())fail(screen.name,'Blacktide is still featured');
   await page.locator('#bcMoveGamesPanel .bc-mg-close').focus();
   await page.keyboard.press('Shift+Tab');
   if(!await page.evaluate(()=>document.querySelector('#bcMoveGamesPanel')?.contains(document.activeElement))){

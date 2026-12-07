@@ -407,7 +407,7 @@ export function stepBattle(b, dt, input = {}) {
       const t = assist || (b.playerTarget && dot(p.dir, norm({ x: b.playerTarget.x - p.x, y: b.playerTarget.y - p.y, z: b.playerTarget.z - p.z })) > .8 ? b.playerTarget : null);
       const over = p.over > 0 ? 2 : 1;
       fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) }); p.cool = 1 / (p.rate * over);
-      b.events.push({ type: 'shot' });
+      b.events.push({ type: 'shot' }); b.shots = (b.shots || 0) + 1;
     }
     if (input.special && p.specialCd <= 0) {
       const tgt = b.playerTarget || assist || nearest(p, b.ships.filter(s => s.team === 'enemy'), 1500);

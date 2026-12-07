@@ -28,10 +28,17 @@ function css() {
   s.textContent = `${hide}{display:none!important}
 #bcBst{position:fixed;inset:0;z-index:47;pointer-events:none;display:none;font:600 13px system-ui;color:#e7fbff}#bcBst.on{display:block}
 #bcBst .look{position:absolute;inset:0;pointer-events:auto;touch-action:none;cursor:grab}
-#bcBst .cap{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 10px);transform:translateX(-50%);background:#0b0d12c4;border:1px solid #ff8a3a55;border-radius:10px;padding:3px 12px;text-align:center;white-space:nowrap;max-width:58vw;overflow:hidden;text-overflow:ellipsis}
+#bcBst .cap{position:absolute;left:max(10px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top) + 10px);background:#0b0d12c4;border:1px solid #ff8a3a55;border-radius:10px;padding:3px 12px;text-align:left;white-space:nowrap;max-width:calc(100vw - 200px - env(safe-area-inset-left) - env(safe-area-inset-right));overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
+#bcBst .cap span{display:block;overflow:hidden;text-overflow:ellipsis}#bcBst .cap small{overflow:hidden;text-overflow:ellipsis}
+@media(min-width:700px){#bcBst .cap{left:50%;transform:translateX(-50%);text-align:center;max-width:min(46vw,520px)}}
+#bcBst .tr{position:absolute;right:max(10px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 10px);display:flex;gap:6px;align-items:center}
+#bcBst .tr .leave{position:static}
+#bcBst.sheet .stick{display:none}
 #bcBst .cap small{display:block;font-weight:500;opacity:.72;font-size:11px}
 #bcBst button{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;font:700 14px system-ui;color:#fff3ea;background:#1a120ce6;border:1px solid #ff8a3a;border-radius:10px;min-height:44px;min-width:44px}
-#bcBst .leave{position:absolute;right:max(10px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 10px);min-height:36px;padding:4px 10px;font-size:13px;border-color:#ffffff55;background:#0d1016e6}
+#bcBst .leave{min-height:36px;padding:4px 10px;font-size:13px;border-color:#ffffff55;background:#0d1016e6;white-space:nowrap}
+#bcBst .tr #bcStLogBtn{min-height:36px;padding:0 9px;font:700 13px system-ui;border-color:#ffd24a;background:#1c1606e6;color:#fff6d8}
+@media(max-width:440px){#bcBst .leave .l{display:none}}
 #bcBst .stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 22px);width:clamp(96px,26vw,124px);height:clamp(96px,26vw,124px);border-radius:50%;display:grid;place-items:center;padding:0;background:#1a120cb0}
 #bcBst .stick i{width:43%;height:43%;border-radius:50%;background:#ff9a4a88;border:1px solid #ffc89a;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}
 #bcBst.desk .stick{display:none}
@@ -39,7 +46,7 @@ function css() {
 #bcBstChip[hidden]{display:none}
 #bcBstChip button{pointer-events:auto;min-height:40px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
 #bcBstChip button.sub{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
-#bcBstFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .3s}#bcBstFade.on{opacity:1}`;
+#bcBstFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .34s cubic-bezier(.45,0,.2,1)}#bcBstFade.on{opacity:1}`;
   document.head.append(s);
 }
 function rng(seed) { let s = seed >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296); }
@@ -157,20 +164,23 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   // ---- HUD
   const hud = document.createElement('div'); hud.id = 'bcBst'; if (!touch) hud.classList.add('desk');
   hud.innerHTML = `<div class="look" aria-hidden="true"></div><div class="cap" role="status"><span>Burn Station</span><small>${HINT}</small></div>
-<button type="button" class="leave" id="bcBstLeave">Leave station</button><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
+<div class="tr"><button type="button" class="leave" id="bcBstLeave" aria-label="Leave station">Leave<span class="l"> station</span></button></div><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
   document.body.append(hud);
   const $ = s => hud.querySelector(s), capName = $('.cap span'), capHint = $('.cap small');
   const chip = document.createElement('div'); chip.id = 'bcBstChip'; chip.hidden = true; document.body.append(chip);
   const fade = document.createElement('div'); fade.id = 'bcBstFade'; document.body.append(fade);
   const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
   const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
-  const keys = new Set(), stick = [0, 0]; let stickId = null, lookId = null, lastX = 0, lastY = 0, downX = 0, downY = 0, downAt = 0, dYaw = 0, dPitch = 0, moved = 0;
+  const keys = new Set(), stick = [0, 0]; let stickRaw = 0, stickId = null, lookId = null, lastX = 0, lastY = 0, downX = 0, downY = 0, downAt = 0, dYaw = 0, dPitch = 0, moved = 0;
   const stickEl = $('#bcBstStick');
   const setStick = (x, y) => { stick[0] = x; stick[1] = y; stickEl.style.setProperty('--sx', `${x * 34}%`); stickEl.style.setProperty('--sy', `${-y * 34}%`); };
-  const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); setStick(nx / l, ny / l); };
+  // dead-zone (12 %) + gentle curve: thumb wobble at rest does nothing, fine steps near the centre, full speed at the rim
+  const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); nx /= l; ny /= l;
+    const r = Math.hypot(nx, ny); stickRaw = r; const c = r < .12 ? 0 : Math.pow((r - .12) / .88, 1.35) / (r || 1); setStick(nx * c, ny * c); };
   stickEl.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (stickId !== null) return; stickId = e.pointerId; try { stickEl.setPointerCapture(stickId); } catch {} moveStick(e); });
   stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
-  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(n, e => { if (e.pointerId === stickId) { stickId = null; setStick(0, 0); } });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(n, e => { if (e.pointerId === stickId) { stickId = null; stickRaw = 0; setStick(0, 0); } });
+  stickEl.addEventListener('touchcancel', () => { stickId = null; stickRaw = 0; setStick(0, 0); }, { passive: true });
   const lookEl = $('.look');
   lookEl.addEventListener('pointerdown', e => { if (lookId !== null) return; lookId = e.pointerId; lastX = downX = e.clientX; lastY = downY = e.clientY; downAt = performance.now(); moved = 0; try { lookEl.setPointerCapture(lookId); } catch {} });
   lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; });
@@ -185,8 +195,12 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     if (!KEYS[e.code]) return; keys.add(KEYS[e.code]); e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   addEventListener('keyup', e => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); }, true);
-  const clearInput = () => { keys.clear(); stickId = lookId = null; setStick(0, 0); };
+  const clearInput = () => { keys.clear(); stickId = lookId = null; stickRaw = 0; dYaw = dPitch = 0; setStick(0, 0); };
   addEventListener('blur', clearInput);
+  addEventListener('pagehide', clearInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
+  lookEl.addEventListener('touchcancel', () => { lookId = null; }, { passive: true });
+  { const prev = window.__flightRelease; window.__flightRelease = () => { try { prev?.(); } catch {} clearInput(); }; }
   $('#bcBstLeave').addEventListener('click', e => { e.stopPropagation(); if (active) onExit?.('leave'); });
   for (const ev of ['pointerdown', 'click']) chip.addEventListener(ev, e => e.stopPropagation());
 
@@ -195,7 +209,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   function placeChip() {
     const vw = innerWidth, vh = innerHeight; chip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of hud.querySelectorAll('.cap, .leave, .stick')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
+    for (const el of hud.querySelectorAll('.cap, .tr, .stick')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     for (const el of document.querySelectorAll('#bcNotifyLane > .toast, #npcChat:not([hidden]), #bcSwSheet:not([hidden]) .sh')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     const w = Math.min(300, chip.scrollWidth + 4 || 220);
     const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: () => 42, top: 8, bottom: vh - 8 });
@@ -241,8 +255,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     const target = rideTarget(nav, toDoor); if (!target) return false;
     riding = { from: here.door, to: toDoor, phase: 'close' }; clearInput(); closeNpcChat(); setPrompt(null);
     await new Promise(r => setTimeout(r, 380));
-    await flash(300);
-    st = { ...walkState(target), pitch: st.pitch }; bodyYaw = target.yaw; camDist = 1.2; say('Lift · ' + DECKS[target.level].name);
+    await flash(340);
+    st = { ...walkState(target), pitch: st.pitch }; bodyYaw = target.yaw; camDist = 1.2; headInit = false; say('Lift · ' + DECKS[target.level].name);
     frame(0); riding.phase = 'open';
     for (const d of doors) if (d.id === toDoor) d.frac = .6;
     unflash(); rides++;
@@ -303,7 +317,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     if (lamp) { lampSaved = { i: lamp.intensity, c: lamp.color.getHex(), d: lamp.distance }; lamp.layers.enable(STATION_LAYER); }
     slots = (c.lightSlots || []).map(l => ({ l, i: l.intensity, c: l.color.getHex(), d: l.distance, p: l.position.clone() }));
     for (const s of slots) s.l.layers.enable(STATION_LAYER);
-    root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; clearInput();
+    root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; headInit = false; clearInput();
     document.body.classList.add('bc-bst'); hud.classList.add('on'); active = true; window.__bstInside = true;
     window.__cityPaused = true;
     frame(1 / 60);
@@ -324,7 +338,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
 
   // ---- per frame
   const camW = V(), lookW = V();
-  let hemi = null, amb = null, t = 0, capT = 0, lastCap = '', layerT = 0;
+  let hemi = null, amb = null, t = 0, capT = 0, lastCap = '', layerT = 0, sheetOpen = false;
+  const headS = V(), headT = V(); let headInit = false;   // damped head position: removes collision-slide jitter, no look lag
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
   const SLOT_SPOTS = { 0: [[-7, 6, -11.2, 0xbfe8ff], [-7, 6, 6, 0xffd8b0]], 1: [[-5.2, 2.9, 9.4, 0xffa860], [-15.8, 2.9, 12, 0x9fd8ff]], 2: [[-10.5, 2.9, 8, 0xc8dcff], [-4.5, 2.9, 4, 0xffc890]] };
   function frame(dt) {
@@ -333,9 +348,10 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     window.__cityPaused = true;
     if (hemi) hemi.intensity = .85; if (amb) amb.intensity = .45;
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
-    const chatting = !!window.__npcChatOpen;
+    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || document.querySelector('#bcSwSheet:not([hidden])'));
+    if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
     const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stick[0], iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick[1];
-    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || Math.hypot(stick[0], stick[1]) > .92 }, dt);
+    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || stickRaw > .92 }, dt);
     // body: faces where it walks, idles facing the camera's way
     const want = headingOf(st.vx, st.vz, bodyYaw); let dy = want - bodyYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); bodyYaw += dy * (1 - Math.exp(-dt * 10));
     phase += dt * st.speed * 1.9;
@@ -346,11 +362,14 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     (SLOT_SPOTS[st.level] || []).forEach(([x, y, z, col], k) => { const s = slots[k]; if (!s) return; s.l.color.setHex(col); s.l.intensity = 3; s.l.distance = 18; root.localToWorld(s.l.position.set(x, nav.floorY(st.level) + y, z)); });
     // camera
     const cam = cameraFor(nav, st);
-    camDist = cam.dist < camDist ? cam.dist : Math.min(cam.dist, camDist + dt * 3);
+    camDist = cam.dist < camDist ? cam.dist : camDist + (cam.dist - camDist) * (1 - Math.exp(-dt * 5));   // pull in at once (walls), ease back out
+    headT.set(cam.head.x, cam.head.y, cam.head.z);
+    if (!headInit || headS.distanceToSquared(headT) > 4) { headS.copy(headT); headInit = true; } else headS.lerp(headT, 1 - Math.exp(-dt * 22));
+    const sx = headS.x - headT.x, sy = headS.y - headT.y, sz = headS.z - headT.z;
     const hide = camDist < .6; if (hide !== bodyHidden) { bodyHidden = hide; setWalkerBodyHidden(walker, hide); }
     const k = cam.dist > 1e-3 ? camDist / cam.dist : 0;
-    camW.set(cam.head.x + (cam.pos.x - cam.head.x) * k, cam.head.y + (cam.pos.y - cam.head.y) * k, cam.head.z + (cam.pos.z - cam.head.z) * k).add(root.position);
-    lookW.set(cam.head.x + Math.sin(st.yaw) * Math.cos(st.pitch) * 6, cam.head.y + Math.sin(st.pitch) * 6, cam.head.z - Math.cos(st.yaw) * Math.cos(st.pitch) * 6).add(root.position);
+    camW.set(cam.head.x + (cam.pos.x - cam.head.x) * k + sx, cam.head.y + (cam.pos.y - cam.head.y) * k + sy, cam.head.z + (cam.pos.z - cam.head.z) * k + sz).add(root.position);
+    lookW.set(cam.head.x + sx + Math.sin(st.yaw) * Math.cos(st.pitch) * 6, cam.head.y + sy + Math.sin(st.pitch) * 6, cam.head.z + sz - Math.cos(st.yaw) * Math.cos(st.pitch) * 6).add(root.position);
     C.position.copy(camW); C.up.set(0, 1, 0); C.lookAt(lookW);
     if (Math.abs(C.fov - 68) > .01) { C.fov = 68; C.updateProjectionMatrix(); }
     sky.position.set(st.x, 0, st.z);
@@ -374,8 +393,11 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
       crowd: [...crowdMeshes.values()].reduce((a, m) => a + m.im.count, 0), crowdModels: crowdMeshes.size, ship: !!ship,
       doors: doors.map(d => ({ id: d.id, open: +d.frac.toFixed(2) })), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error || error }),
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
-    tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; return api.state(); } : undefined,
+    tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,
     look: test ? (yaw, pitch) => { st = { ...st, yaw, pitch }; return true; } : undefined,
+    stick: test ? (x, y) => { stickRaw = Math.hypot(x, y); setStick(x, y); return true; } : undefined,
+    input: test ? () => ({ keys: [...keys], stick: [...stick], stickId, lookId, sheet: sheetOpen }) : undefined,
+    cam: test ? () => ({ x: C.position.x, y: C.position.y, z: C.position.z }) : undefined,
     crewAt: test ? id => { const m = crew.find(x => x.id === id); return m && { level: m.level, x: m.x, z: m.z, world: { x: m.x + root.position.x, y: nav.floorY(m.level) + root.position.y + 1, z: m.z + root.position.z } }; } : undefined,
   };
   return api;

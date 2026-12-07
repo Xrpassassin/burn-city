@@ -44,6 +44,8 @@ const ASSETS = new URL('../assets/space/', import.meta.url);
 const ISS_SCALE = 10, SHIP_SCALE = 14;
 const FILL = { value: .3 };   // CB1 self-light (base colour added to emissive) so it never renders black in the dim City env
 const SP = window.__citySpace = { ready: false, error: null, levels: { iss: 'none', ship: 'none' }, loads: [] };
+let spStage = () => null;
+Object.defineProperty(SP, 'stage', { get: () => spStage(), enumerable: true });
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 
@@ -114,7 +116,7 @@ function css() {
   s.textContent = `#bcSpaceHud{position:fixed;inset:0;pointer-events:none;z-index:45;font:600 14px system-ui;color:#e7fbff;display:none}
 #bcSpaceHud.on{display:block}#bcSpaceHud .top{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);text-align:center;background:#04121dcc;border:1px solid #43eaff66;border-radius:12px;padding:8px 14px;max-width:88vw}
 #bcSpaceHud .top b{display:block;font-size:15px}#bcSpaceHud .top small{display:block;opacity:.8;font-weight:500;margin-top:2px}
-#bcSpaceHud .bot{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;justify-content:center;align-items:flex-end;gap:14px;flex-wrap:wrap}
+#bcSpaceHud .bot{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;justify-content:center;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:0 8px}
 #bcSpaceHud button{pointer-events:auto;min-height:44px;min-width:44px;border-radius:10px;border:1px solid #43eaff;background:#082433e6;color:#e7fbff;font:700 14px system-ui;padding:8px 14px;touch-action:none;user-select:none;-webkit-user-select:none}
 #bcSpaceHud .pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}#bcSpaceHud .pad [data-c=up]{grid-column:2}#bcSpaceHud .pad [data-c=left]{grid-column:1;grid-row:2}#bcSpaceHud .pad [data-c=down]{grid-column:2;grid-row:2}#bcSpaceHud .pad [data-c=right]{grid-column:3;grid-row:2}
 #bcSpaceHud .target{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:120px;height:120px;border-radius:14px;border:1px solid #43eaff80;background:#04121d99}
@@ -130,7 +132,9 @@ function css() {
 #bcSpaceHud .pilot-steer{left:max(12px,env(safe-area-inset-left));text-align:center}
 #bcSpaceHud .pilot-power{right:max(12px,env(safe-area-inset-right));width:min(155px,42vw)}
 #bcSpaceHud .pilot-power input{width:100%;min-height:34px;pointer-events:auto;accent-color:#43eaff}
-#bcSpaceHud .pilot-power div{display:flex;gap:4px}
+#bcSpaceHud .pilot-power input{min-width:0;margin:0}
+#bcSpaceHud .pilot-power div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#bcSpaceHud .pilot-power div button{min-width:0;padding:8px 2px;font-size:13px}
 #bcSpaceHud #bcSpStick{display:grid;place-items:center;padding:0;width:clamp(84px,19vw,118px);height:clamp(84px,19vw,118px);border-radius:50%;touch-action:none;pointer-events:auto;user-select:none;background:#082433bd;border:1px solid #43eaff}
 #bcSpaceHud #bcSpStick i{width:43%;height:43%;border-radius:50%;background:#65dfff88;border:1px solid #a2f0ff;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}
 #bcSpaceHud .pilot label,#bcSpaceHud .pilot-steer>span{background:#04121ddd;border-radius:6px;padding:3px 7px}
@@ -159,6 +163,8 @@ function init() {
   const c = window.__city, BC = window.__BC, S = c.S, C = c.C;
   const hud = css(), $ = id => document.getElementById(id);
   const pilot = installPilot(hud);
+  spStage = () => fs?.stage || null;
+  if (Q.get('spacetest') === '1' || Q.get('debug') === '1' || Q.get('stationtest') === '1') SP.pilot = { read: () => pilot.read(), state: () => pilot.state(), clear: () => pilot.clear() };
   const KEYS = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'approach' };
   const pressed = new Set(), held = new Map();
   const on = k => [...pressed].some(code => KEYS[code] === k) || [...held.values()].includes(k);
@@ -173,7 +179,9 @@ function init() {
   }, true);
   addEventListener('keyup', e => pressed.delete(e.code), true);
   addEventListener('blur', clearControls);
+  addEventListener('pagehide', clearControls);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearControls(); });
+  { const prev = window.__flightRelease; window.__flightRelease = () => { try { prev?.(); } catch {} clearControls(); }; }
   hud.querySelectorAll('[data-c]').forEach(b => {
     b.addEventListener('pointerdown', e => {
       if (!isApproaching() || e.button !== 0) return;
@@ -415,6 +423,7 @@ function init() {
     if (!roamEnabled || roamLoading) return roamLoading;
     roamLoading = import('./space-roam.mjs').then(m => {
       roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
+      if (stationEnabled) import('./station-events.mjs').then(m => { SP.stationEvents = m.startStationEvents(); }).catch(e => { SP.stationEventsError = String(e?.message || e); });
       if (stationEnabled) import('./burn-station.mjs').then(bs => { station = bs.createBurnStation({ city: c, root: roam.root, layer: SPACE_LAYER }); SP.burnStation = station; })
         .catch(e => { SP.stationError = String(e?.message || e); console.warn('burn station', e); });
       if (frontierEnabled) import('../space/pilot-game.mjs').then(game => {
@@ -497,7 +506,7 @@ function init() {
     if (p.action === 'undock' && fs.stage === 'bst-docked' && roam?.active) {   // back out of the Burn Station dock, nose away from the hull
       const out = { x: fs.bstTo.x + (fs.bstTo.x - STATION_BODY.x) * .6, y: fs.bstTo.y + 20, z: fs.bstTo.z + (fs.bstTo.z - STATION_BODY.z) * .6 };
       fs.space = spaceState(out, Math.atan2(out.x - STATION_BODY.x, -(out.z - STATION_BODY.z)), 0, 0);
-      fs.stage = 'space'; fs.t = 0; pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
+      fs.stage = 'space'; fs.t = 0; window.__flightRelease?.(); pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
       return;
     }
     if (p.action === 'undock' && fs.stage === 'docked' && roam?.active) {
@@ -511,7 +520,7 @@ function init() {
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
     if (frontier?.docked || frontier?.drilling) return;
     if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
-    else if (p.action === 'dock-station' && stationEnabled) { frontier?.exit(); fs.stage = 'bst-approach'; fs.t = 0; fs.bstFrom = { ...fs.space }; fs.bstTo = stationDockPoint(fs.space); pilot.show(false); }
+    else if (p.action === 'dock-station' && stationEnabled) { frontier?.exit(); fs.stage = 'bst-approach'; fs.t = 0; fs.bstV0 = null; fs.bstFrom = { ...fs.space }; fs.bstTo = stationDockPoint(fs.space); pilot.show(false); }
     else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
   function wantedPrompt() {
@@ -626,10 +635,16 @@ function init() {
     } else if (fs.stage === 'space-land') {
       stepSpaceLand(dt);
     } else if (fs.stage === 'bst-approach') {   // assisted approach to the Burn Station dock (eased line, nose on the hub)
-      const u = Math.min(1, fs.t / STATION_DOCK.seconds), e = u * u * (3 - 2 * u), a = fs.bstFrom, b = fs.bstTo;
-      const p = { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, z: a.z + (b.z - a.z) * e }, w = toWorld(p);
+      // cubic Hermite from the ship's current velocity to a standstill at the dock (no speed jump when control is
+      // taken over), nose turning from the flight heading onto the hub over the first third
+      const u = Math.min(1, fs.t / STATION_DOCK.seconds), a = fs.bstFrom, b = fs.bstTo, T = STATION_DOCK.seconds;
+      if (!fs.bstV0) { const d0 = spaceDirection(a.yaw, a.pitch), gap = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z), sp = Math.min((a.speed || 0) * T, gap * 1.2); fs.bstV0 = { x: d0.x * sp, y: d0.y * sp, z: d0.z * sp }; fs.bstD0 = d0; }
+      const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, V0 = fs.bstV0;
+      const p = { x: h00 * a.x + h10 * V0.x + h01 * b.x, y: h00 * a.y + h10 * V0.y + h01 * b.y, z: h00 * a.z + h10 * V0.z + h01 * b.z }, w = toWorld(p);
       ship.position.set(w.x, w.y, w.z);
       const toward = tmp.set(STATION_BODY.x - p.x, STATION_BODY.y - p.y, STATION_BODY.z - p.z).normalize();
+      const k = Math.min(1, u / .35), sk = k * k * (3 - 2 * k);
+      toward.set(fs.bstD0.x + (toward.x - fs.bstD0.x) * sk, fs.bstD0.y + (toward.y - fs.bstD0.y) * sk, fs.bstD0.z + (toward.z - fs.bstD0.z) * sk).normalize();
       faceAlong(ship, toward); chase(dt, toward, 70);
       status('Docking at Burn Station', 'Fleet control has you · ' + formatRange(Math.max(0, Math.hypot(STATION_BODY.x - p.x, STATION_BODY.y - p.y, STATION_BODY.z - p.z) - STATION_BODY.radius)));
       if (u >= 1) { fs.stage = 'bst-docked'; fs.t = 0; war?.onDock?.(); $('bcSpRet').textContent = 'Undock · return to BURN City'; }
@@ -773,7 +788,7 @@ function init() {
     },
     prompt: () => wantedPrompt(),
     act() { const p = wantedPrompt(); if (p) spaceAction(p); return p; },
-    state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed) } : null,
+    state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed), yaw: +fs.space.yaw.toFixed(3), pitch: +fs.space.pitch.toFixed(3) } : null,
       prompt: wantedPrompt(), stats: roam?.stats(), entries: SP.spaceEntries || 0, error: SP.error })
   };
   if (issLink || Q.get('spacePreview') === '1') setTimeout(() => SP.launch({ from: 'link' }), 2500);

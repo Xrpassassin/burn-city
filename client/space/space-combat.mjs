@@ -8,6 +8,7 @@ import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
 import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels } from './space-ship-models.mjs';
+import { createHoldSet } from '../js/flight-input-core.mjs';
 
 const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
 const fmt = n => Math.round(n).toLocaleString('en-US');
@@ -148,13 +149,19 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     b.addEventListener('click', () => { setTactic(t.id); tacMenu.hidden = true; tacCur.setAttribute('aria-expanded', 'false'); }); tacMenu.append(b);
   }
   tacCur.addEventListener('click', () => { tacMenu.hidden = !tacMenu.hidden; tacCur.setAttribute('aria-expanded', String(!tacMenu.hidden)); });
-  let firing = false, wantSpecial = false, cycle = false;
-  const hold = (el, on, off) => { el.addEventListener('pointerdown', e => { el.setPointerCapture?.(e.pointerId); on(); });
-    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, off); };
-  hold(fireBtn, () => { firing = true; fireBtn.classList.add('on'); }, () => { firing = false; fireBtn.classList.remove('on'); });
-  spBtn.addEventListener('pointerdown', () => { wantSpecial = true; });
-  tgBtn.addEventListener('pointerdown', () => { cycle = true; });
+  // FIRE is held per pointer id (multi-touch: stick + boost + fire together, lift in any order); tap buttons act once
+  // per press (pointerdown), and the synthetic click that follows a touch is swallowed (no ghost / double fire).
+  let firing = false, wantSpecial = false, cycle = false, inputFire = false;
+  const fireHold = createHoldSet();
+  const setFire = () => { firing = fireHold.on; fireBtn.classList.toggle('on', firing); };
+  fireBtn.addEventListener('pointerdown', e => { e.preventDefault(); if (e.pointerType === 'mouse' && e.button !== 0) return; try { fireBtn.setPointerCapture(e.pointerId); } catch {} fireHold.down(e.pointerId); setFire(); });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) fireBtn.addEventListener(n, e => { fireHold.up(e.pointerId); setFire(); });
+  fireBtn.addEventListener('touchcancel', () => { fireHold.clear(); setFire(); }, { passive: true });
+  for (const el of [fireBtn, spBtn, tgBtn]) el.addEventListener('click', e => e.preventDefault());
+  spBtn.addEventListener('pointerdown', e => { e.preventDefault(); wantSpecial = true; });
+  tgBtn.addEventListener('pointerdown', e => { e.preventDefault(); cycle = true; });
   let keyFire = false;
+  const releaseFire = () => { keyFire = inputFire = false; fireHold.clear(); setFire(); };
   const typing = e => e.target.closest?.('input, textarea, select, [contenteditable]');
   addEventListener('keydown', e => {
     if (!flying || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -165,8 +172,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     else return;
     e.stopImmediatePropagation();
   }, true);
-  addEventListener('keyup', e => { if (e.code === 'KeyF') keyFire = false; }, true);
-  addEventListener('blur', () => { keyFire = firing = false; });
+  addEventListener('keyup', e => { if (e.code === 'KeyF') keyFire = false; else if (e.code === 'Space') inputFire = false; }, true);
+  addEventListener('blur', releaseFire);
+  addEventListener('pagehide', releaseFire);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseFire(); });
+  { const prev = window.__flightRelease; window.__flightRelease = () => { try { prev?.(); } catch {} releaseFire(); }; }
 
   // ---------- battle state ----------
   const b = W.createBattle(); b.tactic = save.tactic;
@@ -211,7 +221,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     return out;
   }
   const ahead = (d) => ({ x: b.player.x + b.player.dir.x * d, y: b.player.y + b.player.dir.y * d, z: b.player.z + b.player.dir.z * d });
+  const killHooks = [];
   function onKill(e) {
+    for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null }); } catch {}
     setCredits(credits() + e.credits);
     const ups = b.ships.filter(s => s.kind === 'wing' && s.hull > 0);
     const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
@@ -331,14 +343,15 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function setFlying(on) {
     if (flying === on) return; flying = on;
     document.body.classList.toggle('bc-sw-on', on);
-    if (!on) { document.body.classList.remove('bc-sw-fight'); firing = keyFire = false; tacMenu.hidden = true; }
+    if (!on) { document.body.classList.remove('bc-sw-fight'); releaseFire(); tacMenu.hidden = true; }
     else { entered = 0; spawnIn = Math.max(spawnIn, 8); }
   }
 
   const api = {
     controls(input, f) {
       // gentle aim assist while the trigger is held and the stick is near centre (phones)
-      const shoot = firing || keyFire, t = b.assist || b.playerTarget;
+      inputFire = flying && !!input.fire;
+      const shoot = firing || keyFire || inputFire, t = b.assist || b.playerTarget;
       if (!flying || !shoot || !t || Math.abs(input.x || 0) > .3 || Math.abs(input.y || 0) > .3) return input;
       const lead = W.leadPoint(b.player, t, W.BOLT_SPEED), c = flightCourse(f, lead);
       if (Math.abs(c.yaw) > .5 || Math.abs(c.pitch) > .5) return input;
@@ -370,7 +383,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (cycle) { b.playerTarget = nextTarget(); cycle = false; }
       const fight = inCombat();
       if (fight && !b.playerTarget) b.playerTarget = nextTarget();
-      const events = W.stepBattle(b, dt, { fire: firing || keyFire, special: wantSpecial });
+      const events = W.stepBattle(b, dt, { fire: firing || keyFire || inputFire, special: wantSpecial });
       wantSpecial = false;
       let out = null;
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
@@ -401,9 +414,35 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       return spawn(W.SITE_ZONE[site.id], { x: site.x, y: site.y, z: site.z }).length > 0;
     },
     onDock() { save = W.healAll(save); store(); vit = null; clearFoes(); },
+    // Conversation-driven events (client/js/station-events.mjs): a few narrow, validated hooks. Credits only move by the
+    // whitelisted amounts the Station Log passes in, through the same frontier market save as kills and wages.
+    ev: {
+      get flying() { return flying; }, inCombat,
+      player: () => b.player ? { x: b.player.x, y: b.player.y, z: b.player.z } : null,
+      spawnAt(zoneId, point, tag, count = 3) {
+        if (!b.player || !W.ZONES.some(z => z.id === zoneId)) return 0;
+        const out = spawn(zoneId, point).slice(0, count);
+        const extra = b.ships.filter(s => s.team === 'enemy' && !out.includes(s) && s.home && s.home.x === point.x && s.home.z === point.z && !s.ev);
+        for (const s of extra) s.hull = 0;   // keep the convoy at its fixed size
+        for (const s of out) s.ev = tag;
+        return out.length;
+      },
+      alive: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).length,
+      onKill: f => { killHooks.push(f); },
+      award(cr, why) { cr = clamp(Math.round(cr) || 0, 0, 200); if (cr) { setCredits(credits() + cr); say(`+${cr} cr · ${why}`); } return cr; },
+      repair() { save = W.healAll(save); store(); if (b.player) { b.player.hull = b.player.maxHull; b.player.shield = b.player.maxShield; } vit = b.player ? vit : null; return true; },
+      hire(name, price) {
+        const cap = W.partyCap(W.playerLevel(save));
+        if (save.troops.length + frontier.wing.pilots.length >= cap) return 'party-full';
+        if (credits() < price) return 'insufficient-credits';
+        save.troops.push({ uid: save.nextUid++, type: 'wingman', name: String(name).slice(0, 16), xp: W.TROOP_LEVELS[W.TIER_LEVEL[2] - 1], wounded: 0 });
+        save = W.createSave(save); store(); setCredits(credits() - price); return null;
+      },
+      say: t => say(t, 4),
+    },
     inCombat,
     get fleet() { return fleet; },
-    stats: () => ({ flying, fight: inCombat(), tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
+    stats: () => ({ flying, fight: inCombat(), firing: firing || keyFire || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),

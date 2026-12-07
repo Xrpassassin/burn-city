@@ -94,3 +94,75 @@ test('layered wearables do not affect any exhibition event or winner',()=>{
  assert.deepEqual(runExhibition([customized,rival],()=>.67),runExhibition([bird,rival],()=>.67));
  assert.deepEqual(previewExhibitionBird(bird,'natural',{face:'__proto__',neck:'x'}).outfit,{face:'none',neck:'none'});
 });
+
+test('companion follows grounded footprints, catches up, and resets on large changes',async()=>{
+ const {tickRoostCompanion:step,roostCompanionName:name}=await import('./chicken-arena-core.mjs');
+ assert.equal(name('   Flásh & Moon!  '),'Flásh  Moon');
+ assert.equal(name('🦅'), 'Deckhand');
+ const p=(x,z=0,y=0)=>({x,y,z});
+ let state=step(null,p(0),.1);
+ for(let i=1;i<=12;i++)state=step(state,p(.55*i),.03);
+ assert.equal(state.pace,'sprint');
+ assert.equal(state.pos.z,0);
+ for(let i=1;i<=10;i++)state=step(state,p(6.6,i*.45),.06);
+ for(let i=1;i<=15;i++)state=step(state,p(6.6,4.5),.07);
+ assert.ok(state.pos.z>2 && state.pos.z<4.5);
+ assert.ok(Math.abs(state.pos.x-6.6)<.01);
+ assert.equal(state.pace,'idle');
+ assert.equal(step(state,null,.1),null);
+ assert.deepEqual(step(state,p(200,0,10),.1).pos,p(200,0,10));
+});
+
+test('playful punt is short-range and has a bounded, reversible pose', async()=>{
+ const {roostPuntDistance:d,roostPuntPose:pose,ROOST_PUNT_RANGE:r,ROOST_PUNT_SECONDS:s}=await import('./chicken-arena-core.mjs');
+ const p={x:1,y:0,z:0}, bird={x:0,y:0,z:0};
+ assert.ok(d(p,bird)<r);
+ assert.ok(d({...p,x:4},bird)>r);
+ assert.equal(d({...p,y:2},bird),Infinity);
+ assert.equal(pose(0).rise,0);
+ assert.equal(pose(s/2).pitch,-Math.PI);
+ assert.ok(pose(s/2).rise>1 && pose(s/2).slide<.5);
+ assert.deepEqual(pose(s/2,true),{rise:.18,slide:0,pitch:0,done:false});
+ assert.equal(pose(s).rise,0);
+ assert.equal(pose(s).slide,0);
+ assert.equal(pose(s).done,true);
+});
+
+test('training tracks reward clean jumps only and cap local skills',async()=>{
+ const {TRACKS,newRun,tickTraining,jumpRun,trainingLevel,awardTraining,withTraining}=await import('./roost-training-core.mjs');
+ const finish=(id,tries)=>{
+   let run=newRun(id);
+   for(let i=0;i<5000&&!run.done;i++){
+     const beat=TRACKS[id].beats[run.index];
+     if(tries&&beat-run.time<.36&&beat-run.time>.33)run=jumpRun(run);
+     run=tickTraining(run,.02);
+   }
+   return run;
+ };
+ assert.equal(finish('speed',false).cleared,0);
+ assert.equal(finish('speed',true).cleared,8);
+ assert.equal(finish('agility',true).cleared,8);
+ assert.equal(finish('stamina',true).cleared,10);
+ let xp=awardTraining(null,finish('speed',true));
+ assert.equal(trainingLevel(xp,'speed'),1);
+ assert.equal(trainingLevel(xp,'stamina'),0);
+ xp=awardTraining({speed:23},finish('speed',true));
+ assert.equal(xp.speed,24);
+ assert.equal(awardTraining(null,newRun('speed')).speed,0);
+ const [bird]=draftRoostRoster(()=>.6), trained=withTraining(bird,{speed:24,agility:8,stamina:16});
+ assert.equal(trained.stats.speed,bird.stats.speed+3);
+ assert.equal(trained.stats.stamina,bird.stats.stamina+2);
+ assert.equal(trained.practiceEvasion,.035);
+ assert.equal(bird.practiceEvasion,undefined);
+});
+
+test('appearance intensity and personality cannot change a fight',async()=>{
+ const {roostLook}=await import('./chicken-arena-core.mjs');
+ const [bird,rival]=draftRoostRoster(()=>.6);
+ const evil=roostLook({alignment:-150,temperament:-100,fear:100,intensity:190});
+ const friendly=roostLook({alignment:100,temperament:100,fear:-100,intensity:100});
+ assert.equal(evil.alignment,-100);
+ assert.equal(evil.intensity,100);
+ assert.deepEqual(runExhibition([{...bird,look:evil},rival],()=>.67),
+   runExhibition([{...bird,look:friendly},rival],()=>.67));
+});

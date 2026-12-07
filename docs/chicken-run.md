@@ -1,0 +1,24 @@
+# Chicken Run: preview and handoff
+
+Start BURN City with `?roostpreview=1`. Go to the **Chicken Run** sign on the lakefront and walk up the spectator ramp. You can watch the repeating house race from the physical stands with the NPC crowd or interact with the sign to start a local practice race. **The Roost → Chicken Run · 3D** is a second entrance. The separate **Chicken Training Yard** in The Roost trains your local practice bird.
+
+- Run the 140 m oval: dirt straight, tidewater canal, breakwater flight, and home straight. Running, swimming, and flying each improve the relevant section; stamina helps energy across terrain. Existing Running/Speed XP is retained.
+- Your city avatar watches from the stands. The default race camera follows the bird. **View stands** switches to the spectator view. Leaving restores the city view or The Roost depending on where you entered, without moving your city player.
+- Autopilot is the default, including on your bird. Birds evaluate rivals within reach, choose when to sprint, avoid or pursue rivals, and sometimes peck. Rusty (Dockhand Nessa), Skipper (the Ember bartender), Crowbar (Blackbeard), and Mooncomb (Lookout Rook) are recurring NPC-owned chickens. Their appearance, trainer and specialty persist. Three race against the player; all four race in the public house exhibition. The waterfront board shows the house standings. These are fictional game ownership records, not wallet or player-owned birds.
+- Choose **Manual Mode** before starting to use arrow keys to change lanes, **Q / E** to peck and **Space** to sprint. Touch equivalents are onscreen. You can only hit an adjacent rival within reach. A stronger rival may counter. Pecks slow the bird briefly; there is no damage or elimination.
+- Free and browser-local. Everyone who walks up can watch the scheduled NPC-only house races. A personal practice race is still local, and other players do not see you or your owned bird compete in it. This does not implement multiplayer, cross-device bird ownership or progress, real stakes, token use, cash prizes, or ranked leaderboards. Token purchases must not grant a racing advantage.
+
+## Code and verification
+
+- `client/js/chicken-run-core.mjs`: fixed-step seedable race simulation, terrain, racers, decisions, manual actions and finish order.
+- `client/js/chicken-run-oval-layout.mjs`: continuous lap and placement checks against shoreline, decks, buildings, and Blacktide boat collision.
+- `client/js/chicken-run-oval.mjs` and `chicken-run-waterfront.mjs`: actual city track, walkable approach, stands, spectator NPCs and recurring house races. Stage primitives are batched and crowds are distance-culled.
+- `client/js/chicken-run.mjs`: local UI and lightweight race view using the same venue geometry and city renderer, plus the existing CC0 Roost bird and a visual copy of the current player avatar. Original player and city camera stay put.
+- `client/js/roost-training*.mjs`: browser XP and separate running, swimming, and flying drills.
+- Run `node --test client/js/chicken-run-core.test.mjs client/js/chicken-run-oval-layout.test.mjs client/js/chicken-arena-core.test.mjs`. Also smoke-test from the playable pirate ship at desktop and phone sizes.
+
+## Recommended next pass
+
+1. Add proper swim strokes and flight flaps to the existing bird rig. The preview uses an animated run, a bobbing swim, and a gliding flight pose. Tune peck/counter animation readability and add optional clucks using the existing Roost audio preference.
+2. Improve lane/rival feedback, then playtest energy, peck cooldown, and counters on touch.
+3. If expanding to actual ranked multiplayer, use a server-authoritative copy of the deterministic simulation, validate/replay inputs, require server-owned skill XP, and fill unused slots with labeled bots. Persist results once per race; keep ranked play free and rewards purely nonmonetary. Do not trust browser XP for ranked results.

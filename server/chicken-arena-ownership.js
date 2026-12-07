@@ -7,6 +7,7 @@ const { randomBytes } = require('node:crypto');
 const { isValidClassicAddress, getBalanceChanges } = require('xrpl');
 const { CATALOG, ISSUER, CURRENCY, MEMO, checkPurchaseReceipt } = require('./chicken-arena-catalog');
 const Claims = require('./treasury-tx-claims');
+const {ROOST_FINISHES, ROOST_ACCESSORIES, roostCompanionName} = require('../client/js/chicken-arena-core.mjs');
 const { signingRequest, signedQuote, terminalHistory } = require('./chicken-arena-signing');
 
 const UINT = 0xffffffff;
@@ -61,7 +62,8 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     CREATE TABLE IF NOT EXISTS roost_birds (
       id TEXT PRIMARY KEY REFERENCES roost_orders(id), owner TEXT NOT NULL,
       sku TEXT NOT NULL, finish TEXT NOT NULL, face TEXT NOT NULL DEFAULT 'none',
-      neck TEXT NOT NULL DEFAULT 'none', acquired_at INTEGER NOT NULL
+      neck TEXT NOT NULL DEFAULT 'none', acquired_at INTEGER NOT NULL,
+      name TEXT NOT NULL DEFAULT 'Deckhand', wardrobe_revision INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS roost_birds_by_owner ON roost_birds(owner,acquired_at);
   `);
@@ -73,6 +75,9 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     for(const [column,type] of [['expired_at','INTEGER'],['payload_uuid','TEXT'],['signed_hash','TEXT']]){
       if(!columns.has(column))db.exec('ALTER TABLE roost_orders ADD COLUMN '+column+' '+type);
     }
+    const birdColumns=new Set(db.prepare('PRAGMA table_info(roost_birds)').all().map(x=>x.name));
+    if(!birdColumns.has('name'))db.exec("ALTER TABLE roost_birds ADD COLUMN name TEXT NOT NULL DEFAULT 'Deckhand'");
+    if(!birdColumns.has('wardrobe_revision'))db.exec('ALTER TABLE roost_birds ADD COLUMN wardrobe_revision INTEGER NOT NULL DEFAULT 0');
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_open_quote ON roost_orders(buyer) WHERE tx_hash IS NULL AND expired_at IS NULL');
     db.exec('DROP INDEX IF EXISTS roost_one_open_per_buyer');
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS roost_payload_uuid ON roost_orders(payload_uuid)');
@@ -200,8 +205,35 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim 
     });
   }
 
+  // Only server-owned birds can be customized. Callers must bind owner to a
+  // server-verified session; never accept it as a browser-supplied identity.
+  // Wardrobe changes do not alter combat power, XP, race strength, or results.
+  function setWardrobe(owner,id,patch,revision){
+    const fields=['name','finish','face','neck'];
+    if(!isValidClassicAddress(owner)||!ORDER.test(id)||!Number.isSafeInteger(revision)||revision<0||
+       !patch||typeof patch!=='object'||Array.isArray(patch))return {status:'invalid'};
+    const keys=Object.keys(patch);
+    if(!keys.length||keys.some(k=>!fields.includes(k)||typeof patch[k]!=='string'||patch[k].length>96))return {status:'invalid'};
+    if((Object.hasOwn(patch,'finish')&&!Object.hasOwn(ROOST_FINISHES,patch.finish))||
+       (Object.hasOwn(patch,'face')&&!Object.hasOwn(ROOST_ACCESSORIES.face,patch.face))||
+       (Object.hasOwn(patch,'neck')&&!Object.hasOwn(ROOST_ACCESSORIES.neck,patch.neck)))return {status:'invalid'};
+    return transaction(()=>{
+      const row=birdFor.get(owner,id);
+      if(!row)return {status:'not_found'};
+      if(row.wardrobe_revision!==revision)return {status:'stale',revision:row.wardrobe_revision};
+      if(patch.finish==='midnight'&&row.sku!=='deluxe')return {status:'locked'};
+      const name=Object.hasOwn(patch,'name')?roostCompanionName(patch.name):row.name;
+      const fields=[name,patch.finish??row.finish,patch.face??row.face,patch.neck??row.neck];
+      if(fields.every((item,i)=>item===[row.name,row.finish,row.face,row.neck][i]))return {status:'saved',bird:row};
+      const changed=db.prepare('UPDATE roost_birds SET name=?,finish=?,face=?,neck=?,wardrobe_revision=wardrobe_revision+1 WHERE owner=? AND id=? AND wardrobe_revision=?')
+        .run(...fields,owner,id,revision);
+      if(changed.changes!==1)return {status:'stale'};
+      return {status:'saved',bird:birdFor.get(owner,id)};
+    });
+  }
+
   return {
-    close: () => db.close(), quote, settle, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
+    close: () => db.close(), quote, settle, setWardrobe, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
     ordersFor: buyer => db.prepare('SELECT * FROM roost_orders WHERE buyer=? ORDER BY tag DESC').all(buyer).map(summary),
     birdsFor: buyer => db.prepare('SELECT * FROM roost_birds WHERE owner=? ORDER BY acquired_at,id').all(buyer),
   };

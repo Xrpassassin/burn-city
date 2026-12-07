@@ -95,7 +95,38 @@ cash-out, or guaranteed buyback. Price, currency, buyer/seller trust-line
 checks, reservation expiry, exclusive transfer, and receipt reconciliation
 need approval and review before launching. Keep payment paths out of Steam.
 
-### Offline ownership and receipt milestone
+## Companion preview
+
+With `?roostpreview=1`, open the wardrobe, name the sample chicken, and tap
+**Take on a walk**. The named, dressed bird follows your recent grounded steps
+in the city, quickening its gait when behind. It hides while you boat, leave
+the city, or send it into an exhibition; it rejoins on foot. Return it via
+the wardrobe. Only the preview name is stored in the browser. No wallet,
+server ownership, other-player replication, or new payment is involved.
+
+While the sample chicken is following you, you can use **Kick [name]** when
+nearby (E or the mobile action prompt). It's a short cartoon tumble and
+cluck. The chicken lands at its original footprint and keeps following;
+no damage, stats, score, ownership, or payment is involved. Reduced-motion
+settings replace the tumble with a small hop.
+
+## Training yard preview
+
+Open **Chicken Training Yard** with `?roostpreview=1`. Free drills improve running, swimming, and flying for Chicken Run. Agility and stamina drills remain available. Clean obstacles earn XP after a finished run. Levels cap at three and affect only the browser's practice bird.
+The KYC3-themed grain button is a free cosmetic feed sample; it never reads
+or spends a wallet balance or changes XP. This is not ranked or backed by
+server-owned progression. A ranked release needs authoritative server XP,
+fair matchmaking, and no purchasable combat advantages.
+
+The preview character sliders layer alignment tint, kind or stern brows,
+and scary or soft crest styling over feathers and accessories. The
+intensity control is freely adjustable in preview. A future fixed-price
+KYC3 cosmetic unlock can set a maximum intensity; it must never be read
+by training, matchmaking, or the fight simulation. The treasury trust
+line and KYC3 issuer/destination and burn policy are not configured by
+this update. House bots fill the local exhibition opponent slot; no
+ranked queue, owned cosmetics, or ranked payouts are enabled.
+## Offline ownership, receipt, and wardrobe work
 
 The internal ownership store binds a first-sale order to the signed-in buyer,
 server catalog, memo, destination tag, account sequence, and finite ledger
@@ -138,3 +169,13 @@ and return only a bound sign link to the correct authenticated wallet.
 
 See [Xaman payload lifecycle](https://docs.xaman.dev/concepts/payloads-sign-requests/lifecycle)
 and [XRPL account history](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx).
+
+The ownership store now supports persisted, owner-only wardrobe changes. Each
+write requires the current wardrobe revision and validates the shared Roost
+catalog. Only deluxe owners can select Midnight on an owned bird. Saveable
+fields are name, feather finish, face accessory, and neck accessory. Purchases
+and wardrobe changes do not change racing skills or fighting stats. This is
+backend-only: no wardrobe route, checkout route, Xaman submit path, or resale
+is enabled. An authenticated adapter must use the verified session wallet, not
+an owner field from the client, and pass both live-network integration tests
+and restart/recovery tests before exposing paid checkout.

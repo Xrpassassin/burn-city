@@ -43,3 +43,19 @@
 .chicken-arena-card .roost-outfit { display:grid; grid-template-columns:repeat(auto-fit,minmax(116px,1fr)); gap:6px; }
 .chicken-arena-card .roost-outfit label { display:grid; min-width:0; gap:2px; font-size:.79rem; }
 .chicken-arena-card .roost-outfit select { width:100%; }
+
+.chicken-arena-card .roost-companion:not([hidden]) { display:flex; flex-wrap:wrap; align-items:end; gap:6px; padding-top:8px; }
+.chicken-arena-card .roost-companion label { flex:1 1 125px; display:grid; min-width:0; gap:2px; font-size:.79rem; }
+.chicken-arena-card .roost-companion input { box-sizing:border-box; width:100%; min-height:44px; font:inherit; font-size:16px; }
+.chicken-arena-card .roost-companion p { margin:0; width:100%; }
+
+.chicken-arena-card .roost-run-actions { display:flex; gap:6px; margin:.35rem 0; }
+.chicken-arena-card .roost-run-lane { position:relative; background:linear-gradient(#283344,#504039); border:1px solid #996e49; border-radius:5px; height:90px; overflow:hidden; }
+.chicken-arena-card .roost-run-ground { position:absolute; inset:auto 0 0; height:12px; background:#93693e; }
+.chicken-arena-card [data-run-bird] { position:absolute; left:23%; transform:translateX(-50%); bottom:11px; font-size:26px; }
+.chicken-arena-card .roost-run-crate { position:absolute; bottom:12px; width:15px; height:17px; transform:translateX(-50%); border:2px solid #e3a663; background:#683d24; }
+
+.chicken-arena-card .roost-style { border:1px solid #664a37; min-width:0; margin:8px 0; padding:4px 7px; }
+.chicken-arena-card .roost-style label { display:grid; grid-template-columns:minmax(80px,1fr) minmax(66px,1fr) 85px; align-items:center; gap:3px; font-size:.72rem; min-height:36px; }
+.chicken-arena-card .roost-style input { width:100%; margin:0; accent-color:#ffc77b; }
+.chicken-arena-card .roost-style output { text-align:right; color:#ffc77b; }

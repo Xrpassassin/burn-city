@@ -132,6 +132,18 @@ test('fixed BLACK purchase survives closure and late receipt, with one persisten
     assert.equal(market.birdsFor(owner).length,1);
     assert.deepEqual(market.birdsFor(owner)[0],a.bird);
     assert.equal((await market.settle(owner,quote.order.id,receipt)).bird.id,quote.order.id);
+    assert.equal(market.setWardrobe(other,quote.order.id,{finish:'copper'},0).status,'not_found');
+    assert.equal(market.setWardrobe(owner,quote.order.id,{speed:99},0).status,'invalid');
+    assert.equal(market.setWardrobe(owner,quote.order.id,{finish:'not-a-finish'},0).status,'invalid');
+    const modified=market.setWardrobe(owner,quote.order.id,{name:'Big Roost!',finish:'copper',face:'brass',neck:'tide'},0);
+    assert.equal(modified.status,'saved');
+    assert.equal(modified.bird.name,'Big Roost');
+    assert.equal(modified.bird.wardrobe_revision,1);
+    assert.equal(market.setWardrobe(owner,quote.order.id,{finish:'ember'},0).status,'stale');
+    assert.equal(market.setWardrobe(owner,quote.order.id,{face:'brass'},1).bird.wardrobe_revision,1);
+    market.close();market=openOwnership(cfg);
+    assert.deepEqual(market.birdsFor(owner)[0],modified.bird);
+    assert.deepEqual((await market.settle(owner,quote.order.id,receipt)).bird,modified.bird);
   } finally { market.close(); }
 });
 

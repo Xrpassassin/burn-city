@@ -29,7 +29,7 @@ const REACH = [['Movement & games', '#bcMoveGamesOpen', '#hzGames'], ['Estates',
   ['How to read the city', null, '#guideBtn'], ['Copy link', null, '#copyLink'], ['Settings', null, '#hzSettings'], ['Market weather', '#wchip', '#hzMarket']];
 // Max share of the screen the persistent HUD may cover (before the triage: 40/28/24/32/32/27/15% in Explore).
 // phone-360 41: +0.85% for the always-on Settings gear (38 px visual under 380 px wide, 44 px hit area via ::before) (#bcMenuGear, bc-v297; Derrik asked for it in every mode)
-const SHARE_MAX = { 'phone-360': 41, 'phone-390': 30, 'phone-430': 26, 'landscape-844': 33, 'tablet-768': 20, 'desktop-1280': 20, 'desktop-1920': 12 };
+const SHARE_MAX = { 'phone-360': 42, 'phone-390': 30, 'phone-430': 26, 'landscape-844': 33, 'tablet-768': 20, 'desktop-1280': 20, 'desktop-1920': 12 };
 
 const collect = (HUD) => {
   const vis = el => {

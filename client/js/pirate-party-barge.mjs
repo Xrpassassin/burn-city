@@ -240,7 +240,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   const boardZ = SHIP_MODEL.boardF * S;
   // The clear strip between the main hatch and the forecastle stairs.
   const ringX = shoreSign * S * .67, ringZ = S * 1.245, ringScale = Math.min(1,S / 12);
-  const chickenArena = createChickenArena({ root, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
+  const chickenArena = createChickenArena({ root, companionScene:scene, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
     sign(ring, 'THE ROOST', 0, 4.95, 2.62, Math.PI, 3.9);
   } });
   if (low) {
@@ -353,7 +353,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     return null;
   }
 
-  function update(dt, camera, active) {
+  function update(dt, camera, active, walker = null) {
     elapsed += dt;
     cheer = Math.max(0, cheer - dt);
     const distance = Math.hypot(camera.x - site.x, camera.z - site.z);
@@ -362,6 +362,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       if (audio.volume === 0 && !audio.paused) audio.pause();
       if (audio.volume > 0 && audio.paused) playMusic();
     }
+    chickenArena.updateCompanion(dt, active ? walker : null);
     chickenArena.update(dt, Math.hypot(camera.x - roost.x, camera.z - roost.z), active);
     if (distance > 320) return;
     loadCharacters();

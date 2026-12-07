@@ -94,3 +94,12 @@ A player resale would be a separate fixed-price sale of the bird, not a bet,
 cash-out, or guaranteed buyback. Price, currency, buyer/seller trust-line
 checks, reservation expiry, exclusive transfer, and receipt reconciliation
 need approval and review before launching. Keep payment paths out of Steam.
+
+## Companion preview
+
+With `?roostpreview=1`, open the wardrobe, name the sample chicken, and tap
+**Take on a walk**. The named, dressed bird follows your recent grounded steps
+in the city, quickening its gait when behind. It hides while you boat, leave
+the city, or send it into an exhibition; it rejoins on foot. Return it via
+the wardrobe. Only the preview name is stored in the browser. No wallet,
+server ownership, other-player replication, or new payment is involved.

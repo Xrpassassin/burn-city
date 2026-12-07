@@ -3,7 +3,7 @@ import { mountRoostFeed } from './roost-feed.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, ROOST_ACCESSORIES, previewExhibitionBird } from './chicken-arena-core.mjs';
+import { BEAT_SECONDS, CAGE_X, CORNER_X, cageStage, draftRoostRoster, callUpReserves, runExhibition, ROOST_PENS, ROOST_FINISHES, ROOST_ACCESSORIES, previewExhibitionBird, roostCompanionName, tickRoostCompanion } from './chicken-arena-core.mjs';
 
 const modelURL = new URL('../assets/chicken-arena/blacktide-hen.glb', import.meta.url);
 const cssURL = new URL('../chicken-arena.css', import.meta.url);
@@ -216,7 +216,7 @@ function createBirdGear(bind, figure) {
   };
 }
 
-function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound) {
+function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, sound, companion) {
   if (!document.querySelector('link[data-chicken-arena]')) {
     const link = document.createElement('link');
     link.rel = 'stylesheet'; link.href = cssURL.href; link.dataset.chickenArena = '';
@@ -238,6 +238,11 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
         <label>Feathers <select data-roost-finish></select></label>
         <label>Eyewear <select data-roost-face></select></label>
         <label>Neckwear <select data-roost-neck></select></label>
+      </div>
+      <div class="roost-companion" hidden>
+        <label>Companion name <input data-roost-name maxlength="44" autocomplete="off"></label>
+        <button type="button" data-roost-follow>Take on a walk</button>
+        <p data-roost-companion-note role="status"></p>
       </div>
     </details>
     <div class="roost-tip" data-roost-tip></div>
@@ -279,6 +284,14 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
       selectOutfit(finish.value,{face:face.value,neck:neck.value});
     });
   }
+  const nameInput=dialog.querySelector('[data-roost-name]'), follow=dialog.querySelector('[data-roost-follow]');
+  const companionNote=dialog.querySelector('[data-roost-companion-note]');
+  if(companion){
+    follow.parentElement.hidden=false;
+    nameInput.value=companion.name();
+    nameInput.addEventListener('change',()=>{nameInput.value=companion.rename(nameInput.value);});
+    follow.addEventListener('click',()=>{nameInput.value=companion.rename(nameInput.value);companion.toggle();});
+  }
   const feedButtons = ROOST_PENS.slice(2).map((_,i) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -301,6 +314,11 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
         button.textContent = `Feed ${flock[i].name} · Free`;
         button.disabled = !ready;
       });
+    },
+    companionState(following,available) {
+      follow.disabled=!available; nameInput.disabled=!available;
+      follow.textContent=following?'Return to Roost':'Take on a walk';
+      companionNote.textContent=following?'Your preview bird follows you on foot.':'Only visible to you. No wallet or purchase needed.';
     },
     winner(i) { cards.forEach((card,j)=>{card.badge.hidden=i!==j;}); },
     health(values) {
@@ -325,7 +343,7 @@ function scorecard(onStart, onReroll, onFeed, canServe, selectOutfit, preview, s
   };
 }
 
-export function createChickenArena({ root, x, y, z, scale, mark }) {
+export function createChickenArena({ root, x, y, z, scale, mark, companionScene }) {
   const ring = new THREE.Group();
   ring.name = 'The Roost · Chicken Arena';
   ring.position.set(x, y, z);
@@ -348,9 +366,21 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
   const tables = anchors.map(() => []);
   const preview = new URLSearchParams(location.search).get('roostpreview')==='1';
   let selectedFinish='', selectedOutfit={};
+  const companionNode=preview&&companionScene ? new THREE.Group():null;
+  const companionIx=anchors.length;
+  let following=false, trail=null, companionName='Deckhand';
+  if(companionNode){
+    try{companionName=roostCompanionName(localStorage.getItem('bc.roost.preview.name'));}catch{}
+    companionNode.name='Roost preview companion';
+    companionNode.scale.setScalar(.68);
+    companionNode.visible=false;
+    companionScene.add(companionNode);
+    anchors.push(companionNode);tables.push([]);
+  }
   let flock = draftRoostRoster();
   const previewBird=flock[0];
-  const activeFlock=()=>selectedFinish?[previewExhibitionBird(previewBird,selectedFinish,selectedOutfit),...flock.slice(1)]:flock;
+  const dressedBird=()=>({...previewExhibitionBird(previewBird,selectedFinish||'natural',selectedOutfit),name:companionName});
+  const activeFlock=()=>selectedFinish||following?[dressedBird(),...flock.slice(1)]:flock;
   let ui, loaded, loading, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const resetPose = (x=CORNER_X, facingOut=false) => fighters.forEach((node,i) => {
@@ -386,8 +416,9 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
       for (const side of [-1,1]) shape(extra, blackwood,.35+side*.155,1.54,.52,.037,.042,.035);
       const figureGroup = new THREE.Group();
       figureGroup.add(figure, extra);
+      const gear=createBirdGear(figureGroup,figure);
       node.add(figureGroup);
-      node.userData = { mixer, motions, extra, extraMat, gear:createBirdGear(figureGroup,figure), current: null };
+      node.userData = { mixer, motions, extra, extraMat, gear, current: null };
     }
     const { extra, extraMat, gear } = node.userData;
     if (!extra) return;
@@ -417,6 +448,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
       activeFlock().forEach((bird,i) => chicken(i,bird));
       if (ui) {
         ui.start.disabled = running;
+        ui.companionState(following,!running);
         ui.reserves(flock.slice(2), true);
         ui.call.textContent = 'The birds are waiting in their cages.';
       }
@@ -425,6 +457,37 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
       if (ui) ui.call.textContent = 'The flock missed the boat. Close and reopen to retry.';
       console.warn('Blacktide chicken arena model', error);
     }).finally(() => { loading = null; });
+  }
+  const companion=companionNode?{
+    name:()=>companionName,
+    rename(value){
+      companionName=roostCompanionName(value);
+      try{localStorage.setItem('bc.roost.preview.name',companionName);}catch{}
+      if(!running)lineup();
+      return companionName;
+    },
+    toggle(){
+      if(running||!loaded)return;
+      following=!following;
+      trail=null;
+      if(!following)companionNode.visible=false;
+      lineup();
+      if(following)ui.dialog.close();
+    },
+  }:null;
+
+  function updateCompanion(dt, pos) {
+    if(!companionNode)return;
+    trail=tickRoostCompanion(trail,following&&!running&&loaded ? pos : null,dt);
+    companionNode.visible=!!trail;
+    if(!trail)return;
+    if(!companionNode.userData.mixer)chicken(companionIx,dressedBird());
+    companionNode.position.set(trail.pos.x,trail.pos.y+.025,trail.pos.z);
+    const step=trail.pace;
+    animate(companionNode,step==='idle'?'Idle1':'Walk');
+    companionNode.userData.current?.setEffectiveTimeScale(step==='sprint'?1.85:1);
+    companionNode.rotation.y=trail.yaw;
+    companionNode.userData.mixer?.update(dt);
   }
   function lineup(rotate=false) {
     if (running) return;
@@ -436,7 +499,9 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     staging = null;
     gates(0);resetPose(CAGE_X);
     activeFlock().forEach((bird,i) => chicken(i,bird));
+    if(companionNode?.userData.mixer)chicken(companionIx,dressedBird());
     if (ui) {
+      ui.companionState(following,!!loaded&&!running);
       ui.reserves(flock.slice(2), !!loaded);
       ui.lineup(birds,birds.map(({stats}) => 18 + stats.stamina * 2));
       ui.call.textContent = loaded ? 'The birds are waiting in their cages.' : 'Bringing the flock up from below deck…';
@@ -452,6 +517,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     result = runExhibition(birds);
     elapsed = 0; lastBeat = -1; running = true; staging = 'entry'; stageElapsed = 0;
     ui.lineup(birds,result.full);
+    ui.companionState(following,false);
     markers.forEach((marker,i)=>marker.fill(result.full[i],result.full[i]));
     ui.start.disabled = ui.reroll.disabled = true;
     ui.outfitControls.forEach(control=>{control.disabled=true;});
@@ -461,7 +527,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     if (active && cameraDistance < 62) loadBirds();
     if (!active && ui?.dialog.open) ui.dialog.close();
     if (!active || cameraDistance > 90 || !loaded) return;
-    anchors.forEach((node,i) => { if(i<2||cameraDistance<28) node.userData.mixer?.update(dt); });
+    anchors.forEach((node,i) => { if(i<companionIx&&(i<2||cameraDistance<28)) node.userData.mixer?.update(dt); });
     for(let i=0;i<2;i++) {
       const {bar,crown}=markers[i], p=fighters[i].position;
       bar.visible=running&&!staging;
@@ -498,6 +564,7 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
           ui.start.disabled=ui.reroll.disabled=false;
           ui.outfitControls.forEach(control=>{control.disabled=false;});
           ui.start.textContent='Rematch';
+          ui.companionState(following,true);
         }
       }
       return;
@@ -567,11 +634,11 @@ export function createChickenArena({ root, x, y, z, scale, mark }) {
     ui.feedNote.textContent = `${bird.name} pecks at the grain. Feeding doesn’t change the fight.`;
   }
   function open() {
-    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound); lineup(); }
+    if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion); lineup(); }
     if (!ui.dialog.open) { sound.arm(); ui.dialog.showModal(); void ui.tip.refresh(); }
     loadFailed = false;
     loadBirds();
   }
   lineup();
-  return { ring, open, update };
+  return { ring, open, update, updateCompanion };
 }

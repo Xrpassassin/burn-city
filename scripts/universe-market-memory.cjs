@@ -3,31 +3,36 @@
 const assert=require('node:assert/strict');
 const { createUniverseMarket }=require('../server/universe-market');
 if(!global.gc)throw Error('Run with node --expose-gc');
-const cfg={sui:{network:'sui-network',gas:'0x2::sui::SUI'},solana:{network:'solana',gas:'So11111111111111111111111111111111111111112'}};
-const fixtures=Object.fromEntries(Object.entries(cfg).map(([chain,{network,gas}])=>{
- const rows=Array.from({length:60},(_,i)=>({id:chain+'-project-'+i,name:chain+' project '+i,symbol:'MC'+i,market_cap:40000000-i*10000,circulating_supply:1000000,current_price:40-i*.01}));rows.push({id:chain,name:chain,symbol:chain,market_cap:8e9,circulating_supply:2e9,current_price:4});
- const tokens=rows.map((r,i)=>{const a=i===60?gas:chain==='sui'?'0x'+(i+100).toString(16)+'::demo::COIN':String.fromCharCode(65+i%24)+String.fromCharCode(65+Math.floor(i/24))+'1'.repeat(30);
+const cfg={ethereum:{network:'eth',gas:'0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',evm:true},base:{network:'base',gas:'0x4200000000000000000000000000000000000006',evm:true},sui:{network:'sui-network',gas:'0x2::sui::SUI'},solana:{network:'solana',gas:'So11111111111111111111111111111111111111112'}};
+const fixtures=Object.fromEntries(Object.entries(cfg).map(([chain,{network,gas,evm}])=>{
+ const rows=Array.from({length:60},(_,i)=>({id:chain+'-project-'+i,name:chain+' project '+i,symbol:'MC'+i,market_cap:40000000-i*10000,circulating_supply:1000000,current_price:40-i*.01}));rows.push({id:evm?'ethereum':chain,name:chain,symbol:chain,market_cap:8e9,circulating_supply:2e9,current_price:4});
+ const tokens=rows.map((r,i)=>{const a=i===60?gas:evm?'0x'+(i+100).toString(16).padStart(40,'0'):chain==='sui'?'0x'+(i+100).toString(16)+'::demo::COIN':String.fromCharCode(65+i%24)+String.fromCharCode(65+Math.floor(i/24))+'1'.repeat(30);
   return {id:network+'_'+a,type:'token',attributes:{address:a,coingecko_coin_id:r.id}};});
- const data=rows.slice(0,60).map((_,i)=>({attributes:{address:'fixture-'+i,reserve_in_usd:1e6-i*1500,volume_usd:{h24:80000+i*105}},
+ const data=rows.slice(0,60).map((_,i)=>({attributes:{address:evm?'0x'+(i+1000).toString(16).padStart(64,'0'):'fixture-'+i,reserve_in_usd:1e6-i*1500,volume_usd:{h24:80000+i*105}},
   relationships:{base_token:{data:{id:tokens[i].id}},quote_token:{data:{id:tokens[60].id}}}}));
  return [chain,{rows,page:{data,included:tokens}}];
 }));
 const sample=()=>{global.gc();return process.memoryUsage();};
 let now=1000;
 const fetcher=async u=>{
- const x=new URL(u), chain=x.pathname.includes('sui-network')||x.searchParams.get('ids')?.startsWith('sui')?'sui':'solana', f=fixtures[chain];
+ const x=new URL(u), ids=x.searchParams.get('ids')||'';
+ const chain=Object.keys(cfg).find(k=>x.pathname.includes('/networks/'+cfg[k].network+'/')||ids.includes(k+'-project-0'));
+ assert.ok(chain, u);
+ const f=fixtures[chain];
  return Response.json(x.pathname.startsWith('/api/v2')?f.page:f.rows);
 };
 (async()=>{
  // Warm up Node's lazy fetch/Response globals before taking the baseline.
  await Response.json({}).arrayBuffer();
- const reader=createUniverseMarket({now:()=>now,fetcher,poolPages:1});
+ const reader=createUniverseMarket({now:()=>now,fetcher,poolPages:1,allowWaveTwo:true});
  const baseline=sample();
  let serializedBytes=0;
  for(let round=0;round<30;round++){
-  const reads=await Promise.all(Array.from({length:200},(_,i)=>reader(i%2?'solana':'sui')));
+  const reads=[];
+  for(const pair of [['solana','sui'],['ethereum','base']])
+   reads.push(...await Promise.all(Array.from({length:100},(_,i)=>reader(pair[i%2]))));
   for(const [status,body] of reads) {assert.equal(status,200);assert.equal(body.projects.length,50);}
-  serializedBytes=Buffer.byteLength(JSON.stringify(reads[0][1]))+Buffer.byteLength(JSON.stringify(reads[1][1]));
+  serializedBytes=[0,1,100,101].reduce((n,i)=>n+Buffer.byteLength(JSON.stringify(reads[i][1])),0);
   now+=6*60_000;
  }
  const after=sample(), retained=after.heapUsed-baseline.heapUsed;

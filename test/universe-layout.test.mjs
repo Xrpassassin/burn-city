@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {CIVILIZATIONS,PAUSED_UNIVERSE_MODES} from '../client/js/universe-catalog.mjs';
+import {CIVILIZATIONS,PAUSED_UNIVERSE_MODES,previewCivilizations} from '../client/js/universe-catalog.mjs';
 import {layoutUniverse,towerDimensions} from '../client/js/universe-layout.mjs';
 
 test('one shared catalog has stable destination ids and only Solana and Sui enabled for the pilot',()=>{
@@ -19,4 +19,13 @@ test('rendering never creates placeholder projects or synthetic rails for unobse
  const l=layoutUniverse(s,{x:0,z:0});
  assert.deepEqual(l.towers.map(t=>t.id),['solana','alpha','beta']);
  assert.deepEqual(l.rails.map(p=>[p.a.id,p.b.id,p.heat]),[['alpha','beta',null]]);
+});
+
+test('wave two preview assigns stable destination IDs without orbital transforms',()=>{
+ assert.deepEqual(previewCivilizations().map(c=>c.id),['xrpl','solana','sui']);
+ assert.deepEqual(previewCivilizations(true).map(c=>c.id),['xrpl','solana','sui','ethereum','base']);
+ for(const c of previewCivilizations(true)){
+  assert.equal(c.destinationId,'civilization:'+c.id);
+  for(const p of ['position','orbit','orientation','rotation'])assert.equal(c[p],undefined);
+ }
 });

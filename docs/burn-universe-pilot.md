@@ -1,4 +1,4 @@
-# BURN Universe: Solara + Suiren preview
+# BURN Universe: Solara, Suiren, Argent and Bluehaven previews
 
 **Do not merge or deploy until Hark's current build lands, this branch is rebased and CI and memory gates pass.**
 This is a staging preview, not orbital travel or a complete civilization rollout.
@@ -12,6 +12,12 @@ the existing avatar, camera, collisions, controls and Games menu. One preview
 surface is resident at a time; leaving frees its meshes, materials, colliders
 and pending requests. The current implementation stages its landing plot on
 the main map to test the engine; it does not claim that plot is another planet.
+
+For the separate wave-two staging preview, start with both
+`BURN_UNIVERSE_PILOT=1 BURN_UNIVERSE_WAVE_TWO=1` and open
+`/?universe=pilot&universeWave=2`. This unlocks Ethereum City and Base City
+only in the staging workflow. No orbit transforms or physical routes are
+specified by the catalog.
 
 The normal BURN City entry does not import the pilot renderer. Preview does not
 create separate match queues, save profiles, inventories, replicas of game
@@ -34,12 +40,14 @@ through Hark's map and HUD layer, not by renaming the saved `burn` key.
 | Ember Prime | X System | BURN City | `civilization:xrpl` |
 | Solara | Solara System | Sol City | `civilization:solana` |
 | Suiren | Suiren System | Sui City | `civilization:sui` |
+| Argent | Aether System | Ethereum City | `civilization:ethereum` |
+| Bluehaven | Cobalt System | Base City | `civilization:base` |
 
 - Hark owns positions, low-poly bodies in orbit, approach vectors, gravity and
   atmosphere, discovery, navigation, validated landing triggers and departure.
   This PR does not touch the orbit physics or world authority.
 - Surface owns market data, graphics and landing spawn, collider cleanup, and
-  shared gameplay launchers. Preview exposes `land('solana'|'sui'|'xrpl')`
+  shared gameplay launchers. Preview exposes `land(id)`
   and `close()` for prototype testing. Production should use an internal
   one-owner surface lifecycle adapter after a completed landing, not a global
   browser hook that grants authority or the preview selector. Release that
@@ -52,8 +60,8 @@ through Hark's map and HUD layer, not by renaming the saved `burn` key.
   wallet connections, token/NFT purchases, pay-to-upgrade, payout screens and
   settlement endpoints from the player flow. Renaming alone is not a release
   compliance check. This PR does not package or publish a Steam build.
-- Ethereum, Avalanche, Base and BNB have catalog entries only. Build adapters
-  after validating the two initial surfaces. Do not provision additional Fly
+- Avalanche and BNB have catalog entries only. Validate the initial staging
+  surfaces before expanding further. Do not provision additional Fly
   machines or introduce new financial features as part of this work.
 
 ## Metrics and resource bounds
@@ -68,9 +76,15 @@ depth is not zero; missing volume uses neutral gray. Burn events and liquidity
 locks have no verified adapter yet, so there are no black holes or gold rails
 for those claims. No noncirculating supply is treated as burned.
 
+Ethereum and Base use their own indexed pools; matching token symbols or
+identical address strings across chains do not join their graphs. Both use ETH
+as their native landmark. Canonical WETH connections are marked as wrapped and
+do not create a second ETH project. Token market cap remains the provider's
+global value; placement here does not imply total supply lives on the chain.
+
 The first market read is on demand, two in-flight refreshes maximum, with
 per-city coalescing, five-minute fresh cache, explicit stale timestamps, error
-backoff, upper response caps and two entries / 256 KiB serialized budget.
+backoff, upper response caps and two pilot entries (four with wave two) / the same 256 KiB serialized budget.
 There is no new scheduler. Client max: 50 projects plus native, 100 rails, three
 shared geometry templates, six rendered sectors with distance-based visibility.
 Orbital LOD and remote planet biome streaming remain separate flight work.
@@ -79,4 +93,4 @@ See `test/universe-*`, `scripts/universe-pilot-browser.mjs` and
 `.github/workflows/burn-universe-pilot.yml`. Local fixture browser logs report
 GPU resource counts and JS heap before, active and after; the same renderer is
 used throughout. Compare Fly-equivalent peak RSS in staging and measure repeated
-flight/landing on mobile before proceeding to four more networks.
+flight/landing on mobile before proceeding to wider rollout.

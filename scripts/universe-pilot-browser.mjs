@@ -4,7 +4,7 @@ const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_m
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
 const fixture=chain=>{
- const native={id:chain,name:chain==='sui'?'Sui':'Solana',symbol:chain==='sui'?'SUI':'SOL',marketCapUsd:1e10,liquidityUsd:3e7};
+ const native={id:chain==='base'?'ethereum':chain,name:({sui:'Sui',solana:'Solana'})[chain]||'Ethereum',symbol:({sui:'SUI',solana:'SOL'})[chain]||'ETH',marketCapUsd:1e10,liquidityUsd:3e7};
  const projects=Array.from({length:50},(_,i)=>({id:'token-'+i,name:'Fixture '+(i+1),symbol:'T'+(i+1),marketCapUsd:2e9-i*1e7,liquidityUsd:2e7-i*1e5}));
  const pools=Array.from({length:100},(_,i)=>({id:'pool-'+i,a:i<50?native.id:'token-'+((i+1)%50),b:'token-'+(i%50),liquidityUsd:100000+i*10000,volume24hUsd:i*25000}));
  return {chain,native,projects,pools,stale:false,asOf:Date.now()};
@@ -23,7 +23,7 @@ try {
    return r.continue();
   });
   const page=await context.newPage();page.on('pageerror',err=>console.warn('page:',err.message));
-  const query='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0&universe=pilot';
+  const query='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0&universe=pilot&universeWave=2';
   await page.goto(base+query,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__universePreview&&document.querySelector('#loader.done'),{},{timeout:120000});
   const panel=page.locator('#universe-preview');
@@ -52,9 +52,8 @@ try {
   }
   const bounds=await panel.boundingBox();
   assert.ok(bounds.x>=0&&bounds.x+bounds.width<=viewport.width&&bounds.y>=0&&bounds.y+bounds.height<=viewport.height);
-  for(let x=0;x<(mobile?2:6);x++){
-   const id=x%2?'solana':'sui';
-   await click(id==='solana'?'Sol City':'Sui City');
+  for(const [id,label] of [['sui','Sui City'],['ethereum','Ethereum City'],['base','Base City'],...(mobile?[]:[['solana','Sol City'],['base','Base City'],['ethereum','Ethereum City']])]){
+   await click(label);
    await page.waitForFunction(id=>window.__universePreview.state?.id===id,id);
    assert.equal(await page.evaluate(()=>window.__S.children.filter(c=>c.name.startsWith('universe:')).length),1);
    assert.equal(await page.evaluate(()=>window.__city.colliders.filter(c=>Math.hypot(c.x+610,c.z-525)<190).length),loaded.ownColliders);

@@ -50,3 +50,31 @@ test('provider bytes are bounded even on unexpected responses',async()=>{
  assert.equal((await read('sui'))[0],503);
  assert.equal(attempts,1);
 });
+const evm=hex=>'0x'+hex.padStart(40,'0');
+const ethGas='0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const baseGas='0x4200000000000000000000000000000000000006';
+const asset=evm('a11');
+const evmPool=(net,key,a,b)=>({attributes:{address:key,reserve_in_usd:'10000',volume_usd:{h24:'42'}},relationships:{base_token:{data:{id:net+'_'+a}},quote_token:{data:{id:net+'_'+b}}}});
+test('Ethereum and Base are opt-in, have distinct pool namespaces and map only canonical WETH to ETH',async()=>{
+ const payload={
+  eth:{included:[t(ethGas,'weth'),t(asset,'only-eth'),t(baseGas,'erc20-other')],data:[evmPool('eth',evm('456'),ethGas,asset),evmPool('base',evm('457'),baseGas,asset),evmPool('eth',evm('458'),asset,baseGas)]},
+  base:{included:[t(baseGas,'weth'),t(asset,'only-base')],data:[evmPool('base',evm('456'),baseGas,asset.toUpperCase().replace('0X','0x'))]},
+ };
+ const market=[co('ethereum',30000),co('only-eth',5100),co('only-base',6100),co('erc20-other',600),co('weth',5000)];
+ const mocks=async url=>Response.json(url.includes('/coins/')?market:url.includes('/networks/eth/')?payload.eth:payload.base);
+ const off=createUniverseMarket({fetcher:async()=>{assert.fail('disabled chain attempted provider load');}});
+ assert.equal((await off('ethereum'))[0],404);
+ assert.equal((await off('base'))[0],404);
+ const read=createUniverseMarket({fetcher:mocks,allowWaveTwo:true});
+ const [[a,eth],[b,base]]=await Promise.all([read('ethereum'),read('base')]);
+ assert.equal(a,200);assert.equal(b,200);
+ assert.equal(base.native.id,'ethereum');assert.equal(base.native.marketCapUsd,30000);
+ assert.deepEqual(eth.projects.map(p=>p.id),['only-eth','erc20-other']);
+ assert.deepEqual(base.projects.map(p=>p.id),['only-base']);
+ assert.deepEqual(base.pools.map(p=>[p.a,p.b,p.wrappedNative]),[['ethereum','only-base','WETH']]);
+ assert.deepEqual(eth.pools.map(p=>[p.a,p.b,p.wrappedNative]),[['ethereum','only-eth','WETH'],['only-eth','erc20-other',undefined]]);
+});
+test('conflicting provider definitions for an exact token address are excluded',()=>{
+ const pages=[{included:[t(one,'local-a'),t(one,'other-chain'),t(two,'sui')],data:[pool('pool1',one,two,100,25)]}];
+ assert.deepEqual(snapshot('sui',rows,pages,1).projects,[]);
+});

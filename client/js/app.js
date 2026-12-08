@@ -2182,7 +2182,7 @@ if(Q.get('universe')==='pilot') void import('./universe-surface.mjs').then(({mak
   if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
   setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
  };
- const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked});
+ const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:Q.get('universeWave')==='2'});
  window.__universePreview=surface;
  (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
 }).catch(e=>console.warn('universe preview unavailable',e));

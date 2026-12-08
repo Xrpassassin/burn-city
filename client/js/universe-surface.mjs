@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { CIVILIZATIONS, civilization } from './universe-catalog.mjs';
+import { previewCivilizations } from './universe-catalog.mjs';
 import { layoutUniverse } from './universe-layout.mjs';
 
 const ORIGIN=Object.freeze({x:-610,z:525});
 const usd=n=>n==null?'Not available':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:3}).format(n);
 const valid=(s,id)=>s?.chain===id && !!s.native?.id && Array.isArray(s.projects) && Array.isArray(s.pools) && s.projects.length<=50 && s.pools.length<=100;
-export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,fetcher=fetch}) {
+export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,fetcher=fetch}) {
  let active=null, request=null, panel=null, back=null;
- const HOME='xrpl';
+ const HOME='xrpl', destinations=previewCivilizations(includeWaveTwo);
  const button=(text,cb,parent)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=cb;parent.append(b);return b};
  const line=(text,parent,tag='p')=>{const p=document.createElement(tag);p.textContent=text;parent.append(p);return p};
  const ray=new THREE.Raycaster(), coord=new THREE.Vector2();
@@ -36,7 +36,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   line('Burn and LP lock evidence: not available',detail);
   const routes=active.layout.rails.filter(r=>r.a===t||r.b===t);
   for(const rail of routes.slice(0,8)){
-   line(`${(rail.a===t?rail.b:rail.a).symbol} · ${usd(rail.liquidityUsd)} depth · ${usd(rail.volume24hUsd)} traded (24h)`,detail);
+   line(`${(rail.a===t?rail.b:rail.a).symbol}${rail.wrappedNative?' (wrapped '+rail.wrappedNative+')':''} · ${usd(rail.liquidityUsd)} depth · ${usd(rail.volume24hUsd)} traded (24h)`,detail);
   }
  }
  function dispose(){
@@ -52,7 +52,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   const root=new THREE.Group();root.name='universe:'+config.id;
   const layout=layoutUniverse(snapshot,ORIGIN);
   const geometries=[new THREE.BoxGeometry(1,1,1),new THREE.CylinderGeometry(.5,.5,1,12),new THREE.CylinderGeometry(.35,.55,1,6)];
-  const materials=[new THREE.MeshStandardMaterial({metalness:.65,roughness:.43}),new THREE.MeshBasicMaterial({toneMapped:false}),new THREE.MeshStandardMaterial({color:config.id==='sui'?0x13334e:0x251640,metalness:.36,roughness:.65})];
+  const materials=[new THREE.MeshStandardMaterial({metalness:.65,roughness:.43}),new THREE.MeshBasicMaterial({toneMapped:false}),new THREE.MeshStandardMaterial({color:({sui:0x13334e,ethereum:0x222735,base:0x092742})[config.id]||0x251640,metalness:.36,roughness:.65})];
   const pad=new THREE.Mesh(geometries[1],materials[2]);pad.scale.set(445,.1,445);pad.position.set(ORIGIN.x,-.03,ORIGIN.z);root.add(pad);
   const promenade=new THREE.Mesh(geometries[0],streetMaterial||materials[2]);promenade.scale.set(18,.09,85);promenade.position.set(ORIGIN.x,.04,ORIGIN.z+63);root.add(promenade);
   const rig=new THREE.Object3D(), batches=[], owned=[];
@@ -66,8 +66,8 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   }
   const primary=new THREE.Color(config.color), accent=new THREE.Color(config.accent);
   const native=layout.towers[0];
-  const body=(t,o)=>{o.position.set(t.x,t.h/2,t.z);o.scale.set(2*t.w,t.h,2*t.w);return t.native?accent:primary.clone().lerp(accent,(t.rank%7)/16).multiplyScalar(t.liquidityUsd==null?.6:1)};
-  batch([native],geometries[2],materials[0],body);
+  const body=(t,o)=>{o.position.set(t.x,t.h/2,t.z);if(t.native&&config.waveTwo)o.rotation.y=Math.PI/4;o.scale.set(2*t.w,t.h,2*t.w);return t.native?accent:primary.clone().lerp(accent,(t.rank%7)/16).multiplyScalar(t.liquidityUsd==null?.6:1)};
+  batch([native],geometries[config.waveTwo?0:2],materials[0],body);
   // Shared primitives, different coastlines: Sui's stepped aquamarine basins
   // surround the landing walk. Solana gets an elevated neon colonnade.
   const scenery=Array.from({length:config.id==='sui'?12:16},(_,i)=>i);
@@ -79,6 +79,14 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
     o.scale.set(outer?31:43,outer?.26:.19,outer?31:43);
     return primary.clone().lerp(accent,outer?.6:.27);
    }
+   if(config.waveTwo){
+    const j=i%8, ring=i>=8, r=ring?179:25, theta=j*Math.PI/4+(ring?.24:0);
+    const h=config.id==='ethereum'?(ring?6:21):(ring?2:4);
+    o.position.set(ORIGIN.x+Math.cos(theta)*r,h/2,ORIGIN.z+Math.sin(theta)*r);
+    o.rotation.y=Math.PI/4+theta;
+    o.scale.set(h>6?2:5,h,h>6?2:5);
+    return i%2===0?accent:primary;
+   }
    o.position.set(ORIGIN.x+(i%2===0?-12:12),3+i%5,ORIGIN.z+31+Math.floor(i/2)*8);
    o.scale.set(.8,6+(i%5)*2,.8);
    return i%2===0?accent:primary;
@@ -89,9 +97,13 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
     const theta=Math.atan2(t.z-ORIGIN.z,t.x-ORIGIN.x);
     return Math.floor((theta+Math.PI)/(Math.PI/3))%6===sector;
    });
-   const mesh=batch(rows,geometries[config.id==='sui'?1:0],materials[0],body);
+   const mesh=batch(rows,geometries[({sui:1,ethereum:2})[config.id]??0],materials[0],body);
    const crown=batch(rows,geometries[0],materials[1],(t,o)=>{
-    o.position.set(t.x,t.h+.25,t.z);o.scale.set(t.w*1.45,.5,t.w*1.45);return accent;
+    o.position.set(t.x,t.h+.25,t.z);
+    if(config.id==='ethereum'){o.rotation.y=Math.PI/4;o.scale.set(t.w*.92,.85,t.w*.92);}
+    else if(config.id==='base')o.scale.set(t.w*1.63,.36,t.w*.46);
+    else o.scale.set(t.w*1.45,.5,t.w*1.45);
+    return accent;
    });
    if(mesh){const mid=mesh.boundingSphere.center.clone();mid.y=0;districts.push({mid,mesh,crown});}
   }
@@ -126,7 +138,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   line(active?.config.label||'BURN Universe',panel,'h2');
   if(active)line(active.config.planet+' · '+active.config.system,panel);
   const status=line(message,panel);status.setAttribute('role','status');
-  for(const c of CIVILIZATIONS.filter(c=>c.pilot||c.id===HOME)){
+  for(const c of destinations){
    const b=button(c.label,()=>void land(c.id),panel);
    b.disabled=c.id===active?.config.id||(!active&&c.id===HOME);
   }
@@ -144,8 +156,8 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   panel.hidden=false;
  }
  async function land(id,{move=true,refresh=false}={}){
-  const c=civilization(id);
-  if(!c||(!c.pilot&&id!==HOME)||blocked())return {ok:false,reason:'unavailable'};
+  const c=destinations.find(c=>c.id===id);
+  if(!c||blocked())return {ok:false,reason:'unavailable'};
   if(active?.config.id===id&&!refresh)return {ok:true};
   request?.abort();request=null;
   if(id===HOME){

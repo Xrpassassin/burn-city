@@ -46,3 +46,25 @@ globalThis.location = { search: '?racemodels=0' }; assert.equal((await import('.
 const roam = readFileSync(new URL('../js/space-roam.mjs', import.meta.url), 'utf8'); assert.match(roam, /get\('skybox'\) !== '0'/); assert.match(roam, /depthWrite: false/);
 assert.match(readFileSync(new URL('gof.mjs', import.meta.url), 'utf8'), /Q\.get\('races'\) !== '0'/);
 console.log('race models ok', JSON.stringify(report));
+
+// Check both shipped G9 point clouds, not just a synthetic rotation. Its narrow
+// cockpit boom occupies +X; its broad engine block sits at the other end.
+const { BufferGeometry, Float32BufferAttribute, Vector3 } = await import('three');
+for (const lo of [false, true]) {
+  const f = RM.raceFile('frt-rigger', lo), g = glb(new URL(f, RM.RACE_DIR)), J = g.json;
+  const node = J.nodes[0], a = J.accessors[J.meshes[0].primitives[0].attributes.POSITION], v = J.bufferViews[a.bufferView];
+  assert.equal(a.componentType, 5122);
+  const data = [], base = (v.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = v.byteStride ?? 6;
+  for (let i = 0; i < a.count; i++) for (let j = 0; j < 3; j++) {
+    data.push(Math.max(-1, g.bin.readInt16LE(base + stride * i + 2 * j) / 32767) * node.scale[j] + node.translation[j]);
+  }
+  const geo = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(data, 3));
+  const tip = data.filter((_, i) => i % 3 === 0).indexOf(Math.max(...data.filter((_, i) => i % 3 === 0)));
+  RM.alignRaceGeometry('frt-rigger', geo);
+  geo.computeBoundingBox();
+  const sz = geo.boundingBox.getSize(new Vector3());
+  assert.ok(sz.z > sz.x * 1.2 && sz.z > 59 && sz.z <= 60.01, f + ' full length follows the flight axis');
+  assert.ok(geo.attributes.position.getZ(tip) < -29, f + ' actual cockpit tip is at negative Z');
+}
+const corrective = Object.keys(RM.RACE_MODELS).filter(id => RM.RACE_MODELS[id].noseYaw);
+assert.deepEqual(corrective, ['frt-rigger'], 'do not rotate models that are already aligned');

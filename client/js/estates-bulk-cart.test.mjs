@@ -24,3 +24,10 @@ test('duplicate/stale IDs, unsupported selections, and huge carts do not create 
  assert.equal(estimateEstateCart([lot('mansion',1,false)],tiers,['mansion-01']).error,'unavailable_lot');
  assert.equal(selectEstateLots([],{tier:'trailer',quantity:BULK_MAX+1}).error,'invalid_selection');
 });
+
+test('grandfathered cabin IDs count as starter homes without renaming them',()=>{
+ const cabins=[{id:'cabin-01',tier:'starter',released:true},{id:'cabin-02',tier:'starter',released:true}];
+ const selection=selectEstateLots(cabins,{mode:'all-homes'});
+ assert.deepEqual(selection,{ok:true,ids:['cabin-01','cabin-02']});
+ assert.equal(estimateEstateCart(cabins,tiers,selection.ids).totalXrp,'150');
+});

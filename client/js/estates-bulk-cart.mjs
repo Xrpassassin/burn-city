@@ -1,9 +1,10 @@
 // Deterministic estate cart preview. The browser never locks inventory, grants
 // property, prices a real payment or treats planned lots as sale stock.
-const LOT=/^(?:trailer|apartment|starter|family|mansion)-[0-9]{2,8}$/;
+const LOT=/^(?:trailer|apartment|starter|family|mansion|cabin)-[0-9]{2,8}$/;
 const TIERS=['trailer','apartment','starter','family','mansion'];
 const TIER=new Set(TIERS), HOMES=new Set(['starter','family','mansion']);
 const DROPS=1000000n;
+const parcelTier=id=>id.startsWith('cabin-')?'starter':id.split('-')[0];
 export const BULK_MAX=1000;
 export function selectEstateLots(lots,{mode='quantity',tier=null,district=null,quantity=1}={},unavailable=[]){
  if(!['quantity','all-homes','all-district'].includes(mode)||
@@ -12,7 +13,7 @@ export function selectEstateLots(lots,{mode='quantity',tier=null,district=null,q
   (district!=null&&(typeof district!=='string'||district.length>60)))return {ok:false,error:'invalid_selection'};
  const busy=new Set(unavailable), seen=new Set(),candidates=[];
  for(const lot of Array.isArray(lots)?lots:[]){
-  if(typeof lot?.id!=='string'||!LOT.test(lot.id)||!TIER.has(lot.tier)||!lot.id.startsWith(lot.tier+'-')||
+  if(typeof lot?.id!=='string'||!LOT.test(lot.id)||!TIER.has(lot.tier)||parcelTier(lot.id)!==lot.tier||
    (district!=null&&district!==lot.district))continue;
   if(seen.has(lot.id))return {ok:false,error:'catalog_conflict'};
   seen.add(lot.id);
@@ -45,7 +46,7 @@ export function estimateEstateCart(lots,tiers,ids){
  const groups=Object.create(null);
  for(const id of ids){
   const lot=byId.get(id),tier=byTier.get(lot?.tier);
-  if(lot?.released!==true||!tier||!id.startsWith(tier.id+'-')||!Number.isSafeInteger(tier.price)||tier.price<1||
+  if(lot?.released!==true||!tier||parcelTier(id)!==tier.id||!Number.isSafeInteger(tier.price)||tier.price<1||
    !Number.isSafeInteger(tier.shareUnits)||tier.shareUnits<1)return {ok:false,error:'unavailable_lot',id};
   const row=groups[tier.id]??={tier:tier.id,count:0,unitPriceXrp:tier.price};
   row.count++;total+=BigInt(tier.price)*DROPS;shares+=BigInt(tier.shareUnits);

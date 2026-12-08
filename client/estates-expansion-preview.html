@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Estates Island Expansion Preview · BURN City</title>
+<link rel="stylesheet" href="./estates-expansion-preview.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+</head><body>
+<header class="shell"><p class="eyebrow">BURN CITY · ESTATES PLANNING</p><h1>Estates Island expansion</h1>
+<p>This is a read-only model of future capacity. Nothing here is available to buy. The live island and existing properties are unchanged.</p></header>
+<main class="shell">
+<p id="estate-preview-gate" role="status">This preview requires an explicit preview link.</p>
+<div id="estate-preview-content" hidden>
+ <section class="planner" aria-label="Expansion layout">
+  <div class="controls">
+   <label>Demand scenario
+    <select id="estate-preview-scenario">
+     <option value="mixed">Mixed release · 1,000 trailers</option>
+     <option value="trailers">Trailer demand only</option>
+     <option value="homes">House demand only</option>
+    </select>
+   </label>
+   <label>District <select id="estate-preview-district"></select></label>
+   <div class="block-controls">
+    <button type="button" id="estate-preview-prev">Previous block</button>
+    <button type="button" id="estate-preview-next">Next block</button>
+   </div>
+  </div>
+  <p class="caption" id="estate-preview-summary" role="status"></p>
+  <div id="estate-preview-viewport" aria-label="Interactive 3D district model" role="region">
+   <p id="estate-preview-fallback" hidden>3D rendering isn’t available in this browser. The district and block selectors still show the plan.</p>
+   <span class="model-label" aria-hidden="true">PREVIEW · NOT FOR SALE</span>
+  </div>
+  <p class="caption" id="estate-preview-block" aria-live="polite"></p>
+  <p class="caption">Drag to orbit and pinch or scroll to zoom. Use the buttons to jump between blocks.</p>
+ </section>
+ <section id="estate-bulk-preview" aria-label="Bulk reservation demo"></section>
+</div>
+</main>
+<script type="module" src="./js/estates-expansion-bulk-demo.mjs"></script>
+<script type="module" src="./js/estates-expansion-preview.mjs"></script>
+</body></html>

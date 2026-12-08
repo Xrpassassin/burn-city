@@ -1,0 +1,32 @@
+# Estates expansion and batch checkout
+
+**Preview / offline validation only.** This change does not release lots, remove a live cap, create a Xaman request, transfer XRP, or change production settings. Existing purchases, upgrades and wallet access stay as they are.
+
+## What the buyer should see
+
+- Districts with distinct street layout and density: Trailer Parks, Apartments, Starter Homes, Family Homes, and Mansions. Existing addresses, IDs, ownership and world positions are immutable.
+- Open new blocks from an operator-approved, versioned inventory manifest. Demand can queue the next block for review; it must not create new sale stock inside a payment request. Map loading is paged by block; the directory is filtered and paginated. A 1,000-lot preview is not 1,000 rendered homes on a phone at once.
+- In the directory, select individual lots, a quantity from a tier/district, or all available homes in scope (starter, family and mansion; not trailers or apartments). Show group counts, item prices and one server-confirmed XRP total, plus ordinary ledger fee disclosure. At today's catalog price of 3 XRP each, 1,000 trailers would total **3,000 XRP before network fees** if the quote confirms that price and the lots are released.
+- Show estimated cost before reserve; never silently swap in different lots, shrink a cart, or raise its price. A conflicting lot returns the failed cart to review with the exact unavailable lot IDs. If the buyer accepts a different batch, require a fresh confirmation and create a new immutable quote.
+- A maximum size per checkout is an operational safety limit, not a permanent ownership limit. Releasing more inventory and changing the current ownership rule are separate launch decisions. Permit one live batch per wallet with a short reservation window, request limits and an open-in-Xaman recovery screen. Public sale-availability flags remain separate from payout switches.
+
+## Booking and payment boundaries
+
+1. Resolve each lot and price on the server against the same released catalog snapshot. Compute the exact total once using integer drops. Bind buyer, list digest, terms digest, expiry and idempotency key. Hold every lot using the same database transaction and uniqueness boundary as single checkout. Fail the whole operation on ownership, an active reservation, or an unresolved payment for any lot. Do not call Xaman while holding a SQL transaction.
+2. Commit the complete hold before generating any signing request. Persist an idempotent checkout start and bind the single provider payload. A process crash after Xaman receives the request must not make those lots sellable. In-flight or potentially signed requests stay held; TTL alone is only enough for unsigned, never-offered reservations. Require validated ledger evidence that a finite-window payment cannot still settle before releasing a possibly signed hold. Where validated scan coverage is incomplete, hold for review.
+3. Verify one validated successful native-XRP payment against the authorized buyer, destination, exact delivered drops and expected batch memo. Reject partial payments, alternate routes, changed or expired quotes, and reused hashes. Only the existing trusted server-side verifier may authorize settlement. Never accept a browser-supplied hash as proof.
+4. Persist a single receipt with the actual transaction hash and a join to every exact child lot. Apply ownership, history and allocations once in an atomic database commit. Current ownership uses a one-property-per-hash contract, so do **not** fake individual transaction hashes or write 1,000 legacy rows using the same unique hash. The final migration must keep the actual receipt discoverable from every property, preserve earlier records, and protect reconciliations, treasury journal, resale and downstream share readers from double-counting.
+5. Emit history/receipt links only after commit and run effects asynchronously and idempotently. Treat treasury funding schedules and payout eligibility as existing independent policies; an estimate of share units is not an earnings estimate.
+
+## Required evidence before public activation
+
+- Two genuinely concurrent checkout requests (including single vs. batch) for a partly overlapping selection: one gets a complete hold, the other gets no payment request and no partial reservations.
+- Delayed signature, duplicate webhook/click, restart after reserve or provider call, validated payment just before the deadline, failed and partial payments, unavailable history, exact network/destination/price checks, and no automatic rebooking after an ambiguous payment.
+- One real **testnet** receipt for a safe mixed-tier cart with every lot exactly once, total journal amount unchanged after replay, same real receipt linked across lots, and ownership/public listings/portfolio/upgrade/transfer paths reconciled. Scale tests run with 1,000 lots and integer accounting. No mainnet pilot until a separate explicit launch decision covers the released inventory, economic implications of the ownership change, terms, operational limits and rollback.
+
+## Open the planning preview locally
+
+From the checked-out draft branch, run `python3 -m http.server 8080 --directory client` and open
+`http://127.0.0.1:8080/estates-expansion-preview.html?preview=1`. Switch scenarios, districts or blocks,
+then use the **Estates bulk cart preview** to review a simulated estimate. It does not contact an account,
+reserve anything, create a signing request or change live stock.

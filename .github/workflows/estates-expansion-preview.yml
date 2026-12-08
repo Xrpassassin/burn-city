@@ -1,0 +1,28 @@
+name: Estates expansion and batch safety checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/estates-expansion-preview.yml'
+      - 'client/js/estates-expansion*'
+      - 'client/js/estates-bulk*'
+      - 'client/estates-expansion-preview*'
+      - 'client/js/estates-island-scene.mjs'
+      - 'client/js/estates-island-navigation.mjs'
+      - 'server/estate-bulk*'
+      - 'server/estate-sale-*'
+      - 'test/estate-bulk-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-and-reservations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --test client/js/estates-bulk-cart.test.mjs client/js/estates-expansion-layout.test.mjs client/js/estates-island-scene.test.mjs client/js/estates-island-navigation.test.mjs
+      - run: node --test test/estate-bulk-race.test.cjs server/estate-bulk-preparation.test.js server/estate-sale-reservations.test.js server/estate-sale-finalization.test.js

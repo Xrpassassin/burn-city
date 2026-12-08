@@ -1,3 +1,5 @@
+import {loadPlanetCity,planetUrl} from './planet-city.mjs';
+import {PAD as PLANET_PAD} from './city-space-core.mjs';
 import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
 import {applyArrival} from './starline-travel-core.mjs';
 import {bootCarry,departWorld} from './starline-travel.mjs';
@@ -147,7 +149,12 @@ const TIER=TIERS[qPref]?qPref:autoTier();const LV=TIERS[TIER];
 // phones: High = medium+ (no 2nd-scene reflector, capped DPR, no MSAA, half-res bloom, fewer cars/rain/trees)
 if(MOBILE&&TIER==='high')Object.assign(LV,{pr:1.4,aa:false,bloomScale:.5,reflect:false,cars:240,rain:3000,trees:200,sats:.8});
 const stage=(p,txt)=>new Promise(r=>{window.__load&&window.__load(p,txt);requestAnimationFrame(()=>setTimeout(r,0))});
-const E=neutralizeEcoNames(window.ECO);const $=id=>document.getElementById(id);
+const planetary=await loadPlanetCity(Q);
+const planet=planetary?.graph?planetary.profile:null;
+const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
+const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
+const moneyUnit=planet?'USD':'XRP';
+if(planet){window.__planetCity=planet.id;document.documentElement.dataset.planetCity=planet.id;document.title=planet.label+' · '+planet.planet;}const $=id=>document.getElementById(id);
 // promoted meme districts (server/memes-promote.js, `n.promoted`): ordinary city districts placed beside the Meme Circle quarter.
 // They always sit at the END of E.nodes, so every index-based table built for the existing districts is unchanged. ?promote=0 drops them.
 const PROMO_ON=Q.get('promote')!=='0';{const isP=n=>!!n.promoted,drop=new Set(E.nodes.filter(isP).map(n=>n.name));
@@ -212,7 +219,7 @@ function towerWClassic(n){return n.name==='XRP'?11:+(2+7.5*Math.sqrt(Math.min(1,
 const SHAPE=shapeMode(location.search)==='shaped';window.__shapeMode=SHAPE?'shaped':'classic';
 function towerW(n){return n.name==='XRP'?11:SHAPE&&n.wMax!=null?towerShape(n.tvl,n.mc,{maxW:n.wMax}).w:towerWClassic(n)}
 const PZC={kings:0xffc44d,grinders:0x3dff8a,degens:0xc04dff};E.nodes.forEach(n=>{if(n.promoted)n.minor=true});
-E.nodes.forEach((n,i)=>{const th=THEME[n.name]||(n.promoted?{c:PZC[n.promoted.q]||0xffc44d}:{c:MINORC[i%MINORC.length]});n.th=th;n.col=new THREE.Color(th.c);
+E.nodes.forEach((n,i)=>{const th=(planet?{c:n.name==='XRP'?planet.accent:i%3?planet.color:planet.accent}:THEME[n.name])||(n.promoted?{c:PZC[n.promoted.q]||0xffc44d}:{c:MINORC[i%MINORC.length]});n.th=th;n.col=new THREE.Color(th.c);
  // HEIGHT = market cap in XRP (circulating supply x AMM price, log scale); BASE WIDTH = pool TVL in XRP (sqrt scale)
  n.mc=mcOf(n);n.h=towerH(n);
  n.w=towerWClassic(n);
@@ -430,7 +437,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  n.coll={x:n.pos.x,z:n.pos.z,r:n.w*1.05,h:n.h*.42,node:n};colliders.push(n.coll);
  g.children.forEach(c=>c.userData.hero=1);n.animR=[a0,anim.length];   // hero parts (the live restyle swaps exactly these; FX, halos and the light stay)
  if((TIER==='low'?['XRP']:['XRP','BURN','XRPyro','IMM','666']).includes(n.name)){const pl=new THREE.PointLight(col,n.name==='XRP'?700:260,170,1.6);pl.position.y=n.h*.45;g.add(pl)}
- const el=document.createElement('div');el.className='lbl'+(n.minor?' minor':'');el.style.setProperty('--c','#'+col.getHexString());el.innerHTML=escH(n.name)+(n.minor?'':`<small>${fmt(n.tvl)} XRP TVL</small>`);$('labels').appendChild(el);
+ const el=document.createElement('div');el.className='lbl'+(n.minor?' minor':'');el.style.setProperty('--c','#'+col.getHexString());el.innerHTML=escH(tokenName(n))+(n.minor||n.scenery?'':`<small>${fmt(n.tvl)} ${moneyUnit} TVL</small>`);$('labels').appendChild(el);
  n.lblEl=el;n.lbl={el,pos:new THREE.Vector3(n.pos.x,n.top+4,n.pos.z),pri:n.name==='XRP'?1e9:n.tvl,minor:n.minor};labelEls.push(n.lbl);
  n.group=g;n.h0=n.h;n.w0=n.w;n.top0=n.top;n.sy=n.ty=n.sxz=n.txz=1}
 const ROOF=[];E.nodes.forEach(n=>heroTower(n));   // (an arrow: a bare forEach callback would pass the index as rb)
@@ -555,7 +562,7 @@ const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v=new THREE.Vector3(),_t
 // ---------- Launchpad district: unbonded bonding-curve tokens (xrpl.fun crucible, served live by server/launchpad.js at /launchpad.js) ----------
 // Each lot: excavated pit + dirt, instanced cranes, wireframe ghost of the future tower, bonding-progress ring. Capped, mostly shared geometry.
 // A graduated token (or one already a city district, e.g. KYC3 found by ECO discovery) is never drawn as a lot (launchpad-core.mjs).
-const LP_DATA=window.LAUNCHPAD||{lots:[],graduated:[]},LOT_CAP=TIER==='low'?4:8;
+const LP_DATA=(!planet&&window.LAUNCHPAD)||{lots:[],graduated:[]},LOT_CAP=TIER==='low'?4:8;
 const LPD={a:(6.5/8)*Math.PI*2-Math.PI/2,r:124,lots:[]};LPD.c=new THREE.Vector3(Math.cos(LPD.a)*LPD.r,0,Math.sin(LPD.a)*LPD.r);
 {const lots=openLots(LP_DATA,E.nodes,LOT_CAP);colliders.push({x:LPD.c.x,z:LPD.c.z,r:lots.length?16+lots.length*2:0,h:0});
  const pitM=new THREE.MeshStandardMaterial({color:0x2a1c12,roughness:1,metalness:0,side:2}),dirtM=new THREE.MeshStandardMaterial({color:0x4a3220,roughness:1}),
@@ -767,7 +774,7 @@ pools.forEach((p,i)=>{const A=N[p.a],B=N[p.b];const a=topAt(A,B,p),b=topAt(B,A,p
 // Dedicated side rails were removed so the verified gold is INSIDE the pool
 // stream rather than three competing golden structures.
 {const GL=globalThis.BCGold;
- const GT=/[?&]debug=1/.test(location.search)&&Q.get('goldtest'),
+ const GT=!planet&&/[?&]debug=1/.test(location.search)&&Q.get('goldtest'),
  gtSet=new Set(GT&&GT!=='1'?GT.split(',').map(x=>x.trim().toUpperCase()):[]),
  gtTop=GT==='1'?bridges.filter(b=>!b.minor).sort((x,y)=>y.p.tvl_xrp-x.p.tvl_xrp).slice(0,2):[],
  forced=b=>!!GT&&(gtTop.includes(b)||gtSet.has((b.p.a+'/'+b.p.b).toUpperCase())||gtSet.has((b.p.b+'/'+b.p.a).toUpperCase())||gtSet.has(String(b.p.amm).toUpperCase()));
@@ -930,7 +937,7 @@ if(ammGoldGeos.length){
 
 // ---------- pool traffic basis (activity colour + card): min 24h volume of the pair ----------
 const vol=n=>n.name==='XRP'?null:(n.vol24h??null);
-bridges.forEach(b=>{const vs=[vol(N[b.p.a]),vol(N[b.p.b])].filter(v=>v!=null);const v=vs.length?Math.min(...vs):b.p.tvl_xrp*.02;b.vol=v;b.volEst=!vs.length});
+bridges.forEach(b=>{if(planet){b.vol=b.p.volumeUsd;b.volEst=false;return;}const vs=[vol(N[b.p.a]),vol(N[b.p.b])].filter(v=>v!=null);const v=vs.length?Math.min(...vs):b.p.tvl_xrp*.02;b.vol=v;b.volEst=!vs.length});
 // ---------- pool activity colouring: percentile of (24h volume + live trades), calm blue -> purple -> orange -> fire red; busier = faster pulse ----------
 const WHITE_C=new THREE.Color(0xffffff);const ACT_STOPS=[[0,new THREE.Color(0x2f7bff)],[.45,new THREE.Color(0x9a4bff)],[.75,new THREE.Color(0xff8a2a)],[1,new THREE.Color(0xff3d14)]];
 function actColor(a,out){for(let i=1;i<ACT_STOPS.length;i++)if(a<=ACT_STOPS[i][0]){const [a0,c0]=ACT_STOPS[i-1],[a1,c1]=ACT_STOPS[i];return out.copy(c0).lerp(c1,(a-a0)/(a1-a0))}return out.copy(ACT_STOPS[3][1])}
@@ -1188,8 +1195,8 @@ const P=gtG.attributes.position;gT.forEach((g,i)=>{const s=g.s;
 // ---------- holographic billboards (ticker per core token) ----------
 function billTex(n){const c=document.createElement('canvas');c.width=512;c.height=256;const x=c.getContext('2d');const hex='#'+n.col.getHexString();
  x.fillStyle='rgba(4,10,24,.55)';x.fillRect(0,0,512,256);x.strokeStyle=hex;x.lineWidth=6;x.strokeRect(6,6,500,244);x.shadowColor=hex;x.shadowBlur=18;
- x.fillStyle='#fff';x.font='bold 64px monospace';x.fillText(n.name==='XRP'?'XRP':'$'+n.name,24,78);x.font='30px monospace';x.fillStyle='#cfe8ff';x.fillText(n.name==='XRP'?'LEDGER HUB · '+pools.filter(p=>p.a==='XRP'||p.b==='XRP').length+' pools':fmt(n.price_xrp,n.price_xrp<1?12:4)+' XRP',24,130);
- x.fillStyle=n.pro24h==null?'#888':n.pro24h>=0?'#3dff8a':'#ff4a4a';x.fillText(n.name==='XRP'?'MOOD '+pct(MOOD):'24h '+pct(n.pro24h),24,176);x.fillStyle='#7ee0ff';x.fillText('TVL '+fmt(n.tvl)+' XRP',24,222);
+ x.fillStyle='#fff';x.font='bold 64px monospace';x.fillText(n.scenery?'Civic district':n.name==='XRP'?tokenName(n):'$'+tokenName(n),24,78);x.font='30px monospace';x.fillStyle='#cfe8ff';x.fillText(n.name==='XRP'?(planet?'NATIVE CURRENCY · ':'LEDGER HUB · ')+pools.filter(p=>p.a==='XRP'||p.b==='XRP').length+' pools':fmt(n.price_xrp,n.price_xrp<1?12:4)+' XRP',24,130);
+ x.fillStyle=n.pro24h==null?'#888':n.pro24h>=0?'#3dff8a':'#ff4a4a';x.fillText(n.name==='XRP'?'MOOD '+pct(MOOD):'24h '+pct(n.pro24h),24,176);x.fillStyle='#7ee0ff';x.fillText('TVL '+fmt(n.tvl)+' '+moneyUnit,24,222);
  for(let y=0;y<256;y+=4){x.fillStyle='rgba(0,0,0,.18)';x.fillRect(0,y,512,1)}return new THREE.CanvasTexture(c)}
 const moodTok=E.nodes.filter(n=>n.pro24h!=null&&n.name!=='XRP'&&n.name!=='RLUSD'&&!n.promoted);/* weather = the existing city market: promoted meme districts never move it */const MOOD=moodTok.reduce((s,n)=>s+n.pro24h*n.tvl,0)/Math.max(1,moodTok.reduce((s,n)=>s+n.tvl,0));
 E.nodes.filter(n=>!n.minor).forEach(n=>{const out=n.name==='XRP'?new THREE.Vector3(1,0,1).normalize():n.pos.clone().setY(0).normalize();const m=new THREE.Mesh(new THREE.PlaneGeometry(20,10),new THREE.MeshBasicMaterial({map:billTex(n),transparent:true,side:2,depthWrite:false,blending:THREE.AdditiveBlending,opacity:.9}));
@@ -1222,7 +1229,7 @@ const blimp=createCityBlimp({scene:S,renderer:R,skyLight:()=>U.day.value});
 const freighter=blimp.update;
 
 // ---------- sponsored ads (xrpburn.com paid placements, via ads.js built server-side). Only real active ads; labelled "Sponsored". ----------
-const ADS=((window.ADS&&window.ADS.active)||[]).filter(a=>a&&a.ticker).slice(0,8);
+const ADS=((!planet&&window.ADS&&window.ADS.active)||[]).filter(a=>a&&a.ticker).slice(0,8);
 if(ADS.length){const bills=pick.filter(m=>m.userData.kind==='billboard');bills.forEach(m=>m.userData.orig=m.material.map);
  const logos={};const loadLogo=a=>{if(!a.logo_url||logos[a.ticker]!==undefined)return;logos[a.ticker]=null;const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.onload=()=>{logos[a.ticker]=im;if(ADS[ai]===a)drawAd(a)};im.onerror=()=>{logos[a.ticker]=false};im.src=a.logo_url};
  const adC=document.createElement('canvas');adC.width=512;adC.height=256;const adX=adC.getContext('2d');const adTex=new THREE.CanvasTexture(adC);
@@ -1345,11 +1352,11 @@ if(TIER==='low'){$('minor').checked=false;bridges.forEach(b=>{if(b.minor)b.group
 $('dof').onchange=e=>bokeh.enabled=e.target.checked;$('minor').onchange=e=>bridges.forEach(b=>{if(b.minor)b.group.visible=e.target.checked});
 
 // ---------- HUD totals + info panels ----------
-function renderTot(){const T=pools.reduce((s,p)=>s+(p.tvl_xrp||0),0),LK=pools.reduce((s,p)=>s+(p.tvl_xrp||0)*(p.locked_pct||0)/100,0);
+function renderTot(){if(planet){$('tot').textContent=planet.label+' · '+pools.length+' observed liquidity pairs · '+E.nodes.filter(n=>!n.scenery).length+' assets';return}const T=pools.reduce((s,p)=>s+(p.tvl_xrp||0),0),LK=pools.reduce((s,p)=>s+(p.tvl_xrp||0)*(p.locked_pct||0)/100,0);
 $('tot').innerHTML=`Pools <b>${pools.length}</b> · Districts <b>${E.nodes.length}</b> · TVL <b>${fmt(T)} XRP</b><br>Locked LP <b style="color:#3cf3ff">${(LK/T*100).toFixed(1)}%</b> · insider-held pools ⚑ <b style="color:#ffb000">${pools.filter(p=>p.insider_pct>=50).length}</b><br><span class="dim">read-only · sources below</span>`;}renderTot();
 $('hudToggle').onclick=()=>$('hud').classList.toggle('open');
 const lpTag=t=>t.tag==='rpUaH8'||t.tag==='rNbR4'?`<b style="color:#ffb000">⚑ ${t.tag}</b>`:t.tag==='BH'?'<span style="color:#3cf3ff">locked</span>':'';
-const BURNED=(window.BURNED&&window.BURNED.tokens)||{};
+const BURNED=(!planet&&window.BURNED&&window.BURNED.tokens)||{};
 const tradeUrl=n=>n.name==='XRP'?'https://xrpburn.com/':`https://xrpburn.com/dex/trade/${encodeURIComponent(n.name.toUpperCase())}-XRP`;
 const issuerOf=n=>n.key&&n.key.includes('-')?n.key.split('-')[0]:null;
 const na='<span class="dim">n/a</span>';
@@ -1364,7 +1371,11 @@ function descNodeTable(n){const ps=pools.filter(p=>p.a===n.name||p.b===n.name).s
  <div class="dim" style="margin-top:4px">${ps.slice(0,5).map(p=>`${escH(p.a)}⇄${escH(p.b)} ${fmt(p.tvl_xrp)} XRP · ${(+p.locked_pct).toFixed(1)}%🔒${p.insider_pct>=50?' ⚑':''}`).join('<br>')}${ps.length>5?'<br>+'+(ps.length-5)+' more':''}</div>
  <div class="cardBtns"><a class="trade" href="${tradeUrl(n)}" target="_blank" rel="noopener">🔥 Trade on xrpburn.com</a>${iss?`<a href="https://livenet.xrpl.org/accounts/${iss}" target="_blank" rel="noopener" title="${iss}">Issuer ↗</a>`:''}</div>`}
 function priceFmt(v){if(v==null)return '—';const a=Math.abs(v);return a>=1?fmt(v,a>=100?0:3):a>=1e-4?(+v).toPrecision(4):(+v).toExponential(2)}
-function descNode(n){const iss=issuerOf(n),col='#'+n.col.getHexString(),bu=n.burn_complete&&n.burned_pct!=null?{burned_pct:n.burned_pct,burned:n.burn_vol}:BURNED[n.name],isX=n.name==='XRP';
+function descPlanetAsset(n){
+ const rows=n.scenery?'':`<table><tr><td>Price (USD)</td><td>${fmt(n.priceUsd)}</td></tr><tr><td>Circulating market cap (USD)</td><td>${fmt(n.mcap)}</td></tr><tr><td>Indexed liquidity (USD)</td><td>${fmt(n.tvl)}</td></tr></table><p>Burn and LP lock evidence: not verified.</p>`;
+ return `<button class="x" aria-label="Close">✕</button><h2>${escH(n.display||tokenName(n))}</h2>${rows}<p>${escH(planet.label)} · Read-only snapshot${E.partial?' · Partial provider coverage':''}</p>`;
+}
+function descNode(n){if(planet)return descPlanetAsset(n);const iss=issuerOf(n),col='#'+n.col.getHexString(),bu=n.burn_complete&&n.burned_pct!=null?{burned_pct:n.burned_pct,burned:n.burn_vol}:BURNED[n.name],isX=n.name==='XRP';
  const nb=(n.burn_txs||0)+(n.liveBurns||0),ch=n.pro24h,full=descNodeTable(n),tbl=full.slice(full.indexOf('<table>'),full.indexOf('<div class="cardBtns">'));
  const kp=(l,v,sub)=>`<div class="kpi"><span>${l}</span><b>${v}</b>${sub?`<i>${sub}</i>`:''}</div>`;
  return `<button class="x" aria-label="Close">✕</button><div class="chead" style="--tc:${col}"><div class="tk">${escH(n.name.slice(0,2))}</div><div><h2 style="color:${col}">${escH(n.name)}</h2><div class="dim">$${escH(n.name)}${iss?` · <span title="${iss}">${iss.slice(0,6)}…${iss.slice(-4)}</span>`:''}${n.promoted?'':n.minor?' · minor':''}</div>${n.promoted?`<div class="dim" style="color:${col}">🏙 Meme Circle · ${escH(({kings:'Kings Row',grinders:'Grinder Yards',degens:'Degen Strip'})[n.promoted.q]||'Meme Circle')} · Alpha #${+n.promoted.rank||'—'}${n.promoted.alpha!=null?' · α '+(+n.promoted.alpha).toFixed(1):''} · promoted district</div>`:''}</div>${ch!=null?`<span class="chg ${ch>=0?'up':'dn'}">${pct(ch)}</span>`:''}</div>
@@ -1373,14 +1384,14 @@ function descNode(n){const iss=issuerOf(n),col='#'+n.col.getHexString(),bu=n.bur
  <div class="cardBtns"><a class="trade" href="${tradeUrl(n)}" target="_blank" rel="noopener">🔥 Trade ${isX?'':'$'+escH(n.name)+' '}on xrpburn.com</a>${iss?`<a href="https://livenet.xrpl.org/accounts/${iss}" target="_blank" rel="noopener" title="${iss}">Issuer ↗</a>`:''}</div>
  <details class="more"><summary>More stats &amp; pools</summary>${tbl}</details>
  <div class="attr dim">Trades open on xrpburn.com and are signed in your own wallet; Burn City never holds funds. Prices: <a href="https://xrplmeta.org" target="_blank" rel="noopener">XRPLMeta</a> · <a href="https://xrpl.to" target="_blank" rel="noopener">Data by xrpl.to</a></div>`}
-function descPool(p){const b=bridges.find(x=>x.p===p);return `<button class="x" aria-label="Close">✕</button><h2>${escH(p.a)} ⇄ ${escH(p.b)}</h2><table><tr><td>Forever Rails</td><td><b style="color:${b&&b.forever?'#ffc64a':'#8fd8ff'}">${fmt(p.tvl_xrp*(p.locked_pct||0)/100)} XRP locked forever</b> (${(p.locked_pct||0).toFixed(1)}% of pool)${b&&b.forever?' ∞':''} <span class="dim">LP in blackholed wallets: can never be withdrawn</span></td></tr><tr><td>Activity <span class="dim">(line colour)</span></td><td>${b&&b.act!=null?`<b style="color:#${b.actCol.getHexString()}">${b.act>=.85?'Very active':b.act>=.6?'Active':b.act>=.3?'Moderate':'Quiet'}</b> · top ${Math.max(1,Math.round((1-b.act)*100))}%`:'—'}</td></tr><tr><td>TVL</td><td>${fmt(p.tvl_xrp)} XRP</td></tr><tr><td>Trading fee</td><td>${p.fee_pct}%</td></tr>
+function descPool(p){if(planet)return `<button class="x" aria-label="Close">✕</button><h2>${escH(tokenName(N[p.a]))} ⇄ ${escH(tokenName(N[p.b]))}</h2><table><tr><td>Liquidity (USD)</td><td>${fmt(p.tvl_xrp)}</td></tr><tr><td>24h trading volume (USD)</td><td>${fmt(p.volumeUsd)}</td></tr></table><p>LP lock not verified.</p><p>${escH(p.amm)}</p>`;const b=bridges.find(x=>x.p===p);return `<button class="x" aria-label="Close">✕</button><h2>${escH(p.a)} ⇄ ${escH(p.b)}</h2><table><tr><td>Forever Rails</td><td><b style="color:${b&&b.forever?'#ffc64a':'#8fd8ff'}">${fmt(p.tvl_xrp*(p.locked_pct||0)/100)} XRP locked forever</b> (${(p.locked_pct||0).toFixed(1)}% of pool)${b&&b.forever?' ∞':''} <span class="dim">LP in blackholed wallets: can never be withdrawn</span></td></tr><tr><td>Activity <span class="dim">(line colour)</span></td><td>${b&&b.act!=null?`<b style="color:#${b.actCol.getHexString()}">${b.act>=.85?'Very active':b.act>=.6?'Active':b.act>=.3?'Moderate':'Quiet'}</b> · top ${Math.max(1,Math.round((1-b.act)*100))}%`:'—'}</td></tr><tr><td>TVL</td><td>${fmt(p.tvl_xrp)} XRP</td></tr><tr><td>Trading fee</td><td>${p.fee_pct}%</td></tr>
  <tr><td>Locked LP</td><td style="color:${p.locked_pct>=70?'#3cf3ff':p.locked_pct>=30?'#ffb000':'#ff3b2f'}">${window.__ammLock?window.__ammLock.lpText(p):p.locked_pct+'%'}</td></tr><tr><td>Insider LP</td><td>${p.insider_pct}% ${p.insider_pct>=50?'⚑':''}</td></tr><tr><td>LP holders</td><td>${p.lp_holders}</td></tr>
  <tr><td>Traffic basis</td><td>${b&&b.volEst?'est. 2% of TVL':'min 24h vol of pair'} ≈ ${fmt(b&&b.vol)} XRP</td></tr></table>
  <div class="actLeg"><span>Quiet</span><i></i><span>Very active</span></div><div style="margin-top:4px">Top LP:<br>${p.top_lp.map(t=>`${t.acct.slice(0,10)}… ${t.pct}% ${lpTag(t)}`).join('<br>')}</div><div class="dim" style="margin-top:4px;word-break:break-all">AMM ${p.amm}</div>`}
 function descLot(L){return `<button class="x" aria-label="Close">✕</button><h2 style="color:#ffb000">🚧 ${escH(L.ticker)} <small style="opacity:.6">unbonded · Launchpad</small></h2><table><tr><td>Bonding progress</td><td>${L.bond_pct!=null?L.bond_pct.toFixed(1)+'%':'<span class="dim">n/a</span>'}</td></tr><tr><td>Market cap</td><td>${L.mcap!=null?fmt(L.mcap)+' XRP <i class="est" title="bonding-curve price reported by xrpl.fun">est.</i>':'<span class="dim">n/a</span>'}</td></tr><tr><td>Curve liquidity</td><td>${L.liquidity!=null?fmt(L.liquidity)+' XRP <i class="est">est.</i>':'<span class="dim">n/a</span>'}</td></tr><tr><td>Paired with</td><td>${L.base_pair||'—'}</td></tr></table><div class="dim" style="margin-top:4px">No AMM pool yet. When it bonds it rises into a real tower. Data: xrpl.fun, refreshed nightly.</div><div class="cardBtns"><a class="trade" href="${L.url}" target="_blank" rel="noopener">View on xrpl.fun</a>${L.issuer?`<a href="https://livenet.xrpl.org/accounts/${L.issuer}" target="_blank" rel="noopener">Issuer ↗</a>`:''}</div>`}
 function descAd(a){const e=t=>String(t||'').replace(/[<&"]/g,'');return `<button class="x" aria-label="Close">✕</button><div class="spons">Sponsored · ${e(a.tier||'xrpburn.com')}</div><h2 style="color:${a.color||'#ff8a2a'}">$${e(a.ticker)} <small style="opacity:.7">${e(a.name)}</small></h2>${a.tagline?`<div>${e(a.tagline)}</div>`:''}<div class="dim" style="margin-top:4px">Paid placement on xrpburn.com, not an endorsement. DYOR.</div><div class="cardBtns"><a class="trade" href="${encodeURI(a.url||'https://xrpburn.com/')}" target="_blank" rel="noopener sponsored">Open on xrpburn.com</a>${a.issuer?`<a href="https://livenet.xrpl.org/accounts/${e(a.issuer)}" target="_blank" rel="noopener">Issuer ↗</a>`:''}</div>`}
 // my own holder building glows (visible only to me): fetch MY trust lines, compute band locally, match a published band. Nothing is sent anywhere.
-(async()=>{const acct=localStorage.bcAcct;if(!acct||!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(acct))return;let lines=[];
+(async()=>{if(planet)return;const acct=localStorage.bcAcct;if(!acct||!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(acct))return;let lines=[];
  try{const r=await (await fetch('https://xrplcluster.com/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({method:'account_lines',params:[{account:acct,limit:400}]})})).json();lines=r.result?.lines||[]}catch(e){return}
  const gm=new THREE.MeshBasicMaterial({color:0xfff2a0,transparent:true,opacity:.45,blending:THREE.AdditiveBlending,depthWrite:false});
  E.nodes.forEach(n=>{if(!n.holderB?.length||!n.circ)return;const [iss,cur]=n.key.split('-');const l=lines.find(x=>x.account===iss&&x.currency===cur);if(!l||+l.balance<=0)return;
@@ -1472,7 +1483,7 @@ if(u.kind==='ammlock'){window.__ammLock&&window.__ammLock.open(u);return}if(u.ki
  const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Stay in BURN City';cancel.onclick=()=>info.style.display='none';
  info.append(heading,detail,enter,cancel);return;
  }
- if(u.kind==='estate-property'||u.kind==='estate'){$('info').innerHTML=estateCard(u.kind==='estate-property'?u.propertyId:'');$('info').classList.remove('v2');$('info').style.display='block';$('info').querySelector('.x').onclick=()=>$('info').style.display='none';const enterEstate=$('info').querySelector('.estate-enter');if(enterEstate)enterEstate.onclick=()=>window.__estateEnter&&window.__estateEnter(u.propertyId);if(u.kind==='estate-property'&&u.propertyId){mountEstatePurchase($('info'),u.propertyId);const manage=document.createElement('button');manage.type='button';manage.textContent='🔑 Manage guest access';manage.style.cssText='display:block;width:100%;margin:8px 0;padding:10px;border:1px solid #ffb45b88;border-radius:9px;background:#24150e;color:#ffe0b1;font:700 13px system-ui;cursor:pointer';manage.onclick=()=>window.__estateManageAccess&&window.__estateManageAccess(u.propertyId);$('info').appendChild(manage)}$('info').scrollTop=0;return}const ih=document.getElementById('iosHint');ih&&ih.remove();if(u.kind==='ad'||u.ad){$('info').innerHTML=descAd(u.ad);$('info').style.display='block';$('info').querySelector('.x').onclick=()=>$('info').style.display='none';return}$('info').innerHTML=u.lot?descLot(u.lot):u.node?descNode(u.node):descPool(u.pool);$('info').classList.toggle('v2',!!(u.node&&!u.lot));$('info').style.display='block';if(u.node&&u.node.name==='BURN'&&window.__openBurnTowerInterior&&!u.lot){const eb=document.createElement('button');eb.type='button';eb.textContent='🔥 Enter the PYRETHEUM';eb.style.cssText='display:block;margin:10px 0 2px;padding:9px 14px;border-radius:10px;border:1px solid #ff9d43;background:#29120b;color:#ffd4a0;font:700 13px system-ui;cursor:pointer';eb.onclick=e=>{e.stopPropagation();$('info').style.display='none';window.__openBurnTowerInterior()};$('info').appendChild(eb)}window.__ammLock&&window.__ammLock.card($('info'),u);$('info').scrollTop=0;window.__onCard&&window.__onCard($('info'));$('info').querySelector('.x').onclick=()=>$('info').style.display='none'}
+ if(u.kind==='estate-property'||u.kind==='estate'){$('info').innerHTML=estateCard(u.kind==='estate-property'?u.propertyId:'');$('info').classList.remove('v2');$('info').style.display='block';$('info').querySelector('.x').onclick=()=>$('info').style.display='none';const enterEstate=$('info').querySelector('.estate-enter');if(enterEstate)enterEstate.onclick=()=>window.__estateEnter&&window.__estateEnter(u.propertyId);if(u.kind==='estate-property'&&u.propertyId){mountEstatePurchase($('info'),u.propertyId);const manage=document.createElement('button');manage.type='button';manage.textContent='🔑 Manage guest access';manage.style.cssText='display:block;width:100%;margin:8px 0;padding:10px;border:1px solid #ffb45b88;border-radius:9px;background:#24150e;color:#ffe0b1;font:700 13px system-ui;cursor:pointer';manage.onclick=()=>window.__estateManageAccess&&window.__estateManageAccess(u.propertyId);$('info').appendChild(manage)}$('info').scrollTop=0;return}const ih=document.getElementById('iosHint');ih&&ih.remove();if(u.kind==='ad'||u.ad){$('info').innerHTML=descAd(u.ad);$('info').style.display='block';$('info').querySelector('.x').onclick=()=>$('info').style.display='none';return}$('info').innerHTML=u.lot?descLot(u.lot):u.node?descNode(u.node):descPool(u.pool);$('info').classList.toggle('v2',!!(u.node&&!u.lot));$('info').style.display='block';if(!planet&&u.node&&u.node.name==='BURN'&&window.__openBurnTowerInterior&&!u.lot){const eb=document.createElement('button');eb.type='button';eb.textContent='🔥 Enter the PYRETHEUM';eb.style.cssText='display:block;margin:10px 0 2px;padding:9px 14px;border-radius:10px;border:1px solid #ff9d43;background:#29120b;color:#ffd4a0;font:700 13px system-ui;cursor:pointer';eb.onclick=e=>{e.stopPropagation();$('info').style.display='none';window.__openBurnTowerInterior()};$('info').appendChild(eb)}window.__ammLock&&window.__ammLock.card($('info'),u);$('info').scrollTop=0;window.__onCard&&window.__onCard($('info'));$('info').querySelector('.x').onclick=()=>$('info').style.display='none'}
 
 // ---------- controls: Orbit / Fly / Explore ----------
 const orbit=new OrbitControls(C,R.domElement);orbit.enableDamping=true;orbit.maxPolarAngle=1.5;orbit.target.set(0,30,0);orbit.minDistance=8;orbit.maxDistance=900;orbit.autoRotateSpeed=.35;
@@ -1742,7 +1753,7 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  P.near=nearestInteract();$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
  me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
 function nearestInteract(){let best=null,bd=10;const p=P.pos;
- E.nodes.forEach(n=>{const d=Math.hypot(p.x-n.pos.x,p.z-n.pos.z)-n.w*1.2;if(d<bd){bd=d;best=n.name==='BURN'&&window.__openBurnTowerInterior?{label:'Enter PYRETHEUM',u:{node:n},tower:'burn'}:{label:'Inspect '+n.name+' tower',u:{node:n}}}});
+ E.nodes.forEach(n=>{const d=Math.hypot(p.x-n.pos.x,p.z-n.pos.z)-n.w*1.2;if(d<bd){bd=d;best=!planet&&n.name==='BURN'&&window.__openBurnTowerInterior?{label:'Enter PYRETHEUM',u:{node:n},tower:'burn'}:{label:'Inspect '+tokenName(n)+' tower',u:{node:n}}}});
  bridges.forEach(b=>{if(!b.group.visible)return;const d=Math.hypot(b.term.position.x-p.x,b.term.position.z-p.z);if(d<4&&d<bd+3){bd=d-3;best={label:`Pool terminal ${b.p.a}⇄${b.p.b}`,u:{pool:b.p}}}
   for(let k=0;k<=20;k++){b.curve.getPoint(k/20,_v);const dd=_v.distanceTo(p);if(dd<b.r+3&&dd<bd){bd=dd;best={label:`Bridge ${b.p.a}⇄${b.p.b}`,u:{pool:b.p}}}}});
  for(const f of window.__interactors||[]){const r=f(p);if(r&&r.d<bd){bd=r.d;best=r}}   // other modules (The Wilds) offer things to USE
@@ -1881,7 +1892,7 @@ function lockFX(b,L){b.lock={from:b.Lv,to:Math.max(b.Lv,L),t:0};const f=take(FXP
 function bridgeLook(b){const L=b.Lv,minor=b.minor;// neon is activity-only again (full intensity for every pool); locked share is shown by the gold Forever Rails layer
  if(b.actCol)b.solid.material.color.copy(b.actCol);else b.solid.material.color.set(0x3cf3ff);b.baseOp=minor?.3:.85;b.core.material.opacity=minor?.4:.95;b.solid.material.opacity=b.baseOp;if(b.flk)b.rail=Math.max(0,(1-L)/Math.max(.001,1-b.L))}
 actScore();bridges.forEach(b=>{b.baseOp=b.solid.material.opacity});
-try{initAmmLock({THREE,S,bridges,N,U,anim,TIER,MOBILE,pick,onVerifiedPool:refreshAmmGold})}catch(e){console.warn('amm-lock',e)}
+try{if(!planet)initAmmLock({THREE,S,bridges,N,U,anim,TIER,MOBILE,pick,onVerifiedPool:refreshAmmGold})}catch(e){console.warn('amm-lock',e)}
 // ---------- promoted meme districts (memes-promote-core.mjs): every promoted rail's tubes in TWO merged draws, towers swap to ONE
 // instanced impostor draw beyond a per-tier distance. The per-bridge meshes stay (hidden) as the data source: their colours,
 // opacities, pulses and activity are copied into a tiny per-bridge texture each frame, so every existing rail behaviour still applies.
@@ -1982,7 +1993,7 @@ if(!Q.has('noaegis')&&!Q.has('shot'))import('./aegis.js').catch(e=>console.warn(
 if(!Q.has('nowilds'))import('./wilds-gate.js').catch(e=>console.warn('wilds',e));
 // The Undercroft (stair down to the Ember Crossroads, the Eternal Grind lobby): js/underground-gate.js draws only the entrance; the hub (underground-hub.js) is lazy; ?nounder turns it off
 if(!Q.has('nounder'))import('./underground-gate.js').catch(e=>console.warn('undercroft',e));
-if(Q.get('live')!=='0'&&!Q.has('shot')){import('./live.js').then(({LiveFeed})=>{feed=new LiveFeed(E,{onEvent:pushEvent,onStatus:setStatus,burnTokens:['BURN','IMM','IMG','XRPyro','Budzy','$BTCK','BCHAMP']}).start();window.__feed=feed}).catch(()=>setStatus('offline',{}))}
+if(!planet&&Q.get('live')!=='0'&&!Q.has('shot')){import('./live.js').then(({LiveFeed})=>{feed=new LiveFeed(E,{onEvent:pushEvent,onStatus:setStatus,burnTokens:['BURN','IMM','IMG','XRPyro','Budzy','$BTCK','BCHAMP']}).start();window.__feed=feed}).catch(()=>setStatus('offline',{}))}
 else setStatus(DEMO?'demo':'offline',{});
 updCounter();
 
@@ -2012,15 +2023,16 @@ mountNpcSuggestions($('npcSuggestionsOpen'),()=>window.__npcLife.records.values(
 $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='auto'?`auto → ${TIER}`:'';
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
+ if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
  if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
  const s=u.toString();const ok=()=>toast(`🔗 Link copied<br><span class="dim">${s.length>70?s.slice(0,70)+'…':s}</span>`,'#9ffcff');
  (navigator.clipboard?navigator.clipboard.writeText(s).then(ok,()=>prompt('Copy this link',s)):prompt('Copy this link',s))};
-{const renderSrc=()=>{const d=new Date(E.ts.replace(' ','T')+(E.ts.endsWith('Z')?'':'Z'));const ds=isNaN(d)?E.ts:d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
+{const renderSrc=()=>{if(planet){$('src').textContent='CoinGecko / GeckoTerminal · Observed pools and global market caps · '+(E.partial?'Partial coverage · ':'')+new Date(E.ts).toLocaleString();return}const d=new Date(E.ts.replace(' ','T')+(E.ts.endsWith('Z')?'':'Z'));const ds=isNaN(d)?E.ts:d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
  $('src').innerHTML=`${window.__tokenLogos?'Token logos: issuers\u2019 xrp-ledger.toml · <a href="https://xrplmeta.org" target="_blank" rel="noopener">XRPLMeta</a> · <a href="https://bithomp.com" target="_blank" rel="noopener">Bithomp</a><br>':''}Pools, TVL &amp; LP locks: ${E.live?'live from the XRP Ledger · updated':'XRPL ledger snapshot'} <b>${ds}</b>${E.ledger?' · ledger '+(+E.ledger).toLocaleString():''}<br>Prices, 24h change &amp; volume: <a href="https://xrplmeta.org" target="_blank" rel="noopener">XRPLMeta</a> · 1h change &amp; traders: <a href="https://xrpl.to" target="_blank" rel="noopener">Data by xrpl.to</a><br>Live events: XRPL websocket · <i class="est">est.</i> = estimated (non-XRP pools valued at market price) · big trade ≥ ${fmt(TRADE_MIN)} XRP`};renderSrc();
 // live values: server re-reads every pool on each validated ledger tx; refresh numbers in place (cards, totals, sources)
-let lv=0;const poll=async()=>{if(document.hidden)return;try{const r=await fetch('/api/eco/live',{cache:'no-cache'});if(!r.ok)return;const L=await r.json();if(!L||L.v===lv)return;const first=!lv;lv=L.v;
+let lv=0;const poll=async()=>{if(planet||document.hidden)return;try{const r=await fetch('/api/eco/live',{cache:'no-cache'});if(!r.ok)return;const L=await r.json();if(!L||L.v===lv)return;const first=!lv;lv=L.v;
  if(first&&Array.isArray(L.recent)){const now=Date.now(),rec=L.recent.filter(r=>now-r.t<30*60e3).slice(-60);rec.forEach((r,j)=>{const key=r.hash+':'+r.amm;if(seenTx.has(key))return;seenTx.add(key);setTimeout(()=>spawnShip({type:'trade',replay:1,pool:(bridges.find(x=>x.p.amm===r.amm)||{p:{amm:r.amm}}).p,hash:r.hash,account:r.acct,when:r.t,kind:r.kind,xrp:r.xrp,from:r.from,to:r.to,arb:r.arb,hops:r.hops}),j*(15000/Math.max(1,rec.length)))})}
  E.ts=L.ts;E.ledger=L.ledger;E.live=true;for(const [k,o] of Object.entries(L.nodes||{})){const n=N[k];if(!n)continue;Object.assign(n,o);n.mc=mcOf(n)}
  reshapeTowers();
@@ -2195,21 +2207,29 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
   if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
   setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
  };
- const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:universeEntry.wave,notice:universeEntry.notice,
-  canDepart:id=>window.__citySpace?.canDepart?.(id),depart:id=>window.__citySpace?.launch?.({destination:'free-flight',departCity:id})});
+ const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:universeEntry.wave,notice:universeEntry.notice,ownCity:planet?.id,
+  canDepart:id=>planet?.id===id||window.__citySpace?.canDepart?.(id),depart:id=>window.__citySpace?.launch?.(planet?.id===id?{destination:'free-flight'}:{destination:'free-flight',departCity:id})});
  window.__universePreview=surface;
  (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
  void (async()=>{
   try{
-   const {railCities}=(await getUniverseRoutes())||{};
+   const {railCities,fullCityPreview}=(await getUniverseRoutes())||{};
    if(!Array.isArray(railCities)||railCities.length<2)return;
    const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import('./universe-transit.mjs'),import('./universe-catalog.mjs')]);
    const destinations=previewCivilizations(true).filter(c=>railCities.includes(c.id));
    const home=starlineDestination('burn-city');
+   const templateJump=Q.get('planetary')==='1'&&fullCityPreview?.length?(id,probe)=>{
+    const url=planetUrl(location.href,id,'starline');
+    if(!url)return false;
+    if(probe)return true;
+    location.replace(url.href);
+    return true;
+   }:null;
    universeRail=mountUniverseTransit({scene:S,camera:C,player:()=>P.pos,mode:()=>mode,focus,blocked,
     landing:(id,opts)=>surface.land(id,opts),catalog:()=>destinations,
-    places:()=>destinations.filter(c=>c.id!==(surface.state?.id||'xrpl')),
+    places:()=>destinations.filter(c=>c.id!==(planet?.id||surface.state?.id||'xrpl')),
     travel:(place,carry)=>departWorld(place,carry,{launch:destination=>window.__citySpace?.launch?.({destination}),focus,notify:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'}),returnSpawn:home?.spawn}),
+    jump:templateJump,
     feedback:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'})});
    surface.setStarlineGuide(()=>focus({x:STATION.x,z:STATION.z+9},'walk'),destinations.some(c=>c.waveTwo));
    (window.__preRender||=[]).push(dt=>universeRail.tick(dt));
@@ -2218,14 +2238,24 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
  })();
  return surface;
 }).catch(e=>{universeSurface=null;throw e;});
-window.__universeLand=async(id,opts)=>(await getUniverseSurface()).land(id,opts);
-if(!universeEntry.load&&!restoredCityView&&!Q.has('game')){
+window.__universeLand=async(id,opts)=>{
+ const routes=Q.get('planetary')==='1'&&await getUniverseRoutes();
+ if(routes?.fullCityPreview?.includes(id)||id==='xrpl'&&planet&&routes?.fullCityPreview?.length){const url=planetUrl(location.href,id,'orbit');if(url){location.replace(url.href);return {ok:true};}}
+ return (await getUniverseSurface()).land(id,opts);
+};
+if(planet){
+ const via=Q.get('arrival');
+ const pos=via==='starline'?{x:-610,z:659}:via==='orbit'?{x:PLANET_PAD.x,z:PLANET_PAD.z+PLANET_PAD.r+5}:{x:0,z:55};
+ window.__walkTo(pos.x,pos.z,{x:0,z:0});
+}
+if(planetary?.unavailable)window.__bcNotify?.({text:planetary.profile.label+' market snapshot unavailable. You’re in BURN City.',key:'planet-fallback',kind:'hint'});
+if((planet||!universeEntry.load)&&!restoredCityView&&!Q.has('game')){
  void getUniverseRoutes()
   .then(d=>{if(d?.railCities?.length>1)return getUniverseSurface();}).catch(()=>{});
 }
-if(universeEntry.load) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
+if(universeEntry.load&&!planet&&!planetary?.unavailable) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
 
-if(!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);
+if(!planet&&!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);
  if(LOGO_CB){const tex=new THREE.Texture(L.img);tex.flipY=true;tex.generateMipmaps=false;tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;tex.needsUpdate=true;
   LOGO_CB.set(towers,L,tex);let k=0;anim.push(()=>{if(++k%6===0)LOGO_CB.update()})}
  else towers.forEach(n=>{if(!n.lblEl||!L.has(n.key))return;const sp=document.createElement('span'),c=spriteCss(L.index(n.key),L.cols,L.rows,n.minor?12:15);sp.className='lbl-logo';

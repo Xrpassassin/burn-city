@@ -6,7 +6,7 @@ import { layoutUniverse } from './universe-layout.mjs';
 const ORIGIN=Object.freeze({x:-610,z:525});
 const usd=n=>n==null?'Not available':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:3}).format(n);
 const valid=(s,id)=>s?.chain===id && !!s.native?.id && Array.isArray(s.projects) && Array.isArray(s.pools) && s.projects.length<=50 && s.pools.length<=100;
-export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false}) {
+export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false,ownCity=null}) {
  let active=null, request=null, panel=null, back=null, starlineGuide=null;
  const HOME='xrpl', foot={x:ORIGIN.x,z:ORIGIN.z+65};
  let destinations=previewCivilizations(includeWaveTwo);
@@ -138,16 +138,17 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
  }
  function render(message){
   attachPanel();panel.replaceChildren();
-  line(active?.config.label||'BURN Universe',panel,'h2');
+  line(active?.config.label||civilization(ownCity)?.label||'BURN Universe',panel,'h2');
   if(active)line(active.config.planet+' · '+active.config.system,panel);
   const status=line(message,panel);status.setAttribute('role','status');
-  for(const c of destinations){
+  if(!ownCity)for(const c of destinations){
    const b=button(c.label,()=>void land(c.id),panel);
    b.disabled=c.id===active?.config.id||(!active&&c.id===HOME);
   }
   if(starlineGuide)button('Walk to Starline',()=>{if(!blocked()){starlineGuide();panel.hidden=true;}},panel);
+  if(ownCity&&canDepart(ownCity))button('Launch to orbit',()=>{if(!blocked())depart(ownCity);},panel);
   button('Hide',()=>{panel.hidden=true;},panel);
-  const cityId=active?.config.id||HOME;
+  const cityId=active?.config.id||ownCity||HOME;
   const home=line('Home on this browser: '+(civilization(readHome())?.label||'BURN City'),panel);
   home.dataset.universeHome='';
   function setHome(id){
@@ -159,11 +160,12 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   button('Copy city link',async()=>{
    const url=cityShareUrl(location.href,cityId);
    if(!url)return;
+   const share=ownCity?url+'&planetary=1':url;
    const field=panel.querySelector('[data-universe-link]')||document.createElement('input');
    field.dataset.universeLink='';field.readOnly=true;field.setAttribute('aria-label','City link');
-   field.value=url;panel.append(field);
+   field.value=share;panel.append(field);
    try{
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(share);
     if(field.isConnected)status.textContent='City link copied.';
    }catch{
     field.focus();field.select();

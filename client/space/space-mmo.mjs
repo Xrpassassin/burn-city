@@ -22,18 +22,24 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
   let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
   const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
-  let snaps = 0, room = 0, roomN = 0;
+  let snaps = 0, room = 0, roomN = 0, patrol = null;
+  let trigger = false, special = false, transportDisabled=false;
+  const patrolEvents = [];
+  function resetPatrol() { patrol=null;patrolEvents.length=0;trigger=false;special=false; }
   function connect() {
-    if (ws || performance.now() < retryAt) return;
+    if (ws || transportDisabled || performance.now() < retryAt) return;
     try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
-    ws.onopen = () => { open = true; backoff = 2000; };
-    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); };
-    ws.onclose = () => { ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
+    const socket=ws;
+    ws.onopen = () => { if(ws!==socket)return;open = true; backoff = 2000; };
+    ws.onmessage = e => { if(ws!==socket)return; let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m);
+      else if (m.zone===zone&&patrol&&m.epoch===patrol.epoch&&(m.e==='patrolKill'||m.e==='patrolHit')&&patrolEvents.length<60)patrolEvents.push(m); };
+    ws.onclose = e => { if(ws!==socket)return;if(e.code===4003)transportDisabled=true;ws = null; open = false; resetPatrol(); peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
     ws.onerror = () => {};
   }
   function onSnap(m) {
     snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
     if (m.zone !== zone) return;
+    if(Array.isArray(m.patrol))patrol={epoch:m.patrolEpoch,foes:m.patrol.slice(0,10),tracers:Array.isArray(m.tracers)?m.tracers.slice(0,24).filter(o=>Array.isArray(o)&&o[6]!==myId):[],at:now};
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
@@ -42,9 +48,10 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
   }
   function send(o) { if (open && ws?.readyState === 1 && ws.bufferedAmount < 32000) try { ws.send(JSON.stringify(o)); } catch {} }
-  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; peers.forEach(dropPeer); peers.clear(); } connect(); }
+  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; resetPatrol(); peers.forEach(dropPeer); peers.clear(); } connect(); }
   function idle() {
-    zone = null; for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; labels.forEach(l => l.hidden = true);
+    if(zone!==null)send({t:'st',zone:null});
+    zone = null; resetPatrol(); for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; labels.forEach(l => l.hidden = true);
     if (ws && performance.now() - lastUse > IDLE_CLOSE_MS) { try { ws.close(); } catch {} ws = null; open = false; }
   }
   // ---- smoothing: exponential approach to the latest snapshot (snapshots are 200 ms apart)
@@ -71,9 +78,9 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     d.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
     if (d.dataset.k !== q.n + q.tag) { d.dataset.k = q.n + q.tag; d.firstChild.textContent = q.n; d.lastChild.textContent = q.tag; d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
   }
-  function flight(dt, f, system) {
+  function flight(dt, f, system, patrolEnabled=false) {
     use('sys:' + (system || 'burn'));
-    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: shipId(), n: myName() }); }
+    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: shipId(), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0 }); trigger=false;special=false; }
     const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
     const camL = P.copy(C.position).sub(root.position).clone();
     list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
@@ -110,7 +117,13 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     for (; li < LABELS; li++) labels[li].hidden = true;
     ships.count = 0;
   }
-  const api = { flight, walk, idle, stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, walkers: [...peers.values()].filter(q => q.w).length, myId }) };
+  const api = { flight, walk, idle,
+    patrol: () => open && zone==='sys:burn' && patrol && performance.now()-patrol.at<1800 ? patrol : null,
+    patrolDisabled: () => transportDisabled,
+    patrolInput: (fire,useSpecial) => { trigger=trigger||!!fire;special=special||!!useSpecial; },
+    drainPatrol: () => patrolEvents.splice(0),
+    engagePatrol: site => { if(!api.patrol())return false;send({t:'engage',site});return true; },
+    stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, walkers: [...peers.values()].filter(q => q.w).length, myId }) };
   if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
   return api;
 }

@@ -17,6 +17,7 @@ import * as SFX from './sfx.js';
 import * as Tut from './tutorial.js';
 import * as Vale from './dawnmere.js';
 import * as DW from './dawnmere-gen.mjs';
+import { createIthrenFoes } from './ithren-foes.js';
 import { IthrenNet } from './ithren-net.js';
 import { createSoundscape } from './soundscape.js';
 import { createValeMusic } from './vale-music.js';   // Derrik's Wilds tracks in Dawnmere Vale; ?valemusic=0 = procedural score only
@@ -321,7 +322,7 @@ function updateShots(dt) {
     if (hit === 'wall') { s.stuck = s.t + 2.5; if (p.y < .03) p.y = .03; spark(p.x, p.y, p.z, 0xc8b090, 4); sfx('thunk', p, .6); continue; }
     if (hit === 'player') { const P = G.player; if (P.iframe) { UI.num({ x: P.x, y: 2, z: P.z }, 'Dodged', 'blk'); skill('acrobatics', 1.2); } else playerHit(s.dmg.amt, s.src || { x: p.x - s.v.x, z: p.z - s.v.z }, .6, 'bolt'); scene.remove(o); G.shots.splice(i, 1); continue; }
     if (hit) { const e = hit, S = G.stats, far = s.d0.distanceTo(p); const amt = s.dmg.amt * (.92 + Math.random() * .16) * (far > 12 ? 1.1 : 1);
-      const r = e.takeHit({ amt, kind: 'light', crit: s.dmg.crit, from: { x: p.x - s.v.x * .05, z: p.z - s.v.z * .05 }, kb: S.kind === 'crossbow' ? 1 : .45, poise: S.kind === 'crossbow' ? 1.6 : 1 });
+      const r = e.takeHit({ amt, kind: 'light', crit: s.dmg.crit, netKind:'shot', from: { x: p.x - s.v.x * .05, z: p.z - s.v.z * .05 }, kb: S.kind === 'crossbow' ? 1 : .45, poise: S.kind === 'crossbow' ? 1.6 : 1 });
       if (r) { UI.num({ x: e.x, y: (e.k === 'boss' ? 3.4 : 1.9) + e.y, z: e.z }, Math.max(1, Math.round(r.amt)), r.blocked ? 'blk' : s.dmg.crit ? 'crit' : ''); UI.hitMarker(s.dmg.crit); sfx(r.blocked ? 'block' : 'hit', e); spark(p.x, p.y, p.z, r.blocked ? 0x9fd0ff : 0xffd0a0, 7); skill('marksman', .8 + Math.min(1, far / 15)); }
       scene.remove(o); G.shots.splice(i, 1); } }
 }
@@ -622,6 +623,7 @@ function updateSpawner(dt) {
   if (G.spawnT > 0) return; G.spawnT = 1;
   const ring = VL.ringAt(P.x, P.z); if (G.lastRing != null && ring !== G.lastRing) UI.msg(ring > G.lastRing ? `Entering ${VL.RINGS[ring].n}. The wilds grow dangerous.` : `Back in ${VL.RINGS[ring].n}.`, ring > G.lastRing ? 'b' : ''); G.lastRing = ring;
   const players = nearPlayers(); G.crowd = players;
+  if(G.ithren?.sharedFoes)return;
   for (const S of G.valeSpawns()) {
     const st = G.spawnState[S.id] || (G.spawnState[S.id] = { live: [], cleared: null }); const pos = S.type === 'patrol' ? patrolPos(S, now) : S, d = Math.hypot(pos.x - P.x, pos.z - P.z);
     st.live = st.live.filter(e => G.enemies.includes(e));
@@ -720,7 +722,8 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
     if (ring > 2) return;
     if (ring > 1 && live >= 6 && !(data.enemies[0] && data.enemies[0].home === 'camp')) return;
     for (let i = 0; i < data.enemies.length; i++) {
-      const d = data.enemies[i], key = k + ':' + i; if (G.worldSlain.has(key)) continue;
+      const d = data.enemies[i], key = k + ':' + i;
+      if (G.worldSlain.has(key)||(G.ithren?.sharedFoes&&d.home!=='camp')) continue;
       if (d.home === 'camp' && (G.save.world.campCleared || (AQ.stateOf(G.save, 'watch') || {}).c === 'scout' && AQ.stateOf(G.save, 'watch').s === 'done' && i % 2)) continue;   // cleared camps stay clear; the posted watch thins them
       if (live + i >= 8 && d.home !== 'camp') break;
       const e = new Enemy(G, { k: d.k, x: d.x / MAP.TILE, z: d.z / MAP.TILE }, R.enemyStats(d.k, G.save.hero.lvl));
@@ -745,6 +748,41 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   G.weather = createWeather({ scene, renderer, tier: G.tier, torches, forced: Q.get('weather'), hourTotal: hr });
   if (reveal) { G.revealT = 5.5; UI.banner('Dawnmere Vale', 'Ithren, in the first light'); } else UI.banner('Dawnmere Vale', spawn === 'mouth' ? 'Through the Descent Gate, the road lies open' : 'The road lies open');
   persist();
+  G.worldCoopEnabled=DW.VALE2&&!Q.has('solo');
+  G.sharedEnemies=createIthrenFoes(G,r=>{
+    const st={...R.enemyStats(r.k,r.lvl),lvl:r.lvl,hp:r.max};
+    const e=new Enemy(G,{k:r.k,x:r.x/MAP.TILE,z:r.z/MAP.TILE},st);
+    e.x=r.x;e.z=r.z;e.y=vale.heightAt(r.x,r.z);e.yaw=r.yaw;e.ring=r.ring;
+    e.home=r.dawn?'vale2':'shared';e.site=r.site;
+    G.sharedEnemies.finish(e,r);G.enemies.push(e);return e;
+  });
+  G.beginSharedEnemies=()=>{
+    for(let i=G.enemies.length-1;i>=0;i--){
+      const e=G.enemies[i];
+      if(e.netId||e.home==='vale'||e.home==='vale2'||e.home==='wild'){
+        e.dispose();G.enemies.splice(i,1);
+      }
+    }
+    G.worldBoss=null;
+    // Drop attacks cast by a pre-connection local enemy, not player projectiles.
+    for(let i=G.shots.length-1;i>=0;i--)if(G.shots[i].src&&['vale','vale2','wild'].includes(G.shots[i].src.home)){scene.remove(G.shots[i].o);G.shots.splice(i,1);}
+    for (const b of G.bolts)if(b.o.enemy&&['vale','vale2','wild'].includes(b.o.src?.home))b.expiredShared=true;
+  };
+  G.sharedEnemyHit=m=>{
+    if(G.realm!=='world'||G.deep?.inside||!Number.isFinite(m.amount)||m.amount<=0)return;
+    const e=G.enemies.find(e=>e.netId===m.id&&e.netGen===m.gen);
+    if(!e)return;
+    const ranged=m.kind==='shot',fire=m.kind==='fire',heavy=m.kind==='heavy';
+    UI.num({x:e.x,y:(e.k==='thornmother'?3.4:1.9)+e.y,z:e.z},m.amount,fire?'fire':'');
+    UI.hitMarker(false);sfx('hit',e);skill(ranged?'marksman':fire?'destruction':G.stats.wsk,heavy?1.2:.8);
+  };
+  G.sharedEnemyStrike=m=>{
+    if(G.realm!=='world'||G.deep?.inside||!G.player?.alive||!Number.isFinite(m.damage)||m.damage<=0)return;
+    const e=G.enemies.find(e=>e.netId===m.id&&e.netGen===m.gen&&e.alive);
+    if(!e)return;
+    if(G.player.iframe){UI.num({x:G.player.x,y:2+G.player.y,z:G.player.z},'Dodged','blk');skill('acrobatics',1.2);return;}
+    playerHit(m.damage,{x:m.x,z:m.z},1);
+  };
   IthrenNet.connect({ G, Hero, Rig, R, scene, project });
   if (!G.paleHart) G.paleHart = createPaleHart({ THREE, scene, camera, renderer, cam, Hero, Life, UI, SFX, G, persist });
   G.paleHart.attach();
@@ -861,6 +899,7 @@ function updateCamera(dt) {
 function updateBolts(dt) {
   const P = G.player;
   for (let i = G.bolts.length - 1; i >= 0; i--) { const b = G.bolts[i]; b.t += dt; const o = b.o, p = b.grp.position;
+    if(b.expiredShared){scene.remove(b.grp);b.grp.children.forEach(c=>{c.geometry?.dispose();c.material.dispose();});b.L.intensity=0;b.L.userData.busy=false;G.bolts.splice(i,1);continue;}
     if (o.home && P.alive) { const to = V.set(P.x, 1.2, P.z).sub(p).normalize(), cur = b.v.clone().normalize(), ang = Math.min(1, o.home * dt); cur.lerp(to, ang).normalize(); b.v.copy(cur.multiplyScalar(o.speed)); }
     p.addScaledVector(b.v, dt); b.L.position.copy(p); b.grp.children[1].material.opacity = .7 + Math.random() * .3;
     b.trail += dt; if (b.trail > .03) { b.trail = 0; const s = glow(o.col2 || o.col, .7, .6); s.position.copy(p); scene.add(s); G.fx.push({ m: s, v: new THREE.Vector3(0, .4, 0), t: 0, life: .35, g: 0, spr: 1 }); }
@@ -884,10 +923,12 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 function updateEnemies(dt) {
   const P = G.player;
   if (G.realm !== 'world' && G.W && G.W.grid) { const [tx, tz] = MAP.tileOf(P.x, P.z), k = tx + ',' + tz; flowT -= dt; if (k !== flowKey || flowT < 0) { flowKey = k; flowT = .5; G.flow = MAP.flowField(G.W.grid, tx, tz, G.W.block, 60); } const arena = G.W.arena; G.inArena = !!(arena && Math.hypot(P.x - arena.x, P.z - arena.z) < arena.r - 2.2); } else G.inArena = false;
-  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i]; const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > (G.realm === 'world' ? 64 : 42) && !e.aggro && e.state !== 'leash') { e.a.root.visible = false; continue; } /* a leashing Dawnmere 2 foe keeps walking home */ e.a.root.visible = true; e.update(dt);
+  for (let i = G.enemies.length - 1; i >= 0; i--) { const e = G.enemies[i];
+    if(e.netId){e.a.root.visible=!G.deep?.inside&&Math.hypot(e.netX-P.x,e.netZ-P.z)<85;if(e.a.root.visible)G.sharedEnemies.tick(e,dt);continue;}
+    const d = Math.hypot(e.x - P.x, e.z - P.z); if (d > (G.realm === 'world' ? 64 : 42) && !e.aggro && e.state !== 'leash') { e.a.root.visible = false; continue; } /* a leashing Dawnmere 2 foe keeps walking home */ e.a.root.visible = true; e.update(dt);
     if (G.realm !== 'world' && e.alive && e.k !== 'boss' && e.k !== 'wraith') { const [ex, ez] = MAP.tileOf(e.x, e.z); for (const tr of MAP.TRAPS) if (ez === tr.z && ex >= tr.x0 && ex <= tr.x1 && MAP.trapUp(tr, G.t) && !(e.trapCd > 0)) { e.trapCd = .8; const r = e.takeHit({ amt: 14, kind: 'heavy', from: { x: e.x, z: e.z + 1 }, kb: .5 }); if (r) UI.num({ x: e.x, y: 1.9, z: e.z }, Math.round(r.amt), 'me'); } e.trapCd = (e.trapCd || 0) - dt; }
     if (e.gone) { e.dispose(); G.enemies.splice(i, 1); } }
-  for (let i = 0; i < G.enemies.length; i++) for (let j = i + 1; j < G.enemies.length; j++) { const a = G.enemies[i], b = G.enemies[j]; if (!a.alive || !b.alive) continue; const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), m = a.r + b.r; if (d < m && d > .001) { const p = (m - d) / 2; a.x += dx / d * p; a.z += dz / d * p; b.x -= dx / d * p; b.z -= dz / d * p; } }
+  for (let i = 0; i < G.enemies.length; i++) for (let j = i + 1; j < G.enemies.length; j++) { const a = G.enemies[i], b = G.enemies[j]; if (!a.alive || !b.alive || a.netId || b.netId) continue; const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz), m = a.r + b.r; if (d < m && d > .001) { const p = (m - d) / 2; a.x += dx / d * p; a.z += dz / d * p; b.x -= dx / d * p; b.z -= dz / d * p; } }
 }
 function updateHud(dt) {
   const P = G.player, S = G.stats, H = G.save.hero; if (!H) return;

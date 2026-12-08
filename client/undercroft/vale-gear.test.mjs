@@ -42,7 +42,7 @@ assert.equal(MM.ROSTER.chief.kind, 'two', 'Grimjaw swings a two-hander'); assert
 assert.ok(!Object.values(MM.ROSTER).some(r => ['barbarian', 'rogue', 'knight'].includes(r.model)), 'no KayKit bodies left');
 
 // ---------- every clip the enemy state machine plays exists for the folk rig
-const actors = read('./actors.js'), atk = k => [...actors.match(new RegExp('\\n  ' + k + ': (\\[.*\\]),'))[1].matchAll(/clip: '([^']+)'/g)].map(m => m[1]);
+const {ATK}=await import('./ithren-foe-attacks.mjs'), atk=k=>ATK[k].map(a=>a.clip);
 const common = ['Idle', 'Idle_Combat', 'Walking_A', 'Running_A', 'Hit_A', 'Hit_B', 'Death_A', 'Death_B', 'Blocking', 'Block_Hit', 'Cheer', '2H_Melee_Idle'];
 for (const k of MM.FOLK_KINDS) { const a = dressFolk(F, lib, specs[k], 3); for (const c of [...common, ...atk(k), ...(k === 'cutthroat' ? ['1H_Ranged_Aiming', '1H_Ranged_Shoot'] : [])]) assert.ok(a.action(c), k + ' clip ' + c); assert.ok(a.rig, k + ' holds its weapon'); a.dispose(); }
 

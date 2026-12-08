@@ -508,8 +508,8 @@ function init() {
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
     pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
-    if (war && war.frame(dt, { flight: f, seated })?.respawn) respawnAtIss();
-    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn');
+    if (war && war.frame(dt, { flight: f, seated, mmo, onlinePatrols: !!mmo && !mmo.patrolDisabled() && !gof?.away })?.respawn) respawnAtIss();
+    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn', !!war && !seated && !gof?.away);
     if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
   }

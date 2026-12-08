@@ -304,7 +304,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       task='mine'; controls.hidden=true;brief.hidden=true;blip.hidden=true;
       notice='';drillHud.open(aim.name);drillHud.render(drill,0);
     } else if (aim.kind === 'hostile' && war) {
-      notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : 'Patrol already engaged.';
+      notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : war.waitingForPatrol?.() ? 'Connecting to the shared patrol. Try again shortly.' : 'Patrol already engaged or regrouping.';
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
       task = 'fight'; notice = 'Weapons hot. Point your nose at the target for full damage. Thrust to evade.';
     }

@@ -5,13 +5,14 @@
 // shards of CAP players (the "room"); snapshots at SNAP_HZ carry only peers in your shard. The faction tag shown over
 // a player comes from the server-side GoF save (tagOf), never from the client. SPACE_MMO=0 refuses connections.
 
+const patrol=require('./space-patrol');
 const CAP = 16;
 const SNAP_HZ = 5;
 const NAME_MAX = 16;
 const ZONES = new Set(['sys:burn', 'sys:ashfall', 'sys:crimson', 'bst']);
 const SHIPS = new Set(['cb1', 'talon', 'prospector', 'raptor', 'warden', 'mender', 'vanguard']);
 const LIM = { 'bst': 80, sys: 14000 };
-const MSG_PER_SEC = 12;
+const MSG_PER_SEC = 12, EMPTY_PATROL_MS=120000;
 
 const shards = new Map();   // zone -> [{ id, players: Set }]
 let nextId = 1, timer = null;
@@ -26,7 +27,8 @@ function shardFor(zone) {
 }
 function setZone(p, zone) {
   if (p.zone === zone) return;
-  if (p.shard) { p.shard.players.delete(p); }
+  if (p.shard) { p.shard.players.delete(p); if(!p.shard.players.size)p.shard.emptyAt=Date.now(); }
+  p.war=false;p.trigger=false;p.special=false;
   p.zone = zone; p.shard = zone ? shardFor(zone) : null;
   if (p.shard) p.shard.players.add(p);
 }
@@ -34,13 +36,19 @@ function send(p, o) { const ws = p.ws; if (!ws || ws.readyState !== 1 || ws.buff
 
 function tick() {
   for (const list of shards.values()) for (const s of list) {
-    if (!s.players.size) continue;
+    const now=Date.now();
+    if (!s.players.size){if(now-(s.emptyAt||0)>EMPTY_PATROL_MS)s.patrol=null;continue;}
     const all = [...s.players].filter(p => p.ws && p.ws.readyState === 1 && p.seen);
+    if(all[0]?.zone==='sys:burn'){
+      if(all.some(p=>p.war)&&!s.patrol)s.patrol=patrol.createPatrol();
+      if(s.patrol)patrol.tickPatrol(s.patrol,all,now,send);
+    }
+    const foes=patrol.snapshot(s.patrol), tracers=patrol.tracerSnapshot(s.patrol);
     for (const p of all) {
       const peers = [];
       for (const q of all) if (q !== p) peers.push({ id: q.id, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), yaw: +q.yaw.toFixed(3), pitch: +q.pitch.toFixed(3),
         lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag });
-      send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers });
+      send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers, ...(p.zone==='sys:burn'&&{patrol:foes,tracers,patrolEpoch:s.patrol?.epoch||null}) });
     }
   }
 }
@@ -55,7 +63,9 @@ function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
   ws.on('message', raw => {
     const t = Date.now(); p.msgs = p.msgs.filter(x => t - x < 1000); if (p.msgs.length >= MSG_PER_SEC) return; p.msgs.push(t);
     let m; try { m = JSON.parse(String(raw)); } catch (_) { return; }
-    if (!m || typeof m !== 'object' || m.t !== 'st') return;
+    if (!m || typeof m !== 'object') return;
+    if(m.t==='engage'&&p.zone==='sys:burn'&&p.shard?.patrol){patrol.requestEngage(p.shard.patrol,p,m.site,t);return;}
+    if(m.t!=='st')return;
     const zone = ZONES.has(m.zone) ? m.zone : null;
     setZone(p, zone); if (!zone) return;
     const lim = zone === 'bst' ? LIM.bst : LIM.sys;
@@ -63,6 +73,9 @@ function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
     p.yaw = clamp(m.yaw, -7, 7, p.yaw); p.pitch = clamp(m.pitch, -2, 2, 0); p.lv = clamp(m.lv, 0, 2, 0) | 0; p.a = clamp(m.a, 0, 2, 0) | 0;
     if (SHIPS.has(m.ship)) p.ship = m.ship;
     if (m.n != null) p.name = cleanName(m.n);
+    p.war=zone==='sys:burn'&&m.war===1;
+    p.trigger=p.war&&m.trigger===1;
+    p.special=p.war&&(m.special===1||p.special===true);
     p.seen = t; if (t - p.tagAt > 30000) refreshTag();
   });
   ws.on('close', () => { setZone(p, null); p.ws = null; });

@@ -212,6 +212,48 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     want.forEach((w, i) => { if (!have.has(w.key)) W.addWing(b, w, i); });
     b.ships.filter(s => s.kind === 'wing').forEach((s, i) => { s.slot = i; });
   }
+  let sharedTransport=null, onlinePatrols=false, hadOnlinePatrols=false, sharedTracers=null;
+  const seenPatrolKills=new Set();
+  function syncPatrol(dt){
+    const snap=sharedTransport?.patrol?.();
+    const sources=snap?.foes||[];
+    const previous=new Map(b.ships.filter(s=>s.remotePatrol).map(s=>[s.netId,s]));
+    const active=new Set();
+    const alpha=1-Math.exp(-dt*12);
+    sharedTracers=snap;
+    for(const e of sources){
+      const spec=W.ENEMIES[e?.type];
+      if(!spec||!Number.isSafeInteger(e.id)||e.hull<=0||
+         ![e.x,e.y,e.z,e.hull,e.shield,e.maxHull,e.maxShield,e.dir?.x,e.dir?.y,e.dir?.z,e.vel?.x,e.vel?.y,e.vel?.z].every(Number.isFinite))continue;
+      if(W.dist(b.player,e)>5600)continue;
+      active.add(e.id);
+      let s=previous.get(e.id);
+      if(!s||s.epoch!==snap.epoch){s={uid:b.uid++,netId:e.id,epoch:snap.epoch,remotePatrol:true,kind:'enemy',team:'enemy',cls:spec.cls,
+        radius:{fighter:11,interceptor:9,gunship:16,support:13}[spec.cls],type:e.type,faction:spec.faction,x:e.x,y:e.y,z:e.z};b.ships.push(s);}
+      for(const xyz of ['x','y','z'])s[xyz]+=(e[xyz]-s[xyz])*(W.dist(s,e)>700?1:alpha);
+      Object.assign(s,{hull:e.hull,shield:e.shield,maxHull:e.maxHull,maxShield:e.maxShield,dir:e.dir,vel:e.vel});
+    }
+    b.ships=b.ships.filter(s=>!s.remotePatrol||s.epoch===snap?.epoch&&active.has(s.netId));
+    if(b.playerTarget?.remotePatrol&&(!active.has(b.playerTarget.netId)||b.playerTarget.epoch!==snap?.epoch))b.playerTarget=null;
+    if(b.assist?.remotePatrol&&(!active.has(b.assist.netId)||b.assist.epoch!==snap?.epoch))b.assist=null;
+    const events=sharedTransport?.drainPatrol?.()||[];
+    if(!snap)return;
+    for(const e of events){
+      if(e.epoch!==snap.epoch)continue;
+      if(e.e==='patrolHit'&&Number.isFinite(e.damage)&&e.damage>0&&e.damage<=50){
+        W.applyDamage(b.player,e.damage);flash(e,0xff7050,5,.25);dmgAt=.35;
+      }else if(e.e==='patrolKill'&&Number.isSafeInteger(e.id)&&W.ENEMIES[e.kind]&&[e.x,e.y,e.z].every(Number.isFinite)){
+        // Reliable socket events are sent once by the simulation; guard accidental repeats client-side.
+        const id=e.epoch+':'+e.id;
+        if(seenPatrolKills.has(id))continue;
+        if(seenPatrolKills.size>=256)seenPatrolKills.delete(seenPatrolKills.values().next().value);
+        seenPatrolKills.add(id);
+        const spec=W.ENEMIES[e.kind];
+        if(e.credit===true)onKill({ship:{type:e.kind,faction:spec.faction},at:e,credits:spec.credits,xp:spec.xp},true);
+        else flash(e,0xffa040,26,.8);
+      }
+    }
+  }
   function clearFoes() { b.ships = b.ships.filter(s => s.team !== 'enemy'); b.bolts = []; }
   function say(text, t = 3.2) { feed.push({ text, t }); if (feed.length > 2) feed.shift(); }
   // the notify lane does not know about this corner HUD (tip 36), so important messages use the same caption, held longer
@@ -224,8 +266,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   }
   const ahead = (d) => ({ x: b.player.x + b.player.dir.x * d, y: b.player.y + b.player.dir.y * d, z: b.player.z + b.player.dir.z * d });
   const killHooks = [];
-  function onKill(e) {
-    for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null }); } catch {}
+  function onKill(e,shared=false) {
+    if(!shared)for (const f of killHooks) try { f({ faction: e.ship.faction, type: e.ship.type, tag: e.ship.ev || null }); } catch {}
     setCredits(credits() + e.credits);
     const ups = b.ships.filter(s => s.kind === 'wing' && s.hull > 0);
     const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
@@ -322,9 +364,21 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     allies.count = na; foes.count = nf;
     let nb = 0;
     for (const o of b.bolts) {
+      if(nb>=W.MAX_BOLTS)break;
       P.set(o.x, o.y, o.z); T.set(o.x + o.d.x, o.y + o.d.y, o.z + o.d.z); M.lookAt(P, T, UP);
       if (o.missile) M.scale(SC.set(2.2, 2.2, .5)); M.setPosition(P); bolts.setMatrixAt(nb, M);
       COL.setHex(o.missile ? 0xffe27a : o.team === 'ally' ? 0x7af0ff : 0xff5a4a); bolts.setColorAt(nb, COL); nb++;
+    }
+    if(sharedTracers){
+      const dt=Math.max(0,Math.min(.2,(performance.now()-sharedTracers.at)/1000))*W.BOLT_SPEED;
+      for(const tuple of sharedTracers.tracers){
+        if(nb>=W.MAX_BOLTS)break;
+        if(!Array.isArray(tuple)||tuple.length!==7)continue;
+        const [x,y,z,dx,dy,dz,source]=tuple;
+        if(![x,y,z,dx,dy,dz,source].every(Number.isFinite))continue;
+        P.set(x+dx*dt,y+dy*dt,z+dz*dt);T.set(P.x+dx,P.y+dy,P.z+dz);
+        M.lookAt(P,T,UP);M.setPosition(P);bolts.setMatrixAt(nb,M);bolts.setColorAt(nb++,COL.setHex(source>0?0x7af0ff:0xff5a4a));
+      }
     }
     bolts.count = nb;
     let nx = 0;
@@ -368,19 +422,26 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (ctx.dockedIss && !wasSeated) { save = W.healAll(save); store(); vit = null; }
       wasSeated = !!ctx.dockedIss || !!ctx.seated;
       if (pendingShips && C.layers.isEnabled(layer)) { const go = pendingShips; pendingShips = null; go(); }
-      if (!f || ctx.seated) { setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
+      if (!f || ctx.seated) { sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
       setFlying(true); entered += dt;
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
       else { Object.assign(b.player, { cls: lo.cls, maxHull: lo.maxHull, maxShield: lo.maxShield, dps: lo.dps, rate: lo.rate, range: lo.range }); W.syncPlayer(b, f, dt); }
+      onlinePatrols=!!ctx.onlinePatrols&&!quiet;
+      sharedTransport=onlinePatrols?ctx.mmo:null;
+      if(onlinePatrols&&!hadOnlinePatrols)b.ships=b.ships.filter(s=>s.team!=='enemy'||s.ev);
+      hadOnlinePatrols=onlinePatrols;
+      const fire=firing || keyFire || inputFire;
+      sharedTransport?.patrolInput?.(fire,wantSpecial);
+      syncPatrol(dt);
       syncWings();
       // ambient patrols in faction zones; leave them behind and they give up
       if ((spawnIn -= dt) <= 0) {
         spawnIn = 5;
         const lv = W.playerLevel(save), z = W.zoneAt(b.player, lv), t = b.time;
-        if (z && !quiet && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
+        if (z && !quiet && !onlinePatrols && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
         const foesNow = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
-        if (foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
+        if (!onlinePatrols && foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
       }
       if (cycle) { b.playerTarget = nextTarget(); cycle = false; }
       const fight = inCombat();
@@ -412,6 +473,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     },
     engageSite(site) {
       if (!b.player || !W.SITE_ZONE[site.id]) return false;
+      if(onlinePatrols)return sharedTransport?.engagePatrol?.(site.id)||false;
       if (b.ships.some(s => s.team === 'enemy' && s.hull > 0 && W.dist(s, site) < 2500)) return false;
       return spawn(W.SITE_ZONE[site.id], { x: site.x, y: site.y, z: site.z }).length > 0;
     },
@@ -447,10 +509,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       setQuiet: q => { quiet = !!q; if (quiet) clearFoes(); },
     },
     inCombat,
+    waitingForPatrol: () => onlinePatrols&&!sharedTransport?.patrol?.(),
     get fleet() { return fleet; },
     stats: () => ({ flying, fight: inCombat(), firing: firing || keyFire || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
-      enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
+      enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, ...(s.remotePatrol&&{sharedId:s.netId}), hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
       feed: feed.map(f => f.text), troops: save.troops.map(t => ({ ...t, level: W.troopLevel(t.xp), tier: W.TROOPS[t.type].tier })), unpaid: save.unpaid, kills: save.kills,
       bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count],

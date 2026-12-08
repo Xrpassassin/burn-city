@@ -50,15 +50,15 @@ test('KYC3 checkout verifies issuer and recipient lines and validates signed quo
  const db=new DatabaseSync(':memory:');
  db.exec('CREATE TABLE roost_birds(id TEXT PRIMARY KEY,owner TEXT NOT NULL)');
  db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('owned',account);
- let tx,signature,validation,submits=0,chargeAllowed=false,fee=1000000000;
+ let tx,signature,validation,submits=0,chargeAllowed=false,head=100,fee=1000000000;
  const runtime=makeSkillOrders({db,price:()=>'3',lookupValidatedTx:async()=>validation,claim:()=>({ok:true})});
  const store={...runtime,quote(owner,skill,{bird,...ctx}){
   const r=runtime.quote(owner,bird,skill,ctx);return {...r,order:runtime.ordersFor(owner).find(o=>o.id===r.id)};
  }};
  const uuid='da123456-abcd-1234-abcd-123456789abc';
  const client={async request(q){
-  if(q.command==='server_info')return {result:{info:{validated_ledger:{seq:100},complete_ledgers:'1-100'}}};
-  if(q.command==='ledger')return {result:{ledger_index:100,validated:true}};
+  if(q.command==='server_info')return {result:{info:{validated_ledger:{seq:head},complete_ledgers:'1-'+head}}};
+  if(q.command==='ledger')return {result:{ledger_index:head,validated:true}};
   if(q.command==='account_info')return {result:{ledger_index:100,validated:true,
    account_data:q.account===ASSET.issuer?{Account:q.account,TransferRate:fee}:{Account:q.account,Sequence:8}}};
   if(q.command==='account_lines')return {result:{account:q.account,ledger_index:100,validated:true,lines:[
@@ -68,7 +68,7 @@ test('KYC3 checkout verifies issuer and recipient lines and validates signed quo
  }};
  const runtimeApi=createChickenCheckout({store,ledger:async()=>client,salesEnabled:()=>chargeAllowed,
   sdk:()=>({payload:{
-   create:async p=>{tx=p.txjson;assert.equal(p.options.submit,false);return {uuid,next:{always:'https://xumm.app/sign/'+uuid}};},
+   create:async p=>{tx=p.txjson;assert.equal(p.options.submit,false);assert.equal(p.options.expire,5);return {uuid,next:{always:'https://xumm.app/sign/'+uuid}};},
    get:async()=>({meta:{uuid,resolved:true,signed:true},response:{txid:signature.hash,hex:signature.tx_blob}})
   }}),product:{currency:ASSET.currency,issuer:ASSET.issuer,recipient:DEST,orderId:/^RS[A-F0-9]{24}$/,
     ticker:'KYC3',grains:true,catalog:()=>({flying:{amount:'3'}})}});
@@ -80,10 +80,12 @@ test('KYC3 checkout verifies issuer and recipient lines and validates signed quo
   fee=1000000000;
   const q=await run('quote',{bird:'owned',sku:'flying'});
   assert.equal(q.status,200);assert.equal(tx.Amount.value,'3');assert.equal(tx.Destination,DEST);
+  assert.equal(tx.LastLedgerSequence,220);
   signature=buyer.sign({...tx,Fee:'12'});
+  head=145;
   assert.equal((await run('check',{id:q.body.order.id})).body.status,'pending');assert.equal(submits,1);
   assert.equal(runtime.xpFor('owned').flying,0);
-  validation=proof(tx,signature.hash);
+  validation={...proof(tx,signature.hash),ledger_index:146};
   assert.equal((await run('check',{id:q.body.order.id})).body.xp.flying,8);
   assert.equal((await run('check',{id:q.body.order.id})).body.xp.flying,8);
   assert.equal(submits,1);

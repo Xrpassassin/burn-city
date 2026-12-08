@@ -99,7 +99,9 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
    if(n!==stamp||token!==session())return;
    if(!r.ok){
     msg.textContent=r.data.error==='black_balance_required'?'You need the matching BLACK trustline and enough BLACK.':
-      r.data.error==='roost_checkout_disabled'?'BLACK checkout is not available.':'The request wasn’t verified. Don’t send another payment.';
+      r.data.error==='kyc3_balance_required'?'You need the matching KYC3 trustline and enough KYC3.':
+      r.data.error==='kyc3_receive_unavailable'?'The Estates wallet cannot receive this KYC3 payment right now. Nothing was sent.':
+      r.data.error==='roost_checkout_disabled'?'This checkout is not available.':'The request wasn’t verified. Don’t send another payment.';
     return;
    }
    if(r.data.status==='paid'&&action==='train/check'){
@@ -108,7 +110,7 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
    if(r.data.order&&SKILL_ORDER.test(r.data.order.id)){
     skillOrder=r.data.order;skillProgress.hidden=false;skillArea.hidden=true;buy.hidden=true;
     const href=safeLink(r.data.link);skillLink.hidden=!href;if(href)skillLink.href=href;
-    msg.textContent=href?'Review the KYC3 price in Xaman. Tap Check skill payment after signing.':'Skill payment pending. Don’t pay twice.';
+    msg.textContent=href?'Review and sign in Xaman, then return here and tap Check skill payment. The signing link lasts five minutes.':'Skill payment pending. Don’t pay twice.';
     return;
    }
    if(r.data.status==='paid'&&r.data.bird?.id){putPick(account,r.data.bird.id);await refresh();msg.textContent='Payment confirmed. Your chicken is ready to race.';return;}

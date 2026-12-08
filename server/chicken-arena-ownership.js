@@ -9,6 +9,7 @@ const { CATALOG, ISSUER, CURRENCY, MEMO, ROOST_SIGN_MINUTES, ROOST_LEDGER_WINDOW
 const Claims = require('./treasury-tx-claims');
 const {makeSkillOrders}=require('./chicken-arena-skill-orders');
 const {ROOST_FINISHES, ROOST_ACCESSORIES, roostCompanionName} = require('../client/js/chicken-arena-core.mjs');
+const { MAX_FOLLOWERS, BIRD_ID } = require('../client/js/roost-city-flock-core.mjs');
 const { signingRequest, signedQuote, terminalHistory } = require('./chicken-arena-signing');
 
 const UINT = 0xffffffff;
@@ -92,6 +93,8 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
   };
   const rowFor = db.prepare('SELECT * FROM roost_orders WHERE buyer=? AND id=?');
   const birdFor = db.prepare('SELECT * FROM roost_birds WHERE owner=? AND id=?');
+  const followOne = db.prepare('SELECT finish FROM roost_birds WHERE owner=? AND id=?');
+  const followFlock = db.prepare('SELECT finish FROM roost_birds WHERE owner=? ORDER BY (id=?) DESC, acquired_at,id LIMIT ?');
   const summary = row => ({
     id: row.id, sku: row.sku, displayUntil: row.display_until,
     firstLedger: row.first_ledger, lastLedger: row.last_ledger,
@@ -240,6 +243,11 @@ function openOwnership({ file, network, lookupValidatedTx, claim = Claims.claim,
     skillXpForOwned:(buyer,id)=>birdFor.get(buyer,id)?skills.xpFor(id):null,
     signingLink: (buyer,id) => rowFor.get(buyer,id)?.payload_link??null, signRequestFor, bindPayload, stageSigned, signingStatus, resolve,
     ordersFor: buyer => db.prepare('SELECT * FROM roost_orders WHERE buyer=? ORDER BY tag DESC').all(buyer).map(summary),
+    followersFor(owner,[count,id]) {
+      if (!isValidClassicAddress(owner) || (id && !BIRD_ID.test(id))) return [];
+      if (count === 1) { const bird = followOne.get(owner,id); return bird ? [bird] : []; }
+      return count === MAX_FOLLOWERS ? followFlock.all(owner,id,MAX_FOLLOWERS) : [];
+    },
     birdsFor: buyer => db.prepare('SELECT * FROM roost_birds WHERE owner=? ORDER BY acquired_at,id').all(buyer),
   };
 }

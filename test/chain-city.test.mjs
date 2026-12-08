@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DESTINATIONS, destination } from '../client/js/starline-destinations.mjs';
-import { HOME_CURRENCY, chainCities, chainCity, cityProfile, getCityCurrency } from '../client/js/chain-city.mjs';
+import { HOME_CURRENCY, chainCities, chainCity, cityProfile, getCityCurrency, sharedRoomsFor } from '../client/js/chain-city.mjs';
 import { loadPlanetCity } from '../client/js/planet-city.mjs';
 
-const REQUIRED = ['chain', 'planet', 'theme', 'dataSource', 'estateIslandId', 'currency'];
+const REQUIRED = ['chain', 'planet', 'theme', 'dataSource', 'estateIslandId', 'currency', 'sharedWorlds'];
 
 test('each chain city is one destination entry and BURN City is not rethemed', () => {
   const cities = chainCities();
@@ -44,6 +44,27 @@ test('getCityCurrency is the client hook and stays a placeholder', () => {
   assert.equal(profile.estateIslandId, 'solara');
   assert.equal(profile.currency.code, 'SOL');
   assert.equal(profile.currency.placeholder, true);
+});
+
+test('every city resolves to the same Ithren and space rooms', () => {
+  const expect = [
+    { id: 'ithren', room: 'ithren', save: 'bcUndercroftRPG', mode: 'ithren' },
+    { id: 'space', room: 'sys:burn', save: 'burn-city.orbital-frontier.v1', mode: 'space' },
+  ];
+  const seen = ['solana', 'sui', 'burn-city', 'xrpl'].map(id => sharedRoomsFor(id).map(r => ({ id: r.id, room: r.room, save: r.save, mode: r.mode })));
+  for (const rooms of seen) assert.deepEqual(rooms, expect);
+  const packed = JSON.stringify(expect);
+  assert.equal(packed.includes('solana'), false);
+  assert.equal(packed.includes('sui'), false);
+  assert.equal(sharedRoomsFor('solana').find(r => r.id === 'ithren').href, destination('ithren').href);
+  assert.equal(sharedRoomsFor('sui').find(r => r.id === 'space').entry, 'space');
+  const ithren = readFileSync(new URL('../client/undercroft/ithren-net.js', import.meta.url), 'utf8');
+  const space = readFileSync(new URL('../client/space/space-mmo.mjs', import.meta.url), 'utf8');
+  const rpg = readFileSync(new URL('../client/undercroft/rpg-core.mjs', import.meta.url), 'utf8');
+  assert.match(ithren, /set\('mode', 'ithren'\)/);
+  assert.match(space, /set\('mode', 'space'\)/);
+  assert.match(rpg, /SAVE_KEY = 'bcUndercroftRPG'/);
+  for (const src of [ithren, space, rpg]) assert.doesNotMatch(src, /planetCity|chainCity|__chainCity|sharedWorlds/);
 });
 
 test('full city load reads the destination data source', async () => {

@@ -38,7 +38,42 @@ export function cityProfile(id) {
     dataSource: row.city.dataSource,
     estateIslandId: row.city.estateIslandId,
     currency: getCityCurrency(row.id),
+    sharedWorlds: row.city.sharedWorlds,
   });
+}
+
+// One Ithren world and one space. Room and save keys are the existing ones.
+// They never include a city id or a chain, so Sol, Sui and BURN City share them.
+const WORLD_ROOMS = Object.freeze({
+  ithren: Object.freeze({ room: 'ithren', save: 'bcUndercroftRPG', mode: 'ithren' }),
+  space: Object.freeze({ room: 'sys:burn', save: 'burn-city.orbital-frontier.v1', mode: 'space' }),
+});
+
+export function sharedWorldIds(cityId) {
+  const key = cityId === 'xrpl' ? 'burn-city' : cityId;
+  const row = destination(key);
+  const ids = row?.city?.sharedWorlds || row?.sharedWorlds;
+  return Array.isArray(ids) ? ids : null;
+}
+
+export function sharedRoomsFor(cityId) {
+  const ids = sharedWorldIds(cityId);
+  if (!ids) return null;
+  const rooms = [];
+  for (const id of ids) {
+    const dest = destination(id);
+    const spec = WORLD_ROOMS[id];
+    if (!dest || !spec) return null;
+    rooms.push(Object.freeze({
+      id,
+      room: spec.room,
+      save: spec.save,
+      mode: spec.mode,
+      entry: dest.entry,
+      href: dest.href || null,
+    }));
+  }
+  return Object.freeze(rooms);
 }
 
 const hex = n => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0');
@@ -89,6 +124,7 @@ export function mountChainCity(profile) {
   const api = Object.assign(Object.create(null), profile, { getCityCurrency });
   globalThis.__chainCity = api;
   globalThis.getCityCurrency = getCityCurrency;
+  globalThis.sharedRoomsFor = sharedRoomsFor;
   return api;
 }
 

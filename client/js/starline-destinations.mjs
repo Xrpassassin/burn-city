@@ -23,7 +23,8 @@
 // A new chain city that runs the shared BURN City template (games, HUD, menus):
 //   1. Add a body to BODIES only if its planet is not already there.
 //   2. Append one object here. Put the template on `city` in that same object:
-//      chain, planet, theme, dataSource, estateIslandId, currency.
+//      chain, planet, theme, dataSource, estateIslandId, currency,
+//      sharedWorlds (destination ids for the one Ithren world and the one space).
 //      No second registry, and no copied game or HUD module.
 //      entry stays 'pilot' so the public Starline landing is unchanged.
 //      The full city loads only with ?planetary=1 when the server lists the id.
@@ -43,6 +44,7 @@ export const DESTINATIONS = Object.freeze([
   Object.freeze({
     id: 'burn-city', name: 'BURN City', planet: 'earth', entry: 'city', gate: 'BC', board: false,
     spawn: Object.freeze({ x: STATION.x, y: 0, z: STATION.z + 9 }),
+    sharedWorlds: Object.freeze(['ithren', 'space']),
   }),
   Object.freeze({
     id: 'solana', name: 'Sol City', planet: 'civilization:solana', place: 'Solara', entry: 'pilot', gate: 'SOL',
@@ -57,6 +59,7 @@ export const DESTINATIONS = Object.freeze([
       dataSource: '/api/universe/market?city=solana',
       estateIslandId: 'solara',
       currency: 'SOL',
+      sharedWorlds: Object.freeze(['ithren', 'space']),
     }),
   }),
   Object.freeze({
@@ -72,6 +75,7 @@ export const DESTINATIONS = Object.freeze([
       dataSource: '/api/universe/market?city=sui',
       estateIslandId: 'suiren',
       currency: 'SUI',
+      sharedWorlds: Object.freeze(['ithren', 'space']),
     }),
   }),
   Object.freeze({

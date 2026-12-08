@@ -17,7 +17,13 @@ and `currency`. Adding another full city is one new row. Games, HUD and menus
 stay the modules BURN City already loads. `getCityCurrency(cityId)` in
 `client/js/chain-city.mjs` is the client hook for chain payments. It returns
 a placeholder (`placeholder: true`) and does not charge or call a payment API.
-Market cards stay in USD. BURN City's own ember tokens are unchanged. Keep legacy map slot names internal.
+Market cards stay in USD. BURN City's own ember tokens are unchanged.
+
+`sharedWorlds: ['ithren', 'space']` on each city points at those destination
+ids. Ithren presence is `mode=ithren` and the save is `bcUndercroftRPG`.
+Open space presence is `mode=space` in zone `sys:burn`, and the pilot save is
+`burn-city.orbital-frontier.v1`. Neither key includes a city or a chain, so
+Sol City, Sui City and BURN City join the same shard and the same save. Keep legacy map slot names internal.
 Planet asset cards use chain-specific display labels and USD, have no XRPL
 trade actions, and do not infer burns or LP locks. Sparse data leaves civic
 districts rather than invented tokens. The data is a snapshot, not a live

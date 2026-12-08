@@ -113,6 +113,29 @@ async function startChickenRun(page) {
   if (await start.count()) { await start.click(); await page.waitForTimeout(1200); }
 }
 
+async function assertSharedRooms(page, city) {
+  const rooms = await page.evaluate(id => ({
+    here: (window.sharedRoomsFor(id) || []).map(r => ({ id: r.id, room: r.room, save: r.save, mode: r.mode })),
+    burn: (window.sharedRoomsFor('burn-city') || []).map(r => ({ id: r.id, room: r.room, save: r.save, mode: r.mode })),
+  }), city.id);
+  assert.deepEqual(rooms.here, rooms.burn, city.id + ' shares Burn City rooms');
+  assert.deepEqual(rooms.here.map(r => r.room), ['ithren', 'sys:burn']);
+  assert.deepEqual(rooms.here.map(r => r.save), ['bcUndercroftRPG', 'burn-city.orbital-frontier.v1']);
+  for (const r of rooms.here) {
+    assert.equal(r.room.includes(city.id), false, r.id + ' room namespaced');
+    assert.equal(r.save.includes(city.city.chain), false, r.id + ' save namespaced');
+  }
+}
+
+async function arriveInSpace(page) {
+  await page.waitForFunction(() => typeof window.__citySpace?.launch === 'function', null, { timeout: 40000 });
+  const launched = await page.evaluate(() => !!window.__citySpace.launch({ destination: 'free-flight' }));
+  assert.equal(launched, true, 'shared space launch');
+  await page.waitForFunction(() => window.__citySpace?.roam?.toSpace?.(), null, { timeout: 50000 });
+  await page.waitForFunction(() => window.__citySpace.roam.state().stage === 'space', null, { timeout: 50000 });
+  await page.waitForTimeout(800);
+}
+
 function assertQuiet(errors, where) {
   const bad = errors.filter(e => !ignoreNoise(e));
   assert.deepEqual(bad, [], where + ' console errors:\n' + bad.join('\n'));
@@ -130,6 +153,7 @@ try {
     await page.goto(base + common + '&city=' + encodeURIComponent(city.id), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await ready(page, city.id);
     await assertMounted(page, city);
+    await assertSharedRooms(page, city);
     await openGames(page);
     if (shots) await page.screenshot({ path: shots + '/' + city.id + '-games-menu.png' });
     await page.locator('#bcMoveGamesPanel .bc-mg-close').click();
@@ -138,6 +162,10 @@ try {
       await startChickenRun(page);
       if (shots) await page.screenshot({ path: shots + '/chicken-run-' + city.id + '.png' });
       raced = true;
+    }
+    if (city.id === 'sui') {
+      await arriveInSpace(page);
+      if (shots) await page.screenshot({ path: shots + '/sui-shared-space.png' });
     }
     assertQuiet(errors, city.id + ' desktop');
     console.log(city.id, 'desktop games, fights and HUD mounted');
@@ -152,6 +180,7 @@ try {
   await mobile.goto(base + common + '&mobile=1&city=' + encodeURIComponent(city.id), { waitUntil: 'domcontentloaded', timeout: 60000 });
   await ready(mobile, city.id);
   await assertMounted(mobile, city);
+  await assertSharedRooms(mobile, city);
   await mobile.evaluate(() => { document.getElementById('bcMoveGamesPanel')?.classList.remove('on'); });
   const tier = await mobile.evaluate(() => window.__city?.TIER);
   assert.equal(tier, 'low', 'low-tier mobile');

@@ -186,7 +186,11 @@ panel.addEventListener('click',e=>{
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
  if(key==='city'){go('orbit');return}
- if(key==='vael-ithren'){location.href='undercroft/?entry=vale';return}
+ if(key==='vael-ithren'){
+  const href=window.__planetCity&&window.sharedRoomsFor?.(window.__planetCity)?.find(w=>w.id==='ithren')?.href;
+  location.href=href||'undercroft/?entry=vale';
+  return;
+ }
  if(key==='space-rpg'){
   if(window.__boat?.active||!window.__citySpace?.launch?.({destination:'free-flight'}))say('🚀 CB1 isn’t ready to depart. Leave your boat or try again once the city has loaded.',true);
   return;

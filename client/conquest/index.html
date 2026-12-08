@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Ground Conquest · BURN City</title>
+<link rel="icon" href="../icons/favicon-32.png">
+<link rel="stylesheet" href="conquest.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
+<script type="module" src="conquest.mjs"></script>
+</head>
+<body>
+<canvas id="cqView" aria-label="Battlefield"></canvas>
+<div id="cqHud" hidden>
+  <div id="cqTop" role="status" aria-live="off">
+    <span class="tk p"><b id="cqNameP">YOU</b><i id="cqTkP">150</i></span>
+    <span class="posts" id="cqPosts"></span>
+    <span class="tk e"><i id="cqTkE">150</i><b id="cqNameE">FOE</b></span>
+  </div>
+  <div id="cqCap" hidden></div>
+  <div id="cqFeed" aria-live="polite"></div>
+  <div id="cqCross" aria-hidden="true"></div>
+  <div id="cqHit" aria-hidden="true"></div>
+  <div id="cqVit"><div class="bar"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span></div>
+  <div id="cqStick" aria-hidden="true"><i></i></div>
+  <button type="button" id="cqFire" aria-label="Fire (click / hold)">FIRE</button>
+  <button type="button" id="cqReload" aria-label="Reload (R)">⟳</button>
+  <button type="button" id="cqAb" aria-label="Class ability (Q)">★</button>
+  <button type="button" id="cqMenu" aria-label="Leave battle">✕</button>
+  <p id="cqKeys">WASD move · drag or right-drag to look · click / Space fire · R reload · Q ability</p>
+</div>
+<section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
+  <div class="card">
+    <h1 id="cqTitle">Ground Conquest</h1>
+    <p id="cqSub"></p>
+    <div id="cqSideWrap"><h2>Side</h2><div id="cqSides" class="row"></div></div>
+    <h2>Class <span id="cqRenown"></span></h2>
+    <div class="car"><button type="button" class="arw" id="cqPrev" aria-label="Previous class">‹</button><div id="cqClasses" role="listbox" aria-label="Classes" tabindex="0"></div><button type="button" class="arw" id="cqNext" aria-label="Next class">›</button></div>
+    <h2>Spawn at</h2>
+    <div id="cqSpawns" class="row"></div>
+    <button type="button" id="cqDeploy" class="go">Deploy</button>
+    <p id="cqCoop" class="note"></p>
+    <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0">Return to BURN City</a>
+  </div>
+</section>
+<section id="cqEnd" role="dialog" aria-label="Battle over" hidden>
+  <div class="card">
+    <h1 id="cqEndTitle">Victory</h1>
+    <p id="cqEndSub"></p>
+    <div id="cqMedals"></div>
+    <p id="cqEndWar" class="note"></p>
+    <button type="button" id="cqAgain" class="go">Fight again</button>
+    <a id="cqHome" href="../?mode=explore&amp;pos=205,-603,0">Return to BURN City</a>
+  </div>
+</section>
+<p id="cqLoading">Dropping onto the surface…</p>
+</body>
+</html>

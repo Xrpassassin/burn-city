@@ -83,6 +83,7 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
     if (SHIPS.has(m.ship)) p.ship = m.ship;
     if (m.n != null) p.name = cleanName(m.n);
     p.seen = t; if (t - p.tagAt > 30000) refreshTag();
+    if (pvp?.track) try { pvp.track(p); } catch (_) {}   // PvP safe bubbles / undock + spawn protection (space-war-pvp.js)
   });
   ws.on('close', () => { setZone(p, null); p.ws = null; });
   // Faction War PvP (server/space-war-pvp.js): its own listener so only {t:'pvp'} frames are parsed there
@@ -90,4 +91,6 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
   return p;
 }
 function stats() { const out = {}; for (const [z, list] of shards) out[z] = list.map(s => s.players.size); return out; }
+// Ground Conquest co-op rooms (zone 'gc:<sector>:<faction>', see space-war-pvp.js) ride the same shards and snapshots
+for (const z of require('./space-war-pvp').CONQUEST_ZONES) ZONES.add(z);
 module.exports = { attach, stats, CAP, SNAP_HZ, EMPTY_GRACE_MS, _tick: tick };

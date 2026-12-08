@@ -43,23 +43,24 @@ through Hark's map and HUD layer, not by renaming the saved `burn` key.
 | Argent | Aether System | Ethereum City | `civilization:ethereum` |
 | Bluehaven | Cobalt System | Base City | `civilization:base` |
 
-- Hark owns positions, low-poly bodies in orbit, approach vectors, gravity and
-  atmosphere, discovery, navigation, validated landing triggers and departure.
-  This PR does not touch the orbit physics or world authority.
-- Surface owns market data, graphics and landing spawn, collider cleanup, and
-  shared gameplay launchers. Preview exposes `land(id)`
-  and `close()` for prototype testing. Production should use an internal
-  one-owner surface lifecycle adapter after a completed landing, not a global
-  browser hook that grants authority or the preview selector. Release that
-  lease before returning to orbital flight or handing off to an experience.
-- Define one return destination context for the existing experience registry.
-  Reuse real experience launchers, gate availability once and keep shared
-  matchmaker/authoritative saves. Test running two players from different
-  planets through real game entry and reconnects before enabling travel.
-- In a separate Steam build profile, use fictional system names and strip
-  wallet connections, token/NFT purchases, pay-to-upgrade, payout screens and
-  settlement endpoints from the player flow. Renaming alone is not a release
-  compliance check. This PR does not package or publish a Steam build.
+- Integrated on top of Ground Conquest and Space Fleet (#850/#851). With
+  `BURN_UNIVERSE_PILOT=1`, the home flight map offers Solara and Suiren as
+  distinct bodies. Approach their proximity prompt, then use the existing
+  atmospheric glide to enter the shared ground renderer. Open **Universe →
+  Launch to orbit** on arrival to climb back out by the matching planet.
+  These two bodies are temporarily in X System; dedicated star systems and
+  planetary persistence are not part of this pilot. Existing system IDs, orbit
+  coordinates, combat, docking and room keys are unchanged.
+- Ethereum and Base currently use direct links and the selector only. A cold
+  direct link does not initialize the flight renderer or automatically turn on
+  orbital navigation. No separate copies of the multiplayer games are created.
+- The landing bridge is presentation only. It grants no wallet, role, payment,
+  item or progression authority. Existing gameplay returns still use their
+  current routes. Verify cross-city parties and reconnects in a live multiplayer
+  staging session before a public launch.
+- [Steam release boundary](./steam-release-boundary.md): one source tree; distinct
+  distributable output. The Dawnmere standalone scan is part of this PR's CI.
+  There is no Space Steam build or new payment subsystem in this PR.
 - Avalanche and BNB have catalog entries only. Validate the initial staging
   surfaces before expanding further. Do not provision additional Fly
   machines or introduce new financial features as part of this work.

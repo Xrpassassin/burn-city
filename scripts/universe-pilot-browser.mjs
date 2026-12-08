@@ -19,6 +19,7 @@ try {
   await context.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.origin!==new URL(base).origin)return r.abort();
+   if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui']}});
    if(u.pathname==='/api/universe/market')return r.fulfill({json:fixture(u.searchParams.get('city'))});
    return r.continue();
   });
@@ -74,6 +75,27 @@ try {
   // The exact pilot-owned group/collider lease is checked above; GPU baseline
   // is reported for regression inspection, not misreported as a byte measure.
   console.log(JSON.stringify({viewport,before,loaded,after}));
+  if(!mobile){
+   await page.goto(base+common+'&spacetest=1&spacegame=0&gof=0&spacemmo=0&skybox=0',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready,{},{timeout:120000});
+   assert.ok(await page.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
+   await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});
+   await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:40000});
+   for (const [id, name] of [['solana','Solara'],['sui','Suiren']]){
+    assert.ok(await page.evaluate(id=>window.__citySpace.roam.tp('civilization:'+id),id));
+    const landing=page.getByRole('button',{name:new RegExp('Land on '+name)});
+    await landing.click({timeout:15000});
+    await page.waitForFunction(id=>window.__universePreview?.state?.id===id&&window.__burnMode()==='explore',id,{timeout:45000});
+    await page.getByRole('button',{name:'Universe',exact:true}).click();
+    await panel.getByRole('button',{name:'Launch to orbit',exact:true}).click();
+    await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});
+    await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:40000});
+    assert.equal(await page.evaluate(()=>window.__universePreview.state),null);
+    const p=await page.evaluate(()=>window.__citySpace.roam.state().local);
+    assert.ok(id==='solana'?p.x < -4000:p.x>4000);
+   }
+   console.log('Solara and Suiren: landed, walked, departed into the matching orbit; one city scene.');
+  }
   if(mobile){
    const ready=(id)=>page.waitForFunction(id=>window.__ready&&window.__universePreview?.state?.id===id&&window.__burnMode()==='explore',id,{timeout:120000});
    await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});

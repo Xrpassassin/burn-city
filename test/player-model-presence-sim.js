@@ -26,7 +26,7 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   ok(pm(snap, ids[1]) === 'h', 'Guest Hover Mage request resolves to the basic human');
   ok(pm(snap, ids[2]) === 'h', 'Missing model resolves to the basic human');
   ok(pm(snap, ids[3]) === 'h', 'Invalid model resolves to the basic human');
-  ok(snap.p.every(p => p.length === 15 && p[13] === 'skiff'), 'snapshot rows keep the boat class at 13 (pm appended at 14)');
+  ok(snap.p.every(p => p.length === 16 && p[13] === 'skiff' && p[15] === 0), 'snapshot rows keep the boat class at 13 (pm at 14, ship state at 15 = 0 on foot)');
   // switching in Settings mid-session rides the next position update
   conns[0].msgs.length = 0; sendP(conns[0], 'm');
   snap = await until(() => { const s = snapOf(conns[0]); return s && pm(s, ids[0]) === 'h' ? s : null; });

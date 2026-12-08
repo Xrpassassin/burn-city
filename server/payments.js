@@ -28,11 +28,15 @@ async function startSignIn() {
   const p = await sdk().payload.create({ txjson: { TransactionType: 'SignIn' }, custom_meta: { identifier: sid, instruction: 'Sign in to Burn City Arena' } });
   sessions.get(sid).uuid = p.uuid; return { sid, xaman: { uuid: p.uuid, qr: p.refs.qr_png, deeplink: p.next.always } };
 }
-async function finishSignIn(sid) {
+// opts.session (the /api/signin/finish route): mint a device session (auth-sessions.js) and a token that carries it.
+// Without it (estate-wallet's owner-control check) only { ok, account } is returned: no session, no token.
+async function finishSignIn(sid, opts = {}) {
   const s = sessions.get(sid); if (!s || s.kind !== 'signin' || !s.uuid) return { ok: false, reason: 'unknown_session' };
   const p = await sdk().payload.get(s.uuid);
   if (!p?.meta?.signed || !p.response?.account) return { ok: false, reason: 'not_signed' };
-  sessions.delete(sid); try { require('./estate-access').markRegistered(p.response.account); } catch (e) { console.error('wallet registry', e.message); return { ok: false, reason: 'registration_unavailable' }; } return { ok: true, account: p.response.account, token: sign({ acct: p.response.account, exp: Date.now() + C.LOGIN_TTL_MS }) };
+  sessions.delete(sid); try { require('./estate-access').markRegistered(p.response.account); } catch (e) { console.error('wallet registry', e.message); return { ok: false, reason: 'registration_unavailable' }; } if (!opts.session) return { ok: true, account: p.response.account };
+  const ses = require('./auth-sessions').create(p.response.account, { ua: opts.ua });
+  return { ok: true, account: p.response.account, token: sign({ acct: p.response.account, exp: ses.exp, sid: ses.sid, tr: 0 }), trusted: false, askTrust: true };
 }
 // ---- purchases ----
 function newPurchase(account, itemId) {
@@ -137,6 +141,10 @@ function checkToken(t) {
   if (!t || typeof t !== 'string') return null; const [b, m] = t.split('.');
   const mm = crypto.createHmac('sha256', C.TOKEN_SECRET).update(b || '').digest('base64url');
   if (!m || m.length !== mm.length || !crypto.timingSafeEqual(Buffer.from(m), Buffer.from(mm))) return null;
-  try { const o = JSON.parse(Buffer.from(b, 'base64url')); return o.exp > Date.now() ? o : null; } catch { return null; }
+  let o; try { o = JSON.parse(Buffer.from(b, 'base64url')); } catch { return null; }
+  if (!o || typeof o.acct !== 'string' || !(o.exp > Date.now())) return null;
+  // device session (auth-sessions.js): revoked / idle / past max lifetime = rejected; no sid = a pre-session token
+  if (o.sid != null) return require('./auth-sessions').check(o.sid, o.acct) ? o : null;
+  return require('./auth-sessions').legacyAllowed() ? o : null;
 }
 module.exports = { sdk, sweepBuys, sessions, sdb, startSignIn, finishSignIn, newPurchase, txJsonFor, createXamanPayload, verify, owned, hasItem, checkToken, sign, ledger };

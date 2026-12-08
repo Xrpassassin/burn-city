@@ -12,6 +12,9 @@ import { SYSTEMS } from './gof-core.mjs';
 import { warFetch, gofView, why } from './gof-net.mjs';
 import { formatRange, spaceState } from '../js/space-roam-core.mjs';
 
+// ?pvp=0 (server SPACE_PVP=0): no PvP shots (war map, ranks, leaders stay). The server also refuses shots from/into the
+// 700 m docking bubbles (ISS, Burn Station) and for 10 s after leaving one or entering a flight zone (space-war-pvp.js).
+const PVP_ON = new URLSearchParams(location.search).get('pvp') !== '0';
 const POLL_MS = 20000, SHOT_MS = 850, CONE = Math.cos(20 * Math.PI / 180), RANGE = 880;
 const css = `#bcWarBadge{position:fixed;left:max(10px,env(safe-area-inset-left));top:0;transform:translateY(var(--wy,60vh));z-index:45;pointer-events:none;
 font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px solid #ff9a4a66;border-radius:8px;padding:4px 7px;max-width:min(46vw,190px);text-shadow:0 1px 2px #000}
@@ -20,6 +23,7 @@ font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px sol
 #bcWarBadge span.hot{color:#ff9a7a}#bcWarBadge[hidden]{display:none}
 body:not(.bc-space) #bcWarBadge,body.bc-bst #bcWarBadge,body.bc-iss #bcWarBadge{display:none}`;
 
+const CONQUEST_OFF = new URLSearchParams(location.search).get('conquest') === '0';   // ?conquest=0 hides the ground-battle prompt
 export function createFactionWar({ city, war, system, setFlight, say, op }) {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
   const badge = document.createElement('div'); badge.id = 'bcWarBadge'; badge.hidden = true; badge.setAttribute('data-gm-avoid', ''); badge.setAttribute('aria-live', 'polite');
@@ -46,7 +50,7 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
     badge.hidden = false; badge.style.setProperty('--fc', F ? WR.POWERS[F].css : '#ffd79a');
     const top = badge.firstChild, sub = badge.lastChild;
     const t1 = F && me?.rank ? `◆ ${WR.POWERS[F].tag} · ${me.rank.name}` : 'No faction · war map on 📟';
-    const t2 = sec ? (sec.home ? `${sec.name} · safe zone` : `${sec.name} · ${WR.POWERS[sv?.own]?.short || '?'}${sv?.hot ? ' · ⚔ PvP' : ' hold'}`) : (SYSTEMS[system()]?.short || '') + ' · open space';
+    const t2 = sec ? (sec.home ? `${sec.name} · safe zone` : `${sec.name} · ${WR.POWERS[sv?.own]?.short || '?'}${sv?.hot ? (PVP_ON ? ' · ⚔ PvP' : ' · contested') : ' hold'}`) : (SYSTEMS[system()]?.short || '') + ' · open space';
     if (top.textContent !== t1) top.textContent = t1;
     if (sub.textContent !== t2) { sub.textContent = t2; sub.className = sv?.hot ? 'hot' : ''; }
     if ((placeT -= 1) <= 0) { placeT = 20; place(); }
@@ -70,12 +74,28 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
     return leaders(serverSec()).map(p => { const L = WR.LEADERS.find(x => x.id === p.id); return { id: 'war:' + L.id, name: `★ ${L.call} (${WR.POWERS[L.power].short})`, p, c: WR.POWERS[L.power].css }; });
   }
   function prompt(f) {
-    const F = myFaction(); if (!F || !view?.on || view.me?.wing) return null;
-    for (const p of leaders(serverSec())) { const L = WR.LEADERS.find(x => x.id === p.id); if (L.power !== F) continue; const d = Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z);
+    const F = myFaction(); if (!view?.on) return null;
+    if (F && !view.me?.wing) for (const p of leaders(serverSec())) { const L = WR.LEADERS.find(x => x.id === p.id); if (L.power !== F) continue; const d = Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z);
       if (d < 1200) return { id: 'war-wing:' + L.id, action: 'gof-war-wing', leader: L.id, label: `Fly with ${L.call}'s wing`, sub: formatRange(d) }; }
-    return null;
+    return ground(f, F);
   }
+  // ---- Ground Conquest entry (client/conquest/): inside a contested, non-home sector, drop to the surface and fight for it.
+  // Members fight a war battle for their faction (server token, moves the sector); others get a practice battle (renown only).
+  function ground(f, F) {
+    if (CONQUEST_OFF) return null;
+    const sec = WR.sectorAt(system(), f), sv = sec && shares(sec.id); if (!sec || sec.home || !sv?.hot) return null;
+    return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: F ? `Ground assault: ${sec.name}` : `Ground battle (practice): ${sec.name}`, sub: F ? 'Conquest · moves the war map' : 'Join a faction to fight for real' };
+  }
+  async function groundGo(p) {
+    const F = myFaction(), sv = shares(p.sector);
+    if (!F) { const foe = sv?.own && !WR.POWERS[sv.own].joinable ? sv.own : 'vorr'; go({ sector: p.sector, me: 'league', foe }); return; }
+    const r = await op({ op: 'war-battle-start', sector: p.sector });
+    if (!r.ok) { tell(why(r.reason)); return; }
+    const b = r.battle; go({ sector: b.sector, me: b.me, foe: b.foe, token: b.token, defend: b.defend ? 1 : 0, bonus: b.bonus | 0 });
+  }
+  function go(q) { tell('⬇ Dropping to the surface…'); const u = new URL('../conquest/', location.href); for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v)); setTimeout(() => location.assign(u.href), 400); }
   async function act(p, f) {
+    if (p.action === 'gof-war-ground') { await groundGo(p); return true; }
     if (p.action !== 'gof-war-wing') return false;
     const r = await op({ op: 'war-wing', leader: p.leader, x: f.x, y: f.y, z: f.z });
     if (r.war) { view = { ...r.war, serverTimeAt: performance.now() }; }
@@ -84,7 +104,7 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
   }
   // ---- PvP: pick the enemy pilot in the nose cone, one burst per SHOT_MS while firing; the server decides
   function pvp(f) {
-    const m = mmo(); if (!m?.send || !view?.on) return;
+    const m = mmo(); if (!PVP_ON || !m?.send || !view?.on) return;
     if (!pvpOff && m.onEvent) pvpOff = m.onEvent(onEvent);
     if (performance.now() - lastShot < SHOT_MS || performance.now() < fireCheckAt) return; fireCheckAt = performance.now() + 150;   // war.stats() is not free: poll it at ~7 Hz
     const F = myFaction(); if (!F || !war?.stats || !(war.stats().firing)) return;

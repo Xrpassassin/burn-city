@@ -95,7 +95,7 @@ export function boundsPull(p, b = BOUNDS) {
   return r <= b.soft ? 0 : clamp((r - b.soft) / (b.hard - b.soft), 0, 1);
 }
 
-export function advanceSpaceFlight(f, delta, controls = {}, t = 0) {
+export function advanceSpaceFlight(f, delta, controls = {}, t = 0, bodies = BODIES) {
   if (!Number.isFinite(delta) || delta <= 0) return f;
   const dt = Math.min(delta, .05);
   const turn = clamp(controls.x || 0, -1, 1), tilt = clamp(controls.y || 0, -1, 1);
@@ -118,7 +118,7 @@ export function advanceSpaceFlight(f, delta, controls = {}, t = 0) {
   if (r > BOUNDS.hard) { const s = BOUNDS.hard / r; x = BOUNDS.x + (x - BOUNDS.x) * s; y = BOUNDS.y + (y - BOUNDS.y) * s; z = BOUNDS.z + (z - BOUNDS.z) * s; }
   // never fly into a planet: slide along it at radius + margin, nose lifted away from the surface
   let bumped = false;
-  for (const b of BODIES) {
+  for (const b of bodies) {
     if (!b.margin) continue;
     const dx = x - b.x, dy = y - b.y, dz = z - b.z, d = Math.hypot(dx, dy, dz), min = b.radius + b.margin;
     if (d >= min) continue;

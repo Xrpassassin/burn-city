@@ -7,3 +7,8 @@ Do not edit these files; upgrade by replacing them with a newer upstream release
 Used by client/js/wilds-yuka-ai.mjs (wander steering only; loaded only with the Wilds forest module).
 
 City AION also imports PriorityQueue via client/js/npc-navigation.mjs for budgeted A* searches. Upstream build and license are unchanged.
+
+goals.mjs (Dec 8, 2026): excerpt of build/yuka.module.js 0.7.8 (Goal, CompositeGoal, GoalEvaluator, Think; JSON
+(de)serialisation and the Logger call dropped, logic unchanged), MIT header kept. Used by client/conquest/commander.mjs
+(Ground Conquest commander AI) so phones don't download the whole library. client/conquest/commander.test.mjs checks the
+excerpt against the full build.

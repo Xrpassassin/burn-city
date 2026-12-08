@@ -146,7 +146,7 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
   }
   async function act(p, f) {
     if (p.action?.startsWith('gof-races-')) { races?.act(p, f); return; }
-    if (p.action === 'gof-war-wing') { fwar?.act(p, f); return; }
+    if (p.action === 'gof-war-wing' || p.action === 'gof-war-ground') { fwar?.act(p, f); return; }
     if (p.action === 'gof-jump') {
       roam.flash(420); const r = await op({ op: 'jump', to: p.to });
       if (r.ok && r.arrival) { applySystem(r.view.system); setFlight(spaceState(r.arrival, r.arrival.yaw, 0, 120)); say('Jumped to ' + SYSTEMS[r.view.system].name, 'gof-jump'); }

@@ -6,7 +6,7 @@ import { layoutUniverse } from './universe-layout.mjs';
 const ORIGIN=Object.freeze({x:-610,z:525});
 const usd=n=>n==null?'Not available':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:3}).format(n);
 const valid=(s,id)=>s?.chain===id && !!s.native?.id && Array.isArray(s.projects) && Array.isArray(s.pools) && s.projects.length<=50 && s.pools.length<=100;
-export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch}) {
+export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false}) {
  let active=null, request=null, panel=null, back=null;
  const HOME='xrpl', foot={x:ORIGIN.x,z:ORIGIN.z+65}, destinations=previewCivilizations(includeWaveTwo);
  const button=(text,cb,parent)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=cb;parent.append(b);return b};
@@ -129,7 +129,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    #universe-toggle{position:fixed;right:12px;bottom:max(42px,calc(env(safe-area-inset-bottom) + 18px));z-index:50}
    #universe-preview input{box-sizing:border-box;width:100%;background:#101625;color:#f5f6ff;padding:7px}
    #universe-preview select{width:100%;max-height:200px;margin-top:6px;background:#101625;color:#f5f6ff;padding:7px;font:inherit}
-   #universe-preview[hidden]{display:none}`;
+   #universe-preview[hidden],.bc-space #universe-preview,.bc-space #universe-toggle{display:none}`;
   document.head.append(style);
   panel=document.createElement('section');panel.id='universe-preview';panel.setAttribute('aria-label','BURN Universe pilot');
   panel.hidden=true;document.body.append(panel);
@@ -170,6 +170,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   },panel);
   if(active){
    button('Walk the district',()=>{if(!blocked())focus(foot,'walk');},panel);
+   if(canDepart(active.config.id))button('Launch to orbit',()=>{if(!blocked())depart(active.config.id);},panel);
    button('Refresh data',()=>void land(active.config.id,{move:false,refresh:true}),panel);
    const select=document.createElement('select');select.setAttribute('aria-label','Inspect project');
    const prompt=new Option('Inspect a landmark…','');prompt.disabled=true;prompt.selected=true;select.add(prompt);
@@ -177,7 +178,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    select.onchange=()=>showTower(active.layout.towers.find(t=>t.id===select.value));panel.append(select);
   }
   const detail=document.createElement('div');detail.dataset.universeDetail='';panel.append(detail);
-  line('Same game menu and account. Preview access only; orbital routes and new-chain payments are off.',panel);
+  line('Same game menu and account. No new-chain payments.',panel);
   panel.hidden=false;
  }
  async function land(id,{move=true,refresh=false,arriveOnFoot=false}={}){
@@ -220,5 +221,5 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
  }
  render(notice||'Choose a civilization to preview its surface.');
  panel.hidden=!notice;
- return Object.freeze({land,tap,tick,close(){request?.abort();request=null;dispose();panel.hidden=true;},get state(){return active?{id:active.config.id,projects:active.layout.towers.length-1,rails:active.layout.rails.length,geometries:active.geometries.length}:null;}});
+ return Object.freeze({land,tap,tick,close(){request?.abort();request=null;dispose();back=null;panel.hidden=true;},get state(){return active?{id:active.config.id,projects:active.layout.towers.length-1,rails:active.layout.rails.length,geometries:active.geometries.length}:null;}});
 }

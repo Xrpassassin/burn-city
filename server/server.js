@@ -53,6 +53,7 @@ setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
 const RoostFeed = require('./roost-feed');
+const ProgressSync = require('./progress-sync');   // wallet cloud saves + device sessions (auth-sessions.js)
 const roostFlock=require('./chicken-arena-checkout-http').createRoostFlockHttp({config:C,pay:Pay});
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
@@ -182,6 +183,9 @@ const server = http.createServer(async (req, res) => {
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
     if (walletCity(req, res, url, json)) return;
+    if (url.pathname === '/api/universe/routes' && req.method === 'GET') {
+      return json(res, 200, {landingCities:universePilot ? ['solana','sui'] : []});
+    }
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
       if (!universePilot) return json(res, 404, {error:'pilot_disabled'});
       if (gate('universe:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
@@ -216,6 +220,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if (url.pathname === '/api/progress' || url.pathname.startsWith('/api/sessions')) { if (await ProgressSync.handle(req, res, url, { json, checkToken: Pay.checkToken, sign: Pay.sign })) return; }   // wallet cloud saves + device sessions
     if(url.pathname==='/api/npcs/chat'||url.pathname==='/api/npcs/chat/status'){
       const chat=await npcChatRuntime;
       if(!chat)return json(res,503,{error:'npc_chat_unavailable'});
@@ -254,6 +259,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/nftimg/')) { if (Nft.image(req, res, url.pathname)) return; }
     if (Launchpad.handle(req, res, url, { json })) return;   // /api/launchpad: cached xrpl.fun list (one upstream read per 10 min whatever the traffic)
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
+    if (url.pathname === '/api/space/conquest/rooms') { const r = process.env.SPACE_CONQUEST === '0' ? null : require('./space-war-pvp').rooms(SpaceMmo.stats(), url.searchParams.get('sector')); return json(res, r ? 200 : 404, r ? { ok: true, rooms: r } : { ok: false }); }
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
     if (url.pathname.startsWith('/api/space/gof')) { const g = await spaceGofRuntime; if (!g) return json(res, 503, { ok: false, error: 'space_gof_unavailable' }); if (await g.handle(req, res, url, { json, body, who, ip })) return; }
@@ -634,7 +640,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/hunt' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (gate('hunt:' + u.acct, 12, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); return json(res, 200, Retain.hunt(u.acct, String(b.week || ''), +b.coin, +b.secs)); }
     if (url.pathname === '/api/leaderboard') return json(res, 200, { week: LB.week(), top: LB.top().map(({ flags, ...e }) => e) });
     if (url.pathname === '/api/signin' && req.method === 'POST') { if (!C.XUMM_KEY) return json(res, 200, { xaman: null, error: 'signin_coming_soon' }); return json(res, 200, await Pay.startSignIn()); }
-    if (url.pathname === '/api/signin/finish' && req.method === 'POST') return json(res, 200, await Pay.finishSignIn((await body()).sid));
+    if (url.pathname === '/api/signin/finish' && req.method === 'POST') return json(res, 200, await Pay.finishSignIn((await body()).sid, { session: true, ua: req.headers['user-agent'] }));
     if ((url.pathname === '/api/buy' || url.pathname === '/api/wardrobe/buy') && req.method === 'POST') {
       if (!C.XUMM_KEY || !C.TREASURY) return json(res, 200, { error: 'shop_coming_soon' });
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
@@ -879,7 +885,7 @@ AegisClips.start({ online: () => City.count() });
 Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_API is set   // no-op unless AEGIS_CLIPS=1
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); try { require('./auth-sessions').close(); } catch {} process.exit(0); });
 Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);

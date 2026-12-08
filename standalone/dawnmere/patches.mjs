@@ -68,6 +68,9 @@ export const PATCHES = [
 
 // The live multiplayer presence module talks to the Burn City server; the standalone ships this offline stand-in instead.
 export const REPLACE_FILES = {
+  'undercroft/cloud-save.mjs': `// Offline stand-in: the standalone build keeps its saves in its own save slots only.
+export function attachCloud() { return null; }
+`,
   'undercroft/ithren-net.js': `// Offline stand-in for the live game's presence module: the standalone build is single-player and never opens a socket.
 export const IthrenNet = { peers: new Map(), connect() {}, disconnect() {}, state() { return { offline: true }; } };
 `,

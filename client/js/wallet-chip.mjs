@@ -104,6 +104,8 @@ export function installWalletChip(win = globalThis.window) {
   });
   outBtn.addEventListener('click', e => {
     e.stopPropagation();
+    // end this device's session on the server too, so a copy of this browser's token stops working (auth-sessions.js)
+    try { const t = storage?.getItem('bcToken'); if (t) win.fetch?.('/api/sessions/revoke', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t }, body: '{"id":"this"}' }).catch(() => {}); } catch {}
     try { storage?.removeItem('bcToken'); storage?.removeItem('bcAcct'); } catch {}
     closeMenu(); render(); chip.focus({ preventScroll: true });
     win.dispatchEvent(new Event('bc:wallet-changed'));

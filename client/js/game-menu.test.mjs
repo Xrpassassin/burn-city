@@ -5,7 +5,7 @@ const read = p => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 globalThis.location = { search: '' };   // the module only boots when a document exists
 const M = await import('./game-menu.mjs');
 const html = read('../index.html'), src = read('./game-menu.mjs');
-const sources = html + read('./fx2.js') + read('./aegis.js') + read('./app.js') + read('./extras.js') + read('./retain.js') + read('./wallet-chip.mjs') + read('./movement-games-menu.js');
+const sources = html + read('./fx2.js') + read('./aegis.js') + read('./app.js') + read('./extras.js') + read('./retain.js') + read('./wallet-chip.mjs') + read('./movement-games-menu.js') + read('./account-devices.mjs');
 
 // every setting the menu adopts or proxies still exists, with the same id
 for (const s of M.SPEC) {

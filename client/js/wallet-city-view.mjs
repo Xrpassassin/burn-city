@@ -1,3 +1,4 @@
+import {overlayPins,PINS_MAX_BYTES} from './wallet-city-pins.mjs';
 import {setWalletHologramScope,openMarketHologram} from './market-hologram.mjs';
 // More → Wallet City: BURN City's own world with a private, client-local wallet layer.
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
@@ -51,6 +52,7 @@ const amount=r=>r.raw?(Number(r.raw).toLocaleString('en-US',{maximumFractionDigi
 const blocked=()=>!!(window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||window.__wildsTravelLocked?.());
 
 export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loadPoolHolders,loadTop,loadEcoRanks}={}){
+  const baseReport=report;
   const city=window.__city;
   if(!city?.S||!city?.R||blocked())throw Error('BURN City is busy');
   const style=el('style',css);document.head.append(style);
@@ -105,6 +107,24 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
   hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',()=>{if(eco)rebuild();showTrailDirectory();}));
+  const pinStatus=el('span','','muted');pinStatus.setAttribute('role','status');
+  const importFile=el('input');importFile.type='file';importFile.accept='.json,application/json';importFile.hidden=true;hud.append(importFile);
+  hud.append(btn('Import wallet pins',()=>importFile.click()),pinStatus);
+  importFile.addEventListener('change',async()=>{
+    const file=importFile.files?.[0];importFile.value='';if(!file)return;
+    try {
+      if(file.size>PINS_MAX_BYTES)throw Error('Pin file too large');
+      const parsed=JSON.parse(await file.text());
+      if(closed||isCurrent?.()===false)return;
+      const result=overlayPins(baseReport,parsed);
+      report=result.report;
+      pinStatus.textContent=result.pinned+' positions · '+result.links+' district links · ledger '+parsed.ledger;
+      allMode=false;allSnapshot=null;allToggle.setAttribute('aria-pressed','false');
+      selected=null;selectedHolder=null;featured=[];perspective='links';activeTrail=null;
+      market=result.markets[0]||ALL;pick.value=market;
+      rebuild();showDirectory();
+    }catch{if(!closed)pinStatus.textContent='Could not read these wallet pins.';}
+  });
   if(loadTop)hud.append(btn('Top 50',showTop));
   if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}));
   hud.append(btn('Chart',openMarketHologram),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
@@ -309,7 +329,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
     for(const t of salesFor(key))nodes.push(trailButton(t));
     for(const [m,a] of Object.entries(w.assets)){
-      const bits=[];if(a.balance)bits.push(a.balance+' '+m+' held');if(Number(a.turnover)>0)bits.push(a.turnover+' XRP observed AMM turnover');if(a.lpEvents)bits.push(a.lpEvents+' LP events');if(a.net!=null)bits.push(a.net.toLocaleString('en-US',{maximumFractionDigits:6})+' XRP net swaps (not profit)');
+      const bits=[];if(a.balance)bits.push(a.balance+' '+m+' held'+(a.pinLedger?' at ledger '+a.pinLedger:''));if(Number(a.turnover)>0)bits.push(a.turnover+' XRP observed AMM turnover');if(a.lpEvents)bits.push(a.lpEvents+' LP events');if(a.net!=null)bits.push(a.net.toLocaleString('en-US',{maximumFractionDigits:6})+' XRP net swaps (not profit)');
       nodes.push(el('p',m+': '+(bits.join(' · ')||'tracked')+' · '+marketFreshness(report,m).label,'muted'));
     }
     const position=graph.routes.find(r=>r.kind==='lpHolding'&&r.from===key);

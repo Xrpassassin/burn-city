@@ -246,6 +246,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/nftimg/')) { if (Nft.image(req, res, url.pathname)) return; }
     if (Launchpad.handle(req, res, url, { json })) return;   // /api/launchpad: cached xrpl.fun list (one upstream read per 10 min whatever the traffic)
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
+    if (url.pathname === '/api/space/conquest/rooms') { const r = process.env.SPACE_CONQUEST === '0' ? null : require('./space-war-pvp').rooms(SpaceMmo.stats(), url.searchParams.get('sector')); return json(res, r ? 200 : 404, r ? { ok: true, rooms: r } : { ok: false }); }
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
     if (url.pathname.startsWith('/api/space/gof')) { const g = await spaceGofRuntime; if (!g) return json(res, 503, { ok: false, error: 'space_gof_unavailable' }); if (await g.handle(req, res, url, { json, body, who, ip })) return; }

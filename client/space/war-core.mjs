@@ -46,7 +46,14 @@ export const NEAR = Object.freeze(Object.fromEntries(SECTORS.map(s => [s.id, Obj
 
 export const WAR = Object.freeze({ tickS: 1800, maxCatchup: 96, flipMargin: 4, contested: 20, surgeEvery: 8, surge: 4, logMax: 12,
   switchMs: 24 * 3600e3, dayXp: 1200, dayInf: 150, pvpDay: 15, pvpSameMs: 10 * 60e3, wingMs: 15 * 60e3, wingKm: 1.6,
-  battleDay: 6, battleMinS: 60, battleMaxS: 1800 });
+  battleDay: 6, battleMinS: 60, battleMaxS: 1800, practiceDay: 12 });
+// Ground Conquest renown (class unlocks; in-game only, never currency): per battle from the server-clamped report
+export const RENOWN = Object.freeze({ kill: 2, capture: 10, win: 25, loss: 5, perBattle: 120, day: 400, max: 1e6, killEveryS: 5, capEveryS: 20 });
+// renown for one reported battle: kills/captures clamped by the battle's real length (server clock)
+export function renownFor(secs, rep) {
+  const k = Math.max(0, Math.min(Math.floor(secs / RENOWN.killEveryS), Math.round(+rep?.kills || 0))), c = Math.max(0, Math.min(Math.floor(secs / RENOWN.capEveryS) + 1, Math.round(+rep?.caps || 0)));
+  return { kills: k, caps: c, rn: Math.min(RENOWN.perBattle, k * RENOWN.kill + c * RENOWN.capture + (rep?.won === true ? RENOWN.win : RENOWN.loss)) };
+}
 export const XP = Object.freeze({ kill: 8, mission: 25, raid: 20, pvp: 30, battle: 60, battleLoss: 20 });
 export const INF = Object.freeze({ kill: 1, mission: 4, raid: 5, pvp: 3, battle: 12, battleLoss: 0 });
 export const RANKS = Object.freeze([[0, 'Recruit'], [150, 'Trooper'], [400, 'Sergeant'], [900, 'Squad Leader'], [1800, 'Lieutenant'], [3500, 'Commander']]);
@@ -161,12 +168,12 @@ export function cleanPlayer(raw) {
   const r = raw && typeof raw === 'object' ? raw : {}, int = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+v || 0)));
   const xp = {}; for (const p of POWER_IDS) if (POWERS[p].joinable && r.xp?.[p] > 0) xp[p] = int(r.xp[p], 0, 1e7);
   const vic = {}; for (const [k, v] of Object.entries(r.vic || {}).slice(-8)) if (/^[a-z0-9]{1,40}$/i.test(k)) vic[k] = int(v, 0, 9e15);
-  return { xp, d: int(r.d, 0, 1e7), dx: int(r.dx, 0, 1e6), di: int(r.di, 0, 1e6), pk: int(r.pk, 0, 1e4), bd: int(r.bd, 0, 1e4),
+  return { xp, d: int(r.d, 0, 1e7), dx: int(r.dx, 0, 1e6), di: int(r.di, 0, 1e6), pk: int(r.pk, 0, 1e4), bd: int(r.bd, 0, 1e4), pd: int(r.pd, 0, 1e4), rn: int(r.rn, 0, RENOWN.max), rd: int(r.rd, 0, 1e5),
     sw: r.sw && POWERS[r.sw.f]?.joinable ? { f: r.sw.f, at: int(r.sw.at, 0, 9e15) } : null,
     wing: r.wing && LEADERS.some(L => L.id === r.wing.id) ? { id: r.wing.id, until: int(r.wing.until, 0, 9e15) } : null,
-    bt: r.bt && typeof r.bt.id === 'string' && SECTOR[r.bt.s] ? { id: r.bt.id.slice(0, 24), s: r.bt.s, me: r.bt.me, foe: r.bt.foe, at: int(r.bt.at, 0, 9e15) } : null, vic };
+    bt: r.bt && typeof r.bt.id === 'string' && SECTOR[r.bt.s] ? { id: r.bt.id.slice(0, 24), s: r.bt.s, me: r.bt.me, foe: r.bt.foe, at: int(r.bt.at, 0, 9e15), ...(r.bt.p ? { p: 1 } : {}) } : null, vic };
 }
-export function rollDay(rec, ms) { const d = dayKey(ms); if (rec.d !== d) { rec.d = d; rec.dx = 0; rec.di = 0; rec.pk = 0; rec.bd = 0; } return rec; }
+export function rollDay(rec, ms) { const d = dayKey(ms); if (rec.d !== d) { rec.d = d; rec.dx = 0; rec.di = 0; rec.pk = 0; rec.bd = 0; rec.pd = 0; rec.rd = 0; } return rec; }
 export function wingOn(rec, faction, ms) { const L = rec.wing && LEADERS.find(x => x.id === rec.wing.id); return !!(L && L.power === faction && rec.wing.until > ms); }
 // grant war XP + influence for one action, inside the daily caps; returns { rec, xp, inf }
 export function award(rec0, faction, kind, ms) {
@@ -181,7 +188,7 @@ export function award(rec0, faction, kind, ms) {
 export function switchBlocked(rec, f, ms) { const sw = rec?.sw; return sw && sw.f !== f && ms - sw.at < WAR.switchMs ? sw.at + WAR.switchMs : 0; }
 export function playerView(rec0, faction, ms) {
   const rec = rollDay(cleanPlayer(rec0), ms), rk = rankFor(rec.xp[faction] || 0);
-  return { faction: faction || null, xp: rec.xp, rank: faction ? { ...rk, perkText: perkText(rk) } : null, today: { xp: rec.dx, inf: rec.di, pvp: rec.pk, battles: rec.bd },
+  return { faction: faction || null, xp: rec.xp, rank: faction ? { ...rk, perkText: perkText(rk) } : null, today: { xp: rec.dx, inf: rec.di, pvp: rec.pk, battles: rec.bd, practice: rec.pd, renown: rec.rd }, renown: rec.rn,
     switchAt: rec.sw ? rec.sw.at + WAR.switchMs : 0, last: rec.sw?.f || null, wing: rec.wing && rec.wing.until > ms ? rec.wing : null, battle: rec.bt };
 }
 // home-station sector for a joinable faction (used for PvP knock-outs and conquest returns)

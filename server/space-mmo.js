@@ -90,4 +90,6 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
   return p;
 }
 function stats() { const out = {}; for (const [z, list] of shards) out[z] = list.map(s => s.players.size); return out; }
+// Ground Conquest co-op rooms (zone 'gc:<sector>:<faction>', see space-war-pvp.js) ride the same shards and snapshots
+for (const z of require('./space-war-pvp').CONQUEST_ZONES) ZONES.add(z);
 module.exports = { attach, stats, CAP, SNAP_HZ, EMPTY_GRACE_MS, _tick: tick };

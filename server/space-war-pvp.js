@@ -11,6 +11,11 @@ const HIT_MS = 800, RANGE = 900, CONE = Math.cos(24 * Math.PI / 180), HP = 100, 
   PROTECT_MS = 20000, FRESH_MS = 2000;
 const DMG = { cb1: 12, talon: 14, raptor: 13, prospector: 10, warden: 17, mender: 8, vanguard: 11 };
 const SYS = { 'sys:burn': 'burn', 'sys:ashfall': 'ashfall', 'sys:crimson': 'crimson' };
+// Ground Conquest co-op rooms reuse the presence shards: zone 'gc:<sector>:<faction>' (same faction, same sector battle).
+// Keep the sector list in step with client/space/war-core.mjs (space-war.test.mjs checks it).
+const WAR_SECTORS = ['burn-drift', 'burn-belt', 'burn-moon', 'ash-field', 'ash-gate', 'cri-gate', 'cri-shoals'];
+const CONQUEST_ZONES = WAR_SECTORS.flatMap(s => ['league', 'corsairs', 'covenant'].map(f => `gc:${s}:${f}`));
+const GC_MAX = 2000, GC_PER_S = 6;
 
 const dirOf = (yaw, pitch) => { const f = Math.cos(pitch); return { x: Math.sin(yaw) * f, y: Math.sin(pitch), z: -Math.cos(yaw) * f }; };
 function hpOf(q, t) {   // lazy regen: full after REGEN_DELAY + time
@@ -25,6 +30,7 @@ function create({ runtime = () => null, now = () => Date.now() } = {}) {
   // returns null when the frame isn't a pvp frame; else the outcome string (for tests)
   function message(p, raw, ident, { send, peers }) {
     const str = typeof raw === 'string' ? raw : String(raw);
+    if (str.length <= GC_MAX && str.startsWith('{"t":"gc"')) return relay(p, str, peers, send);
     if (str.length > 120 || str.indexOf('"pvp"') < 0) return null;
     let m; try { m = JSON.parse(str); } catch (_) { return null; }
     if (!m || m.t !== 'pvp') return null;
@@ -58,6 +64,25 @@ function create({ runtime = () => null, now = () => Date.now() } = {}) {
     for (const x of peers()) if (x.zone === p.zone) send(x, ev);
     return 'kill';
   }
+  // Conquest co-op relay: a frame from one battle member goes to the others in the same gc: shard, untouched except
+  // for the sender id. Size and rate capped; nothing is simulated or stored here (the battle host is a client).
+  function relay(p, str, peers, send) {
+    if (process.env.SPACE_CONQUEST === '0') return 'gc_off';
+    if (!p.zone || !p.zone.startsWith('gc:') || !p.shard) return 'gc_zone';
+    const t = now(); p.gcMsgs = (p.gcMsgs || []).filter(x => t - x < 1000); if (p.gcMsgs.length >= GC_PER_S) return 'gc_rate'; p.gcMsgs.push(t);
+    let m; try { m = JSON.parse(str); } catch (_) { return 'gc_bad'; }
+    if (!m || typeof m.d !== 'object' || m.d === null) return 'gc_bad';
+    const out = { t: 'space', e: 'gc', from: p.id, d: m.d };
+    for (const q of peers()) if (q !== p && q.zone === p.zone) send(q, out);
+    stats.relayed = (stats.relayed || 0) + 1;
+    return 'gc';
+  }
   return { message, stats, _hp: hpOf };
 }
-module.exports = { create, HIT_MS, RANGE, HP, PROTECT_MS, DMG };
+// players per joinable faction in one sector's Conquest rooms (for the faction pick), from space-mmo stats()
+function rooms(stats, sector) {
+  if (!WAR_SECTORS.includes(sector)) return null;
+  const out = {}; for (const f of ['league', 'corsairs', 'covenant']) out[f] = (stats[`gc:${sector}:${f}`] || []).reduce((a, n) => a + n, 0);
+  return out;
+}
+module.exports = { create, rooms, HIT_MS, RANGE, HP, PROTECT_MS, DMG, CONQUEST_ZONES, WAR_SECTORS };

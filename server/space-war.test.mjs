@@ -64,10 +64,11 @@ if (at.system === 'burn') {
 
 // PvP over the presence socket
 const Mmo = require('./space-mmo.js'), Pvp = require('./space-war-pvp.js');
-const pvp = Pvp.create({ runtime: () => g2.warPvp, now: () => t });
+const pvp = Pvp.create({ runtime: () => g2.warPvp, now: () => t, isSafe: (p, tt) => Pvp.inSafe(p, tt) && !p.duel });   // the duel spot may sit inside the moving ISS bubble: duelists opt out
 const fakeWs = () => { const h = {}, ws = { readyState: 1, bufferedAmount: 0, sent: [], send: m => ws.sent.push(JSON.parse(m)), on: (e, f) => { (h[e] ||= []).push(f); }, close: () => { ws.closed = true; }, emit: (e, d) => (h[e] || []).forEach(f => f(d)) }; return ws; };
 const wa = fakeWs(), wb = fakeWs(), wc = fakeWs();
 const pa = Mmo.attach(wa, new URL('http://x/?mode=space'), { ident: { guest: 'gWarPilotA01' }, pvp }), pb = Mmo.attach(wb, new URL('http://x/?mode=space'), { ident: { guest: 'gWarPilotB01' }, pvp }), pc = Mmo.attach(wc, new URL('http://x/?mode=space'), { ident: { guest: 'gNobody0001' }, pvp });
+pa.duel = pb.duel = pc.duel = true;
 // find a contested sector in the burn system for the duel
 const wv = await view('gWarPilotA01'); let hot = wv.sectors.find(s => s.hot && WR.SECTOR[s.id].system === 'burn');
 if (!hot) { // force one: push corsairs into the drift
@@ -78,6 +79,9 @@ assert.ok(hot, 'a contested burn sector exists'); const H = WR.SECTOR[hot.id].at
 // B in Burn: the GoF save says crimson, but presence position is what PvP uses (zone = sys:burn shard)
 const st = (ws, o) => { ws.emit('message', JSON.stringify({ t: 'st', zone: 'sys:burn', yaw: 0, pitch: 0, ship: 'talon', ...o })); for (const q of [pa, pb, pc]) if (q.ws === ws) q.seen = t + Pvp.HIT_MS + 1; };   // presence stamps Date.now(); the test clock is t
 st(wa, { x: H.x, y: H.y, z: H.z }); st(wb, { x: H.x, y: H.y, z: H.z - 300 }); st(wc, { x: H.x, y: H.y, z: H.z - 200 });
+// spawn protection: a pilot who just entered the flight zone can't be shot for SPAWN_MS
+assert.equal((() => { t += Pvp.HIT_MS + 1; return pvp.message(pa, JSON.stringify({ t: 'pvp', target: pb.id }), { guest: 'gWarPilotA01' }, { send: () => {}, peers: () => pa.shard.players }); })(), 'protected', 'spawn protection on entering the zone');
+t += Pvp.SPAWN_MS; st(wa, { x: H.x, y: H.y, z: H.z }); st(wb, { x: H.x, y: H.y, z: H.z - 300 }); st(wc, { x: H.x, y: H.y, z: H.z - 200 });
 const shoot = (ws, target) => { t += Pvp.HIT_MS + 1; ws.emit('message', JSON.stringify({ t: 'pvp', target })); };
 const outcome = (ws, target) => { t += Pvp.HIT_MS + 1; return pvp.message(ws === wa ? pa : ws === wb ? pb : pc, JSON.stringify({ t: 'pvp', target }), ws === wa ? { guest: 'gWarPilotA01' } : ws === wb ? { guest: 'gWarPilotB01' } : { guest: 'gNobody0001' }, { send: (p, m) => p.ws.send(JSON.stringify(m)), peers: () => pa.shard.players }); };
 const refresh = () => { st(wa, { x: H.x, y: H.y, z: H.z }); st(wb, { x: H.x, y: H.y, z: H.z - 300 }); st(wc, { x: H.x, y: H.y, z: H.z - 200 }); };
@@ -87,6 +91,15 @@ assert.equal(pvp.message(pa, JSON.stringify({ t: 'pvp', target: pb.id }), { gues
 refresh(); st(wa, { x: H.x, y: H.y, z: H.z, yaw: Math.PI }); assert.equal(outcome(wa, pb.id), 'aim', 'must face the target');
 refresh(); st(wb, { x: H.x, y: H.y, z: H.z - 1000 }); assert.equal(outcome(wa, pb.id), "range");
 refresh(); st(wb, { x: WR.SECTOR['burn-home'].at.x, y: WR.SECTOR['burn-home'].at.y, z: WR.SECTOR['burn-home'].at.z }); st(wa, { x: WR.SECTOR['burn-home'].at.x, y: WR.SECTOR['burn-home'].at.y, z: WR.SECTOR['burn-home'].at.z + 300 }); assert.equal(outcome(wa, pb.id), 'not_contested', 'home stations are safe zones');
+t += Pvp.UNDOCK_MS;   // B left the Burn Station bubble: undock protection runs out
+// docking ports are safe: the moving ISS bubble (closed form) and Burn Station; leaving one protects you for UNDOCK_MS
+{ const R = await import('../client/js/space-roam-core.mjs'), I = R.issSpacePosition(t / 1000).pos;
+  assert.equal(Pvp.inSafe({ zone: 'sys:burn', x: I.x + 300, y: I.y, z: I.z }, t), true, 'ISS docking bubble');
+  assert.equal(Pvp.inSafe({ zone: 'sys:burn', x: I.x + Pvp.SAFE_R + 50, y: I.y, z: I.z }, t), false);
+  assert.equal(Pvp.inSafe({ zone: 'sys:ashfall', x: I.x, y: I.y, z: I.z }, t), false, 'other systems have no ISS');
+  refresh(); pb.safeAt = t; assert.equal(outcome(wa, pb.id), 'protected', 'undock protection');
+  pa.duel = false; const A0 = { x: pa.x, y: pa.y, z: pa.z }; Object.assign(pa, { x: I.x, y: I.y, z: I.z + 200 }); pa.seen = t + 1; t += Pvp.HIT_MS + 1; assert.equal(pvp.message(pa, JSON.stringify({ t: 'pvp', target: pb.id }), { guest: 'gWarPilotA01' }, { send() {}, peers: () => pa.shard.players }), 'safe_zone', 'no shooting from a docking bubble'); Object.assign(pa, A0); pa.duel = true; t += Pvp.UNDOCK_MS;
+  process.env.SPACE_PVP = '0'; refresh(); assert.equal(outcome(wa, pb.id), 'off', 'SPACE_PVP=0'); delete process.env.SPACE_PVP; }
 refresh(); const me0 = (await view('gWarPilotA01')).me, xp0 = me0.xp.league || 0; let last = null;
 for (let i = 0; i < 12 && last !== 'kill'; i++) { refresh(); last = outcome(wa, pb.id); }
 assert.equal(last, 'kill'); const down = wb.sent.filter(m => m.e === 'pvpDown').at(-1); assert.ok(down.credited); assert.equal(down.sector, hot.id);

@@ -5,11 +5,11 @@ import { DEFAULT_SPACE_SETTINGS, SPACE_ACTIONS, assignSpaceKey, analogSpaceAim, 
 
 test('Space keeps the existing steering, brake, fire, boost, dock and squadron defaults',()=>{
   const s=DEFAULT_SPACE_SETTINGS;
-  assert.equal(Object.keys(s.bindings).length,16);
+  assert.equal(Object.keys(s.bindings).length,18);
   for(const [action,keys] of Object.entries({up:['KeyW','ArrowUp'],down:['KeyS','ArrowDown'],left:['KeyA','ArrowLeft'],
     right:['KeyD','ArrowRight'],rollLeft:['KeyQ'],rollRight:['KeyE'],boost:['ShiftLeft','ShiftRight'],brake:['KeyX'],
     fire:['KeyF','Space'],special:['KeyR'],target:['KeyT'],wingFollow:['Digit1'],wingAttack:['Digit2'],wingHold:['Digit3'],
-    wingFree:['Digit4'],approach:['Space']})){
+    wingFree:['Digit4'],approach:['Space'],throttleUp:['KeyC'],throttleDown:['KeyZ']})){
     assert.deepEqual(s.bindings[action],keys);
     for(const k of keys)assert.equal(matchesSpaceKey(action,k,s),true);
   }
@@ -41,4 +41,19 @@ test('invalid saved values recover safely; mouse and stick scaling does not chan
   assert.equal(prefs.sensitivity,145);assert.equal(prefs.assist,false);
   assert.deepEqual(analogSpaceAim(.8,.5,prefs),[1,-.725]);
   assert.deepEqual(analogSpaceAim(.5,.5,cleanSpaceSettings({sensitivity:0})),[.25,.25]);
+});
+
+test('Throttle up/down hold together with WASD steering and boost (no shared keys, no Ctrl)',async()=>{
+  const { FLIGHT_ACTIONS } = await import('./space-control-settings.mjs');
+  const { createHeld } = await import('./flight-input-core.mjs');
+  const s=DEFAULT_SPACE_SETTINGS;
+  for(const a of ['throttleUp','throttleDown'])assert.ok(FLIGHT_ACTIONS.includes(a),a);
+  const steer=['up','down','left','right','boost','brake','fire','rollLeft','rollRight'].flatMap(a=>s.bindings[a]);
+  for(const a of ['throttleUp','throttleDown'])for(const k of s.bindings[a]){assert.ok(!steer.includes(k),a+' '+k);assert.ok(!/Control|Meta|Alt/.test(k));}
+  const h=createHeld();for(const k of ['KeyW','KeyA','KeyC','ShiftLeft'])h.key(k,true);
+  const on=a=>s.bindings[a].some(k=>h.keyDown(k));
+  assert.ok(on('up')&&on('left')&&on('throttleUp')&&on('boost')&&!on('throttleDown'),'W+A+C+Shift all held at once');
+  h.key('KeyC',false);h.key('KeyZ',true);assert.ok(on('up')&&on('left')&&on('throttleDown')&&!on('throttleUp'),'releasing C keeps W+A, Z takes over');
+  const pilot=(await import('node:fs')).readFileSync(new URL('./city-space-pilot.mjs',import.meta.url),'utf8');
+  assert.match(pilot,/on\(s,'throttleUp'\)-on\(s,'throttleDown'\)/);assert.match(pilot,/'wheel'/);assert.match(pilot,/input:not\(\[type=range\]\)/);
 });

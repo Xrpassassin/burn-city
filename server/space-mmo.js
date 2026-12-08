@@ -83,6 +83,7 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
     if (SHIPS.has(m.ship)) p.ship = m.ship;
     if (m.n != null) p.name = cleanName(m.n);
     p.seen = t; if (t - p.tagAt > 30000) refreshTag();
+    if (pvp?.track) try { pvp.track(p); } catch (_) {}   // PvP safe bubbles / undock + spawn protection (space-war-pvp.js)
   });
   ws.on('close', () => { setZone(p, null); p.ws = null; });
   // Faction War PvP (server/space-war-pvp.js): its own listener so only {t:'pvp'} frames are parsed there

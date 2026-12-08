@@ -12,6 +12,9 @@ import { SYSTEMS } from './gof-core.mjs';
 import { warFetch, gofView, why } from './gof-net.mjs';
 import { formatRange, spaceState } from '../js/space-roam-core.mjs';
 
+// ?pvp=0 (server SPACE_PVP=0): no PvP shots (war map, ranks, leaders stay). The server also refuses shots from/into the
+// 700 m docking bubbles (ISS, Burn Station) and for 10 s after leaving one or entering a flight zone (space-war-pvp.js).
+const PVP_ON = new URLSearchParams(location.search).get('pvp') !== '0';
 const POLL_MS = 20000, SHOT_MS = 850, CONE = Math.cos(20 * Math.PI / 180), RANGE = 880;
 const css = `#bcWarBadge{position:fixed;left:max(10px,env(safe-area-inset-left));top:0;transform:translateY(var(--wy,60vh));z-index:45;pointer-events:none;
 font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px solid #ff9a4a66;border-radius:8px;padding:4px 7px;max-width:min(46vw,190px);text-shadow:0 1px 2px #000}
@@ -47,7 +50,7 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
     badge.hidden = false; badge.style.setProperty('--fc', F ? WR.POWERS[F].css : '#ffd79a');
     const top = badge.firstChild, sub = badge.lastChild;
     const t1 = F && me?.rank ? `◆ ${WR.POWERS[F].tag} · ${me.rank.name}` : 'No faction · war map on 📟';
-    const t2 = sec ? (sec.home ? `${sec.name} · safe zone` : `${sec.name} · ${WR.POWERS[sv?.own]?.short || '?'}${sv?.hot ? ' · ⚔ PvP' : ' hold'}`) : (SYSTEMS[system()]?.short || '') + ' · open space';
+    const t2 = sec ? (sec.home ? `${sec.name} · safe zone` : `${sec.name} · ${WR.POWERS[sv?.own]?.short || '?'}${sv?.hot ? (PVP_ON ? ' · ⚔ PvP' : ' · contested') : ' hold'}`) : (SYSTEMS[system()]?.short || '') + ' · open space';
     if (top.textContent !== t1) top.textContent = t1;
     if (sub.textContent !== t2) { sub.textContent = t2; sub.className = sv?.hot ? 'hot' : ''; }
     if ((placeT -= 1) <= 0) { placeT = 20; place(); }
@@ -101,7 +104,7 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
   }
   // ---- PvP: pick the enemy pilot in the nose cone, one burst per SHOT_MS while firing; the server decides
   function pvp(f) {
-    const m = mmo(); if (!m?.send || !view?.on) return;
+    const m = mmo(); if (!PVP_ON || !m?.send || !view?.on) return;
     if (!pvpOff && m.onEvent) pvpOff = m.onEvent(onEvent);
     if (performance.now() - lastShot < SHOT_MS || performance.now() < fireCheckAt) return; fireCheckAt = performance.now() + 150;   // war.stats() is not free: poll it at ~7 Hz
     const F = myFaction(); if (!F || !war?.stats || !(war.stats().firing)) return;

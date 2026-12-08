@@ -67,12 +67,12 @@ assert.match(app, /setWalkerModel\(avatar,getPlayerModel\(\)\)/);
 assert.match(html, /id="playerModel"/);
 { const city = read('./city.js');
   assert.match(city, /pm=modelToWire\(getPlayerModel\(\)\)/, 'presence sends my model');
-  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)\}\)/, 'pm rides the existing p message (no new traffic)');
-  assert.match(city, /\[id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm\] of m\.p/, 'snapshot index 14 = pm');
+  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)(,\.\.\.\(sh\?\{sh\}:\{\}\))?\}\)/, 'pm rides the existing p message (no new traffic)');
+  assert.match(city, /\[id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm(,sh)?\] of m\.p/, 'snapshot index 14 = pm');
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }
 { const srv = read('../../server/city.js');
-  assert.match(srv, /c\.pm = PlayerLook\.authorizedPm\(m\.pm, c\.acct\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| PlayerLook\.DEFAULT_PM\]/); }
+  assert.match(srv, /c\.pm = PlayerLook\.authorizedPm\(m\.pm, c\.acct\)/); assert.match(srv, /c\.bt \|\| 'skiff', c\.pm \|\| PlayerLook\.DEFAULT_PM(, c\.sh \|\| 0)?\]/); }
 assert.match(read('../../server/server.js'), /const pm = PlayerLook\.authorizedPm\(url\.searchParams\.get\('pm'\), pass\?\.acct\); if \(pm !== PlayerLook\.DEFAULT_PM\) look\.pm = pm;/, 'arena join look.pm (shared allow-list, server/player-look.js)');
 assert.match(read('../arena/index.html'), /'&pm=' \+ modelToWire\(getPlayerModel\(\)\)/); assert.match(read('../arena/index.html'), /modelFromWire\(net\?\.roster\.get\(id\)\?\.look\?\.pm\)/);
 assert.match(read('../arena/fx.js'), /model: pm \}\)/, 'Zombies remote players mount their model');

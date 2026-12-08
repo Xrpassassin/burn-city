@@ -115,6 +115,9 @@ function limited(ip) { const n = Date.now(), h = hits.get(ip) || []; const r = h
 // Security headers for every static page/asset (JSON API responses use SEC above). No page of ours is iframed
 // (the only iframes are external YouTube / Aegis embeds inside our pages), so framing is denied outright.
 const StaticZ = require('./static-compress');   // brotli/gzip for static files (STATIC_COMPRESS=0 off)
+const { publicModes, handlePublicModeGate } = require('./public-mode-gates');
+const modeAvailability = publicModes();
+
 const STATIC_SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
@@ -152,6 +155,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'), ip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
   requestAudit.observeHttp(req, res, url.pathname);
   if (url.pathname.startsWith('/aegis/') && (req.method === 'GET' || req.method === 'HEAD') && AegisClips.handle(req, res, url)) return;   // AEGIS preview clips (AEGIS_CLIPS=1 only; otherwise reports disabled)
+  if (handlePublicModeGate({ req, res, url, json, headers: STATIC_SEC, modes: modeAvailability })) return;
   if (serveStatic(req, res, url)) return;
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {

@@ -4,6 +4,7 @@ const {burnReceipts}=require('./wallet-city-burns');
 const {readCache}=require('./read-cache');
 const {lineage,summarize}=require('./wallet-city-lineage');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
+const {isBlackholedInfo}=require('../client/js/goldlock.js');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
 
 const SHA=/^[a-f0-9]{64}$/i, EPOCH=946684800, MAX_TOKENS=160;
@@ -143,7 +144,7 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  const h={account:wallet,ledger_index_min:-1,ledger_index_max:tip.index,limit:180,forward:false};
  const l={account:wallet,ledger_hash:tip.hash,limit:400};
  const history=async()=>{
-  const seen=new Set(),rows=[],burns=new Map();let complete=false,birth=false,invalid=false,moves=0;
+  const seen=new Set(),rows=[],burns=new Map(),exitBurns=new Map();let complete=false,birth=false,invalid=false,moves=0;
   for(let i=0;i<maxPages&&!signal.aborted;i++){
    let r;try{r=await query('account_tx',h,host,signal);}catch{break;}
    if(r.account!==wallet||r.validated!==true||!Array.isArray(r.transactions)||r.transactions.length>180||
@@ -155,6 +156,16 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    for(const raw of r.transactions){
     const row=normalizedRow(raw,wallet);
     if(!row||row.ledger>tip.index){invalid=true;continue;}
+    // Keep only compact direct-return evidence from this raw page, not raw metadata.
+    if(!focusIssue){
+     const d=raw.meta?.delivered_amount??raw.meta?.DeliveredAmount;
+     if(address(d?.issuer||'')&&validCurrency(d?.currency))
+      for(const b of burnReceipts([raw],[d.issuer,d.currency],1,tip.index))if(b.wallet===wallet){
+       const id=key(d.issuer,d.currency);
+       if(!exitBurns.has(id))exitBurns.set(id,new Map());
+       exitBurns.get(id).set(b.receipt,b);
+      }
+    }
     moves+=row.moves.size;
     if(moves>25000)throw Error('pnl_move_budget');
     if(row.birth)birth=true;
@@ -163,7 +174,7 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    if(r.marker==null){complete=true;break;}
    const marker=JSON.stringify(r.marker);if(!marker||marker.length>1024||seen.has(marker))break;seen.add(marker);h.marker=r.marker;
   }
-  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid,burns};
+  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid,burns,exitBurns};
  };
  const balances=async()=>{
   const out=new Map(),seen=new Set();
@@ -193,6 +204,16 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  await Promise.all(marked.map(async r=>{
   if(signal.aborted)return;
   const issue={issuer:r.issuer,currency:r.currency};
+  if(r._exit){
+   const returns=[...(scanned.exitBurns.get(key(r.issuer,r.currency))?.values()||[])];
+   if(returns.length)try{
+    const ledger=await query('account_info',{account:r.issuer,signer_lists:true,ledger_index:tip.index},host,signal);
+    if(ledger?.validated===true&&ledger.ledger_index===tip.index&&ledger.account_data?.Account===r.issuer&&!ledger.account_data.AMMID&&isBlackholedInfo(ledger)){
+     const q=returns.reduce((sum,b)=>sum+asUnits(b.amount),0n);
+     r._exit.verified_burn={amount:textUnits(q),count:returns.length,receipt:returns[0].receipt};
+    }
+   }catch{}
+  }
   try{
    const v=await query('amm_info',{asset:{currency:'XRP'},asset2:issue,ledger_index:tip.index},host,signal);
    if(v.validated!==true||v.ledger_index!==tip.index||v.amm?.asset_frozen||v.amm?.asset2_frozen)return;

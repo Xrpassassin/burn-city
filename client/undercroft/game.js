@@ -616,8 +616,55 @@ function spawnVale(k, x, z, ring, extra = {}) {
 }
 G.valeSpawns = () => [...VL.CAMPS.map(c => ({ ...c, type: 'camp' })), ...VL.GROTTOS.map(g => ({ ...g, g: g.guard, type: 'grotto' })), ...VL.PATROLS.map(p => ({ ...p, x: p.path[0][0], z: p.path[0][1], type: 'patrol' }))];
 function patrolPos(p, t) { const pts = p.path, segs = pts.map((a, i) => { const b = pts[(i + 1) % pts.length]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }), tot = segs.reduce((a, b) => a + b, 0); let d = (t * 1.3) % tot; for (let i = 0; i < pts.length; i++) { if (d <= segs[i]) { const a = pts[i], b = pts[(i + 1) % pts.length], k = d / segs[i]; return { x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k, next: b }; } d -= segs[i]; } return { x: pts[0][0], z: pts[0][1], next: pts[1] }; }
+// Shared foes (server/shared-foes.js via ithren-net.js): while the shard owns enemies, camps / grottos / patrols come from
+// the server (spawn, position, target, HP, death, respawn); local AI only animates and strikes. Hits are reported and the
+// server's HP wins. Death: contributors (mine=1) run the normal onEnemyDeath (their own XP + loot roll); others only see it.
+// Without a server connection (offline, solo file, refused) G.netFoes stays null and the local spawner below runs unchanged.
+G.netFoes = null;
+const NF_ELITE = { Elite: { hp: 1.7, dmg: 1.25, xp: 2.2, scale: 1.15 }, named: { hp: 2.4, dmg: 1.45, xp: 4, scale: 1.3 } };   // = VL.rollElite
+G.onNetFoes = m => {
+  if (!m) {   // connection lost: drop shared foes, local spawner takes over again
+    if (G.netFoes) { for (const e of G.netFoes.values()) { const i = G.enemies.indexOf(e); if (i >= 0) { e.dispose(); G.enemies.splice(i, 1); } } G.netFoes = null; G.spawnState = {}; }
+    return;
+  }
+  if (!G.netFoes) {   // server takes over: retire the local camp spawns that aren't fighting
+    G.netFoes = new Map();
+    for (const st of Object.values(G.spawnState || {})) for (const e of st.live) if (!e.aggro) { const i = G.enemies.indexOf(e); if (i >= 0) { e.dispose(); G.enemies.splice(i, 1); } }
+    G.spawnState = {};
+  }
+  if (!m.e || !G.vale || G.realm !== 'world') return;
+  for (const [id, k, x, , z, hp, max, el] of m.s || []) {
+    if (G.netFoes.has(id)) continue;
+    const ring = VL.ringAt(x, z);
+    const e = spawnVale(k, x, z, ring, { camp: null, home: 'vale', net: id, noElite: true, max, hp, sx: x, sz: z, stgt: 0 });
+    if (el) { const E = { ...(el === 'Elite' ? NF_ELITE.Elite : NF_ELITE.named), named: el !== 'Elite', title: el }; e.elite = E; e.st = { ...e.st, dmg: e.st.dmg * E.dmg, xp: Math.round(e.st.xp * E.xp), n: el === 'Elite' ? 'Elite ' + e.st.n : el + ', ' + e.st.n }; e.a.root.scale.multiplyScalar(E.scale); }
+    const hit = e.takeHit.bind(e), die = Enemy.prototype.die;
+    e.takeHit = h => { const r = hit(h); if (r && r.amt > 0 && G.ithren) G.ithren.hitFoe(id, r.amt); return r; };
+    e.die = () => { if (e.srvDead) return die.call(e); e.alive = true; e.hp = Math.max(1, e.hp); };   // server confirms deaths
+    G.netFoes.set(id, e);
+  }
+  for (const [id, x, , z, hp, tgt] of m.u || []) { const e = G.netFoes.get(id); if (!e) continue; e.sx = x; e.sz = z; e.hp = Math.max(1, hp); e.stgt = tgt; }
+  for (const id of m.g || []) { const e = G.netFoes.get(id); G.netFoes.delete(id); const i = e ? G.enemies.indexOf(e) : -1; if (i >= 0) { e.dispose(); G.enemies.splice(i, 1); } }
+  for (const [id, mine] of m.d || []) {
+    const e = G.netFoes.get(id); G.netFoes.delete(id); if (!e || !e.alive) continue;
+    e.hp = 0; e.srvDead = true;
+    if (mine) e.die(); else { e.alive = false; e.state = 'dead'; e.t = 0; e.a.play('Death_A', { once: true, fade: .1 }); if (e.aura) e.aura.visible = false; }
+  }
+};
+function syncNetFoes(dt) {   // per frame: follow the server position; only fight the local hero when it's the server's target
+  const me = G.ithren && G.ithren.me, k = 1 - Math.pow(.02, dt);
+  for (const e of G.netFoes.values()) {
+    if (!e.alive) continue;
+    const mine = !e.stgt || e.stgt === me; e.aggroR = mine ? 13 : 0;
+    if (!mine && e.state !== 'idle' && e.state !== 'stagger') { e.state = 'idle'; e.atk = null; }
+    e.patrolTo = [e.sx, e.sz];
+    if (Math.hypot(e.sx - e.x, e.sz - e.z) > (mine && e.stgt ? 2.5 : .3)) { e.x += (e.sx - e.x) * k; e.z += (e.sz - e.z) * k; }
+  }
+}
 function updateSpawner(dt) {
-  if (!G.vale || G.realm !== 'world' || (G.deep && G.deep.inside)) return; G.spawnT = (G.spawnT || 0) - dt; const P = G.player, now = performance.now() / 1000;
+  if (!G.vale || G.realm !== 'world' || (G.deep && G.deep.inside)) return;
+  if (G.netFoes) { syncNetFoes(dt); return; }
+  G.spawnT = (G.spawnT || 0) - dt; const P = G.player, now = performance.now() / 1000;
   G.spawnState = G.spawnState || {};
   for (const e of G.enemies) if (e.patrol && e.alive && !e.aggro) { const pp = patrolPos(e.patrol, now + e.patrolOff); e.patrolTo = [pp.x + e.offX, pp.z + e.offZ]; }
   if (G.spawnT > 0) return; G.spawnT = 1;

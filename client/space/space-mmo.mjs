@@ -21,15 +21,15 @@ const shipId = () => { try { const f = window.__citySpace?.frontier?.(); return 
 
 export function startSpaceMmo({ city, root, layer, test = false }) {
   const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
-  let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
+  let foesHz = 0, ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
   const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
   let snaps = 0, room = 0, roomN = 0;
   function connect() {
     if (ws || performance.now() < retryAt) return;
     try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
     ws.onopen = () => { open = true; backoff = 2000; };
-    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
-    ws.onclose = () => { ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') { myId = m.id; foesHz = m.foes | 0; } else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
+    ws.onclose = () => { ws = null; open = false; foesHz = 0; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
     ws.onerror = () => {};
   }
   function onSnap(m) {
@@ -134,7 +134,7 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();
-  Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,
+  Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone, foesHz: () => open ? foesHz : 0,
     list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, x: q.cur.x, y: q.cur.y, z: q.cur.z })) });
   return api;
 }

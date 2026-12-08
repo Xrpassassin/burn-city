@@ -223,7 +223,30 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     want.forEach((w, i) => { if (!have.has(w.key)) W.addWing(b, w, i); });
     b.ships.filter(s => s.kind === 'wing').forEach((s, i) => { s.slot = i; });
   }
-  function clearFoes() { b.ships = b.ships.filter(s => s.team !== 'enemy'); b.bolts = []; }
+  // Shared foes: in the X system shard the server (server/space-mmo.js + shared-foes.js) owns pirate patrols:
+  // spawn / position / HP / death / respawn. We draw them, steer toward the server position, report our bolt hits, and
+  // contributors (mine=1) get their own credits/xp via onKill. No socket / other system: the local spawner above, unchanged.
+  const mmoApi = () => (typeof window !== 'undefined' && window.__citySpace?.mmo) || null;
+  let net = null, unhook = null;
+  function netFoes() {
+    const m = mmoApi(), on = !!(m && m.foesHz && m.foesHz() && m.zone() === 'sys:burn');
+    if (on && !net) { clearFoes(); net = new Map(); unhook = m.onEvent(onNetFoes); }
+    else if (!on && net) { unhook?.(); unhook = null; net = null; clearFoes(); }   // back to local patrols
+    return on;
+  }
+  const setPool = (s, hp) => { s.hull = Math.min(s.maxHull, hp); s.shield = Math.max(0, hp - s.maxHull); };
+  function onNetFoes(m) {
+    if (!net || m.e !== 'foes') return;
+    for (const [id, k, x, y, z, hp] of m.s || []) { if (net.has(id) || !W.ENEMIES[k]) continue; const s = W.foeShip(b, k, { x, y, z }); s.net = id; s.sx = x; s.sy = y; s.sz = z; setPool(s, hp); net.set(id, s); }
+    for (const [id, x, y, z, hp] of m.u || []) { const s = net.get(id); if (!s) continue; s.sx = x; s.sy = y; s.sz = z; setPool(s, Math.max(1, hp)); }
+    for (const id of m.g || []) { const s = net.get(id); net.delete(id); if (s) b.ships = b.ships.filter(q => q !== s); }
+    for (const [id, mine] of m.d || []) {
+      const s = net.get(id); net.delete(id); if (!s) continue;
+      const at = { x: s.x, y: s.y, z: s.z }; s.hull = 0; s.shield = 0; b.ships = b.ships.filter(q => q !== s);
+      if (mine) onKill({ ship: s, credits: s.credits, xp: s.xp, at }); else flash(at, 0xffa040, 20, .6);
+    }
+  }
+  function clearFoes() { b.ships = b.ships.filter(s => s.team !== 'enemy' || (net && s.net)); b.bolts = []; }   // shared foes stay
   function say(text, t = 3.2) { feed.push({ text, t }); if (feed.length > 2) feed.shift(); }
   // the notify lane does not know about this corner HUD (tip 36), so important messages use the same caption, held longer
   function notify(text) { say(text, 6.5); }
@@ -389,7 +412,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if ((spawnIn -= dt) <= 0) {
         spawnIn = 5;
         const lv = W.playerLevel(save), z = W.zoneAt(b.player, lv), t = b.time;
-        if (z && !quiet && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
+        if (netFoes()) { /* the shard's server owns patrols here (shared foes) */ }
+        else if (z && !quiet && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
         const foesNow = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
         if (foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
       }
@@ -397,11 +421,13 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const fight = inCombat();
       if (fight && !b.playerTarget) b.playerTarget = nextTarget();
       const events = W.stepBattle(b, dt, { fire: firing || inputFire, special: wantSpecial });
+      if (net) { const k = 1 - Math.pow(.15, dt); for (const s of net.values()) if (s.hull > 0) { s.x += (s.sx - s.x) * k; s.y += (s.sy - s.y) * k; s.z += (s.sz - s.z) * k; } }
       wantSpecial = false;
       let out = null;
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
       for (const e of events) {
-        if (e.type === 'kill') onKill(e);
+        if (e.type === 'nethit') { if (e.ship.net && b.player) mmoApi()?.send({ t: 'fhit', id: e.ship.net, a: Math.round(e.dmg * 10) / 10 }); }
+        else if (e.type === 'kill') onKill(e);
         else if (e.type === 'wingDown') onWingDown(e);
         else if (e.type === 'playerDown') out = onPlayerDown(e);
         else if (e.type === 'hit') { flash(e.at, e.team === 'ally' ? 0x8ff6ff : 0xff7050, 5, .25); if (e.ship.kind === 'player') dmgAt = .35; }

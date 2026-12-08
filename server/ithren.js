@@ -4,6 +4,44 @@
 // no paid entry, no rewards. Progression stays on the player's device.
 
 const crypto = require('crypto');
+const { FoeWorld, FOE_HZ } = require('./shared-foes');
+
+// Shared Dawnmere foes (server/shared-foes.js): the camps, grottos and patrols of client/undercroft/vale-life.mjs,
+// stats from rpg-core.mjs, both loaded read-only from the client modules. ITHREN_FOES=0 turns this off and every
+// client keeps its own local spawner (the same fallback used offline / when the content fails to load).
+let FOE = null;
+if (process.env.ITHREN_FOES !== '0') {
+  Promise.all([import('../client/undercroft/vale-life.mjs'), import('../client/undercroft/rpg-core.mjs')])
+    .then(([VL, R]) => { FOE = { VL, R }; })
+    .catch(e => console.warn('[ithren] shared foes off:', e && e.message));
+}
+function patrolPos(p, t) {   // same loop walk as game.js patrolPos (1.3 m/s around the path)
+  const pts = p.path, segs = pts.map((a, i) => { const b = pts[(i + 1) % pts.length]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }), tot = segs.reduce((a, b) => a + b, 0);
+  let d = (t * 1.3) % tot;
+  for (let i = 0; i < pts.length; i++) { if (d <= segs[i]) { const a = pts[i], b = pts[(i + 1) % pts.length], k = d / segs[i]; return { x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k }; } d -= segs[i]; }
+  return { x: pts[0][0], z: pts[0][1] };
+}
+let SITES = null;
+function foeSites() {
+  if (SITES || !FOE) return SITES || [];
+  const { VL } = FOE, mk = (S, g, patrol) => ({ id: S.id, x: S.x, y: 0, z: S.z, ring: S.ring, g, kinds: n => VL.groupKinds(g, n), patrol });
+  SITES = [...VL.CAMPS.map(c => mk(c, c.g)), ...VL.GROTTOS.map(g => mk(g, g.guard)),
+    ...VL.PATROLS.map(p => mk({ ...p, x: p.path[0][0], z: p.path[0][1] }, p.g, t => patrolPos(p, t)))];
+  return SITES;
+}
+function foeWorld() {
+  return new FoeWorld({
+    dims: 2, sites: foeSites, site: id => foeSites().find(s => s.id === id),
+    near: (p, pos) => inInterest(p, pos),
+    spread: (S, i) => S.patrol ? 2.5 : 4 + (i % 2) * 3,
+    stat: (k, S, near) => {   // as game.js spawnVale: hero level (highest nearby) + the ring's level, elite roll, ring scaling
+      const { VL, R } = FOE, lvl = Math.max(1, ...near.map(p => p.lv || 1)), el = VL.rollElite(k, S.ring);
+      const st = VL.scaleStats(R.enemyStats(k, lvl + VL.RINGS[S.ring].lvl), S.ring, el);
+      return { max: st.hp, spd: st.spd || 3, extra: el ? el.title : 0 };
+    },
+    reach: 45, hitCap: 400, dpsCap: 900, aggroR: 13, leash: 48, stop: 1.6, respawnS: FOE ? FOE.VL.RESPAWN_S : 240, idleS: 30
+  });
+}
 
 const CHUNK = 128;
 const HALF = 1024;             // Dawnmere is [-1024, 1024] on x/z (see dawnmere-gen.mjs)
@@ -60,6 +98,7 @@ class Shard {
     this.id = id;
     this.players = new Map();
     this.nextId = 1;
+    this.foes = null;
   }
   live() { return [...this.players.values()].filter(p => p.ws && p.ws.readyState === 1); }
   get full() { return this.live().length >= CAP; }
@@ -137,6 +176,8 @@ function applyState(p, m) {
   if (m.look || m.s || m.k != null) p.look = cleanLook(m.look || m);
   if (m.g) p.gear = cleanGear(m.g);
   if (m.n != null || m.name != null) p.name = cleanName(m.n || m.name);
+  if (m.lv != null) p.lv = clamp(m.lv, 1, 60, 1) | 0;
+  if (m.x != null && m.z != null) p.seenPos = true;
   p.seen = Date.now();
 }
 
@@ -192,6 +233,7 @@ function onMessage(p, raw) {
   catch (_) { return; }
   if (!m || typeof m !== 'object') return;
   if (m.t === 'st' || m.t === 'state') { applyState(p, m); return; }
+  if (m.t === 'fhit') { const s = p.shard; if (s && s.foes) s.foes.hit(p, m.id, m.a); return; }
   if (m.t === 'say') {
     const text = String(m.m || m.say || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, SAY_MAX);
     if (!text) return;
@@ -217,15 +259,24 @@ function attach(ws, url) {
     ws.onmessage = ev => onMsg(ev && ev.data);
     ws.onclose = onClose;
   }
-  send(p, { t: 'ithren', e: 'init', me: p.id, rk: p.rk, room: p.shard.id, cap: CAP, hz: SNAP_HZ });
+  send(p, { t: 'ithren', e: 'init', me: p.id, rk: p.rk, room: p.shard.id, cap: CAP, hz: SNAP_HZ, foes: FOE ? FOE_HZ : 0 });
+  p.foeSeen = new Map();   // a (re)joined socket gets every foe in interest again
   send(p, p.shard.snapshotFor(p));
   return p;
 }
 
+let foeTick = 0;
 function tick() {
   expire();
+  const foesNow = FOE && ++foeTick % Math.max(1, Math.round(SNAP_HZ / FOE_HZ)) === 0;
   for (const s of shards) {
-    for (const p of s.live()) send(p, s.snapshotFor(p));
+    const live = s.live();
+    for (const p of live) send(p, s.snapshotFor(p));
+    if (!foesNow || !live.length) continue;
+    if (!s.foes) s.foes = foeWorld();
+    s.foes.step(1 / FOE_HZ, live);
+    for (const p of live) { const f = s.foes.frameFor(p); if (f) { f.t = 'ithren'; send(p, f); } }
+    s.foes.endTick();
   }
 }
 
@@ -255,5 +306,6 @@ module.exports = {
   CHUNK, HALF, CAP, INTEREST, SNAP_HZ, RESUME_MS, SAY_MAX,
   chunkOf, inInterest, cleanLook, cleanGear, cleanAnim, cleanName,
   Shard, findShard, findByResume, join, leave, attach, onMessage, applyState,
-  tick, start, stop, reset, shards, isMode
+  tick, start, stop, reset, shards, isMode,
+  foesReady: () => !!FOE, _foeWorld: foeWorld
 };

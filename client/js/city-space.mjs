@@ -1032,6 +1032,7 @@ function init() {
       fs.space = spaceState(from, Math.atan2(v.x, -v.z), b.marker || b.kind === 'belt' ? -.3 : 0, 0);
       return true;
     },
+    at(x, y, z, yaw = 0) { if (fs?.stage !== 'space') return false; fs.space = spaceState({ x, y, z }, yaw, 0, 0); return true; },   // test: place the ship (shared-foes check)
     look(yaw, pitch = 0) { if (fs?.stage !== 'space' || !fs.space) return false; fs.space = spaceState(fs.space, yaw, pitch, 0); return true; },   // test: aim the camera (sky seam checks)
     prompt: () => wantedPrompt(),
     act() { const p = wantedPrompt(); if (p) spaceAction(p); return p; },

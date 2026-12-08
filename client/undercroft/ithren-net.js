@@ -73,6 +73,7 @@ export const IthrenNet = {
     ws.addEventListener('message', ev => { try { this._onMsg(JSON.parse(ev.data)); } catch (e) { /* ignore */ } });
     ws.addEventListener('close', ev => {
       if (this.ws === ws) this.ws = null;
+      this._foesOff();
       if (this.closed) return;
       if (ev && ev.code === 4003) return;   // ranked refused — never retry
       this._schedule();
@@ -91,8 +92,11 @@ export const IthrenNet = {
     if (m.e === 'init') {
       this.me = m.me; this.rk = m.rk; this.room = m.room;
       if (m.rk) sessionStorage.setItem(RK, m.rk);
+      this.foesOn = !!m.foes;
+      if (this.foesOn && this.ctx && this.ctx.G.onNetFoes) this.ctx.G.onNetFoes({});
       return;
     }
+    if (m.e === 'foes') { if (this.foesOn && this.ctx && this.ctx.G.onNetFoes) this.ctx.G.onNetFoes(m); return; }
     if (m.e === 'snap') {
       this.n = m.n || 1;
       this._syncPeers(m.peers || []);
@@ -111,11 +115,19 @@ export const IthrenNet = {
       yaw: +P.yaw.toFixed(3),
       a: (P.actor && P.actor.curName) || (P.state === 'run' || P.moving ? 'Walk' : 'Idle'),
       n: (G.save && G.save.hero && G.save.hero.name) || '',
+      lv: (G.save && G.save.hero && G.save.hero.lvl) || 1,
       look: lookOf(G),
       g: gearOf(G, ctx.R)
     };
     try { ws.send(JSON.stringify(msg)); } catch (e) { /* drop */ }
   },
+
+  // shared foes: report a landed hit (the server validates range / rate / caps and broadcasts HP)
+  hitFoe(id, amt) {
+    const ws = this.ws; if (!this.foesOn || !ws || ws.readyState !== 1) return;
+    try { ws.send(JSON.stringify({ t: 'fhit', id, a: Math.round(amt * 10) / 10 })); } catch (e) { /* drop */ }
+  },
+  _foesOff() { if (this.foesOn) { this.foesOn = false; const G = this.ctx && this.ctx.G; if (G && G.onNetFoes) G.onNetFoes(null); } },
 
   say(text) {
     const t = String(text || '').trim().slice(0, 80);
@@ -245,6 +257,7 @@ export const IthrenNet = {
 
   disconnect() {
     this.closed = true;
+    this._foesOff();
     try { if (this.ws) this.ws.close(); } catch (e) { /* */ }
     this.ws = null;
     const ctx = this.ctx;

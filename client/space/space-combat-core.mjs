@@ -340,14 +340,18 @@ export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
   const c = near || z;
   for (const id of types) {
     if (b.ships.filter(s => s.team === 'enemy').length >= MAX_ENEMIES) break;
-    const e = ENEMIES[id], a = r() * Math.PI * 2, R = 700 + r() * 300;
-    const at = { x: c.x + Math.cos(a) * R, y: c.y + (r() - .5) * 160, z: c.z + Math.sin(a) * R };
-    out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: c.x, y: c.y, z: c.z },
-      maxHull: Math.round(e.hull * lv), maxShield: Math.round(e.shield * lv), dps: e.dps * 1.15 * lv, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn,
-      range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2), credits: Math.round(e.credits * lv), xp: Math.round(e.xp * lv),
-      dir: norm({ x: (b.player?.x ?? c.x) - at.x, y: 0, z: (b.player?.z ?? c.z) - at.z }) }));
+    const a = r() * Math.PI * 2, R = 700 + r() * 300;
+    out.push(foeShip(b, id, { x: c.x + Math.cos(a) * R, y: c.y + (r() - .5) * 160, z: c.z + Math.sin(a) * R }, c, lv));
   }
   return out;
+}
+// one enemy ship (also used for server-owned shared foes, which pass lv 1 and get .net set)
+export function foeShip(b, id, at, c = at, lv = 1) {
+  const e = ENEMIES[id];
+  return ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: c.x, y: c.y, z: c.z },
+      maxHull: Math.round(e.hull * lv), maxShield: Math.round(e.shield * lv), dps: e.dps * 1.15 * lv, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn,
+      range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2), credits: Math.round(e.credits * lv), xp: Math.round(e.xp * lv),
+      dir: norm({ x: (b.player?.x ?? c.x) - at.x, y: 0, z: (b.player?.z ?? c.z) - at.z }) });
 }
 // Explicit ship list (race fleets, convoys): same stats path as patrols. Returns the ships spawned.
 export function spawnTypes(b, types, near, level = 1, seed = 1) {
@@ -458,6 +462,10 @@ export function stepBattle(b, dt, input = {}) {
     o.x += o.d.x * o.speed * dt; o.y += o.d.y * o.speed * dt; o.z += o.d.z * o.speed * dt; o.life -= dt;
     let hit = null;
     for (const s of b.ships) { if (s.team === o.team || s.hull <= 0) continue; if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } }
+    if (hit && hit.net) {   // server-owned foe: report the hit, the server's HP and death win (space-combat.mjs)
+      b.events.push({ type: 'nethit', ship: hit, dmg: o.dmg }, { type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team });
+      continue;
+    }
     if (hit) {
       const dead = applyDamage(hit, o.dmg);
       b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team });

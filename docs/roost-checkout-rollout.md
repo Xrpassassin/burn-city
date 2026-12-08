@@ -9,11 +9,11 @@ trusted for ranked play; there are no ranked rewards, payouts or entry fees.
 
 - First sale: **1 BLACK starter / 5 BLACK deluxe**, paid directly back to the
   approved BLACK issuer. Neither choice changes its default skill levels.
-- KYC3: one verified payment to the Estates wallet applies one level (8 XP)
-  to exactly one branch of one owned chicken: Running, Swimming, Flying, or
+- KYC3: one verified payment to the Estates wallet applies one or more levels (8 XP each)
+  across the chosen branches of one owned chicken: Running, Swimming, Flying, or
   Climbing. Stamina remains a free endurance drill. The approved fixed price is **290,000 KYC3 per level**; never
   take a price from the browser. Twelve levels cost **3,480,000 KYC3**
-  before any free training, plus XRP ledger fees. USD value can change.
+  before any free training, plus the separate XRP network fee. The quote price is computed server-side from the selected levels and all levels settle atomically; USD value can change. The same panel is available from Chicken Run setup.
 - Paid orders bind the exact wallet, asset and issuer, amount, recipient,
   memo, tag, sequence and ledger window. Signing links are bound to the
   correct authenticated wallet. The UI asks the player to review in Xaman

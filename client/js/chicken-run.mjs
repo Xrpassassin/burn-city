@@ -130,7 +130,7 @@ export function poseRaceBird(f,b,t,dt){
   f.mixer.update(dt);
 }
 
-export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=false,stage:waterfront}){
+export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,onUpgrades,fromTrack=false,stage:waterfront}){
   if(active||!asset)return false;
   if(!document.querySelector('link[data-chicken-run]')){
     const link=document.createElement('link');
@@ -151,7 +151,8 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
     <div class="cr-rivals"><small>MEET YOUR RIVALS</small><ul data-rivals></ul></div>
     <label><input type="checkbox" data-manual> Manual Mode</label>
     <p data-mode-help>Autopilot: your bird chooses its own lanes, sprints, and pecks.</p>
-    <button type="button" data-start>Start race</button>
+    <div class="cr-control"><button type="button" data-start>Start race</button>
+    <button type="button" data-upgrades ${onUpgrades?'':'hidden'}>My flock &amp; upgrades</button></div>
     <small>Local preview · No stakes or prizes</small>
   </section>
   <p class="cr-log" data-log role="status" aria-live="polite"></p>
@@ -189,13 +190,13 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
   }
   applyRoster();
   initialCamera();
-  function exit(){
+  function exit(restore=true){
     if(active?.dialog!==dialog)return;
     active=null;clean.abort();
     document.body.classList.remove('chicken-run-open');
     canvas?.classList.remove('chicken-run-world');
     if(dialog.open)dialog.close();
-    dialog.remove();world.dispose();onExit?.();
+    dialog.remove();world.dispose();if(restore)onExit?.();
   }
   function restart(){
     started=true;done=false;fromStands=false;accumulator=0;hudAt=-99;lastEvent=null;
@@ -265,6 +266,7 @@ export function openChickenRun({asset,avatar,bird,xp,canvas,onExit,fromTrack=fal
     }finally{renderer.toneMappingExposure=exposure;renderer.setRenderTarget(oldTarget);}
   }
 
+  on(q('[data-upgrades]'),'click',()=>{if(!started&&onUpgrades){exit(false);onUpgrades();}});
   on(dialog,'keydown',e=>{
     e.stopPropagation();
     const action=MOTIONS[e.code];

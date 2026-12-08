@@ -91,3 +91,58 @@ test('KYC3 checkout verifies issuer and recipient lines and validates signed quo
   assert.equal(submits,1);
  }finally{db.close();}
 });
+
+test('all four sliders settle one server-priced KYC3 bundle atomically and never apply it twice',async()=>{
+ const {normalizeSkillLevels,priceForSkills,KYC3_LEVEL_PRICE}=require('./chicken-arena-skill-orders');
+ const {createChickenCheckout}=require('./chicken-arena-checkout');
+ const buyer=Wallet.generate();account=buyer.classicAddress;
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE roost_birds(id TEXT PRIMARY KEY,owner TEXT NOT NULL)');
+ db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('owned',account);
+ db.prepare('INSERT INTO roost_birds VALUES(?,?)').run('otherBird',account);
+ let tx,sig,validated,head=100,submits=0;
+ const uuid='ca123456-abcd-1234-abcd-123456789abc';
+ const runtime=makeSkillOrders({db,price:()=>KYC3_LEVEL_PRICE,lookupValidatedTx:async()=>validated,claim:()=>({ok:true})});
+ const store={...runtime,quote(owner,sku,{bird,...ctx}){
+  const q=runtime.quote(owner,bird,sku,ctx);return {...q,order:runtime.ordersFor(owner).find(o=>o.id===q.id)};
+ }};
+ const client={async request(q){
+  if(q.command==='server_info')return {result:{info:{validated_ledger:{seq:head},complete_ledgers:'1-'+head}}};
+  if(q.command==='ledger')return {result:{ledger_index:head,validated:true}};
+  if(q.command==='account_info')return {result:{ledger_index:head,validated:true,account_data:{Account:q.account,Sequence:8}}};
+  if(q.command==='account_lines')return {result:{account:q.account,ledger_index:head,validated:true,lines:[
+    {account:ASSET.issuer,currency:ASSET.currency,limit:'100000000',balance:q.account===DEST?'0':'5000000'}]}};
+  if(q.command==='submit'){assert.equal(q.tx_blob,sig.tx_blob);submits++;return{result:{engine_result:'tesSUCCESS'}};}
+  throw Error(q.command);
+ }};
+ const service=createChickenCheckout({store,ledger:async()=>client,salesEnabled:()=>true,sdk:()=>({payload:{
+  create:async p=>{tx=p.txjson;assert.match(p.custom_meta.instruction,/\+3 running.*\+2 swimming.*\+1 flying.*\+3 climbing/);return{uuid,next:{always:'https://xaman.app/sign/'+uuid}};},
+  get:async()=>({meta:{uuid,resolved:true,signed:true},response:{hex:sig.tx_blob,txid:sig.hash}})
+ }}),product:{grains:true,currency:ASSET.currency,issuer:ASSET.issuer,recipient:DEST,orderId:/^RS[A-F0-9]{24}$/,
+   ticker:'KYC3',amountFor:(sku,d)=>priceForSkills(KYC3_LEVEL_PRICE,normalizeSkillLevels(sku,d.levels))}});
+ const run=(action,data,who=account)=>service.run({acct:who,action,data});
+ try{
+  for(const levels of [{},{flying:-1},{flying:4},{flying:.5},{ghost:1},{flying:'2'},['flying']])
+   assert.equal((await run('quote',{sku:'bundle',bird:'owned',levels})).body.error,'invalid_skill_levels');
+  assert.equal(priceForSkills(KYC3_LEVEL_PRICE,normalizeSkillLevels('bundle',{speed:3,swimming:3,flying:3,climbing:3})),'3480000');
+  const levels={speed:3,swimming:2,flying:1,climbing:3};
+  const q=await run('quote',{sku:'bundle',bird:'owned',levels,price:'1',destination:account});
+  const id=q.body.order.id;
+  assert.deepEqual(q.body.order.levels,levels);
+  assert.equal(tx.Amount.value,'2610000');assert.equal(tx.Destination,DEST);
+  const old=await run('quote',{sku:'bundle',bird:'otherBird',levels:{flying:1}});
+  assert.equal(old.body.order.id,id);assert.deepEqual(old.body.order.levels,levels);
+  sig=buyer.sign({...tx,Fee:'12'});head=145;
+  assert.equal((await run('check',{id},Wallet.generate().classicAddress)).status,404);
+  assert.equal((await run('check',{id})).body.status,'pending');assert.equal(submits,1);
+  assert.deepEqual(runtime.xpFor('owned'),{speed:0,swimming:0,flying:0,climbing:0});
+  const node=(holder,delta)=>({ModifiedNode:{LedgerEntryType:'RippleState',
+   PreviousFields:{Balance:{currency:ASSET.currency,value:'0'}},
+   FinalFields:{Balance:{currency:ASSET.currency,value:delta},LowLimit:{issuer:holder},HighLimit:{issuer:ASSET.issuer}}}});
+  validated={validated:true,hash:sig.hash,ledger_index:146,tx_json:tx,meta:{TransactionResult:'tesSUCCESS',delivered_amount:tx.Amount,AffectedNodes:[node(account,'-2610000'),node(DEST,'2610000')]}};
+  assert.deepEqual((await run('check',{id})).body,{status:'paid',xp:{speed:24,swimming:16,flying:8,climbing:24},levels});
+  assert.equal((await run('check',{id})).body.xp.speed,24);
+  assert.equal(submits,1);assert.deepEqual(runtime.xpFor('otherBird'),{speed:0,swimming:0,flying:0,climbing:0});
+  assert.equal((await run('quote',{sku:'bundle',bird:'owned',levels:{speed:1,flying:1}})).body.error,'maxed');
+ }finally{db.close();}
+});

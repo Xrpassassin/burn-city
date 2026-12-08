@@ -11,7 +11,7 @@ const result=(status,body)=>({status,body});
 const fail=(status,error)=>result(status,{error});
 function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product={},pending=new Map(),otherOrders=()=>[]}){
  const {catalog=()=>CATALOG,currency=CURRENCY,issuer=ISSUER,recipient=ISSUER,orderId=ORDER,ticker='BLACK',
-    grains=false}=product;
+    grains=false,amountFor=(sku,data)=>data.levels===undefined&&Object.hasOwn(catalog(),sku??'')?catalog()[sku].amount:null}=product;
  const issuedRetries=new Map();
  function serial(acct,fn){
    if(pending.has(acct))return Promise.resolve(fail(409,'wallet_checkout_busy'));
@@ -30,7 +30,8 @@ function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product=
    }
    if(action!=='quote'&&action!=='check')return fail(404,'not_found');
    if(action==='quote'&&!salesEnabled(acct))return fail(409,'roost_checkout_disabled');
-   if(action==='quote'&&!Object.hasOwn(catalog(),data.sku??''))return fail(400,'unknown_rooster');
+   const quoteAmount=action==='quote'?amountFor(data.sku,data):null;
+   if(action==='quote'&&!quoteAmount)return fail(400,grains?'invalid_skill_levels':'unknown_rooster');
    if(action==='check'&&!orderId.test(data.id??''))return fail(400,'invalid_order');
    return serial(acct,async()=>{
     const client=await ledger();
@@ -46,7 +47,7 @@ function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product=
      let current=await head();
      if(active){
        const resolved=await store.resolve(acct,active.id,request);
-       if(resolved.status==='paid')return result(200,{status:'paid',bird:resolved.bird});
+       if(resolved.status==='paid')return result(200,resolved);
        if(resolved.status!=='expired'){
           const link=store.signingLink(acct,active.id);
           return result(200,{order:active,link:!active.signed&&current<active.lastLedger&&Date.now()<active.displayUntil?safeLink(link):null});
@@ -54,7 +55,7 @@ function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product=
        current=await head();
      }
      if(otherOrders(acct).some(r=>!r.paid&&!r.expired))return fail(409,'other_roost_order_pending');
-     const amount=catalog()[data.sku].amount;
+     const amount=quoteAmount;
      if(grains){
       const rec=(await request({command:'account_lines',account:recipient,peer:issuer,ledger_index:current})).result;
       const iss=(await request({command:'account_info',account:issuer,ledger_index:current})).result;
@@ -72,14 +73,14 @@ function createChickenCheckout({store,ledger,sdk,salesEnabled=()=>false,product=
      const line=lines.lines.find(x=>x.account===issuer&&x.currency===currency);
      if(!line||line.freeze||line.freeze_peer||line.deep_freeze||line.deep_freeze_peer||value(line.balance).lt(value(amount)))return fail(409,grains?'kyc3_balance_required':'black_balance_required');
      if(!salesEnabled(acct))return fail(409,'roost_checkout_disabled');
-     const q=store.quote(acct,data.sku,{sequence:acctInfo.account_data.Sequence,validatedLedger:current,bird:data.bird});
+     const q=store.quote(acct,data.sku,{sequence:acctInfo.account_data.Sequence,validatedLedger:current,bird:data.bird,levels:data.levels});
      if(!q?.order)return fail(q.status==='not_found'?404:409,q.status??'roost_quote_unavailable');
      const payload=store.signRequestFor(acct,q.order.id,current);
      if(!payload)return result(200,{order:q.order,link:safeLink(store.signingLink(acct,q.order.id))});
      // Unique provider identifier excludes multi-instance issuance of different
      // quotes; a link is never returned until the ownership store binds it.
      const session=await sdk().payload.create({...payload,options:{...payload.options,expire:ROOST_SIGN_MINUTES},
-      custom_meta:{identifier:q.order.id,instruction:grains?`The Roost: add one ${q.order.sku==='speed'?'running':q.order.sku} level to your selected chicken for ${q.order.price} KYC3 paid to the Estates wallet. No prize. The XRP network fee is separate.`:`The Roost: buy a ${q.order.sku} chicken for ${catalog()[q.order.sku].amount} ${ticker}, returned to its issuer. The XRP network fee is separate.`}});
+      custom_meta:{identifier:q.order.id,instruction:grains?`The Roost: apply ${Object.entries(q.order.levels??{[q.order.sku]:1}).map(([key,n])=>`+${n} ${key==='speed'?'running':key}`).join(', ')} to your selected chicken for ${q.order.price} KYC3 paid to the Estates wallet. No prize. The XRP network fee is separate.`:`The Roost: buy a ${q.order.sku} chicken for ${catalog()[q.order.sku].amount} ${ticker}, returned to its issuer. The XRP network fee is separate.`}});
      const link=safeLink(session?.next?.always);
      const boundLink=link&&typeof session.uuid==='string'&&new URL(link).pathname.toLowerCase()===('/sign/'+session.uuid.toLowerCase());
      if(!boundLink||!store.bindPayload(acct,q.order.id,session.uuid,link))return fail(503,'wallet_signing_unavailable');

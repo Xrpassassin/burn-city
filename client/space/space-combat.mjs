@@ -9,7 +9,7 @@ import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
 import { loadRaceModels, resolveModel } from './race-models.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
-import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels } from './space-ship-models.mjs';
+import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels , applyNoseM } from './space-ship-models.mjs';
 import { createHoldSet } from '../js/flight-input-core.mjs';
 
 const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
@@ -110,7 +110,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   if (SHIP_MODELS_ON) Promise.all([loadShipModels({ lo: shipInfo.lo }), loadRaceModels({ lo: shipInfo.lo }).catch(() => new Map())]).then(([{ models }, raceModels]) => {
     const mg = new THREE.Group(); mg.name = 'space-war-ships'; group.add(mg);
     const mk = (id, n) => { const m = resolveModel(id, models, raceModels), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
-      o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); o.count = 1; o.layers.set(layer); mg.add(o); return o; };
+      o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); o.count = 1; o.layers.set(layer); o.userData.model = id; mg.add(o); return o; };
     const ally = Object.fromEntries(Object.entries(ALLY_MODEL).map(([cls, id]) => [cls, mk(id, MAX_ALLIES)]));
     const foe = Object.fromEntries(Object.entries(ENEMY_MODEL).map(([t, id]) => [t, mk(id, MAX_FOES)]));
     const hulls = Object.fromEntries(Object.entries(HULL_MODEL).map(([h, id]) => [h, mk(id, 1)]));
@@ -314,7 +314,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const o = s.team === 'ally' ? ships.ally[s.cls] || ships.ally.fighter : ships.foe[s.type] || ships.byFaction[s.faction];
       if (!o || o.count >= o.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
-      M.lookAt(P, T, UP); M.setPosition(P); o.setMatrixAt(o.count++, M);
+      M.lookAt(P, T, UP); applyNoseM(o.userData.model, M); M.setPosition(P); o.setMatrixAt(o.count++, M);   // per-model nose offset (registry)
     }
     for (const o of ships.list) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
   }

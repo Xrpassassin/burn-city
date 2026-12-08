@@ -65,3 +65,28 @@ export function loadShipModels({ lo = false } = {}) {
   pending.catch(() => { pending = null; });
   return pending;
 }
+
+// ---- nose registry (ship-orientation audit, Dec 8 2026). Every pose path (your own hull in the City sky and open space,
+// space + City peers, wingmen) builds the ship's rotation with shipQuat(): the flight convention (yaw = atan2(dx, -dz),
+// pitch = asin(dy), Euler 'YXZ' (pitch, -yaw, -roll)) times this per-model offset, so a hull whose GLB nose is not −Z can
+// be corrected here without touching the GLB. Audit result: every pilotable hull (cb1 + HULL_MODEL) and every wingman
+// (ALLY_MODEL) already points −Z in its GLB, so all offsets are 0 (see HANDOFF "Ship orientation audit").
+// Values are [yaw, pitch] in radians, applied in model space before the flight rotation.
+export const NOSE_OFFSET = Object.freeze(Object.fromEntries(['cb1', ...Object.values(HULL_MODEL), ...Object.values(ALLY_MODEL)].map(id => [id, Object.freeze([0, 0])])));
+const _E = new THREE.Euler(), _Q = new THREE.Quaternion(), _noseQ = new Map();
+export function noseQuat(id) {
+  let q = _noseQ.get(id); if (q !== undefined) return q;
+  const o = NOSE_OFFSET[id]; q = o && (o[0] || o[1]) ? new THREE.Quaternion().setFromEuler(new THREE.Euler(o[1], o[0], 0, 'YXZ')) : null;
+  _noseQ.set(id, q); return q;
+}
+// rotation for a ship of model `id` flying along spaceDirection(yaw, pitch) with bank `roll` → out (a THREE.Quaternion)
+export function shipQuat(id, yaw, pitch, roll = 0, out = new THREE.Quaternion()) {
+  out.setFromEuler(_E.set(pitch, -yaw, -roll, 'YXZ')); const n = noseQuat(id); if (n) out.multiply(n); return out;
+}
+// apply the model offset to a rotation already pointing −Z along the flight line (lookAt-based paths: wingmen, your hull)
+export function applyNose(id, q) { const n = noseQuat(id); if (n) q.multiply(n); return q; }
+export function applyNoseM(id, m) { const n = noseQuat(id); if (n) m.multiply(new THREE.Matrix4().makeRotationFromQuaternion(n)); return m; }
+// world nose of model `id` under rotation q (model nose −Z with its offset undone): what the audit test checks
+export function noseDir(id, q, out = new THREE.Vector3()) {
+  const n = noseQuat(id); out.set(0, 0, -1); if (n) out.applyQuaternion(_Q.copy(n).invert()); return out.applyQuaternion(q);
+}

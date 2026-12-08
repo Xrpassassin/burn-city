@@ -7,6 +7,7 @@ import { drillAligned, startDrill, stepDrill, settleDrill, stowableOre } from '.
 import { createDrillHud } from './pilot-drill.mjs';
 import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
+import { applyNose, HULL_MODEL } from './space-ship-models.mjs';
 
 const SAVE = 'burn-city.orbital-frontier.v1', V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const fnum = x => Math.round(x).toLocaleString('en-US');
@@ -416,7 +417,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         if (model.visible) {
           model.position.set(f.x, f.y, f.z);
           const d = spaceDirection(f.yaw, f.pitch); model.lookAt(f.x + d.x, f.y + d.y, f.z + d.z);
-          model.rotateY(Math.PI); model.rotateZ(-f.roll);
+          model.rotateY(Math.PI); model.rotateZ(-f.roll); applyNose(HULL_MODEL[id] || id, model.quaternion);   // per-model nose offset (space-ship-models registry)
         }
       }
       for (const s of SITES) {

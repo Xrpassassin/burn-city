@@ -9,6 +9,8 @@ export const SPACE_ACTIONS=Object.freeze({
   rollRight:a('Roll right',['KeyE'],['flight']),
   boost:a('Boost',['ShiftLeft','ShiftRight'],['flight']),
   brake:a('Brake',['KeyX'],['flight']),
+  throttleUp:a('Throttle up',['KeyC'],['flight']),     // Z / X / C = less / stop / more, held together with WASD; mouse wheel too
+  throttleDown:a('Throttle down',['KeyZ'],['flight']),
   fire:a('Fire',['KeyF','Space'],['flight']),
   special:a('Special ability',['KeyR'],['flight']),
   target:a('Next target',['KeyT'],['flight']),
@@ -18,7 +20,7 @@ export const SPACE_ACTIONS=Object.freeze({
   wingFree:a('Wing: free fire',['Digit4'],['flight']),
   approach:a('Approach when aligned',['Space'],['dock']),
 });
-export const FLIGHT_ACTIONS=Object.freeze(['up','down','left','right','rollLeft','rollRight','boost','brake','fire']);
+export const FLIGHT_ACTIONS=Object.freeze(['up','down','left','right','rollLeft','rollRight','boost','brake','fire','throttleUp','throttleDown']);
 export const SPACE_SETTINGS_KEY='bc.space.controls.v1';
 export const SPACE_SETTINGS_EVENT='bc:space-controls-changed';
 const ALLOWED=/^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Up|Down|Left|Right)|Shift(?:Left|Right)|Space|Numpad[0-9])$/;

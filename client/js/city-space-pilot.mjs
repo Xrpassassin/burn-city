@@ -1,5 +1,5 @@
 // CB1 pilot controls (free flight in the City sky and open space). Everything here can be held at the same time:
-// desktop — WASD/arrows steer, Q/E roll, Shift boost (thrust), X brake, Space brake (or FIRE while Space War is
+// desktop — WASD/arrows steer, Q/E roll, C/Z throttle up/down (and the mouse wheel), Shift boost (thrust), X brake, Space brake (or FIRE while Space War is
 // flying), F fire, left mouse held on the view = fire + mouse aim (offset from the screen centre steers);
 // phones — left stick steers, Boost/Brake are hold buttons, Auto latches thrust, Space War's FIRE is its own hold
 // button: every control tracks its own pointer id, so any combination of fingers works and lifts in any order.
@@ -79,7 +79,7 @@ export function installPilot(hud) {
   addEventListener('keydown', event => {
     if (panel.hidden || event.defaultPrevented || document.body.classList.contains('gm-open') ||
         !FLIGHT_ACTIONS.some(a=>matchesSpaceKey(a,event.code)) || event.altKey || event.ctrlKey || event.metaKey ||
-        event.target.closest?.('input, textarea, select, [contenteditable]') ||
+        event.target.closest?.('input:not([type=range]), textarea, select, [contenteditable]') ||   // a focused throttle slider must not eat WASD
         event.code==='Space'&&event.target.closest?.('button,a')) return;
     held.key(event.code, true);
     event.preventDefault();
@@ -102,6 +102,15 @@ export function installPilot(hud) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   panel.addEventListener('focusout', event => { if (event.target.matches?.('[data-pilot]')) held.lift('k:' + event.target.dataset.pilot); });
   const on = (s,action) => Number(s.bindings[action].some(code => held.keyDown(code)));
+  // throttle: C/Z (rebindable) ramp it while held, the wheel steps it; both work while WASD/boost are held
+  const THROTTLE_RATE = 70;   // % per second while a throttle key is held
+  let lastRead = 0;
+  const setThrottle = v => { throttle.value = String(Math.max(0, Math.min(100, Math.round(v)))); };
+  addEventListener('wheel', event => {
+    if (panel.hidden || document.body.classList.contains('gm-open') || event.target !== view()) return;
+    setThrottle(Number(throttle.value) - Math.sign(event.deltaY) * 8); event.preventDefault();
+  }, { passive: false, capture: true });
+  throttle.addEventListener('pointerup', () => throttle.blur());   // keys go back to flying after a slider drag
   function mouseAim() {
     if (!mouse) return [0, 0];
     const k = Math.min(innerWidth, innerHeight) * .32;
@@ -113,6 +122,8 @@ export function installPilot(hud) {
     read: () => {
       if(document.body.classList.contains('gm-open'))return {x:0,y:0,roll:0,throttle:0,boost:false,brake:false,fire:false};
       const m=mouseAim(),war=warFlying(),s=spaceSettings(),[ax,ay]=analogSpaceAim(x+m[0],y+m[1],s);
+      const now=performance.now(),dt=lastRead?Math.min(.5,(now-lastRead)/1000):0;lastRead=now;   /* wall clock: slow frames still ramp at THROTTLE_RATE */
+      const dth=on(s,'throttleUp')-on(s,'throttleDown');if(dth)setThrottle(Number(throttle.value)+dth*THROTTLE_RATE*dt);
       return {
         x: ax + on(s,'right') - on(s,'left'),
         y: ay + on(s,'up') - on(s,'down'),

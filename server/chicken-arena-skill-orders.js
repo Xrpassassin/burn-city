@@ -2,6 +2,7 @@
 const {randomBytes}=require('node:crypto');
 const {exactlyOneMemo}=require('./treasury-tx-claims');
 const {signingRequest,signedQuote,terminalHistory}=require('./chicken-arena-signing');
+const {ROOST_SIGN_MINUTES,ROOST_LEDGER_WINDOW}=require('./chicken-arena-catalog');
 const {balanceDelta,sameAmount,value,token}=require('./estate-liquidity-ledger');
 const DEST='rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb';
 const ASSET=Object.freeze({currency:'4B59433300000000000000000000000000000000',issuer:'rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn'});
@@ -55,7 +56,7 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
  function quote(owner,bird,skill,{sequence,validatedLedger,now=Date.now()}={}){
    const amount=priceOf(price?.());
    if(!amount)return {status:'price_not_set'};
-   if(!SKILL_SET.has(skill)||!uint(sequence)||!uint(validatedLedger)||!uint(validatedLedger+20)||
+   if(!SKILL_SET.has(skill)||!uint(sequence)||!uint(validatedLedger)||!uint(validatedLedger+ROOST_LEDGER_WINDOW)||
      owner===DEST||owner===ASSET.issuer)return {status:'invalid'};
    return start(()=>{
      if(ownerFor.get(bird)?.owner!==owner)return {status:'not_found'};
@@ -64,7 +65,7 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
      if((points.get(bird,skill)?.xp??0)>=24)return {status:'maxed'};
      const id='RS'+randomBytes(12).toString('hex').toUpperCase();
      db.prepare('INSERT INTO roost_skill_orders(id,bird,owner,skill,price,seq,first_ledger,last_ledger,display_until) VALUES(?,?,?,?,?,?,?,?,?)')
-       .run(id,bird,owner,skill,amount,sequence,validatedLedger+1,validatedLedger+20,now+60000);
+       .run(id,bird,owner,skill,amount,sequence,validatedLedger+1,validatedLedger+ROOST_LEDGER_WINDOW,now+ROOST_SIGN_MINUTES*60000);
      return {status:'quoted',id,transaction:tx(select.get(id,owner))};
    });
  }
@@ -127,7 +128,7 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
   if(!r)return {status:'not_found'};
   if(r.receipt)return {status:'paid',xp:xpFor(r.bird)};
   if(r.expired_at!==null)return {status:'expired'};
-  const history=await terminalHistory(request,{...r,buyer:r.owner,account_sequence:r.seq},{destination:DEST,currency:ASSET.currency,memo:MEMO});
+  const history=await terminalHistory(request,{...r,buyer:r.owner,account_sequence:r.seq},{destination:DEST,currency:ASSET.currency,memo:MEMO,maxWindow:ROOST_LEDGER_WINDOW});
   if(history.status==='reconcile'){
    const result=await settle(owner,id,history.hash);
    return result.status==='invalid_receipt'||result.status==='receipt_used'?{status:'review'}:result;

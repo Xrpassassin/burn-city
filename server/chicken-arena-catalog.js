@@ -4,8 +4,8 @@ const { exactlyOneMemo } = require('./treasury-tx-claims');
 const ISSUER = 'rsTpWqoecj7SvakE7N1H82zWEKyCxRx1wW';
 const CURRENCY = '424C41434B000000000000000000000000000000';
 const MEMO = 'burncity/roost-chicken';
-const BLACK_SIGN_MINUTES = 5;
-const BLACK_LEDGER_WINDOW = 120;
+const ROOST_SIGN_MINUTES = 5;
+const ROOST_LEDGER_WINDOW = 120;
 const CATALOG = Object.freeze({
   starter: Object.freeze({ amount:'1', finish:'natural' }),
   deluxe: Object.freeze({ amount:'5', finish:'midnight' }),
@@ -28,4 +28,4 @@ function checkPurchaseReceipt(r, order, hash) {
   if (!isPrice(tx.DeliverMax ?? tx.Amount) || !isPrice(meta.delivered_amount ?? meta.DeliveredAmount)) return false;
   return true;
 }
-module.exports = { ISSUER, CURRENCY, MEMO, BLACK_SIGN_MINUTES, BLACK_LEDGER_WINDOW, CATALOG, checkPurchaseReceipt };
+module.exports = { ISSUER, CURRENCY, MEMO, ROOST_SIGN_MINUTES, ROOST_LEDGER_WINDOW, CATALOG, checkPurchaseReceipt };

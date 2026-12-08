@@ -2171,6 +2171,22 @@ await stage(.92,'Compiling shaders');fxObjs.forEach(o=>o.visible=true);
 {const rt0=R.getRenderTarget();R.setRenderTarget(comp.readBuffer);try{if(R.compileAsync&&!Q.has('synccompile'))await R.compileAsync(S,C);else R.compile(S,C)}catch(e){R.compile(S,C)}R.setRenderTarget(rt0)}window.__compiledMs=performance.now();comp.render();fxObjs.forEach(o=>o.visible=false);
 await stage(.98,'Starting');
 frame();window.__ready=true;window.__readyMs=performance.now();
+// Preview navigation only. Hark's flight controller should call land(id) after a
+// real landing; this pilot never changes flight position, shards, or finances.
+if(Q.get('universe')==='pilot') void import('./universe-surface.mjs').then(({makeUniversePreview})=>{
+ const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());
+ const focus=(p,action)=>{
+  if(action==='capture')return {camera:C.position.clone(),target:orbit.target.clone(),player:P.pos.clone(),mode};
+  $('info').style.display='none';
+  if(action==='restore'){setMode('orbit');C.position.copy(p.camera);orbit.target.copy(p.target);P.pos.copy(p.player);orbit.update();if(p.mode==='explore')setMode('explore');return;}
+  if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
+  setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
+ };
+ const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked});
+ window.__universePreview=surface;
+ (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
+}).catch(e=>console.warn('universe preview unavailable',e));
+
 if(!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);
  if(LOGO_CB){const tex=new THREE.Texture(L.img);tex.flipY=true;tex.generateMipmaps=false;tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;tex.needsUpdate=true;
   LOGO_CB.set(towers,L,tex);let k=0;anim.push(()=>{if(++k%6===0)LOGO_CB.update()})}

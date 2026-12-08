@@ -1,5 +1,7 @@
 'use strict';
 const {isValidClassicAddress:address}=require('xrpl');
+const {isBlackholedInfo}=require('../client/js/goldlock.js');
+const {asUnits}=require('./wallet-city-expansion');
 const {readCache}=require('./read-cache');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip,enabled}=require('./wallet-city-refresh');
 const {approvedExtras}=require('./wallet-city-roster');
@@ -25,6 +27,22 @@ function marks(results,issuer,currency){
  });
  return {realized:sort(rows,'realized_xrp').map(({address,realized_xrp})=>({address,realized_xrp})),
   unrealized:sort(rows,'unrealized_xrp').map(({address,unrealized_xrp})=>({address,unrealized_xrp}))};
+}
+function rankedBurns(snapshot,scans,issuer,currency){
+ const scope=exact(snapshot,issuer,currency)?snapshot.burn_scope:null, output=new Map();
+ function accept(account,b){
+  const n=asUnits(b?.amount);
+  if(!address(account||'')||account===issuer||!n||n<0n||!/^[a-f0-9]{64}$/i.test(b.receipt||''))return;
+  const old=output.get(account);
+  // The windows can overlap, so keep the bigger observed total rather than adding them.
+  const mark=scope?.quote?.ledger===scope?.last?num(scope?.quote?.xrp_per_token):null;
+  const indicative=mark>0?Number(b.amount)*mark:null;
+  if(!old||n>old.n)output.set(account,{n,address:account,burned:b.amount,receipt:b.receipt,count:b.count??null,
+    first:b.first??null,last:b.last??null,source:b.source,...(Number.isFinite(indicative)&&indicative>0&&{spot_value_xrp:indicative,quote_ledger:scope.quote.ledger})});
+ }
+ for(const b of (scope?.burners||[]).slice(0,14))accept(b.wallet,{...b,first:scope.scanned_from??scope.first,last:scope.last,source:'district_snapshot'});
+ for(const d of scans)if(d.burn)accept(d.wallet,d.burn);
+ return [...output.values()].sort((a,b)=>a.n===b.n?a.address.localeCompare(b.address):a.n>b.n?-1:1).map(({n,...r})=>r);
 }
 function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=buildWalletPnl,launches=Launchpad.walletRankLaunches,request=XrplTo.request}={}){
  const cache=readCache(12,128*1024),pins={...MARKET_ASSETS,...approvedExtras(env,MARKET_ASSETS)};
@@ -68,19 +86,23 @@ function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=build
     if(signal.aborted)break;
     try{tip=safeTip(await query('ledger',{ledger_index:'validated'},h,signal));host=h;break;}catch{}
    }
-   const scans=[];const issue={issuer,currency};
+   const scans=[];const issue={issuer,currency};let verifyBurns=false;
+   if(tip&&!signal.aborted)try{
+    const r=await query('account_info',{account:issuer,signer_lists:true,ledger_index:tip.index},host,signal);
+    verifyBurns=r?.validated===true&&r.ledger_index===tip.index&&r.account_data?.Account===issuer&&!r.account_data?.AMMID&&isBlackholedInfo(r);
+   }catch{}
    let next=0;
    if(tip)await Promise.all([0,1].map(async()=>{
     while(next<candidates.length&&!signal.aborted){
      const wallet=candidates[next++];
-     try{const r=await build(wallet,{query,signal,pinned:{tip,host},focusIssue:issue,maxPages:4,quotes:1});
+     try{const r=await build(wallet,{query,signal,pinned:{tip,host},focusIssue:issue,verifyBurns,maxPages:4,quotes:1});
       if(r.wallet===wallet&&r.ledger===tip.index)scans.push(r);
      }catch{}
     }
    }));
    const data={market,issuer,currency,...(launch&&{launch_status:launch.status}),volume,volume_scope,volume_as_of,volume_stale,volume_first_ledger:volume_scope==='observed_snapshot'?(scope?.first_ledger??d?.first_ledger??null):null,
     volume_last_ledger:volume_scope==='observed_snapshot'?(scope?.last_ledger??d?.last_ledger??null):null,ledger:tip?.index??null,
-    considered:candidates.length,checked:scans.length,...marks(scans,issuer,currency)};
+    considered:candidates.length,checked:scans.length,burns:rankedBurns(d,scans,issuer,currency),...marks(scans,issuer,currency)};
    cache.set(cacheKey,{at:now(),data});return [200,data];
   })().finally(()=>{inFlight=null;});
   inFlight={key:cacheKey,work};return work;
@@ -90,4 +112,4 @@ function districtRankMarkets(env){
  if(!enabled(env)||env.WALLET_CITY_PNL==='0'||env.WALLET_CITY_DISTRICT_RANKS==='0')return {};
  return Object.fromEntries(Object.entries({...MARKET_ASSETS,...approvedExtras(env,MARKET_ASSETS)}).map(([name,[issuer,currency]])=>[name,{issuer,currency}]));
 }
-module.exports={createDistrictRanks,marks,districtRankMarkets};
+module.exports={createDistrictRanks,marks,rankedBurns,districtRankMarkets};

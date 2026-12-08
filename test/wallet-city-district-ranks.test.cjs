@@ -88,3 +88,12 @@ test('Crucible catalog preserves distinct issuers, includes direct launches, and
  const [code,d]=await ranks('launch:'+launchAssets[2].id,null);
  assert.equal(code,200);assert.equal(d.launch_status,'CURVE');assert.equal(d.volume.length,1);assert.equal(queries,0);assert.equal(requests,1);
 });
+test('burn summaries use exact issuer, receipts and non-overlapping interpretation',()=>{
+ const {rankedBurns}=require('../server/wallet-city-district-ranks'),wallet=W(6),other=W(7);
+ const h='A'.repeat(64),q='B'.repeat(64);
+ const snapshot={issuer,currency,burn_scope:{first:7,scanned_from:9,last:20,burners:[{wallet,amount:'25',receipt:h},{wallet:other,amount:'8',receipt:q}]}};
+ const results=[{wallet,burn:{amount:'30',receipt:q,last:30,source:'wallet_scan'}},{wallet:W(8),burn:{amount:'900',receipt:'invalid'}}];
+ assert.deepEqual(rankedBurns(snapshot,results,issuer,currency).map(x=>[x.burned,x.source,x.first,x.last]),
+  [['30','wallet_scan',null,30],['8','district_snapshot',9,20]]);
+ assert.deepEqual(rankedBurns(snapshot,[],W(24),currency),[]);
+});

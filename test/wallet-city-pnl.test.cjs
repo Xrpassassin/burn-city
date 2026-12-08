@@ -128,3 +128,17 @@ test('newest-first ledger pages keep oldest-first FIFO despite repeated boundary
  assert.equal(p.tokens[0].realized_xrp,'9.999975');
  assert.equal(p.tokens[0].exit.hash,txs[3].hash);
 });
+test('checked issuer returns render separately from sales and deduplicate paginated proof',async()=>{
+ const base=row(1,A,10,2,{type:'Payment',x:-10});
+ base.tx_json.Destination=A;base.meta.delivered_amount={...asset(A),value:'8'};
+ const update=row(2,A,2,1,{type:'Payment',x:-10});
+ update.tx_json.Destination=B;update.meta.delivered_amount={...asset(A),value:'1'};
+ const tip={index:1020,hash:'F'.repeat(64),time:820000020};
+ const query=async(m,p)=>m==='account_tx'?{account:W,validated:true,ledger_index_min:1,ledger_index_max:tip.index,transactions:[base,base,update]}:
+  {account:W,validated:true,ledger_index:tip.index,ledger_hash:tip.hash,lines:[{account:A,currency,balance:'1'}]};
+ const opts={query,pinned:{tip,host:'fixture'},focusIssue:asset(A)};
+ const checked=await buildWalletPnl(W,{...opts,verifyBurns:true});
+ assert.equal(checked.burn.amount,'8');assert.equal(checked.burn.count,1);assert.equal(checked.burn.receipt,base.hash.toUpperCase());
+ assert.equal(checked.tokens[0].sold_xrp,'0');assert.equal(checked.tokens[0].realized_xrp,null);
+ assert.equal((await buildWalletPnl(W,opts)).burn,undefined);
+});

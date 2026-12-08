@@ -277,8 +277,8 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
         failed(code===429?'Another district scan is running. Try again shortly.':'No verified rankings available for this district yet.');return;
       }
       const nav=el('div',null,'row'), list=el('ol'),note=el('p','','note');
-      const tabs=[['volume','Trading volume','volume_xrp'],['realized','Realized P&L','realized_xrp'],['unrealized','Unrealized P&L','unrealized_xrp']];
-      const controls=new Map();
+      const tabs=[['volume','Trading volume','volume_xrp'],['realized','Realized P&L','realized_xrp'],['unrealized','Unrealized P&L','unrealized_xrp'],['burns','Burns','burned']];
+      const controls=new Map(), burns=new Map((d.burns||[]).map(r=>[r.address,r]));
       const fmt=n=>new Intl.NumberFormat('en-US',{maximumFractionDigits:6}).format(Number(n));
       function draw(key,metric){
         for(const [k,b] of controls)b.setAttribute('aria-pressed',String(k===key));
@@ -286,22 +286,30 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
         const stamp=d.volume_as_of?' · '+when(d.volume_as_of):'';
         const scope=d.volume_scope==='indexed_7d'?'7-day XRP trade volume · xrpl.to'+(d.volume_stale?' · last available snapshot':'')+stamp:
           d.volume_scope==='observed_snapshot'?'Observed XRP pool trade volume only · snapshot'+stamp+(d.volume_first_ledger&&d.volume_last_ledger?' · ledgers '+d.volume_first_ledger+'–'+d.volume_last_ledger:''):'No verified volume coverage.';
-        note.textContent=key==='volume'?scope:d.launch_status==='CURVE'?'AMM-based P&L isn’t ranked while this token is on its bonding curve.':
+        note.textContent=key==='burns'?'Verified direct returns to a black-holed issuer. These are observed totals, not lifetime totals or trading losses.':key==='volume'?scope:d.launch_status==='CURVE'?'AMM-based P&L isn’t ranked while this token is on its bonding curve.':
           (key==='realized'?'Completed XRP trades with reconciled FIFO cost and full scanned account history.':
             'Known open positions marked at the XRP pool spot price, before slippage.')+
           ' Checked '+d.checked+' of '+d.considered+' selected traders and holders'+(d.ledger?' at ledger '+d.ledger:'')+'. Not a ledger-wide P&L ranking. Unknown cost is excluded.';
         for(const r of (d[key]||[]).slice(0,50)){
-          const li=el('li');li.append(el('strong',(key!=='volume'&&Number(r[metric])>0?'+':'')+fmt(r[metric])+' XRP'),el('div',r.address,'mono'));
-          if(loadPnl)li.append(btn('View wallet P&L',()=>showWalletPnl(r.address,r.address,()=>showDistrictRanks(name))));
+          const li=el('li');
+          if(key!=='burns')li.append(el('strong',(key!=='volume'&&Number(r[metric])>0?'+':'')+fmt(r[metric])+' XRP'));
+          li.append(el('div',r.address,'mono'));
+          const b=burns.get(r.address);
+          if(b){
+            li.append(el(key==='burns'?'strong':'p',b.burned+' '+(launch?.ticker||name)+' burned','wc-badge'),
+              el('div',b.source==='district_snapshot'?'District snapshot · ledgers '+b.first+'–'+b.last:'Observed wallet history through ledger '+b.last,'muted'),receiptFor(b.receipt));
+            if(Number.isFinite(b.spot_value_xrp))li.append(el('p','≈ '+fmt(b.spot_value_xrp)+' XRP at ledger '+b.quote_ledger+' spot price · not proceeds','muted'));
+          }else if(key==='realized'||key==='unrealized')li.append(el('div','No verified burn total in this view','muted'));
+          if(loadPnl)li.append(btn('View wallet P&L',()=>showWalletPnl(r.address,r.address,()=>showDistrictRanks(name),b&&{...b,issuer:d.issuer,currency:d.currency})));
           list.append(li);
         }
-        if(!list.children.length)list.append(el('li','No wallets with verified '+(key==='volume'?'trade volume':'cost basis and coverage for this ranking')+'.','muted'));
+        if(!list.children.length)list.append(el('li','No wallets with verified '+(key==='volume'?'trade volume':key==='burns'?'burns in the available history':'cost basis and coverage for this ranking')+'.','muted'));
       }
       for(const [key,label,metric] of tabs){const b=btn(label,()=>draw(key,metric));controls.set(key,b);nav.append(b);}
       content.replaceChildren(nav,note,list);draw('volume','volume_xrp');
     }).catch(()=>{if(!closed&&content.isConnected)failed('Ledger rankings are temporarily unavailable.');});
   }
-  function showWalletPnl(key,label,back=()=>showWallet(key)){
+  function showWalletPnl(key,label,back=()=>showWallet(key),districtBurn=null){
     const navigation=el('div',null,'row');navigation.append(btn('← Wallet',back));
     const content=el('div');
     const status=el('p','Checking the wallet’s public XRPL history…','muted');
@@ -311,7 +319,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     void loadPnl(key).then(({status:code,data})=>{
       if(closed||isCurrent?.()===false||!content.isConnected)return;
       if(code!==200||data?.wallet!==key){
-        content.replaceChildren(el('p',code===429?'The wallet history queue is busy. Try again shortly.':code===400?'That isn’t a valid XRPL account address.':'The ledger history is unavailable. No estimate was made.','muted'),btn('Retry',()=>showWalletPnl(key,label,back)));return;
+        content.replaceChildren(el('p',code===429?'The wallet history queue is busy. Try again shortly.':code===400?'That isn’t a valid XRPL account address.':'The ledger history is unavailable. No estimate was made.','muted'),btn('Retry',()=>showWalletPnl(key,label,back,districtBurn)));return;
       }
       const format=n=>n==null?'Unavailable':(Number(n)>0?'+':'')+n+' XRP';
       const filter=el('select');filter.setAttribute('aria-label','Filter token P&L');
@@ -331,6 +339,10 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
             el('div',r.status==='held'?r.balance+' held':r.status==='former'?'Previously held · balance 0':'Current balance unverified','muted'),
             el('p','Realized: '+format(r.realized_xrp),'wc-badge'));
           if(r.status==='held')li.append(el('p','Open: '+format(r.unrealized_xrp)));
+          const local=Object.values(report.markets||{}).find(m=>m.issuer===r.issuer&&m.currency===r.currency)?.burn_scope;
+          const b=districtBurn?.issuer===r.issuer&&districtBurn.currency===r.currency?districtBurn:local?.burners?.find(b=>b.wallet===key);
+          if(b)li.append(el('p',(b.burned||b.amount)+' '+r.label+' burned · observed history','wc-badge'),receiptFor(b.receipt));
+
           li.append(el('p','Observed XRP buys: '+r.bought_xrp+' · sales: '+r.sold_xrp+' (after fees)','muted'));
           if(Number(r.unmatched_sale_units)>0||Number(r.unknown_held_units)>0)
             li.append(el('p','Unknown cost: '+r.unmatched_sale_units+' sold · '+(r.unknown_held_units??'unverified')+' held','note'));

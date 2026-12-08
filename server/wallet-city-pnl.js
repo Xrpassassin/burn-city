@@ -1,5 +1,6 @@
 'use strict';
 const {isValidClassicAddress: address}=require('xrpl');
+const {burnReceipts}=require('./wallet-city-burns');
 const {readCache}=require('./read-cache');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
@@ -132,7 +133,7 @@ function calculateNormalized(rows, positives, {catalog=MARKET_ASSETS, birthProve
  return {tokens:output.slice(0,MAX_TOKENS),total:output.length,transactions:sorted.length,first:sorted[0]?.date||null};
 }
 
-async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(22500),maxPages=12,quotes=8,pinned=null,focusIssue=null}={}){
+async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(22500),maxPages=12,quotes=8,pinned=null,focusIssue=null,verifyBurns=false}={}){
  let tip=pinned?.tip,host=pinned?.host;
  if(!tip)for(const candidate of hosts){
   try{tip=safeTip(await query('ledger',{ledger_index:'validated'},candidate,signal));host=candidate;break;}catch{}
@@ -141,11 +142,14 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  const h={account:wallet,ledger_index_min:-1,ledger_index_max:tip.index,limit:180,forward:false};
  const l={account:wallet,ledger_hash:tip.hash,limit:400};
  const history=async()=>{
-  const seen=new Set(),rows=[];let complete=false,birth=false,invalid=false,moves=0;
+  const seen=new Set(),rows=[],burns=new Map();let complete=false,birth=false,invalid=false,moves=0;
   for(let i=0;i<maxPages&&!signal.aborted;i++){
    let r;try{r=await query('account_tx',h,host,signal);}catch{break;}
    if(r.account!==wallet||r.validated!==true||!Array.isArray(r.transactions)||r.transactions.length>180||
     !Number.isSafeInteger(r.ledger_index_min)||!Number.isSafeInteger(r.ledger_index_max)||r.ledger_index_max!==tip.index)break;
+   if(verifyBurns&&focusIssue)for(const b of burnReceipts(r.transactions,[focusIssue.issuer,focusIssue.currency],1,tip.index)){
+    if(b.wallet===wallet)burns.set(b.receipt,b);
+   }
    // Store only the accounting moves; raw metadata stays local to one RPC page.
    for(const raw of r.transactions){
     const row=normalizedRow(raw,wallet);
@@ -158,7 +162,7 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    if(r.marker==null){complete=true;break;}
    const marker=JSON.stringify(r.marker);if(!marker||marker.length>1024||seen.has(marker))break;seen.add(marker);h.marker=r.marker;
   }
-  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid};
+  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid,burns};
  };
  const balances=async()=>{
   const out=new Map(),seen=new Set();
@@ -198,9 +202,12 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    if(r._exit)r.ghost_xrp=xrp(BigInt(coin)*r._exit._units/reserve);
   }catch{}
  }));
+ const receipts=[...scanned.burns.values()].sort((a,b)=>b.ledger-a.ledger||(b.index??0)-(a.index??0));
+ const burn=receipts.length?{amount:textUnits(receipts.reduce((n,b)=>n+asUnits(b.amount),0n)),count:receipts.length,
+   receipt:receipts[0].receipt,last:tip.index,source:'wallet_scan'}:null;
  return {wallet,ledger:tip.index,as_of:date(tip.time),complete_history:scanned.birthProven,balances_verified:held!==null,
   transactions:result.transactions,history_from:result.first,total_tokens:result.total,
-  ...(focusIssue&&{history_clean:scanned.cleanTail}),
+  ...(focusIssue&&{history_clean:scanned.cleanTail}),...(burn&&{burn}),
   tokens:result.tokens.map(({_held,_known,_cost,_exit,...r})=>{
     const {_units,...exit}=_exit||{}, {ghost_xrp,...token}=r;
     return {...token,unrealized_xrp:r.unrealized_xrp??null,exit:_exit?{...exit,ghost_xrp:ghost_xrp??null}:null};

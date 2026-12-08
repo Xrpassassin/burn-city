@@ -2,6 +2,7 @@
 const {isValidClassicAddress: address}=require('xrpl');
 const {burnReceipts}=require('./wallet-city-burns');
 const {readCache}=require('./read-cache');
+const {lineage,summarize}=require('./wallet-city-lineage');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
 
@@ -214,21 +215,41 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
   })};
 }
 
-function createWalletPnl({env=process.env,build=buildWalletPnl,now=Date.now}={}){
+function createWalletPnl({env=process.env,build=buildWalletPnl,query=rpc,hosts=HOSTS,now=Date.now}={}){
  const active=new Map(),bySession=new Map(),cache=readCache(8,768*1024);
- return async (wallet,session)=>{
+ return async (wallet,session,request)=>{
   if(env.FLY_APP_NAME!=='burn-city-game'||env.WALLET_CITY_PNL==='0')return [404,{error:'not_found'}];
   if(!address(wallet||''))return [400,{error:'invalid_wallet'}];
-  const old=cache.get(wallet),at=now();
+  const {report,market}=request||{};
+  const issue=request&&report?.markets&&Object.hasOwn(report.markets,market)?report.markets[market]:null;
+  if(request&&(!address(issue?.issuer||'')||!validCurrency(issue?.currency)))return [400,{error:'invalid_chain_market'}];
+  const scope=request?lineage(report,wallet,issue.issuer,issue.currency):null;
+  if(request&&!scope)return [400,{error:'invalid_chain_wallet'}];
+  const cacheKey=scope?JSON.stringify([wallet,market,scope,report.ledger_index]):wallet;
+  const old=cache.get(cacheKey),at=now();
   if(old&&at-old.at<90000)return [200,old.value];
-  if(active.has(wallet))return active.get(wallet);
+  if(active.has(cacheKey))return active.get(cacheKey);
   if(active.size>=2||((bySession.get(session)??-Infinity)+18000>at))return [429,{error:'pnl_busy'}];
   bySession.delete(session);bySession.set(session,at);if(bySession.size>24)bySession.delete(bySession.keys().next().value);
-  const current=Promise.resolve().then(()=>build(wallet)).then(value=>{
-   cache.set(wallet,{at:now(),value});
+  const current=Promise.resolve().then(async()=>{
+   if(!scope)return build(wallet);
+   const signal=AbortSignal.timeout(21500);
+   let pinned;
+   for(const host of hosts){try{pinned={tip:safeTip(await query('ledger',{ledger_index:'validated'},host,signal)),host};break;}catch{}}
+   if(!pinned)throw Error('chain_pnl_no_ledger');
+   const readings=[];
+   for(const m of scope.members.slice(0,scope.scanLimit)){
+    if(signal.aborted)break;
+    try{readings.push(await build(m.wallet,{query,hosts,signal,pinned,focusIssue:scope.issue,maxPages:3,quotes:1}));}
+    catch{readings.push(null);}
+   }
+   if(!readings.some(d=>d?.ledger===pinned.tip.index))throw Error('chain_pnl_no_history');
+   return {wallet,market,...scope.issue,ledger:pinned.tip.index,activation_snapshot_ledger:report.ledger_index??null,...summarize(scope,readings,pinned.tip.index)};
+  }).then(value=>{
+   cache.set(cacheKey,{at:now(),value});
    return [200,value];
-  }).catch(()=>[503,{error:'pnl_unavailable'}]).finally(()=>active.delete(wallet));
-  active.set(wallet,current);return current;
+  }).catch(()=>[503,{error:'pnl_unavailable'}]).finally(()=>active.delete(cacheKey));
+  active.set(cacheKey,current);return current;
  };
 }
 module.exports={calculate,buildWalletPnl,createWalletPnl,normalizedRow};

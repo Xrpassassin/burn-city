@@ -405,6 +405,12 @@ function init() {
     const prev = fs.prevMode; fs = null; hud.classList.remove('on'); $('bcSpRet').hidden = false;
     ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0);
     fleet?.release(); const pt = myTop();
+    const starlineCarry = window.__starlineCarry;
+    if (starlineCarry && window.__starlineArrive) {
+      window.__starlineCarry = null;
+      window.__starlineArrive(starlineCarry, { x: pt.x, z: pt.z + PAD.r + 5, y: c.groundAt ? c.groundAt(pt.x, pt.z + PAD.r + 5, 0) : padY });
+      return;
+    }
     if (prev === 'explore' && c.P && c.P.pos) { c.P.pos.set(pt.x, c.groundAt ? c.groundAt(pt.x, pt.z + PAD.r + 5, 0) : padY, pt.z + PAD.r + 5); c.P.vel && c.P.vel.set(0, 0, 0); window.__setBurnMode('explore'); }
     else { window.__setBurnMode && window.__setBurnMode('orbit'); if (BC && BC.orbit) { BC.orbit.enabled = true; BC.orbit.target.copy(pt); C.position.set(pt.x + 70, pt.y + 45, pt.z + 70); C.lookAt(pt); } }
   }

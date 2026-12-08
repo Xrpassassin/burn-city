@@ -61,6 +61,14 @@ import './goldlock.js';   // globalThis.BCGold: the ONE strict gold rule (>=95% 
 
 // ---------- config / device ----------
 const Q=new URLSearchParams(location.search);
+// Legacy experiences stay hidden until the authoritative server allows entry.
+const LEGACY_AVAILABILITY={homefront:false,blacktide:false};
+const legacyStatusUrl=location.hostname==='xrpassassin.github.io'
+ ? 'https://burn-city-game.fly.dev/api/experience-availability'
+ : new URL('../api/experience-availability',import.meta.url);
+void fetch(legacyStatusUrl,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(flags=>{
+ if(flags)for(const mode of ['homefront','blacktide'])LEGACY_AVAILABILITY[mode]=flags[mode]===true;
+}).catch(()=>{});
 function showExperienceTransition(theme, icon, title, subtitle) {
  return new Promise(resolve => {
   let style=document.getElementById('bcExperienceTransitionStyle');
@@ -112,6 +120,7 @@ const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExpe
    return { navigating: true };
   },
   homefront: async ({ returnTo }) => {
+   if(!LEGACY_AVAILABILITY.homefront)throw new Error('Homefront is paused');
    await showExperienceTransition('flight','🏚','HOMEFRONT','Flying to your personal survival refuge…');
    location.href = 'arena/homefront.html?from=' + encodeURIComponent(returnTo);
    return { navigating: true };
@@ -1448,7 +1457,7 @@ if(u.kind==='experience'){
   orbital.push(spaceButton);
  }
  const cancel=document.createElement('button'); cancel.type='button'; cancel.textContent='Stay in BURN City'; cancel.style.cssText='display:block;width:100%;min-height:44px;padding:10px;border-radius:10px;border:1px solid #ffffff35;background:#ffffff0a;color:#fff;font:600 13px system-ui;cursor:pointer'; cancel.onclick=()=>{panel.style.display='none'};
- panel.replaceChildren(close,title,detail,...(u.experienceId==='zombies'?[homefront,enter,...orbital]:[enter]),cancel); panel.style.display='block'; panel.scrollTop=0; return;
+ panel.replaceChildren(close,title,detail,...(u.experienceId==='zombies'?[...(LEGACY_AVAILABILITY.homefront?[homefront]:[]),enter,...orbital]:[enter]),cancel); panel.style.display='block'; panel.scrollTop=0; return;
 }
 if(u.kind==='ammlock'){window.__ammLock&&window.__ammLock.open(u);return}if(u.kind==='aegis'){$('info').style.display='none';window.__aegis&&window.__aegis.open(u.cam);return}if(u.kind==='tackle'){window.__fish&&window.__fish.openShop();return}if(u.kind==='estate' && window.__estatesIslandLive?.enterFromCity){
  const info=$('info');info.replaceChildren();info.classList.remove('v2');info.style.display='block';
@@ -2102,7 +2111,7 @@ window.__walkTo=(x,z,face)=>{if(tlOn()||window.__estatesIslandLive?.active||wind
 // Estates Island live public traversal: renderer + bridge + existing third-person frame loop.
 void installEstatesIslandLive({THREE,scene:S,player:P,avatar,camera:C,buildWalker:buildPlayerWalker,poseWalker,setWalkerModel,buildNftLook:NFT_PLAYER_AVATARS_ENABLED?buildNftChar:null,disposeNftLook:disposeNftChar,getYaw:()=>yp.yaw,setYaw:y=>{yp.yaw=y;avatar.rotation.y=y},getPitch:()=>yp.pitch,setPitch:p=>{yp.pitch=p},domElement:R.domElement,getMode:()=>mode,setMode,isInteractPressed:()=>Boolean(keys.KeyE),cityGate:ESTATE.islandEntrance,onStatus:event=>{if(event.state==='ready')window.__bcToast?.('Estates Island ready · public paths, permission-gated properties','#ffbd68');else if(event.state==='error')window.__bcToast?.('Estates Island could not load: '+event.message,'#ff7755')}}).catch(error=>{console.error('[Estates Island] live integration failed',error);window.__bcToast?.('Estates Island unavailable; see console for details','#ff7755')});
 
-window.__launchBlacktide=()=>{if(document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};
+window.__launchBlacktide=()=>{if(!LEGACY_AVAILABILITY.blacktide||document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};
 let tw=null;const menuOn=()=>mn.classList.contains('on'),hide=()=>mn.classList.remove('on');
 const show=()=>{if(window.__estatesIslandLive?.active)return;if(document.pointerLockElement)document.exitPointerLock();mn.classList.add('on')};
 function go(v){hide();if(window.__estatesIslandLive?.active&&v!=='resume')return;const from=mode;

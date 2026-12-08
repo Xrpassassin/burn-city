@@ -1,3 +1,4 @@
+import { visitSharedWorld } from './planet-entry-policy.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
 import { labelChainMenu } from './chain-city.mjs';
@@ -188,7 +189,7 @@ panel.addEventListener('click',e=>{
  if(key==='city'){go('orbit');return}
  if(key==='vael-ithren'){
   const href=window.__planetCity&&window.sharedRoomsFor?.(window.__planetCity)?.find(w=>w.id==='ithren')?.href;
-  location.href=href||'undercroft/?entry=vale';
+  location.href=visitSharedWorld(href||'undercroft/?entry=vale',window.__planetCity,location.href);
   return;
  }
  if(key==='space-rpg'){

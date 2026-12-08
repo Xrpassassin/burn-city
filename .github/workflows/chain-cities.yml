@@ -5,6 +5,10 @@ on:
       - 'client/js/starline-destinations.mjs'
       - 'client/js/chain-city.mjs'
       - 'client/js/planet-city.mjs'
+      - 'client/js/planet-entry-policy.mjs'
+      - 'server/city.js'
+      - 'server/city-room.js'
+      - 'test/planet-city-presence.test.cjs'
       - 'client/js/movement-games-menu.js'
       - 'client/js/game-menu.mjs'
       - 'client/js/hud-zones.mjs'
@@ -32,6 +36,8 @@ jobs:
           node-version: '22'
       - name: City config and currency hook
         run: node --test test/chain-city.test.mjs test/planet-city.test.mjs test/universe-transit.test.mjs
+      - name: City presence isolation and retained heap
+        run: node --expose-gc --test test/planet-city-presence.test.cjs
       - name: Install Chromium
         timeout-minutes: 10
         run: |

@@ -21,7 +21,7 @@ try{
   }
   return r.continue();
  });
- const page=await context.newPage();
+ const page=await context.newPage(),cdp=await context.newCDPSession(page);
  page.on('pageerror',e=>console.warn('page:',e.message));
  const common='/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&hubtest=1&planetary=1&spacetest=1&skybox=0&spacegame=0&gof=0&spacemmo=0';
  await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});
@@ -42,13 +42,30 @@ try{
   await page.locator('#info .x').click();
   console.log(w);
  };
+ const starline=async(label,id)=>{
+  const previous=await page.evaluate(()=>performance.timeOrigin);
+  await page.getByRole('button',{name:'Universe',exact:true}).click();
+  await page.getByRole('button',{name:'Walk to Starline',exact:true}).click();
+  await page.getByRole('button',{name:'Board the Starline',exact:true}).click();
+  await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
+  if(id==='xrpl'){
+   await page.waitForURL(u=>u.searchParams.get('arrival')==='starline'&&!u.searchParams.get('city'),{timeout:60000});
+   await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&document.querySelector('#loader.done')&&window.__universeRailActive,null,{timeout:130000});
+  }else{
+   await page.waitForURL(u=>u.searchParams.get('city')===id&&u.searchParams.get('arrival')==='starline',{timeout:60000});
+   await ready(id);
+  }
+  assert.notEqual(await page.evaluate(()=>performance.timeOrigin),previous,'travel must replace the document');
+ };
+ const snapshot=async()=>{
+  await cdp.send('HeapProfiler.collectGarbage');
+  const heap=await cdp.send('Runtime.getHeapUsage');
+  const dom=await cdp.send('Memory.getDOMCounters');
+  const render=await page.evaluate(()=>({geometries:window.__city.R.info.memory.geometries,textures:window.__city.R.info.memory.textures}));
+  return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render};
+ };
  await verify('SOL');
- await page.getByRole('button',{name:'Universe',exact:true}).click();
- await page.getByRole('button',{name:'Walk to Starline',exact:true}).click();
- await page.getByRole('button',{name:'Board the Starline',exact:true}).click();
- await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:'Sui City',exact:true}).click();
- await page.waitForURL(/city=sui.*arrival=starline/,{timeout:30000});
- await ready('sui');await verify('SUI');
+ await starline('Sui City','sui');await verify('SUI');
  await page.getByRole('button',{name:'Universe',exact:true}).click();
  await page.getByRole('button',{name:'Launch to orbit',exact:true}).click();
  await page.waitForFunction(()=>window.__citySpace?.roam?.toSpace(),{},{timeout:45000});
@@ -58,5 +75,16 @@ try{
  await page.getByRole('button',{name:/Land on Solara/}).click();
  await page.waitForURL(/city=solana.*arrival=orbit/,{timeout:45000});
  await ready('solana');await verify('SOL');
+ const before=await snapshot();
+ for(let i=0;i<2;i++){
+  await starline('Sui City','sui');
+  await starline('BURN City','xrpl');
+  await starline('Sol City','solana');
+ }
+ const after=await snapshot();
+ assert.ok(after.heap-before.heap<32*1024*1024,'renderer heap after repeated city travel');
+ assert.ok(after.documents<=before.documents+2,'old documents retained after travel');
+ assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+12,'renderer assets accumulated');
+ console.log('Round-trip Chromium memory (same Sol scene)',JSON.stringify({before,after}));
  console.log('Planetary cities and full-scene Starline handoff passed');
 }finally{await browser.close();}

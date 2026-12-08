@@ -1,3 +1,4 @@
+import { enabledPlanet, universeRoutes as getUniverseRoutes } from './planet-entry-policy.mjs';
 import {loadPlanetCity,planetUrl} from './planet-city.mjs';
 import {mountChainCity,chainCity} from './chain-city.mjs';
 import {PAD as PLANET_PAD} from './city-space-core.mjs';
@@ -151,7 +152,9 @@ const TIER=TIERS[qPref]?qPref:autoTier();const LV=TIERS[TIER];
 // phones: High = medium+ (no 2nd-scene reflector, capped DPR, no MSAA, half-res bloom, fewer cars/rain/trees)
 if(MOBILE&&TIER==='high')Object.assign(LV,{pr:1.4,aa:false,bloomScale:.5,reflect:false,cars:240,rain:3000,trees:200,sats:.8});
 const stage=(p,txt)=>new Promise(r=>{window.__load&&window.__load(p,txt);requestAnimationFrame(()=>setTimeout(r,0))});
-const planetary=await loadPlanetCity(Q);
+const requestedPlanet=Q.get('city');
+const openPlanet=chainCity(requestedPlanet)&&enabledPlanet(requestedPlanet,await getUniverseRoutes());
+const planetary=openPlanet?await loadPlanetCity(Q):null;
 const planet=planetary?.graph?planetary.profile:null;
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
@@ -2205,9 +2208,7 @@ await stage(.98,'Starting');
 frame();window.__ready=true;window.__readyMs=performance.now();
 // The flight controller and share links use the same lazy-loaded surface.
 const universeEntry=chooseUniverseEntry(Q,{home:readHome(),restored:restoredCityView});
-let universeSurface, universeRail, universeRoutesRead;
-const getUniverseRoutes=()=>universeRoutesRead ||= fetch('/api/universe/routes',{cache:'no-store',signal:AbortSignal.timeout(12000)})
- .then(r=>r.ok?r.json():null).catch(()=>null);
+let universeSurface, universeRail;
 const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs').then(({makeUniversePreview})=>{
  const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());
  const focus=(p,action)=>{
@@ -2249,7 +2250,7 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
    universeRail=mountUniverseTransit({scene:S,camera:C,player:()=>P.pos,mode:()=>mode,focus,blocked,
     landing:(id,opts)=>surface.land(id,opts),catalog:()=>destinations,
     places:()=>destinations.filter(c=>c.id!==(planet?.id||surface.state?.id||'xrpl')),
-    travel:(place,carry)=>departWorld(place,carry,{launch:destination=>window.__citySpace?.launch?.({destination}),focus,notify:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'}),returnSpawn:home?.spawn}),
+    travel:(place,carry)=>departWorld(place,carry,{launch:destination=>window.__citySpace?.launch?.({destination}),focus,notify:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'}),returnSpawn:home?.spawn,originCity:planet?.id}),
     jump:templateJump,
     feedback:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'})});
    surface.setStarlineGuide(()=>focus({x:STATION.x,z:STATION.z+9},'walk'),destinations.some(c=>c.waveTwo));
@@ -2260,7 +2261,7 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
  return surface;
 }).catch(e=>{universeSurface=null;throw e;});
 window.__universeLand=async(id,opts)=>{
- if(chainCity(id)||id==='xrpl'&&planet){const url=planetUrl(location.href,id,'orbit');if(url&&url.href!==location.href){try{window.__cityNet?.ws?.close()}catch(e){}location.replace(url.href);return {ok:true};}}
+ if(enabledPlanet(id,await getUniverseRoutes())||id==='xrpl'&&planet){const url=planetUrl(location.href,id,'orbit');if(url&&url.href!==location.href){try{window.__cityNet?.ws?.close()}catch(e){}location.replace(url.href);return {ok:true};}}
  return (await getUniverseSurface()).land(id,opts);
 };
 if(planet){
@@ -2273,7 +2274,14 @@ if((planet||!universeEntry.load)&&!restoredCityView&&!Q.has('game')){
  void getUniverseRoutes()
   .then(d=>{if(d?.railCities?.length>1)return getUniverseSurface();}).catch(()=>{});
 }
-if(universeEntry.load&&!planet&&chainCity(universeEntry.city)){const url=planetUrl(location.href,universeEntry.city);if(url&&url.href!==location.href)location.replace(url.href);}
+if(universeEntry.load&&!planet&&chainCity(universeEntry.city)){
+ void getUniverseRoutes().then(routes=>{
+  if(!enabledPlanet(universeEntry.city,routes)){
+   window.__bcNotify?.({text:'That planet is not open right now. You’re in BURN City.',key:'planet-unavailable',kind:'hint'});return;
+  }
+  const url=planetUrl(location.href,universeEntry.city);if(url&&url.href!==location.href)location.replace(url.href);
+ });
+}
 else if(universeEntry.load&&!planet&&!planetary?.unavailable) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
 
 if(!planet&&!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);

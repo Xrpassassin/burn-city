@@ -7,6 +7,8 @@
 
 export const PATCHES = [
   // ---------------------------------------------------------------- game.js
+  { file: 'undercroft/game.js', find: "import { returnToOrigin } from '../js/planet-entry-policy.mjs';\n", replace: '' },
+  { file: 'undercroft/game.js', find: "location.href = returnToOrigin(location.href, ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin');", replace: "location.replace('./index.html');" },
   { file: 'undercroft/game.js', find: "// The Ruin of Vael Ithren: an original third-person action RPG slice beneath BURN City (entered from the Ember Crossroads).",
     replace: "// Ithren: Dawnmere Vale. An original third-person action RPG (standalone build)." },
   { file: 'undercroft/game.js', find: "const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');",

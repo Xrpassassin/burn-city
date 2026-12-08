@@ -35,7 +35,7 @@ export function cityGraph(snapshot,id) {
 }
 
 function offlineGraph(id, profile) {
- const snap = { chain: id, asOf: 0, native: { id, symbol: profile.currency?.code || id.slice(0, 6).toUpperCase(), name: profile.label, marketCapUsd: 1 }, projects: [], pools: [], partial: true };
+ const snap = { chain: id, asOf: 0, native: { id, symbol: profile.currency?.code || id.slice(0, 6).toUpperCase(), name: profile.label }, projects: [], pools: [], partial: true };
  return cityGraph(snap, id);
 }
 

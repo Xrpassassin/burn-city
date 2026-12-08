@@ -70,13 +70,30 @@ test('every city resolves to the same Ithren and space rooms', () => {
   for (const src of [ithren, space, rpg]) assert.doesNotMatch(src, /planetCity|chainCity|__chainCity|sharedWorlds/);
 });
 
-test('presence rooms are keyed by city and do not share the Burn City room', () => {
-  assert.equal(roomKey('/?mode=city'), 'xrpl');
-  assert.equal(roomKey('/?mode=city&city=burn-city'), 'xrpl');
-  assert.equal(roomKey('/?mode=city&city=solana'), 'solana');
-  assert.equal(roomKey('/?mode=city&city=sui'), 'sui');
-  assert.equal(roomKey('/?mode=city&city=../solana'), 'xrpl');
-  assert.notEqual(roomKey('/?mode=city&city=solana'), roomKey('/?mode=city'));
+test('presence rooms use only enabled chain ids and keep an isolated home default', () => {
+  const routes = { landingCities: ['solana','sui','not-configured'] };
+  const key = s => roomKey(s,routes);
+  assert.equal(key('/?mode=city'), 'xrpl');
+  assert.equal(key('/?mode=city&city=burn-city'), 'xrpl');
+  assert.equal(key('/?mode=city&city=solana'), 'solana');
+  assert.equal(key('/?mode=city&city=sui'), 'sui');
+  assert.equal(key('/?mode=city&city=not-configured'), 'xrpl');
+  assert.equal(key('/?mode=city&city=../solana'), 'xrpl');
+  assert.equal(key('/?mode=city&city=solana&city=sui'), 'xrpl');
+  assert.equal(roomKey('/?mode=city&city=sui',{landingCities:[]}), 'xrpl');
+});
+
+test('shared-game exits preserve the departure city without accepting arbitrary destinations', async () => {
+  const {enabledPlanet,visitSharedWorld,returnToOrigin}=await import('../client/js/planet-entry-policy.mjs');
+  const base='https://pilot.test/?city=solana';
+  assert.equal(enabledPlanet('sui',{landingCities:['sui']}),true);
+  assert.equal(enabledPlanet('solana',{landingCities:['sui']}),false);
+  assert.equal(enabledPlanet('other',{landingCities:['other']}),false);
+  assert.equal(returnToOrigin(visitSharedWorld('undercroft/?entry=vale&from=starline','solana',base),'vale'),
+    'https://pilot.test/?crossroads=vale&city=solana&from=starline');
+  assert.equal(returnToOrigin('https://pilot.test/undercroft/?fromCity=sui','vale'),'https://pilot.test/?crossroads=vale&city=sui');
+  assert.equal(returnToOrigin('https://pilot.test/undercroft/?fromCity=https://outside.test/','ruin'),'https://pilot.test/?crossroads=ruin');
+  assert.equal(visitSharedWorld('https://outside.test/','sui',base),null);
 });
 
 test('full city load reads the destination data source', async () => {

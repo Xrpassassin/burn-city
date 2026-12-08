@@ -41,3 +41,29 @@ presence is separated across planets (game matchmaking remains shared), that
 game return links preserve the departure planet, and that a cold market
 outage cannot strand a rider. Also check repeated transitions for retained
 browser memory and review all remaining legacy XRP-themed props for clarity.
+
+## Release gates
+
+The server's enabled landing destinations are authoritative. Direct city URLs
+and city presence both use that list; arbitrary or disabled names select the
+existing XRPL room. The rail switch is independent: switching off Starline
+does not disable a valid orbital landing. Empty city rooms are deleted after
+the last client disconnects. City-specific chat history and presence do not
+leak between rooms; the shared Ithren and Space game keys are unchanged.
+
+The Ithren entrance records only a recognized departure city in the URL. Exit
+uses that city again; direct RPG links without a recognized origin go back to
+BURN City. The standalone build strips the web-city return hook.
+
+Verify the three checks together before promoting:
+
+- `node --expose-gc --test test/planet-city-presence.test.cjs` exercises the
+  real city room handler with isolated transport and an in-memory chat DB,
+  then measures heap after 3,000 guest sessions and checks no empty rooms survive.
+- `scripts/universe-starline-browser.mjs` boards in a phone viewport, tests
+  BURN/Sol/Sui round trips, an unavailable market, and both release switches.
+- `scripts/planet-city-browser.mjs` checks a ship landing plus repeated actual
+  Starline travel; it records Chromium heap, retained documents and active
+  renderer geometry/texture counts. These are regression checks in Chromium
+  with market fixtures, not claims about physical-device GPU memory or Fly
+  capacity under a full multiplayer load.

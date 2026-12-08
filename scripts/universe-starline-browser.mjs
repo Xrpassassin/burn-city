@@ -8,11 +8,11 @@ if(process.env.PW_EXEC)launch.executablePath=process.env.PW_EXEC;
 const browser=await chromium.launch(launch);
 try{
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
- let outage=false, railOn=true;
+ let outage=false, railOn=true, landOn=true;
  await context.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin!==new URL(base).origin)return r.abort();
-  if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}}); }
+  if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{landingCities:landOn?['solana','sui']:[],railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}}); }
   if(u.pathname==='/api/universe/market'){
    const chain=u.searchParams.get('city');
    if(outage&&chain==='sui')return r.fulfill({status:503,json:{error:'unavailable'}});
@@ -45,5 +45,7 @@ try{
  railOn=false;await page.goto(url+'&city=solana');
  await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana'&&window.__cityRoom==='solana',{},{timeout:120000});
  assert.equal(await page.locator('#universe-train').count(),0);
+ landOn=false;await page.goto(url+'&city=solana');
+ await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__cityRoom==='xrpl',null,{timeout:120000});
  console.log('Starline phone: boarding, two destinations, return, outage recovery, disabled route isolation');
 }finally{await browser.close();}

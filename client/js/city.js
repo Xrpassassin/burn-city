@@ -1,3 +1,5 @@
+import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
+import { chainCity } from './chain-city.mjs';
 // Burn City: interactive city layer.
 // 1) Recent burns on the tower card (read-only ledger query, on demand, cached).
 // 2) Online players as light markers with name tags (game server ?mode=city presence channel).
@@ -14,7 +16,8 @@ import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via th
 import { pingCityVisit } from './visit-stats.mjs';
 const Q=new URLSearchParams(location.search);
 const SRV=trustedServer(Q.get('citysrv'));
-const cityRoom=(id=>{if(!id||id==='xrpl'||id==='burn-city')return 'xrpl';return /^[a-z0-9-]{1,32}$/.test(id)?id:'xrpl'})(Q.get('city'));
+const requestedCity=Q.get('city');
+const cityRoom=chainCity(requestedCity)&&enabledPlanet(requestedCity,await universeRoutes())?requestedCity:'xrpl';
 window.__cityRoom=cityRoom;
 const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));
 const $=id=>document.getElementById(id);

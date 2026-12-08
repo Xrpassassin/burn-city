@@ -22,6 +22,7 @@ const st = {
   recent: q(`SELECT c.id,c.acct,c.body,c.created,pr.name FROM chat c JOIN profiles pr ON pr.acct=c.acct WHERE c.channel=? AND c.hidden=0 AND pr.banned=0 ORDER BY c.id DESC LIMIT 30`),
 };
 const rooms = new Map();
+let nextCityId = 1;
 const buckets = new Map();
 function rate(key, n, ms) { const t = Date.now(), a = (buckets.get(key) || []).filter(x => t - x < ms); if (a.length >= n) return true; a.push(t); buckets.set(key, a); return false; }
 setInterval(() => { const t = Date.now(); for (const [k, a] of buckets) if (!a.some(x => t - x < 600e3)) buckets.delete(k); }, 600e3).unref();
@@ -32,19 +33,19 @@ const { roomKey } = require('./city-room');
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
-    room = { key, clients: new Map(), seq: 1, dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
+    room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
     rooms.set(key, room);
   }
   return room;
 }
 
-function attach(ws, url, pass, ip) {
-  const room = roomOf(roomKey(url));
+function attach(ws, url, pass, ip, routes) {
+  const room = roomOf(roomKey(url, routes));
   const clients = room.clients;
   const bcast = o => { const s = JSON.stringify(o); for (const c of clients.values()) send(c.ws, s); };
   const mark = () => { room.dirty = true; };
   if (clients.size >= MAX || [...clients.values()].filter(c => c.ip === ip).length >= 6) { send(ws, { t: 'e', e: 'city_full' }); return ws.close(); }
-  const id = room.seq++; let acct = null, name, og = false;
+  const id = nextCityId++; let acct = null, name, og = false;
   if (pass && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pass.acct)) {
     const t = Date.now(); st.insP.run(pass.acct, 'burner-' + pass.acct.slice(1, 6), t, t); st.seen.run(t, pass.acct);
     const p = st.getP.get(pass.acct); if (!p.banned) { acct = pass.acct; name = p.name; og = Flair.isOg(p.created); }
@@ -66,16 +67,16 @@ function attach(ws, url, pass, ip) {
         c.emHeld=true;
       }else{c.emHeld=false;c.emUntil=0} c.seen = true; mark(); }
     else if (m.t === 'fs') {   // fishing pose others can see: 0 off | 1 waiting | 2 bite | 3 reeling, bobber spot, rod look
-      if (rate('fs:' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; mark(); }
+      if (rate('fs:' + room.key + ':' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; mark(); }
     else if (m.t === 'fc') {   // a catch: signed-in players show the server-landed fish; guests a generic one
-      if (rate('fc:' + c.id, 1, 4e3)) return; let f = null;
+      if (rate('fc:' + room.key + ':' + c.id, 1, 4e3)) return; let f = null;
       if (c.acct) { const L = Fish.lastLanded(c.acct); if (!L || Date.now() - L.t > 15e3 || L.shown) return; L.shown = 1; f = { sp: L.id, kg: L.kg, r: L.r }; }
       else f = { sp: 'minnow', kg: 0.2, r: 0 };
       const s = JSON.stringify({ t: 'fc', pid: id, ...f }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
     else if (m.t === 'ab') {   // AEGIS Response Ops relay: a beacon hold heartbeat (h) or stabilization (s); cosmetic only, no rewards server-side
-      if (rate('ab:' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
+      if (rate('ab:' + room.key + ':' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
       const s = JSON.stringify({ t: 'ab', pid: id, name: c.name, k: m.k, h: m.h ? 1 : 0, s: m.s ? 1 : 0 }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
-    else if (m.t === 'nft') { if (!c.acct || rate('nft:' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
+    else if (m.t === 'nft') { if (!c.acct || rate('nft:' + room.key + ':' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
     else if (m.t === 'c') {
       if (!c.acct) return send(ws, { t: 'e', e: 'sign_in_with_xaman' });
       const p = st.getP.get(c.acct); if (!p || p.banned) return send(ws, { t: 'e', e: 'banned' });
@@ -91,7 +92,7 @@ function attach(ws, url, pass, ip) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); clients.delete(id); mark(); });
+  ws.on('close', () => { Fleet.release(c); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {
@@ -108,4 +109,4 @@ setInterval(() => {
 }, 333).unref();
 setInterval(() => { for (const room of rooms.values()) for (const c of room.clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; room.dirty = true; }); if (v !== c.fl) { c.fl = v; room.dirty = true; } } }, 120e3).unref();
 setInterval(() => { for (const room of rooms.values()) { const m = {}; let any = false; for (const c of room.clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) { const s = JSON.stringify({ t: 'n', m }); for (const c of room.clients.values()) send(c.ws, s); } } }, 60e3).unref();
-module.exports = { attach, roomKey, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };
+module.exports = { attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };

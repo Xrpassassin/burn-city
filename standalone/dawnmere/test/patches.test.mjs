@@ -19,6 +19,7 @@ for (const [k, v] of files) if (typeof v === 'string' && /\.(m?js)$/.test(k) && 
 const html = files.get('undercroft/index.html');
 assert.match(html, /shell\/shell\.js/); assert.doesNotMatch(html, /src="game\.js"/); assert.doesNotMatch(html, /burn|crossroads/i);
 assert.match(files.get('undercroft/game.js'), /const HOST = window\.__rpgHost \|\| null;/);
+assert.doesNotMatch(files.get('undercroft/game.js'), /planet-entry-policy|returnToOrigin/);
 assert.match(files.get('undercroft/ithren-net.js'), /never opens a socket/);
 // the live game itself never references the standalone host or shell
 for (const f of fs.readdirSync(path.join(REPO, 'client/undercroft'))) if (/\.(m?js|html)$/.test(f)) assert.doesNotMatch(fs.readFileSync(path.join(REPO, 'client/undercroft', f), 'utf8'), /__rpgHost|dvNative/, f);

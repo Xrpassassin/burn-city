@@ -1,3 +1,4 @@
+import {districtArrival,moveWithinCity} from './wallet-city-travel.mjs';
 import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
 import {applyArrival} from './starline-travel-core.mjs';
 import {bootCarry,departWorld} from './starline-travel.mjs';
@@ -1741,6 +1742,16 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  if(dn!==P.district){P.district=dn;if(dn){const b=$('banner');b.innerHTML=`${dn} DISTRICT<small>${fmt(best.tvl)} XRP pool TVL · ${best.pools} pools${best.pro24h!=null?' · 24h '+pct(best.pro24h):''}</small>`;b.style.color='#'+best.col.getHexString();b.style.textShadow='0 0 14px #'+best.col.getHexString();b.style.opacity=1;clearTimeout(P.bt);P.bt=setTimeout(()=>b.style.opacity=0,2800)}}
  P.near=nearestInteract();$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
  me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
+// Called only from Wallet City's own navigation, not from market refreshes.
+if(window.__city)window.__city.jumpWalletDistrict=target=>{
+ if(window.__exploreLock?.()||window.__burnTowerOpen||window.__estatesIslandLive?.active||
+    window.__boat?.active||window.__fleetShip?.()||window.__wildsTravelLocked?.())return false;
+ const skate=window.__skate;
+ const dest=districtArrival(target,{colliders,wet,limit:window.__exploreLim||900,
+   ground:(x,z)=>groundAt(x,z,0),clearance:mode==='fly'?12:skate?.active?1.35:.85,preferRoad:onRoad});
+ return moveWithinCity(mode,dest,{camera:C,orbit,player:P,avatar,skate,jet:JET,
+   clearTransient:()=>{moonwalk.stop();if(WEB.a)webDrop();WEB.mom.set(0,0,0);}});
+};
 function nearestInteract(){let best=null,bd=10;const p=P.pos;
  E.nodes.forEach(n=>{const d=Math.hypot(p.x-n.pos.x,p.z-n.pos.z)-n.w*1.2;if(d<bd){bd=d;best=n.name==='BURN'&&window.__openBurnTowerInterior?{label:'Enter PYRETHEUM',u:{node:n},tower:'burn'}:{label:'Inspect '+n.name+' tower',u:{node:n}}}});
  bridges.forEach(b=>{if(!b.group.visible)return;const d=Math.hypot(b.term.position.x-p.x,b.term.position.z-p.z);if(d<4&&d<bd+3){bd=d-3;best={label:`Pool terminal ${b.p.a}⇄${b.p.b}`,u:{pool:b.p}}}

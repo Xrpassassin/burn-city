@@ -19,7 +19,13 @@ try {
   await context.route('**/*',r=>{
    const u=new URL(r.request().url());
    if(u.origin!==new URL(base).origin)return r.abort();
-   if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui']}});
+   if(u.pathname==='/api/universe/routes'){
+    let city='';
+    try{city=new URL(r.request().headers().referer||'').searchParams.get('city')||'';}catch{}
+    const body={landingCities:['solana','sui']};
+    if(city==='solana'||city==='sui')body.railCities=['xrpl','solana','sui','ethereum','base'];
+    return r.fulfill({json:body});
+   }
    if(u.pathname==='/api/universe/market')return r.fulfill({json:fixture(u.searchParams.get('city'))});
    return r.continue();
   });
@@ -39,7 +45,7 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.__universePreview.state),{id:'ethereum',projects:50,rails:100,geometries:3});
   await panel.getByRole('combobox').selectOption('token-0');
   assert.match(await panel.innerText(),/Burn and LP lock evidence: not available/);
-  assert.match(await panel.innerText(),/Solara System/);
+  assert.match(await panel.innerText(),/Aether System/);
   const loaded=await measure();
   assert.equal(loaded.cityGroups,1);assert.equal(loaded.ownColliders-before.ownColliders,51);
   await click('Walk the district');assert.equal(await page.evaluate(()=>window.__burnMode()),'explore');
@@ -85,7 +91,7 @@ try {
     assert.ok(await page.evaluate(id=>window.__citySpace.roam.tp('civilization:'+id),id));
     const landing=page.getByRole('button',{name:new RegExp('Land on '+name)});
     await landing.click({timeout:15000});
-    await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
+    await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__citySpace?.ready&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
     await page.getByRole('button',{name:'Universe',exact:true}).click();
     await panel.getByRole('button',{name:'Launch to orbit',exact:true}).click();
     await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});

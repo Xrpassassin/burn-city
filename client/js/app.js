@@ -979,7 +979,7 @@ const DOOR=(()=>{const list=[],byN={},byL={};bridges.forEach(b=>[0,1].forEach(en
   _o.position.set(n.pos.x+d.dir.x*(front-.5),d.y,n.pos.z+d.dir.z*(front-.5));_o.scale.set(w,h,1);_o.updateMatrix();fr.setMatrixAt(d.i,_o.matrix);
   _o.position.set(n.pos.x+d.dir.x*(front+.02),d.y,n.pos.z+d.dir.z*(front+.02));_o.scale.set(w,h,1);_o.updateMatrix();lit.setMatrixAt(d.i,_o.matrix)}
  function tint(d){_c.copy(d.n.col).lerp(new THREE.Color(0xffffff),.25).multiplyScalar(.9+d.pulse*2.6);fr.setColorAt(d.i,_c);_c.setScalar(.75+d.pulse*.9);lit.setColorAt(d.i,_c)}
- list.forEach(d=>{place(d);tint(d)});[rec,fr,lit].forEach(m=>{m.instanceMatrix.needsUpdate=true});fr.instanceColor.needsUpdate=lit.instanceColor.needsUpdate=true;
+ list.forEach(d=>{place(d);tint(d)});[rec,fr,lit].forEach(m=>{m.instanceMatrix.needsUpdate=true});if(fr.instanceColor)fr.instanceColor.needsUpdate=true;if(lit.instanceColor)lit.instanceColor.needsUpdate=true;
  const hot=new Set();
  anim.push((t,dt)=>{if(!hot.size)return;for(const d of hot){d.pulse=Math.max(0,d.pulse-dt*1.4);tint(d);if(!d.pulse)hot.delete(d)}fr.instanceColor.needsUpdate=lit.instanceColor.needsUpdate=true});
  return {list,byN,flash(d){if(!d)return;d.pulse=1;hot.add(d)},reflow(n){const ds=byN[n.name];if(!ds)return;ds.forEach(place);rec.instanceMatrix.needsUpdate=fr.instanceMatrix.needsUpdate=lit.instanceMatrix.needsUpdate=true}}})();

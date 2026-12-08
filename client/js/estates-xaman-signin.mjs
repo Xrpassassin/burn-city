@@ -1,6 +1,8 @@
 // Shared, server-verified Xaman sign-in surface for Estates.
 // Reuses the same /api/signin -> /api/signin/finish protocol and bcToken/bcAcct
 // credentials as BURN City Arena. This is identity authentication, NOT a payment.
+import qrcode from '../vendor/qrcode-generator/qrcode.mjs';
+
 let active = null;
 const WALLET_HOST = /^(?:[a-z0-9-]+\.)*(?:xumm\.app|xaman\.app)$/i;
 const ACCOUNT = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
@@ -8,7 +10,7 @@ const LIMIT_MS = 5 * 60_000;
 function safeUrl(source) {
   try {
     const u = new URL(source);
-    return u.protocol === 'https:' && WALLET_HOST.test(u.hostname) ? u.href : null;
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port && WALLET_HOST.test(u.hostname) ? u.href : null;
   } catch { return null; }
 }
 function element(doc, tag, cls, text) {
@@ -52,13 +54,13 @@ export function openEstateXamanSignIn({
   const hint = element(doc, 'p', 'bc-xaman-hint', 'Scan the QR code with Xaman on another device, or open Xaman here. Return to BURN City after approving the sign-in request.');
   card.append(head, intro, status, qr, openLink, hint); root.append(card);
   const view = doc.defaultView || window;
-  let stopped = false, pollTimer = 0, started = Date.now(), resolvePromise, rejectPromise;
+  let stopped = false, pollTimer = 0, qrTimer = 0, started = Date.now(), resolvePromise, rejectPromise;
   const controller = new AbortController();
   const promise = new Promise((resolve,reject)=>{resolvePromise=resolve;rejectPromise=reject;});
   active = {root,promise};
   const stop = () => {
     if (stopped) return false;
-    stopped = true; clearTimeout(pollTimer); controller.abort();
+    stopped = true; clearTimeout(pollTimer); clearTimeout(qrTimer); controller.abort();
     root.remove(); doc.body.classList.remove('bcXamanOpen');
     doc.removeEventListener('keydown', onKey, true);
     view.removeEventListener('pagehide', onLeave);
@@ -140,12 +142,41 @@ export function openEstateXamanSignIn({
       if (stopped) return;
       const qrUrl=safeUrl(result.xaman?.qr);
       const deeplink=safeUrl(result.xaman?.deeplink);
-      if (typeof result.sid!=='string'||!/^SI[0-9a-f]{24}$/i.test(result.sid)||!qrUrl||!deeplink)
+      if (typeof result.sid!=='string'||!/^SI[0-9a-f]{24}$/i.test(result.sid)||!deeplink)
         throw new Error('Xaman sign-in is not configured on the game server.');
-      const img=element(doc,'img');
-      img.src=qrUrl; img.alt='Xaman wallet sign-in QR code';img.width=224;img.height=224;
-      qr.replaceChildren(img);
       openLink.href=deeplink;openLink.hidden=false;
+      let usingFallback = false;
+      const showFallback = () => {
+        clearTimeout(qrTimer);
+        if (stopped || usingFallback) return;
+        usingFallback = true;
+        try {
+          // Encode the existing sign-in link locally. No new payload or external QR service.
+          const code = qrcode(0, 'M');
+          code.addData(deeplink);
+          code.make();
+          const img = element(doc,'img');
+          img.alt='Xaman wallet sign-in QR code';
+          img.width=224;img.height=224;
+          img.src=code.createDataURL(6);
+          qr.replaceChildren(img);
+          hint.textContent='Scan with your other device’s camera, or tap Open Xaman on this device. Return here after approving sign-in.';
+        } catch {
+          qr.replaceChildren();
+          hint.textContent='The QR code isn’t available. Tap Open Xaman on this device to continue.';
+        }
+      };
+      if (qrUrl) {
+        const img=element(doc,'img');
+        img.alt='Xaman wallet sign-in QR code';img.width=224;img.height=224;
+        img.addEventListener('load',()=>clearTimeout(qrTimer),{once:true});
+        img.addEventListener('error',showFallback,{once:true});
+        qrTimer = setTimeout(showFallback, 2200);
+        qr.replaceChildren(img);
+        img.src=qrUrl;
+      } else {
+        showFallback();
+      }
       status.textContent='Waiting for you to approve SignIn in Xaman…';
       schedule(result.sid);
     } catch(error) {

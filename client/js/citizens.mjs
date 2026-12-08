@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor } from './citizens-core.mjs';
-import { initMotion, stepMotion, makeGrid, avoidPush, wrap } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
@@ -149,6 +149,7 @@ async function init() {
   const gl = new GLTFLoader(lm), NEAR = {}, loading = {};
   const want = model => { if (!loading[model]) loading[model] = gl.loadAsync(gaitAsset(model + '.gltf').href).then(g => { NEAR[model] = g; }).catch(e => { NEAR[model] = null; console.warn('citizens near', model, e); }); };
   const slots = [];
+  const protectedArm = model => ['casual-m-b', 'keys-portrait'].includes(model) ? 'R' : null;
   const getSlot = model => {
     let s = slots.find(o => !o.agent && o.model === model); if (s) return s;
     if (slots.filter(o => o.model === model).length >= B.near) return null;
@@ -158,7 +159,7 @@ async function init() {
     const walk = mixer.clipAction(clip('Walk')), idle = mixer.clipAction(clip('Idle')); walk.play(); walk.paused = true; idle.play();
     const bones = {}; root.traverse(o => { if (o.isBone) bones[o.name.replace('.', '')] = o; });
     root.rotation.order = 'YXZ';
-    s = { model, root, mixer, walk, idle, bones, handsBusy: model === 'keys-portrait', agent: null };   // keys stay in hand
+    s = { model, root, mixer, walk, idle, bones, handsBusy: model === 'keys-portrait', protectedArm: protectedArm(model), agent: null };   // keys stay in hand
     root.visible = false; c.S.add(root); slots.push(s); return s;
   };
   // DOM name tags + dialogue for named citizens
@@ -176,7 +177,10 @@ async function init() {
   }
   const fr = new THREE.Frustum(), pm = new THREE.Matrix4(), sph = new THREE.Sphere(new THREE.Vector3(), 1.2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
   let nearSet = [], pickT = 0, last = performance.now(), fpsN = 0;
-  const grid = makeGrid(2);
+  const grid = makeGrid(2), liveMotion = {...MOTION, snap: Infinity};
+  const cityNav = lives ? cityNpcNavigation() : null;
+  const collisionFree = cityNav?.segment;
+  agents.forEach((a,i)=>{a.crowdSlot=i;a.crowdSample={actor:a,x:a.x,z:a.z};});
   const vis = a => fr.intersectsSphere(sph.set(v.set(a.x, 1, a.z), 1.2));
   function stepNamed(a, dt, now) {
     const e = district?.assignment(a.named.id) ?? activeEntry(a.named.schedule, nowMin());
@@ -223,7 +227,10 @@ async function init() {
     }
     // GTA-style locomotion: the crowd sims say where people are headed; each body eases, turns, leans and sidesteps.
     const P = c.getMode && c.getMode() === 'explore' && c.P && c.P.pos ? c.P.pos : null;
-    grid.clear(); for (const a of agents) if (!a.hidden && Math.abs(a.x - cx) < 70 && Math.abs(a.z - cz) < 70) grid.add(a);
+    grid.clear();
+    for (const a of agents) if (!a.hidden && (lives || (Math.abs(a.x - cx) < 70 && Math.abs(a.z - cz) < 70))) {
+      a.crowdSample.x=a.x;a.crowdSample.z=a.z;grid.add(a.crowdSample);
+    }
     for (const a of agents) {
       let tx, tz, tyaw;
       if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
@@ -235,14 +242,15 @@ async function init() {
         tx = e[o + 12]; tz = e[o + 14]; tyaw = Math.atan2(e[o + 8], e[o + 10]);
       }
       const close = Math.abs(a.x - cx) < 45 && Math.abs(a.z - cz) < 45;
-      const push = close ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
+      const push = (close || lives) ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
       const prevYaw = a.yaw;
       const oldX = a.x, oldZ = a.z;
-      let step = stepMotion(a, tx, tz, tyaw, dt, push);
-      if (lives && !cityNpcNavigation().segment({ x: oldX, z: oldZ }, a)) {
+      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.mind ? liveMotion : MOTION);
+      if (collisionFree && !collisionFree({ x: oldX, z: oldZ }, a)) {
         a.x = oldX; a.z = oldZ; a.v = 0; step = 0;
         if (a.navigation) { a.navigation.x = oldX; a.navigation.z = oldZ; a.navigation.status = 'blocked'; a.navigation.retry = now + 1500; }
       }
+      if (a.mind && !a.scuffling) step += separateCitizen(a, grid, dt, collisionFree, a.spaceStep || (a.spaceStep={x:0,z:0}));
       a.y = a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
       // feet step while pivoting on the spot, so turns are not a slide
       const pivot = a.v < .35 ? Math.abs(wrap(a.yaw - prevYaw)) * .22 : 0;
@@ -253,7 +261,7 @@ async function init() {
     }
     if (lives) lives.perceive(agents, now);
     if ((pickT -= dt) <= 0) {
-      pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis));
+      pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis, true));
       for (const s of slots) if (s.agent && !sel.has(agents.indexOf(s.agent))) { lifeLayer.restore(s); s.agent.slot = null; s.agent = null; s.root.visible = false; }
       for (const i of sel) { const a = agents[i]; if (a.slot) continue; let s = null; try { s = getSlot(a.model); } catch (e) { CC.nearError = String(e && e.stack || e); } if (!s) continue; s.agent = a; a.slot = s; s.idle.reset().play(); }
       nearSet = slots.filter(s => s.agent).length;

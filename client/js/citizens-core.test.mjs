@@ -65,3 +65,13 @@ const ag = [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 1, z: 0, hidden: true }, { x: 9
 assert.deepEqual(pickNear(ag, 0, 0, 2, 20), [3, 0]); assert.deepEqual(pickNear(ag, 0, 0, 9, 20), [3, 0, 1]);
 assert.ok(budgetFor('medium', true).near <= 8 && budgetFor('high', false).near <= 24 && budgetFor('low', true).near <= 6);
 console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'life scripts');
+
+// Keep the currently loaded rig when someone briefly crosses the swap boundary.
+{
+  const people=[{x:10.1,z:0,slot:{}},{x:9.5,z:0}];
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[0]);
+  people[0].x=12;
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
+  people[0].hidden=true;
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
+}

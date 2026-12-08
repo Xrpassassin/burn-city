@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { initMotion, stepMotion, makeGrid, avoidPush, wrap, MOTION } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, wrap, MOTION } from './citizens-motion.mjs';
 const dt = 1 / 60;
 // eases in from standing: no instant full speed, reaches walking pace within ~1.5 s, feet distance = path length
 {
@@ -54,3 +54,17 @@ const dt = 1 / 60;
   assert.equal(s.size, 20);
 }
 console.log('citizens-motion: ok');
+
+{
+  const a={x:0,z:0,crowdSlot:2}, b={x:0,z:0,crowdSlot:7}, g=makeGrid(2);
+  for(let frame=0;frame<100;frame++){
+    g.clear();g.add({actor:a,x:a.x,z:a.z});g.add({actor:b,x:b.x,z:b.z});
+    assert.ok(separateCitizen(a,g,dt,()=>true)<=.75*dt);
+    assert.ok(separateCitizen(b,g,dt,()=>true)<=.75*dt);
+  }
+  assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>.65,'even exact overlap resolves without teleporting');
+  assert.ok(Math.hypot(a.x+b.x,a.z+b.z)<1e-9,'the pair separates without drifting');
+  g.clear();g.add({actor:b,x:a.x,z:a.z});
+  const before={...a};assert.equal(separateCitizen(a,g,dt,()=>false),0);
+  assert.deepEqual(a,before,'separation must not push people through geometry');
+}

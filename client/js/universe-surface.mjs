@@ -36,7 +36,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   line('Burn and LP lock evidence: not available',detail);
   const routes=active.layout.rails.filter(r=>r.a===t||r.b===t);
   for(const rail of routes.slice(0,8)){
-   line(`${(rail.a===t?rail.b:rail.a).symbol}${rail.wrappedNative?' (wrapped '+rail.wrappedNative+')':''} · ${usd(rail.liquidityUsd)} depth · ${usd(rail.volume24hUsd)} traded (24h)`,detail);
+   line(`${(rail.a===t?rail.b:rail.a).symbol}${rail.wrappedNative?' (via '+rail.wrappedNative+')':''} · ${usd(rail.liquidityUsd)} depth · ${usd(rail.volume24hUsd)} traded (24h)`,detail);
   }
  }
  function dispose(){
@@ -174,7 +174,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    if(!back)back=focus(null,'capture');
    dispose();active=construct(c,data);
    if(move)focus(ORIGIN,'orbit');
-   render(`${active.layout.towers.length-1} indexed projects · ${active.layout.rails.length} observed pools. ${data.stale?'Cached':'As of'} ${new Date(data.asOf).toLocaleString()}. Not a chain-wide ranking.`);
+   render(`${active.layout.towers.length-1} indexed projects · ${active.layout.rails.length} observed pools. ${data.stale?'Cached':'As of'} ${new Date(data.asOf).toLocaleString()}. Not a chain-wide ranking.${data.partial?' Provider returned only '+data.poolPagesRead+' pool page(s).':''}`);
    return {ok:true,id};
   }catch{
    if(!token.signal.aborted&&request===token)render('Market data unavailable. No substitute figures were drawn.');

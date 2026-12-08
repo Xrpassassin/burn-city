@@ -78,3 +78,20 @@ test('conflicting provider definitions for an exact token address are excluded',
  const pages=[{included:[t(one,'local-a'),t(one,'other-chain'),t(two,'sui')],data:[pool('pool1',one,two,100,25)]}];
  assert.deepEqual(snapshot('sui',rows,pages,1).projects,[]);
 });
+test('reports partial cold-start coverage on a later pool page error; preserves complete recent cache',async()=>{
+ const twenty={...page,data:Array(20).fill(page.data[0])};
+ let trouble=true, clock=1000;
+ const fetcher=async url=>{
+  if(url.includes('/coins/'))return Response.json(rows);
+  if(url.endsWith('page=1'))return Response.json(twenty);
+  return trouble?new Response('',{status:429}):Response.json(page);
+ };
+ const partial=await createUniverseMarket({fetcher,now:()=>clock})('sui');
+ assert.ok(partial[1].partial);assert.equal(partial[1].poolPagesRead,1);
+ trouble=false;
+ const read=createUniverseMarket({fetcher,now:()=>clock});
+ assert.equal((await read('sui'))[1].partial,false);
+ clock+=350000;trouble=true;
+ const stale=await read('sui');
+ assert.ok(stale[1].stale);assert.equal(stale[1].poolPagesRead,2);
+});

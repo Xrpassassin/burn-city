@@ -62,6 +62,7 @@ function snapshot(chain, rows, pages, now) {
 }
 function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolPages=3,allowWaveTwo=false}={}) {
  const cache=readCache(allowWaveTwo?4:2,256*1024), join=readJobs(2), retryAt=new Map();
+ const targetPages=Math.max(1,Math.min(5,Number.isFinite(poolPages)?Math.trunc(poolPages):3));
  const headers={accept:'application/json',...(apiKey?{'x-cg-demo-api-key':apiKey}:{})};
  async function get(path,pool=false) {
   const origin=pool?'https://api.geckoterminal.com/api/v2':'https://api.coingecko.com/api/v3';
@@ -80,11 +81,19 @@ function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolP
    const fresh=await join(id,async()=>{
     const cfg=chains[id];
     const pages=[];
-    for(let n=1;n<=Math.max(1,Math.min(5,poolPages));n++){
-     const p=await get('/networks/'+cfg.network+'/pools?include=base_token%2Cquote_token&page='+n,true);
-     if(!Array.isArray(p.data)||!Array.isArray(p.included)) throw Error('unexpected_pools');
-     pages.push(p);
-     if(p.data.length<20)break;
+    let partial=false;
+    for(let n=1;n<=targetPages;n++){
+     try {
+      const p=await get('/networks/'+cfg.network+'/pools?include=base_token%2Cquote_token&page='+n,true);
+      if(!Array.isArray(p.data)||!Array.isArray(p.included)) throw Error('unexpected_pools');
+      pages.push(p);
+      if(p.data.length<20)break;
+     } catch(e) {
+      // Don't call a provider error zero liquidity. A cold start may show the
+      // pages we did get, labeled partial; keep an eligible complete cache.
+      if(!pages.length||(age<24*60*60_000&&!cached.partial))throw e;
+      partial=true;break;
+     }
     }
     if(!pages.some(p=>p.data.length)) throw Error('unexpected_market');
     const candidates=new Set([cfg.native]);
@@ -97,7 +106,7 @@ function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolP
     if(!Array.isArray(rows)) throw Error('unexpected_market');
     const next=snapshot(id,rows,pages,now());
     if(!next.projects.length)throw Error('no_eligible_projects');
-    cache.set(id,next);return next;
+    cache.set(id,{...next,partial,poolPagesRead:pages.length});return {...next,partial,poolPagesRead:pages.length};
    });
    return [200,{...fresh,stale:false}];
   } catch { retryAt.set(id,now()+90_000);return fallback(); }

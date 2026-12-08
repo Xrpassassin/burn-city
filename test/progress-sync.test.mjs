@@ -46,6 +46,7 @@ ok(Pay.checkToken(tA)?.acct === A, 'session token accepted');
 { const sid = 'SIx'; Pay.sessions.set(sid, { created: Date.now(), kind: 'signin', uuid: 'u|' + A }); const r = await Pay.finishSignIn(sid); ok(r.ok && !r.token, 'estate-wallet owner check: no session, no token'); }
 ok(Pay.checkToken(tA.slice(0, -2) + 'xx') === null, 'tampered token rejected');
 ok(BCS.classify(legacy, { seen: '', cookie: '', now: Date.now() }) === 'legacy', 'client: legacy token → one-time sign-out');
+ok(BCS.classify('NOT_A_TOKEN', { seen: '', cookie: '', now: Date.now() }) === 'foreign', 'client: a non-token value is left alone');
 
 // 2. "Trust this browser?" → trusted long session; too late to trust → refused
 const tr = await call('POST', '/api/sessions/trust', { token: tA, body: { trusted: true } });

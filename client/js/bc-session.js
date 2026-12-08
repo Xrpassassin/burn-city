@@ -21,11 +21,11 @@
     } catch (e) { return null; }
   }
   const tag = sid => String(sid || '').slice(0, 12);
-  // pure decision for one look at storage → 'none' | 'legacy' | 'expired' | 'closed' | 'new' | 'ok'
+  // pure decision for one look at storage → 'none' | 'foreign' | 'legacy' | 'expired' | 'closed' | 'new' | 'ok'
   function classify(token, { seen, cookie, now }) {
     if (!token) return 'none';
     const o = decode(token);
-    if (!o || typeof o.acct !== 'string') return 'legacy';
+    if (!o || typeof o.acct !== 'string') return 'foreign';   // not one of our tokens (test fixtures etc.): leave it alone; the server decides
     if (!(o.exp > now)) return 'expired';
     if (!o.sid) return 'legacy';
     if (tag(o.sid) !== seen) return 'new';

@@ -53,7 +53,7 @@ function windowTexture(){
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;return t;
 }
 const unitBox=()=>{const g=new THREE.BoxGeometry(1,1,1);g.translate(0,.5,0);return g;};
-export function createWalletWorld(city,{onSelect=()=>{},onDistrict,debug=false}={}){
+export function createWalletWorld(city,{onSelect=()=>{},onDistrict,launchByIssue,debug=false}={}){
   const {S,C,R}=city;
   const anchors=cityAnchors(city),isFree=freeSpotTest(city,anchors);
   const reduced=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -312,6 +312,7 @@ export function createWalletWorld(city,{onSelect=()=>{},onDistrict,debug=false}=
       const anchor=anchorFor(report,d.market,anchors);
       if(anchor)towerMarkets.set(anchor.key,d.market);
     }
+    for(const [k,id] of launchByIssue||[])if(!towerMarkets.has(k))towerMarkets.set(k,id);
     towerTargets=(city.pick||[]).filter(o=>towerMarkets.has(o.userData?.node?.key)&&!o.userData?.lot);
   }
   function pickAt(clientX,clientY){

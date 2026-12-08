@@ -8,6 +8,7 @@ const {createHolders}=require('./wallet-city-holders');
 const {page:chickenPage,exchangePage}=require('./wallet-city-chicken');
 const {ROUTE:firekeeperRoute,createFirekeeperHandler}=require('./wallet-city-firekeeper');
 const {EXCHANGES}=require('./wallet-city-trails');
+const Launchpad=require('./launchpad');
 const {createDistrictRanks,districtRankMarkets}=require('./wallet-city-district-ranks');
 const {createWalletPnl}=require('./wallet-city-pnl');
 const {createPoolHolders}=require('./wallet-city-lp');
@@ -118,7 +119,8 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)||
         (Array.isArray(report.xrp_trails)&&report.xrp_trails.some(t=>Array.isArray(t?.hops)&&t.hops.some(h=>h?.to===key)))));
       for(const e of activity?.deposits||[])if(Object.hasOwn(EXCHANGES,e.to))exchanges[e.to]=EXCHANGES[e.to];
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...rankCatalog,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
+      const launchRankCatalog=url.pathname.endsWith('/report')&&rankCatalog.district_rank_markets?{district_rank_launches:Launchpad.walletRankLaunches().slice(0,256)}:{};
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...rankCatalog,...launchRankCatalog,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

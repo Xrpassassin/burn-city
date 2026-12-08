@@ -67,3 +67,24 @@ test('core and requested community districts are pinned and indexed by exact iss
  assert.equal((await eco(new URLSearchParams({market:'BLACK',view:'flows',wallet:W(7)}),{district:true}))[0],400);
  assert.deepEqual(districtRankMarkets({...env,WALLET_CITY_DISTRICT_RANKS:'0'}),{});
 });
+test('Crucible catalog preserves distinct issuers, includes direct launches, and skips curve P&L',async()=>{
+ const {_build}=require('../server/launchpad'),a=W(60),b=W(61),c=W(62);
+ const launchAssets=_build([
+  {ticker:'SAME',issuer:a,status:'LAUNCHED'},
+  {ticker:'SAME',issuer:b,status:'GRADUATED'},
+  {ticker:'CUR',issuer:c,status:'CURVE'},
+  {ticker:'SAME',issuer:a,status:'LAUNCHED'},
+  {ticker:'XRP',issuer:W(63),status:'GRADUATED'},
+  {ticker:'NO',issuer:'raaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',status:'LAUNCHED'},
+ ],null).launchAssets;
+ assert.deepEqual(launchAssets.map(x=>x.issuer),[a,b,c]);
+ assert.equal(launchAssets[0].currency,'53414D4500000000000000000000000000000000');
+ let queries=0,requests=0;
+ const ranks=createDistrictRanks({env,launches:()=>launchAssets,query:async()=>{queries++;throw Error('unexpected ledger read');},request:async u=>{
+  requests++;const id=decodeURIComponent(new URL(u).pathname.split('/').at(-1));assert.equal(id,launchAssets[2].id);
+  return new Response(JSON.stringify({success:true,tokenId:id,interval:'7d',sortBy:'volume',offset:0,total:1,count:1,traders:[{address:W(90),trades:2,volume:10}]}));
+ }});
+ assert.equal((await ranks('launch:'+W(91)+'_CUR',null))[0],400);
+ const [code,d]=await ranks('launch:'+launchAssets[2].id,null);
+ assert.equal(code,200);assert.equal(d.launch_status,'CURVE');assert.equal(d.volume.length,1);assert.equal(queries,0);assert.equal(requests,1);
+});

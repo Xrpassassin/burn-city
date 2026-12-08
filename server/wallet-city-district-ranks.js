@@ -5,6 +5,9 @@ const {MARKET_ASSETS,HOSTS,rpc,safeTip,enabled}=require('./wallet-city-refresh')
 const {approvedExtras}=require('./wallet-city-roster');
 const {EXCHANGES}=require('./wallet-city-trails');
 const {buildWalletPnl}=require('./wallet-city-pnl');
+const {getIndex}=require('./wallet-city-top');
+const {readTraders}=require('./wallet-city-eco-ranks');
+const Launchpad=require('./launchpad'),XrplTo=require('./xrplto');
 const MAX=8, TTL=10*60*1000;
 const exact=(v,issuer,currency)=>v?.issuer===issuer&&v?.currency===currency;
 const num=v=>v!=null&&typeof v!=='boolean'&&String(v).trim()!==''&&Number.isFinite(+v)?+v:null;
@@ -23,24 +26,29 @@ function marks(results,issuer,currency){
  return {realized:sort(rows,'realized_xrp').map(({address,realized_xrp})=>({address,realized_xrp})),
   unrealized:sort(rows,'unrealized_xrp').map(({address,unrealized_xrp})=>({address,unrealized_xrp}))};
 }
-function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=buildWalletPnl}={}){
+function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=buildWalletPnl,launches=Launchpad.walletRankLaunches,request=XrplTo.request}={}){
  const cache=readCache(12,128*1024),pins={...MARKET_ASSETS,...approvedExtras(env,MARKET_ASSETS)};
  let inFlight=null,last=-Infinity;
  return async (market,report,ecoRanks,holders)=>{
   if(!enabled(env)||env.WALLET_CITY_PNL==='0'||env.WALLET_CITY_DISTRICT_RANKS==='0')return [404,{error:'not_found'}];
-  if(!Object.hasOwn(pins,market))return [400,{error:'district_rank_market'}];
-  const [issuer,currency]=pins[market],at=now(),old=cache.get(market);
+  const launch=typeof market==='string'&&market.startsWith('launch:')?launches().find(t=>'launch:'+t.id===market):null;
+  if(!Object.hasOwn(pins,market)&&!launch)return [400,{error:'district_rank_market'}];
+  const [issuer,currency]=launch?[launch.issuer,launch.currency]:pins[market];
+  const localMarket=launch?Object.keys(pins).find(k=>pins[k][0]===issuer&&pins[k][1]===currency):market;
+  const cacheKey=launch?market+'|'+launch.status:market,at=now(),old=cache.get(cacheKey);
   if(old&&at-old.at<TTL)return [200,old.data];
-  if(inFlight?.market===market)return inFlight.work;
+  if(inFlight?.key===cacheKey)return inFlight.work;
   if(inFlight||at-last<15000)return [429,{error:'district_rank_busy'}];
   last=at;
   const work=(async()=>{
-   const d=report?.markets?.[market], scope=d?.swap_scope||d?.pair_scope;
+   const d=report?.markets?.[localMarket], scope=d?.swap_scope||d?.pair_scope;
    const skip=new Set([issuer,scope?.pool,d?.pool,...Object.keys(EXCHANGES)]);
    const valid=a=>address(a||'')&&!skip.has(a);
    let volume=[],volume_scope='unavailable',volume_as_of=null,volume_stale=false;
    try{
-    const [code,v]=await ecoRanks(new URLSearchParams({market,view:'traders'}),{district:true});
+    const [code,v]=launch?
+     [200,{issuer,currency,...readTraders(await getIndex('traders/token-traders/'+encodeURIComponent(launch.id)+'?interval=7d&sortBy=volume&limit=50&offset=0',request),{issuer,currency}),fetched_at:new Date(now()).toISOString()}]:
+     await ecoRanks(new URLSearchParams({market,view:'traders'}),{district:true});
     if(code===200&&exact(v,issuer,currency)&&Array.isArray(v.rows)){
      volume=v.rows.slice(0,50).filter(r=>valid(r.address)&&num(r.volume_xrp)>0).map(({address,volume_xrp})=>({address,volume_xrp}));
      volume_scope='indexed_7d';volume_as_of=v.fetched_at;volume_stale=v.stale===true;
@@ -51,10 +59,10 @@ function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=build
     volume=sort(rows.slice(0,100).map(r=>({address:r.key,volume_xrp:r.turnover_xrp})),'volume_xrp').slice(0,50);
     if(volume.length){volume_scope='observed_snapshot';volume_as_of=scope?.as_of||report.as_of;}
    }
-   const hs=holders?.top?.(market);
+   const hs=localMarket?holders?.top?.(localMarket):null;
    const topHolders=exact(hs,issuer,currency)?hs.rows.map(r=>r.address).filter(valid):[];
    const fallback=exact(d,issuer,currency)?(d.leaders||[]).filter(r=>valid(r.key)&&!['Pool','Issuer','Exchange'].includes(r.role)).map(r=>r.key):[];
-   const candidates=[...new Set([...volume.slice(0,5).map(r=>r.address),...topHolders.slice(0,3),...volume.map(r=>r.address),...topHolders,...fallback])].slice(0,MAX);
+   const candidates=launch?.status==='CURVE'?[]:[...new Set([...volume.slice(0,5).map(r=>r.address),...topHolders.slice(0,3),...volume.map(r=>r.address),...topHolders,...fallback])].slice(0,MAX);
    const signal=AbortSignal.timeout(13000); let tip,host;
    if(candidates.length)for(const h of HOSTS){
     if(signal.aborted)break;
@@ -70,12 +78,12 @@ function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=build
      }catch{}
     }
    }));
-   const data={market,issuer,currency,volume,volume_scope,volume_as_of,volume_stale,volume_first_ledger:volume_scope==='observed_snapshot'?(scope?.first_ledger??d?.first_ledger??null):null,
+   const data={market,issuer,currency,...(launch&&{launch_status:launch.status}),volume,volume_scope,volume_as_of,volume_stale,volume_first_ledger:volume_scope==='observed_snapshot'?(scope?.first_ledger??d?.first_ledger??null):null,
     volume_last_ledger:volume_scope==='observed_snapshot'?(scope?.last_ledger??d?.last_ledger??null):null,ledger:tip?.index??null,
     considered:candidates.length,checked:scans.length,...marks(scans,issuer,currency)};
-   cache.set(market,{at:now(),data});return [200,data];
+   cache.set(cacheKey,{at:now(),data});return [200,data];
   })().finally(()=>{inFlight=null;});
-  inFlight={market,work};return work;
+  inFlight={key:cacheKey,work};return work;
  };
 }
 function districtRankMarkets(env){

@@ -4,7 +4,9 @@ export function districtArrival(target,{colliders=[],wet=()=>false,ground=()=>0,
   if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return null;
   const vertical=clearance>=8;
   // Same top formula the drone uses for its own push-out (drone.js).
-  const topOf=c=>c.node?(c.node.h||0)+2:(c.h||0)*2+1;
+  // The drone's own collision uses node.h+2 / h*2+1, but only in races; outside races it flies through towers. A tower collider stores
+  // h = node.h*.42, so use the real node height (or 2.4h) to keep a jumped drone above the rooftop.
+  const topOf=c=>c.node?(c.node.h||0)+2:(c.h||0)*2.4;
   function droneHeight(x,z,gy,list,{clearance,floor,ceiling}){
     let need=Math.max(gy+floor,floor);
     for(const c of list){if(!(c.r>0))continue;if(Math.hypot(c.x-x,c.z-z)<c.r+clearance)need=Math.max(need,topOf(c)+2);}

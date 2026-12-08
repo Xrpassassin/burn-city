@@ -48,7 +48,7 @@ test('drone jumps use the lowest clear height above the district centre before w
  // a tall tower covering the centre: drone hovers above its top instead of moving away
  const tower=[{x:0,z:0,r:20,h:30}];
  const d=districtArrival(t,{colliders:tower,ground:()=>0,clearance:12});
- assert.ok(d&&Math.hypot(d.x,d.z)<1e-6,'stays over the centre');assert.equal(d.fly,63);   // top = 30*2+1, +2 margin
+ assert.ok(d&&Math.hypot(d.x,d.z)<1e-6,'stays over the centre');assert.equal(d.fly,74);   // top = 30*2.4, +2 margin
  // tower above the ceiling: must widen horizontally instead
  const huge=[{x:0,z:0,r:20,h:120}];
  const w=districtArrival(t,{colliders:huge,ground:()=>0,clearance:12,ceiling:180});

@@ -1748,7 +1748,7 @@ if(window.__city)window.__city.jumpWalletDistrict=target=>{
     window.__boat?.active||window.__fleetShip?.()||window.__wildsTravelLocked?.())return false;
  const skate=window.__skate;
  const dest=districtArrival(target,{colliders,wet,limit:window.__exploreLim||900,
-   ground:(x,z)=>groundAt(x,z,0),clearance:mode==='fly'?12:skate?.active?1.35:.85,preferRoad:onRoad});
+   ground:(x,z)=>groundAt(x,z,0),clearance:mode==='fly'?12:skate?.active?1.35:.85,preferRoad:onRoad,ceiling:JETPACK.ceiling});
  return moveWithinCity(mode,dest,{camera:C,orbit,player:P,avatar,skate,jet:JET,
    clearTransient:()=>{moonwalk.stop();if(WEB.a)webDrop();WEB.mom.set(0,0,0);}});
 };

@@ -12,6 +12,7 @@ on:
       - 'server/public-mode-gates.js'
       - 'test/universe-*'
       - 'scripts/universe-pilot-browser.mjs'
+      - 'scripts/universe-starline-browser.mjs'
       - 'scripts/universe-market-memory.cjs'
       - '.github/workflows/burn-universe-pilot.yml'
 permissions:
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/public-mode-gates.test.cjs
+      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/universe-transit.test.mjs test/public-mode-gates.test.cjs
       - run: node standalone/dawnmere/test/patches.test.mjs
       - run: node --expose-gc scripts/universe-market-memory.cjs
       - run: |
@@ -35,3 +36,4 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client > /tmp/burn-universe-http.log 2>&1 &
           for i in $(seq 1 20); do curl --silent --fail http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/universe-pilot-browser.mjs http://127.0.0.1:8080
+          node scripts/universe-starline-browser.mjs http://127.0.0.1:8080

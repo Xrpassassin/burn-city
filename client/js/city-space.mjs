@@ -368,7 +368,7 @@ function init() {
     const departure = opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
     const planetFlight = opts.destination === PLANET_DESTINATION.id;
     const manual = opts.destination === 'free-flight';
-    if (fs || !SP.ready || blocked() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
+    if (fs || !SP.ready || blocked() || window.__universeRailActive?.() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     fs = { stage: manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,

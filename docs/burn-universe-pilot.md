@@ -114,3 +114,14 @@ The entry choice is not forwarded to RPG/Space room or progression logic. No
 new copies of RPG or Space are created, and existing return adapters still
 decide where an experience exits. Physical travel between planets and two-player
 cross-origin RPG/Space acceptance still belong to the Hark integration.
+
+## Starline optional transit pilot
+
+In a separate staged build with `BURN_UNIVERSE_PILOT=1` and
+`BURN_UNIVERSE_RAIL=1`, open **Universe → Walk to Starline** or approach
+the cyan-lit station on foot. Board the personal pod and pick a city.
+The short shared-scene ride uses the same arrival lifecycle as the flight
+pilot. Failed market arrivals return the rider to their station. There are no
+payments, alternate saves, additional room keys, or matchmaking changes.
+Ethereum and Base appear only when the second wave is enabled. Not part of
+the Steam artifact.

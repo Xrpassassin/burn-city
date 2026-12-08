@@ -2062,7 +2062,7 @@ function frame(){requestAnimationFrame(frame);
  if(window.__burnTowerOpen&&window.__towerFrame){window.__towerFrame(dt,t);me.set(P.pos,avatar.rotation.y,'idle',P.district)}   // inside PYRETHEUM: the interior drives the camera from the same input; the avatar waits at the door
  else if(mode==='explore')updExplore(dt);else if(mode==='fly')updFly(dt);
  else if(mode==='tour'&&tour){tour.t=Math.min(1,tour.t+dt/80);C.position.copy(tour.cam.getPoint(tour.t));C.lookAt(tour.look.getPoint(tour.t));tourCap(tour.t);if(tour.t>=1){setMode('orbit');$('tourCap').classList.remove('show')}}
- else{orbit.autoRotate=!Q.has('shot')&&$('info').style.display!=='block';orbit.update()}
+ else if(!window.__universeRailActive?.()){orbit.autoRotate=!Q.has('shot')&&$('info').style.display!=='block';orbit.update()}
  let _sh=null;if(SHAKE.a>.01){SHAKE.a*=Math.exp(-dt*3);_sh=V3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).multiplyScalar(SHAKE.a);C.position.add(_sh)}
  if(bokeh.enabled)bokeh.uniforms.focus.value=mode==='explore'?6.5:C.position.distanceTo(orbit.target);
  if(window.__preRender)for(const f of window.__preRender)f(dt,t);   // late per-frame hooks (fog/camera tweaks) right before the frame is drawn
@@ -2175,12 +2175,15 @@ await stage(.98,'Starting');
 frame();window.__ready=true;window.__readyMs=performance.now();
 // The flight controller and share links use the same lazy-loaded surface.
 const universeEntry=chooseUniverseEntry(Q,{home:readHome(),restored:restoredCityView});
-let universeSurface;
+let universeSurface, universeRail, universeRoutesRead;
+const getUniverseRoutes=()=>universeRoutesRead ||= fetch('/api/universe/routes',{cache:'no-store',signal:AbortSignal.timeout(2200)})
+ .then(r=>r.ok?r.json():null).catch(()=>null);
 const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs').then(({makeUniversePreview})=>{
  const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());
  const focus=(p,action)=>{
   if(action==='capture')return {camera:C.position.clone(),target:orbit.target.clone(),player:P.pos.clone(),mode};
   $('info').style.display='none';
+  if(action==='ride'){setMode('orbit');orbit.enabled=false;return;}
   if(action==='restore'){setMode('orbit');C.position.copy(p.camera);orbit.target.copy(p.target);P.pos.copy(p.player);orbit.update();if(p.mode==='explore')setMode('explore');return;}
   if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
   setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
@@ -2189,9 +2192,27 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
   canDepart:id=>window.__citySpace?.canDepart?.(id),depart:id=>window.__citySpace?.launch?.({destination:'free-flight',departCity:id})});
  window.__universePreview=surface;
  (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
+ void (async()=>{
+  try{
+   const {railCities}=(await getUniverseRoutes())||{};
+   if(!Array.isArray(railCities)||railCities.length<2)return;
+   const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import('./universe-transit.mjs'),import('./universe-catalog.mjs')]);
+   const destinations=previewCivilizations(true).filter(c=>railCities.includes(c.id));
+   universeRail=mountUniverseTransit({scene:S,camera:C,player:()=>P.pos,mode:()=>mode,focus,blocked,
+    landing:(id,opts)=>surface.land(id,opts),places:()=>destinations.filter(c=>c.id!==(surface.state?.id||'xrpl')),
+    feedback:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'})});
+   surface.setStarlineGuide(()=>focus({x:STATION.x,z:STATION.z+9},'walk'),destinations.some(c=>c.waveTwo));
+   (window.__preRender||=[]).push(dt=>universeRail.tick(dt));
+   window.__universeRailActive=()=>universeRail.riding;
+  }catch(e){console.warn('Starline unavailable',e);}
+ })();
  return surface;
 }).catch(e=>{universeSurface=null;throw e;});
 window.__universeLand=async(id,opts)=>(await getUniverseSurface()).land(id,opts);
+if(!universeEntry.load&&!restoredCityView&&!Q.has('game')){
+ void getUniverseRoutes()
+  .then(d=>{if(d?.railCities?.length>1)return getUniverseSurface();}).catch(()=>{});
+}
 if(universeEntry.load) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
 
 if(!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);

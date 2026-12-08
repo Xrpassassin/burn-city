@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
+const {chromium}=require('playwright');
+const base=process.argv[2]||'http://127.0.0.1:8080';
+const launch={args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']};
+if(process.env.PW_EXEC)launch.executablePath=process.env.PW_EXEC;
+const browser=await chromium.launch(launch);
+try{
+ const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ let outage=false, railOn=true;
+ await context.route('**/*',r=>{
+  const u=new URL(r.request().url());
+  if(u.origin!==new URL(base).origin)return r.abort();
+  if(u.pathname==='/api/universe/routes')return r.fulfill({json:{railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}});
+  if(u.pathname==='/api/universe/market'){
+   const chain=u.searchParams.get('city');
+   if(outage&&chain==='sui')return r.fulfill({status:503,json:{error:'unavailable'}});
+   return r.fulfill({json:{chain,native:{id:chain,name:chain,symbol:chain,marketCapUsd:1e8},projects:[],pools:[],asOf:Date.now()}});
+  }
+  return r.continue();
+ });
+ const page=await context.newPage();
+ const url=base+'/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1';
+ await page.goto(url);
+ await page.waitForFunction(()=>window.__ready&&window.__universeRailActive&&document.querySelector('#loader.done'),{},{timeout:120000});
+ const byName=name=>page.getByRole('button',{name,exact:true});
+ await byName('Universe').click();await byName('Walk to Starline').click();
+ const ride=async (label,id)=>{
+  await byName('Board the Starline').click();
+  await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
+  await page.waitForFunction(()=>window.__universeRailActive());
+  await page.waitForFunction(()=>!window.__universeRailActive(),{},{timeout:45000});
+  const state=await page.evaluate(()=>({id:window.__universePreview.state?.id||'xrpl',mode:window.__burnMode(),count:window.__S.children.filter(x=>x.name==='universe-starline').length}));
+  assert.deepEqual(state,{id,mode:'explore',count:1});
+ };
+ await ride('Sol City','solana');
+ outage=true;await ride('Sui City','solana');outage=false;
+ await ride('Sui City','sui');
+ await ride('BURN City','xrpl');
+ railOn=false;await page.goto(url+'&city=solana');
+ await page.waitForFunction(()=>window.__universePreview?.state?.id==='solana',{},{timeout:120000});
+ assert.equal(await page.locator('#universe-train').count(),0);
+ console.log('Starline phone: boarding, two destinations, return, outage recovery, disabled route isolation');
+}finally{await browser.close();}

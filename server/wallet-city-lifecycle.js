@@ -1,6 +1,6 @@
 'use strict';
 const {rpc,HOSTS,safeTip,discoverPool,remainsExited,payment}=require('./wallet-city-refresh');
-const {poolQuote,collectBurns}=require('./wallet-city-burns');
+const {poolQuote,collectBurns,markExitBurns}=require('./wallet-city-burns');
 const {asUnits}=require('./wallet-city-expansion');
 const EPOCH=946684800;
 const time=t=>new Date((t+EPOCH)*1000).toISOString();
@@ -33,7 +33,8 @@ async function fetchLifecycle(asset,{get,signal=AbortSignal.timeout(20000)}={}){
  const first=Math.max(1,tip.index-24000);
  const am=await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer:id[0],currency:id[1]},ledger_index:tip.index}).catch(()=>null);
  const quote=poolQuote(am,tip,id),pool=quote?.pool;
- const burnerPromise=collectBurns({get,tip,first,markets:{market:true},assets:{market:id},quoteResults:am?new Map([['market',am]]):new Map(),timeBudget:12000});
+ const evidence=new Map();
+ const burnerPromise=collectBurns({get,tip,first,markets:{market:true},assets:{market:id},quoteResults:am?new Map([['market',am]]):new Map(),timeBudget:12000,evidence});
  let complete=false;
  const wallets=[],movements=[];
  if(pool)try{
@@ -54,8 +55,10 @@ async function fetchLifecycle(asset,{get,signal=AbortSignal.timeout(20000)}={}){
   for(let i=0;i<selected.length;i+=2)await Promise.all(selected.slice(i,i+2).map(verify));
  }catch{}
  const burns=(await burnerPromise).get('market')||null;
+ const exits=markExitBurns(wallets,evidence.get('market'));
+ const verified=new Set(exits.map(s=>s.wallet));
  return {ledger:tip.index,first_ledger:first,as_of:time(tip.time),pool_history_complete:complete,pool_available:!!pool,
-  graveyard:{ledger:tip.index,as_of:time(tip.time),wallets:wallets.sort((a,b)=>b.ledger-a.ledger||b.index-a.index),quote},
-  movements:movements.sort((a,b)=>a.at.localeCompare(b.at)||a.hash.localeCompare(b.hash)),burn_scope:burns};
+  graveyard:{ledger:tip.index,as_of:time(tip.time),wallets:exits.sort((a,b)=>b.ledger-a.ledger||b.index-a.index),quote},
+  movements:movements.filter(row=>verified.has(row.wallet)).sort((a,b)=>a.at.localeCompare(b.at)||a.hash.localeCompare(b.hash)),burn_scope:burns};
 }
 module.exports={fetchLifecycle,scan,zeroBalance};

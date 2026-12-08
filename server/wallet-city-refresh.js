@@ -6,12 +6,12 @@ const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits,exhausted}=require('./wa
 const {MAX_MARKETS,BOP,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
 const {collector:chickenCollector}=require('./wallet-city-chicken');
 const {buildTrails}=require('./wallet-city-trails');
-const {collectBurns,poolQuote}=require('./wallet-city-burns');
+const {collectBurns,poolQuote,markExitBurns}=require('./wallet-city-burns');
 const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
 const MAX_CHICKEN_BYTES=256*1024, MAX_CACHE=MAX+MAX_CHICKEN_BYTES;
-const SCOPE_REVISION=12;
+const SCOPE_REVISION=13;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -312,14 +312,10 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   m.pair_scope={pool:m.pool,quote_name:m.quote_name,first_ledger:first,last_ledger:tip.index,complete:h.complete};
  }
  for(const [name,data] of Object.entries(markets))if(!retired.has(name)&&seed.markets[name]?.burn_scope) data.burn_scope=seed.markets[name].burn_scope;
- for(const [name,burn_scope] of await collectBurns({tip,get,first,markets,assets:marketAssets,quoteResults}))markets[name].burn_scope=burn_scope;
- // Older snapshots may be retained on provider failure. Never describe their zero
- // balance as current; suppress a sell-out marker after a verified later full burn.
- for(const m of Object.values(markets)){
-  if(m.graveyard?.ledger!==tip.index){delete m.graveyard;continue;}
-  const exits=new Map((m.burn_scope?.burners||[]).map(b=>[b.wallet,b.exhausted]));
-  m.graveyard.wallets=m.graveyard.wallets.filter(s=>{const b=exits.get(s.wallet);return !b||b.ledger<s.ledger||b.ledger===s.ledger&&b.index<s.index;});
- }
+ const burnEvidence=new Map();
+ for(const [name,burn_scope] of await collectBurns({tip,get,first,markets,assets:marketAssets,quoteResults,evidence:burnEvidence}))markets[name].burn_scope=burn_scope;
+ // Never describe a stale snapshot's zero balance as current.
+ for(const m of Object.values(markets))if(m.graveyard?.ledger!==tip.index)delete m.graveyard;
  // Reuse pool quotes; spend no more than four extra requests per hourly refresh.
  let quoteLookups=0,exitWalletLookups=0;
  for(const [name,m] of Object.entries(markets)){
@@ -340,8 +336,11 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
     if(remainsExited(sale,recent,id,tip.index,checkedThrough))candidates.push(sale);
    }catch{}
   }
-  m.graveyard.wallets=candidates;m.graveyard.wallet_history_verified=true;
-  if(!candidates.length)continue;
+  const saved=seed.markets[name],sameIssue=saved?.issuer===id[0]&&saved?.currency===id[1]&&m.issuer===id[0]&&m.currency===id[1]&&!retired.has(name);
+  const proof=new Map((m.burn_scope?.burners||[]).map(({wallet,...b})=>[wallet,b]));
+  for(const [wallet,b] of burnEvidence.get(name)||[])proof.set(wallet,b);
+  m.graveyard.wallets=markExitBurns(candidates,proof,sameIssue?prior?.wallets:[]);m.graveyard.wallet_history_verified=true;
+  if(!m.graveyard.wallets.length)continue;
   try{
    const cached=m.burn_scope?.quote;
    if(cached?.ledger===tip.index){m.graveyard.quote=cached;continue;}

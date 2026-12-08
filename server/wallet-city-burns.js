@@ -18,7 +18,7 @@ function burnReceipts(rows,asset,first,last){
  }
  return receipts;
 }
-function sumBurns(rows,asset,first,last){
+function sumBurns(rows,asset,first,last,limit=14){
  const burners=new Map();
  for(const {wallet,amount,receipt,ledger,index,exhausted:wasLast} of burnReceipts(rows,asset,first,last)){
   const v=burners.get(wallet)||{wallet,total:0n,count:0,receipt};
@@ -28,7 +28,7 @@ function sumBurns(rows,asset,first,last){
   v.count++;v.total+=BigInt(whole+fraction.padEnd(120,'0'));burners.set(wallet,v);
  }
  return [...burners.values()].sort((a,b)=>a.total===b.total?a.wallet.localeCompare(b.wallet):a.total>b.total?-1:1)
-  .slice(0,14).map(({total,...v})=>({...v,amount:textUnits(total)}));
+  .slice(0,limit).map(({total,...v})=>({...v,amount:textUnits(total)}));
 }
 function poolQuote(result,tip,[issuer,currency]){
  const a=result?.amm;
@@ -39,7 +39,7 @@ function poolQuote(result,tip,[issuer,currency]){
  if(!Number.isFinite(price)||price<=0||reserveX<=0||!Number.isFinite(reserveToken)||reserveToken<=0)return null;
  return {ledger:tip.index,pool:a.account,xrp_reserve:String(reserveX),xrp_per_token:String(price)};
 }
-async function collectBurns({tip,get,first,markets,assets,quoteResults=new Map(),timeBudget=41000}){
+async function collectBurns({tip,get,first,markets,assets,quoteResults=new Map(),timeBudget=41000,evidence}){
  const deadline=Date.now()+timeBudget;
  let start=first;
  // Use a pinned older validated ledger. If unavailable, use the same 24-hour window as the flow report.
@@ -75,9 +75,21 @@ async function collectBurns({tip,get,first,markets,assets,quoteResults=new Map()
     const ledger=row?.ledger_index??row?.tx_json?.ledger_index??row?.tx?.ledger_index;
     return Number.isSafeInteger(ledger)&&ledger>=start&&ledger<=tip.index?Math.min(low,ledger):low;
    },tip.index);
-   found.set(market,{first:start,last:tip.index,scanned_from:complete?start:scanned,complete,quote,burners:sumBurns(rows,asset,start,tip.index)});
+   // The leaderboard is presentation, not proof that every other wallet did not burn.
+   const burns=sumBurns(rows,asset,start,tip.index,evidence?Infinity:14);
+   if(evidence)evidence.set(market,new Map(burns.map(({wallet,...proof})=>[wallet,proof])));
+   found.set(market,{first:start,last:tip.index,scanned_from:complete?start:scanned,complete,quote,burners:burns.slice(0,14)});
   }catch{}
  }
  return found;
 }
-module.exports={collectBurns,sumBurns,poolQuote,burnReceipts};
+function markExitBurns(rows,evidence,prior=[]) {
+ const remembered=new Map((prior||[]).filter(s=>s.verified_burn).map(s=>[s.wallet,s.verified_burn]));
+ return rows.flatMap(s=>{
+  const burn=evidence?.get(s.wallet)||s.verified_burn||remembered.get(s.wallet);
+  const b=burn?.exhausted;
+  if(b&&(b.ledger>s.ledger||b.ledger===s.ledger&&b.index>=s.index))return [];
+  return [burn?{...s,verified_burn:burn}:s];
+ });
+}
+module.exports={collectBurns,sumBurns,poolQuote,burnReceipts,markExitBurns};

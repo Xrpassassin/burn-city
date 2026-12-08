@@ -95,3 +95,18 @@ test('reports partial cold-start coverage on a later pool page error; preserves 
  const stale=await read('sui');
  assert.ok(stale[1].stale);assert.equal(stale[1].poolPagesRead,2);
 });
+
+test('the production web pilot opens only Sol and Sui with Starline; kill switches win', () => {
+  const {universeRelease} = require('../server/universe-release');
+  const prod = {FLY_APP_NAME:'burn-city-game'};
+  const closed = {landingCities:[],railCities:[]};
+  assert.deepEqual(universeRelease({}).routes,closed);
+  assert.deepEqual(universeRelease({...prod,DRY_RUN:'true'}).routes,closed);
+  assert.deepEqual(universeRelease({...prod,BURN_UNIVERSE_PILOT:'0',BURN_UNIVERSE_RAIL:'1'}).routes,closed);
+  assert.deepEqual(universeRelease(prod), {
+    pilot:true,waveTwo:false,routes:{landingCities:['solana','sui'],railCities:['xrpl','solana','sui']},
+  });
+  assert.deepEqual(universeRelease({...prod,BURN_UNIVERSE_RAIL:'0'}).routes,{landingCities:['solana','sui'],railCities:[]});
+  assert.deepEqual(universeRelease({BURN_UNIVERSE_PILOT:'1',BURN_UNIVERSE_RAIL:'1',BURN_UNIVERSE_WAVE_TWO:'1'}).routes.railCities,
+    ['xrpl','solana','sui','ethereum','base']);
+});

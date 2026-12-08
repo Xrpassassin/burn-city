@@ -83,7 +83,7 @@ const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({ho
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
 EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
 // Opt-in read-only pilot; no scheduler or new chain signing code.
-const universePilot = process.env.BURN_UNIVERSE_PILOT === '1';
+const universe = require('./universe-release').universeRelease();
 let universeMarket;
 const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
@@ -184,12 +184,12 @@ const server = http.createServer(async (req, res) => {
   try {
     if (walletCity(req, res, url, json)) return;
     if (url.pathname === '/api/universe/routes' && req.method === 'GET') {
-      return json(res, 200, {landingCities:universePilot ? ['solana','sui'] : [], railCities:universePilot && process.env.BURN_UNIVERSE_RAIL==='1' ? ['xrpl','solana','sui',...(process.env.BURN_UNIVERSE_WAVE_TWO==='1'?['ethereum','base']:[])] : []});
+      return json(res, 200, universe.routes);
     }
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
-      if (!universePilot) return json(res, 404, {error:'pilot_disabled'});
+      if (!universe.pilot) return json(res, 404, {error:'pilot_disabled'});
       if (gate('universe:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
-      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:process.env.BURN_UNIVERSE_WAVE_TWO==='1'});
+      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:universe.waveTwo});
       const [status, value] = await universeMarket(url.searchParams.get('city'));
       return json(res,status,value);
     }

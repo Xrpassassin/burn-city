@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+const { roomKey } = require('../server/city-room.js');
 import { DESTINATIONS, destination } from '../client/js/starline-destinations.mjs';
 import { HOME_CURRENCY, chainCities, chainCity, cityProfile, getCityCurrency, sharedRoomsFor } from '../client/js/chain-city.mjs';
 import { loadPlanetCity } from '../client/js/planet-city.mjs';
@@ -70,7 +71,6 @@ test('every city resolves to the same Ithren and space rooms', () => {
 });
 
 test('presence rooms are keyed by city and do not share the Burn City room', () => {
-  const { roomKey } = require('../server/city.js');
   assert.equal(roomKey('/?mode=city'), 'xrpl');
   assert.equal(roomKey('/?mode=city&city=burn-city'), 'xrpl');
   assert.equal(roomKey('/?mode=city&city=solana'), 'solana');

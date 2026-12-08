@@ -28,12 +28,7 @@ setInterval(() => { const t = Date.now(); for (const [k, a] of buckets) if (!a.s
 const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova', 'Pyro', 'Spark'], NOUN = ['Fox', 'Runner', 'Owl', 'Wolf', 'Drifter', 'Moth', 'Hawk', 'Lynx'];
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
-function roomKey(url) {
-  let id = '';
-  try { id = new URL(String(url || ''), 'http://x').searchParams.get('city') || ''; } catch { id = ''; }
-  if (!id || id === 'xrpl' || id === 'burn-city') return 'xrpl';
-  return /^[a-z0-9-]{1,32}$/.test(id) ? id : 'xrpl';
-}
+const { roomKey } = require('./city-room');
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {

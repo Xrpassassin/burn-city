@@ -61,9 +61,11 @@ try {
   }
   await click('Hide');
   await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());
+  await page.locator('#bcMgGamesTab').click();
   assert.ok(await page.locator('#bcMoveGamesPanel [data-game="vael-ithren"]').isVisible());
   assert.ok(await page.locator('#bcMoveGamesPanel [data-game="chicken-run"]').isVisible());
   assert.equal(await page.locator('#bcMoveGamesPanel [data-game="blacktide"],#bcMoveGamesPanel [data-game="homefront"],#bcMoveGamesPanel [data-game="eternal-grind"]').count(),0);
+  await page.getByRole("button",{name:"Close menu",exact:true}).click();
   await page.evaluate(()=>window.__universePreview.land('xrpl'));
   const after=await measure();
   assert.equal(after.cityGroups,0);

@@ -75,12 +75,16 @@ try{
  await page.getByRole('button',{name:/Land on Solara/}).click();
  await page.waitForURL(/city=solana.*arrival=orbit/,{timeout:45000});
  await ready('solana');await verify('SOL');
- const before=await snapshot();
- for(let i=0;i<2;i++){
+ const circuit=async()=>{
   await starline('Sui City','sui');
   await starline('BURN City','xrpl');
   await starline('Sol City','solana');
- }
+  // Sample both times from the same arrival pad and allow streamed props to settle.
+  await page.waitForTimeout(1500);
+ };
+ await circuit();
+ const before=await snapshot();
+ await circuit();await circuit();
  const after=await snapshot();
  assert.ok(after.heap-before.heap<32*1024*1024,'renderer heap after repeated city travel');
  assert.ok(after.documents<=before.documents+2,'old documents retained after travel');

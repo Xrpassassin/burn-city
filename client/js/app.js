@@ -1738,7 +1738,7 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  P.near=nearestInteract();$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
  me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
 // Called only from Wallet City's own navigation, not from market refreshes.
-window.__city.jumpWalletDistrict=target=>{
+if(window.__city)window.__city.jumpWalletDistrict=target=>{
  if(window.__exploreLock?.()||window.__burnTowerOpen||window.__estatesIslandLive?.active||
     window.__boat?.active||window.__fleetShip?.()||window.__wildsTravelLocked?.())return false;
  const skate=window.__skate;

@@ -3,7 +3,7 @@ import {setWalletHologramScope,openMarketHologram} from './market-hologram.mjs';
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
 // beyond the local layer that close() removes. Leaving, signing out or switching wallet restores the city.
-import {ALL,MAX_MARKETS,ROUTE_KINDS,routeKind,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl} from './wallet-city-core.mjs';
+import {ALL,MAX_MARKETS,ROUTE_KINDS,routeKind,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl,exitAppearance} from './wallet-city-core.mjs';
 import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
 import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
 import {lpPositionMap} from './wallet-city-lp-view.mjs';
@@ -57,7 +57,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   const hud=el('div',null,'wcity-hud');hud.setAttribute('role','region');hud.setAttribute('aria-label','Wallet City');hud.id='walletCityHud';
   const card=el('aside',null,'wcity-card');card.hidden=true;card.id='walletCityCard';card.setAttribute('aria-live','polite');
   document.body.append(hud,card);document.body.classList.add('wallet-city-on');
-  let closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null,eco=null;
+  let inspectedExit=null,closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null,eco=null;
   setWalletHologramScope(report.markets?.BURN&&{name:'BURN',...report.markets.BURN});
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
   const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
@@ -108,7 +108,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   if(loadTop)hud.append(btn('Top 50',showTop));
   if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}));
   hud.append(btn('Chart',openMarketHologram),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
-  pick.addEventListener('change',()=>{market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
+  pick.addEventListener('change',()=>{inspectedExit=null;market=pick.value;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();});
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----
   const selectedWallet=()=>selected&&!selected.startsWith('route:')?selected:null;
@@ -125,9 +125,11 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const holder=selectedHolder?.market===market?selectedHolder:null;
     const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
     const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
-    const m=source.markets[market];
-    const data=holder&&m?{...source,markets:{...source.markets,[market]:{...m,issuer:holder.asset.issuer,currency:holder.asset.currency,
-      leaders:[{...m.leaders.find(x=>x.key===holder.address),key:holder.address,balance:holder.balance},...m.leaders.filter(x=>x.key!==holder.address)]}}}:source;
+    const original=source.markets[market];
+    const viewed=inspectedExit?.market===market&&original?{...source,markets:{...source.markets,[market]:{...original,inspected_exit:inspectedExit}}}:source;
+    const m=viewed.markets[market];
+    const data=holder&&m?{...viewed,markets:{...viewed.markets,[market]:{...m,issuer:holder.asset.issuer,currency:holder.asset.currency,
+      leaders:[{...m.leaders.find(x=>x.key===holder.address),key:holder.address,balance:holder.balance},...m.leaders.filter(x=>x.key!==holder.address)]}}}:viewed;
     let edges=data.edges;
     if(perspective==='chicken-funding'||perspective==='chicken-exchange')edges=chickenFunding;
     if(perspective==='funding')edges=edges.filter(e=>e.kind==='Activation');
@@ -249,6 +251,23 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
           if(Number(r.unmatched_sale_units)>0||Number(r.unknown_held_units)>0)
             li.append(el('p','Unknown cost: '+r.unmatched_sale_units+' sold · '+(r.unknown_held_units??'unverified')+' held','note'));
           if(!r.reconciled)li.append(el('p','Some balance changes couldn’t be reconciled. Estimates exclude the affected cost basis.','note'));
+          if(r.exit){
+            const entry=Object.entries(report.markets).find(([,m])=>m.issuer===r.issuer&&m.currency===r.currency);
+            const valuation=exitAppearance(r.exit,null,data.ledger,data.as_of);
+            li.append(el('p','Confirmed last exit: '+r.exit.token+' sold for '+r.exit.xrp+' XRP after fees. '+ghostText(valuation,data.ledger),'note'));
+            if(ranking?.asset.issuer===r.issuer&&ranking.asset.currency===r.currency&&data.ledger>=(ranking.lifecycle?.ledger||0)){
+              li.append(btn('Plot this historical exit',()=>{
+                ranking.historic={...r.exit,wallet:key,checkedLedger:data.ledger,asOf:data.as_of};
+                ranking.district=topDistrict(ranking.asset,ranking.holders,ranking.lp,ranking.lifecycle,ranking.historic);
+                paintTop();select(key);if(graph.sites.some(s=>s.key===key))goTo(key,ranking.district.market);
+              }));
+            }
+            if(entry&&data.ledger>=report.ledger_index)li.append(btn('Show exit on map',()=>{
+              const [token]=entry;
+              inspectedExit={...r.exit,wallet:key,market:token,checkedLedger:data.ledger,asOf:data.as_of};
+              plotActors(token,[key],key,true);
+            }));
+          }
           if(r.last_sale)li.append(receiptFor(r.last_sale));
           list.append(li);
         }
@@ -280,8 +299,13 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       if(badges.length)nodes.push(el('p',m+' · '+badges.join(' · '),'wc-badge'));
       const b=data?.burn_scope?.burners?.find(r=>r.wallet===key);
       if(b)nodes.push(el('p','Prometheus Crown · '+b.amount+' '+m+' verified burned'+burnValue(b,data.burn_scope)+(b.exhausted?' · burn took balance to zero at ledger '+b.exhausted.ledger:''),'wc-badge'),receiptFor(b.exhausted?.receipt||b.receipt));
-      const s=data?.graveyard&&data.graveyard.ledger===report.ledger_index&&data.graveyard.wallets.find(r=>r.wallet===key);
-      if(s)nodes.push(el('p',m+' · Sold out: '+s.token+' sold for '+s.xrp+' XRP before the network fee. No positive balance at ledger '+data.graveyard.ledger+'.','note'),receiptFor(s.hash));
+      const historic=inspectedExit?.wallet===key&&inspectedExit.market===m?inspectedExit:null,grave=data?.graveyard;
+      const s=historic||(grave&&grave.ledger===report.ledger_index&&grave.wallets?.find(r=>r.wallet===key));
+      if(s){
+        const ledger=historic?.checkedLedger??grave.ledger;
+        const value=exitAppearance(s,grave?.quote,ledger,historic?.asOf??grave.as_of);
+        nodes.push(el('p',m+' · Sold out: '+s.token+' sold for '+s.xrp+' XRP '+(historic?'after fees':'before the network fee')+'. No positive holdings at ledger '+ledger+'. '+ghostText(value,ledger),'note'),receiptFor(s.hash));
+      }
     }
     for(const t of salesFor(key))nodes.push(trailButton(t));
     for(const [m,a] of Object.entries(w.assets)){
@@ -503,7 +527,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(!loadTop||closed||!graph)return;
     if(ranking||eco){rebuild();selected=null;}
     const status=el('p','Loading XRPL market ranks…','muted'),list=el('ul');
-    frame(el('h2','Top 50 XRPL tokens'),el('p','Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
+    frame(el('h2','Top 50 XRPL tokens'),el('p','Open any district to check recent exits and burns. Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
     const serial=holderSerial;
     const {status:code,data}=await topRead('tokens');
     if(closed||serial!==holderSerial||isCurrent?.()===false)return;
@@ -522,7 +546,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     selected=null;world?.select(null);traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
   }
   function showTopToken(asset){
-    ranking={asset,holders:null,lp:null,holderCode:null,poolCode:null};
+    ranking={asset,holders:null,lp:null,holderCode:null,poolCode:null,lifecycle:null,lifecycleCode:null};
     const scope=ranking;scope.district=topDistrict(asset,null,null);paintTop();
     showTopRows();
     for(const [view,field,code] of [['holders','holders','holderCode'],['pool','lp','poolCode']]){
@@ -536,14 +560,38 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
   }
   function syncTop(){
-    const {asset,holders,lp}=ranking;
-    ranking.district=topDistrict(asset,holders,lp);
+    const {asset,holders,lp,lifecycle,historic}=ranking;
+    ranking.district=topDistrict(asset,holders,lp,lifecycle,historic);
     paintTop();showTopRows();
   }
+  async function readTopLifecycle(){
+    const scope=ranking;if(!scope)return;
+    scope.lifecycleCode='loading';showTopRows();
+    const r=await topRead('lifecycle',scope.asset.id);
+    if(closed||ranking!==scope||isCurrent?.()===false)return;
+    if(r.status===401||r.status===403)return close();
+    scope.lifecycleCode=r.status;
+    scope.lifecycle=r.data?.token===scope.asset.id?r.data:null;
+    if(card.querySelector('[data-top-rows]'))syncTop();
+  }
   function showTopRows(){
-    const {asset,holders,lp,holderCode,poolCode,district}=ranking;
+    const {asset,holders,lp,holderCode,poolCode,district,lifecycle,lifecycleCode}=ranking;
     const lists=el('div');lists.dataset.topRows='true';
     lists.append(el('p','Taller wallet buildings mark higher holder ranks. Cyan pipes show current LP positions, not transfers or past deposits. Pool and custodial addresses are not individual people.','note'));
+    if(lifecycle&&!lifecycle.stale){
+      const g=lifecycle.graveyard,b=lifecycle.burn_scope;
+      lists.append(el('p','Ledger '+lifecycle.first_ledger+'–'+lifecycle.ledger+' · '+(lifecycle.pool_history_complete?'bounded pool scan':'pool scan partial or unavailable')+' · '+(b?.complete?'bounded burn scan':b?'burn scan partial':'no verified burn scope')+'. Not lifetime coverage.','note'));
+      const history=el('ul');
+      const wallets=[...new Set([...(g?.wallets||[]),...(b?.burners||[])].map(r=>r.wallet))];
+      for(const key of wallets){
+        const li=el('li'),hasExit=g?.wallets?.some(r=>r.wallet===key),hasBurn=b?.burners?.some(r=>r.wallet===key);
+        li.append(btn((hasBurn?'Burn monument':hasExit?'Sell-out sinkhole':'Wallet')+' · '+key.slice(0,7)+'…'+key.slice(-5),()=>{select(key);if(graph.sites.some(s=>s.key===key))goTo(key,district.market);}));
+        history.append(li);
+      }
+      if(!wallets.length)history.append(el('li','No qualifying receipts observed in the available scan.','muted'));
+      lists.append(history);
+    }else if(lifecycleCode==='loading')lists.append(el('p','Checking validated exits and burns…','muted'));
+    else if(lifecycleCode)lists.append(el('p','The recent scan is unavailable or stale. No current ghost estimate was shown.','muted'));
     if(!holders)lists.append(el('p',holderCode===null?'Loading largest holders…':'Holder snapshot temporarily unavailable.','muted'));
     else{
       lists.append(el('p',holders.rows.length+' largest indexed balances · '+(holders.stale?'last available · ':'fetched ')+when(holders.fetched_at),'wc-badge'));
@@ -560,6 +608,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
     // Put the AMM button above the holder list so it's visible on phones.
     const nav=el('div',null,'row');nav.append(btn('← Top 50',showTop));
+    if(lifecycleCode!=='loading')nav.append(btn(lifecycleCode?'Recheck exits & burns':'Show exits & burns',readTopLifecycle));
     if(district.pool)nav.append(btn('XRP AMM & LP holders',showTopPool));
     const existing=markets.find(m=>report.markets[m]?.issuer===asset.issuer&&report.markets[m]?.currency===asset.currency);
     if(existing)nav.append(btn('Open '+existing+' tracked district',()=>{market=existing;pick.value=existing;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();}));
@@ -570,12 +619,22 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   }
   function showTopWallet(key){
     if(ranking.district.pool===key)return showTopPool();
-    const {asset,district,lp}=ranking;
+    const {asset,district,lp,lifecycle,historic}=ranking;
     const holder=district.rows.find(r=>r.address===key),position=lp?.rows?.find(r=>r.wallet===key);
     const nav=el('div',null,'row');nav.append(btn('← Ranked wallets',syncTop));
     if(loadPnl)nav.append(btn('Profit & loss by token',()=>showWalletPnl(key,key,()=>showTopWallet(key))));
-    frame(el('h2',asset.name+' · '+(holder?'holder #'+holder.rank:'LP wallet')),el('p',key,'mono'),nav,
-      ...(holder?[el('p',holder.balance+' '+asset.name+' indexed balance'),xrpltoCredit()]:[]),
+    const live=lifecycle&&!lifecycle.stale?lifecycle:null;
+    const g=live?.graveyard,history=historic?.wallet===key?historic:null,s=history||g?.wallets?.find(r=>r.wallet===key),b=live?.burn_scope?.burners?.find(r=>r.wallet===key);
+    const extra=[];
+    if(s)extra.push(el('p','Sold out: '+s.token+' '+asset.name+' for '+s.xrp+' XRP '+(history?'after fees. ':'before network fee. ')+ghostText(exitAppearance(s,history?null:g?.quote,history?.checkedLedger??g?.ledger,history?.asOf??g?.as_of),history?.checkedLedger??g?.ledger),'note'),receiptFor(s.hash));
+    if(b)extra.push(el('p','Burn monument · '+b.amount+' '+asset.name+' verified burned'+burnValue(b,live.burn_scope),'wc-badge'),receiptFor(b.receipt));
+    const later=(live?.movements||[]).filter(e=>e.wallet===key);
+    if(later.length){
+      extra.push(el('p','Later direct transfers from this address (not proof that the sale proceeds moved).','note'));
+      for(const e of later)extra.push(el('div',e.xrp+' XRP → '+e.to,'mono'),receiptFor(e.hash));
+    }
+    frame(el('h2',asset.name+' · '+(holder?'holder #'+holder.rank:b?'Burn monument':s?'Verified exit':'LP wallet')),el('p',key,'mono'),nav,...extra,
+      ...(holder&&!s?[el('p',holder.balance+' '+asset.name+' indexed balance'),xrpltoCredit()]:[]),
       ...(position?[el('p',position.balance+' LP tokens · '+position.share_pct+'% of issued LP · ledger '+lp.ledger,'note')]:[]));
   }
   function showTopPool(){
@@ -635,12 +694,18 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(world)nodes.push(btn(world.traceSet?'Clear highlight':'Highlight exchange routes',()=>{world.trace(world.traceSet?null:key);traceBtn.setAttribute('aria-pressed',String(!!world.traceSet));showExchange(key);}));
     frame(...nodes);
   }
-  const categoryTitles={arrivals:'New holdings',diamond:'Diamond Hands',providers:'Liquidity providers',sellers:'Sellers',active:'Chart players',pnl:'Profit & loss',burns:'Prometheus Crowns',grave:'Graveyard'};
+  const categoryTitles={arrivals:'New holdings',diamond:'Diamond Hands',providers:'Liquidity providers',sellers:'Sellers',active:'Chart players',pnl:'Profit & loss',burns:'Prometheus Crowns',grave:'Sell-out sinkholes'};
   function burnValue(r,scope){
     const x=Number(r.amount)*Number(scope.quote?.xrp_per_token);
     return Number.isFinite(x)&&x>0?' · ≈ '+x.toLocaleString('en-US',{maximumSignificantDigits:5})+' XRP at ledger '+scope.quote.ledger:'';
   }
-  function plotActors(token,keys,id){
+  function ghostText(value,ledger){
+    return value.xrp===null?'No fresh verified XRP quote for the ghost tower.':
+      'Ghost value: ≈ '+value.xrp.toLocaleString('en-US',{maximumSignificantDigits:5})+' XRP at ledger '+ledger+
+      ' for the final sale’s tokens at the current pool spot price, before slippage. Not proceeds or profit.';
+  }
+  function plotActors(token,keys,id,keepHistory=false){
+    if(!keepHistory)inspectedExit=null;
     market=token;pick.value=token;selected=null;selectedHolder=null;featured=keys.slice(0,15);perspective='links';
     rebuild();
     if(id){select(id);goTo(id);}
@@ -674,11 +739,11 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const burns=data?.burn_scope;
     if(kind==='grave'){
       const g=data?.graveyard&&data.graveyard.ledger===report.ledger_index?data.graveyard:null;
-      nodes.push(el('p','A memorial requires a verified XRP-pool sale that took the exact token balance to zero, with no positive holdings at the latest checked ledger. Burns and ordinary transfers do not qualify.','note'));
+      nodes.push(el('p','A sinkhole marks a verified final sale to zero. Wallets with verified burns keep a burn monument instead. Ordinary transfers don’t count. A ghost tower shows the final sale’s tokens at today’s pool price, not what the seller earned. Open a top trader’s token P&L to check for older exits.','note'));
       if(!g?.wallets?.length){nodes.push(el('p','No verified sell-outs in the current sample.','muted'));frame(...nodes);return;}
       const ul=el('ul');
       for(const r of g.wallets){
-        const li=el('li');li.append(btn(r.token+' '+token+' sold for '+r.xrp+' XRP',()=>plotActors(token,[r.wallet],r.wallet)),el('div',nameOf(r.wallet),'mono'),receiptFor(r.hash));ul.append(li);
+        const li=el('li');li.append(btn(r.token+' '+token+' sold for '+r.xrp+' XRP',()=>plotActors(token,[r.wallet],r.wallet)),el('div',nameOf(r.wallet),'mono'),el('p',ghostText(exitAppearance(r,g.quote,g.ledger,g.as_of),g.ledger),'note'),receiptFor(r.hash));ul.append(li);
       }
       nodes.push(el('p','Holdings checked at ledger '+g.ledger+' · XRP proceeds before the network fee, not profit.','muted'),ul);
       frame(...nodes);return;

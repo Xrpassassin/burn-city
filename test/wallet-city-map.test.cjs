@@ -115,3 +115,32 @@ test('known XRPL pool gets one floating machine across its two token districts',
  assert.deepEqual(g.wallets.get(p).markets,['BURN','IMM']);
  assert.equal(g.routes.some(t=>t.from===p||t.to===p),false,'a machine does not imply a trade');
 });
+
+test('ghost towers scale with XRP value, not sale proceeds; no quote for a stale or mismatched ledger',async()=>{
+ const {exitAppearance}=await import('../client/js/wallet-city-core.mjs');
+ const at=Date.parse('2026-12-07T08:00:00Z'), time=new Date(at).toISOString();
+ const quote={ledger:20,xrp_per_token:'1.25'};
+ const smaller=exitAppearance({token:'20',xrp:'5000'},quote,20,time,at);
+ const bigger=exitAppearance({token:'200',xrp:'1'},quote,20,time,at);
+ assert.equal(smaller.xrp,25);
+ assert.equal(bigger.xrp,250);
+ assert.ok(bigger.height>smaller.height);
+ assert.equal(exitAppearance({token:'200'},quote,21,time,at).height,0);
+ assert.equal(exitAppearance({token:'200'},quote,20,time,at+86400001).height,0);
+ assert.equal(exitAppearance({ghost_xrp:'4.1'},null,99,time,at).xrp,4.1);
+});
+
+test('verified burn monuments remain solid even when the same wallet also has a verified sell-out',async()=>{
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const report=syntheticReport(),market=report.markets.BURN;
+ const now=new Date().toISOString();
+ report.ledger_index=220;
+ const quote={ledger:220,xrp_per_token:'1'};
+ market.burn_scope={quote,burners:[{wallet:W(1),amount:'1'},{wallet:W(2),amount:'100'}]};
+ market.graveyard={ledger:220,as_of:now,quote,wallets:[1,2,3].map(n=>({wallet:W(n),token:'45'}))};
+ const g=cityGraph(report,{anchors:cityAnchors(),focus:'BURN'});
+ const site=n=>g.sites.find(s=>s.market==='BURN'&&s.key===W(n));
+ for(const n of [1,2]){assert.equal(site(n).soldOut,true);assert.equal(site(n).sinkhole,false);assert.ok(site(n).ghostHeight>0);}
+ assert.equal(site(3).sinkhole,true);
+ assert.ok(site(2).h>site(1).h&&site(1).h>site(3).h);
+});

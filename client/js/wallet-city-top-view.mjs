@@ -1,6 +1,6 @@
 import {lpPositionMap} from './wallet-city-lp-view.mjs';
 
-export function topDistrict(asset,holders,lp){
+export function topDistrict(asset,holders,lp,lifecycle,historic){
   const {id,name,currency,issuer}=asset;
   const rows=holders?.token===id?holders.rows.slice(0,50):[];
   const pool=lp?.token===id?lp.pool:null;
@@ -9,7 +9,10 @@ export function topDistrict(asset,holders,lp){
   const label=name+'/XRP AMM';
   const leaders=rows.filter(r=>!pooled||r.address!==pool).map(r=>({key:r.address,balance:r.balance,holdingRank:r.rank}));
   if(pooled)leaders.unshift({key:pool,label,role:'Pool',balance:rows.find(r=>r.address===pool)?.balance});
-  const base={markets:{[market]:{issuer,currency,leaders,ranked_district:true,...(pooled&&{pool})}},edges:[],exchanges:{}};
+  // Do not carry a previously indexed positive balance over a verified exit from a newer source.
+  const latest=lifecycle?.token===id&&!lifecycle.stale?lifecycle:null;
+  if(latest)for(const r of latest.graveyard?.wallets||[]){const leader=leaders.find(l=>l.key===r.wallet);if(leader)leader.balance='0';}
+  const base={...(latest&&{ledger_index:latest.ledger}),markets:{[market]:{issuer,currency,leaders,ranked_district:true,...(historic&&{inspected_exit:{...historic,market}}),...(latest&&{graveyard:latest.graveyard,burn_scope:latest.burn_scope}),...(pooled&&{pool})}},edges:[],exchanges:{}};
   const pipes=pooled?lpPositionMap(base,market,pool,label,lp):null;
   if(pipes)for(const r of pipes.rows){
     if(!leaders.some(v=>v.key===r.wallet))leaders.push({key:r.wallet});

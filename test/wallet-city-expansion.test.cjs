@@ -30,7 +30,7 @@ test('scope never asks for RLUSD holder lists or infers a Dragon Proof reserve',
   get:async(method,p)=>{calls.push([method,p]);return {validated:true,ledger_index:18,amm:{account:cfg.IMG_RLUSD_POOL},lines:[]};},
   holdings:async(i)=>{assert.notEqual(i,RL.issuer);return {map:new Map([[B,'20']]),complete:true};},
   wallet:async()=>({ok:true,complete:true,rows:[transfer]}),mapBounded:async(a,n,fn)=>Promise.all(a.map(fn))});
- assert.deepEqual(entries.map(x=>x[0]),['IMG','RLUSD','CHICKEN','KYC','KYC3','RED ROOSTER','OPULENCE','DRGN','RACC','OURO','FIRE']);
+ assert.deepEqual(entries.map(x=>x[0]),['IMG','RLUSD','CHICKEN','KYC','KYC3','RED ROOSTER','BLACK','OPULENCE','DRGN','RACC','OURO','FIRE','BOP']);
  assert.deepEqual(calls.filter(x=>x[0]==='account_lines').map(x=>x[1].account),[A]);
  const [kyc,kyc3]=['KYC','KYC3'].map(key=>entries.find(x=>x[0]===key));
  assert.equal(kyc[2][0].amount,'3.5');

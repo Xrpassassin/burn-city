@@ -3,29 +3,36 @@ const {isValidClassicAddress}=require('xrpl');
 const {isBlackholedInfo}=require('../client/js/goldlock.js');
 const {asUnits,textUnits,flowDelta,exhausted}=require('./wallet-city-expansion');
 const validHash=/^[a-f\d]{64}$/i;
-function sumBurns(rows,asset,first,last){
- const [issuer,currency]=asset,seen=new Set(),burners=new Map();
+function burnReceipts(rows,asset,first,last){
+ const [issuer,currency]=asset,seen=new Set(),receipts=[];
  for(const row of rows){
   const t=row?.tx_json||row?.tx,m=row?.meta,h=row?.hash||t?.hash,ledger=row?.ledger_index??t?.ledger_index,d=m?.delivered_amount??m?.DeliveredAmount;
   if(row?.validated!==true||m?.TransactionResult!=='tesSUCCESS'||!validHash.test(h||'')||!Number.isSafeInteger(ledger)||ledger<first||ledger>last||
     t?.TransactionType!=='Payment'||!isValidClassicAddress(t.Account)||t.Account===issuer||t.Destination!==issuer||
     d?.issuer!==issuer||d.currency!==currency||(t.Paths!=null&&(!Array.isArray(t.Paths)||t.Paths.length))||
     (t.SendMax!=null&&(t.SendMax?.issuer!==issuer||t.SendMax?.currency!==currency)))continue;
-  const hash=h.toUpperCase(),q=asUnits(d.value);
-  if(!q||q<0n||-flowDelta(m,t.Account,asset)!==q||seen.has(hash))continue;
-  seen.add(hash);
-  const v=burners.get(t.Account)||{wallet:t.Account,total:0n,count:0,receipt:hash};
+  const receipt=h.toUpperCase(),q=asUnits(d.value);if(!q||q<0n||-flowDelta(m,t.Account,asset)!==q||seen.has(receipt))continue;
+  seen.add(receipt);
   const index=m.TransactionIndex;
-  if(Number.isSafeInteger(index)&&exhausted(m,t.Account,asset,q)&&(!v.exhausted||ledger>v.exhausted.ledger||ledger===v.exhausted.ledger&&index>v.exhausted.index))
-   v.exhausted={ledger,index,receipt:hash};
-  v.count++;v.total+=q;burners.set(t.Account,v);
+  receipts.push({wallet:t.Account,amount:textUnits(q),receipt,ledger,index:Number.isSafeInteger(index)?index:null,exhausted:exhausted(m,t.Account,asset,q)});
+ }
+ return receipts;
+}
+function sumBurns(rows,asset,first,last){
+ const burners=new Map();
+ for(const {wallet,amount,receipt,ledger,index,exhausted:wasLast} of burnReceipts(rows,asset,first,last)){
+  const v=burners.get(wallet)||{wallet,total:0n,count:0,receipt};
+  if(index!==null&&wasLast&&(!v.exhausted||ledger>v.exhausted.ledger||ledger===v.exhausted.ledger&&index>v.exhausted.index))
+   v.exhausted={ledger,index,receipt};
+  const [whole,fraction='']=amount.split('.');
+  v.count++;v.total+=BigInt(whole+fraction.padEnd(120,'0'));burners.set(wallet,v);
  }
  return [...burners.values()].sort((a,b)=>a.total===b.total?a.wallet.localeCompare(b.wallet):a.total>b.total?-1:1)
   .slice(0,14).map(({total,...v})=>({...v,amount:textUnits(total)}));
 }
 function poolQuote(result,tip,[issuer,currency]){
  const a=result?.amm;
- if(result?.validated!==true||result.ledger_index!==tip.index||!a||!isValidClassicAddress(a.account))return null;
+ if(result?.validated!==true||result.ledger_index!==tip.index||!a||a.asset_frozen||a.asset2_frozen||a.asset_frozen||a.asset2_frozen||!isValidClassicAddress(a.account))return null;
  const [x,t]=typeof a.amount==='string'?[a.amount,a.amount2]:[a.amount2,a.amount];
  if(!/^\d{1,18}$/.test(x||'')||t?.issuer!==issuer||t.currency!==currency||typeof t.value!=='string')return null;
  const reserveX=Number(x)/1e6,reserveToken=Number(t.value), price=reserveX/reserveToken;
@@ -73,4 +80,4 @@ async function collectBurns({tip,get,first,markets,assets,quoteResults=new Map()
  }
  return found;
 }
-module.exports={collectBurns,sumBurns,poolQuote};
+module.exports={collectBurns,sumBurns,poolQuote,burnReceipts};

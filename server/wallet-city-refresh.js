@@ -3,15 +3,15 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits,exhausted}=require('./wallet-city-expansion');
-const {MAX_MARKETS,ARCHIVE,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
+const {MAX_MARKETS,BOP,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
 const {collector:chickenCollector}=require('./wallet-city-chicken');
 const {buildTrails}=require('./wallet-city-trails');
-const {collectBurns}=require('./wallet-city-burns');
+const {collectBurns,poolQuote}=require('./wallet-city-burns');
 const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-categories');
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
 const MAX_CHICKEN_BYTES=256*1024, MAX_CACHE=MAX+MAX_CHICKEN_BYTES;
-const SCOPE_REVISION=10;
+const SCOPE_REVISION=12;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -21,7 +21,7 @@ const ASSETS=Object.freeze({
 });
 const MARKET_ASSETS=Object.freeze({...ASSETS,...PROJECTS,
  ...COMMUNITY_ASSETS,
- BOP:['rGF1o7dsC776Hov8qKkPCN1wkVh18sz5bf','BOP'],
+ BOP,
  IMG,
 });
 const SHA=/^[A-Fa-f\d]{64}$/;
@@ -131,6 +131,21 @@ function graveyard(sales,holdings,tip){
  if(!holdings?.complete)return null;
  const rows=sales.filter(t=>!holdings.map.has(t.wallet)).sort((a,b)=>b.ledger-a.ledger||b.index-a.index||a.hash.localeCompare(b.hash));
  return {ledger:tip.index,as_of:iso(tip.time),wallets:rows.slice(0,8).map(({drops,fee,side,...r})=>r)};
+}
+// Require a complete recent scan and the sale itself on the wallet side. A
+// later refill and transfer/burn must not leave an obsolete sinkhole behind.
+function remainsExited(sale,scan,asset,tip,checkedThrough=null){
+ if(!scan?.complete)return false;
+ let witnessed=false;
+ for(const row of scan.rows){
+  const t=row?.tx_json||row?.tx,m=row?.meta,l=row?.ledger_index??t?.ledger_index,i=m?.TransactionIndex;
+  if(row?.validated!==true||!Number.isSafeInteger(l)||l>tip||!Number.isSafeInteger(i)||!m||!Array.isArray(m.AffectedNodes))return false;
+  const hash=String(row.hash||t?.hash||'').toUpperCase();
+  if(l===sale.ledger&&i===sale.index&&hash===sale.hash.toUpperCase())witnessed=true;
+  const after=checkedThrough==null?(l>sale.ledger||l===sale.ledger&&i>sale.index):l>checkedThrough;
+  if(after&&m.TransactionResult==='tesSUCCESS'&&flowDelta(m,sale.wallet,asset)!==0n)return false;
+ }
+ return witnessed||Number.isSafeInteger(checkedThrough);
 }
 const dropsText=q=>String(q/1000000n)+(q%1000000n?'.'+String(q%1000000n).padStart(6,'0').replace(/0+$/,''):'');
 function toEdge(m,e){
@@ -271,7 +286,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(Object.hasOwn(ASSETS,name)||!Object.hasOwn(markets,name))continue;
   const old=retired.has(name)?null:seed.markets[name],m=markets[name];
   if(!m.quote_name&&old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,actor_categories:old.actor_categories,swap_scope:old.swap_scope});
-  if(ARCHIVE.includes(name)&&Number.isFinite(Date.parse(old?.swap_scope?.as_of))&&tip.time+EPOCH-Date.parse(old.swap_scope.as_of)/1000<86400)continue;
+  if(name==='RLUSD'&&Number.isFinite(Date.parse(old?.swap_scope?.as_of))&&tip.time+EPOCH-Date.parse(old.swap_scope.as_of)/1000<86400)continue;
   try{
    const [issuer,currency]=asset;
    const p=await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer,currency},ledger_index:tip.index});
@@ -284,7 +299,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
     chickenScope={first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),pool_complete:h.complete,
      wallets_scanned:m.wallets_scanned,wallet_histories_complete:m.wallet_histories_complete};
    let verified=balanceSnapshots.get(asset.join(':'));
-   if(!verified&&exitSales.length&&name!=='RLUSD')try{verified=await holdings(...asset);}catch{}
+   if(!verified&&(exitSales.length||seed.markets[name]?.graveyard?.wallet_history_verified===true&&seed.markets[name].graveyard.wallets?.length)&&name!=='RLUSD')try{verified=await holdings(...asset);}catch{}
    m.graveyard=name==='RLUSD'?null:graveyard(exitSales,verified,tip);
    Object.assign(m,{major_swaps,actor_categories,swap_scope:{pool,first_ledger:first,last_ledger:tip.index,as_of:iso(tip.time),complete:h.complete}});
   }catch{/* Keep the older trade coverage if the pool endpoint fails. */}
@@ -304,6 +319,38 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(m.graveyard?.ledger!==tip.index){delete m.graveyard;continue;}
   const exits=new Map((m.burn_scope?.burners||[]).map(b=>[b.wallet,b.exhausted]));
   m.graveyard.wallets=m.graveyard.wallets.filter(s=>{const b=exits.get(s.wallet);return !b||b.ledger<s.ledger||b.ledger===s.ledger&&b.index<s.index;});
+ }
+ // Reuse pool quotes; spend no more than four extra requests per hourly refresh.
+ let quoteLookups=0,exitWalletLookups=0;
+ for(const [name,m] of Object.entries(markets)){
+  if(!m.graveyard||!marketAssets[name])continue;
+  const id=marketAssets[name], candidates=[];
+  const prior=seed.markets[name]?.graveyard, carry=prior?.wallet_history_verified===true&&prior.ledger===seed.ledger_index&&prior.ledger>=first&&prior.ledger<tip.index;
+  const fresh=m.graveyard.wallets, rows=[...fresh.map(s=>[s,null])];
+  if(carry)for(const s of prior.wallets||[]){
+   const snapshot=balanceSnapshots.get(id.join(':'));
+   if(snapshot?.complete&&!snapshot.map.has(s.wallet)&&!fresh.some(x=>x.wallet===s.wallet))rows.push([s,prior.ledger]);
+  }
+  for(const [sale,checkedThrough] of rows){
+   if(candidates.length>=8)break;
+   if(signal.aborted)break;
+   if(!pending.has(sale.wallet)){if(exitWalletLookups>=12)continue;exitWalletLookups++;}
+   try{
+    const recent=await wallet(sale.wallet);
+    if(remainsExited(sale,recent,id,tip.index,checkedThrough))candidates.push(sale);
+   }catch{}
+  }
+  m.graveyard.wallets=candidates;m.graveyard.wallet_history_verified=true;
+  if(!candidates.length)continue;
+  try{
+   const cached=m.burn_scope?.quote;
+   if(cached?.ledger===tip.index){m.graveyard.quote=cached;continue;}
+   const quote=quoteResults.get(name);
+   if(!quote&&quoteLookups>=4)continue;
+   if(!quote)quoteLookups++;
+   const value=poolQuote(quote||await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer:id[0],currency:id[1]},ledger_index:tip.index}),tip,id);
+   if(value)m.graveyard.quote=value;
+  }catch{}
  }
  // Prioritize the map over the optional trade feed if approaching the private snapshot limit.
  const estimate=()=>Buffer.byteLength(JSON.stringify({markets,edges:baseEdges}));
@@ -388,4 +435,4 @@ function createRefresh({env=process.env,dir,getSeed,run=buildSnapshot,now=Date.n
  return {read(seed){if(!enabled(env)||!seed)return seed;latest=latest??readCache(file,seed,now());return latest&&latest.ledger_index>=seed.ledger_index?latest:seed;},
    refresh,stop(){stopped=true;if(timer)clearTimer(timer);}};
 }
-module.exports={ASSETS,MARKET_ASSETS,rpc,safeTip,HOSTS,createRefresh,buildSnapshot,payment,sampleEvents,enabled,readCache,discoverPool,graveyard};
+module.exports={ASSETS,MARKET_ASSETS,rpc,safeTip,HOSTS,createRefresh,buildSnapshot,payment,sampleEvents,enabled,readCache,discoverPool,graveyard,remainsExited};

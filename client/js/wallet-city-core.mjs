@@ -1,5 +1,5 @@
 export const ALL='All markets';
-export const MAX_MARKETS=19; // Matches server/wallet-city-roster.js
+export const MAX_MARKETS=20; // Matches server/wallet-city-roster.js
 // Count distinct proven XRP payments only, not grouped/proceeds estimates.
 export function exchangeFlows(routes,key) {
   const seen=new Set(),inbound=[],outbound=[];
@@ -142,6 +142,15 @@ export function burnAppearance(burn,scope,ledger){
   const xrp=scope?.quote&&scope.quote.ledger===ledger?amount*magnitude(scope.quote.xrp_per_token):0;
   return {tier:xrp>=100?3:xrp>=10?2:1,height:8+24*(1-1/(1+Math.log1p(xrp)/6))};
 }
+export function exitAppearance(row,quote,ledger,asOf,now=Date.now()){
+  if(!row)return {xrp:null,height:0};
+  const age=now-Date.parse(asOf||'');
+  const fresh=Number.isFinite(age)&&age>=-120000&&age<=86400000;
+  const raw=row.ghost_xrp!=null?magnitude(row.ghost_xrp):
+    quote?.ledger===ledger?magnitude(row.token)*magnitude(quote.xrp_per_token):0;
+  const xrp=fresh&&Number.isFinite(raw)&&raw>0?raw:null;
+  return {xrp,height:xrp===null?0:4+23*(1-1/(1+Math.log1p(xrp)/5))};
+}
 export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeHub=null}={}){
   const entries=Object.entries(report?.markets||{}).slice(0,MAX_MARKETS);
   const districts=[],byMarket=new Map();let plaza=0;
@@ -171,7 +180,7 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
       const quote=m?.swap_scope?'XRP':m?.quote_name||m?.pair_scope?.quote_name;
       rows.unshift({key:pool,label:quote?market+'/'+quote+' AMM':market+' AMM',role:'Pool'});
     }
-    for(const r of [...(m?.graveyard?.wallets||[]).slice(0,8),...(m?.burn_scope?.burners||[]).slice(0,14)]){
+    for(const r of [...(m?.inspected_exit?[m.inspected_exit]:[]),...(m?.graveyard?.wallets||[]).slice(0,8),...(m?.burn_scope?.burners||[]).slice(0,14)]){
       if(!rows.some(l=>l.key===r.wallet))rows.push({key:r.wallet});
     }
     return rows;
@@ -230,10 +239,14 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     if(!spot)return null;
     const scope=report.markets[market]?.burn_scope,burn=scope?.burners?.find(row=>row.wallet===w.key);
     const burnVisual=burnAppearance(burn,scope,report.ledger_index);
-    const grave=report.markets[market]?.graveyard;
-    const soldOut=w.role==='wallet'&&grave&&grave.ledger===report.ledger_index&&!!grave?.wallets?.some(row=>row.wallet===w.key);
-    const h=burnVisual.tier?burnVisual.height:soldOut?2.5:standardHeight;
-    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?16:h,burnTier:burnVisual.tier,soldOut,shared:w.markets.size>1,role:w.role,...(rankRole&&{rankRole})};
+    const marketData=report.markets[market],grave=marketData?.graveyard;
+    const historic=marketData?.inspected_exit?.wallet===w.key?marketData.inspected_exit:null;
+    const exit=w.role==='wallet'&&(historic||(grave&&grave.ledger===report.ledger_index?grave.wallets?.find(row=>row.wallet===w.key):null));
+    const estimate=historic?exitAppearance(exit,null,historic.checkedLedger,historic.asOf):
+      exitAppearance(exit,grave?.quote,grave?.ledger,grave?.as_of);
+    const soldOut=!!exit,burnHeight=burnVisual.tier?burnVisual.height:0;
+    const h=soldOut?(burnHeight||.4):burnHeight||standardHeight;
+    const s={id,key:w.key,market,x:spot.x,z:spot.z,size,h:w.role==='pool'?16:h,burnTier:burnVisual.tier,soldOut,sinkhole:soldOut&&!burnVisual.tier,ghostHeight:estimate.height,shared:w.markets.size>1,role:w.role,...(rankRole&&{rankRole})};
     placed.push(s);sites.set(id,s);return s;
   };
   for(const key of portalKeys){const w=wallet(key,report.exchanges[key]);if(w)siteFor(w,'Exchanges');}

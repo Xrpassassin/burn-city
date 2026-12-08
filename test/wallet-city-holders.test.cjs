@@ -80,7 +80,7 @@ test('holder roster stays ecosystem-first and new exact assets are opt-in withou
  const {approvedExtras,priorityKeys,ARCHIVE,COMMUNITY,COMMUNITY_ASSETS}=require('../server/wallet-city-roster');
  const env=rows=>({WALLET_CITY_ECOSYSTEM_ASSETS:JSON.stringify(rows)});
  assert.deepEqual(priorityKeys(),['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE']);
- assert.deepEqual(COMMUNITY,['CHICKEN','KYC','KYC3','RED ROOSTER','OPULENCE']);
+ assert.deepEqual(COMMUNITY,['CHICKEN','KYC','KYC3','RED ROOSTER','BLACK','OPULENCE']);
  assert.deepEqual(ARCHIVE,['BOP','RLUSD']);
  for(const key of COMMUNITY){assert.deepEqual(CATALOG[key],COMMUNITY_ASSETS[key]);}
  assert.notEqual(CATALOG.KYC[0],CATALOG.KYC3[0]);

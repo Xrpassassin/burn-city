@@ -7,8 +7,9 @@ const ORIGIN=Object.freeze({x:-610,z:525});
 const usd=n=>n==null?'Not available':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:3}).format(n);
 const valid=(s,id)=>s?.chain===id && !!s.native?.id && Array.isArray(s.projects) && Array.isArray(s.pools) && s.projects.length<=50 && s.pools.length<=100;
 export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false}) {
- let active=null, request=null, panel=null, back=null;
- const HOME='xrpl', foot={x:ORIGIN.x,z:ORIGIN.z+65}, destinations=previewCivilizations(includeWaveTwo);
+ let active=null, request=null, panel=null, back=null, starlineGuide=null;
+ const HOME='xrpl', foot={x:ORIGIN.x,z:ORIGIN.z+65};
+ let destinations=previewCivilizations(includeWaveTwo);
  const button=(text,cb,parent)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=cb;parent.append(b);return b};
  const line=(text,parent,tag='p')=>{const p=document.createElement(tag);p.textContent=text;parent.append(p);return p};
  const ray=new THREE.Raycaster(), coord=new THREE.Vector2();
@@ -129,7 +130,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    #universe-toggle{position:fixed;right:12px;bottom:max(42px,calc(env(safe-area-inset-bottom) + 18px));z-index:50}
    #universe-preview input{box-sizing:border-box;width:100%;background:#101625;color:#f5f6ff;padding:7px}
    #universe-preview select{width:100%;max-height:200px;margin-top:6px;background:#101625;color:#f5f6ff;padding:7px;font:inherit}
-   #universe-preview[hidden],.bc-space #universe-preview,.bc-space #universe-toggle{display:none}`;
+   #universe-preview[hidden],.bc-space #universe-preview,.bc-space #universe-toggle,.bc-starline-ride #universe-preview,.bc-starline-ride #universe-toggle{display:none}`;
   document.head.append(style);
   panel=document.createElement('section');panel.id='universe-preview';panel.setAttribute('aria-label','BURN Universe pilot');
   panel.hidden=true;document.body.append(panel);
@@ -144,6 +145,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    const b=button(c.label,()=>void land(c.id),panel);
    b.disabled=c.id===active?.config.id||(!active&&c.id===HOME);
   }
+  if(starlineGuide)button('Walk to Starline',()=>{if(!blocked()){starlineGuide();panel.hidden=true;}},panel);
   button('Hide',()=>{panel.hidden=true;},panel);
   const cityId=active?.config.id||HOME;
   const home=line('Home on this browser: '+(civilization(readHome())?.label||'BURN City'),panel);
@@ -192,7 +194,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   const token=new AbortController();request=token;
   render('Loading indexed market data for '+c.label+'…');
   try{
-   const response=await fetcher('/api/universe/market?city='+id,{signal:token.signal});
+   const response=await fetcher('/api/universe/market?city='+id,{signal:AbortSignal.any([token.signal,AbortSignal.timeout(10000)])});
    if(!response.ok)throw Error('unavailable');
    const data=await response.json();
    if(token.signal.aborted||request!==token)return {ok:false,reason:'superseded'};
@@ -221,5 +223,5 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
  }
  render(notice||'Choose a civilization to preview its surface.');
  panel.hidden=!notice;
- return Object.freeze({land,tap,tick,close(){request?.abort();request=null;dispose();back=null;panel.hidden=true;},get state(){return active?{id:active.config.id,projects:active.layout.towers.length-1,rails:active.layout.rails.length,geometries:active.geometries.length}:null;}});
+ return Object.freeze({land,tap,tick,setStarlineGuide(fn,waveTwo){starlineGuide=fn;if(waveTwo)destinations=previewCivilizations(true);const hidden=panel.hidden;render(panel.querySelector('[role=status]')?.textContent||'');panel.hidden=hidden;},close(){request?.abort();request=null;dispose();back=null;panel.hidden=true;},get state(){return active?{id:active.config.id,projects:active.layout.towers.length-1,rails:active.layout.rails.length,geometries:active.geometries.length}:null;}});
 }

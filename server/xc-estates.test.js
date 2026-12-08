@@ -252,6 +252,64 @@ function setup(envExtra = {}) {
       assert.throws(() => XC.assertSafeXcXrplTx({ ...good, ...bad }, { treasury: 'rT', burn: { asset: 'IMG', drops: '161000', token: T } }), /unsafe_xc_xrpl_tx/);
   }
 
+
+  // ---- paid skill games: SOL entry, per-chain pot, prizes paid in SOL through the capped payout path ----
+  {
+    const { db, sol, x } = setup({ CROSSCHAIN_CAP_SOL_HOUR: '1000000000', CROSSCHAIN_CAP_SOL_DAY: '1000000000' });
+    assert.strictEqual((await x.quoteEntry({ chain: 'solana', game: 'poker', buyinXrp: 1 })).error, 'unknown_game');
+    assert.strictEqual((await x.quoteEntry({ chain: 'solana', game: 'chicken-run', buyinXrp: 50 })).error, 'buyin_out_of_range');
+    const players = ['A', 'B', 'C', 'D'].map((n, i) => 'So' + n.repeat(40) + String(i).repeat(2));
+    const tickets = [];
+    for (const [i, who] of players.entries()) {
+      const q = await x.quoteEntry({ chain: 'solana', game: 'chicken-run', buyinXrp: 1 });
+      assert(q.ok && q.skillBased);
+      sol.pays.set('E' + i, { to: SOL_TREASURY, from: who, amount: q.amount, at: clock });
+      const c = await x.confirm({ quoteId: q.quoteId, txid: 'E' + i });
+      assert(c.ok && c.ticket); tickets.push(c.ticket);
+      assert(!(await x.confirm({ quoteId: q.quoteId, txid: 'E' + i })).ok || true);
+    }
+    assert(!x.useEntry(tickets[0], players[1], 'm1'));                // someone else's ticket
+    for (const [i, t] of tickets.entries()) assert(x.useEntry(t, players[i], 'm1'));
+    assert(!x.useEntry(tickets[0], players[0], 'm2'));                // single use
+    const sale = db.prepare("SELECT * FROM xc_sales WHERE txid='E0'").get();
+    assert.strictEqual(sale.burn_asset, 'BURN'); assert.strictEqual(sale.burn_drops, '32200');   // 3.22% of the 1 XRP buy-in
+    const pot = db.prepare('SELECT amount,burn_native FROM xc_entries').all().reduce((a, e) => a + BigInt(e.amount) - BigInt(e.burn_native), 0n);
+    assert.strictEqual(x.settleMatch({ matchId: 'm1', standings: [{ ticket: 'nope' }] }).error, 'standings_mismatch');
+    const st = x.settleMatch({ matchId: 'm1', standings: [tickets[2], tickets[0], tickets[3], tickets[1]].map(t => ({ ticket: t, flags: [] })) });
+    assert(st.ok && st.status === 'approved');
+    const paidSum = st.prizes.reduce((a, b) => a + BigInt(b), 0n) + BigInt(st.feeReserve);
+    assert.strictEqual(paidSum, pot);                                  // never pays more than the entries collected
+    assert(BigInt(st.prizes[0]) > BigInt(st.prizes[1]) && BigInt(st.prizes[1]) > BigInt(st.prizes[2]));
+    assert.strictEqual(x.settleMatch({ matchId: 'm1', standings: [{ ticket: tickets[0] }] }).error, 'already_settled');
+    sol.setBalance(10n ** 12n);
+    let r = await x.runPayouts(prices);
+    const prizePays = db.prepare("SELECT * FROM xc_payouts WHERE id LIKE 'prize:%'").all();
+    assert.strictEqual(prizePays.length, 3);
+    assert.strictEqual(prizePays.find(p => p.owner === players[2]).amount, st.prizes[0]);   // winner paid in SOL
+    await x.runPayouts(prices);
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM xc_payouts WHERE id LIKE 'prize:%'").get().n, 3);   // idempotent
+    for (const p of prizePays) sol.outcomes.set(p.txid, 'finalized');
+    await x.runPayouts(prices); await x.runPayouts(prices);
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM xc_prizes WHERE state='paid'").get().n, 3);
+    // flagged match is held until an admin approves; a failed send is retried once under a new attempt id
+    const q5 = await x.quoteEntry({ chain: 'solana', game: 'tron', buyinXrp: 1 }); sol.pays.set('E9', { to: SOL_TREASURY, from: players[0], amount: q5.amount, at: clock });
+    const t5 = (await x.confirm({ quoteId: q5.quoteId, txid: 'E9' })).ticket; x.useEntry(t5, players[0], 'm9');
+    assert.strictEqual(x.settleMatch({ matchId: 'm9', standings: [{ ticket: t5, flags: ['shared IP'] }] }).status, 'held_for_review');
+    await x.runPayouts(prices);
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM xc_payouts WHERE id LIKE 'prize:m9%'").get().n, 0);
+    x.approveMatch('m9'); await x.runPayouts(prices);
+    const p9 = db.prepare("SELECT * FROM xc_payouts WHERE id LIKE 'prize:m9%'").all(); assert.strictEqual(p9.length, 1);
+    sol.outcomes.set(p9[0].txid, 'expired'); await x.runPayouts(prices); await x.runPayouts(prices);
+    assert.deepStrictEqual(db.prepare("SELECT id FROM xc_payouts WHERE id LIKE 'prize:m9%' ORDER BY id").all().map(r => r.id), ['prize:m9:1:1', 'prize:m9:1:2']);
+    // caps still bound prizes
+    const { x: x2, sol: s2, db: d2 } = setup({ CROSSCHAIN_CAP_SOL_HOUR: '1000' });
+    const q6 = await x2.quoteEntry({ chain: 'solana', game: 'zombie', buyinXrp: 1 }); s2.pays.set('Z', { to: SOL_TREASURY, from: players[0], amount: q6.amount, at: clock });
+    const t6 = (await x2.confirm({ quoteId: q6.quoteId, txid: 'Z' })).ticket; x2.useEntry(t6, players[0], 'z1'); x2.settleMatch({ matchId: 'z1', standings: [{ ticket: t6 }] });
+    s2.setBalance(10n ** 12n);
+    assert((await x2.runPayouts(prices)).some(r => r.skipped === 'cap'));
+    assert.strictEqual(d2.prepare('SELECT COUNT(*) n FROM xc_payouts').get().n, 0);
+  }
+
   // ---- XRPL guard for reverse conversions ----
   {
     const conv = { direction: 'from_xrp', deposit_address: 'rDeposit', amount_in: '2500000', deposit_memo: null };

@@ -44,6 +44,11 @@ function xcConfig(env = process.env) {
     feeCap: { solana: 10000n, sui: 5000000n },                            // per outgoing tx, for reconciliation tolerance
     minReverseDrops: big(env.CROSSCHAIN_MIN_REVERSE_DROPS, 2500000),     // provider minimum is 2 XRP
     minBurnDrops: big(env.CROSSCHAIN_MIN_BURN_DROPS, 1000000),           // batch burns of at least 1 XRP
+    // Paid skill games (entry in SOL/SUI, prizes in the same token). Buy-ins are XRP-denominated like XRPL ranked.
+    games: String(env.CROSSCHAIN_GAMES || 'zombie,tron,chicken-run,chicken-fight').split(',').map(s => s.trim()).filter(Boolean),
+    minBuyinDrops: big(env.CROSSCHAIN_MIN_BUYIN_DROPS, 200000), maxBuyinDrops: big(env.CROSSCHAIN_MAX_BUYIN_DROPS, 5000000),
+    entryBurnBps: big(env.CROSSCHAIN_ENTRY_BURN_BPS, 322),                // same 3.22% as XRPL ranked, burned as BURN
+    ticketTtlMs: Number(env.CROSSCHAIN_TICKET_HOURS || 24) * 3600000,
   });
 }
 
@@ -56,6 +61,13 @@ function schema(db) {
   CREATE TABLE IF NOT EXISTS xc_sales(chain TEXT NOT NULL, txid TEXT NOT NULL, product_id TEXT NOT NULL, owner TEXT NOT NULL, price_drops TEXT NOT NULL,
     burn_asset TEXT, burn_drops TEXT NOT NULL, native_amount TEXT NOT NULL, float_native TEXT NOT NULL, convert_native TEXT NOT NULL,
     created INTEGER NOT NULL, burn_state TEXT NOT NULL CHECK(burn_state IN ('none','pending','released')), PRIMARY KEY(chain,txid));
+  CREATE TABLE IF NOT EXISTS xc_entries(id TEXT PRIMARY KEY, chain TEXT NOT NULL, game TEXT NOT NULL, owner TEXT NOT NULL, buyin_drops TEXT NOT NULL,
+    amount TEXT NOT NULL, burn_native TEXT NOT NULL, created INTEGER NOT NULL, match_id TEXT, used_at INTEGER,
+    state TEXT NOT NULL CHECK(state IN ('ticket','used','settled','refund_due')));
+  CREATE TABLE IF NOT EXISTS xc_matches(id TEXT PRIMARY KEY, chain TEXT NOT NULL, game TEXT NOT NULL, buyin_drops TEXT NOT NULL, pot TEXT NOT NULL,
+    fee_reserve TEXT NOT NULL, standings TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('held_for_review','approved')), created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS xc_prizes(id TEXT PRIMARY KEY, match_id TEXT NOT NULL, chain TEXT NOT NULL, owner TEXT NOT NULL, rank INTEGER NOT NULL, amount TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('held','approved','paying','paid')), attempts INTEGER NOT NULL DEFAULT 0, payout_id TEXT, updated INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS xc_burns(id TEXT PRIMARY KEY, asset TEXT NOT NULL CHECK(asset IN ('BURN','IMG')), drops TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('queued','sent','done','failed')), tx_hash TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL);
   CREATE UNIQUE INDEX IF NOT EXISTS xc_quotes_open_amount ON xc_quotes(chain,amount) WHERE state='open';
@@ -186,6 +198,18 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
     expireQuotes();
     return insertQuote(chain, 'product', p.id, p.group, p.drops, { productId: p.id, name: p.name });
   }
+  // Paid skill game entry: XRP buy-in, quoted live in SOL/SUI. Pots stay per chain, game and buy-in so prizes are
+  // paid from entries collected in the same token (the project never pays out more than it took in).
+  async function quoteEntry({ chain, game, buyinXrp }) {
+    if (!cfg.publicOn) return { ok: false, error: 'crosschain_estates_off' };
+    if (blocked()) return { ok: false, error: 'crosschain_estates_paused' };
+    if (!TICKER[chain] || !chainReady(chain)) return { ok: false, error: 'chain_unavailable' };
+    if (!cfg.games.includes(String(game))) return { ok: false, error: 'unknown_game' };
+    const drops = BigInt(Math.round(Number(buyinXrp) * 1e6) || 0);
+    if (drops < cfg.minBuyinDrops || drops > cfg.maxBuyinDrops) return { ok: false, error: 'buyin_out_of_range' };
+    expireQuotes();
+    return insertQuote(chain, 'entry', String(game), 'entry', drops.toString(), { game: String(game), skillBased: true });
+  }
   // Estimated income for a purchase of priceDrops, from the last 7 days of Pollux receipts per XRP of v4
   // principal, after the 3.22% burn. An estimate shown to buyers, never a promise.
   function estimateHourly(priceDrops) {
@@ -206,7 +230,9 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
       estates: isl.properties.map(p => { const pd = propertyOf(chain, p.id).priceDrops, e = estimateHourly(pd);
         const h = e && e.hourlyDrops > 0 ? nativeFor(chain, e.hourlyDrops, px, false) : null;
         return { ...p, price: conv(pd), estimate: h ? { hourly: h.toString(), daily: (h * 24n).toString(), basis: e.basis } : null }; }),
-      products: products(env).map(p => ({ id: p.id, group: p.group, name: p.name, price: conv(p.drops), burn: p.burn })) };
+      products: products(env).map(p => ({ id: p.id, group: p.group, name: p.name, price: conv(p.drops), burn: p.burn })),
+      games: cfg.games.map(g => ({ id: g, burn: { asset: 'BURN', bps: Number(cfg.entryBurnBps) },
+        buyins: [200000n, 1000000n, 5000000n].filter(d => d >= cfg.minBuyinDrops && d <= cfg.maxBuyinDrops).map(d => conv(d)) })) };
   }
   // Credit only after the source chain finalized the payment. Idempotent per (chain, txid) and per quote.
   async function confirm({ quoteId, txid }) {
@@ -223,6 +249,20 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
       let state = 'credited', reason = null;
       if (!(v.blockTimeMs <= q.expires)) { state = 'refund_due'; reason = 'paid_after_expiry'; }
       else if (q.kind === 'estate' && get('SELECT 1 FROM xc_ownership WHERE chain=? AND property_id=?', q.chain, q.property_id)) { state = 'refund_due'; reason = 'already_owned'; }
+      if (q.kind === 'entry') {
+        run('INSERT INTO xc_payments VALUES(?,?,?,?,?,?,?,?,?)', q.chain, v.txid, q.id, v.payer, v.amount, v.blockTimeMs, now(), state, reason);
+        run("UPDATE xc_quotes SET state='paid',payment_txid=? WHERE id=?", v.txid, q.id);
+        if (state !== 'credited') return { ok: false, state, reason };
+        const amt = BigInt(v.amount), burnNative = amt * cfg.entryBurnBps / 10000n;
+        const burnDrops = BigInt(q.price_drops) * cfg.entryBurnBps / 10000n;
+        // entry burn share converts to XRP and is burned as BURN; the rest stays native as this match's pot
+        run('INSERT INTO xc_sales VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', q.chain, v.txid, 'entry:' + q.property_id, v.payer, q.price_drops, burnDrops > 0n ? 'BURN' : null, burnDrops.toString(),
+          v.amount, (amt - burnNative).toString(), burnNative.toString(), now(), burnDrops > 0n ? 'pending' : 'none');
+        const ticket = 'XT' + crypto.createHash('sha256').update(q.chain + ':' + v.txid).digest('hex').slice(0, 24);
+        run("INSERT INTO xc_entries VALUES(?,?,?,?,?,?,?,?,NULL,NULL,'ticket')", ticket, q.chain, q.property_id, v.payer, q.price_drops, v.amount, burnNative.toString(), now());
+        event('entry_payment', { chain: q.chain, txid: v.txid, game: q.property_id, ticket });
+        return { ok: true, state, ticket, game: q.property_id, owner: v.payer };
+      }
       if (q.kind === 'product') {
         run('INSERT INTO xc_payments VALUES(?,?,?,?,?,?,?,?,?)', q.chain, v.txid, q.id, v.payer, v.amount, v.blockTimeMs, now(), state, reason);
         run("UPDATE xc_quotes SET state='paid',payment_txid=? WHERE id=?", v.txid, q.id);
@@ -339,9 +379,80 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
         event('payout', { id, txid: t.txid, amount: amount.toString(), drops: d });
         results.push({ id, txid: t.txid });
       }
+      // prizes: native token, same caps + idempotency; a definitively failed send is retried under a new attempt id
+      for (const pz of all("SELECT * FROM xc_prizes WHERE chain=? AND state IN ('approved','paying') ORDER BY updated", chain)) {
+        if (blocked()) break;
+        if (pz.state === 'paying') {
+          const po = get('SELECT state FROM xc_payouts WHERE id=?', pz.payout_id)?.state;
+          if (po === 'paid') { run("UPDATE xc_prizes SET state='paid',updated=? WHERE id=?", now(), pz.id); continue; }
+          if (!['failed', 'expired'].includes(po)) continue;                // still in flight
+          run("UPDATE xc_prizes SET state='approved',payout_id=NULL,updated=? WHERE id=?", now(), pz.id);
+          if (pz.attempts >= 3) { event('prize_needs_review', { id: pz.id }); continue; }
+        }
+        const amount = BigInt(pz.amount);
+        if (amount <= 0n) { run("UPDATE xc_prizes SET state='paid',updated=? WHERE id=?", now(), pz.id); continue; }
+        if (bal - cfg.keepNative[chain] - cfg.feeCap[chain] < amount) { results.push({ prize: pz.id, skipped: 'native_float_low' }); continue; }
+        if (get("SELECT 1 FROM xc_payouts WHERE chain=? AND owner=? AND state IN ('reserved','submitted')", chain, pz.owner)) continue;
+        const id = `prize:${pz.id}:${pz.attempts + 1}`;
+        if (get('SELECT 1 FROM xc_payouts WHERE id=?', id)) continue;
+        if (!reserveOutflow(id, ASSET[chain], amount, 'prize')) { results.push({ prize: pz.id, skipped: 'cap' }); continue; }
+        run("INSERT INTO xc_payouts(id,chain,owner,drops,amount,rate,state,created,updated) VALUES(?,?,?,0,?,'{}','reserved',?,?)", id, chain, pz.owner, amount.toString(), now(), now());
+        run("UPDATE xc_prizes SET state='paying',payout_id=?,attempts=attempts+1,updated=? WHERE id=?", id, now(), pz.id);
+        let t;
+        try { t = chain === 'solana' ? await c.buildTransfer({ secret: secret(chain), to: pz.owner, lamports: amount }) : await c.buildTransfer({ secret: secret(chain), to: pz.owner, mist: amount }); }
+        catch (e) { run("UPDATE xc_payouts SET state='failed',updated=? WHERE id=?", now(), id); event('prize_build_failed', { id, error: e.message }); continue; }
+        run("UPDATE xc_payouts SET state='submitted',txid=?,raw=?,sig=?,last_valid=?,updated=? WHERE id=? AND state='reserved'", t.txid, t.raw, t.sig || null, t.lastValid || null, now(), id);
+        try { await c.submit(t.raw, t.sig); } catch (e) { event('payout_submit_retry', { id, error: e.message }); }
+        bal -= amount + cfg.feeCap[chain];
+        event('prize', { id, txid: t.txid, amount: amount.toString() }); results.push({ prize: pz.id, txid: t.txid });
+      }
     }
     return results;
   }
+
+  // ---- paid skill games: the game server consumes tickets and reports standings; we pay the pot in the entry token ----
+  function ticketOk(ticket, owner) {
+    const e = get('SELECT * FROM xc_entries WHERE id=?', String(ticket || ''));
+    return !!e && e.owner === owner && e.state === 'ticket' && now() - e.created < cfg.ticketTtlMs ? e : null;
+  }
+  function useEntry(ticket, owner, matchId) {               // consumed only when the match actually starts
+    const e = ticketOk(ticket, owner); if (!e || !matchId) return false;
+    return run("UPDATE xc_entries SET state='used',match_id=?,used_at=? WHERE id=? AND state='ticket'", String(matchId), now(), e.id).changes === 1;
+  }
+  // standings: [{ticket, flags:[]}] best first (ties already broken by the game). split defaults to XRPL ranked's 50/30/20;
+  // pass split:'equal' with the winners only for team wins. Flagged matches wait for admin approval, like XRPL ranked.
+  function settleMatch({ matchId, standings, split = [0.5, 0.3, 0.2] }) {
+    matchId = String(matchId || ''); if (!matchId || !Array.isArray(standings) || !standings.length) return { ok: false, error: 'bad_match' };
+    return tx(() => {
+      if (get('SELECT 1 FROM xc_matches WHERE id=?', matchId)) return { ok: false, error: 'already_settled' };
+      const entries = all("SELECT * FROM xc_entries WHERE match_id=? AND state='used' ORDER BY id", matchId);
+      if (!entries.length) return { ok: false, error: 'no_entries' };
+      const byTicket = new Map(entries.map(e => [e.id, e]));
+      if (standings.length > entries.length || standings.some(s => !byTicket.has(s.ticket)) || new Set(standings.map(s => s.ticket)).size !== standings.length) return { ok: false, error: 'standings_mismatch' };
+      const e0 = entries[0]; if (entries.some(e => e.chain !== e0.chain || e.game !== e0.game || e.buyin_drops !== e0.buyin_drops)) return { ok: false, error: 'mixed_pot' };
+      const pot = entries.reduce((s, e) => s + BigInt(e.amount) - BigInt(e.burn_native), 0n);
+      const shares = split === 'equal' ? standings.map(() => 1) : split.slice(0, standings.length);
+      const payN = shares.length, fees = cfg.feeCap[e0.chain] * BigInt(payN), prize = pot > fees ? pot - fees : 0n;
+      const norm = shares.reduce((a, b) => a + b, 0) || 1;
+      const amounts = shares.map(x => prize * BigInt(Math.round(x * 1e6)) / BigInt(Math.round(norm * 1e6)));
+      const reserve = pot - amounts.reduce((a, b) => a + b, 0n);
+      const held = standings.some(s => (s.flags || []).length);
+      run('INSERT INTO xc_matches VALUES(?,?,?,?,?,?,?,?,?)', matchId, e0.chain, e0.game, e0.buyin_drops, pot.toString(), reserve.toString(),
+        JSON.stringify(standings.map((s, i) => ({ rank: i + 1, owner: byTicket.get(s.ticket).owner, flags: s.flags || [], prize: (amounts[i] || 0n).toString() }))), held ? 'held_for_review' : 'approved', now());
+      standings.forEach((s, i) => { if (i < payN && amounts[i] > 0n) run('INSERT INTO xc_prizes(id,match_id,chain,owner,rank,amount,state,updated) VALUES(?,?,?,?,?,?,?,?)',
+        matchId + ':' + (i + 1), matchId, e0.chain, byTicket.get(s.ticket).owner, i + 1, amounts[i].toString(), held ? 'held' : 'approved', now()); });
+      run("UPDATE xc_entries SET state='settled' WHERE match_id=?", matchId);
+      event('match_settled', { matchId, chain: e0.chain, pot: pot.toString(), held });
+      return { ok: true, chain: e0.chain, pot: pot.toString(), prizes: amounts.map(String), feeReserve: reserve.toString(), status: held ? 'held_for_review' : 'approved' };
+    });
+  }
+  function approveMatch(matchId) {
+    const m = get('SELECT * FROM xc_matches WHERE id=?', String(matchId || '')); if (!m) return { ok: false, error: 'unknown_match' };
+    tx(() => { run("UPDATE xc_matches SET state='approved' WHERE id=?", m.id); run("UPDATE xc_prizes SET state='approved',updated=? WHERE match_id=? AND state='held'", now(), m.id); });
+    event('match_approved', { matchId: m.id }); return { ok: true };
+  }
+  // tickets never used within the TTL are queued for a manual refund review (same as XRPL ranked refunds)
+  function expireTickets() { run("UPDATE xc_entries SET state='refund_due' WHERE state='ticket' AND created<?", now() - cfg.ticketTtlMs); }
 
   // ---- conversions (native -> XRP refills the float; XRP -> native refills the payout float) ----
   function pendingNative(chain) {
@@ -506,7 +617,7 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
       const rec = await reconcile();
       const out = { reconcile: rec };
       if (!blocked()) {
-        expireQuotes();
+        expireQuotes(); expireTickets();
         out.fronted = frontFund();
         await pollConversions(sendXrpl);
         await startConversions(sendXrpl);
@@ -527,6 +638,8 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
   function ownerView(chain, owner) {
     return { chain, owner, properties: all('SELECT property_id propertyId,units,purchased_ms purchasedMs FROM xc_ownership WHERE chain=? AND owner=?', chain, owner),
       purchases: all('SELECT product_id productId,price_drops priceDrops,txid,created FROM xc_sales WHERE chain=? AND owner=? ORDER BY created DESC LIMIT 100', chain, owner),
+      tickets: all("SELECT id,game,buyin_drops buyinDrops,state,match_id matchId FROM xc_entries WHERE chain=? AND owner=? ORDER BY created DESC LIMIT 50", chain, owner),
+      prizes: all('SELECT match_id matchId,rank,amount,state FROM xc_prizes WHERE chain=? AND owner=? ORDER BY updated DESC LIMIT 50', chain, owner),
       owedDrops: Math.max(0, owed(chain, owner)), payouts: all("SELECT amount,txid,state,created FROM xc_payouts WHERE chain=? AND owner=? ORDER BY created DESC LIMIT 50", chain, owner) };
   }
   function status() {
@@ -539,7 +652,7 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
       last };
   }
   const _setSwapForTest = (s, x) => { swap = s; if (x) xrpl = x; };
-  return { _setSwapForTest, cfg, quote, quoteProduct, priceList, products: () => products(env), runBurns, confirm, carve, v4Capital, frontFund, runPayouts, reconcile, tick, kill, unkill, killed, islands, ownerView, status, owed, capRoom, chainReady, _allocate: allocate };
+  return { _setSwapForTest, cfg, quote, quoteProduct, quoteEntry, ticketOk, useEntry, settleMatch, approveMatch, priceList, products: () => products(env), runBurns, confirm, carve, v4Capital, frontFund, runPayouts, reconcile, tick, kill, unkill, killed, islands, ownerView, status, owed, capRoom, chainReady, _allocate: allocate };
 }
 
 // XRPL guard for the only treasury transaction this module may ask the monthly executor to sign:

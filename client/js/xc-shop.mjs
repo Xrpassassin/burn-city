@@ -60,7 +60,7 @@ async function main() {
   async function open(tab) {
     const card = shell(entry.city === 'sui' ? 'Sui City · pay in SUI' : 'Sol City · pay in SOL');
     const tabs = el('div', 'xcs-tabs', null, card);
-    for (const [k, label] of [['estates', 'Estates'], ['shop', 'Shop']]) { const b = el('button', null, label, tabs); b.type = 'button'; b.setAttribute('aria-selected', String(k === tab)); b.onclick = () => open(k); }
+    for (const [k, label] of [['estates', 'Estates'], ['shop', 'Shop'], ['games', 'Games']]) { const b = el('button', null, label, tabs); b.type = 'button'; b.setAttribute('aria-selected', String(k === tab)); b.onclick = () => open(k); }
     const body = el('div', null, 'Loading live prices…', card);
     let pl; try { pl = await get('/api/xc/prices?chain=' + chain); } catch { pl = null; }
     if (!sheet || !card.isConnected) return;
@@ -76,6 +76,18 @@ async function main() {
         const pr = el('div', 'p', null, r); el('b', null, fmtNative(p.price.amount, chain), pr); el('div', 'xcs-sub', '≈ ' + p.price.xrp + ' XRP', pr);
         const b = el('button', 'xcs-buy', p.owner ? 'Owned' : 'Buy', r); b.type = 'button'; b.disabled = !!p.owner;
         if (!p.owner) b.onclick = () => buy({ kind: 'estate', id: p.id, name: 'Estate ' + p.id, estimate: p.estimate });
+      }
+    } else if (tab === 'games') {
+      el('p', 'xcs-note', 'Skill-based matches: entries from ' + sym + ' players form a ' + sym + ' pot, top finishers are paid in ' + sym + '. Your ticket is used when the match starts.', body);
+      const names = { zombie: 'Zombie Survival', tron: 'Light Cycles', 'chicken-run': 'Chicken Run', 'chicken-fight': 'Chicken Fights' };
+      for (const g of pl.games || []) {
+        el('div', 'xcs-grp', (names[g.id] || g.id) + ' · ' + burnLabel(g.burn), body);
+        for (const b of g.buyins) {
+          const r = el('div', 'xcs-row', null, body), n = el('div', 'n', null, r);
+          el('b', null, 'Entry ticket', n); el('div', 'xcs-sub', '≈ ' + b.xrp + ' XRP buy-in', n);
+          const pr = el('div', 'p', null, r); el('b', null, fmtNative(b.amount, chain), pr);
+          const btn2 = el('button', 'xcs-buy', 'Enter', r); btn2.type = 'button'; btn2.onclick = () => buy({ kind: 'entry', id: g.id, buyinXrp: b.xrp, name: (names[g.id] || g.id) + ' entry', burn: g.burn });
+        }
       }
     } else {
       for (const [g, list] of groupProducts(pl.products)) {
@@ -93,7 +105,7 @@ async function main() {
   async function buy(item) {
     const card = shell('Checkout · ' + sym);
     const body = el('div', null, 'Locking your ' + sym + ' price…', card);
-    const q = await (item.kind === 'estate' ? post('/api/xc/quote', { chain, propertyId: item.id }) : post('/api/xc/quote-product', { chain, productId: item.id })).catch(() => null);
+    const q = await (item.kind === 'estate' ? post('/api/xc/quote', { chain, propertyId: item.id }) : item.kind === 'entry' ? post('/api/xc/quote-entry', { chain, game: item.id, buyinXrp: item.buyinXrp }) : post('/api/xc/quote-product', { chain, productId: item.id })).catch(() => null);
     if (!sheet || !card.isConnected) return;
     body.textContent = '';
     if (!q?.ok) { el('p', 'xcs-err', 'Could not lock a price (' + (q?.error || 'network') + ').', body); return; }
@@ -124,6 +136,7 @@ async function main() {
         const r = await post('/api/xc/confirm', { quoteId: q.quoteId, txid }).catch(() => null);
         if (!sheet) return;
         if (r?.state === 'refund_due') { out.className = 'xcs-err'; out.textContent = 'Payment received but not credited (' + r.reason + '). It is queued for a refund review.'; return; }
+        if (r?.ok && r.ticket) { out.className = 'xcs-ok'; out.textContent = 'Confirmed. Your ' + item.name + ' ticket is ready (' + r.ticket + '). Prizes are paid in ' + sym + '.'; return; }
         if (r?.ok) { out.className = 'xcs-ok'; out.textContent = item.kind === 'estate' ? 'Confirmed. ' + item.name + ' is yours on this island. Payouts arrive in ' + sym + ' once they pass the minimum.' : 'Confirmed. ' + item.name + ' is yours.'; return; }
         if (r?.error && !/not_finalized|pending/.test(r.error)) { out.className = 'xcs-err'; out.textContent = 'Not confirmed: ' + r.error; go.disabled = false; return; }
         await new Promise(res => setTimeout(res, 5000));

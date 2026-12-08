@@ -8,7 +8,16 @@ Universe and Starline flags. Staging URLs use `/?planetary=1&city=solana` or
 The app populates the existing BURN City renderer at boot with the selected
 market graph. It reuses street and district geometry, approach paths,
 collisions, character controls, and the Games menu; it does not instantiate
-the former sample surface underneath it. Keep legacy map slot names internal.
+the former sample surface underneath it.
+
+Sol City and Sui City are rows on `DESTINATIONS` in
+`client/js/starline-destinations.mjs`. The `city` field on that row is the
+whole template: `chain`, `planet`, `theme`, `dataSource`, `estateIslandId`,
+and `currency`. Adding another full city is one new row. Games, HUD and menus
+stay the modules BURN City already loads. `getCityCurrency(cityId)` in
+`client/js/chain-city.mjs` is the client hook for chain payments. It returns
+a placeholder (`placeholder: true`) and does not charge or call a payment API.
+Market cards stay in USD. BURN City's own ember tokens are unchanged. Keep legacy map slot names internal.
 Planet asset cards use chain-specific display labels and USD, have no XRPL
 trade actions, and do not infer burns or LP locks. Sparse data leaves civic
 districts rather than invented tokens. The data is a snapshot, not a live

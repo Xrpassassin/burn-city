@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
+import { orbitPalette } from './chain-city.mjs';
 
 export const SPACE_LAYER = 5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -255,12 +256,13 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const newPlanets = bodies.filter(b => b.kind === 'civilization');
   const planetGeo = newPlanets.length ? new THREE.SphereGeometry(1, low ? 16 : 24, low ? 10 : 16) : null;
   const pilotPlanets = newPlanets.map(b => {
+    const spec=orbitPalette(b.city);
     const cool=b.city==='sui';
-    const palette=cool?[[.005,.08,.2],[.022,.2,.52],[.08,.19,.35],[.42,.57,.7],[.23,.8,1],[.45,.88,1]]:
+    const palette=spec?[spec.ocean,spec.shore,spec.terrain,spec.high,spec.cityLight,spec.beacon]:cool?[[.005,.08,.2],[.022,.2,.52],[.08,.19,.35],[.42,.57,.7],[.23,.8,1],[.45,.88,1]]:
       [[.028,.008,.13],[.11,.016,.3],[.07,.25,.12],[.23,.42,.17],[.5,.98,.45],[.75,.5,1]];
     const keys=['uOcean','uShore','uTerrain','uHigh','uCityLight','uBeacon'];
     const color=Object.fromEntries(keys.map((k,i)=>[k,{value:V(...palette[i])}]));
-    const texture=planetMaterial(0,low?2:3,{...color,uFreq:{value:cool?12:16},uCity:{value:V(0,.26,.96).normalize()},uBeaconSize:{value:.1}});
+    const texture=planetMaterial(0,low?2:3,{...color,uFreq:{value:spec?.freq||(cool?12:16)},uCity:{value:V(0,.26,.96).normalize()},uBeaconSize:{value:.1}});
     const o = add(new THREE.Mesh(planetGeo, texture));
     o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
   });

@@ -377,5 +377,5 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 5+(mind?.profile.sociability||.5)*2+(mind?.places.get('party-ship')?.value||0) : 2) + phase)) * (music ? .17 : .045);
     }
   }
-  return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace,openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
+  return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

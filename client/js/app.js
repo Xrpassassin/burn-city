@@ -1,4 +1,5 @@
 import {loadPlanetCity,planetUrl} from './planet-city.mjs';
+import {mountChainCity} from './chain-city.mjs';
 import {PAD as PLANET_PAD} from './city-space-core.mjs';
 import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
 import {applyArrival} from './starline-travel-core.mjs';
@@ -154,7 +155,7 @@ const planet=planetary?.graph?planetary.profile:null;
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
-if(planet){window.__planetCity=planet.id;document.documentElement.dataset.planetCity=planet.id;document.title=planet.label+' · '+planet.planet;}const $=id=>document.getElementById(id);
+if(planet){window.__planetCity=planet.id;document.documentElement.dataset.planetCity=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}const $=id=>document.getElementById(id);
 // promoted meme districts (server/memes-promote.js, `n.promoted`): ordinary city districts placed beside the Meme Circle quarter.
 // They always sit at the END of E.nodes, so every index-based table built for the existing districts is unchanged. ?promote=0 drops them.
 const PROMO_ON=Q.get('promote')!=='0';{const isP=n=>!!n.promoted,drop=new Set(E.nodes.filter(isP).map(n=>n.name));

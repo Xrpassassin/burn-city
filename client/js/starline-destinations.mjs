@@ -20,10 +20,15 @@
 // civilization:sui at Suiren. entry 'pilot' keeps the existing rail button and
 // surface.land scene key. Both share the preview foot (universe-surface ORIGIN + 65 on z).
 //
-// A new chain city that copies BURN City's layout:
+// A new chain city that runs the shared BURN City template (games, HUD, menus):
 //   1. Add a body to BODIES only if its planet is not already there.
-//   2. Append one object here. No other Starline file needs an edit
-//      unless entry is a brand-new scene key (then teach planOf in starline-travel-core.mjs).
+//   2. Append one object here. Put the template on `city` in that same object:
+//      chain, planet, theme, dataSource, estateIslandId, currency.
+//      No second registry, and no copied game or HUD module.
+//      entry stays 'pilot' so the public Starline landing is unchanged.
+//      The full city loads only with ?planetary=1 when the server lists the id.
+//   3. No other Starline file needs an edit unless entry is a brand-new scene key
+//      (then teach planOf in starline-travel-core.mjs).
 //
 // Wallet City follow-up (PR #856, still open): do not edit wallet-city-*.mjs.
 // The opener on main still forces explore. starline-travel.mjs reapplies the carried
@@ -42,10 +47,32 @@ export const DESTINATIONS = Object.freeze([
   Object.freeze({
     id: 'solana', name: 'Sol City', planet: 'civilization:solana', place: 'Solara', entry: 'pilot', gate: 'SOL',
     spawn: Object.freeze({ x: -610, y: 0, z: 590 }),
+    city: Object.freeze({
+      chain: 'solana',
+      planet: 'Solara',
+      theme: Object.freeze({
+        color: 0x9858ff, accent: 0x36fabb,
+        orbit: Object.freeze({ ocean: Object.freeze([.028, .008, .13]), shore: Object.freeze([.11, .016, .3]), terrain: Object.freeze([.07, .25, .12]), high: Object.freeze([.23, .42, .17]), cityLight: Object.freeze([.5, .98, .45]), beacon: Object.freeze([.75, .5, 1]), freq: 16 }),
+      }),
+      dataSource: '/api/universe/market?city=solana',
+      estateIslandId: 'solara',
+      currency: 'SOL',
+    }),
   }),
   Object.freeze({
     id: 'sui', name: 'Sui City', planet: 'civilization:sui', place: 'Suiren', entry: 'pilot', gate: 'SUI',
     spawn: Object.freeze({ x: -610, y: 0, z: 590 }),
+    city: Object.freeze({
+      chain: 'sui',
+      planet: 'Suiren',
+      theme: Object.freeze({
+        color: 0x419bf5, accent: 0xe0f7ff,
+        orbit: Object.freeze({ ocean: Object.freeze([.005, .08, .2]), shore: Object.freeze([.022, .2, .52]), terrain: Object.freeze([.08, .19, .35]), high: Object.freeze([.42, .57, .7]), cityLight: Object.freeze([.23, .8, 1]), beacon: Object.freeze([.45, .88, 1]), freq: 12 }),
+      }),
+      dataSource: '/api/universe/market?city=sui',
+      estateIslandId: 'suiren',
+      currency: 'SUI',
+    }),
   }),
   Object.freeze({
     id: 'meme-planet', name: 'Meme Planet', planet: 'memes-planet', entry: 'memes-planet', gate: 'MP',

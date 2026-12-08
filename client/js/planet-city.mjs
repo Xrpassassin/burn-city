@@ -1,12 +1,12 @@
 // Reuse the city engine's physical landmark slots, not its XRPL data. These
 // slot IDs are internal anchors for streets and set pieces, never asset IDs.
-import { civilization } from './universe-catalog.mjs';
+// Which cities exist is the `city` field on DESTINATIONS, via chain-city.mjs.
+import { chainCity, cityProfile } from './chain-city.mjs';
 const SLOTS=['BURN','XRPyro','IMM','IMG','RLUSD','666','VEGAS','RACC'];
-const WORLDS=new Set(['solana','sui','ethereum','base']);
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0?n:null;
 const readable=(val,n)=>typeof val==='string'?val.trim().slice(0,n):'';
 export function cityGraph(snapshot,id) {
- if(!WORLDS.has(id)||snapshot?.chain!==id||!snapshot.native?.id||!Array.isArray(snapshot.projects)||!Array.isArray(snapshot.pools))return null;
+ if(!chainCity(id)||snapshot?.chain!==id||!snapshot.native?.id||!Array.isArray(snapshot.projects)||!Array.isArray(snapshot.pools))return null;
  const nodes=[], byId=new Map(), pools=[];
  const add=(a,slot,native=false)=>{
   const id=readable(a?.id,180), symbol=readable(a?.symbol,15), display=readable(a?.name,90)||symbol;
@@ -36,19 +36,19 @@ export function cityGraph(snapshot,id) {
 
 export async function loadPlanetCity(query,fetcher=fetch){
  const q=new URLSearchParams(query);
- if(q.get('planetary')!=='1'||!WORLDS.has(q.get('city')))return null;
- const id=q.get('city'), profile=civilization(id);
+ const id=q.get('city'), profile=cityProfile(id);
+ if(q.get('planetary')!=='1'||!profile)return null;
  try{
   const r=await fetcher('/api/universe/routes',{signal:AbortSignal.timeout(9000),cache:'no-store'});
   if(!r.ok||!(await r.json())?.fullCityPreview?.includes(id))return null;
-  const data=await fetcher('/api/universe/market?city='+id,{signal:AbortSignal.timeout(30000),cache:'no-store'});
+  const data=await fetcher(profile.dataSource,{signal:AbortSignal.timeout(30000),cache:'no-store'});
   if(!data.ok)return {unavailable:true,profile};
   const graph=cityGraph(await data.json(),id);
   return graph?{profile,graph}: {unavailable:true,profile};
  }catch{return {unavailable:true,profile};}
 }
 export function planetUrl(href,id,via){
- if(id!=='xrpl'&&!WORLDS.has(id))return null;
+ if(id!=='xrpl'&&!chainCity(id))return null;
  const url=new URL(href);
  if(!['http:','https:'].includes(url.protocol))return null;
  const keep=['q','noenv','synccompile','noaegis','noguide','live','hubtest','spacetest','skybox','spacegame','gof','spacemmo'];

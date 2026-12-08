@@ -26,10 +26,10 @@ function createEcoRanks({env=process.env,holders,request=XrplTo.request,moves=sc
  const allowed=new Set(names),cache=new Map(),pending=new Map(),attempts=new Map(),flowPending=new Map(),flowCache=readCache(12,768*1024);
  let lastFlow=-Infinity;
  const fmt=(entry)=>[200,{...entry.value,fetched_at:new Date(entry.at).toISOString(),stale:now()-entry.at>=TTL}];
- return async function rank(q){
+ return async function rank(q,{district=false}={}){
   if(!enabled(env)||env.WALLET_CITY_ECO_RANKS==='0')return [404,{error:'not_found'}];
   const market=q.get('market'),view=q.get('view');
-  if(!allowed.has(market)||!['holders','traders','flows'].includes(view))return [400,{error:'eco_rank_query'}];
+  if((!allowed.has(market)&&!(district&&view==='traders'&&Object.hasOwn(pinned,market)))||!['holders','traders','flows'].includes(view))return [400,{error:'eco_rank_query'}];
   const [issuer,currency]=pinned[market],asset={market,issuer,currency};
   if(view==='flows'){
    const wallet=q.get('wallet'),at=now(),local=holders?.top?.(market);

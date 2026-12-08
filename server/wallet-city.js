@@ -8,6 +8,8 @@ const {createHolders}=require('./wallet-city-holders');
 const {page:chickenPage,exchangePage}=require('./wallet-city-chicken');
 const {ROUTE:firekeeperRoute,createFirekeeperHandler}=require('./wallet-city-firekeeper');
 const {EXCHANGES}=require('./wallet-city-trails');
+const Launchpad=require('./launchpad');
+const {createDistrictRanks,districtRankMarkets}=require('./wallet-city-district-ranks');
 const {createWalletPnl}=require('./wallet-city-pnl');
 const {createPoolHolders}=require('./wallet-city-lp');
 const {createTop}=require('./wallet-city-top');
@@ -15,7 +17,7 @@ const {createEcoRanks}=require('./wallet-city-eco-ranks');
 const { gunzipSync } = require('node:zlib');
 const MAX_BYTES = 128 * 1024;
 const MISSING = Object.freeze({error:'not_found'});
-const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders','/api/wallet-city/pnl','/api/wallet-city/pool-holders','/api/wallet-city/top','/api/wallet-city/eco-ranks']);
+const API = new Set(['/api/wallet-city/access','/api/wallet-city/report','/api/wallet-city/holders','/api/wallet-city/pnl','/api/wallet-city/pool-holders','/api/wallet-city/top','/api/wallet-city/eco-ranks','/api/wallet-city/district-ranks']);
 const classic = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 function readSnapshot(env, dir) {
   const encoded = env.WALLET_CITY_REPORT_B64 || '';
@@ -47,8 +49,10 @@ function readSnapshot(env, dir) {
   if (keys.some(k=>!Array.isArray(report.markets[k]?.leaders))) return null;
   return report;
 }
-function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), pnl=createWalletPnl({env}), poolHolders=createPoolHolders({env}), top=createTop({env}), ecoRanks=createEcoRanks({env,holders}), checkFirekeeper }) {
+function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=address=>classic.test(address), holders=createHolders({env,dir}), pnl=createWalletPnl({env}), poolHolders=createPoolHolders({env}), top=createTop({env}), ecoRanks=createEcoRanks({env,holders}), districtRanks=createDistrictRanks({env}), checkFirekeeper }) {
   const live=createRefresh({env,dir,getSeed:()=>readSnapshot(env,dir)});
+  const rankMarkets=districtRankMarkets(env);
+  const rankCatalog=Object.keys(rankMarkets).length?{district_rank_markets:rankMarkets}:{};
   const firekeeper=createFirekeeperHandler({env,verifyToken,readReport:()=>live.read(readSnapshot(env,dir)),checkOwnership:checkFirekeeper});
   return function handle(req,res,url,json) {
     if(url.pathname===firekeeperRoute){void firekeeper(req,res,url,json);return true;}
@@ -76,6 +80,12 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       extra.every(a=>isClassicAddress(a)&&!two.includes(a)&&a!==guest)&&extra.includes(session.acct);
     if (!two.includes(session.acct)&&!guestAllowed&&!extraAllowed) return deny(403);
     try {
+      if(url.pathname==='/api/wallet-city/district-ranks'){
+        const report=live.read(readSnapshot(env,dir));
+        void Promise.resolve().then(()=>districtRanks(url.searchParams.get('market'),report,ecoRanks,holders))
+          .then(([status,value])=>json(res,status,value),()=>json(res,503,{error:'district_rank_unavailable'}));
+        return true;
+      }
       if(url.pathname==='/api/wallet-city/eco-ranks'){
         void Promise.resolve().then(()=>ecoRanks(url.searchParams)).then(([status,value])=>json(res,status,value),()=>json(res,503,{error:'eco_rank_unavailable'}));
         return true;
@@ -109,7 +119,8 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
       const exchanges=Object.fromEntries(Object.entries(EXCHANGES).filter(([key])=>report.edges.some(e=>e.source===key||e.destination===key)||
         (Array.isArray(report.xrp_trails)&&report.xrp_trails.some(t=>Array.isArray(t?.hops)&&t.hops.some(h=>h?.to===key)))));
       for(const e of activity?.deposits||[])if(Object.hasOwn(EXCHANGES,e.to))exchanges[e.to]=EXCHANGES[e.to];
-      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
+      const launchRankCatalog=url.pathname.endsWith('/report')&&rankCatalog.district_rank_markets?{district_rank_launches:Launchpad.walletRankLaunches().slice(0,256)}:{};
+      json(res,200,url.pathname.endsWith('/access')?{allowed:true}:{...reportBody,...rankCatalog,...launchRankCatalog,...(activity&&{chicken_activity_available:true}),...(catalog.length&&{holder_markets:catalog,community_markets:COMMUNITY,primary_markets:priorityKeys(approvedExtras(env,MARKET_ASSETS))}),...(Object.keys(exchanges).length&&{exchanges})});
       return true;
     } catch { return hide(); }
   };

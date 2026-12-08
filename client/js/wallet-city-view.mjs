@@ -39,8 +39,20 @@ const css=`
 .wc-tags span{position:absolute;left:0;top:0;white-space:nowrap;font:11px/1.2 system-ui,sans-serif;padding:2px 6px;border-radius:6px;background:#0c1424d0;color:#e6f1ff}
 .wc-tags span.d{color:#ffe1b5;font-weight:700;font-size:12px}.wc-tags span.shared{border:1px solid #ff7ae0}.wc-tags span.sel{background:#4a1f45;border:1px solid #ff9be9}
 body.wallet-city-on #labels .lockLbl{visibility:hidden}
-@media(max-width:740px){.wcity-hud{left:8px;width:auto;max-width:calc(100vw - 150px);top:calc(env(safe-area-inset-top) + 108px);font-size:12px;gap:4px;padding:4px 5px;flex-wrap:wrap}
- .wcity-hud b,.wcity-hud .wc-legend,.wcity-hud .muted{display:none}
+.wc-menu{display:grid;gap:8px;width:100%;padding-top:6px;border-top:1px solid #2c4260}
+.wc-menu[hidden]{display:none}
+.wc-group{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.wc-group-h{flex:0 0 100%;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#8fb3d9}
+.wc-menu>button,.wc-group>button{flex:1 1 auto}
+.wc-legend-box{width:100%}.wc-legend-box summary{cursor:pointer;font-size:12px;color:#c9d8ea;min-height:28px;display:flex;align-items:center}
+.wcity-hud .wc-legend{padding-top:4px}
+#walletCityMenuBtn[aria-expanded=true]{border-color:#9cd5ff}
+.wcity-card .x{min-width:36px}
+@media(max-width:740px){
+ .wc-menu{max-height:46dvh;overflow:auto}
+ .wc-group>button{flex:1 1 44%;min-height:40px}
+.wcity-hud{left:8px;width:auto;max-width:calc(100vw - 16px);top:calc(env(safe-area-inset-top) + 108px);font-size:12px;gap:4px;padding:4px 5px;flex-wrap:wrap}
+ .wcity-hud b,.wcity-hud>.muted{display:none}
  .wcity-hud button,.wcity-hud select{min-height:32px;padding:3px 6px;white-space:nowrap}.wcity-hud select{max-width:96px}
  .wcity-card{left:8px;right:8px;width:auto;top:auto;bottom:calc(env(safe-area-inset-bottom) + 178px);max-height:30dvh}}
 `;
@@ -111,10 +123,18 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   {const s=el('span');const i=el('i');i.style.color='#bfa2ff';i.className='dash';s.append(i,'Same-address holdings · no transfer');legend.append(s);}
   legend.append(el('span','Stone memorial: verified sell-out'),el('span','Fire crown: verified burn'));
   const asOf=report.as_of?el('span',(report.refresh_source==='validated_hourly'?'Refreshed ':'Snapshot ')+when(report.as_of),'muted'):null;
-  hud.append(title,pick,traceBtn,dirBtn,allToggle,btn('Follow XRP',()=>{if(eco)rebuild();showTrailDirectory();}));
+  // MSBC-20: grouped controls. The district picker (jump) and Exit stay on the bar; the other controls live in
+  // labelled groups inside one collapsible Menu, so the panel stays small, especially on phones.
+  const followBtn=btn('Follow XRP',()=>{if(eco)rebuild();showTrailDirectory();});
+  const toolsBtn=btn(phone?'☰ Menu':'☰ Menu',()=>{});toolsBtn.setAttribute('aria-expanded','false');toolsBtn.setAttribute('aria-controls','walletCityMenu');toolsBtn.id='walletCityMenuBtn';
+  const menu=el('div',null,'wc-menu');menu.id='walletCityMenu';menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Wallet City menu');
+  const group=(label,...kids)=>{const g=el('div',null,'wc-group');g.setAttribute('role','group');g.setAttribute('aria-label',label);g.append(el('span',label,'wc-group-h'));for(const k of kids)if(k)g.append(k);return g;};
+  const setMenu=open=>{menu.hidden=!open;toolsBtn.setAttribute('aria-expanded',String(open));hud.classList.toggle('menu-open',open);};
+  toolsBtn.addEventListener('click',()=>setMenu(menu.hidden));
+  hud.append(title,pick,toolsBtn,back);
   const pinStatus=el('span','','muted');pinStatus.setAttribute('role','status');
   const importFile=el('input');importFile.type='file';importFile.accept='.json,application/json';importFile.hidden=true;hud.append(importFile);
-  hud.append(btn('Import wallet pins',()=>importFile.click()),pinStatus);
+  const pinsBtn=btn('Import wallet pins',()=>importFile.click());
   importFile.addEventListener('change',async()=>{
     const file=importFile.files?.[0];importFile.value='';if(!file)return;
     try {
@@ -130,10 +150,16 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       rebuild();showDirectory();
     }catch{if(!closed)pinStatus.textContent='Could not read these wallet pins.';}
   });
-  if(launched.length&&loadDistrictRanks)hud.append(btn('XRPL.fun launches',showLaunchRanks));
-  if(loadTop)hud.append(btn('Top 50',showTop));
-  if(Object.keys(report.exchanges||{}).length)hud.append(btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}));
-  hud.append(btn('Chart',openMarketHologram),back);if(asOf){asOf.style.fontSize='11px';hud.append(asOf);}hud.append(legend);
+  const launchBtn=launched.length&&loadDistrictRanks?btn('XRPL.fun launches',showLaunchRanks):null;
+  const topBtn=loadTop?btn('Top 50',showTop):null;
+  const portalBtn=Object.keys(report.exchanges||{}).length?btn('Exchange portals',()=>{if(eco)rebuild();showPortals();}):null;
+  const chartBtn=btn('Chart',openMarketHologram);
+  const legendBox=el('details',null,'wc-legend-box');legendBox.append(el('summary','Map legend'),legend);
+  menu.append(group('Go to',traceBtn,dirBtn,portalBtn),group('Ranks & P&L',topBtn,launchBtn,allToggle,followBtn),group('Pins & display',pinsBtn,pinStatus,chartBtn,legendBox));
+  if(asOf){asOf.style.fontSize='11px';menu.append(asOf);}
+  hud.append(menu);
+  for(const b of menu.querySelectorAll('button'))b.addEventListener('click',()=>{if(phone)setMenu(false);});
+  hud.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();setMenu(false);toolsBtn.focus();}});
   pick.addEventListener('change',()=>openDistrict(pick.value));
   for(const ev of ['keydown','keyup'])pick.addEventListener(ev,e=>e.stopPropagation());
   // ---- selection ----

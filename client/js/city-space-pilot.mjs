@@ -6,9 +6,8 @@
 // Nothing stays stuck: pointerup/cancel/lostpointercapture, touchcancel, blur, visibilitychange, pagehide and
 // show(false) (undock, sheets via window.__flightRelease) all release held input.
 import { createHeld } from './flight-input-core.mjs';
+import { FLIGHT_ACTIONS, matchesSpaceKey, spaceSettings, analogSpaceAim, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
 
-const KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA',
-  'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyX']);
 const warFlying = () => document.body.classList.contains('bc-sw-on');
 
 export function installPilot(hud) {
@@ -78,8 +77,10 @@ export function installPilot(hud) {
     if (event.target.matches('[data-pilot]') && [' ', 'Enter'].includes(event.key)) held.press('k:' + event.target.dataset.pilot, event.target.dataset.pilot);
   });
   addEventListener('keydown', event => {
-    if (panel.hidden || !KEYS.has(event.code) || event.altKey || event.ctrlKey || event.metaKey ||
-        event.target.closest?.('input, textarea, select, button, a, [contenteditable]')) return;
+    if (panel.hidden || event.defaultPrevented || document.body.classList.contains('gm-open') ||
+        !FLIGHT_ACTIONS.some(a=>matchesSpaceKey(a,event.code)) || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.closest?.('input, textarea, select, [contenteditable]') ||
+        event.code==='Space'&&event.target.closest?.('button,a')) return;
     held.key(event.code, true);
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -88,7 +89,7 @@ export function installPilot(hud) {
   // desktop mouse: hold the left button on the 3D view to fire, and aim by moving the pointer away from the centre
   const view = () => window.__city?.R?.domElement;
   addEventListener('pointerdown', event => {
-    if (panel.hidden || event.pointerType !== 'mouse' || event.button !== 0 || event.target !== view()) return;
+    if (panel.hidden || document.body.classList.contains('gm-open') || event.pointerType !== 'mouse' || event.button !== 0 || event.target !== view()) return;
     mouse = { id: event.pointerId, x: event.clientX, y: event.clientY };
     capture(event.target, event.pointerId);
     event.stopImmediatePropagation();
@@ -97,9 +98,10 @@ export function installPilot(hud) {
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(name, event => { if (mouse && event.pointerId === mouse.id) mouse = null; }, true);
   addEventListener('blur', clear);
   addEventListener('pagehide', clear);
+  addEventListener(SPACE_SETTINGS_EVENT,clear);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
   panel.addEventListener('focusout', event => { if (event.target.matches?.('[data-pilot]')) held.lift('k:' + event.target.dataset.pilot); });
-  const on = (...codes) => Number(codes.some(code => held.keyDown(code)));
+  const on = (s,action) => Number(s.bindings[action].some(code => held.keyDown(code)));
   function mouseAim() {
     if (!mouse) return [0, 0];
     const k = Math.min(innerWidth, innerHeight) * .32;
@@ -109,15 +111,16 @@ export function installPilot(hud) {
   }
   const api = {
     read: () => {
-      const [mx, my] = mouseAim(), war = warFlying();
+      if(document.body.classList.contains('gm-open'))return {x:0,y:0,roll:0,throttle:0,boost:false,brake:false,fire:false};
+      const m=mouseAim(),war=warFlying(),s=spaceSettings(),[ax,ay]=analogSpaceAim(x+m[0],y+m[1],s);
       return {
-        x: x + mx + on('ArrowRight', 'KeyD') - on('ArrowLeft', 'KeyA'),
-        y: y + my + on('ArrowUp', 'KeyW') - on('ArrowDown', 'KeyS'),
-        roll: on('KeyE') - on('KeyQ'),
+        x: ax + on(s,'right') - on(s,'left'),
+        y: ay + on(s,'up') - on(s,'down'),
+        roll: on(s,'rollRight') - on(s,'rollLeft'),
         throttle: Number(throttle.value) / 100,
-        boost: !!(on('ShiftLeft', 'ShiftRight') || held.has('boost') || autoOn),
-        brake: !!(on('KeyX') || (!war && on('Space')) || held.has('brake')),
-        fire: !!(war && (on('Space') || mouse)),
+        boost: !!(on(s,'boost') || held.has('boost') || autoOn),
+        brake: !!(on(s,'brake') || (!war && matchesSpaceKey('fire','Space',s) && held.keyDown('Space')) || held.has('brake')),
+        fire: !!(war && (on(s,'fire') || mouse)),
       };
     },
     show(visible) { panel.hidden = !visible; if (!visible) { clear(); setAuto(false); } },

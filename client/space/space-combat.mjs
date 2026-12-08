@@ -1,6 +1,7 @@
 // Space War runtime: real-time dogfights + squadron for Orbital Frontier (rules in space-combat-core.mjs, sheets in space-fleet-ui.mjs).
 // Rendering budget: 4 instanced draws (allies, enemies, bolts, flashes), 2 programs (one lit + one basic), warmed with
 // compileAsync at load; no lights are added (the City's lights already have the space layer enabled). Kill switch: ?spacewar=0.
+import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT, spaceSettings } from '../js/space-control-settings.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
@@ -162,19 +163,29 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   for (const el of [fireBtn, spBtn, tgBtn]) el.addEventListener('click', e => e.preventDefault());
   spBtn.addEventListener('pointerdown', e => { e.preventDefault(); wantSpecial = true; });
   tgBtn.addEventListener('pointerdown', e => { e.preventDefault(); cycle = true; });
-  let keyFire = false;
-  const releaseFire = () => { keyFire = inputFire = false; fireHold.clear(); setFire(); };
+  const releaseFire = () => { inputFire = false;wantSpecial=false;cycle=false;fireHold.clear();setFire(); };
   const typing = e => e.target.closest?.('input, textarea, select, [contenteditable]');
   addEventListener('keydown', e => {
-    if (!flying || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'KeyF') { keyFire = true; e.preventDefault(); }
-    else if (e.code === 'KeyR') wantSpecial = true;
-    else if (e.code === 'KeyT') cycle = true;
-    else if (/^Digit[1-4]$/.test(e.code) && launchedCount() > 0) setTactic(Object.keys(W.TACTICS)[+e.code.slice(5) - 1]);
-    else return;
-    e.stopImmediatePropagation();
+    if (!flying || e.repeat || e.defaultPrevented || document.body.classList.contains('gm-open') || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const s=spaceSettings(),k=e.code;
+    if(matchesSpaceKey('special',k,s))wantSpecial=true;
+    else if(matchesSpaceKey('target',k,s))cycle=true;
+    else {
+      const i=['wingFollow','wingAttack','wingHold','wingFree'].findIndex(a=>matchesSpaceKey(a,k,s));
+      if(i<0||!launchedCount())return;
+      setTactic(Object.keys(W.TACTICS)[i]);
+    }
+    e.preventDefault();e.stopImmediatePropagation();
   }, true);
-  addEventListener('keyup', e => { if (e.code === 'KeyF') keyFire = false; else if (e.code === 'Space') inputFire = false; }, true);
+  function updateKeyHints(){
+    fireBtn.setAttribute('aria-label','Fire ('+keyNames('fire')+')');
+    spBtn.setAttribute('aria-label','Special ('+keyNames('special')+')');
+    tgBtn.setAttribute('aria-label','Next target ('+keyNames('target')+')');
+    const list=['wingFollow','wingAttack','wingHold','wingFree'];
+    [...tacMenu.querySelectorAll('kbd')].forEach((el,i)=>{el.textContent=keyNames(list[i]);});
+  }
+  updateKeyHints();
+  addEventListener(SPACE_SETTINGS_EVENT,()=>{releaseFire();updateKeyHints();});
   addEventListener('blur', releaseFire);
   addEventListener('pagehide', releaseFire);
   document.addEventListener('visibilitychange', () => { if (document.hidden) releaseFire(); });
@@ -353,8 +364,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     controls(input, f) {
       // gentle aim assist while the trigger is held and the stick is near centre (phones)
       inputFire = flying && !!input.fire;
-      const shoot = firing || keyFire || inputFire, t = b.assist || b.playerTarget;
-      if (!flying || !shoot || !t || Math.abs(input.x || 0) > .3 || Math.abs(input.y || 0) > .3) return input;
+      const shoot = firing || inputFire, t = b.assist || b.playerTarget;
+      if (!spaceSettings().assist || !flying || !shoot || !t || Math.abs(input.x || 0) > .3 || Math.abs(input.y || 0) > .3) return input;
       const lead = W.leadPoint(b.player, t, W.BOLT_SPEED), c = flightCourse(f, lead);
       if (Math.abs(c.yaw) > .5 || Math.abs(c.pitch) > .5) return input;
       return { ...input, x: (input.x || 0) + clamp(c.yaw * 2.2, -.6, .6), y: (input.y || 0) + clamp(c.pitch * 2.4, -.6, .6) };
@@ -385,7 +396,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (cycle) { b.playerTarget = nextTarget(); cycle = false; }
       const fight = inCombat();
       if (fight && !b.playerTarget) b.playerTarget = nextTarget();
-      const events = W.stepBattle(b, dt, { fire: firing || keyFire || inputFire, special: wantSpecial });
+      const events = W.stepBattle(b, dt, { fire: firing || inputFire, special: wantSpecial });
       wantSpecial = false;
       let out = null;
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
@@ -448,7 +459,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     },
     inCombat,
     get fleet() { return fleet; },
-    stats: () => ({ flying, fight: inCombat(), firing: firing || keyFire || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
+    stats: () => ({ flying, fight: inCombat(), firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),

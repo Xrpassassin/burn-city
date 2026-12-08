@@ -17,6 +17,7 @@
 
 import { SPACE_ACTIONS, SPACE_SETTINGS_EVENT, spaceSettings, resetSpaceSettings, changeSpaceSettings, bindSpaceKey, keyNames } from './space-control-settings.mjs';
 
+if (typeof document !== 'undefined') import('./bc-session.js').catch(() => {});   // wallet sign-in sessions on every game page: legacy-token sign-out notice, "Trust this browser?", closed-browser sign-out
 const Q = new URLSearchParams(globalThis.location?.search || '');
 const CLASSIC = Q.get('menu') === 'classic';
 const $ = id => document.getElementById(id);
@@ -52,6 +53,7 @@ export const SPEC = [
   { id: 'bcMoveGamesOpen', tab: 'controls', group: 'Play', title: 'Movement & games', desc: 'Board, web, jetpack, races and mini-games in one hub.', kind: 'proxy', label: 'Open' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
   { id: 'f_bag', tab: 'account', group: 'Wallet', title: 'Highlight my holdings', desc: 'Glow the towers of tokens your wallet holds.', kind: 'toggle', def: true },
+  { id: 'bcDevicesOpen', tab: 'account', group: 'Wallet', title: 'Signed-in devices', desc: 'Where your wallet is signed in; trust or sign out any device.', kind: 'action', label: 'Manage' },
   { id: 'bcWalletChip', tab: 'account', group: 'Wallet', title: 'Wallet', desc: 'Connect or view your XRPL wallet (read-only in the city).', kind: 'proxy', label: 'Open' },
   { id: 'rChip', tab: 'account', group: 'Rewards', title: 'Streak & rewards', desc: 'Visit streak, daily challenge and hidden coins.', kind: 'proxy', label: 'Open' },
   { id: 'estatesPreviewLink', tab: 'account', group: 'Rewards', title: 'Estates', desc: 'Browse properties, owned homes and wallet rewards.', kind: 'proxy', label: 'Open' },

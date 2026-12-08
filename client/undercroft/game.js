@@ -37,6 +37,7 @@ import { createFoeFx } from './foe-fx.js';
 import { createFoeLearn } from './foe-learn.js';   // self-learning foes (foe-learn.mjs): player model, tactic bandit, director; ?learnai=0 / Options > Adaptive foes   // ground telegraphs for foe-ai.mjs (Thornmother pounce ring / bite cone)
 import * as MM from './vale-mmo.mjs';   // Dawnmere 2 data (towns, foes, sites); the runtime (vale-mmo.js) loads lazily in enterVale
 import { createBrowserFit } from './browser-fit.mjs';   // adaptive quality, context loss, save on hide, lazy gamepad, fullscreen + controls card
+import { attachCloud } from './cloud-save.mjs';   // cloud save: pulls a newer copy from another device BEFORE R.load below (signed-in only, ?sync=0 off)
 
 const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');
 const touch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
@@ -965,6 +966,7 @@ function teardown() {
   renderer.dispose(); try { renderer.forceContextLoss(); } catch (e) { } SFX.closeAudio();
 }
 on(window, 'pagehide', () => { try { persist(); } catch (e) { } teardown(); });
+attachCloud(persist);   // after the line above: its pagehide runs first, then the cloud push (sendBeacon)
 // restored from the back/forward cache after teardown (teardown removes G.listeners, so this one is added directly): reload cleanly
 window.addEventListener('pageshow', e => { if (e.persisted && torn) location.reload(); });
 G.teardown = teardown;

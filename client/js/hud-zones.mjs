@@ -195,4 +195,7 @@ if (typeof window !== 'undefined' && window.document) {
   installHudZones(window);
   // City wallet chip under the minimap (display + existing Xaman sign-in only; ?walletchip=0 turns it off)
   import('./wallet-chip.mjs').then(m => m.installWalletChip(window)).catch(e => console.warn('[wallet-chip]', e));
+  // wallet sessions + cloud saves: Settings › Account › Signed-in devices, and Space / Chicken Run progress follow the wallet (?sync=0 off)
+  import('./account-devices.mjs').then(m => m.installAccountDevices(window)).catch(e => console.warn('[devices]', e));
+  import('./progress-sync.mjs').then(m => m.installCity(window)).catch(e => console.warn('[progress-sync]', e));
 }

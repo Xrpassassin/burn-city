@@ -101,7 +101,9 @@ function createWalletCity({ env=process.env, dir, verifyToken, isClassicAddress=
         return true;
       }
       if(url.pathname==='/api/wallet-city/pnl'){
-        void Promise.resolve().then(()=>pnl(url.searchParams.get('wallet'),session.acct))
+        const market=url.searchParams.get('chain_market');
+        const scope=market===null?undefined:{market,report:live.read(readSnapshot(env,dir))};
+        void Promise.resolve().then(()=>pnl(url.searchParams.get('wallet'),session.acct,scope))
           .then(([status,value])=>json(res,status,value),()=>json(res,503,{error:'pnl_unavailable'}));
         return true;
       }

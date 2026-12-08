@@ -57,9 +57,10 @@ test('endpoint is behind the same invite gate; a Firekeeper-only wallet cannot t
  const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B,WALLET_CITY_AUTO_REFRESH:'0'};
  const handle=createWalletCity({env,dir:'/unused/pnl',verifyToken:t=>({acct:t.startsWith('invite.')?A:X}),checkFirekeeper:async()=>true,
   holders:{markets:()=>[],read:()=>[503,{}]},pnl:async key=>{requested++;return [200,{wallet:key}];}});
- const send=token=>new Promise(resolve=>handle({method:'GET',headers:token?{authorization:'Bearer '+token+'.'+'Z'.repeat(43)}:{}},null,
-  new URL('https://localhost/api/wallet-city/pnl?wallet='+W),(_res,s,d)=>resolve([s,d])));
- assert.equal((await send())[0],401);assert.equal((await send('nft'))[0],403);assert.equal(requested,0);
+ const send=(token,chain='')=>new Promise(resolve=>handle({method:'GET',headers:token?{authorization:'Bearer '+token+'.'+'Z'.repeat(43)}:{}},null,
+  new URL('https://localhost/api/wallet-city/pnl?wallet='+W+chain),(_res,s,d)=>resolve([s,d])));
+ assert.equal((await send())[0],401);assert.equal((await send('nft'))[0],403);
+ assert.equal((await send(null,'&chain_market=COI'))[0],401);assert.equal((await send('nft','&chain_market=COI'))[0],403);assert.equal(requested,0);
  assert.deepEqual(await send('invite'),[200,{wallet:W}]);assert.equal(requested,1);
 });
 test('history lookups reject invalid addresses and limit concurrent work and retry pressure',async()=>{
@@ -141,4 +142,31 @@ test('checked issuer returns render separately from sales and deduplicate pagina
  assert.equal(checked.burn.amount,'8');assert.equal(checked.burn.count,1);assert.equal(checked.burn.receipt,base.hash.toUpperCase());
  assert.equal(checked.tokens[0].sold_xrp,'0');assert.equal(checked.tokens[0].realized_xrp,null);
  assert.equal((await buildWalletPnl(W,opts)).burn,undefined);
+});
+
+test('activation-chain P&L uses one pinned ledger, exact issue and conservative subtotals',async()=>{
+ const {lineage}=require('../server/wallet-city-lineage');
+ const exchange=Object.keys(require('../server/wallet-city-trails').EXCHANGES)[0],Z=wallet(39),Y=wallet(40);
+ const edge=(source,destination,h,kind='Activation')=>({source,destination,kind,unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64)});
+ const report={ledger_index:1000,markets:{COIN:{issuer:A,currency,leaders:[{role:'Pool',key:X}]}},edges:[
+  edge(B,W,'A'),edge(B,W,'A'),edge(W,M,'B'),edge(M,Z,'C'),edge(B,Y,'D'),edge(exchange,B,'E'),edge(W,X,'F'),edge(W,Y,'3','XRP transfer')]};
+ const scope=lineage(report,W,A,currency);
+ assert.deepEqual(scope.members.map(m=>[m.wallet,m.relation,m.depth]),[[W,'selected',0],[B,'ancestor',1],[M,'descendant',1],[Z,'descendant',2]]);
+ assert.equal(lineage(report,exchange,A,currency),null);
+ const ledger=1200,calls=[];
+ const pnl=createWalletPnl({env:{FLY_APP_NAME:'burn-city-game'},hosts:['fixture'],query:async method=>{
+  assert.equal(method,'ledger');return {validated:true,ledger_index:ledger,ledger:{ledger_hash:'F'.repeat(64),close_time:820000020}};
+ },build:async (address,opts)=>{
+  calls.push(address);assert.equal(opts.pinned.tip.index,ledger);assert.equal(opts.maxPages,3);assert.deepEqual(opts.focusIssue,{issuer:A,currency});
+  if(address===Z)throw Error('unavailable');
+  return {wallet:address,ledger:address===M?ledger-1:ledger,history_clean:true,complete_history:address===W,balances_verified:true,tokens:[
+   {issuer:A,currency,reconciled:true,status:'held',realized_xrp:address===W?'2.000001':'-0.000002',unrealized_xrp:'1.5',unmatched_sale_units:'0',unknown_held_units:address===W?'0':'3'},
+   {issuer:B,currency,reconciled:true,realized_xrp:'99.99'}]};
+ }});
+ assert.equal((await pnl(W,A,{market:'missing',report}))[0],400);
+ const [status,data]=await pnl(W,A,{market:'COIN',report});
+ assert.equal(status,200);assert.deepEqual(calls,[W,B,M,Z]);
+ assert.equal(data.realized_xrp,'1.999999');assert.equal(data.unrealized_xrp,'3');
+ assert.equal(data.scanned,2);assert.equal(data.limited,3);assert.equal(data.members[1].receipt,report.edges[0].receipt);
+ assert.equal((await pnl(W,A,{market:'COIN',report}))[0],200);assert.equal(calls.length,4);
 });

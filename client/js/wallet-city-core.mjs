@@ -9,6 +9,49 @@ export function exchangeFlows(routes,key) {
   }
   return {inbound,outbound};
 }
+// Independent from the number of arrows the scene can draw. No inferred
+// proceeds, wallet-owner joins or linking deposits to outbound exchange payments.
+export function exchangeReceipts(edges,exchanges){
+  const address=v=>typeof v==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(v);
+  const groups=new Map(),byHash=new Map(),conflicts=new Set();
+  for(const e of edges||[]){
+    if(!['Activation','XRP transfer','Later payment'].includes(e?.kind)||e.unit!=='XRP'||
+      !address(e.source)||!address(e.destination)||e.source===e.destination||
+      (!Object.hasOwn(exchanges,e.source)&&!Object.hasOwn(exchanges,e.destination)))continue;
+    const url=receiptUrl(e.receipt),match=typeof e.amount==='string'&&/^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(e.amount);
+    if(!url||!match)continue;
+    const value=BigInt(match[1])*1000000n+BigInt((match[2]||'').padEnd(6,'0'));
+    if(value<=0n||value>100000000000000000n)continue;
+    const hash=url.slice(-64).toUpperCase(),old=byHash.get(hash);
+    const rawTag=typeof e.detail==='string'?e.detail.match(/\bdestination tag (\d{1,10})\b/i)?.[1]:undefined;
+    const tag=rawTag!==undefined&&Number(rawTag)<=0xffffffff?Number(rawTag):null;
+    if(old){
+      if(old.from!==e.source||old.to!==e.destination||old.value!==value||
+        old.tag!==null&&tag!==null&&old.tag!==tag){conflicts.add(hash);continue;}
+      if(tag!==null)old.tag=tag;
+      if(!old.time)old.time=routeTime(e);
+      if(typeof e.market==='string')old.markets.add(e.market);
+      continue;
+    }
+    byHash.set(hash,{hash,url,from:e.source,to:e.destination,value,tag,time:routeTime(e),markets:new Set(typeof e.market==='string'?[e.market]:[])});
+  }
+  const sort=(a,b)=>b.time.localeCompare(a.time)||a.hash.localeCompare(b.hash);
+  const text=n=>{
+    const frac=String(n%1000000n).padStart(6,'0').replace(/0+$/,'');
+    return String(n/1000000n)+(frac?'.'+frac:'');
+  };
+  for(const [key,label] of Object.entries(exchanges)){
+    if(!address(key)||typeof label!=='string')continue;
+    const inbound=[],outbound=[];let into=0n,out=0n;
+    for(const r of byHash.values()){
+      if(conflicts.has(r.hash))continue;
+      if(r.to===key){inbound.push(r);into+=r.value;}
+      if(r.from===key){outbound.push(r);out+=r.value;}
+    }
+    groups.set(key,{key,label,inbound:inbound.sort(sort),outbound:outbound.sort(sort),into:text(into),out:text(out)});
+  }
+  return {groups,conflicts:conflicts.size,amount:text};
+}
 const colors={wallet:0x88b8f1,service:0x66d1bb,issuer:0xffb873};
 const categories={'Proceeds traced':'proceeds','Activation':'activation','Token transfer':'token','Later payment':'payment','XRP transfer':'payment','LP deposit':'liquidity','LP withdrawal':'liquidity'};
 export function receiptUrl(value){

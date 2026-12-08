@@ -45,3 +45,25 @@ test('district scan never runs before the existing allowlist gate',async()=>{
  assert.equal((await request())[0],401);assert.equal((await request('other'))[0],403);assert.equal(calls,0);
  assert.equal((await request('ok'))[0],200);assert.equal(calls,1);
 });
+test('core and requested community districts are pinned and indexed by exact issuer and currency',async()=>{
+ const {districtRankMarkets}=require('../server/wallet-city-district-ranks');
+ const {createEcoRanks}=require('../server/wallet-city-eco-ranks');
+ const names=['BURN','RACC','IMM','IMG','XRPyro','FUSE','DRGN','OURO','FIRE','KYC','KYC3','CHICKEN','BLACK','RED ROOSTER'];
+ const pins=districtRankMarkets(env),requests=[];
+ const eco=createEcoRanks({env,request:async input=>{
+  const u=new URL(input);assert.equal(u.searchParams.get('interval'),'7d');
+  const id=decodeURIComponent(u.pathname.split('/').at(-1));requests.push(id);
+  return new Response(JSON.stringify({success:true,tokenId:id,interval:'7d',sortBy:'volume',offset:0,total:1,count:1,traders:[{address:W(7),trades:2,volume:10}]}));
+ }});
+ for(const market of names){
+  const [issuer,currency]=MARKET_ASSETS[market];assert.deepEqual(pins[market],{issuer,currency});
+  const q=new URLSearchParams({market,view:'traders'});
+  const [status,d]=await eco(q,{district:true});
+  assert.equal(status,200,market);assert.equal(d.issuer,issuer);assert.equal(d.currency,currency);
+  assert.equal(requests.at(-1),issuer+'_'+currency);
+ }
+ assert.equal(requests.length,names.length);
+ assert.equal((await eco(new URLSearchParams({market:'BLACK',view:'traders'})))[0],400,'existing endpoint roster unchanged');
+ assert.equal((await eco(new URLSearchParams({market:'BLACK',view:'flows',wallet:W(7)}),{district:true}))[0],400);
+ assert.deepEqual(districtRankMarkets({...env,WALLET_CITY_DISTRICT_RANKS:'0'}),{});
+});

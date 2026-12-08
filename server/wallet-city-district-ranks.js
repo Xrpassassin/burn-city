@@ -40,7 +40,7 @@ function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=build
    const valid=a=>address(a||'')&&!skip.has(a);
    let volume=[],volume_scope='unavailable',volume_as_of=null,volume_stale=false;
    try{
-    const [code,v]=await ecoRanks(new URLSearchParams({market,view:'traders'}));
+    const [code,v]=await ecoRanks(new URLSearchParams({market,view:'traders'}),{district:true});
     if(code===200&&exact(v,issuer,currency)&&Array.isArray(v.rows)){
      volume=v.rows.slice(0,50).filter(r=>valid(r.address)&&num(r.volume_xrp)>0).map(({address,volume_xrp})=>({address,volume_xrp}));
      volume_scope='indexed_7d';volume_as_of=v.fetched_at;volume_stale=v.stale===true;
@@ -78,4 +78,8 @@ function createDistrictRanks({env=process.env,now=Date.now,query=rpc,build=build
   inFlight={market,work};return work;
  };
 }
-module.exports={createDistrictRanks,marks};
+function districtRankMarkets(env){
+ if(!enabled(env)||env.WALLET_CITY_PNL==='0'||env.WALLET_CITY_DISTRICT_RANKS==='0')return {};
+ return Object.fromEntries(Object.entries({...MARKET_ASSETS,...approvedExtras(env,MARKET_ASSETS)}).map(([name,[issuer,currency]])=>[name,{issuer,currency}]));
+}
+module.exports={createDistrictRanks,marks,districtRankMarkets};

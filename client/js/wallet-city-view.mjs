@@ -62,7 +62,9 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   let inspectedExit=null,closed=false,selected=null,world=null,graph=null,market=ALL,query='',holderSerial=0,perspective='links',selectedHolder=null,featured=[],activeTrail=null,chickenFunding=[],allMode=false,allSnapshot=null,linkedView=null,lpView=null,ranking=null,eco=null;
   setWalletHologramScope(report.markets?.BURN&&{name:'BURN',...report.markets.BURN});
   const holderMarkets=new Set(loadHolders?report.holder_markets||[]:[]);
-  const available=new Set([...Object.keys(report.markets||{}),...holderMarkets]);
+  const rankMarkets=report.district_rank_markets;
+  const canRank=name=>!!loadDistrictRanks&&(!rankMarkets||Object.hasOwn(rankMarkets,name));
+  const available=new Set([...Object.keys(report.markets||{}),...Object.keys(rankMarkets||{}),...holderMarkets]);
   const primary=(report.primary_markets||[]).filter(m=>available.has(m));
   const community=(report.community_markets||[]).filter(m=>available.has(m));
   const watched=new Set(community);
@@ -144,7 +146,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     linkedView=null;lpView=null;ranking=null;eco=null;
     const holder=selectedHolder?.market===market?selectedHolder:null;
     const combined=allMode&&perspective==='links'&&!holder?allSnapshot?.report||report:report;
-    const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...holder?.asset,leaders:[]}}}:combined;
+    const source=market!==ALL&&!combined.markets[market]?{...combined,markets:{...combined.markets,[market]:{...rankMarkets?.[market],...holder?.asset,leaders:[]}}}:combined;
     const original=source.markets[market];
     const viewed=inspectedExit?.market===market&&original?{...source,markets:{...source.markets,[market]:{...original,inspected_exit:inspectedExit}}}:source;
     const m=viewed.markets[market];
@@ -238,7 +240,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     b.style.borderLeft='4px solid '+hex(ROUTE_KINDS[r.kind].color);b.dataset.route=r.id;b.dataset.dir=dir;return b;
   }
   function showDistrictRanks(name){
-    if(!loadDistrictRanks||!available.has(name))return;
+    if(!canRank(name)||!available.has(name))return;
     const back=()=>{world?.select(null);selected=null;showDirectory();};
     const content=el('div'),status=el('p','Loading district rankings…','muted');
     status.setAttribute('role','status');content.append(status);
@@ -247,7 +249,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     void loadDistrictRanks(name).then(({status:code,data:d})=>{
       if(closed||isCurrent?.()===false||!content.isConnected)return;
       if(code===401||code===403){close();return;}
-      const asset=report.markets[name];
+      const asset=rankMarkets?.[name]||report.markets[name];
       if(code!==200||d?.market!==name||(asset?.issuer&&(asset.issuer!==d.issuer||asset.currency!==d.currency))){
         failed(code===429?'Another district scan is running. Try again shortly.':'No verified rankings available for this district yet.');return;
       }
@@ -1157,7 +1159,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
     const holders=el('div',null,'row');
     if(market!==ALL){
-      if(loadDistrictRanks)holders.append(btn(market+' leaderboards',()=>showDistrictRanks(market)));
+      if(canRank(market))holders.append(btn(market+' leaderboards',()=>showDistrictRanks(market)));
       if(market==='CHICKEN'&&loadHolders)holders.append(btn('Observed wallets & funding',()=>void showChickenActors()),btn('Also held by CHICKEN wallets',()=>void showChickenOverlap()),btn('Exchange deposits',()=>void showChickenExchanges()));
       if(holderMarkets.has(market))holders.append(btn('All '+market+' holders',()=>void showHolders(market)));
       holders.append(btn('Major buys & sells',()=>showTrades(market)),btn('Wallet categories',()=>showCategories(market)),

@@ -1,0 +1,97 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {snapshot,createUniverseMarket}=require('../server/universe-market');
+const one='0x0100::one::ONE', two='0x2::sui::SUI', three='0x300::three::THREE';
+const co=(id,market_cap,circulating_supply=5)=>({id,name:id,symbol:id,market_cap,circulating_supply,current_price:1,total_supply:900,fully_diluted_valuation:4500,image:'https://coin-images.coingecko.com/coins/images/1/one.png'});
+const t=(address,coingecko_coin_id)=>({type:'token',attributes:{address,coingecko_coin_id}});
+const pool=(id,base,quote,tvl,vol)=>({attributes:{address:id,reserve_in_usd:tvl,volume_usd:{h24:vol}},relationships:{base_token:{data:{id:'sui-network_'+base}},quote_token:{data:{id:'sui-network_'+quote}}}});
+const rows=[co('sui',20000),co('other-chain',900000),co('local-a',2200),co('local-b',null)];
+const page={included:[t(one,'local-a'),t(two,'sui'),t(three,'local-b')],data:[pool('pool1',one,two,1000,25),pool('pool2',one,three,100,null),pool('pool1',one,two,1000,25)]};
+
+test('only observed network contracts with real circulating metrics rank; no FDV, fabricated burn, or synthetic rails',()=>{
+ const s=snapshot('sui',rows,[page],40);
+ assert.equal(s.asOf,40);
+ assert.equal(s.native.id,'sui');
+ assert.deepEqual(s.projects.map(t=>[t.id,t.marketCapUsd,t.liquidityUsd,t.verifiedBurn]),[['local-a',2200,1100,null]]);
+ assert.deepEqual(s.pools,[{id:'pool1',a:'local-a',b:'sui',liquidityUsd:1000,volume24hUsd:25,locked:null}]);
+});
+test('large provider result is capped at fifty, native excluded; logo origin is pinned',()=>{
+ const r=Array.from({length:65},(_,i)=>({...co('token-'+i,i+1),image:'https://untrusted.invalid/bad'}));
+ const p={data:[],included:r.map((v,i)=>t('0x'+(i+10).toString(16)+'::coin::COIN',v.id))};
+ const s=snapshot('sui',r,[p],1);
+ assert.equal(s.projects.length,50);
+ assert.equal(s.projects[0].id,'token-64');
+ assert.ok(s.projects.every(r=>r.logo===null));
+});
+test('parallel clients share one refresh, recent data is reused, then stale data is explicitly labeled and retries back off',async()=>{
+ let calls=0, clock=1000, down=false;
+ const read=createUniverseMarket({now:()=>clock,fetcher:async url=>{
+  calls++;
+  if(down)throw Error('no connection');
+  return Response.json(url.includes('/coins/')?rows:page);
+ }});
+ const result=await Promise.all(Array.from({length:200},()=>read('sui')));
+ assert.ok(result.every(r=>r[0]===200&&r[1].stale===false));
+ assert.equal(calls,2);
+ assert.equal((await read('constructor'))[0],404);
+ assert.equal(calls,2);
+ down=true;clock+=350000;
+ assert.equal((await read('sui'))[1].stale,true);
+ assert.equal((await read('sui'))[1].asOf,1000);
+ assert.equal(calls,3);
+ clock+=24*60*60_000;
+ assert.equal((await read('sui'))[0],503);
+});
+test('provider bytes are bounded even on unexpected responses',async()=>{
+ let attempts=0;
+ const read=createUniverseMarket({fetcher:async()=>{attempts++;return new Response('x'.repeat(800000));}});
+ assert.equal((await read('sui'))[0],503);
+ assert.equal((await read('sui'))[0],503);
+ assert.equal(attempts,1);
+});
+const evm=hex=>'0x'+hex.padStart(40,'0');
+const ethGas='0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const baseGas='0x4200000000000000000000000000000000000006';
+const asset=evm('a11');
+const evmPool=(net,key,a,b)=>({attributes:{address:key,reserve_in_usd:'10000',volume_usd:{h24:'42'}},relationships:{base_token:{data:{id:net+'_'+a}},quote_token:{data:{id:net+'_'+b}}}});
+test('Ethereum and Base are opt-in, have distinct pool namespaces and map only canonical WETH to ETH',async()=>{
+ const payload={
+  eth:{included:[t(ethGas,'weth'),t(asset,'only-eth'),t(baseGas,'erc20-other')],data:[evmPool('eth',evm('456'),ethGas,asset),evmPool('base',evm('457'),baseGas,asset),evmPool('eth',evm('458'),asset,baseGas)]},
+  base:{included:[t(baseGas,'weth'),t(asset,'only-base')],data:[evmPool('base',evm('456'),baseGas,asset.toUpperCase().replace('0X','0x'))]},
+ };
+ const market=[co('ethereum',30000),co('only-eth',5100),co('only-base',6100),co('erc20-other',600),co('weth',5000)];
+ const mocks=async url=>Response.json(url.includes('/coins/')?market:url.includes('/networks/eth/')?payload.eth:payload.base);
+ const off=createUniverseMarket({fetcher:async()=>{assert.fail('disabled chain attempted provider load');}});
+ assert.equal((await off('ethereum'))[0],404);
+ assert.equal((await off('base'))[0],404);
+ const read=createUniverseMarket({fetcher:mocks,allowWaveTwo:true});
+ const [[a,eth],[b,base]]=await Promise.all([read('ethereum'),read('base')]);
+ assert.equal(a,200);assert.equal(b,200);
+ assert.equal(base.native.id,'ethereum');assert.equal(base.native.marketCapUsd,30000);
+ assert.deepEqual(eth.projects.map(p=>p.id),['only-eth','erc20-other']);
+ assert.deepEqual(base.projects.map(p=>p.id),['only-base']);
+ assert.deepEqual(base.pools.map(p=>[p.a,p.b,p.wrappedNative]),[['ethereum','only-base','WETH']]);
+ assert.deepEqual(eth.pools.map(p=>[p.a,p.b,p.wrappedNative]),[['ethereum','only-eth','WETH'],['only-eth','erc20-other',undefined]]);
+});
+test('conflicting provider definitions for an exact token address are excluded',()=>{
+ const pages=[{included:[t(one,'local-a'),t(one,'other-chain'),t(two,'sui')],data:[pool('pool1',one,two,100,25)]}];
+ assert.deepEqual(snapshot('sui',rows,pages,1).projects,[]);
+});
+test('reports partial cold-start coverage on a later pool page error; preserves complete recent cache',async()=>{
+ const twenty={...page,data:Array(20).fill(page.data[0])};
+ let trouble=true, clock=1000;
+ const fetcher=async url=>{
+  if(url.includes('/coins/'))return Response.json(rows);
+  if(url.endsWith('page=1'))return Response.json(twenty);
+  return trouble?new Response('',{status:429}):Response.json(page);
+ };
+ const partial=await createUniverseMarket({fetcher,now:()=>clock})('sui');
+ assert.ok(partial[1].partial);assert.equal(partial[1].poolPagesRead,1);
+ trouble=false;
+ const read=createUniverseMarket({fetcher,now:()=>clock});
+ assert.equal((await read('sui'))[1].partial,false);
+ clock+=350000;trouble=true;
+ const stale=await read('sui');
+ assert.ok(stale[1].stale);assert.equal(stale[1].poolPagesRead,2);
+});

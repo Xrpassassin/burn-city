@@ -21,6 +21,7 @@ import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestina
   nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
 import { SHIP_MODELS_ON, HULL_MODEL, loadShipModels, noseQuat } from '../space/space-ship-models.mjs';
 import { FLEET_PADS, issBerth, stationPort, holdPoint, PORTS as FLEET_PORTS } from './space-fleet-core.mjs';
+import { loadLandingBodies, departureFrom } from './universe-flight.mjs';
 import { STATION_BODY, DOCK as STATION_DOCK, dockPoint as stationDockPoint } from './burn-station-core.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -364,13 +365,15 @@ function init() {
   function approachPos(f, out) { return out.copy(dockPort()).addScaledVector(frame.dir, f.distance + shipHalf()).addScaledVector(frame.right, -f.x * 14).addScaledVector(frame.up, f.y * 10); }
   function blocked() { return !!(window.__estatesIslandLive?.active || window.__burnTowerOpen || window.__cityPaused || document.body.classList.contains('wl-travel')); }
   SP.launch = function launch(opts = {}) {
+    const departure = opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
     const planetFlight = opts.destination === PLANET_DESTINATION.id;
     const manual = opts.destination === 'free-flight';
-    if (fs || !SP.ready || blocked() || (planetFlight && !planetEnabled)) return false;
+    if (fs || !SP.ready || blocked() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     fs = { stage: manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
-      camFrom: C.position.clone(), start: ship.position.clone() };
+      camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure };
+    if (departure) window.__universePreview.close();
     const info = document.getElementById('info');
     document.activeElement?.blur?.();
     if (info) info.style.display = 'none';
@@ -466,7 +469,8 @@ function init() {
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
   let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null, station = null, gof = null, gofSys = 'burn', mmo = null;
   // with Space War the flight waypoint list also carries the Orbital Frontier sites (one nav list instead of two)
-  const spaceWaypoints = () => gof?.away ? gof.waypoints() : [...spaceWaypointsHome(), ...(gof ? gof.waypoints() : [])];
+  let bodies = BODIES, landingWaypoints = [];
+  const spaceWaypoints = () => gof?.away ? gof.waypoints() : [...spaceWaypointsHome(), ...landingWaypoints, ...(gof ? gof.waypoints() : [])];
   const spaceWaypointsHome = () => war && frontier ? [SPACE_WAYPOINTS.find(w => w.id === 'iss'), ...frontier.sites.map(x => ({ id: x.id, label: x.name + (x.kind === 'hostile' ? ' ⚔' : '') })),
     ...SPACE_WAYPOINTS.filter(w => w.id !== 'iss')] : SPACE_WAYPOINTS;
   function respawnAtIss() {
@@ -475,8 +479,10 @@ function init() {
   }
   function wantRoam() {
     if (!roamEnabled || roamLoading) return roamLoading;
-    roamLoading = import('./space-roam.mjs').then(m => {
-      roam = m.createSpaceRoam({ city: c, onAction: spaceAction });
+    roamLoading = Promise.all([import('./space-roam.mjs'), loadLandingBodies()]).then(([m, landable]) => {
+      bodies = [...BODIES, ...landable];
+      landingWaypoints = landable.map(b=>({id:b.id,label:b.name}));
+      roam = m.createSpaceRoam({ city: c, onAction: spaceAction, bodies });
       if (stationEnabled) import('./station-events.mjs').then(m => { SP.stationEvents = m.startStationEvents(); }).catch(e => { SP.stationEventsError = String(e?.message || e); });
       if (stationEnabled) import('./burn-station.mjs').then(bs => { station = bs.createBurnStation({ city: c, root: roam.root, layer: SPACE_LAYER }); SP.burnStation = station; })
         .catch(e => { SP.stationError = String(e?.message || e); console.warn('burn station', e); });
@@ -503,7 +509,7 @@ function init() {
     if (!gofEnabled || gofLoading || (warEnabled && frontierEnabled && !war && !SP.warError)) return;
     gofLoading = import('../space/gof.mjs').then(m => {
       gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, layer: SPACE_LAYER }); SP.gof = gof;
-      SP.gofSystemName = () => ({ burn: 'Burn system', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
+      SP.gofSystemName = () => ({ burn: 'X System', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
       if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
     }).catch(e => { SP.gofError = String(e?.stack || e).slice(0, 300); console.warn('gof', e); });
   }
@@ -517,6 +523,12 @@ function init() {
       roam.enter();
       const iss0 = issSpacePosition(Date.now() / 1000).pos;   // come out of the atmosphere nose-on to the ISS, the nearest stop
       fs.space = spaceState(SPAWN, Math.atan2(iss0.x - SPAWN.x, SPAWN.z - iss0.z), SPAWN.pitch, Math.max(fs.manual.speed, 180));
+      if (fs.departure) {
+        const at = departureFrom(fs.departure);
+        const away = headingTo({x:at.x-fs.departure.x,y:at.y-fs.departure.y,z:at.z-fs.departure.z});
+        fs.space = spaceState(at, away.yaw, away.pitch, 150);
+        fs.departure = null;
+      }
       fs.stage = 'space'; fs.entering = false; fs.autoClimb = false; fs.t = 0;
       pilot.setWaypoints(spaceWaypoints()); pilot.show(true);
       const w = toWorld(fs.space); ship.position.set(w.x, w.y, w.z);
@@ -542,7 +554,7 @@ function init() {
     let input = pilot.read();
     if (war) input = war.controls(input, fs.space);
     if (gof) input = gof.controls(input);
-    fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t);
+    fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t, gof?.away ? BODIES : bodies);
     const f = fs.space, w = toWorld(f);
     ship.position.set(w.x, w.y, w.z);
     const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
@@ -551,25 +563,35 @@ function init() {
     if (gof && gof.system !== gofSys) { gofSys = gof.system; pilot.setWaypoints(spaceWaypoints()); }
     const gp = gof?.navPoint(pilot.waypoint);
     const site = !gp && !gof?.away && war && frontier.sites.find(x => x.id === pilot.waypoint);
-    const sel = BODIES.find(b => b.id === pilot.waypoint) || BODIES[0];
+    const sel = bodies.find(b => b.id === pilot.waypoint) || BODIES[0];
     const course = flightCourse(f, gp || site || markerPoint(sel, f, t));
-    const near = spaceDestinations(f, t)[0];
+    const ranges = spaceDestinations(f, t, bodies), near = ranges[0];
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
-    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : spaceDestinations(f, t).find(x => x.id === sel.id).distance)}`, false);
+    pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : ranges.find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
     if (war && war.frame(dt, { flight: f, seated })?.respawn) respawnAtIss();
     gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn');
     if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
-    status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : BODIES.find(b => b.id === near.id).name} ${formatRange(near.distance)}`);
+    status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : near.name} ${formatRange(near.distance)}`);
   }
   const PLANET_SPACE = BODIES.find(b => b.id === 'memes-planet');
   function stepSpaceLand(dt) {
-    const u = Math.min(1, fs.t / 4.5), p = approachPoint(fs.landFrom, PLANET_SPACE, PLANET_SPACE.radius, 70, u), w = toWorld(p);
+    const body = fs.landBody || PLANET_SPACE;
+    const u = Math.min(1, fs.t / 4.5), p = approachPoint(fs.landFrom, body, body.radius, 70, u), w = toWorld(p);
     ship.position.set(w.x, w.y, w.z);
-    const toward = tmp.set(PLANET_SPACE.x - p.x, PLANET_SPACE.y - p.y, PLANET_SPACE.z - p.z).normalize();
+    const toward = tmp.set(body.x - p.x, body.y - p.y, body.z - p.z).normalize();
     faceAlong(ship, toward); chase(dt, toward, 70);
-    status('Landing on the Meme Planet', `Surface range ${formatRange(Math.max(0, Math.hypot(PLANET_SPACE.x - p.x, PLANET_SPACE.y - p.y, PLANET_SPACE.z - p.z) - PLANET_SPACE.radius))}`);
-    if (u >= 1) enterDestination(PLANET_DESTINATION);
+    status('Entering ' + body.name + ' atmosphere', `Surface range ${formatRange(Math.max(0, Math.hypot(body.x - p.x, body.y - p.y, body.z - p.z) - body.radius))}`);
+    if (u < 1) return;
+    if (!body.city) { enterDestination(PLANET_DESTINATION); return; }
+    fs.stage = 'city-arrival';
+    void roam.flash(360).then(async () => {
+      try {
+        if (fs?.stage !== 'city-arrival') return;
+        finish();
+        void window.__universeLand?.(body.city, {arriveOnFoot:true}).catch(e=>console.warn('City arrival unavailable',e));
+      } finally { roam.unflash(); }
+    }).catch(e => console.warn('City arrival unavailable',e));
   }
   function spaceAction(p) {
     if (!fs || !p) return;
@@ -593,13 +615,18 @@ function init() {
     if (fs.stage !== 'space') return;
     if (p.action?.startsWith('gof-')) { gof?.act(p, fs.space); return; }
     if (gof?.away) return;
-    const now = nearestPrompt(fs.space, Date.now() / 1000);
+    const now = nearestPrompt(fs.space, Date.now() / 1000, bodies);
     if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
     if (frontier?.docked || frontier?.drilling) return;
     if (p.action === 'dock' && fleet) requestDock('iss');
     else if (p.action === 'dock-station' && stationEnabled && fleet) requestDock('bst');
     else if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
     else if (p.action === 'dock-station' && stationEnabled) { frontier?.exit(); fs.stage = 'bst-approach'; fs.t = 0; fs.bstV0 = null; fs.bstFrom = { ...fs.space }; fs.bstTo = stationDockPoint(fs.space); pilot.show(false); }
+    else if (now.action === 'land-city') {
+      const body = bodies.find(b=>b.id===now.id);
+      if (!body?.city || !window.__universeLand) return;
+      frontier?.exit(); fs.stage='space-land'; fs.t=0; fs.landFrom={...fs.space}; fs.landBody=body; pilot.show(false);
+    }
     else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
   function wantedPrompt() {
@@ -610,7 +637,7 @@ function init() {
       if (frontier?.docked || frontier?.drilling) return null;
       const g = gof?.prompt(fs.space); if (g && !g.weak) return g;   // weak = a passing convoy at home: dock/land prompts win
       if (gof?.away || gof?.busy) return g || null;
-      const p = nearestPrompt(fs.space, Date.now() / 1000);
+      const p = nearestPrompt(fs.space, Date.now() / 1000, bodies);
       if (p?.action === 'dock' && fleet) loadIss('near');   // warm the near ISS before the docking glide starts
       return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : g || null;
     }
@@ -969,6 +996,7 @@ function init() {
   // City presence ship field (city.js sendPos): only while CB1 flies in City airspace
   const shipNose = V();
   window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
+  SP.canDepart = id => roamEnabled && bodies.some(b=>b.city===id);
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
   // black-hole dive (blackhole-dive.mjs): flying CB1 through an event horizon parks the ship back on its pad (City-sky pilot only)
   SP.pilotPos = () => (fs?.stage === 'pilot' ? ship.position : null);
@@ -990,7 +1018,7 @@ function init() {
     toSpace() { if (fs?.stage !== 'pilot') return false; fs.manual = { ...fs.manual, y: ENTRY_ALTITUDE + 1 }; return true; },
     tp(id, gap = 120) {
       if (fs?.stage !== 'space') return false;
-      const t = Date.now() / 1000, b = BODIES.find(x => x.id === id); if (!b) return false;
+      const t = Date.now() / 1000, b = bodies.find(x => x.id === id); if (!b) return false;
       const c0 = b.marker || (b.id === 'iss' ? issSpacePosition(t).pos : { x: b.x, y: b.y, z: b.z });
       const r = b.marker ? 0 : b.kind === 'belt' ? 0 : b.radius;
       const from = b.kind === 'belt' ? { x: b.x + b.radius, y: b.y + b.width / 2 + gap, z: b.z } : { x: c0.x, y: c0.y + (b.marker ? gap : 0), z: c0.z + (b.marker ? 0 : r + gap) };

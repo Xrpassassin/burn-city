@@ -1,3 +1,4 @@
+import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
 import {createPrivateCityLayer} from './city-private-layer.mjs';
 import { mountNpcSuggestions } from './npc-suggestions-ui.mjs';
 import { npcLife, startSharedNpcLife, npcIdeasReport } from './npc-life.mjs';
@@ -2085,8 +2086,9 @@ setMode('orbit');
 if(VQ==='explore'){setMode('explore');P.pos.copy(np('BURN',.66,0));yp.yaw=Math.atan2(-(N.BURN.pos.x-P.pos.x),-(N.BURN.pos.z-P.pos.z));yp.pitch=.05;C.position.copy(P.pos).add(V3(0,3,0))}
 if(Q.get('mode')==='fly')setMode('fly');
 // back from the arena (Zombies / Light Cycles): restore the view the player left in, not the Orbit default (phones in landscape have no mode dock in Orbit)
+let restoredCityView=false;
 {let rt=null;try{rt=JSON.parse(sessionStorage.bc_ret||'null');delete sessionStorage.bc_ret}catch(_){}
- if(rt&&!Q.has('mode')&&!VIEWS[VQ]&&(rt.m==='explore'||rt.m==='fly')&&!tlOn()){const ok=a=>Array.isArray(a)&&a.length===3&&a.every(isFinite);setMode(rt.m);
+ if(rt&&!Q.has('mode')&&!VIEWS[VQ]&&(rt.m==='explore'||rt.m==='fly')&&!tlOn()){restoredCityView=true;const ok=a=>Array.isArray(a)&&a.length===3&&a.every(isFinite);setMode(rt.m);
   if(rt.m==='explore'&&ok(rt.p)){P.pos.set(rt.p[0],groundAt(rt.p[0],rt.p[2],rt.p[1]+2),rt.p[2]);P.vel.set(0,0,0);P.spawned=1}else if(rt.m==='fly'&&ok(rt.c))C.position.set(rt.c[0],rt.c[1],rt.c[2]);
   if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}}}
 if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get('pos')||'').split(',').map(Number);if(p.length===3&&p.every(isFinite)){P.pos.set(p[0],groundAt(p[0],p[1],99),p[1]);yp.yaw=p[2]}else{P.pos.copy(np('BURN',.66,0))}C.position.copy(P.pos).add(V3(0,3,0))}
@@ -2171,6 +2173,27 @@ await stage(.92,'Compiling shaders');fxObjs.forEach(o=>o.visible=true);
 {const rt0=R.getRenderTarget();R.setRenderTarget(comp.readBuffer);try{if(R.compileAsync&&!Q.has('synccompile'))await R.compileAsync(S,C);else R.compile(S,C)}catch(e){R.compile(S,C)}R.setRenderTarget(rt0)}window.__compiledMs=performance.now();comp.render();fxObjs.forEach(o=>o.visible=false);
 await stage(.98,'Starting');
 frame();window.__ready=true;window.__readyMs=performance.now();
+// The flight controller and share links use the same lazy-loaded surface.
+const universeEntry=chooseUniverseEntry(Q,{home:readHome(),restored:restoredCityView});
+let universeSurface;
+const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs').then(({makeUniversePreview})=>{
+ const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());
+ const focus=(p,action)=>{
+  if(action==='capture')return {camera:C.position.clone(),target:orbit.target.clone(),player:P.pos.clone(),mode};
+  $('info').style.display='none';
+  if(action==='restore'){setMode('orbit');C.position.copy(p.camera);orbit.target.copy(p.target);P.pos.copy(p.player);orbit.update();if(p.mode==='explore')setMode('explore');return;}
+  if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
+  setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
+ };
+ const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:universeEntry.wave,notice:universeEntry.notice,
+  canDepart:id=>window.__citySpace?.canDepart?.(id),depart:id=>window.__citySpace?.launch?.({destination:'free-flight',departCity:id})});
+ window.__universePreview=surface;
+ (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
+ return surface;
+}).catch(e=>{universeSurface=null;throw e;});
+window.__universeLand=async(id,opts)=>(await getUniverseSurface()).land(id,opts);
+if(universeEntry.load) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
+
 if(!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);
  if(LOGO_CB){const tex=new THREE.Texture(L.img);tex.flipY=true;tex.generateMipmaps=false;tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;tex.needsUpdate=true;
   LOGO_CB.set(towers,L,tex);let k=0;anim.push(()=>{if(++k%6===0)LOGO_CB.update()})}

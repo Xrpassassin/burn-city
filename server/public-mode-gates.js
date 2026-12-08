@@ -7,6 +7,7 @@ function publicModes(env = process.env) {
   return Object.freeze({
     homefront: enabled(env.HOMEFRONT_PUBLIC),
     blacktide: enabled(env.BLACKTIDE_PUBLIC),
+    'eternal-grind': enabled(env.ETERNAL_GRIND_PUBLIC),
   });
 }
 
@@ -18,6 +19,7 @@ function classify(rawPath) {
   if (/^\/api\/bt(?:\/|$)/.test(p)) return { mode: 'blacktide', api: true };
   if (p === '/arena/homefront.html') return { mode: 'homefront', api: false };
   if (/^\/blacktide(?:\/|$)/.test(p)) return { mode: 'blacktide', api: false };
+  if (/^\/dungeon(?:\/|$)/.test(p)) return { mode: 'eternal-grind', api: false };
   return null;
 }
 
@@ -32,7 +34,7 @@ function handlePublicModeGate({req,res,url,json,headers,modes}) {
     json(res, 503, { error: 'mode_paused', mode: target.mode });
     return true;
   }
-  const name = target.mode === 'homefront' ? 'Homefront' : 'Blacktide';
+  const name = {homefront:'Homefront',blacktide:'Blacktide','eternal-grind':'Eternal Grind'}[target.mode];
   res.writeHead(503, {...headers, 'content-type':'text/html; charset=utf-8', 'cache-control':'no-store'});
   res.end(req.method === 'HEAD' ? undefined :
     '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +

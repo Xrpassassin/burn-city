@@ -141,7 +141,7 @@ function css() {
 }
 
 const WHITE = new THREE.Color(0xffffff);
-export function createSpaceRoam({ city, onAction }) {
+export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const c = city, S = c.S, C = c.C, low = c.TIER === 'low';
   css();
   const root = new THREE.Group(); root.name = 'space_roam'; root.position.copy(ORIGIN); S.add(root);
@@ -245,10 +245,16 @@ export function createSpaceRoam({ city, onAction }) {
   // ---- HUD: destination markers + the proximity prompt
   const hud = document.createElement('div'); hud.id = 'bcSpRoam'; hud.hidden = true; document.body.append(hud);
   const COLORS = { 'memes-planet': '#6ff3ff', iss: '#ffffff', earth: '#ffb067', moon: '#d6d2c8', belt: '#c8a98a', 'burn-station': '#ff8a3a' };
-  const marks = new Map(BODIES.map(b => {
+  const marks = new Map(bodies.map(b => {
     const el = document.createElement('div'); el.className = 'sr-m'; el.style.setProperty('--c', COLORS[b.id] || '#fff');
     el.innerHTML = '<i></i><span></span>'; hud.append(el); return [b.id, { el, label: el.querySelector('span'), last: '' }];
   }));
+  const newPlanets = bodies.filter(b => b.kind === 'civilization');
+  const planetGeo = newPlanets.length ? new THREE.SphereGeometry(1, low ? 16 : 24, low ? 10 : 16) : null;
+  const pilotPlanets = newPlanets.map(b => {
+    const o = add(new THREE.Mesh(planetGeo, new THREE.MeshLambertMaterial({color:b.color,emissive:b.color,emissiveIntensity:.12,fog:false})));
+    o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
+  });
   const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;
   document.body.append(promptEl);
   let prompt = null, promptKey = '', placedAt = 0, lastPlace = null;
@@ -334,7 +340,7 @@ export function createSpaceRoam({ city, onAction }) {
     const local = { x: shipWorld.x - ORIGIN.x, y: shipWorld.y - ORIGIN.y, z: shipWorld.z - ORIGIN.z };
     C.updateMatrixWorld(); fwd.set(0, 0, -1).applyQuaternion(C.quaternion);
     const vw = innerWidth, vh = innerHeight;
-    for (const d of destinations(local, t)) {
+    for (const d of destinations(local, t, bodies)) {
       const m = marks.get(d.id); if (!m) continue;
       tmp.set(d.point.x + ORIGIN.x, d.point.y + ORIGIN.y, d.point.z + ORIGIN.z).applyMatrix4(C.matrixWorldInverse);
       let e;
@@ -346,13 +352,13 @@ export function createSpaceRoam({ city, onAction }) {
       m.el.classList.toggle('flip', flip);
       m.el.classList.toggle('off', !e.on); m.el.classList.toggle('sel', d.id === selected);
       if (!e.on) m.el.style.setProperty('--a', (-e.angle) + 'rad');
-      const txt = `${BODIES.find(b => b.id === d.id).name} · ${formatRange(d.distance)}`;
+      const txt = `${d.name} · ${formatRange(d.distance)}`;
       if (txt !== m.last) { m.last = txt; m.label.textContent = txt; }
     }
   }
   // Galaxy on Fire systems (client/space/gof.mjs): away from the Burn system the home bodies, their markers and their
   // prompts go away and the sky takes the system's tint (material colour only: no new program).
-  let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt];
+  let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt, ...pilotPlanets];
   function setHome(on, tint = 0xffffff) {
     home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint); if (skybox.status === 'ready' && !home) skyMesh.material.color.lerp(WHITE, .45);   // the photo sky takes a lighter hue
     for (const m of marks.values()) m.el.style.display = home ? '' : 'none';

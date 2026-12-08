@@ -82,6 +82,9 @@ const SpaceWarPvp = require('./space-war-pvp').create({ runtime: () => spaceGofL
 const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({holdings:Nft.holdings,ledger:Nft.mainLedger,charFor:Nft.charFor,file:path.join(C.DATA_DIR,'penthouse.json')})).catch(e=>{console.error('[penthouse] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
 EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.env.NPC_SHARED_MEMORY!=='0')npcWorld.verified(event);});
+// Opt-in read-only pilot; no scheduler or new chain signing code.
+const universePilot = process.env.BURN_UNIVERSE_PILOT === '1';
+let universeMarket;
 const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
@@ -180,6 +183,16 @@ const server = http.createServer(async (req, res) => {
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
     if (walletCity(req, res, url, json)) return;
+    if (url.pathname === '/api/universe/routes' && req.method === 'GET') {
+      return json(res, 200, {landingCities:universePilot ? ['solana','sui'] : []});
+    }
+    if (url.pathname === '/api/universe/market' && req.method === 'GET') {
+      if (!universePilot) return json(res, 404, {error:'pilot_disabled'});
+      if (gate('universe:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
+      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:process.env.BURN_UNIVERSE_WAVE_TWO==='1'});
+      const [status, value] = await universeMarket(url.searchParams.get('city'));
+      return json(res,status,value);
+    }
     if (url.pathname === '/api/market-hologram' && req.method === 'GET') {
       if (gate('hologram:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
       const [status,value]=await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'));

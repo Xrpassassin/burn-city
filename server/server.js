@@ -25,6 +25,14 @@ const estateReviewAudit = createEstateReviewAudit(Pay.sdb, { adminAccounts: [...
 const estateSales = createEstateSalesRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 require('./guard').setEstateCapitalReserveReader(account=>account===C.ESTATE_TREASURY?estateSales.reservedCapitalDrops():'0');
 const estateMonthly = require('./estate-monthly-service').createEstateMonthlyService({db:Pay.sdb,pay:Pay,config:C,guard:require('./guard')});
+// Cross-chain estates (Sol City / Sui City islands). Public routes OFF unless CROSSCHAIN_ESTATES=1; engine OFF unless CROSSCHAIN_ESTATES_ENGINE=1.
+const xcEstates = (()=>{try{const XC=require('./xc-estates'),CH=require('./xc-chains'),SW=require('./xc-swap');
+  const x=XC.createXcEstates({db:Pay.sdb,chains:{solana:CH.createSolana(),sui:CH.createSui()},swap:SW.createSwapAdapter({maxCostBps:XC.xcConfig().maxSwapCostBps}),
+    xrpl:{treasury:C.ESTATE_TREASURY,tx:async h=>(await (await Pay.ledger()).request({command:'tx',transaction:h})).result,
+      tokens:{BURN:{currency:require('./burn').curHex(C.BURN_CURRENCY),issuer:C.BURN_ISSUER},IMG:{currency:require('./burn').curHex(C.IMG_CURRENCY),issuer:C.IMG_ISSUER}},
+      quoteToken:async(drops,token)=>require('./burn').quoteToken(await Pay.ledger(),drops,token)},
+    paused:require('./guard').paused,trackedImgPlxLp:db=>require('./estate-lp-adjustments').trackedImgPlxLp(db),log:(k,o)=>console.log('[xc-estates]',k,JSON.stringify(o||{}))});
+  XC.register(x);return x;}catch(e){console.error('[xc-estates] disabled:',e.message);return null;}})();
 const estateHourly = require('./estate-hourly-service').createEstateHourlyService({db:Pay.sdb,pay:Pay,config:C,guard:require('./guard')});
 const estateImgTrustline=require('./estate-img-trustline').createEstateImgTrustline({db:Pay.sdb,client:{request:async q=>(await Pay.ledger()).request(q)},sdk:()=>Pay.sdk(),config:C});
 const {readEstatePortfolio}=require('./estate-portfolio');
@@ -340,6 +348,18 @@ const server = http.createServer(async (req, res) => {
       if (gate('estates-instance-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });
       const b = await body(), result = estatesInstance.leave(String(b.leaseToken || ''));
       return json(res, result.ok ? 200 : 400, result);
+    }
+    if (url.pathname.startsWith('/api/xc/') && xcEstates) {
+      if (gate('xc-ip:' + ip, 60, 60e3)) return json(res, 429, { error: 'slow_down' });
+      const chain = String(url.searchParams.get('chain') || '');
+      if (url.pathname === '/api/xc/status' && req.method === 'GET') return json(res, 200, xcEstates.status());
+      if (url.pathname === '/api/xc/island' && req.method === 'GET') { const v = xcEstates.islands(chain); return json(res, v ? 200 : 404, v || { error: 'unknown_chain' }); }
+      if (url.pathname === '/api/xc/prices' && req.method === 'GET') { const r = await xcEstates.priceList(chain); return json(res, r.ok ? 200 : 400, r); }
+      if (url.pathname === '/api/xc/quote-product' && req.method === 'POST') { if (gate('xc-quote-ip:' + ip, 10, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.quoteProduct({ chain: String(b.chain || ''), productId: String(b.productId || '') }); return json(res, r.ok ? 200 : 400, r); }
+      if (url.pathname === '/api/xc/owner' && req.method === 'GET') return json(res, 200, xcEstates.ownerView(chain, String(url.searchParams.get('address') || '')));
+      if (url.pathname === '/api/xc/quote' && req.method === 'POST') { if (gate('xc-quote-ip:' + ip, 10, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.quote({ chain: String(b.chain || ''), propertyId: String(b.propertyId || '') }); return json(res, r.ok ? 200 : 400, r); }
+      if (url.pathname === '/api/xc/confirm' && req.method === 'POST') { if (gate('xc-confirm-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.confirm({ quoteId: String(b.quoteId || ''), txid: String(b.txid || '') }); return json(res, r.ok ? 200 : 400, r); }
+      return json(res, 404, { error: 'not_found' });
     }
     if (url.pathname === '/api/estates/ownership' && req.method === 'GET') {
       if(gate('estates-ownership-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});

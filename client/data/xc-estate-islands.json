@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "note": "Cross-chain estate islands. Each chain has its own island; ownership on an island comes only from payments on that chain. Tiers, prices (XRP) and share units come from estate-catalog.json.",
+  "islands": {
+    "solana": {
+      "name": "Solara Estates Isle",
+      "city": "Sol City",
+      "properties": [
+        { "id": "sol-isle-trailer-01", "tier": "trailer" }, { "id": "sol-isle-trailer-02", "tier": "trailer" }, { "id": "sol-isle-trailer-03", "tier": "trailer" },
+        { "id": "sol-isle-apartment-01", "tier": "apartment" }, { "id": "sol-isle-apartment-02", "tier": "apartment" },
+        { "id": "sol-isle-starter-01", "tier": "starter" }, { "id": "sol-isle-starter-02", "tier": "starter" },
+        { "id": "sol-isle-family-01", "tier": "family" }, { "id": "sol-isle-mansion-01", "tier": "mansion" }
+      ]
+    },
+    "sui": {
+      "name": "Suiren Estates Isle",
+      "city": "Sui City",
+      "properties": [
+        { "id": "sui-isle-trailer-01", "tier": "trailer" }, { "id": "sui-isle-trailer-02", "tier": "trailer" }, { "id": "sui-isle-trailer-03", "tier": "trailer" },
+        { "id": "sui-isle-apartment-01", "tier": "apartment" }, { "id": "sui-isle-apartment-02", "tier": "apartment" },
+        { "id": "sui-isle-starter-01", "tier": "starter" }, { "id": "sui-isle-starter-02", "tier": "starter" },
+        { "id": "sui-isle-family-01", "tier": "family" }, { "id": "sui-isle-mansion-01", "tier": "mansion" }
+      ]
+    }
+  }
+}

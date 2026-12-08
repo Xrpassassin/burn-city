@@ -19,7 +19,8 @@ function createEstateMonthlyExecutor({db,client,wallet,treasury,cfg,enabled=fals
   db,client,treasury,pool:V.IMG_PLX_POOL,source:V.POLLUX_SOURCE,send,lookup,paused,now,
   availableDrops:async account=>await spendableDrops(account)-BigInt(require('./estate-liquidity-runtime').estateCashReserve(db))+polluxXrpModule.xrpRewardReserve(db),
   options:{payoutAsset:v4?.polluxPayoutAsset,noLineXrp:v4?.polluxNoTrustlineXrp!==false,includeBase:v4?.polluxIncludeHolderBase,minPayoutDrops:v4?.polluxMinPayoutDrops,minSwapDrops:v4?.polluxMinSwapDrops,
-   batchMs:v4?Number(v4.polluxBatchHours)*3600000:undefined},
+   batchMs:v4?Number(v4.polluxBatchHours)*3600000:undefined,
+   carve:(h,r,n)=>{const xc=require('./xc-estates').registered();return xc?xc.carve(h,r,n):0;}},
   img:{quote:(...a)=>pxImgQuote(...a),convert:(...a)=>pxImgConvert(...a),pay:(...a)=>pxImgPay(...a),line:(...a)=>pxImgLine(...a)}
  });
  // ---- IMG-mode helpers for Pollux XRP rewards (ESTATE_POLLUX_PAYOUT_ASSET=img) ----
@@ -109,6 +110,7 @@ function createEstateMonthlyExecutor({db,client,wallet,treasury,cfg,enabled=fals
    await ctx.beforeSign();
    if(paused())throw Error('treasury_paused');
   }else if(ctx.migration)M.assertSafeMigrationTransaction(filled,{treasury,imgIssuer:cfg.imgIssuer,plxIssuer:(mig&&mig.plxIssuer)||V.PLX_ISSUER,maxLpIn:ctx.maxLpIn});
+  else if(ctx.xc)require('./xc-estates').assertSafeXcXrplTx(filled,{treasury,conversion:ctx.xc.conversion,burn:ctx.xc.burn,forbidden:[cfg.imgIssuer,V.IMG_PLX_POOL,V.IMG_XRP_POOL,cfg.poolAccount]});
   else if(ctx.v4)V.assertSafeV4Transaction(filled,{treasury,imgIssuer:cfg.imgIssuer,imgCurrency:cfg.imgCurrency,plxIssuer:v4.plxIssuer,rlusdPool:cfg.poolAccount,holders:ctx.holders});
   else P.assertSafeTransaction(filled,{...ctxBase,...ctx});
   if(ctx.polluxBurn){
@@ -174,6 +176,15 @@ function createEstateMonthlyExecutor({db,client,wallet,treasury,cfg,enabled=fals
    if(L.enqueuePurchase({purchaseTx:r.purchase_tx,investDrops:r.img_rlusd_drops}))n++;
   }
   n+=syncUpgrades();
+  n+=syncCrossChain();
+  return n;
+ }
+ // Cross-chain estates: principal the XRPL treasury front-funded for a SOL/SUI purchase takes the same v4
+ // path (90/5/5) keyed by a synthetic id. Idempotent; nothing happens unless the xc engine fronted capital.
+ function syncCrossChain(){
+  const xc=require('./xc-estates').registered();
+  if(!v4On||!xc)return 0;
+  let n=0;for(const r of xc.v4Capital()){if(VL.split(r.purchase_tx)||!(BigInt(r.img_rlusd_drops)>0n))continue;splitV4Purchase(r);n++;}
   return n;
  }
  // Upgrade payouts (flag ESTATE_UPGRADE_PAYOUTS_ENABLED, needs policy v4): each settled upgrade's

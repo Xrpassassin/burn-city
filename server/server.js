@@ -829,7 +829,7 @@ AegisClips.start({ online: () => City.count() });
 Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_API is set   // no-op unless AEGIS_CLIPS=1
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { requestAudit.close(); try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); process.exit(0); });
 Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);

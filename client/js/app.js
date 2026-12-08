@@ -1,5 +1,8 @@
 import {districtArrival,moveWithinCity} from './wallet-city-travel.mjs';
 import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
+import {applyArrival} from './starline-travel-core.mjs';
+import {bootCarry,departWorld} from './starline-travel.mjs';
+import {destination as starlineDestination} from './starline-destinations.mjs';
 import {createPrivateCityLayer} from './city-private-layer.mjs';
 import { mountNpcSuggestions } from './npc-suggestions-ui.mjs';
 import { npcLife, startSharedNpcLife, npcIdeasReport } from './npc-life.mjs';
@@ -1679,6 +1682,8 @@ function canMoonwalk(){
 }
 const moonwalk=installMoonwalk(canMoonwalk,()=>window.__bcToast?.('Moonwalk while standing on a city street.'));
 window.__moonwalk=moonwalk;
+function starlineCity(){return {getMode:()=>mode,setMode,camera:C,orbit,player:P,avatar,skate:window.__skate,jet:JET,jetButton:jetBtn,ground:(x,z)=>groundAt(x,z,99),clearTransient(){moonwalk.stop();if(WEB.a)webDrop();WEB.mom.set(0,0,0);}};}
+window.__starlineArrive=(carry,at)=>applyArrival(carry,at||starlineDestination('burn-city')?.spawn,starlineCity());
 function updExplore(dt){const locked=window.__exploreLock?.();
  if(moonwalk.active&&canMoonwalk()==null)moonwalk.stop();
  if(WEB.a&&(locked||window.__estatesIslandLive?.active||window.__skate?.active||window.__boat?.active)){webDrop();WEB.mom.set(0,0,0)}
@@ -2103,6 +2108,7 @@ let restoredCityView=false;
   if(rt.m==='explore'&&ok(rt.p)){P.pos.set(rt.p[0],groundAt(rt.p[0],rt.p[2],rt.p[1]+2),rt.p[2]);P.vel.set(0,0,0);P.spawned=1}else if(rt.m==='fly'&&ok(rt.c))C.position.set(rt.c[0],rt.c[1],rt.c[2]);
   if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}}}
 if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get('pos')||'').split(',').map(Number);if(p.length===3&&p.every(isFinite)){P.pos.set(p[0],groundAt(p[0],p[1],99),p[1]);yp.yaw=p[2]}else{P.pos.copy(np('BURN',.66,0))}C.position.copy(P.pos).add(V3(0,3,0))}
+if(Q.get('from')==='starline')bootCarry(location.search,starlineCity());
 // ---- view menu: Esc releases pointer lock + pause menu, 1-4 hotkeys, touch Exit button, smooth camera hand-off
 (()=>{const css=document.createElement('style');css.textContent=`body>#vExit{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60}#vExit{min-width:44px;min-height:44px;padding:0 16px;font:600 15px monospace;color:#fff;background:rgba(20,8,4,.82);border:1px solid #ff7a1a;border-radius:10px;cursor:pointer;display:none}
 #vMenu{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}#vMenu.on{display:flex}
@@ -2192,10 +2198,11 @@ const getUniverseRoutes=()=>universeRoutesRead ||= fetch('/api/universe/routes',
 const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs').then(({makeUniversePreview})=>{
  const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());
  const focus=(p,action)=>{
-  if(action==='capture')return {camera:C.position.clone(),target:orbit.target.clone(),player:P.pos.clone(),mode};
+  if(action==='capture')return {camera:C.position.clone(),target:orbit.target.clone(),player:P.pos.clone(),mode,fp:P.fp,skate:!!window.__skate?.active,jet:!!JET.on,jetFly:!!JET.fly,airborne:!!JET.fly&&!P.onGround,camY:C.position.y,playerY:P.pos.y};
   $('info').style.display='none';
   if(action==='ride'){setMode('orbit');orbit.enabled=false;return;}
-  if(action==='restore'){setMode('orbit');C.position.copy(p.camera);orbit.target.copy(p.target);P.pos.copy(p.player);orbit.update();if(p.mode==='explore')setMode('explore');return;}
+  if(action==='restore'){applyArrival(p,{x:p.player.x,y:p.player.y,z:p.player.z,exact:true},starlineCity());if(p.target)orbit.target.copy(p.target);return;}
+  if(action==='arrive'){applyArrival(p.carry,{x:p.x,y:p.y,z:p.z},starlineCity());return;}
   if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
   setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
  };
@@ -2209,8 +2216,11 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
    if(!Array.isArray(railCities)||railCities.length<2)return;
    const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import('./universe-transit.mjs'),import('./universe-catalog.mjs')]);
    const destinations=previewCivilizations(true).filter(c=>railCities.includes(c.id));
+   const home=starlineDestination('burn-city');
    universeRail=mountUniverseTransit({scene:S,camera:C,player:()=>P.pos,mode:()=>mode,focus,blocked,
-    landing:(id,opts)=>surface.land(id,opts),places:()=>destinations.filter(c=>c.id!==(surface.state?.id||'xrpl')),
+    landing:(id,opts)=>surface.land(id,opts),catalog:()=>destinations,
+    places:()=>destinations.filter(c=>c.id!==(surface.state?.id||'xrpl')),
+    travel:(place,carry)=>departWorld(place,carry,{launch:destination=>window.__citySpace?.launch?.({destination}),focus,notify:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'}),returnSpawn:home?.spawn}),
     feedback:text=>window.__bcNotify?.({text,key:'starline',kind:'hint'})});
    surface.setStarlineGuide(()=>focus({x:STATION.x,z:STATION.z+9},'walk'),destinations.some(c=>c.waveTwo));
    (window.__preRender||=[]).push(dt=>universeRail.tick(dt));

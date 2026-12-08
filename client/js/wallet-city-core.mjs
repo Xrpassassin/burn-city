@@ -136,6 +136,11 @@ export function plazaSpots(n){
  * Returns {districts, wallets(Map key->wallet), sites[], routes[]}. A site is one wallet building in
  * one district; a wallet in several districts has one site per district (sites share the key).
  */
+export function verifiedBurnFor(market,key,ledger,inspected=null){
+  const recent=market?.graveyard&&market.graveyard.ledger===ledger?market.graveyard.wallets?.find(row=>row.wallet===key):null;
+  return market?.burn_scope?.burners?.find(row=>row.wallet===key)||recent?.verified_burn||
+    (inspected?.wallet===key?inspected.verified_burn:null)||null;
+}
 export function burnAppearance(burn,scope,ledger){
   const amount=magnitude(burn?.amount);
   if(!amount)return {tier:0,height:0};
@@ -237,10 +242,10 @@ export function cityGraph(report,{anchors=[],isFree=()=>true,focus=ALL,exchangeH
     }
     // Never on a road or a landmark: an unplaceable wallet is listed, not drawn.
     if(!spot)return null;
-    const scope=report.markets[market]?.burn_scope,burn=scope?.burners?.find(row=>row.wallet===w.key);
-    const burnVisual=burnAppearance(burn,scope,report.ledger_index);
     const marketData=report.markets[market],grave=marketData?.graveyard;
     const historic=marketData?.inspected_exit?.wallet===w.key?marketData.inspected_exit:null;
+    const burn=verifiedBurnFor(marketData,w.key,report.ledger_index,historic);
+    const burnVisual=burnAppearance(burn,marketData?.burn_scope||{quote:grave?.quote},report.ledger_index);
     const exit=w.role==='wallet'&&(historic||(grave&&grave.ledger===report.ledger_index?grave.wallets?.find(row=>row.wallet===w.key):null));
     const estimate=historic?exitAppearance(exit,null,historic.checkedLedger,historic.asOf):
       exitAppearance(exit,grave?.quote,grave?.ledger,grave?.as_of);

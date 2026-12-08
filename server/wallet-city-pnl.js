@@ -1,6 +1,8 @@
 'use strict';
 const {isValidClassicAddress: address}=require('xrpl');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
+const {sumBurns}=require('./wallet-city-burns');
+const {isBlackholedInfo}=require('../client/js/goldlock.js');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
 
 const SHA=/^[a-f0-9]{64}$/i, EPOCH=946684800, MAX_TOKENS=160;
@@ -188,6 +190,15 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  await Promise.all(marked.map(async r=>{
   if(signal.aborted)return;
   const issue={issuer:r.issuer,currency:r.currency};
+  if(r._exit){
+   const burn=sumBurns(scanned.rows,[r.issuer,r.currency],1,tip.index,1)[0];
+   if(burn?.wallet===wallet)try{
+    const ledger=await query('account_info',{account:r.issuer,signer_lists:true,ledger_index:tip.index},host,signal);
+    if(ledger?.validated===true&&ledger.ledger_index===tip.index&&ledger.account_data?.Account===r.issuer&&!ledger.account_data.AMMID&&isBlackholedInfo(ledger)){
+     const {wallet:_,...proof}=burn;r._exit.verified_burn=proof;
+    }
+   }catch{}
+  }
   try{
    const v=await query('amm_info',{asset:{currency:'XRP'},asset2:issue,ledger_index:tip.index},host,signal);
    if(v.validated!==true||v.ledger_index!==tip.index||v.amm?.asset_frozen||v.amm?.asset2_frozen)return;

@@ -107,3 +107,23 @@ test('historical verified exit gets a separate current XRP quote at the pinned l
  assert.equal(data.tokens[0].exit.xrp,'4.99999');
  assert.equal(data.tokens[0].exit.ledger,1001);
 });
+
+test('an inspected historical sale keeps burn proof only for a verified black-holed issuer',async()=>{
+ const index=1050,h='B'.repeat(64), burn=row(1,A,35,10,{type:'Payment'}),sale=row(2,A,10,0,{x:4999990});
+ burn.tx_json.Destination=A;burn.meta.delivered_amount={...asset(A),value:'25'};
+ const query=locked=>async (method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:h,close_time:820000020}};
+  if(method==='account_tx')return {account:W,validated:true,ledger_index_min:300,ledger_index_max:index,transactions:[sale,burn]};
+  if(method==='account_lines')return {account:W,validated:true,ledger_hash:h,ledger_index:index,lines:[]};
+  if(method==='account_info'){
+   assert.equal(p.account,A);assert.equal(p.ledger_index,index);
+   return {validated:true,ledger_index:index,account_data:{Account:A,Flags:locked?0x00100000:0}};
+  }
+  return {validated:true,ledger_index:index,amm:{amount:'30000000',amount2:{...asset(A),value:'20'}}};
+ };
+ const verified=await buildWalletPnl(W,{query:query(true),maxPages:1});
+ const open=await buildWalletPnl(W,{query:query(false),maxPages:1});
+ assert.equal(verified.tokens[0].exit.verified_burn.amount,'25');
+ assert.equal(verified.tokens[0].exit.verified_burn.receipt,burn.hash.toUpperCase());
+ assert.equal(open.tokens[0].exit.verified_burn,undefined);
+});

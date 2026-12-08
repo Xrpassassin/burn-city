@@ -64,12 +64,13 @@ export function resolvePlace(place, w) {
 }
 
 // Pick up to k agents nearest to the camera inside radius; named citizens first. Returns array of agent indexes.
-export function pickNear(agents, cx, cz, k, radius, visible = () => true) {
+export function pickNear(agents, cx, cz, k, radius, visible = () => true, retain = false) {
   const c = [];
   for (let i = 0; i < agents.length; i++) {
     const a = agents[i]; if (a.hidden) continue;
-    const d = Math.hypot(a.x - cx, a.z - cz); if (d > radius || !visible(a)) continue;
-    c.push([d - (a.named ? 1e4 : 0), i]);
+    const d = Math.hypot(a.x - cx, a.z - cz), held = retain && a.slot;
+    if (d > (held ? radius * 1.18 : radius) || (!held && !visible(a))) continue;
+    c.push([d - (a.named ? 1e4 : 0) - (held ? 2.2 : 0), i]);
   }
   c.sort((a, b) => a[0] - b[0]);
   return c.slice(0, k).map(x => x[1]);

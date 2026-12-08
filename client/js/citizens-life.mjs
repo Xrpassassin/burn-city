@@ -37,10 +37,8 @@ export function makeLifeLayer(THREE) {
       s.root.updateMatrixWorld(true);
       right.set(-Math.cos(a.yaw), 0, Math.sin(a.yaw));
       const sway = Math.sin(t * 7) * .22;
-      turn(B.upperarmL, right, .65 + sway);
-      turn(B.forearmL, right, .7);
-      turn(B.upperarmR, right, .65 - sway);
-      turn(B.forearmR, right, .7);
+      if (s.protectedArm !== 'L') { turn(B.upperarmL, right, .65 + sway); turn(B.forearmL, right, .7); }
+      if (s.protectedArm !== 'R') { turn(B.upperarmR, right, .65 - sway); turn(B.forearmR, right, .7); }
       return;
     }
     const w = a.idleW, h = a.habit;
@@ -58,7 +56,7 @@ export function makeLifeLayer(THREE) {
     if (a.pitch > 1e-3) { turn(B.neck, right, -a.pitch * .4); turn(B.head, right, -a.pitch * .6); }
     if (w > .01) {
       const arm = h === 1 ? w : glance;
-      if (arm > .01 && !s.handsBusy) { turn(B.upperarmL, right, .4 * arm); turn(B.forearmL, right, 1.3 * arm); }
+      if (arm > .01 && !s.handsBusy && s.protectedArm !== 'L') { turn(B.upperarmL, right, .4 * arm); turn(B.forearmL, right, 1.3 * arm); }
       if (h === 3) turn(B.hips, fwd, .045 * Math.sin(t * .35) * w);                                       // weight shift
     }
   }

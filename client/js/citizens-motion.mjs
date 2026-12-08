@@ -85,8 +85,36 @@ export function avoidPush(a, grid, player, out, M = MOTION) {
     px += -fz * dir * w; pz += fx * dir * w;               // (-fz, fx) is our right-hand side
     if (d < r) { px -= dx / d * (r - d); pz -= dz / d * (r - d); }  // never overlap
   };
-  if (grid) grid.near(a.x, a.z, o => { if (o !== a && !o.hidden) consider(o.x, o.z, M.personal, .6); });
+  if (grid) grid.near(a.x, a.z, o => { if (o !== a && o.actor !== a && !o.hidden) consider(o.x, o.z, M.personal, .6); });
   if (player) consider(player.x, player.z, M.playerRadius, 1.0);
   out.x = px; out.z = pz;
   return out;
+}
+
+// Resolve residual intersections, including actors that arrived with exactly the
+// same transform. The stable pair direction prevents opposing frame-to-frame
+// decisions. A snapshot grid keeps the outcome independent of the update order.
+export function separateCitizen(a, grid, dt, canStep, scratch = {x:0,z:0}) {
+  if (!grid || dt <= 0) return 0;
+  const radius = .72, x = a.x, z = a.z;
+  let px = 0, pz = 0;
+  grid.near(x, z, o => {
+    const other = o.actor || o;
+    if (other === a || other.hidden) return;
+    const dx=x-o.x, dz=z-o.z, d=Math.hypot(dx,dz);
+    if (d >= radius) return;
+    if (d < .001) {
+      const low=Math.min(a.crowdSlot,other.crowdSlot), high=Math.max(a.crowdSlot,other.crowdSlot);
+      if (!Number.isFinite(low) || low === high) return;
+      const theta=((low*31+high*17)%64)/64*TAU, sign=a.crowdSlot<other.crowdSlot?1:-1;
+      px+=Math.cos(theta)*radius*sign;pz+=Math.sin(theta)*radius*sign;
+    } else { px+=dx/d*(radius-d);pz+=dz/d*(radius-d); }
+  });
+  const pressure=Math.hypot(px,pz);
+  if (pressure < .008) return 0;
+  const distance=Math.min(.75, pressure*2)*Math.min(.1,dt);
+  scratch.x=x+px/pressure*distance;scratch.z=z+pz/pressure*distance;
+  if (!canStep(a,scratch)) return 0;
+  a.x=scratch.x;a.z=scratch.z;
+  return distance;
 }

@@ -54,7 +54,7 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat[hidden]{display:none}
 #npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
 #npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-size:14px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;overflow-wrap:anywhere}
 #npcChat .npcc-x{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
 #npcChat .npcc-log{flex:1;min-height:64px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
 #npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
@@ -110,7 +110,11 @@ export function openNpcChat(npc) {
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
-  sheet.querySelector('.npcc-who small').textContent = roleLabel(current.role) + (act ? ' · ' + act : '');
+  const profile = current.agent?.mind?.profile;
+  const detail = [profile?.job || roleLabel(current.role), profile?.hobby && 'Hobby: ' + profile.hobby, act].filter(Boolean).join(' · ');
+  const bio = sheet.querySelector('.npcc-who small');
+  bio.textContent = detail;
+  bio.title = detail;
   try { window.__stationEvents?.close?.(); window.__flightRelease?.(); } catch { /* optional modules */ }
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
   const input = sheet.querySelector('input'); input.value = '';

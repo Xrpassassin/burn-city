@@ -7,16 +7,63 @@ export function npcHash(s) { let h = 2166136261; for (const ch of String(s)) h =
 const unit = (id, k) => npcHash(id + ':' + k) / 4294967296;
 const names = ['Alex', 'Robin', 'Morgan', 'Sam', 'Ash', 'Jules', 'Casey', 'Riley', 'Avery', 'Taylor', 'Devon', 'Quinn', 'Rowan', 'Sage', 'River', 'Remy'];
 const surnames = ['Ward', 'Vale', 'Reed', 'Brooks', 'Moss', 'Stone', 'Lane', 'West', 'Hart', 'Bell', 'Gray', 'Fox', 'Cole', 'North', 'Hayes', 'Finch'];
+const jobs = [
+  ['Bike courier', ['local:work', 'local:trail']],
+  ['Streetlight technician', ['local:work']],
+  ['Barista', ['shop:coffee', 'local:work']],
+  ['Market clerk', ['shop:mart', 'local:work']],
+  ['Arcade repair tech', ['shop:arcade', 'local:work']],
+  ['Groundskeeper', ['local:trail', 'local:work']],
+  ['Sign painter', ['local:work', 'local:trail']],
+  ['Paramedic', ['ems', 'local:work']],
+  ['Fire safety inspector', ['fire', 'local:work']],
+  ['Bike mechanic', ['local:work']],
+  ['Freelance photographer', ['local:trail', 'local:work']],
+  ['City maintenance worker', ['local:work']],
+];
+const hobbies = [
+  ['Birdwatching', ['local:trail', 'local:homewalk']],
+  ['Street photography', ['local:trail', 'local:work']],
+  ['Arcade time trials', ['shop:arcade', 'local:homewalk']],
+  ['People-watching over coffee', ['shop:coffee', 'local:homewalk']],
+  ['Long evening walks', ['local:trail', 'local:homewalk']],
+  ['Sketching the skyline', ['local:homewalk', 'local:trail']],
+  ['Trying new recipes', ['shop:mart', 'local:homewalk']],
+  ['Keeping a neighborhood journal', ['local:homewalk', 'local:work']],
+];
+const namedLives = {
+  maya: ['Hot Beans barista', 'Arcade time trials'],
+  skye: ['Arcade circuit runner', 'Exploring the city'],
+  calloway: ['Downtown executive', 'Espresso tasting'],
+  dex: ['Trail mapper', 'Hiking and volunteering'],
+  'airport-officer': ['Airfield security officer', 'Plane spotting'],
+  ines: ['Precinct officer', 'People-watching over coffee'],
+  roe: ['Patrol officer', 'Neighborhood walks'],
+  jax: ['Custom paint technician', 'Arcade scores'],
+  nia: ['Arcade events organizer', 'Collecting game soundtracks'],
+};
+const roleJobs = {
+  cop: ['Police officer', ['police']], officer: ['Security officer', ['police']],
+  fire: ['Firefighter', ['fire']], medic: ['Paramedic', ['ems']],
+  bartender: ['Bartender', ['shop:coffee']], gang: ['Arcade regular', ['shop:arcade']],
+  traveler: ['Traveling visitor', ['local:work']], driver: ['Driver', ['local:work']],
+  pilot: ['Pilot', ['local:work']], pirate: ['Deckhand', ['local:work']],
+  guide: ['City guide', ['local:work']], warden: ['Warden', ['local:work']], scribe: ['Scribe', ['local:work']],
+};
 export function npcProfile(id, { name, role = 'resident', personality = '' } = {}) {
   if (!validNpcId(id)) return null;
   const h = npcHash(id);
+  const [job, workStops] = (Object.hasOwn(roleJobs, role) ? roleJobs[role] : null) || jobs[Math.floor(unit(id, 'job') * jobs.length)];
+  const [hobby, hobbyStops] = hobbies[Math.floor(unit(id, 'hobby') * hobbies.length)];
+  const own = Object.hasOwn(namedLives, id) ? namedLives[id] : null;
   const authored = String(personality).toLowerCase();
   const social = /warm|friendly|knows everyone/.test(authored) ? .85 : unit(id, 'social');
   const patience = /impatient|grudges/.test(authored) ? .15 : /settle|walk away|calm/.test(authored) ? .85 : unit(id, 'patient');
   return Object.freeze({ id, name: typeof name === 'string' && name.trim() ? name.slice(0, 60) : `${names[h % 16]} ${surnames[(h >>> 8) % 16]}`,
-    role: label(role) ? role : 'resident', personality: String(personality).slice(0, 400),
+    role: label(role) ? role : 'resident', job: own?.[0] || job, hobby: own?.[1] || hobby,
+    workStops: Object.freeze([...workStops]), hobbyStops: Object.freeze([...hobbyStops]), personality: String(personality).slice(0, 400),
     sociability: social, curiosity: unit(id, 'curious'), courage: unit(id, 'brave'), patience,
-    pace: .95 + unit(id, 'pace') * .5, habit: h % 4, wake: 300 + h % 150, shift: h % 95, seed: h });
+    pace: .95 + unit(id, 'pace') * .5, habit: h % 4, wake: 290 + Math.floor(unit(id, 'wake') * 210), shift: Math.floor(unit(id, 'shift') * 125), seed: h });
 }
 export function createNpcMind(profile, saved = null) {
   if (!profile) return null;
@@ -62,7 +109,7 @@ export function chooseNpcPlace(m, choices, context = 'social') {
     if (!c || !label(c.id) || c.closed || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
     const p = m.places.get(c.id) || { visits: 0, blocked: 0, danger: 0 };
     // Successful visits create familiarity; danger and failed trips change future decisions.
-    const n = (p.value || 0) * 2 + Math.min(4, c.friendship || 0) * .4 + unit(m.profile.id, context + ':' + c.id) * 2 + Math.min(4, p.visits) * .2 * (1 - m.profile.curiosity) - Math.min(8, p.blocked) * 1.5 - Math.min(8, p.danger) * (2 - m.profile.courage);
+    const n = (p.value || 0) * 2 + Math.min(4, c.friendship || 0) * .4 - Math.min(10, c.crowding || 0) * .65 + unit(m.profile.id, context + ':' + c.id) * 2 + Math.min(4, p.visits) * .2 * (1 - m.profile.curiosity) - Math.min(8, p.blocked) * 1.5 - Math.min(8, p.danger) * (2 - m.profile.courage);
     if (n > score) { score = n; best = c; }
   }
   return best;
@@ -71,11 +118,13 @@ export function npcRoutine(m, minutes, choices, home) {
   if (!m || !Number.isFinite(minutes)) return null;
   const p = m.profile, t = ((minutes - p.wake) % 1440 + 1440) % 1440;
   const stage = t < 75 ? 'breakfast' : t < 540 + p.shift ? 'work' : t < 720 + p.shift ? 'errands' : t < 960 ? 'social' : 'rest';
-  const roles = { cop: 'police', officer: 'police', fire: 'fire', medic: 'ems', shopper: 'shop:mart', bartender: 'shop:coffee', gang: 'shop:arcade' };
-  const preferred = stage === 'breakfast' ? ['shop:coffee','shop:mart'] : stage === 'work' && roles[p.role] ? [roles[p.role]] : stage === 'errands' ? ['shop:mart','shop:smoke','shop:disp'] : stage === 'social' ? ['shop:coffee','shop:arcade','spawn'] : null;
-  const eligible = preferred ? choices.filter(c => preferred.includes(c.id)) : choices;
+  const preferred = stage === 'breakfast' ? ['shop:coffee','shop:mart','local:homewalk'] :
+    stage === 'work' ? p.workStops : stage === 'errands' ? ['shop:mart','shop:smoke','shop:disp','local:work'] :
+    stage === 'social' ? p.hobbyStops : [];
+  const eligible = choices.filter(c => preferred.includes(c.id) && !c.closed);
   const target = stage === 'rest' && home ? home : chooseNpcPlace(m, eligible.length ? eligible : choices, stage);
-  return target ? { ...target, stage, activity: { breakfast: 'Getting breakfast', work: 'On shift', errands: 'Running errands', social: p.sociability > .5 ? 'Meeting the neighbors' : 'Taking a quiet walk', rest: 'Resting in the neighborhood' }[stage] } : null;
+  return target ? { ...target, stage, activity: { breakfast: 'Getting breakfast', work: 'On shift: ' + p.job,
+    errands: 'Running errands', social: p.hobby, rest: 'Home for the evening' }[stage] } : null;
 }
 export function npcRecall(m, place = 'spawn') {
   if (!m) return null;
@@ -83,5 +132,5 @@ export function npcRecall(m, place = 'spawn') {
   if (m.mood === 'wary') return m.profile.courage > .65 ? 'Keeping an eye out. Things have been unsettled around here.' : 'I could use a quieter route after what happened.';
   if (p?.visits >= 2) return m.profile.curiosity > .5 ? 'Back here again. I might try somewhere different after this.' : 'This has become one of my regular stops.';
   if (social >= 2) return m.profile.sociability > .5 ? 'Good to see you around again. Always time for a familiar face.' : 'You again. Getting to know the neighborhood too?';
-  return { cop: 'Keeping the route clear. Let me know if someone needs help.', officer: 'Watching the neighborhood before I head back to the precinct.', fire: 'Back on duty. Checking the way to the next call.', medic: 'Taking a moment between calls. Stay safe out there.', traveler: 'A little time before the next leg of my trip.', pirate: 'Fair winds. There is always room for another story.', bartender: 'Pull up a seat. How has the city treated you?', guide: 'Taking another look at the towers. The numbers keep moving.', warden: 'The halls change, and we learn to watch them.', scribe: 'Another visit for the chronicle.' }[m.profile.role] || (m.profile.sociability > .5 ? 'Always something happening on this block.' : 'Just enjoying a little time to myself.');
+  return { cop: 'Keeping the route clear. Let me know if someone needs help.', officer: 'Watching the neighborhood before I head back to the precinct.', fire: 'Back on duty. Checking the way to the next call.', medic: 'Taking a moment between calls. Stay safe out there.', traveler: 'A little time before the next leg of my trip.', pirate: 'Fair winds. There is always room for another story.', bartender: 'Pull up a seat. How has the city treated you?', guide: 'Taking another look at the towers. The numbers keep moving.', warden: 'The halls change, and we learn to watch them.', scribe: 'Another visit for the chronicle.' }[m.profile.role] || ('I work as a ' + m.profile.job.toLowerCase() + '. Off the clock? ' + m.profile.hobby.toLowerCase() + '.');
 }

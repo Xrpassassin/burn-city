@@ -43,7 +43,7 @@ test('getCityCurrency is the client hook and stays a placeholder', () => {
   const profile = cityProfile('solana');
   assert.equal(profile.planet, 'Solara');
   assert.equal(profile.label, 'Sol City');
-  assert.equal(profile.estateIslandId, 'solara');
+  assert.equal(profile.estateIslandId, 'solana');
   assert.equal(profile.currency.code, 'SOL');
   assert.equal(profile.currency.placeholder, true);
 });

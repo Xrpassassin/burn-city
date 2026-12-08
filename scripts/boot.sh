@@ -13,11 +13,31 @@ trap 'echo "boot: stopping"; [ -n "$PID" ] && kill -TERM $PID 2>/dev/null && wai
 
 # Stream with wget (busybox) so the ~50MB main tarball is never buffered in Node RAM.
 # The previous Node fetch()+arrayBuffer()+Buffer.from() copy OOMed this 256MB machine.
+# Optional read-only GitHub token (Fly secret GITHUB_READ_TOKEN), needed once the repo is private.
+# When set, every GitHub request carries "Authorization: Bearer <token>"; when unset, requests are
+# anonymous exactly as before. BusyBox wget (Alpine) only takes headers via --header, so when a token
+# is set the wget call runs in a short-lived forked subshell: the token is not in the long-lived boot
+# process's argument list, and it is never echoed or written to disk.
+#
+# Tarball: with a token, use the API tarball endpoint, which redirects to a short-lived signed
+# codeload URL (direct codeload URLs do not accept fine-grained tokens for private repos). Without a
+# token, the direct codeload URL is used exactly as before.
 fetch() {
   if [ "$2" = "-" ]; then
-    wget -q -T 30 -O - -U burn-city-boot --header 'Accept: application/vnd.github.sha' "$1"
+    if [ -n "${GITHUB_READ_TOKEN:-}" ]; then
+      ( exec wget -q -T 30 -O - -U burn-city-boot --header 'Accept: application/vnd.github.sha' --header "Authorization: Bearer $GITHUB_READ_TOKEN" "$1" )
+    else
+      wget -q -T 30 -O - -U burn-city-boot --header 'Accept: application/vnd.github.sha' "$1"
+    fi
   else
-    wget -q -T 120 -O "$2" -U burn-city-boot "$1"
+    if [ -n "${GITHUB_READ_TOKEN:-}" ]; then
+      case "$1" in
+        https://codeload.github.com/"$REPO"/tar.gz/*) set -- "https://api.github.com/repos/$REPO/tarball/${1##*/}" "$2" ;;
+      esac
+      ( exec wget -q -T 120 -O "$2" -U burn-city-boot --header "Authorization: Bearer $GITHUB_READ_TOKEN" "$1" )
+    else
+      wget -q -T 120 -O "$2" -U burn-city-boot "$1"
+    fi
   fi
 }
 

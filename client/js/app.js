@@ -2176,7 +2176,7 @@ frame();window.__ready=true;window.__readyMs=performance.now();
 // The flight controller and share links use the same lazy-loaded surface.
 const universeEntry=chooseUniverseEntry(Q,{home:readHome(),restored:restoredCityView});
 let universeSurface, universeRail, universeRoutesRead;
-const getUniverseRoutes=()=>universeRoutesRead ||= fetch('/api/universe/routes',{cache:'no-store',signal:AbortSignal.timeout(2200)})
+const getUniverseRoutes=()=>universeRoutesRead ||= fetch('/api/universe/routes',{cache:'no-store',signal:AbortSignal.timeout(12000)})
  .then(r=>r.ok?r.json():null).catch(()=>null);
 const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs').then(({makeUniversePreview})=>{
  const blocked=()=>!!(privateCityLayer.active||chickenRunActive()||window.__citySpace?.state?.()?.stage!=='parked'&&!!window.__citySpace||window.__burnTowerOpen||window.__estatesIslandLive?.active||window.__boat?.active||tlOn());

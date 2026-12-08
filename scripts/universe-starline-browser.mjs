@@ -12,7 +12,7 @@ try{
  await context.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin!==new URL(base).origin)return r.abort();
-  if(u.pathname==='/api/universe/routes')return r.fulfill({json:{railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}});
+  if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}}); }
   if(u.pathname==='/api/universe/market'){
    const chain=u.searchParams.get('city');
    if(outage&&chain==='sui')return r.fulfill({status:503,json:{error:'unavailable'}});
@@ -21,9 +21,11 @@ try{
   return r.continue();
  });
  const page=await context.newPage();
- const url=base+'/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1';
- await page.goto(url);
- await page.waitForFunction(()=>window.__ready&&window.__universeRailActive&&document.querySelector('#loader.done'),{},{timeout:120000});
+ page.on('pageerror',e=>console.warn('page',e.message));
+ page.on('console',m=>{if(/starline|universe/i.test(m.text()))console.log(m.text());});
+ const url=base+'/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&hubtest=1';
+ await page.goto(url,{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>window.__ready&&window.__universeRailActive&&document.querySelector('#loader.done'),{},{timeout:75000}).catch(async e=>{console.log(await page.evaluate(()=>({ready:window.__ready,rail:!!window.__universeRailActive,surface:!!window.__universePreview,loader:document.getElementById('loader')?.className,station:!!document.getElementById('universe-train')})));throw e;});
  const byName=name=>page.getByRole('button',{name,exact:true});
  await byName('Universe').click();await byName('Walk to Starline').click();
  const ride=async (label,id)=>{

@@ -27,7 +27,7 @@ export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,lan
  function start(dest){
   if(!eligible())return;
   const saved=focus(null,'capture');
-  ride={dest,saved,t:0};document.body.classList.add('bc-starline-ride');dial.close();el.hidden=true;
+  ride={dest,saved,start:performance.now()};document.body.classList.add('bc-starline-ride');dial.close();el.hidden=true;
   focus(null,'ride');
  }
  const eligible=()=>canBoard({mode:mode(),player:player(),blocked:blocked(),riding:!!ride});
@@ -52,8 +52,7 @@ export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,lan
   const r=ride;
   if(r.finishing)return;
   if(!show){ride=null;document.body.classList.remove('bc-starline-ride');focus(r.saved,'restore');return;}
-  r.t=Math.min(POD_SECONDS,r.t+Math.min(.08,dt));
-  const u=r.t/POD_SECONDS, e=u*u*(3-2*u), p=railPoint(e);
+  const u=Math.min(1,(performance.now()-r.start)/(POD_SECONDS*1000)), e=u*u*(3-2*u), p=railPoint(e);
   pod.position.set(p.x,p.y,p.z);
   const next=railPoint(e<.995?e+.005:e-.005);
   aim.set(next.x,next.y,next.z);

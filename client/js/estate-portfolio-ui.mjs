@@ -6,7 +6,7 @@ import {formatRewardUnits,sharePercent,rewardScenario} from './estate-reward-sce
 export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localStorage,api}={}){
  api??=(/localhost|127\.0\.0\.1|fly\.dev$/.test(location.hostname)?location.origin:'https://burn-city-game.fly.dev');
  const $=id=>doc.getElementById(id),make=(tag,text,cls)=>{const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
- let catalog=null,current=null,publicOwners=new Map(),liveSalesEnabled=false,generation=0,lastToken=null,disposed=false,trustlineDispose=null;
+ let catalog=null,current=null,publicOwners=new Map(),salesState='checking',generation=0,lastToken=null,disposed=false,trustlineDispose=null;
  const token=()=>{try{return storage.getItem('bcToken')||'';}catch{return '';}};
  const field=(label,value)=>make('p',label+': '+value);
  function cityLink(propertyId,label='Locate in 3D city'){
@@ -17,9 +17,16 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   const r=await fetcher(api+'/api/estates'+path,{method:body?'POST':'GET',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(12000),headers:{...(auth?{authorization:'Bearer '+auth}:{}),...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await r.json();if(!r.ok)throw Error(r.status===401?'Sign in again with Xaman in BURN City.':'Live data could not be loaded. Please refresh.');return data;
  }
+ function renderSales(s){
+  salesState=s?.salesEnabled===true?'open':
+   s?.salesEnabled===false&&s.salesStatus==='treasury_paused'?'paused':
+   s?.salesEnabled===false?'disabled':'unknown';
+  $('live-status').textContent={
+   open:'Property sales are open.',paused:'Property purchases are temporarily paused.',
+   disabled:'Property purchases are currently unavailable.',unknown:'Live sales status unavailable. Please refresh.'
+  }[salesState];
+ }
  function renderStatus(s){
-  liveSalesEnabled=s.salesEnabled===true;
-  $('live-status').textContent=s.salesEnabled?'Property sales are open.':s.salesStatus==='treasury_paused'?'Property purchases are temporarily paused.':'Property purchases are currently unavailable.';
   const pollux=s.monthlyPlan?.policyV4?.polluxPayoutsEnabled===true;
   const paused=s.monthlyPlan?.blockers?.includes('treasury_paused');
   $('reward-status').textContent=pollux?(paused?'PLX/IMG pool reward payments are paused.':'PLX/IMG pool rewards are paid in IMG or XRP as received.')+(s.monthlyPlan.polluxXrpError?' XRP reward processing is delayed.':''):s.distributionsEnabled?'Discretionary bonus processing is enabled; no payout is guaranteed.':'Discretionary bonuses are paused or unavailable; no payout is guaranteed.';
@@ -38,11 +45,18 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
    if(unownedOnly&&verifiedOwner)continue;
    shown++;if(!verifiedOwner)unowned++;
    const card=make('article');card.dataset.propertyId=p.id;
-   card.dataset.propertyStatus=mine?'owned-by-you':verifiedOwner?'owned':liveSalesEnabled?'available':'sales-paused';
+   const config={
+    open:['available','Unowned · check availability','Check availability / buy'],
+    paused:['sales-paused','Sales paused · view only','View details (sales paused)'],
+    disabled:['sales-unavailable','Purchases unavailable','View details'],
+    checking:['sales-checking','Checking live availability…','View details'],
+    unknown:['sales-unknown','Live availability could not be verified','Check availability']
+   }[salesState];
+   card.dataset.propertyStatus=mine?'owned-by-you':verifiedOwner?'owned':config[0];
    card.append(make('h3',p.address||p.id),field(t.label,t.price+' XRP'),field('Allocation weight',t.shareUnits+' share units'),cityLink(p.id));
-   card.append(make('p',mine?'Owned by you':verifiedOwner?'Owned · unavailable for purchase':liveSalesEnabled?'Unowned · check availability':'Sales paused · view only','muted'));
+   card.append(make('p',mine?'Owned by you':verifiedOwner?'Owned · unavailable for purchase':config[1],'muted'));
    const target=make('div');target.dataset.purchaseDetail=p.id;
-   const button=action(mine?'Manage & upgrade property':verifiedOwner?'View owned property':liveSalesEnabled?'Check availability / buy':'View details (sales paused)',()=>{
+   const button=action(mine?'Manage & upgrade property':verifiedOwner?'View owned property':config[2],()=>{
     // Keep at most one expanded detail panel across the directory.
     for(const other of $('properties').querySelectorAll('[data-purchase-detail]'))if(other!==target)other.replaceChildren();
     if(target.childElementCount){target.replaceChildren();button.setAttribute('aria-expanded','false');return;}
@@ -174,12 +188,15 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
  }
  async function refresh(){
   const seq=++generation,auth=token();if(auth!==lastToken)$('scenario-net').value='0';lastToken=auth;
-  $('live-status').textContent='Checking live sales status…';$('reward-status').textContent='Checking reward processing…';
+  salesState='checking';$('live-status').textContent='Checking live sales status…';$('reward-status').textContent='Checking reward processing…';
   clearPrivate(auth?'Loading verified ownership…':'Sign in with Xaman in BURN City, then refresh this page to view your properties.');
   $('session-status').textContent=auth?'Loading your wallet portfolio…':'No Xaman wallet session on this page.';
   const results=await Promise.allSettled([request('/status'),auth?request('/portfolio',auth):Promise.resolve(null),request('/ownership')]);
   if(disposed||seq!==generation)return;if(token()!==auth){void refresh();return;}
-  if(results[0].status==='fulfilled')renderStatus(results[0].value);else{liveSalesEnabled=false;$('live-status').textContent='Live sales status unavailable. Please refresh.';$('reward-status').textContent='Reward status unavailable.';}
+  const pub=results[0].status==='fulfilled'?results[0].value:null,
+    privateStatus=results[1].status==='fulfilled'?results[1].value:null;
+  renderSales(typeof pub?.salesEnabled==='boolean'?pub:privateStatus);
+  if(pub)renderStatus(pub);else $('reward-status').textContent='Reward status unavailable.';
   publicOwners=new Map(results[2].status==='fulfilled'&&Array.isArray(results[2].value.properties)?results[2].value.properties.filter(p=>typeof p.propertyId==='string'&&typeof p.owner==='string').map(p=>[p.propertyId,p.owner]):[]);
   if(results[1].status==='fulfilled'&&results[1].value){renderPortfolio(results[1].value);renderStatus(results[1].value);$('session-status').textContent='Verified wallet portfolio loaded.';}
   else if(auth){clearPrivate('Portfolio unavailable. '+(results[1].reason?.message||'Please refresh.'));$('session-status').textContent=results[1].reason?.message||'Portfolio unavailable.';}

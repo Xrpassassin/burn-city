@@ -32,7 +32,14 @@ const browser=await chromium.launch({headless:true});
 try{for(const viewport of [{width:1280,height:800},{width:390,height:844},{width:667,height:375}]){
  calls.length=0;paused=false;unavailable=false;
  const page=await browser.newPage({viewport,isMobile:viewport.width<700,hasTouch:viewport.width<700}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>localStorage.setItem('bcToken','wallet-a'));await page.goto(url+'/estate-properties.html');
+ await page.addInitScript(()=>localStorage.setItem('bcToken','wallet-a'));
+ let releaseStatus;
+ const statusGate=new Promise(r=>releaseStatus=r);
+ await page.route('**/api/estates/status',async route=>{await statusGate;await route.continue();},{times:1});
+ await page.goto(url+'/estate-properties.html');
+ await page.locator('[data-property-status="sales-checking"]').first().waitFor({state:'attached'});
+ assert.equal(await page.locator('[data-property-status="sales-paused"]').count(),0,'loading must not report a treasury pause');
+ releaseStatus();
  await page.waitForFunction(()=>window.__estatePortfolio);await page.evaluate(()=>window.__estatePortfolio.ready);
  await page.getByText('Property sales are open.',{exact:true}).waitFor();
  await page.getByText('New purchases: 99% allocated to IMG/RLUSD',{exact:false}).waitFor();
@@ -73,10 +80,22 @@ try{for(const viewport of [{width:1280,height:800},{width:390,height:844},{width
  await page.getByText('Wallet payout preference saved.',{exact:false}).waitFor();assert.equal(calls.filter(c=>c.method==='POST').length,1);
  assert.equal(calls.find(c=>c.method==='POST').path,'/api/estates/payout-preference');
  paused=true;await page.getByRole('button',{name:'Refresh wallet portfolio'}).click();await page.getByText('Property purchases are temporarily paused.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>!!document.querySelector('[data-property-status="sales-paused"]'));
+ // An old/incompatible portfolio must not overwrite the fresh public sale status.
+ paused=false;
+ await page.route('**/api/estates/portfolio',async route=>{
+  const stale={...portfolio('wallet-b'),salesEnabled:false,salesStatus:'treasury_paused'};
+  await route.fulfill({json:stale});
+ },{times:1});
+ await page.getByRole('button',{name:'Refresh wallet portfolio'}).click();
+ await page.getByText('Property sales are open.',{exact:true}).waitFor();
+ assert.equal(await page.locator('[data-property-status="sales-paused"]').count(),0);
  await page.evaluate(()=>{localStorage.removeItem('bcToken');dispatchEvent(new StorageEvent('storage',{key:'bcToken'}));});
  await page.waitForFunction(()=>!document.querySelector('[data-owned-property]'));
  assert.equal(await page.locator('#scenario-net').isDisabled(),true);assert.equal(await page.locator('#wallet-history').textContent(),'');assert.equal(await page.locator('#pollux-credits').textContent(),'');assert.equal(await page.locator('#scenario-property option').count(),0);
  unavailable=true;await page.getByRole('button',{name:'Refresh wallet portfolio'}).click();await page.getByText('Live sales status unavailable. Please refresh.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>!!document.querySelector('[data-property-status="sales-unknown"]'));
+ assert.equal(await page.locator('[data-property-status="sales-paused"]').count(),0,'network failure is unknown, not a pause');
  assert.equal(await page.getByRole('textbox',{name:'Xaman bearer token'}).count(),0,'players never paste credentials');
  // Owner inspection shows private wallet deliveries only to the owning session.
  unavailable=false;paused=false;

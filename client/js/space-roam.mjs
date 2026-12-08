@@ -61,21 +61,24 @@ float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<5;i++){if(float(i)>=oc
 // One program for Earth and the Moon (kind/colours are uniforms, never baked into the shader text).
 function planetMaterial(kind, oct, extra = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) }, ...extra },
+    uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) },
+      uOcean: {value:V(.008,.04,.13)}, uShore:{value:V(.02,.13,.3)},
+      uTerrain:{value:V(.1,.22,.07)}, uHigh:{value:V(.4,.33,.2)},
+      uCityLight:{value:V(1.,.6,.25)}, uBeacon:{value:V(1.,.45,.12)}, uBeaconSize:{value:.014}, ...extra },
     vertexShader: `varying vec3 vN;varying vec3 vO;
 void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity;varying vec3 vN;varying vec3 vO;
+    fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity,uOcean,uShore,uTerrain,uHigh,uCityLight,uBeacon;uniform float uBeaconSize;varying vec3 vN;varying vec3 vO;
 ${NOISE}
 void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,.25,lit),sh=max(lit,0.);vec3 col;
  if(uKind<.5){
   float h=fbm(o*uFreq+vec3(4.2),uOct),land=smoothstep(.5,.535,h);
-  vec3 sea=mix(vec3(.008,.04,.13),vec3(.02,.13,.3),smoothstep(.25,.5,h));
-  vec3 gr=mix(vec3(.1,.22,.07),vec3(.4,.33,.2),smoothstep(.56,.74,h));
+  vec3 sea=mix(uOcean,uShore,smoothstep(.25,.5,h));
+  vec3 gr=mix(uTerrain,uHigh,smoothstep(.56,.74,h));
   col=mix(sea,gr,land);
   float cl=smoothstep(.56,.78,fbm(o*uFreq*1.9+vec3(uT*.002,1.7,0.),uOct));col=mix(col,vec3(.96),cl*.65);
   col*=.03+1.15*sh;
-  float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=vec3(1.,.6,.25)*city*(1.-day)*.8;
-  float burn=smoothstep(.014,0.,distance(o,uCity));col+=vec3(1.,.45,.12)*burn*(1.1-day*.6);
+  float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=uCityLight*city*(1.-day)*.8;
+  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);
  }else{
   float h=fbm(o*uFreq+vec3(9.1),uOct),cr=smoothstep(.55,.7,n3(o*uFreq*3.5))*.35;
   col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;
@@ -252,7 +255,13 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const newPlanets = bodies.filter(b => b.kind === 'civilization');
   const planetGeo = newPlanets.length ? new THREE.SphereGeometry(1, low ? 16 : 24, low ? 10 : 16) : null;
   const pilotPlanets = newPlanets.map(b => {
-    const o = add(new THREE.Mesh(planetGeo, new THREE.MeshLambertMaterial({color:b.color,emissive:b.color,emissiveIntensity:.12,fog:false})));
+    const cool=b.city==='sui';
+    const palette=cool?[[.005,.08,.2],[.022,.2,.52],[.08,.19,.35],[.42,.57,.7],[.23,.8,1],[.45,.88,1]]:
+      [[.028,.008,.13],[.11,.016,.3],[.07,.25,.12],[.23,.42,.17],[.5,.98,.45],[.75,.5,1]];
+    const keys=['uOcean','uShore','uTerrain','uHigh','uCityLight','uBeacon'];
+    const color=Object.fromEntries(keys.map((k,i)=>[k,{value:V(...palette[i])}]));
+    const texture=planetMaterial(0,low?2:3,{...color,uFreq:{value:cool?12:16},uCity:{value:V(0,.26,.96).normalize()},uBeaconSize:{value:.1}});
+    const o = add(new THREE.Mesh(planetGeo, texture));
     o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
   });
   const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;

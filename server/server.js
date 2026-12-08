@@ -184,7 +184,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (walletCity(req, res, url, json)) return;
     if (url.pathname === '/api/universe/routes' && req.method === 'GET') {
-      return json(res, 200, universe.routes);
+      const fullCityPreview = universe.pilot && process.env.BURN_UNIVERSE_FULL_CITY_PREVIEW==='1' ? universe.routes.railCities.filter(c=>c!=='xrpl') : [];
+      return json(res, 200, {...universe.routes, fullCityPreview});
     }
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
       if (!universe.pilot) return json(res, 404, {error:'pilot_disabled'});

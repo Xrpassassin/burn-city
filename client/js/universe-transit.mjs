@@ -3,13 +3,15 @@ import { POD_SECONDS, STATION, canBoard, railPoint } from './universe-transit-co
 
 export { STATION };
 
-export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,landing,places,feedback}) {
+export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,landing,places,feedback,jump}) {
  const el=document.createElement('button');el.type='button';el.id='universe-train';el.textContent='Board the Starline';el.hidden=true;
  el.style.cssText='position:fixed;z-index:49;top:max(env(safe-area-inset-top),58px);left:50%;transform:translateX(-50%);min-height:42px;padding:5px 14px;border:1px solid #84ebff;border-radius:10px;background:#0d2035;color:#dbf9ff;font:bold 14px system-ui';
  document.body.append(el);
  const dial=document.createElement('dialog');dial.setAttribute('aria-label','Starline destinations');
  dial.style.cssText='max-width:min(430px,88vw);border:1px solid #84ebff;border-radius:14px;background:#0d2035;color:#dbf9ff;font:16px system-ui;padding:18px';
  document.body.append(dial);
+ const flash=document.createElement('div');flash.hidden=true;flash.setAttribute('role','status');
+ flash.style.cssText='position:fixed;inset:0;z-index:95;display:none;place-items:center;background:repeating-conic-gradient(from 0deg at 50% 50%,#e0fcff 0deg,#0b3859 1deg,#020616 7deg);color:white;font:bold 22px system-ui;text-shadow:1px 2px #041020';document.body.append(flash);
  const group=new THREE.Group();group.name='universe-starline';scene.add(group);
  const metal=new THREE.MeshStandardMaterial({color:0x336080,metalness:.6,roughness:.3});
  const glow=new THREE.MeshBasicMaterial({color:0x76e7ff,toneMapped:false});
@@ -29,6 +31,7 @@ export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,lan
   const saved=focus(null,'capture');
   ride={dest,saved,start:performance.now()};document.body.classList.add('bc-starline-ride');dial.close();el.hidden=true;
   focus(null,'ride');
+  if(jump){flash.textContent='STARLINE · LIGHTSPEED';flash.style.display='grid';flash.hidden=false;}
  }
  const eligible=()=>canBoard({mode:mode(),player:player(),blocked:blocked(),riding:!!ride});
  function open(){
@@ -60,6 +63,7 @@ export function mountUniverseTransit({scene,camera,player,mode,blocked,focus,lan
   pod.quaternion.setFromUnitVectors(up,tangent);
   chase.copy(pod.position).addScaledVector(tangent,-12);chase.y+=5;
   camera.position.lerp(chase,Math.min(1,dt*8));camera.lookAt(pod.position);
+  if(jump&&u>=.45){r.finishing=true;jump(r.dest);return;}
   if(u<1)return;
   r.finishing=true;
   void landing(r.dest,{move:false}).then(result=>{

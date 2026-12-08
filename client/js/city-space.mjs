@@ -365,7 +365,7 @@ function init() {
   function approachPos(f, out) { return out.copy(dockPort()).addScaledVector(frame.dir, f.distance + shipHalf()).addScaledVector(frame.right, -f.x * 14).addScaledVector(frame.up, f.y * 10); }
   function blocked() { return !!(window.__estatesIslandLive?.active || window.__burnTowerOpen || window.__cityPaused || document.body.classList.contains('wl-travel')); }
   SP.launch = function launch(opts = {}) {
-    const departure = opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
+    const departure = !opts.departCity&&opts.destination==='free-flight'&&bodies.find(b=>b.city===window.__planetCity) || opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
     const planetFlight = opts.destination === PLANET_DESTINATION.id;
     const manual = opts.destination === 'free-flight';
     if (fs || !SP.ready || blocked() || window.__universeRailActive?.() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
@@ -373,7 +373,7 @@ function init() {
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     fs = { stage: manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
       camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure };
-    if (departure) window.__universePreview.close();
+    if (departure) window.__universePreview?.close();
     const info = document.getElementById('info');
     document.activeElement?.blur?.();
     if (info) info.style.display = 'none';
@@ -523,9 +523,10 @@ function init() {
       roam.enter();
       const iss0 = issSpacePosition(Date.now() / 1000).pos;   // come out of the atmosphere nose-on to the ISS, the nearest stop
       fs.space = spaceState(SPAWN, Math.atan2(iss0.x - SPAWN.x, SPAWN.z - iss0.z), SPAWN.pitch, Math.max(fs.manual.speed, 180));
-      if (fs.departure) {
-        const at = departureFrom(fs.departure);
-        const away = headingTo({x:at.x-fs.departure.x,y:at.y-fs.departure.y,z:at.z-fs.departure.z});
+      const departing = fs.departure || bodies.find(b=>b.city===window.__planetCity);
+      if (departing) {
+        const at = departureFrom(departing);
+        const away = headingTo({x:at.x-departing.x,y:at.y-departing.y,z:at.z-departing.z});
         fs.space = spaceState(at, away.yaw, away.pitch, 150);
         fs.departure = null;
       }
@@ -597,7 +598,12 @@ function init() {
     if (!fs || !p) return;
     if (p.action === 'climb') { if (fs.stage === 'pilot') fs.autoClimb = true; return; }
     if (p.action === 'scan') { window.__bcNotify?.({ text: p.info || p.label, key: 'space-scan:' + p.id, kind: 'hint' }); return; }
-    if (p.action === 'return') { startReturn(); return; }
+    if (p.action === 'return') {
+      if(window.__planetCity&&fs.stage==='space'&&nearestPrompt(fs.space,Date.now()/1000,bodies)?.action==='return'){
+        void window.__universeLand?.('xrpl',{arriveOnFoot:true});return;
+      }
+      startReturn();return;
+    }
     if (p.action === 'leave-queue' && (fs.stage === 'hold' || fs.stage === 'dock-req')) { fleet?.release(); fs.stage = 'space'; fs.t = 0; window.__flightRelease?.(); pilot.show(true); return; }
     if (p.action === 'undock' && fleet && roam?.active && (fs.stage === 'bst-docked' || (fs.stage === 'docked' && fs.glided))) { beginLaunchOut(); return; }
     if (p.action === 'undock' && fs.stage === 'bst-docked' && roam?.active) {   // back out of the Burn Station dock, nose away from the hull

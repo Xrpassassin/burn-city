@@ -1,3 +1,4 @@
+import { FRONTIER_SAVE, readFrontierSave, markFlown, preserveFlown } from '../js/space-last-ship.mjs';
 import * as THREE from 'three';
 import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, fitItem, getShipStats } from './pilot-market.mjs';
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
@@ -9,7 +10,7 @@ import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
 import { applyNose, HULL_MODEL } from './space-ship-models.mjs';
 
-const SAVE = 'burn-city.orbital-frontier.v1', V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const fnum = x => Math.round(x).toLocaleString('en-US');
 const cap = (s, n) => Math.max(0, Math.min(s, n));
 const palette = { station: 0x79e9e8, ore: 0xffb673, hostile: 0xff6c72 };
@@ -17,9 +18,6 @@ function node(tag, text, cls) {
   const el = document.createElement(tag); if (text) el.textContent = text; if (cls) el.className = cls; return el;
 }
 function button(label, click) { const el = node('button', label); el.type = 'button'; el.addEventListener('click', click); return el; }
-function getSaved() {
-  try { return JSON.parse(localStorage.getItem(SAVE) || '{}') || {}; } catch { return {}; }
-}
 function mesh(geo, col, glow = 0) {
   const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col, emissive: glow, emissiveIntensity: .9, metalness: .28, roughness: .75 }));
   return m;
@@ -96,7 +94,7 @@ const css = `
 `;
 
 export function createPilotGame({ root, scene, camera, layer, walkPorts = true }) {
-  const saved = getSaved();
+  const saved = readFrontierSave(localStorage);
   let market = createMarketState(saved.market), wing = createWing(saved.wing);
   let stats = getShipStats(market), shield = stats.shield, hull = stats.hull;
   let active = false, f = null, throttle = null, aim = SITES[0], auto = false, brake = false, station = null, tab = 'Exchange';
@@ -110,7 +108,8 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   let task = null, drill = null, drillSeed = 0, notice = 'Select a destination or let the flight assist fly the approach.', elapsed = 0, updateIn = 0, lastMenuFocus = null;
   const remaining = Object.fromEntries(SITES.filter(s => s.kind === 'ore').map(s => [s.id, { units: s.units, back: 0 }]));
   const enemies = Object.fromEntries(SITES.filter(s => s.kind === 'hostile').map(s => [s.id, { hull: s.hull, back: 0 }]));
-  const store = () => { try { localStorage.setItem(SAVE, JSON.stringify({ market, wing })); } catch {} };
+  const store = () => { try { localStorage.setItem(FRONTIER_SAVE, JSON.stringify(preserveFlown(readFrontierSave(localStorage),market,wing))); } catch {} };
+  let loggedHull = null;
   const setMarket = result => {
     if (!result.ok) { notice = result.reason || 'Station declined this transaction.'; return false; }
     market = result.state; stats = getShipStats(market); store(); return true;
@@ -335,7 +334,15 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     if (note.textContent !== t) note.textContent = t;
   }
   return {
-    enter() { if (active) return; active = true; group.visible = true; hud.hidden = false; brake = false; refresh(); },
+    enter(departureHull) {
+      if (active) return;
+      if (departureHull && market.ship !== departureHull) {
+        // A restored hull still has to be owned and fit the current cargo.
+        const r = fitItem(market,departureHull);
+        if (r.ok) { market = r.state; stats = getShipStats(market); store(); }
+      }
+      active = true; loggedHull = null; group.visible = true; hud.hidden = false; brake = false; refresh();
+    },
     exit() { if (!active) return; active = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
     // ---- Space War hooks (space-combat.mjs / space-fleet-ui.mjs)
@@ -387,6 +394,13 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       if (!active) return;
       dt = Math.max(0, Math.min(.075, dt)); elapsed += dt; f = flight;
       if (physical?.active) { physical.frame(dt); return; }
+      if (!station && flight.speed > 5 && loggedHull !== market.ship) {
+        loggedHull = market.ship;
+        // Keep equipment and currency in the normal save path. A merely fitted
+        // (but never flown) ship must not replace the one waiting at the airport.
+        if (!readFrontierSave(localStorage).market) store();
+        markFlown(localStorage, market.ship);
+      }
       if (task==='fight' && !inActionRange(f,aim,current())) { task=null;notice='Lost lock. Move closer.'; }
       let hit=false,mining=false;
       if (drill) {

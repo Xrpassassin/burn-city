@@ -103,6 +103,7 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
     const t = Date.now(); p.msgs = p.msgs.filter(x => t - x < 1000); if (p.msgs.length >= MSG_PER_SEC) return; p.msgs.push(t);
     let m; try { m = JSON.parse(String(raw)); } catch (_) { return; }
     if (!m || typeof m !== 'object') return;
+    if (m.t === 'fsync') { p.foeSeen = new Map(); return; }   // client (re)started listening: resend every foe in range
     if (m.t === 'fhit') { if (p.shard && p.shard.foes) p.shard.foes.hit(p, m.id, m.a); return; }
     if (m.t !== 'st') return;
     const zone = ZONES.has(m.zone) ? m.zone : null;

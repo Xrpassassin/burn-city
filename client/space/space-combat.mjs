@@ -230,7 +230,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   let net = null, unhook = null;
   function netFoes() {
     const m = mmoApi(), on = !!(m && m.foesHz && m.foesHz() && m.zone() === 'sys:burn');
-    if (on && !net) { clearFoes(); net = new Map(); unhook = m.onEvent(onNetFoes); }
+    if (on && !net) { clearFoes(); net = new Map(); unhook = m.onEvent(onNetFoes); m.send({ t: 'fsync' }); }
     else if (!on && net) { unhook?.(); unhook = null; net = null; clearFoes(); }   // back to local patrols
     return on;
   }
@@ -501,6 +501,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     troopXp: xp => { save.troops.forEach(t => { t.xp += xp; }); store(); },
     hurt: n => { if (b.player) W.applyDamage(b.player, n); },
     clear: () => clearFoes(),
+    netFoes: () => net ? [...net.values()].map(s => ({ id: s.net, type: s.type, hp: Math.round(s.hull + s.shield), x: Math.round(s.x), y: Math.round(s.y), z: Math.round(s.z) })) : null,   // shared foes (server-owned)
     // move enemies right in front of the player so a headless fight resolves quickly
     bunch: (d = 450) => { for (const s of b.ships) if (s.team === 'enemy') { const a = ahead(d); s.x = a.x + (s.uid % 3 - 1) * 40; s.y = a.y + (s.uid % 2) * 25; s.z = a.z; } },
   });

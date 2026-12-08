@@ -181,7 +181,8 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  });
  const result=calculate(wallet,scanned.rows,held,{birthProven:scanned.birthProven});
  if(!cleanTail)for(const r of result.tokens)r._exit=null;
- const exits=result.tokens.filter(r=>r._exit&&Object.values(MARKET_ASSETS).some(([i,c])=>i===r.issuer&&c===r.currency));
+ const tracked=new Set(Object.values(MARKET_ASSETS).map(([i,c])=>key(i,c)));
+ const exits=result.tokens.filter(r=>r._exit).sort((a,b)=>Number(tracked.has(key(b.issuer,b.currency)))-Number(tracked.has(key(a.issuer,a.currency))));
  const heldQuotes=result.tokens.filter(r=>r._known>0n&&r.reconciled);
  const marked=[...exits.slice(0,Math.ceil(quotes/2)),...heldQuotes,...exits.slice(Math.ceil(quotes/2))].slice(0,quotes);
  await Promise.all(marked.map(async r=>{

@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {collectExpanded,PROJECTS,IMG,flowDelta,textUnits,exhausted}=require('./wallet-city-expansion');
-const {MAX_MARKETS,ARCHIVE,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
+const {MAX_MARKETS,BOP,COMMUNITY_ASSETS,approvedExtras}=require('./wallet-city-roster');
 const {collector:chickenCollector}=require('./wallet-city-chicken');
 const {buildTrails}=require('./wallet-city-trails');
 const {collectBurns,poolQuote}=require('./wallet-city-burns');
@@ -11,7 +11,7 @@ const {isPoolDeposit,summarizeActors,tokenPairSwaps}=require('./wallet-city-cate
 const {isValidClassicAddress}=require('xrpl');
 const MAX=128*1024, HOUR=3600000, EPOCH=946684800;
 const MAX_CHICKEN_BYTES=256*1024, MAX_CACHE=MAX+MAX_CHICKEN_BYTES;
-const SCOPE_REVISION=11;
+const SCOPE_REVISION=12;
 const HOSTS=['https://s2.ripple.com','https://s1.ripple.com'];
 const ASSETS=Object.freeze({
  BURN:['rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd','4255524E00000000000000000000000000000000'],
@@ -21,7 +21,7 @@ const ASSETS=Object.freeze({
 });
 const MARKET_ASSETS=Object.freeze({...ASSETS,...PROJECTS,
  ...COMMUNITY_ASSETS,
- BOP:['rGF1o7dsC776Hov8qKkPCN1wkVh18sz5bf','BOP'],
+ BOP,
  IMG,
 });
 const SHA=/^[A-Fa-f\d]{64}$/;
@@ -286,7 +286,7 @@ async function buildSnapshot(seed,{query=rpc,signal=AbortSignal.timeout(180000),
   if(Object.hasOwn(ASSETS,name)||!Object.hasOwn(markets,name))continue;
   const old=retired.has(name)?null:seed.markets[name],m=markets[name];
   if(!m.quote_name&&old?.swap_scope&&Array.isArray(old.major_swaps))Object.assign(m,{major_swaps:old.major_swaps,actor_categories:old.actor_categories,swap_scope:old.swap_scope});
-  if(ARCHIVE.includes(name)&&Number.isFinite(Date.parse(old?.swap_scope?.as_of))&&tip.time+EPOCH-Date.parse(old.swap_scope.as_of)/1000<86400)continue;
+  if(name==='RLUSD'&&Number.isFinite(Date.parse(old?.swap_scope?.as_of))&&tip.time+EPOCH-Date.parse(old.swap_scope.as_of)/1000<86400)continue;
   try{
    const [issuer,currency]=asset;
    const p=await get('amm_info',{asset:{currency:'XRP'},asset2:{issuer,currency},ledger_index:tip.index});

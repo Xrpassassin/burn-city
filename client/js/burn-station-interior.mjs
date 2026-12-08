@@ -15,7 +15,9 @@ import { getPlayerModel } from './player-model-choice.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { openNpcChat, closeNpcChat, pickNpcAt } from './npc-chat.mjs';
 import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPAWN, PLAYER_R, createNav, walkState, stepWalk, look, cameraFor, promptAt,
-  liftAt, rideTarget, doorOpenTarget, areaAt, npcAt, nearestIds, headingOf, expandRoute, nearestFit } from './burn-station-core.mjs';
+  liftAt, rideTarget, doorOpenTarget, areaAt, npcAt, nearestIds, headingOf, expandRoute, nearestFit, STATION_POINTS, datapadArea, liftStand, LIFTS } from './burn-station-core.mjs';
+import { registerArea } from './datapad-core.mjs';
+import { getDatapad } from './datapad.mjs';
 
 const ASSETS = new URL('../assets/space/burn-station/', import.meta.url), SPACE = new URL('../assets/space/', import.meta.url);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -63,7 +65,11 @@ function skyTexture(low) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-export function createStationInterior({ city, onExit, openFleet, test = false }) {
+export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false }) {
+  // Galaxy on Fire terminals + KOTOR saga talk (client/space/gof-*.mjs, loaded on first entry; ?gof=0 / ?saga=0) and the datapad (?datapad=0)
+  const SAGA = gof && new URLSearchParams(location.search).get('saga') !== '0';
+  let G = null; const gofLoad = gof ? Promise.all([import('../space/gof-net.mjs'), import('../space/gof-ui.mjs'), import('../space/saga-core.mjs')]).then(([net, ui, saga]) => { G = { net, ui, saga }; return G; }).catch(e => { console.warn('gof ui', e); return null; }) : Promise.resolve(null);
+  const AREA = registerArea(datapadArea()), pad = getDatapad();
   const c = city, S = c.S, C = c.C, low = c.TIER === 'low' || !!c.MOBILE, touch = !!(c.MOBILE || matchMedia?.('(pointer: coarse)').matches);
   const HINT = touch ? 'Stick walk · drag look · tap crew to talk' : 'WASD walk · Shift run · drag look · E use · click crew to talk';
   const MAX_POSED = c.TIER === 'low' ? 3 : c.MOBILE ? 4 : 7;
@@ -82,7 +88,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   const crew = STATION_CREW.map((spec, i) => {
     const w = buildPlayerWalker({ suit: [0x5a3a22, 0x23384f, 0x3b2a4a][i % 3], accent: 0xff9a4a, skin: i % 2, lite: low, model: spec.model });
     w.name = 'bst_crew_' + spec.id; w.visible = false; root.add(w);
-    return { ...spec, w, i, x: 0, z: 0, yaw: 0, moving: false, ph: i, shown: false, path: null };
+    return { ...spec, w, i, x: 0, z: 0, yaw: 0, yawS: 0, ampS: 0, moving: false, ph: i, shown: false, path: null };
   });
   // ---- ambient crowd: the City's own instanced citizens (same VAT material = same program, zero new compiles)
   const crowd = [], crowdMeshes = new Map();
@@ -224,6 +230,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
       promptKey = key; chip.hidden = !p; chip.replaceChildren();
       if (p?.id === 'lift') for (const s of p.lift.stops) chip.append(btn((s.level > p.lift.level ? '▲ ' : '▼ ') + DECKS[s.level].short, () => ride(s.door)));
       else if (p?.id === 'crew') { if (p.act !== 'talk') chip.append(btn(p.label, () => act(p))); chip.append(btn(p.act !== 'talk' ? 'Talk' : p.label, () => talk(p.crew), p.act !== 'talk')); }
+      else if (p?.id === 'point') chip.append(btn(p.label, () => act(p)));
       else if (p) chip.append(btn(p.label, () => act(p)));
       if (p) placeChip();
     } else if (p && performance.now() - placedAt > 900) placeChip();
@@ -231,17 +238,29 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   function wanted() {
     if (!active || riding || !nav) return null;
     if (window.__npcChatOpen || document.querySelector('#bcSwSheet:not([hidden])')) return null;
-    return promptAt(nav, st, crew);
+    if (window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen()) return null;
+    return promptAt(nav, st, crew, G ? STATION_POINTS : []);
   }
   function talk(id) {
     const cm = crew.find(m => m.id === id); if (!cm) return false;
+    if (SAGA && G) {   // the saga gets first say (scripted, works with AI off); otherwise the free NPC chat as before
+      G.net.op({ op: 'talk', npc: cm.id }).then(r => { if (!active) return; if (r.ok && r.node && r.view?.saga?.node) openSaga(r.view.saga.node); else openNpcChat({ id: cm.id, name: cm.name, role: cm.role }); });
+      return true;
+    }
     return openNpcChat({ id: cm.id, name: cm.name, role: cm.role });
   }
+  let focusId = null;
+  function openSaga(node) {
+    closeNpcChat(); clearInput(); setPrompt(null);
+    G.ui.openDialogue(node, { onFocus: crewId => { focusId = crewId; }, onClose: () => { focusId = null; }, onEvent: e => { if (e === 'recruited') say('Dax Moreno joined you as a wingman'); if (e === 'companion_left') say('Dax left your wing'); if (e === 'side_offered') say('Dax has something to ask you'); } });
+  }
+  function openTerm(tab) { if (!G) { say('Trade network is off (?gof=0)'); return; } closeNpcChat(); clearInput(); G.ui.openTerminal('burn-station', { tab }); }
   function act(p = wanted()) {
     if (!active || !p) return null;
     if (p.id === 'lift') ride(p.stop || p.lift.stops[0].door);
     else if (p.id === 'crew') { if (p.act === 'talk') talk(p.crew); else { closeNpcChat(); if (!openFleet?.(p.act)) say('Space War sheets are off (?spacewar=0)'); } }
     else if (p.id === 'ship') onExit?.('ship');
+    else if (p.id === 'point') openTerm(p.term);
     return p;
   }
   let sayUntil = 0, sayText = '';
@@ -275,16 +294,29 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   }
 
   // ---- crew + crowd per frame (only the current deck; low tier poses just the nearest few models)
+  const npcFrustum = new THREE.Frustum(), npcPV = new THREE.Matrix4(), npcP = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpM = new THREE.Matrix4(), one = V(1, 1, 1), tmpP = V();
   function updateNpcs(dt, now) {
-    for (const cm of crew) { const q = npcAt(cm, now, cm.i); cm.moving = q.moving; cm.x = q.x; cm.z = q.z; cm.yaw = q.yaw; }
-    const near = new Set(nearestIds(crew, st, MAX_POSED));
+    for (const cm of crew) { if (cm.id === focusId && cm.level === st.level) { cm.moving = false; cm.yaw = Math.atan2(st.x - cm.x, -(st.z - cm.z)); continue; }   // the speaker stops and faces you
+      const q = npcAt(cm, now, cm.i); cm.moving = q.moving; cm.x = q.x; cm.z = q.z; cm.yaw = q.yaw; }
+    // NPC glitch fixes (Dec 7): (1) the nearest-N cut used to swap crew in and out right in front of the camera as you walked;
+    // now a crew member on screen stays until it leaves the view (one slack slot), and joins only once its model is mounted
+    // (never a bind-pose/T-pose or empty frame); (2) yaw at route corners and the walk/idle blend are damped instead of snapping.
+    const near = new Set(nearestIds(crew.filter(m => m.level === st.level), st, MAX_POSED)); let shownN = 0;
+    if (dt > 0) { C.updateMatrixWorld(); npcFrustum.setFromProjectionMatrix(npcPV.multiplyMatrices(C.projectionMatrix, C.matrixWorldInverse)); }
     for (const cm of crew) {
-      const show = cm.level === st.level && near.has(cm.id); if (show !== cm.shown) { cm.shown = show; cm.w.visible = show; }
+      const ready = !!cm.w.userData.defaultAvatar?.ready;
+      const onScreen = cm.shown && npcFrustum.containsPoint(npcP.set(cm.x + root.position.x, nav.floorY(cm.level) + 1 + root.position.y, cm.z + root.position.z));
+      let show = cm.level === st.level && (near.has(cm.id) || (onScreen && shownN < MAX_POSED + 1));
+      if (show && !cm.shown && !ready && (cm.wantT = (cm.wantT || 0) + dt) < 6) show = false;   // a missing model file still shows its fallback after 6 s
+      if (show) shownN++;
+      if (show !== cm.shown) { cm.shown = show; cm.w.visible = show; if (show) { cm.yawS = cm.yaw; cm.ampS = cm.moving ? 1 : 0; cm.w.userData.avatarTime = now; } }
       if (!show) continue;
       cm.ph += dt * (cm.moving ? (cm.speed || 1) * 2.2 : 0);
-      cm.w.position.set(cm.x, nav.floorY(cm.level), cm.z); cm.w.rotation.set(0, -cm.yaw, 0);   // walker models face -z at rotation 0
-      poseWalker(cm.w, cm.ph, cm.moving ? 1 : 0, now, false, cm.moving ? (cm.speed || 1) : 0, false, null);
+      const dy = Math.atan2(Math.sin(cm.yaw - cm.yawS), Math.cos(cm.yaw - cm.yawS)); cm.yawS += dy * (1 - Math.exp(-dt * 7));
+      cm.ampS += ((cm.moving ? 1 : 0) - cm.ampS) * (1 - Math.exp(-dt * 6));
+      cm.w.position.set(cm.x, nav.floorY(cm.level), cm.z); cm.w.rotation.set(0, -cm.yawS, 0);   // walker models face -z at rotation 0
+      poseWalker(cm.w, cm.ph, cm.ampS, now, false, cm.ampS > .5 ? (cm.speed || 1) * cm.ampS : 0, false, null);
     }
     for (const { im, anim, stride, members } of crowdMeshes.values()) {
       let n = 0;
@@ -319,6 +351,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     for (const s of slots) s.l.layers.enable(STATION_LAYER);
     root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; headInit = false; clearInput();
     document.body.classList.add('bc-bst'); hud.classList.add('on'); active = true; window.__bstInside = true;
+    gofLoad.then(g => { if (g && active) g.net.op({ op: 'dock', station: 'burn-station' }); });
     window.__cityPaused = true;
     frame(1 / 60);
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -327,6 +360,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   function exit() {
     if (!active) return;
     active = false; window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
+    focusId = null; focusK = 0; pad?.setContext(null); try { mmo?.()?.idle?.(); } catch {}
+    if (G) { G.ui.closeTerminal(); G.ui.closeDialogue(true); G.net.op({ op: 'undock' }); }
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.up.copy(saved.up); C.updateProjectionMatrix();
     if (c.bokeh) c.bokeh.enabled = saved.bokeh;
     if (lamp && lampSaved) { lamp.intensity = lampSaved.i; lamp.color.setHex(lampSaved.c); lamp.distance = lampSaved.d; lamp = null; }
@@ -337,18 +372,37 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
   }
 
   // ---- per frame
-  const camW = V(), lookW = V();
+  const camW = V(), lookW = V(), focusCam = V(), focusLook = V(); let focusK = 0;
   let hemi = null, amb = null, t = 0, capT = 0, lastCap = '', layerT = 0, sheetOpen = false;
   const headS = V(), headT = V(); let headInit = false;   // damped head position: removes collision-slide jitter, no look lag
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
   const SLOT_SPOTS = { 0: [[-7, 6, -11.2, 0xbfe8ff], [-7, 6, 6, 0xffd8b0]], 1: [[-5.2, 2.9, 9.4, 0xffa860], [-15.8, 2.9, 12, 0x9fd8ff]], 2: [[-10.5, 2.9, 8, 0xc8dcff], [-4.5, 2.9, 4, 0xffc890]] };
+  // datapad context (map + objectives + stats); the HUD objective line + guide arrow live in the caption
+  const liftsFor = (from, to) => { for (const L of LIFTS) { const a = L.doors.find(d => nav.doors.get(d)?.level === from), b = L.doors.find(d => nav.doors.get(d)?.level === to); if (a && b) return liftStand(nav.doors.get(a)); } return null; };
+  let padBase = null;
+  function drawBase(g, level, fit) {   // walkable cells of the deck from the baked nav grid, as amber glass
+    const L = nav.levels.get(level); if (!L) return; g.fillStyle = '#ff9a4a2e';
+    const step = 2; for (let j = 0; j < L.h; j += step) for (let i = 0; i < L.w; i += step) { const x = L.x0 + (i + .5) * L.cell, z = L.z0 + (j + .5) * L.cell; if (!nav.walk(level, x, z)) continue; const q = fit.to(x - L.cell, z - L.cell); const sz = Math.max(1.5, fit.k * L.cell * step); g.fillRect(q.u, q.v, sz, sz); }
+  }
+  function padFrame() {
+    if (!pad) return;
+    const v = G?.net.gofView?.(), sg = v?.saga && SAGA ? v.saga.objectives : [];
+    pad.setContext({ area: AREA.id, title: 'Burn Station · ' + DECKS[st.level].short, pose: { level: st.level, x: st.x, z: st.z, yaw: st.yaw }, slot: hud.querySelector('.tr'), track: capName.parentElement, drawBase, lifts: liftsFor,
+      saga: sg, missions: (v?.missions || []).map(m => ({ ...m })), done: { sela: !!v?.saga && v.saga.obj !== 'm1' },
+      idle: v ? 'Market on the Commons · mission board on the Command deck' : '',
+      align: v?.saga && SAGA ? { value: v.saga.align, label: v.saga.label } : null,
+      stats: { lines: v ? [[`${v.credits.toLocaleString()} credits`, `Earned today ${v.day.earned}/${v.day.caps.earned}`], [`${v.stats.name} · ${v.stats.cls}`, `Hull ${v.stats.hull} · shield +${v.stats.shield} · gun ×${v.stats.dps} · engine ×${v.stats.speed}`],
+        [`Cargo ${v.used}/${v.stats.cargo}`, Object.entries(v.cargo).map(([k, n]) => `${k} ×${n}`).join(' · ') || 'empty'],
+        [v.faction ? `Faction · ${v.tag}` : 'No faction yet', v.factions.map(f => `${f.name} ${f.rep}`).join(' · ')],
+        ...(v.saga?.comp?.recruited ? [[`Companion · Dax Moreno`, `Approval ${v.saga.comp.approval}`]] : [])] : [['Connecting to the station network…']] } });
+  }
   function frame(dt) {
     if (!active || !nav) return;
     dt = Math.min(dt, .1); t += dt;
     window.__cityPaused = true;
     if (hemi) hemi.intensity = .85; if (amb) amb.intensity = .45;
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
-    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || document.querySelector('#bcSwSheet:not([hidden])'));
+    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
     if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
     const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stick[0], iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick[1];
     st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || stickRaw > .92 }, dt);
@@ -371,14 +425,25 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     camW.set(cam.head.x + (cam.pos.x - cam.head.x) * k + sx, cam.head.y + (cam.pos.y - cam.head.y) * k + sy, cam.head.z + (cam.pos.z - cam.head.z) * k + sz).add(root.position);
     lookW.set(cam.head.x + sx + Math.sin(st.yaw) * Math.cos(st.pitch) * 6, cam.head.y + sy + Math.sin(st.pitch) * 6, cam.head.z + sz - Math.cos(st.yaw) * Math.cos(st.pitch) * 6).add(root.position);
     C.position.copy(camW); C.up.set(0, 1, 0); C.lookAt(lookW);
+    const fc = focusId && crew.find(m => m.id === focusId && m.level === st.level);
+    if (fc) {   // KOTOR close-up: over the player's shoulder onto the speaker's face, eased in
+      const fy = nav.floorY(fc.level), ax = fc.x - st.x, az = fc.z - st.z, l = Math.hypot(ax, az) || 1, ux = ax / l, uz = az / l;
+      focusCam.set(fc.x - ux * 1.55 + uz * .45, fy + 1.72, fc.z - uz * 1.55 - ux * .45).add(root.position);
+      focusLook.set(fc.x, fy + 1.15, fc.z).add(root.position);   // face sits in the upper half, above the dialogue box
+      focusK = Math.min(1, focusK + dt * 2.5);
+    } else focusK = Math.max(0, focusK - dt * 3);
+    if (focusK > 0) { const e = focusK * focusK * (3 - 2 * focusK); C.position.lerp(focusCam, e); C.lookAt(focusLook.lerp(lookW, 1 - e)); }
     if (Math.abs(C.fov - 68) > .01) { C.fov = 68; C.updateProjectionMatrix(); }
     sky.position.set(st.x, 0, st.z);
     updateNpcs(dt, Date.now() / 1000);
     syncDoors(dt);
     setPrompt(wanted());
+    padFrame();
+    try { mmo?.()?.walk?.(dt, { level: st.level, x: st.x, z: st.z, yaw: bodyYaw, moving: st.speed > .3 }, { root, floorY: l => nav.floorY(l), low }); } catch (e) { if (!api.mmoError) api.mmoError = String(e).slice(0, 200); }
     if ((capT -= dt) <= 0) {
       capT = .25; const now = performance.now(), name = now < sayUntil ? sayText : 'Burn Station · ' + areaAt(st.level, st.x, st.z);
       if (name !== lastCap) { lastCap = name; capName.textContent = name; capHint.textContent = HINT; }
+      capHint.hidden = !!(pad && document.getElementById('bcPadTrack')?.textContent);
     }
     if (dt > 0) fps = fps ? fps * .9 + (1 / dt) * .1 : 1 / dt;
   }
@@ -398,6 +463,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false })
     stick: test ? (x, y) => { stickRaw = Math.hypot(x, y); setStick(x, y); return true; } : undefined,
     input: test ? () => ({ keys: [...keys], stick: [...stick], stickId, lookId, sheet: sheetOpen }) : undefined,
     cam: test ? () => ({ x: C.position.x, y: C.position.y, z: C.position.z }) : undefined,
+    term: test ? tab => openTerm(tab) : undefined, focus: () => focusId, pad: () => pad,
     crewAt: test ? id => { const m = crew.find(x => x.id === id); return m && { level: m.level, x: m.x, z: m.z, world: { x: m.x + root.position.x, y: nav.floorY(m.level) + root.position.y + 1, z: m.z + root.position.z } }; } : undefined,
   };
   return api;

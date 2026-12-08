@@ -4,7 +4,9 @@
 // Phone-first: every prop is an InstancedMesh (one draw call per material, untextured materials are baked into
 // one vertex-colour material), small textures, distance culling, fewer birds on phones. Disable with ?props=0.
 import * as THREE from 'three';
+import { placeYardEntrance } from './roost-yard.mjs';
 import { createPiratePartyBarge } from './pirate-party-barge.mjs';
+import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { propBudget, layoutShops, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
@@ -89,7 +91,7 @@ async function init() {
   const PP = kit(part(pig, 'perch'), birds.length, 'pigeon', grp), PU = kit(part(pig, 'flapUp'), birds.length, 'pigeon', grp), PD = kit(part(pig, 'flapDown'), birds.length, 'pigeon', grp);
 
   // --- lake: ducks + the moored fisherman's boat (waits for the fishing dock to exist)
-  let ducks = [], DK = null, BT = null, boatAt = null, partyBarge = null;
+  let ducks = [], DK = null, BT = null, boatAt = null, partyBarge = null, chickenWaterfront = null;
   const lake = () => {
     const e = window.__estate, f = window.__fishWorld; if (!e || !e.inLake || !f || !f.dock) return false;
     const { base, dir, side } = f.dock, yaw = Math.atan2(dir.x, dir.z);
@@ -133,6 +135,31 @@ async function init() {
       });
     }
     P.partyBarge = partyBarge;
+    if(partyBarge&&Q.get('roostpreview')!=='0'){
+      chickenWaterfront=createChickenWaterfront({scene:c.S,parent:grp,lake:e,shoreAt:f.shoreAt,
+        decks:window.__decks,colliders:c.colliders,barge:partyBarge,low:c.MOBILE||c.TIER==='low',openRace:partyBarge.openChickenRun});
+      P.chickenWaterfront=chickenWaterfront;
+      if(chickenWaterfront){
+        window.__interactors.push(chickenWaterfront.interact);
+        const entrance=placeYardEntrance(grp,chickenWaterfront.gate,chickenWaterfront.place,
+          (x,z)=>c.groundAt(x,z,99),e.inLake,c.colliders,()=>partyBarge.openTrainingYard(true));
+        if(entrance){
+          P.trainingYard=entrance;
+          window.__interactors.push(entrance.interact);
+          (window.__mmHooks ||= []).push((ctx,scale,width)=>{
+            const clamp=v=>Math.max(-width/2+7,Math.min(width/2-7,v));
+            ctx.save();ctx.translate(clamp(entrance.point.x*scale),clamp(entrance.point.z*scale));
+            ctx.fillStyle='#ffc381';ctx.fillRect(-2,-2,4,4);ctx.restore();
+          });
+        }
+        (window.__mmHooks ||= []).push((ctx,scale,width)=>{
+          const clamp=v=>Math.max(-width/2+7,Math.min(width/2-7,v));
+          ctx.save();ctx.translate(clamp(chickenWaterfront.gate.x*scale),clamp(chickenWaterfront.gate.z*scale));
+          ctx.strokeStyle='#ffc381';ctx.lineWidth=1.25;ctx.beginPath();ctx.ellipse(0,0,5.3,3.6,0,0,Math.PI*2);ctx.stroke();
+          ctx.beginPath();ctx.moveTo(0,-4);ctx.lineTo(0,4);ctx.stroke();ctx.restore();
+        });
+      }
+    }
     return true;
   };
   let lakeTry = 0;
@@ -165,7 +192,13 @@ async function init() {
     PP.commit(np); PU.commit(nu); PD.commit(nd);
     for (const k of [PP, PU, PD]) k.cull(pp, B.cullBirds);
     // lake
-    if (partyBarge) partyBarge.update(dt, pp, c.getMode() === 'explore' && !window.__estatesIslandLive?.active && !window.__burnTowerOpen);
+    if (partyBarge) {
+      const active=c.getMode()==='explore'&&!window.__estatesIslandLive?.active&&!window.__burnTowerOpen;
+      const water=ppos && window.__estate?.inLake(ppos.x,ppos.z) && window.__deckAt?.(ppos.x,ppos.z)==null;
+      const walker=active&&c.P?.onGround&&!water&&!window.__boat?.active&&!window.__skate?.active ? ppos : null;
+      partyBarge.update(dt,pp,active,walker);
+      chickenWaterfront?.update(dt,pp,!window.__estatesIslandLive?.active&&!window.__burnTowerOpen);
+    }
     if (!DK && lakeTry < 120 && (T > lakeTry * .5)) { lakeTry++; try { lake(); } catch (e) { lakeTry = 999; console.warn('props: lake', e); } }
     if (DK) { ducks.forEach((d, i) => { const p = duckPos(d, T); DK.set(i, place(p.x, WATER - .08 + p.bob, p.z, p.yaw + DUCK_YAW, 1.4)); }); DK.commit(ducks.length); DK.cull(pp, B.cullLake); }
     if (BT && boatAt) { BT.set(0, place(boatAt.x, WATER - .1 + Math.sin(T * 1.1) * .03, boatAt.z, boatAt.yaw + Math.sin(T * .3) * .04, 1, 1, 1, Math.sin(T * 1.3) * .025)); BT.commit(1); BT.cull(pp, B.cullLake); }

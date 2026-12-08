@@ -255,7 +255,14 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
             const entry=Object.entries(report.markets).find(([,m])=>m.issuer===r.issuer&&m.currency===r.currency);
             const valuation=exitAppearance(r.exit,null,data.ledger,data.as_of);
             li.append(el('p','Confirmed last exit: '+r.exit.token+' sold for '+r.exit.xrp+' XRP after fees. '+ghostText(valuation,data.ledger),'note'));
-            if(entry&&data.ledger>=report.ledger_index)li.append(btn('Show exit sinkhole',()=>{
+            if(ranking?.asset.issuer===r.issuer&&ranking.asset.currency===r.currency&&data.ledger>=(ranking.lifecycle?.ledger||0)){
+              li.append(btn('Plot this historical exit',()=>{
+                ranking.historic={...r.exit,wallet:key,checkedLedger:data.ledger,asOf:data.as_of};
+                ranking.district=topDistrict(ranking.asset,ranking.holders,ranking.lp,ranking.lifecycle,ranking.historic);
+                paintTop();select(key);if(graph.sites.some(s=>s.key===key))goTo(key,ranking.district.market);
+              }));
+            }
+            if(entry&&data.ledger>=report.ledger_index)li.append(btn('Show exit on map',()=>{
               const [token]=entry;
               inspectedExit={...r.exit,wallet:key,market:token,checkedLedger:data.ledger,asOf:data.as_of};
               plotActors(token,[key],key,true);
@@ -520,7 +527,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     if(!loadTop||closed||!graph)return;
     if(ranking||eco){rebuild();selected=null;}
     const status=el('p','Loading XRPL market ranks…','muted'),list=el('ul');
-    frame(el('h2','Top 50 XRPL tokens'),el('p','Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
+    frame(el('h2','Top 50 XRPL tokens'),el('p','Open any district to check recent exits and burns. Trust-line tokens indexed by xrpl.to, ranked by reported market cap. XRP itself is not an issued token. Same ticker does not mean same issuer.','note'),xrpltoCredit(),status,list);
     const serial=holderSerial;
     const {status:code,data}=await topRead('tokens');
     if(closed||serial!==holderSerial||isCurrent?.()===false)return;
@@ -539,7 +546,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     selected=null;world?.select(null);traceBtn.disabled=true;traceBtn.setAttribute('aria-pressed','false');
   }
   function showTopToken(asset){
-    ranking={asset,holders:null,lp:null,holderCode:null,poolCode:null};
+    ranking={asset,holders:null,lp:null,holderCode:null,poolCode:null,lifecycle:null,lifecycleCode:null};
     const scope=ranking;scope.district=topDistrict(asset,null,null);paintTop();
     showTopRows();
     for(const [view,field,code] of [['holders','holders','holderCode'],['pool','lp','poolCode']]){
@@ -553,14 +560,38 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
   }
   function syncTop(){
-    const {asset,holders,lp}=ranking;
-    ranking.district=topDistrict(asset,holders,lp);
+    const {asset,holders,lp,lifecycle,historic}=ranking;
+    ranking.district=topDistrict(asset,holders,lp,lifecycle,historic);
     paintTop();showTopRows();
   }
+  async function readTopLifecycle(){
+    const scope=ranking;if(!scope)return;
+    scope.lifecycleCode='loading';showTopRows();
+    const r=await topRead('lifecycle',scope.asset.id);
+    if(closed||ranking!==scope||isCurrent?.()===false)return;
+    if(r.status===401||r.status===403)return close();
+    scope.lifecycleCode=r.status;
+    scope.lifecycle=r.data?.token===scope.asset.id?r.data:null;
+    if(card.querySelector('[data-top-rows]'))syncTop();
+  }
   function showTopRows(){
-    const {asset,holders,lp,holderCode,poolCode,district}=ranking;
+    const {asset,holders,lp,holderCode,poolCode,district,lifecycle,lifecycleCode}=ranking;
     const lists=el('div');lists.dataset.topRows='true';
     lists.append(el('p','Taller wallet buildings mark higher holder ranks. Cyan pipes show current LP positions, not transfers or past deposits. Pool and custodial addresses are not individual people.','note'));
+    if(lifecycle&&!lifecycle.stale){
+      const g=lifecycle.graveyard,b=lifecycle.burn_scope;
+      lists.append(el('p','Ledger '+lifecycle.first_ledger+'–'+lifecycle.ledger+' · '+(lifecycle.pool_history_complete?'bounded pool scan':'pool scan partial or unavailable')+' · '+(b?.complete?'bounded burn scan':b?'burn scan partial':'no verified burn scope')+'. Not lifetime coverage.','note'));
+      const history=el('ul');
+      const wallets=[...new Set([...(g?.wallets||[]),...(b?.burners||[])].map(r=>r.wallet))];
+      for(const key of wallets){
+        const li=el('li'),hasExit=g?.wallets?.some(r=>r.wallet===key),hasBurn=b?.burners?.some(r=>r.wallet===key);
+        li.append(btn((hasBurn?'Burn monument':hasExit?'Sell-out sinkhole':'Wallet')+' · '+key.slice(0,7)+'…'+key.slice(-5),()=>{select(key);if(graph.sites.some(s=>s.key===key))goTo(key,district.market);}));
+        history.append(li);
+      }
+      if(!wallets.length)history.append(el('li','No qualifying receipts observed in the available scan.','muted'));
+      lists.append(history);
+    }else if(lifecycleCode==='loading')lists.append(el('p','Checking validated exits and burns…','muted'));
+    else if(lifecycleCode)lists.append(el('p','The recent scan is unavailable or stale. No current ghost estimate was shown.','muted'));
     if(!holders)lists.append(el('p',holderCode===null?'Loading largest holders…':'Holder snapshot temporarily unavailable.','muted'));
     else{
       lists.append(el('p',holders.rows.length+' largest indexed balances · '+(holders.stale?'last available · ':'fetched ')+when(holders.fetched_at),'wc-badge'));
@@ -577,6 +608,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     }
     // Put the AMM button above the holder list so it's visible on phones.
     const nav=el('div',null,'row');nav.append(btn('← Top 50',showTop));
+    if(lifecycleCode!=='loading')nav.append(btn(lifecycleCode?'Recheck exits & burns':'Show exits & burns',readTopLifecycle));
     if(district.pool)nav.append(btn('XRP AMM & LP holders',showTopPool));
     const existing=markets.find(m=>report.markets[m]?.issuer===asset.issuer&&report.markets[m]?.currency===asset.currency);
     if(existing)nav.append(btn('Open '+existing+' tracked district',()=>{market=existing;pick.value=existing;selected=null;selectedHolder=null;featured=[];perspective='links';rebuild();showDirectory();}));
@@ -587,12 +619,22 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
   }
   function showTopWallet(key){
     if(ranking.district.pool===key)return showTopPool();
-    const {asset,district,lp}=ranking;
+    const {asset,district,lp,lifecycle,historic}=ranking;
     const holder=district.rows.find(r=>r.address===key),position=lp?.rows?.find(r=>r.wallet===key);
     const nav=el('div',null,'row');nav.append(btn('← Ranked wallets',syncTop));
     if(loadPnl)nav.append(btn('Profit & loss by token',()=>showWalletPnl(key,key,()=>showTopWallet(key))));
-    frame(el('h2',asset.name+' · '+(holder?'holder #'+holder.rank:'LP wallet')),el('p',key,'mono'),nav,
-      ...(holder?[el('p',holder.balance+' '+asset.name+' indexed balance'),xrpltoCredit()]:[]),
+    const live=lifecycle&&!lifecycle.stale?lifecycle:null;
+    const g=live?.graveyard,history=historic?.wallet===key?historic:null,s=history||g?.wallets?.find(r=>r.wallet===key),b=live?.burn_scope?.burners?.find(r=>r.wallet===key);
+    const extra=[];
+    if(s)extra.push(el('p','Sold out: '+s.token+' '+asset.name+' for '+s.xrp+' XRP '+(history?'after fees. ':'before network fee. ')+ghostText(exitAppearance(s,history?null:g?.quote,history?.checkedLedger??g?.ledger,history?.asOf??g?.as_of),history?.checkedLedger??g?.ledger),'note'),receiptFor(s.hash));
+    if(b)extra.push(el('p','Burn monument · '+b.amount+' '+asset.name+' verified burned'+burnValue(b,live.burn_scope),'wc-badge'),receiptFor(b.receipt));
+    const later=(live?.movements||[]).filter(e=>e.wallet===key);
+    if(later.length){
+      extra.push(el('p','Later direct transfers from this address (not proof that the sale proceeds moved).','note'));
+      for(const e of later)extra.push(el('div',e.xrp+' XRP → '+e.to,'mono'),receiptFor(e.hash));
+    }
+    frame(el('h2',asset.name+' · '+(holder?'holder #'+holder.rank:b?'Burn monument':s?'Verified exit':'LP wallet')),el('p',key,'mono'),nav,...extra,
+      ...(holder&&!s?[el('p',holder.balance+' '+asset.name+' indexed balance'),xrpltoCredit()]:[]),
       ...(position?[el('p',position.balance+' LP tokens · '+position.share_pct+'% of issued LP · ledger '+lp.ledger,'note')]:[]));
   }
   function showTopPool(){
@@ -697,7 +739,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
     const burns=data?.burn_scope;
     if(kind==='grave'){
       const g=data?.graveyard&&data.graveyard.ledger===report.ledger_index?data.graveyard:null;
-      nodes.push(el('p','A sinkhole marks a verified final sale to zero. Burns and ordinary transfers don’t count. A ghost tower shows the final sale’s tokens at today’s pool price, not what the seller earned. Open a top trader’s token P&L to check for older exits.','note'));
+      nodes.push(el('p','A sinkhole marks a verified final sale to zero. Wallets with verified burns keep a burn monument instead. Ordinary transfers don’t count. A ghost tower shows the final sale’s tokens at today’s pool price, not what the seller earned. Open a top trader’s token P&L to check for older exits.','note'));
       if(!g?.wallets?.length){nodes.push(el('p','No verified sell-outs in the current sample.','muted'));frame(...nodes);return;}
       const ul=el('ul');
       for(const r of g.wallets){

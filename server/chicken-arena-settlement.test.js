@@ -35,3 +35,25 @@ test('group payouts prorate, draw independently of team sizes and conserve every
     }
   }
 });
+
+require('node:test').test('BLACK receipt contract accepts only exact, validated direct purchases',()=>{
+  const assert=require('node:assert/strict');
+  const {ISSUER,CURRENCY,MEMO,CATALOG,checkPurchaseReceipt}=require('./chicken-arena-catalog');
+  const hash='A'.repeat(64);
+  const buyer='rLLKVnESQZHgee6JjBkCRxF17nzV8cqT8E';
+  const order={id:'RC'+'F'.repeat(24),sku:'starter',buyer,destination:ISSUER,tag:515,network:'mainnet'};
+  const amount={currency:CURRENCY,issuer:ISSUER,value:'1'};
+  const tx_json={TransactionType:'Payment',Account:buyer,Destination:ISSUER,DestinationTag:515,DeliverMax:amount,
+    Memos:[{Memo:{MemoType:Buffer.from(MEMO).toString('hex'),MemoData:Buffer.from(order.id).toString('hex')}}]};
+  const r={hash,validated:true,tx_json,meta:{TransactionResult:'tesSUCCESS',delivered_amount:amount}};
+  assert.equal(CATALOG.deluxe.amount,'5');
+  assert.equal(checkPurchaseReceipt(r,order,hash),true);
+  assert.equal(checkPurchaseReceipt(r,{...order,sku:'deluxe'},hash),false);
+  assert.equal(checkPurchaseReceipt(r,{...order,network:'testnet'},hash),false);
+  assert.equal(checkPurchaseReceipt({...r,validated:false},order,hash),false);
+  assert.equal(checkPurchaseReceipt({...r,meta:{...r.meta,delivered_amount:{...amount,value:'.1'}}},order,hash),false);
+  assert.equal(checkPurchaseReceipt({...r,meta:{...r.meta,delivered_amount:{...amount,issuer:buyer}}},order,hash),false);
+  for(const change of [{Flags:0x20000},{SendMax:'100'},{Paths:[[]]},{Account:ISSUER},{Destination:buyer},{DestinationTag:516},{Memos:[]}]){
+    assert.equal(checkPurchaseReceipt({...r,tx_json:{...tx_json,...change}},order,hash),false);
+  }
+});

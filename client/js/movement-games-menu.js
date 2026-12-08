@@ -72,14 +72,16 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-move="boat"><span class="bc-mg-icon">⛵</span><span><strong>Lake boat</strong><small class="bc-mg-boathint">Takes you to the boat dock · board with E</small></span></button>
    </div>
   </section>
-  <p class="bc-mg-lock" role="note">🌲 You are in the Wilds: travel is on foot only. Walk back out through the gate for Orbit, Flight, Tour, Blacktide and the rest.</p>
+  <p class="bc-mg-lock" role="note">🌲 You are in the Wilds: travel is on foot only. Walk back out through the gate for Orbit, Flight, Tour and the other games.</p>
   <section class="bc-mg-section bc-mg-games" id="bcMgGames" role="tabpanel" aria-labelledby="bcMgGamesTab" hidden>
    <h3 class="bc-mg-section-title" id="bcMgGamesTitle">🎮 Games &amp; Activities</h3>
    <div class="bc-mg-list">
-    <button class="bc-mg-entry" type="button" data-game="blacktide"><span class="bc-mg-icon">⚓</span><span><strong>Blacktide</strong><small>Pirate frontier · sail, trade, and encounter NPC ships</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>Space RPG</strong><small>Board CB1 · fly to space to trade, mine and build a crew</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
-    <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Stair down to the Ember Crossroads, the Eternal Grind lobby · press E or tap Enter</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Travel to the Ember Crossroads stair · press E or tap Enter</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="emberbar"><span class="bc-mg-icon">🍺</span><span><strong>The Ember Bar</strong><small>Takes you to the tavern door on the BURN ring road · press E or tap to go in</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="wilds"><span class="bc-mg-icon">🌲</span><span><strong>The Wilds</strong><small>Takes you to the forest gate north of town · on foot only inside</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="city"><span class="bc-mg-icon">🔥</span><span><strong>BURN City</strong><small>Return to the live 3D city world</small></span></button>
@@ -123,6 +125,7 @@ const spots={
  fishing:()=>{const f=window.__fishWorld;if(!f)return null;const d=f.dock.dir,p=f.dock.base;return{x:p.x+d.x*16,z:p.z+d.z*16,face:{x:p.x+d.x*30,z:p.z+d.z*30}}},
  emberbar:()=>window.__emberBarBuilding&&window.__emberBarBuilding.ready?window.__emberBarBuilding.spot():null,
  undercroft:()=>window.__undercroft&&window.__undercroft.ready?window.__undercroft.spot():null,
+ 'chicken-run':()=>{const track=window.__cityProps?.chickenWaterfront;if(!track)return null;return{...track.gate,face:track.venue}},
  wilds:async()=>{const g=(await import('./wilds-gate.js')).GATE;return{x:g.x,z:g.z-16,face:{x:g.x,z:g.z}}},
 };
 const MSG={
@@ -130,6 +133,7 @@ const MSG={
  fishing:[()=>touch()?'🎣 Fishing dock: tap 🎣 Fish to cast.':'🎣 Fishing dock: press F (or click 🎣 Fish) to cast.','🎣 Fishing: walk to the end of the lake dock or the shore, then cast.'],
  emberbar:[()=>touch()?'🍺 The Ember Bar: walk up to the door and tap to go in.':'🍺 The Ember Bar: walk up to the door and press E to go in.','🍺 The Ember Bar is on the BURN ring road, just south of BURN Tower.'],
  undercroft:[()=>touch()?'🕯️ The Undercroft: walk up the steps and tap Enter.':'🕯️ The Undercroft: walk up the steps and press E to go down.','🕯️ The Undercroft stair is in the open ground west of VEGAS.'],
+ 'chicken-run':[()=>touch()?'🐓 Chicken Run: tap Use at the track sign.':'🐓 Chicken Run: press E at the track sign.','🐓 Chicken Run: the waterfront track isn’t ready yet. Try Games again in a moment.'],
  wilds:[()=>'🌲 The Wilds gate is just ahead: walk through it to enter the forest.','🌲 The Wilds: walk north of town to the forest gate.'],
 };
 async function travel(k){
@@ -180,9 +184,9 @@ panel.addEventListener('click',e=>{
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
  if(key==='city'){go('orbit');return}
- if(key==='blacktide'){
-  if(typeof window.__launchBlacktide==='function')window.__launchBlacktide();
-  else window.location.href='blacktide/';
+ if(key==='vael-ithren'){location.href='undercroft/?entry=vale';return}
+ if(key==='space-rpg'){
+  if(window.__boat?.active||!window.__citySpace?.launch?.({destination:'free-flight'}))say('🚀 CB1 isn’t ready to depart. Leave your boat or try again once the city has loaded.',true);
   return;
  }
  if(spots[key])travel(key);
@@ -190,4 +194,18 @@ panel.addEventListener('click',e=>{
 // capture phase: Esc closes the hub without also opening the city pause menu underneath
 addEventListener('keydown',e=>{if(e.key==='Escape'&&panel.classList.contains('on')){e.stopImmediatePropagation();e.preventDefault();close()}},true);
 addEventListener('pageshow',()=>close(false));
+// The Arena's Chicken Run card uses the same real waterfront entrance.
+if(Q.get('game')==='chicken-run'){
+ const arrival=new URL(location.href);
+ arrival.searchParams.delete('game');
+ history.replaceState(history.state,'',arrival);
+ let retries=0;
+ const arrive=()=>{
+  if(locked()||window.__estatesIslandLive?.active||++retries>=80||spots['chicken-run']()&&window.__walkTo){
+   void travel('chicken-run');return;
+  }
+  setTimeout(arrive,250);
+ };
+ arrive();
+}
 if(Q.has('debug')||Q.has('hubtest'))window.__hub={open,close,travel,spots,locked};

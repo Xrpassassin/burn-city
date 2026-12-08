@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
+import { loadRaceModels, resolveModel } from './race-models.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
 import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels } from './space-ship-models.mjs';
@@ -84,7 +85,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const setCredits = n => frontier.setMarket({ ...frontier.market, credits: Math.max(0, Math.round(n)) });
 
   // ---------- 3D: 4 instanced draws ----------
-  const group = new THREE.Group(); root.add(group);
+  const group = new THREE.Group(); group.name = 'space_war'; root.add(group);
+  let quiet = false;   // Galaxy on Fire systems (gof.mjs): no Burn-system zone patrols while away from it
   const geo = craftGeometry();
   const lit = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: .35, roughness: .55, flatShading: true });
   const glow = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
@@ -104,9 +106,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   // compiled with compileAsync BEFORE they replace the procedural meshes, so nothing links mid-fight.
   let ships = null, pendingShips = null;
   const shipInfo = { status: SHIP_MODELS_ON ? 'loading' : 'off', lo: !!(city.MOBILE || city.TIER === 'low'), error: null, programs: 0 };
-  if (SHIP_MODELS_ON) loadShipModels({ lo: shipInfo.lo }).then(({ models }) => {
+  if (SHIP_MODELS_ON) Promise.all([loadShipModels({ lo: shipInfo.lo }), loadRaceModels({ lo: shipInfo.lo }).catch(() => new Map())]).then(([{ models }, raceModels]) => {
     const mg = new THREE.Group(); mg.name = 'space-war-ships'; group.add(mg);
-    const mk = (id, n) => { const m = models.get(id), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
+    const mk = (id, n) => { const m = resolveModel(id, models, raceModels), o = new THREE.InstancedMesh(m.geometry, m.material, n); o.name = 'sw-' + id; o.frustumCulled = false;
       o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3); o.count = 1; o.layers.set(layer); mg.add(o); return o; };
     const ally = Object.fromEntries(Object.entries(ALLY_MODEL).map(([cls, id]) => [cls, mk(id, MAX_ALLIES)]));
     const foe = Object.fromEntries(Object.entries(ENEMY_MODEL).map(([t, id]) => [t, mk(id, MAX_FOES)]));
@@ -376,7 +378,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if ((spawnIn -= dt) <= 0) {
         spawnIn = 5;
         const lv = W.playerLevel(save), z = W.zoneAt(b.player, lv), t = b.time;
-        if (z && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
+        if (z && !quiet && W.enemiesLeft(b) === 0 && entered > 8 && !(zoneCd[z.id] > t)) { spawn(z.id, ahead(1300)); zoneCd[z.id] = t + 45; }
         const foesNow = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
         if (foesNow.length && foesNow.every(s => W.dist(s, b.player) > 5200)) { clearFoes(); say('Pirates lost track of you'); }
       }
@@ -428,6 +430,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         return out.length;
       },
       alive: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).length,
+      aliveTypes: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).map(s => s.type),
+      spawnTypes(types, point, tag) { if (!b.player) return 0; const out = W.spawnTypes(b, types, point, W.playerLevel(save), (now() / 1000 | 0) ^ types.length); for (const s of out) s.ev = tag; return out.length; },
+      despawn(tag) { const n = b.ships.filter(s => s.ev === tag).length; b.ships = b.ships.filter(s => s.ev !== tag); return n; },
       onKill: f => { killHooks.push(f); },
       award(cr, why) { cr = clamp(Math.round(cr) || 0, 0, 200); if (cr) { setCredits(credits() + cr); say(`+${cr} cr · ${why}`); } return cr; },
       repair() { save = W.healAll(save); store(); if (b.player) { b.player.hull = b.player.maxHull; b.player.shield = b.player.maxShield; } vit = b.player ? vit : null; return true; },
@@ -439,6 +444,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         save = W.createSave(save); store(); setCredits(credits() - price); return null;
       },
       say: t => say(t, 4),
+      setQuiet: q => { quiet = !!q; if (quiet) clearFoes(); },
     },
     inCombat,
     get fleet() { return fleet; },

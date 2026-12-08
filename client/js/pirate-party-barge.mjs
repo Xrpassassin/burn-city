@@ -240,8 +240,8 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   const boardZ = SHIP_MODEL.boardF * S;
   // The clear strip between the main hatch and the forecastle stairs.
   const ringX = shoreSign * S * .67, ringZ = S * 1.245, ringScale = Math.min(1,S / 12);
-  const chickenArena = createChickenArena({ root, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
-    sign(ring, 'THE ROOST', 0, 2.05, 2.62, Math.PI, 3.9);
+  const chickenArena = createChickenArena({ root, companionScene:scene, x: ringX, y: Y, z: ringZ, scale: ringScale, mark(ring) {
+    sign(ring, 'THE ROOST', 0, 4.95, 2.62, Math.PI, 3.9);
   } });
   if (low) {
     // Phones: no extra real-time light. A PointLight here would join every lit material's shader
@@ -324,9 +324,10 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   const danceFloor = toWorld(deck.dance[0], Y, deck.dance[1]);
   const roost = toWorld(ringX, Y, ringZ - 3.6 * ringScale);
   function interact(pos) {
-    if (Math.abs(pos.y - Y) > 1.25) return null;
+    const companion=chickenArena.interactCompanion(pos);
+    if (Math.abs(pos.y - Y) > 1.25) return companion;
     const roostDistance = Math.hypot(pos.x - roost.x, pos.z - roost.z);
-    if (roostDistance < 2.9) return { d: roostDistance, label: 'Watch a chicken exhibition', act: chickenArena.open };
+    if (roostDistance < 2.9) return { d: roostDistance, label: new URLSearchParams(location.search).get('roostpreview')!=='0'?'The Roost · Exhibitions & Chicken Run':'Watch a chicken exhibition', act: chickenArena.open };
     const barDistance = Math.hypot(pos.x - bar.x, pos.z - bar.z);
     if (barDistance < 2.7) return {
       d: barDistance, label: 'Toast with the bartender',
@@ -350,10 +351,10 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
         }
       },
     };
-    return null;
+    return companion;
   }
 
-  function update(dt, camera, active) {
+  function update(dt, camera, active, walker = null) {
     elapsed += dt;
     cheer = Math.max(0, cheer - dt);
     const distance = Math.hypot(camera.x - site.x, camera.z - site.z);
@@ -362,6 +363,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       if (audio.volume === 0 && !audio.paused) audio.pause();
       if (audio.volume > 0 && audio.paused) playMusic();
     }
+    chickenArena.updateCompanion(dt, active ? walker : null);
     chickenArena.update(dt, Math.hypot(camera.x - roost.x, camera.z - roost.z), active);
     if (distance > 320) return;
     loadCharacters();
@@ -375,5 +377,5 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 5+(mind?.profile.sociability||.5)*2+(mind?.places.get('party-ship')?.value||0) : 2) + phase)) * (music ? .17 : .045);
     }
   }
-  return { root, site, berth, pirates, characters, interact, update, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
+  return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace,openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

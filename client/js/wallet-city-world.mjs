@@ -63,6 +63,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     sink:new THREE.MeshBasicMaterial({color:0x08091b}),
     fissure:new THREE.MeshBasicMaterial({color:0xa18af3,toneMapped:false}),
     ghost:new THREE.MeshBasicMaterial({color:0x9bd5ff,transparent:true,opacity:.23,depthWrite:false,toneMapped:false}),
+    ghostMemorial:new THREE.MeshBasicMaterial({color:0xffbd66,transparent:true,opacity:.76,depthWrite:false,toneMapped:false}),
     ghostWire:new THREE.MeshBasicMaterial({color:0xc3edff,transparent:true,opacity:.52,depthWrite:false,wireframe:true,toneMapped:false}),
     crown:new THREE.MeshBasicMaterial({color:0xffffff,toneMapped:false}),
     machineCase:new THREE.MeshStandardMaterial({color:0x424957,metalness:.62,roughness:.46,emissive:0x141218}),
@@ -113,7 +114,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     graph=cityGraph(report,{anchors,isFree,focus,exchangeHub:xrpPortalHub(city)});
     const sites=graph.sites,routes=graph.routes;
     trailSteps=routes.reduce((n,r)=>Number.isInteger(r.trailStep)?Math.max(n,r.trailStep+1):n,0);trailStart=lastT;
-    for(const s of sites){siteById.set(s.id,s);if((s.role!=='wallet'&&s.role!=='issuer')||(s.soldOut&&!s.burnTier))continue;const c={x:s.x,z:s.z,r:s.size*.75,h:s.h};city.colliders.push(c);colliderAdds.push(c);}
+    for(const s of sites){siteById.set(s.id,s);if((s.role!=='wallet'&&s.role!=='issuer')||s.sinkhole)continue;const c={x:s.x,z:s.z,r:s.size*.75,h:s.h};city.colliders.push(c);colliderAdds.push(c);}
     const buildings=sites.filter(s=>s.role!=='service'&&s.role!=='pool'),portals=sites.filter(s=>s.role==='service'),pools=sites.filter(s=>s.role==='pool');
     const n=Math.max(1,buildings.length),nr=Math.max(1,routes.length);
     const body=new THREE.InstancedMesh(geos.box,mats.body,n),crown=new THREE.InstancedMesh(geos.crown,mats.crown,n);
@@ -160,11 +161,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       halo.setMatrixAt(haloCount,m4);halo.setColorAt(haloCount++,col.setHex(level?0xffc66d:0xff6631));
     }
     halo.count=haloCount;
-    const cemetery=buildings.filter(s=>s.soldOut),ghostSites=cemetery.filter(s=>s.ghostHeight>0);
+    const cemetery=buildings.filter(s=>s.sinkhole),ghostSites=buildings.filter(s=>s.ghostHeight>0&&s.burnTier<2),memorials=buildings.filter(s=>s.ghostHeight>0&&s.burnTier>=2);
     const sink=new THREE.InstancedMesh(geos.sink,mats.sink,Math.max(1,cemetery.length));
     const rim=new THREE.InstancedMesh(geos.halo,mats.fissure,Math.max(1,cemetery.length));
     const ghosts=new THREE.InstancedMesh(geos.box,mats.ghost,Math.max(1,ghostSites.length));
     const ghostWire=new THREE.InstancedMesh(geos.box,mats.ghostWire,Math.max(1,ghostSites.length));
+    const ghostMemorials=new THREE.InstancedMesh(geos.box,mats.ghostMemorial,Math.max(1,memorials.length));
+    ghostMemorials.name='Gold burn memorial towers';ghostMemorials.count=memorials.length;
     sink.name='Verified wallet sell-out sinkholes';ghosts.name='Today-price ghost towers';
     sink.count=rim.count=cemetery.length;ghosts.count=ghostWire.count=ghostSites.length;
     cemetery.forEach((s,i)=>{
@@ -175,14 +178,17 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       m4.compose(v.set(s.x,s.burnTier?s.h+1:.45,s.z),q.identity(),sc.set(s.size*.75,s.ghostHeight,s.size*.75));
       ghosts.setMatrixAt(i,m4);ghostWire.setMatrixAt(i,m4);
     });
+    memorials.forEach((s,i)=>{
+      m4.compose(v.set(s.x,s.h+1,s.z),q.identity(),sc.set(s.size*.75,s.ghostHeight,s.size*.75));ghostMemorials.setMatrixAt(i,m4);
+    });
     const sharedSites=sites.filter(s=>s.shared),shared=new THREE.InstancedMesh(geos.shared,mats.shared,Math.max(1,sharedSites.length));
     const seg=new THREE.InstancedMesh(geos.seg,mats.seg,(nr+routes.filter(r=>r.kind==='activation').length)*SEG),arrow=new THREE.InstancedMesh(geos.arrow,mats.arrow,nr*2),glow=new THREE.InstancedMesh(geos.glow,mats.glow,nr);
     const pick=new THREE.InstancedMesh(geos.pick,mats.glow,nr*SEG);pick.visible=false;   // fat, never drawn: easy taps on thin routes
     body.name='wallet-buildings';seg.name='wallet-routes';
     buildings.forEach((s,i)=>{
-      m4.compose(v.set(s.x,0,s.z),q.identity(),sc.set(s.soldOut&&!s.burnTier?0:s.size,s.h,s.soldOut&&!s.burnTier?0:s.size));body.setMatrixAt(i,m4);
-      body.setColorAt(i,col.setHex((s.soldOut?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(.85));
-      m4.compose(v.set(s.x,s.h-.2,s.z),q.identity(),sc.setScalar(s.soldOut&&!s.burnTier?0:1).multiply(v2.set(s.size*1.08,1,s.size*1.08)));crown.setMatrixAt(i,m4);
+      m4.compose(v.set(s.x,0,s.z),q.identity(),sc.set(s.sinkhole?0:s.size,s.h,s.sinkhole?0:s.size));body.setMatrixAt(i,m4);
+      body.setColorAt(i,col.setHex((s.burnTier>=2?0xd49a59:s.sinkhole?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(.85));
+      m4.compose(v.set(s.x,s.h-.2,s.z),q.identity(),sc.setScalar(s.sinkhole?0:1).multiply(v2.set(s.size*1.08,1,s.size*1.08)));crown.setMatrixAt(i,m4);
       crown.setColorAt(i,col.setHex(s.rankRole?ECO_COLORS[s.rankRole]:s.shared?SHARED:s.soldOut?0x9ea5be:s.role==='pool'?0x2af1cf:(ROLE[s.role]||ROLE.wallet)));
     });
     sharedSites.forEach((s,i)=>{m4.compose(v.set(s.x,s.h+1.8,s.z),q.identity(),sc.set(.8,1.1,.8));shared.setMatrixAt(i,m4);shared.setColorAt(i,col.setHex(SHARED));});
@@ -201,13 +207,13 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
       const a=siteById.get(r.fromSite),b=siteById.get(r.toSite);
       return arc(r.kind==='lpHolding'?{...a,h:a.h+3}:a,b,i);
     });
-    meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,sink,rim,ghosts,ghostWire,shared,rankMarks,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
+    meshes={body,crown,portalRing,portalGlass,portalHit,machineCase,machineMetal,machineCore,machinePick,ember,halo,sink,rim,ghosts,ghostWire,ghostMemorials,shared,rankMarks,seg,arrow,glow,pick,link:new THREE.LineSegments(new THREE.BufferGeometry(),mats.link)};
     meshes.link.name='Same-wallet holding links (not transactions)';
     meshes.link.frustumCulled=false;
-    for(const m of [body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,sink,rim,ghosts,ghostWire,shared,rankMarks,seg,arrow,glow,pick]){m.frustumCulled=false;}
+    for(const m of [body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,sink,rim,ghosts,ghostWire,ghostMemorials,shared,rankMarks,seg,arrow,glow,pick]){m.frustumCulled=false;}
     seg.renderOrder=0;glow.renderOrder=1;
     paintRoutes();
-    group.add(body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,sink,rim,ghosts,ghostWire,shared,rankMarks,seg,arrow,glow,pick,meshes.link);
+    group.add(body,crown,portalRing,portalGlass,portalHit,...machines,ember,halo,sink,rim,ghosts,ghostWire,ghostMemorials,shared,rankMarks,seg,arrow,glow,pick,meshes.link);
     return graph;
   }
   function routeColor(r){
@@ -259,7 +265,7 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     const {body,link}=meshes,key=selection&&!selection.startsWith('route:')?selection:null,pts=[];
     graph.sites.filter(s=>s.role!=='service'&&s.role!=='pool').forEach((s,i)=>{
       const on=spotlight?spotlight.has(s.key):!trace||trace.wallets.has(s.key);
-      col.setHex((s.soldOut?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(s.key===key?1.35:on?.85:.3);body.setColorAt(i,col);
+      col.setHex((s.burnTier>=2?0xd49a59:s.sinkhole?0x56576b:s.role==='pool'?0x38dfcf:ROLE[s.role]||ROLE.wallet)).multiplyScalar(s.key===key?1.35:on?.85:.3);body.setColorAt(i,col);
     });
     if(body.instanceColor)body.instanceColor.needsUpdate=true;
     const {portalRing,portalGlass}=meshes;
@@ -302,11 +308,11 @@ export function createWalletWorld(city,{onSelect=()=>{},debug=false}={}){
     const rect=R.domElement.getBoundingClientRect();
     ndc.set((clientX-rect.left)/rect.width*2-1,-(clientY-rect.top)/rect.height*2+1);ray.setFromCamera(ndc,C);
     group.updateMatrixWorld(true);
-    const [b]=ray.intersectObjects([meshes.body,meshes.portalHit,meshes.machinePick,meshes.sink,meshes.ghosts],false),r=ray.intersectObject(meshes.pick,false)[0];
+    const [b]=ray.intersectObjects([meshes.body,meshes.portalHit,meshes.machinePick,meshes.sink,meshes.ghosts,meshes.ghostMemorials],false),r=ray.intersectObject(meshes.pick,false)[0];
     if(b&&(!r||b.distance<=r.distance+1)){
       const site=graph.sites.filter(s=>b.object===meshes.portalHit?s.role==='service':
-        b.object===meshes.machinePick?s.role==='pool':b.object===meshes.sink?s.soldOut:b.object===meshes.ghosts?s.soldOut&&s.ghostHeight>0:s.role!=='service'&&s.role!=='pool')[b.instanceId];
-      return {type:'wallet',key:site.key,site};
+        b.object===meshes.machinePick?s.role==='pool':b.object===meshes.sink?s.sinkhole:b.object===meshes.ghosts?s.ghostHeight>0&&s.burnTier<2:b.object===meshes.ghostMemorials?s.ghostHeight>0&&s.burnTier>=2:s.role!=='service'&&s.role!=='pool')[b.instanceId];
+      if(site)return {type:'wallet',key:site.key,site};
     }
     if(r){const route=graph.routes[Math.floor(r.instanceId/SEG)];return route?{type:'route',route}:null;}
     return null;

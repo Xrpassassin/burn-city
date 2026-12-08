@@ -3,6 +3,10 @@ const http = require('http'), fs = require('fs'), path = require('path'), { WebS
 const Retain = require('./retain'), Fish = require('./fish'), LB = require('./leaderboard'), Ranked = require('./ranked'), { items } = require('./shop');
 const Nft = require('./nft'), Social = require('./social'), C = require('./config'), Pay = require('./payments'), { Room } = require('./game'), S = require('./store'), City = require('./city'), Eco = require('./eco');
 
+const requestAudit = require('./request-audit').createRequestAudit({
+  dataDir: C.DATA_DIR,
+  enabled: process.env.FLY_APP_NAME === 'burn-city-game' && process.env.REQUEST_AUDIT !== '0',
+});
 const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
 const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet');
 const { inspectEstateTokenLines } = require('./estate-token-lines');
@@ -49,6 +53,7 @@ setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
 const RoostFeed = require('./roost-feed');
+const roostFlock=require('./chicken-arena-checkout-http').createRoostFlockHttp({config:C,pay:Pay});
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
 const Launchpad = require('./launchpad');   // Launchpad district lots live from xrpl.fun's crucible list (/launchpad.js, /api/launchpad; LAUNCHPAD_LIVE=0 kill switch)
 // NPC history uses its own SQLite database and cannot touch payment or estate state.
@@ -66,6 +71,9 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
   setInterval(()=>{try{chat.sweep();}catch(e){console.error('[npc-chat] cleanup failed',e.message);}},10*60000).unref();
   return chat;
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
+// Space: Galaxy on Fire economy + KOTOR saga (/api/space/gof, server-authoritative, in-game credits only; SPACE_GOF=0 closes it) and space presence (ws ?mode=space, SPACE_MMO=0).
+const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json')})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
+const SpaceMmo = require('./space-mmo');
 // PYRETHEUM Penthouse (/api/tower/penthouse*): holder-only VIP lounge; Firekeepers / 589 Protocol checked on-ledger (server/penthouse.mjs). PENTHOUSE=0 closes it.
 const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({holdings:Nft.holdings,ledger:Nft.mainLedger,charFor:Nft.charFor,file:path.join(C.DATA_DIR,'penthouse.json')})).catch(e=>{console.error('[penthouse] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
@@ -107,6 +115,9 @@ function limited(ip) { const n = Date.now(), h = hits.get(ip) || []; const r = h
 // Security headers for every static page/asset (JSON API responses use SEC above). No page of ours is iframed
 // (the only iframes are external YouTube / Aegis embeds inside our pages), so framing is denied outright.
 const StaticZ = require('./static-compress');   // brotli/gzip for static files (STATIC_COMPRESS=0 off)
+const { publicModes, handlePublicModeGate } = require('./public-mode-gates');
+const modeAvailability = publicModes();
+
 const STATIC_SEC = { 'strict-transport-security': 'max-age=31536000; includeSubDomains', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" };
 const CLIENT_DIR = path.join(__dirname, '..', 'client');
@@ -142,7 +153,9 @@ function serveStatic(req, res, url) {   // static site files: served before the 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 204, {});
   const url = new URL(req.url, 'http://x'), ip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
+  requestAudit.observeHttp(req, res, url.pathname);
   if (url.pathname.startsWith('/aegis/') && (req.method === 'GET' || req.method === 'HEAD') && AegisClips.handle(req, res, url)) return;   // AEGIS preview clips (AEGIS_CLIPS=1 only; otherwise reports disabled)
+  if (handlePublicModeGate({ req, res, url, json, headers: STATIC_SEC, modes: modeAvailability })) return;
   if (serveStatic(req, res, url)) return;
   if (gate('http:' + ip, 300, 60e3)) return json(res, 429, { error: 'slow_down' });
   try {
@@ -189,6 +202,7 @@ const server = http.createServer(async (req, res) => {
       if (await homefrontGuests.handle(req, res, url, { json, gate, ip, body })) return;
     }
     if (url.pathname === '/api/homefront' || url.pathname === '/api/homefront/action' || url.pathname === '/api/homefront/visit' || url.pathname === '/api/homefront/world' || url.pathname.startsWith('/api/homefront/world/')) { if (await Homefront.handle(req, res, url, { json, gate, ip, body, who, store: homefrontOverworld.store })) return; }
+    if (url.pathname.startsWith('/api/roost-flock') && await roostFlock.handle(req,res,url,{json,gate,ip,body,who})) return;
     if ((url.pathname === '/api/roost-feed' || url.pathname.startsWith('/api/roost-feed/')) && await RoostFeed.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/ember-bar' || url.pathname.startsWith('/api/ember-bar/')) && await EmberBar.handle(req, res, url, { json, gate, ip, body, who })) return;
     if ((url.pathname === '/api/jetpack' || url.pathname.startsWith('/api/jetpack/')) && await Jetpack.handle(req, res, url, { json, gate, ip, body, who })) return;   // jetpacks + real-XRP invoices (server/jetpack.js), off unless JETPACK_PAYMENTS=1
@@ -213,6 +227,7 @@ const server = http.createServer(async (req, res) => {
     if (TokenLogos.handle(req, res, url, { json })) return;   // /api/logos (index, atlases, 128 px per token): cacheable images, before the per-IP limiter like /nftimg
     // PYRETHEUM (BURN Tower interior) private floor: server-side gate. Allowlist comes only from the MIDNIGHTBLUFF_WALLETS env/Fly secret
     // (comma-separated r-addresses) and is never sent to the browser. Empty/unset = locked for everyone.
+    if (url.pathname.startsWith('/api/space/gof')) { const g = await spaceGofRuntime; if (!g) return json(res, 503, { ok: false, error: 'space_gof_unavailable' }); if (await g.handle(req, res, url, { json, body, who, ip })) return; }
     if (url.pathname.startsWith('/api/tower/penthouse')) { if (limited(ip)) return json(res, 429, { allowed: false, error: 'slow_down' });
       const ph = await penthouseRuntime; if (!ph) return json(res, 503, { allowed: false, error: 'penthouse_unavailable' }); if (await ph.handle(req, res, url, { json, body, who })) return; }
     if (url.pathname === '/api/tower/residence') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
@@ -624,7 +639,7 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
   ws.on('error', () => { try { ws.terminate(); } catch {} });   // oversized/garbled frames must never crash the process
   const wip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
-  if (!okOrigin(req.headers.origin) || gate('wsc:' + wip, 30, 60e3) || (wsPerIp.get(wip) || 0) >= 12) return ws.close(1008, 'rejected');
+  if (!okOrigin(req.headers.origin) || gate('wsc:' + wip, 30, 60e3) || (wsPerIp.get(wip) || 0) >= 12) { requestAudit.socketRejected(req); return ws.close(1008, 'rejected'); }
   wsPerIp.set(wip, (wsPerIp.get(wip) || 0) + 1); ws.on('close', () => { const n = (wsPerIp.get(wip) || 1) - 1; n > 0 ? wsPerIp.set(wip, n) : wsPerIp.delete(wip); });
   if (new URL(req.url || '/', 'http://x').searchParams.get('mode') === 'estates') { const u = new URL(req.url, 'http://x'), acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;   // body choice (?pm=) + verified NFT look ride Estates presence (server/player-look.js)
     return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
@@ -632,6 +647,7 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
+  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};
@@ -817,7 +833,7 @@ AegisClips.start({ online: () => City.count() });
 Cams.start();   // YouTube live-cam refresh: no-op unless YT_API_KEY / Youtube_API is set   // no-op unless AEGIS_CLIPS=1
 server.listen(C.PORT, () => console.log(`burn-city-game :${C.PORT} free=true shop=on dryRun=${C.DRY_RUN} net=${C.NETWORK}`));
 // Homefront saves are cached in memory and written on a short timer; write them out before Fly stops the machine (SIGINT on deploy) or on SIGTERM.
-for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } process.exit(0); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { try { Homefront.flush(); } catch (e) { console.error('[homefront] flush on', sig, 'failed', e?.message); } requestAudit.close(); process.exit(0); });
 Launchpad.start();
 Eco.start();
 AmmLock.start(Eco);

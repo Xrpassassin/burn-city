@@ -1,0 +1,36 @@
+name: BURN City room cleanup and read-cache bounds
+on:
+  pull_request:
+    paths:
+      - 'server/server.js'
+      - 'server/ithren.js'
+      - 'server/space-mmo.js'
+      - 'server/read-cache.js'
+      - 'server/nft.js'
+      - 'server/wallet-city*.js'
+      - 'server/market-hologram.js'
+      - 'server/xrplmeta.js'
+      - 'server/xrplto.js'
+      - 'test/room-cleanup*'
+      - 'test/read-cache.test.cjs'
+      - 'test/nft-read-bounds.test.cjs'
+      - '.github/workflows/server-memory-regressions.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Empty-room lifecycle and live reconnect on localhost
+        run: node --test test/room-cleanup.test.cjs test/room-cleanup-ws.cjs
+      - name: Bounded reads, market charts, and Wallet City regressions
+        run: |
+          node --test test/read-cache.test.cjs test/nft-read-bounds.test.cjs test/market-hologram.test.cjs
+          npm run test:wallet-city

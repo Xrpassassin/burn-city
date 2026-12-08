@@ -4,6 +4,7 @@ const {isValidClassicAddress:address}=require('xrpl');
 const {MARKET_ASSETS,enabled}=require('./wallet-city-refresh');
 const {approvedExtras,priorityKeys}=require('./wallet-city-roster');
 const {readHolders,getIndex}=require('./wallet-city-top');
+const {readCache}=require('./read-cache');
 const XrplTo=require('./xrplto');
 const {scanEcoMoves,ecoQuote}=require('./wallet-city-eco-moves');
 const LIMIT=50, HOUR=3600000, TTL=HOUR, STALE=24*HOUR;
@@ -22,7 +23,7 @@ function readTraders(d,asset){
 function createEcoRanks({env=process.env,holders,request=XrplTo.request,moves=scanEcoMoves,now=Date.now}={}){
  const extras=approvedExtras(env,MARKET_ASSETS), pinned={...MARKET_ASSETS,...extras};
  const names=priorityKeys(extras).filter(m=>Object.hasOwn(pinned,m));
- const allowed=new Set(names),cache=new Map(),pending=new Map(),attempts=new Map(),flowPending=new Map(),flowCache=new Map();
+ const allowed=new Set(names),cache=new Map(),pending=new Map(),attempts=new Map(),flowPending=new Map(),flowCache=readCache(12,768*1024);
  let lastFlow=-Infinity;
  const fmt=(entry)=>[200,{...entry.value,fetched_at:new Date(entry.at).toISOString(),stale:now()-entry.at>=TTL}];
  return async function rank(q){
@@ -43,7 +44,7 @@ function createEcoRanks({env=process.env,holders,request=XrplTo.request,moves=sc
    if(flowPending.size>=2||at-lastFlow<1500)return [429,{error:'eco_flow_busy'}];
    lastFlow=at;
    const work=Promise.resolve().then(()=>moves(wallet,market,[issuer,currency],{quote:ecoQuote(market,pinned)})).then(value=>{
-    flowCache.delete(key);flowCache.set(key,{at:now(),value});if(flowCache.size>12)flowCache.delete(flowCache.keys().next().value);
+    flowCache.set(key,{at:now(),value});
     return [200,value];
    },()=>[503,{error:'eco_flow_unavailable'}]).finally(()=>flowPending.delete(key));
    flowPending.set(key,work);return work;

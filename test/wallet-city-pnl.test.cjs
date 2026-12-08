@@ -107,3 +107,24 @@ test('historical verified exit gets a separate current XRP quote at the pinned l
  assert.equal(data.tokens[0].exit.xrp,'4.99999');
  assert.equal(data.tokens[0].exit.ledger,1001);
 });
+
+test('newest-first ledger pages keep oldest-first FIFO despite repeated boundary records',async()=>{
+ const txs=[row(1,A,0,100,{x:-20000010}),row(2,A,100,130,{type:'Payment',from:B}),row(3,A,130,60,{x:20999990}),row(4,A,60,0,{x:17999990})];
+ const hash='F'.repeat(64),index=1020,asked=[];
+ const query=async(method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:hash,close_time:820000020}};
+  if(method==='account_lines')return {account:W,validated:true,ledger_hash:hash,ledger_index:index,lines:[]};
+  if(method==='account_tx'){
+   asked.push(p.marker?.page??null);
+   return {account:W,validated:true,ledger_index_min:300,ledger_index_max:index,
+    ...(p.marker?{transactions:[txs[2],txs[1],txs[0]]}:{transactions:[txs[3],txs[2]],marker:{page:2}})};
+  }
+  throw Error('no quote');
+ };
+ const p=await buildWalletPnl(W,{query});
+ assert.deepEqual(asked,[null,2]);
+ assert.equal(p.transactions,4);
+ assert.equal(p.complete_history,false);
+ assert.equal(p.tokens[0].realized_xrp,'9.999975');
+ assert.equal(p.tokens[0].exit.hash,txs[3].hash);
+});

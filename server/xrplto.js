@@ -10,6 +10,8 @@
 // Optional XRPLTO_API_KEY (Fly secret): sends `X-Api-Key` and raises the default budget. The key is never logged or returned.
 'use strict';
 const fs = require('fs'), path = require('path');
+const {readBody}=require('./read-cache');
+const MAX_QUEUE=24;
 
 const key = () => String(process.env.XRPLTO_API_KEY || '').trim();
 const keyed = () => key().length > 0;
@@ -57,7 +59,7 @@ function pump() {
       const rem = r.headers && r.headers.get ? r.headers.get('x-ratelimit-daily-remaining') : null;
       if (rem != null && rem !== '' && Number.isFinite(+rem)) { S.remoteRemaining = +rem; S.remoteAt = Date.now(); }
       if (r.status === 429) { S.r429++;
-        let body = ''; try { body = await r.text(); } catch {}
+        let body = ''; try { body = r.body ? (await readBody(r,8192)).toString('utf8') : await r.text(); } catch {}
         const ra = r.headers && r.headers.get ? +r.headers.get('retry-after') : NaN;
         const daily = /daily/i.test(body) || S.remoteRemaining === 0;
         S.cooldownUntil = Math.max(S.cooldownUntil, daily ? Date.now() + DAILY_PAUSE : Date.now() + (Number.isFinite(ra) && ra > 0 ? ra * 1000 : 60e3));
@@ -72,7 +74,7 @@ let seq = 0;
 // request(url, { prio: 'eco'|'memes'|'nft', headers, timeout }) -> Response (any status except 429). Throws .code budget|cooldown|busy|http_429.
 function request(url, { prio = 'nft', headers: h = {}, timeout = 20e3, redirect, maxQueue = Infinity } = {}) {
   if (!(prio in PRIO)) prio = 'nft';
-  const why = deny(prio) || (queue.length >= maxQueue ? 'busy' : null); if (why) { S.denied[prio]++; save(); return Promise.reject(err(why)); }
+  const why = deny(prio) || (queue.length >= Math.min(maxQueue, MAX_QUEUE) ? 'busy' : null); if (why) { S.denied[prio]++; save(); return Promise.reject(err(why)); }
   return new Promise((resolve, reject) => { queue.push({ url, prio, p: PRIO[prio], n: seq++, headers: h, timeout, redirect, resolve, reject }); pump(); });
 }
 // small persisted "last ran at" marks so scheduled xrpl.to passes survive restarts (Fly redeploys several times a day)

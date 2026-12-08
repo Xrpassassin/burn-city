@@ -2,6 +2,7 @@
 // Read-only ledger (account_nfts). Collections are matched on exact issuer + taxon (verified, see COLS).
 // Metadata/images come from IPFS via public gateways, are resized once with sharp and cached on the volume.
 const fs = require('fs'), path = require('path'), C = require('./config'), S = require('./store');
+const {readCache,readJobs,readBody}=require('./read-cache');
 const XrplTo = require('./xrplto');   // shared xrpl.to queue + daily budget (nft = lowest priority); X-Api-Key when XRPLTO_API_KEY is set
 let sharp = null; try { sharp = require('sharp'); sharp.cache(false); sharp.concurrency(1); } catch { }
 const {COLS}=require('./nft-collections');
@@ -14,7 +15,7 @@ async function marketplaceMeta(id) {
   try {
     const r = await XrplTo.request(MARKET_API + encodeURIComponent(id), { prio: 'nft', timeout: 4500, maxQueue: 2, headers: { accept: 'application/json' } });   // lowest priority in the shared xrpl.to budget; denied -> null (on-ledger metadata only)
     if (!r.ok) return null;
-    const text = await r.text(); if (text.length > 300e3) return null;
+    const text = (await readBody(r,300e3)).toString('utf8');
     const x = JSON.parse(text);
     if (String(x.NFTokenID || x._id || '').toUpperCase() !== id) return null;
     const meta = x.meta && typeof x.meta === 'object' ? x.meta : {};
@@ -39,27 +40,48 @@ async function marketplaceMeta(id) {
 }
 const ACCT = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/, NID = /^[0-9A-F]{64}$/;
 let sel = S.load('nft_sel.json', {});              // acct -> NFTokenID (selected character)
-const owned = new Map();                           // acct -> { t, list:[{id,key}] }
-const metaMem = new Map(), inflight = new Map();
+const owned = readCache(256, 2*1024*1024);           // acct -> { t, list:[{id,key}] }
+const metaMem = readCache(256, 4*1024*1024), loadMeta = readJobs(3), loadHoldings = readJobs(4);
+const loadMine = readJobs(4);
+const diskMeta=(id)=>{
+ const f=path.join(DIR,id+'.json'); let fd;
+ try {
+   fd=fs.openSync(f,'r');
+   const stat=fs.fstatSync(fd);if(!stat.isFile()||stat.size>160*1024)return null;
+   // Fixed-size read so a concurrently expanded file cannot break the cap.
+   const data=Buffer.alloc(stat.size);
+   if(fs.readSync(fd,data)!==data.length)return null;
+   const m=JSON.parse(data.toString('utf8'));
+   if(m.schema===META_SCHEMA&&m.id===id){metaMem.set(id,m);return m;}
+ } catch {} finally { if(fd!==undefined)fs.closeSync(fd); }
+ return null;
+};
 const TTL = 5 * 60e3;
 
 function ipfs(u) { u = String(u || '').trim(); if (u.startsWith('ipfs://')) return u.slice(7).replace(/^ipfs\//, ''); const m = u.match(/\/ipfs\/(.+)$/); return m ? m[1] : null; }
 async function get(u, type) {
   const p = ipfs(u), urls = p ? GW.map(g => g + p.split('/').map(s => encodeURIComponent(decodeURIComponent(s))).join('/')) : (/^https:\/\//.test(u) ? [u] : []);
-  for (const x of urls) { try { const r = await fetch(x, { signal: AbortSignal.timeout(15000) }); if (!r.ok) continue;
-    if (type === 'json') { const t = await r.text(); if (t.length > 200e3) continue; return JSON.parse(t); }
-    const b = Buffer.from(await r.arrayBuffer()); if (b.length > 25e6) continue; return b; } catch { } }
+  for (const x of urls) { try { const r = await fetch(x, { signal: AbortSignal.timeout(15000) }); if (!r.ok) {void r.body?.cancel().catch(()=>{});continue;}
+    if (type === 'json') return JSON.parse((await readBody(r,200e3)).toString('utf8'));
+    return await readBody(r,25e6); } catch { } }
   return null;
 }
 async function scan(acct, ledger) {                 // every collection NFT the account holds right now
-  const list = []; let marker;
+  const list = [], seen=new Set(); let marker;
   const cl = await ledger();
   for (let i = 0; i < 20; i++) { const r = (await cl.request({ command: 'account_nfts', account: acct, limit: 400, marker })).result;
-    for (const n of r.account_nfts) { const c = COLS[n.Issuer + ':' + n.NFTokenTaxon]; if (c) list.push({ id: n.NFTokenID.toUpperCase(), key: c.key, uri: n.URI || '', serial: n.nft_serial }); }
-    if (!(marker = r.marker)) break; }
-  owned.set(acct, { t: Date.now(), list }); return list;
+    if(!Array.isArray(r.account_nfts)||r.account_nfts.length>400)throw Error('nft_page');
+    for (const n of r.account_nfts) { const c = COLS[n.Issuer + ':' + n.NFTokenTaxon],id=String(n.NFTokenID||'').toUpperCase(); if (c&&NID.test(id)) list.push({ id, key:c.key, uri:String(n.URI||'').slice(0,512), serial:n.nft_serial }); }
+    marker=r.marker;
+    if(marker==null){owned.set(acct,{t:Date.now(),list});return list;}
+    const key=JSON.stringify(marker);
+    if(!key||key.length>1024||seen.has(key))break;seen.add(key);
+  }
+  // A truncated inventory isn't proof the wallet no longer owns its selection.
+  throw Error('nft_incomplete_inventory');
 }
-async function holdings(acct, ledger, fresh) { const o = owned.get(acct); if (!fresh && o && Date.now() - o.t < TTL) return o.list; return scan(acct, ledger); }
+async function holdings(acct, ledger, fresh) { const o = owned.get(acct); if (!fresh && o && Date.now() - o.t < TTL) return o.list; return loadHoldings(acct,()=>scan(acct, ledger)); }
+
 
 const hex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 function region(px, x0, y0, x1, y1) {   // mean colour of a block of the 32x32 thumbnail
@@ -71,11 +93,9 @@ function accent(px, y0, y1) {            // most saturated bright pixel in the c
     if (sc > best) { best = sc; c = [R, G, B]; } } return hex(c);
 }
 async function meta(n) {                            // bounded full metadata + optional XRPL.to media enrichment, cached per NFTokenID
-  if (metaMem.has(n.id)) return metaMem.get(n.id);
-  const f = path.join(DIR, n.id + '.json');
-  try { const m = JSON.parse(fs.readFileSync(f, 'utf8')); if (m.schema === META_SCHEMA) { metaMem.set(n.id, m); return m; } } catch { }
-  if (inflight.has(n.id)) return inflight.get(n.id);
-  const job = (async () => {
+  const known=metaMem.get(n.id)||diskMeta(n.id);if(known)return known;
+  const f=path.join(DIR,n.id+'.json');
+  return loadMeta(n.id,async()=>{
     const uri = Buffer.from(n.uri, 'hex').toString('utf8');
     const [j0, market] = await Promise.all([
       /\.(png|jpe?g|gif|webp)$/i.test(uri) ? Promise.resolve({ image: uri }) : get(uri, 'json'),
@@ -111,21 +131,25 @@ async function meta(n) {                            // bounded full metadata + o
       m.img = '/nftimg/' + n.id + '.webp';
     } catch (e) { console.error('nft img', n.id.slice(-8), e.message); } }
     fs.writeFileSync(f, JSON.stringify(m)); metaMem.set(n.id, m); return m;
-  })().finally(() => inflight.delete(n.id));
-  inflight.set(n.id, job); return job;
+  });
 }
 const pub = m => m && ({
   id: m.id, key: m.key, col: m.col, name: m.name, num: m.num, img: m.img, pal: m.pal, traits: m.traits,
   description: m.description, externalUrl: m.externalUrl, artwork: m.artwork,
   animation: m.animation, video: m.video, audio: m.audio, model3d: m.model3d, mediaFiles: m.mediaFiles
 });
-async function mine(acct, ledger) {                 // sign-in / picker: fresh ownership check + metadata
+function mine(acct,ledger){return loadMine(acct,()=>mineFresh(acct,ledger));}
+async function mineFresh(acct, ledger) {            // sign-in / picker: fresh ownership check + metadata
   const list = await holdings(acct, ledger, true);
   if (sel[acct] && !list.some(n => n.id === sel[acct])) { delete sel[acct]; S.save('nft_sel.json', sel); }
-  const todo = list.filter(n => !metaMem.has(n.id) && !fs.existsSync(path.join(DIR, n.id + '.json')));
-  if (todo.length) { const run = (async () => { for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(n => meta(n).catch(() => null))); })();
-    await Promise.race([run, new Promise(r => setTimeout(r, 8000))]); }
-  const out = []; for (const n of list) out.push(metaMem.has(n.id) || fs.existsSync(path.join(DIR, n.id + '.json')) ? pub(await meta(n)) : { id: n.id, key: n.key, pending: true });
+  const todo = list.filter(n => !metaMem.has(n.id) && !fs.existsSync(path.join(DIR,n.id+'.json'))).slice(0,3);
+  if(todo.length){
+   let timer;
+   try{await Promise.race([Promise.allSettled(todo.map(meta)),new Promise(r=>{timer=setTimeout(r,8000);})]);}
+   finally{clearTimeout(timer);}
+  }
+  const out=list.map(n=>pub(metaMem.get(n.id)||diskMeta(n.id))||{id:n.id,key:n.key,pending:true});
+
   return { nfts: out.filter(Boolean), pending: out.some(n => n && n.pending), selected: sel[acct] || null, collections: Object.entries(COLS).map(([k, c]) => ({ issuer: k.split(':')[0], taxon: +k.split(':')[1], name: c.name })) };
 }
 async function select(acct, id, ledger) {
@@ -139,7 +163,7 @@ async function select(acct, id, ledger) {
 function charFor(acct) {
   if (!acct || !sel[acct]) return null; const o = owned.get(acct);
   if (!o || Date.now() - o.t > 3 * TTL || !o.list.some(n => n.id === sel[acct])) return null;
-  const m = metaMem.get(sel[acct]); return m ? {
+  const m = metaMem.get(sel[acct])||diskMeta(sel[acct]); return m ? {
     id: m.id, key: m.key, col: m.col, name: m.name, num: m.num, img: m.img, pal: m.pal,
     traits: m.traits, t: m.traits.filter(a => !/background/i.test(a[0])).map(a => a[1]).slice(0, 64),
     artwork: m.artwork, animation: m.animation, video: m.video, audio: m.audio, model3d: m.model3d   // mediaFiles stays on the picker (pub) only: presence broadcasts go to every city client
@@ -153,14 +177,23 @@ function publicChar(id) {
   for (const [acct, s] of Object.entries(sel)) if (s === id) { const n = charFor(acct); if (n) return n; }
   return null;
 }
-let ledgerFn = null, mainnet = null;   // own read-only mainnet client (NFTs live on mainnet even when payments run on testnet)
+let ledgerFn = null, mainnet = null, connecting = null, rechecking = false;   // own read-only mainnet client (NFTs live on mainnet even when payments run on testnet)
 const xrpl = require('xrpl');
-async function mainLedger() { if (mainnet && mainnet.isConnected()) return mainnet; mainnet = new xrpl.Client(process.env.NFT_WSS || 'wss://xrplcluster.com'); await mainnet.connect(); return mainnet; }
+async function mainLedger() {
+ if(mainnet?.isConnected())return mainnet;
+ if(!connecting){
+  const client=new xrpl.Client(process.env.NFT_WSS||'wss://xrplcluster.com');
+  connecting=client.connect().then(()=>mainnet=client).finally(()=>connecting=null);
+ }
+ return connecting;
+}
 async function recheck() {                          // periodic: re-verify every selected character, drop transferred ones
-  if (!ledgerFn) return;
-  for (const acct of Object.keys(sel)) { try { const l = await scan(acct, ledgerFn);
+  if (!ledgerFn||rechecking) return;
+  rechecking=true;try {
+  for (const acct of Object.keys(sel)) { try { const l = await holdings(acct, ledgerFn, true);
       if (!l.some(n => n.id === sel[acct])) { delete sel[acct]; S.save('nft_sel.json', sel); }
       else { const n = l.find(x => x.id === sel[acct]); await meta(n); } } catch { } await new Promise(r => setTimeout(r, 500)); }
+  } finally { rechecking=false; }
 }
 function start() { ledgerFn = mainLedger; setTimeout(recheck, 5e3).unref?.(); setInterval(recheck, 10 * 60e3).unref(); }
 function image(req, res, p) {                       // GET /nftimg/<ID>.webp|jpg (public, immutable)

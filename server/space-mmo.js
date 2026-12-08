@@ -14,25 +14,44 @@ const LIM = { 'bst': 80, sys: 14000 };
 const MSG_PER_SEC = 12;
 
 const shards = new Map();   // zone -> [{ id, players: Set }]
-let nextId = 1, timer = null;
+const EMPTY_GRACE_MS = 45_000;
+let nextId = 1, nextShardId = 1, timer = null;
 const clamp = (v, lo, hi, d = 0) => { const n = +v; return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const cleanName = s => String(s || '').replace(/[^\w \-'.]/g, '').trim().slice(0, NAME_MAX);
 
 function shardFor(zone) {
+  expireEmptyShards();
   let list = shards.get(zone); if (!list) shards.set(zone, list = []);
   let s = list.find(x => x.players.size < CAP);
-  if (!s) { s = { id: list.length + 1, players: new Set() }; list.push(s); }
+  if (!s) { s = { id: nextShardId++, players: new Set(), emptySince: null }; list.push(s); }
   return s;
 }
 function setZone(p, zone) {
   if (p.zone === zone) return;
-  if (p.shard) { p.shard.players.delete(p); }
+  if (p.shard) {
+    p.shard.players.delete(p);
+    if (!p.shard.players.size) p.shard.emptySince = Date.now();
+  }
   p.zone = zone; p.shard = zone ? shardFor(zone) : null;
-  if (p.shard) p.shard.players.add(p);
+  if (p.shard) {
+    p.shard.emptySince = null; p.shard.players.add(p);
+    if (!timer) { timer = setInterval(tick, 1000 / SNAP_HZ); timer.unref(); }
+  }
 }
 function send(p, o) { const ws = p.ws; if (!ws || ws.readyState !== 1 || ws.bufferedAmount > 64e3) return; try { ws.send(JSON.stringify(o)); } catch (_) {} }
 
+function expireEmptyShards(now = Date.now()) {
+  for (const [zone, list] of shards) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const { players, emptySince } = list[i];
+      if (!players.size && emptySince !== null && now - emptySince >= EMPTY_GRACE_MS) list.splice(i, 1);
+    }
+    if (!list.length) shards.delete(zone);
+  }
+}
 function tick() {
+  expireEmptyShards();
+  if (!shards.size && timer) { clearInterval(timer); timer = null; }
   for (const list of shards.values()) for (const s of list) {
     if (!s.players.size) continue;
     const all = [...s.players].filter(p => p.ws && p.ws.readyState === 1 && p.seen);
@@ -47,12 +66,12 @@ function tick() {
 
 function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
   if (process.env.SPACE_MMO === '0') { try { ws.close(4003, 'space_mmo_off'); } catch (_) {} return null; }
-  if (!timer) { timer = setInterval(tick, 1000 / SNAP_HZ); timer.unref?.(); }
   const p = { id: nextId++, ws, zone: null, shard: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lv: 0, a: 0, ship: 'cb1', name: '', tag: '', seen: 0, msgs: [], tagAt: 0 };
   const refreshTag = () => { try { Promise.resolve(tagOf(ident)).then(t => { p.tag = String(t || '').slice(0, 32); }).catch(() => {}); } catch (_) {} p.tagAt = Date.now(); };
   refreshTag();
   send(p, { t: 'space', e: 'hello', id: p.id, cap: CAP });
   ws.on('message', raw => {
+    if (p.ws !== ws) return;
     const t = Date.now(); p.msgs = p.msgs.filter(x => t - x < 1000); if (p.msgs.length >= MSG_PER_SEC) return; p.msgs.push(t);
     let m; try { m = JSON.parse(String(raw)); } catch (_) { return; }
     if (!m || typeof m !== 'object' || m.t !== 'st') return;
@@ -69,4 +88,4 @@ function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
   return p;
 }
 function stats() { const out = {}; for (const [z, list] of shards) out[z] = list.map(s => s.players.size); return out; }
-module.exports = { attach, stats, CAP, SNAP_HZ, _tick: tick };
+module.exports = { attach, stats, CAP, SNAP_HZ, EMPTY_GRACE_MS, _tick: tick };

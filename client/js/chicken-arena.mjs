@@ -779,7 +779,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       if(ui.dialog.open)ui.dialog.close();
       if(!openChickenRun({asset:loaded,avatar:city.avatar,bird:dressedBird(),xp:trainingXP,
         canvas:city.R.domElement,stage:fromTrack?stage:window.__cityProps?.chickenWaterfront,
-        fromTrack,onExit:fromTrack?undefined:open})&&!fromTrack)open();
+        fromTrack,onExit:fromTrack?undefined:open,onUpgrades:openFlock})&&!fromTrack)open();
     }catch(error){
       console.warn('Chicken Run preview',error);
       if(!fromTrack){open();ui.call.textContent='Chicken Run couldn’t start. Try reopening the Roost.';}
@@ -810,6 +810,11 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   }
   function initUi(){
     if (!ui) { ui = scorecard(start,() => lineup(true), feed, () => !!loaded, (finish,outfit)=>{if(!running){selectedFinish=finish;selectedOutfit=outfit;lineup();}}, preview, sound, companion, xp=>{trainingXP=xp;lineup();}, openRace,(owned,xp)=>{ownedBird=owned;trainingXP=xp;lineup();},()=>openYard(false)); trainingXP=ui.training?.xp(); lineup(); }
+  }
+  function openFlock(){
+    open();
+    const flock=ui.dialog.querySelector('[data-roost-flock]');
+    if(flock&&!flock.hidden){flock.open=true;flock.querySelector('summary')?.focus();flock.scrollIntoView({block:'nearest'});}
   }
   function open() {
     initUi();

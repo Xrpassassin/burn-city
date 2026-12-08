@@ -64,3 +64,15 @@
   background: repeating-linear-gradient(145deg, transparent 0 8px,#825d3b 9px 10px),linear-gradient(#4a3526,#2a2019);
 }
 .roost-run-lane[data-terrain=climbing] .roost-run-crate {bottom:40px;height:7px;background:#e4b371}
+
+.chicken-arena-card .roost-skill-upgrade { margin:10px 0; min-width:0; border:1px solid #99734f; border-radius:8px; }
+.chicken-arena-card .roost-skill-upgrade legend { color:#ffd29f; }
+.chicken-arena-card .roost-skill-row { display:grid; grid-template-columns:minmax(61px, .75fr) minmax(92px, 1.5fr) minmax(70px,.75fr); align-items:center; gap:7px; min-height:54px; font-size:.78rem; }
+.chicken-arena-card .roost-skill-row input { width:100%; min-height:32px; display:block; margin:0; accent-color:#ffbd72; }
+.chicken-arena-card .roost-skill-row output { color:#ffc88d; text-align:right; }
+.chicken-arena-card .roost-skill-ticks { display:flex; justify-content:space-between; color:#cfaf8d; font-size:.63rem; padding:0 7px; }
+.chicken-arena-card .roost-skill-total { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-top:8px; }
+.chicken-arena-card .roost-skill-total output { font-weight:800; color:#ffd59c; }
+.chicken-arena-card [data-skill-progress] { flex-wrap:wrap; }
+.chicken-arena-card [data-skill-order-summary] { flex-basis:100%; color:#ffd59c; }
+.chicken-arena-card [data-skill-upgrade][hidden], .chicken-arena-card [data-skill-progress][hidden] { display:none; }

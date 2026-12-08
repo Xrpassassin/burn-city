@@ -2,7 +2,7 @@
 const path=require('node:path');
 const {createChickenCheckout}=require('./chicken-arena-checkout');
 const {openOwnership}=require('./chicken-arena-ownership');
-const {SKILLS,ASSET,DEST,KYC3_LEVEL_PRICE}=require('./chicken-arena-skill-orders');
+const {SKILLS,ASSET,DEST,KYC3_LEVEL_PRICE,normalizeSkillLevels,priceForSkills}=require('./chicken-arena-skill-orders');
 const ACTIONS=new Map([['/api/roost-flock','status'],['/api/roost-flock/quote','quote'],['/api/roost-flock/check','check'],['/api/roost-flock/wardrobe','wardrobe'],['/api/roost-flock/train/quote','skillQuote'],['/api/roost-flock/train/check','skillCheck']]);
 const TRUSTED=new Set(['wss://xrplcluster.com','wss://s1.ripple.com','wss://s2.ripple.com']);
 function createRoostFlockHttp({config,pay,env=process.env}){
@@ -27,6 +27,7 @@ function createRoostFlockHttp({config,pay,env=process.env}){
        return {...out,order:skills.ordersFor(acct).find(o=>o.id===out.id)};
      }},ledger:pay.ledger,sdk:pay.sdk,salesEnabled:skillsEnabled,pending,otherOrders:store.ordersFor,
      product:{currency:ASSET.currency,issuer:ASSET.issuer,recipient:DEST,orderId:/^RS[A-F0-9]{24}$/,ticker:'KYC3',grains:true,
+       amountFor:(sku,data)=>priceForSkills(validSkillPrice(),normalizeSkillLevels(sku,data.levels)),
        catalog:()=>Object.fromEntries(SKILLS.map(s=>[s,{amount:validSkillPrice()}]))}});
    service={sale,prime};
   }

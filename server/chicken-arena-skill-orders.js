@@ -18,6 +18,21 @@ const hex=s=>Buffer.from(s).toString('hex').toUpperCase();
 function priceOf(raw){
  try{return typeof raw==='string'&&/^[1-9]\d{0,14}$/.test(raw)&&token(value(raw))===raw?raw:null;}catch{return null;}
 }
+function normalizeSkillLevels(sku, raw){
+ if(SKILL_SET.has(sku))return raw===undefined?{[sku]:1}:null;
+ if(sku!=='bundle'||!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ const entries=Object.entries(raw);
+ if(!entries.length||entries.length>SKILLS.length||entries.some(([k,n])=>!SKILL_SET.has(k)||!Number.isInteger(n)||n<1||n>3))return null;
+ return Object.fromEntries(SKILLS.filter(k=>Object.hasOwn(raw,k)).map(k=>[k,raw[k]]));
+}
+function priceForSkills(unit,levels){
+ if(!priceOf(unit)||!levels)return null;
+ return priceOf(String(BigInt(unit)*BigInt(Object.values(levels).reduce((a,b)=>a+b,0))));
+}
+function storedLevels(row){
+ if(SKILL_SET.has(row.skill))return {[row.skill]:1};
+ try{return normalizeSkillLevels(row.skill,JSON.parse(row.levels_json));}catch{return null;}
+}
 function makeSkillOrders({db,lookupValidatedTx,claim,price}){
  db.exec(`
  CREATE TABLE IF NOT EXISTS roost_skills(
@@ -28,12 +43,12 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
   tag INTEGER PRIMARY KEY AUTOINCREMENT CHECK(tag BETWEEN 1 AND 4294967295), id TEXT NOT NULL UNIQUE,
   bird TEXT NOT NULL REFERENCES roost_birds(id), owner TEXT NOT NULL, skill TEXT NOT NULL, price TEXT NOT NULL,
   seq INTEGER NOT NULL, first_ledger INTEGER NOT NULL, last_ledger INTEGER NOT NULL, receipt TEXT UNIQUE,
-  display_until INTEGER NOT NULL DEFAULT 0, expired_at INTEGER, payload_uuid TEXT, payload_link TEXT, signed_hash TEXT
+  display_until INTEGER NOT NULL DEFAULT 0, expired_at INTEGER, payload_uuid TEXT, payload_link TEXT, signed_hash TEXT, levels_json TEXT
  );
 
  `);
  const columns=new Set(db.prepare('PRAGMA table_info(roost_skill_orders)').all().map(c=>c.name));
- for(const [k,type] of [['display_until','INTEGER NOT NULL DEFAULT 0'],['expired_at','INTEGER'],['payload_uuid','TEXT'],['payload_link','TEXT'],['signed_hash','TEXT']])
+ for(const [k,type] of [['display_until','INTEGER NOT NULL DEFAULT 0'],['expired_at','INTEGER'],['payload_uuid','TEXT'],['payload_link','TEXT'],['signed_hash','TEXT'],['levels_json','TEXT']])
    if(!columns.has(k))db.exec('ALTER TABLE roost_skill_orders ADD COLUMN '+k+' '+type);
  db.exec(`DROP INDEX IF EXISTS roost_one_unsettled_skill_order;
    CREATE UNIQUE INDEX IF NOT EXISTS roost_skill_active_owner ON roost_skill_orders(owner) WHERE receipt IS NULL AND expired_at IS NULL;
@@ -53,19 +68,21 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
      Memos:[{Memo:{MemoType:hex(MEMO),MemoData:hex(r.id)}}]};
  }
  const start=fn=>{db.exec('BEGIN IMMEDIATE');try{const out=fn();db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}};
- function quote(owner,bird,skill,{sequence,validatedLedger,now=Date.now()}={}){
-   const amount=priceOf(price?.());
+ function quote(owner,bird,skill,{sequence,validatedLedger,levels,now=Date.now()}={}){
+   const bundle=normalizeSkillLevels(skill,levels);
+   if(!bundle)return {status:'invalid'};
+   const amount=priceForSkills(price?.(),bundle);
    if(!amount)return {status:'price_not_set'};
-   if(!SKILL_SET.has(skill)||!uint(sequence)||!uint(validatedLedger)||!uint(validatedLedger+ROOST_LEDGER_WINDOW)||
+   if(!uint(sequence)||!uint(validatedLedger)||!uint(validatedLedger+ROOST_LEDGER_WINDOW)||
      owner===DEST||owner===ASSET.issuer)return {status:'invalid'};
    return start(()=>{
      if(ownerFor.get(bird)?.owner!==owner)return {status:'not_found'};
      const active=db.prepare('SELECT * FROM roost_skill_orders WHERE owner=? AND receipt IS NULL AND expired_at IS NULL').get(owner);
      if(active)return {status:'pending',id:active.id,transaction:validatedLedger<active.last_ledger&&now<active.display_until?tx(active):null};
-     if((points.get(bird,skill)?.xp??0)>=24)return {status:'maxed'};
+     if(Object.entries(bundle).some(([key,n])=>(points.get(bird,key)?.xp??0)+n*8>24))return {status:'maxed'};
      const id='RS'+randomBytes(12).toString('hex').toUpperCase();
-     db.prepare('INSERT INTO roost_skill_orders(id,bird,owner,skill,price,seq,first_ledger,last_ledger,display_until) VALUES(?,?,?,?,?,?,?,?,?)')
-       .run(id,bird,owner,skill,amount,sequence,validatedLedger+1,validatedLedger+ROOST_LEDGER_WINDOW,now+ROOST_SIGN_MINUTES*60000);
+     db.prepare('INSERT INTO roost_skill_orders(id,bird,owner,skill,price,seq,first_ledger,last_ledger,display_until,levels_json) VALUES(?,?,?,?,?,?,?,?,?,?)')
+       .run(id,bird,owner,skill,amount,sequence,validatedLedger+1,validatedLedger+ROOST_LEDGER_WINDOW,now+ROOST_SIGN_MINUTES*60000,skill==='bundle'?JSON.stringify(bundle):null);
      return {status:'quoted',id,transaction:tx(select.get(id,owner))};
    });
  }
@@ -74,7 +91,9 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
    if(!ORDER.test(id)||!HASH.test(hash))return {status:'invalid'};
    const row=select.get(id,owner);
    if(!row||ownerFor.get(row.bird)?.owner!==owner)return {status:'not_found'};
-   if(row.receipt)return row.receipt===hash?{status:'paid',xp:xpFor(row.bird)}:{status:'already_paid'};
+   const bundle=storedLevels(row);
+   if(!bundle)return {status:'invalid_receipt'};
+   if(row.receipt)return row.receipt===hash?{status:'paid',xp:xpFor(row.bird),levels:bundle}:{status:'already_paid'};
    let r;try{r=await lookupValidatedTx(hash);}catch{return {status:'pending'};}
    if(r?.validated!==true)return {status:'pending'};
    const t=r.tx_json??r.tx??r, m=r.meta,expected=tx(row), ledger=Number(r.ledger_index??t.ledger_index);
@@ -91,14 +110,16 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
    return start(()=>{
      const x=select.get(id,owner);
      if(!x||x.expired_at!==null||ownerFor.get(x.bird)?.owner!==owner)return {status:'not_found'};
-     if(x.receipt)return x.receipt===hash?{status:'paid',xp:xpFor(x.bird)}:{status:'already_paid'};
+     if(x.receipt)return x.receipt===hash?{status:'paid',xp:xpFor(x.bird),levels:bundle}:{status:'already_paid'};
+     if(Object.entries(bundle).some(([key,n])=>(points.get(x.bird,key)?.xp??0)+n*8>24))return {status:'invalid_receipt'};
      if(!claim(hash,'roost-skill',id).ok)return {status:'receipt_used'};
-     db.prepare('INSERT INTO roost_skills(bird,skill,xp) VALUES(?,?,8) ON CONFLICT(bird,skill) DO UPDATE SET xp=MIN(24,xp+8)').run(x.bird,x.skill);
+     const add=db.prepare('INSERT INTO roost_skills(bird,skill,xp) VALUES(?,?,?) ON CONFLICT(bird,skill) DO UPDATE SET xp=xp+excluded.xp');
+     for(const [key,n] of Object.entries(bundle))add.run(x.bird,key,n*8);
      db.prepare('UPDATE roost_skill_orders SET receipt=? WHERE id=? AND receipt IS NULL').run(hash,id);
-     return {status:'paid',xp:xpFor(x.bird)};
+     return {status:'paid',xp:xpFor(x.bird),levels:bundle};
    });
  }
- function summary(r){return {id:r.id,bird:r.bird,sku:r.skill,price:r.price,firstLedger:r.first_ledger,lastLedger:r.last_ledger,
+ function summary(r){return {id:r.id,bird:r.bird,sku:r.skill,levels:storedLevels(r),price:r.price,firstLedger:r.first_ledger,lastLedger:r.last_ledger,
     displayUntil:r.display_until,signed:!!r.signed_hash,paid:!!r.receipt,expired:r.expired_at!==null};}
  function ordersFor(owner){return db.prepare('SELECT * FROM roost_skill_orders WHERE owner=? ORDER BY tag DESC').all(owner).map(summary);}
  function signRequestFor(owner,id,head,now=Date.now()){
@@ -126,7 +147,7 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
  async function resolve(owner,id,request,now=Date.now()){
   const r=select.get(id,owner);
   if(!r)return {status:'not_found'};
-  if(r.receipt)return {status:'paid',xp:xpFor(r.bird)};
+  if(r.receipt)return {status:'paid',xp:xpFor(r.bird),levels:storedLevels(r)};
   if(r.expired_at!==null)return {status:'expired'};
   const history=await terminalHistory(request,{...r,buyer:r.owner,account_sequence:r.seq},{destination:DEST,currency:ASSET.currency,memo:MEMO,maxWindow:ROOST_LEDGER_WINDOW});
   if(history.status==='reconcile'){
@@ -136,7 +157,7 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
   if(history.status!=='expired')return history;
   return start(()=>{
    const cur=select.get(id,owner);
-   if(cur.receipt)return {status:'paid',xp:xpFor(cur.bird)};
+   if(cur.receipt)return {status:'paid',xp:xpFor(cur.bird),levels:storedLevels(cur)};
    if(cur.signed_hash!==r.signed_hash)return {status:'pending'};
    db.prepare('UPDATE roost_skill_orders SET expired_at=? WHERE id=? AND expired_at IS NULL').run(now,id);
    return {status:'expired'};
@@ -146,4 +167,4 @@ function makeSkillOrders({db,lookupValidatedTx,claim,price}){
   signingLink:(owner,id)=>select.get(id,owner)?.payload_link??null,
   signingStatus:(owner,id)=>{const r=select.get(id,owner);return r?{uuid:r.payload_uuid,hash:r.signed_hash}:null;}};
 }
-module.exports={makeSkillOrders,priceOf,DEST,ASSET,MEMO,SKILLS,KYC3_LEVEL_PRICE};
+module.exports={makeSkillOrders,priceOf,DEST,ASSET,MEMO,SKILLS,KYC3_LEVEL_PRICE,normalizeSkillLevels,priceForSkills};

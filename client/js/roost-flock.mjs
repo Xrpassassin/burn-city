@@ -1,3 +1,4 @@
+import { MAX_FOLLOWERS } from './roost-city-flock-core.mjs';
 const API='/api/roost-flock';
 const ORD=/^RC[0-9A-F]{24}$/;
 const SKILL_ORDER=/^RS[0-9A-F]{24}$/;
@@ -15,6 +16,11 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
  host.innerHTML=`<summary>My flock · Own and race</summary>
  <p data-flock-note role="status"></p>
  <label>Race and train <select data-flock-select><option value="">Practice chicken · free</option></select></label>
+ <label data-flock-follow-row hidden>City followers <select data-flock-follow>
+   <option value="off">Stay at the Roost</option>
+   <option value="one">Walk selected chicken</option>
+   <option value="flock">Walk the flock</option>
+ </select><small>Other players nearby can see your followers. Use Toss feed on foot. No tokens or stats change.</small></label>
  <div class="actions" data-flock-buy hidden>
    <button type="button" data-buy="starter">Starter · 1 BLACK</button>
    <button type="button" data-buy="deluxe">Deluxe · 5 BLACK</button>
@@ -40,6 +46,7 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
    <button type="button" data-flock-save>Save name</button>
  </div>`;
  const q=sel=>host.querySelector(sel),msg=q('[data-flock-note]'),selector=q('[data-flock-select]');
+ const follow=q('[data-flock-follow]'),followRow=q('[data-flock-follow-row]');
  const buy=q('[data-flock-buy]'),progress=q('[data-flock-progress]'),link=q('[data-flock-link]');
  const rename=q('[data-flock-rename]'),name=q('[data-flock-name]'),save=q('[data-flock-save]');
  const skillArea=q('[data-skill-upgrade]'),skillBuy=q('[data-skill-buy]'),skillTotal=q('[data-skill-total]'),skillMax=q('[data-skill-max]');
@@ -76,6 +83,15 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   current=birds.find(b=>b.id===selector.value)??null;
   rename.hidden=!current;name.value=current?.name||'';
   onSelect(current);
+  followRow.hidden=!birds.length;
+  follow.options[1].disabled=!current;
+  follow.options[2].disabled=birds.length<2;
+  follow.options[2].textContent='Walk the flock · up to '+MAX_FOLLOWERS;
+  try{
+    const mode=localStorage.getItem('bc.roost.follow.'+account);
+    follow.value=['one','flock'].includes(mode)?mode:'off';
+    if(follow.selectedOptions[0]?.disabled)follow.value='off';
+  }catch{follow.value='off';}
   skillArea.hidden=!current||skills.enabled!==true||!!skillOrder||!!order;
   const xp=getXp(),next=current?.id??null;
   unitPrice=Number.isSafeInteger(Number(skills.price))&&Number(skills.price)>0&&Number(skills.price)<=Math.floor(Number.MAX_SAFE_INTEGER/12)?Number(skills.price):0;
@@ -167,6 +183,13 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   }catch{if(n===stamp&&token===session())msg.textContent='Wallet service unavailable. Nothing new was verified; do not pay again.';}
   finally{busy=false;paintTotal();}
  }
+ follow.addEventListener('change',()=>{
+   if(!account || follow.selectedOptions[0]?.disabled)return;
+   if(current)putPick(account,current.id);
+   try{localStorage.setItem('bc.roost.follow.'+account,follow.value);}catch{}
+   msg.textContent=follow.value==='off'?'Your owned chickens will stay at the Roost.':
+    'Your followers will join you on foot. Other players nearby can see them.';
+ });
  selector.addEventListener('change',()=>{if(account)putPick(account,selector.value||'practice');publish();});
  for(const b of buy.querySelectorAll('button'))b.addEventListener('click',()=>void act('quote',{sku:b.dataset.buy}));
  q('[data-flock-check]').addEventListener('click',()=>{if(order)void act('check',{id:order.id});});

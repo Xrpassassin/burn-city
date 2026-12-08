@@ -3,6 +3,7 @@
 // Chat: signed-in (XAMAN) accounts only, stored in the social SQLite (channel 'CITY'), same clean()/profanity mask,
 // same rate limit as social chat (8 / 30 s), bans + admin hide honoured (admin hide/ban go through /admin/social/*).
 const { MOONWALK } = require('../client/js/emote-core.mjs');
+const {applyFlockRequest, startFlockFeed, publicFlock} = require('./city-roost-flock');
 const PlayerLook = require('./player-look');   // shared body allow-list ('m' reaper default)
 const Fish = require('./fish'), Pay = require('./payments'), { db, clean } = require('./social'), Nft = require('./nft'), Scam = require('./scam'), Hate = require('./hate'), Flair = require('./flair'), Eco = require('./eco');
 Flair.init({ rpc: Eco.rpc, pools: () => (Eco.data() || {}).pools || [] });
@@ -29,7 +30,7 @@ const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.m
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const bcast = o => { const s = JSON.stringify(o); for (const c of clients.values()) send(c.ws, s); };
 
-function attach(ws, url, pass, ip) {
+function attach(ws, url, pass, ip, followersFor) {
   if (clients.size >= MAX || [...clients.values()].filter(c => c.ip === ip).length >= 6) { send(ws, { t: 'e', e: 'city_full' }); return ws.close(); }
   const id = seq++; let acct = null, name, og = false;
   if (pass && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pass.acct)) {
@@ -50,7 +51,8 @@ function attach(ws, url, pass, ip) {
       if(m.em===MOONWALK.id&&c.md==='w'&&!c.b&&!c.j&&c.acct&&Pay.hasItem(c.acct,MOONWALK.item)){
         if(!c.emHeld)c.emUntil=n+MOONWALK.duration*1000;
         c.emHeld=true;
-      }else{c.emHeld=false;c.emUntil=0} c.seen = true; dirty = true; }
+      }else{c.emHeld=false;c.emUntil=0} c.rfGround=m.rfg===1; applyFlockRequest(c,m.rf,n,followersFor); c.seen = true; dirty = true; }
+    else if (m.t === 'rf') { if (startFlockFeed(c,n)) dirty=true; }
     else if (m.t === 'fs') {   // fishing pose others can see: 0 off | 1 waiting | 2 bite | 3 reeling, bobber spot, rod look
       if (rate('fs:' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; dirty = true; }
     else if (m.t === 'fc') {   // a catch: signed-in players show the server-landed fish; guests a generic one
@@ -83,9 +85,10 @@ setInterval(() => {
   for(const c of clients.values())if(c.emUntil&&c.emUntil<=Date.now()){c.emUntil=0;dirty=true}
   if (!dirty) return; dirty = false;
   const p = [...clients.values()].filter(c => c.seen).map(c => [c.id, c.name, c.guest ? 1 : 0, c.x, c.y, c.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM]);
-  const emotes = {};
+  const emotes = {}, flocks = {};
   for(const c of clients.values())if(c.emUntil>Date.now())emotes[c.id]=MOONWALK.id;
-  bcast({ t: 's', n: clients.size, p, emotes });
+  for (const c of clients.values()) { const flock=publicFlock(c,Date.now()); if (flock) flocks[c.id]=flock; }
+  bcast({ t: 's', n: clients.size, p, emotes, flocks });
 }, 333).unref();
 setInterval(() => { for (const c of clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; dirty = true; }); if (v !== c.fl) { c.fl = v; dirty = true; } } }, 120e3).unref();   // holder flair re-check (cache 10 min)
 setInterval(() => { const m = {}; let any = false; for (const c of clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) bcast({ t: 'n', m }); }, 60e3).unref();   // drop transferred characters live

@@ -29,7 +29,7 @@ function createRoostFlockHttp({config,pay,env=process.env}){
      product:{currency:ASSET.currency,issuer:ASSET.issuer,recipient:DEST,orderId:/^RS[A-F0-9]{24}$/,ticker:'KYC3',grains:true,
        amountFor:(sku,data)=>priceForSkills(validSkillPrice(),normalizeSkillLevels(sku,data.levels)),
        catalog:()=>Object.fromEntries(SKILLS.map(s=>[s,{amount:validSkillPrice()}]))}});
-   service={sale,prime};
+   service={sale,prime,store};
   }
   return service;
  };
@@ -65,6 +65,6 @@ function createRoostFlockHttp({config,pay,env=process.env}){
   }catch{json(res,503,{error:'roost_checkout_unavailable'});}
   return true;
  }
- return {handle};
+ return {handle, followersFor: (acct,request) => mainnet() && acct ? get().store.followersFor(acct,request) : []};
 }
 module.exports={createRoostFlockHttp};

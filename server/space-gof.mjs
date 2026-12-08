@@ -3,7 +3,7 @@
 // client/space/gof-core.mjs + saga-core.mjs (daily caps, cooldowns, rep gates). In-game credits only: nothing here
 // touches XRP, payments or wagers. SPACE_GOF=0 closes it (503). Saves: DATA_DIR/space-gof.json (player keys hashed).
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as G from '../client/space/gof-core.mjs';
 import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
@@ -49,7 +49,9 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   function warSave(key, r) {
     store.warp[key] = { r, at: now() }; touch();
     const keys = Object.keys(store.warp);
-    if (keys.length > LIMITS.warPlayers) { keys.sort((a, b) => store.warp[a].at - store.warp[b].at); for (const k of keys.slice(0, keys.length - LIMITS.warPlayers)) delete store.warp[k]; }
+    // over the cap: drop throwaway records first (no war XP, no class unlock earned: e.g. one-off practice guests), oldest first
+    if (keys.length > LIMITS.warPlayers) { const keep = k => { const x = store.warp[k].r; return Object.keys(x?.xp || {}).length || (x?.rn | 0) >= 150 ? 1 : 0; };
+      keys.sort((a, b) => keep(a) - keep(b) || store.warp[a].at - store.warp[b].at); for (const k of keys.slice(0, keys.length - LIMITS.warPlayers)) delete store.warp[k]; }
   }
   const okPos = b => [b?.x, b?.y, b?.z].every(v => Number.isFinite(Number(v)) && Math.abs(Number(v)) < 2e4) ? { x: Number(b.x), y: Number(b.y), z: Number(b.z) } : null;
   // one war action by a faction member: XP + influence (daily-capped), influence pushed into `sectorId` (taken from `from` first)
@@ -97,6 +99,39 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         const at = WR.leaderAt(WAR(), L, t / 1000), p = okPos(body); if (!p) return { ok: false, reason: 'bad_pos' };
         if (at.system !== s.system || Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z) > WR.WAR.wingKm * 1000) return { ok: false, reason: 'too_far' };
         const rec = warRec(key); rec.wing = { id: L.id, until: t + WR.WAR.wingMs }; warSave(key, rec); return { ok: true, wing: rec.wing };
+      }
+      case 'war-battle-start': {   // Ground Conquest: your faction vs the sector's owner (or its top challenger when you hold it);
+        // practice:true = anyone, any joinable side, no territory/XP (renown only), own daily cap
+        if (process.env.SPACE_CONQUEST === '0') return { ok: false, reason: 'closed' };
+        const sec = WR.SECTOR[body.sector]; if (!sec || sec.home) return { ok: false, reason: 'bad_sector' };
+        const rec = WR.rollDay(warRec(key), t), id = randomBytes(6).toString('hex');
+        if (body.practice === true) {
+          const me = WR.POWERS[body.me]?.joinable ? body.me : 'league', foe = WR.POWERS[body.foe] && body.foe !== me ? body.foe : (WR.challenger(WAR(), sec.id) === me ? 'vorr' : WR.challenger(WAR(), sec.id) || 'vorr');
+          if (rec.pd >= WR.WAR.practiceDay) return { ok: false, reason: 'daily_cap' };
+          rec.bt = { id, s: sec.id, me, foe, at: t, p: 1 }; warSave(key, rec);
+          return { ok: true, battle: { token: id, sector: sec.id, name: sec.name, system: sec.system, me, foe, defend: false, bonus: 0, practice: true, renown: rec.rn } };
+        }
+        if (!WR.POWERS[s.faction]?.joinable) return { ok: false, reason: 'not_member' };
+        const w = WAR(), me = s.faction, foe = w.own[sec.id] === me ? WR.challenger(w, sec.id) : w.own[sec.id];
+        if (!foe) return { ok: false, reason: 'no_enemy' };
+        if (rec.bd >= WR.WAR.battleDay) return { ok: false, reason: 'daily_cap' };
+        const rk = WR.rankFor(rec.xp[me] || 0);
+        rec.bt = { id, s: sec.id, me, foe, at: t }; warSave(key, rec);
+        return { ok: true, battle: { token: id, sector: sec.id, name: sec.name, system: sec.system, me, foe, defend: w.own[sec.id] === me, bonus: rk.perks.tickets, renown: rec.rn } };
+      }
+      case 'war-battle-end': {   // one result per token, inside a plausible battle length; a war win shifts the sector; renown for both kinds
+        const rec = WR.rollDay(warRec(key), t), bt = rec.bt;
+        if (!bt || bt.id !== body.token) return { ok: false, reason: 'no_battle' };
+        const secs = (t - bt.at) / 1000; rec.bt = null;
+        if (secs < WR.WAR.battleMinS || secs > WR.WAR.battleMaxS || (!bt.p && bt.me !== s.faction)) { warSave(key, rec); return { ok: false, reason: secs < WR.WAR.battleMinS ? 'battle_short' : 'expired' }; }
+        const won = body.won === true, got = WR.renownFor(secs, { kills: body.kills, caps: body.caps, won });
+        const rn = Math.max(0, Math.min(got.rn, WR.RENOWN.day - rec.rd, WR.RENOWN.max - rec.rn)); rec.rn += rn; rec.rd += rn;
+        if (bt.p) { rec.pd++; warSave(key, rec); return { ok: true, result: { won, practice: true, sector: bt.s, renown: rn, total: rec.rn, kills: got.kills, caps: got.caps } }; }
+        rec.bd++; warSave(key, rec);
+        const res = warAct(key, bt.me, won ? 'battle' : 'battleLoss', won ? bt.s : null, bt.foe);
+        let flip = res?.flip || null;
+        if (!won) { const r = WR.push(WAR(), bt.s, bt.foe, 3, { why: 'ground', from: bt.me }, t / 1000); war = r.w; flip = r.flip; touch(); }
+        return { ok: true, result: { won, sector: bt.s, xp: res?.xp || 0, inf: res?.inf || 0, flip, own: war.own[bt.s], renown: rn, total: warRec(key).rn, kills: got.kills, caps: got.caps } };
       }
       default: return { ok: false, reason: 'bad_op' };
     }

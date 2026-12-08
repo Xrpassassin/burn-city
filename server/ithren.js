@@ -60,7 +60,6 @@ class Shard {
     this.id = id;
     this.players = new Map();
     this.nextId = 1;
-    this.born = Date.now();
   }
   live() { return [...this.players.values()].filter(p => p.ws && p.ws.readyState === 1); }
   get full() { return this.live().length >= CAP; }
@@ -145,13 +144,15 @@ const WORLD_LIM = 1100;
 
 function join(ws, opts = {}) {
   const resume = opts.resume && String(opts.resume);
+  expire(); // A delayed tick must not extend an expired reconnect window.
   const found = findByResume(resume);
   if (found) {
     const { shard, p } = found;
-    if (p.ws && p.ws !== ws && p.ws.readyState === 1) {
-      try { p.ws.close(4001, 'ithren_resumed_elsewhere'); } catch (_) { /* */ }
-    }
+    const prior = p.ws;
     p.ws = ws;
+    if (prior && prior !== ws && prior.readyState === 1) {
+      try { prior.close(4001, 'ithren_resumed_elsewhere'); } catch (_) { /* */ }
+    }
     p.resumeUntil = 0;
     p.seen = Date.now();
     if (opts.state) applyState(p, opts.state);
@@ -165,8 +166,8 @@ function join(ws, opts = {}) {
   return makePlayer(shard, ws, opts.state);
 }
 
-function leave(p) {
-  if (!p || !p.shard) return;
+function leave(p, ws = p?.ws) {
+  if (!p?.shard || !p.ws || p.ws !== ws) return;
   p.ws = null;
   p.resumeUntil = Date.now() + RESUME_MS;
 }
@@ -175,13 +176,13 @@ function expire() {
   const now = Date.now();
   for (const s of shards) {
     for (const [id, p] of s.players) {
-      if (p.ws && p.ws.readyState === 1) continue;
+      if (p.ws) continue; // close handler starts the grace period, even for a CLOSING socket
       if (!p.resumeUntil || now >= p.resumeUntil) s.players.delete(id);
     }
   }
   for (let i = shards.length - 1; i >= 0; i--) {
     const s = shards[i];
-    if (!s.players.size && Date.now() - s.born > 120e3) shards.splice(i, 1);
+    if (!s.players.size) shards.splice(i, 1);
   }
 }
 
@@ -207,8 +208,8 @@ function attach(ws, url) {
   }
   const p = join(ws, { resume: u.searchParams.get('resume') });
   if (!p) return null;
-  const onMsg = data => onMessage(p, data);
-  const onClose = () => leave(p);
+  const onMsg = data => { if (p.ws === ws) onMessage(p, data); };
+  const onClose = () => leave(p, ws);
   if (typeof ws.on === 'function') {
     ws.on('message', onMsg);
     ws.on('close', onClose);

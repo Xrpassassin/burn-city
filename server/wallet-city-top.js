@@ -3,6 +3,7 @@ const {isValidClassicAddress:address}=require('xrpl');
 const {enabled}=require('./wallet-city-refresh');
 const {fetchPoolHolders}=require('./wallet-city-lp');
 const {fetchLifecycle}=require('./wallet-city-lifecycle');
+const {readCache,readBody}=require('./read-cache');
 const XrplTo=require('./xrplto');
 
 const ORIGIN='https://api.xrpl.to/v1/';
@@ -44,14 +45,10 @@ function readHolders(data,asset){
 async function get(path,request){
  const r=await request(ORIGIN+path,{prio:'nft',maxQueue:3,timeout:8500,headers:{'user-agent':'burn-city/1',accept:'application/json'},redirect:'error'});
  if(!r.ok||!r.body)throw Error('top_provider');
- const stream=r.body.getReader(), chunks=[];let size=0;
- try{
-  for(;;){const {value,done}=await stream.read();if(done)break;size+=value.length;if(size>2*1024*1024)throw Error('top_size');chunks.push(Buffer.from(value));}
- }finally{await stream.cancel().catch(()=>{});}
- return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
+ return JSON.parse((await readBody(r,2*1024*1024)).toString('utf8'));
 }
 function createTop({env=process.env,request=(url,options)=>XrplTo.request(url,options),pool=fetchPoolHolders,lifecycle=fetchLifecycle,now=Date.now}={}){
- const cache=new Map(),pending=new Map();let catalog,listing,lastListTry=-Infinity;
+ const cache=readCache(100,2*1024*1024),pending=new Map();let catalog,listing,lastListTry=-Infinity;
  const iso=ms=>new Date(ms).toISOString();
  const result=(data,ttl)=>[200,{...data.value,fetched_at:iso(data.at),stale:now()-data.at>=ttl}];
  const findCatalog=async()=>{
@@ -84,7 +81,7 @@ function createTop({env=process.env,request=(url,options)=>XrplTo.request(url,op
    const value=view==='holders'?readHolders(await get('holders/list/'+encodeURIComponent(id)+'?offset=0&limit=50&sort=balance&order=desc',request),asset):
     view==='lifecycle'?await lifecycle(asset):await pool(null,[{market:asset.name,issuer:asset.issuer,currency:asset.currency}],{width:LIMIT,allowXrpPair:true});
    const data={at:now(),value:{...value,token:id,...(view==='holders'?{source:'xrpl.to'}:{})}};
-   cache.delete(key);cache.set(key,data);if(cache.size>100)cache.delete(cache.keys().next().value);
+   cache.set(key,data);
    return result(data,ttl);
   }).catch(()=>old&&now()-old.at<STALE?result(old,ttl):[503,{error:view==='holders'?'top_holders_unavailable':view==='lifecycle'?'top_lifecycle_unavailable':'top_pool_unavailable'}]).finally(()=>pending.delete(key));
   pending.set(key,work);return work;

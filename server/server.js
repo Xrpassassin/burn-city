@@ -85,7 +85,23 @@ const AmmLock = require('./amm-lock');   // verified AMM LP locks + black-hole s
 const VisitStats = require('./visit-stats').createVisitStats({ db: Pay.sdb, cityCount: () => City.count() });   // anonymous city visits + peak concurrency (/api/stats/visit, /api/stats/visitors)
 const rooms = { tron: [], zombie: [] }; let roomSeq = 1;
 const stats = { tickMs: [], bytesOut: 0, started: Date.now() };
-const resumeIdx = new Map();   // free-play zombie reconnect: resume key -> { p, room } (25s grace after a dropped socket)
+const ZOMBIE_RESUME_MS = 25_000;
+const resumeIdx = new Map();   // free-play zombie reconnect: resume key -> { p, room }
+const needsRankedFinalization = r =>
+  (r.tl?.ranked && r.tl.state === 'live') || (r.ranked && r.ranked.state !== 'lobby' && !r.ranked.settled);
+
+function releaseEmptyRoom(mode, room) {
+  if (room.players.size || needsRankedFinalization(room)) return;
+  const idx = rooms[mode].indexOf(room);
+  if (idx >= 0) {
+    rooms[mode].splice(idx, 1);
+    // The zombie map helpers cache the last-used layout at module scope.
+    if (mode === 'zombie') {
+      const maps = require('./cod');
+      if (maps.M === room.M) maps.bind(null);
+    }
+  }
+}
 function findRoom(mode, ranked, daily, mapId = null, arrivalSpawn = false, flight = null) {   // ranked = match id; flight = airport departure token (one room per flight)
   if (daily && mode === 'zombie') { const d = Retain.daily(); let r = rooms.zombie.find(x => x.daily?.day === d.day && !x.full); if (!r) { r = new Room(roomSeq++, 'zombie'); r.daily = d; r.mod = d.mod; r.rng = Retain.rng(d.seed); r.onLife = x => Retain.recordDaily({ ...x, day: d.day }); rooms.zombie.push(r); } return r; }
   if (ranked) { let r = rooms.zombie.find(x => x.ranked?.id === ranked); if (r && r.full) return null; if (!r) { r = new Room(roomSeq++, 'zombie');
@@ -661,7 +677,7 @@ wss.on('connection', (ws, req) => {
   if (rt && !recon && (!lob || !pass || !Ranked.live() || !Ranked.ticketOk(rt, pass.acct))) return ws.close(4003, 'ranked_ticket_invalid');
   const gm = lob ? (lob.game || 'zombie') : mode;
   const ip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
-  const rkq = url.searchParams.get('resume'), rs = rkq && gm === 'zombie' && !rt ? resumeIdx.get(rkq) : null, rsOk = rs && rooms.zombie.includes(rs.room) && rs.room.players.has(rs.p.id);
+  const rkq = url.searchParams.get('resume'), rs = rkq && gm === 'zombie' && !rt ? resumeIdx.get(rkq) : null, rsOk = rs && rooms.zombie.includes(rs.room) && rs.room.players.has(rs.p.id) && !rs.p.left && (!rs.p.away || Date.now() < rs.p.resumeUntil);
   let room;
   if (rsOk) room = rs.room;
   else if (rt) { room = gm === 'tron' ? tronRoom({ id: lob.id, ranked: true, cfg: lob.cfg, creatorAcct: lob.creator }) : findRoom('zombie', lob.id); if (!room) return ws.close(4005, 'match_already_started'); }
@@ -669,7 +685,7 @@ wss.on('connection', (ws, req) => {
   else if (gm === 'tron' && url.searchParams.get('room')) { room = rooms.tron.find(r => r.tl && !r.tl.ranked && r.tl.id === url.searchParams.get('room')); if (!room || room.full) return ws.close(4005, 'match_already_started_or_full'); }
   else room = findRoom(gm, null, url.searchParams.get('daily') === '1', url.searchParams.get('map') === 'refinery' ? 'refinery' : null, gm === 'zombie' && url.searchParams.get('arrival') === 'helicopter', url.searchParams.get('flight'));
   let p, id;
-  if (rsOk) { p = rs.p; id = p.id; const old = p.ws; p.ws = ws; p.away = 0; p.ip = ip; p.msgs = 0; p.win = Date.now(); clearTimeout(p.awayT); p.awayT = null; if (old && old !== ws) { try { old.terminate(); } catch {} } }   // resumed: same player, same points/guns/perks
+  if (rsOk) { p = rs.p; id = p.id; const old = p.ws; p.ws = ws; p.away = 0; p.resumeUntil = 0; p.ip = ip; p.msgs = 0; p.win = Date.now(); clearTimeout(p.awayT); p.awayT = null; if (old && old !== ws) { try { old.terminate(); } catch {} } }   // resumed: same player, same points/guns/perks
   else {
     p = { ws, ip, acct: pass?.acct, look, name: String(url.searchParams.get('name') || 'anon').replace(/[^\w .-]/g, '').slice(0, 16), msgs: 0, win: Date.now() };
     if (rt) { p.ticket = rt; p.paidAt = Ranked.tickets[rt].paidAt; }
@@ -679,6 +695,7 @@ wss.on('connection', (ws, req) => {
   ws.send(JSON.stringify(p.rk ? { ...room.init(id), rk: p.rk } : room.init(id)));
   if (!rsOk) room.events.push({ e: 'join', id, name: p.name, look, color: p.color, team: p.team ?? null }); else room.events.push({ e: 'back', id });
   ws.on('message', d => {
+    if (p.ws !== ws) return;
     const n = Date.now(); if (n - p.win > 1000) { p.win = n; p.msgs = 0; }
     if (++p.msgs > 40) return;                     // input flood guard (clients send ≤20/s)
     let m; try { m = JSON.parse(d); } catch { return; }
@@ -690,14 +707,29 @@ wss.on('connection', (ws, req) => {
     if (m && m.t === 'tp' && process.env.ZOMBIE_TEST_TP === '1' && !process.env.FLY_APP_NAME && room.mode === 'zombie') { p.x = +m.x || 0; p.z = +m.z || 0; p.lv = m.lv ? 1 : 0; { const Z = require('./cod'); Z.bind(room); Z.lift(p); } if (m.hp) p.hp = +m.hp; if (m.heli) { const Z = require('./cod'), Heli = require('./heli'); Z.bind(room); if (!room.heli) { if (room.quest) room.quest.st = 10; Heli.start(room, room.events); } if (Number.isFinite(+m.ht)) room.heli.t = +m.ht; } return; }   // local test runs only: teleport (+ helicopter finale shortcut)
     if (m && m.t === 'i') room.input(p, m); else if (m && m.t === 'ping') ws.send(JSON.stringify({ t: 'pong', c: m.c }));
   });
-  const drop = () => { if (p.rk) resumeIdx.delete(p.rk); if (room.tl?.ranked && room.tl.state === 'live' && p.acct) { room.tl.left = room.tl.left || {}; room.tl.left[p.acct] = room.t; } room.remove(id); if (room.tl && room.tl.creatorId === id) room.tl.creatorId = room.players.keys().next().value; if (!room.players.size && !(room.tl?.ranked && room.tl.state === 'live')) if (!room.players.size && !(room.tl?.ranked && room.tl.state === 'live') && !(room.ranked && room.ranked.state !== 'lobby' && !room.ranked.settled)) rooms[gm] = rooms[gm].filter(r => r !== room); };
+  const drop = () => {
+    if (p.ws !== ws || room.players.get(id) !== p) return;
+    clearTimeout(p.awayT); p.awayT = null; p.resumeUntil = 0;
+    if (p.rk) resumeIdx.delete(p.rk);
+    if (room.tl?.ranked && room.tl.state === 'live' && p.acct) { room.tl.left = room.tl.left || {}; room.tl.left[p.acct] = room.t; }
+    room.remove(id);
+    if (room.tl?.creatorId === id) room.tl.creatorId = room.players.keys().next().value;
+    releaseEmptyRoom(gm, room);
+  };
   ws.on('close', () => { if (p.ws !== ws) return;   // superseded by a resumed socket
-    if (p.rk && !p.left && room.players.has(id)) { p.away = 1; if (p.in) { p.in.fire = false; p.in.mx = 0; p.in.mz = 0; p.in.use = false; p.in.hold = false; } p.awayT = setTimeout(() => { if (p.away && p.ws === ws) drop(); }, 25e3); return; }
+    if (p.rk && !p.left && room.players.has(id)) { p.away = 1; p.resumeUntil = Date.now() + ZOMBIE_RESUME_MS; if (p.in) { p.in.fire = false; p.in.mx = 0; p.in.mz = 0; p.in.use = false; p.in.hold = false; } p.awayT = setTimeout(() => { if (p.away && p.ws === ws) drop(); }, ZOMBIE_RESUME_MS); p.awayT.unref(); return; }
     drop(); });
 });
 
 // idle empty lobbies/rooms (created but nobody stayed) expire after 2 min
-setInterval(() => { for (const gm of Object.keys(rooms)) rooms[gm] = rooms[gm].filter(r => r.players.size || Date.now() - (r.born || 0) < 120e3 || r.tl?.state === 'live' || (r.ranked && r.ranked.state !== 'lobby' && !r.ranked.settled)); }, 30e3).unref();
+setInterval(() => {
+  const now = Date.now();
+  for (const [mode, list] of Object.entries(rooms)) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (now - list[i].born >= 120e3) releaseEmptyRoom(mode, list[i]);
+    }
+  }
+}, 30e3).unref();
 
 // ---------- Light Cycles custom matches (free or ranked): FFA / 2 / 3 / 4 teams, optional teammate-trail kills, optional best of 3 ----------
 const crypto = require('crypto');
@@ -807,6 +839,7 @@ const dt = 1 / C.TICK_HZ, every = Math.round(C.TICK_HZ / C.SNAP_HZ); let tick = 
 setInterval(() => {
   const t0 = process.hrtime.bigint(); tick++;
   for (const r of Object.values(rooms).flat()) {
+    if (!r.players.size && !needsRankedFinalization(r)) continue;
     try {   // one bad room must never stop the loop for everyone else
     r.step(dt);
     if (tick % every === 0) { const msg = JSON.stringify(r.snapshot());

@@ -1,5 +1,6 @@
 'use strict';
 const {isValidClassicAddress: address}=require('xrpl');
+const {readCache}=require('./read-cache');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
 
@@ -24,7 +25,7 @@ function currencyName(c){
 function validCurrency(c){return typeof c==='string'&&/^(?:[A-Za-z0-9?$@%]{3}|[A-F0-9]{40})$/.test(c)&&c!=='XRP'&&!/^0+$/.test(c);}
 function normalizedRow(row,wallet){
  const t=row?.tx_json||row?.tx,m=row?.meta,hash=(row?.hash||t?.hash||'').toUpperCase(),ledger=row?.ledger_index??t?.ledger_index;
- if(row?.validated!==true||!SHA.test(hash)||!Number.isSafeInteger(ledger)||ledger<1||
+ if(!t||row?.validated!==true||!SHA.test(hash)||!Number.isSafeInteger(ledger)||ledger<1||
     !Number.isSafeInteger(m?.TransactionIndex)||m.TransactionIndex<0||!Array.isArray(m.AffectedNodes))return null;
  const moves=new Map(),makerOffers=[];let x=0n,birth=false;
  for(const w of m.AffectedNodes){
@@ -64,11 +65,13 @@ function normalizedRow(row,wallet){
  }
  return {hash,ledger,index:m.TransactionIndex,date:date(t.date),moves,trade,birth};
 }
-function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=false}={}){
+function calculate(wallet, rows, positives, options){
+ return calculateNormalized(rows.map(raw=>normalizedRow(raw,wallet)),positives,options);
+}
+function calculateNormalized(rows, positives, {catalog=MARKET_ASSETS, birthProven=false}={}){
  const records=new Map(), labels=new Map(Object.entries(catalog).map(([name,[i,c]])=>[key(i,c),name]));
  const all=new Set(), sorted=[];
- for(const raw of rows){
-  const row=normalizedRow(raw,wallet);
+ for(const row of rows){
   if(!row)continue;
   const order=row.ledger+':'+row.index;
   if(all.has(order))continue;
@@ -137,25 +140,24 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  const h={account:wallet,ledger_index_min:-1,ledger_index_max:tip.index,limit:180,forward:false};
  const l={account:wallet,ledger_hash:tip.hash,limit:400};
  const history=async()=>{
-  const seen=new Set(),rows=[];let complete=false,birthProven=false;
+  const seen=new Set(),rows=[];let complete=false,birth=false,invalid=false,moves=0;
   for(let i=0;i<maxPages&&!signal.aborted;i++){
    let r;try{r=await query('account_tx',h,host,signal);}catch{break;}
    if(r.account!==wallet||r.validated!==true||!Array.isArray(r.transactions)||r.transactions.length>180||
     !Number.isSafeInteger(r.ledger_index_min)||!Number.isSafeInteger(r.ledger_index_max)||r.ledger_index_max!==tip.index)break;
-   rows.push(...r.transactions);
+   // Store only the accounting moves; raw metadata stays local to one RPC page.
+   for(const raw of r.transactions){
+    const row=normalizedRow(raw,wallet);
+    if(!row||row.ledger>tip.index){invalid=true;continue;}
+    moves+=row.moves.size;
+    if(moves>25000)throw Error('pnl_move_budget');
+    if(row.birth)birth=true;
+    rows.push(row);
+   }
    if(r.marker==null){complete=true;break;}
    const marker=JSON.stringify(r.marker);if(!marker||marker.length>1024||seen.has(marker))break;seen.add(marker);h.marker=r.marker;
   }
-  if(complete){
-   let invalid=false;
-   for(const raw of rows){
-    const row=normalizedRow(raw,wallet);
-    if(!row||row.ledger>tip.index)invalid=true;
-    else if(row.birth)birthProven=true;
-   }
-   if(invalid)birthProven=false;
-  }
-  return {rows,birthProven,complete};
+  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid};
  };
  const balances=async()=>{
   const out=new Map(),seen=new Set();
@@ -176,11 +178,8 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  };
  const [scanned,held]=await Promise.all([history(),balances()]);
  if(!scanned.complete&&!scanned.rows.length&&!held)throw Error('pnl_no_history');
- const cleanTail=scanned.rows.every(raw=>{
-  const row=normalizedRow(raw,wallet);return row&&row.ledger<=tip.index;
- });
- const result=calculate(wallet,scanned.rows,held,{birthProven:scanned.birthProven});
- if(!cleanTail)for(const r of result.tokens)r._exit=null;
+ const result=calculateNormalized(scanned.rows,held,{birthProven:scanned.birthProven});
+ if(!scanned.cleanTail)for(const r of result.tokens)r._exit=null;
  const tracked=new Set(Object.values(MARKET_ASSETS).map(([i,c])=>key(i,c)));
  const exits=result.tokens.filter(r=>r._exit).sort((a,b)=>Number(tracked.has(key(b.issuer,b.currency)))-Number(tracked.has(key(a.issuer,a.currency))));
  const heldQuotes=result.tokens.filter(r=>r._known>0n&&r.reconciled);
@@ -207,7 +206,7 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
 }
 
 function createWalletPnl({env=process.env,build=buildWalletPnl,now=Date.now}={}){
- const active=new Map(),bySession=new Map(),cache=new Map();
+ const active=new Map(),bySession=new Map(),cache=readCache(8,768*1024);
  return async (wallet,session)=>{
   if(env.FLY_APP_NAME!=='burn-city-game'||env.WALLET_CITY_PNL==='0')return [404,{error:'not_found'}];
   if(!address(wallet||''))return [400,{error:'invalid_wallet'}];
@@ -217,7 +216,7 @@ function createWalletPnl({env=process.env,build=buildWalletPnl,now=Date.now}={})
   if(active.size>=2||((bySession.get(session)??-Infinity)+18000>at))return [429,{error:'pnl_busy'}];
   bySession.delete(session);bySession.set(session,at);if(bySession.size>24)bySession.delete(bySession.keys().next().value);
   const current=Promise.resolve().then(()=>build(wallet)).then(value=>{
-   cache.delete(wallet);cache.set(wallet,{at:now(),value});if(cache.size>8)cache.delete(cache.keys().next().value);
+   cache.set(wallet,{at:now(),value});
    return [200,value];
   }).catch(()=>[503,{error:'pnl_unavailable'}]).finally(()=>active.delete(wallet));
   active.set(wallet,current);return current;

@@ -15,6 +15,8 @@
 // Gamepad: d-pad / left stick, A activate, B back, LB/RB tabs, Start close.
 // Kill switch: ?menu=classic (old in-HUD <details> Settings untouched). Test hook: window.__bcMenu.
 
+import { SPACE_ACTIONS, SPACE_SETTINGS_EVENT, spaceSettings, resetSpaceSettings, changeSpaceSettings, bindSpaceKey, keyNames } from './space-control-settings.mjs';
+
 const Q = new URLSearchParams(globalThis.location?.search || '');
 const CLASSIC = Q.get('menu') === 'classic';
 const $ = id => document.getElementById(id);
@@ -24,6 +26,7 @@ export const TABS = [
   ['graphics', 'Graphics', 'M3 5h18v12H3zM8 21h8M12 17v4'],
   ['audio', 'Audio', 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12'],
   ['controls', 'Controls', 'M6 11h4M8 9v4M15 12h.01M18 10h.01M7 6h10a5 5 0 015 5v2a5 5 0 01-5 5H7a5 5 0 01-5-5v-2a5 5 0 015-5z'],
+  ['space', 'Space', 'M12 3c4 0 6 4 6 8l-2 3v5l-4-2-4 2v-5l-2-3c0-4 2-8 6-8zM12 8v3M10 20l2 2 2-2'],
   ['account', 'Account', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0'],
   ['help', 'Help', 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01'],
 ];
@@ -101,7 +104,10 @@ const CSS = `
 #bcGameMenu .gm-tab[aria-selected=true]{color:#1a0d05;background:linear-gradient(90deg,#ffc54d,#ff8b39 70%,rgba(255,91,20,.85));box-shadow:0 0 18px rgba(255,120,40,.35)}
 #bcGameMenu .gm-tab:focus-visible{outline:2px solid #ffc54d;outline-offset:1px}
 #bcGameMenu .gm-body{grid-area:body;overflow-y:auto;overflow-x:hidden;min-height:0;padding:8px 14px 18px;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#ff8b39 transparent}
-#bcGameMenu .gm-pane[hidden]{display:none}
+#bcGameMenu .gm-pane[hidden],#bcGameMenu .gm-tab[hidden]{display:none}
+#bcGameMenu .gm-space-status{color:#ffd79a;min-height:22px;margin:4px 0 0;font-size:12px}
+#bcGameMenu .gm-space-status:empty{display:none}
+#bcGameMenu button[data-space-bind][aria-pressed=true]{outline:2px solid #ffc54d;outline-offset:-2px}
 #bcGameMenu .gm-grp{margin:14px 4px 6px;font:800 12px var(--bc-font-display,sans-serif);letter-spacing:.24em;text-transform:uppercase;color:var(--bc-ember,#ff8b39);display:flex;align-items:center;gap:10px}
 #bcGameMenu .gm-grp::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(255,139,57,.45),transparent)}
 #bcGameMenu .gm-row{position:relative;display:flex;align-items:center;gap:14px;min-height:60px;padding:8px 12px 8px 22px;margin:2px 0;border-radius:3px;
@@ -228,7 +234,7 @@ function boot() {
     box.insertBefore(r, next || null); rowFor.set(s.id, r);
   };
   const statusOf = s => { const e = s.status && $(s.status); if (!e) return; e.classList.add('gm-st'); e.style.cssText = ''; rowFor.get(s.id)?.querySelector('.gm-txt small')?.append(e); };
-  const fill = r => { const i = r.querySelector('input[type=range]'); if (!i) return; const p = (i.value - i.min) / ((i.max - i.min) || 1) * 100; i.style.setProperty('--p', p + '%'); const v = r.querySelector('.gm-val'); if (v) v.textContent = i.id === 'tod' ? todLabel(+i.value) : Math.round(p) + '%'; };
+  const fill = r => { const i = r.querySelector('input[type=range]'); if (!i) return; const p = (i.value - i.min) / ((i.max - i.min) || 1) * 100; i.style.setProperty('--p', p + '%'); const v = r.querySelector('.gm-val'); if (v) v.textContent = i.id === 'tod' ? todLabel(+i.value) : (i.id==='spaceSensitivity'?i.value:Math.round(p)) + '%'; };
   const todLabel = v => { const h = 12 * v; return v <= 0.001 ? 'Night' : `${Math.floor(h) % 12 || 12}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}${h < 12 ? ' am' : ' pm'}`; };
 
   function adopt(s) {
@@ -291,6 +297,67 @@ function boot() {
     if (lg) { const g = groupEl('help', 'Legend'), c = document.createElement('div'); c.className = 'gm-legend'; c.innerHTML = lg.innerHTML; g.append(c); }
     const cr = groupEl('help', 'About'), a = document.createElement('a'); a.href = new URL('../city-credits.html', import.meta.url).href; a.className = 'gm-act'; a.textContent = 'Credits'; a.style.cssText = 'display:inline-flex;align-items:center;text-decoration:none';
     cr.append(mkRow({ id: 'gmCredits', title: 'Credits & licences', desc: 'Models, music, icons and data sources.', kind: 'link' }, [a]));
+  }
+  let captureSpace=null;
+  const spaceKeyButtons=new Map();
+  let spaceStatus=null, syncSpace=()=>{};
+  function clearSpaceCapture(note=''){
+    if(captureSpace)spaceKeyButtons.get(captureSpace)?.setAttribute('aria-pressed','false');
+    captureSpace=null;if(spaceStatus)spaceStatus.textContent=note;
+    syncSpace();
+  }
+  function handleSpaceCapture(e){
+    if(!captureSpace)return false;
+    if(e.key==='Tab'){clearSpaceCapture();return false;}
+    e.preventDefault();e.stopImmediatePropagation();
+    if(e.key==='Escape'||e.key==='Backspace'){clearSpaceCapture('Key change canceled.');return true;}
+    if(e.repeat)return true;
+    if(e.altKey||e.ctrlKey||e.metaKey){spaceStatus.textContent='Use a single key without Ctrl, Alt or Command.';return true;}
+    const action=captureSpace,r=bindSpaceKey(action,e.code);
+    if(!r.ok){spaceStatus.textContent=r.conflict?'That key is already used by '+SPACE_ACTIONS[r.conflict].label+'.':'That key is reserved. Try a letter, number, arrow, Shift or Space.';return true;}
+    clearSpaceCapture(SPACE_ACTIONS[action].label+' now uses '+keyNames(action)+'.');
+    return true;
+  }
+  if(!LITE){
+    const controls=groupEl('space','Flight controls'),binds=groupEl('space','Keyboard bindings');
+    const title=(id,label,help,kind)=>({id,title:label,desc:help,kind});
+    const toggle=(id,label,help,field)=>{
+      const e=document.createElement('input');e.id=id;e.type='checkbox';e.setAttribute('aria-label',label);
+      e.addEventListener('change',()=>changeSpaceSettings({[field]:e.checked}));
+      controls.append(mkRow(title(id,label,help,'toggle'),[e],true));return e;
+    };
+    const sense=document.createElement('input');sense.type='range';sense.id='spaceSensitivity';sense.min='50';sense.max='150';sense.step='5';
+    sense.setAttribute('aria-label','Space steering sensitivity');
+    const readout=document.createElement('span');readout.className='gm-val';
+    const senseRow=mkRow(title(sense.id,'Steering sensitivity','Changes mouse and touch-stick response. Keyboard steering is unchanged.','range'),[sense,readout]);
+    sense.addEventListener('input',()=>changeSpaceSettings({sensitivity:+sense.value}));controls.append(senseRow);
+    const invert=toggle('spaceInvert','Invert pitch','Reverse vertical mouse and touch-stick steering.','invert');
+    const assist=toggle('spaceAssist','Steering aim assist','Nudge your ship toward a target while holding fire.','assist');
+    spaceStatus=document.createElement('div');spaceStatus.className='gm-space-status';spaceStatus.setAttribute('role','status');spaceStatus.setAttribute('aria-live','polite');
+    binds.append(spaceStatus);
+    for(const [id,action] of Object.entries(SPACE_ACTIONS)){
+      const button=document.createElement('button');button.type='button';button.className='gm-act';button.dataset.spaceBind=id;button.setAttribute('aria-pressed','false');
+      button.addEventListener('click',()=>{
+        clearSpaceCapture();
+        captureSpace=id;button.setAttribute('aria-pressed','true');button.focus({preventScroll:true});
+        button.closest('.gm-row').querySelector('.gm-txt').append(spaceStatus);
+        spaceStatus.textContent='Press a key for '+action.label+'. Esc cancels.';syncSpace();
+      });
+      spaceKeyButtons.set(id,button);
+      const help=id==='approach'?'Docking only. May reuse a flight-combat key.':'Rebind; Reset restores the default keys.';
+      binds.append(mkRow(title('spaceBind-'+id,action.label,help,'action'),[button]));
+    }
+    syncSpace=()=>{
+      const s=spaceSettings();
+      sense.value=String(s.sensitivity);sense.setAttribute('aria-valuetext',s.sensitivity+'%');fill(senseRow);
+      invert.checked=s.invert;assist.checked=s.assist;
+      for(const [id,b] of spaceKeyButtons){
+        const k=keyNames(id,s);
+        b.textContent=captureSpace===id?'Press a key…':k;
+        b.setAttribute('aria-label','Change '+SPACE_ACTIONS[id].label+' ('+k+')');
+      }
+    };
+    syncSpace();addEventListener(SPACE_SETTINGS_EVENT,syncSpace);
   }
   scan();
   if (!LITE) {
@@ -360,11 +427,13 @@ function boot() {
   const tabs = [...root.querySelectorAll('.gm-tab')];
   const rows = () => [...pane(tab).querySelectorAll('.gm-row')].filter(r => !r.closest('[hidden]'));
   const setTab = (k, focusTab) => {
+    if(!tabs.some(t=>t.dataset.tab===k&&!t.hidden))return false;
+    clearSpaceCapture();
     tab = k; sel = 0;
     for (const t of tabs) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
     for (const p of root.querySelectorAll('.gm-pane')) p.hidden = p.dataset.tab !== k;
     root.querySelector('.gm-body').scrollTop = 0; disarm();
-    resetBtn.hidden = !SPEC.some(s => s.tab === k && rowFor.has(s.id) && /^(toggle|range|select|proxyToggle)$/.test(s.kind));
+    resetBtn.hidden = k!=='space' && !SPEC.some(s => s.tab === k && rowFor.has(s.id) && /^(toggle|range|select|proxyToggle)$/.test(s.kind));
     const tb = tabs.find(t => t.dataset.tab === k); tb?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     if (focusTab) tb?.focus({ preventScroll: true }); else mark(true);
   };
@@ -405,6 +474,9 @@ function boot() {
     return el.defaultValue;
   }
   function resetTab(k) {
+    if(k==='space'&&!LITE){
+      resetSpaceSettings();clearSpaceCapture('Space controls reset to defaults.');return [...Object.keys(SPACE_ACTIONS),'spaceSensitivity','spaceInvert','spaceAssist'];
+    }
     const list = SPEC.filter(s => s.tab === k && (s.kind === 'toggle' || s.kind === 'range' || s.kind === 'select' || s.kind === 'proxyToggle'));
     list.sort((a, b) => (a.commit ? 1 : 0) - (b.commit ? 1 : 0));   // a reloading select (quality) goes last
     const changed = [];
@@ -430,7 +502,9 @@ function boot() {
   function open(opts = {}) {
     if (CLASSIC) return false;
     scan();
+    const spaced=!LITE&&/^(?:space|pilot|dock)$/.test(window.__citySpace?.state?.()?.stage||'');
     if (!isOpen) {
+      window.__flightRelease?.();
       opener = document.activeElement; isOpen = true; clearTimeout(hideT);
       for (const s of SPEC) if (s.commit) { const el = $(s.id); if (el) { s.applied = el.value; rowFor.get(s.id)?.classList.remove('pending'); } }
       for (const s of SPEC) if (s.kind === 'proxyToggle') { const cb = $('gm_' + s.id); if (cb) cb.checked = s.state(); }
@@ -440,12 +514,12 @@ function boot() {
       document.body.classList.add('gm-open'); gear.hidden = true;
       root.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));
     }
-    setTab(opts.tab || tab);
+    setTab(opts.tab || (spaced?'space':tab));
     if (opts.focus) { const i = rows().findIndex(r => r.dataset.id === opts.focus); if (i >= 0) { sel = i; mark(true); } }
     return true;
   }
   function close(opts = {}) {
-    if (!isOpen) return false; isOpen = false; disarm();
+    if (!isOpen) return false; isOpen = false; disarm();clearSpaceCapture();
     const sq = SPEC.find(s => s.commit && rowFor.get(s.id)?.classList.contains('pending'));
     if (sq) { const el = $(sq.id); if (el && sq.applied != null) el.value = sq.applied; rowFor.get(sq.id)?.classList.remove('pending'); }   // un-applied quality pick is dropped
     holdPause(false); if (paused && window.__cityPaused) window.__cityPaused = false; paused = false;
@@ -480,6 +554,7 @@ function boot() {
       if (e.key === 'Escape' && !typing()) escOk = LITE ? !document.pointerLockElement && liteClear() : window.__city?.getMode?.() === 'orbit' && nothingCovering();
       return;
     }
+    if(handleSpaceCapture(e))return;
     if (e.key === 'Tab') { // keep focus inside the dialog
       const f = [...root.querySelectorAll('button,select,input,a,[tabindex="0"]')].filter(x => x.offsetParent); if (!f.length) return;
       const i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0 || !e.shiftKey && i === f.length - 1 || i < 0) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
@@ -501,7 +576,7 @@ function boot() {
     if (isOpen || e.key !== 'Escape' || !escOk) return; escOk = false;
     if (e.defaultPrevented || !LITE && window.__city?.getMode?.() !== 'orbit') return; open();
   });
-  const cycleTab = (d, focusTab) => { const i = TABS.findIndex(t => t[0] === tab); setTab(TABS[(i + d + TABS.length) % TABS.length][0], focusTab); };
+  const cycleTab = (d, focusTab) => { const shown=tabs.filter(t=>!t.hidden),i=shown.findIndex(t=>t.dataset.tab===tab); if(shown.length)setTab(shown[(i+d+shown.length)%shown.length].dataset.tab,focusTab); };
 
   // ---- entry points: HUD summary, ⋯ > Settings, weather chip (capture, so their old handlers don't open the HUD drawer)
   document.addEventListener('click', e => {

@@ -6,6 +6,7 @@
 // - CB1 is parked on a pad on the airport apron (east of the ATC tower); it loads only when a camera is near.
 // - Board CB1 at the pad or airport terminal for manual flight, assisted ISS docking or a planet approach.
 //   Flight uses the City renderer until reaching a destination with its own scene. Disable it with ?space=0.
+import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { advanceFlight, beginFlight, dockingStatus, DOCKING_TOLERANCE } from '../space/flight.mjs';
@@ -169,13 +170,13 @@ function init() {
   const pilot = installPilot(hud);
   spStage = () => fs?.stage || null;
   if (Q.get('spacetest') === '1' || Q.get('debug') === '1' || Q.get('stationtest') === '1') SP.pilot = { read: () => pilot.read(), state: () => pilot.state(), clear: () => pilot.clear() };
-  const KEYS = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'approach' };
+  const dockActions=['up','down','left','right','approach'];
   const pressed = new Set(), held = new Map();
-  const on = k => [...pressed].some(code => KEYS[code] === k) || [...held.values()].includes(k);
+  const on = k => [...pressed].some(code => matchesSpaceKey(k,code)) || [...held.values()].includes(k);
   const clearControls = () => { pressed.clear(); held.clear(); };
   const isApproaching = () => fs?.stage === 'dock' && fs.f.phase === 'approach';
   addEventListener('keydown', e => {
-    if (!isApproaching() || !Object.hasOwn(KEYS, e.code) || e.altKey || e.ctrlKey || e.metaKey ||
+    if (!isApproaching() || document.body.classList.contains('gm-open') || !dockActions.some(a=>matchesSpaceKey(a,e.code)) || e.altKey || e.ctrlKey || e.metaKey ||
         e.target.closest?.('input, textarea, select, button, a, [contenteditable]')) return;
     pressed.add(e.code);
     e.preventDefault();
@@ -184,6 +185,7 @@ function init() {
   addEventListener('keyup', e => pressed.delete(e.code), true);
   addEventListener('blur', clearControls);
   addEventListener('pagehide', clearControls);
+  addEventListener(SPACE_SETTINGS_EVENT,clearControls);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearControls(); });
   { const prev = window.__flightRelease; window.__flightRelease = () => { try { prev?.(); } catch {} clearControls(); }; }
   hud.querySelectorAll('[data-c]').forEach(b => {
@@ -707,7 +709,7 @@ function init() {
         target.style.setProperty('--dot-y', `${50 - f.y * targetTravel}%`);
         target.classList.toggle('aligned', Math.hypot(f.x, f.y) <= DOCKING_TOLERANCE);
       }
-      const help = c.MOBILE ? 'Use the arrows to steer' : 'WASD / arrows to steer · Space to approach';
+      const help = c.MOBILE ? 'Use the arrows to steer' : dockActions.slice(0,4).map(a=>keyNames(a).split(' / ')[0]).join(' · ')+' to steer · '+keyNames('approach')+' to approach';
       status(f.phase === 'launch' ? 'Matching orbit with the ISS' : dockingStatus(f),
         app ? `Range ${Math.round(f.distance)} m · ${help}` : '');
       if (f.phase === 'docked') { fs.stage = 'docked'; fs.t = 0; $('bcSpRet').textContent = 'Undock · return to BURN City'; }

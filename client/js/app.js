@@ -1,5 +1,5 @@
 import {loadPlanetCity,planetUrl} from './planet-city.mjs';
-import {mountChainCity} from './chain-city.mjs';
+import {mountChainCity,chainCity} from './chain-city.mjs';
 import {PAD as PLANET_PAD} from './city-space-core.mjs';
 import {districtArrival,moveWithinCity} from './wallet-city-travel.mjs';
 import {chooseUniverseEntry,readHome} from './universe-entry.mjs';
@@ -156,7 +156,7 @@ const planet=planetary?.graph?planetary.profile:null;
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
-if(planet){window.__planetCity=planet.id;document.documentElement.dataset.planetCity=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}const $=id=>document.getElementById(id);
+if(planet){window.__planetCity=planet.id;window.__cityScene=planet.id;document.documentElement.dataset.planetCity=planet.id;document.documentElement.dataset.cityScene=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}else{window.__cityScene='xrpl';document.documentElement.dataset.cityScene='xrpl';}const $=id=>document.getElementById(id);
 // promoted meme districts (server/memes-promote.js, `n.promoted`): ordinary city districts placed beside the Meme Circle quarter.
 // They always sit at the END of E.nodes, so every index-based table built for the existing districts is unchanged. ?promote=0 drops them.
 const PROMO_ON=Q.get('promote')!=='0';{const isP=n=>!!n.promoted,drop=new Set(E.nodes.filter(isP).map(n=>n.name));
@@ -2219,7 +2219,14 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
   if(action==='walk'){document.activeElement?.blur?.();setMode('explore');P.pos.set(p.x,0,p.z);P.vel.set(0,0,0);P.spawned=1;P.onGround=true;yp.yaw=0;yp.pitch=-.1;return;}
   setMode('orbit');C.position.set(p.x+142,158,p.z+224);orbit.target.set(p.x,32,p.z);orbit.update();
  };
- const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:universeEntry.wave,notice:universeEntry.notice,ownCity:planet?.id,
+ const handoff=id=>{
+  if(!chainCity(id)&&(id!=='xrpl'||!planet))return false;
+  const url=planetUrl(location.href,id,id==='xrpl'?'orbit':(Q.get('arrival')==='starline'?'starline':'orbit'));
+  if(!url||url.href===location.href)return false;
+  try{window.__cityNet?.ws?.close()}catch(e){}
+  location.replace(url.href);return true;
+ };
+ const surface=makeUniversePreview({scene:S,camera:C,canvas:R.domElement,colliders,streetMaterial:STREETM,focus,blocked,includeWaveTwo:universeEntry.wave,notice:universeEntry.notice,ownCity:planet?.id,handoff,
   canDepart:id=>planet?.id===id||window.__citySpace?.canDepart?.(id),depart:id=>window.__citySpace?.launch?.(planet?.id===id?{destination:'free-flight'}:{destination:'free-flight',departCity:id})});
  window.__universePreview=surface;
  (window.__tapHooks||=[]).push(surface.tap);anim.push(surface.tick);
@@ -2230,13 +2237,15 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
    const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import('./universe-transit.mjs'),import('./universe-catalog.mjs')]);
    const destinations=previewCivilizations(true).filter(c=>railCities.includes(c.id));
    const home=starlineDestination('burn-city');
-   const templateJump=Q.get('planetary')==='1'&&fullCityPreview?.length?(id,probe)=>{
+   const templateJump=(id,probe)=>{
+    if(!chainCity(id)&&(id!=='xrpl'||!planet))return false;
     const url=planetUrl(location.href,id,'starline');
-    if(!url)return false;
+    if(!url||url.href===location.href)return false;
     if(probe)return true;
+    try{window.__cityNet?.ws?.close()}catch(e){}
     location.replace(url.href);
     return true;
-   }:null;
+   };
    universeRail=mountUniverseTransit({scene:S,camera:C,player:()=>P.pos,mode:()=>mode,focus,blocked,
     landing:(id,opts)=>surface.land(id,opts),catalog:()=>destinations,
     places:()=>destinations.filter(c=>c.id!==(planet?.id||surface.state?.id||'xrpl')),
@@ -2251,8 +2260,7 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
  return surface;
 }).catch(e=>{universeSurface=null;throw e;});
 window.__universeLand=async(id,opts)=>{
- const routes=Q.get('planetary')==='1'&&await getUniverseRoutes();
- if(routes?.fullCityPreview?.includes(id)||id==='xrpl'&&planet&&routes?.fullCityPreview?.length){const url=planetUrl(location.href,id,'orbit');if(url){location.replace(url.href);return {ok:true};}}
+ if(chainCity(id)||id==='xrpl'&&planet){const url=planetUrl(location.href,id,'orbit');if(url&&url.href!==location.href){try{window.__cityNet?.ws?.close()}catch(e){}location.replace(url.href);return {ok:true};}}
  return (await getUniverseSurface()).land(id,opts);
 };
 if(planet){
@@ -2265,7 +2273,8 @@ if((planet||!universeEntry.load)&&!restoredCityView&&!Q.has('game')){
  void getUniverseRoutes()
   .then(d=>{if(d?.railCities?.length>1)return getUniverseSurface();}).catch(()=>{});
 }
-if(universeEntry.load&&!planet&&!planetary?.unavailable) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
+if(universeEntry.load&&!planet&&chainCity(universeEntry.city)){const url=planetUrl(location.href,universeEntry.city);if(url&&url.href!==location.href)location.replace(url.href);}
+else if(universeEntry.load&&!planet&&!planetary?.unavailable) void getUniverseSurface().then(s=>universeEntry.city&&s.land(universeEntry.city,{arriveOnFoot:true})).catch(e=>console.warn('universe preview unavailable',e));
 
 if(!planet&&!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).then(L=>{if(!L)return;const towers=E.nodes.filter(n=>n.group&&n.name!=='XRP'&&n.key);
  if(LOGO_CB){const tex=new THREE.Texture(L.img);tex.flipY=true;tex.generateMipmaps=false;tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping;tex.needsUpdate=true;

@@ -26,8 +26,8 @@
 //      chain, planet, theme, dataSource, estateIslandId, currency,
 //      sharedWorlds (destination ids for the one Ithren world and the one space).
 //      No second registry, and no copied game or HUD module.
-//      entry stays 'pilot' so the public Starline landing is unchanged.
-//      The full city loads only with ?planetary=1 when the server lists the id.
+//      Starline and orbital landing open that city as its own world (?city=id).
+//      They do not stage a plot on the BURN City map.
 //   3. No other Starline file needs an edit unless entry is a brand-new scene key
 //      (then teach planOf in starline-travel-core.mjs).
 //

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 import { DESTINATIONS, destination } from '../client/js/starline-destinations.mjs';
 import { HOME_CURRENCY, chainCities, chainCity, cityProfile, getCityCurrency, sharedRoomsFor } from '../client/js/chain-city.mjs';
 import { loadPlanetCity } from '../client/js/planet-city.mjs';
@@ -67,16 +69,25 @@ test('every city resolves to the same Ithren and space rooms', () => {
   for (const src of [ithren, space, rpg]) assert.doesNotMatch(src, /planetCity|chainCity|__chainCity|sharedWorlds/);
 });
 
+test('presence rooms are keyed by city and do not share the Burn City room', () => {
+  const { roomKey } = require('../server/city.js');
+  assert.equal(roomKey('/?mode=city'), 'xrpl');
+  assert.equal(roomKey('/?mode=city&city=burn-city'), 'xrpl');
+  assert.equal(roomKey('/?mode=city&city=solana'), 'solana');
+  assert.equal(roomKey('/?mode=city&city=sui'), 'sui');
+  assert.equal(roomKey('/?mode=city&city=../solana'), 'xrpl');
+  assert.notEqual(roomKey('/?mode=city&city=solana'), roomKey('/?mode=city'));
+});
+
 test('full city load reads the destination data source', async () => {
   const urls = [];
   const sample = { chain: 'sui', asOf: Date.now(), native: { id: 'sui', symbol: 'SUI', name: 'Sui', marketCapUsd: 1e8 }, projects: [], pools: [] };
   const fetcher = async url => {
     urls.push(String(url));
-    if (urls.length === 1) return { ok: true, json: async () => ({ fullCityPreview: ['sui'] }) };
     return { ok: true, json: async () => sample };
   };
-  const loaded = await loadPlanetCity('?planetary=1&city=sui', fetcher);
-  assert.deepEqual(urls, ['/api/universe/routes', '/api/universe/market?city=sui']);
+  const loaded = await loadPlanetCity('?city=sui', fetcher);
+  assert.deepEqual(urls, ['/api/universe/market?city=sui']);
   assert.equal(loaded.profile.chain, 'sui');
   assert.equal(loaded.profile.currency.placeholder, true);
   assert.equal(await loadPlanetCity('?planetary=1&city=ethereum', async () => { throw new Error('no'); }), null);

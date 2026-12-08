@@ -14,7 +14,9 @@ import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via th
 import { pingCityVisit } from './visit-stats.mjs';
 const Q=new URLSearchParams(location.search);
 const SRV=trustedServer(Q.get('citysrv'));
-const WS=SRV.replace(/^http/,'ws')+'/?mode=city';
+const cityRoom=(id=>{if(!id||id==='xrpl'||id==='burn-city')return 'xrpl';return /^[a-z0-9-]{1,32}$/.test(id)?id:'xrpl'})(Q.get('city'));
+window.__cityRoom=cityRoom;
+const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));
 const $=id=>document.getElementById(id);
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
 const ago=ms=>{const s=Math.max(1,(Date.now()-ms)/1e3|0);return s<60?s+'s':s<3600?(s/60|0)+'m':s<86400?(s/3600|0)+'h':(s/86400|0)+'d'};
@@ -117,8 +119,8 @@ renderFoot();
 function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
-    if(m.t==='w'){myId=m.id;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
-    else if(m.t==='s'){online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id)}
+    if(m.t==='w'){myId=m.id;if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
+    else if(m.t==='s'){if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id)}
     else if(m.t==='c'){addMsg(m,true);bubble(m.pid,m.b)}
     else if(m.t==='dock'){window.__cityDock?.(m)}   // Space Fleet docking-port replies (server/space-fleet.js)
     else if(m.t==='fc'){dispatchEvent(new CustomEvent('bc-peer-catch',{detail:m}))}
@@ -128,6 +130,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   ws.onclose=()=>{ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
 function later(){if(document.hidden)return;setTimeout(connect,Math.min(30e3,2e3*2**Math.min(retry++,4)))}
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
+addEventListener('pagehide',()=>{try{if(ws){ws.onclose=null;ws.close();ws=null}}catch(e){}});
 
 // my position (few updates on phones)
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();

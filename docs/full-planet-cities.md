@@ -1,9 +1,10 @@
 # Full-city planet preview
 
-The live Starline pilot stays unchanged. A staging server can opt into the new
-path with `BURN_UNIVERSE_FULL_CITY_PREVIEW=1`, in addition to the regular
-Universe and Starline flags. Staging URLs use `/?planetary=1&city=solana` or
-`/?planetary=1&city=sui`.
+Landing on Solara or Suiren, by Starline or by flying to the planet, loads that
+city as its own world at `/?city=solana` or `/?city=sui`. The old preview plot
+on the BURN City map is not used for those two cities. Leaving for another
+city replaces the document, which closes that city's presence socket. The
+presence room key is the city id (`solana`, `sui`, or `xrpl` for BURN City).
 
 The app populates the existing BURN City renderer at boot with the selected
 market graph. It reuses street and district geometry, approach paths,

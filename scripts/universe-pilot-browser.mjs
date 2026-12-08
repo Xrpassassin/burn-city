@@ -35,8 +35,8 @@ try {
     ownColliders:window.__city.colliders.filter(c=>Math.hypot(c.x+610,c.z-525)<190).length};});
   const before=await measure();
   const click=label=>panel.getByRole('button',{name:label,exact:true}).click();
-  await click('Sol City');await page.waitForFunction(()=>window.__universePreview.state?.id==='solana');
-  assert.deepEqual(await page.evaluate(()=>window.__universePreview.state),{id:'solana',projects:50,rails:100,geometries:3});
+  await click('Ethereum City');await page.waitForFunction(()=>window.__universePreview.state?.id==='ethereum');
+  assert.deepEqual(await page.evaluate(()=>window.__universePreview.state),{id:'ethereum',projects:50,rails:100,geometries:3});
   await panel.getByRole('combobox').selectOption('token-0');
   assert.match(await panel.innerText(),/Burn and LP lock evidence: not available/);
   assert.match(await panel.innerText(),/Solara System/);
@@ -54,7 +54,7 @@ try {
   }
   const bounds=await panel.boundingBox();
   assert.ok(bounds.x>=0&&bounds.x+bounds.width<=viewport.width&&bounds.y>=0&&bounds.y+bounds.height<=viewport.height);
-  for(const [id,label] of [['sui','Sui City'],['ethereum','Ethereum City'],['base','Base City'],...(mobile?[]:[['solana','Sol City'],['base','Base City'],['ethereum','Ethereum City']])]){
+  for(const [id,label] of [['base','Base City'],...(mobile?[]:[['ethereum','Ethereum City'],['base','Base City']])]){
    await click(label);
    await page.waitForFunction(id=>window.__universePreview.state?.id===id,id);
    assert.equal(await page.evaluate(()=>window.__S.children.filter(c=>c.name.startsWith('universe:')).length),1);
@@ -85,7 +85,7 @@ try {
     assert.ok(await page.evaluate(id=>window.__citySpace.roam.tp('civilization:'+id),id));
     const landing=page.getByRole('button',{name:new RegExp('Land on '+name)});
     await landing.click({timeout:15000});
-    await page.waitForFunction(id=>window.__universePreview?.state?.id===id&&window.__burnMode()==='explore',id,{timeout:45000});
+    await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
     await page.getByRole('button',{name:'Universe',exact:true}).click();
     await panel.getByRole('button',{name:'Launch to orbit',exact:true}).click();
     await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});
@@ -97,7 +97,7 @@ try {
    console.log('Solara and Suiren: landed, walked, departed into the matching orbit; one city scene.');
   }
   if(mobile){
-   const ready=(id)=>page.waitForFunction(id=>window.__ready&&window.__universePreview?.state?.id===id&&window.__burnMode()==='explore',id,{timeout:120000});
+   const ready=(id)=>page.waitForFunction(id=>window.__ready&&(id==='solana'?window.__planetCity==='solana'&&window.__cityRoom==='solana':window.__universePreview?.state?.id===id)&&document.querySelector('#loader.done'),id,{timeout:120000});
    await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});
    await ready('solana');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
@@ -111,7 +111,7 @@ try {
    await ready('base');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),'solana');
    await page.goto(base+common,{waitUntil:'domcontentloaded'});
-   await ready('solana');
+   await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana',{},{timeout:120000});
    await page.getByRole('button',{name:'Universe',exact:true}).click();await click('Reset home');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
   }

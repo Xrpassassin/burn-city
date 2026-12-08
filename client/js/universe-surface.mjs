@@ -6,7 +6,7 @@ import { layoutUniverse } from './universe-layout.mjs';
 const ORIGIN=Object.freeze({x:-610,z:525});
 const usd=n=>n==null?'Not available':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:3}).format(n);
 const valid=(s,id)=>s?.chain===id && !!s.native?.id && Array.isArray(s.projects) && Array.isArray(s.pools) && s.projects.length<=50 && s.pools.length<=100;
-export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false,ownCity=null}) {
+export function makeUniversePreview({scene,camera,canvas,colliders,streetMaterial,focus,blocked=()=>false,includeWaveTwo=false,notice=null,fetcher=fetch,canDepart=()=>false,depart=()=>false,ownCity=null,handoff=null}) {
  let active=null, request=null, panel=null, back=null, starlineGuide=null;
  const HOME='xrpl', foot={x:ORIGIN.x,z:ORIGIN.z+65};
  let destinations=previewCivilizations(includeWaveTwo);
@@ -160,7 +160,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   button('Copy city link',async()=>{
    const url=cityShareUrl(location.href,cityId);
    if(!url)return;
-   const share=ownCity?url+'&planetary=1':url;
+   const share=url;
    const field=panel.querySelector('[data-universe-link]')||document.createElement('input');
    field.dataset.universeLink='';field.readOnly=true;field.setAttribute('aria-label','City link');
    field.value=share;panel.append(field);
@@ -186,6 +186,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
   panel.hidden=false;
  }
  async function land(id,{move=true,refresh=false,arriveOnFoot=false}={}){
+  if(handoff?.(id))return {ok:true,left:true};
   const c=destinations.find(c=>c.id===id);
   if(!c||blocked())return {ok:false,reason:'unavailable'};
   if(active?.config.id===id&&!refresh)return {ok:true};

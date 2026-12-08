@@ -19,15 +19,17 @@ test('separate asset IDs and engine geometry anchors; no synthetic market data',
  assert.equal(g.nodes[1].key,undefined);
  assert.equal(cityGraph(sample,'sui'),null);
 });
-test('full city entry is opt-in by query and by route capability; failures are attributed',async()=>{
- let calls=0;
- assert.equal(await loadPlanetCity('?city=solana',()=>{calls++;}),null);assert.equal(calls,0);
- const denied=await loadPlanetCity('?planetary=1&city=solana',async()=>({ok:true,json:async()=>({fullCityPreview:[]})}));assert.equal(denied,null);
- const results=[{ok:true,json:async()=>({fullCityPreview:['solana']})},{ok:true,json:async()=>sample}];
- const ok=await loadPlanetCity('?planetary=1&city=solana',async()=>results.shift());
+test('a chain city loads as its own world without a preview gate',async()=>{
+ assert.equal(await loadPlanetCity('?universe=pilot',async()=>{throw new Error('no');}),null);
+ const ok=await loadPlanetCity('?city=solana',async()=>({ok:true,json:async()=>sample}));
  assert.equal(ok.profile.planet,'Solara');assert.ok(ok.graph.pools.length);
+ const offline=await loadPlanetCity('?planetary=1&city=sui',async()=>{throw new Error('down');});
+ assert.equal(offline.profile.planet,'Suiren');
+ assert.equal(offline.offline,true);
+ assert.equal(offline.graph.nodes[0].symbol,'SUI');
 });
-test('solar travel uses direct city route, dropping stale position and other game state',()=>{
- assert.equal(planetUrl('https://example.com/?pos=5&game=test&q=low','sui','starline').href,'https://example.com/?q=low&planetary=1&city=sui&arrival=starline');
+test('solar travel uses a direct city route and returns to BURN City by leaving it',()=>{
+ assert.equal(planetUrl('https://example.com/?pos=5&game=test&q=low&planetary=1','sui','starline').href,'https://example.com/?q=low&city=sui&arrival=starline');
+ assert.equal(planetUrl('https://example.com/?city=sui&q=low','xrpl','orbit').href,'https://example.com/?q=low&arrival=orbit');
  assert.equal(planetUrl('https://example.com/','unlisted','starline'),null);
 });

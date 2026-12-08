@@ -31,17 +31,19 @@ try{
  const ride=async (label,id)=>{
   await byName('Board the Starline').click();
   await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
-  await page.waitForFunction(()=>window.__universeRailActive());
-  await page.waitForFunction(()=>!window.__universeRailActive(),{},{timeout:45000});
-  const state=await page.evaluate(()=>({id:window.__universePreview.state?.id||'xrpl',mode:window.__burnMode(),count:window.__S.children.filter(x=>x.name==='universe-starline').length}));
-  assert.deepEqual(state,{id,mode:'explore',count:1});
+  if(id==='xrpl'){
+   await page.waitForURL(u=>!new URL(u).searchParams.get('city'),{timeout:30000});
+   await page.waitForFunction(()=>window.__ready&&!window.__planetCity&&window.__cityScene==='xrpl',{},{timeout:130000});
+   return;
+  }
+  await page.waitForURL(u=>new URL(u).searchParams.get('city')===id,{timeout:30000});
+  await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
  };
  await ride('Sol City','solana');
- outage=true;await ride('Sui City','solana');outage=false;
- await ride('Sui City','sui');
+ outage=true;await ride('Sui City','sui');outage=false;
  await ride('BURN City','xrpl');
  railOn=false;await page.goto(url+'&city=solana');
- await page.waitForFunction(()=>window.__universePreview?.state?.id==='solana',{},{timeout:120000});
+ await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana'&&window.__cityRoom==='solana',{},{timeout:120000});
  assert.equal(await page.locator('#universe-train').count(),0);
  console.log('Starline phone: boarding, two destinations, return, outage recovery, disabled route isolation');
 }finally{await browser.close();}

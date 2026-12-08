@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POD_SECONDS, STATION, canBoard, railPoint } from './universe-transit-core.mjs';
-import { boardRows, buttonPlaces, resolveWorlds } from './starline-travel-core.mjs';
+import { boardRows, buttonPlaces, planOf, resolveWorlds } from './starline-travel-core.mjs';
 import { DESTINATIONS } from './starline-destinations.mjs';
 import { buildStarlineStation } from './starline-station.mjs';
 
@@ -95,7 +95,7 @@ export function mountUniverseTransit({ scene, camera, player, mode, blocked, foc
     if (u < 1) return;
     r.finishing = true;
     const done = () => { if (ride === r) ride = null; document.body.classList.remove('bc-starline-ride'); };
-    if (r.place.pilot) {
+    if (planOf(r.place).kind === 'pilot') {
       void landing(r.place.id, { move: false }).then(result => {
         finishRide(r, result?.ok ? { ok: true } : { ok: false });
       }, () => finishRide(r, { ok: false })).finally(done);

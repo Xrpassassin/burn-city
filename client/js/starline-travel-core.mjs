@@ -1,16 +1,24 @@
 // Pure Starline routing. Planet positions come from space-roam-core BODIES.
 // The pod ride stays a short departure; this module decides the real entry.
 import { BODIES, SPAWN, bodyCenter, formatRange } from './space-roam-core.mjs';
+import { landingBodies } from './universe-flight.mjs';
 import { DESTINATIONS } from './starline-destinations.mjs';
 
 export const CARRY_KEY = 'bc-starline-carry';
-const KNOWN = new Set(['city', 'wallet-city', 'memes-planet', 'space', 'undercroft']);
+const KNOWN = new Set(['pilot', 'city', 'wallet-city', 'memes-planet', 'space', 'undercroft']);
+
+function lookupBody(planetId, bodies) {
+  return bodies.find(b => b.id === planetId)
+    || landingBodies.find(b => b.id === planetId || b.city === planetId)
+    || null;
+}
 
 export function planetPosition(planetId, bodies = BODIES, t = 0) {
-  const body = bodies.find(b => b.id === planetId);
+  const body = lookupBody(planetId, bodies);
   if (!body) return null;
-  const center = bodyCenter(body, t);
-  return body.marker ? { x: body.marker.x, y: body.marker.y, z: body.marker.z } : center;
+  if (body.marker) return { x: body.marker.x, y: body.marker.y, z: body.marker.z };
+  if (bodies.includes(body)) return bodyCenter(body, t);
+  return { x: body.x, y: body.y, z: body.z };
 }
 
 export function resolveWorlds(worlds = DESTINATIONS, bodies = BODIES, t = 0) {
@@ -18,7 +26,7 @@ export function resolveWorlds(worlds = DESTINATIONS, bodies = BODIES, t = 0) {
   for (const world of worlds) {
     const position = planetPosition(world.planet, bodies, t);
     if (!position) continue;
-    const body = bodies.find(b => b.id === world.planet);
+    const body = lookupBody(world.planet, bodies);
     const range = Math.hypot(position.x - SPAWN.x, position.y - SPAWN.y, position.z - SPAWN.z);
     out.push({
       ...world,
@@ -47,8 +55,9 @@ export function boardRows(worlds, pilotCities = []) {
   pilotCities.forEach((c, i) => rows.push({
     id: c.id, name: c.label, place: c.planet, gate: c.symbol || c.id.slice(0, 2).toUpperCase(), next: nextLabel(i),
   }));
+  const seen = new Set(rows.flatMap(r => [r.id, r.name]));
   worlds.forEach((w, i) => {
-    if (w.board === false) return;
+    if (w.board === false || seen.has(w.id) || seen.has(w.name)) return;
     rows.push({
       id: w.id, name: w.name, place: w.place, gate: w.gate, range: w.rangeLabel, next: nextLabel(pilotCities.length + i),
     });
@@ -62,7 +71,7 @@ function nextLabel(index) {
 
 export function planOf(place) {
   if (!place || typeof place.id !== 'string') return { ok: false, reason: 'unknown' };
-  if (place.pilot) return { ok: true, kind: 'pilot', id: place.id };
+  if (place.pilot || place.entry === 'pilot') return { ok: true, kind: 'pilot', id: place.id };
   const entry = place.entry;
   if (entry === 'memes-planet') return { ok: true, kind: 'launch', destination: 'memes-planet', href: place.href || 'memes-planet/?arrival=starline' };
   if (entry === 'space') return { ok: true, kind: 'launch', destination: 'free-flight' };

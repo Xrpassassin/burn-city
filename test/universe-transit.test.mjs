@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {STATION,railPoint,canBoard} from '../client/js/universe-transit-core.mjs';
 import {DESTINATIONS,destination} from '../client/js/starline-destinations.mjs';
 import {BODIES} from '../client/js/space-roam-core.mjs';
+import {landingBodies} from '../client/js/universe-flight.mjs';
 import {MOUTH} from '../client/undercroft/dawnmere-gen.mjs';
 import {applyArrival,boardRows,buttonPlaces,planetPosition,planOf,resolveWorlds} from '../client/js/starline-travel-core.mjs';
 test('rail carries a personal pod up and back to a station',()=>{
@@ -17,7 +18,7 @@ test('boarding is on foot, near the station, and unavailable in a conflicting ex
  for(const o of [{mode:'fly'},{blocked:true},{riding:true},{player:{x:0,z:0}}])assert.equal(canBoard({...x,...o}),false);
 });
 test('every Starline world uses a solar-system body and a real entry',()=>{
- const ids=['burn-city','meme-planet','wallet-city','ithren','space'];
+ const ids=['burn-city','solana','sui','meme-planet','wallet-city','ithren','space'];
  assert.deepEqual(DESTINATIONS.map(d=>d.id),ids);
  for(const d of DESTINATIONS){
   assert.equal(typeof d.name,'string');
@@ -30,7 +31,7 @@ test('every Starline world uses a solar-system body and a real entry',()=>{
  assert.equal(destination('ithren').spawn.x,MOUTH.x);
  const worlds=resolveWorlds();
  assert.equal(worlds.length,DESTINATIONS.length);
- assert.ok(worlds.every(w=>BODIES.some(b=>b.id===w.planet)));
+ assert.ok(worlds.every(w=>BODIES.some(b=>b.id===w.planet)||landingBodies.some(b=>b.id===w.planet)));
  assert.equal(resolveWorlds([{id:'later',name:'Later City',planet:'not-a-body',entry:'href',href:'/?city=later',spawn:{x:1,z:2}}]).length,0);
  const buttons=buttonPlaces([{id:'solana',label:'Sol City',planet:'Solara',symbol:'SOL'}],worlds);
  assert.equal(buttons.filter(b=>b.label==='Sol City').length,1);
@@ -40,6 +41,45 @@ test('every Starline world uses a solar-system body and a real entry',()=>{
  const rows=boardRows(worlds,[{id:'solana',label:'Sol City',planet:'Solara',symbol:'SOL'}]);
  assert.equal(rows[0].gate,'SOL');
  assert.ok(rows.some(r=>r.name==='Ithren'&&r.place==='Dawnmere Vale'));
+});
+test('Sol City and Sui City reuse the public pilot landing bodies',()=>{
+ const worlds=resolveWorlds();
+ for(const [id,place,x,y,z] of [['solana','Solara',-4300,920,-3240],['sui','Suiren',4250,-100,-2380]]){
+  const d=destination(id);
+  assert.equal(d.entry,'pilot');
+  assert.equal(d.place,place);
+  assert.equal(d.spawn.x,-610);
+  assert.equal(d.spawn.z,590);
+  const plan=planOf(d);
+  assert.deepEqual(plan,{ok:true,kind:'pilot',id});
+  const body=landingBodies.find(b=>b.id===d.planet);
+  assert.equal(body.city,id);
+  assert.deepEqual([planetPosition(d.planet).x,planetPosition(d.planet).y,planetPosition(d.planet).z],[x,y,z]);
+  assert.equal(body.name,place);
+ }
+ const pilot=[{id:'solana',label:'Sol City',planet:'Solara',symbol:'SOL'},{id:'sui',label:'Sui City',planet:'Suiren',symbol:'SUI'}];
+ const buttons=buttonPlaces(pilot,worlds);
+ assert.equal(buttons.filter(b=>b.label==='Sol City').length,1);
+ assert.equal(buttons.filter(b=>b.label==='Sui City').length,1);
+ assert.equal(buttons.find(b=>b.label==='Sol City').pilot,true);
+ const alone=buttonPlaces([],worlds);
+ assert.equal(planOf(alone.find(b=>b.id==='solana')).kind,'pilot');
+ assert.equal(planOf(alone.find(b=>b.id==='sui')).kind,'pilot');
+ const rows=boardRows(worlds,pilot);
+ assert.equal(rows.filter(r=>r.name==='Sol City').length,1);
+ assert.equal(rows.filter(r=>r.name==='Sui City').length,1);
+ assert.ok(rows.some(r=>r.place==='Solara')&&rows.some(r=>r.place==='Suiren'));
+ const vec=(x,y,z)=>({x,y,z,set(a,b,c){this.x=a;this.y=b;this.z=c;},copy(v){this.set(v.x,v.y,v.z);}});
+ const carry={mode:'explore',fp:false,skate:true,jet:true,jetFly:false,airborne:false,player:vec(1,0,2),camera:vec(1,3,8),playerY:0,camY:3};
+ const skate={active:true,state:{pos:vec(1,0,2),vel:vec(1,0,0),air:true,grind:{}}};
+ const jet={on:false,fly:false,v:vec()};
+ let mode='orbit';
+ assert.equal(applyArrival(carry,destination('solana').spawn,{getMode:()=>mode,setMode(m){mode=m;},camera:{position:vec()},player:{pos:vec(),vel:vec()},avatar:{position:vec()},skate,jet,jetButton:{style:{},classList:{add(){}},setAttribute(){}},ground:()=>0}),true);
+ assert.equal(mode,'explore');
+ assert.equal(skate.active,true);
+ assert.equal(skate.state.grind,null);
+ assert.equal(jet.on,true);
+ assert.deepEqual([skate.state.pos.x,skate.state.pos.z],[-610,590]);
 });
 test('arrival keeps skate, jetpack, fly and orbit',()=>{
  const vec=(x,y,z)=>({x,y,z,set(a,b,c){this.x=a;this.y=b;this.z=c;},copy(v){this.set(v.x,v.y,v.z);}});

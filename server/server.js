@@ -74,6 +74,9 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
 // Space: Galaxy on Fire economy + KOTOR saga (/api/space/gof, server-authoritative, in-game credits only; SPACE_GOF=0 closes it) and space presence (ws ?mode=space, SPACE_MMO=0).
 const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json')})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
 const SpaceMmo = require('./space-mmo');
+// Faction War PvP rides the space presence socket; it reads factions/zones from the GoF runtime once that has loaded
+let spaceGofLoaded = null; spaceGofRuntime.then(g => { spaceGofLoaded = g; });
+const SpaceWarPvp = require('./space-war-pvp').create({ runtime: () => spaceGofLoaded?.warPvp || null });
 // PYRETHEUM Penthouse (/api/tower/penthouse*): holder-only VIP lounge; Firekeepers / 589 Protocol checked on-ledger (server/penthouse.mjs). PENTHOUSE=0 closes it.
 const penthouseRuntime = import('./penthouse.mjs').then(m=>m.createPenthouse({holdings:Nft.holdings,ledger:Nft.mainLedger,charFor:Nft.charFor,file:path.join(C.DATA_DIR,'penthouse.json')})).catch(e=>{console.error('[penthouse] unavailable',e.message);return null;});
 // Exact paid-order receipts are server evidence; cosmetic failures cannot affect checkout.
@@ -663,7 +666,7 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://x');
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
-  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }
+  if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, pvp: SpaceWarPvp, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }
   const mode = url.searchParams.get('mode') === 'zombie' ? 'zombie' : 'tron';
   const pass = Pay.checkToken(url.searchParams.get('token'));   // optional sign-in: free play either way
   const want = (url.searchParams.get('look') || '').split(',').filter(Boolean), own = pass ? Pay.owned(pass.acct) : [], look = {};

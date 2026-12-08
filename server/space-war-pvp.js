@@ -1,0 +1,63 @@
+'use strict';
+// Faction War PvP over the space presence socket (server/space-mmo.js calls message() for every frame it receives;
+// only frames that look like {t:'pvp'} are parsed). No timer, no tick: each shot request is resolved on arrival.
+// Rules (all server-side): attacker and target in the same shard and star system, both members of DIFFERENT joinable
+// factions (from their server-held GoF saves), both inside the same CONTESTED war sector (never a home station),
+// target within RANGE and inside the attacker's nose cone, positions fresh, at most one burst per HIT_MS per
+// attacker, 20 s spawn protection after a knock-out. Ship hull for PvP is a separate 100-point pool with closed-form
+// regen (computed lazily). A knock-out tells the victim to limp home (no credit loss) and credits the killer through
+// warPvp.kill (daily cap, same-victim cooldown, influence + XP). SPACE_WAR=0 (via runtime.on) disables everything.
+const HIT_MS = 800, RANGE = 900, CONE = Math.cos(24 * Math.PI / 180), HP = 100, REGEN_DELAY = 5000, REGEN_PER_S = 6,
+  PROTECT_MS = 20000, FRESH_MS = 2000;
+const DMG = { cb1: 12, talon: 14, raptor: 13, prospector: 10, warden: 17, mender: 8, vanguard: 11 };
+const SYS = { 'sys:burn': 'burn', 'sys:ashfall': 'ashfall', 'sys:crimson': 'crimson' };
+
+const dirOf = (yaw, pitch) => { const f = Math.cos(pitch); return { x: Math.sin(yaw) * f, y: Math.sin(pitch), z: -Math.cos(yaw) * f }; };
+function hpOf(q, t) {   // lazy regen: full after REGEN_DELAY + time
+  const s = q.pvp; if (!s) return HP;
+  if (t - s.hitAt > REGEN_DELAY) { s.hp = Math.min(HP, s.hp + (t - Math.max(s.regenFrom, s.hitAt + REGEN_DELAY)) / 1000 * REGEN_PER_S); s.regenFrom = t; }
+  return s.hp;
+}
+
+function create({ runtime = () => null, now = () => Date.now() } = {}) {
+  const stats = { shots: 0, hits: 0, kills: 0, refused: {} };
+  const refuse = (why) => { stats.refused[why] = (stats.refused[why] || 0) + 1; return why; };
+  // returns null when the frame isn't a pvp frame; else the outcome string (for tests)
+  function message(p, raw, ident, { send, peers }) {
+    const str = typeof raw === 'string' ? raw : String(raw);
+    if (str.length > 120 || str.indexOf('"pvp"') < 0) return null;
+    let m; try { m = JSON.parse(str); } catch (_) { return null; }
+    if (!m || m.t !== 'pvp') return null;
+    const war = runtime(); if (!war || !war.on()) return refuse('off');
+    const t = now(); stats.shots++;
+    if (t - (p.pvpShotAt || 0) < HIT_MS) return refuse('rate');
+    p.pvpShotAt = t;
+    const system = SYS[p.zone]; if (!system || !p.shard) return refuse('zone');
+    const q = [...peers()].find(x => x.id === (m.target | 0) && x !== p);
+    if (!q || q.zone !== p.zone || q.shard !== p.shard) return refuse('no_target');
+    if (t - p.seen > FRESH_MS || t - q.seen > FRESH_MS) return refuse('stale');
+    if (q.pvp && q.pvp.protect > t) return refuse('protected');
+    if (p.pvp && p.pvp.protect > t) p.pvp.protect = 0;   // shooting ends your own protection
+    const fa = war.faction(ident), fb = q.ident ? war.faction(q.ident) : null;
+    if (!fa || !fb || fa === fb) return refuse('faction');
+    const za = war.zone(system, p), zb = war.zone(system, q);
+    if (!za || za !== zb) return refuse('not_contested');
+    const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z, d = Math.hypot(dx, dy, dz);
+    if (d > RANGE || d < 1) return refuse('range');
+    const f = dirOf(p.yaw, p.pitch); if ((f.x * dx + f.y * dy + f.z * dz) / d < CONE) return refuse('aim');
+    const hp = hpOf(q, t), dmg = DMG[p.ship] || 12;
+    q.pvp = { hp: Math.max(0, hp - dmg), hitAt: t, regenFrom: t, protect: 0, by: p.id };
+    stats.hits++;
+    const out = { t: 'space', e: 'pvpHit', from: p.id, to: q.id, hp: Math.round(q.pvp.hp), dmg };
+    send(p, out); send(q, out);
+    if (q.pvp.hp > 0) return 'hit';
+    stats.kills++;
+    q.pvp = { hp: HP, hitAt: 0, regenFrom: t, protect: t + PROTECT_MS };
+    let credit = null; try { credit = war.kill(ident, q.ident, za); } catch (_) {}
+    const ev = { t: 'space', e: 'pvpDown', from: p.id, to: q.id, sector: za, killer: p.name || 'A pilot', victim: q.name || 'a pilot', credited: !!credit?.credited, xp: credit?.xp || 0, inf: credit?.inf || 0 };
+    for (const x of peers()) if (x.zone === p.zone) send(x, ev);
+    return 'kill';
+  }
+  return { message, stats, _hp: hpOf };
+}
+module.exports = { create, HIT_MS, RANGE, HP, PROTECT_MS, DMG };

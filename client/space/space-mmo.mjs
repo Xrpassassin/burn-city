@@ -27,7 +27,7 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     if (ws || performance.now() < retryAt) return;
     try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
     ws.onopen = () => { open = true; backoff = 2000; };
-    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); };
+    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
     ws.onclose = () => { ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
     ws.onerror = () => {};
   }
@@ -112,5 +112,9 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   }
   const api = { flight, walk, idle, stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, walkers: [...peers.values()].filter(q => q.w).length, myId }) };
   if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
+  // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
+  const evHooks = new Set();
+  Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,
+    list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, x: q.cur.x, y: q.cur.y, z: q.cur.z })) });
   return api;
 }

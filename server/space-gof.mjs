@@ -7,8 +7,9 @@ import { createHash } from 'node:crypto';
 import * as G from '../client/space/gof-core.mjs';
 import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
+import * as WR from '../client/space/war-core.mjs';
 
-export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000 });
+export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000, warPlayers: 3000 });
 
 export function createSpaceGof({ file = null, now = () => Date.now(), log = console, salt = 'space-gof' } = {}) {
   G.setRacesOn(process.env.SPACE_RACES !== '0');
@@ -18,8 +19,13 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   let world = RC.cleanWorld(store.world, now() / 1000);
   const W = () => { world = RC.stepWorld(world, now() / 1000); return world; };
   const shockFn = (st, g) => RC.shockAt(world, st, g, now());
+  // Faction War (war-core.mjs): 12-sector territory map, closed-form AI pushes, per-player war XP (tiny records, capped)
+  const warOn = () => process.env.SPACE_WAR !== '0';
+  let war = WR.cleanWar(store.war, now() / 1000);
+  if (!store.warp || typeof store.warp !== 'object') store.warp = {};
+  const WAR = () => { const w = WR.stepWar(war, now() / 1000); if (w !== war) { war = w; touch(); } return war; };
   let dirty = false, timer = null;
-  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; store.world = world; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
+  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; store.world = world; store.war = war; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
   const touch = () => { dirty = true; if (!timer) { timer = setTimeout(flush, 2000); timer.unref?.(); } };
   const digest = s => createHash('sha256').update(salt + ':' + s).digest('hex').slice(0, 32);
   // acct (Xaman-verified) > guest id (bc_npc_guest, same as NPC chat) > ip
@@ -39,6 +45,62 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   const hits = new Map();
   function limited(k, n) { const t = now(), h = (hits.get(k) || []).filter(x => t - x < 60e3); h.push(t); hits.set(k, h); if (hits.size > 20000) hits.clear(); return h.length > n; }
 
+  const warRec = key => WR.cleanPlayer(store.warp[key]?.r);
+  function warSave(key, r) {
+    store.warp[key] = { r, at: now() }; touch();
+    const keys = Object.keys(store.warp);
+    if (keys.length > LIMITS.warPlayers) { keys.sort((a, b) => store.warp[a].at - store.warp[b].at); for (const k of keys.slice(0, keys.length - LIMITS.warPlayers)) delete store.warp[k]; }
+  }
+  const okPos = b => [b?.x, b?.y, b?.z].every(v => Number.isFinite(Number(v)) && Math.abs(Number(v)) < 2e4) ? { x: Number(b.x), y: Number(b.y), z: Number(b.z) } : null;
+  // one war action by a faction member: XP + influence (daily-capped), influence pushed into `sectorId` (taken from `from` first)
+  function warAct(key, faction, kind, sectorId, from = null) {
+    if (!warOn() || !WR.POWERS[faction]?.joinable) return null;
+    const t = now(), a = WR.award(warRec(key), faction, kind, t); let flip = null;
+    if (sectorId && a.inf > 0) { const r = WR.push(WAR(), sectorId, faction, a.inf, { why: kind, from: WR.POWERS[from] && from !== faction ? from : null }, t / 1000); war = r.w; flip = r.flip; }
+    warSave(key, a.rec);
+    return { xp: a.xp, inf: sectorId ? a.inf : 0, sector: sectorId, flip };
+  }
+  // where a mission/turn-in counts: the contested sector in this system where the player's faction is strongest
+  function missionSector(system, f) {
+    const w = WAR(), list = WR.SECTORS.filter(x => x.system === system && !x.home && (w.c[x.id][f] > 0 || WR.NEAR[x.id].some(n => w.own[n] === f)));
+    list.sort((a, b) => (WR.contested(w, b.id) - WR.contested(w, a.id)) || ((w.c[b.id][f] || 0) - (w.c[a.id][f] || 0)));
+    return list[0]?.id || null;
+  }
+  // hooks on successful economy ops (body = the op request, before/after = GoF saves)
+  function warHook(key, before, after, body, r) {
+    const f = after.faction; if (!warOn() || !f) return null;
+    const t = now();
+    switch (body.op) {
+      case 'kill': { const sec = WR.sectorAt(after.system, okPos(body)); return warAct(key, f, 'kill', sec && !sec.home ? sec.id : null, String(body.faction || '')); }
+      case 'complete': {
+        const res = warAct(key, f, 'mission', missionSector(after.system, f));
+        const m = r.mission, pay = WR.rankFor(warRec(key).xp[f] || 0).perks.pay;
+        if (res && m && pay > 0 && (m.faction === f || STATIONS_FACTION(m.station) === f) && r.paid > 0) { const g = G.grant(after, Math.round(r.paid * pay), t); r.state = g.state; res.bonus = g.got; }
+        return res;
+      }
+      case 'raid': { const cv = RC.CONVOYS.find(c => c.id === body.convoy); if (!cv) return null; const at = RC.convoyAt(cv, t / 1000), sec = WR.sectorAt(at.system, at);
+        return warAct(key, f, 'raid', sec && !sec.home ? sec.id : null, cv.owner); }
+      case 'join': { const rec = warRec(key); rec.sw = { f, at: t }; warSave(key, rec); return null; }
+      default: return null;
+    }
+  }
+  const STATIONS_FACTION = id => G.STATIONS[id]?.faction || null;
+  function warViewFor(key, s) { const t = now(); return { on: warOn(), ...WR.warView(WAR(), t / 1000), me: WR.playerView(warRec(key), s.faction, t), serverTime: t }; }
+  // war-only ops (no GoF state change except through warAct)
+  function warOp(key, s, body) {
+    const t = now();
+    if (!warOn()) return { ok: false, reason: 'closed' };
+    switch (body.op) {
+      case 'war-wing': {   // fly with a same-faction squad leader: same system, within WAR.wingKm of where the server says they are
+        const L = WR.LEADERS.find(x => x.id === body.leader); if (!L) return { ok: false, reason: 'bad_leader' };
+        if (L.power !== s.faction) return { ok: false, reason: 'not_member' };
+        const at = WR.leaderAt(WAR(), L, t / 1000), p = okPos(body); if (!p) return { ok: false, reason: 'bad_pos' };
+        if (at.system !== s.system || Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z) > WR.WAR.wingKm * 1000) return { ok: false, reason: 'too_far' };
+        const rec = warRec(key); rec.wing = { id: L.id, until: t + WR.WAR.wingMs }; warSave(key, rec); return { ok: true, wing: rec.wing };
+      }
+      default: return { ok: false, reason: 'bad_op' };
+    }
+  }
   function viewOf(s) {
     const t = now(); W(); const v = G.view(s, t, shockFn), sg = s.saga;
     v.saga = { obj: sg.obj, side: sg.side, align: sg.align, label: SG.alignLabel(sg.align, s.faction), flags: { ...sg.flags }, comp: { ...sg.comp }, kills: sg.kills,
@@ -114,16 +176,37 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     const key = playerKey({ acct, guest: typeof guest === 'string' ? guest : null, ip });
     if (limited('p:' + key, LIMITS.perMin) || limited('ip:' + ip, LIMITS.ipPerMin)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
     let s = load(key);
+    if (url.pathname === '/api/space/gof/war') { json(res, 200, { ok: true, war: warViewFor(key, s) }); return true; }
     if (req.method === 'GET') { json(res, 200, { ok: true, view: viewOf(s) }); return true; }
     if (req.method !== 'POST') { json(res, 405, { ok: false }); return true; }
     let b; try { b = await body(); } catch { json(res, 400, { ok: false, error: 'bad_body' }); return true; }
-    const r = op(s, b || {});
-    if (r.ok) { s = r.state; save(key, s); }
+    b = b && typeof b === 'object' ? b : {};
+    if (typeof b.op === 'string' && b.op.startsWith('war-')) { const r = warOp(key, s, b); json(res, r.ok ? 200 : 409, { ...r, war: warViewFor(key, s) }); return true; }
+    if (b.op === 'join' && warOn()) { const until = WR.switchBlocked(warRec(key), String(b.faction || ''), now()); if (until) { json(res, 409, { ok: false, reason: 'switch_cooldown', until, view: viewOf(s) }); return true; } }
+    const before = s, r = op(s, b);
+    if (r.ok) { try { r.war = warHook(key, before, r.state, b, r); } catch (e) { log.error?.('[space-gof] war hook', e.message); } s = r.state; save(key, s); }
     const { state, ...rest } = r;
     json(res, r.ok ? 200 : 409, { ...rest, view: viewOf(s) });
     return true;
   }
   // cosmetic tag + public name bits for space presence (server/space-mmo.js), by the same player key
   function tagOf({ acct, guest, ip }) { const s = store.players[playerKey({ acct, guest, ip })]?.s; return s ? G.tagFor(G.migrate(s)) : ''; }
-  return { handle, tagOf, op: (key, body) => { let s = load(key); const r = op(s, body); if (r.ok) save(key, r.state); return { ...r, view: viewOf(r.ok ? r.state : s) }; }, flush, playerKey };
+  // Faction War PvP (server/space-war-pvp.js, over the space presence socket): faction by the same player key, PvP zone check, kill credit
+  const warPvp = {
+    on: warOn,
+    faction: ident => { const s = store.players[playerKey(ident)]?.s; return s && G.FACTIONS[s.faction] ? s.faction : null; },
+    key: ident => playerKey(ident),
+    zone: (system, pos) => warOn() ? WR.pvpZone(WAR(), system, pos)?.id || null : null,
+    kill(killerIdent, victimIdent, sectorId) {
+      const k = playerKey(killerIdent), v = playerKey(victimIdent), kf = warPvp.faction(killerIdent), vf = warPvp.faction(victimIdent), t = now();
+      if (!kf || !vf || kf === vf || k === v) return null;
+      const rec = WR.rollDay(warRec(k), t), vk = v.slice(0, 40);
+      if ((rec.vic[vk] || 0) > t - WR.WAR.pvpSameMs) return { credited: false, reason: 'same_victim' };
+      if (rec.pk >= WR.WAR.pvpDay) return { credited: false, reason: 'daily_cap' };
+      rec.pk++; rec.vic[vk] = t; const ks = Object.keys(rec.vic); if (ks.length > 8) delete rec.vic[ks[0]]; warSave(k, rec);
+      const res = warAct(k, kf, 'pvp', sectorId, vf);
+      return { credited: true, ...res };
+    },
+  };
+  return { handle, tagOf, warPvp, op: (key, body) => { let s = load(key); const r = op(s, body); if (r.ok) save(key, r.state); return { ...r, view: viewOf(r.ok ? r.state : s) }; }, flush, playerKey };
 }

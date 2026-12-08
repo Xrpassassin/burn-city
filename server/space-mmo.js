@@ -64,7 +64,7 @@ function tick() {
   }
 }
 
-function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
+function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
   if (process.env.SPACE_MMO === '0') { try { ws.close(4003, 'space_mmo_off'); } catch (_) {} return null; }
   const p = { id: nextId++, ws, zone: null, shard: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lv: 0, a: 0, ship: 'cb1', name: '', tag: '', seen: 0, msgs: [], tagAt: 0 };
   const refreshTag = () => { try { Promise.resolve(tagOf(ident)).then(t => { p.tag = String(t || '').slice(0, 32); }).catch(() => {}); } catch (_) {} p.tagAt = Date.now(); };
@@ -85,6 +85,8 @@ function attach(ws, url, { tagOf = () => '', ident = {} } = {}) {
     p.seen = t; if (t - p.tagAt > 30000) refreshTag();
   });
   ws.on('close', () => { setZone(p, null); p.ws = null; });
+  // Faction War PvP (server/space-war-pvp.js): its own listener so only {t:'pvp'} frames are parsed there
+  if (pvp) { p.ident = ident; ws.on('message', raw => { if (p.ws === ws) try { pvp.message(p, raw, ident, { send, peers: () => p.shard ? p.shard.players : [] }); } catch (_) {} }); }
   return p;
 }
 function stats() { const out = {}; for (const [z, list] of shards) out[z] = list.map(s => s.players.size); return out; }

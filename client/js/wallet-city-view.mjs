@@ -4,7 +4,7 @@ import {setWalletHologramScope,openMarketHologram} from './market-hologram.mjs';
 // The report arrives only from the signed, allowlisted /api/wallet-city/report request (wallet-city-entry.mjs)
 // and lives in this closure; it is never written to storage, presence, chat or the public scene graph
 // beyond the local layer that close() removes. Leaving, signing out or switching wallet restores the city.
-import {ALL,MAX_MARKETS,ROUTE_KINDS,routeKind,routeNote,marketFreshness,cityGraph,exchangeFlows,receiptUrl,exitAppearance} from './wallet-city-core.mjs';
+import {ALL,MAX_MARKETS,ROUTE_KINDS,routeKind,routeNote,marketFreshness,cityGraph,exchangeReceipts,receiptUrl,exitAppearance} from './wallet-city-core.mjs';
 import {allTracking,TRACKING_LAYERS} from './wallet-city-all.mjs';
 import {linkedHoldingsReport} from './wallet-city-held-links.mjs';
 import {lpPositionMap} from './wallet-city-lp-view.mjs';
@@ -322,8 +322,79 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       content.replaceChildren(nav,note,list);draw('volume','volume_xrp');
     }).catch(()=>{if(!closed&&content.isConnected)failed('Ledger rankings are temporarily unavailable.');});
   }
+  function showChainPnl(key,label,back){
+    const picker=el('select');picker.setAttribute('aria-label','Token for activation chain');
+    const tokens=Object.entries(baseReport.markets||{}).filter(([,m])=>m.issuer&&m.currency);
+    for(const [id] of tokens){const o=el('option',id);o.value=id;picker.append(o);}
+    if(tokens.some(([id])=>id===market))picker.value=market;
+    const content=el('div'),controls=el('div',null,'row');content.setAttribute('role','status');
+    let serial=0;
+    const format=x=>x==null?'Unavailable':(x.startsWith('-')?'':'+')+x+' XRP';
+    const run=btn('Calculate for this token',()=>{
+      const token=picker.value, request=++serial;run.disabled=true;
+      content.replaceChildren(el('p','Checking this token at a single validated ledger…','muted'));
+      void loadPnl(key,token).then(({status,data:d})=>{
+        if(closed||serial!==request||isCurrent?.()===false||!content.isConnected)return;
+        if(status!==200||d?.wallet!==key||d?.market!==token){
+          content.replaceChildren(el('p',status===429?'The scan is rate limited. Wait a moment and retry.':'This scan is unavailable. No total was estimated.','muted'));return;
+        }
+        const list=el('ul'), members=new Set(d.members.map(r=>r.wallet));
+        const observed=allTracking(baseReport).rows.filter(r=>members.has(r.source)||members.has(r.destination));
+        const moves=el('details'),movementList=el('ul'),nav=el('div',null,'row');
+        const filter=el('select');filter.setAttribute('aria-label','Activation chain movement layer');
+        for(const name of ['All movements','Exchange payments','Funding','XRP','Tokens','Trades','Liquidity','Burns']){
+          const o=el('option',name);o.value=name;filter.append(o);
+        }
+        let page=0;
+        function showMoves(){
+          movementList.replaceChildren();nav.replaceChildren();
+          const matches=observed.filter(r=>filter.value==='All movements'||(filter.value==='Exchange payments'?
+            r.unit==='XRP'&&['XRP transfer','Later payment','Activation'].includes(r.kind)&&
+            (Object.hasOwn(baseReport.exchanges||{},r.source)||Object.hasOwn(baseReport.exchanges||{},r.destination)):
+            TRACKING_LAYERS[r.kind]===filter.value));
+          for(const r of matches.slice(page*12,(page+1)*12)){
+            const li=el('li'), receive=baseReport.exchanges?.[r.destination], from=baseReport.exchanges?.[r.source];
+            const a=el('a',r.kind+(r.amount?' · '+r.amount+' '+(r.unit||''):''));
+            a.href=r.receipt;a.target='_blank';a.rel='noopener noreferrer';
+            li.append(a,el('div',(from?from+' · ':'')+r.source+(r.destination?' → '+(receive?receive+' · ':'')+r.destination:''),'mono'),
+              el('div',[r.markets.join(', '),when(r.time)].filter(Boolean).join(' · '),'muted'));movementList.append(li);
+          }
+          if(!matches.length)movementList.append(el('li','No matching movements in this snapshot.','muted'));
+          if(page)nav.append(btn('Previous',()=>{page--;showMoves();}));
+          if((page+1)*12<matches.length)nav.append(btn('Next',()=>{page++;showMoves();}));
+        }
+        filter.addEventListener('change',()=>{page=0;showMoves();});
+        moves.append(el('summary','Recorded chain movements · '+observed.length),
+          el('p','Across tracked districts in the available snapshots, not a complete transaction history. Includes outside counterparties but does not add them to chain P&L.','note'),filter,movementList,nav);
+        moves.addEventListener('toggle',()=>{if(moves.open&&!movementList.children.length)showMoves();});
+        for(const r of d.members){
+          const li=el('li');li.append(el('strong',r.relation==='selected'?'Selected wallet':r.relation+' · '+r.depth+' hop'+(r.depth===1?'':'s')),
+            el('div',r.wallet,'mono'),
+            el('div','Realized: '+format(r.realized_xrp)+' · Open: '+format(r.unrealized_xrp),'muted'));
+          if(r.status==='not_scanned')li.append(el('p','Not scanned in this bounded P&L request.','note'));
+          else if(r.status==='partial'||r.status==='unavailable')li.append(el('p','Coverage '+r.status+'.','note'));
+          if(r.from&&r.to){const a=el('a',r.from+' → '+r.to);a.href=receiptUrl(r.receipt);a.target='_blank';a.rel='noopener noreferrer';li.append(el('div','First funding receipt','muted'),a);}
+          list.append(li);
+        }
+        content.replaceChildren(el('p',token+' · '+d.issuer+' · '+d.currency,'mono'),
+          el('p','Combined observed realized: '+format(d.realized_xrp)+' · '+d.realized_wallets+' contributing wallets','wc-badge'),
+          el('p','Combined observed open: '+format(d.unrealized_xrp)+' · '+d.unrealized_wallets+' contributing wallets','wc-badge'),
+          el('p',d.scanned+' of '+d.observed+' observed lineage wallets scanned · '+d.limited+' with limited coverage or not scanned · P&L ledger '+d.ledger+
+            (d.activation_snapshot_ledger?' · activation snapshot '+d.activation_snapshot_ledger:'')+'.','muted'),
+          ...(d.ambiguous?[el('p','Conflicting activation records were excluded.','note')]:[]),moves,list);
+      }).catch(()=>{
+        if(!closed&&serial===request&&content.isConnected)content.replaceChildren(el('p','Ledger history temporarily unavailable.','muted'));
+      }).finally(()=>{if(serial===request)run.disabled=false;});
+    });
+    run.disabled=!tokens.length;controls.append(picker,run);
+    picker.addEventListener('change',()=>{serial++;run.disabled=false;content.replaceChildren();});
+    frame(el('h2','Activation chain · token P&L'),el('p',label+' · '+key,'mono'),btn('← Wallet',back),
+      el('p','Includes the selected wallet, observed funders up the chain and wallets activated below it. Up to five P&L histories are scanned per request. Exchanges and pools are excluded. First funding is not shared ownership.','note'),
+      el('p','Totals add known-cost wallet results only. Cost basis is not carried across wallet transfers; unknown positions and missing history are not counted. This is an observed subtotal, not portfolio-wide profit.','note'),
+      controls,content);
+  }
   function showWalletPnl(key,label,back=()=>showWallet(key),districtBurn=null){
-    const navigation=el('div',null,'row');navigation.append(btn('← Wallet',back));
+    const navigation=el('div',null,'row');navigation.append(btn('← Wallet',back),btn('Activation chain P&L',()=>showChainPnl(key,label,()=>showWalletPnl(key,label,back,districtBurn))));
     const content=el('div');
     const status=el('p','Checking the wallet’s public XRPL history…','muted');
     status.setAttribute('role','status');
@@ -436,7 +507,7 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       nodes.push(el('p','Observed exchange transfers in this sample. These do not prove sale proceeds or a withdrawal to cash.','muted'));
       for(const e of unique.slice(0,8)){const a=el('a',e.amount+' XRP → '+report.exchanges[e.destination]);a.href=receiptUrl(e.receipt);a.target='_blank';a.rel='noopener noreferrer';nodes.push(a);}
     }
-    if(loadPnl&&w.role==='wallet')nodes.splice(3,0,btn('Profit & loss by token',()=>showWalletPnl(key,w.label)));
+    if(loadPnl&&w.role==='wallet')nodes.splice(3,0,btn('Profit & loss by token',()=>showWalletPnl(key,w.label)),btn('Activation chain P&L',()=>showChainPnl(key,w.label,()=>showWallet(key))));
     const holdings=el('div');
     if(holderMarkets.size&&w.role==='wallet'){nodes.push(holdings);holdings.append(el('p','Checking tracked holdings…','muted'));}
     frame(...nodes);
@@ -778,31 +849,61 @@ export function openWalletCity(report,{onClose,isCurrent,loadHolders,loadPnl,loa
       btn('← Back to wallet map',()=>{rebuild();select(key);}),
       el('p','Violet lines connect positive holdings of this exact wallet address. They’re not transfers or shared ownership of different addresses. Balance snapshots may be from different ledgers.','note'),li);
   }
+  let portalCache=null,portalReport=null;
+  function portalIndex(){
+    if(portalReport!==baseReport||!portalCache){
+      portalReport=baseReport;
+      portalCache=exchangeReceipts(baseReport.edges,baseReport.exchanges||{});
+    }
+    return portalCache;
+  }
   function showPortals(){
     if(linkedView||lpView||ranking||eco)rebuild();
-    const routes=graph?.routes||[];
-    const list=el('ul');
-    for(const [key,label] of Object.entries(report.exchanges||{}).sort((a,b)=>a[1].localeCompare(b[1])||a[0].localeCompare(b[0]))){
-      const {inbound,outbound}=exchangeFlows(routes,key);
-      const li=el('li');li.append(btn(label+' · …'+key.slice(-6),()=>select(key)),el('div',key,'mono'),
-        el('div',inbound.length+' XRP in · '+outbound.length+' XRP out in this map view','muted'));
+    const index=portalIndex(),list=el('ul');
+    for(const g of [...index.groups.values()].sort((a,b)=>a.label.localeCompare(b.label)||a.key.localeCompare(b.key))){
+      const li=el('li');li.append(btn(g.label+' · …'+g.key.slice(-6),()=>graph?.wallets.has(g.key)?select(g.key):showExchange(g.key)),el('div',g.key,'mono'),
+        el('div',g.into+' XRP in · '+g.out+' XRP out · '+(g.inbound.length+g.outbound.length)+' receipts','muted'));
       list.append(li);
     }
-    frame(el('h2','Exchange portals'),el('p','Hovering around the XRP tower. Each portal is one labeled exchange address; shared exchange accounts do not identify customers or prove cash-outs.','note'),list);
+    frame(el('h2','Exchange portals'),
+      el('p','One portal per labeled address. Lists all matching direct XRP receipts in the available snapshots, including transfers that do not fit on the 3D map. No off-chain transfers or cash-outs are inferred.','note'),
+      ...(index.conflicts?[el('p',index.conflicts+' conflicting receipts excluded.','muted')]:[]),list);
   }
   function showExchange(key){
-    const w=graph.wallets.get(key),{inbound,outbound}=exchangeFlows(graph.routes,key);
-    const nodes=[el('h2',w.label+' · Exchange portal'),el('p',key,'mono'),btn('← Exchange portals',showPortals),
-      el('p','These are distinct verified XRP payments shown in this view. The exchange uses shared wallets; the ledger does not show customer accounts or what happened inside.','note')];
-    for(const [heading,rows,dir] of [['Into exchange',inbound,'in'],['Out of exchange',outbound,'out']]){
-      nodes.push(el('p',heading+' · '+rows.length+' '+(rows.length===1?'payment':'payments')));
-      const ul=el('ul');
-      for(const r of rows){const li=el('li');li.append(routeButton(r,dir));ul.append(li);}
-      if(rows.length)nodes.push(ul);
+    const index=portalIndex(),group=index.groups.get(key);
+    if(!group)return showPortals();
+    const nodes=[el('h2',group.label+' · Exchange portal'),el('p',key,'mono'),btn('← Exchange portals',showPortals),
+      el('p','Recorded payments only. Inbound and outbound are independent observations, not paired customer flows. Amounts are not proof of cash-outs.','note')];
+    const controls=el('div',null,'row'),list=el('ul'),nav=el('div',null,'row'),note=el('p','','muted');
+    const search=el('input');search.type='search';search.maxLength=64;search.placeholder='Wallet, token district or receipt';search.setAttribute('aria-label',search.placeholder);
+    for(const ev of ['keydown','keyup'])search.addEventListener(ev,e=>e.stopPropagation());
+    let side='in',page=0;const size=12;
+    const ins=btn('Into exchange · '+group.into+' XRP',()=>{side='in';page=0;draw();});
+    const outs=btn('Out of exchange · '+group.out+' XRP',()=>{side='out';page=0;draw();});
+    controls.append(ins,outs);
+    const draw=()=>{
+      const q=search.value.trim().toLowerCase(),rows=(side==='in'?group.inbound:group.outbound)
+        .filter(r=>!q||[r.from,r.to,r.hash,...r.markets].some(v=>v.toLowerCase().includes(q)));
+      ins.setAttribute('aria-pressed',String(side==='in'));outs.setAttribute('aria-pressed',String(side==='out'));
+      const people=new Set(rows.map(r=>side==='in'?r.from:r.to));
+      note.textContent=rows.length+' distinct payments · '+people.size+' counterparty addresses';
+      list.replaceChildren();nav.replaceChildren();
+      for(const r of rows.slice(page*size,(page+1)*size)){
+        const li=el('li'),a=el('a',index.amount(r.value)+' XRP · View receipt');
+        a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';
+        li.append(a,el('div',r.from+' → '+r.to,'mono'),
+          el('div',[when(r.time),[...r.markets].join(', '),r.tag===null?'':'Destination tag '+r.tag].filter(Boolean).join(' · '),'muted'));
+        list.append(li);
+      }
+      if(page>0)nav.append(btn('Previous',()=>{page--;draw();}));
+      if((page+1)*size<rows.length)nav.append(btn('Next',()=>{page++;draw();}));
+    };
+    search.addEventListener('input',()=>{page=0;draw();});
+    if(world){
+      nodes.push(btn('Jump to this portal',()=>goTo(key)));
+      nodes.push(btn(world.traceSet?'Clear highlight':'Highlight exchange routes',()=>{world.trace(world.traceSet?null:key);traceBtn.setAttribute('aria-pressed',String(!!world.traceSet));showExchange(key);}));
     }
-    if(world)nodes.push(btn('Jump to this portal',()=>goTo(key)));
-    if(world)nodes.push(btn(world.traceSet?'Clear highlight':'Highlight exchange routes',()=>{world.trace(world.traceSet?null:key);traceBtn.setAttribute('aria-pressed',String(!!world.traceSet));showExchange(key);}));
-    frame(...nodes);
+    frame(...nodes,controls,search,note,list,nav);draw();
   }
   const categoryTitles={arrivals:'New holdings',diamond:'Diamond Hands',providers:'Liquidity providers',sellers:'Sellers',active:'Chart players',pnl:'Profit & loss',burns:'Prometheus Crowns',grave:'Sell-out sinkholes'};
   function burnValue(r,scope){

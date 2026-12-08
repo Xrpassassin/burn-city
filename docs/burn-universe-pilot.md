@@ -94,3 +94,22 @@ See `test/universe-*`, `scripts/universe-pilot-browser.mjs` and
 GPU resource counts and JS heap before, active and after; the same renderer is
 used throughout. Compare Fly-equivalent peak RSS in staging and measure repeated
 flight/landing on mobile before proceeding to wider rollout.
+
+## Share a city or choose a home city
+
+A city link uses one stable catalog ID, for example `/?city=solana`,
+`/?city=sui`, `/?city=ethereum`, `/?city=base`, or `/?city=xrpl`.
+Links describe an entry point only; they don't include account, camera,
+room, or live-flight state. In staging, the endpoint flags above still apply.
+Reserved IDs `avalanche` and `bnb` report that their cities aren’t open yet.
+
+**Set as home** explicitly remembers the active city in this browser only.
+**Reset home** restores BURN City. Opening someone’s link does not change home.
+A saved preference does not override a returning game session or a shared view
+URL. The plain city URL starts on foot when market data and the surface are
+available. If unavailable, the regular BURN City remains usable.
+
+The entry choice is not forwarded to RPG/Space room or progression logic. No
+new copies of RPG or Space are created, and existing return adapters still
+decide where an experience exits. Physical travel between planets and two-player
+cross-origin RPG/Space acceptance still belong to the Hark integration.

@@ -23,7 +23,8 @@ try {
    return r.continue();
   });
   const page=await context.newPage();page.on('pageerror',err=>console.warn('page:',err.message));
-  const query='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0&universe=pilot&universeWave=2';
+  const common='/?q=low&noenv=1&synccompile=1&noaegis=1&noguide=1&hubtest=1&live=0';
+  const query=common+'&universe=pilot&universeWave=2';
   await page.goto(base+query,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__universePreview&&document.querySelector('#loader.done'),{},{timeout:120000});
   const panel=page.locator('#universe-preview');
@@ -73,6 +74,25 @@ try {
   // The exact pilot-owned group/collider lease is checked above; GPU baseline
   // is reported for regression inspection, not misreported as a byte measure.
   console.log(JSON.stringify({viewport,before,loaded,after}));
+  if(mobile){
+   const ready=(id)=>page.waitForFunction(id=>window.__ready&&window.__universePreview?.state?.id===id&&window.__burnMode()==='explore',id,{timeout:120000});
+   await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});
+   await ready('solana');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
+   await page.getByRole('button',{name:'Universe',exact:true}).click();
+   await click('Copy city link');
+   await panel.getByRole('textbox',{name:'City link'}).waitFor();
+   assert.equal(await panel.getByRole('textbox',{name:'City link'}).inputValue(),base+'/?city=solana');
+   await click('Set as home');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),'solana');
+   await page.goto(base+common+'&city=base',{waitUntil:'domcontentloaded'});
+   await ready('base');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),'solana');
+   await page.goto(base+common,{waitUntil:'domcontentloaded'});
+   await ready('solana');
+   await page.getByRole('button',{name:'Universe',exact:true}).click();await click('Reset home');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
+  }
   await context.close();
  }
 } finally {await browser.close();}

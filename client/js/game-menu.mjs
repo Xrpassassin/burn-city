@@ -389,7 +389,7 @@ function boot() {
     const r = e.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * .5;   // full-screen layers (HUD roots, overlays' clear parts)
   };
   // HUD that may be pointer-events:none (invisible to elementsFromPoint) is checked by its box: the thumb stick, hint lanes, toasts…
-  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,[data-gm-avoid]';
+  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,#bcSw .vit,#bcSw .feed,[data-gm-avoid]';   // #bcSw is pointer-events:none, so elementsFromPoint never sees its hull/credits corner
   const boxHit = p => { for (const e of document.querySelectorAll(AVOID)) { if (e === gear || root.contains(e)) continue; const r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3 || r.width * r.height > innerWidth * innerHeight * .5) continue;
     if (r.right > p.x - 2 && r.left < p.x + 46 && r.bottom > p.y - 2 && r.top < p.y + 46) { const cs = getComputedStyle(e); if (cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > .05) return e; } } return null; };
   // what an element actually draws: its box if it paints one (background, border, shadow, control, image), else only its text
@@ -405,8 +405,12 @@ function boot() {
   };
   let gearAt = null, sweepWait = 0;
   const put = (sp, p, tag) => { gearAt = sp; gear.style.transform = `translate(${p.x}px,${p.y}px)`; gear.dataset.spot = tag; gear.classList.remove('gm-tucked'); };
+  // a full-screen modal (the datapad, a terminal) is open: tuck the gear rather than sit on its map/canvas, which
+  // elementsFromPoint treats as free space (canvases are ignorable)
+  const modalOpen = () => { for (const e of document.querySelectorAll('[role=dialog]')) { if (root.contains(e) || e.hidden) continue; const r = e.getBoundingClientRect(); if (r.width * r.height > innerWidth * innerHeight * .5 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') return true; } return false; };
   function placeGear(force) {
     if (gear.hidden) return;
+    if (modalOpen()) { gear.classList.add('gm-tucked'); gear.dataset.spot = 'tucked'; return; }
     const cur = gearAt && rectFor(gearAt);
     if (!force && cur && !blocked(cur)) { gear.style.transform = `translate(${cur.x}px,${cur.y}px)`; gear.classList.remove('gm-tucked'); return; }
     for (const sp of SPOTS) { const p = rectFor(sp); if (!blocked(p)) { put(sp, p, sp.join('')); return; } }

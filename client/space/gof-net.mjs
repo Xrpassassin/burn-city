@@ -35,5 +35,10 @@ export const REASONS = Object.freeze({ credits: 'Not enough credits', hold_full:
   cooldown: 'Too soon, try again in a moment', daily_cap: 'Daily limit reached (resets at midnight Arizona time)', rep_low: 'Your reputation is too low', members_only: 'Faction members only',
   too_many: 'You already have 3 missions', not_ready: 'Not finished yet', wrong_system: 'That station is in another system', hostile: 'They refuse to let you dock', no_gate: 'No gate to that system',
   locked: 'Locked', not_at_home: 'Join at the faction\'s home station', maxed: 'Already maxed', no_shipyard: 'No shipyard here', offline: 'Station link offline', closed: 'Trade network closed', slow_down: 'Slow down a moment',
-  too_far: 'Get closer to the convoy', already_raided: 'That convoy was already hit on this run', too_soon: 'Still fighting: down the escorts first', no_raid: 'No raid in progress', bad_mode: 'Not possible right now' });
+  too_far: 'Get closer to the convoy', already_raided: 'That convoy was already hit on this run', too_soon: 'Still fighting: down the escorts first', no_raid: 'No raid in progress', bad_mode: 'Not possible right now',
+  switch_cooldown: 'One faction switch a day: you can join another faction later', not_member: 'Only their faction flies with them', bad_leader: 'No such squad leader', bad_pos: 'Lost your position, try again' });
+// Faction War public map + my rank (server/space-gof.mjs /api/space/gof/war)
+export async function warFetch() {
+  try { const r = await fetch('/api/space/gof/war', { headers: headers(), cache: 'no-store', credentials: 'omit' }); const j = await r.json(); return j?.ok ? j.war : null; } catch { return null; }
+}
 export const why = r => REASONS[r] || String(r || 'Not possible right now').replace(/_/g, ' ');

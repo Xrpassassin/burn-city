@@ -93,6 +93,7 @@ EmberBar.setNpcObserver?.(async event=>{await npcRuntime;if(npcWorld&&process.en
 // Opt-in read-only pilot; no scheduler or new chain signing code.
 const universe = require('./universe-release').universeRelease();
 let universeMarket;
+const readNativeMarketHologram = require('./native-market-hologram').createNativeMarketHologram();
 const readMarketHologram = require('./market-hologram').createMarketHologram({publicNodes:()=>Eco.data()?.nodes||[]});
 const TokenLogos = require('./token-logos');   // token logos for tower crowns + cards: issuer xrp-ledger.toml, XRPLMeta fallback, cached on /data (LOGOS=0 kill switch)
 const MemesCircle = require('./memes-circle');   // Circle of XRPL Memes districts: hourly xrpl.to Memes scoring (/api/memes-circle, MEMES_CIRCLE=0 kill switch)
@@ -204,7 +205,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/market-hologram' && req.method === 'GET') {
       if (gate('hologram:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
-      const [status,value]=await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'));
+      const city=url.searchParams.get('city');
+      if(city!==null&&city!=='xrpl'&&!universe.routes.landingCities.includes(city)&&!universe.routes.railCities.includes(city))return json(res,404,{error:'unknown_asset'});
+      const [status,value]=city===null
+       ?await readMarketHologram(url.searchParams.get('issuer'),url.searchParams.get('currency'))
+       :await readNativeMarketHologram(city);
       return json(res,status,value);
     }
     if (url.pathname === '/api/history') { if (gate('hist:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });

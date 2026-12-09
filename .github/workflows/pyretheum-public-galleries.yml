@@ -1,0 +1,35 @@
+name: Pyretheum public NFT galleries
+on:
+  pull_request:
+    paths:
+      - 'client/js/tower-interior.js'
+      - 'client/js/pyretheum-gallery*.mjs'
+      - 'client/assets/pyretheum-gallery/**'
+      - 'scripts/pyretheum-gallery-browser.mjs'
+      - '.github/workflows/pyretheum-public-galleries.yml'
+permissions:
+  contents: read
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        viewport: [desktop,mobile]
+    env:
+      PYRE_VIEW: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: node --test client/js/pyretheum-gallery.test.mjs client/js/tower-shape-core.test.mjs
+      - run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8096 --bind 127.0.0.1 --directory client >/tmp/pyretheum-gallery.log 2>&1 &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8096/ >/dev/null && break; sleep 1; done
+          node scripts/pyretheum-gallery-browser.mjs http://127.0.0.1:8096

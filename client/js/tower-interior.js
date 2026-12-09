@@ -10,13 +10,15 @@
 //  * Collision: simplified boxes + cylinders + walkable surfaces (floors, dais, stairs, mezzanine), resolved with
 //    sub-stepped, axis-separated sliding against a player cylinder (r 0.35 m, h 1.8 m).
 //
-// Gallery wings and the concealed destination remain prepared-only. Residential access is checked by the game server
+// Public gallery wings are walkable; the concealed destination remains prepared-only. Residential access is checked by the game server
 // against current XRPL holdings; room interiors are local scene instances, not shared multiplayer spaces yet.
 // The Midnightbluff lift asks the server (/api/tower/midnightbluff); the allowlist never reaches the client.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { getPlayerModel } from './player-model-choice.mjs';
+import { EXHIBIT } from './pyretheum-gallery-catalog.mjs';
+import { GALLERIES, artworkHref, collectionHref, editionHref, roomAt, createExhibitTextures } from './pyretheum-gallery.mjs';
 import * as NftPick from './nftpick.js';
 import * as EmberBar from './ember-bar.mjs';
 import * as Penthouse from './penthouse.mjs';   // holder-only VIP lounge in the penthouse shell (?penthouse=0 = off)
@@ -38,9 +40,6 @@ if (typeof window.BURN_MIDNIGHTBLUFF_ACCESS_CHECK !== 'function') window.BURN_MI
   if (!r.ok) throw new Error('check ' + r.status);
   const j = await r.json(); return { allowed: j.allowed === true };
 };
-const LINKS = { protocol: 'https://xrp.cafe/collection/burn-589-protocol', firekeepers: 'https://xrp.cafe/collection/burn-the-sacred-20', racc: 'https://xrp.cafe/collection/left-hand-savag3' };
-const CREATOR = 'Created by BURN (issuer rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV) · listed on xrp.cafe';
-
 // ---------------------------------------------------------------- dimensions (metres)
 const HX = 18, HZ = 26, CEIL = 16, MEZZ = 7, SLAB = .5;      // hall half-width, half-depth, ceiling, mezzanine floor
 const EDGE = 13;                                           // inner edge of the side mezzanines / column line
@@ -62,7 +61,8 @@ function useWorld(name) { ({ scene, stations, animated, hitProxies, boxes, cyls,
 function freshWorld() { scene = null; stations = []; animated = []; hitProxies = []; boxes = []; cyls = []; rects = []; discs = []; ramps = []; lights = []; REACT = null; statics = new Map(); }
 function common() { if (M) return; makeMaterials(); camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, .05, 160); camera.rotation.order = 'YXZ'; }   // reactor light (flickers)
 const P = { pos: new THREE.Vector3(0, 0, 21.5), vy: 0, onGround: true, walk: 0, speed: 0, bodyYaw: 0, seated: false, bob: 0 };
-let body = null, MINE = null, nearSt = null, artMesh = null;
+let body = null, MINE = null, nearSt = null;
+let galleryTextures = null;
 const _v = new THREE.Vector3(), _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
 
 // ---------------------------------------------------------------- textures (generated once, no downloads)
@@ -224,7 +224,7 @@ function build() {
     const a = s > 0 ? HX : -HX - T, b = a + T, X = (u, v) => [Math.min(u, v), Math.max(u, v)], [n0, n1] = X(s * HX, s * (HX + 1.5));
     box(a, b, 0, H, -HZ - T, 0, M.wall); box(a, b, 0, H, 8, HZ + T, M.wall);
     box(a, b, 4.6, MEZZ, 0, 8, M.wall); box(a, b, MEZZ + 4.6, H, 0, 8, M.wall);
-    box(...X(s * (HX + 1.4), s * (HX + 1.7)), 0, H, 0, 8, M.wall, false);
+    if(s<0)box(...X(s * (HX + 1.4), s * (HX + 1.7)), MEZZ, H, 0, 8, M.wall, false);
     box(n0, n1, 0, H, -.25, 0, M.wall, false); box(n0, n1, 0, H, 8, 8.25, M.wall, false);
     box(n0, n1, 4.6, MEZZ - SLAB, 0, 8, M.ceiling, false); box(n0, n1, MEZZ - SLAB, MEZZ, 0, 8, M.stone, false); box(n0, n1, MEZZ + 4.6, H, 0, 8, M.ceiling, false);
     box(n0, n1, -.02, 0, 0, 8, M.dais, false);
@@ -245,7 +245,7 @@ function build() {
   // pilasters with gold reveals on the long walls
   for (let z = -HZ + 6; z < HZ - 2; z += 6) for (const s of [-1, 1]) { if (z > -1 && z < 9) continue; const x = s * (HX - .25); box(x - .25, x + .25, 0, CEIL, z - .55, z + .55, M.wall, true); box(x - s * .27 - .01, x - s * .27 + .01, .3, CEIL - .6, z - .02, z + .02, M.gold, false); }
 
-  mezzanine(); columns(); stairs(); reactor(); entrance(); lobby(); sanctum(); portals(); barAndLounge(); concealed(); residentialSpaces(); rooftopSkyLounge(); Penthouse.build(penthouseApi());
+  mezzanine(); columns(); stairs(); reactor(); entrance(); lobby(); sanctum(); portals(); publicGalleries(); barAndLounge(); concealed(); residentialSpaces(); rooftopSkyLounge(); Penthouse.build(penthouseApi());
   // floor inlays: brushed gold channels from the dais to each threshold, with a fine amber light line beside them
   for (const [x0, x1, z0, z1] of [[-.06, .06, 6.3, HZ], [-.06, .06, -HZ, -6.3], [6.3, EDGE, -.06, .06], [-EDGE, -6.3, -.06, .06]]) {
     box(x0, x1, 0, .004, z0, z1, M.inlay, false);
@@ -637,23 +637,68 @@ function sanctum() {   // AEGIS SANCTUM: a chamber behind the north gallery; its
   box(-3, 3, y0, y0 + .45, z0 + 2.2, z0 + 3, M.stone);   // a low stone bench facing the display
   station('aegis', 'Aegis Sanctum display', 0, MEZZ, z0 + 1.6, 3.4, [8.2, 4.4, .4]);
 }
-function portals() {   // gallery portals: architecture + signage now, rooms in the gallery phase (sealed, not faked)
+function portals() {
   const P4 = [
-    { s: -1, y: 0, id: 'protocol', t: '589 PROTOCOL', sub: 'GALLERY · OPENING NEXT PHASE', acc: '#d9a15a' },
-    { s: 1, y: 0, id: 'firekeepers', t: 'HALL OF FIREKEEPERS', sub: 'GALLERY · OPENING NEXT PHASE', acc: '#e0704a' },
-    { s: 1, y: MEZZ, id: 'racc', t: 'RACC GALLERY', sub: 'GALLERY · OPENING NEXT PHASE', acc: '#b8b4c8' },
+    { s: -1, y: 0, id: 'protocol', t: '589 PROTOCOL', sub: 'PUBLIC ART GALLERY', acc: '#d9a15a' },
+    { s: 1, y: 0, id: 'firekeepers', t: 'HALL OF FIREKEEPERS', sub: 'PUBLIC ART GALLERY', acc: '#e0704a' },
+    { s: 1, y: MEZZ, id: 'racc', t: 'RACC GALLERY', sub: 'PUBLIC ART GALLERY', acc: '#b8b4c8' },
     { s: -1, y: MEZZ, id: 'residences', t: 'RESIDENCES', sub: 'PENTHOUSE FLOORS · FUTURE PHASE', acc: '#c9a063' },
   ];
   for (const p of P4) {
     const xf = p.s * (HX - .02), y = p.y;
     box(Math.min(xf, xf + p.s * .5), Math.max(xf, xf + p.s * .5), y, y + 4.6, -.35, .05, M.metal, false); box(Math.min(xf, xf + p.s * .5), Math.max(xf, xf + p.s * .5), y, y + 4.6, 7.95, 8.35, M.metal, false);
     box(Math.min(xf, xf + p.s * .5), Math.max(xf, xf + p.s * .5), y + 4.3, y + 4.6, -.35, 8.35, M.gold, false);
-    // sealed bronze-glass screen inside the portal
-    box(p.s * (HX + .5) - .03, p.s * (HX + .5) + .03, y + .05, y + 4.3, 0, 8, M.glass, false);
+    if(p.id==='residences')box(p.s * (HX + .5) - .03, p.s * (HX + .5) + .03, y + .05, y + 4.3, 0, 8, M.glass, false);
     plaque(p.t, p.sub, p.s * (HX - .04), y + 5.25, 4, -p.s * Math.PI / 2, 3.6, p.acc);
-    station(p.id, p.t, p.s * (HX - 1.2), y, 4, 3, null);
+    station(p.id, p.t, p.s * (HX - 1.2), y, 4, 2.4, null);
   }
 }
+function publicGalleries() {
+  galleryTextures = createExhibitTextures();
+  const plane = new THREE.PlaneGeometry(1,1);
+  for (const [key,g] of Object.entries(GALLERIES)) {
+    const y=g.level,s=g.side,[x0,x1]=s>0?[HX,28]:[-28,-HX];
+    floorRect(x0,x1,0,8,y);
+    box(x0,x1,y-.16,y,0,8,M.dais,false);
+    box(x0,x1,y+4.6,y+4.76,0,8,M.ceiling);
+    box(x0,x1,y,y+4.6,-.23,0,M.wall);
+    box(x0,x1,y,y+4.6,8,8.23,M.wall);
+    box(s*28-.16,s*28+.16,y,y+4.6,0,8,M.wall);
+    for(const z of [3.07,4.93]) box(x0+.04,x1-.04,y+.002,y+.013,z,z+.045,M.gold,false);
+    plaque(g.short,'XRP.CAFE · FEATURED WORKS',s*27.79,y+3.30,4,-s*Math.PI/2,4.2,g.accent);
+    station('gallery-catalog:'+key,'Browse '+g.title,s*26.98,y,4,2,[1.1,2.8,3.2]);
+    EXHIBIT[key].forEach((row,i)=>{
+      const x=s*(20.7+(i%2)*4.1), north=i<2, z=north?.07:7.93;
+      const sy=2.6*Math.min(1,row.height/row.width),sx=2.6*Math.min(1,row.width/row.height);
+      box(x-sx/2-.11,x+sx/2+.11,y+1.95-sy/2-.11,y+1.95+sy/2+.11,z-.05,z+.05,M.gold,false);
+      const mat=new THREE.MeshBasicMaterial({color:0x44352f,toneMapped:false});
+      const art=new THREE.Mesh(plane,mat); art.name='pyretheum-gallery-'+row.file;
+      art.position.set(x,y+1.95,z+(north?.06:-.06)); art.rotation.y=north?0:Math.PI; art.scale.set(sx,sy,1); scene.add(art);
+      station('gallery-art:'+row.id,'Inspect '+row.name,x,y,north?.38:7.62,2.2,[sx,3.15,.46]);
+      galleryTextures.add(key,mat,row);
+    });
+  }
+}
+function inspectGalleryItem(id) {
+  const key=Object.keys(EXHIBIT).find(k=>EXHIBIT[k].some(x=>x.id===id));
+  const row=EXHIBIT[key]?.find(x=>x.id===id), href=editionHref(id);
+  if(!row||!href)return;
+  textPanel(row.name,GALLERIES[key].title+' · Artwork from the edition’s XRPL metadata. Featured on XRP.cafe.',
+    ()=>window.open(href,'_blank','noopener,noreferrer'),'VIEW ON XRP.CAFE');
+  const img=document.createElement('img'); img.src=artworkHref(row.file); img.alt=row.name;
+  Object.assign(img.style,{display:'block',width:'100%',height:'min(37dvh,295px)',objectFit:'contain',margin:'0 0 12px',background:'#101014'});
+  Object.assign(panel.style,{boxSizing:'border-box',maxHeight:'calc(100dvh - 26px)',overflowY:'auto'});
+  panel.insertBefore(img,panel.children[1]);
+}
+function galleryCatalog(key) {
+  const g=GALLERIES[key]; if(!g)return;
+  textPanel(g.title,'A curated selection from the collection. Browse all editions on XRP.cafe.',
+    ()=>window.open(collectionHref(g),'_blank','noopener,noreferrer'),'FULL COLLECTION');
+  if(MINE?.key===g.holderKey && editionHref(MINE.id)){
+    const mine=btn('VIEW MY NFT',true);mine.onclick=()=>window.open(editionHref(MINE.id),'_blank','noopener,noreferrer');panel.appendChild(mine);
+  }
+}
+
 function barAndLounge() {
   // THE EMBER BAR moved to its own building on the City street (js/ember-bar-building.mjs); the west gallery keeps a sign that points there
   box(-HX + .02, -HX + .4, MEZZ + 1.3, MEZZ + 3.6, 10, 17, M.metal, false); box(-HX + .4, -HX + .42, MEZZ + 1.32, MEZZ + 3.58, 10, 17, M.amberDim, false);
@@ -897,6 +942,7 @@ function towerFrame(dt, t) {
   if (REACT) { const tt = performance.now() / 1000; REACT.intensity *= .9 + .07 * Math.sin(tt * 7.3) + .03 * Math.sin(tt * 19.1); }   // reactor breathes/flickers
   for (const o of animated) o.userData.tick && o.userData.tick(dt, t);
   if (venue === 'ember') EmberBar.frame(dt, t, P);
+  else galleryTextures?.select(roomAt(P.pos));
   // nearest station on this level -> reuse the city's prompt and USE button
   nearSt = null; let bd = 1e9;
   for (const st of stations) { if (Math.abs(st.y - P.pos.y) > 2.5) continue; const d = Math.hypot(st.x - P.pos.x, st.z - P.pos.z); if (d < st.r && d < bd) { bd = d; nearSt = st; } }
@@ -909,14 +955,10 @@ function standUp() { P.seated = false; P.pos.set(14.9, MEZZ, 15.25); }
 // ---------------------------------------------------------------- stations
 function interact(id) {
   panel?.remove(); panel = null;
+  if(id.startsWith('gallery-art:')) { inspectGalleryItem(id.slice(12)); return; }
+  if(id.startsWith('gallery-catalog:')) { galleryCatalog(id.slice(16)); return; }
   switch (id) {
-    case 'protocol': case 'firekeepers': case 'racc': {
-      const names = { protocol: '589 Protocol', firekeepers: 'Firekeepers', racc: 'RACC' }, key = { protocol: '589', firekeepers: 'fk', racc: 'racc' }[id];
-      const mine = MINE && MINE.key === key;
-      textPanel(({ protocol: '589 PROTOCOL GALLERY', firekeepers: 'HALL OF FIREKEEPERS', racc: 'RACC GALLERY' })[id],
-        `This gallery opens in the next phase, with genuine ${names[id]} artwork from the ledger.` + (id === 'racc' ? '' : ' ' + CREATOR + '.') + (mine ? ` Your verified ${MINE.name} will hang here.` : ''),
-        () => window.open(mine && MINE.id ? 'https://xrp.cafe/nft/' + MINE.id : LINKS[id], '_blank', 'noopener,noreferrer'), mine ? 'VIEW MY NFT' : 'VIEW COLLECTION');
-      break; }
+    case 'protocol': case 'firekeepers': case 'racc': travelTo(id); break;
     case 'residences': openResidences(); break;
     case 'residence-exit': travelTo('lift-ground'); break;
     case 'rooftop-return': travelTo('lift-ground'); break;
@@ -934,7 +976,7 @@ function interact(id) {
     default: Penthouse.interact(id);
   }
 }
-function showDirectory() {
+function showDirectory(onlyGalleries = false) {
   panel?.remove(); panel = document.createElement('div'); panel.className = 'burn-tower-panel burn-tower-directory';
   Object.assign(panel.style, {
     position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
@@ -946,7 +988,7 @@ function showDirectory() {
   });
   const head = document.createElement('div');
   Object.assign(head.style, { display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '10px' });
-  const title = document.createElement('h2'); title.textContent = 'PYRETHEUM DIRECTORY';
+  const title = document.createElement('h2'); title.textContent = onlyGalleries ? 'PYRETHEUM GALLERIES' : 'PYRETHEUM DIRECTORY';
   Object.assign(title.style, { margin: '0', fontSize: '16px', letterSpacing: '.12em', color: '#d7a65e', fontFamily: 'Georgia,serif', fontWeight: '600', flex: '1' });
   const close = btn('CLOSE', true); close.addEventListener('click', () => { panel?.remove(); panel = null; });
   head.append(title, close); panel.appendChild(head);
@@ -970,10 +1012,10 @@ function showDirectory() {
       ['lounge', 'Dionysian Lounge', 'Visit the lounge and use the seating interaction.', 'VISIT', '#d7a65e'],
       ['rooftop', 'BURN Tower Sky Lounge', 'Panoramic rooftop deck, glass safety barriers, night skyline, lounge seating, and sky bar.', 'TRAVEL', '#e0704a']
     ]},
-    { title: 'GALLERIES & FUTURE FLOORS', rows: [
-      ['protocol', '589 Protocol Gallery', 'Dedicated room is not open yet; its collection link is available.', 'COLLECTION', '#d9a15a'],
-      ['firekeepers', 'Hall of Firekeepers', 'Dedicated room is not open yet; its collection link is available.', 'COLLECTION', '#e0704a'],
-      ['racc', 'RACC Gallery', 'Dedicated room is not open yet; its collection link is available.', 'COLLECTION', '#b8b4c8'],
+    { title: 'PUBLIC GALLERIES & RESIDENCES', rows: [
+      ['protocol', '589 Protocol Gallery', 'Walk through a featured exhibit and inspect the original editions.', 'VISIT', '#d9a15a'],
+      ['firekeepers', 'Hall of Firekeepers', 'Walk through a featured exhibit and inspect the original editions.', 'VISIT', '#e0704a'],
+      ['racc', 'RACC Gallery', 'Walk through a featured exhibit and inspect the original editions.', 'VISIT', '#b8b4c8'],
       ['residences', 'Residences', 'Private penthouse floors are reserved for a later phase.', 'VIEW STATUS', '#c9a063']
     ]}
   ];
@@ -992,7 +1034,7 @@ function showDirectory() {
     residences: () => interact('residences'),
      rooftop: () => travelTo('rooftop')
   };
-  for (const group of groups) {
+  for (const group of (onlyGalleries ? [{...groups.at(-1),title:'PUBLIC ART',rows:groups.at(-1).rows.slice(0,3)}] : groups)) {
     const h = document.createElement('h3'); h.textContent = group.title;
     Object.assign(h.style, { margin: '12px 0 6px', paddingBottom: '6px', borderBottom: '1px solid #493827', fontSize: '10px', letterSpacing: '.12em', color: '#d7a65e' });
     list.appendChild(h);
@@ -1112,7 +1154,8 @@ function travelTo(destination) {
     suite: { x: 57, y: MEZZ, z: 0, yaw: 0, message: 'Welcome to your private members suite.' },
     rooftop: { x: 0, y: CEIL + 4, z: 0, yaw: 0, message: 'Welcome to the BURN Tower Sky Lounge.' }
   };
-  const target = points[destination];
+  const exhibit=Object.hasOwn(GALLERIES,destination)?GALLERIES[destination]:null;
+  const target = exhibit ? {x:exhibit.side*20.45,y:exhibit.level,z:4,yaw:-exhibit.side*Math.PI/2,message:exhibit.title} : points[destination];
   if (!target) { toast('That destination is not open yet.'); return; }
 
   // Never teleport blindly: use the same collision/ground model as walking. If a furnishing or
@@ -1267,7 +1310,9 @@ function addHud() {
   hud = document.createElement('div');
   Object.assign(hud.style, { position: 'absolute', left: 'max(12px,env(safe-area-inset-left))', top: 'max(12px,env(safe-area-inset-top))', padding: '10px 12px', background: '#0a080be0', border: '1px solid #4d3b26', borderRadius: '12px', color: '#e9dcc8', zIndex: 3, pointerEvents: 'auto', maxWidth: 'min(330px,calc(100vw - 24px))' });
   hud.innerHTML = '<div style="font:600 13px Georgia,serif;letter-spacing:.24em;color:#d7a65e">' + (venue === 'ember' ? 'THE EMBER BAR' : 'BURN TOWER · PYRETHEUM') + '</div><div style="margin-top:3px;font-size:12px;color:#a8998a">' + (TOUCH ? 'Joystick to walk · drag to look · USE near signs' : 'WASD to walk · drag to look · E or click to use · Esc to leave') + '</div>';
-  const ex = btn(venue === 'ember' ? '← BACK TO THE STREET' : '← EXIT TO CITY'); ex.style.marginTop = '8px'; ex.style.padding = '8px 11px'; ex.addEventListener('click', close); hud.appendChild(ex); root.appendChild(hud);
+  const ex = btn(venue === 'ember' ? '← BACK TO THE STREET' : '← EXIT TO CITY'); ex.style.marginTop = '8px'; ex.style.padding = '8px 11px'; ex.addEventListener('click', close); hud.appendChild(ex);
+  if(venue==='tower'){const g=btn('GALLERIES',true);g.style.margin='8px 0 0 8px';g.addEventListener('click',()=>showDirectory(true));hud.appendChild(g);}
+  root.appendChild(hud);
 }
 function bindInput() {
   const cv = CITY.R.domElement; let down = null;
@@ -1283,7 +1328,7 @@ function bindInput() {
   addEventListener('keydown', onKey); cv.addEventListener('pointerdown', onDown); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp);
 }
 function close() {
-  if (!active) return; active = false; window.__burnTowerOpen = false;
+  if (!active) return; active = false; if(venue==='tower')galleryTextures?.select(null); window.__burnTowerOpen = false;
   const cv = CITY.R.domElement; removeEventListener('keydown', onKey); cv.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp);
   rpass.scene = saved.scene; rpass.camera = saved.camera; CITY.bokeh.enabled = saved.bokeh;
   [CITY.bloom.strength, CITY.bloom.threshold, CITY.bloom.radius] = saved.bloom;
@@ -1299,7 +1344,7 @@ window.__closeBurnTowerInterior = close;
 window.__towerFrame = towerFrame;
 window.__towerInteract = () => { if (!active) return; if (panel) { panel.remove(); panel = null; return; } if (nearSt) interact(nearSt.id); else toast('Walk up to a sign, a lift or the exit.'); };
 if (Q.has('towertest')) window.__towerTest = {
-  interact, travelTo, P, get camera() { return camera; }, get panel() { return panel; },
+  interact, travelTo, P, gallery:()=>galleryTextures?.stats(), get camera() { return camera; }, get panel() { return panel; },
   get near() { return nearSt; }, get scene() { return scene; }, blocked, groundAt, get stations() { return stations; },
   body: () => body, close, emberBar: EmberBar._test, get venue() { return venue; }, get hitProxies() { return hitProxies; },
   // Quick browser-console diagnostic for directory/lift destination smoke tests.

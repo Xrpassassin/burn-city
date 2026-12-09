@@ -56,7 +56,7 @@ function schema(db) {
   db.exec(`
   CREATE TABLE IF NOT EXISTS xc_quotes(id TEXT PRIMARY KEY, chain TEXT NOT NULL, property_id TEXT NOT NULL, tier TEXT NOT NULL,
     price_drops TEXT NOT NULL, amount TEXT NOT NULL, rate_json TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('open','paid','expired')), payment_txid TEXT, kind TEXT NOT NULL DEFAULT 'estate');
+    state TEXT NOT NULL CHECK(state IN ('open','paid','expired')), payment_txid TEXT, kind TEXT NOT NULL DEFAULT 'estate', pay_to TEXT);
   CREATE UNIQUE INDEX IF NOT EXISTS xc_quotes_open_property ON xc_quotes(chain,property_id) WHERE state='open' AND kind='estate';
   CREATE TABLE IF NOT EXISTS xc_sales(chain TEXT NOT NULL, txid TEXT NOT NULL, product_id TEXT NOT NULL, owner TEXT NOT NULL, price_drops TEXT NOT NULL,
     burn_asset TEXT, burn_drops TEXT NOT NULL, native_amount TEXT NOT NULL, float_native TEXT NOT NULL, convert_native TEXT NOT NULL,
@@ -94,6 +94,11 @@ function schema(db) {
   CREATE UNIQUE INDEX IF NOT EXISTS xc_payouts_active ON xc_payouts(chain,owner) WHERE state IN ('reserved','submitted');
   CREATE TABLE IF NOT EXISTS xc_control(id INTEGER PRIMARY KEY CHECK(id=1), killed INTEGER NOT NULL, reason TEXT, at_ms INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS xc_events(id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT);`);
+  // Legacy quotes were never bound to a destination. Do not backfill them
+  // from the current address: an old deposit may have been sent elsewhere.
+  if (!db.prepare('PRAGMA table_info(xc_quotes)').all().some(c => c.name === 'pay_to')) {
+    db.exec('ALTER TABLE xc_quotes ADD COLUMN pay_to TEXT');
+  }
 }
 
 // Every non-estate thing a Sol/Sui player can buy, priced from the item's existing XRP price at quote time.
@@ -161,7 +166,7 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
   }
 
   // ---- purchases ----
-  function expireQuotes() { run("UPDATE xc_quotes SET state='expired' WHERE state='open' AND expires<?", now()); }
+  function expireQuotes() { run("UPDATE xc_quotes SET state='expired' WHERE state='open' AND expires<=?", now()); }
   async function quote({ chain, propertyId }) {
     if (!cfg.publicOn) return { ok: false, error: 'crosschain_estates_off' };
     if (blocked()) return { ok: false, error: 'crosschain_estates_paused' };
@@ -179,13 +184,18 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
   }
   async function insertQuote(chain, kind, refId, tier, priceDrops, extra) {
     const px = await swap.prices(); if (!px?.xrp || !px[TICKER[chain]]) return { ok: false, error: 'no_price' };
-    const base = nativeFor(chain, priceDrops, px);
+    if (blocked()) return { ok: false, error: 'crosschain_estates_paused' };
+    expireQuotes();
+    const base = nativeFor(chain, priceDrops, px), payTo = cfg.addresses[chain];
     for (let i = 0; i < 20; i++) {
       const amount = (base + BigInt(1 + crypto.randomInt(9999))).toString(), id = 'XQ' + crypto.randomBytes(12).toString('hex');
       try {
-        run("INSERT INTO xc_quotes VALUES(?,?,?,?,?,?,?,?,?,'open',NULL,?)", id, chain, refId, tier, priceDrops, amount, JSON.stringify({ xrpUsd: px.xrp, nativeUsd: px[TICKER[chain]], bufferBps: cfg.priceBufferBps }), now(), now() + cfg.quoteTtlMs, kind);
-        return { ok: true, quoteId: id, chain, kind, payTo: cfg.addresses[chain], amount, asset: ASSET[chain], decimals: 9, priceXrp: Number(priceDrops) / 1e6,
-          expiresAt: now() + cfg.quoteTtlMs, memo: id, ...extra };
+        const created = now(), expiresAt = created + cfg.quoteTtlMs;
+        run(`INSERT INTO xc_quotes(id,chain,property_id,tier,price_drops,amount,rate_json,created,expires,state,kind,pay_to)
+          VALUES(?,?,?,?,?,?,?,?,?,'open',?,?)`, id, chain, refId, tier, priceDrops, amount,
+          JSON.stringify({ xrpUsd: px.xrp, nativeUsd: px[TICKER[chain]], bufferBps: cfg.priceBufferBps }), created, expiresAt, kind, payTo);
+        return { ok: true, quoteId: id, chain, kind, payTo, amount, asset: ASSET[chain], decimals: 9, priceXrp: Number(priceDrops) / 1e6,
+          expiresAt, memo: id, ...extra };
       } catch (e) { if (!/UNIQUE/.test(e.message)) throw e; }
     }
     return { ok: false, error: 'quote_busy' };
@@ -237,17 +247,37 @@ function createXcEstates({ db, env = process.env, chains = {}, swap = null, xrpl
   // Credit only after the source chain finalized the payment. Idempotent per (chain, txid) and per quote.
   async function confirm({ quoteId, txid }) {
     if (!cfg.publicOn) return { ok: false, error: 'crosschain_estates_off' };
-    const q = get('SELECT * FROM xc_quotes WHERE id=?', String(quoteId || '')); if (!q) return { ok: false, error: 'unknown_quote' };
-    const prior = get('SELECT * FROM xc_payments WHERE chain=? AND txid=?', q.chain, String(txid || ''));
-    if (prior) return prior.quote_id === q.id ? { ok: prior.state === 'credited', state: prior.state, reason: prior.reason, replay: true } : { ok: false, error: 'replay' };
+    const quoteKey = String(quoteId || ''), paymentKey = typeof txid === 'string' ? txid : '';
+    const q = get('SELECT * FROM xc_quotes WHERE id=?', quoteKey); if (!q) return { ok: false, error: 'unknown_quote' };
+    if (!paymentKey) return { ok: false, error: 'invalid_payment' };
+    const priorPayment = () => get('SELECT * FROM xc_payments WHERE chain=? AND txid=?', q.chain, paymentKey);
+    const replayResult = prior => prior.quote_id === q.id
+      ? { ok: prior.state === 'credited', state: prior.state, reason: prior.reason, replay: true }
+      : { ok: false, error: 'replay' };
+    const prior = priorPayment(); if (prior) return replayResult(prior);
     if (q.state === 'paid') return { ok: false, error: 'quote_already_paid' };
-    const c = chains[q.chain], treasury = cfg.addresses[q.chain];
-    const v = q.chain === 'solana' ? await c.verifyPayment({ signature: txid, treasury, lamports: q.amount }) : await c.verifyPayment({ digest: txid, treasury, mist: q.amount });
+    const c = chains[q.chain], treasury = q.pay_to;
+    if (!c || !['solana', 'sui'].includes(q.chain)) return { ok: false, error: 'chain_unavailable' };
+    if (!treasury || !c.isAddress(treasury)) return { ok: false, error: 'quote_recipient_unavailable' };
+    const v = q.chain === 'solana' ? await c.verifyPayment({ signature: paymentKey, treasury, lamports: q.amount }) : await c.verifyPayment({ digest: paymentKey, treasury, mist: q.amount });
     if (!v.ok) return { ok: false, error: v.reason };
+    if (v.txid !== paymentKey || v.recipient !== treasury || v.amount !== q.amount ||
+        !c.isAddress(v.payer) || v.payer === treasury || !Number.isSafeInteger(v.blockTimeMs) || v.blockTimeMs <= 0)
+      return { ok: false, error: 'invalid_payment_proof' };
+    // Solana block times are only reported to the second. Accept that quote's
+    // issuance second; Sui checkpoints carry the full millisecond timestamp.
+    const created = q.chain === 'solana' ? Math.floor(q.created / 1000) * 1000 : q.created;
+    if (v.blockTimeMs < created) return { ok: false, error: 'payment_before_quote' };
+    // A rotated destination needs manual reconciliation against that wallet,
+    // not a credit/refund record in the current receiving wallet's ledger.
+    if (treasury !== cfg.addresses[q.chain]) return { ok: false, error: 'quote_recipient_changed' };
     return tx(() => {
-      if (get('SELECT 1 FROM xc_payments WHERE chain=? AND txid=?', q.chain, v.txid) || get('SELECT 1 FROM xc_payments WHERE quote_id=?', q.id)) return { ok: false, error: 'replay' };
+      const seen = priorPayment(); if (seen) return replayResult(seen);
+      const fresh = get('SELECT state FROM xc_quotes WHERE id=?', quoteKey);
+      if (!fresh || fresh.state === 'paid' || get('SELECT 1 FROM xc_payments WHERE quote_id=?', q.id)) return { ok: false, error: 'quote_already_paid' };
       let state = 'credited', reason = null;
-      if (!(v.blockTimeMs <= q.expires)) { state = 'refund_due'; reason = 'paid_after_expiry'; }
+      if (v.blockTimeMs >= q.expires) { state = 'refund_due'; reason = 'paid_after_expiry'; }
+      else if (fresh.state !== 'open' || now() >= q.expires) { state = 'refund_due'; reason = 'quote_expired'; }
       else if (q.kind === 'estate' && get('SELECT 1 FROM xc_ownership WHERE chain=? AND property_id=?', q.chain, q.property_id)) { state = 'refund_due'; reason = 'already_owned'; }
       if (q.kind === 'entry') {
         run('INSERT INTO xc_payments VALUES(?,?,?,?,?,?,?,?,?)', q.chain, v.txid, q.id, v.payer, v.amount, v.blockTimeMs, now(), state, reason);

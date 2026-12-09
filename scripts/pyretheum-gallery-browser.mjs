@@ -37,7 +37,7 @@ try{
   if(mobile)await press(prompt);else await page.keyboard.press('e');
   const art=page.locator('.burn-tower-panel img');
   await art.waitFor();
-  assert(await art.evaluate(img=>img.complete&&img.naturalWidth===448));
+  await page.waitForFunction(()=>{const img=document.querySelector('.burn-tower-panel img');return img?.complete&&img.naturalWidth===448;},null,{timeout:15000});
   await page.getByRole('button',{name:'VIEW ON XRP.CAFE'}).waitFor();
   await press(page.getByRole('button',{name:'CLOSE',exact:true}));
  }

@@ -171,7 +171,7 @@ export function cleanPlayer(raw) {
   return { xp, d: int(r.d, 0, 1e7), dx: int(r.dx, 0, 1e6), di: int(r.di, 0, 1e6), pk: int(r.pk, 0, 1e4), bd: int(r.bd, 0, 1e4), pd: int(r.pd, 0, 1e4), rn: int(r.rn, 0, RENOWN.max), rd: int(r.rd, 0, 1e5),
     sw: r.sw && POWERS[r.sw.f]?.joinable ? { f: r.sw.f, at: int(r.sw.at, 0, 9e15) } : null,
     wing: r.wing && LEADERS.some(L => L.id === r.wing.id) ? { id: r.wing.id, until: int(r.wing.until, 0, 9e15) } : null,
-    bt: r.bt && typeof r.bt.id === 'string' && SECTOR[r.bt.s] ? { id: r.bt.id.slice(0, 24), s: r.bt.s, me: r.bt.me, foe: r.bt.foe, at: int(r.bt.at, 0, 9e15), ...(r.bt.p ? { p: 1 } : {}) } : null, vic };
+    bt: r.bt && typeof r.bt.id === 'string' && SECTOR[r.bt.s] ? { id: r.bt.id.slice(0, 24), s: r.bt.s, me: r.bt.me, foe: r.bt.foe, at: int(r.bt.at, 0, 9e15), ...(r.bt.p ? { p: 1 } : {}), ...(r.bt.site === 1 && !r.bt.p ? {site:1} : {}) } : null, vic };
 }
 export function rollDay(rec, ms) { const d = dayKey(ms); if (rec.d !== d) { rec.d = d; rec.dx = 0; rec.di = 0; rec.pk = 0; rec.bd = 0; rec.pd = 0; rec.rd = 0; } return rec; }
 export function wingOn(rec, faction, ms) { const L = rec.wing && LEADERS.find(x => x.id === rec.wing.id); return !!(L && L.power === faction && rec.wing.until > ms); }

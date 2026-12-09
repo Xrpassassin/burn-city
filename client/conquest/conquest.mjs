@@ -16,6 +16,8 @@ import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
 import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
 import { loadConquestInfantry } from './infantry-model.mjs';
+import { enableOrbitReturn } from './orbit-result.mjs';
+import { mountOutpostPanel } from './outpost-panel.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -32,6 +34,7 @@ const sector = SECTORS[Q.get('sector')] ? Q.get('sector') : 'burn-drift';
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
+const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
@@ -95,12 +98,12 @@ const legIM = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ r
 bodyIM.name = 'cq_bodies'; legIM.name = 'cq_legs'; bodyIM.frustumCulled = legIM.frustumCulled = false; S.add(bodyIM, legIM);
 bodyIM.setColorAt(0, tmpC);
 let infantry = null;
-void loadConquestInfantry(MAXU).then(asset => { infantry = asset; S.add(asset.mesh); }).catch(() => { /* keep primitive fallback */ });
+if(!peacefulVisit)void loadConquestInfantry(MAXU).then(asset => { infantry = asset; S.add(asset.mesh); }).catch(() => { /* keep primitive fallback */ });
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
 const gunIM = new Map(), GUN_FOR = u => K.GUNS[u.side === 'p' ? me : foe][u.cls];
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
 let gunsReady = false;
-const gunsLoad = Q.get('guns') === '0' ? Promise.resolve() : Promise.all([...needGuns].map(id => new GLTFLoader().loadAsync(`../assets/guns/${id}${lowTier ? '-lo' : ''}.glb`).then(g => {
+const gunsLoad = peacefulVisit ? Promise.resolve() : Q.get('guns') === '0' ? Promise.resolve() : Promise.all([...needGuns].map(id => new GLTFLoader().loadAsync(`../assets/guns/${id}${lowTier ? '-lo' : ''}.glb`).then(g => {
   let mesh = null; g.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; }); if (!mesh) return;
   mesh.updateWorldMatrix(true, false); const geo = mesh.geometry.clone(); geo.applyMatrix4(mesh.matrixWorld);
   const im = new THREE.InstancedMesh(geo, mesh.material, MAXU); im.count = 0; im.frustumCulled = false; im.name = 'cq_gun_' + id; S.add(im); gunIM.set(id, im);
@@ -408,7 +411,7 @@ async function finish(over) {
   // medals (BF2-style end screen awards; cosmetic, computed here)
   const md = K.medals(st, P), mbox = $('cqMedals'); mbox.replaceChildren(...md.map(m => { const e = document.createElement('span'); e.textContent = m; return e; }));
   const w = $('cqEndWar');
-  if (!token) { w.textContent = 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; return; }
+  if (!token) { w.textContent = 'Practice battle (not recorded). Ground assaults from a contested sector in space move the war map.'; enableOrbitReturn(sector); return; }
   w.textContent = 'Reporting to fleet command…';
   try {
     const { op, why } = await import('../space/gof-net.mjs');
@@ -417,7 +420,9 @@ async function finish(over) {
       renown = x.total;
       w.textContent = (x.practice ? `Practice · ${rn}` : x.won ? `+${x.xp} war XP · +${x.inf} influence in ${SECTORS[sector][0]}${x.flip ? ' · the sector is now held by ' + POWER[x.flip.to].name : ''} · ${rn}` : `+${x.xp} war XP · ${POWER[foe].name} gained ground in ${SECTORS[sector][0]} · ${rn}`) + (nu.length ? ` · Unlocked: ${nu.join(', ')}` : ''); }
     else w.textContent = why(r.reason);
+    if(r.ok&&r.result?.secured) w.textContent+=' · Outpost open: revisit from orbit to upgrade the market and mine.';
   } catch { w.textContent = 'Fleet command unreachable: result not recorded.'; }
+  finally { enableOrbitReturn(sector); }
 }
 $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.delete('token'); u.searchParams.delete('defend'); u.searchParams.delete('bonus'); location.replace(u.href); };
 
@@ -426,6 +431,21 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   await Promise.race([gunsLoad, new Promise(r => setTimeout(r, 8000))]);
   const hidden = []; S.traverse(o => { if (o.isInstancedMesh && o.count === 0) { hidden.push([o, o.count]); o.count = 1; } });
   try { await R.compileAsync(S, C); } catch {} for (const [o, n] of hidden) o.count = n;
-  $('cqLoading').hidden = true; spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
+  $('cqLoading').hidden = true;
+  if(peacefulVisit){
+    const center=st.posts[1], y=gy(center.x,center.z);
+    const terrainPost=new THREE.Group();S.add(terrainPost);
+    function drawSite(v){
+      for(const o of [...terrainPost.children]){terrainPost.remove(o);o.geometry.dispose();o.material.dispose();}
+      const block=(x,z,h,color)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(4,h,4),new THREE.MeshStandardMaterial({color,roughness:.7}));b.position.set(x,gy(x,z)+h*.5,z);terrainPost.add(b);};
+      block(center.x-5,center.z,2+1.7*v.post,0x629cc6);
+      block(center.x+5,center.z,2+1.7*v.mine,0xe29b51);
+      R.render(S,C);
+    }
+    C.position.set(center.x+22,y+25,center.z+26);C.lookAt(center.x,y,center.z);R.render(S,C);
+    mountOutpostPanel({sector,name:SECTORS[sector][0],visit:peacefulVisit,orbit:Q.get('orbit'),draw:drawSite});
+    return;
+  }
+  spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
 if (TEST) window.__conquest = { st, P, net, stats, cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: infantry?.mesh.count || 0, fallback: bodyIM.count }), get alive() { return alive; } };

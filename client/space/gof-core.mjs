@@ -310,6 +310,19 @@ export function mine(state, rock, now) {
   return { ok: true, state: s, ore: y };
 }
 
+// Surface mines share the normal ore quota and ship capacity. Only the server
+// supplies the amount drawn from the secured site's bounded stock.
+export function loadOutpostOre(state,available,now){
+  const s=rollDay(copy(state),now);
+  if(now-s.cd.mine<CAPS.mineGapMs)return fail('cooldown');
+  if(s.day.ore>=CAPS.orePerDay)return fail('daily_cap');
+  const y=Math.min(available,CAPS.orePerDay-s.day.ore,Math.floor(cargoFree(s)/GOODS.ore.vol));
+  if(!Number.isSafeInteger(y)||y<=0)return fail('hold_full');
+  const held=s.cargo.ore||0;
+  s.basis.ore=(s.basis.ore||0)*held/(held+y);s.cargo.ore=held+y;s.day.ore+=y;s.cd.mine=now;
+  return {ok:true,state:s,ore:y};
+}
+
 export function buyShip(state, id) {
   const s = copy(state), st = STATIONS[s.docked];
   if (!st?.shipyard) return fail('no_shipyard');

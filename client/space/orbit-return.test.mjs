@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { SECTOR } from './war-core.mjs';
+import { orbitStorage, beginOrbitDescent, canRequestOrbitReturn, requestOrbitReturn, consumeOrbitReturn } from './orbit-return.mjs';
+const storage = () => {
+  const m = new Map();
+  return { getItem:k => m.get(k), setItem:(k,v) => m.set(k,v), removeItem:k => m.delete(k) };
+};
+const srv = storage(), other = storage(), random = {getRandomValues:bytes => bytes.fill(42)};
+const pose = {...SECTOR['ash-field'].at, yaw:-.5, pitch:.15, speed:80, cargo:{ore:999}};
+const id = beginOrbitDescent(srv, 'ash-field', pose, 100, random);
+assert.equal(typeof orbitStorage, 'function');
+assert.match(id,/^[a-f0-9]{32}$/);
+assert.equal(beginOrbitDescent(srv, 'ash-gate', pose, 101, random),null);
+assert.equal(beginOrbitDescent(srv, 'ash-field', {...pose,speed:Infinity},101,random),null);
+assert.equal(consumeOrbitReturn(srv,id,102),null,'route cannot skip the surface return step');
+assert.equal(canRequestOrbitReturn(other,id,'ash-field',103),false,'another tab has no record');
+assert.equal(requestOrbitReturn(srv,id,'ash-gate',103),false,'changing the surface query does not change destination');
+assert.equal(canRequestOrbitReturn(srv,id,'ash-field',103),true);
+assert.equal(requestOrbitReturn(srv,id,'ash-field',103),true);
+assert.equal(consumeOrbitReturn(srv,'f'.repeat(32),105),null);
+assert.deepEqual(consumeOrbitReturn(srv,id,105),{sectorId:'ash-field',system:'ashfall',pose:{x:1600,y:520,z:-3100,yaw:-.5,pitch:.15,speed:80}});
+assert.equal(consumeOrbitReturn(srv,id,106),null,'consumed once');
+const stale = beginOrbitDescent(srv,'ash-field',pose,100,random);
+assert.equal(requestOrbitReturn(srv,stale,'ash-field',100+2*60*60*1000+1),false);
+console.log('Orbit return: allows only validated same-sector, same-tab, one-use continuations');

@@ -8,6 +8,7 @@ import * as G from '../client/space/gof-core.mjs';
 import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
 import * as WR from '../client/space/war-core.mjs';
+import {cleanOutposts,secureOutpost,outpostOp,outpostView} from './space-outposts.mjs';
 
 export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000, warPlayers: 3000 });
 
@@ -22,6 +23,9 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   // Faction War (war-core.mjs): 12-sector territory map, closed-form AI pushes, per-player war XP (tiny records, capped)
   const warOn = () => process.env.SPACE_WAR !== '0';
   let war = WR.cleanWar(store.war, now() / 1000);
+  store.outposts=cleanOutposts(store.outposts,now());
+  const outpostsOn=()=>warOn()&&process.env.SPACE_CONQUEST!=='0'&&process.env.SPACE_OUTPOSTS!=='0';
+  const visits=new Map(), VISIT_TTL=20*60_000;
   if (!store.warp || typeof store.warp !== 'object') store.warp = {};
   const WAR = () => { const w = WR.stepWar(war, now() / 1000); if (w !== war) { war = w; touch(); } return war; };
   let dirty = false, timer = null;
@@ -87,7 +91,39 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     }
   }
   const STATIONS_FACTION = id => G.STATIONS[id]?.faction || null;
-  function warViewFor(key, s) { const t = now(); return { on: warOn(), ...WR.warView(WAR(), t / 1000), me: WR.playerView(warRec(key), s.faction, t), serverTime: t }; }
+  function warViewFor(key, s) {
+    const t=now(), w=WR.warView(WAR(),t/1000);
+    if(outpostsOn())for(const sec of w.sectors){const site=store.outposts[sec.id]; sec.outpost=!!site&&site.faction===sec.own;}
+    return {on:warOn(),...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t};
+  }
+  function visitOp(key,s,b) {
+    const t=now(), bad=reason=>({ok:false,reason}),sec=typeof b.sector==='string'&&Object.hasOwn(WR.SECTOR,b.sector)?WR.SECTOR[b.sector]:null;
+    if(!outpostsOn())return bad('closed');
+    if(!sec||sec.home)return bad('bad_sector');
+    const site=store.outposts[sec.id];
+    if(!site||!s.faction||WAR().own[sec.id]!==s.faction||site.faction!==s.faction)return bad('outpost_not_controlled');
+    if(s.system!==sec.system)return bad('wrong_system');
+    if(b.op==='outpost-visit'){
+      const pos=okPos(b);
+      if(!pos||WR.sectorAt(s.system,pos)?.id!==sec.id||s.docked)return bad('too_far');
+      // One short surface pass per pilot. Tokens are account/guest-bound and never grant control.
+      for(const [k,v] of visits)if(v.until<=t)visits.delete(k);
+      if(visits.size>=LIMITS.warPlayers&&!visits.has(key))return bad('slow_down');
+      const visit={token:randomBytes(12).toString('hex'),sector:sec.id,faction:s.faction,until:t+VISIT_TTL};
+      visits.set(key,visit);
+      return {ok:true,visit,outpost:outpostView(site,s,t)};
+    }
+    const visit=visits.get(key);
+    if(!visit||visit.until<=t||visit.token!==b.visit||visit.sector!==sec.id||visit.faction!==s.faction||s.docked)
+      return bad('outpost_visit_expired');
+    if(b.op==='outpost-status')return {ok:true,outpost:outpostView(site,s,t)};
+    if(b.op==='outpost-leave'){visits.delete(key);return {ok:true};}
+    const r=outpostOp(site,s,b,t);
+    if(!r.ok)return {...r,outpost:outpostView(site,s,t)};
+    store.outposts[sec.id]=r.site;
+    save(key,r.state);
+    return {ok:true,ore:r.ore,total:r.total,outpost:outpostView(r.site,r.state,t),view:viewOf(r.state)};
+  }
   // war-only ops (no GoF state change except through warAct)
   function warOp(key, s, body) {
     const t = now();
@@ -116,7 +152,8 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         if (!foe) return { ok: false, reason: 'no_enemy' };
         if (rec.bd >= WR.WAR.battleDay) return { ok: false, reason: 'daily_cap' };
         const rk = WR.rankFor(rec.xp[me] || 0);
-        rec.bt = { id, s: sec.id, me, foe, at: t }; warSave(key, rec);
+        const position=okPos(body),site=s.system===sec.system&&!s.docked&&position&&WR.sectorAt(s.system,position)?.id===sec.id;
+        rec.bt = { id, s: sec.id, me, foe, at: t, ...(site?{site:1}:{}) }; warSave(key, rec);
         return { ok: true, battle: { token: id, sector: sec.id, name: sec.name, system: sec.system, me, foe, defend: w.own[sec.id] === me, bonus: rk.perks.tickets, renown: rec.rn } };
       }
       case 'war-battle-end': {   // one result per token, inside a plausible battle length; a war win shifts the sector; renown for both kinds
@@ -131,7 +168,12 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
         const res = warAct(key, bt.me, won ? 'battle' : 'battleLoss', won ? bt.s : null, bt.foe);
         let flip = res?.flip || null;
         if (!won) { const r = WR.push(WAR(), bt.s, bt.foe, 3, { why: 'ground', from: bt.me }, t / 1000); war = r.w; flip = r.flip; touch(); }
-        return { ok: true, result: { won, sector: bt.s, xp: res?.xp || 0, inf: res?.inf || 0, flip, own: war.own[bt.s], renown: rn, total: warRec(key).rn, kills: got.kills, caps: got.caps } };
+        let secured=false;
+        if(outpostsOn()&&bt.site===1&&s.system===WR.SECTOR[bt.s]?.system&&won&&war.own[bt.s]===bt.me){
+          store.outposts[bt.s]=secureOutpost(store.outposts[bt.s],bt.me,t);
+          secured=true;touch();
+        }
+        return { ok: true, result: { won, secured, sector: bt.s, xp: res?.xp || 0, inf: res?.inf || 0, flip, own: war.own[bt.s], renown: rn, total: warRec(key).rn, kills: got.kills, caps: got.caps } };
       }
       default: return { ok: false, reason: 'bad_op' };
     }
@@ -216,10 +258,11 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     if (req.method !== 'POST') { json(res, 405, { ok: false }); return true; }
     let b; try { b = await body(); } catch { json(res, 400, { ok: false, error: 'bad_body' }); return true; }
     b = b && typeof b === 'object' ? b : {};
+    if(typeof b.op==='string'&&b.op.startsWith('outpost-')){const r=visitOp(key,load(key),b);json(res,r.ok?200:409,r);return true;}
     if (typeof b.op === 'string' && b.op.startsWith('war-')) { const r = warOp(key, s, b); json(res, r.ok ? 200 : 409, { ...r, war: warViewFor(key, s) }); return true; }
     if (b.op === 'join' && warOn()) { const until = WR.switchBlocked(warRec(key), String(b.faction || ''), now()); if (until) { json(res, 409, { ok: false, reason: 'switch_cooldown', until, view: viewOf(s) }); return true; } }
     const before = s, r = op(s, b);
-    if (r.ok) { try { r.war = warHook(key, before, r.state, b, r); } catch (e) { log.error?.('[space-gof] war hook', e.message); } s = r.state; save(key, s); }
+    if (r.ok) { try { r.war = warHook(key, before, r.state, b, r); } catch (e) { log.error?.('[space-gof] war hook', e.message); } if(['jump','dock','leave','join'].includes(b.op))visits.delete(key); s = r.state; save(key, s); }
     const { state, ...rest } = r;
     json(res, r.ok ? 200 : 409, { ...rest, view: viewOf(s) });
     return true;

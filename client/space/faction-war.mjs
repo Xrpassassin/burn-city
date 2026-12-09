@@ -1,3 +1,4 @@
+import { beginOrbitDescent, orbitStorage } from './orbit-return.mjs';
 // Faction War v1 client (lazy, created by gof.mjs; rules in war-core.mjs, authority in server/space-gof.mjs +
 // server/space-war-pvp.js). Kill switch ?war=0 (server SPACE_WAR=0). Adds no draw calls and no programs: everything is
 // DOM (rank badge, leader markers in the existing gof marker layer) or 2D canvas on the datapad sector map.
@@ -24,11 +25,11 @@ font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px sol
 body:not(.bc-space) #bcWarBadge,body.bc-bst #bcWarBadge,body.bc-iss #bcWarBadge{display:none}`;
 
 const CONQUEST_OFF = new URLSearchParams(location.search).get('conquest') === '0';   // ?conquest=0 hides the ground-battle prompt
-export function createFactionWar({ city, war, system, setFlight, say, op }) {
+export function createFactionWar({ city, war, system, setFlight, getFlight, say, op }) {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
   const badge = document.createElement('div'); badge.id = 'bcWarBadge'; badge.hidden = true; badge.setAttribute('data-gm-avoid', ''); badge.setAttribute('aria-live', 'polite');
   badge.innerHTML = '<b></b><span></span>'; document.body.append(badge);
-  let view = null, fireCheckAt = 0, fetchedAt = 0, busy = false, lastShot = 0, pvpOff = null, hits = 0, downs = 0, shots = 0, lastSector = null;
+  let view = null, fireCheckAt = 0, fetchedAt = 0, busy = false, lastShot = 0, lastHit = -Infinity, descending = false, pvpOff = null, hits = 0, downs = 0, shots = 0, lastSector = null;
   const mmo = () => window.__citySpace?.mmo || null;
   const tell = (t, key = 'war') => say(t, key);   // notify lane (the Space War corner caption would grow into the waypoint picker)
   async function poll(force = false) {
@@ -83,19 +84,81 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
   // Members fight a war battle for their faction (server token, moves the sector); others get a practice battle (renown only).
   function ground(f, F) {
     if (CONQUEST_OFF) return null;
-    const sec = WR.sectorAt(system(), f), sv = sec && shares(sec.id); if (!sec || sec.home || !sv?.hot) return null;
+    const sec=WR.sectorAt(system(),f),sv=sec&&shares(sec.id);
+    if(!sec||sec.home)return null;
+    if(sv?.outpost&&F&&sv.own===F)return {id:'war-surface:'+sec.id,action:'gof-war-ground',sector:sec.id,
+      outpost:true,contested:!!sv.hot,label:`Surface outpost: ${sec.name}`,sub:sv.hot?'Trading post, mine, or ground defense':'Trading post and mine'};
+    if(!sv?.hot)return null;
     return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: F ? `Ground assault: ${sec.name}` : `Ground battle (practice): ${sec.name}`, sub: F ? 'Conquest · moves the war map' : 'Join a faction to fight for real' };
   }
-  async function groundGo(p) {
-    const F = myFaction(), sv = shares(p.sector);
-    if (!F) { const foe = sv?.own && !WR.POWERS[sv.own].joinable ? sv.own : 'vorr'; go({ sector: p.sector, me: 'league', foe }); return; }
-    const r = await op({ op: 'war-battle-start', sector: p.sector });
-    if (!r.ok) { tell(why(r.reason)); return; }
-    const b = r.battle; go({ sector: b.sector, me: b.me, foe: b.foe, token: b.token, defend: b.defend ? 1 : 0, bonus: b.bonus | 0 });
+  function eligibleForDescent(sector, f) {
+    const vitals = war?.stats?.().player;
+    return f && !war?.inCombat?.() && (!vitals || vitals.hull >= vitals.max[0]) && performance.now() - Math.max(lastHit, lastShot || -Infinity) > 15000 && WR.sectorAt(system(), f)?.id === sector;
   }
-  function go(q) { tell('⬇ Dropping to the surface…'); const u = new URL('../conquest/', location.href); for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v)); setTimeout(() => location.assign(u.href), 400); }
+  function surfaceChoice(name) {
+    return new Promise(resolve=>{
+      const d=document.createElement('dialog');d.setAttribute('aria-label','Surface destination');
+      d.style.cssText='color:#fff0dc;background:#141726;border:1px solid #ffad63;border-radius:12px;padding:18px;max-width:min(88vw,380px);z-index:10000';
+      const form=document.createElement('form');form.method='dialog';
+      const label=document.createElement('h2');label.textContent=name;form.append(label);
+      for(const [value,text] of [['visit','Visit trading post and mine'],['fight','Defend territory'],['cancel','Stay in orbit']]){
+        const button=document.createElement('button');button.value=value;button.textContent=text;
+        button.style.cssText='display:block;width:100%;min-height:44px;margin:6px 0;color:#fff0dc;background:#222c42;border:1px solid #d08d5a;border-radius:7px';
+        form.append(button);
+      }
+      d.append(form);document.body.append(d);d.addEventListener('close',()=>{resolve(d.returnValue);d.remove();},{once:true});d.showModal();
+    });
+  }
+  async function groundGo(p, flight) {
+    if (descending) return;
+    const current = () => getFlight ? getFlight() : flight;
+    const F = myFaction(), sv = shares(p.sector);
+    const route=ground(current(),F);
+    if (route?.sector !== p.sector || !eligibleForDescent(p.sector, current())) { tell('Clear space combat, repair hull damage, and stay in the sector to land'); return; }
+    descending = true;
+    try {
+      let visit=!!route.outpost;
+      if(route.outpost&&route.contested){
+        const choice=await surfaceChoice(WR.SECTOR[p.sector].name);
+        if(choice!=='visit'&&choice!=='fight')return;
+        visit=choice==='visit';
+      }
+      const approach=current();
+      if(!eligibleForDescent(p.sector,approach)||myFaction()!==F){tell('Landing aborted: remain in this sector and clear orbit combat');return;}
+      if(visit){
+        const v=await op({op:'outpost-visit',sector:p.sector,x:approach.x,y:approach.y,z:approach.z});
+        if(!v.ok){tell(why(v.reason));return;}
+        const f=current();
+        if(!eligibleForDescent(p.sector,f)){void op({op:'outpost-leave',sector:p.sector,visit:v.visit.token});tell('Landing aborted: remain inside the sector');return;}
+        go({sector:p.sector,me:F,visit:v.visit.token},f);
+        return;
+      }
+      if (!F) {
+        const foe = sv?.own && !WR.POWERS[sv.own].joinable ? sv.own : 'vorr';
+        go({ sector: p.sector, me: 'league', foe }, current());
+        return;
+      }
+      const r = await op({ op: 'war-battle-start', sector: p.sector, x:approach.x, y:approach.y, z:approach.z });
+      if (!r.ok) { tell(why(r.reason)); return; }
+      const b = r.battle, f = current();
+      if (!eligibleForDescent(b.sector, f)) {
+        void op({ op: 'war-battle-end', token: b.token, won: false, kills: 0, caps: 0 });
+        tell('Landing aborted: leave space combat and stay inside the sector');
+        return;
+      }
+      go({ sector: b.sector, me: b.me, foe: b.foe, token: b.token, defend: b.defend ? 1 : 0, bonus: b.bonus | 0 }, f);
+    } finally { descending = false; }
+  }
+  function go(q, flight) {
+    tell('⬇ Dropping to the surface…');
+    const u = new URL('./conquest/', location.href);
+    for (const [k, v] of Object.entries(q)) u.searchParams.set(k, String(v));
+    const orbit = beginOrbitDescent(orbitStorage(), q.sector, flight);
+    if (orbit) u.searchParams.set('orbit', orbit);
+    location.assign(u.href);
+  }
   async function act(p, f) {
-    if (p.action === 'gof-war-ground') { await groundGo(p); return true; }
+    if (p.action === 'gof-war-ground') { await groundGo(p, f); return true; }
     if (p.action !== 'gof-war-wing') return false;
     const r = await op({ op: 'war-wing', leader: p.leader, x: f.x, y: f.y, z: f.z });
     if (r.war) { view = { ...r.war, serverTimeAt: performance.now() }; }
@@ -122,10 +185,10 @@ export function createFactionWar({ city, war, system, setFlight, say, op }) {
   }
   function onEvent(e) {
     const me = mmo()?.myId?.();
-    if (e.e === 'pvpHit') { if (e.from === me) { hits++; tell(`Hit · ${Math.max(0, e.hp)}% hull left`); } else if (e.to === me) tell(`⚠ Under fire · hull ${Math.max(0, e.hp)}%`); }
+    if (e.e === 'pvpHit') { if (e.from === me) { hits++; tell(`Hit · ${Math.max(0, e.hp)}% hull left`); } else if (e.to === me) { lastHit = performance.now(); tell(`⚠ Under fire · hull ${Math.max(0, e.hp)}%`); } }
     else if (e.e === 'pvpDown') {
       if (e.from === me) tell(e.credited ? `✖ ${e.victim} knocked out · +${e.xp} war XP` : `✖ ${e.victim} knocked out (no credit: same pilot or daily cap)`);
-      else if (e.to === me) { downs++; tell(`✖ Knocked out by ${e.killer} · limping to a safe zone`); limpHome(); }
+      else if (e.to === me) { lastHit = performance.now(); downs++; tell(`✖ Knocked out by ${e.killer} · limping to a safe zone`); limpHome(); }
       else tell(`⚔ ${e.killer} knocked out ${e.victim}`);
       poll(true);
     }

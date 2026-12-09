@@ -21,7 +21,7 @@ const RACES_Q = Q.get('races') !== '0';   // NPC races + fleets + convoys (space
 const WAR_Q = Q.get('war') !== '0';       // Faction War territory map, ranks, squad leaders, PvP (faction-war.mjs)
 const say = (text, key = 'gof') => window.__bcNotify?.({ text, key, kind: 'hint' });
 
-export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) {
+export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight, layer }) {
   const c = city, S = c.S, C = c.C, low = c.MOBILE || c.TIER === 'low';
   gofCss();
   const root = new THREE.Group(); root.name = 'gof_sectors'; roam.root.add(root);
@@ -90,7 +90,7 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
     .catch(e => { console.warn('space races', e); }) : Promise.resolve();
   // ---- Faction War (lazy; ?war=0 = none)
   let fwar = null;
-  const warReady = WAR_Q ? import('./faction-war.mjs').then(m => { fwar = m.createFactionWar({ city: c, war, system: () => system, setFlight, say, op }); }).catch(e => console.warn('faction war', e)) : Promise.resolve();
+  const warReady = WAR_Q ? import('./faction-war.mjs').then(m => { fwar = m.createFactionWar({ city: c, war, system: () => system, setFlight, getFlight, say, op }); }).catch(e => console.warn('faction war', e)) : Promise.resolve();
   // ---- state
   let system = 'burn', docked = null, mining = null, lastReach = 0, spawnCd = 0, bountyTag = 'gof-bounty';
   const homeExtras = () => [iss?.(), ...roam.root.children.filter(o => o.name === 'burn_station' || o.name === 'orbital_frontier')].filter(Boolean);
@@ -146,7 +146,7 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, layer }) 
   }
   async function act(p, f) {
     if (p.action?.startsWith('gof-races-')) { races?.act(p, f); return; }
-    if (p.action === 'gof-war-wing' || p.action === 'gof-war-ground') { fwar?.act(p, f); return; }
+    if (p.action === 'gof-war-wing' || p.action === 'gof-war-ground') { if (!docked && !mining && !terminalOpen() && !dialogueOpen()) fwar?.act(p, f); return; }
     if (p.action === 'gof-jump') {
       roam.flash(420); const r = await op({ op: 'jump', to: p.to });
       if (r.ok && r.arrival) { applySystem(r.view.system); setFlight(spaceState(r.arrival, r.arrival.yaw, 0, 120)); say('Jumped to ' + SYSTEMS[r.view.system].name, 'gof-jump'); }

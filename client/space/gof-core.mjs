@@ -83,10 +83,10 @@ export function market(stationId, tSec, state = null, shockFn = null) {
 
 // ---------- ships + equipment (hull ids are the frontier/Space War ids, so their models + combat classes apply)
 export const SHIPS = Object.freeze(Object.fromEntries([
-  ['cb1', 'CB1 Explorer', 0, { hull: 100, cargo: 20, speed: 1, cls: 'Fighter' }],
-  ['talon', 'Talon Fighter', 1200, { hull: 150, cargo: 16, speed: 1.08, cls: 'Fighter' }],
-  ['prospector', 'Prospector Hauler', 1800, { hull: 145, cargo: 48, speed: .92, cls: 'Gunship' }],
-  ['raptor', 'Raptor Interceptor', 2600, { hull: 180, cargo: 24, speed: 1.14, cls: 'Interceptor' }],
+  ['cb1', 'CB1 Explorer', 0, { hull: 100, cargo: 20, speed: 1, mounts:1, cls: 'Fighter' }],
+  ['talon', 'Talon Fighter', 1200, { hull: 150, cargo: 16, speed: 1.08, mounts:2, cls: 'Fighter' }],
+  ['prospector', 'Prospector Hauler', 1800, { hull: 145, cargo: 48, speed: .92, mounts:1, cls: 'Gunship' }],
+  ['raptor', 'Raptor Interceptor', 2600, { hull: 180, cargo: 24, speed: 1.14, mounts:3, cls: 'Interceptor' }],
 ].map(([id, name, price, s]) => [id, Object.freeze({ id, name, price, ...s })])));
 export const SLOTS = Object.freeze(['weapon', 'shield', 'engine', 'cargo']);
 export const EQUIP = Object.freeze({
@@ -95,10 +95,26 @@ export const EQUIP = Object.freeze({
   engine: Object.freeze({ name: 'Engine', cost: Object.freeze([0, 0, 350, 900]), mk: Object.freeze([0, 1, 1.12, 1.25]), frontier: Object.freeze([null, 'boost-basic', 'boost-ion', 'boost-fusion']) }),
   cargo: Object.freeze({ name: 'Cargo bay', cost: Object.freeze([0, 0, 300, 800]), mk: Object.freeze([0, 0, 10, 24]), frontier: Object.freeze([null, null, null, null]) }),
 });
+export const WEAPON_MODS=Object.freeze(['','Pulse cannon','Ion cannon','Lance cannon']);
+const validShip=id=>typeof id==='string'&&Object.hasOwn(SHIPS,id);
+const cleanEq=(raw)=>Object.fromEntries(SLOTS.map(k=>[k,int(raw?.[k],1,3,1)]));
+const hullEq=(s,id)=>cleanEq(id===s?.ship?s?.eq:s?.eqByShip?.[id]);
+function weaponBays(s,id,eq=hullEq(s,id)){
+  const n=SHIPS[id].mounts,raw=s?.weaponByShip?.[id],used=new Set();
+  const banks=Array.from({length:n},(_,i)=>{
+    const k=raw?int(raw.banks?.[i],0,eq.weapon,0):i===0?eq.weapon:0;
+    if(k&&used.has(k))return 0;
+    if(k)used.add(k);return k;
+  });
+  if(!banks.some(Boolean))banks[0]=eq.weapon;
+  const requested=int(raw?.active,0,n-1,0),active=banks[requested]?requested:banks.findIndex(Boolean);
+  return {banks,active};
+}
+export const activeWeaponLevel=s=>{const id=validShip(s?.ship)?s.ship:'cb1',w=weaponBays(s,id);return w.banks[w.active];};
 export function shipStats(s) {
   const sh = SHIPS[s?.ship] || SHIPS.cb1, eq = s?.eq || {};
   const lv = k => int(eq[k], 1, 3, 1);
-  return { id: sh.id, name: sh.name, cls: sh.cls, hull: sh.hull, shield: EQUIP.shield.mk[lv('shield')], dps: EQUIP.weapon.mk[lv('weapon')],
+  return { id: sh.id, name: sh.name, cls: sh.cls, hull: sh.hull, shield: EQUIP.shield.mk[lv('shield')], dps: EQUIP.weapon.mk[activeWeaponLevel(s)],
     speed: +(sh.speed * EQUIP.engine.mk[lv('engine')]).toFixed(3), cargo: sh.cargo + EQUIP.cargo.mk[lv('cargo')],
     mineYield: 2 + (lv('weapon') >= 3 ? 1 : 0) };
 }
@@ -110,7 +126,7 @@ export function shipPrice(id, s, stationId) {
   return Math.round(sh.price * (pk.trust && st?.faction === 'league' ? .95 : 1));
 }
 export function upgradePrice(slot, s, stationId) {
-  const e = EQUIP[slot]; if (!e) return null;
+  const e = Object.hasOwn(EQUIP,slot)?EQUIP[slot]:null; if (!e) return null;
   const cur = int(s?.eq?.[slot], 1, 3, 1); if (cur >= 3) return null;
   const st = STATIONS[stationId], pk = perks(s?.saga?.align || 0);
   return Math.round(e.cost[cur + 1] * (pk.trust && st?.faction === 'league' ? .95 : 1));
@@ -211,7 +227,7 @@ export function missionPay(s, m) { return Math.round(m.pay * (perks(s?.saga?.ali
 // ---------- state + migration
 export function dayKey(ms) { return Math.floor((ms / 1000 - DAY_OFFSET) / 86400); }
 export function defaultState() {
-  return { v: GOF_VERSION, credits: 600, ship: 'cb1', ships: { cb1: 1 }, eq: { weapon: 1, shield: 1, engine: 1, cargo: 1 }, cargo: {}, basis: {},
+  return { v: GOF_VERSION, credits: 600, ship: 'cb1', ships: { cb1: 1 }, eq: cleanEq(), eqByShip: {}, weaponByShip: {}, cargo: {}, basis: {},
     system: 'burn', docked: null, dockedAt: 0, jumpedAt: 0, rep: { league: 0, corsairs: 0, covenant: 0, ...RACE_REP }, hostile: {}, raids: 0, faction: null, joinedAt: 0, missions: [], done: 0,
     day: { key: 0, earned: 0, missions: 0, ore: 0, kills: 0, raids: 0 }, cd: { mine: 0, kill: 0 }, saga: null };
 }
@@ -221,9 +237,13 @@ export function migrate(raw) {
   if (Number.isSafeInteger(raw.v) && raw.v > GOF_VERSION) return { ...d, futureVersion: raw.v };
   const s = { ...d };
   s.credits = int(raw.credits, 0, CAPS.credits, d.credits);
-  s.ships = { cb1: 1 }; for (const k of Object.keys(raw.ships || {})) if (SHIPS[k]) s.ships[k] = 1;
-  s.ship = SHIPS[raw.ship] && s.ships[raw.ship] ? raw.ship : (SHIPS[raw.ship] && raw.v == null ? (s.ships[raw.ship] = 1, raw.ship) : 'cb1');
-  for (const k of SLOTS) s.eq[k] = int(raw.eq?.[k], 1, 3, 1);
+  s.ships = { cb1: 1 }; for (const k of Object.keys(raw.ships || {})) if (validShip(k)) s.ships[k] = 1;
+  s.ship = validShip(raw.ship) && s.ships[raw.ship] ? raw.ship : (validShip(raw.ship) && raw.v == null ? (s.ships[raw.ship] = 1, raw.ship) : 'cb1');
+  s.eq=cleanEq(raw.eq);
+  for(const id of Object.keys(s.ships)){
+    if(id!==s.ship)s.eqByShip[id]=cleanEq(raw.eqByShip?.[id]);
+    s.weaponByShip[id]=weaponBays({weaponByShip:raw.weaponByShip},id,hullEq(s,id));
+  }
   s.system = SYSTEMS[raw.system] ? raw.system : 'burn';
   s.docked = STATIONS[raw.docked] && STATIONS[raw.docked].system === s.system ? raw.docked : null;
   s.dockedAt = int(raw.dockedAt, 0, 9e15, 0); s.jumpedAt = int(raw.jumpedAt, 0, 9e15, 0);
@@ -249,7 +269,7 @@ export function migrate(raw) {
 // ---------- actions (all pure: (state, args, nowMs) → { ok, state, ... } | { ok:false, reason }). The server applies them.
 const fail = reason => ({ ok: false, reason });
 function rollDay(s, now) { const k = dayKey(now); if (s.day.key !== k) s.day = { key: k, earned: 0, missions: 0, ore: 0, kills: 0, raids: 0 }; return s; }
-const copy = s => ({ ...s, cargo: { ...s.cargo }, basis: { ...s.basis }, rep: { ...s.rep }, hostile: { ...(s.hostile || {}) }, day: { ...s.day }, cd: { ...s.cd }, eq: { ...s.eq }, ships: { ...s.ships }, missions: s.missions.map(m => ({ ...m })) });
+const copy = s => ({ ...s, cargo: { ...s.cargo }, basis: { ...s.basis }, rep: { ...s.rep }, hostile: { ...(s.hostile || {}) }, day: { ...s.day }, cd: { ...s.cd }, eq: { ...s.eq }, eqByShip:{...s.eqByShip},weaponByShip:{...s.weaponByShip}, ships: { ...s.ships }, missions: s.missions.map(m => ({ ...m })) });
 // credits that count toward the daily earn cap; returns what was actually granted
 function earn(s, amount) {
   const room = Math.max(0, CAPS.earnedPerDay - s.day.earned), got = Math.max(0, Math.min(Math.round(amount), room, CAPS.credits - s.credits));
@@ -323,22 +343,58 @@ export function loadOutpostOre(state,available,now){
   return {ok:true,state:s,ore:y};
 }
 
-export function buyShip(state, id) {
-  const s = copy(state), st = STATIONS[s.docked];
-  if (!st?.shipyard) return fail('no_shipyard');
-  if (!SHIPS[id]) return fail('bad_ship');
-  if (s.ships[id]) { if (cargoUsed(s) > SHIPS[id].cargo + EQUIP.cargo.mk[s.eq.cargo]) return fail('hold_full'); s.ship = id; return { ok: true, state: s, swapped: true }; }
-  const price = shipPrice(id, s, s.docked); if (s.credits < price) return fail('credits');
-  s.credits -= price; s.ships[id] = 1; s.ship = id;
-  return { ok: true, state: s, total: price };
+export function buyShip(state,id,{move=[],from,quote,expected}={}) {
+  const s=copy(state),st=STATIONS[s.docked];
+  if(!st?.shipyard)return fail('no_shipyard');
+  if(!validShip(id))return fail('bad_ship');
+  if(!Array.isArray(move)||move.length>SLOTS.length||new Set(move).size!==move.length||move.some(x=>!SLOTS.includes(x)))return fail('bad_transfer');
+  if((move.length||from!==undefined)&&from!==s.ship)return fail('loadout_changed');
+  const owned=!!s.ships[id],old=s.ship,source=hullEq(s,old),target=hullEq(s,id);
+  if(id===old)return move.length?fail('bad_transfer'):{ok:true,state:s,swapped:true};
+  if(move.length&&owned)return fail('bad_transfer');
+  const price=owned?0:shipPrice(id,s,s.docked);
+  if(quote!==undefined&&quote!==price)return fail('loadout_changed');
+  if(s.credits<price)return fail('credits');
+  const sourceGuns=weaponBays(s,old,source);
+  if(expected!==undefined&&move.some(slot=>expected?.[slot]!==source[slot]))return fail('loadout_changed');
+  if(move.includes('weapon')&&sourceGuns.banks.some((gun,i)=>gun&&i>=SHIPS[id].mounts))return fail('incompatible_mounts');
+  for(const slot of move){target[slot]=source[slot];source[slot]=1;}
+  if(cargoUsed(s)>SHIPS[id].cargo+EQUIP.cargo.mk[target.cargo])return fail('hold_full');
+  if(move.includes('weapon')){
+    s.weaponByShip[id]={banks: Array.from({length:SHIPS[id].mounts},(_,i)=>sourceGuns.banks[i]||0),active:sourceGuns.active};
+    s.weaponByShip[old]={banks:[1],active:0};
+  }
+  s.eqByShip[old]=source;delete s.eqByShip[id];
+  s.eq=target;s.ship=id;s.ships[id]=1;s.credits-=price;
+  return {ok:true,state:s,total:price,swapped:owned,moved:move};
 }
-export function upgrade(state, slot) {
-  const s = copy(state); if (!s.docked) return fail('not_docked');
-  if (!EQUIP[slot]) return fail('bad_slot');
-  const price = upgradePrice(slot, s, s.docked); if (price == null) return fail('maxed');
-  if (s.credits < price) return fail('credits');
-  s.credits -= price; s.eq[slot] = (s.eq[slot] || 1) + 1;
-  return { ok: true, state: s, total: price, level: s.eq[slot] };
+export function upgrade(state,slot,id=state.ship,expected) {
+  const s=copy(state);if(!s.docked)return fail('not_docked');
+  if(!validShip(id)||!s.ships[id])return fail('bad_ship');
+  if(!SLOTS.includes(slot))return fail('bad_slot');
+  const eq=hullEq(s,id);
+  if(expected!==undefined&&expected!==eq[slot])return fail('loadout_changed');
+  const price=upgradePrice(slot,{...s,eq},s.docked);if(price==null)return fail('maxed');
+  if(s.credits<price)return fail('credits');
+  const w=weaponBays(s,id,eq);
+  s.credits-=price;eq[slot]++;
+  if(slot==='weapon'){w.banks[w.active]=eq.weapon;s.weaponByShip[id]=w;}
+  if(id===s.ship)s.eq=eq;else s.eqByShip[id]=eq;
+  return {ok:true,state:s,total:price,level:eq[slot]};
+}
+export function fitWeapon(state,id,bank,level,activate=false) {
+  const s=copy(state);
+  if(!s.docked)return fail('not_docked');
+  if(!validShip(id)||!s.ships[id])return fail('bad_ship');
+  const eq=hullEq(s,id),w=weaponBays(s,id,eq);
+  if(!Number.isSafeInteger(bank)||bank<0||bank>=w.banks.length||
+    !Number.isSafeInteger(level)||level<0||level>eq.weapon)return fail('bad_slot');
+  if(level&&w.banks.some((n,i)=>i!==bank&&n===level))return fail('weapon_already_fitted');
+  w.banks[bank]=level;
+  if(!w.banks.some(Boolean))return fail('last_weapon');
+  if(activate||!w.banks[w.active])w.active=level?bank:w.banks.findIndex(Boolean);
+  s.weaponByShip[id]=w;
+  return {ok:true,state:s};
 }
 
 export function accept(state, missionId, now) {
@@ -409,6 +465,11 @@ export function view(s, now, shockFn = null) {
     day: { ...s.day, caps: { earned: CAPS.earnedPerDay, missions: CAPS.missionsPerDay, ore: CAPS.orePerDay } },
     market: s.docked ? market(s.docked, t, s, shockFn) : null, hostile: Object.fromEntries(Object.entries(s.hostile || {}).filter(([, v]) => v > now)), board: s.docked ? board(s.docked, boardEpoch(t), s.faction).map(m => ({ ...m, open: missionOpen(s, m), taken: s.missions.some(x => x.id === m.id), pay: missionPay(s, m) })) : null,
     shipyard: s.docked && STATIONS[s.docked].shipyard ? Object.values(SHIPS).map(x => ({ id: x.id, name: x.name, price: shipPrice(x.id, s, s.docked), owned: !!s.ships[x.id], cargo: x.cargo, hull: x.hull, cls: x.cls })) : null,
+    activeWeapon:activeWeaponLevel(s),
+    hangar:s.docked?Object.keys(s.ships).filter(validShip).map(id=>{
+      const eq=hullEq(s,id),guns=weaponBays(s,id,eq),fit={...s,ship:id,eq};
+      return {id,name:SHIPS[id].name,stats:shipStats(fit),guns,upgrades:SLOTS.map(k=>({slot:k,name:EQUIP[k].name,level:eq[k],price:upgradePrice(k,fit,s.docked)}))};
+    }):null,
     upgrades: s.docked ? SLOTS.map(k => ({ slot: k, name: EQUIP[k].name, level: s.eq[k], price: upgradePrice(k, s, s.docked) })) : null };
 }
 

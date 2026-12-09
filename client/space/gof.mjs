@@ -132,10 +132,10 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
   // keep the Space War / frontier hull + gear in step with the server-owned GoF ship (items only; credits never cross)
   let syncedKey = '';
   function syncFrontier(v) {
-    if (!frontier?.setMarket || !v) return; const key = v.ship + ':' + v.eq.weapon + v.eq.shield + v.eq.engine; if (key === syncedKey) return; syncedKey = key;
+    if (!frontier?.setMarket || !v) return; const key = v.ship + ':' + (v.activeWeapon||v.eq.weapon) + v.eq.shield + v.eq.engine; if (key === syncedKey) return; syncedKey = key;
     try {
       const m = frontier.market, inv = { ...m.inventory, [v.ship]: 1 }, fitted = { ...m.fitted };
-      for (const [slot, fs] of [['weapon', 'weapon'], ['shield', 'shield'], ['engine', 'boost']]) { const id = EQUIP[slot].frontier[v.eq[slot]]; if (id) { inv[id] = 1; fitted[fs] = id; } }
+      for (const [slot, fs] of [['weapon', 'weapon'], ['shield', 'shield'], ['engine', 'boost']]) { const id = EQUIP[slot].frontier[slot==='weapon'?(v.activeWeapon||v.eq.weapon):v.eq[slot]]; if (id) { inv[id] = 1; fitted[fs] = id; } }
       frontier.setMarket({ ...m, inventory: inv, ship: v.ship, fitted });
     } catch (e) { console.warn('gof frontier sync', e); }
   }

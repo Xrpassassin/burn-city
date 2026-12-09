@@ -1,7 +1,7 @@
 // Galaxy on Fire terminal (Market / Ship / Missions / Factions) + KOTOR dialogue sheet. DOM only; every action is a server
 // op (gof-net.mjs). Burn City look: amber/ember on dark glass. Phone-first: one bottom sheet, 44 px targets, scrolls inside.
 import { gofView, onGof, op, why } from './gof-net.mjs';
-import { STATIONS, SYSTEMS, GOODS, FACTIONS } from './gof-core.mjs';
+import { STATIONS, SYSTEMS, GOODS, FACTIONS, WEAPON_MODS } from './gof-core.mjs';
 import { CAST, MISSIONS } from './saga-core.mjs';
 import { RACES, HOSTILE_REP } from './races-core.mjs';
 
@@ -27,6 +27,10 @@ export function gofCss() {
 .gofRow{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;padding:6px 0;border-top:1px solid #ff9a4a22}
 .gofRow .n{min-width:0}.gofRow .n small{display:block;color:#d9b48c;font-size:12px}
 .gofRow.wide{grid-template-columns:1fr auto}
+.gofRow select{max-width:100%;min-width:0;min-height:44px;padding:6px 8px;color:#ffe6c8;background:#27170d;border:1px solid #ff9a4a66;border-radius:8px}
+.gofTransfer{grid-column:1/-1;margin:0;padding:8px;border:1px solid #ff9a4a66;border-radius:8px}
+.gofTransfer label{display:flex;align-items:center;gap:8px;min-height:44px}.gofTransfer input{width:22px;height:22px}
+.gofTransfer .actions{display:flex;gap:8px;flex-wrap:wrap}
 .gofNote{color:#ffcf8f;font-size:12.5px;min-height:18px;padding:2px 12px 8px}
 .gofTag{display:inline-block;padding:1px 6px;border-radius:6px;font:800 10.5px/1.5 system-ui;letter-spacing:.06em;background:#ff9a4a22;color:#ffb35c;margin-left:4px}
 .gofDlg{position:fixed;inset:0;z-index:61;pointer-events:none}
@@ -70,13 +74,14 @@ export function openTerminal(stationId, { tab = 'market', onClose, onShip } = {}
   const tabs = el('div', 'gofTabs'), body = el('div', 'gofBody'), note = el('div', 'gofNote');
   root.append(head, tabs, note, body); document.body.append(root);
   const TABS = [['market', 'Market'], ['ship', 'Ship'], ['missions', 'Missions'], ['factions', 'Factions']];
-  let cur = tab, busy = false;
+  let cur = tab, busy = false, selectedHull = '', lastFlying = '', pendingShip = '', selectedMoves = new Set();
   const say = t => { note.textContent = t || ''; };
   async function act(body, okText) {
     if (busy) return; busy = true; render();
     const r = await op(body); busy = false;
     say(r.ok ? (typeof okText === 'function' ? okText(r) : okText) : why(r.reason || r.error));
-    if (r.ok && (body.op === 'ship' || body.op === 'upgrade')) onShip?.(r.view);
+    if (r.ok && ['ship','upgrade','fit-weapon'].includes(body.op)) onShip?.(r.view);
+    if (r.ok && body.op==='ship'){selectedHull=r.view?.ship||'';pendingShip='';selectedMoves.clear();}
     render(); return r;
   }
   function render() {
@@ -94,16 +99,57 @@ export function openTerminal(stationId, { tab = 'market', onClose, onShip } = {}
       }
       body.append(el('div', 'gofRow wide', `Prices drift through the day. Earned today ${v.day.earned}/${v.day.caps.earned} cr · ore mined ${v.day.ore}/${v.day.caps.ore}`));
     } else if (cur === 'ship') {
-      const s = v.stats; body.append(el('div', 'gofRow wide', `${s.name} · ${s.cls} · hull ${s.hull} · shield +${s.shield} · gun ×${s.dps} · engine ×${s.speed} · hold ${s.cargo}`));
-      for (const u of v.upgrades) {
-        const r = el('div', 'gofRow'); r.dataset.slot = u.slot; const n = el('div', 'n', `${u.name} Mk ${['', 'I', 'II', 'III'][u.level]}`); n.append(el('small', '', u.price == null ? 'Maxed' : `Mk ${['', 'I', 'II', 'III'][u.level + 1]} for ${u.price} cr`));
-        r.append(n, el('span'), btn('Upgrade', () => act({ op: 'upgrade', slot: u.slot }, x => `${u.name} now Mk ${['', 'I', 'II', 'III'][x.level]}`), { disabled: busy || u.price == null || v.credits < u.price })); body.append(r);
+      if(lastFlying!==v.ship){lastFlying=v.ship;selectedHull=v.ship;}
+      const hangar=v.hangar?.length?v.hangar:[{id:v.ship,name:v.stats.name,stats:v.stats,upgrades:v.upgrades}];
+      const selected=hangar.find(h=>h.id===selectedHull)||hangar[0], f=hangar.find(h=>h.id===v.ship)||selected, s=selected.stats;
+      const pick=el('select');pick.setAttribute('aria-label','Ship to upgrade');pick.disabled=busy;
+      for(const h of hangar){const o=el('option','',h.name+(h.id===v.ship?' · flying':''));o.value=h.id;pick.append(o);}
+      pick.value=selected.id;pick.onchange=()=>{selectedHull=pick.value;pendingShip='';selectedMoves.clear();render();};
+      const selector=el('label','gofRow wide','Ship to upgrade');selector.append(pick);body.append(selector);
+      body.append(el('div','gofRow wide',`${s.name} · hull ${s.hull} · shield +${s.shield} · gun ×${s.dps} · engine ×${s.speed} · hold ${s.cargo}`));
+      for (const u of selected.upgrades||[]) {
+        const r=el('div','gofRow');r.dataset.slot=u.slot;
+        const n=el('div','n',`${u.name} Mk ${['','I','II','III'][u.level]}`);
+        n.append(el('small','',u.price==null?'Maxed':`Mk ${['','I','II','III'][u.level+1]} for ${u.price} cr`));
+        r.append(n,el('span'),btn('Upgrade',()=>act({op:'upgrade',slot:u.slot,ship:selected.id,level:u.level},x=>`${selected.name}: ${u.name} Mk ${['','I','II','III'][x.level]}`),{disabled:busy||u.price==null||v.credits<u.price}));body.append(r);
       }
-      if (v.shipyard) for (const sh of v.shipyard) {
-        const r = el('div', 'gofRow'); r.dataset.ship = sh.id; const n = el('div', 'n', sh.name); n.append(el('small', '', `${sh.cls} · hull ${sh.hull} · hold ${sh.cargo}${sh.owned ? ' · owned' : ' · ' + sh.price + ' cr'}`));
-        r.append(n, el('span'), btn(v.ship === sh.id ? 'Flying' : sh.owned ? 'Fly' : 'Buy', () => act({ op: 'ship', ship: sh.id }, x => x.swapped ? `Now flying the ${sh.name}` : `Bought the ${sh.name} for ${x.total} cr`), { disabled: busy || v.ship === sh.id || (!sh.owned && v.credits < sh.price) }));
+      if(selected.guns){
+        const unlocked=selected.upgrades.find(x=>x.slot==='weapon')?.level||1;
+        for(const [bank,mounted] of selected.guns.banks.entries()){
+          const row=el('div','gofRow');const selectedGun=el('select');
+          selectedGun.setAttribute('aria-label',`Weapon hardpoint ${bank+1}`);selectedGun.disabled=busy;
+          for(let level=0;level<=unlocked;level++){
+            const o=el('option','',WEAPON_MODS[level]||'Empty');o.value=level;
+            o.disabled=!!level&&selected.guns.banks.some((n,i)=>i!==bank&&n===level);selectedGun.append(o);
+          }
+          selectedGun.value=mounted;
+          selectedGun.onchange=()=>act({op:'fit-weapon',ship:selected.id,bank,level:Number(selectedGun.value)},'Weapon fit updated');
+          row.append(el('div','n',`Hardpoint ${bank+1}`),selectedGun,btn(selected.guns.active===bank?'Active':'Use',()=>act({op:'fit-weapon',ship:selected.id,bank,level:mounted,activate:true},'Active weapon updated'),{disabled:busy||!mounted||selected.guns.active===bank}));
+          body.append(row);
+        }
+      }
+      if(v.shipyard)for(const sh of v.shipyard){
+        const r=el('div','gofRow');r.dataset.ship=sh.id;const n=el('div','n',sh.name);
+        n.append(el('small','',`${sh.cls} · hull ${sh.hull} · hold ${sh.cargo}${sh.owned?' · owned':' · '+sh.price+' cr'}`));
+        const request=(move=[])=>act({op:'ship',ship:sh.id,from:v.ship,quote:sh.owned?0:sh.price,move,expected:Object.fromEntries((f.upgrades||[]).map(u=>[u.slot,u.level]))},x=>x.swapped?`Now flying the ${sh.name}`:`Bought the ${sh.name} for ${x.total} cr`);
+        r.append(n,el('span'),btn(v.ship===sh.id?'Flying':sh.owned?'Fly':'Review purchase',()=>{
+          if(sh.owned){void request();return;}
+          pendingShip=sh.id;selectedMoves.clear();render();
+        },{disabled:busy||v.ship===sh.id||(!sh.owned&&v.credits<sh.price)}));
+        if(pendingShip===sh.id&&!sh.owned){
+          const choices=el('fieldset','gofTransfer');choices.append(el('legend','',`Buy ${sh.name} · ${sh.price} cr`));
+          choices.append(el('small','','Choose upgrades to move from your flying ship, or leave them all where they are. Moved gear is removed from the old ship.'));
+          for(const u of (f.upgrades||[]).filter(x=>x.level>1)){
+            const label=el('label'),toggle=el('input');toggle.type='checkbox';toggle.checked=selectedMoves.has(u.slot);toggle.disabled=busy;
+            toggle.onchange=()=>{if(toggle.checked)selectedMoves.add(u.slot);else selectedMoves.delete(u.slot);};
+            label.append(toggle,document.createTextNode(u.name+' Mk '+['','I','II','III'][u.level]));choices.append(label);
+          }
+          const actions=el('div','actions');
+          actions.append(btn('Buy and fly',()=>request([...selectedMoves]),{disabled:busy,cls:'pri'}),btn('Cancel',()=>{pendingShip='';selectedMoves.clear();render();},{disabled:busy}));
+          choices.append(actions);r.append(choices);
+        }
         body.append(r);
-      } else body.append(el('div', 'gofRow wide', 'No shipyard here. Burn Station and Redline Haven sell hulls.'));
+      }else body.append(el('div','gofRow wide','No shipyard here. Burn Station and Redline Haven sell hulls.'));
     } else if (cur === 'missions') {
       for (const m of v.missions) {
         const r = el('div', 'gofRow'); r.dataset.active = m.id; const n = el('div', 'n', m.title); n.append(el('small', '', `${m.ready ? 'Ready to turn in' : progressText(m)} · ${m.pay} cr`));

@@ -1,8 +1,9 @@
 // Space War runtime: real-time dogfights + squadron for Orbital Frontier (rules in space-combat-core.mjs, sheets in space-fleet-ui.mjs).
-// Rendering budget: 4 instanced draws (allies, enemies, bolts, flashes), 2 programs (one lit + one basic), warmed with
+// Rendering budget: 4 main instanced draws (allies, enemies, bolts, flashes), optional cosmetic tractor draw, 2 programs (one lit + one basic), warmed with
 // compileAsync at load; no lights are added (the City's lights already have the space layer enabled). Kill switch: ?spacewar=0.
 import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT, spaceSettings } from '../js/space-control-settings.mjs';
 import * as THREE from 'three';
+import { createWreckTractor } from './wreck-tractor.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
@@ -97,6 +98,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const allies = inst(geo, lit, MAX_ALLIES), foes = inst(geo, lit, MAX_FOES);
   const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS);
   const flashes = inst(new THREE.IcosahedronGeometry(1, 1), glow, MAX_FLASH);
+  const tractor = createWreckTractor({THREE, root:group, layer});
+  let tractorSystem;
   group.traverse(o => o.layers.set(layer));
   const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), COL = new THREE.Color();
   // warm both programs now, while nothing is fighting (tip 25: no mid-session program links)
@@ -296,6 +299,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     if (ups.some(s => s.crew)) frontier.setWing(awardWingXp(frontier.wing, Math.max(1, Math.round(e.xp / 2)), 'combat'));
     say(`+${e.credits} cr · ${W.ENEMIES[e.ship.type]?.name || 'Pirate'}`);
     flash(e.at, 0xffa040, 26, .8);
+    tractor.add(e.at);
     const lv = W.playerLevel(save);
     if (lv > lastLevel) { notify(`Level ${lv}` + (W.partyCap(lv) > W.partyCap(lastLevel) ? ` · squadron cap ${W.partyCap(lv)}` : ''), 'level'); lastLevel = lv; }
     if (save.troops.some((t, i) => !before[i] && W.upgradeOptions(t).some(o => o.ready))) notify('A wingman can be promoted at the ISS hangar', 'promote');
@@ -443,7 +447,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (ctx.dockedIss && !wasSeated) { save = W.healAll(save); store(); vit = null; }
       wasSeated = !!ctx.dockedIss || !!ctx.seated;
       if (pendingShips && C.layers.isEnabled(layer)) { const go = pendingShips; pendingShips = null; go(); }
-      if (!f || ctx.seated) { sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
+      const system = document.body.dataset.gofSystem || 'burn';
+      if (tractorSystem !== system) { tractorSystem = system; tractor.reset(); }
+      if (!f || ctx.seated) { tractor.reset(); sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
       setFlying(true); entered += dt;
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
@@ -489,6 +495,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       dmgAt = Math.max(0, dmgAt - dt); dmg.style.opacity = (dmgAt * 1.6).toFixed(2);
       document.body.classList.toggle('bc-sw-fight', fight);
       draw3d(dt);
+      if (out?.respawn) tractor.reset(); else tractor.frame(dt, f);
       if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight); }
       drawMarks(fight);
       return out;
@@ -541,7 +548,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, ...(s.remotePatrol&&{sharedId:s.netId}), hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
       feed: feed.map(f => f.text), troops: save.troops.map(t => ({ ...t, level: W.troopLevel(t.xp), tier: W.TROOPS[t.type].tier })), unpaid: save.unpaid, kills: save.kills,
-      bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count],
+      tractor: tractor.stats(), bolts: b.bolts.length, draws: [allies.count, foes.count, bolts.count, flashes.count],
       models: { ...shipInfo, draws: ships ? ships.list.filter(o => o.visible).length : 0, instances: ships ? Object.fromEntries(ships.list.filter(o => o.count).map(o => [o.name, o.count])) : {}, hulls: frontier.hullModelIds || null } }),
   };
   setTactic(save.tactic); feed = [];

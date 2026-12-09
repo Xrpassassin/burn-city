@@ -6,14 +6,14 @@ test('routes fail closed and only known pilot planets can be enabled', async()=>
  const sleep=async()=>{};
  assert.deepEqual(await loadLandingBodies(async()=>({ok:false}),{sleep}),[]);
  assert.deepEqual(await loadLandingBodies(async()=>{throw Error('offline')},{sleep}),[]);
- assert.deepEqual(await loadLandingBodies(async()=>({ok:true,json:async()=>({landingCities:['sui','base','__proto__']})})),[landingBodies[1]]);
+ assert.deepEqual(await loadLandingBodies(async()=>({ok:true,json:async()=>({landingCities:['sui','base','__proto__']})})),[landingBodies[1],landingBodies[3]]);
 });
 test('routes retry aborted, failed, or empty answers so slow phones keep landable planets',async()=>{
  const ok=list=>({ok:true,status:200,json:async()=>({landingCities:list})});
  const waits=[]; const sleep=async ms=>{waits.push(ms)};
  let n=0, timeouts=[];
  const flaky=async(url,opts)=>{timeouts.push(opts.signal instanceof AbortSignal);n++; if(n===1)throw new DOMException('aborted','TimeoutError'); if(n===2)return {ok:true,status:200,json:async()=>null}; return ok(['solana','sui']);};
- assert.deepEqual(await loadLandingBodies(flaky,{sleep}),landingBodies);
+ assert.deepEqual(await loadLandingBodies(flaky,{sleep}),landingBodies.slice(0,2));
  assert.equal(n,3); assert.deepEqual(waits,[400,1200]); assert.ok(timeouts.every(Boolean));
  n=0; assert.deepEqual(await loadLandingBodies(async()=>{n++;return {ok:false,status:503};},{sleep}),[]); assert.equal(n,3);
  n=0; assert.deepEqual(await loadLandingBodies(async()=>{n++;return ok([]);},{sleep}),[]); assert.equal(n,1,'a well-formed empty list is the server turning the pilot off');
@@ -21,7 +21,7 @@ test('routes retry aborted, failed, or empty answers so slow phones keep landabl
  n=0; assert.deepEqual(await loadLandingBodies(async()=>{n++;throw Error('offline');},{sleep,retries:0}),[]); assert.equal(n,1);
 });
 test('pilot worlds are separate, selectable, and safe to approach and depart',()=>{
- assert.equal(landingBodies.length,2);
+ assert.equal(landingBodies.length,4);
  for(const b of landingBodies){
   const departure=departureFrom(b);
   assert.equal(boundsPull(departure),0);

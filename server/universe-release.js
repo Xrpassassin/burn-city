@@ -8,12 +8,13 @@ function universeRelease(env = process.env) {
   const pilot = enabled(env.BURN_UNIVERSE_PILOT, webPilot);
   const rail = pilot && enabled(env.BURN_UNIVERSE_RAIL, webPilot);
   const waveTwo = pilot && enabled(env.BURN_UNIVERSE_WAVE_TWO);
+  const landingCities = pilot ? ['solana', 'sui', ...(waveTwo ? ['ethereum', 'base'] : [])] : [];
   return {
     pilot,
     waveTwo,
     routes: {
-      landingCities: pilot ? ['solana', 'sui'] : [],
-      railCities: rail ? ['xrpl', 'solana', 'sui', ...(waveTwo ? ['ethereum', 'base'] : [])] : [],
+      landingCities,
+      railCities: rail ? ['xrpl', ...landingCities] : [],
     },
   };
 }

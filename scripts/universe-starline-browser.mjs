@@ -12,7 +12,7 @@ try{
  await context.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin!==new URL(base).origin)return r.abort();
-  if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{landingCities:landOn?['solana','sui']:[],railCities:railOn?['xrpl','solana','sui','ethereum','base']:[]}}); }
+  if(u.pathname==='/api/universe/routes'){ console.log('routes',railOn); return r.fulfill({json:{landingCities:landOn?['solana','sui']:[],railCities:railOn?['xrpl','solana','sui']:[]}}); }
   if(u.pathname==='/api/market-hologram'){
    const city=u.searchParams.get('city'),name={xrpl:'XRP',solana:'SOL',sui:'SUI'}[city];
    if(!name)return r.fulfill({status:404,json:{}});
@@ -36,7 +36,10 @@ try{
  await byName('Universe').click();await byName('Walk to Starline').click();
  const ride=async (label,id)=>{
   await byName('Board the Starline').click();
-  await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
+  const picker=page.getByRole('dialog',{name:'Starline destinations'});
+  await picker.waitFor();
+  assert.equal(await picker.getByRole('button',{name:/Ethereum City|Base City/}).count(),0);
+  await picker.getByRole('button',{name:label,exact:true}).click();
   if(id==='xrpl'){
    await page.waitForURL(u=>!new URL(u).searchParams.get('city'),{timeout:30000});
    await page.waitForFunction(()=>window.__ready&&!window.__planetCity&&window.__cityScene==='xrpl',{},{timeout:130000});

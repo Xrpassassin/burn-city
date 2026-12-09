@@ -3,6 +3,8 @@ import { civilization } from './universe-catalog.mjs';
 const slots = [
  ['solana', -4300, 920, -3240, 350],
  ['sui', 4250, -100, -2380, 410],
+ ['ethereum', -6650, 1800, -4300, 450],
+ ['base', 6450, 950, -4850, 380],
 ];
 export const landingBodies = Object.freeze(slots.map(([city, x, y, z, radius]) => {
  const c = civilization(city);

@@ -24,8 +24,10 @@ export function mountUniverseTransit({ scene, camera, player, mode, blocked, foc
   const group = new THREE.Group();
   group.name = 'universe-starline';
   scene.add(group);
-  const worlds = resolveWorlds(DESTINATIONS);
-  const station = buildStarlineStation(THREE, { rows: boardRows(worlds, (catalog || places)(), { timetable: true }), classic: true });
+  const enabledCities = (catalog || places)();
+  const allowed = new Set(enabledCities.map(c => c.id));
+  const worlds = resolveWorlds(DESTINATIONS.filter(d => d.entry !== 'pilot' || allowed.has(d.id)));
+  const station = buildStarlineStation(THREE, { rows: boardRows(worlds, enabledCities, { timetable: true }), classic: true });
   group.add(station.root);
   station.root.position.set(STATION.x, 0, STATION.z);
   const metal = station.metal, glow = station.glow;

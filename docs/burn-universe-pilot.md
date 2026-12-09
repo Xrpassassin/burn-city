@@ -1,13 +1,13 @@
 # BURN Universe: Solara, Suiren, Argent and Bluehaven previews
 
 **Do not merge or deploy until Hark's current build lands, this branch is rebased and CI and memory gates pass.**
-This is a staging preview, not orbital travel or a complete civilization rollout.
+The Solara and Suiren pilot is already live on the web. Wave two adds two separate planetary surfaces behind its own flag.
 
 ## Preview in the existing BURN City app
 
 Launch the usual local server with `BURN_UNIVERSE_PILOT=1`. Open `/?universe=pilot`
 and choose **Universe → Sol City** or **Sui City**. The selector is a development
-shortcut. Both options mount one scoped surface on the shared renderer and use
+shortcut. The legacy selector can mount one scoped surface on the shared renderer and use
 the existing avatar, camera, collisions, controls and Games menu. One preview
 surface is resident at a time; leaving frees its meshes, materials, colliders
 and pending requests. The current implementation stages its landing plot on
@@ -15,9 +15,7 @@ the main map to test the engine; it does not claim that plot is another planet.
 
 For the separate wave-two staging preview, start with both
 `BURN_UNIVERSE_PILOT=1 BURN_UNIVERSE_WAVE_TWO=1` and open
-`/?universe=pilot&universeWave=2`. This unlocks Ethereum City and Base City
-only in the staging workflow. No orbit transforms or physical routes are
-specified by the catalog.
+`/?city=ethereum` (Argent) or `/?city=base` (Bluehaven). These are full shared-template surfaces, not previews nested in BURN City. Enabling the wave also adds both bodies to the existing free-flight map and, when rail is enabled, its Starline stops. Keep the wave flag off on production until CI, mobile travel, and memory pass. No new payment rails are enabled.
 
 The normal BURN City entry does not import the pilot renderer. Preview does not
 create separate match queues, save profiles, inventories, replicas of game
@@ -51,9 +49,7 @@ through Hark's map and HUD layer, not by renaming the saved `burn` key.
   These two bodies are temporarily in X System; dedicated star systems and
   planetary persistence are not part of this pilot. Existing system IDs, orbit
   coordinates, combat, docking and room keys are unchanged.
-- Ethereum and Base currently use direct links and the selector only. A cold
-  direct link does not initialize the flight renderer or automatically turn on
-  orbital navigation. No separate copies of the multiplayer games are created.
+- Argent and Bluehaven are separate bodies on the existing X System free-flight map. Both support descent, departure, Starline and direct links when wave two is enabled. A cold direct link loads just the selected ground scene. They reuse the existing shared RPG and Space rooms; city presence stays isolated.
 - The landing bridge is presentation only. It grants no wallet, role, payment,
   item or progression authority. Existing gameplay returns still use their
   current routes. Verify cross-city parties and reconnects in a live multiplayer

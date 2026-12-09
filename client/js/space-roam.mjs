@@ -5,6 +5,8 @@
 // Draws: sky 1, stars 1, sun 2, Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
 // HUD: speed + nearest destination in the flight bar, one marker per destination (edge arrow when off-screen)
 // and one compact proximity prompt placed with the notify lane's slot picker (never mid-screen).
+import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
+import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
@@ -268,9 +270,58 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   });
   const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;
   document.body.append(promptEl);
-  let prompt = null, promptKey = '', placedAt = 0, lastPlace = null;
+  const picker = createSpacePromptPicker();
+  const choices = document.createElement('div');
+  choices.id = 'bcSpChoices'; choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
+  choices.style.cssText = 'position:fixed;z-index:49;top:max(env(safe-area-inset-top),8px);left:50%;transform:translateX(-50%);width:min(290px,76vw);max-height:min(58dvh,330px);overflow:auto;padding:8px;border-radius:12px;background:#07101eed;border:1px solid #7ecdf8;color:#edfaff;font:14px system-ui;box-sizing:border-box';
+  const choicesHint = document.createElement('p'); choicesHint.style.cssText='margin:0 0 6px;font-size:12px';
+  const choiceRows = document.createElement('div');
+  choices.append(choicesHint,choiceRows); document.body.append(choices);
+  const buttons = new Map();
+  let promptKey = '', placedAt = 0, lastPlace = null;
+  const touchOnly = () => c.MOBILE && matchMedia('(pointer:coarse)').matches;
+  const run = p => onAction({ ...p });
+  function renderChoices(focus = false) {
+    choices.hidden = !picker.active;
+    if (choices.hidden) return;
+    const hint=touchOnly() ? 'Choose a nearby action' : '↑ / ↓ Choose · ' + keyNames('interact') + ' Confirm · Esc Close';
+    if (choicesHint.textContent!==hint) choicesHint.textContent=hint;
+    const ids = new Set(picker.items.map(promptId));
+    for (const [id,b] of buttons) if (!ids.has(id)) { b.remove(); buttons.delete(id); }
+    for (const [i,p] of picker.items.entries()) {
+      const id=promptId(p); let b=buttons.get(id);
+      if (!b) {
+        b=document.createElement('button'); b.type='button'; buttons.set(id,b);
+        b.style.cssText='display:block;width:100%;min-height:44px;margin:3px 0;border:1px solid #65849b;border-radius:7px;color:inherit;text-align:left;padding:6px 8px;background:#122639;font:inherit;touch-action:manipulation';
+        b.addEventListener('click', e => { e.stopPropagation(); picker.select(id,run); renderChoices(); });
+      }
+      if (choiceRows.children[i] !== b) choiceRows.insertBefore(b,choiceRows.children[i] || null);
+      if (b.textContent !== p.label) b.textContent = p.label;
+      const selected = picker.active===id;
+      if (b.getAttribute('aria-current')!==String(selected)) {
+        b.setAttribute('aria-current',String(selected)); b.style.background=selected?'#1e5674':'#122639';
+      }
+      if (selected && focus) { b.focus({preventScroll:true}); b.scrollIntoView({block:'nearest'}); }
+    }
+  }
+  function activatePrompt() {
+    const before = picker.active;
+    const handled = picker.activate(run);
+    if (!before && picker.active) window.__flightRelease?.();
+    renderChoices(!before && !!picker.active && !touchOnly());
+    return handled;
+  }
+  function actionKey(e) {
+    if (!picker.items.length || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable]')) return false;
+    if (matchesSpaceKey('interact',e.code)) { if (!e.repeat) activatePrompt(); return true; }
+    if (!picker.active) return false;
+    if (e.code==='Escape') { picker.close(); renderChoices(); promptEl.focus({preventScroll:true}); return true; }
+    if (e.code==='ArrowUp'||e.code==='ArrowDown') { picker.step(e.code==='ArrowUp'?-1:1); renderChoices(true); return true; }
+    return false;
+  }
   promptEl.addEventListener('pointerdown', e => e.stopPropagation());
-  promptEl.addEventListener('click', e => { e.stopPropagation(); if (prompt) onAction({ ...prompt }); });
+  promptEl.addEventListener('click', e => { e.stopPropagation(); if (picker.active) { picker.close(); renderChoices(); } else activatePrompt(); });
+  choices.addEventListener('pointerdown', e => e.stopPropagation());
   function placePrompt() {
     const vw = innerWidth, vh = innerHeight;
     promptEl.style.visibility = 'hidden';
@@ -289,19 +340,29 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     promptEl.style.visibility = ''; placedAt = performance.now();
   }
   let promptText = '';
-  function setPrompt(p) {
-    const key = p ? p.id + ':' + p.action : '';
-    prompt = p;
-    const text = p ? p.label + '|' + (p.sub || '') : '';
-    if (text !== promptText) {
-      promptText = text; promptEl.replaceChildren();
-      if (p) { promptEl.append(p.label); if (p.sub) { const s = document.createElement('small'); s.textContent = p.sub; promptEl.append(s); } }
+  function setPrompts(items) {
+    picker.update(items);
+    const p=items[0], several=items.length>1;
+    const key=p?promptId(p)+':'+items.length:'';
+    const prefix=touchOnly()?'':keyNames('interact')+' · ';
+    const text=p?prefix+(several?'Nearby actions ('+items.length+')':p.label):'';
+    const sub=p&&!several?p.sub||'':'';
+    if (text+'|'+sub!==promptText) {
+      promptText=text+'|'+sub; promptEl.replaceChildren();
+      if (p) { promptEl.append(text); if (sub) { const s=document.createElement('small');s.textContent=sub;promptEl.append(s); } }
     }
-    if (key !== promptKey) {
-      promptKey = key; promptEl.hidden = !p; promptEl.dataset.action = p?.action || '';
+    if (key!==promptKey) {
+      promptKey=key; promptEl.hidden=!p; promptEl.dataset.action=several?'choose':p?.action||'';
+      promptEl.setAttribute('aria-haspopup',several?'true':'false');
+      if (p) promptEl.setAttribute('aria-label',several?'Nearby actions ('+items.length+')':p.label);
       if (p) placePrompt();
-    } else if (p && performance.now() - placedAt > 700) placePrompt();
+    } else if (p&&performance.now()-placedAt>700) placePrompt();
+    if (several) promptEl.setAttribute('aria-expanded',String(!!picker.active));
+    else promptEl.removeAttribute('aria-expanded');
+    renderChoices();
   }
+  const setPrompt = p => setPrompts(p ? [p] : []);
+  addEventListener(SPACE_SETTINGS_EVENT,()=>setPrompts(picker.items));
 
   const fade = document.createElement('div'); fade.id = 'bcSpFade'; document.body.append(fade);
   const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
@@ -374,8 +435,8 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint); if (skybox.status === 'ready' && !home) skyMesh.material.color.lerp(WHITE, .45);   // the photo sky takes a lighter hue
     for (const m of marks.values()) m.el.style.display = home ? '' : 'none';
   }
-  const api = { root, ready, enter, exit, frame, setPrompt, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
-    skybox, stats: () => ({ skybox: skybox.status, calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: prompt && { ...prompt }, place: lastPlace }) };
+  const api = { root, ready, enter, exit, frame, setPrompt, setPrompts, actionKey, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
+    skybox, stats: () => ({ skybox: skybox.status, calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: picker.items[0] ? { ...picker.items[0] } : null, place: lastPlace }) };
   return api;
 }
 

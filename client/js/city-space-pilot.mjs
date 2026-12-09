@@ -1,5 +1,5 @@
 // CB1 pilot controls (free flight in the City sky and open space). Everything here can be held at the same time:
-// desktop — WASD/arrows steer, Q/E roll, C/Z throttle up/down (and the mouse wheel), Shift boost (thrust), X brake, Space brake (or FIRE while Space War is
+// desktop — WASD/arrows steer, Q/G roll, C/Z throttle up/down (and the mouse wheel), Shift boost (thrust), X brake, Space brake (or FIRE while Space War is
 // flying), F fire, left mouse held on the view = fire + mouse aim (offset from the screen centre steers);
 // phones — left stick steers, Boost/Brake are hold buttons, Auto latches thrust, Space War's FIRE is its own hold
 // button: every control tracks its own pointer id, so any combination of fingers works and lifts in any order.

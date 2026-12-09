@@ -1802,3 +1802,8 @@ Derrik: "when walking around Burn station or any of the stations, can we make th
 - Loads only when you are on deck 0 within 55 m of `SHIP_BLOCK` (checked every 0.35 s); CB1 still loads `cb1-lod.gltf`.
 - Rebased onto #889: the station keeps the shared City stick / » run / swipe-look (`walk-controls.mjs`), with the berth update in the same walk step.
 - Kill switch `?privateberth=0` (stock CB1). Test: `?stationtest=1` → `__citySpace.station.state().inside.{ship,shipHull,shipLoading}`; `client/js/private-berth.test.mjs`, `scripts/station-private-berth-browser.mjs` (workflow station-private-berth.yml).
+## Far Wake actions: E / tap to land, dock or pick nearby (Dec 9, 2026, #881, sw bc-v333-far-wake-actions)
+- Remappable "Action" key (default E) under Space settings; default right roll moved to G (a saved E-roll migrates). One in-range action fires at once; several show a short picker (`client/js/space-prompt-picker.mjs`: Up/Down + E, Esc cancels; tap to pick on touch).
+- Covers planet landing, docking, station/ISS entry, gate travel and eligible Ground Conquest/outpost approaches; all server and range checks unchanged. Hooks: `space-roam.mjs` `setPrompts`/`actionKey`.
+- Rebase note (Hark): after #879 the roam module's `ready`/`sys` bindings moved; the PR's stale references were fixed so `roam.tp('civilization:solana')` works again.
+- Tests: `node client/js/space-prompt-picker.test.mjs`, `node client/js/space-control-settings.test.mjs`, `scripts/far-wake-interaction-browser.mjs` (workflow far-wake-interaction.yml). Needs a real-phone tap check.

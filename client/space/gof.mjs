@@ -152,17 +152,18 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
     for (const id of [v.saga.obj, v.saga.side]) { const o = OBJECTIVES[id]; if (o?.kind === 'reach' && o.at.system === system && (!o.side || v.saga.comp.recruited)) return { id, o }; }
     return null;
   }
-  function prompt(f) {
-    if (docked || mining || dialogueOpen()) return null;
-    const S0 = SYSTEMS[system];
-    if (races?.raid) { const rp = races.prompt(f); if (rp) return rp; }
-    for (const [to, p] of Object.entries(S0.gates)) { const d = d3(f, p) - 120; if (d < GATE_PROMPT) return { id: 'gate:' + to, action: 'gof-jump', to, label: 'Jump to ' + SYSTEMS[to].name, sub: formatRange(Math.max(0, d)) }; }
-    for (const id of S0.stations) { if (id === 'burn-station') continue; const st = STATIONS[id], d = d3(f, st.pos) - st.radius; if (d < DOCK_PROMPT) return { id: 'dock:' + id, action: 'gof-dock', station: id, label: 'Dock at ' + st.name, sub: formatRange(Math.max(0, d)) }; }
-    const wp = fwar?.prompt(f); if (wp) return wp;
-    const rp = races?.prompt(f); if (rp) return system === 'burn' ? { ...rp, weak: true } : rp;
-    const e = resident; if (e?.rocks) { const t = performance.now() / 1000; let best = -1, bd = 220; e.rockPos.forEach((p, i) => { if (e.rockLive[i] > t) return; const d = d3(f, p) - p.s; if (d < bd) { bd = d; best = i; } }); if (best >= 0) return { id: 'rock:' + best, action: 'gof-mine', rock: best, label: 'Mine asteroid', sub: formatRange(Math.max(0, bd)) }; }
-    return null;
+  function prompts(f) {
+    if (docked || mining || dialogueOpen() || terminalOpen()) return [];
+    const S0 = SYSTEMS[system], choices = [];
+    if (races?.raid) { const rp = races.prompt(f); if (rp) return [rp]; }
+    for (const [to, p] of Object.entries(S0.gates)) { const d = d3(f, p) - 120; if (d < GATE_PROMPT) choices.push({ id: 'gate:' + to, action: 'gof-jump', to, label: 'Jump to ' + SYSTEMS[to].name, sub: formatRange(Math.max(0, d)) }); }
+    for (const id of S0.stations) { if (id === 'burn-station') continue; const st = STATIONS[id], d = d3(f, st.pos) - st.radius; if (d < DOCK_PROMPT) choices.push({ id: 'dock:' + id, action: 'gof-dock', station: id, label: 'Dock at ' + st.name, sub: formatRange(Math.max(0, d)) }); }
+    if (fwar) choices.push(...fwar.prompts(f));
+    const rp = races?.prompt(f); if (rp) choices.push(system === 'burn' ? { ...rp, weak: true } : rp);
+    const e = resident; if (e?.rocks) { const t = performance.now() / 1000; let best = -1, bd = 220; e.rockPos.forEach((p, i) => { if (e.rockLive[i] > t) return; const d = d3(f, p) - p.s; if (d < bd) { bd = d; best = i; } }); if (best >= 0) choices.push({ id: 'rock:' + best, action: 'gof-mine', rock: best, label: 'Mine asteroid', sub: formatRange(Math.max(0, bd)) }); }
+    return choices;
   }
+  const prompt = f => prompts(f)[0] || null;
   async function act(p, f) {
     if (p.action?.startsWith('gof-races-')) { races?.act(p, f); return; }
     if (p.action === 'gof-war-wing' || p.action === 'gof-war-ground') { if (!docked && !mining && !terminalOpen() && !dialogueOpen()) fwar?.act(p, f); return; }
@@ -292,7 +293,7 @@ body:not(.bc-space) .gofMarks,body.bc-sw-fight .gofMarks .gofm:not(:last-child){
   }
   function controls(input) { return docked || mining || dialogueOpen() ? { ...input, x: 0, y: 0, throttle: 0, boost: false, brake: true } : input; }
   return {
-    root, prompt, act, frame, hide, waypoints, navPoint, controls, applySystem,
+    root, prompt, prompts, act, frame, hide, waypoints, navPoint, controls, applySystem,
     get system() { return system; }, get away() { return system !== 'burn'; }, get docked() { return docked; }, get busy() { return !!(docked || mining || dialogueOpen() || terminalOpen()); },
     get races() { return races; }, racesReady, get factionWar() { return fwar; }, warReady,
     stats: () => ({ races: races?.stats() || null, war: fwar?.stats() || null, system, docked, mining: !!mining, draws: c.R?.info?.render?.calls, resident: resident?.id ?? null, rocks: resident?.rockPos?.length ?? 0, view: gofView() }),

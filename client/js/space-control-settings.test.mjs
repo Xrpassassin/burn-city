@@ -5,9 +5,9 @@ import { DEFAULT_SPACE_SETTINGS, SPACE_ACTIONS, assignSpaceKey, analogSpaceAim, 
 
 test('Space keeps the existing steering, brake, fire, boost, dock and squadron defaults',()=>{
   const s=DEFAULT_SPACE_SETTINGS;
-  assert.equal(Object.keys(s.bindings).length,18);
+  assert.equal(Object.keys(s.bindings).length,19);
   for(const [action,keys] of Object.entries({up:['KeyW','ArrowUp'],down:['KeyS','ArrowDown'],left:['KeyA','ArrowLeft'],
-    right:['KeyD','ArrowRight'],rollLeft:['KeyQ'],rollRight:['KeyE'],boost:['ShiftLeft','ShiftRight'],brake:['KeyX'],
+    right:['KeyD','ArrowRight'],rollLeft:['KeyQ'],rollRight:['KeyG'],interact:['KeyE'],boost:['ShiftLeft','ShiftRight'],brake:['KeyX'],
     fire:['KeyF','Space'],special:['KeyR'],target:['KeyT'],wingFollow:['Digit1'],wingAttack:['Digit2'],wingHold:['Digit3'],
     wingFree:['Digit4'],approach:['Space'],throttleUp:['KeyC'],throttleDown:['KeyZ']})){
     assert.deepEqual(s.bindings[action],keys);
@@ -56,4 +56,12 @@ test('Throttle up/down hold together with WASD steering and boost (no shared key
   h.key('KeyC',false);h.key('KeyZ',true);assert.ok(on('up')&&on('left')&&on('throttleDown')&&!on('throttleUp'),'releasing C keeps W+A, Z takes over');
   const pilot=(await import('node:fs')).readFileSync(new URL('./city-space-pilot.mjs',import.meta.url),'utf8');
   assert.match(pilot,/on\(s,'throttleUp'\)-on\(s,'throttleDown'\)/);assert.match(pilot,/'wheel'/);assert.match(pilot,/input:not\(\[type=range\]\)/);
+});
+
+test('E is a remappable Space interaction and legacy E-roll migrates safely', () => {
+  const old = cleanSpaceSettings({bindings:{rollRight:['KeyE'],fire:['KeyK']}});
+  assert.equal(keyNames('interact',old),'E'); assert.equal(keyNames('rollRight',old),'G');
+  assert.equal(keyNames('fire',old),'K');
+  assert.equal(assignSpaceKey(old,'interact','KeyW').error,'key_conflict');
+  assert.equal(assignSpaceKey(old,'interact','KeyV').ok,true);
 });

@@ -2,6 +2,7 @@
 // In-game credits only (the Orbital Frontier save); no wallet, no real payments.
 import * as W from './space-combat-core.mjs';
 import { ITEMS, fitItem } from './pilot-market.mjs';
+import { chooseShip } from '../js/space-last-ship.mjs';
 import { CREW_ROSTER, pilotProgress } from './pilot-crew.mjs';
 import { SHIP_MODELS_ON, thumbStyle } from './space-ship-models.mjs';
 
@@ -78,7 +79,7 @@ export function createFleetUi(ctx) {
           : owned ? [btn('Fly', () => {
             if (it.wingSlots < crewCount()) { msg.textContent = 'Release a named pilot first: this hull has fewer wing slots.'; return; }
             const r = fitItem(m, id); if (!r.ok) { msg.textContent = r.reason; return; }
-            F.setMarket(r.state); msg.textContent = `${it.name} ready. Systems at full.`; ctx.onShipChange?.();
+            F.setMarket(r.state); chooseShip(localStorage, id); msg.textContent = `${it.name} ready. Systems at full.`; ctx.onShipChange?.();
           })]
             : [btn(`Buy · ${fmt(it.price)}`, () => {
               if (credits() < it.price) { msg.textContent = ERR['insufficient-credits']; return; }

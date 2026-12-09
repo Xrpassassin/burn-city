@@ -95,6 +95,12 @@ export function raceNoseQuat(id) {
 export function shipQuat(id, yaw, pitch, roll = 0, out = new THREE.Quaternion()) {
   out.setFromEuler(_E.set(pitch, -yaw, -roll, 'YXZ')); const n = noseQuat(id); if (n) out.multiply(n); return out;
 }
+// Your own hull in open space (pilot-game) and any other pose with yaw/pitch/roll: ONE place builds the rotation (shipQuat,
+// with the model's nose offset) and sets the position. Never Object3D.lookAt a LOCAL target for an object under the space
+// root (60 km up): lookAt takes a world target, so it aimed every custom hull at the ground in free flight (Dec 9 fix).
+// The parent must be translated only (space_roam root, orbital_frontier group). ?shipfacing=0 = the old lookAt path.
+export const SHIP_FACING_ON = (() => { try { return new URLSearchParams(location.search).get('shipfacing') !== '0'; } catch { return true; } })();
+export function poseShip(obj, id, x, y, z, yaw, pitch, roll = 0) { obj.position.set(x, y, z); shipQuat(id, yaw, pitch, roll, obj.quaternion); return obj; }
 // apply the model offset to a rotation already pointing −Z along the flight line (lookAt-based paths: wingmen, your hull)
 export function applyNose(id, q) { const n = noseQuat(id); if (n) q.multiply(n); return q; }
 export function applyNoseM(id, m) { const n = noseQuat(id); if (n) m.multiply(new THREE.Matrix4().makeRotationFromQuaternion(n)); return m; }

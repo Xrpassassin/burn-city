@@ -1,3 +1,4 @@
+import {xrplDexUrl} from './burn-dex-links.mjs';
 // CIRCLE OF XRPL MEMES (Phase 1): the City's meme quarter, built from GET /api/memes-circle (server/memes-circle.js).
 // - A round quarter west of downtown, split into the chart's four quadrants by two avenues: Kings Row (gold-hour light, glass
 //   towers, fireworks on green market days), Grinder Yards (green-lit industrial, cranes, sparks), Degen Strip (purple neon, wet
@@ -364,6 +365,13 @@ void main(){float P=3.4,b=aZ.x,tt=t+b*P/6.,cyc=floor(tt/P),age=mod(tt,P);float s
       ['Market cap', MC.fmtXrp(t.mcap) + ' XRP'], ['AMM TVL', MC.fmtXrp(t.tvl) + ' XRP'], ['Holders', String(t.holders)], ['24h / 7d', `${t.pro24h >= 0 ? '+' : ''}${t.pro24h}% / ${t.pro7d >= 0 ? '+' : ''}${t.pro7d}%`], ['Top-10 hold', t.top10 == null ? '—' : t.top10 + '%'], ['LP burned', t.lp_burned == null ? '—' : t.lp_burned + '%']];
     if (t.flags?.length) rows.push(['Signals', t.flags.map(f => MC.FLAG_WORDS[f] || f).join(' · ')]);
     let extra = null; if (/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(t.issuer || '') && /^[0-9A-Za-z]{3,40}$/.test(t.currency || '')) { extra = document.createElement('a'); extra.href = `https://xrpl.to/token/${t.issuer}-${t.currency}`; extra.target = '_blank'; extra.rel = 'noopener noreferrer'; extra.textContent = 'Open on xrpl.to ↗'; extra.style.cssText = 'display:inline-block;margin-top:8px;color:#ffc44d;min-height:32px'; }
+    const trade = xrplDexUrl(t.issuer,t.currency);
+    if (trade) {
+      const box = document.createElement('div'), link=document.createElement('a');
+      link.href=trade; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent='Trade on BURN DEX ↗';
+      link.style.cssText='display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:10px;border-radius:10px;border:1px solid #ffc44d;background:#2a1f08;color:#ffe6a8;font-weight:700';
+      box.append(link); if(extra) box.append(extra); extra=box;
+    }
     if (p.ptr) { const box = document.createElement('div'); if (extra) box.append(extra); const go = document.createElement('button'); go.type = 'button'; go.textContent = `Go to the ${p.ptr.name} district`;
       go.style.cssText = 'display:block;width:100%;min-height:44px;margin-top:10px;border-radius:10px;border:1px solid #ffc44d;background:#2a1f08;color:#ffe6a8;font:700 14px system-ui;cursor:pointer';
       go.onclick = () => { closeCard(); const a = Math.atan2(p.z - p.ptr.z, p.x - p.ptr.x), r = (p.ptr.r || 20) * .7; window.__walkTo && window.__walkTo(p.ptr.x + Math.cos(a) * r, p.ptr.z + Math.sin(a) * r, { x: p.ptr.x, z: p.ptr.z }); };

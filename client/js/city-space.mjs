@@ -752,7 +752,7 @@ function init() {
       if (!stationInside) {
         const m = await import('./burn-station-interior.mjs');
         stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest, mmo: () => mmo, gof: gofEnabled,
-          parkedHull: () => SHIP_MODELS_ON ? (frontier?.market?.ship || hullId) : 'cb1' });
+          parkedHull: () => SHIP_MODELS_ON && Q.get('privateberth') !== '0' ? (frontier?.market?.ship || hullId) : 'cb1' });   // ?privateberth=0 = the stock CB1 on the pad
       }
       await stationInside.enter();
       if (fs?.stage === 'bst-enter') { fs.stage = 'bst-inside'; SP.stationEntries = (SP.stationEntries || 0) + 1; }

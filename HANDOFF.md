@@ -1797,3 +1797,8 @@ Derrik: "when walking around Burn station or any of the stations, can we make th
 - The custom hull mesh attaches only within 170 m of the parking pad (235 m exit hysteresis) or in City flight; the ship GLB pack is fetched on first approach, never at City boot.
 - Kill switch `?lastship=0` (always CB1 in the City sky). Test: `?fleettest=1` → `__citySpace.fleet.stats()` (`hull`, `hullShown`, `parkedHullNear`). Checks: `client/space/pilot-last-ship.test.mjs`, `scripts/space-last-ship-browser.mjs` (workflow airport-last-ship.yml). Details: docs/airport-last-ship.md.
 - Rebased onto #889 (kept the orbit-resume stage + `?.close()`), added `js/space-last-ship.mjs` to the sw.js precache.
+## Burn Station: your own hull in the private berth (Dec 9, 2026, Xrpassassin #874, sw bc-v332-private-berth)
+- `client/js/private-berth.mjs` `createPrivateBerth` shows the hull you fly (`frontier.market.ship`, else CB1) on the hangar pad inside Burn Station. It is a display model only (no network entity, reservation or collider); quantized ship meshes are shared with flight and only detached on exit, never disposed.
+- Loads only when you are on deck 0 within 55 m of `SHIP_BLOCK` (checked every 0.35 s); CB1 still loads `cb1-lod.gltf`.
+- Rebased onto #889: the station keeps the shared City stick / » run / swipe-look (`walk-controls.mjs`), with the berth update in the same walk step.
+- Kill switch `?privateberth=0` (stock CB1). Test: `?stationtest=1` → `__citySpace.station.state().inside.{ship,shipHull,shipLoading}`; `client/js/private-berth.test.mjs`, `scripts/station-private-berth-browser.mjs` (workflow station-private-berth.yml).

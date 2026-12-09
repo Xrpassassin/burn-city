@@ -113,3 +113,50 @@ assert.ok(withCmd >= without - 3, `commander side wins ${withCmd}/24 vs ${withou
 // a few KB on disk (the excerpt keeps phones from downloading the 443 KB library)
 assert.ok(statSync(here('./commander.mjs')).size < 9000 && statSync(here('../vendor/yuka/goals.mjs')).size < 7000);
 console.log(`conquest core + commander tests passed (commander side ${withCmd}/24 vs ${without}/24 plain)`);
+
+// Solo Loadout Lab: independent magazines, class profiles, cover and finite throw stock.
+{
+  const s = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', seed: 1 });
+  s.map.rocks.length = 0;
+  const u = K.addUnit(s, 'p', 'heavy', false);
+  const v = s.units.find(x => x.side === 'e');
+  const ally = s.units.find(x => x !== u && x.side === 'p');
+  Object.assign(u, { alive: true, x: 0, z: 0, mag: 12 });
+  Object.assign(v, { x: 0, z: -20, hp: 100, alive: true });
+  Object.assign(ally, { x: 0, z: -20, hp: 100, alive: true });
+  assert.equal(K.swapSandbox(u), false);
+  K.equipSandbox(u);
+  assert.equal(K.swapSandbox(u), true);
+  assert.equal(K.weaponOf(u).name, 'Scatter backup');
+  assert.equal(u.mag, 4);
+  u.mag = 1;
+  K.reload(u);
+  assert.equal(K.swapSandbox(u), false);
+  u.reload = 0;
+  assert.equal(K.swapSandbox(u), true);
+  assert.equal(u.mag, 12);
+  assert.equal(K.swapSandbox(u), true);
+  assert.equal(u.mag, 1);
+  assert.equal(K.queueSandboxThrow(s, u, 0), true);
+  assert.equal(K.queueSandboxThrow(s, u, 0), false);
+  K.tickSandboxThrow(s, u);
+  assert.equal(v.hp, 100);
+  s.t += 1;
+  K.tickSandboxThrow(s, u);
+  assert.equal(v.hp, 76);
+  assert.equal(ally.hp, 100);
+  s.map.rocks.push({ x: 0, z: -12, r: 2 });
+  assert.equal(K.queueSandboxThrow(s, u, 0), true);
+  s.t += 1;
+  K.tickSandboxThrow(s, u);
+  assert.equal(v.hp, 76);
+  assert.equal(K.queueSandboxThrow(s, u, 0), false);
+  u.cls = 'sniper';
+  K.equipSandbox(u);
+  s.map.rocks.length = 0;
+  assert.equal(K.queueSandboxThrow(s, u, 0), true);
+  s.t += 1;
+  K.tickSandboxThrow(s, u);
+  assert.ok(v.cd >= 1.6);
+  assert.equal(v.hp, 76);
+}

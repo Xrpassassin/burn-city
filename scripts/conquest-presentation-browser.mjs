@@ -22,12 +22,13 @@ try {
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await page.waitForFunction(() => {
         const m = window.__conquest?.models();
-        return m?.playerVisible && m.infantry > 0;
+        return m?.playerVisible && m.cast['army-officer'] > 0 && m.cast['patrol-officer'] > 0 && m.cast.trekker > 0;
       }, {}, { timeout: 45000 });
       const models = await page.evaluate(() => window.__conquest.models());
       assert.equal(models.player, touch ? 'ashenborn' : 'human');
       assert.equal(models.fallback, 0);
       assert.ok(models.infantry < 12);
+      assert.deepEqual(Object.keys(models.cast).sort(), ['army-officer', 'patrol-officer', 'trekker']);
       const hud = await page.evaluate(() => {
         const copy = id => {
           const b = document.getElementById(id).getBoundingClientRect();
@@ -40,7 +41,7 @@ try {
         cross.classList.add('on');
         const targetDot = getComputedStyle(cross).backgroundColor;
         cross.classList.toggle('on', had);
-        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqMenu'].map(copy) };
+        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu'].map(copy) };
       });
       assert.deepEqual([hud.ret.w, hud.ret.h], [4, 4]);
       assert.notEqual(hud.targetDot, hud.dot, 'aim feedback changes color, not size');

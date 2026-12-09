@@ -84,3 +84,20 @@ body.touch #cqVit{width:clamp(104px,34vw,148px)}
   body.touch #cqHud{--stick-size:104px;--fire-size:58px}
   body.touch #cqFeed{max-width:calc(34% - var(--hud-left))}
 }
+
+/* Zoom stays at the outside edge, leaving the swipe region and the crosshair clear. */
+#cqZoom{position:absolute;right:var(--hud-right);bottom:calc(var(--hud-bottom) + 58px);padding:0 7px;font-size:11px;min-width:50px}
+body.touch #cqZoom{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px)}
+#cqHud #cqZoom[aria-pressed=true]{border-color:#8edfff;background:#154252;color:#e0faff}
+.cqAimPref{min-height:38px;box-sizing:border-box;display:grid;grid-template-columns:auto 1fr;align-content:center;align-items:center;gap:0 7px;margin-top:8px;font-size:12px}
+.cqAimPref input{width:16px;height:16px;margin:0;accent-color:#ff9a4a}
+.cqAimPref small{grid-column:2;font-weight:500;color:#ffdbad}
+
+#cqHud .cqGear[hidden]{display:none}
+#cqHud .cqGear{position:absolute;width:44px;height:44px;bottom:calc(var(--hud-bottom) + 58px)}
+#cqSwap{right:calc(var(--hud-right) + 58px)}
+#cqThrow{right:calc(var(--hud-right) + 108px)}
+body.touch #cqHud .cqGear{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px)}
+body.touch #cqSwap{right:calc(var(--hud-right) + 56px)}
+body.touch #cqThrow{left:var(--hud-left);right:auto}
+#cqHud .cqGear:disabled{opacity:.45}

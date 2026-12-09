@@ -32,6 +32,56 @@ export const GUNS = Object.freeze({
   vorr: Object.freeze({ trooper: 'vorr-lancer', heavy: 'vorr-spitter', sniper: 'vorr-lancer', engineer: 'vorr-spitter', officer: 'vorr-lancer', elite: 'vorr-spitter' }),
   lattice: Object.freeze({ trooper: 'plasma-pistol', heavy: 'scatter-shotgun', sniper: 'marksman', engineer: 'scatter-shotgun', officer: 'plasma-pistol', elite: 'sg553' }),
 });
+// Sandbox-only equipment. Ranked/online units never receive a secondary slot.
+const SIDEARMS = Object.freeze({
+  pulse: Object.freeze({ name: 'Pulse sidearm', model: 'plasma-pistol', mag: 10, reload: 1.4, dmg: 12, rate: .26, range: 37, acc: .61 }),
+  scatter: Object.freeze({ name: 'Scatter backup', model: 'scatter-shotgun', mag: 4, reload: 1.85, dmg: 24, rate: .52, range: 23, acc: .63 }),
+  carbine: Object.freeze({ name: 'Compact carbine', model: 'bullpup', mag: 14, reload: 1.65, dmg: 9, rate: .2, range: 43, acc: .56 }),
+});
+export function sidearmFor(cls) {
+  if (cls === 'heavy' || cls === 'engineer') return SIDEARMS[cls === 'heavy' ? 'scatter' : 'pulse'];
+  if (cls === 'officer' || cls === 'sniper' || cls === 'elite') return SIDEARMS.carbine;
+  return SIDEARMS.pulse;
+}
+export function equipSandbox(u) {
+  u.gear = { active: false, spare: sidearmFor(u.cls).mag, charges: 2, pending: null };
+}
+export const weaponOf = u => u.gear?.active ? sidearmFor(u.cls) : CLASSES[u.cls];
+export function swapSandbox(u) {
+  if (!u.alive || !u.gear || u.reload > 0 || u.rocket || u.focus) return false;
+  [u.mag, u.gear.spare] = [u.gear.spare, u.mag];
+  u.gear.active = !u.gear.active;
+  u.cd = Math.max(u.cd, .32);
+  return true;
+}
+export const throwableFor = cls => ['engineer', 'sniper', 'officer'].includes(cls) ? 'Disruptor' : 'Pulse grenade';
+export function queueSandboxThrow(st, u, yaw) {
+  const gear = u.gear;
+  if (!u.alive || !gear?.charges || gear.pending || st.over || !Number.isFinite(yaw)) return false;
+  let x = u.x, z = u.z;
+  for (let d = 2; d <= 20; d += 2) {
+    const tx = u.x + Math.sin(yaw) * d, tz = u.z - Math.cos(yaw) * d;
+    if (Math.abs(tx) > FIELD || Math.abs(tz) > FIELD || !los(st.map, u, { x: tx, z: tz })) break;
+    x = tx; z = tz;
+  }
+  if (x === u.x && z === u.z) return false;
+  gear.charges--;
+  gear.pending = { x, z, until: st.t + .65, disrupt: throwableFor(u.cls) === 'Disruptor' };
+  return true;
+}
+export function tickSandboxThrow(st, u) {
+  const p = u.gear?.pending;
+  if (!p || p.until > st.t) return;
+  u.gear.pending = null;
+  if (st.over) return;
+  for (const v of st.units) {
+    if (!v.alive || v.side === u.side || Math.hypot(v.x - p.x, v.z - p.z) > (p.disrupt ? 5 : 4) || !los(st.map, p, v)) continue;
+    if (p.disrupt) v.cd = Math.max(v.cd, 1.6);
+    else hurt(st, v, 24, u);
+  }
+  (st.booms ||= []).push({ x: p.x, z: p.z, t: st.t });
+  if (st.booms.length > 8) st.booms.shift();
+}
 export const SURFACE = Object.freeze({ burn: { name: 'Moon dust plain', ground: 0x8a8a86, sky: 0x223044, fog: 0x2a3446 },
   ashfall: { name: 'Ashfall rock shelf', ground: 0x9a6a46, sky: 0x4a2c1e, fog: 0x5a3626 }, crimson: { name: 'Crimson Veil moon', ground: 0x6e3a40, sky: 0x2a0e18, fog: 0x3a1420 } });
 
@@ -101,7 +151,7 @@ export function spawn(st, u, postId = null) {
 const say = (st, text) => { st.feed.push({ t: st.t, text }); if (st.feed.length > 6) st.feed.shift(); };
 // one shot from u at v (already in range + LOS); returns damage dealt (0 = miss)
 export function shoot(st, u, v, bonusAcc = 0) {
-  const c = CLASSES[u.cls]; if (!u.alive || !v?.alive || u.reload > 0 || u.cd > 0 || u.mag <= 0) return -1;
+  const c = weaponOf(u); if (!u.alive || !v?.alive || u.reload > 0 || u.cd > 0 || u.mag <= 0) return -1;
   u.cd = c.rate; u.mag--; if (u.mag <= 0) u.reload = c.reload;
   const d = Math.hypot(v.x - u.x, v.z - u.z); if (d > c.range) return 0;
   if (u.rocket) { u.rocket = false; return splash(st, u, v.x, v.z); }   // rockets don't miss the ground
@@ -124,7 +174,7 @@ export function ability(st, u) {
   if (a.id === 'sprint' || a.id === 'shield') { u.buff = a.id; u.buffT = st.t + a.dur; }
   else if (a.id === 'rocket') u.rocket = true;
   else if (a.id === 'focus') u.focus = true;
-  else if (a.id === 'supply') { for (const v of st.units) if (v.alive && v.side === u.side && (v.x - u.x) ** 2 + (v.z - u.z) ** 2 <= SUPPLY_R * SUPPLY_R) { const C = CLASSES[v.cls]; v.hp = Math.min(C.hp, v.hp + 40); v.mag = C.mag; v.reload = 0; } }
+  else if (a.id === 'supply') { for (const v of st.units) if (v.alive && v.side === u.side && (v.x - u.x) ** 2 + (v.z - u.z) ** 2 <= SUPPLY_R * SUPPLY_R) { const C = CLASSES[v.cls]; v.hp = Math.min(C.hp, v.hp + 40); v.mag = weaponOf(v).mag; v.reload = 0; } }
   else if (a.id === 'rally') { for (const v of st.units) if (v.alive && v.side === u.side && (v.x - u.x) ** 2 + (v.z - u.z) ** 2 <= RALLY_R * RALLY_R) { v.hp = Math.min(CLASSES[v.cls].hp, v.hp + 25); v.buff = 'rally'; v.buffT = st.t + a.dur; } }
   if (!u.ai || st.feedAb) say(st, `${u.name}: ${a.name}`);
   return true;
@@ -135,14 +185,14 @@ export function hurt(st, v, dmg, by = null) {
   if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } }
   return dmg;
 }
-export function reload(u) { const c = CLASSES[u.cls]; if (u.alive && u.reload <= 0 && u.mag < c.mag) u.reload = c.reload; }
+export function reload(u) { const c = weaponOf(u); if (u.alive && u.reload <= 0 && u.mag < c.mag) u.reload = c.reload; }
 // AI + capture + tickets for dt seconds. humans = units controlled elsewhere (positions/firing applied by the runtime)
 export function step(st, dt) {
   if (st.over) return st;
   st.t += dt;
   for (const u of st.units) {
     if (u.cd > 0) u.cd -= dt;
-    if (u.reload > 0) { u.reload -= dt; if (u.reload <= 0) { u.reload = 0; u.mag = CLASSES[u.cls].mag; } }
+    if (u.reload > 0) { u.reload -= dt; if (u.reload <= 0) { u.reload = 0; u.mag = weaponOf(u).mag; } }
     if (!u.alive) { if (u.ai && !u.bench && (u.respawn -= dt) <= 0) spawn(st, u); continue; }
     if (u.ai) think(st, u, dt);
   }

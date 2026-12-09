@@ -6,7 +6,7 @@ on:
       - 'client/js/wardrobe-*.mjs'
       - 'client/js/walker.js'
       - 'client/js/folk-avatar.mjs'
-      - 'client/assets/citizens/army-officer.far.*'
+      - 'client/assets/citizens/*.far.*'
       - 'scripts/conquest-presentation-browser.mjs'
       - '.github/workflows/space-ground-presentation.yml'
 permissions:

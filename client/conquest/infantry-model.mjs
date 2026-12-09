@@ -1,6 +1,21 @@
-// Reuses BURN City's licensed Army Officer and its baked walk; all NPCs share one instanced draw.
+// Reuses licensed city crowd meshes and baked walks, one instanced draw per loaded model.
 import * as THREE from 'three';
 const ASSETS = new URL('../assets/citizens/', import.meta.url);
+
+const PRIMARY = 'army-officer';
+const ALT = Object.freeze({
+  league: 'patrol-officer', corsairs: 'trekker', covenant: 'athletic-black',
+  vorr: 'trekker', lattice: 'athletic-black',
+});
+
+export const conquestInfantryRoster = (me, foe) =>
+  [...new Set([PRIMARY, ALT[me], ALT[foe]].filter(Boolean))];
+
+// Existing stable bot IDs are serialized to co-op guests. Don't use random choice
+// or current class (classes may change on respawn).
+export function conquestInfantrySkin(faction, id) {
+  return Number.isSafeInteger(id) && id % 3 !== 0 ? ALT[faction] || PRIMARY : PRIMARY;
+}
 
 function farMaterial(meta, tex, vatP, vatN) {
   const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .85, metalness: 0, emissive: 0x101418,
@@ -23,11 +38,11 @@ vec3 objectNormal = normalize(mix(texture2D(vatN, vuIdle).xyz, mix(texture2D(vat
   return m;
 }
 
-export async function loadConquestInfantry(cap) {
+export async function loadConquestInfantry(cap, id = PRIMARY) {
   const [meta, bin, tex] = await Promise.all([
-    fetch(new URL('army-officer.far.json', ASSETS)).then(r => { if (!r.ok) throw Error('Infantry metadata unavailable'); return r.json(); }),
-    fetch(new URL('army-officer.far.bin', ASSETS)).then(r => { if (!r.ok) throw Error('Infantry mesh unavailable'); return r.arrayBuffer(); }),
-    new THREE.TextureLoader().loadAsync(new URL('army-officer.far.webp', ASSETS).href)]);
+    fetch(new URL(`${id}.far.json`, ASSETS)).then(r => { if (!r.ok) throw Error('Infantry metadata unavailable'); return r.json(); }),
+    fetch(new URL(`${id}.far.bin`, ASSETS)).then(r => { if (!r.ok) throw Error('Infantry mesh unavailable'); return r.arrayBuffer(); }),
+    new THREE.TextureLoader().loadAsync(new URL(`${id}.far.webp`, ASSETS).href)]);
   tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
   const V = meta.verts, Fr = meta.frames;
   const uv = new Float32Array(bin, meta.uvOffset, V * 2), idx = new Uint16Array(bin, meta.idxOffset, meta.indices);
@@ -47,7 +62,7 @@ export async function loadConquestInfantry(cap) {
   g.setIndex(new THREE.BufferAttribute(new Uint16Array(idx), 1));
   const anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2); anim.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAnim', anim);
   const mesh = new THREE.InstancedMesh(g, farMaterial(meta, tex, vatP, vatN), cap);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; mesh.name = 'cq_infantry_army_officer';
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; mesh.name = 'cq_infantry_' + id;
   mesh.setColorAt(0, new THREE.Color(1, 1, 1));
   return { meta, mesh, anim, stride: meta.strideMetersPerCycle };
 }

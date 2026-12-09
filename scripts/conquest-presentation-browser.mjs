@@ -22,12 +22,13 @@ try {
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await page.waitForFunction(() => {
         const m = window.__conquest?.models();
-        return m?.playerVisible && m.infantry > 0;
+        return m?.playerVisible && m.cast['army-officer'] > 0 && m.cast['patrol-officer'] > 0 && m.cast.trekker > 0;
       }, {}, { timeout: 45000 });
       const models = await page.evaluate(() => window.__conquest.models());
       assert.equal(models.player, touch ? 'ashenborn' : 'human');
       assert.equal(models.fallback, 0);
       assert.ok(models.infantry < 12);
+      assert.deepEqual(Object.keys(models.cast).sort(), ['army-officer', 'patrol-officer', 'trekker']);
       const hud = await page.evaluate(() => {
         const copy = id => {
           const b = document.getElementById(id).getBoundingClientRect();

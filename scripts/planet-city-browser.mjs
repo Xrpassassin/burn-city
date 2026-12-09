@@ -69,7 +69,14 @@ try{
    while(performance.now()-since<3000&&performance.now()-t0<25000){await new Promise(r=>setTimeout(r,250));const now=read();if(now.geometries!==last.geometries||now.textures!==last.textures){last=now;since=performance.now();}}
    return last;
   });
-  return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render};
+  // texture census of what the scene draws (key = name or image src/size), so a failure says which textures grew
+  const census=await page.evaluate(()=>{
+   const out={},seen=new Set();
+   window.__S.traverse(o=>{for(const mat of [].concat(o.material||[]))for(const v of Object.values(mat)){if(!v||!v.isTexture||seen.has(v))continue;seen.add(v);
+    const im=v.image,src=im&&(im.currentSrc||im.src);const k=(v.name||(src?String(src).replace(/^.*\//,'').slice(0,40):(im?.constructor?.name||'none')+':'+(im?.width||0)+'x'+(im?.height||0)));out[k]=(out[k]||0)+1;}});
+   return {tex:out,ls:Object.keys(localStorage).length};
+  });
+  return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render,...census};
  };
  await verify('SOL');
  await starline('Sui City','sui');await verify('SUI');
@@ -97,7 +104,7 @@ try{
  assert.ok(after.documents<=before.documents+2,'old documents retained after travel');
  // before/after are two fresh documents (each trip replaces the page), so these counts measure what a new Sol scene
  // has streamed in, not GPU objects carried across trips; main alone varied textures by 13 (108 → 121, Dec 9 2026).
- assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+24,'renderer assets accumulated '+JSON.stringify({before,after}));
+ assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+24,'renderer assets accumulated '+JSON.stringify({before:{...before,tex:undefined},after:{...after,tex:undefined},grew:Object.fromEntries(Object.entries(after.tex).filter(([k,n])=>n>(before.tex[k]||0)).map(([k,n])=>[k,n-(before.tex[k]||0)]))}));
  console.log('Round-trip Chromium memory (same Sol scene)',JSON.stringify({before,after}));
  console.log('Planetary cities and full-scene Starline handoff passed');
 }finally{await browser.close();}

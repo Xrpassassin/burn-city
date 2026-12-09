@@ -61,8 +61,22 @@ try{
   await cdp.send('HeapProfiler.collectGarbage');
   const heap=await cdp.send('Runtime.getHeapUsage');
   const dom=await cdp.send('Memory.getDOMCounters');
-  const render=await page.evaluate(()=>({geometries:window.__city.R.info.memory.geometries,textures:window.__city.R.info.memory.textures}));
-  return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render};
+  // Each travel is a fresh document that keeps streaming props/hulls in for a while after __ready, so compare
+  // settled scenes: wait until the renderer's geometry/texture counts hold still for 3 s (max 25 s).
+  const render=await page.evaluate(async()=>{
+   const m=window.__city.R.info.memory,read=()=>({geometries:m.geometries,textures:m.textures});
+   let last=read(),since=performance.now();const t0=since;
+   while(performance.now()-since<3000&&performance.now()-t0<25000){await new Promise(r=>setTimeout(r,250));const now=read();if(now.geometries!==last.geometries||now.textures!==last.textures){last=now;since=performance.now();}}
+   return last;
+  });
+  // texture census of what the scene draws (key = name or image src/size), so a failure says which textures grew
+  const census=await page.evaluate(()=>{
+   const out={},seen=new Set(),geo=new Set();
+   window.__S.traverse(o=>{if(o.geometry)geo.add(o.geometry);for(const mat of [].concat(o.material||[]))for(const v of Object.values(mat)){if(!v||!v.isTexture||seen.has(v))continue;seen.add(v);
+    const im=v.image,src=im&&(im.currentSrc||im.src);const k=(v.name||(src?String(src).replace(/^.*\//,'').slice(0,40):(im?.constructor?.name||'none')+':'+(im?.width||0)+'x'+(im?.height||0)));out[k]=(out[k]||0)+1;}});
+   return {tex:out,sceneGeo:geo.size,ls:Object.keys(localStorage).length};
+  });
+  return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render,...census};
  };
  await verify('SOL');
  await starline('Sui City','sui');await verify('SUI');
@@ -88,7 +102,11 @@ try{
  const after=await snapshot();
  assert.ok(after.heap-before.heap<32*1024*1024,'renderer heap after repeated city travel');
  assert.ok(after.documents<=before.documents+2,'old documents retained after travel');
- assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+12,'renderer assets accumulated');
+ // before/after are two fresh documents (each trip replaces the page). R.info.memory.textures counts GPU uploads, which
+ // depend on what has been drawn yet: on main the same scene (identical 154-texture census) read 120 vs 108. So textures are
+ // checked on the scene census (unique textures/geometries the scene references), with the original +12/+24 tolerances; R.info is reported.
+ const sum=t=>Object.values(t).reduce((a,n)=>a+n,0);
+ assert.ok(after.sceneGeo<=before.sceneGeo+24&&sum(after.tex)<=sum(before.tex)+12,'renderer assets accumulated '+JSON.stringify({before:{...before,tex:sum(before.tex)},after:{...after,tex:sum(after.tex)},grew:Object.fromEntries(Object.entries(after.tex).filter(([k,n])=>n>(before.tex[k]||0)).map(([k,n])=>[k,n-(before.tex[k]||0)]))}));
  console.log('Round-trip Chromium memory (same Sol scene)',JSON.stringify({before,after}));
  console.log('Planetary cities and full-scene Starline handoff passed');
 }finally{await browser.close();}

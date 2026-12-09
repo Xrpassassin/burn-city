@@ -9,13 +9,23 @@ export const landingBodies = Object.freeze(slots.map(([city, x, y, z, radius]) =
  return Object.freeze({id:c.destinationId, city, name:c.planet, kind:'civilization', color:c.color,
   x,y,z,radius,margin:60,prompt:490,action:'land-city',label:'Land on '+c.planet+' · '+c.label});
 }));
-export async function loadLandingBodies(fetcher = fetch) {
- try {
-  const res = await fetcher('/api/universe/routes', {cache:'no-store', signal:AbortSignal.timeout(2200)});
-  if(!res.ok)return [];
-  const data=await res.json();
-  return Array.isArray(data?.landingCities)?landingBodies.filter(b=>data.landingCities.includes(b.city)):[];
- } catch { return []; }
+// Slow phones and loaded CI runners can abort the first routes fetch; an aborted or malformed
+// answer used to drop every landable planet for the whole session. Retry those (not a
+// well-formed answer, which is the server's real decision) with longer timeouts and backoff.
+const ROUTE_TIMEOUTS = [2200, 4000, 6000], ROUTE_BACKOFF = [400, 1200];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+export async function loadLandingBodies(fetcher = fetch, {retries = 2, sleep = wait} = {}) {
+ for (let i = 0; ; i++) {
+  try {
+   const res = await fetcher('/api/universe/routes', {cache:'no-store', signal:AbortSignal.timeout(ROUTE_TIMEOUTS[Math.min(i, ROUTE_TIMEOUTS.length-1)])});
+   if (res?.ok) {
+    const data = await res.json();
+    if (Array.isArray(data?.landingCities)) return landingBodies.filter(b=>data.landingCities.includes(b.city));
+   } else if (res && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) return [];
+  } catch {}
+  if (i >= retries) return [];
+  await sleep(ROUTE_BACKOFF[Math.min(i, ROUTE_BACKOFF.length-1)]);
+ }
 }
 export function departureFrom(body) {
  return {x:body.x, y:body.y+130, z:body.z+body.radius+190};

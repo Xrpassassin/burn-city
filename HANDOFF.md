@@ -1815,3 +1815,8 @@ Derrik: "when walking around Burn station or any of the stations, can we make th
 - The three new modules are in the sw.js PRECACHE (tower-interior.js imports them) and `pyretheum-gallery.test.mjs` guards that.
 - Tests: `node --test client/js/pyretheum-gallery.test.mjs server/pyretheum-owners.test.js`, `scripts/pyretheum-gallery-browser.mjs` (workflow pyretheum-public-galleries.yml).
 - Merged as one squash of #886 + #887 + #888 (own commits cherry-picked onto main; #886's "integrate main" merge commits dropped).
+
+## Space: pilot planet routes retry (Dec 9, 2026, hark/routes-retry, sw bc-v335-routes-retry)
+- `loadLandingBodies(fetcher, {retries = 2, sleep})` in `client/js/universe-flight.mjs` (used by `city-space.mjs` `wantRoam`) now retries `/api/universe/routes` when the fetch throws/aborts, returns a 5xx/408/429, or the body has no `landingCities` array: per-attempt timeouts 2.2 s / 4 s / 6 s, backoff 400 ms then 1.2 s (worst case ~14 s before it gives up). Before, one slow first fetch (2.2 s cap on a slow phone or a loaded CI runner) dropped Solana/Sui landing for the whole session; that was the intermittent `roam.tp` failure in the `pilot` CI job.
+- Not retried: a well-formed answer (including `landingCities: []`, the server's own "pilot off" from `server/universe-release.js`) and other 4xx. Still fails closed to `[]`.
+- Tests: `test/universe-flight.test.mjs` (abort → empty body → success, 503 ×3, empty list = 1 call, 404 = 1 call, `retries:0`).

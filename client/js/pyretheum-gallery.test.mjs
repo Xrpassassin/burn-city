@@ -29,5 +29,5 @@ test('Gallery entries use exact existing XRPL issuer/taxon, public IPFS and boun
 test('The offline shell precaches the gallery modules tower-interior.js imports',async()=>{
  const {readFileSync}=await import('node:fs');
  const sw=readFileSync(new URL('../sw.js',import.meta.url),'utf8');
- for(const f of ['js/tower-interior.js','js/pyretheum-gallery-catalog.mjs','js/pyretheum-gallery.mjs']) assert.ok(sw.includes(`'${f}'`),f+' missing from sw.js PRECACHE');
+ for(const f of ['js/tower-interior.js','js/pyretheum-gallery-catalog.mjs','js/pyretheum-gallery.mjs','js/pyretheum-gallery-room.mjs','js/pyretheum-gallery-preview.mjs','js/pyretheum-gallery-shelf.mjs']) assert.ok(sw.includes(`'${f}'`),f+' missing from sw.js PRECACHE');
 });

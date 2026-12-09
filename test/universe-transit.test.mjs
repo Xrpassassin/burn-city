@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {STATION,railPoint,canBoard} from '../client/js/universe-transit-core.mjs';
-import {DESTINATIONS,destination} from '../client/js/starline-destinations.mjs';
+import {DESTINATIONS,destination,STARLINE_WALLET,WALLET_CITY} from '../client/js/starline-destinations.mjs';
 import {BODIES} from '../client/js/space-roam-core.mjs';
 import {landingBodies} from '../client/js/universe-flight.mjs';
 import {MOUTH} from '../client/undercroft/dawnmere-gen.mjs';
@@ -20,7 +20,9 @@ test('boarding is on foot, near the station, and unavailable in a conflicting ex
  for(const o of [{mode:'fly'},{blocked:true},{riding:true},{player:{x:0,z:0}}])assert.equal(canBoard({...x,...o}),false);
 });
 test('every Starline world uses a solar-system body and a real entry',()=>{
- const ids=['burn-city','solana','sui','meme-planet','wallet-city','ithren','space'];
+ // Wallet City pod stop is off for now (?starlinewallet=1 re-enables it).
+ const ids=['burn-city','solana','sui','meme-planet','ithren','space'];
+ assert.equal(STARLINE_WALLET,false);
  assert.deepEqual(DESTINATIONS.map(d=>d.id),ids);
  for(const d of DESTINATIONS){
   assert.equal(typeof d.name,'string');
@@ -132,4 +134,19 @@ test('personal pods never make a rider wait, and events stay cosmetic',()=>{
  assert.equal(starlineEvent({op:'depart',bay:8,dest:'solana'}),null);
  assert.equal(starlineEvent({op:'wait',bay:0,dest:'solana'}),null);
  assert.equal(starlineEvent({op:'arrive',bay:0,dest:'Next train'}),null);
+});
+test('Wallet City stop stays off unless ?starlinewallet=1, and comes back whole',async()=>{
+ assert.equal(destination('wallet-city'),null);
+ assert.ok(!buttonPlaces([],resolveWorlds()).some(p=>p.id==='wallet-city'));
+ assert.ok(!boardRows(resolveWorlds(),[]).some(r=>r.id==='wallet-city'));
+ assert.equal(planOf({...WALLET_CITY,label:WALLET_CITY.name}).kind,'wallet');
+ const prev=globalThis.location;
+ globalThis.location={search:'?starlinewallet=1'};
+ try{
+  const on=await import('../client/js/starline-destinations.mjs?starlinewallet=1');
+  assert.equal(on.STARLINE_WALLET,true);
+  assert.deepEqual(on.DESTINATIONS.map(d=>d.id),['burn-city','solana','sui','meme-planet','wallet-city','ithren','space']);
+ }finally{ if(prev===undefined)delete globalThis.location; else globalThis.location=prev; }
+ const travel=readFileSync(new URL('../client/js/starline-travel.mjs',import.meta.url),'utf8');
+ assert.match(travel,/STARLINE_WALLET \? arriveWallet\(/);
 });

@@ -1,8 +1,9 @@
 import { visitSharedWorld } from './planet-entry-policy.mjs';
-// Browser side of Starline departures. Wallet City placement is
+// Browser side of Starline departures. Wallet City is off for now (?starlinewallet=1
+// re-enables it, see starline-destinations.mjs); when on, placement is
 // window.__city.jumpWalletDistrict (PR #856). This file reapplies the carried
 // movement mode after that jump and does not edit wallet-city files.
-import { destination } from './starline-destinations.mjs';
+import { destination, STARLINE_WALLET } from './starline-destinations.mjs';
 import { CARRY_KEY, applyArrival, packCarry, planOf } from './starline-travel-core.mjs';
 
 export function saveCarry(carry, returnSpawn) {
@@ -90,6 +91,6 @@ export async function departWorld(place, carry, { launch, focus, notify, returnS
     focus?.({ x: plan.spawn.x, z: plan.spawn.z, y: plan.spawn.y, carry }, 'arrive');
     return { ok: true, placed: true };
   }
-  if (plan.kind === 'wallet') return arriveWallet(plan, carry, focus, notify);
+  if (plan.kind === 'wallet') return STARLINE_WALLET ? arriveWallet(plan, carry, focus, notify) : { ok: false, reason: 'wallet-off' };
   return { ok: false, reason: 'no-entry' };
 }

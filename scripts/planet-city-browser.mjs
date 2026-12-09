@@ -61,7 +61,14 @@ try{
   await cdp.send('HeapProfiler.collectGarbage');
   const heap=await cdp.send('Runtime.getHeapUsage');
   const dom=await cdp.send('Memory.getDOMCounters');
-  const render=await page.evaluate(()=>({geometries:window.__city.R.info.memory.geometries,textures:window.__city.R.info.memory.textures}));
+  // Each travel is a fresh document that keeps streaming props/hulls in for a while after __ready, so compare
+  // settled scenes: wait until the renderer's geometry/texture counts hold still for 3 s (max 25 s).
+  const render=await page.evaluate(async()=>{
+   const m=window.__city.R.info.memory,read=()=>({geometries:m.geometries,textures:m.textures});
+   let last=read(),since=performance.now();const t0=since;
+   while(performance.now()-since<3000&&performance.now()-t0<25000){await new Promise(r=>setTimeout(r,250));const now=read();if(now.geometries!==last.geometries||now.textures!==last.textures){last=now;since=performance.now();}}
+   return last;
+  });
   return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render};
  };
  await verify('SOL');
@@ -88,7 +95,7 @@ try{
  const after=await snapshot();
  assert.ok(after.heap-before.heap<32*1024*1024,'renderer heap after repeated city travel');
  assert.ok(after.documents<=before.documents+2,'old documents retained after travel');
- assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+12,'renderer assets accumulated');
+ assert.ok(after.geometries<=before.geometries+24&&after.textures<=before.textures+12,'renderer assets accumulated '+JSON.stringify({before,after}));
  console.log('Round-trip Chromium memory (same Sol scene)',JSON.stringify({before,after}));
  console.log('Planetary cities and full-scene Starline handoff passed');
 }finally{await browser.close();}

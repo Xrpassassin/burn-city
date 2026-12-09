@@ -23,9 +23,9 @@ export function openGalleryPreview({root, rows, index, gallery, getOwners, butto
   const close=button('CLOSE',true);close.autofocus=true;close.onclick=()=>node.close();
   copy.append(eyebrow,title);header.append(copy,close);
   const stage=el('div'), img=el('img'), missing=el('p','Preview could not load. You can still view this edition on XRP.cafe.');
-  Object.assign(stage.style,{display:'grid',placeItems:'center',height:'min(49dvh,430px)',background:'#09080d',borderRadius:'10px',overflow:'hidden',touchAction:'pan-y'});
-  Object.assign(img.style,{display:'block',width:'100%',height:'100%',objectFit:'contain',userSelect:'none'});
-  img.draggable=false;missing.hidden=true;missing.style.padding='16px';
+  Object.assign(stage.style,{position:'relative',display:'grid',placeItems:'center',height:'min(49dvh,430px)',background:'#09080d',borderRadius:'10px',overflow:'hidden',touchAction:'pan-y'});
+  Object.assign(img.style,{display:'block',position:'absolute',inset:'0',width:'100%',height:'100%',objectFit:'contain',userSelect:'none'});
+  img.draggable=false;missing.hidden=true;missing.style.cssText='margin:0;padding:16px;text-align:center';
   img.addEventListener('load',()=>{img.style.display='block';missing.hidden=true;});
   img.addEventListener('error',()=>{img.style.display='none';missing.hidden=false;});
   stage.append(img,missing);

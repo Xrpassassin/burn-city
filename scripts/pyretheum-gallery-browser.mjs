@@ -105,6 +105,12 @@ try{
     if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
     const dialog=page.getByRole('dialog');
     await dialog.getByRole('heading',{name:row.name,exact:true}).waitFor();
+    const fitted=await dialog.locator('img').evaluate(async img=>{
+     await img.decode();
+     const picture=img.getBoundingClientRect(),stage=img.parentElement.getBoundingClientRect();
+     return picture.height<=stage.height&&picture.width<=stage.width&&getComputedStyle(img).objectFit==='contain';
+    });
+    assert.equal(fitted,true,'display the whole artwork, never crop it');
     const bounds=await dialog.boundingBox();
     assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=height);
     if(process.env.PYRE_CAPTURE && id==='protocol')await page.screenshot({path:process.env.PYRE_CAPTURE});

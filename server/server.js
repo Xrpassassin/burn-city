@@ -281,6 +281,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { allowed: allow.has(u.acct) }); }
     { const lm = url.pathname.match(/^\/api\/nft\/look\/([0-9A-Fa-f]{64})$/); if (lm) { if (gate('nft-look-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });   // public art for a presence look ref {c,i}: only tokens someone is wearing now
       const n = Nft.publicChar(lm[1]); return json(res, n ? 200 : 404, n ? { nft: n } : { error: 'not_worn' }); } }
+    { const gallery=url.pathname.match(/^\/api\/tower\/gallery-owners\/(protocol|firekeepers|racc)$/);
+      if (gallery && req.method==='GET') {
+        if (gate('gallery-owners-ip:'+ip,30,60e3)) return json(res,429,{error:'slow_down'});
+        const snapshot=await require('./pyretheum-owners').getGalleryOwners(gallery[1]);
+        return snapshot ? json(res,200,snapshot) : json(res,503,{error:'ledger_unavailable'});
+      }
+    }
     if (url.pathname === '/api/nft/mine') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });
       try { return json(res, 200, await Nft.mine(u.acct, Nft.mainLedger)); } catch (e) { console.error('nft mine', e.message); return json(res, 200, { error: 'ledger_unavailable', nfts: [] }); } }
     if (url.pathname === '/api/nft/select' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (limited(ip)) return json(res, 429, { error: 'slow_down' });

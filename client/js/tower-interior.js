@@ -18,7 +18,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { getPlayerModel } from './player-model-choice.mjs';
 import { EXHIBIT } from './pyretheum-gallery-catalog.mjs';
-import { GALLERIES, artworkHref, collectionHref, editionHref, roomAt, createExhibitTextures } from './pyretheum-gallery.mjs';
+import { GALLERIES, artworkHref, collectionHref, editionHref, roomAt, galleryFrame, galleryOwnerLine, createExhibitTextures } from './pyretheum-gallery.mjs';
 import { createGalleryAtmosphere } from './pyretheum-gallery-room.mjs';
 import { loadShelf } from './pyretheum-gallery-shelf.mjs';
 import * as EmberBar from './ember-bar.mjs';
@@ -656,7 +656,7 @@ function portals() {
 }
 function publicGalleries() {
   galleryTextures = createExhibitTextures();
-  galleryAtmosphere = createGalleryAtmosphere(scene,GALLERIES,EXHIBIT);
+  galleryAtmosphere = createGalleryAtmosphere(scene,GALLERIES,EXHIBIT,SRV);
   const plane = new THREE.PlaneGeometry(1,1);
   for (const [key,g] of Object.entries(GALLERIES)) {
     const y=g.level,s=g.side,[x0,x1]=s>0?[HX,28]:[-28,-HX];
@@ -670,8 +670,8 @@ function publicGalleries() {
     plaque(g.short,'XRP.CAFE · FEATURED WORKS',s*27.79,y+3.30,4,-s*Math.PI/2,4.2,g.accent);
     station('gallery-catalog:'+key,'Browse '+g.title,s*26.98,y,4,2,[1.1,2.8,3.2]);
     EXHIBIT[key].forEach((row,i)=>{
-      const x=s*(19.5+(i%4)*2.2), north=i<4, z=north?.07:7.93;
-      const sy=1.85*Math.min(1,row.height/row.width),sx=1.85*Math.min(1,row.width/row.height);
+      const {x,north,span}=galleryFrame(s,i), z=north?.07:7.93;
+      const sy=span*Math.min(1,row.height/row.width),sx=span*Math.min(1,row.width/row.height);
       box(x-sx/2-.11,x+sx/2+.11,y+1.95-sy/2-.11,y+1.95+sy/2+.11,z-.05,z+.05,M.gold,false);
       const mat=new THREE.MeshBasicMaterial({color:0x44352f,toneMapped:false});
       const art=new THREE.Mesh(plane,mat); art.name='pyretheum-gallery-'+row.file;
@@ -689,6 +689,10 @@ function inspectGalleryItem(id) {
   const row=EXHIBIT[key]?.find(x=>x.id===id), href=editionHref(id);
   if(!row||!href)return;
   textPanel(row.name,GALLERIES[key].title+' · Check availability or make an offer for this edition on XRP.cafe.');
+  const owner=document.createElement('p'), snapshot=galleryAtmosphere?.getOwners();
+  owner.textContent=galleryOwnerLine(snapshot?.owners?.[id],true)+(snapshot?.ledger?' · XRPL ledger '+snapshot.ledger:'');
+  Object.assign(owner.style,{color:'#d8b673',overflowWrap:'anywhere',margin:'0 0 12px'});
+  panel.insertBefore(owner,panel.lastElementChild);
   const editionLink=label=>{
     const a=document.createElement('a');a.href=href;a.target='_blank';a.rel='noopener noreferrer';
     a.textContent=label;return a;

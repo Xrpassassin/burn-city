@@ -27,14 +27,15 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   function connect() {
     if (ws || performance.now() < retryAt) return;
     try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
-    ws.onopen = () => { open = true; backoff = 2000; };
-    ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
-    ws.onclose = () => { ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
-    ws.onerror = () => {};
+    const link = ws;
+    link.onopen = () => { if (ws !== link) return; open = true; sendT = SEND_MS; backoff = 2000; };
+    link.onmessage = e => { if (ws !== link) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
+    link.onclose = () => { if (ws !== link) return; ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
+    link.onerror = () => {};
   }
   function onSnap(m) {
-    snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
     if (m.zone !== zone) return;
+    snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
@@ -43,9 +44,10 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
   }
   function send(o) { if (open && ws?.readyState === 1 && ws.bufferedAmount < 32000) try { ws.send(JSON.stringify(o)); } catch {} }
-  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; peers.forEach(dropPeer); peers.clear(); } connect(); }
+  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; room = 0; roomN = 0; sendT = SEND_MS; peers.forEach(dropPeer); peers.clear(); } connect(); }
   function idle() {
-    zone = null; for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; } labels.forEach(l => l.hidden = true);
+    if (zone !== null) send({ t: 'st', zone: null });
+    zone = null; room = 0; roomN = 0; for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; } labels.forEach(l => l.hidden = true);
     if (ws && performance.now() - lastUse > IDLE_CLOSE_MS) { try { ws.close(); } catch {} ws = null; open = false; }
   }
   // ---- smoothing: exponential approach to the latest snapshot (snapshots are 200 ms apart)

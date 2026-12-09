@@ -3,6 +3,7 @@
 // police + fire stations, a power plant and a wind farm outside town.
 // Budget: every repeated thing is one InstancedMesh; every sign/billboard face samples ONE canvas atlas (one material).
 import { npcLife } from './npc-life.mjs';
+import { registerWalkInShop } from './walk-in-shop-core.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -298,7 +299,31 @@ function build() {
   // Main Street: a row of five shops along a straight avenue near the spawn
   const spawn = { x: 0, z: 52 };
   const SHOPS = [['mart', 0xd8562a, 0x2a1810], ['smoke', 0x7a4a9a, 0x1a1420], ['disp', 0x2f9a5a, 0x0f2014], ['coffee', 0xc8902a, 0x2a1c0c], ['arcade', 0x2a7ad8, 0x0c1424]];
-  const shopGeo = (wall, trim) => merge([box(10.4, 6.4, 9, 0, 3.2, 4.5, wall), box(10.6, .5, 9.2, 0, 6.6, 4.5, trim), box(8.2, 3.2, .12, 0, 1.9, -.02, 0x14202c), box(1.6, 2.5, .14, 2.6, 1.25, -.05, 0x0a0e14), box(10.6, .18, 1.6, 0, 3.75, -.75, trim), box(10.6, .06, 1.62, 0, 3.86, -.75, 0xff8a2a), box(.2, 6.4, .2, -5.1, 3.2, -.05, trim), box(.2, 6.4, .2, 5.1, 3.2, -.05, trim)]);
+  // Keep the original storefront footprint, awning, sign atlas and NPC threshold.
+  // For these lots the street is -Z (the lakeside tackle shop faces +Z).
+  const storeWalls = [
+    [.3,6.4,9,-5.05,3.2,4.5],[.3,6.4,9,5.05,3.2,4.5],[9.8,6.4,.3,0,3.2,8.85],
+    [6.38,6.4,.3,-1.71,3.2,.15],[1.18,6.4,.3,4.31,3.2,.15],
+    [2.24,3.5,.3,2.6,4.65,.15],[10.6,.5,9.2,0,6.6,4.5]
+  ];
+  const fixtures = {
+    mart: [[1,1.65,3.4,-3.7,.825,5.2],[.85,1.4,2.6,-.8,.7,5.65],[2.8,1.05,.8,1.9,.525,7.4]],
+    smoke: [[.65,1.65,3.5,-4.16,.825,5.2],[3.05,1.05,.9,.7,.525,7.55]],
+    disp: [[.75,1.55,3.35,-4.03,.775,5.2],[3.3,1.08,.94,1.2,.54,7.4]],
+    coffee: [[1.1,.72,1.16,-2.5,.36,4],[1.1,.72,1.16,-2.6,.36,6.1],[3.25,1.1,.85,1.4,.55,7.4]],
+    arcade: [[.82,1.66,.8,-3.85,.83,3.45],[.82,1.66,.8,-3.85,.83,4.75],[.82,1.66,.8,-3.85,.83,6.05],[.82,1.66,.8,-3.85,.83,7.35]]
+  };
+  const shopGeo = (id,wall,trim) => merge([
+    ...storeWalls.map((b,i)=>box(...b,i===6?trim:wall)),
+    ...fixtures[id].map(b=>box(...b,trim)),
+    ...fixtures[id].map(([w,h,d,x,y,z])=>box(w,.08,d,x,y+h/2+.01,z,wall)),
+    box(9.73,.12,8.45,0,-.04,4.5,0x5b4e47), box(3.9,.035,1.75,-.45,.03,2.5,trim),
+    box(5.8,2.25,.09,-1.72,1.93,-.045,0x293e46), box(5.63,.045,.08,-1.72,2.52,-.10,0x67818b),
+    box(10.6,.18,1.6,0,3.75,-.75,trim),box(10.6,.06,1.62,0,3.86,-.75,0xff8a2a),
+    box(.15,2.86,.17,1.53,1.43,-.08,trim),box(.15,2.86,.17,3.67,1.43,-.08,trim),
+    box(2.23,.18,.15,2.6,2.83,-.08,trim),box(.19,.36,.15,3.93,2.49,-.13,0xffbc74),
+    box(3,.07,.34,-.6,5.9,4.6,0xffcd8f),box(2,.07,.34,1.8,5.9,6,0xffcd8f)
+  ]);
   // storefront spots: frontage 6.3 m from the street centre, body 9 m deep, nearest the spawn first
   const spots = [];
   for (const s of st) { const len = streetLen(s); for (let m = 8; m < len - 8; m += 4) for (const side of [1, -1]) {
@@ -309,10 +334,11 @@ function build() {
   for (const [id, wall, trim] of SHOPS) {
     const o = spots.find(o => free(o.p.x + o.rx * 10.8, o.p.z + o.rz * 10.8, 6.4, { offroad: true })); if (!o) break;
     const x = o.p.x + o.rx * 6.3, z = o.p.z + o.rz * 6.3, yaw = Math.atan2(o.rx, o.rz);
-    blds.push({ geo: shopGeo(wall, trim), x, z, yaw }); signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
+    blds.push({ geo: shopGeo(id, wall, trim), x, z, yaw }); signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
     const door = { x: x + Math.cos(yaw) * 2.6 - Math.sin(yaw) * .2, z: z - Math.sin(yaw) * 2.6 - Math.cos(yaw) * .2 };
-    L.shops.push({ id, x, z, yaw, door, s: o.s, m: o.m, len: o.len, side: o.side });
-    claim(x + o.rx * 4.5, z + o.rz * 4.5, 6.4); for (const lz of [2.2, 6.8]) c.colliders.push({ x: x + o.rx * lz, z: z + o.rz * lz, r: 5.2, h: 7 });
+    const layout = registerWalkInShop('main-street:'+id,{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures[id]});
+    L.shops.push({ id, x, z, yaw, door, layout, s: o.s, m: o.m, len: o.len, side: o.side });
+    claim(x + o.rx * 4.5, z + o.rz * 4.5, 6.4);
   }
   // police + fire stations: frontage on a street, not too far from spawn
   const APRON = 9;   // concrete apron between the curb and the bay doors, where the vehicles park

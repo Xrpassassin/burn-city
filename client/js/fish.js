@@ -1,4 +1,6 @@
 import { lakeDeckHeightAt } from './lake-deck-support.mjs';
+import { mountWalkInShop } from './walk-in-shop.mjs';
+import { atShopCounter } from './walk-in-shop-core.mjs';
 import {resolveLakeCast,estatesLakeWaterAt,nearEstatesLakeShore} from './lake-casting-geometry.mjs';
 import {nearbyEstatesFishingSpot} from './estates-lake-fishing-adapter.mjs';
 // Lake fishing: dock + Tackle & Bait shop, cast / bobber / bite / reel minigame, fish log.
@@ -6,6 +8,7 @@ import {nearbyEstatesFishingSpot} from './estates-lake-fishing-adapter.mjs';
 // Signed in: server rolls + stores progress (anti-script limits). Guests: same rules locally (localStorage).
 import * as THREE from 'three';
 import { resolveFightTap, journalAchievements, challengeBoard, xpForCatch, anglerProgress, rodUnlockLevel, BOATS, boatById, feedingSpotBonus, SPECIES, SHOP, gearTier as tier, roll, fishRequirements } from './fishing-rules.mjs';
+import { BITE_MS, biteRemaining, lineFeedback } from './fishing-feedback.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'], RC = ['#c8d0dc', '#5aff9a', '#4aa8ff', '#c06bff', '#ffb020'];
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
@@ -24,7 +27,7 @@ prof.xp = Math.max(0, Math.floor(Number(prof.xp) || 0));
 const saveLocal = () => { LS.bcFish = JSON.stringify(prof) };
 let bait = 'worm';
 // ---------- world: dock + shop on the city shore ----------
-let dock = null, shopPos = null, bobber = null, rod = null, feedingSpots = [];
+let dock = null, shopPos = null, shop = null, bobber = null, rod = null, feedingSpots = [];
 // Fallback skin palette for species without a custom painter.
 // Palette order is back, belly, pattern (plain, stripes, spots, lateral line, patches), accent.
 const LOOK = {
@@ -160,10 +163,10 @@ const LN = 24;   // fishing line points (sagging curve, not a straight stick)
 const BOBG = (() => { const top = new THREE.SphereGeometry(.3, 12, 8, 0, 6.283, 0, Math.PI / 2), bot = new THREE.SphereGeometry(.3, 12, 8, 0, 6.283, Math.PI / 2, Math.PI / 2), st = new THREE.CylinderGeometry(.025, .025, .5, 5).translate(0, .45, 0); return { top, bot, st } })();
 const BOBM = { top: new THREE.MeshStandardMaterial({ color: 0xff2a1a, roughness: .35, emissive: 0x3a0500 }), bot: new THREE.MeshStandardMaterial({ color: 0xf4f4ee, roughness: .4 }), st: new THREE.MeshBasicMaterial({ color: 0xffe14a }) };
 function mkBobber() { const g = new THREE.Group(); g.add(new THREE.Mesh(BOBG.top, BOBM.top), new THREE.Mesh(BOBG.bot, BOBM.bot), new THREE.Mesh(BOBG.st, BOBM.st)); return g }
-function mkLine(S) { const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LN * 3), 3)); const l = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: .75 })); l.frustumCulled = false; l.visible = false; S.add(l); return { line: l, lg } }
+function mkLine(S) { const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LN * 3), 3).setUsage(THREE.DynamicDrawUsage)); const l = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: .75 })); l.frustumCulled = false; l.visible = false; S.add(l); return { line: l, lg } }
 // line from rod tip a to b: quadratic sag (slack) plus a small high-frequency shiver when taut
 function setLine(lg, a, b, sag, vib, t) { const pa = lg.attributes.position; for (let i = 0; i < LN; i++) { const k = i / (LN - 1), w = 4 * k * (1 - k), sh = vib ? Math.sin(t * 60 + k * 18) * vib * w : 0;
-  pa.setXYZ(i, a.x + (b.x - a.x) * k + sh, Math.max(.02, a.y + (b.y - a.y) * k - sag * w), a.z + (b.z - a.z) * k + sh * .7) } pa.needsUpdate = true; lg.computeBoundingSphere() }
+  pa.setXYZ(i, a.x + (b.x - a.x) * k + sh, Math.max(.02, a.y + (b.y - a.y) * k - sag * w), a.z + (b.z - a.z) * k + sh * .7) } pa.needsUpdate = true }
 function mkRod(look) { const rg = new THREE.Group(), rm = new THREE.MeshStandardMaterial({ color: look[0], roughness: .5, emissive: look[1] || 0, emissiveIntensity: look[1] ? .7 : 0 }), seg = [];
   for (let i = 0; i < 4; i++) { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.CylinderGeometry(.034 - i * .007, .046 - i * .008, .62, 6).translate(0, .31, 0), rm); g.add(m); g.position.y = i ? .62 : 0; (i ? seg[i - 1] : rg).add(g); seg.push(g) }
   const reelM = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .08, 10).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x999999, metalness: .8 })); reelM.position.set(.05, .25, 0); rg.add(reelM);
@@ -189,12 +192,11 @@ function build() {
     mesh.rotation.x = -Math.PI / 2; mesh.position.set(p.x, 0.24, p.z); c.S.add(mesh);
     feedingSpots.push({ mesh, p: p.clone(), target: p.clone(), moveAt: performance.now() / 1000 + 10 + Math.random() * 12 });
   }
-  // Tackle & Bait shop: small cabin + glowing sign
-  shopPos = base.clone().addScaledVector(dir, -14).addScaledVector(side, 9); const sg = [new THREE.BoxGeometry(9, 4.5, 7).translate(0, 2.25, 0), new THREE.BoxGeometry(10, 0.5, 8).translate(0, 4.7, 0)];
-  const sh = new THREE.Mesh(mergeGeometries(sg), new THREE.MeshLambertMaterial({ color: 0x5a3a24, emissive: 0x1a0c04 })); sh.position.copy(shopPos).setY(0); sh.rotation.y = yaw; c.S.add(sh);
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const x = cv.getContext('2d'); x.fillStyle = '#0d1a10'; x.fillRect(0, 0, 256, 64); x.fillStyle = '#7dffb0'; x.font = '800 30px system-ui,sans-serif'; x.textAlign = 'center'; x.fillText('🎣 Tackle & Bait', 128, 43);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(8, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), toneMapped: false })); sign.position.copy(shopPos).addScaledVector(dir, 3.55).setY(3.4); sign.rotation.y = yaw; c.S.add(sign);
-  const hit = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 7), new THREE.MeshBasicMaterial({ visible: false })); hit.position.copy(shopPos).setY(2.5); hit.rotation.y = yaw; hit.userData = { kind: 'tackle' }; c.S.add(hit); c.pick && c.pick.push(hit);
+  // Tackle & Bait shop: enter on foot through the lakeside doorway.
+  shopPos = base.clone().addScaledVector(dir, -14).addScaledVector(side, 9).setY(0);
+  shop = mountWalkInShop({scene:c.S, id:'tackle', position:shopPos, yaw, label:'TACKLE & BAIT', pick:c.pick});
+  (window.__interactors ||= []).push(p => atShopCounter(shop.layout,p)
+    ? {d:-1,label:'Tackle & Bait counter',act:openCounter} : null);
   bobber = mkBobber(); bobber.visible = false; c.S.add(bobber);
   const R0 = mkRod(ROD_LOOK.basic), { rg, rm, seg, tip } = R0; rg.position.set(.32, 1.05, -.15); rg.rotation.x = -.9; rg.visible = false; c.avatar.add(rg);
   const { line, lg } = mkLine(c.S);
@@ -203,24 +205,26 @@ function build() {
   const ring = new THREE.Mesh(new THREE.RingGeometry(.8, 1, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })); ring.visible = false; c.S.add(ring);
   for(const object of [bobber,line,fm,drops,ring]) object.userData.estatesKeep=true;
   rod = { rg, rm, seg, tip, line, lg, fm, swing: 0, lift: 0, pull: 0, drops, dv: new Float32Array(NDp * 3), ring, from: new THREE.Vector3(), r: 0 };
-  window.__fishWorld = { dock, shopPos, shoreAt };
+  window.__fishWorld = { dock, shopPos, shoreAt, shop };
   const decks = window.__decks = window.__decks || []; decks.push({ base, dir, side, v0: -3, v1: 21.6, hw: 2.1, h: 1.2 });
   window.__deckAt = (x, z, maxY) => lakeDeckHeightAt(decks, x, z, maxY);
 }
 // ---------- UI ----------
-const css = document.createElement('style'); css.textContent = `#fBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));display:none;gap:8px;z-index:31}#fBar button,#fUI button{font:700 15px system-ui;padding:11px 16px;border-radius:12px;border:1px solid #7dffb066;background:#0b1a12e6;color:#dfffe9}
+const css = document.createElement('style'); css.textContent = `#fBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));display:none;gap:8px;z-index:31}#fBar button,#fUI button{font:700 15px system-ui;padding:11px 16px;min-height:44px;touch-action:manipulation;border-radius:12px;border:1px solid #7dffb066;background:#0b1a12e6;color:#dfffe9}
 #fUI{position:fixed;left:0;right:0;margin:0 auto;bottom:calc(140px + env(safe-area-inset-bottom));width:min(92vw,360px);box-sizing:border-box;z-index:32;background:#08120ce8;border:1px solid #7dffb055;border-radius:14px;padding:12px;color:#e8fff0;font:14px system-ui;display:none;text-align:center}
 #fUI .bar{position:relative;height:26px;border-radius:8px;background:#1a2a20;margin:10px 0;overflow:hidden}#fUI .zone{position:absolute;top:0;bottom:0;background:#3dff8a88}#fUI .mk{position:absolute;top:-2px;bottom:-2px;width:5px;background:#fff;border-radius:3px}
 #fPanel{position:fixed;inset:0;margin:auto;width:min(94vw,420px);height:min(80vh,560px);box-sizing:border-box;overflow:auto;z-index:85;background:#07100bf5;border:1px solid #7dffb055;border-radius:16px;padding:14px;color:#e8fff0;font:14px system-ui;display:none}
 #fPanel .x{position:absolute;right:10px;top:8px;background:none;border:0;color:#fff;font-size:20px}#fPanel .g{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}#fPanel .c{border:1px solid #ffffff1a;border-radius:10px;padding:6px 8px;font-size:12px}#fPanel button.b{margin:3px 0;width:100%;padding:9px;border-radius:10px;border:1px solid #7dffb066;background:#12301e;color:#dfffe9;font-weight:700}
+#fUI .fMeter{height:6px;margin:5px 0 11px;border-radius:6px;background:#19352a;overflow:hidden}
+#fUI .fMeter>i{display:block;height:100%;background:var(--f-meter,#62e9b4);transform-origin:left;transform:scaleX(var(--f-progress,0))}
+#fUI[data-reel=run] .zone{background:#ff945488}#fUI[data-reel=run] #fReel{border-color:#ff9454}
+#fReel,#fHook{min-height:44px}#fReel:focus-visible,#fHook:focus-visible,#fGo:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (max-height:460px){#fUI{bottom:calc(78px + env(safe-area-inset-bottom));width:min(62vw,330px);padding:6px 10px}#fUI .bar{height:18px;margin:5px 0}#fUI .fMeter{margin-bottom:5px}}
 .nv{font-size:11px;opacity:.7}`; document.head.append(css);
 const bar = document.createElement('div'); bar.id = 'fBar'; bar.innerHTML = '<button id="fCast">🎣 Fish</button><button id="fShop">🛒 Tackle & Bait</button>'; document.body.append(bar);
 const ui = document.createElement('div'); ui.id = 'fUI'; document.body.append(ui);
-// Touch ghost-click guard: Cast/Reel act on pointerdown and swap the panel's buttons, so the browser's follow-up click (Android Chrome, iOS Safari)
-// landed on the NEW button under the finger, e.g. 'Reel in' right after Cast, which silently cancelled every cast on phones. Only accept a click on the same button the finger/mouse pressed down on.
-let downB = null; const noGhost = () => { downB = null }; const btnOf = el => el && el.closest && el.closest('button');
-ui.addEventListener('pointerdown', e => { downB = btnOf(e.target) }, true);
-ui.addEventListener('click', e => { if (e.detail && btnOf(e.target) !== downB) { e.stopPropagation(); e.preventDefault() } downB = null }, true); // Ignore synthetic clicks that land on a different button after the panel changes.
+// Commit actions on the same native button click for touch, mouse, and keyboard.
+const conveyFocus = (from, to) => { if (from) to.focus({ preventScroll: true }) };
 const panel = document.createElement('div'); panel.id = 'fPanel'; document.body.append(panel);
 const NV = '<div class="nv">🪙 Lake coins: free in-game points with no real value. Not sold for XRP, not withdrawable.</div>';
 // ---------- fishing flow ----------
@@ -230,13 +234,14 @@ let FISHOK = false;
 const ripple = (p, a) => window.__lakeRipple && window.__lakeRipple(p.x, p.z, a);
 let aimT = 0; const FL = { on: 0, t0: 0, dur: 1, h: 3 };   // bobber flight
 function doCast() {
+  const focused = document.activeElement === $('fCast');
   if (state !== 'idle' || !FISHOK) return; state = 'aim'; aimT = performance.now(); ui.style.display = 'block';
   ui.innerHTML = `<b>🎯 Aim your cast</b> <span class="nv">tap in the gold band for a Perfect cast</span><div class="bar"><div class="zone" style="left:0;width:100%;background:linear-gradient(90deg,#3dff8a33,#3dff8a99)"></div><div class="zone" style="left:72%;width:14%;background:#ffc64acc"></div><div class="mk" id="fMk"></div></div><button id="fGo" style="width:100%;font-size:18px">🎣 Cast!</button>`;
-  ui.querySelector('#fGo').onpointerdown = ev => { ev.preventDefault(); noGhost(); castAt(aimPow()) } }
+  const go = $('fGo'); go.onclick = () => castAt(aimPow()); conveyFocus(focused, go) }
 const aimPow = () => { const u = ((performance.now() - aimT) / 1300) % 2; return u < 1 ? u : 2 - u };
 let castGen = 0;   // bumps on every cast: timers/awaits from a cancelled cast must not act on the next one
 async function castAt(pow) {
-  if (state !== 'aim') return; const gen = ++castGen; if (bait !== 'worm' && !(prof.bait[bait] > 0)) bait = 'worm';   // used up: fall back to worms (the server does the same)
+  if (state !== 'aim') return; const focused = document.activeElement === $('fGo'); const gen = ++castGen; cur = null; if (bait !== 'worm' && !(prof.bait[bait] > 0)) bait = 'worm';   // used up: fall back to worms (the server does the same)
   const c = W(), e = window.__estate, fw = new THREE.Vector3(); c.C.getWorldDirection(fw); fw.y = 0; fw.normalize();
   const from = isAboard() ? window.__boat.pos : c.P.pos, perfect = pow >= .72 && pow <= .86; let dist = 6 + 20 * pow, tgt = from.clone().addScaledVector(fw, dist);
   const estatesActive=Boolean(window.__estatesIslandLive?.active);
@@ -246,18 +251,46 @@ async function castAt(pow) {
   const spotDistance = feedingSpots.reduce((best, s) => Math.min(best, Math.hypot(tgt.x - s.p.x, tgt.z - s.p.z)), Infinity);
   const activityBonus = feedingSpotBonus(spotDistance, 9), activeFeeding = activityBonus > 1;
   state = 'wait'; rod.swing = 1; rod.tip.getWorldPosition(castFrom); castTo.copy(tgt).setY(0.45); bobber.position.copy(castFrom); bobber.visible = true; FL.t0 = performance.now() / 1000 + .28; FL.dur = .55 + dist / 32; FL.h = 2 + dist * .16; FL.on = 1; ui.style.display = 'block';
-  ui.innerHTML = `${perfect ? '<b style="color:#ffc64a">✨ Perfect cast!</b><br>' : ''}${activeFeeding ? '<b style=color:#71ffd0>🐟 Feeding frenzy! Wider reel zone</b><br>' : ''}🎣 Watch the bobber… <div class="nv">bait: ${bait} · hook too early and it spooks</div><button id="fHook">Hook!</button> <button id="fStop">Reel in</button>`; ui.querySelector('#fStop').onclick = stop; ui.querySelector('#fHook').onclick = hook;
+  ui.innerHTML = `${perfect ? '<b style="color:#ffc64a">✨ Perfect cast!</b><br>' : ''}${activeFeeding ? '<b style=color:#71ffd0>🐟 Feeding frenzy! Wider reel zone</b><br>' : ''}🎣 Watch the bobber… <div class="nv">bait: ${bait} · hook too early and it spooks</div><button id="fHook">Hook!</button> <button id="fStop">Reel in</button>`; ui.querySelector('#fStop').onclick = stop; ui.querySelector('#fHook').onclick = hook; conveyFocus(focused, $('fHook'));
   let nc = null;
   if (tok()) { const r = await api('cast', { bait, deep: isDeep(), onBoat: isAboard(), boatId: window.__boat?.cur?.id, weather: weather(), near: FISHOK ? 1 : 0, x: Math.round(from.x), z: Math.round(from.z) }).catch(() => ({ error: 'offline' })); if (gen !== castGen || state !== 'wait') return; if (r.error) { msg(r.error === 'too_fast' ? 'Easy! Wait a few seconds between casts.' : r.error === 'not_near_water' ? 'Get closer to the water to fish.' : r.error === 'hourly_limit' ? 'The fish need a rest (hourly limit). Try later.' : 'Server busy, try again.'); return } nc = { ...r, srv: true } }
   else { const f = roll(prof.rod, prof.bait[bait] > 0 || bait === 'worm' ? bait : 'worm', { night: night(), deep: isDeep(), weather: weather(), boatId: window.__boat?.cur?.id, onBoat: isAboard() }); nc = { fish: f, wait: 2500 + Math.random() * 6000, hits: f.hits, zone: f.zone, r: f.r } }
   if (state !== 'wait' || gen !== castGen) return; cur = nc; cur.perfect = perfect; if (perfect) cur.zone = Math.min(.6, cur.zone * 1.4); if (activeFeeding) { cur.zone = Math.min(.6, cur.zone * activityBonus); if (!cur.srv) cur.wait = Math.max(1400, cur.wait * .78); }
-  cur.t0 = performance.now(); cur.nib = [.5 + Math.random() * .15, .78 + Math.random() * .1].filter(() => Math.random() < .85).map(k => k * cur.wait); spawnStalker(); setTimeout(() => { if (gen === castGen) bite() }, cur.wait) }
-function bite() { if (state !== 'wait') return; state = 'bite'; const gen = castGen; ui.innerHTML = '<b style="font-size:18px">❗ Bite!</b><br><button id="fHook" style="margin-top:8px;font-size:18px">Hook it!</button>'; ui.querySelector('#fHook').onclick = hook; cur.biteT = performance.now(); ripple(bobber.position, 1.4); setTimeout(() => { if (state === 'bite' && gen === castGen) { msg('It got away… (hook faster)'); land(false) } }, 1600) }
-function hook() { if (state === 'wait') { ripple(bobber.position, 1); STK.on = 0; streak = 0; msg(cur ? '💨 Too early! The fish spooked. Wait for the big dip.' : 'Too early!'); return }
-  if (state !== 'bite') return; state = 'reel'; cur.hit = 0; cur.miss = 0; cur.tension = 0; cur.rodTier = tier(SHOP.rods, prof.rod); cur.z0 = Math.random() * (1 - cur.zone); cur.spd = 0.7 + 0.35 * cur.r; cur.ph = 0; cur.run = 0; cur.nextRun = performance.now() + 1500 + Math.random() * 1500; drawReel() }
-// the fight: bigger fish make runs; reeling while it runs strains the line (counts as a miss)
-function drawReel() { const run = cur.run > performance.now();
-  ui.innerHTML = `<b>${run ? '<span style="color:#ff6a5a">🐟 It\'s running! Hold off…</span>' : 'Reel it in!'}</b> <span class="nv">${cur.hit}/${cur.hits} · misses ${cur.miss}/3${cur.perfect ? ' · ✨' : ''}</span><div class="bar"><div class="zone" style="left:${cur.z0 * 100}%;width:${cur.zone * 100}%;${run ? 'background:#ff5a4a88' : ''}"></div><div class="mk" id="fMk"></div></div><div class="nv">Line tension ${Math.round((cur.tension || 0) * 100)}%</div><div class="bar" aria-label="Line tension"><div style="height:100%;width:${Math.min(100, (cur.tension || 0) * 100)}%;background:${cur.tension >= .75 ? '#ff5a4a' : cur.tension >= .45 ? '#ffc64a' : '#3dff8a'};transition:width .12s"></div></div><button id="fReel" style="width:100%;font-size:18px">⟳ Reel!</button>`; ui.querySelector('#fReel').onpointerdown = e => { e.preventDefault(); noGhost(); tapReel() } }
+  cur.t0 = cur.srv ? performance.now() : Math.max(performance.now(), (FL.t0 + FL.dur) * 1000); cur.nib = [.5 + Math.random() * .15, .78 + Math.random() * .1].filter(() => Math.random() < .85).map(k => k * cur.wait); spawnStalker(); setTimeout(() => { if (gen === castGen) bite() }, Math.max(0, cur.t0 - performance.now()) + cur.wait) }
+function bite() {
+  if (state !== 'wait' || !cur) return;
+  const focused = ui.contains(document.activeElement), gen = castGen;
+  state = 'bite'; cur.biteT = performance.now();
+  ui.innerHTML = '<b role="status">Float under! Hook now.</b><div id="fBiteMeter" class="fMeter" aria-hidden="true" style="--f-progress:1;--f-meter:#ffd075"><i></i></div><button id="fHook">Hook it!</button>';
+  $('fHook').onclick = hook; conveyFocus(focused, $('fHook')); ripple(bobber.position, 1.4);
+  setTimeout(() => { if (state === 'bite' && gen === castGen) { msg('It got away… (hook faster)'); land(false) } }, BITE_MS);
+}
+function hook() {
+  if (state === 'wait') { ripple(bobber.position, 1); STK.on = 0; streak = 0; msg(cur ? '💨 Too early! The fish spooked. Wait for the big dip.' : 'Too early!'); return }
+  if (state !== 'bite') return;
+  if (biteRemaining(performance.now(), cur.biteT) <= 0) { msg('It got away… (hook faster)'); land(false); return }
+  state = 'reel'; cur.hit = 0; cur.miss = 0; cur.tension = 0; cur.rodTier = tier(SHOP.rods, prof.rod); cur.z0 = Math.random() * (1 - cur.zone);
+  cur.spd = 0.7 + 0.35 * cur.r; cur.ph = 0; cur.run = 0; cur.nextRun = performance.now() + 1500 + Math.random() * 1500;
+  const focused = ui.contains(document.activeElement);
+  ui.innerHTML = '<b id="fCue" role="status"></b> <span id="fCount" class="nv"></span><div class="bar" aria-hidden="true"><div id="fZone" class="zone"></div><div class="mk" id="fMk"></div></div><div id="fTensionLabel" class="nv"></div><div id="fTension" class="fMeter" role="progressbar" aria-label="Line tension" aria-valuemin="0" aria-valuemax="100"><i></i></div><button id="fReel" style="width:70%">Reel</button> <button id="fCancel" aria-label="Stop fishing">×</button>';
+  $('fReel').onclick = tapReel; $('fCancel').onclick = stop; conveyFocus(focused, $('fReel')); drawReel();
+}
+function drawReel() {
+  if (state !== 'reel') return;
+  const run = cur.run > performance.now(), key = run ? 'run' : 'reel';
+  if (ui.dataset.reel !== key || !$('fCue').textContent) {
+    ui.dataset.reel = key;
+    $('fCue').textContent = run ? 'Fish is running. Wait.' : 'Reel when the marker is in the band.';
+  }
+  $('fCount').textContent = cur.hit + '/' + cur.hits + ' · misses ' + cur.miss + '/3';
+  $('fZone').style.left = cur.z0 * 100 + '%';
+  $('fZone').style.width = cur.zone * 100 + '%';
+  const pct = Math.min(100, Math.round(cur.tension * 100)), tension = $('fTension');
+  $('fTensionLabel').textContent = 'Line tension ' + pct + '%';
+  tension.setAttribute('aria-valuenow', pct);
+  tension.style.setProperty('--f-progress', pct / 100);
+  tension.style.setProperty('--f-meter', pct >= 75 ? '#ff7456' : pct >= 45 ? '#ffc76a' : '#62e9b4');
+}
 function tapReel() { if (state !== 'reel') return; const m = (Math.sin(cur.ph) + 1) / 2, running = cur.run > performance.now();
   const result = resolveFightTap({ position: m, zoneStart: cur.z0, zoneWidth: cur.zone, running, tension: cur.tension || 0, rodTier: cur.rodTier || 0, rarity: cur.r || 0 });
   cur.tension = result.tension;
@@ -267,18 +300,30 @@ function tapReel() { if (state !== 'reel') return; const m = (Math.sin(cur.ph) +
 // fish shadows: ambient fish cruising the shallows + the one stalking your bobber (slot 0)
 const STK = { on: 0, x: 0, z: 0, hd: 0, sz: 1, a0: 0, r0: 12 }, AMB = [];
 function spawnStalker() { const b = castTo; STK.on = 1; STK.a0 = Math.random() * 6.283; STK.r0 = 9 + Math.random() * 5; STK.sz = .7 + .38 * (cur.r || 0) + Math.random() * .2; STK.x = b.x + Math.cos(STK.a0) * STK.r0; STK.z = b.z + Math.sin(STK.a0) * STK.r0 }
-function shadows(t, dt, near) { const FS = window.__lakeFish, e = window.__estate; if (!FS || !e) return; const bx = bobber.position.x, bz = bobber.position.z, now = performance.now();
-  if (STK.on && cur && (state === 'wait' || state === 'bite' || state === 'reel')) { let tx, tz;
-    if (state === 'wait') { const k = Math.min(1, (now - cur.t0) / cur.wait), rr = 1.1 + (STK.r0 - 1.1) * Math.pow(1 - k, .8), a = STK.a0 + k * 5.5; tx = bx + Math.cos(a) * rr; tz = bz + Math.sin(a) * rr;
-      if ((cur.r || 0) >= 3 && !cur.teased && k > .3) { cur.teased = 1; leapFish(STK.x, STK.z, 'carp', 0, cur.r >= 4 ? 80 : 20, 1); const nb = ui.querySelector('.nv'); if (nb) nb.textContent = '😮 Something BIG just jumped…' }
-      if (cur.nib && cur.nib.length && now - cur.t0 > cur.nib[0]) { cur.nib.shift(); cur.dip = now; ripple(bobber.position, .45); const nb = ui.querySelector('.nv'); if (nb) nb.textContent = '…a nibble. Not yet!' } }
-    else if (state === 'bite') { tx = bx; tz = bz }
-    else { const run = cur.run > now, a = t * (run ? 2.6 : 1.2) + STK.a0, me = isDeep() ? window.__boat.pos : W().P.pos, pr = Math.min(.75, cur.hit / Math.max(1, cur.hits) * .8), cx = castTo.x + (me.x - castTo.x) * pr, cz = castTo.z + (me.z - castTo.z) * pr; tx = cx + Math.cos(a) * (run ? 4 : 1.6); tz = cz + Math.sin(a) * (run ? 4 : 1.6); if (!e.inLake(tx, tz, -1)) { tx = castTo.x; tz = castTo.z }
+function fishingClock(now) {
+  if (state === 'bite') $('fBiteMeter')?.style.setProperty('--f-progress', biteRemaining(now, cur.biteT));
+  if (state === 'wait' && cur && !FL.on) {
+      if (cur.nib && cur.nib.length && now - cur.t0 > cur.nib[0]) { cur.nib.shift(); cur.dip = now; ripple(bobber.position, .45); const nb = ui.querySelector('.nv'); if (nb) nb.textContent = '…a nibble. Not yet!' }
+  }
+  if (state === 'reel' && cur) {
+    const run = cur.run > now;
       if (!run && now > cur.nextRun && cur.r > 0) { cur.run = now + 700 + 180 * cur.r; cur.nextRun = cur.run + Math.max(1200, 3200 - 350 * cur.r) + Math.random() * 1200; ripple(bobber.position, 1.1); drawReel() }
       else if (cur.run && now > cur.run && cur.runShown !== cur.run) { cur.runShown = cur.run; drawReel() }
-      if (now - cur.biteT > 17500) { msg('It wore you out and slipped away…'); land(false) } }
+      if (now - cur.biteT > 17500) { msg('It wore you out and slipped away…'); land(false) }
+  }
+}
+const bobberWater = (x, z, e) => window.__estatesIslandLive?.active ? estatesLakeWaterAt({ x, z }) : e.inLake(x, z, -1);
+function shadows(t, dt, near) { const FS = window.__lakeFish, e = window.__estate; if (!e) return; const bx = bobber.position.x, bz = bobber.position.z, now = performance.now();
+  if (STK.on && cur && (state === 'wait' || state === 'bite' || state === 'reel')) { let tx, tz;
+    if (state === 'wait') { const k = Math.max(0, Math.min(1, (now - cur.t0) / cur.wait)), rr = 1.1 + (STK.r0 - 1.1) * Math.pow(1 - k, .8), a = STK.a0 + k * 5.5; tx = bx + Math.cos(a) * rr; tz = bz + Math.sin(a) * rr;
+      if ((cur.r || 0) >= 3 && !cur.teased && k > .3) { cur.teased = 1; leapFish(STK.x, STK.z, 'carp', 0, cur.r >= 4 ? 80 : 20, 1); const nb = ui.querySelector('.nv'); if (nb) nb.textContent = '😮 Something BIG just jumped…' }
+    }
+    else if (state === 'bite') { tx = bx; tz = bz }
+    else { const run = cur.run > now, a = t * (run ? 2.6 : 1.2) + STK.a0, me = isDeep() ? window.__boat.pos : W().P.pos, pr = Math.min(.75, cur.hit / Math.max(1, cur.hits) * .8), cx = castTo.x + (me.x - castTo.x) * pr, cz = castTo.z + (me.z - castTo.z) * pr; tx = cx + Math.cos(a) * (run ? 4 : 1.6); tz = cz + Math.sin(a) * (run ? 4 : 1.6); if (!bobberWater(tx, tz, e)) { tx = castTo.x; tz = castTo.z }
+    }
     const dx = tx - STK.x, dz = tz - STK.z, d = Math.hypot(dx, dz), sp = Math.min(d, dt * (state === 'reel' ? 9 : 5)); if (d > .01) { STK.x += dx / d * sp; STK.z += dz / d * sp; STK.hd = Math.atan2(dz, dx) }
-    if (e.inLake(STK.x, STK.z, -1)) FS[0].set(STK.x, STK.z, STK.hd, STK.sz); else FS[0].w = 0 } else { STK.on = 0; FS[0].w = 0 }
+    if (FS?.[0]) { if (bobberWater(STK.x, STK.z, e)) FS[0].set(STK.x, STK.z, STK.hd, STK.sz); else FS[0].w = 0 } } else { STK.on = 0; if (FS?.[0]) FS[0].w = 0 }
+  if (!FS?.length) return;
   // ambient: a few fish around whoever is fishing (or near the dock), drifting between random points
   const ax = near ? near.x : dock.tip.x, az = near ? near.z : dock.tip.z;
   if (!AMB.length) for (let i = 0; i < FS.length - 1; i++) AMB.push({ x: ax, z: az, tx: ax, tz: az, hd: 0, sz: .5 + Math.random() * .7, sp: .8 + Math.random() * 1.2, w: 0 });
@@ -300,13 +345,13 @@ function leaps(t) { const dt = Math.min(.05, t - (leaps.lt || t)); leaps.lt = t;
   // now and then an ambient fish jumps near whoever is fishing
   if (FISHOK && e && t > LEAP.next) { LEAP.next = t + 7 + Math.random() * 12; const f = AMB[Math.floor(Math.random() * AMB.length)];
     if (f && f.w > 0) { const sp = ['minnow', 'bluegill', 'perch', 'shiner', 'trout'][Math.floor(Math.random() * 5)]; leapFish(f.x, f.z, sp, sp === 'trout' ? 1 : 0, .4) } } }
-async function land(ok) { const was = cur; was.bob = bobber.position.clone(); state = 'idle'; bobber.visible = false;
-  let f = null; if (was.srv) { const r = await api('reel', { cid: was.cid, ok }).catch(() => ({})); if (r.fish) { f = r.fish; prof = r.profile; W()._ft = r.today; if (r.streak) { streak = r.streak.cur - 1; srvBest = r.streak.wbest } } else if (ok) return msg(r.error === 'timing' ? 'Too slow, it slipped off.' : 'Server busy.') }
+async function land(ok) { const was = cur, gen = castGen; if (!was) return; was.bob = bobber.position.clone(); state = 'idle'; bobber.visible = false;
+  let f = null; if (was.srv) { const r = await api('reel', { cid: was.cid, ok }).catch(() => ({})); if (r.fish) { f = r.fish; prof = r.profile; W()._ft = r.today; if (r.streak) { streak = r.streak.cur - 1; srvBest = r.streak.wbest } } else if (ok && gen === castGen && state === 'idle') return msg(r.error === 'timing' ? 'Too slow, it slipped off.' : 'Server busy.') }
   else { if (bait !== 'worm' && prof.bait[bait] > 0) prof.bait[bait]--; if (ok) { f = was.fish; const L = prof.log[f.id] || { n: 0, best: 0 }; L.n++; L.best = Math.max(L.best, f.kg); prof.log[f.id] = L; prof.creel.push([f.id, f.kg, f.val]); prof.n++; prof.xp += xpForCatch(f) } saveLocal() }
-  if (!ok) { streak = 0; return } if (!was.srv) { const saved = guestDailyCatches(); saved.catches.push({ sp: f.id, kg: f.kg }); try { LS.bcFishChallengeLog = JSON.stringify({ day: saved.day, catches: saved.catches }) } catch (e) { } } streak++; rod.lift = 1; rod.r = f.r; if (rod.fm) W().S.remove(rod.fm); rod.fm = buildFish(f.id, f.r, f.kg); W().S.add(rod.fm); rod.from.copy(was.bob || bobber.position).setY(.3); rod.fm.position.copy(rod.from); splash(rod.from); window.__citySend && window.__citySend({ t: 'fc' }); dispatchEvent(new CustomEvent('bc-fish-catch', { detail: { today: (was.srv && W()._ft) || 0 } })); ui.style.display = 'none'; await new Promise(r => setTimeout(r, 1100)); ui.style.display = 'block'; ui.innerHTML = `<div style="color:${RC[f.r]};font-weight:800">${RN[f.r]}</div><div style="font-size:20px;font-weight:800">🐟 ${f.name}</div>${f.kg} kg · worth ${f.val} 🪙<div class="nv">✓ added to your creel & fish log</div>${STKS()}`; clearTimeout(land.k); land.k = setTimeout(() => { if (state === 'idle') ui.style.display = 'none' }, 2600) }
+  if (!ok) { streak = 0; return } if (!f) return; if (!was.srv) { const saved = guestDailyCatches(); saved.catches.push({ sp: f.id, kg: f.kg }); try { LS.bcFishChallengeLog = JSON.stringify({ day: saved.day, catches: saved.catches }) } catch (e) { } } if (gen !== castGen || state !== 'idle') return; streak++; rod.lift = 1; rod.r = f.r; if (rod.fm) W().S.remove(rod.fm); rod.fm = buildFish(f.id, f.r, f.kg); W().S.add(rod.fm); rod.from.copy(was.bob || bobber.position).setY(.3); rod.fm.position.copy(rod.from); splash(rod.from); window.__citySend && window.__citySend({ t: 'fc' }); dispatchEvent(new CustomEvent('bc-fish-catch', { detail: { today: (was.srv && W()._ft) || 0 } })); ui.style.display = 'none'; await new Promise(r => setTimeout(r, 1100)); if (gen !== castGen || state !== 'idle') return; ui.style.display = 'block'; ui.innerHTML = `<div style="color:${RC[f.r]};font-weight:800">${RN[f.r]}</div><div style="font-size:20px;font-weight:800">🐟 ${f.name}</div>${f.kg} kg · worth ${f.val} 🪙<div class="nv">✓ added to your creel & fish log</div>${STKS()}`; clearTimeout(land.k); land.k = setTimeout(() => { if (state === 'idle') ui.style.display = 'none' }, 2600) }
 function splash(p) { const a = rod.drops.geometry.attributes.position, v = rod.dv, n = rod.r < 0 ? 6 : 10 + rod.r * 4; for (let i = 0; i < a.count; i++) { const on = i < n, ang = Math.random() * 6.283, sp = 1 + Math.random() * 2.5; a.setXYZ(i, p.x, on ? .3 : -50, p.z); v[i * 3] = Math.cos(ang) * sp; v[i * 3 + 1] = on ? 3 + Math.random() * 4 : 0; v[i * 3 + 2] = Math.sin(ang) * sp } a.needsUpdate = true; rod.drops.visible = true;
   ripple(p, 1.7); rod.ring.position.copy(p).setY(.3); rod.ring.scale.setScalar(.5); rod.ring.material.opacity = .8; rod.ring.visible = true }
-function stop() { state = 'idle'; FL.on = 0; STK.on = 0; bobber.visible = false; ui.style.display = 'none' }
+function stop() { ++castGen; cur = null; state = 'idle'; FL.on = 0; STK.on = 0; bobber.visible = false; ui.style.display = 'none' }
 function msg(t) { state = 'idle'; bobber.visible = false; ui.style.display = 'block'; ui.innerHTML = t + '<br><button id="fOk">OK</button>'; ui.querySelector('#fOk').onclick = () => ui.style.display = 'none' }
 // ---------- shop + log ----------
 async function refresh() { if (!tok()) return; const r = await api('state').catch(() => null); if (!r || !r.rod) return; prof = r;
@@ -317,6 +362,10 @@ const SN = id => (SPECIES.find(s => s[0] === id) || [0, id])[1];
 async function topHtml() { try { const r = await fetch(SRV + '/api/fish/top').then(r => r.json()); const t = r.top || [];
   return '<h4 style="margin:10px 0 4px">🏆 Biggest catch this week</h4>' + (t.length ? t.map((e, i) => `<div class="c" style="margin:3px 0">${i + 1}. ${e.who} · <b>${e.kg} kg</b> ${SN(e.sp)}</div>`).join('') : '<div class="nv">No signed-in catches yet this week. Be the first!</div>') + '<h4 style="margin:10px 0 4px">🔥 Longest catch streak this week</h4>' + ((r.streaks || []).length ? r.streaks.map((e, i) => `<div class="c" style="margin:3px 0">${i + 1}. ${e.who} · <b>${e.n} in a row</b></div>`).join('') : '<div class="nv">No streaks yet. Land 2+ fish in a row without one getting away!</div>') + '<div class="nv">Signed-in anglers only · resets Monday (UTC)</div>' } catch (e) { return '' } }
 const putTop = () => topHtml().then(h => { const e = panel.querySelector('#fTop'); if (e) e.innerHTML = h });
+function openCounter() {
+  const c=W();
+  if (shop && c?.getMode()==='explore' && !isAboard() && !window.__estatesIslandLive?.active && atShopCounter(shop.layout,c.P.pos)) return openShop();
+}
 async function openShop() { await refresh(); const v = prof.creel.reduce((a, f) => a + f[2], 0), angler = anglerProgress(prof.xp);
   const levelText = `<p style="margin:8px 0 4px">🎣 <b>Angler Level ${angler.level}</b> · ${angler.xp} XP${angler.nextLevelAt === null ? ' · MAX LEVEL' : ` · ${angler.nextLevelAt - angler.xp} XP to Level ${angler.level + 1}`}</p>`;
   const levelBar = `<div class="xpbar" role="progressbar" aria-label="Angler experience progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(angler.progress * 100)}" style="height:8px;border-radius:6px;background:#ffffff14;overflow:hidden;margin:4px 0 10px"><div style="height:100%;width:${Math.round(angler.progress * 100)}%;background:linear-gradient(90deg,#31b8ff,#ffb020)"></div></div>`;
@@ -363,7 +412,7 @@ async function openChallenges() {
   panel.innerHTML = `<button class="x" aria-label="Close">✕</button><h3 style="margin:0 0 6px">🎯 Daily Fishing Challenges</h3><div class="nv">Resets at 00:00 UTC · ${board.day} · ${done}/${board.items.length} complete</div><div class="g" style="margin-top:10px">${board.items.map(a => `<div class="c" style="border-color:${a.unlocked ? '#5aff9a88' : '#ffffff22'}"><b style="color:${a.unlocked ? '#5aff9a' : '#e8edf5'}">${a.unlocked ? '✓ ' : '○ '}${a.title}</b><br><span class="nv">${a.species ? 'Catch today’s featured species: ' + SN(a.species) : a.detail}</span><br><b>${a.progress}/${a.goal}</b> ${a.unlocked ? '· complete' : '· in progress'}</div>`).join('')}</div><div class="nv" style="margin-top:10px">${tok() ? 'Progress uses server-recorded catches for your signed-in profile.' : 'Guest progress is saved in this browser on this device.'}</div>`;
   panel.style.display = 'block'; ui.style.display = 'none'; panel.querySelector('.x').onclick = () => panel.style.display = 'none';
 }
-bar.querySelector('#fCast').onclick = doCast; bar.querySelector('#fShop').onclick = openShop;
+bar.querySelector('#fCast').onclick = doCast; bar.querySelector('#fShop').onclick = openCounter;
 // ---------- per-frame: show buttons when in reach, animate bobber + reel marker ----------
 function tick() { requestAnimationFrame(tick); if (window.__cityPaused) return; const c = W(), e = window.__estate; if (!c || !e || !dock) return; const t = performance.now() / 1000, m = c.getMode();
   const p = isAboard() ? window.__boat.pos : c.P.pos, walk = m === 'explore';
@@ -388,15 +437,15 @@ function tick() { requestAnimationFrame(tick); if (window.__cityPaused) return; 
     spots:island.manifest.fishingSpots??[],position:{x:p.x-650,z:p.z},activeIsland:true
   }):null;
   const estateShore=island?.active && nearEstatesLakeShore({x:p.x,z:p.z});
-  const canFish = walk && (island?.active ? Boolean(estateSpot || estateShore) : (nearDock || shore || isAboard())); FISHOK = canFish; const nearShop = walk && !isAboard() && p.distanceTo(shopPos) < 10;
+  const canFish = walk && (island?.active ? Boolean(estateSpot || estateShore) : (nearDock || shore || isAboard())); FISHOK = canFish; const nearShop = walk && !isAboard() && !island?.active && atShopCounter(shop.layout,p);
   bar.style.display = canFish || nearShop ? 'flex' : 'none'; bar.querySelector('#fCast').style.display = canFish ? '' : 'none'; bar.querySelector('#fShop').style.display = nearShop ? '' : 'none';
   if (!canFish && state !== 'idle' && !isAboard()) stop();
   { const show = canFish || state !== 'idle' || rod.lift > 0; rod.rg.visible = show; const lk = ROD_LOOK[prof.rod] || ROD_LOOK.basic; rod.rm.color.setHex(lk[0]); rod.rm.emissive.setHex(lk[1]); rod.rm.emissiveIntensity = lk[1] ? .6 + .3 * Math.sin(t * 3) : 0;
     const dt = Math.min(.05, t - (tick.lt0 || t)); tick.lt0 = t; tick.dtv = dt; rod.swing = Math.max(0, rod.swing - dt * 1.6); rod.pull = Math.max(0, rod.pull - dt * 4);
     const sw = rod.swing > 0 ? (rod.swing > .55 ? -(1 - rod.swing) * 4 : (rod.swing - .55) * 2) : 0; rod.rg.rotation.x = -.9 + sw + rod.pull * .5;
-    const run = cur && cur.run > performance.now(), bend = state === 'bite' ? .45 + Math.sin(t * 22) * .18 : state === 'reel' ? (run ? .85 + Math.sin(t * 14) * .12 : .45 + rod.pull * .35 + Math.sin(t * 9) * .06) : rod.lift > 0 ? .55 : rod.swing > .55 ? -.25 : .04; bendRod(rod.seg, bend);
+    const run = state === 'reel' && cur && cur.run > performance.now(), feel = lineFeedback({ bite: state === 'bite', reeling: state === 'reel', running: run, tension: cur?.tension }), bend = state === 'bite' ? .45 + Math.sin(t * 22) * .18 : state === 'reel' ? (.22 + feel.pull * .63 + rod.pull * .24 + Math.sin(t * (run ? 14 : 9)) * .08) : rod.lift > 0 ? .55 : rod.swing > .55 ? -.25 : .04; bendRod(rod.seg, bend);
     const tp = new THREE.Vector3(); rod.tip.getWorldPosition(tp);
-    if (FL.on && bobber.visible) { const k = (t - FL.t0) / FL.dur; if (k <= 0) bobber.position.copy(tp); else if (k < 1) { bobber.position.lerpVectors(castFrom, castTo, k); bobber.position.y = castFrom.y + (castTo.y - castFrom.y) * k + Math.sin(k * Math.PI) * FL.h; bobber.rotation.set(k * 8, 0, 0) }
+    if (FL.on && bobber.visible) { const k = (t - FL.t0) / FL.dur; if (k <= 0) { castFrom.copy(tp); bobber.position.copy(tp) } else if (k < 1) { bobber.position.lerpVectors(castFrom, castTo, k); bobber.position.y = castFrom.y + (castTo.y - castFrom.y) * k + Math.sin(k * Math.PI) * FL.h; bobber.rotation.set(k * 8, 0, 0) }
       else { FL.on = 0; bobber.position.copy(castTo); bobber.rotation.set(0, 0, 0); ripple(castTo, .9); if (rod) { const r0 = rod.r; rod.r = -1; splash(castTo); rod.r = r0 } } } else if (rod.swing > .55 && !bobber.visible) castFrom.copy(tp);
     if (rod.lift > 0) { rod.lift = Math.max(0, rod.lift - dt * .6); const e = 1 - rod.lift, hang = tp.clone().add(new THREE.Vector3(0, -1.1, 0)); rod.fm.visible = true;
       if (e < .2) { const k = e / .2; rod.fm.position.copy(rod.from).setY(.3 + Math.sin(k * Math.PI / 2) * 2.2); rod.fm.rotation.set(-1.2 + k * .6, t * 3, Math.sin(t * 30) * .5) }   // burst up out of the water
@@ -407,7 +456,12 @@ function tick() { requestAnimationFrame(tick); if (window.__cityPaused) return; 
     if (rod.drops.visible) { const a = rod.drops.geometry.attributes.position, v = rod.dv; let alive = 0; for (let i = 0; i < a.count; i++) { v[i * 3 + 1] -= 9.8 * dt; const y = a.getY(i) + v[i * 3 + 1] * dt; a.setXYZ(i, a.getX(i) + v[i * 3] * dt, Math.max(.2, y), a.getZ(i) + v[i * 3 + 2] * dt); if (y > .2) alive++ } a.needsUpdate = true; if (!alive) rod.drops.visible = false }
     if (rod.ring.visible) { const m = rod.ring.material; m.opacity -= dt * .7; rod.ring.scale.addScalar(dt * 3); if (m.opacity <= 0) rod.ring.visible = false }
     const end = rod.lift > 0 ? rod.fm.position : bobber.visible ? bobber.position : null; rod.line.visible = show && !!end;
-    if (end) { const d = tp.distanceTo(end), sag = rod.lift > 0 ? 0 : FL.on ? .3 : state === 'wait' ? Math.min(2.2, .06 * d + .25) + Math.sin(t * 1.3) * .08 : state === 'bite' ? .12 : 0; setLine(rod.lg, tp, end, sag, state === 'reel' ? (run ? .05 : .02) : 0, t) } }
+    if (end) {
+      const d = tp.distanceTo(end), sag = rod.lift > 0 ? 0 : FL.on ? .3 : feel.sag * Math.min(1, d * .22);
+      rod.line.material.color.setHex(feel.cue === 'strain' ? 0xffa15d : feel.cue === 'tight' ? 0xffebc3 : 0xe8f4ff);
+      setLine(rod.lg, tp, end, sag, feel.shiver, t);
+    } }
+  fishingClock(performance.now());
   if (bobber.visible && !FL.on) { const now = performance.now(), nib = cur && cur.dip && now - cur.dip < 450 ? 1 - (now - cur.dip) / 450 : 0;
     if (state === 'bite') { bobber.position.y = -0.05 + Math.sin(t * 20) * 0.1; bobber.rotation.set(Math.sin(t * 17) * .5, 0, Math.cos(t * 13) * .4) }
     else if (state === 'reel') { const run = cur && cur.run > now, k = Math.min(1, dt0(t) * (run ? 5 : 3)); bobber.position.x += (STK.x - bobber.position.x) * k; bobber.position.z += (STK.z - bobber.position.z) * k; bobber.position.y = (run ? .05 : .3) + Math.sin(t * 16) * .08; bobber.rotation.set(run ? .9 : .4 + Math.sin(t * 11) * .2, Math.atan2(bobber.position.x - p.x, bobber.position.z - p.z), 0);
@@ -454,7 +508,7 @@ function remotes(t, dt) { const P = window.__peers; if (!P) return; const cam = 
     const end = g.lift > 0 && g.fm ? g.fm.position : g.bob.visible ? g.bob.position : null; g.line.visible = g.hold.visible && !!end;
     if (end) setLine(g.lg, _tp, end, g.lift > 0 ? 0 : s === 1 && !g.fl ? Math.min(2.2, .06 * _tp.distanceTo(end) + .25) : s === 1 ? .3 : s === 2 ? .12 : 0, s === 3 ? .02 : 0, t) }
   for (const id of [...RG.keys()]) if (!live.has(id)) dropGear(id) }
-window.__fish = { rg: () => RG.size, openShop, openLog, doCast, prof: () => prof, roll, buildFish, boats: BOATS, boatById };
+window.__fish = { rg: () => RG.size, openShop:openCounter, openLog, doCast, prof: () => prof, roll, buildFish, boats: BOATS, boatById };
 (function boot() { if (!window.__ready || !W() || !window.__estate) return setTimeout(boot, 500); build(); refresh(); requestAnimationFrame(tick) })();
 
 // ---------- keyboard fishing (PC): F starts a cast at the water; Space/F then casts, hooks, reels and dismisses; Esc reels in ----------

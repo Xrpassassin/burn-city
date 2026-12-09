@@ -223,6 +223,10 @@ const css = document.createElement('style'); css.textContent = `#fBar{position:f
 .nv{font-size:11px;opacity:.7}`; document.head.append(css);
 const bar = document.createElement('div'); bar.id = 'fBar'; bar.innerHTML = '<button id="fCast">🎣 Fish</button><button id="fShop">🛒 Tackle & Bait</button>'; document.body.append(bar);
 const ui = document.createElement('div'); ui.id = 'fUI'; document.body.append(ui);
+// Stop control: built once and only shown/hidden, so a reel panel rebuild (innerHTML) or the fight ending never swaps the button out from under a tap
+let stopShown = false; const stopBtn = document.createElement('button'); stopBtn.id = 'fCancel'; stopBtn.type = 'button'; stopBtn.textContent = '×'; stopBtn.setAttribute('aria-label', 'Stop fishing'); stopBtn.onclick = () => stop();
+function stopCtl(on) { stopShown = !!on; stopBtn.style.display = on ? '' : 'none'; if (on && stopBtn.parentNode !== ui) ui.append(stopBtn) }
+new MutationObserver(() => { if (stopShown && stopBtn.parentNode !== ui) ui.append(stopBtn) }).observe(ui, { childList: true });
 // Commit actions on the same native button click for touch, mouse, and keyboard.
 const conveyFocus = (from, to) => { if (from) to.focus({ preventScroll: true }) };
 const panel = document.createElement('div'); panel.id = 'fPanel'; document.body.append(panel);
@@ -233,7 +237,7 @@ let FISHOK = false;
 // cast = aim: a power meter swings; release in the gold band for a Perfect cast (wider reel zone on this fish)
 const ripple = (p, a) => window.__lakeRipple && window.__lakeRipple(p.x, p.z, a);
 let aimT = 0; const FL = { on: 0, t0: 0, dur: 1, h: 3 };   // bobber flight
-function doCast() {
+function doCast() { stopCtl(false);
   const focused = document.activeElement === $('fCast');
   if (state !== 'idle' || !FISHOK) return; state = 'aim'; aimT = performance.now(); ui.style.display = 'block';
   ui.innerHTML = `<b>🎯 Aim your cast</b> <span class="nv">tap in the gold band for a Perfect cast</span><div class="bar"><div class="zone" style="left:0;width:100%;background:linear-gradient(90deg,#3dff8a33,#3dff8a99)"></div><div class="zone" style="left:72%;width:14%;background:#ffc64acc"></div><div class="mk" id="fMk"></div></div><button id="fGo" style="width:100%;font-size:18px">🎣 Cast!</button>`;
@@ -272,8 +276,8 @@ function hook() {
   state = 'reel'; cur.hit = 0; cur.miss = 0; cur.tension = 0; cur.rodTier = tier(SHOP.rods, prof.rod); cur.z0 = Math.random() * (1 - cur.zone);
   cur.spd = 0.7 + 0.35 * cur.r; cur.ph = 0; cur.run = 0; cur.nextRun = performance.now() + 1500 + Math.random() * 1500;
   const focused = ui.contains(document.activeElement);
-  ui.innerHTML = '<b id="fCue" role="status"></b> <span id="fCount" class="nv"></span><div class="bar" aria-hidden="true"><div id="fZone" class="zone"></div><div class="mk" id="fMk"></div></div><div id="fTensionLabel" class="nv"></div><div id="fTension" class="fMeter" role="progressbar" aria-label="Line tension" aria-valuemin="0" aria-valuemax="100"><i></i></div><button id="fReel" style="width:70%">Reel</button> <button id="fCancel" aria-label="Stop fishing">×</button>';
-  $('fReel').onclick = tapReel; $('fCancel').onclick = stop; conveyFocus(focused, $('fReel')); drawReel();
+  ui.innerHTML = '<b id="fCue" role="status"></b> <span id="fCount" class="nv"></span><div class="bar" aria-hidden="true"><div id="fZone" class="zone"></div><div class="mk" id="fMk"></div></div><div id="fTensionLabel" class="nv"></div><div id="fTension" class="fMeter" role="progressbar" aria-label="Line tension" aria-valuemin="0" aria-valuemax="100"><i></i></div><button id="fReel" style="width:70%">Reel</button>';
+  $('fReel').onclick = tapReel; stopCtl(true); conveyFocus(focused, $('fReel')); drawReel();
 }
 function drawReel() {
   if (state !== 'reel') return;
@@ -351,7 +355,7 @@ async function land(ok) { const was = cur, gen = castGen; if (!was) return; was.
   if (!ok) { streak = 0; return } if (!f) return; if (!was.srv) { const saved = guestDailyCatches(); saved.catches.push({ sp: f.id, kg: f.kg }); try { LS.bcFishChallengeLog = JSON.stringify({ day: saved.day, catches: saved.catches }) } catch (e) { } } if (gen !== castGen || state !== 'idle') return; streak++; rod.lift = 1; rod.r = f.r; if (rod.fm) W().S.remove(rod.fm); rod.fm = buildFish(f.id, f.r, f.kg); W().S.add(rod.fm); rod.from.copy(was.bob || bobber.position).setY(.3); rod.fm.position.copy(rod.from); splash(rod.from); window.__citySend && window.__citySend({ t: 'fc' }); dispatchEvent(new CustomEvent('bc-fish-catch', { detail: { today: (was.srv && W()._ft) || 0 } })); ui.style.display = 'none'; await new Promise(r => setTimeout(r, 1100)); if (gen !== castGen || state !== 'idle') return; ui.style.display = 'block'; ui.innerHTML = `<div style="color:${RC[f.r]};font-weight:800">${RN[f.r]}</div><div style="font-size:20px;font-weight:800">🐟 ${f.name}</div>${f.kg} kg · worth ${f.val} 🪙<div class="nv">✓ added to your creel & fish log</div>${STKS()}`; clearTimeout(land.k); land.k = setTimeout(() => { if (state === 'idle') ui.style.display = 'none' }, 2600) }
 function splash(p) { const a = rod.drops.geometry.attributes.position, v = rod.dv, n = rod.r < 0 ? 6 : 10 + rod.r * 4; for (let i = 0; i < a.count; i++) { const on = i < n, ang = Math.random() * 6.283, sp = 1 + Math.random() * 2.5; a.setXYZ(i, p.x, on ? .3 : -50, p.z); v[i * 3] = Math.cos(ang) * sp; v[i * 3 + 1] = on ? 3 + Math.random() * 4 : 0; v[i * 3 + 2] = Math.sin(ang) * sp } a.needsUpdate = true; rod.drops.visible = true;
   ripple(p, 1.7); rod.ring.position.copy(p).setY(.3); rod.ring.scale.setScalar(.5); rod.ring.material.opacity = .8; rod.ring.visible = true }
-function stop() { ++castGen; cur = null; state = 'idle'; FL.on = 0; STK.on = 0; bobber.visible = false; ui.style.display = 'none' }
+function stop() { stopCtl(false); ++castGen; cur = null; state = 'idle'; FL.on = 0; STK.on = 0; bobber.visible = false; ui.style.display = 'none' }
 function msg(t) { state = 'idle'; bobber.visible = false; ui.style.display = 'block'; ui.innerHTML = t + '<br><button id="fOk">OK</button>'; ui.querySelector('#fOk').onclick = () => ui.style.display = 'none' }
 // ---------- shop + log ----------
 async function refresh() { if (!tok()) return; const r = await api('state').catch(() => null); if (!r || !r.rod) return; prof = r;

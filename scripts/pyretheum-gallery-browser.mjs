@@ -7,26 +7,58 @@ const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-
 try{
  const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1060,height:720},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
  const requested=[];
+ const owned=EXHIBIT.racc[7];
+ let inventoryReads=0, inventoryError=false;
  await ctx.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin==='https://xrp.cafe' && /^\/nft\/[0-9A-F]{64}$/.test(u.pathname)) return r.fulfill({contentType:'text/html',body:'NFT destination'});
   if(u.origin!==base)return r.abort();
   if(u.pathname.includes('/assets/pyretheum-gallery/')) requested.push(u.pathname.split('/').at(-1));
+  if(u.pathname==='/api/nft/mine'){
+   inventoryReads++;
+   assert.equal(r.request().headers().authorization,'Bearer player-test');
+   return r.fulfill({status:inventoryError?503:200,json:{nfts:[{id:owned.id,key:'racc',name:owned.name},{id:'bad',key:'racc'},{id:owned.id,key:'unrelated'}]}});
+  }
   if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
   return r.continue();
  });
  const page=await ctx.newPage();
  const press=locator=>mobile?locator.tap():locator.click();
- await page.goto(base+'/?towertest=1&q=low&noenv=1&live=0&noguide=1&noaegis=1&synccompile=1',{waitUntil:'domcontentloaded'});
+ await page.goto(base+'/?towertest=1&q=low&noenv=1&live=0&noguide=1&noaegis=1&synccompile=1&citysrv='+encodeURIComponent(base),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.__ready&&window.__openBurnTowerInterior&&document.querySelector('#loader.done'),null,{timeout:130000});
  await page.evaluate(()=>{window.__setBurnMode('explore');void window.__openBurnTowerInterior();});
  const galleries=page.getByRole('button',{name:'GALLERIES',exact:true});
  await galleries.waitFor({state:'visible',timeout:90000});
  assert.equal(requested.length,0,'entering the tower does not download any gallery artwork');
+ assert.equal(await page.evaluate(()=>window.__towerTest.atmosphere().resources),0);
+ await press(galleries);
+ await press(page.getByRole('button',{name:'MY NFTS',exact:true}));
+ await page.getByRole('status').getByText(/Sign in with Xaman/).waitFor();
+ assert.equal(inventoryReads,0);
+ await press(page.getByRole('button',{name:'CLOSE',exact:true}));
+ await page.evaluate(()=>{localStorage.bcToken='player-test';});
+ await press(galleries);
+ await press(page.getByRole('button',{name:'MY NFTS',exact:true}));
+ const sell=page.getByRole('link',{name:'List '+owned.name+' on XRP.cafe',exact:true});
+ assert.equal(await sell.getAttribute('href'),'https://xrp.cafe/nft/'+owned.id);
+ assert.equal(await page.locator('.burn-tower-shelf a').count(),1);
+ const [saleTab]=await Promise.all([ctx.waitForEvent('page'),press(sell)]);
+ await saleTab.waitForURL('https://xrp.cafe/nft/'+owned.id);
+ await saleTab.close();
+ await page.evaluate(()=>dispatchEvent(new Event('bc:wallet-changed')));
+ assert.equal(await page.locator('.burn-tower-shelf').count(),0);
+ inventoryError=true;
+ await press(galleries);
+ await press(page.getByRole('button',{name:'MY NFTS',exact:true}));
+ await page.getByRole('status').getByText(/inventory is unavailable/).waitFor();
+ assert.equal(await page.locator('.burn-tower-shelf a').count(),0);
+ await page.evaluate(()=>localStorage.removeItem('bcToken'));
+ await press(page.getByRole('button',{name:'CLOSE',exact:true}));
  for(const [id,title,side,level] of [['protocol','589 Protocol Gallery',-1,0],['firekeepers','Hall of Firekeepers',1,0],['racc','RACC Gallery',1,7]]){
   await press(galleries);
   await press(page.getByRole('button',{name:'VISIT: '+title,exact:true}));
-  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===8;},id,{timeout:20000});
+  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===8&&window.__towerTest.atmosphere().room===id&&window.__towerTest.atmosphere().resources>0;},id,{timeout:20000});
+  assert.deepEqual(await page.evaluate(()=>window.__towerTest.scene.children.filter(m=>m.name.startsWith('gallery-atmosphere-')).map(m=>m.name)),['gallery-atmosphere-'+id]);
   const ground=await page.evaluate(([side,y])=>{
    const t=window.__towerTest;
    return {y:t.P.pos.y,x:t.P.pos.x,through:[17.6,17.9,18,18.2,19,22,26].every(x=>!t.blocked(x*side,4,y)),
@@ -66,6 +98,6 @@ try{
  }
  assert.equal(new Set(requested).size,24);
  await press(page.getByRole('button',{name:'← EXIT TO CITY',exact:true}));
- await page.waitForFunction(()=>!window.__burnTowerOpen && window.__towerTest.gallery().textures===0);
+ await page.waitForFunction(()=>!window.__burnTowerOpen && window.__towerTest.gallery().textures===0 && window.__towerTest.atmosphere().resources===0);
  console.log((mobile?'Phone':'Desktop')+': three public walkable wings, real art previews, one room loaded at a time, no wallet needed.');
 }finally{await browser.close();}

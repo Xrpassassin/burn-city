@@ -7,13 +7,18 @@ const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-
 try{
  const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1060,height:720},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
  const requested=[];
- const owned=EXHIBIT.racc[7];
+ const owned=EXHIBIT.racc[11], ownerFixture='rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV';
  let inventoryReads=0, inventoryError=false;
  await ctx.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin==='https://xrp.cafe' && /^\/nft\/[0-9A-F]{64}$/.test(u.pathname)) return r.fulfill({contentType:'text/html',body:'NFT destination'});
   if(u.origin!==base)return r.abort();
   if(u.pathname.includes('/assets/pyretheum-gallery/')) requested.push(u.pathname.split('/').at(-1));
+  if(u.pathname.startsWith('/api/tower/gallery-owners/')){
+   assert.equal(r.request().headers().authorization,undefined);
+   const key=u.pathname.split('/').at(-1);
+   return r.fulfill({json:{ledger:123456,owners:Object.fromEntries(EXHIBIT[key].map(row=>[row.id,{state:'owned',wallet:ownerFixture}]))}});
+  }
   if(u.pathname==='/api/nft/mine'){
    inventoryReads++;
    assert.equal(r.request().headers().authorization,'Bearer player-test');
@@ -57,7 +62,7 @@ try{
  for(const [id,title,side,level] of [['protocol','589 Protocol Gallery',-1,0],['firekeepers','Hall of Firekeepers',1,0],['racc','RACC Gallery',1,7]]){
   await press(galleries);
   await press(page.getByRole('button',{name:'VISIT: '+title,exact:true}));
-  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===8&&window.__towerTest.atmosphere().room===id&&window.__towerTest.atmosphere().resources>0;},id,{timeout:20000});
+  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===12&&window.__towerTest.atmosphere().room===id&&window.__towerTest.atmosphere().resources>0&&window.__towerTest.atmosphere().ownerLedger===123456;},id,{timeout:20000});
   assert.deepEqual(await page.evaluate(()=>window.__towerTest.scene.children.filter(m=>m.name.startsWith('gallery-atmosphere-')).map(m=>m.name)),['gallery-atmosphere-'+id]);
   const ground=await page.evaluate(([side,y])=>{
    const t=window.__towerTest;
@@ -66,12 +71,13 @@ try{
   },[side,level]);
   assert.equal(ground.y,level);
   assert.ok(ground.x*side>18&&ground.through&&ground.closedPrivate,JSON.stringify(ground));
-  for (const index of [0,7]) {
+  for (const index of [0,11]) {
    const row=EXHIBIT[id][index], url='https://xrp.cafe/nft/'+row.id;
-   await page.evaluate(([x,y,z])=>{window.__towerTest.P.pos.set(x,y,z);},[side*(19.5+index%4*2.2),level,index<4?1.72:6.28]);
+   await page.evaluate(([x,y,z])=>{window.__towerTest.P.pos.set(x,y,z);},[side*(19.25+index%6*1.45),level,index<6?1.72:6.28]);
    const prompt=page.locator('#prompt');
    await page.waitForFunction(name=>{const p=document.querySelector('#prompt');return p?.style.display!=='none' && window.__towerTest.near?.label==='Inspect '+name && p?.textContent.includes(name);},row.name);
    if(mobile)await press(prompt);else await page.keyboard.press('e');
+   await page.getByText('Owner · '+ownerFixture+' · XRPL ledger 123456',{exact:true}).waitFor();
    const art=page.locator('.burn-tower-panel img');
    await art.waitFor();
    await page.waitForFunction(()=>{const img=document.querySelector('.burn-tower-panel img');return img?.complete&&img.naturalWidth>0;},null,{timeout:15000});
@@ -80,13 +86,13 @@ try{
    assert.equal(await link.getAttribute('href'),url);
    assert.equal(await preview.getAttribute('href'),url);
    assert.match(await link.getAttribute('rel'),/noopener/);
-   if(index===7){
+   if(index===11){
     const [popup]=await Promise.all([ctx.waitForEvent('page'),press(mobile?preview:link)]);
     await popup.waitForURL(url);
     await popup.close();
    }
    await press(page.getByRole('button',{name:'CLOSE',exact:true}));
-   if(index===7){
+   if(index===11){
     await page.evaluate(()=>window.__towerTest.look(Math.PI,0));
     await page.waitForFunction(()=>Math.abs(window.__towerTest.camera.rotation.y-Math.PI)<.001);
     const {width,height}=page.viewportSize();
@@ -96,7 +102,7 @@ try{
    }
   }
  }
- assert.equal(new Set(requested).size,24);
+ assert.equal(new Set(requested).size,36);
  await press(page.getByRole('button',{name:'← EXIT TO CITY',exact:true}));
  await page.waitForFunction(()=>!window.__burnTowerOpen && window.__towerTest.gallery().textures===0 && window.__towerTest.atmosphere().resources===0);
  console.log((mobile?'Phone':'Desktop')+': three public walkable wings, real art previews, one room loaded at a time, no wallet needed.');

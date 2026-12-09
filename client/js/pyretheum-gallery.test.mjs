@@ -9,7 +9,7 @@ test('Gallery entries use exact existing XRPL issuer/taxon, public IPFS and boun
  const expect={protocol:'589',firekeepers:'fk',racc:'racc'}, seen=new Set();
  let bytes=0;
  for(const [key,rows] of Object.entries(EXHIBIT)) {
-  assert.equal(rows.length,8);
+  assert.equal(rows.length,12);
   for(const r of rows) {
    assert.equal(seen.has(r.id),false);seen.add(r.id);
    const decoded=parseNFTokenID(r.id);
@@ -18,13 +18,13 @@ test('Gallery entries use exact existing XRPL issuer/taxon, public IPFS and boun
    assert.equal(COLS[r.issuer+':'+r.taxon]?.key,expect[key]);
    assert.match(r.image,/^ipfs:\/\//);
    assert.match(r.uri,/^ipfs:\/\//);
-   assert.match(r.file,new RegExp('^'+key+'-[1-8]\\.webp$'));
+   assert.match(r.file,new RegExp('^'+key+'-(?:[1-9]|1[0-2])\\.webp$'));
    assert.ok(r.width<=448&&r.height<=448);
    bytes+=statSync(new URL('../assets/pyretheum-gallery/'+r.file,import.meta.url)).size;
   }
  }
- assert.equal(seen.size,24);
- assert.ok(bytes<650000);
+ assert.equal(seen.size,36);
+ assert.ok(bytes<980000);
 });
 test('The offline shell precaches the gallery modules tower-interior.js imports',async()=>{
  const {readFileSync}=await import('node:fs');

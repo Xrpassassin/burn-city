@@ -33,8 +33,17 @@ try {
           const b = document.getElementById(id).getBoundingClientRect();
           return { x: b.x, y: b.y, right: b.right, bottom: b.bottom, w: b.width, h: b.height };
         };
-        return { ret: copy('cqCross'), vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqMenu'].map(copy) };
+        const cross = document.getElementById('cqCross');
+        const had = cross.classList.contains('on');
+        cross.classList.remove('on');
+        const dot = getComputedStyle(cross).backgroundColor;
+        cross.classList.add('on');
+        const targetDot = getComputedStyle(cross).backgroundColor;
+        cross.classList.toggle('on', had);
+        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqMenu'].map(copy) };
       });
+      assert.deepEqual([hud.ret.w, hud.ret.h], [4, 4]);
+      assert.notEqual(hud.targetDot, hud.dot, 'aim feedback changes color, not size');
       assert.ok(Math.abs(hud.ret.x + hud.ret.w / 2 - width / 2) <= 1);
       assert.ok(Math.abs(hud.ret.y + hud.ret.h / 2 - height / 2) <= 1);
       assert.ok(hud.vitals.y > height * 0.7, 'health and ammo stay low');

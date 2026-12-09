@@ -1,11 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {STATION,railPoint,canBoard} from '../client/js/universe-transit-core.mjs';
 import {DESTINATIONS,destination} from '../client/js/starline-destinations.mjs';
 import {BODIES} from '../client/js/space-roam-core.mjs';
 import {landingBodies} from '../client/js/universe-flight.mjs';
 import {MOUTH} from '../client/undercroft/dawnmere-gen.mjs';
 import {applyArrival,boardRows,buttonPlaces,planetPosition,planOf,resolveWorlds} from '../client/js/starline-travel-core.mjs';
+import {BAYS,bayLocal,claimBay,flightOffset,starlineEvent} from '../client/js/starline-pods-core.mjs';
 test('rail carries a personal pod up and back to a station',()=>{
  const s=railPoint(0), mid=railPoint(.5), e=railPoint(1);
  assert.ok(mid.y>s.y+25);
@@ -40,6 +42,10 @@ test('every Starline world uses a solar-system body and a real entry',()=>{
  assert.equal(planOf({id:'avalanche',name:'Avalanche City',entry:'href',href:'/?city=avalanche',label:'Avalanche City'}).kind,'navigate');
  const rows=boardRows(worlds,[{id:'solana',label:'Sol City',planet:'Solara',symbol:'SOL'}]);
  assert.equal(rows[0].gate,'SOL');
+ assert.equal(rows[0].next,undefined);
+ // ?starlinepods=0 keeps the old timetable board (universe-transit-classic.mjs).
+ assert.match(boardRows(worlds,[{id:'solana',label:'Sol City',planet:'Solara',symbol:'SOL'}],{timetable:true})[0].next,/^\+\d+m$/);
+ assert.match(readFileSync(new URL('../client/js/app.js',import.meta.url),'utf8'),/starlinepods'\)==='0'\?'\.\/universe-transit-classic\.mjs'/);
  assert.ok(rows.some(r=>r.name==='Ithren'&&r.place==='Dawnmere Vale'));
 });
 test('Sol City and Sui City reuse the public pilot landing bodies',()=>{
@@ -110,4 +116,20 @@ test('arrival keeps skate, jetpack, fly and orbit',()=>{
  applyArrival({mode:'orbit',player:vec(0,0,0),camera:vec(4,10,6)},{x:10,z:12},{getMode:()=>'orbit',setMode(){},camera:orbitCam,orbit,ground:()=>0});
  assert.deepEqual([orbit.target.x,orbit.target.z],[10,12]);
  assert.deepEqual([orbitCam.position.x,orbitCam.position.z],[14,18]);
+});
+test('personal pods never make a rider wait, and events stay cosmetic',()=>{
+ assert.equal(BAYS,4);
+ assert.equal(bayLocal(0).x < bayLocal(3).x,true);
+ const open=claimBay([null,null,null,null],{prefer:2});
+ assert.equal(open,2);
+ assert.equal(claimBay(['remote','remote','remote','remote']).bay ?? claimBay(['remote','remote','remote','remote']),0);
+ const kept=claimBay(['local','remote','remote','remote'],{protect:0});
+ assert.notEqual(kept,0);
+ const out=flightOffset('depart',1), back=flightOffset('arrive',1);
+ assert.ok(out.z< -40 && out.y>8);
+ assert.ok(Math.abs(back.z)<1e-6 && back.y<1e-6);
+ assert.deepEqual(starlineEvent({op:'depart',bay:1,dest:'solana'}),{op:'depart',bay:1,dest:'solana'});
+ assert.equal(starlineEvent({op:'depart',bay:8,dest:'solana'}),null);
+ assert.equal(starlineEvent({op:'wait',bay:0,dest:'solana'}),null);
+ assert.equal(starlineEvent({op:'arrive',bay:0,dest:'Next train'}),null);
 });

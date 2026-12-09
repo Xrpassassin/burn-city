@@ -1,7 +1,7 @@
 import { visitSharedWorld } from './planet-entry-policy.mjs';
-// Browser side of Starline departures. Wallet City is opened through its existing
-// button only. PR #856 is still open, so this file reapplies locomotion after that
-// opener instead of editing wallet-city files.
+// Browser side of Starline departures. Wallet City placement is
+// window.__city.jumpWalletDistrict (PR #856). This file reapplies the carried
+// movement mode after that jump and does not edit wallet-city files.
 import { destination } from './starline-destinations.mjs';
 import { CARRY_KEY, applyArrival, packCarry, planOf } from './starline-travel-core.mjs';
 
@@ -34,6 +34,39 @@ export function bootCarry(search, city) {
   return applyArrival(carry, at, city);
 }
 
+function carriedMode(carry) {
+  return carry?.mode === 'fly' || carry?.mode === 'orbit' || carry?.mode === 'explore' ? carry.mode : 'explore';
+}
+
+function reapplyCarry(carry, focus, at) {
+  if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.z)) return;
+  focus?.({ x: at.x, y: at.y, z: at.z, carry }, 'arrive');
+}
+
+function arriveWallet(plan, carry, focus, notify) {
+  const spawn = plan.spawn || { x: 0, y: 0, z: 0 };
+  const mode = carriedMode(carry);
+  if (window.__city?.getMode?.() !== mode) window.__setBurnMode?.(mode);
+  const jumped = window.__city?.jumpWalletDistrict?.({
+    x: spawn.x, z: spawn.z, inner: spawn.inner ?? 0, outer: spawn.outer ?? 18,
+  }) === true;
+  const city = window.__city;
+  const here = mode === 'fly' ? city?.C?.position : mode === 'orbit' ? city?.orbit?.target : city?.P?.pos;
+  reapplyCarry(carry, focus, here || spawn);
+  const btn = document.getElementById('walletCityBtn');
+  if (btn) {
+    btn.click();
+    const again = () => {
+      const now = window.__city?.getMode?.() === 'fly' ? window.__city?.C?.position
+        : window.__city?.getMode?.() === 'orbit' ? window.__city?.orbit?.target : window.__city?.P?.pos;
+      reapplyCarry(carry, focus, now || here || spawn);
+    };
+    setTimeout(again, 700);
+    setTimeout(again, 1800);
+  } else if (!jumped) notify?.('Sign in with Xaman to open Wallet City.');
+  return { ok: jumped, placed: true, reason: jumped ? undefined : 'jump' };
+}
+
 export async function departWorld(place, carry, { launch, focus, notify, returnSpawn, originCity } = {}) {
   const plan = planOf(place);
   if (!plan.ok) return plan;
@@ -53,20 +86,10 @@ export async function departWorld(place, carry, { launch, focus, notify, returnS
     if (!ok) window.__starlineCarry = null;
     return ok ? { ok: true, held: true } : { ok: false, reason: 'launch' };
   }
-  if (plan.kind === 'place' || plan.kind === 'wallet') {
+  if (plan.kind === 'place') {
     focus?.({ x: plan.spawn.x, z: plan.spawn.z, y: plan.spawn.y, carry }, 'arrive');
-    if (plan.kind === 'wallet') {
-      const btn = document.getElementById('walletCityBtn');
-      if (!btn) {
-        notify?.('Sign in with Xaman to open Wallet City. You are at the Starline bay.');
-        return { ok: false, reason: 'sign-in', placed: true };
-      }
-      btn.click();
-      const again = () => focus?.({ x: plan.spawn.x, z: plan.spawn.z, y: plan.spawn.y, carry }, 'arrive');
-      setTimeout(again, 700);
-      setTimeout(again, 1800);
-    }
     return { ok: true, placed: true };
   }
+  if (plan.kind === 'wallet') return arriveWallet(plan, carry, focus, notify);
   return { ok: false, reason: 'no-entry' };
 }

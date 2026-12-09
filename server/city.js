@@ -3,6 +3,7 @@
 // Chat: signed-in (XAMAN) accounts only, stored in the social SQLite (channel 'CITY'), same clean()/profanity mask,
 // same rate limit as social chat (8 / 30 s), bans + admin hide honoured (admin hide/ban go through /admin/social/*).
 const { MOONWALK } = require('../client/js/emote-core.mjs');
+const { starlineEvent } = require('../client/js/starline-pods-core.mjs');
 const PlayerLook = require('./player-look');   // shared body allow-list ('m' reaper default)
 const Fleet = require('./space-fleet');   // ship-state field + airport pad uniqueness + docking ports (SPACE_FLEET=0 = off)
 const Fish = require('./fish'), Pay = require('./payments'), { db, clean } = require('./social'), Nft = require('./nft'), Scam = require('./scam'), Hate = require('./hate'), Flair = require('./flair'), Eco = require('./eco');
@@ -73,6 +74,10 @@ function attach(ws, url, pass, ip, routes) {
       if (c.acct) { const L = Fish.lastLanded(c.acct); if (!L || Date.now() - L.t > 15e3 || L.shown) return; L.shown = 1; f = { sp: L.id, kg: L.kg, r: L.r }; }
       else f = { sp: 'minnow', kg: 0.2, r: 0 };
       const s = JSON.stringify({ t: 'fc', pid: id, ...f }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
+    else if (m.t === 'sl') {   // personal Starline pod: cosmetic depart/arrive so nearby clients can play the same bay animation
+      const ev = starlineEvent(m); if (!ev || rate('sl:' + c.id, 4, 10e3)) return;
+      const s = JSON.stringify({ t: 'sl', pid: id, op: ev.op, bay: ev.bay, dest: ev.dest });
+      for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
     else if (m.t === 'ab') {   // AEGIS Response Ops relay: a beacon hold heartbeat (h) or stabilization (s); cosmetic only, no rewards server-side
       if (rate('ab:' + room.key + ':' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
       const s = JSON.stringify({ t: 'ab', pid: id, name: c.name, k: m.k, h: m.h ? 1 : 0, s: m.s ? 1 : 0 }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }

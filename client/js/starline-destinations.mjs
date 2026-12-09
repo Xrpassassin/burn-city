@@ -31,13 +31,30 @@
 //   3. No other Starline file needs an edit unless entry is a brand-new scene key
 //      (then teach planOf in starline-travel-core.mjs).
 //
-// Wallet City arrival uses window.__city.jumpWalletDistrict (PR #856) with this spawn's
-// x/z plus inner/outer. starline-travel.mjs reapplies the carried movement mode after
+// Wallet City stop is OFF for now (Derrik, Dec 9 2026: "We don't need to add Wallet City
+// to the Starline pods (yet)"). WALLET_CITY below is kept whole. Re-enable it with
+// ?starlinewallet=1 (one session) or by setting STARLINE_WALLET_DEFAULT = true (everyone).
+// When on, arrival uses window.__city.jumpWalletDistrict (PR #856) with this spawn's
+// x/z plus inner/outer, and starline-travel.mjs reapplies the carried movement mode after
 // that jump. Do not edit wallet-city files for this.
 import { STATION } from './universe-transit-core.mjs';
 import { SPAWN as SPACE_SPAWN } from './space-roam-core.mjs';
 import { PAD as MEME_PAD } from '../memes-planet/surface-core.mjs';
 import { MOUTH } from '../undercroft/dawnmere-gen.mjs';
+
+const STARLINE_WALLET_DEFAULT = false;
+function walletFlag() {
+  try {
+    const v = new URLSearchParams(globalThis.location?.search || '').get('starlinewallet');
+    return v == null ? STARLINE_WALLET_DEFAULT : v === '1';
+  } catch { return STARLINE_WALLET_DEFAULT; }
+}
+export const STARLINE_WALLET = walletFlag();
+
+export const WALLET_CITY = Object.freeze({
+  id: 'wallet-city', name: 'Wallet City', planet: 'earth', place: 'Ember Prime', entry: 'wallet-city', gate: 'WC',
+  spawn: Object.freeze({ x: STATION.x + 8, y: 0, z: STATION.z + 10, inner: 0, outer: 18 }),
+});
 
 export const DESTINATIONS = Object.freeze([
   Object.freeze({
@@ -82,10 +99,7 @@ export const DESTINATIONS = Object.freeze([
     href: 'memes-planet/?arrival=starline',
     spawn: Object.freeze({ x: MEME_PAD.x, y: 0, z: MEME_PAD.z }),
   }),
-  Object.freeze({
-    id: 'wallet-city', name: 'Wallet City', planet: 'earth', place: 'Ember Prime', entry: 'wallet-city', gate: 'WC',
-    spawn: Object.freeze({ x: STATION.x + 8, y: 0, z: STATION.z + 10, inner: 0, outer: 18 }),
-  }),
+  ...(STARLINE_WALLET ? [WALLET_CITY] : []),
   Object.freeze({
     id: 'ithren', name: 'Ithren', planet: 'earth', place: 'Dawnmere Vale', entry: 'undercroft', gate: 'IT',
     href: 'undercroft/?from=crossroads&entry=vale',

@@ -1,6 +1,7 @@
 // Procedural Starline concourse. Four draws, no lights: the city sun lights the metal
 // and the trim is emissive, so low-tier phones (iPhone 13) do not pay for extra lamps.
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { STARLINE_WALLET } from './starline-destinations.mjs';
 
 function moved(THREE, geo, x, y, z) {
   geo.translate(x, y, z);
@@ -42,7 +43,7 @@ function signTexture(THREE) {
     g.fillText('ORBITAL CONCOURSE', canvas.width / 2, 300);
     g.fillStyle = '#9fd7e6';
     g.font = '28px system-ui, sans-serif';
-    g.fillText('BURN  ·  MEME  ·  WALLET  ·  ITHREN  ·  SPACE', canvas.width / 2, 380);
+    g.fillText(STARLINE_WALLET ? 'BURN  ·  MEME  ·  WALLET  ·  ITHREN  ·  SPACE' : 'BURN  ·  MEME  ·  ITHREN  ·  SPACE', canvas.width / 2, 380);
   });
 }
 

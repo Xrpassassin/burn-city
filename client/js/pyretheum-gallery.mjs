@@ -13,7 +13,7 @@ export const roomAt = ({x,y,z}) => {
 };
 export const collectionHref = g => 'https://xrp.cafe/collection/'+g.slug;
 export const editionHref = id => /^[0-9A-F]{64}$/.test(id) ? 'https://xrp.cafe/nft/'+id : null;
-export function artworkHref(file) { return /^(protocol|firekeepers|racc)-[1-4]\.webp$/.test(file) ? new URL(file,ART).href : null; }
+export function artworkHref(file) { return /^(protocol|firekeepers|racc)-[1-8]\.webp$/.test(file) ? new URL(file,ART).href : null; }
 export function createExhibitTextures() {
   const loader = new THREE.TextureLoader(), frames = new Map();
   let room = null, ticket = 0;

@@ -668,13 +668,16 @@ function publicGalleries() {
     plaque(g.short,'XRP.CAFE · FEATURED WORKS',s*27.79,y+3.30,4,-s*Math.PI/2,4.2,g.accent);
     station('gallery-catalog:'+key,'Browse '+g.title,s*26.98,y,4,2,[1.1,2.8,3.2]);
     EXHIBIT[key].forEach((row,i)=>{
-      const x=s*(20.7+(i%2)*4.1), north=i<2, z=north?.07:7.93;
-      const sy=2.6*Math.min(1,row.height/row.width),sx=2.6*Math.min(1,row.width/row.height);
+      const x=s*(19.5+(i%4)*2.2), north=i<4, z=north?.07:7.93;
+      const sy=1.85*Math.min(1,row.height/row.width),sx=1.85*Math.min(1,row.width/row.height);
       box(x-sx/2-.11,x+sx/2+.11,y+1.95-sy/2-.11,y+1.95+sy/2+.11,z-.05,z+.05,M.gold,false);
       const mat=new THREE.MeshBasicMaterial({color:0x44352f,toneMapped:false});
       const art=new THREE.Mesh(plane,mat); art.name='pyretheum-gallery-'+row.file;
       art.position.set(x,y+1.95,z+(north?.06:-.06)); art.rotation.y=north?0:Math.PI; art.scale.set(sx,sy,1); scene.add(art);
-      station('gallery-art:'+row.id,'Inspect '+row.name,x,y,north?.38:7.62,2.2,[sx,3.15,.46]);
+      const frame = station('gallery-art:'+row.id,'Inspect '+row.name,x,y,north?.38:7.62,2.2,[sx,sy,.12]);
+      frame.gallery = key;
+      const hit = hitProxies.at(-1);
+      hit.position.set(art.position.x,art.position.y,art.position.z);
       galleryTextures.add(key,mat,row);
     });
   }
@@ -683,12 +686,21 @@ function inspectGalleryItem(id) {
   const key=Object.keys(EXHIBIT).find(k=>EXHIBIT[k].some(x=>x.id===id));
   const row=EXHIBIT[key]?.find(x=>x.id===id), href=editionHref(id);
   if(!row||!href)return;
-  textPanel(row.name,GALLERIES[key].title+' · Artwork from the edition’s XRPL metadata. Featured on XRP.cafe.',
-    ()=>window.open(href,'_blank','noopener,noreferrer'),'VIEW ON XRP.CAFE');
+  textPanel(row.name,GALLERIES[key].title+' · Check availability or make an offer for this edition on XRP.cafe.');
+  const editionLink=label=>{
+    const a=document.createElement('a');a.href=href;a.target='_blank';a.rel='noopener noreferrer';
+    a.textContent=label;return a;
+  };
   const img=document.createElement('img'); img.src=artworkHref(row.file); img.alt=row.name;
-  Object.assign(img.style,{display:'block',width:'100%',height:'min(37dvh,295px)',objectFit:'contain',margin:'0 0 12px',background:'#101014'});
+  Object.assign(img.style,{display:'block',width:'100%',height:'min(37dvh,295px)',objectFit:'contain',background:'#101014'});
+  const preview=editionLink('');preview.setAttribute('aria-label','Open '+row.name+' on XRP.cafe');
+  Object.assign(preview.style,{display:'block',margin:'0 0 12px'});preview.appendChild(img);
+  const link=editionLink('VIEW ON XRP.CAFE');
+  link.style.cssText=btn('').style.cssText;
+  Object.assign(link.style,{display:'inline-flex',alignItems:'center',boxSizing:'border-box',textDecoration:'none',fontSize:'13px'});
   Object.assign(panel.style,{boxSizing:'border-box',maxHeight:'calc(100dvh - 26px)',overflowY:'auto'});
-  panel.insertBefore(img,panel.children[1]);
+  panel.insertBefore(preview,panel.children[1]);
+  panel.insertBefore(link,panel.lastElementChild);
 }
 function galleryCatalog(key) {
   const g=GALLERIES[key]; if(!g)return;
@@ -1323,7 +1335,15 @@ function bindInput() {
   onUp = e => {
     if (!down) return; const moved = Math.max(down.moved, Math.hypot(e.clientX - down.x, e.clientY - down.y)); down = null; if (moved > 8 || panel) return;
     _ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); _ray.setFromCamera(_ndc, camera);
-    const hit = _ray.intersectObjects(hitProxies, false)[0]; if (hit && hit.distance < 9) interact(hit.object.userData.station.id);
+    const hit = _ray.intersectObjects(hitProxies, false)[0]; if (!hit || hit.distance >= 9) return;
+    const st=hit.object.userData.station;
+    // An intentional click on a frame opens its edition. E/USE retains the inspection panel.
+    if(st.gallery){
+      if(roomAt(P.pos)!==st.gallery)return;
+      const href=editionHref(st.id.slice(12)); if(href)window.open(href,'_blank','noopener,noreferrer');
+      return;
+    }
+    interact(st.id);
   };
   addEventListener('keydown', onKey); cv.addEventListener('pointerdown', onDown); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp);
 }
@@ -1344,7 +1364,7 @@ window.__closeBurnTowerInterior = close;
 window.__towerFrame = towerFrame;
 window.__towerInteract = () => { if (!active) return; if (panel) { panel.remove(); panel = null; return; } if (nearSt) interact(nearSt.id); else toast('Walk up to a sign, a lift or the exit.'); };
 if (Q.has('towertest')) window.__towerTest = {
-  interact, travelTo, P, gallery:()=>galleryTextures?.stats(), get camera() { return camera; }, get panel() { return panel; },
+  interact, travelTo, P, look: (yaw,pitch) => Object.assign(CITY.input.yp,{yaw,pitch}), gallery:()=>galleryTextures?.stats(), get camera() { return camera; }, get panel() { return panel; },
   get near() { return nearSt; }, get scene() { return scene; }, blocked, groundAt, get stations() { return stations; },
   body: () => body, close, emberBar: EmberBar._test, get venue() { return venue; }, get hitProxies() { return hitProxies; },
   // Quick browser-console diagnostic for directory/lift destination smoke tests.

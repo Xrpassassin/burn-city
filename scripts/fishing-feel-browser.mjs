@@ -38,7 +38,12 @@ try {
       const same=await reel.elementHandle();
       if (touch) await reel.tap(); else { assert.equal(await page.evaluate(()=>document.activeElement.id),'fReel'); await page.keyboard.press('Enter'); }
       assert.ok(await same.evaluate(n=>n.isConnected),'reel action does not replace the button or steal focus');
-      await page.locator('#fCancel').click();
+      // A common fish needs one good tap (hits = 1 + rarity), so that tap may already have landed it; cancel only a fight still on.
+      await page.waitForTimeout(300);
+      if (await page.evaluate(()=>!!document.querySelector('#fUI #fReel') && getComputedStyle(document.querySelector('#fUI')).display!=='none')) {
+        assert.ok(await page.locator('#fCancel').isVisible(),'stop control shown during the fight');
+        await page.locator('#fCancel').click();
+      }
       await reel.waitFor({state:'hidden'});
       assert.equal(errors.filter(e=>/fishing|NaN|fCue|fBite|funds/i.test(e)).length,0);
       console.log(city+' '+width+'x'+height+': cast, bite, stable reel control, cancel');

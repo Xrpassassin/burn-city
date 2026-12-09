@@ -98,7 +98,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const allies = inst(geo, lit, MAX_ALLIES), foes = inst(geo, lit, MAX_FOES);
   const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS);
   const flashes = inst(new THREE.IcosahedronGeometry(1, 1), glow, MAX_FLASH);
-  const tractor = createWreckTractor({THREE, root:group, layer});
+  // ?tractor=0 = no wreck tractor effect (cosmetic only: no loot, credit or wallet hooks)
+  const tractor = (()=>{try{return new URLSearchParams(location.search).get('tractor')!=='0';}catch{return true;}})() ? createWreckTractor({THREE, root:group, layer}) : { add(){ return false; }, frame(){}, reset(){}, stats: () => null };
   let tractorSystem;
   group.traverse(o => o.layers.set(layer));
   const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), COL = new THREE.Color();

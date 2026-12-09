@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { attachJobNpc, jobEvent, jobGreeting } from './npc-life-adapters.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bakeDeckCrewPose, moveDeckCrew } from './pirate-deck-crew.mjs';
 import { createChickenArena } from './chicken-arena.mjs';
 import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat } from './pirate-party-barge-layout.mjs';
 
@@ -14,8 +15,6 @@ const material = (color, emissive = 0) => new THREE.MeshStandardMaterial({
 const wood = material(0x38251c), oak = material(0x966339), gold = material(0xdca156);
 const lamp = material(0xffb75c, 0xff8d27), iron = material(0x211a22);
 const partyLights = [material(0xff3e9c, 0xff1463), material(0x27cdfc, 0x07a1ed)];
-const coats = [material(0x572e30), material(0x283f48), material(0x3d392a)];
-const skin = material(0xb58b68);
 const geometry = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 function batches(group) {
@@ -170,23 +169,6 @@ function buildDeck(root, berth, shoreSign, Y) {
   return { bar: [barX - shoreSign * 1.1, barZ], dance: [-shoreSign * 3, boardZ + 3], barX, barZ };
 }
 
-function makePirate(coat, phase, x, y, z) {
-  const root = new THREE.Group();
-  root.position.set(x, y, z);
-  const pieces = batches(root);
-  pieces.add(coat, geometry(.6, .78, .38, 0, .93, 0));
-  for (const side of [-1, 1]) {
-    pieces.add(coat, new THREE.BoxGeometry(.22, .63, .22).rotateZ(-side * .18).translate(side * .4, .9, 0));
-    pieces.add(iron, geometry(.24, .52, .31, side * .18, .26, .025));
-  }
-  pieces.add(skin, new THREE.SphereGeometry(.22, 8, 6).translate(0, 1.46, 0));
-  pieces.add(iron, geometry(.65, .075, .49, 0, 1.62, 0));
-  pieces.add(iron, geometry(.4, .16, .32, 0, 1.72, 0));
-  pieces.add(gold, geometry(.43, .04, .34, 0, 1.67, 0));
-  pieces.build();
-  return { root, phase, y };
-}
-
 // Reuse a pre-added PointLight from `slots` (window.__city.lightSlots) when one is free; a brand-new light
 // would change the scene's light count and recompile every lit material in the city.
 export function partyLight(slots, color, intensity, distance, decay) {
@@ -270,14 +252,14 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   }
 
   const pirates = [];
-  const count = low ? 10 : 24;
+  const crewBatches = [], count = low ? 8 : 16;
   for (let i = 0; i < count; i++) {
     const a = i / count * Math.PI * 2, r = 7 + (i % 3) * 1.6;
-    const p = makePirate(coats[i % coats.length], i * 1.7, deck.dance[0] + Math.cos(a) * r, Y, deck.dance[1] + Math.sin(a) * r * .8);
-    p.yaw = Math.atan2(-Math.cos(a), -Math.sin(a) * .8);
-    root.add(p.root);
-    p.mind=attachJobNpc('party-pirate-'+i,'pirate',null,'party-ship');
-    pirates.push(p);
+    const anchor = new THREE.Object3D();
+    anchor.position.set(deck.dance[0] + Math.cos(a) * r, Y, deck.dance[1] + Math.sin(a) * r * .8);
+    anchor.scale.setScalar(.93 + (i % 5) * .0275);
+    pirates.push({ root: anchor, index: i, phase: i * 1.7, y: Y,
+      yaw: Math.atan2(-Math.cos(a), -Math.sin(a) * .8), mind: attachJobNpc('party-pirate-'+i,'pirate',null,'party-ship') });
   }
 
   const characters = [];
@@ -293,6 +275,13 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       ['blackbeard', 0, shipDeckY(helmZ / S, S), helmZ, 0]]) {
       const url = new URL(id + (low ? '-lo' : '') + '.gltf', assets);
       loader.loadAsync(url.href).then(gltf => {
+        // Reuse the already loaded low-poly rig; no extra requests or repeated skinning for extras.
+        // A failed model load leaves that group empty instead of showing block characters.
+        try {
+          const slots = pirates.filter(p => (p.index % 4 === 3 ? 'blackbeard' : 'pirate') === id);
+          const loaded = bakeDeckCrewPose(gltf, slots);
+          for (const batch of loaded) { batch.mesh.name = 'Deck crew · ' + id; batch.mesh.visible = false; root.add(batch.mesh); crewBatches.push(batch); }
+        } catch (error) { console.warn('party barge crew', id, error); }
         const model = gltf.scene;
         model.name = id === 'pirate' ? 'Ember Bar bartender' : 'Blackbeard';
         model.position.set(x, y, z);
@@ -365,6 +354,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     }
     chickenArena.updateCompanion(dt, active ? walker : null);
     chickenArena.update(dt, Math.hypot(camera.x - roost.x, camera.z - roost.z), active);
+    for (const {mesh} of crewBatches) mesh.visible = distance < (low ? 85 : 120);
     if (distance > 320) return;
     loadCharacters();
     for (const character of characters) {
@@ -372,10 +362,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
       if (character.id === 'pirate') character.model.position.y =
         character.y + (cheer > 0 ? Math.abs(Math.sin(cheer * Math.PI * 2)) * .32 : 0);
     }
-    for (const { root: pirate, phase, y, yaw, mind } of pirates) {
-      pirate.rotation.y = yaw + Math.sin(elapsed * (.6+(mind?.profile.sociability||.5)*.4) + phase) * .7;
-      pirate.position.y = y + Math.max(0, Math.sin(elapsed * (music ? 5+(mind?.profile.sociability||.5)*2+(mind?.places.get('party-ship')?.value||0) : 2) + phase)) * (music ? .17 : .045);
-    }
+    if (distance < (low ? 85 : 120)) moveDeckCrew(crewBatches, elapsed, music);
   }
   return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

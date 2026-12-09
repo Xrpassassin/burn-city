@@ -22,7 +22,7 @@ Contributions and withdrawals do not count as trading P&L.
 Long-only; no leverage, derivatives or cross-chain transfers. New orders are
 limited by cash, 10% of NAV, 1% of observed quote depth, and an eight-percent
 drawdown latch. These are simulation defaults, not advice or measured market
-behavior. Slippage and fees are modeled independently at fixed rates. A stop
+behavior. Costs come from each approved quote input, not a default rate. Slippage affects the fill price and is reported separately, never debited twice. A stop
 request continues on later quotes if the simulated exit could not fill.
 Chain and master stops block new risk, not exits; they never pretend to flatten
 a thin market. No automatic restart after a pause.
@@ -36,7 +36,7 @@ the same SQLite file across restarts. Serve no public routes to the file or CLI.
 
 | Lane | Events | Extra fields |
 | --- | --- | --- |
-| `quotes` | `quote` | `asset` (operator-assigned contract/issuer key, not ticker), `price`, `depth` in native quote currency |
+| `quotes` | `quote` | `asset` (operator-assigned contract/issuer key, not ticker), `price`, `depth` in native quote currency; to allow fills include `venue` and `costs:{network,venue_bps,asset_bps,slippage_bps}` |
 | `theses` | `thesis` | `action`, `thesis`, `invalidation`, `sources:[{url,seen}]`; buy requires `asset` and `stop`, sell requires `asset` |
 | `operator` | `seed`, `redeem`, `pause` | `account`, `amount` (seed cash or redeem share units); `chain:"*"` only for master pause |
 
@@ -58,3 +58,20 @@ are labeled; lack of a fresh price blocks new exposure and share changes.
 A replay cannot prove forward returns, and paper fills neither model ordering
 priority nor guarantee execution. Nothing here establishes custody, compliance,
 or the safety of accepting real player funds.
+
+
+### Cost inputs (paper only)
+
+Network is an estimated native-currency total; the trusted feed obtains it
+for the intended route. XRPL transaction cost is separate from any issuer
+transfer charge. Solana base and priority fees, Sui net gas, Ethereum gas,
+and both Base execution and L1 security fees must be included as applicable.
+Account setup costs should be added to the fixed estimate when applicable;
+refundable balances are restricted capital, not a fee. The adapter should
+normalize venue, asset, and impact costs without double-counting any amount
+already included in its quoted price. Fee fields must be explicit, even
+when zero. An unpriced quote can update the mark but cannot fill an order.
+The demo uses synthetic estimates, not published or live fee schedules.
+Bridge costs and failed on-chain submission fees are not simulated here; the
+desk neither bridges nor broadcasts. An issuer or contract identifies a token,
+not an execution route.

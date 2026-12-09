@@ -28,8 +28,10 @@ class Desk(unittest.TestCase):
     def seed(self, seconds=0, chain="solana", amount="100"):
         return self.send("seed", seconds, chain, account="pilot", amount=amount)
 
-    def quote(self, seconds, price="1", depth="10000", chain="solana"):
-        return self.send("quote", seconds, chain, asset="mock:asset", price=price, depth=depth)
+    def quote(self, seconds, price="1", depth="10000", chain="solana", network="0.001"):
+        return self.send("quote", seconds, chain, asset="mock:asset", price=price, depth=depth,
+                         venue="synthetic", costs=dict(network=network, venue_bps="30",
+                                                       asset_bps="0", slippage_bps="50"))
 
     def idea(self, seconds, action="buy", chain="solana", seen=0):
         return self.send("thesis", seconds, chain, asset="mock:asset", action=action, stop="0.9",
@@ -46,6 +48,23 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.idea(2,chain="ethereum")["status"],"paper_fill")
         self.assertEqual(self.state("base")["cash"],"100")
         self.assertEqual(self.state("base")["positions"],{})
+
+    def test_costs_fail_closed_and_are_distinct_across_evm_chains(self):
+        for chain, cost in (("ethereum","0.1"), ("base","0.001")):
+            self.seed(chain=chain)
+            self.quote(1,chain=chain,network=cost)
+        eth = self.idea(2,chain="ethereum")
+        base = self.idea(2,chain="base")
+        self.assertEqual(eth["costs"]["network"],"0.1")
+        self.assertEqual(base["costs"]["network"],"0.001")
+        self.assertLess(Decimal(eth["units"]),Decimal(base["units"]))
+        self.assertEqual(Decimal(eth["fee"]),Decimal(eth["costs"]["venue"]) + Decimal("0.1"))
+        self.seed()
+        self.send("quote",1,asset="mock:asset",price="1",depth="10000")
+        self.assertIn("cost", self.idea(2)["reason"])
+        self.assertEqual(self.state()["cash"],"100")
+        self.quote(3,network="20")
+        self.assertEqual(self.idea(4)["status"],"rejected")
 
     def test_fees_slippage_and_stop_retry(self):
         self.seed()

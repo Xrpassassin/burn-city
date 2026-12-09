@@ -11,17 +11,17 @@ from urllib.parse import urlsplit
 
 getcontext().prec = 40
 CHAINS = dict(xrpl="XRP", solana="SOL", sui="SUI", ethereum="ETH", base="ETH")
-FEE, SLIP = D(".003"), D(".005")           # Deliberately nonzero simulation assumptions.
+BPS = D(10_000)
 BET, DEPTH, DRAWDOWN = D(".10"), D(".01"), D(".08")
 QUOTE_AGE, MIN_DEPTH = 120, D("10")       # Depth in the book's native paper currency.
 ATOM = D("0.000000000001")
 
 
-def number(value):
+def number(value, *, zero_ok=False):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,12})?", value):
         raise ValueError("use a positive decimal string, max 12 fractional digits")
     result = D(value)
-    if result <= 0:
+    if result <= 0 and not zero_ok:
         raise ValueError("amount must be positive")
     return result
 
@@ -54,10 +54,28 @@ def current(q, at):
     return q is not None and 0 <= at - q["at"] <= QUOTE_AGE
 
 
+def quoted_costs(quote):
+    costs = quote.get("costs")
+    if costs is None:
+        return None
+    if not isinstance(costs, dict) or set(costs) != {"network", "venue_bps", "asset_bps", "slippage_bps"}:
+        raise ValueError("complete fee breakdown required")
+    result = {k: number(v, zero_ok=True) for k, v in costs.items()}
+    if sum(result[k] for k in ("venue_bps", "asset_bps", "slippage_bps")) >= BPS:
+        raise ValueError("quoted variable costs must be below 100% combined")
+    return {k: str(v) for k,v in result.items()}
+
+
 def fill(b, asset, side, at, stop=None):
     q = b["quotes"].get(asset)
     if not current(q, at) or D(q["depth"]) < MIN_DEPTH:
         return {"status": "rejected", "reason": "missing, stale, or thin quote"}
+    if not q.get("costs"):
+        return dict(status="rejected", reason="no verified-cost input for this paper quote")
+    costs = {k:D(v) for k,v in q["costs"].items()}
+    rate = (costs["venue_bps"] + costs["asset_bps"]) / BPS
+    slip = costs["slippage_bps"] / BPS
+    network = costs["network"]
     price, depth = D(q["price"]), D(q["depth"])
     pos = b["positions"].get(asset)
     cash = D(b["cash"])
@@ -66,28 +84,39 @@ def fill(b, asset, side, at, stop=None):
             return {"status": "rejected", "reason": "existing position or invalid stop"}
         if any(not current(b["quotes"][a], at) for a in b["positions"]):
             return {"status": "rejected", "reason": "stale portfolio value"}
-        execution = price * (1 + SLIP)
+        execution = price * (1 + slip)
         budget = min(totals(b)[0] * BET, cash, depth * DEPTH)
-        units = (budget / (execution * (1 + FEE))).quantize(ATOM, rounding=ROUND_DOWN)
+        units = (max(D(0), budget - network) / (execution * (1 + rate))).quantize(ATOM, rounding=ROUND_DOWN)
         if not units:
             return {"status": "rejected", "reason": "no buying power"}
-        gross, fee = units * execution, units * execution * FEE
+        gross = units * execution
+        fee = network + gross * rate
         b["cash"] = str(cash - gross - fee)
         b["positions"][asset] = dict(units=str(units), cost=str(gross + fee), stop=str(stop))
     else:
         if not pos:
             return {"status": "rejected", "reason": "no position"}
-        units, execution = D(pos["units"]), price * (1 - SLIP)
-        gross, fee = units * execution, units * execution * FEE
+        units, execution = D(pos["units"]), price * (1 - slip)
+        gross = units * execution
+        fee = network + gross * rate
         if gross > depth * DEPTH:
             return {"status": "rejected", "reason": "exit exceeds paper liquidity cap"}
+        if gross < fee:
+            return dict(status="rejected", reason="estimated fees exceed exit proceeds")
         proceeds = gross - fee
         b["cash"] = str(cash + proceeds)
         b["realized"] = str(D(b["realized"]) + proceeds - D(pos["cost"]))
         del b["positions"][asset]
     b["fees"] = str(D(b["fees"]) + fee)
+    breakdown = dict(network=network, venue=gross*costs["venue_bps"]/BPS,
+                     asset=gross*costs["asset_bps"]/BPS,
+                     slippage=abs(execution-price)*units)
+    accrued = b.setdefault("trade_costs", {})
+    for k,v in breakdown.items():
+        accrued[k] = str(D(accrued.get(k,"0")) + v)
     return dict(status="paper_fill", side=side, asset=asset, units=str(units),
-                price=str(execution), fee=str(fee))
+                price=str(execution), fee=str(fee), venue=q["venue"],
+                costs={k:str(v) for k,v in breakdown.items()})
 
 
 def cited(e, at):
@@ -157,7 +186,9 @@ def change(b, e, at, master):
         asset, p, depth = key(e["asset"]), number(e["price"]), number(e["depth"])
         if asset not in b["quotes"] and len(b["quotes"]) >= 50:
             raise ValueError("max 50 marked assets per book")
-        b["quotes"][asset] = dict(price=str(p), depth=str(depth), at=at)
+        costs = quoted_costs(e)
+        venue = key(e["venue"]) if costs is not None else None
+        b["quotes"][asset] = dict(price=str(p), depth=str(depth), at=at, costs=costs, venue=venue)
         mark_risk(b, at)
         pos = b["positions"].get(asset)
         if pos and (pos.get("stop_pending") or p <= D(pos["stop"])):
@@ -252,7 +283,7 @@ def report(db, since=0, until=None):
                           marks_fresh=marks_fresh, shares=str(shares), book_asof=b["asof"],
                           unit_nav=str(nav / shares) if shares else None,
                           pnl_since_start=str(nav - D(b["deposits"]) + D(b["withdrawals"])),
-                          realized=b["realized"], fees=b["fees"], paused=b["paused"] or master,
+                          realized=b["realized"], fees=b["fees"], trade_costs=b.get("trade_costs", {}), paused=b["paused"] or master,
                           positions=len(b["positions"]), decisions=dict(counts))
     return {"paper_only": True, "master_stop": master, "books": out}
 

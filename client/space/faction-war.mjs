@@ -74,12 +74,14 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
   function marks(f) {
     return leaders(serverSec()).map(p => { const L = WR.LEADERS.find(x => x.id === p.id); return { id: 'war:' + L.id, name: `★ ${L.call} (${WR.POWERS[L.power].short})`, p, c: WR.POWERS[L.power].css }; });
   }
-  function prompt(f) {
-    const F = myFaction(); if (!view?.on) return null;
+  function prompts(f) {
+    const F = myFaction(), offered = []; if (!view?.on) return offered;
     if (F && !view.me?.wing) for (const p of leaders(serverSec())) { const L = WR.LEADERS.find(x => x.id === p.id); if (L.power !== F) continue; const d = Math.hypot(f.x - p.x, f.y - p.y, f.z - p.z);
-      if (d < 1200) return { id: 'war-wing:' + L.id, action: 'gof-war-wing', leader: L.id, label: `Fly with ${L.call}'s wing`, sub: formatRange(d) }; }
-    return ground(f, F);
+      if (d < 1200) offered.push({ id: 'war-wing:' + L.id, action: 'gof-war-wing', leader: L.id, label: `Fly with ${L.call}'s wing`, sub: formatRange(d) }); }
+    const surface = ground(f, F); if (surface) offered.push(surface);
+    return offered;
   }
+  const prompt = f => prompts(f)[0] || null;
   // ---- Ground Conquest entry (client/conquest/): inside a contested, non-home sector, drop to the surface and fight for it.
   // Members fight a war battle for their faction (server token, moves the sector); others get a practice battle (renown only).
   function ground(f, F) {
@@ -249,6 +251,6 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     if (kind === 'leader') { const L = WR.LEADERS.find(x => x.id === id); if (!L || !view) return null; const focus = Object.fromEntries(view.leaders.map(l => [WR.LEADERS.find(y => y.id === l.id)?.power, l.sector])); return WR.leaderAt({ focus }, L, serverSec()); }
     return null;
   }
-  return { frame, hide, marks, prompt, act, draw, statLines, where, hideStationNames, refresh: () => poll(true), get view() { return view; },
+  return { frame, hide, marks, prompt, prompts, act, draw, statLines, where, hideStationNames, refresh: () => poll(true), get view() { return view; },
     stats: () => ({ on: !!view?.on, faction: myFaction(), rank: view?.me?.rank?.name || null, sector: lastSector, hot: view?.sectors.filter(s => s.hot).map(s => s.id) || [], shots, hits, downs, wing: view?.me?.wing || null }) };
 }

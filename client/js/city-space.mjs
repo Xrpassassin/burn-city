@@ -20,7 +20,7 @@ import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { planetSkyPolicy, planetLaunchRoute } from './planet-sky-policy.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
-  nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
+  nearbySpacePrompts, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
 import { SHIP_MODELS_ON, HULL_MODEL, loadShipModels, noseQuat } from '../space/space-ship-models.mjs';
 import { FLEET_PADS, issBerth, stationPort, holdPoint, PORTS as FLEET_PORTS } from './space-fleet-core.mjs';
 import { loadLandingBodies, departureFrom } from './universe-flight.mjs';
@@ -177,6 +177,13 @@ function css() {
 function init() {
   const c = window.__city, BC = window.__BC, S = c.S, C = c.C;
   const hud = css(), $ = id => document.getElementById(id);
+  // Register before flight steering so the arrows navigate the chooser only while it is open.
+  addEventListener('keydown', e => {
+    // Space intentionally pauses city simulation, so __cityPaused is not an input blocker here.
+    if (!fs || window.__burnTowerOpen || window.__estatesIslandLive?.active || e.defaultPrevented || document.querySelector('dialog[open]') ||
+        document.body.classList.contains('gm-open') || !roam?.actionKey(e)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
   const pilot = installPilot(hud);
   spStage = () => fs?.stage || null;
   if (Q.get('spacetest') === '1' || Q.get('debug') === '1' || Q.get('stationtest') === '1') SP.pilot = { read: () => pilot.read(), state: () => pilot.state(), clear: () => pilot.clear() };
@@ -636,10 +643,16 @@ function init() {
   }
   function spaceAction(p) {
     if (!fs || !p) return;
+    // A displayed action is only a suggestion until revalidated at the current position.
+    const fresh = wantedPrompts().find(x=>x.id===p.id&&x.action===p.action);
+    if (!fresh) return;
+    p = fresh;
+    if (p.action === 'enter-iss') { enterIss(); return; }
+    if (p.action === 'enter-station') { enterStation(); return; }
     if (p.action === 'climb') { if (fs.stage === 'pilot') fs.autoClimb = true; return; }
     if (p.action === 'scan') { window.__bcNotify?.({ text: p.info || p.label, key: 'space-scan:' + p.id, kind: 'hint' }); return; }
     if (p.action === 'return') {
-      if(window.__planetCity&&fs.stage==='space'&&nearestPrompt(fs.space,Date.now()/1000,bodies)?.action==='return'){
+      if(window.__planetCity&&fs.stage==='space'){
         void window.__universeLand?.('xrpl',{arriveOnFoot:true});return;
       }
       startReturn();return;
@@ -661,36 +674,46 @@ function init() {
     if (fs.stage !== 'space') return;
     if (p.action?.startsWith('gof-')) { gof?.act(p, fs.space); return; }
     if (gof?.away) return;
-    const now = nearestPrompt(fs.space, Date.now() / 1000, bodies);
-    if (!now || now.id !== p.id) return;   // flew out of range since the prompt showed
     if (frontier?.docked || frontier?.drilling) return;
     if (p.action === 'dock' && fleet) requestDock('iss');
     else if (p.action === 'dock-station' && stationEnabled && fleet) requestDock('bst');
     else if (p.action === 'dock') { frontier?.exit(); fs.stage = 'dock'; fs.f = beginFlight(); pilot.show(false); loadIss('near'); }
     else if (p.action === 'dock-station' && stationEnabled) { frontier?.exit(); fs.stage = 'bst-approach'; fs.t = 0; fs.bstV0 = null; fs.bstFrom = { ...fs.space }; fs.bstTo = stationDockPoint(fs.space); pilot.show(false); }
-    else if (now.action === 'land-city') {
-      const body = bodies.find(b=>b.id===now.id);
+    else if (p.action === 'land-city') {
+      const body = bodies.find(b=>b.id===p.id);
       if (!body?.city || !window.__universeLand) return;
       frontier?.exit(); fs.stage='space-land'; fs.t=0; fs.landFrom={...fs.space}; fs.landBody=body; pilot.show(false);
     }
     else if (p.action === 'land' && planetEnabled) { frontier?.exit(); fs.stage = 'space-land'; fs.t = 0; fs.landFrom = { ...fs.space }; pilot.show(false); }
   }
-  function wantedPrompt() {
-    if (!fs || !roam) return null;
+  function wantedPrompts() {
+    if (!fs || !roam || insideStation() || insideIss()) return [];
     if (fs.stage === 'pilot' && roamEnabled && !fs.autoClimb && !fs.entering)
-      return { id: 'climb', action: 'climb', label: 'Fly to space ↑' };
+      return [{ id: 'climb', action: 'climb', label: 'Fly to space ↑' }];
     if (fs.stage === 'space') {
-      if (frontier?.docked || frontier?.drilling) return null;
-      const g = gof?.prompt(fs.space); if (g && !g.weak) return g;   // weak = a passing convoy at home: dock/land prompts win
-      if (gof?.away || gof?.busy) return g || null;
-      const p = nearestPrompt(fs.space, Date.now() / 1000, bodies);
-      if (p?.action === 'dock' && fleet) loadIss('near');   // warm the near ISS before the docking glide starts
-      return p && !(p.action === 'land' && !planetEnabled) ? { ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) } : g || null;
+      if (frontier?.docked || frontier?.drilling || gof?.busy) return [];
+      const offered = gof?.prompts(fs.space) || [];
+      if (gof?.away || gof?.races?.raid) return offered;
+      const physical = nearbySpacePrompts(fs.space, Date.now() / 1000, bodies)
+        .filter(p => (p.action !== 'land' || planetEnabled) && (p.action !== 'dock-station' || stationEnabled))
+        .map(p => ({ ...p, sub: p.action === 'scan' ? '' : formatRange(p.distance) }));
+      if (fleet && physical.some(p=>p.action==='dock')) loadIss('near');
+      return [...offered.filter(p=>!p.weak), ...physical, ...offered.filter(p=>p.weak)];
     }
-    if ((fs.stage === 'hold' || fs.stage === 'dock-req') && roam.active) return { id: 'leave-queue', action: 'leave-queue', label: 'Leave the queue · fly free' };
-    if ((fs.stage === 'docked' || fs.stage === 'bst-docked') && roam.active) return { id: 'undock', action: 'undock', label: 'Undock · fly free' };
-    return null;
+    if ((fs.stage === 'hold' || fs.stage === 'dock-req') && roam.active)
+      return [{ id: 'leave-queue', action: 'leave-queue', label: 'Leave the queue · fly free' }];
+    if ((fs.stage === 'docked' || fs.stage === 'bst-docked') && roam.active) {
+      const list = [];
+      if (fs.t > 1.2) {
+        if (fs.stage==='bst-docked' && stationEnabled) list.push({ id:'enter-burn-station', action:'enter-station', label:'Enter Burn Station' });
+        else if (fs.stage==='docked' && issInteriorEnabled) list.push({ id:'enter-iss', action:'enter-iss', label:'Enter ISS' });
+      }
+      list.push({ id:'undock', action:'undock', label:'Undock · fly free' });
+      return list;
+    }
+    return [];
   }
+  const wantedPrompt = () => wantedPrompts()[0] || null;
 
   // ---- inside the ISS (docked only): a compact "Enter ISS" chip in the notify lane, the interior lazy-loads on first entry
   const issTest = Q.get('isstest') === '1' || Q.get('debug') === '1';
@@ -1024,7 +1047,7 @@ function init() {
       if (roam) {
         if (roam.active && !fs) { frontier?.exit(); frontierInFlight = false; frontierSeated = false; roam.exit(); }
         if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: (fs?.stage === 'docked' || ['bst-docked', 'bst-enter', 'bst-inside'].includes(fs?.stage)) && roam.active });
-        roam.setPrompt(insideStation() ? null : wantedPrompt());
+        roam.setPrompts(wantedPrompts());
         if (!insideIss() && !insideStation() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
         if (station && roam.active && !insideStation()) station.frame(dt, C.position);
       }
@@ -1104,7 +1127,7 @@ function init() {
   if (fleetTest) SP.fleet = {
     stats: () => ({ ...(fleet?.stats() || {}), myPad, hull: hullId, hullShown: syncHull(), parkedHullNear: hullNear, stage: fs ? fs.stage : 'parked', slot: fs?.slot ?? null, queue: fs?.queue || 0, error: SP.fleetError || null, programs: c.R?.info?.programs?.length || 0 }),
     launch: i => SP.launch({ destination: 'free-flight', pad: i }), dock: st => { if (fs?.stage !== 'space' || !fleet) return false; requestDock(st); return true; },
-    undock: () => { const p = wantedPrompt(); if (p?.action === 'undock' || p?.action === 'leave-queue') { spaceAction(p); return true; } return false; },
+    undock: () => { const p = wantedPrompts().find(p=>p.action==='undock'||p.action==='leave-queue'); if (p?.action === 'undock' || p?.action === 'leave-queue') { spaceAction(p); return true; } return false; },
     skip: () => skipTransition(), field: () => window.__fleetShip?.(), api: () => fleet, frontier: () => frontier, ship: () => ship, iss: () => ({ iss, views: issViews, warm: { ...issWarm } })
   };
   const orbitID = Q.get('orbitReturn');

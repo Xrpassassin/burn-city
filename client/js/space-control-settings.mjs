@@ -6,7 +6,8 @@ export const SPACE_ACTIONS=Object.freeze({
   left:a('Turn left',['KeyA','ArrowLeft'],['flight','dock']),
   right:a('Turn right',['KeyD','ArrowRight'],['flight','dock']),
   rollLeft:a('Roll left',['KeyQ'],['flight']),
-  rollRight:a('Roll right',['KeyE'],['flight']),
+  rollRight:a('Roll right',['KeyG'],['flight']),
+  interact:a('Nearby action: land, enter or dock',['KeyE'],['flight','dock']),
   boost:a('Boost',['ShiftLeft','ShiftRight'],['flight']),
   brake:a('Brake',['KeyX'],['flight']),
   throttleUp:a('Throttle up',['KeyC'],['flight']),     // Z / X / C = less / stop / more, held together with WASD; mouse wheel too

@@ -65,18 +65,16 @@ export function markerPoint(body, p, t = 0) {
   return c;
 }
 
-// The one prompt to offer at p: the closest landable/dockable body in range wins over a scan-only one.
-export function nearestPrompt(p, t = 0, bodies = BODIES) {
-  let act = null, scan = null;
+// Nearby physical actions first; scans are useful but should not outrank docking or landing.
+export function nearbySpacePrompts(p, t = 0, bodies = BODIES) {
+  const hits = [];
   for (const b of bodies) {
-    const d = surfaceDistance(b, p, t);
-    if (d > b.prompt) continue;
-    const hit = { id: b.id, action: b.action, label: b.label, distance: d, info: b.info || '' };
-    if (b.action === 'scan') { if (!scan || d < scan.distance) scan = hit; }
-    else if (!act || d < act.distance) act = hit;
+    const distance = surfaceDistance(b, p, t);
+    if (distance <= b.prompt) hits.push({ id:b.id, action:b.action, label:b.label, distance, info:b.info || '' });
   }
-  return act || scan;
+  return hits.sort((a,b) => Number(a.action === 'scan') - Number(b.action === 'scan') || a.distance - b.distance);
 }
+export function nearestPrompt(p,t,bodies) { return nearbySpacePrompts(p,t,bodies)[0] || null; }
 
 // Destinations for the HUD (nearest first): name, marker point and surface range.
 export function destinations(p, t = 0, bodies = BODIES) {

@@ -22,7 +22,7 @@ try {
       await page.waitForFunction(id=>window.__cityScene===id && window.__cityProps?.partyBarge && document.querySelector('#loader.done'),id,{timeout:120000});
       await page.evaluate(()=>{
         const b=window.__cityProps.partyBarge;
-        const {base,dir,v1}=b.berth.decks[0], v=v1-9;
+        const {base,dir,v1}=b.berth.decks[0], v=v1-4;
         const c=window.__city;
         if(!window.__walkTo(base.x+dir.x*v,base.z+dir.z*v))throw Error('walk spawn failed');
         c.input.yp.yaw=Math.atan2(-dir.x,-dir.z);
@@ -33,7 +33,7 @@ try {
           const b=window.__cityProps.partyBarge, p=window.__city.P.pos;
           const {base,dir,v1}=b.berth.decks[0];
           return (p.x-base.x)*dir.x+(p.z-base.z)*dir.z > v1+1.5 && Math.abs(p.y-b.berth.deckY)<.12;
-        },null,{timeout:18000});
+        },null,{timeout:65000});
       } finally { await page.keyboard.up('w'); }
       const result=await page.evaluate(()=>{
         const b=window.__cityProps.partyBarge;

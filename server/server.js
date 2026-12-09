@@ -192,7 +192,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (walletCity(req, res, url, json)) return;
     if (url.pathname === '/api/universe/routes' && req.method === 'GET') {
-      return json(res, 200, universe.routes);
+      const fullCityPreview = universe.pilot && process.env.BURN_UNIVERSE_FULL_CITY_PREVIEW==='1' ? universe.routes.railCities.filter(c=>c!=='xrpl') : [];
+      return json(res, 200, {...universe.routes, fullCityPreview});
     }
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
       if (!universe.pilot) return json(res, 404, {error:'pilot_disabled'});
@@ -698,10 +699,10 @@ wss.on('connection', (ws, req) => {
   const wip = req.headers['fly-client-ip'] || req.socket.remoteAddress;
   if (!okOrigin(req.headers.origin) || gate('wsc:' + wip, 30, 60e3) || (wsPerIp.get(wip) || 0) >= 12) { requestAudit.socketRejected(req); return ws.close(1008, 'rejected'); }
   wsPerIp.set(wip, (wsPerIp.get(wip) || 0) + 1); ws.on('close', () => { const n = (wsPerIp.get(wip) || 1) - 1; n > 0 ? wsPerIp.set(wip, n) : wsPerIp.delete(wip); });
-  if (new URL(req.url || '/', 'http://x').searchParams.get('mode') === 'estates') { const u = new URL(req.url, 'http://x'), acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;   // body choice (?pm=) + verified NFT look ride Estates presence (server/player-look.js)
+  const url = new URL(req.url || '/', 'http://x');
+  if (url.searchParams.get('mode') === 'estates') { const u = url, acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;
     return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
-  if ((req.url || '').includes('mode=city')) { const u = new URL(req.url, 'http://x'); return City.attach(ws, u, Pay.checkToken(u.searchParams.get('token')), req.headers['fly-client-ip'] || req.socket.remoteAddress); }   // city presence/chat (server/city.js)
-  const url = new URL(req.url, 'http://x');
+  if (url.searchParams.get('mode') === 'city') return City.attach(ws, url, Pay.checkToken(url.searchParams.get('token')), wip, universe.routes);
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);
   if (url.searchParams.get('mode') === 'space') { const acct = Pay.checkToken(url.searchParams.get('token'))?.acct || null; return SpaceMmo.attach(ws, url, { ident: { acct, guest: url.searchParams.get('guest'), ip: wip }, pvp: SpaceWarPvp, tagOf: async id => { const g = await spaceGofRuntime; return g ? g.tagOf(id) : ''; } }); }

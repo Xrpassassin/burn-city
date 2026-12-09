@@ -1,3 +1,4 @@
+import { returnToOrigin } from '../js/planet-entry-policy.mjs';
 // The Ruin of Vael Ithren: an original third-person action RPG slice beneath BURN City (entered from the Ember Crossroads).
 // Local-device save only (localStorage 'bcUndercroftRPG'); Eternal Grind's save is never touched. No real-money rewards.
 import * as THREE from 'three';
@@ -759,7 +760,7 @@ async function enterVale({ reveal = true, hour, spawn } = {}) {
   if (DEEP.ON && DW.VALE2 && G.mm && !G.deep) { try { const DR = await import('./ravine-deep.js'); G.deep = DR.createDeep({ G, scene, renderer, camera, cam, UI, R, Deeds, persist, gainXp, fill, hurtPlayer: (amt, src, kb, kind) => playerHit(amt, src, kb, kind), spawnDrop: (e, items, gold) => spawnDrop(e, items, gold), sfx: (n, at) => sfx(n, at), inCombat }); } catch (e) { console.warn('Thornback Deep', e); G.deep = null; } }
   requestAnimationFrame(() => fade.classList.remove('on'));
 }
-G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = '../?crossroads=' + (ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
+G.leave = () => { persist(); UI.banner('Climbing to the Ember Crossroads', ''); G.running = false; setTimeout(() => { teardown(); location.href = returnToOrigin(location.href, ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin'); }, 450); };
 G.setTier = t => { G.save.settings.tier = t; persist(); const u = new URL(location.href); u.searchParams.set('tier', t); if (G.realm === 'world') u.searchParams.set('world', '1'); teardown(); location.replace(u.toString()); };
 G.setSens = s => { G.sens = s; G.save.settings.sens = s; persist(); };
 G.setAdaptive = on => { G.save.settings.adaptive = on ? undefined : false; if (G.foeLearn) G.foeLearn.setOn(on); persist(); };

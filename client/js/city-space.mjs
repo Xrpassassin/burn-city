@@ -751,7 +751,8 @@ function init() {
     stationOpening = (async () => {
       if (!stationInside) {
         const m = await import('./burn-station-interior.mjs');
-        stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest, mmo: () => mmo, gof: gofEnabled });
+        stationInside = m.createStationInterior({ city: c, onExit: leaveStation, openFleet, test: stationTest, mmo: () => mmo, gof: gofEnabled,
+          parkedHull: () => SHIP_MODELS_ON ? (frontier?.market?.ship || hullId) : 'cb1' });
       }
       await stationInside.enter();
       if (fs?.stage === 'bst-enter') { fs.stage = 'bst-inside'; SP.stationEntries = (SP.stationEntries || 0) + 1; }

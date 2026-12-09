@@ -14,11 +14,12 @@ import { buildPlayerWalker, poseWalker, setWalkerBodyHidden } from './walker.js'
 import { getPlayerModel } from './player-model-choice.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { openNpcChat, closeNpcChat, pickNpcAt } from './npc-chat.mjs';
-import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPAWN, PLAYER_R, createNav, walkState, stepWalk, look, cameraFor, promptAt,
+import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPAWN, SHIP_BLOCK, PLAYER_R, createNav, walkState, stepWalk, look, cameraFor, promptAt,
   liftAt, rideTarget, doorOpenTarget, areaAt, npcAt, nearestIds, headingOf, expandRoute, nearestFit, STATION_POINTS, datapadArea, liftStand, LIFTS } from './burn-station-core.mjs';
 import { registerArea } from './datapad-core.mjs';
 import { getDatapad } from './datapad.mjs';
 import { createCityStick, rightYawLook, stationControlsMode } from './walk-controls.mjs';   // the City's stick, » run and look (Dec 9, 2026; ?stationcontrols=classic = old)
+import { createPrivateBerth } from './private-berth.mjs';
 
 const ASSETS = new URL('../assets/space/burn-station/', import.meta.url), SPACE = new URL('../assets/space/', import.meta.url);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -67,7 +68,7 @@ function skyTexture(low) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false }) {
+export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false, parkedHull = () => 'cb1' }) {
   // Galaxy on Fire terminals + KOTOR saga talk (client/space/gof-*.mjs, loaded on first entry; ?gof=0 / ?saga=0) and the datapad (?datapad=0)
   const SAGA = gof && new URLSearchParams(location.search).get('saga') !== '0';
   let G = null; const gofLoad = gof ? Promise.all([import('../space/gof-net.mjs'), import('../space/gof-ui.mjs'), import('../space/saga-core.mjs')]).then(([net, ui, saga]) => { G = { net, ui, saga }; return G; }).catch(e => { console.warn('gof ui', e); return null; }) : Promise.resolve(null);
@@ -81,7 +82,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   const layerAll = () => root.traverse(o => o.layers.set(STATION_LAYER));
   const FILL = { value: .26 };
   const filled = m => { m.customProgramCacheKey = () => 'bstkit'; m.onBeforeCompile = sh => { sh.uniforms.uFill = FILL; sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * uFill;'); }; return m; };
-  let nav = null, doors = [], leafMeshes = [], ship = null, error = null;
+  let nav = null, doors = [], leafMeshes = [], berth = null, error = null;
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.MeshBasicMaterial({ map: skyTexture(low), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }));
   sky.renderOrder = -20; sky.frustumCulled = false; root.add(sky);
 
@@ -145,16 +146,14 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     syncDoors(0);
     for (const cm of crew) if (cm.route) cm.path = expandRoute(nav, cm.level, cm.route);
     buildCrowd(); for (const n of crowd) if (n.route) n.path = expandRoute(nav, n.level, n.route);
-    // your ship on the hangar pad (the same CB1 model the City flies; scaled to fit the pad)
-    try {
-      const mgr = new THREE.LoadingManager(); if (low) mgr.setURLModifier(u => u.replace(/-tex\//, '-tex-512/'));
-      const sg = await new GLTFLoader(mgr).loadAsync(new URL('cb1-lod.gltf', SPACE).href);
-      ship = sg.scene; const b = new THREE.Box3().setFromObject(ship), len = Math.max(b.max.z - b.min.z, .01), k = 14.5 / len;
-      ship.scale.setScalar(k); const b2 = new THREE.Box3().setFromObject(ship);
-      ship.position.set(navJson.pad.x, nav.floorY(0) - b2.min.y + .35, navJson.pad.z); ship.name = 'bst_ship';
-      ship.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.metalness = Math.min(o.material.metalness, .25); o.material.roughness = Math.max(o.material.roughness, .45); filled(o.material); } });
-      root.add(ship);
-    } catch (e) { console.warn('burn station ship', e); }
+    berth=createPrivateBerth({parent:root,layer:STATION_LAYER,low,
+      pad:{x:navJson.pad.x,z:navJson.pad.z,y:nav.floorY(0),rx:SHIP_BLOCK.rx,rz:SHIP_BLOCK.rz},
+      loadDefault:async()=>{
+        const mgr=new THREE.LoadingManager();if(low)mgr.setURLModifier(u=>u.replace(/-tex\//,'-tex-512/'));
+        const {scene:asset}=await new GLTFLoader(mgr).loadAsync(new URL('cb1-lod.gltf',SPACE).href);
+        asset.traverse(o=>{if(o.isMesh&&o.material?.isMeshStandardMaterial){o.material.metalness=Math.min(o.material.metalness,.25);o.material.roughness=Math.max(o.material.roughness,.45);filled(o.material);}});
+        return asset;
+      }});
     layerAll(); enableLights(); await warm();
     // posed models arrive asynchronously: wait briefly for the player's and the crew's, then warm their programs too
     for (let i = 0; i < 80 && !(walker.userData.defaultAvatar?.ready && crew.every(m => m.w.userData.defaultAvatar?.ready)); i++) await new Promise(r => setTimeout(r, 100));
@@ -362,6 +361,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     for (const s of slots) s.l.layers.enable(STATION_LAYER);
     root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; headInit = false; clearInput();
     document.body.classList.add('bc-bst'); hud.classList.add('on'); active = true; window.__bstInside = true;
+    berthClock=0; void berth?.update(true,parkedHull());
     gofLoad.then(g => { if (g && active) g.net.op({ op: 'dock', station: 'burn-station' }); });
     window.__cityPaused = true;
     frame(1 / 60);
@@ -370,7 +370,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   }
   function exit() {
     if (!active) return;
-    active = false; window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
+    active = false; berth?.clear(); window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
     focusId = null; focusK = 0; pad?.setContext(null); try { mmo?.()?.idle?.(); } catch {}
     if (G) { G.ui.closeTerminal(); G.ui.closeDialogue(true); G.net.op({ op: 'undock' }); }
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.up.copy(saved.up); C.updateProjectionMatrix();
@@ -384,6 +384,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   // ---- per frame
   const camW = V(), lookW = V(), focusCam = V(), focusLook = V(); let focusK = 0;
+  let berthClock=0;
   let hemi = null, amb = null, t = 0, capT = 0, lastCap = '', layerT = 0, sheetOpen = false;
   const headS = V(), headT = V(); let headInit = false;   // damped head position: removes collision-slide jitter, no look lag
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
@@ -418,6 +419,10 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     const stX = cs ? cs.x : stick[0], stY = cs ? cs.forward : stick[1];
     const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stX, iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stY;
     st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || (cs ? cs.run : stickRaw > .92) }, dt);
+    if((berthClock-=dt)<=0){berthClock=.35;
+      const near=st.level===0&&Math.hypot(st.x-SHIP_BLOCK.x,st.z-SHIP_BLOCK.z)<55;
+      void berth?.update(near,near?parkedHull():null);
+    }
     // body: faces where it walks, idles facing the camera's way
     const want = headingOf(st.vx, st.vz, bodyYaw); let dy = want - bodyYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); bodyYaw += dy * (1 - Math.exp(-dt * 10));
     phase += dt * st.speed * 1.9;
@@ -467,7 +472,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     state: () => ({ active, level: st.level, deck: DECKS[st.level]?.name, area: nav ? areaAt(st.level, st.x, st.z) : '', x: +st.x.toFixed(2), z: +st.z.toFixed(2), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2),
       speed: +st.speed.toFixed(2), bumps: st.bumps, dist: +st.dist.toFixed(1), prompt: wanted(), riding: !!riding, rides, camDist: +camDist.toFixed(2), bodyHidden,
       crew: crew.map(m => ({ id: m.id, level: m.level, x: +m.x.toFixed(2), z: +m.z.toFixed(2), shown: m.shown, ready: !!m.w.userData.defaultAvatar?.ready })),
-      crowd: [...crowdMeshes.values()].reduce((a, m) => a + m.im.count, 0), crowdModels: crowdMeshes.size, ship: !!ship,
+      crowd: [...crowdMeshes.values()].reduce((a, m) => a + m.im.count, 0), crowdModels: crowdMeshes.size, ...(berth?.state()||{ship:false,shipHull:null}),
       doors: doors.map(d => ({ id: d.id, open: +d.frac.toFixed(2) })), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error || error }),
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
     tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,

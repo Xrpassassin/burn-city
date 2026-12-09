@@ -72,5 +72,7 @@ assert.match(gate, /vale: \{ url: 'undercroft\/\?from=crossroads&entry=vale'/); 
 assert.match(gate, /crossroads'\) === 'vale'[^\n]*enter\('fromVale'\)/, '?crossroads=vale lands in front of the gate');
 assert.ok(Math.hypot(SPOTS.fromVale.x - SPOTS.gate.x, SPOTS.fromVale.z - SPOTS.gate.z) < 15, 'fromVale is in front of the gate');
 const game = readFileSync(new URL('../undercroft/game.js', import.meta.url), 'utf8');
-assert.match(game, /'\.\.\/\?crossroads=' \+ \(ENTRY\.back === 'vale'/, 'leaving the RPG through the gate returns to ?crossroads=vale');
+assert.match(game, /returnToOrigin\(location\.href, ENTRY\.back === 'vale'/, 'leaving the RPG through the gate returns to ?crossroads=vale');
+{ const { returnToOrigin } = await import('./planet-entry-policy.mjs');
+  assert.equal(new URL(returnToOrigin('https://x.test/undercroft/?entry=vale', 'vale')).search, '?crossroads=vale', 'returnToOrigin keeps ?crossroads=vale'); }
 console.log('underground layout + quests ok');

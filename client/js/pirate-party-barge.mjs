@@ -246,6 +246,10 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     const p = toWorld(deck.barX, Y, deck.barZ + dz);
     colliders.push({ x: p.x, z: p.z, r: .75, h: Y + 1.2, nc: true });
   }
+  for (let i = 0; i < 4; i++) {
+    const p = toWorld(deck.barX - shoreSign * 2.4, Y, deck.barZ - 3.6 + i * 2.4);
+    colliders.push({ x: p.x, z: p.z, r: .55, h: Y + .94, nc: true });
+  }
   for (const f of [SHIP_MODEL.mainMastF, SHIP_MODEL.foreMastF]) {
     const p = toWorld(0, 0, f * S);
     colliders.push({ x: p.x, z: p.z, r: .16 * S, h: 11 * S, nc: true });
@@ -364,5 +368,6 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     }
     if (distance < (low ? 85 : 120)) moveDeckCrew(crewBatches, elapsed, music);
   }
-  return { root, site, berth, pirates, characters, interact, update, openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
+  return { root, site, berth, pirates, characters, interact, update,
+    roostArrival: { x: roost.x, z: roost.z, face: toWorld(ringX, Y, ringZ) }, openChickenRun:chickenArena.openRace, openExhibition:chickenArena.open, openTrainingYard:chickenArena.openYard, blocksBoat: (x, z) => partyBargeBlocksBoat(berth, x, z) };
 }

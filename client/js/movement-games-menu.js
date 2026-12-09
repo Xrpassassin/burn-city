@@ -80,8 +80,8 @@ panel.innerHTML = `
    <div class="bc-mg-list">
     <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
-    <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>Space RPG</strong><small>Board CB1 · fly to space to trade, mine and build a crew</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Travel to the Ember Crossroads stair · press E or tap Enter</small></span></button>

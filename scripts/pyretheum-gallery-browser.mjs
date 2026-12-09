@@ -33,7 +33,8 @@ try{
   assert.ok(ground.x*side>18&&ground.through&&ground.closedPrivate,JSON.stringify(ground));
   await page.evaluate(([side,y])=>{window.__towerTest.P.pos.set(side*20.7,y,1.72);},[side,level]);
   const prompt=page.locator('#prompt');
-  await page.waitForFunction(()=>document.querySelector('#prompt')?.textContent.includes('Inspect'));
+  const first={protocol:'BURN-589 #00110',firekeepers:'Drop King, Sovereign of Supply',racc:'RACC GUY2158'}[id];
+  await page.waitForFunction(name=>{const p=document.querySelector('#prompt');return p?.style.display!=='none' && window.__towerTest.near?.label==='Inspect '+name && p?.textContent.includes(name);},first);
   if(mobile)await press(prompt);else await page.keyboard.press('e');
   const art=page.locator('.burn-tower-panel img');
   await art.waitFor();

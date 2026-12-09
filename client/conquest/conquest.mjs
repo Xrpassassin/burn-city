@@ -18,6 +18,7 @@ import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
 import { loadConquestInfantry, conquestInfantryRoster, conquestInfantrySkin } from './infantry-model.mjs';
 import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
+import { mountConquestLandmarks } from './landmarks.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -35,6 +36,7 @@ const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.g
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
 const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
+const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' && Q.get('practice') === '0';
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
@@ -87,6 +89,9 @@ st.posts.forEach((p, i) => { const M = new THREE.Matrix4().makeTranslation(p.x, 
 const tmpC = new THREE.Color();
 function paintPosts() { st.posts.forEach((p, i) => { tmpC.set(SIDE_CSS[p.own]); ringIM.setColorAt(i, tmpC); flagIM.setColorAt(i, tmpC); }); ringIM.instanceColor.needsUpdate = flagIM.instanceColor.needsUpdate = true; }
 ringIM.setColorAt(0, tmpC); flagIM.setColorAt(0, tmpC); paintPosts();
+void mountConquestLandmarks(S, st.posts, gy).then(stats => {
+  if (TEST) canvas.dataset.conquestLandmarks = JSON.stringify(stats);
+});
 
 // soldiers: body (torso + head + arms holding the gun, 1 draw) and legs (2 instances each, 1 draw), colour per side
 const MAXU = 24;
@@ -105,8 +110,9 @@ if (!peacefulVisit) for (const id of conquestInfantryRoster(me, foe)) {
   }).catch(() => { /* use officer or primitive fallback if an asset is unavailable */ });
 }
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
-const gunIM = new Map(), GUN_FOR = u => K.GUNS[u.side === 'p' ? me : foe][u.cls];
+const gunIM = new Map(), GUN_FOR = u => u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
+if (gearLab) for (const c of K.CLASS_IDS) needGuns.add(K.sidearmFor(c).model);
 let gunsReady = false;
 const gunsLoad = peacefulVisit ? Promise.resolve() : Q.get('guns') === '0' ? Promise.resolve() : Promise.all([...needGuns].map(id => new GLTFLoader().loadAsync(`../assets/guns/${id}${lowTier ? '-lo' : ''}.glb`).then(g => {
   let mesh = null; g.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; }); if (!mesh) return;
@@ -148,8 +154,17 @@ function renderHud() {
   if (here) { cap.hidden = false; const pct = Math.round(Math.abs(here.prog) * 100), mine = here.own === 'p';
     cap.textContent = here.who === 'both' ? `Post ${here.id} · contested` : mine && here.prog >= 1 ? `Post ${here.id} · secured` : `${here.prog >= 0 ? 'Capturing' : 'Neutralising'} ${here.id} · ${pct}%`; }
   else cap.hidden = true;
-  const c = K.CLASSES[P.cls]; $('cqHp').style.width = Math.max(0, P.hp / c.hp * 100) + '%';
-  $('cqAmmo').textContent = P.reload > 0 ? 'Reloading…' : P.rocket ? 'ROCKET ready' : `${P.mag} / ${c.mag}`; $('cqCls').textContent = c.name;
+  const c = K.CLASSES[P.cls], w = K.weaponOf(P); $('cqHp').style.width = Math.max(0, P.hp / c.hp * 100) + '%';
+  $('cqAmmo').textContent = P.reload > 0 ? 'Reloading…' : P.rocket ? 'ROCKET ready' : `${P.mag} / ${w.mag}`; $('cqCls').textContent = P.gear?.active ? w.name : c.name;
+  if (gearLab && P.gear) {
+    $('cqSwap').textContent = P.gear.active ? '1' : '2';
+    $('cqSwap').setAttribute('aria-pressed', String(P.gear.active));
+    $('cqSwap').title = P.gear.active ? 'Switch to primary' : 'Switch to ' + K.sidearmFor(P.cls).name;
+    $('cqSwap').disabled = P.reload > 0 || P.rocket || P.focus;
+    $('cqThrow').textContent = '◈ ' + P.gear.charges;
+    $('cqThrow').title = K.throwableFor(P.cls);
+    $('cqThrow').disabled = !P.gear.charges || !!P.gear.pending;
+  }
   const cd = Math.max(0, P.abT - st.t), on = P.buffT > st.t; $('cqAbTxt').textContent = on ? `${c.ab.name} · on` : cd > 0 ? `${c.ab.name} ${Math.ceil(cd)}s` : `${touch ? '★' : 'Q'} ${c.ab.name}`;
   $('cqAb').classList.toggle('cd', cd > 0);
 }
@@ -170,7 +185,7 @@ function openSpawn(msg = '') {
   sp.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.post === spawnAt)));
   const wait = Math.max(0, respawnAt - performance.now()), dep = $('cqDeploy');
   dep.disabled = !spawnAt || st.tickets.p <= 0 || wait > 0; dep.textContent = !spawnAt ? 'No post to spawn at' : wait > 0 ? `Deploy in ${Math.ceil(wait / 1000)}…` : `Deploy as ${K.CLASSES[P.cls].name}`;
-  $('cqCoop').textContent = net.coopText();
+  $('cqCoop').textContent = gearLab ? 'Loadout Lab · solo practice · no rewards' : net.coopText();
 }
 let progScroll = 0, spawnAt = null, respawnAt = 0, carIx = Math.max(0, K.CLASS_IDS.indexOf(P.cls));
 // class carousel: one card per class, scroll-snapped (swipe), ‹ › buttons, ←/→ keys; locked cards show their renown price
@@ -211,7 +226,7 @@ async function loadMeta() {
   try { const r = await fetch(`/api/space/conquest/rooms?sector=${sector}`, { cache: 'no-store' }); const j = await r.json(); if (j?.ok) roomCounts = j.rooms; } catch {}
   if (!$('cqSpawn').hidden) { drawClasses(); drawSides(); }
 }
-$('cqDeploy').onclick = () => { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); };
+$('cqDeploy').onclick = () => { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } if (gearLab) K.equipSandbox(P); alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); };
 // practice battles get a server token at the first deploy (records renown; nothing else); offline = unrecorded practice
 async function askPractice() {
   if (warBattle || practiceAsked || Q.get('practice') === '0') return; practiceAsked = true;
@@ -231,6 +246,18 @@ function setZoom(next) {
   zoomBtn.setAttribute('aria-pressed', String(zoom));
 }
 zoomBtn.onclick = () => { if (alive && P.alive && !document.hidden) setZoom(!zoom); };
+const swapBtn = $('cqSwap'), throwBtn = $('cqThrow');
+swapBtn.hidden = throwBtn.hidden = !gearLab;
+if (gearLab) $('cqKeys').textContent += ' · X swap · G throw';
+const switchSlot = () => { if (gearLab && alive && K.swapSandbox(P)) renderHud(); };
+const throwGear = () => {
+  if (gearLab && alive && K.queueSandboxThrow(st, P, camYaw)) {
+    const p = P.gear.pending;
+    tracer(new THREE.Vector3(P.x, gy(P.x, P.z) + 1.2, P.z), new THREE.Vector3(p.x, gy(p.x, p.z) + .2, p.z), '#8fe5ff');
+    renderHud();
+  }
+};
+swapBtn.onclick = switchSlot; throwBtn.onclick = throwGear;
 stick.addEventListener('pointerdown', e => { e.preventDefault(); stickId = e.pointerId; stick.setPointerCapture?.(e.pointerId); moveStick(e); });
 stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
 function moveStick(e) { const r = stick.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1, l = Math.max(1, Math.hypot(x, y)); input.mx = x / l; input.my = y / l; knob.style.setProperty('--sx', input.mx * 34 + 'px'); knob.style.setProperty('--sy', input.my * 34 + 'px'); }
@@ -238,7 +265,7 @@ const fireBtn = $('cqFire');
 fireBtn.addEventListener('pointerdown', e => { e.preventDefault(); fireBtn.setPointerCapture?.(e.pointerId); fireHold.add(e.pointerId); fireBtn.classList.add('on'); });
 $('cqReload').addEventListener('pointerdown', e => { e.preventDefault(); K.reload(P); });
 $('cqAb').addEventListener('pointerdown', e => { e.preventDefault(); useAbility(); });
-function useAbility() { if (!alive) return; if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
+function useAbility() { if (!alive) return; if (P.gear?.active && ['rocket', 'focus'].includes(K.CLASSES[P.cls].ab.id)) { feed('Switch to your primary for this ability'); return; } if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
 canvas.addEventListener('pointerdown', e => {
   if (!alive) return;
   if (!touch && e.button === 0) { fireHold.add('mouse'); }
@@ -250,7 +277,7 @@ function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = inp
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
 function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } input.keys.add(e.code); if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
@@ -285,10 +312,11 @@ function playerStep(dt) {
   if (P.moving) { const n = Math.max(1, Math.hypot(fx, fz)), f = -fz / n, r = fx / n, step = sp * dt * l; [P.x, P.z] = K.pushOut(map, P.x + (Math.sin(camYaw) * f + Math.cos(camYaw) * r) * step, P.z + (-Math.cos(camYaw) * f + Math.sin(camYaw) * r) * step); }
   P.yaw = camYaw;
   // target under the crosshair (aim assist cone), else fire into the distance
+  const weapon = K.weaponOf(P);
   const fwd = { x: Math.sin(camYaw), z: -Math.cos(camYaw) }; let best = null, bd = 0, auto = null, error = Infinity;
   const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
   if (aimedAuto) C.updateMatrixWorld();
-  for (const v of st.units) { if (v.side === 'p' || !v.alive) continue; const dx = v.x - P.x, dz = v.z - P.z, d = Math.hypot(dx, dz); if (d > K.CLASSES[P.cls].range || d < .5) continue; const c = (dx * fwd.x + dz * fwd.z) / d; if (c <= AIM_CONE || !K.los(map, P, v)) continue;
+  for (const v of st.units) { if (v.side === 'p' || !v.alive) continue; const dx = v.x - P.x, dz = v.z - P.z, d = Math.hypot(dx, dz); if (d > weapon.range || d < .5) continue; const c = (dx * fwd.x + dz * fwd.z) / d; if (c <= AIM_CONE || !K.los(map, P, v)) continue;
     if (c > bd) { bd = c; best = v; }
     if (aimedAuto && traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } }
   $('cqCross').classList.toggle('on', aimedAuto ? !!auto : !!best);
@@ -299,7 +327,7 @@ function playerStep(dt) {
     muzzle.set(P.x + Math.cos(camYaw) * .25, gy(P.x, P.z) + 1.35, P.z + Math.sin(camYaw) * .25);
     const rocket = P.rocket;
     if (best) { const before = best.hp, d = net.guest ? net.hitRemote(best, P) : K.shoot(st, P, best, .15); if (rocket && net.guest) boom(best.x, best.z); aimEnd.set(best.x + (d > 0 ? 0 : (Math.random() - .5) * 1.4), gy(best.x, best.z) + 1.3, best.z); if (d > 0 && before > 0 && !best.alive) feed(`✖ ${best.name}`); }
-    else { P.cd = K.CLASSES[P.cls].rate; P.mag--; if (P.mag <= 0) P.reload = K.CLASSES[P.cls].reload; const far = rocket ? 34 : 70; aimEnd.set(P.x + fwd.x * far, gy(P.x, P.z) + 1.3 + Math.sin(camPitch) * 30, P.z + fwd.z * far);
+    else { P.cd = weapon.rate; P.mag--; if (P.mag <= 0) P.reload = weapon.reload; const far = rocket ? 34 : 70; aimEnd.set(P.x + fwd.x * far, gy(P.x, P.z) + 1.3 + Math.sin(camPitch) * 30, P.z + fwd.z * far);
       if (rocket) { P.rocket = false; const bx = P.x + fwd.x * far, bz = P.z + fwd.z * far; if (net.guest) { net.rocketRemote(bx, bz); boom(bx, bz); } else K.splash(st, P, bx, bz); } }
     tracer(muzzle, aimEnd, rocket ? '#ff7a3a' : '#ffe08a');
   }
@@ -433,6 +461,7 @@ function frame(now) {
   playerStep(dt);
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
   else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.CLASSES[P.cls].mag; } } else if (P.cd > 0) P.cd -= dt; }
+  if (gearLab) K.tickSandboxThrow(st, P);
   if (st.booms?.length) { for (const b of st.booms) if (!b.drawn) { b.drawn = true; boom(b.x, b.z); } }
   if (P.hp < lastHp && alive) hitFlash(); lastHp = P.hp;
   aiTracers();

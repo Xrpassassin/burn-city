@@ -4,7 +4,7 @@
 // GLB rules (scripts/space-races/bake.mjs makes them): one mesh / one primitive, nose −Z after any registry correction, centred, real length baked in,
 // KHR_mesh_quantization, WebP textures, no Draco/meshopt decoder (City CSP). Sources + licences: assets/space/races/SOURCES.md.
 import * as THREE from 'three';
-import { shipFill } from './space-ship-models.mjs';
+import { shipFill, raceNoseQuat } from './space-ship-models.mjs';
 
 export const RACE_DIR = new URL('../assets/space/races/', import.meta.url);
 const R = (race, role, name, file, lo, fallback, extra = {}) => Object.freeze({ race, role, name, file, lo, fallback, ...extra });
@@ -23,18 +23,18 @@ export const RACE_MODELS = Object.freeze({
   'frt-felipe': R(null, 'freighter', 'Covenant Ore Barge', 'frt-felipe.glb', null, 'prospector'),
   'frt-old': R(null, 'freighter', 'Corsair Blockade Runner', 'frt-old.glb', null, 'prospector'),
   'frt-flatbed': R(null, 'freighter', 'Vorr Relic Hauler', 'frt-flatbed.glb', 'frt-flatbed-lo.glb', 'prospector'),
-  'frt-rigger': R(null, 'freighter', 'Lattice G9 Rigger', 'frt-rigger.glb', 'frt-rigger-lo.glb', 'prospector', { noseYaw: Math.PI / 2 }),
+  'frt-rigger': R(null, 'freighter', 'Lattice G9 Rigger', 'frt-rigger.glb', 'frt-rigger-lo.glb', 'prospector'),
   'lea-escort': R('league', 'escort', 'League Escort', null, null, 'talon', { ship: 'talon' }),
   'cov-escort': R('covenant', 'escort', 'Covenant Escort', null, null, 'warden', { ship: 'warden' }),
 });
 export const RACE_MODELS_ON = (() => { try { return new URLSearchParams(location.search).get('racemodels') !== '0'; } catch { return true; } })();
 export const raceFile = (id, lo) => { const m = RACE_MODELS[id]; return m?.file ? (lo && m.lo ? m.lo : m.file) : null; };
 
-// Only the shipped G9 meshes need this: their forward cockpit boom is +X.
-// Correct in model space once, so flight, convoys, and combat keep the same -Z nose.
+// Nose correction from the shared orientation registry (space-ship-models.mjs RACE_NOSE_OFFSET), applied once in model
+// space when the race GLB loads, so flight, convoys and combat all keep the same −Z nose (a pack-hull fallback is untouched).
 export function alignRaceGeometry(id, geo) {
-  const yaw = RACE_MODELS[id]?.noseYaw;
-  if (yaw) geo.rotateY(yaw);
+  const q = raceNoseQuat(id);
+  if (q) geo.applyQuaternion(q);
   return geo;
 }
 let pending = null;

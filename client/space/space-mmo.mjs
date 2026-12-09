@@ -22,19 +22,25 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
   let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
   const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
-  let snaps = 0, room = 0, roomN = 0;
+  let snaps = 0, room = 0, roomN = 0, patrol = null;
+  let trigger = false, special = false, lock = 0, transportDisabled=false;
+  const patrolEvents = [];
+  function resetPatrol() { patrol=null;patrolEvents.length=0;trigger=false;special=false;lock=0; }
   function connect() {
-    if (ws || performance.now() < retryAt) return;
+    if (ws || transportDisabled || performance.now() < retryAt) return;
     try { ws = new WebSocket(wsUrl()); } catch { retryAt = performance.now() + backoff; return; }
     const link = ws;
     link.onopen = () => { if (ws !== link) return; open = true; sendT = SEND_MS; backoff = 2000; };
-    link.onmessage = e => { if (ws !== link) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m); else for (const f of evHooks) try { f(m); } catch {} };
-    link.onclose = () => { if (ws !== link) return; ws = null; open = false; peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
+    link.onmessage = e => { if (ws !== link) return; let m; try { m = JSON.parse(e.data); } catch { return; } if (m?.t !== 'space') return; if (m.e === 'hello') myId = m.id; else if (m.e === 'snap') onSnap(m);
+      else if (m.e==='patrolKill'||m.e==='patrolHit'||m.e==='patrolJoin') { if (m.zone===zone&&patrol&&m.epoch===patrol.epoch&&patrolEvents.length<60)patrolEvents.push(m); }
+      else for (const f of evHooks) try { f(m); } catch {} };
+    link.onclose = e => { if (ws !== link) return; if (e && e.code===4003) transportDisabled=true; ws = null; open = false; resetPatrol(); peers.forEach(dropPeer); peers.clear(); retryAt = performance.now() + backoff; backoff = Math.min(30000, backoff * 2); };
     link.onerror = () => {};
   }
   function onSnap(m) {
     if (m.zone !== zone) return;
     snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
+    if(Array.isArray(m.patrol))patrol={epoch:m.patrolEpoch,foes:m.patrol.slice(0,12),hg:Array.isArray(m.hg)?m.hg.filter(Number.isSafeInteger).slice(0,8):[],tracers:Array.isArray(m.tracers)?m.tracers.slice(0,24).filter(o=>Array.isArray(o)&&o[6]!==myId):[],at:now};
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
@@ -43,10 +49,10 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
   }
   function send(o) { if (open && ws?.readyState === 1 && ws.bufferedAmount < 32000) try { ws.send(JSON.stringify(o)); } catch {} }
-  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; room = 0; roomN = 0; sendT = SEND_MS; peers.forEach(dropPeer); peers.clear(); } connect(); }
+  function use(z) { lastUse = performance.now(); if (zone !== z) { zone = z; room = 0; roomN = 0; sendT = SEND_MS; resetPatrol(); peers.forEach(dropPeer); peers.clear(); } connect(); }
   function idle() {
     if (zone !== null) send({ t: 'st', zone: null });
-    zone = null; room = 0; roomN = 0; for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; } labels.forEach(l => l.hidden = true);
+    zone = null; room = 0; roomN = 0; resetPatrol(); for (const q of peers.values()) dropPeer(q); peers.clear(); ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; } labels.forEach(l => l.hidden = true);
     if (ws && performance.now() - lastUse > IDLE_CLOSE_MS) { try { ws.close(); } catch {} ws = null; open = false; }
   }
   // ---- smoothing: exponential approach to the latest snapshot (snapshots are 200 ms apart)
@@ -107,9 +113,9 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     d.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
     if (d.dataset.k !== q.n + q.tag) { d.dataset.k = q.n + q.tag; d.firstChild.textContent = q.n; d.lastChild.textContent = q.tag; d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
   }
-  function flight(dt, f, system) {
+  function flight(dt, f, system, patrolEnabled=false) {
     use('sys:' + (system || 'burn'));
-    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), n: myName() }); }
+    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}) }); trigger=false;special=false; }
     const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
     const camL = P.copy(C.position).sub(root.position).clone();
     list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
@@ -150,7 +156,13 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     for (; li < LABELS; li++) labels[li].hidden = true;
     ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; }
   }
-  const api = { flight, walk, idle, stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
+  const api = { flight, walk, idle,
+    patrol: () => open && zone==='sys:burn' && patrol && performance.now()-patrol.at<1800 ? patrol : null,
+    patrolDisabled: () => transportDisabled,
+    patrolInput: (fire,useSpecial,lockId=0) => { trigger=trigger||!!fire;special=special||!!useSpecial;lock=Number.isSafeInteger(lockId)&&lockId>0?lockId:0; },
+    drainPatrol: () => patrolEvents.splice(0),
+    engagePatrol: site => { if(!api.patrol())return false;send({t:'engage',site});return true; },
+    stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
   if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();

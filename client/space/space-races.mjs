@@ -109,8 +109,20 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
   function engage(fl, auto = false) {
     const tag = 'fleet:' + fl.id, l = shipsNow.get(tag); if (!war?.ev?.spawnTypes || !l?.length) return 0;
     const p = fleetAt(fl, tNow()), n = war.ev.spawnTypes(l.map(s => s.id), { x: p.x, y: p.y, z: p.z }, tag);
-    if (n) { engaged.add(tag); say(`${auto ? '⚠ ' : ''}${RACES[fl.race].short} patrol ${auto ? 'attacking!' : 'engaged'} · ${n} ships`, 'races'); }
+    if (n) { engaged.add(tag); say(`⚠ ${RACES[fl.race].short} patrol ${auto === true ? 'attacking!' : 'now hostile'} · ${n} ships`, 'races'); }
     return n;
+  }
+  // lock-on-and-fire (replaces the old "Engage patrol" prompt): fire with your nose on a fleet ship within range and it turns on you
+  const FIRE_ENGAGE_M = 900, FIRE_ENGAGE_COS = .94;
+  function fireEngage(f, sys) {
+    if (!war?.ev?.firing?.() || !war.ev.flying) return null;
+    const d = war.ev.aim?.(); if (!d) return null;
+    for (const fl of FLEETS) {
+      if (fl.system !== sys || engaged.has('fleet:' + fl.id)) continue;
+      const l = shipsNow.get('fleet:' + fl.id); if (!l?.length) continue;
+      if (l.some(s => { const dx = s.x - f.x, dy = s.y - f.y, dz = s.z - f.z, L = Math.hypot(dx, dy, dz) || 1; return L < FIRE_ENGAGE_M && (dx * d.x + dy * d.y + dz * d.z) / L > FIRE_ENGAGE_COS; })) return engage(fl, 'fire') ? fl.id : null;
+    }
+    return null;
   }
   async function startRaid(cv, f) {
     if (raid || !war?.ev?.spawnTypes) return;
@@ -138,7 +150,7 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
       return null;
     }
     let best = null, bd = 1e9; const t = tNow(), sys = system();
-    for (const fl of FLEETS) { if (fl.system !== sys || engaged.has('fleet:' + fl.id) || !shipsNow.get('fleet:' + fl.id)?.length) continue; const d = d3(fleetAt(fl, t), f); if (d < 900 && d < bd) { bd = d; best = { id: 'fleet:' + fl.id, action: 'gof-races-engage', fleet: fl.id, label: `Engage ${RACES[fl.race].short} patrol (${shipsNow.get('fleet:' + fl.id).length})`, sub: formatRange(d) }; } }
+    // race patrols have no engage prompt any more: lock on and fire (fireEngage)
     for (const cv of CONVOYS) { const p = convoyAt(cv, t); if (p.system !== sys || p.docked || raided(cv.id)) continue; const d = d3(p, f); if (d < 1200 && d < bd) { bd = d; best = { id: 'cv:' + cv.id, action: 'gof-races-raid', convoy: cv.id, label: `Raid the ${cv.name}`, sub: `${OWNER_NAME(cv.owner)} · ${cv.escorts.length} escorts · ${formatRange(d)}` }; } }
     return best;
   }
@@ -155,7 +167,7 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
     if (sys !== lastSys) { lastSys = sys; world = null; fetchIn = 0; for (const tag of engaged) war?.ev?.despawn?.(tag); engaged.clear(); if (raid) { war?.ev?.despawn?.(raid.tag); raid = null; } }
     if ((fetchIn -= dt) <= 0) { fetchIn = 20; pull(sys); }
     if (status !== 'ready') return;
-    const t = tNow(); layout(f, t); borderFire(f, t);
+    const t = tNow(); layout(f, t); borderFire(f, t); fireEngage(f, sys);
     for (const tag of [...engaged]) if ((war?.ev?.alive?.(tag) || 0) === 0) { engaged.delete(tag); fetchIn = Math.min(fetchIn, 2); }
     if (raid && !raid.done && performance.now() >= raid.retryAt && (raid.killed || (war?.ev?.alive?.(raid.tag) || 0) === 0)) finishRaid('destroy');
     // hostile patrols and escorts attack on sight (Vorr by default; Lattice / convoy owners once you are hostile to them)

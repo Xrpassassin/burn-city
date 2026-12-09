@@ -305,7 +305,9 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       task='mine'; controls.hidden=true;brief.hidden=true;blip.hidden=true;
       notice='';drillHud.open(aim.name);drillHud.render(drill,0);
     } else if (aim.kind === 'hostile' && war) {
-      notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : 'Patrol already engaged.';
+      // shared patrols (server/space-patrol.js) spawn on approach; you join by locking one and firing, no engage step
+      if (war.sharedOnline?.()) { war.engageSite(aim); notice = `${aim.name}: lock a pirate (TGT) and fire to join the fight.`; }
+      else notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : war.waitingForPatrol?.() ? 'Connecting to the shared patrol. Try again shortly.' : 'Patrol already engaged or regrouping.';
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
       task = 'fight'; notice = 'Weapons hot. Point your nose at the target for full damage. Thrust to evade.';
     }
@@ -319,7 +321,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const facingOre=aim.kind!=='ore'||!!f&&f.speed<=21&&drillAligned(f,aim);
     const can=within&&facingOre&&(!brake||aim.kind==='hostile'||f.speed<=18);
     const text=task ? 'Cease action' : locked ? 'Recovering' : !can ? (within&&!facingOre?'Slow & face the rock':'Approach')
-      : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: 'Engage pirate' })[aim.kind];
+      : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: war?.sharedOnline?.() ? 'Lock on & fire' : 'Engage pirate' })[aim.kind];
     if (engage.textContent !== text) engage.textContent = text;
     engage.disabled = !task && (!can || locked);
     order.hidden = !wing.pilots.length || !!war; order.value = wing.order;

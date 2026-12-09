@@ -47,24 +47,32 @@ const roam = readFileSync(new URL('../js/space-roam.mjs', import.meta.url), 'utf
 assert.match(readFileSync(new URL('gof.mjs', import.meta.url), 'utf8'), /Q\.get\('races'\) !== '0'/);
 console.log('race models ok', JSON.stringify(report));
 
-// Check both shipped G9 point clouds, not just a synthetic rotation. Its narrow
-// cockpit boom occupies +X; its broad engine block sits at the other end.
+// Nose registry (space-ship-models.mjs RACE_NOSE_OFFSET), checked on the shipped point clouds, desktop + phone files.
+// References: renders in HANDOFF "Ship orientation audit" + each model's Sketchfab shot (SOURCES.md).
 const { BufferGeometry, Float32BufferAttribute, Vector3 } = await import('three');
-for (const lo of [false, true]) {
-  const f = RM.raceFile('frt-rigger', lo), g = glb(new URL(f, RM.RACE_DIR)), J = g.json;
-  const node = J.nodes[0], a = J.accessors[J.meshes[0].primitives[0].attributes.POSITION], v = J.bufferViews[a.bufferView];
-  assert.equal(a.componentType, 5122);
-  const data = [], base = (v.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = v.byteStride ?? 6;
-  for (let i = 0; i < a.count; i++) for (let j = 0; j < 3; j++) {
-    data.push(Math.max(-1, g.bin.readInt16LE(base + stride * i + 2 * j) / 32767) * node.scale[j] + node.translation[j]);
-  }
-  const geo = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(data, 3));
-  const tip = data.filter((_, i) => i % 3 === 0).indexOf(Math.max(...data.filter((_, i) => i % 3 === 0)));
-  RM.alignRaceGeometry('frt-rigger', geo);
-  geo.computeBoundingBox();
-  const sz = geo.boundingBox.getSize(new Vector3());
-  assert.ok(sz.z > sz.x * 1.2 && sz.z > 59 && sz.z <= 60.01, f + ' full length follows the flight axis');
-  assert.ok(geo.attributes.position.getZ(tip) < -29, f + ' actual cockpit tip is at negative Z');
+const SM = await import('./space-ship-models.mjs');
+for (const id of Object.keys(RM.RACE_MODELS).filter(k => RM.RACE_MODELS[k].file)) assert.ok(Array.isArray(SM.RACE_NOSE_OFFSET[id]), 'race nose registry entry ' + id);
+assert.deepEqual(Object.keys(SM.RACE_NOSE_OFFSET).filter(id => SM.RACE_NOSE_OFFSET[id][0] || SM.RACE_NOSE_OFFSET[id][1]), ['lattice-capital'], 'only the Spire Warden flies nose-backwards in its GLB');
+assert.equal(SM.NOSE_OFFSET['lattice-capital'], undefined, 'race offsets are baked at load, never applied again at pose time');
+function cloud(id, lo) {
+  const f = RM.raceFile(id, lo), g = glb(new URL(f, RM.RACE_DIR)), J = g.json;
+  const node = J.nodes.find(n => n.mesh === 0) || J.nodes[0], a = J.accessors[J.meshes[0].primitives[0].attributes.POSITION], v = J.bufferViews[a.bufferView];
+  assert.equal(a.componentType, 5122, f + ' int16 positions');
+  const data = [], base = (v.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = v.byteStride ?? 6, sc = node.scale || [1, 1, 1], tr = node.translation || [0, 0, 0];
+  for (let i = 0; i < a.count; i++) for (let j = 0; j < 3; j++) data.push(Math.max(-1, g.bin.readInt16LE(base + stride * i + 2 * j) / 32767) * sc[j] + tr[j]);
+  return RM.alignRaceGeometry(id, new BufferGeometry().setAttribute('position', new Float32BufferAttribute(data, 3)));
 }
-const corrective = Object.keys(RM.RACE_MODELS).filter(id => RM.RACE_MODELS[id].noseYaw);
-assert.deepEqual(corrective, ['frt-rigger'], 'do not rotate models that are already aligned');
+// width (x span) of the hull within the first / last 15 % of its length
+function ends(geo) {
+  geo.computeBoundingBox(); const bb = geo.boundingBox, L = bb.max.z - bb.min.z, P = geo.attributes.position, span = (lo, hi) => { let a = Infinity, b = -Infinity; for (let i = 0; i < P.count; i++) { const z = P.getZ(i); if (z >= lo && z <= hi) { a = Math.min(a, P.getX(i)); b = Math.max(b, P.getX(i)); } } return b - a; };
+  return { front: span(bb.min.z, bb.min.z + L * .15), rear: span(bb.max.z - L * .15, bb.max.z), bb };
+}
+for (const lo of [false, true]) {
+  const cap = ends(cloud('lattice-capital', lo));
+  assert.ok(cap.front < cap.rear * .5, `lattice-capital ${lo ? 'lo' : 'hi'}: the pointed prow leads at -Z after alignment (${cap.front.toFixed(1)} vs ${cap.rear.toFixed(1)})`);
+  const rig = cloud('frt-rigger', lo); rig.computeBoundingBox(); const r = rig.boundingBox, P = rig.attributes.position;
+  const med = k => { const a = []; for (let i = 0; i < P.count; i++) a.push(P['get' + k](i)); a.sort((x, y) => x - y); return a[a.length >> 1]; }, mx = med('X'), my = med('Y');
+  // G9 "Twilight" layout: one long side wing (+X) and one ventral wing (-Y) off a hull that runs along Z, upright, untouched
+  assert.ok(r.max.x - mx > (mx - r.min.x) * 1.3 && my - r.min.y > (r.max.y - my) * 1.3, `frt-rigger ${lo ? 'lo' : 'hi'}: side wing + ventral wing, upright (${[mx, my].map(v => v.toFixed(1))})`);
+}
+console.log('race nose registry ok');

@@ -1,4 +1,7 @@
 // Single-player station economy. Credits never leave this flight save.
+// Outfitting bay (gof-hangar-core.mjs): per-hull armor/handling + bay modules add to getShipStats in the browser only
+// (no localStorage → null bonus, so node tests and ?gofhangar=0 keep the numbers below exactly).
+import { storedBonus, bonusFor } from './gof-hangar-core.mjs';
 export const ITEM_GROUPS = Object.freeze(['Ore', 'Commodity', 'Mining', 'Shields', 'Boosters', 'Weapons', 'Hulls']);
 const makeCatalog = entries => Object.freeze(Object.fromEntries(entries.map(([id, name, group, price, details]) =>
   [id, Object.freeze({ id, name, group, price, ...details })])));
@@ -62,7 +65,7 @@ export function createMarketState(raw) {
   const cargo = {}, inventory = {}, fitted = {};
   const candidate = lookup(ITEMS, raw?.ship);
   const ship = candidate?.group === 'Hulls' ? candidate.id : 'cb1';
-  let capacity = ITEMS[ship].cargoLimit;
+  let capacity = ITEMS[ship].cargoLimit + (storedBonus(ship)?.cargo || 0);
   for (const item of Object.values(ITEMS)) {
     if (item.volume) {
       const units = Math.min(count(raw?.cargo?.[item.id], 999), Math.floor(capacity / item.volume));
@@ -80,17 +83,24 @@ export function createMarketState(raw) {
   return { credits: raw ? count(raw.credits, cap) : 330, cargo, inventory, ship, fitted };
 }
 
-export function getShipStats(state) {
+// `hangar` (optional) = an outfitting-bay save to price a what-if (compare cards); default = the stored one.
+export function getShipStats(state, hangar) {
   const hull = lookup(ITEMS, state?.ship);
   const design = hull?.group === 'Hulls' ? hull : ITEMS.cb1;
+  const bonus = hangar ? bonusFor(hangar, design.id) : storedBonus(design.id);
   const effect = (slot, base) => {
     const item = lookup(ITEMS, state?.fitted?.[slot]);
     return item?.slot === slot && state?.inventory?.[item.id] === 1 ? item.power : base;
   };
   const cargoUsed = Object.values(ITEMS).reduce((sum, item) =>
     sum + (item.volume || 0) * count(state?.cargo?.[item.id], 999), 0);
-  return { cargoLimit: design.cargoLimit, cargoUsed, hull: design.hull, shield: effect('shield', 0),
+  const out = { cargoLimit: design.cargoLimit, cargoUsed, hull: design.hull, shield: effect('shield', 0),
     weapon: effect('weapon', 0), mining: effect('mining', 0), boost: effect('boost', 1), wingSlots: design.wingSlots };
+  if (bonus) {
+    out.cargoLimit += bonus.cargo; out.hull += bonus.hull; out.shield += bonus.shield; out.mining = +(out.mining + bonus.mining).toFixed(2);
+    out.handling = bonus.handling; out.scan = bonus.scan;
+  }
+  return out;
 }
 
 export function getStationQuote(stationId, itemId) {
@@ -146,7 +156,7 @@ export function fitItem(state, itemId) {
   if (!item || state.inventory[itemId] !== 1) return failure(state, 'You must own that hull or equipment.');
   if (item.group === 'Hulls') {
     const { cargoUsed } = getShipStats(state);
-    if (cargoUsed > item.cargoLimit) return failure(state, 'Unload some cargo before switching to this hull.');
+    if (cargoUsed > item.cargoLimit + (storedBonus(itemId)?.cargo || 0)) return failure(state, 'Unload some cargo before switching to this hull.');
     return { ok: true, state: { ...state, ship: itemId } };
   }
   if (!item.slot) return failure(state, 'That item cannot be fitted.');

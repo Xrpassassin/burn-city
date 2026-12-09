@@ -452,7 +452,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       sharedTransport=onlinePatrols?ctx.mmo:null;
       if(onlinePatrols&&!hadOnlinePatrols)b.ships=b.ships.filter(s=>s.team!=='enemy'||s.ev);
       hadOnlinePatrols=onlinePatrols;
-      const fire=firing || keyFire || inputFire;
+      const fire=firing || inputFire;
       const lockT=b.playerTarget?.remotePatrol?b.playerTarget:b.assist?.remotePatrol?b.assist:null;
       sharedTransport?.patrolInput?.(fire,wantSpecial,lockT?.netId||0);
       syncPatrol(dt);
@@ -504,7 +504,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     // whitelisted amounts the Station Log passes in, through the same frontier market save as kills and wages.
     ev: {
       get flying() { return flying; }, inCombat,
-      firing: () => !!(firing || keyFire || inputFire),
+      firing: () => !!(firing || inputFire),
       aim: () => b.player ? { ...b.player.dir } : null,   // nose direction (lock-on-and-fire for race patrols, space-races.mjs)
       player: () => b.player ? { x: b.player.x, y: b.player.y, z: b.player.z } : null,
       spawnAt(zoneId, point, tag, count = 3) {

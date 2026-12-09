@@ -35,3 +35,45 @@ test('the parked custom hull is culled in 3D and uses a stable near boundary',()
  assert.equal(closeToShip({x:200,y:0,z:0},pad,true),true);
  assert.equal(closeToShip({x:0,y:260,z:0},pad,true),false);
 });
+
+// ---- ship choice persistence (Dec 9, 2026)
+import { chooseShip, gofShipPlan, noteGofShip, savedChoice, SHIP_SAVE_ON } from '../js/space-last-ship.mjs';
+import { createRequire } from 'node:module';
+const mv = (ship, extra = {}) => ({ ship, inventory: { cb1: 1, talon: 1, raptor: 1, vanguard: 1, ...extra }, cargo: {}, credits: 900, fitted: {} });
+test('an explicit hangar pick is the ship waiting at the airport (owned only)', () => {
+ assert.equal(SHIP_SAVE_ON, true);
+ const disk = walletSave({ market: mv('vanguard'), lastFlownShip: 'talon' });
+ assert.equal(airportHull(readFrontierSave(disk)), 'talon', 'before: the old flown hull');
+ assert.ok(chooseShip(disk, 'vanguard'));
+ assert.equal(airportHull(readFrontierSave(disk)), 'vanguard');
+ assert.equal(chooseShip(disk, 'mender'), false, 'not owned: no claim');
+ assert.equal(chooseShip(disk, 'raptor', false), false, '?shipsave=0');
+ assert.equal(airportHull(readFrontierSave(disk)), 'vanguard');
+});
+test('the GoF server ship no longer clobbers a frontier pick on reload', () => {
+ // GoF unchanged since the save last saw it → keep the local pick (Vanguard is not even sold by GoF)
+ assert.deepEqual(gofShipPlan(mv('vanguard'), 'raptor', 'raptor'), { ship: 'vanguard', chosen: false });
+ // first view after this update (no gofShip yet): a non-CB1 owned local pick is the newer one
+ assert.deepEqual(gofShipPlan(mv('vanguard'), undefined, 'raptor'), { ship: 'vanguard', chosen: false });
+ assert.deepEqual(gofShipPlan(mv('cb1'), undefined, 'raptor'), { ship: 'raptor', chosen: false });
+ // a GoF hangar pick (here or on another device): mirrored + remembered
+ assert.deepEqual(gofShipPlan(mv('vanguard'), 'raptor', 'talon'), { ship: 'talon', chosen: true });
+ // a local pick that is not owned never survives
+ assert.deepEqual(gofShipPlan({ ...mv('cb1'), ship: 'warden' }, 'raptor', 'raptor'), { ship: 'raptor', chosen: false });
+ // kill switch = old behaviour
+ assert.deepEqual(gofShipPlan(mv('vanguard'), 'raptor', 'raptor', false), { ship: 'raptor', chosen: false });
+ const disk = walletSave({ market: mv('vanguard') });
+ assert.ok(noteGofShip(disk, 'raptor')); assert.equal(noteGofShip(disk, 'raptor'), false);
+ assert.deepEqual(savedChoice(disk), { ship: 'vanguard', lastFlownShip: null, gofShip: 'raptor', airport: 'vanguard', on: true });
+ // preserveFlown (every frontier store()) keeps gofShip
+ assert.equal(preserveFlown(readFrontierSave(disk), mv('talon'), {}).gofShip, 'raptor');
+});
+test('the choice rides the wallet cloud copy untouched (#848 progress sync)', () => {
+ const require = createRequire(import.meta.url);
+ const PS = require('../../server/progress-sync.js');
+ const blob = JSON.stringify({ market: mv('vanguard'), lastFlownShip: 'vanguard', gofShip: 'raptor', wing: {} });
+ const r = PS.sanitize('space', { [FRONTIER_SAVE]: blob, 'bc.space.controls.v1': '{}' }, null, 0, Date.now());
+ const back = JSON.parse(r.data[FRONTIER_SAVE]);
+ assert.equal(back.market.ship, 'vanguard'); assert.equal(back.lastFlownShip, 'vanguard'); assert.equal(back.gofShip, 'raptor');
+ assert.equal(airportHull(back), 'vanguard');
+});

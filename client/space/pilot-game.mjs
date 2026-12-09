@@ -1,4 +1,4 @@
-import { FRONTIER_SAVE, readFrontierSave, markFlown, preserveFlown } from '../js/space-last-ship.mjs';
+import { FRONTIER_SAVE, readFrontierSave, markFlown, preserveFlown, chooseShip, savedChoice } from '../js/space-last-ship.mjs';
 import * as THREE from 'three';
 import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, fitItem, getShipStats } from './pilot-market.mjs';
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
@@ -8,7 +8,7 @@ import { drillAligned, startDrill, stepDrill, settleDrill, stowableOre } from '.
 import { createDrillHud } from './pilot-drill.mjs';
 import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
-import { applyNose, HULL_MODEL } from './space-ship-models.mjs';
+import { applyNose, HULL_MODEL, NOSE_OFFSET, SHIP_FACING_ON, poseShip, noseDir } from './space-ship-models.mjs';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const fnum = x => Math.round(x).toLocaleString('en-US');
@@ -235,7 +235,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         if (!goods && owned > 0 && !equipped && q?.sell) trade.push(action(`Sell · ${q.sell} CR`, () => sell(1)));
         if (!goods && owned > 0 && !equipped) trade.push(action('Fit / fly', () => {
           if (it.group === 'Hulls' && it.wingSlots < wing.pilots.length) { notice = 'Dismiss a pilot before switching to this hull.'; return; }
-          if (setMarket(fitItem(market, id))) { shield = stats.shield; hull = stats.hull; notice = 'Loadout updated.'; }
+          if (setMarket(fitItem(market, id))) { shield = stats.shield; hull = stats.hull; notice = 'Loadout updated.'; if (it.group === 'Hulls') chooseShip(localStorage, id); }
         }));
         if (goods || q?.buy || owned) row(it.name, goods ? `${held} in hold · ${it.volume} cargo/unit`
           : it.hull ? `${it.hull} hull · ${it.cargoLimit} cargo · ${it.wingSlots} wing slots${equipped ? ' · active hull' : ''}`
@@ -333,7 +333,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const t = station ? '' : [progress + distanceText, notice].filter(Boolean).join(' / ');
     if (note.textContent !== t) note.textContent = t;
   }
-  return {
+  const api = {
     enter(departureHull) {
       if (active) return;
       if (departureHull && market.ship !== departureHull) {
@@ -372,6 +372,13 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     get walkingPort() { return !!physical?.active; },
     get drilling() { return !!drill; },
     get customHull() { return active && market.ship !== 'cb1'; },
+    // ?shipfacingtest=1: the hull you fly vs the flight direction (dot ≈ 1 = nose first)
+    facing() {
+      const model = hullModels.get(market.ship); if (!active || !f || !model) return { id: market.ship, active, shown: false };
+      model.updateWorldMatrix(true, false); const q = new THREE.Quaternion(); model.getWorldQuaternion(q);
+      const n = noseDir(HULL_MODEL[market.ship] || market.ship, q), d = spaceDirection(f.yaw, f.pitch);
+      return { id: market.ship, active, shown: model.visible, model: model.isInstancedMesh ? 'glb' : 'craft', nose: n.toArray().map(x => +x.toFixed(4)), fwd: [d.x, d.y, d.z].map(x => +x.toFixed(4)), dot: +(n.x * d.x + n.y * d.y + n.z * d.z).toFixed(4) };
+    },
     get flightLabel() { return active ? ITEMS[market.ship].name + ' · Orbital Frontier' : null; },
     controls(input, flight) {
       if (!active) return input;
@@ -432,8 +439,11 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         model.visible = market.ship === id;
         if (model.visible) {
           model.position.set(f.x, f.y, f.z);
-          const d = spaceDirection(f.yaw, f.pitch); model.lookAt(f.x + d.x, f.y + d.y, f.z + d.z);
-          model.rotateY(Math.PI); model.rotateZ(-f.roll); applyNose(HULL_MODEL[id] || id, model.quaternion);   // per-model nose offset (space-ship-models registry)
+          // f is LOCAL to the space root (60 km up): Object3D.lookAt takes a WORLD target, so the old lookAt aimed every
+          // custom hull's nose at the ground in free flight (Dec 9 fix). poseShip builds the rotation from yaw/pitch/roll.
+          if (SHIP_FACING_ON) poseShip(model, HULL_MODEL[id] || id, f.x, f.y, f.z, f.yaw, f.pitch, f.roll || 0);
+          else { const d = spaceDirection(f.yaw, f.pitch); model.lookAt(f.x + d.x, f.y + d.y, f.z + d.z);
+            model.rotateY(Math.PI); model.rotateZ(-f.roll); applyNose(HULL_MODEL[id] || id, model.quaternion); }   // ?shipfacing=0: old path
         }
       }
       for (const s of SITES) {
@@ -443,7 +453,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         o.visible = (!ore || ore.units > 0) && (!foe || foe.hull > 0) && !(war && foe);
         if (s.kind === 'hostile') {
           const p = hostilePosition(s, elapsed, f, s === aim && hit);
-          o.position.set(p.x, p.y, p.z); o.lookAt(f.x, f.y, f.z); o.rotateY(Math.PI);
+          o.position.set(p.x, p.y, p.z); if (SHIP_FACING_ON) o.lookAt(f.x + root.position.x, f.y + root.position.y, f.z + root.position.z); else o.lookAt(f.x, f.y, f.z); o.rotateY(Math.PI);   // world target
         } else o.rotation.y += dt * (s.kind === 'ore' ? .13 : .07);
       }
       fx.forEach(o => { o.visible = false; });
@@ -483,4 +493,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     stats: () => ({ credits: market.credits, cargo: { ...market.cargo }, hull, shield, stations: SITES.length,
       wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, drill:drill?{...drill}:null, interior: physical?.stats()||null, destination: aim.id, action: task, flying: active })
   };
+  try { const q = new URLSearchParams(location.search); if (q.get('shipfacingtest') === '1' || q.get('debug') === '1')
+    window.__shipFacing = { on: SHIP_FACING_ON, offsets: NOSE_OFFSET, hull: () => api.facing(), saved: () => savedChoice(localStorage) }; } catch {}
+  return api;
 }

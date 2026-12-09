@@ -5,6 +5,7 @@
 // sprites as one Points), mining beam 1 while mining. Programs: MeshBasic + MeshStandard flat + Points, compiled on
 // first draw. Only the active system owns rendered content. No lights added.
 import * as THREE from 'three';
+import { readFrontierSave, gofShipPlan, noteGofShip, chooseShip } from '../js/space-last-ship.mjs';
 import { SYSTEMS, STATIONS, GATE_PROMPT, DOCK_PROMPT, EQUIP, rng, hash32 } from './gof-core.mjs';
 import { OBJECTIVES } from './saga-core.mjs';
 import { refresh, op, gofView, onGof, why } from './gof-net.mjs';
@@ -136,7 +137,10 @@ export function createGof({ city, roam, war, frontier, iss, setFlight, getFlight
     try {
       const m = frontier.market, inv = { ...m.inventory, [v.ship]: 1 }, fitted = { ...m.fitted };
       for (const [slot, fs] of [['weapon', 'weapon'], ['shield', 'shield'], ['engine', 'boost']]) { const id = EQUIP[slot].frontier[slot==='weapon'?(v.activeWeapon||v.eq.weapon):v.eq[slot]]; if (id) { inv[id] = 1; fitted[fs] = id; } }
-      frontier.setMarket({ ...m, inventory: inv, ship: v.ship, fitted });
+      // the GoF ship replaces the frontier pick only when it changed since this save last saw it (space-last-ship.mjs gofShipPlan)
+      const plan = gofShipPlan({ ...m, inventory: inv }, readFrontierSave(localStorage).gofShip, v.ship);
+      frontier.setMarket({ ...m, inventory: inv, ship: plan.ship, fitted });
+      noteGofShip(localStorage, v.ship); if (plan.chosen) chooseShip(localStorage, plan.ship);
     } catch (e) { console.warn('gof frontier sync', e); }
   }
   // ---- kills → server (rate/day capped there); bounty + saga spawns

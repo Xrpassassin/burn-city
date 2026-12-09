@@ -38,4 +38,32 @@ assert.equal(fieldHull([0, 0, 0, 0, 0, 1, 99]), 'cb1');
 // a non-zero offset is honoured: a model whose GLB nose is +X, corrected by yaw +π/2 (NOSE_OFFSET [π/2, 0]), still flies nose-first
 const fake = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0, "YXZ"));
 for (const [yaw, pitch] of poses) { const q = SM.shipQuat('cb1', yaw, pitch).multiply(fake); near(new THREE.Vector3(1, 0, 0).applyQuaternion(q), v(spaceDirection(yaw, pitch)), 'offset math'); }
+// ---- free flight under the space root (Dec 9 fix): pilot-game poses your hull with LOCAL coordinates inside the
+// space_roam root at y 60 km. Object3D.lookAt takes a world target, so the old path aimed every custom hull at the ground.
+// Expected nose offsets per pilotable model (audit renders: every GLB nose already −Z): a change here must be deliberate.
+const EXPECTED_NOSE = { cb1: [0, 0], talon: [0, 0], raptor: [0, 0], prospector: [0, 0], warden: [0, 0], mender: [0, 0], vanguard: [0, 0] };
+for (const [id, o] of Object.entries(EXPECTED_NOSE)) assert.deepEqual([...SM.NOSE_OFFSET[id]], o, 'nose offset ' + id);
+for (const id of pilotable) assert.ok(id in EXPECTED_NOSE, 'expected nose offset listed for ' + id);
+assert.equal(typeof SM.poseShip, 'function'); assert.equal(SM.SHIP_FACING_ON, true);
+const root = new THREE.Group(); root.position.set(0, 60000, 0); const grp = new THREE.Group(); root.add(grp);
+let oldWrong = 0;
+for (const id of Object.keys(EXPECTED_NOSE)) for (const [yaw, pitch] of poses) for (const roll of [0, .5, -.9]) {
+  const d = v(spaceDirection(yaw, pitch)), f = { x: 1200 * Math.sin(yaw), y: -300 + 40 * pitch, z: 800, yaw, pitch, roll };
+  const m = new THREE.Object3D(); grp.add(m);
+  SM.poseShip(m, id, f.x, f.y, f.z, yaw, pitch, roll); root.updateMatrixWorld(true);
+  const q = m.getWorldQuaternion(new THREE.Quaternion()); near(SM.noseDir(id, q), d, `free-flight hull ${id}`);
+  const w = m.getWorldPosition(new THREE.Vector3()); assert.ok(Math.abs(w.y - (60000 + f.y)) < 1e-6 && Math.abs(w.x - f.x) < 1e-6, 'position local to root ' + id);
+  // bank matches the CB1 group (faceAlong + rotateZ(-roll)): right wing (+X) goes the same way
+  const cb = new THREE.Object3D(); cb.lookAt(d.clone().negate()); cb.rotateZ(-roll);
+  assert.ok(new THREE.Vector3(1, 0, 0).applyQuaternion(cb.quaternion).dot(new THREE.Vector3(1, 0, 0).applyQuaternion(SM.shipQuat(id, yaw, pitch, roll))) > .9999, 'bank matches CB1 ' + id);
+  // the old path (?shipfacing=0) points nowhere near the flight line: guard that the test would catch it
+  const o2 = new THREE.Object3D(); grp.add(o2); o2.position.set(f.x, f.y, f.z); o2.lookAt(f.x + d.x, f.y + d.y, f.z + d.z); o2.rotateY(Math.PI);
+  if (SM.noseDir(id, o2.getWorldQuaternion(new THREE.Quaternion())).dot(d) < .9) oldWrong++;
+  grp.remove(m, o2); checks += 2;
+}
+assert.ok(oldWrong > 0, 'old lookAt path is detected as wrong');
+// pilot-game uses the shared pose (and keeps the old path only behind ?shipfacing=0)
+const fsmod = await import('node:fs');
+const pg = fsmod.readFileSync(new URL('./pilot-game.mjs', import.meta.url), 'utf8');
+assert.match(pg, /if \(SHIP_FACING_ON\) poseShip\(model, HULL_MODEL\[id\] \|\| id, f\.x, f\.y, f\.z, f\.yaw, f\.pitch/);
 console.log(`ship orientation ok (${pilotable.length} models, ${checks} pose checks)`);

@@ -1,0 +1,36 @@
+name: Shared city fishing and walk-in shops
+on:
+  pull_request:
+    paths:
+      - 'client/js/fish.js'
+      - 'client/js/fishing-*'
+      - 'client/js/walk-in-shop-*.mjs'
+      - 'client/js/walk-in-shop.mjs'
+      - 'scripts/walk-in-shop-browser.mjs'
+      - 'client/js/citylife.js'
+      - 'scripts/main-street-walk-in-browser.mjs'
+      - 'scripts/fishing-feel-browser.mjs'
+      - '.github/workflows/fishing-feel.yml'
+permissions:
+  contents: read
+jobs:
+  fishing:
+    strategy:
+      fail-fast: false
+      matrix:
+        smoke: [fishing-feel-browser, walk-in-shop-browser, main-street-walk-in-browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/fishing-feedback.test.mjs client/js/fishing-rules.test.mjs client/js/walk-in-shop-core.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/fishing-feel-http.log 2>&1 &
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          node scripts/${{ matrix.smoke }}.mjs http://127.0.0.1:8080

@@ -18,6 +18,7 @@ import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPA
   liftAt, rideTarget, doorOpenTarget, areaAt, npcAt, nearestIds, headingOf, expandRoute, nearestFit, STATION_POINTS, datapadArea, liftStand, LIFTS } from './burn-station-core.mjs';
 import { registerArea } from './datapad-core.mjs';
 import { getDatapad } from './datapad.mjs';
+import { createCityStick, rightYawLook, stationControlsMode } from './walk-controls.mjs';   // the City's stick, » run and look (Dec 9, 2026; ?stationcontrols=classic = old)
 
 const ASSETS = new URL('../assets/space/burn-station/', import.meta.url), SPACE = new URL('../assets/space/', import.meta.url);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -44,6 +45,7 @@ function css() {
 #bcBst .stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 22px);width:clamp(96px,26vw,124px);height:clamp(96px,26vw,124px);border-radius:50%;display:grid;place-items:center;padding:0;background:#1a120cb0}
 #bcBst .stick i{width:43%;height:43%;border-radius:50%;background:#ff9a4a88;border:1px solid #ffc89a;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}
 #bcBst.desk .stick{display:none}
+#bcBst.desk .bc-wstick,#bcBst.desk .bc-wrun,#bcBst.sheet .bc-wstick,#bcBst.sheet .bc-wrun{display:none!important}
 #bcBstChip{position:fixed;left:0;top:0;z-index:48;display:flex;gap:6px;pointer-events:none;max-width:300px}
 #bcBstChip[hidden]{display:none}
 #bcBstChip button{pointer-events:auto;min-height:40px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
@@ -71,7 +73,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   let G = null; const gofLoad = gof ? Promise.all([import('../space/gof-net.mjs'), import('../space/gof-ui.mjs'), import('../space/saga-core.mjs')]).then(([net, ui, saga]) => { G = { net, ui, saga }; return G; }).catch(e => { console.warn('gof ui', e); return null; }) : Promise.resolve(null);
   const AREA = registerArea(datapadArea()), pad = getDatapad();
   const c = city, S = c.S, C = c.C, low = c.TIER === 'low' || !!c.MOBILE, touch = !!(c.MOBILE || matchMedia?.('(pointer: coarse)').matches);
-  const HINT = touch ? 'Stick walk · drag look · tap crew to talk' : 'WASD walk · Shift run · drag look · E use · click crew to talk';
+  const CITYC = stationControlsMode(location.search) === 'city';   // City controls (default) vs the pre-Dec-9 station stick
+  const HINT = touch ? (CITYC ? 'Stick walk · » run · drag look · tap crew to talk' : 'Stick walk · drag look · tap crew to talk') : 'WASD walk · Shift run · drag look · E use · click crew to talk';
   const MAX_POSED = c.TIER === 'low' ? 3 : c.MOBILE ? 4 : 7;
   css();
   const root = new THREE.Group(); root.name = 'burn_station_interior'; root.position.set(INTERIOR_ORIGIN.x, INTERIOR_ORIGIN.y, INTERIOR_ORIGIN.z); root.visible = false; S.add(root);
@@ -178,18 +181,26 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
   const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
   const keys = new Set(), stick = [0, 0]; let stickRaw = 0, stickId = null, lookId = null, lastX = 0, lastY = 0, downX = 0, downY = 0, downAt = 0, dYaw = 0, dPitch = 0, moved = 0;
-  const stickEl = $('#bcBstStick');
+  let stickEl = $('#bcBstStick'), cs = null;
+  if (CITYC) {   // same pad, spot, mapping and » Run button as walking in the City (walk-controls.mjs); the old pad goes
+    stickEl.remove(); cs = createCityStick(hud, { label: 'Walk', id: 'bcBstStick', runId: 'bcBstRun', className: 'stick' }); stickEl = cs.el;
+  }
   const setStick = (x, y) => { stick[0] = x; stick[1] = y; stickEl.style.setProperty('--sx', `${x * 34}%`); stickEl.style.setProperty('--sy', `${-y * 34}%`); };
   // dead-zone (12 %) + gentle curve: thumb wobble at rest does nothing, fine steps near the centre, full speed at the rim
   const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); nx /= l; ny /= l;
     const r = Math.hypot(nx, ny); stickRaw = r; const c = r < .12 ? 0 : Math.pow((r - .12) / .88, 1.35) / (r || 1); setStick(nx * c, ny * c); };
+  if (!CITYC) {
   stickEl.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (stickId !== null) return; stickId = e.pointerId; try { stickEl.setPointerCapture(stickId); } catch {} moveStick(e); });
   stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(n, e => { if (e.pointerId === stickId) { stickId = null; stickRaw = 0; setStick(0, 0); } });
   stickEl.addEventListener('touchcancel', () => { stickId = null; stickRaw = 0; setStick(0, 0); }, { passive: true });
+  }
   const lookEl = $('.look');
   lookEl.addEventListener('pointerdown', e => { if (lookId !== null) return; lookId = e.pointerId; lastX = downX = e.clientX; lastY = downY = e.clientY; downAt = performance.now(); moved = 0; try { lookEl.setPointerCapture(lookId); } catch {} });
-  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; });
+  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return;
+    if (CITYC) { const d = rightYawLook(e.clientX - lastX, e.clientY - lastY, e.pointerType === 'mouse' ? 'mouse' : 'touch'); dYaw -= d.yaw; dPitch += d.pitch; }   // frame() applies -dYaw: finger right = look right, as in the City
+    else { const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; }
+    moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) lookEl.addEventListener(n, e => {
     if (e.pointerId !== lookId) return; lookId = null;
     // a tap (not a drag) on a crew member opens the free NPC chat with them
@@ -201,7 +212,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (!KEYS[e.code]) return; keys.add(KEYS[e.code]); e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   addEventListener('keyup', e => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); }, true);
-  const clearInput = () => { keys.clear(); stickId = lookId = null; stickRaw = 0; dYaw = dPitch = 0; setStick(0, 0); };
+  const clearInput = () => { keys.clear(); stickId = lookId = null; stickRaw = 0; dYaw = dPitch = 0; setStick(0, 0); cs?.reset(); };
   addEventListener('blur', clearInput);
   addEventListener('pagehide', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
@@ -215,7 +226,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   function placeChip() {
     const vw = innerWidth, vh = innerHeight; chip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of hud.querySelectorAll('.cap, .tr, .stick')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
+    for (const el of hud.querySelectorAll('.cap, .tr, .stick, .bc-wrun')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     for (const el of document.querySelectorAll('#bcNotifyLane > .toast, #npcChat:not([hidden]), #bcSwSheet:not([hidden]) .sh')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     const w = Math.min(300, chip.scrollWidth + 4 || 220);
     const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: () => 42, top: 8, bottom: vh - 8 });
@@ -404,8 +415,9 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
     const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
     if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
-    const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stick[0], iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick[1];
-    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || stickRaw > .92 }, dt);
+    const stX = cs ? cs.x : stick[0], stY = cs ? cs.forward : stick[1];
+    const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stX, iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stY;
+    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || (cs ? cs.run : stickRaw > .92) }, dt);
     // body: faces where it walks, idles facing the camera's way
     const want = headingOf(st.vx, st.vz, bodyYaw); let dy = want - bodyYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); bodyYaw += dy * (1 - Math.exp(-dt * 10));
     phase += dt * st.speed * 1.9;
@@ -460,8 +472,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
     tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,
     look: test ? (yaw, pitch) => { st = { ...st, yaw, pitch }; return true; } : undefined,
-    stick: test ? (x, y) => { stickRaw = Math.hypot(x, y); setStick(x, y); return true; } : undefined,
-    input: test ? () => ({ keys: [...keys], stick: [...stick], stickId, lookId, sheet: sheetOpen }) : undefined,
+    stick: test ? (x, y) => { if (cs) cs.set(x, -y); else { stickRaw = Math.hypot(x, y); setStick(x, y); } return true; } : undefined,
+    input: test ? () => ({ controls: cs ? 'city' : 'classic', keys: [...keys], stick: cs ? [cs.x, cs.forward] : [...stick], run: cs ? cs.run : null, stickId, lookId, sheet: sheetOpen }) : undefined,
     cam: test ? () => ({ x: C.position.x, y: C.position.y, z: C.position.z }) : undefined,
     term: test ? tab => openTerm(tab) : undefined, focus: () => focusId, pad: () => pad,
     crewAt: test ? id => { const m = crew.find(x => x.id === id); return m && { level: m.level, x: m.x, z: m.z, world: { x: m.x + root.position.x, y: nav.floorY(m.level) + root.position.y + 1, z: m.z + root.position.z } }; } : undefined,

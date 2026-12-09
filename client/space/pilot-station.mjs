@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { walkingIntent } from '../js/walking-input.mjs';
 import { createWalkingPad } from '../js/walking-pad.mjs';
+import { createCityStick, rightYawLook, stationControlsMode } from '../js/walk-controls.mjs';   // the City's stick, » run and look (Dec 9, 2026; ?stationcontrols=classic = old)
 import { PORTS, SERVICES, TILE, walkStation, nearbyService } from './pilot-station-core.mjs';
 
 const STATION_LAYER = 17;
@@ -31,6 +32,7 @@ body.bc-orbital-port #bcSpaceHud .top,body.bc-orbital-port #bcSpaceHud .bot,body
 #bcPortWalk .walk-guide{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);max-width:calc(100vw - 22px);width:max-content;background:#0d1522da;border-radius:6px;padding:5px 8px;text-align:center;margin:0}
 #bcPortWalk .walk-log{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 105px);transform:translateX(-50%);width:min(500px,calc(100vw - 28px));background:#101d28f0;border-top:2px solid var(--port-accent);padding:10px;border-radius:6px;box-sizing:border-box;margin:0}
 #bcPortWalk .walk-look + div[aria-label="Walk around the station"]{left:max(12px,env(safe-area-inset-left))!important;bottom:calc(env(safe-area-inset-bottom) + 25px)!important;pointer-events:auto}
+#bcPortWalk.cityc .walk-interact{bottom:calc(env(safe-area-inset-bottom) + 62px)}
 @media(pointer:coarse){#bcPortWalk .walk-map i{width:11px;height:11px;font-size:8px;line-height:11px}#bcPortWalk .walk-guide,#bcPortWalk .walk-interact{left:auto;right:10px;transform:none;max-width:calc(100vw - 145px);text-align:right}}
 `;
 function el(tag, cls, text = '') {
@@ -149,13 +151,20 @@ export function createStationWalk({scene,camera,onAction}) {
   const hud=el('div','');hud.id='bcPortWalk';hud.hidden=true;
   const area=el('div','walk-look'),head=el('div','walk-head'),name=el('strong',''),zone=el('small','');
   head.append(name,zone);hud.append(area);
-  const pad=createWalkingPad(hud,{label:'Walk around the station',radius:47});
+  const cityc=stationControlsMode(location.search)==='city';
+  const coarseNow=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches;
+  let pad;
+  if(cityc){   // the City's pad + » Run at the City's spots; touch screens only, like createWalkingPad
+    const cs=createCityStick(hud,{label:'Walk around the station',id:'bcPortStick',runId:'bcPortRun'});hud.classList.add('cityc');
+    pad={get vector(){return cs.vector;},get run(){return cs.run;},reset:()=>cs.reset(),setVisible:v=>cs.setVisible(!!v&&coarseNow),set:(x,y)=>cs.set(x,y),setRun:on=>cs.setRun(on),city:true};
+    cs.setVisible(false);
+  } else pad=createWalkingPad(hud,{label:'Walk around the station',radius:47});
   const mini=el('div','walk-map'),dot=el('div','walk-center');
   mini.setAttribute('aria-hidden','true');mini.title='D: docking airlock · E: Exchange · O: Outfit · C: Cantina · W: wing · V: view';dot.setAttribute('aria-hidden','true');
   const act=el('button','walk-interact'),hint=el('p','walk-guide'),log=el('p','walk-log');
   act.type='button';act.hidden=true;log.hidden=true;log.setAttribute('role','status');
   const coarse=matchMedia('(pointer: coarse)').matches;
-  hint.textContent=coarse?'Left stick to walk · drag to look':'WASD to walk · drag or Q/E to look · F to interact';
+  hint.textContent=coarse?(cityc?'Left stick to walk · » run · drag to look':'Left stick to walk · drag to look'):'WASD to walk · drag or Q/E to look · F to interact';
   hud.append(head,mini,dot,act,hint,log);document.body.append(hud);
   const cache=new Map(), assets=new Map(), loader=new GLTFLoader(), pressed=new Set(), dots=new Map();
   const load=(model)=>{
@@ -188,8 +197,8 @@ export function createStationWalk({scene,camera,onAction}) {
   area.addEventListener('contextmenu',e=>e.preventDefault());
   area.addEventListener('pointermove',e=>{
     if(drag?.id!==e.pointerId)return;
-    pos.yaw+=(e.clientX-drag.x)*.009;
-    pitch=Math.max(-1,Math.min(1,pitch-(e.clientY-drag.y)*.006));
+    if(cityc){const d=rightYawLook(e.clientX-drag.x,e.clientY-drag.y,e.pointerType==='mouse'?'mouse':'touch');pos.yaw+=d.yaw;pitch=Math.max(-1,Math.min(1,pitch+d.pitch));}   // City rate + direction
+    else{pos.yaw+=(e.clientX-drag.x)*.009;pitch=Math.max(-1,Math.min(1,pitch-(e.clientY-drag.y)*.006));}
     drag.x=e.clientX;drag.y=e.clientY;
   });
   for(const event of ['pointerup','pointercancel','lostpointercapture'])area.addEventListener(event,e=>{if(drag?.id===e.pointerId)drag=null;});
@@ -223,7 +232,7 @@ export function createStationWalk({scene,camera,onAction}) {
     if(!port)return;
     if(!blocked){
       pos.yaw+=(Number(pressed.has('e'))-Number(pressed.has('q')))*dt*1.8;
-      pos=walkStation(port,pos,walkingIntent(pressed,pad.vector,pressed.has('shift')),dt);
+      pos=walkStation(port,pos,walkingIntent(pressed,pad.vector,pressed.has('shift')||!!pad.run),dt);
       const prior=near?.id;near=nearbyService(port,pos.x,pos.z);
       if(prior!==near?.id || !!near===act.hidden) {
         act.hidden=!near;
@@ -239,5 +248,6 @@ export function createStationWalk({scene,camera,onAction}) {
     camera.updateMatrixWorld();
   }
   return {enter,leave,frame,panel,focusInteract(){if(!act.hidden)act.focus({preventScroll:true});},get active(){return !!port;},
-    stats:()=>port?{id:portId,x:pos.x,z:pos.z,near:near?.id||null,modelsLoaded:deck.furnitureLoaded,modal:blocked}:null};
+    stats:()=>port?{id:portId,x:pos.x,z:pos.z,yaw:pos.yaw,pitch,controls:cityc?'city':'classic',near:near?.id||null,modelsLoaded:deck.furnitureLoaded,modal:blocked}:null,
+    stick:(x,y)=>{if(pad.city){pad.set(x,y);return true;}return false;},run:on=>{if(pad.city){pad.setRun(on);return true;}return false;}};
 }

@@ -26,7 +26,11 @@ try {
  await pick.waitFor();assert.equal(await pick.inputValue(),'cb1');
  await page.locator('[data-ship=talon]').getByRole('button',{name:'Review purchase'}).tap();
  const quote=page.getByRole('group',{name:'Buy Talon Fighter · 1200 cr'});
- await quote.getByRole('checkbox',{name:'Cargo bay Mk II'}).check();
+ // Tap the row's label (as a thumb does): on the emulated phone the dialog is a little wider than the viewport, so
+// Playwright's click point for the 22 px box lands on its own <label> and check() retries until timeout.
+const cargoMove=quote.getByRole('checkbox',{name:'Cargo bay Mk II'});
+await quote.locator('label',{hasText:'Cargo bay Mk II'}).tap();
+assert.equal(await cargoMove.isChecked(),true,'tapping the Cargo bay row selects it');
  await quote.getByRole('button',{name:'Buy and fly'}).tap();
  await page.getByText('Bought the Talon Fighter for 1200 cr').waitFor();
  assert.equal(await pick.inputValue(),'talon');

@@ -11,6 +11,8 @@ import { loadRaceModels, resolveModel } from './race-models.mjs';
 import { flightCourse } from './free-flight.mjs';
 import { createFleetUi } from './space-fleet-ui.mjs';
 import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels , applyNoseM } from './space-ship-models.mjs';
+// ?spacehits=0 = the old class-sphere bolt test (hull boxes are on by default; server/space-patrol.js always uses them)
+try { if (new URLSearchParams(location.search).get('spacehits') === '0') W.HITS.box = false; } catch {}
 import { createHoldSet } from '../js/flight-input-core.mjs';
 
 const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
@@ -55,6 +57,7 @@ body.bc-space.bc-sw #bcSw{display:block}body:not(.bc-sw-on) #bcSw>:not(.chip){di
 #bcSw .wpn .tg{position:absolute;right:15px;top:0;width:40px;height:40px;border-radius:50%;font:700 11px system-ui}
 #bcSw .mk{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:1.5px solid currentColor;transform-origin:center;opacity:.85}
 #bcSw .mk.calm{opacity:.45;border-style:dashed}
+#bcSw .mk.hit{color:#fff!important;border-color:#fff!important;box-shadow:0 0 8px #fff}
 #bcSw .mk.tgt{width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #ff4d4d;border-radius:4px}
 #bcSw .mk .hp{position:absolute;left:0;right:0;bottom:-6px;height:3px;background:#ffffff30}#bcSw .mk .hp i{display:block;height:100%;width:var(--v,100%);background:#ff6a5a}
 #bcSw .arrow{position:absolute;left:0;top:0;width:0;height:0;border:9px solid transparent;border-left:14px solid #ff4d4d;margin:-9px 0 0 -7px}
@@ -229,6 +232,22 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     b.ships.filter(s => s.kind === 'wing').forEach((s, i) => { s.slot = i; });
   }
   let sharedTransport=null, onlinePatrols=false, hadOnlinePatrols=false, sharedTracers=null;
+  // hit registration (Dec 9 2026): predicted = local bolt touched a shared hull, confirmed = server said it landed (dealt),
+  // local = a local-only fight's hit. wingSent = the wingmen in the order last sent as presence `wg` (server wing hits index it).
+  const hitStats={predicted:0,confirmed:0,wing:0,dmg:0,local:0}; let wingSent=[];
+  const WING_SHARE=(()=>{try{return new URLSearchParams(location.search).get('wingshare')!=='0';}catch{return true;}})();
+  const CLS_IDX={fighter:0,interceptor:1,gunship:2,support:3};
+  // compact squadron for presence: [x,y,z,yaw,pitch,cls,shared ship it is shooting (0 = none),dps]
+  function wingPresence(){
+    if(!WING_SHARE||!b.player)return null;
+    wingSent=b.ships.filter(s=>s.kind==='wing'&&s.hull>0).slice(0,6);
+    if(!wingSent.length)return null;
+    return wingSent.map(s=>{
+      const d=s.dir||{x:0,y:0,z:-1},t=s.target;
+      const shoot=t&&t.remotePatrol&&t.hull>0&&W.dist(s,t)<s.range&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.7?t.netId:0;
+      return [Math.round(s.x),Math.round(s.y),Math.round(s.z),+Math.atan2(d.x,-d.z).toFixed(3),+Math.asin(Math.max(-1,Math.min(1,d.y))).toFixed(3),CLS_IDX[s.cls]|0,shoot,+(s.dps||0).toFixed(1)];
+    });
+  }
   const seenPatrolKills=new Set(), joinedGroups=new Set(), joinLog=[];
   // ?sharedfoes=0 keeps every patrol local to this client (the pre-#842 behaviour); ?sharedfoestest=1 exposes api.shared
   const SHARED_FOES=(()=>{try{return new URLSearchParams(location.search).get('sharedfoes')!=='0';}catch{return true;}})();
@@ -265,6 +284,19 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         const name=W.FACTIONS[e.faction]?.name||'Patrol', sub={lock:'You locked on and fired',hit:'You opened fire',spotted:'They spotted you'}[e.why]||'';
         joinLog.push({g:e.g,faction:e.faction,why:e.why}); if(joinLog.length>20)joinLog.shift();
         try{window.__bcNotify?.({text:`⚠ ${name} now hostile`,html:`⚠ ${name} now hostile${sub?`<small>${sub}</small>`:''}`,key:'patrol-join:'+e.g,kind:'hint',priority:'normal'});}catch{}
+      }else if(e.e==='dealt'){
+        // server hit confirmation: your (or your wingmen's) shared bolts landed. Bright flash + the target bracket blinks.
+        for(const d of (Array.isArray(e.dl)?e.dl:[]).slice(0,24)){
+          if(!Array.isArray(d)||!Number.isSafeInteger(d[0])||!(d[1]>0))continue;
+          const s=b.ships.find(o=>o.remotePatrol&&o.netId===d[0]); if(!s)continue;
+          s.hitUntil=b.time+.18; hitStats.confirmed+=1; hitStats.dmg+=d[1]; if(d[2]>=0)hitStats.wing+=1;
+          flash(s,d[2]>=0?0x9fe8ff:0xffffff,d[2]>=0?6:9,.22);
+        }
+        for(const h of (Array.isArray(e.wh)?e.wh:[]).slice(0,6)){   // pirates in the shared fight hit one of your wingmen
+          const w=wingSent[h?.[0]]; if(!w||w.hull<=0||!(h[1]>0)||h[1]>200)continue;
+          W.applyDamage(w,h[1]); flash(w,0xff7050,5,.25);
+          if(w.hull<=0){ b.ships=b.ships.filter(o=>o!==w); onWingDown({ship:w,at:{x:w.x,y:w.y,z:w.z}}); }
+        }
       }else if(e.e==='patrolHit'&&Number.isFinite(e.damage)&&e.damage>0&&e.damage<=50){
         W.applyDamage(b.player,e.damage);flash(e,0xff7050,5,.25);dmgAt=.35;
       }else if(e.e==='patrolKill'&&Number.isSafeInteger(e.id)&&W.ENEMIES[e.kind]&&[e.x,e.y,e.z].every(Number.isFinite)){
@@ -358,6 +390,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (!on) { el.hidden = true; if (isT) { arrowOn = true; const a = Math.atan2(view.z < 0 ? v.y : -view.y, view.z < 0 ? v.x : -view.x);
         const r = Math.min(vw, vh) * .42; arrow.style.transform = `translate(${vw / 2 + Math.cos(a) * r}px,${vh / 2 - Math.sin(a) * r}px) rotate(${-a}rad)`; } return; }
       el.hidden = false; el.classList.toggle('tgt', isT); el.classList.toggle('calm', !!s.calm);   // calm = shared patrol not (yet) hostile to you
+      el.classList.toggle('hit', (s.hitUntil || 0) > b.time);
       el.style.color = hex(W.FACTIONS[s.faction].color);
       el.style.transform = `translate(${((v.x + 1) / 2 * vw).toFixed(0)}px,${((1 - v.y) / 2 * vh).toFixed(0)}px)${isT ? '' : ' rotate(45deg)'}`;
       el.firstChild.hidden = !isT; if (isT) el.firstChild.firstChild.style.setProperty('--v', (100 * s.hull / s.maxHull).toFixed(0) + '%');
@@ -455,6 +488,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
       else { Object.assign(b.player, { cls: lo.cls, maxHull: lo.maxHull, maxShield: lo.maxShield, dps: lo.dps, rate: lo.rate, range: lo.range }); W.syncPlayer(b, f, dt); }
+      b.player.hullId = W.HULL_DIMS[frontier.market.ship] ? frontier.market.ship : null;   // pirates hit your real hull (CB1 keeps its sphere)
       onlinePatrols=SHARED_FOES&&!!ctx.onlinePatrols&&!quiet;
       sharedTransport=onlinePatrols?ctx.mmo:null;
       if(onlinePatrols&&!hadOnlinePatrols)b.ships=b.ships.filter(s=>s.team!=='enemy'||s.ev);
@@ -483,7 +517,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         if (e.type === 'kill') onKill(e);
         else if (e.type === 'wingDown') onWingDown(e);
         else if (e.type === 'playerDown') out = onPlayerDown(e);
-        else if (e.type === 'hit') { flash(e.at, e.team === 'ally' ? 0x8ff6ff : 0xff7050, 5, .25); if (e.ship.kind === 'player') dmgAt = .35; }
+        else if (e.type === 'hit') {
+          if (e.predicted) { hitStats.predicted += 1; flash(e.at, 0x5aa8c8, 3, .15); continue; }   // shared ship: picture only, `dealt` confirms
+          flash(e.at, e.team === 'ally' ? 0x8ff6ff : 0xff7050, 5, .25); if (e.ship.kind === 'player') dmgAt = .35;
+          if (e.team === 'ally' && e.ship.kind === 'enemy') { e.ship.hitUntil = b.time + .18; hitStats.local += 1; }
+        }
         else if (e.type === 'heal') flash(e.ship, 0x9cff9c, 14, .5);
       }
       // wages tick on flight time
@@ -542,9 +580,10 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     },
     inCombat,
     waitingForPatrol: () => onlinePatrols&&!sharedTransport?.patrol?.(),
+    wingPresence,
     sharedOnline: () => onlinePatrols,
     get fleet() { return fleet; },
-    stats: () => ({ flying, fight: inCombat(), firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
+    stats: () => ({ flying, fight: inCombat(), hits: { ...hitStats }, firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, ...(s.remotePatrol&&{sharedId:s.netId}), hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),
@@ -555,7 +594,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   setTactic(save.tactic); feed = [];
   if (test || SHARED_TEST) api.shared = {
     on: () => onlinePatrols, joins: () => joinLog.slice(),
-    foes: () => b.ships.filter(s => s.remotePatrol && s.hull > 0).map(s => ({ id: s.netId, g: s.g, type: s.type, calm: !!s.calm, d: Math.round(W.dist(s, b.player || s)) })),
+    foes: () => b.ships.filter(s => s.remotePatrol && s.hull > 0).map(s => ({ id: s.netId, g: s.g, type: s.type, calm: !!s.calm, d: Math.round(W.dist(s, b.player || s)),
+      x: Math.round(s.x), y: Math.round(s.y), z: Math.round(s.z), hp: Math.round(s.hull + s.shield) })),
     lock: id => { const s = b.ships.find(o => o.remotePatrol && o.netId === id); b.playerTarget = s || null; return !!s; },
     fire: on => { firing = !!on; },
   };

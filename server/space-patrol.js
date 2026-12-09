@@ -13,7 +13,7 @@
 // SPACE_PATROL=0 turns the shared simulation off (clients fall back to their local patrols).
 const {randomUUID}=require('node:crypto');
 const W = require('../client/space/space-combat-core.mjs');
-const {createMarketState,getShipStats} = require('../client/space/pilot-market.mjs');
+const {createMarketState,getShipStats,ITEMS} = require('../client/space/pilot-market.mjs');
 const {SITES} = require('../client/space/pilot-sortie.mjs');
 
 const MAX_PATROLS = 3, RESPAWN_MS = 45000, STALE_MS = 1600, HULL_PROXY = 1000, SKIRMISH_MS = 120000, SKIRMISH_FIRST_MS = 40000;
@@ -25,12 +25,27 @@ const CAPS = Object.freeze({
   lock: 1300,        // a locked ship must be this close (and in the nose cone) for lock-and-fire to join its fight
   lockCone: .8,      // cosine of the lock cone
   aggro: 650,        // pirates turn on any war-enabled pilot this close
+  wings: 6,          // shared wingmen per pilot (Space War party cap is 6)
+  wingDps: 30,       // weapon damage per second per wingman (elite troops top out ~27)
+  wingBoltsPerSec: 24,// all of one pilot's wingmen together
+  wingLeash: 3000,   // a reported wingman further than this from its pilot is ignored
+  wingCone: .5,      // cosine: a wingman only fires at a ship roughly ahead of its reported nose
 });
+const WING_CLS = Object.freeze(['fighter', 'interceptor', 'gunship', 'support']);
+// Squadron wingmen (Dec 9 2026): each pilot's launched wingmen ride presence as `wg` (space-mmo.js sanitises it) and become
+// shells in the shared battle, like the pilot's own shell: pose from the client, fired by the server at the shared ship the
+// client says that wingman is shooting (checked: range, nose cone, leash), damage capped. Before this, wingmen bolts only
+// existed on the owner's screen and hit nothing. SPACE_WINGSHARE=0 (or ?wingshare=0 on the client) = no wing shells.
+const WINGS_ON = () => process.env.SPACE_WINGSHARE !== '0';
+const wingUid = (p, i) => -(1e6 + p.id * 8 + i);
 const RIVALS = Object.freeze({ corsairs: Object.freeze(['raiders', 'syndicate']), raiders: Object.freeze(['corsairs', 'syndicate']), syndicate: Object.freeze(['corsairs', 'raiders']) });
 const rivalOf = (a, b) => !!a && !!b && a !== b && !!RIVALS[a]?.includes(b);
 const ON = () => process.env.SPACE_PATROL !== '0';
 const sites = new Map(SITES.filter(s => Object.hasOwn(W.SITE_ZONE,s.id)).map(s => [s.id,s]));
-const statsFor = ship => W.playerLoadout(getShipStats({...createMarketState(null),ship}),ship);
+// the pilot's fitted gun (presence `gun`, a weapon item id) sets the shared shell's damage; before Dec 9 2026 every pilot fired
+// the default Pulse emitter here (14 dps) whatever they had bought, so a Plasma lance did a third of its damage on shared ships
+const GUNS = new Set(Object.values(ITEMS).filter(i => i.slot === 'weapon').map(i => i.id));
+const statsFor = (ship,gun) => { const m={...createMarketState(null),ship}; if(gun&&GUNS.has(gun))m.fitted={...m.fitted,weapon:gun},m.inventory={...m.inventory,[gun]:1}; return W.playerLoadout(getShipStats(m),ship); };
 const angle = (v,n=1) => +v.toFixed(n);
 const near = (p,e) => W.dist(p,e) <= 5000;
 const dirOf = p => ({x:Math.sin(p.yaw)*Math.cos(p.pitch),y:Math.sin(p.pitch),z:-Math.cos(p.yaw)*Math.cos(p.pitch)});
@@ -42,8 +57,9 @@ function createPatrol() {
   // who may shoot whom (space-combat-core consults this when set; the client's own battle never sets it)
   b.relation = (a, t) => {
     if (!a || !t || a === t) return false;
-    if (a.kind === 'player') return t.kind === 'enemy';
+    if (a.kind === 'player' || a.shell) return t.kind === 'enemy';
     if (t.kind === 'player') return a.kind === 'enemy' && !!world.groups.get(a.group)?.hostile.has(-t.uid);
+    if (t.shell) return a.kind === 'enemy' && !!world.groups.get(a.group)?.hostile.has(t.pid);   // pirates in your fight shoot your wingmen
     if (a.kind === 'enemy' && t.kind === 'enemy') { const ga = world.groups.get(a.group), gt = world.groups.get(t.group); return !!ga && !!gt && ga !== gt && rivalOf(ga.faction, gt.faction); }
     return false;
   };
@@ -78,7 +94,7 @@ function join(world,g,p,why,send){
   return true;
 }
 function playerShell(p,b) {
-  const l=statsFor(p.ship);
+  const l=statsFor(p.ship,p.gun);
   let s=b.ships.find(o=>o.uid===-p.id);
   if(!s){
     s=W.setPlayer(W.createBattle(),p,l);
@@ -86,9 +102,28 @@ function playerShell(p,b) {
   }
   // explicit caps: whatever the hull table says, one pilot never out-fires these
   const rate=Math.min(l.rate,CAPS.rate);
-  Object.assign(s,l,{rate,dps:Math.min(l.dps,CAPS.dps),range:Math.min(l.range,CAPS.reach),hull:HULL_PROXY,maxHull:HULL_PROXY,shield:0,maxShield:0});
+  Object.assign(s,l,{rate,dps:Math.min(l.dps,CAPS.dps),range:Math.min(l.range,CAPS.reach),hull:HULL_PROXY,maxHull:HULL_PROXY,shield:0,maxShield:0,pid:p.id,
+    hullId:W.HULL_DIMS[p.ship]?p.ship:null});
   W.syncPlayer({player:s},{...p,speed:0},.05);
   return s;
+}
+// the pilot's wingmen as shells (no AI: pose from presence); returns [[shell, target-or-null], …]
+function wingShells(p,b){
+  const want=WINGS_ON()&&Array.isArray(p.wg)?p.wg.slice(0,CAPS.wings):[], out=[], keep=new Set();
+  want.forEach((w,i)=>{
+    if(W.dist(p,w)>CAPS.wingLeash)return;
+    const uid=wingUid(p,i), cls=WING_CLS[w.c]||'fighter', c=W.CLASSES[cls];
+    let s=b.ships.find(o=>o.uid===uid);
+    if(!s){s={uid,kind:'wing',team:'ally',shell:true,vel:{x:0,y:0,z:0},dir:{x:0,y:0,z:-1},cool:0,lastHit:99,evade:0,specialCd:99,over:0};b.ships.push(s);}
+    const d=dirOf(w);
+    Object.assign(s,{cls,x:w.x,y:w.y,z:w.z,dir:d,rate:Math.max(2,c.rate-2),dps:Math.min(CAPS.wingDps,Math.max(0,w.dps)||0),range:Math.min(c.range*.85,CAPS.reach),
+      radius:11,hull:HULL_PROXY,maxHull:HULL_PROXY,shield:0,maxShield:0,pid:p.id,wi:i,hullId:null});
+    keep.add(uid);
+    const t=w.t?b.ships.find(o=>o.uid===w.t&&o.kind==='enemy'&&o.hull>0):null;
+    out.push([s,t&&W.dist(s,t)<=s.range*1.2&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>=CAPS.wingCone?t:null]);
+  });
+  b.ships=b.ships.filter(o=>!(o.shell&&o.pid===p.id)||keep.has(o.uid));
+  return out;
 }
 function skirmish(world,active,now){
   if (!world.skirmishAt || now < world.skirmishAt || world.groups.size >= MAX_PATROLS) return null;
@@ -106,7 +141,7 @@ function tickPatrol(world,players,now,send) {
   const b=world.b, active=players.filter(p=>eligible(p,now));
   b.player=null;b.playerTarget=null;
   const owners=new Map(active.map(p=>[-p.id,p])), ids=new Set(active.map(p=>p.id));
-  b.ships=b.ships.filter(s=>s.kind!=='player'||owners.has(s.uid));
+  b.ships=b.ships.filter(s=>s.shell?ids.has(s.pid):s.kind!=='player'||owners.has(s.uid));
   // Unattended shards retain HP and respawn timers but do not run AI or shots.
   if(!active.length){b.bolts.length=0;world.last=now;return;}
   const elapsed=world.last?Math.max(0,Math.min(.24,(now-world.last)/1000)):.05;
@@ -127,6 +162,8 @@ function tickPatrol(world,players,now,send) {
   }
   skirmish(world,active,now);
   const shells=active.map(p=>[p,playerShell(p,b)]);
+  const wings=active.map(p=>[p,wingShells(p,b)]);
+  for(const [p,list] of wings)for(const [s] of list)owners.set(s.uid,p);   // wing bolts credit (and join) their pilot
   // joins: lock-and-fire, or pirates spotting you
   for(const [p,s] of shells){
     if(p.trigger&&p.lock){
@@ -149,10 +186,25 @@ function tickPatrol(world,players,now,send) {
       if(win.length>CAPS.boltsPerSec)b.bolts.splice(b.bolts.length-(win.length-CAPS.boltsPerSec));
       if(win.length>CAPS.boltsPerSec)win.length=CAPS.boltsPerSec;
     }
+    for(const [p,list] of wings){
+      const win=(p.wingWin||=[]);while(win.length&&win[0]<=now-1000)win.shift();
+      for(const [s,t] of list){
+        if(!t||t.hull<=0||s.cool>0||!s.dps||win.length>=CAPS.wingBoltsPerSec)continue;
+        const before=b.bolts.length;
+        W.firePilot(b,s,{fire:true},t);
+        if(b.bolts.length>before)win.push(now);
+      }
+    }
     for(const e of events){
       if(e.type==='hit'&&e.ship.kind==='enemy'){
         const p=owners.get(e.by), g=world.groups.get(e.ship.group);
         if(p&&g)join(world,g,p,'hit',send);
+        // hit confirmation for the shooter (rides their next snapshot as `dl`): the local bolt is only a picture
+        if(p){const d=(p.dealt||=new Map()),k=e.ship.uid+':'+(e.by===-p.id?-1:(-e.by-1e6)%8);d.set(k,(d.get(k)||0)+e.damage);}
+      }
+      if(e.type==='hit'&&e.ship.shell&&e.team==='enemy'){   // a pirate hit one of your wingmen: the owner's client applies it
+        const p=owners.get(e.ship.uid);
+        if(p){const h=(p.wingHit||=new Map());h.set(e.ship.wi,(h.get(e.ship.wi)||0)+e.damage);}
       }
       if(e.type==='kill'){
         const killer=owners.get(e.by);
@@ -178,7 +230,15 @@ function hostileTo(world,p){ const out=[]; if(world)for(const g of world.groups.
 function tracerSnapshot(world){
   if(!world)return [];
   const enemy=world.b.bolts.filter(o=>o.team==='enemy').slice(-12), allied=world.b.bolts.filter(o=>o.team==='ally').slice(-12);
+  // source = the pilot id (wing bolts too), so each client skips the tracers it already draws itself
   return [...enemy,...allied].map(o=>
-    [angle(o.x),angle(o.y),angle(o.z),angle(o.d.x,3),angle(o.d.y,3),angle(o.d.z,3),o.team==='enemy'?0:-o.from]);
+    [angle(o.x),angle(o.y),angle(o.z),angle(o.d.x,3),angle(o.d.y,3),angle(o.d.z,3),o.team==='enemy'?0:(o.owner?.pid??-o.from)]);
 }
-module.exports={tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};
+// per-pilot combat feedback since the last snapshot: dl = [[shipId, damage, wing (-1 = you)], …], wh = [[wing, damage], …]
+function feedback(p){
+  const out={};
+  if(p.dealt?.size){out.dl=[...p.dealt].slice(0,24).map(([k,d])=>{const [id,w]=k.split(':').map(Number);return [id,angle(d),w];});p.dealt.clear();}
+  if(p.wingHit?.size){out.wh=[...p.wingHit].slice(0,CAPS.wings).map(([i,d])=>[i,angle(d)]);p.wingHit.clear();}
+  return out;
+}
+module.exports={GUNS,feedback,WING_CLS,wingUid,tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};

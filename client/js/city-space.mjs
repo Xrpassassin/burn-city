@@ -1,3 +1,4 @@
+import { airportHull, readFrontierSave, markFlown, closeToShip } from './space-last-ship.mjs';
 // The ISS and the CB1 spaceship inside the main BURN City scene (credits: city-credits.html, assets: assets/space/).
 // - The ISS orbits high over the City on a slow game-scale orbit (same clock for every player), lit to match the
 //   City's real-time Phoenix sun: white by day, warm at sunrise/sunset, a bright moving point just after dusk.
@@ -264,33 +265,46 @@ function init() {
   // ---- last-used hull: the Orbital Frontier save (burn-city.orbital-frontier.v1, carried across devices by #848's
   // progress sync; GoF purchases are mirrored into it) says which hull you last flew. Airport launches fly it too (space
   // already did). Missing / unknown / not owned in that save → CB1. ?lastship=0 = always CB1 in the City sky.
-  const FRONTIER_SAVE = 'burn-city.orbital-frontier.v1';
-  let hullMesh = null, hullId = 'cb1', hullReady = false;
-  function lastHull() {
-    try { const m = JSON.parse(localStorage.getItem(FRONTIER_SAVE) || '{}')?.market, id = m?.ship; return HULL_MODEL[id] && (m.inventory?.[id] | 0) > 0 ? id : 'cb1'; } catch { return 'cb1'; }
+  const savedHullEnabled = fleetEnabled && SHIP_MODELS_ON && Q.get('lastship') !== '0';
+  let hullMesh = null, hullId = 'cb1', hullReady = true, hullLoad, hullRequest = 0, retryAt = 0, hullNear = false;
+  function desiredHull() {
+    return savedHullEnabled ? airportHull(readFrontierSave(localStorage)) : 'cb1';
   }
-  async function prepHull() {
-    hullId = fleetEnabled && SHIP_MODELS_ON && Q.get('lastship') !== '0' ? lastHull() : 'cb1'; hullReady = hullId === 'cb1';
-    if (hullReady) return;
-    try {
-      const { models } = await loadShipModels({ lo: !!(c.MOBILE || c.TIER === 'low') }), m = models.get(HULL_MODEL[hullId]);
-      if (!m) { hullId = 'cb1'; hullReady = true; return; }
-      if (hullMesh?.userData.id !== hullId) {
-        if (hullMesh) ship.remove(hullMesh);
-        hullMesh = new THREE.Mesh(m.geometry, m.material); hullMesh.userData.id = hullId; hullMesh.name = 'last_hull'; hullMesh.visible = false;
+  const hullName = id => id === 'cb1' ? 'CB1' : id[0].toUpperCase() + id.slice(1);
+  function dropHull() {
+    hullRequest++;
+    if (hullMesh) ship.remove(hullMesh);
+    hullMesh = null; hullId = 'cb1'; hullReady = true; hullLoad = null; retryAt = 0;
+    // Geometry/material are shared with the Space fleet. Only remove our instance.
+  }
+  function prepHull(id) {
+    if (id !== hullId) { dropHull(); hullId = id; }
+    if (id === 'cb1' || hullLoad || hullMesh || performance.now() < retryAt) return;
+    hullReady = false; const request = ++hullRequest;
+    hullLoad = (async () => {
+      try {
+        const { models } = await loadShipModels({ lo: !!(c.MOBILE || c.TIER === 'low') });
+        if (request !== hullRequest) return;
+        const m = models.get(HULL_MODEL[id]); if (!m) throw Error('Unknown saved model');
+        hullMesh = new THREE.Mesh(m.geometry, m.material); hullMesh.userData.id = id; hullMesh.name = 'last_hull'; hullMesh.visible = false;
         if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-        hullMesh.position.y = -m.geometry.boundingBox.min.y - shipBottom * SHIP_SCALE;   // sits on the pad like CB1
-        const nq = noseQuat(HULL_MODEL[hullId]); if (nq) hullMesh.quaternion.copy(nq);   // per-model nose offset (registry; CB1 group is nose −Z)
+        hullMesh.position.y = -m.geometry.boundingBox.min.y - shipBottom * SHIP_SCALE;
+        const nq = noseQuat(HULL_MODEL[id]); if (nq) hullMesh.quaternion.copy(nq);
         ship.add(hullMesh); spaceLayer(hullMesh);
-      }
-      await warm(hullMesh); hullReady = true;
-    } catch { hullId = 'cb1'; hullReady = true; }
+        await warm(hullMesh);
+      } catch { if (request === hullRequest) retryAt = performance.now() + 10000; }
+      finally { if (request === hullRequest) { hullReady = true; hullLoad = null; } }
+    })();
   }
-  // every stage where the CB1 group itself is the player's ship (open-space flight draws the frontier hull instead): the
-  // City sky, the docking request / holding pattern / glide, docked at the ISS or Burn Station, and the undock launch
-  // the last-used hull's visibility for the current stage; called by the frame hook and by stats() so a stage that changed
-  // between frames (e.g. space → glide at the Burn Station) never reports the hull hidden before the next frame draws it
-  function syncHull() { const on = !!(hullMesh && hullReady && hullId !== 'cb1' && fs && HULL_STAGES.includes(fs.stage) && hullMesh.userData.id === hullId); if (hullMesh) hullMesh.visible = on; return on; }
+  function syncHull() {
+    const on = !!(hullMesh && hullReady && hullMesh.userData.id === hullId &&
+      (fs ? HULL_STAGES.includes(fs.stage) : hullNear));
+    if (hullMesh) {
+      hullMesh.visible = on;
+      hullMesh.position.y = -hullMesh.geometry.boundingBox.min.y - shipBottom * SHIP_SCALE;
+    }
+    return on;
+  }
   const HULL_STAGES = ['preflight', 'pilot-lift', 'pilot', 'ascent', 'return', 'dock', 'docked', 'dock-req', 'hold', 'glide', 'launch-out', 'bst-approach', 'bst-docked', 'bst-enter', 'bst-inside', 'iss-enter', 'iss-inside', 'space-land'];
   const DOCK_PRESENCE = ['dock-req', 'hold', 'glide', 'docked', 'bst-approach', 'bst-docked', 'launch-out'];
   // ---- CB1
@@ -381,7 +395,8 @@ function init() {
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     fs = { stage: orbital ? 'orbit-resume' : manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
-      resumeSector: orbital, camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure || viaSpace, aim: viaSpace ? 'memes-planet' : null };
+      resumeSector: orbital, camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure || viaSpace, aim: viaSpace ? 'memes-planet' : null, takeoffHull: desiredHull() };
+    prepHull(fs.takeoffHull);
     if (orbital) resumeSector = null;
     if (departure) window.__universePreview?.close();
     const info = document.getElementById('info');
@@ -400,7 +415,7 @@ function init() {
   };
   function leaveSpace() {
     if (!roam?.active) return;
-    frontier?.exit(); frontierSeated = false; roam.exit(); pilot.setWaypoints(cityWaypoints);
+    frontier?.exit(); frontierInFlight = false; frontierSeated = false; roam.exit(); pilot.setWaypoints(cityWaypoints);
     // hand back to the City high over the airport, then the usual return glide lands on the pad
     ship.position.set(PAD.x + 320, ENTRY_ALTITUDE - 60, PAD.z + 320);
     camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
@@ -412,7 +427,7 @@ function init() {
   });
   function finish() {
     leaveSpace(); roam?.setPrompt(null); pilot.setWaypoints(cityWaypoints);
-    const prev = fs.prevMode; fs = null; hud.classList.remove('on'); $('bcSpRet').hidden = false;
+    const prev = fs.prevMode; fs = null; frontierInFlight = false; hud.classList.remove('on'); $('bcSpRet').hidden = false;
     ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0);
     fleet?.release(); const pt = myTop();
     const starlineCarry = window.__starlineCarry;
@@ -483,6 +498,7 @@ function init() {
   }
 
   // ---- open space (client/js/space-roam.mjs builds the zone; flight + stages live here with the rest of CB1)
+  let frontierInFlight = false;
   let roam = null, roamLoading = null, roamReady = false, frontier = null, frontierSeated = false, war = null, station = null, gof = null, gofSys = 'burn', mmo = null;
   // with Space War the flight waypoint list also carries the Orbital Frontier sites (one nav list instead of two)
   let bodies = BODIES, landingWaypoints = [];
@@ -572,7 +588,7 @@ function init() {
   }
   function stepSpace(dt) {
     const t = Date.now() / 1000;
-    frontier?.enter();
+    if (frontier) { frontier.enter(savedHullEnabled && !frontierInFlight ? fs.takeoffHull : null); frontierInFlight = true; }
     const seated = !!(frontier?.docked||frontier?.drilling);
     if (frontierSeated !== seated) { frontierSeated = seated; pilot.show(!seated); }
     if (war) frontier.aimAt(pilot.waypoint);
@@ -842,7 +858,7 @@ function init() {
       ship.position.copy(parkPos()); const pt = myTop();
       camTo(camGoal.set(pt.x + 38, pt.y + 12, pt.z + 58), ship.position, dt, 2.5);
       status('Pre-flight checks', `Pad ${myPad + 1} · engines spooling`);
-      wantShip('near'); wantRoam(); if (fs.t === dt || fs.hullAsk === undefined) { fs.hullAsk = 1; prepHull(); }
+      wantShip('near'); wantRoam();
       const spaceWarm = !roamEnabled || (roamReady && (!frontierEnabled || frontier || SP.frontierError) && (!warEnabled || war || SP.warError) && (!gofEnabled || gof || SP.gofError));
       if (fs.go || fs.t > 6 || (shipWarm.near && spaceWarm && hullReady)) { fs.stage = 'pilot-lift'; fs.t = 0; fs.start = ship.position.clone(); }
     } else if (fs.stage === 'pilot-lift' && fleetEnabled) {   // GoF-style pad launch: rise, swing onto the course, ease into flight
@@ -858,6 +874,7 @@ function init() {
       if (u >= 1) {
         fs.manual = flightState(ship.position, fs.liftYaw); fs.manual.speed = LIFT_SPEED;
         fs.stage = 'pilot'; pilot.show(true);
+        if (savedHullEnabled && (hullId === 'cb1' || syncHull())) markFlown(localStorage,hullId);
         $('bcSpRet').textContent = 'Autopilot · return to BURN City';
       }
     } else if (fs.stage === 'pilot-lift') {
@@ -1004,7 +1021,7 @@ function init() {
       // docking / docked / undocking: keep sending space presence from the ship so peers keep seeing it at its port
       if (fleetEnabled && mmo && roam?.active && DOCK_PRESENCE.includes(fs?.stage)) { const l = toLocal(ship.position), h = headingTo(ship.getWorldDirection(tmp).negate()); mmo.flight(dt, { x: l.x, y: l.y, z: l.z, yaw: h.yaw, pitch: h.pitch }, gof?.system || 'burn'); }
       if (roam) {
-        if (roam.active && !fs) { frontier?.exit(); frontierSeated = false; roam.exit(); }
+        if (roam.active && !fs) { frontier?.exit(); frontierInFlight = false; frontierSeated = false; roam.exit(); }
         if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: (fs?.stage === 'docked' || ['bst-docked', 'bst-enter', 'bst-inside'].includes(fs?.stage)) && roam.active });
         roam.setPrompt(insideStation() ? null : wantedPrompt());
         if (!insideIss() && !insideStation() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
@@ -1014,7 +1031,14 @@ function init() {
       // the Space War sheets are shared: name them after the dock you are at
       if (war?.fleet?.isOpen) { const h = document.getElementById('bcSwTitle'), want = BST_STAGES.includes(fs?.stage) ? 'Burn Station Fleet' : 'ISS Hangar'; if (h && h.textContent !== want) h.textContent = want; }
       if ((lodTimer -= dt) <= 0) {
-        if (fleetEnabled && fs && (HULL_STAGES.includes(fs.stage) || fs.stage === 'space') && lastHull() !== hullId) prepHull();   // swapped hull in the hangar: follow it
+        // Don't fetch or retain a custom parked mesh from downtown. Once a
+        // player takes off they're allowed to keep it outside the airport.
+        hullNear = !fs && closeToShip(C.position, myTop(), hullNear);
+        if (fs) {
+          const id = frontierInFlight ? frontier.market.ship : fs.takeoffHull;
+          prepHull(savedHullEnabled ? id : 'cb1');
+        } else if (hullNear) prepHull(desiredHull());
+        else if (hullMesh || hullLoad || hullId !== 'cb1') dropHull();
         lodTimer = .4; const ds = C.position.distanceTo(ship.position), sl = shipLevel(ds, !!fs);
         wantShip(sl); if (sl === 'none' && !fs) wantShip('none');
         if (fleetEnabled && fs && ['space', 'hold', 'dock-req'].includes(fs.stage) && roam?.active && !gof?.away) loadIss('near');   // preload the next area: in open space the ISS near model loads + warms before any docking glide (once; shared across cycles)
@@ -1028,12 +1052,12 @@ function init() {
   });
   (window.__interactors = window.__interactors || []).push(p => {
     const d = Math.hypot(p.x - PAD.x, p.z - PAD.z) - PAD.r; if (d > 6 || fs) return null;
-    return { d: Math.max(0, d), label: 'Board CB1 · free flight', act: () => SP.launch({ destination: 'free-flight', pad: 0 }) };
+    return { d: Math.max(0, d), label: 'Board ' + hullName(desiredHull()) + ' · free flight', act: () => SP.launch({ destination: 'free-flight', pad: 0 }) };
   });
   SP.state = () => ({ stage: fs ? fs.stage : 'parked', flight: fs && fs.f ? { ...fs.f } : null, manual: fs?.manual ? { ...fs.manual } : null, iss: frame.pos.toArray().map(Math.round), levels: { ...SP.levels }, ship: ship.position.toArray().map(Math.round), loads: [...SP.loads], error: SP.error });
   // ---- Space Fleet runtime (lazy): extra pads + parked ships + peer ships (2 draws), docking ports over the City socket
   if (fleetEnabled) import('./space-fleet.mjs').then(m => {
-    fleet = m.createFleet({ city: c, padGeo, padMat: pad.material, scale: SHIP_SCALE, myPad: () => myPad, flying: () => !!fs, test: fleetTest,
+    fleet = m.createFleet({ city: c, padGeo, padMat: pad.material, scale: SHIP_SCALE, myPad: () => myPad, flying: () => !!fs, pilotHull: () => hullName(desiredHull()), test: fleetTest,
       launch: i => SP.launch({ destination: 'free-flight', pad: i }) });
     SP.fleetApi = fleet;
   }).catch(e => { SP.fleetError = String(e?.message || e); console.warn('space fleet', e); });
@@ -1077,7 +1101,7 @@ function init() {
       prompt: wantedPrompt(), stats: roam?.stats(), entries: SP.spaceEntries || 0, error: SP.error })
   };
   if (fleetTest) SP.fleet = {
-    stats: () => ({ ...(fleet?.stats() || {}), myPad, hull: hullId, hullShown: syncHull(), stage: fs ? fs.stage : 'parked', slot: fs?.slot ?? null, queue: fs?.queue || 0, error: SP.fleetError || null, programs: c.R?.info?.programs?.length || 0 }),
+    stats: () => ({ ...(fleet?.stats() || {}), myPad, hull: hullId, hullShown: syncHull(), parkedHullNear: hullNear, stage: fs ? fs.stage : 'parked', slot: fs?.slot ?? null, queue: fs?.queue || 0, error: SP.fleetError || null, programs: c.R?.info?.programs?.length || 0 }),
     launch: i => SP.launch({ destination: 'free-flight', pad: i }), dock: st => { if (fs?.stage !== 'space' || !fleet) return false; requestDock(st); return true; },
     undock: () => { const p = wantedPrompt(); if (p?.action === 'undock' || p?.action === 'leave-queue') { spaceAction(p); return true; } return false; },
     skip: () => skipTransition(), field: () => window.__fleetShip?.(), api: () => fleet, frontier: () => frontier, ship: () => ship, iss: () => ({ iss, views: issViews, warm: { ...issWarm } })

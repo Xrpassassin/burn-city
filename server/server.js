@@ -198,7 +198,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/universe/market' && req.method === 'GET') {
       if (!universe.pilot) return json(res, 404, {error:'pilot_disabled'});
       if (gate('universe:' + ip, 12, 60e3)) return json(res, 429, {error:'slow_down'});
-      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:universe.waveTwo});
+      universeMarket ||= require('./universe-market').createUniverseMarket({apiKey:process.env.COINGECKO_DEMO_API_KEY,allowWaveTwo:universe.waveTwo,rankedCities:process.env.BURN_UNIVERSE_RANKED_CITIES==='1'});
       const [status, value] = await universeMarket(url.searchParams.get('city'));
       return json(res,status,value);
     }

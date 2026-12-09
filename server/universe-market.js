@@ -1,8 +1,8 @@
 'use strict';
 const { readCache, readJobs, readBody } = require('./read-cache');
 const chains = Object.freeze({
- solana: { network: 'solana', native: 'solana', nativeName:'Solana', nativeSymbol:'SOL', gas: 'So11111111111111111111111111111111111111112' },
- sui: { network: 'sui-network', native: 'sui', gas: '0x2::sui::SUI', nativeName: 'Sui', nativeSymbol: 'SUI' },
+ solana: { network: 'solana', native: 'solana', nativeName:'Solana', nativeSymbol:'SOL', category:'solana-ecosystem', gas: 'So11111111111111111111111111111111111111112' },
+ sui: { network: 'sui-network', native: 'sui', category:'sui-ecosystem', gas: '0x2::sui::SUI', nativeName: 'Sui', nativeSymbol: 'SUI' },
  ethereum: { network:'eth', native:'ethereum', gas:'0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', nativeName:'Ethereum', nativeSymbol:'ETH', wrapped:'WETH', evm:true, waveTwo:true },
  base: { network:'base', native:'ethereum', gas:'0x4200000000000000000000000000000000000006', nativeName:'Ethereum', nativeSymbol:'ETH', wrapped:'WETH', evm:true, waveTwo:true },
 });
@@ -19,7 +19,18 @@ const addressOf = (x,chain) => {
 function assetImage(x) {
  try { const u=new URL(x); return u.origin==='https://coin-images.coingecko.com' && !u.username && !u.password && u.pathname.startsWith('/coins/images/') ? u.href.slice(0,400) : null; } catch { return null; }
 }
-function snapshot(chain, rows, pages, now) {
+function rankContracts(index, chain) {
+ const result=new Map(), ambiguous=new Set();
+ for(const row of index) {
+  const id=idOf(row?.id), address=addressOf(row?.platforms?.[chain],chain);
+  if(!id||!address||address===chains[chain].gas)continue;
+  if(result.has(address)&&result.get(address)!==id)ambiguous.add(address);
+  result.set(address,id);
+ }
+ for(const a of ambiguous)result.delete(a);
+ return result;
+}
+function snapshot(chain, rows, pages, now, rankedContracts=null) {
  const config=chains[chain], byAddress=new Map(), invalid=new Set(), pairs=[], liquidity=new Map();
  for(const page of pages) for(const item of page.included || []) {
   if(item.type!=='token') continue;
@@ -30,10 +41,18 @@ function snapshot(chain, rows, pages, now) {
   }
  }
  for(const a of invalid)byAddress.delete(a);
+ // In ranked mode the platform catalog establishes identity; pool labels
+ // never add or override a contract. Disagreement suppresses the rail only.
+ if(rankedContracts)for(const [address,id] of rankedContracts){
+  if(invalid.has(address)||(byAddress.has(address)&&byAddress.get(address)!==id))invalid.add(address);
+ }
+ if(rankedContracts){
+  byAddress.clear();
+  for(const [address,id] of rankedContracts)if(!invalid.has(address))byAddress.set(address,id);
+ }
  byAddress.set(config.gas,config.native);
- // Only rank assets tied to an observed contract in this chain's pool feed.
- // No inference by ticker or provider category.
- const listed=new Set(byAddress.values()), ids=new Set(), native=rows.find(r=>r.id===config.native);
+ // No inference by ticker or category membership alone.
+ const listed=new Set((rankedContracts||byAddress).values()), ids=new Set(), native=rows.find(r=>r.id===config.native);
  const positive=r=>metric(r.market_cap)>0 && metric(r.circulating_supply)>0;
  const projects=rows.filter(r=>idOf(r.id)&&listed.has(r.id)&&r.id!==config.native&&positive(r))
   .sort((a,b)=>b.market_cap-a.market_cap||a.id.localeCompare(b.id))
@@ -58,17 +77,44 @@ function snapshot(chain, rows, pages, now) {
    marketObservedAt:Number.isFinite(Date.parse(r.last_updated))?new Date(r.last_updated).toISOString():null,
    priceUsd:metric(r.current_price), liquidityUsd:liquidity.get(id)??null, verifiedBurn:null,
  });
- return {chain, asOf:now, source:'CoinGecko / GeckoTerminal', coverage:'Largest indexed AMM pools sampled; circulating market caps are provider-reported global caps, not chain-local supply.', native:make(native||{name:config.nativeName,symbol:config.nativeSymbol},config.native), projects:projects.map(r=>make(r)), pools:pairs.sort((a,b)=>b.liquidityUsd-a.liquidityUsd||a.id.localeCompare(b.id)).slice(0,100)};
+ return {chain, asOf:now, source:'CoinGecko / GeckoTerminal', rankBasis:rankedContracts?'catalog':'pool-sample',
+  marketCapScope:'global',
+  coverage:rankedContracts?'Top eligible CoinGecko category assets with matching network contracts; global circulating caps. Liquidity and rails reflect sampled network pools only.':'Largest indexed AMM pools sampled; circulating market caps are provider-reported global caps, not chain-local supply.', native:make(native||{name:config.nativeName,symbol:config.nativeSymbol},config.native), projects:projects.map(r=>make(r)), pools:pairs.sort((a,b)=>b.liquidityUsd-a.liquidityUsd||a.id.localeCompare(b.id)).slice(0,100)};
 }
-function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolPages=3,allowWaveTwo=false}={}) {
+function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolPages=3,allowWaveTwo=false,rankedCities=false}={}) {
  const cache=readCache(allowWaveTwo?4:2,256*1024), join=readJobs(2), retryAt=new Map();
  const targetPages=Math.max(1,Math.min(5,Number.isFinite(poolPages)?Math.trunc(poolPages):3));
+ const readIndex=readJobs(1);
+ let catalog=null;
  const headers={accept:'application/json',...(apiKey?{'x-cg-demo-api-key':apiKey}:{})};
- async function get(path,pool=false) {
+ async function get(path,pool=false,limit=768*1024) {
   const origin=pool?'https://api.geckoterminal.com/api/v2':'https://api.coingecko.com/api/v3';
   const response=await fetcher(origin+path,{headers:pool?{accept:'application/json'}:headers,signal:AbortSignal.timeout(6500),redirect:'error'});
   if(!response.ok) throw Error('provider_unavailable');
-  return JSON.parse((await readBody(response,768*1024)).toString());
+  return JSON.parse((await readBody(response,limit)).toString());
+ }
+ async function catalogFor(chain){
+  if(!catalog||now()-catalog.at>=24*60*60_000)await readIndex('platforms',async()=>{
+   const index=await get('/coins/list?include_platform=true',false,6*1024*1024);
+   if(!Array.isArray(index))throw Error('unexpected_catalog');
+   const maps={solana:rankContracts(index,'solana'),sui:rankContracts(index,'sui')};
+   if(!maps.solana.size||!maps.sui.size)throw Error('empty_catalog');
+   catalog={maps,at:now()};
+  });
+  return catalog.maps[chain];
+ }
+ async function rankedRows(id,cfg){
+  const contractPromise=catalogFor(id);
+  const marketPromise=get('/coins/markets?vs_currency=usd&category='+cfg.category+'&order=market_cap_desc&per_page=150&page=1&sparkline=false');
+  const [contracts,market]=await Promise.all([contractPromise,marketPromise]);
+  if(!Array.isArray(market))throw Error('unexpected_market');
+  const result=market.slice();
+  if(!result.some(r=>r.id===cfg.native)){
+   const native=await get('/coins/markets?vs_currency=usd&ids='+cfg.native);
+   if(!Array.isArray(native))throw Error('unexpected_market');
+   result.push(...native.filter(r=>r.id===cfg.native));
+  }
+  return {contracts,rows:result};
  }
  return async id=>{
   if(!Object.hasOwn(chains,id)) return [404,{error:'unknown_civilization'}];
@@ -80,6 +126,7 @@ function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolP
   try {
    const fresh=await join(id,async()=>{
     const cfg=chains[id];
+    const ranked=rankedCities&&cfg.category?rankedRows(id,cfg).catch(()=>null):Promise.resolve(null);
     const pages=[];
     let partial=false;
     for(let n=1;n<=targetPages;n++){
@@ -91,10 +138,21 @@ function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolP
      } catch(e) {
       // Don't call a provider error zero liquidity. A cold start may show the
       // pages we did get, labeled partial; keep an eligible complete cache.
-      if(!pages.length||(age<24*60*60_000&&!cached.partial))throw e;
+      if(!(rankedCities&&cfg.category)&&(!pages.length||(age<24*60*60_000&&!cached.partial)))throw e;
       partial=true;break;
      }
     }
+    const ranking=await ranked;
+    if(ranking){
+     const next=snapshot(id,ranking.rows,pages,now(),ranking.contracts);
+     if(next.projects.length){
+      if(cached?.rankBasis==='catalog'&&!cached.partial&&partial&&age<24*60*60_000)throw Error('keep_complete_pool_sample');
+      const result={...next,partial,poolPagesRead:pages.length};
+      cache.set(id,result);
+      return result;
+     }
+    }
+    if(rankedCities&&cfg.category&&cached?.rankBasis==='catalog'&&age<24*60*60_000)throw Error('keep_ranked_snapshot');
     if(!pages.some(p=>p.data.length)) throw Error('unexpected_market');
     const candidates=new Set([cfg.native]);
     for(const p of pages)for(const token of p.included){
@@ -112,4 +170,4 @@ function createUniverseMarket({fetcher=global.fetch,now=Date.now,apiKey='',poolP
   } catch { retryAt.set(id,now()+90_000);return fallback(); }
  };
 }
-module.exports={createUniverseMarket,snapshot};
+module.exports={createUniverseMarket,snapshot,rankContracts};

@@ -209,8 +209,9 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
       case 'undock': return G.undock(s);
       case 'trade': return G.trade(s, String(body.good || ''), body.side, body.qty | 0, t, shockFn);
       case 'mine': return G.mine(s, Number(body.rock), t);
-      case 'ship': return G.buyShip(s, String(body.ship || ''));
-      case 'upgrade': return G.upgrade(s, String(body.slot || ''));
+      case 'ship': return G.buyShip(s, String(body.ship || ''), {move:body.move,from:body.from,quote:body.quote,expected:body.expected});
+      case 'upgrade': return G.upgrade(s, String(body.slot || ''), body.ship, body.level);
+      case 'fit-weapon': return G.fitWeapon(s,body.ship,body.bank,body.level,body.activate===true);
       case 'accept': return G.accept(s, String(body.mission || ''), t);
       case 'abandon': return G.abandon(s, String(body.mission || ''));
       case 'complete': return G.complete(s, String(body.mission || ''), t);
@@ -258,6 +259,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     if (req.method !== 'POST') { json(res, 405, { ok: false }); return true; }
     let b; try { b = await body(); } catch { json(res, 400, { ok: false, error: 'bad_body' }); return true; }
     b = b && typeof b === 'object' ? b : {};
+    s = load(key);
     if(typeof b.op==='string'&&b.op.startsWith('outpost-')){const r=visitOp(key,load(key),b);json(res,r.ok?200:409,r);return true;}
     if (typeof b.op === 'string' && b.op.startsWith('war-')) { const r = warOp(key, s, b); json(res, r.ok ? 200 : 409, { ...r, war: warViewFor(key, s) }); return true; }
     if (b.op === 'join' && warOn()) { const until = WR.switchBlocked(warRec(key), String(b.faction || ''), now()); if (until) { json(res, 409, { ok: false, reason: 'switch_cooldown', until, view: viewOf(s) }); return true; } }

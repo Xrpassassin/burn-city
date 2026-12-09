@@ -24,7 +24,10 @@ async function pilot(ship, mobile) {
     const socket = Object.assign(new EventEmitter(), { readyState:1, bufferedAmount:0, send:m=>wire.send(m) });
     roomServer.attach(socket, new URL('/?mode=space', origin));
     wire.onMessage(m => socket.emit('message', m));
-    wire.onClose(() => { socket.readyState=3; socket.emit('close'); });
+    const disconnect = () => { if (socket.readyState !== 1) return; socket.readyState=3; socket.emit('close'); };
+    wire.onClose(disconnect);
+    // Playwright can remove the routed transport without dispatching onClose on context teardown.
+    ctx.once('close', disconnect);
   });
   await page.goto(urls.href, { waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => window.__ready && window.__citySpace?.ready && document.querySelector('#loader.done'), null, { timeout:130000 });
@@ -51,6 +54,7 @@ try {
   const [r1, r2] = await Promise.all([sees(a, 'cb1'), sees(b, 'talon')]);
   assert.ok(r1 > 0 && r1 === r2);
   assert.deepEqual(roomServer.stats()['sys:burn'], [2]);
+  console.log('Actual desktop Talon and mobile CB1 peer meshes both verified.');
   await a.ctx.close();
   await b.page.waitForFunction(() => window.__citySpace.mmo.stats().roomN === 1 && window.__citySpace.mmo.peers().length === 0);
   assert.equal(await b.page.evaluate(() => window.__citySpace.mmo.stats().room), r2);

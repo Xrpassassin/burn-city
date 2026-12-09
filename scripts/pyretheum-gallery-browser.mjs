@@ -71,6 +71,14 @@ try{
   },[side,level]);
   assert.equal(ground.y,level);
   assert.ok(ground.x*side>18&&ground.through&&ground.closedPrivate,JSON.stringify(ground));
+  const featured=await page.evaluate(()=>window.__towerTest.atmosphere().featured);
+  assert.ok(EXHIBIT[id].some(row=>row.id===featured));
+  const expected=EXHIBIT[id].find(row=>row.id===featured);
+  await page.evaluate(([s,y])=>window.__towerTest.P.pos.set(s*19.20,y,3.01),[side,level]);
+  await page.waitForFunction(()=>window.__towerTest.near?.label==='View featured artwork');
+  if(mobile)await press(page.locator('#prompt'));else await page.keyboard.press('e');
+  await page.getByRole('dialog').getByRole('heading',{name:expected.name,exact:true}).waitFor();
+  await press(page.getByRole('button',{name:'CLOSE',exact:true}));
   for (const index of [0,11]) {
    const row=EXHIBIT[id][index], url='https://xrp.cafe/nft/'+row.id;
    await page.evaluate(([x,y,z])=>{window.__towerTest.P.pos.set(x,y,z);},[side*(19.25+index%6*1.45),level,index<6?1.72:6.28]);
@@ -82,12 +90,10 @@ try{
    await art.waitFor();
    await page.waitForFunction(()=>{const img=document.querySelector('.burn-tower-panel img');return img?.complete&&img.naturalWidth>0;},null,{timeout:15000});
    const link=page.getByRole('link',{name:'VIEW ON XRP.CAFE',exact:true});
-   const preview=page.getByRole('link',{name:'Open '+row.name+' on XRP.cafe',exact:true});
    assert.equal(await link.getAttribute('href'),url);
-   assert.equal(await preview.getAttribute('href'),url);
    assert.match(await link.getAttribute('rel'),/noopener/);
    if(index===11){
-    const [popup]=await Promise.all([ctx.waitForEvent('page'),press(mobile?preview:link)]);
+    const [popup]=await Promise.all([ctx.waitForEvent('page'),press(link)]);
     await popup.waitForURL(url);
     await popup.close();
    }
@@ -96,9 +102,29 @@ try{
     await page.evaluate(()=>window.__towerTest.look(Math.PI,0));
     await page.waitForFunction(()=>Math.abs(window.__towerTest.camera.rotation.y-Math.PI)<.001);
     const {width,height}=page.viewportSize();
-    const [popup]=await Promise.all([ctx.waitForEvent('page'),mobile?page.touchscreen.tap(width/2,height/2):page.mouse.click(width/2,height/2)]);
-    await popup.waitForURL(url);
-    await popup.close();
+    if(mobile)await page.touchscreen.tap(width/2,height/2);else await page.mouse.click(width/2,height/2);
+    const dialog=page.getByRole('dialog');
+    await dialog.getByRole('heading',{name:row.name,exact:true}).waitFor();
+    const bounds=await dialog.boundingBox();
+    assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=width&&bounds.y+bounds.height<=height);
+    if(process.env.PYRE_CAPTURE && id==='protocol')await page.screenshot({path:process.env.PYRE_CAPTURE});
+    assert.equal(ctx.pages().length,1,'tapping art does not leave the gallery');
+    const first=EXHIBIT[id][0];
+    if(mobile){
+     const cdp=await ctx.newCDPSession(page);
+     const box=await dialog.locator('img').boundingBox(), y=box.y+box.height/2;
+     for (const [type,touchPoints] of [
+      ['touchStart',[{x:box.x+box.width*.76,y}]], ['touchMove',[{x:box.x+box.width*.30,y}]], ['touchEnd',[]]
+     ]) await cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+     await cdp.detach();
+    } else await page.keyboard.press('ArrowRight');
+    await dialog.getByRole('heading',{name:first.name,exact:true}).waitFor();
+    assert.equal(await link.getAttribute('href'),'https://xrp.cafe/nft/'+first.id);
+    await press(dialog.getByRole('button',{name:'Previous artwork'}));
+    await dialog.getByRole('heading',{name:row.name,exact:true}).waitFor();
+    if(mobile)await press(dialog.getByRole('button',{name:'CLOSE',exact:true}));else await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.__burnTowerOpen),true);
    }
   }
  }

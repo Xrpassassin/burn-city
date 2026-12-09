@@ -18,8 +18,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { getPlayerModel } from './player-model-choice.mjs';
 import { EXHIBIT } from './pyretheum-gallery-catalog.mjs';
-import { GALLERIES, artworkHref, collectionHref, editionHref, roomAt, galleryFrame, galleryOwnerLine, createExhibitTextures } from './pyretheum-gallery.mjs';
+import { GALLERIES, collectionHref, roomAt, galleryFrame, createExhibitTextures } from './pyretheum-gallery.mjs';
 import { createGalleryAtmosphere } from './pyretheum-gallery-room.mjs';
+import { openGalleryPreview } from './pyretheum-gallery-preview.mjs';
 import { loadShelf } from './pyretheum-gallery-shelf.mjs';
 import * as EmberBar from './ember-bar.mjs';
 import * as Penthouse from './penthouse.mjs';   // holder-only VIP lounge in the penthouse shell (?penthouse=0 = off)
@@ -656,7 +657,7 @@ function portals() {
 }
 function publicGalleries() {
   galleryTextures = createExhibitTextures();
-  galleryAtmosphere = createGalleryAtmosphere(scene,GALLERIES,EXHIBIT,SRV);
+  galleryAtmosphere = createGalleryAtmosphere(scene,GALLERIES,EXHIBIT,SRV,(key,i)=>galleryTextures.materialAt(key,i));
   const plane = new THREE.PlaneGeometry(1,1);
   for (const [key,g] of Object.entries(GALLERIES)) {
     const y=g.level,s=g.side,[x0,x1]=s>0?[HX,28]:[-28,-HX];
@@ -669,6 +670,8 @@ function publicGalleries() {
     for(const z of [3.07,4.93]) box(x0+.04,x1-.04,y+.002,y+.013,z,z+.045,M.gold,false);
     plaque(g.short,'XRP.CAFE · FEATURED WORKS',s*27.79,y+3.30,4,-s*Math.PI/2,4.2,g.accent);
     station('gallery-catalog:'+key,'Browse '+g.title,s*26.98,y,4,2,[1.1,2.8,3.2]);
+    const featured=station('gallery-featured:'+key,'View featured artwork',s*18.92,y,2.92,.85,[.12,1.30,1.36]);
+    featured.gallery=key;hitProxies.at(-1).position.y=y+2.12;
     EXHIBIT[key].forEach((row,i)=>{
       const {x,north,span}=galleryFrame(s,i), z=north?.07:7.93;
       const sy=span*Math.min(1,row.height/row.width),sx=span*Math.min(1,row.width/row.height);
@@ -685,28 +688,13 @@ function publicGalleries() {
   }
 }
 function inspectGalleryItem(id) {
-  const key=Object.keys(EXHIBIT).find(k=>EXHIBIT[k].some(x=>x.id===id));
-  const row=EXHIBIT[key]?.find(x=>x.id===id), href=editionHref(id);
-  if(!row||!href)return;
-  textPanel(row.name,GALLERIES[key].title+' · Check availability or make an offer for this edition on XRP.cafe.');
-  const owner=document.createElement('p'), snapshot=galleryAtmosphere?.getOwners();
-  owner.textContent=galleryOwnerLine(snapshot?.owners?.[id],true)+(snapshot?.ledger?' · XRPL ledger '+snapshot.ledger:'');
-  Object.assign(owner.style,{color:'#d8b673',overflowWrap:'anywhere',margin:'0 0 12px'});
-  panel.insertBefore(owner,panel.lastElementChild);
-  const editionLink=label=>{
-    const a=document.createElement('a');a.href=href;a.target='_blank';a.rel='noopener noreferrer';
-    a.textContent=label;return a;
-  };
-  const img=document.createElement('img'); img.src=artworkHref(row.file); img.alt=row.name;
-  Object.assign(img.style,{display:'block',width:'100%',height:'min(37dvh,295px)',objectFit:'contain',background:'#101014'});
-  const preview=editionLink('');preview.setAttribute('aria-label','Open '+row.name+' on XRP.cafe');
-  Object.assign(preview.style,{display:'block',margin:'0 0 12px'});preview.appendChild(img);
-  const link=editionLink('VIEW ON XRP.CAFE');
-  link.style.cssText=btn('').style.cssText;
-  Object.assign(link.style,{display:'inline-flex',alignItems:'center',boxSizing:'border-box',textDecoration:'none',fontSize:'13px'});
-  Object.assign(panel.style,{boxSizing:'border-box',maxHeight:'calc(100dvh - 26px)',overflowY:'auto'});
-  panel.insertBefore(preview,panel.children[1]);
-  panel.insertBefore(link,panel.lastElementChild);
+  const key=roomAt(P.pos), rows=EXHIBIT[key];
+  const index=rows?.findIndex(row=>row.id===id)??-1;
+  if(index<0)return;
+  panel?.remove();
+  panel=openGalleryPreview({root,rows,index,gallery:GALLERIES[key],button:btn,
+    getOwners:()=>galleryAtmosphere?.getOwners(),
+    onClose:view=>{if(panel===view)panel=null;}});
 }
 function galleryCatalog(key) {
   const g=GALLERIES[key]; if(!g)return;
@@ -1000,7 +988,7 @@ function towerFrame(dt, t) {
   if (REACT) { const tt = performance.now() / 1000; REACT.intensity *= .9 + .07 * Math.sin(tt * 7.3) + .03 * Math.sin(tt * 19.1); }   // reactor breathes/flickers
   for (const o of animated) o.userData.tick && o.userData.tick(dt, t);
   if (venue === 'ember') EmberBar.frame(dt, t, P);
-  else {const room=roomAt(P.pos);galleryTextures?.select(room);galleryAtmosphere?.update(room,t);}
+  else {const room=roomAt(P.pos);galleryTextures?.select(room);galleryAtmosphere?.update(room,t);panel?.refreshGalleryOwners?.();}
   // nearest station on this level -> reuse the city's prompt and USE button
   nearSt = null; let bd = 1e9;
   for (const st of stations) { if (Math.abs(st.y - P.pos.y) > 2.5) continue; const d = Math.hypot(st.x - P.pos.x, st.z - P.pos.z); if (d < st.r && d < bd) { bd = d; nearSt = st; } }
@@ -1013,6 +1001,11 @@ function standUp() { P.seated = false; P.pos.set(14.9, MEZZ, 15.25); }
 // ---------------------------------------------------------------- stations
 function interact(id) {
   panel?.remove(); panel = null;
+  if(id.startsWith('gallery-featured:')) {
+    const key=id.slice(17);
+    if(roomAt(P.pos)===key)inspectGalleryItem(galleryAtmosphere?.featuredId());
+    return;
+  }
   if(id.startsWith('gallery-art:')) { inspectGalleryItem(id.slice(12)); return; }
   if(id.startsWith('gallery-catalog:')) { galleryCatalog(id.slice(16)); return; }
   switch (id) {
@@ -1380,12 +1373,7 @@ function bindInput() {
     _ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); _ray.setFromCamera(_ndc, camera);
     const hit = _ray.intersectObjects(hitProxies, false)[0]; if (!hit || hit.distance >= 9) return;
     const st=hit.object.userData.station;
-    // An intentional click on a frame opens its edition. E/USE retains the inspection panel.
-    if(st.gallery){
-      if(roomAt(P.pos)!==st.gallery)return;
-      const href=editionHref(st.id.slice(12)); if(href)window.open(href,'_blank','noopener,noreferrer');
-      return;
-    }
+    if(st.gallery && roomAt(P.pos)!==st.gallery)return;
     interact(st.id);
   };
   addEventListener('keydown', onKey); cv.addEventListener('pointerdown', onDown); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp);

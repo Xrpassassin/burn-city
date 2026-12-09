@@ -40,5 +40,5 @@ export function createExhibitTextures() {
       }).catch(()=>{});
     }
   }
-  return {add,select,stats:()=>({room,textures:(frames.get(room)||[]).filter(f=>f.material.map).length})};
+  return {add,select,materialAt:(key,i)=>frames.get(key)?.[i]?.material,stats:()=>({room,textures:(frames.get(room)||[]).filter(f=>f.material.map).length})};
 }

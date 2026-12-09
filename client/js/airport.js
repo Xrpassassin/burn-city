@@ -11,6 +11,7 @@
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
 import { bannerFlightPose } from './airport-banner-route.mjs';
+import { PLACEMENT, paintPlacement, useSkyline } from './infinicity-ads.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const A = window.__airport = { ready: false, log: [] };
@@ -342,10 +343,18 @@ function build() {
     g.fillStyle = '#f6e8d1'; g.font = '700 36px system-ui,sans-serif'; g.fillText(subtitle, 512, 200, 940);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return tex;
   }
+  function placementBanner() {
+    const cv=document.createElement('canvas'); cv.width=1024; cv.height=256;
+    const ctx=cv.getContext('2d'), map=new THREE.CanvasTexture(cv);
+    map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
+    const paint=skyline=>{paintPlacement(ctx,1024,256,{skyline});map.needsUpdate=true;};
+    paint();useSkyline(paint);
+    return new THREE.MeshBasicMaterial({ map, color:0xe3e3e3, toneMapped:false });
+  }
   let bannerMats = null;   // both planes share the two banner textures/materials (2 canvases, not 4)
-  const sharedBannerMat = () => bannerMats || (bannerMats = [
-    new THREE.MeshBasicMaterial({ map: makeBannerFace('ETERNAL GRIND', 'CHOOSE YOUR CLASS · BRAVE THE DEPTHS', ['#161a24', '#8b301c', '#f0c878']), color: 0xc0c0c0, toneMapped: false }),
-    new THREE.MeshBasicMaterial({ map: makeBannerFace('LIGHT CYCLES', 'RIDE FAST · CUT SHARP', ['#071a36', '#e64d1e', '#42d8ff']), color: 0xc0c0c0, toneMapped: false })
+  const sharedBannerMat = () => bannerMats || (bannerMats = window.__planetCity ? (()=>{const m=placementBanner();return [m,m];})() : [
+    new THREE.MeshBasicMaterial({ map: makeBannerFace('ETERNAL GRIND', 'ADVERTISE IN INFINICITY', ['#161a24', '#8b301c', '#f0c878']), color: 0xc0c0c0, toneMapped: false }),
+    new THREE.MeshBasicMaterial({ map: makeBannerFace('LIGHT CYCLES', 'ADVERTISE IN INFINICITY', ['#071a36', '#e64d1e', '#42d8ff']), color: 0xc0c0c0, toneMapped: false })
   ]);
   const bannerSize = { length: 30, height: 7.5 };
   const bannerGeo = new THREE.PlaneGeometry(bannerSize.length, bannerSize.height);
@@ -384,6 +393,7 @@ function build() {
       const face = new THREE.Mesh(bannerGeo, sharedBannerMat()[0]);
       face.rotation.y = side * Math.PI / 2;
       face.position.set(.035 * side, 0, -3 - bannerSize.length / 2);
+      face.userData = PLACEMENT; c.pick?.push(face); face.visible=false;
       cloth.add(face);
       return face;
     });
@@ -399,11 +409,12 @@ function build() {
     const { visible, phase, slot, x, y, z, yaw, pitch, showBanner } = bannerFlightPose(now / 1000, offset);
     p.root.visible = visible;
     if(phase<1)jobEvent(p.mind,'work','airport:flight');
-    if (!visible) return;
+    if (!visible) { for(const face of p.faces)face.parent.visible=false; return; }
     p.root.position.set(x, y, z);
     p.root.rotation.set(pitch, yaw, 0);
     p.prop.rotation.z = (now / 1000) * 42;
     p.tow.visible = showBanner; // Roll up on the ground so the larger cloth never intersects the apron.
+    for(const face of p.faces){face.visible=showBanner;face.parent.visible=showBanner;}
     if (!showBanner) return;
     for (const face of p.faces) face.material = sharedBannerMat()[slot];
     p.cloth.rotation.y = window.__reducedMotion ? 0 : Math.sin(now / 1000 * 1.5 + offset) * .032;

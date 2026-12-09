@@ -10,6 +10,9 @@ on:
       - 'test/planet-city.test.mjs'
       - 'test/chain-city.test.mjs'
       - 'scripts/planet-city-browser.mjs'
+      - 'scripts/tower-dex-browser.mjs'
+      - 'client/js/burn-dex-links.mjs'
+      - 'test/burn-dex-links.test.mjs'
       - 'client/js/city-space.mjs'
       - 'client/js/space-roam*.mjs'
       - 'server/server.js'
@@ -32,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/universe-transit.test.mjs test/planet-city.test.mjs test/chain-city.test.mjs test/public-mode-gates.test.cjs
+      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/universe-transit.test.mjs test/planet-city.test.mjs test/chain-city.test.mjs test/public-mode-gates.test.cjs test/burn-dex-links.test.mjs
       - run: node standalone/dawnmere/test/patches.test.mjs
       - run: node --expose-gc scripts/universe-market-memory.cjs
       - run: |
@@ -44,3 +47,4 @@ jobs:
           node scripts/universe-pilot-browser.mjs http://127.0.0.1:8080
           node scripts/universe-starline-browser.mjs http://127.0.0.1:8080
           node scripts/planet-city-browser.mjs http://127.0.0.1:8080
+          node scripts/tower-dex-browser.mjs http://127.0.0.1:8080

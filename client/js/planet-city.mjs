@@ -11,7 +11,7 @@ export function cityGraph(snapshot,id) {
  const add=(a,slot,native=false)=>{
   const id=readable(a?.id,180), symbol=readable(a?.symbol,15), display=readable(a?.name,90)||symbol;
   if(!id||!symbol||byId.has(id)||(!native&&!positive(a.marketCapUsd)))return false;
-  const n={name:slot,assetId:id,symbol,display,mcap:positive(a.marketCapUsd),tvl:positive(a.liquidityUsd),priceUsd:positive(a.priceUsd),circ:positive(a.circulatingSupply)};
+  const n={name:slot,assetId:id,symbol,display,marketAddress:native?null:readable(a.marketAddress,220),mcap:positive(a.marketCapUsd),tvl:positive(a.liquidityUsd),priceUsd:positive(a.priceUsd),circ:positive(a.circulatingSupply)};
   nodes.push(n);byId.set(id,n);return true;
  };
  if(!add(snapshot.native,'XRP',true))return null;

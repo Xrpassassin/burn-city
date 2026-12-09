@@ -110,3 +110,12 @@ test('the production web pilot opens only Sol and Sui with Starline; kill switch
   assert.deepEqual(universeRelease({BURN_UNIVERSE_PILOT:'1',BURN_UNIVERSE_RAIL:'1',BURN_UNIVERSE_WAVE_TWO:'1'}).routes.railCities,
     ['xrpl','solana','sui','ethereum','base']);
 });
+
+test('trade identity is present only for a unique observed contract',()=>{
+ const clean=snapshot('sui',rows,[page],40);
+ assert.equal(clean.projects[0].marketAddress,'0x100::one::ONE');
+ assert.equal(clean.native.marketAddress,null);
+ const another={included:[t('0x101::one::ONE','local-a')],data:[]};
+ const ambiguous=snapshot('sui',rows,[page,another],40);
+ assert.equal(ambiguous.projects[0].marketAddress,null);
+});

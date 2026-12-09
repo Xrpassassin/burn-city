@@ -4,7 +4,7 @@
 // URL: ?sector=<war sector>&token=<server battle token>&me=<faction>&foe=<power>&defend=0|1&bonus=<tickets>
 //      practice (no token) = same battle, nothing reported. Test hook ?conquesttest=1 → window.__conquest.
 // Budget (iPhone 13 profile, low tier): terrain 1, rocks 1, post rings 1, flags 1, soldier bodies 1, legs 1, one draw per
-// gun model in use (≤ 6), tracers 1 → ≤ 13 draws; ≤ 12 soldiers on phones (cap 20 desktop); DPR capped at 1.5 (1 low).
+// gun model in use (≤ 6), tracers 1, one instanced officer mesh and one local animated avatar; ≤ 12 soldiers on phones (cap 20 desktop); DPR capped at 1.5 (1 low).
 // Co-op: same-faction players in the same sector share a room on the space presence socket (zone gc:<sector>:<faction>);
 // the lowest presence id hosts the AI and posts and relays a snapshot at 4 Hz; guests send their hits on AI to the host.
 import * as THREE from 'three';
@@ -12,6 +12,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as K from './conquest-core.mjs';
 import { createCommander } from './commander.mjs';
+import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
+import { getPlayerModel } from '../js/player-model-choice.mjs';
+import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
+import { loadConquestInfantry } from './infantry-model.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -90,6 +94,8 @@ const bodyIM = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({
 const legIM = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ roughness: .9, color: 0x2a2a30 }), MAXU * 2);
 bodyIM.name = 'cq_bodies'; legIM.name = 'cq_legs'; bodyIM.frustumCulled = legIM.frustumCulled = false; S.add(bodyIM, legIM);
 bodyIM.setColorAt(0, tmpC);
+let infantry = null;
+void loadConquestInfantry(MAXU).then(asset => { infantry = asset; S.add(asset.mesh); }).catch(() => { /* keep primitive fallback */ });
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
 const gunIM = new Map(), GUN_FOR = u => K.GUNS[u.side === 'p' ? me : foe][u.cls];
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
@@ -112,6 +118,13 @@ function tracer(a, b, css) { const i = trI++ % TR; trPos.set([a.x, a.y, a.z, b.x
 const prefs = loadPrefs();
 const P = K.addUnit(st, 'p', prefs.cls, false); P.name = (() => { try { return (localStorage.getItem('bc_name') || 'You').slice(0, 14); } catch { return 'You'; } })();
 let camYaw = 0, camPitch = -.12, alive = false, deployedOnce = false;
+const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, tint: null });
+playerLook.name = 'cq_selected_player';
+playerLook.visible = false;
+S.add(playerLook);
+addEventListener('bc-player-model', () => setWalkerModel(playerLook, getPlayerModel()));
+addEventListener('storage', e => { if (!e.key || ['bc-equipped-character', 'bcToken', 'bcAcct'].includes(e.key)) setWalkerModel(playerLook, getPlayerModel()); });
+void hydrateWardrobe();
 const input = { mx: 0, my: 0, fire: false, keys: new Set() };
 
 // ---------- HUD
@@ -258,16 +271,35 @@ let lastHp = P.hp;
 // ---------- draw soldiers + guns
 const M4 = new THREE.Matrix4(), Qt = new THREE.Quaternion(), Eu = new THREE.Euler(), V1 = new THREE.Vector3(), One = new THREE.Vector3(1, 1, 1), GRIP = new THREE.Matrix4().makeTranslation(.2, 1.32, -.42);
 const sideCol = { p: new THREE.Color(POWER[me].css), e: new THREE.Color(POWER[foe].css) };
+const axesY = new THREE.Vector3(0, 1, 0);
 function drawUnits(t) {
-  let n = 0, nl = 0; const gunN = new Map();
-  const list = [...st.units.filter(u => u.alive), ...net.peerUnits()].slice(0, MAXU);
+  let n = 0, nl = 0, ni = 0; const gunN = new Map();
+  const equipped = playerLook.userData.defaultAvatar?.ready;
+  playerLook.visible = alive && !!equipped;
+  const list = [...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
-    const y = gy(u.x, u.z); Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One); bodyIM.setMatrixAt(n, M4); bodyIM.setColorAt(n, sideCol[u.side] || sideCol.p);
-    const sw = u.moving ? Math.sin(t * 9 + u.id) * .6 : 0;
-    for (const s of [-1, 1]) { Eu.set(sw * s, -u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu); const off = V1.set(s * .12, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), -u.yaw); M4.compose(V1.set(u.x + off.x, y + .86, u.z + off.z), Qt, One); legIM.setMatrixAt(nl++, M4); }
+    const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
+    if (u === P && equipped && alive) {
+      playerLook.position.set(u.x, y, u.z);
+      playerLook.rotation.y = -u.yaw;
+      poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
+    } else if (u.ai && infantry) {
+      Eu.set(0, Math.PI - u.yaw, 0); Qt.setFromEuler(Eu);
+      M4.compose(V1.set(u.x, y, u.z), Qt, One);
+      infantry.mesh.setMatrixAt(ni, M4);
+      infantry.mesh.setColorAt(ni, tmpC.set(0xffffff).lerp(color, 0.55));
+      infantry.anim.setXY(ni++, t * 1.4 + u.id * .618, u.moving ? 1 : 0);
+    } else {
+      Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One);
+      bodyIM.setMatrixAt(n, M4); bodyIM.setColorAt(n++, color);
+      const sw = u.moving ? Math.sin(t * 9 + u.id) * .6 : 0;
+      for (const side of [-1, 1]) { Eu.set(sw * side, -u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu); const off = V1.set(side * .12, 0, 0).applyAxisAngle(axesY, -u.yaw); M4.compose(V1.set(u.x + off.x, y + .86, u.z + off.z), Qt, One); legIM.setMatrixAt(nl++, M4); }
+    }
     const gid = GUN_FOR(u), im = gunIM.get(gid);
     if (im) { const k = gunN.get(gid) || 0; if (k < MAXU) { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP); im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
-    n++;
+  }
+  if (infantry) {
+    infantry.mesh.count = ni; infantry.anim.needsUpdate = infantry.mesh.instanceMatrix.needsUpdate = infantry.mesh.instanceColor.needsUpdate = true;
   }
   bodyIM.count = n; legIM.count = nl; bodyIM.instanceMatrix.needsUpdate = legIM.instanceMatrix.needsUpdate = true; if (bodyIM.instanceColor) bodyIM.instanceColor.needsUpdate = true;
   for (const [id, im] of gunIM) { im.count = gunN.get(id) || 0; im.instanceMatrix.needsUpdate = true; }
@@ -396,4 +428,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   try { await R.compileAsync(S, C); } catch {} for (const [o, n] of hidden) o.count = n;
   $('cqLoading').hidden = true; spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: infantry?.mesh.count || 0, fallback: bodyIM.count }), get alive() { return alive; } };

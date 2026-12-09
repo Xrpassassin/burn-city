@@ -1,0 +1,39 @@
+name: Shared RPG and Space enemy checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/shared-enemies.yml'
+      - 'client/undercroft/**'
+      - 'client/space/**'
+      - 'client/js/city-space.mjs'
+      - 'server/ithren*'
+      - 'server/space*'
+      - 'test/ithren-*'
+      - 'test/space-*'
+      - 'server/server.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rpg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:undercroft
+      - run: node --test test/ithren-shared-foes.test.cjs
+  space:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node --test client/space/*.test.mjs server/space*.test*
+      - run: node --test test/space-shared-patrol.test.cjs

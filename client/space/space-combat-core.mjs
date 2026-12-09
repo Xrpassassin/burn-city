@@ -11,8 +11,8 @@ export const SAVE_KEY = 'burn-city.space-war.v1';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const len = (x, y, z) => Math.hypot(x, y, z);
 export const dist = (a, b) => len(a.x - b.x, a.y - b.y, a.z - b.z);
-function norm(v) { const l = len(v.x, v.y, v.z) || 1; return { x: v.x / l, y: v.y / l, z: v.z / l }; }
-const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+export function norm(v) { const l = len(v.x, v.y, v.z) || 1; return { x: v.x / l, y: v.y / l, z: v.z / l }; }
+export const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 // ---------- ship classes ----------
 const cls = (id, name, blurb, m) => Object.freeze({ id, name, blurb, ...m });
@@ -260,8 +260,10 @@ export function wingIntent(w, tactic, b) {
   return { target: t, point: t && dist(t, p) < FOLLOW_GUARD * .8 ? t : formationSlot(p, w.slot) };
 }
 // Enemy AI: chase the nearest ally (player weighted), break off when too close.
+// b.relation(a, t) (shared server battles only, server/space-patrol.js): who may target whom. When unset (every client
+// battle), enemies hunt the ally team as before.
 export function enemyIntent(e, b) {
-  const allies = b.ships.filter(s => s.team === 'ally' && s.hull > 0);
+  const allies = b.relation ? b.ships.filter(s => s.hull > 0 && b.relation(e, s)) : b.ships.filter(s => s.team === 'ally' && s.hull > 0);
   let best = null, bd = 2200;
   for (const a of allies) { const d = dist(e, a) * (a.kind === 'player' ? .8 : 1); if (d < bd) { bd = d; best = a; } }
   if (!best) return { target: null, point: e.home || e };
@@ -371,8 +373,9 @@ function fire(b, s, target, opts = {}) {
   const j = (k) => (Math.sin(b.time * 91.7 + s.uid * 13.1 + k) * spread);
   d = norm({ x: d.x + j(1), y: d.y + j(2), z: d.z + j(3) });
   const dmg = opts.dmg ?? s.dps / s.rate;
+  const reach = Math.min(opts.missile ? speed * 3.2 : s.range * 1.2, b.maxRange || Infinity);   // b.maxRange: shared-server cap
   b.bolts.push({ x: s.x + d.x * (s.radius + 4), y: s.y + d.y * (s.radius + 4), z: s.z + d.z * (s.radius + 4), d, speed, dmg, team: s.team, from: s.uid,
-    life: opts.missile ? 3.2 : (s.range * 1.2) / speed, missile: !!opts.missile, target: opts.missile ? target : null });
+    life: reach / speed, missile: !!opts.missile, target: opts.missile ? target : null, ...(b.relation && { owner: s }) });
 }
 function steer(s, point, dt, speedCap) {
   const want = norm({ x: point.x - s.x, y: point.y - s.y, z: point.z - s.z });
@@ -384,7 +387,7 @@ function steer(s, point, dt, speedCap) {
 }
 function separate(b, s, dt) {
   for (const o of b.ships) {
-    if (o === s || o.hull <= 0 || o.team !== s.team) continue;
+    if (o === s || o.hull <= 0 || o.team !== s.team || o.remotePatrol) continue;
     const dx = s.x - o.x, dy = s.y - o.y, dz = s.z - o.z, d = len(dx, dy, dz);
     if (d > 0 && d < 34) { const k = (34 - d) / d * 2.5 * dt; s.x += dx * k; s.y += dy * k; s.z += dz * k; }
   }
@@ -396,6 +399,27 @@ function avoidBodies(s) {
     if (d < m) { const k = m / (d || 1); s.x = body.x + dx * k; s.y = body.y + dy * k; s.z = body.z + dz * k; }
   }
 }
+export function firePilot(b, p, input, lockedTarget = b.playerTarget) {
+  if (p && p.hull > 0) {
+    const assist = aimAssist(p, b.ships, p.range);
+    if (p === b.player) b.assist = assist;
+    if (input.fire && p.cool <= 0) {
+      const t = assist || (lockedTarget && dot(p.dir, norm({ x: lockedTarget.x - p.x, y: lockedTarget.y - p.y, z: lockedTarget.z - p.z })) > .8 ? lockedTarget : null);
+      const over = p.over > 0 ? 2 : 1;
+      fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) }); p.cool = 1 / (p.rate * over);
+      b.events.push({ type: 'shot' }); b.shots = (b.shots || 0) + 1;
+    }
+    if (input.special && p.specialCd <= 0) {
+      const tgt = lockedTarget || assist || nearest(p, b.ships.filter(s => s.team === 'enemy'), 1500);
+      const c = CLASSES[p.cls];
+      if (c.special === 'overdrive') p.over = 4;
+      else if (c.special === 'missiles') { if (tgt) { fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6 }); fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6, spread: .08 }); } }
+      else if (c.special === 'barrage') for (let i = 0; i < 9; i++) fire(b, p, tgt, { dmg: p.dps * .45, spread: .07 + i * .002 });
+      else if (c.special === 'repair') for (const o of b.ships) if (o.team === 'ally' && o.hull > 0 && dist(o, p) < 600) { o.hull = Math.min(o.maxHull, o.hull + o.maxHull * .35); o.shield = o.maxShield; }
+      p.specialCd = c.cd; b.events.push({ type: 'special', id: c.special });
+    }
+  }
+}
 // Player input: { fire, special, target (ship or null) }. Returns events since last step.
 export function stepBattle(b, dt, input = {}) {
   dt = clamp(dt, 0, .08); b.time += dt; b.events = [];
@@ -403,7 +427,7 @@ export function stepBattle(b, dt, input = {}) {
   if (input.target !== undefined) b.playerTarget = input.target;
   if (b.playerTarget && b.playerTarget.hull <= 0) b.playerTarget = null;
   for (const s of b.ships) {
-    if (s.hull <= 0) continue;
+    if (s.hull <= 0 || s.remotePatrol) continue;
     s.cool -= dt; s.specialCd = Math.max(0, s.specialCd - dt); s.lastHit += dt; s.evade = Math.max(0, s.evade - dt); s.over = Math.max(0, (s.over || 0) - dt);
     if (s.lastHit > SHIELD_REGEN_DELAY) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
     if (s.kind === 'player') continue;
@@ -423,30 +447,11 @@ export function stepBattle(b, dt, input = {}) {
       if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; }
     }
     if (s.cls === 'support' && s.specialCd <= 0) {   // drone repairs: patch the most damaged friend nearby
-      const hurt = b.ships.filter(o => o.team === s.team && o.hull > 0 && o.hull < o.maxHull && dist(o, s) < 450).sort((a, c) => a.hull / a.maxHull - c.hull / c.maxHull)[0];
+      const hurt = b.ships.filter(o => o.team === s.team && !o.remotePatrol && (!b.relation || o.group === s.group) && o.hull > 0 && o.hull < o.maxHull && dist(o, s) < 450).sort((a, c) => a.hull / a.maxHull - c.hull / c.maxHull)[0];
       if (hurt) { hurt.hull = Math.min(hurt.maxHull, hurt.hull + 14); s.specialCd = 6; b.events.push({ type: 'heal', ship: hurt, by: s }); }
     }
   }
-  // player guns + special
-  if (p && p.hull > 0) {
-    const assist = aimAssist(p, b.ships, p.range);
-    b.assist = assist;
-    if (input.fire && p.cool <= 0) {
-      const t = assist || (b.playerTarget && dot(p.dir, norm({ x: b.playerTarget.x - p.x, y: b.playerTarget.y - p.y, z: b.playerTarget.z - p.z })) > .8 ? b.playerTarget : null);
-      const over = p.over > 0 ? 2 : 1;
-      fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) }); p.cool = 1 / (p.rate * over);
-      b.events.push({ type: 'shot' }); b.shots = (b.shots || 0) + 1;
-    }
-    if (input.special && p.specialCd <= 0) {
-      const tgt = b.playerTarget || assist || nearest(p, b.ships.filter(s => s.team === 'enemy'), 1500);
-      const c = CLASSES[p.cls];
-      if (c.special === 'overdrive') p.over = 4;
-      else if (c.special === 'missiles') { if (tgt) { fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6 }); fire(b, p, tgt, { missile: true, dmg: p.dps * 1.6, spread: .08 }); } }
-      else if (c.special === 'barrage') for (let i = 0; i < 9; i++) fire(b, p, tgt, { dmg: p.dps * .45, spread: .07 + i * .002 });
-      else if (c.special === 'repair') for (const o of b.ships) if (o.team === 'ally' && o.hull > 0 && dist(o, p) < 600) { o.hull = Math.min(o.maxHull, o.hull + o.maxHull * .35); o.shield = o.maxShield; }
-      p.specialCd = c.cd; b.events.push({ type: 'special', id: c.special });
-    }
-  }
+  firePilot(b, p, input);
   // bolts
   const keep = [];
   for (const o of b.bolts) {
@@ -457,10 +462,11 @@ export function stepBattle(b, dt, input = {}) {
     const a = { x: o.x, y: o.y, z: o.z };
     o.x += o.d.x * o.speed * dt; o.y += o.d.y * o.speed * dt; o.z += o.d.z * o.speed * dt; o.life -= dt;
     let hit = null;
-    for (const s of b.ships) { if (s.team === o.team || s.hull <= 0) continue; if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } }
+    for (const s of b.ships) { if (s.hull <= 0 || (b.relation ? !b.relation(o.owner, s) : s.team === o.team)) continue; if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } }
     if (hit) {
+      if (hit.remotePatrol) continue; // visual client bullets never alter an online hull
       const dead = applyDamage(hit, o.dmg);
-      b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team });
+      b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team, damage: o.dmg, by: o.from });
       if (dead) kill(b, hit, o.from);
       continue;
     }

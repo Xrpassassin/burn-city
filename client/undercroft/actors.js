@@ -1,4 +1,5 @@
 // Enemy AI. Humanoid foes use the folk rig via undead.js; rat/spider use Quaternius Easy Enemy Pack.
+import { ATK } from './ithren-foe-attacks.mjs';
 import * as THREE from 'three';
 import * as MAP from './ruin-map.mjs';
 import { glow } from './world.js';
@@ -11,22 +12,6 @@ const FOOTS = VALE2 ? FOOTPRINTS : [];
 export function disposeShared() { }
 
 // ------------------------------------------------------------------ enemies
-const ATK = {
-  skeleton: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .42, hit: .52, end: 1.05, reach: 2.25, arc: .75, m: 1 }, { clip: '1H_Melee_Attack_Chop', wind: .5, hit: .62, end: 1.15, reach: 2.3, arc: .55, m: 1.2 }],
-  minion: [{ clip: '1H_Melee_Attack_Stab', wind: .3, hit: .4, end: .85, reach: 2, arc: .6, m: 1 }],
-  draugr: [{ clip: '1H_Melee_Attack_Chop', wind: .48, hit: .6, end: 1.2, reach: 2.35, arc: .7, m: 1.15 }, { clip: '1H_Melee_Attack_Slice_Horizontal', wind: .4, hit: .52, end: 1.05, reach: 2.3, arc: .9, m: 1 }],
-  boss: [{ clip: '2H_Melee_Attack_Chop', wind: .62, hit: .78, end: 1.55, reach: 3.1, arc: .55, m: 1.15, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .5, hit: .64, end: 1.4, reach: 3.2, arc: 1.3, m: .85, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .55, hit: .78, end: 1.6, reach: 3.4, arc: 3.2, m: 1.05, n: 'spin' }],
-  spider: [{ clip: 'Attack', wind: .28, hit: .42, end: .85, reach: 1.7, arc: 1.4, m: 1 }, { clip: 'Jump', wind: .22, hit: .4, end: .9, reach: 2.1, arc: 2, m: 1.15, n: 'leap' }],
-  rat: [{ clip: 'Attack', wind: .2, hit: .32, end: .7, reach: 1.3, arc: 1.6, m: 1 }],
-  wolf: [{ clip: 'Attack', wind: .24, hit: .36, end: .8, reach: 1.9, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .2, hit: .34, end: .78, reach: 2.5, arc: 1, m: 1.2, n: 'lunge' }],
-  boar: [{ clip: 'Attack', wind: .34, hit: .5, end: 1.05, reach: 2, arc: 1.2, m: 1.2, n: 'gore' }],
-  // Dawnmere 2 (vale-mmo): folk foes; clip names map to the UAL clips in hero.js CLIP
-  brigand: [{ clip: '1H_Melee_Attack_Chop', wind: .4, hit: .52, end: 1.05, reach: 2.25, arc: .7, m: 1.1 }, { clip: '1H_Melee_Attack_Slice_Horizontal', wind: .34, hit: .46, end: .95, reach: 2.2, arc: .95, m: .95 }],
-  cutthroat: [{ clip: '1H_Melee_Attack_Slice_Diagonal', wind: .3, hit: .42, end: .85, reach: 2, arc: .8, m: .9 }],
-  chief: [{ clip: '2H_Melee_Attack_Chop', wind: .6, hit: .76, end: 1.5, reach: 3, arc: .6, m: 1.2, n: 'cleave' }, { clip: '2H_Melee_Attack_Slice', wind: .48, hit: .62, end: 1.35, reach: 3, arc: 1.25, m: .9, n: 'sweep' }, { clip: '2H_Melee_Attack_Spin', wind: .5, hit: .74, end: 1.55, reach: 3.2, arc: 3.2, m: 1, n: 'spin' }],
-  alpha: [{ clip: 'Attack', wind: .26, hit: .38, end: .82, reach: 2.2, arc: 1.3, m: 1 }, { clip: 'Attack', wind: .22, hit: .36, end: .8, reach: 2.9, arc: 1, m: 1.25, n: 'lunge' }],
-  thornmother: [{ clip: 'Attack', wind: .5, hit: .66, end: 1.25, reach: 3.6, arc: 1.2, m: 1, n: 'bite' }, { clip: 'Jump', wind: .4, hit: .62, end: 1.3, reach: 4.4, arc: 2.2, m: 1.3, n: 'pounce', leap: true }],
-};
 export { ATK };
 export class Enemy {
   constructor(G, def, st) {
@@ -50,7 +35,11 @@ export class Enemy {
   seesPlayer() { const P = this.G.player; if (this.G.realm === 'world' || !this.G.W || !this.G.W.grid) return this.dist() < 36; return MAP.los(this.G.W.grid, this.x, this.z, P.x, P.z, this.G.W.block); }
   wake() { if (this.state !== 'dormant') return; this.aggro = true; if (this.k === 'boss') { this.state = 'taunt'; this.t = 0; this.tEnd = this.a.play('Taunt', { once: true }) * .8; this.G.onBossWake(this); return; } const a = this.a.action('Skeletons_Awaken_Standing'); if (a) a.paused = false; this.state = 'awaken'; this.t = 0; this.tEnd = (a && a.getClip().duration * .85) || .8; this.G.sfx('bones', this); }
   takeHit(h) {   // h: {amt, kind:'light'|'heavy'|'fire', crit, from:{x,z}, kb}
-    if (!this.alive) return null; const G = this.G; if (this.state === 'leash') { this.evaded = (this.evaded || 0) + 1; return null; }   // running home: evades every hit (MMO leash)
+    if (!this.alive) return null; const G = this.G;
+    if(this.netId){
+      if(this.state!=='leash')G.ithren?.hitFoe(this,h);
+      return null;   // numbers and skill progression wait for shard confirmation
+    } if (this.state === 'leash') { this.evaded = (this.evaded || 0) + 1; return null; }   // running home: evades every hit (MMO leash)
     if (this.state === 'dormant') this.wake(); this.aggro = true;
     let amt = h.amt * (1 - (this.st.ar || 0)); let blocked = false;
     if (this.guard > 0 && h.kind === 'light') { const fwd = Math.atan2(h.from.x - this.x, h.from.z - this.z), dd = Math.abs(Math.atan2(Math.sin(fwd - this.yaw), Math.cos(fwd - this.yaw))); if (dd < 1.1) { amt *= .25; blocked = true; this.a.play('Block_Hit', { once: true, speed: 1.4 }); this.t = 0; this.state = 'guardhit'; this.tEnd = .35; } }
@@ -62,7 +51,7 @@ export class Enemy {
     if (this.k === 'boss' && this.phase === 1 && this.hp < this.max * .5) { this.phase = 2; this.st = { ...this.st, spd: this.st.spd * 1.2 }; this.nextSummon = 0; G.banner('The Hollow King rises in fury', 'His thralls answer the call'); }
     return { amt, blocked, killed: false, staggered };
   }
-  stagger(t = 1) { if (!this.alive) return; this.state = 'stagger'; this.t = 0; this.tEnd = t; this.atk = null; this.a.play('Hit_B', { once: true, speed: .8 }); }
+  stagger(t = 1) { if (!this.alive||this.netId) return; this.state = 'stagger'; this.t = 0; this.tEnd = t; this.atk = null; this.a.play('Hit_B', { once: true, speed: .8 }); }
   die() { this.alive = false; this.state = 'dead'; this.t = 0; this.a.play(Math.random() < .5 ? 'Death_A' : 'Death_B', { once: true, fade: .1 }); this.G.onEnemyDeath(this); if (this.aura) this.aura.visible = false; }
   update(dt) {
     const G = this.G, P = G.player; this.t += dt; this.a.update(dt); if (this.guard > 0) this.guard -= dt;

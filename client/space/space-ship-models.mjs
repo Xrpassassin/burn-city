@@ -79,6 +79,18 @@ export function noseQuat(id) {
   const o = NOSE_OFFSET[id]; q = o && (o[0] || o[1]) ? new THREE.Quaternion().setFromEuler(new THREE.Euler(o[1], o[0], 0, 'YXZ')) : null;
   _noseQ.set(id, q); return q;
 }
+// NPC race / convoy GLBs (race-models.mjs RACE_MODELS), same [yaw, pitch] convention. These are NOT applied at pose time:
+// race-models.mjs alignRaceGeometry() turns the loaded race GLB once, because a missing race GLB falls back to a pack hull
+// (resolveModel) that must not turn with it, and every race pose path (space-races fleets/convoys, space-combat foes) then
+// sees a −Z nose. Audit (Dec 8 2026, top/side/front/back renders + each source's Sketchfab reference, HANDOFF "Ship
+// orientation audit"): lattice-capital's nose is +Z (pointed prow + cockpit dome lead in its reference shot) → [π, 0];
+// frt-rigger is the G9 "Twilight" layout (one long side wing + one ventral wing, engine bells glow at +Z) and already
+// flies −Z upright; lattice-sentinel is a forward-swept V (gun muzzles at −Z, cyan exhausts at +Z), also already −Z.
+export const RACE_NOSE_OFFSET = Object.freeze(Object.fromEntries(['vorr-stinger', 'vorr-reaver', 'vorr-hive', 'lattice-drone', 'lattice-sentinel', 'lattice-capital',
+  'frt-star', 'frt-bulk', 'frt-felipe', 'frt-old', 'frt-flatbed', 'frt-rigger'].map(id => [id, Object.freeze(id === 'lattice-capital' ? [Math.PI, 0] : [0, 0])])));
+export function raceNoseQuat(id) {
+  const o = RACE_NOSE_OFFSET[id]; return o && (o[0] || o[1]) ? new THREE.Quaternion().setFromEuler(new THREE.Euler(o[1], o[0], 0, 'YXZ')) : null;
+}
 // rotation for a ship of model `id` flying along spaceDirection(yaw, pitch) with bank `roll` → out (a THREE.Quaternion)
 export function shipQuat(id, yaw, pitch, roll = 0, out = new THREE.Quaternion()) {
   out.setFromEuler(_E.set(pitch, -yaw, -roll, 'YXZ')); const n = noseQuat(id); if (n) out.multiply(n); return out;

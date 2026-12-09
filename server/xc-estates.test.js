@@ -27,7 +27,7 @@ function fakeSolana() {
       const p = pays.get(signature); if (!p) return { ok: false, reason: 'not_finalized' };
       if (p.to !== treasury) return { ok: false, reason: 'no_transfer_to_treasury' };
       if (String(p.amount) !== String(lamports)) return { ok: false, reason: 'wrong_amount' };
-      return { ok: true, payer: p.from, amount: String(p.amount), blockTimeMs: p.at, txid: signature };
+      return { ok: true, payer: p.from, recipient: p.to, amount: String(p.amount), blockTimeMs: p.at, txid: signature };
     },
     async balance() { return bal; },
     async buildTransfer({ to, lamports }) { const txid = 'S' + crypto.randomBytes(30).toString('hex'); return { txid, raw: 'raw:' + txid, lastValid: 100, to, amount: BigInt(lamports) }; },
@@ -36,8 +36,7 @@ function fakeSolana() {
 }
 const prices = { xrp: 0.8, sol: 60, sui: 0.6 };
 const swap = { prices: async () => prices, quote: async () => ({ error: 'off' }), status: async () => ({ state: 'pending', destTxHashes: [] }), notifyDeposit: async () => {} };
-function setup(envExtra = {}) {
-  const db = new DatabaseSync(':memory:');
+function setup(envExtra = {}, db = new DatabaseSync(':memory:')) {
   const sol = fakeSolana();
   const env = { CROSSCHAIN_ESTATES: '1', CROSSCHAIN_ESTATES_ENGINE: '1', SOL_HOT_ADDRESS: SOL_TREASURY, SOL_HOT_SECRET: solSecret, ...envExtra };
   const x = XC.createXcEstates({ db, env, chains: { solana: sol }, swap, xrpl: { treasury: 'rTreasury', tx: async () => null }, now: () => clock, trackedImgPlxLp: () => '1000' });
@@ -97,6 +96,124 @@ function setup(envExtra = {}) {
     assert.strictEqual(x.v4Capital()[0].purchase_tx, XC.syntheticId('solana', 'T1'));
   }
 
+  // Exercise the same quoteProduct/confirm methods as the public routes,
+  // through independent SQLite connections and an isolated ledger fixture.
+  {
+    const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xc-quote-test-'));
+    const dbPath = path.join(dir, 'payment.db');
+    const a = setup({}, new DatabaseSync(dbPath)), b = setup({}, new DatabaseSync(dbPath));
+    const quoteProduct = x => x.quoteProduct({ chain: 'solana', productId: 'shop:skin_ember' });
+    const savedClock = clock;
+    try {
+      const q = await quoteProduct(a.x), q2 = await quoteProduct(b.x);
+      assert(q.ok && q2.ok && q.amount !== q2.amount);
+      const row = a.db.prepare('SELECT * FROM xc_quotes WHERE id=?').get(q.quoteId);
+      assert.strictEqual(row.pay_to, q.payTo);
+      assert.strictEqual(row.amount, q.amount);
+      assert.strictEqual(row.expires, q.expiresAt);
+      assert.throws(() => a.db.prepare('UPDATE xc_quotes SET amount=? WHERE id=?').run(q.amount, q2.quoteId), /UNIQUE constraint failed/);
+
+      const valid = { to: q.payTo, from: BUYER, amount: q.amount, at: clock };
+      a.sol.pays.set('P', { ...valid, to: BUYER2 });
+      assert.strictEqual((await a.x.confirm({ quoteId: q.quoteId, txid: 'P' })).error, 'no_transfer_to_treasury');
+      a.sol.pays.set('P', { ...valid, at: clock - 1000 });
+      assert.strictEqual((await a.x.confirm({ quoteId: q.quoteId, txid: 'P' })).error, 'payment_before_quote');
+
+      a.sol.pays.set('P', valid); b.sol.pays.set('P', valid);
+      a.db.exec("CREATE TRIGGER simulate_failed_grant BEFORE INSERT ON xc_sales BEGIN SELECT RAISE(ABORT, 'fixture_grant_error'); END");
+      await assert.rejects(a.x.confirm({ quoteId: q.quoteId, txid: 'P' }), /fixture_grant_error/);
+      assert.strictEqual(a.db.prepare('SELECT COUNT(*) n FROM xc_payments').get().n, 0);
+      assert.strictEqual(a.db.prepare('SELECT state FROM xc_quotes WHERE id=?').get(q.quoteId).state, 'open');
+      a.db.exec('DROP TRIGGER simulate_failed_grant');
+
+      const duplicates = await Promise.all([a.x.confirm({ quoteId: q.quoteId, txid: 'P' }), b.x.confirm({ quoteId: q.quoteId, txid: 'P' })]);
+      assert(duplicates.every(r => r.ok));
+      assert.strictEqual(duplicates.filter(r => r.replay).length, 1);
+      assert.strictEqual(a.db.prepare('SELECT COUNT(*) n FROM xc_payments').get().n, 1);
+      assert.strictEqual(a.db.prepare('SELECT COUNT(*) n FROM xc_sales').get().n, 1);
+      const reopened = setup({}, new DatabaseSync(dbPath));
+      try {
+        assert((await reopened.x.confirm({ quoteId: q.quoteId, txid: 'P' })).replay);
+        assert.strictEqual((await reopened.x.confirm({ quoteId: q2.quoteId, txid: 'P' })).error, 'replay');
+      } finally { reopened.db.close(); }
+
+      // Preserve the destination of a previously issued quote across a config
+      // change, but don't credit it against the replacement receiving wallet.
+      const rotated = XC.createXcEstates({ db:a.db, env:{ CROSSCHAIN_ESTATES:'1', SOL_HOT_ADDRESS:BUYER2 }, chains:{ solana:a.sol }, swap, now:()=>clock });
+      const second = { ...valid, amount:q2.amount };
+      a.sol.pays.set('ROTATE', { ...second, to:BUYER2 });
+      assert.strictEqual((await rotated.confirm({ quoteId:q2.quoteId, txid:'ROTATE' })).error, 'no_transfer_to_treasury');
+      a.sol.pays.set('ROTATE', second);
+      assert.strictEqual((await rotated.confirm({ quoteId:q2.quoteId, txid:'ROTATE' })).error, 'quote_recipient_changed');
+
+      // A genuine payment finalized after the local deadline is recorded only
+      // for refund review; its earlier block time cannot create a late sale.
+      a.sol.pays.set('LATE', second);
+      const fetchPayment = a.sol.verifyPayment;
+      a.sol.verifyPayment = async args => { const v = await fetchPayment(args); clock = q2.expiresAt; return v; };
+      const late = await a.x.confirm({ quoteId:q2.quoteId, txid:'LATE' });
+      assert.deepStrictEqual([late.ok,late.state,late.reason], [false,'refund_due','quote_expired']);
+      assert.strictEqual(a.db.prepare('SELECT COUNT(*) n FROM xc_sales').get().n,1);
+      assert.strictEqual(a.db.prepare("SELECT state FROM xc_payments WHERE txid='LATE'").get().state, 'refund_due');
+    } finally {
+      clock = savedClock;
+      a.db.close(); b.db.close(); fs.rmSync(dir, { recursive:true, force:true });
+    }
+  }
+
+  // Older databases acquire the nullable column, without assuming where
+  // historical, unbound quotes were supposed to be paid.
+  {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE xc_quotes(id TEXT PRIMARY KEY, chain TEXT NOT NULL, property_id TEXT NOT NULL, tier TEXT NOT NULL,
+      price_drops TEXT NOT NULL, amount TEXT NOT NULL, rate_json TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+      state TEXT NOT NULL, payment_txid TEXT, kind TEXT NOT NULL DEFAULT 'estate')`);
+    db.prepare("INSERT INTO xc_quotes VALUES('legacy','solana','shop:skin_ember','shop','1','123','{}',?,?,'open',NULL,'product')").run(clock,clock+10000);
+    const { x } = setup({}, db);
+    assert.strictEqual(db.prepare("SELECT pay_to FROM xc_quotes WHERE id='legacy'").get().pay_to, null);
+    assert.strictEqual((await x.confirm({ quoteId:'legacy', txid:'OLD' })).error, 'quote_recipient_unavailable');
+    db.close();
+  }
+
+  // The real adapters, fed local provider responses, only accept Solana
+  // finalized transactions and Sui payments included in a checkpoint.
+  {
+    const signature = CH.b58encode(Buffer.alloc(64, 9));
+    const sol = CH.createSolana({ fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      assert.strictEqual(body.method, 'getTransaction');
+      assert.strictEqual(body.params[0], signature);
+      assert.strictEqual(body.params[1].commitment, 'finalized');
+      return { json: async () => ({ result: solResponse }) };
+    } });
+    const args = { signature, treasury:SOL_TREASURY, lamports:'123' };
+    let solResponse = null;
+    assert.strictEqual((await sol.verifyPayment(args)).reason, 'not_finalized');
+    solResponse = { meta:{err:null}, slot:123, blockTime: Math.floor(clock/1000),
+      transaction:{signatures:[signature], message:{ instructions:[{ program:'system', parsed:{ type:'transfer',
+        info:{destination:SOL_TREASURY, source:BUYER, lamports:123} }}] }} };
+    assert.strictEqual((await sol.verifyPayment(args)).recipient, SOL_TREASURY);
+    assert.strictEqual((await sol.verifyPayment({...args, treasury:BUYER2})).reason, 'no_transfer_to_treasury');
+    assert.strictEqual((await sol.verifyPayment({...args, lamports:'124'})).reason, 'wrong_amount');
+    solResponse.blockTime = null;
+    assert.strictEqual((await sol.verifyPayment(args)).reason, 'invalid_payment_proof');
+
+    const digest = CH.b58encode(Buffer.alloc(32, 9)), suiTreasury = '0x'+'1'.repeat(64), suiPayer = '0x'+'2'.repeat(64);
+    const suiResponse = { digest, sender:{address:suiPayer}, effects:{status:'SUCCESS', checkpoint:null,
+      timestamp:new Date(clock).toISOString(), balanceChanges:{nodes:[{ owner:{address:suiTreasury}, coinType:{repr:'0x2::sui::SUI'}, amount:'456' }]}} };
+    const sui = CH.createSui({ fetchImpl:async (_url,init) => {
+      assert.strictEqual(JSON.parse(init.body).variables.d, digest);
+      return { json:async()=>({data:{transaction:suiResponse}}) };
+    } });
+    const suiArgs = {digest, treasury:suiTreasury, mist:'456'};
+    assert.strictEqual((await sui.verifyPayment(suiArgs)).reason, 'not_finalized');
+    suiResponse.effects.checkpoint = {sequenceNumber:'123'};
+    assert.strictEqual((await sui.verifyPayment(suiArgs)).recipient, suiTreasury);
+    assert.strictEqual((await sui.verifyPayment({...suiArgs, treasury:suiPayer})).reason, 'wrong_amount');
+    assert.strictEqual((await sui.verifyPayment({...suiArgs, mist:'457'})).reason, 'wrong_amount');
+  }
+
   // ---- burn math + carve: the 3.22% burn is taken first, XRPL owners unchanged when xc holds no LP ----
   {
     async function scanWith(carveFn) {
@@ -127,18 +244,18 @@ function setup(envExtra = {}) {
     // engine carve: proportional to cross-chain LP, allocated by units, sums exactly
     const { db, sol, x } = setup();
     const q = await x.quote({ chain: 'solana', propertyId: 'sol-isle-starter-01' });
-    sol.pays.set('C1', { to: SOL_TREASURY, from: BUYER, amount: q.amount, at: 5 });
+    sol.pays.set('C1', { to: SOL_TREASURY, from: BUYER, amount: q.amount, at: clock });
     await x.confirm({ quoteId: q.quoteId, txid: 'C1' });
     const q2 = await x.quote({ chain: 'solana', propertyId: 'sol-isle-trailer-01' });
-    sol.pays.set('C2', { to: SOL_TREASURY, from: BUYER2, amount: q2.amount, at: 6 });
+    sol.pays.set('C2', { to: SOL_TREASURY, from: BUYER2, amount: q2.amount, at: clock });
     await x.confirm({ quoteId: q2.quoteId, txid: 'C2' });
-    assert.strictEqual(x.carve('R0', 100, 9678), 0);      // no LP yet -> nothing carved
+    assert.strictEqual(x.carve('R0', clock + 100, 9678), 0);      // no LP yet -> nothing carved
     db.exec("CREATE TABLE estate_v4_deposits(id TEXT, purchase_tx TEXT, pair TEXT, lp_out TEXT)");
     db.prepare("INSERT INTO estate_v4_deposits VALUES('a',?,'img-plx','250')").run(XC.syntheticId('solana', 'C1'));
     db.prepare("INSERT INTO estate_v4_deposits VALUES('b','XRPLSALE','img-plx','750')").run();
-    const carved = x.carve('R1', 100, 9678);
+    const carved = x.carve('R1', clock + 100, 9678);
     assert.strictEqual(carved, 2419);                      // 250/1000 of the post-burn amount
-    assert.strictEqual(x.carve('R1', 100, 9678), 2419);    // idempotent per receipt
+    assert.strictEqual(x.carve('R1', clock + 100, 9678), 2419);    // idempotent per receipt
     const acc = db.prepare('SELECT owner,drops FROM xc_accruals WHERE receipt_hash=?').all('R1');
     assert.strictEqual(acc.reduce((s, r) => s + r.drops, 0), 2419);
     assert.strictEqual(acc.find(r => r.owner === BUYER).drops, Math.round(2419 * 25 / 26)); // 25 vs 1 units
@@ -258,7 +375,7 @@ function setup(envExtra = {}) {
     const { db, sol, x } = setup({ CROSSCHAIN_CAP_SOL_HOUR: '1000000000', CROSSCHAIN_CAP_SOL_DAY: '1000000000' });
     assert.strictEqual((await x.quoteEntry({ chain: 'solana', game: 'poker', buyinXrp: 1 })).error, 'unknown_game');
     assert.strictEqual((await x.quoteEntry({ chain: 'solana', game: 'chicken-run', buyinXrp: 50 })).error, 'buyin_out_of_range');
-    const players = ['A', 'B', 'C', 'D'].map((n, i) => 'So' + n.repeat(40) + String(i).repeat(2));
+    const players = [31, 32, 33, 34].map(n => CH.b58encode(Buffer.alloc(32, n)));
     const tickets = [];
     for (const [i, who] of players.entries()) {
       const q = await x.quoteEntry({ chain: 'solana', game: 'chicken-run', buyinXrp: 1 });

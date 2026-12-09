@@ -39,3 +39,31 @@ assert.deepEqual(bannersDue(lp,readSeen(store),t),['KYC3']);
 
 assert.deepEqual(parseLaunchpad('window.LAUNCHPAD={"lots":[]};').graduated,[],'defaults');
 console.log('launchpad-core.test: ok');
+
+// Exercise the same renderers that populate the in-world info panel.
+const {webHref,launchpadLotCard,sponsoredPlacementCard}=await import('./launchpad-cards.mjs');
+for (const invalid of [undefined,null,{},'','   ','/local/path','//example.com/path','https://','file:///tmp/test','mailto:team@example.com','ftp://example.com/','https://member@example.com/','https://example.com/a\tb','custom:example']) {
+  assert.equal(webHref(invalid),null);
+  for (const card of [launchpadLotCard({url:invalid},String),sponsoredPlacementCard({url:invalid})]) {
+    assert.doesNotMatch(card, /href=/, 'unsupported links do not render');
+  }
+}
+assert.equal(webHref('  HTTPS://Example.com:443/a  '),'https://example.com/a');
+assert.equal(webHref('http://example.com/'),'http://example.com/');
+const url='https://example.com/trade?note="Q"&pair=TEST';
+const issuer='rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn';
+const lotCard=launchpadLotCard({url,issuer,ticker:'T & T',base_pair:'< XRP & BURN >',bond_pct:12.5},String);
+assert.match(lotCard,/href="https:\/\/example\.com\/trade\?note=%22Q%22&amp;pair=TEST" target="_blank" rel="noopener noreferrer"/);
+assert.match(lotCard,/&lt; XRP &amp; BURN &gt;/);
+assert.match(lotCard,/T &amp; T/);
+assert.match(lotCard,/https:\/\/livenet\.xrpl\.org\/accounts\/rhg8YpYRibamrPBmFGotQyfA6YpNbH96Mn/);
+assert.match(lotCard,/12\.5%/);
+const adCard=sponsoredPlacementCard({url,issuer:'not-an-issuer',color:'red',name:'A "quoted" title',tagline:'A & B'});
+assert.match(adCard,/href="https:\/\/example\.com\/trade\?note=%22Q%22&amp;pair=TEST" target="_blank" rel="noopener noreferrer sponsored"/);
+assert.match(adCard,/A &quot;quoted&quot; title/);
+assert.match(adCard,/A &amp; B/);
+assert.match(adCard,/style="color:#ff8a2a"/);
+assert.doesNotMatch(adCard,/livenet/);
+const app=fs.readFileSync(new URL('./app.js',import.meta.url),'utf8');
+assert.match(app,/\.innerHTML=sponsoredPlacementCard\(u\.ad\)/);
+assert.match(app,/\.innerHTML=u\.lot\?launchpadLotCard\(u\.lot,fmt\)/);

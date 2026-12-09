@@ -120,7 +120,7 @@ async function main() {
       const b = el('button', null, 'Copy', c); b.type = 'button'; b.onclick = () => navigator.clipboard?.writeText(value).then(() => { b.textContent = 'Copied'; }); };
     copy('Send exactly', exactUnits(q.amount) + ' ' + sym);
     copy('To', q.payTo);
-    el('p', 'xcs-note', 'Send the exact amount in one transfer from your own wallet before the timer ends. The last digits identify your order; a different amount or a late payment is not credited automatically.', body);
+    el('p', 'xcs-note', 'Send the exact amount in one transfer from your own wallet, then submit the transaction ID. The payment must be final and confirmed here before the timer ends for automatic credit. Do not send if there is not enough time.', body);
     const link = payLink(chain, q.payTo, q.amount, q.quoteId);
     if (link) { const a = el('a', 'xcs-buy', 'Open in wallet (Solana Pay)', body); a.href = link; a.style.display = 'inline-block'; a.style.textDecoration = 'none'; }
     el('div', 'xcs-grp', 'Then paste your transaction ' + (chain === 'sui' ? 'digest' : 'signature'), body);

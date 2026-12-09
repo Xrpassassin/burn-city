@@ -1,0 +1,51 @@
+name: Launchpad and checkout safeguards
+on:
+  pull_request:
+    paths:
+      - 'client/index.html'
+      - 'client/sw.js'
+      - 'client/js/app.js'
+      - 'client/js/launchpad*.mjs'
+      - 'client/js/xc-shop*.mjs'
+      - 'client/js/safe-html.mjs'
+      - 'server/launchpad*.js'
+      - 'server/xc-*.js'
+      - 'test/launchpad-content-policy.test.cjs'
+      - 'scripts/launchpad-policy-browser.mjs'
+      - '.github/workflows/launchpad-checkout-safeguards.yml'
+permissions:
+  contents: read
+jobs:
+  invariants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run test:launchpad
+      - run: node --test test/launchpad-content-policy.test.cjs server/xc-estates.test.js client/js/xc-shop-core.test.mjs
+  city-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        viewport: [desktop, mobile]
+    env:
+      BURN_VIEW: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8102 --bind 127.0.0.1 --directory client >/tmp/launchpad-policy.log 2>&1 &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8102/ >/dev/null && break; sleep 1; done
+          node scripts/launchpad-policy-browser.mjs http://127.0.0.1:8102

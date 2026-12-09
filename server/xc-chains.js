@@ -103,14 +103,16 @@ function createSolana({ rpcUrl = process.env.SOLANA_RPC_URL || 'https://api.main
     if (typeof signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature)) return { ok: false, reason: 'bad_signature' };
     const tx = await rpc('getTransaction', [signature, { commitment: 'finalized', encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]);
     if (!tx) return { ok: false, reason: 'not_finalized' };
-    if (tx.meta?.err !== null && tx.meta?.err !== undefined) return { ok: false, reason: 'tx_failed' };
+    if (!tx.meta || tx.meta.err !== null) return { ok: false, reason: 'tx_failed' };
+    if (tx.transaction?.signatures?.[0] !== signature || !Number.isSafeInteger(tx.blockTime) ||
+        tx.blockTime <= 0 || !Number.isSafeInteger(tx.slot) || tx.slot < 0) return { ok: false, reason: 'invalid_payment_proof' };
     const ins = [...(tx.transaction?.message?.instructions || []), ...(tx.meta?.innerInstructions || []).flatMap(i => i.instructions || [])];
     const hits = ins.filter(i => i.program === 'system' && i.parsed?.type === 'transfer' && i.parsed.info?.destination === treasury);
     if (hits.length !== 1) return { ok: false, reason: hits.length ? 'multiple_transfers' : 'no_transfer_to_treasury' };
     const info = hits[0].parsed.info;
-    if (String(info.lamports) !== String(lamports)) return { ok: false, reason: 'wrong_amount' };
+    if (!Number.isSafeInteger(info.lamports) || info.lamports <= 0 || String(info.lamports) !== String(lamports)) return { ok: false, reason: 'wrong_amount' };
     if (!isSolAddr(info.source) || info.source === treasury) return { ok: false, reason: 'bad_sender' };
-    return { ok: true, payer: info.source, amount: String(info.lamports), blockTimeMs: Number(tx.blockTime) * 1000, txid: signature };
+    return { ok: true, payer: info.source, recipient: info.destination, amount: String(info.lamports), blockTimeMs: Number(tx.blockTime) * 1000, txid: signature };
   }
   async function balance(address) { return BigInt((await rpc('getBalance', [address, { commitment: 'finalized' }])).value); }
   // Build and sign a legacy System transfer. Returns the signature before submit so it can be journaled.
@@ -166,12 +168,18 @@ function createSui({ url = process.env.SUI_GRAPHQL_URL || 'https://graphql.mainn
     const t = (await gql(TXQ, { d: digest })).transaction;
     if (!t?.effects) return { ok: false, reason: 'not_found' };
     if (t.effects.status !== 'SUCCESS') return { ok: false, reason: 'tx_failed' };
-    if (t.effects.checkpoint?.sequenceNumber == null) return { ok: false, reason: 'not_finalized' };
+    // Checkpoint inclusion is the Sui finality floor. Sequence numbers are
+    // serialized as strings by some providers because they are unsigned 64-bit.
+    const checkpoint = t.effects.checkpoint?.sequenceNumber;
+    if (!/^\d+$/.test(String(checkpoint ?? ''))) return { ok: false, reason: 'not_finalized' };
+    const blockTimeMs = Date.parse(t.effects.timestamp);
+    if (t.digest !== digest || !Number.isSafeInteger(blockTimeMs) || blockTimeMs <= 0)
+      return { ok: false, reason: 'invalid_payment_proof' };
     const ch = (t.effects.balanceChanges?.nodes || []).filter(n => n.owner?.address === treasury && isSuiType(n.coinType?.repr));
     if (ch.length !== 1 || String(ch[0].amount) !== String(mist)) return { ok: false, reason: 'wrong_amount' };
     const payer = t.sender?.address;
     if (!isSuiAddr(payer) || payer === treasury) return { ok: false, reason: 'bad_sender' };
-    return { ok: true, payer, amount: String(mist), blockTimeMs: Date.parse(t.effects.timestamp), txid: digest };
+    return { ok: true, payer, recipient: ch[0].owner.address, amount: String(ch[0].amount), blockTimeMs, txid: digest };
   }
   async function balance(address) {
     return BigInt((await gql('query($a:SuiAddress!){ address(address:$a){ balance(coinType:"0x2::sui::SUI"){ totalBalance } } }', { a: address })).address?.balance?.totalBalance || '0');

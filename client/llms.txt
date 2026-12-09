@@ -1,0 +1,16 @@
+# BURN City
+
+> BURN City is a browser-based 3D game and a walkable map of the XRP Ledger ecosystem. It is the XRPL home city of Infinicity, a game universe with separate city destinations and shared gameplay.
+
+In BURN City, token towers and liquidity-pool bridges visualize public market data. The game also includes spaces to explore, multiplayer activities, and a public Pyretheum NFT gallery. A wallet is not required to explore the public city or view its curated artwork.
+
+BURN City is the game. BURN is a separate XRPL token. Market data is informational and may change. Some experiences and commerce features have separate access requirements; a roadmap item is not a live feature.
+
+## Official game pages
+
+- [Play BURN City](https://burn-city-game.fly.dev/): The web game and its in-game menus.
+- [Game credits](https://burn-city-game.fly.dev/city-credits.html): Credits and third-party asset attribution.
+
+## Optional
+
+- [XRP Ledger documentation](https://xrpl.org/docs/): Protocol reference for XRP Ledger transactions, tokens, and liquidity pools.

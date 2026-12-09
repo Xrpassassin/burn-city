@@ -1,5 +1,7 @@
+import { visitSharedWorld } from './planet-entry-policy.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
+import { labelChainMenu } from './chain-city.mjs';
 const style = document.createElement('style');
 style.textContent = `
 /* the opener lives in the #btns toolbar (before 🎮 Play / ⋯), so it never covers them; #bcMoveGamesWrap is only a fallback when #btns is missing */
@@ -91,6 +93,7 @@ panel.innerHTML = `
  </section>`;
 const bar=document.getElementById('btns');
 if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
+labelChainMenu(window.__chainCity);
 const opener=document.getElementById('bcMoveGamesOpen');
 const closeButton=panel.querySelector('.bc-mg-close');
 const movementTab=panel.querySelector('#bcMgMovementTab');
@@ -184,7 +187,11 @@ panel.addEventListener('click',e=>{
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
  if(key==='city'){go('orbit');return}
- if(key==='vael-ithren'){location.href='undercroft/?entry=vale';return}
+ if(key==='vael-ithren'){
+  const href=window.__planetCity&&window.sharedRoomsFor?.(window.__planetCity)?.find(w=>w.id==='ithren')?.href;
+  location.href=visitSharedWorld(href||'undercroft/?entry=vale',window.__planetCity,location.href);
+  return;
+ }
  if(key==='space-rpg'){
   if(window.__boat?.active||!window.__citySpace?.launch?.({destination:'free-flight'}))say('🚀 CB1 isn’t ready to depart. Leave your boat or try again once the city has loaded.',true);
   return;

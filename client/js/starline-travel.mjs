@@ -1,3 +1,4 @@
+import { visitSharedWorld } from './planet-entry-policy.mjs';
 // Browser side of Starline departures. Wallet City is opened through its existing
 // button only. PR #856 is still open, so this file reapplies locomotion after that
 // opener instead of editing wallet-city files.
@@ -33,12 +34,12 @@ export function bootCarry(search, city) {
   return applyArrival(carry, at, city);
 }
 
-export async function departWorld(place, carry, { launch, focus, notify, returnSpawn } = {}) {
+export async function departWorld(place, carry, { launch, focus, notify, returnSpawn, originCity } = {}) {
   const plan = planOf(place);
   if (!plan.ok) return plan;
   if (plan.kind === 'navigate') {
     saveCarry(carry, returnSpawn);
-    location.assign(plan.href);
+    location.assign(visitSharedWorld(plan.href, originCity, location.href) || plan.href);
     return { ok: true, left: true };
   }
   if (plan.kind === 'launch') {

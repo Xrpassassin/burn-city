@@ -4,6 +4,12 @@ on:
     paths:
       - 'client/js/universe-*.mjs'
       - 'client/js/app.js'
+      - 'client/js/planet-city.mjs'
+      - 'client/js/chain-city.mjs'
+      - 'client/js/starline-destinations.mjs'
+      - 'test/planet-city.test.mjs'
+      - 'test/chain-city.test.mjs'
+      - 'scripts/planet-city-browser.mjs'
       - 'client/js/city-space.mjs'
       - 'client/js/space-roam*.mjs'
       - 'server/server.js'
@@ -26,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/universe-transit.test.mjs test/public-mode-gates.test.cjs
+      - run: node --test test/universe-market.test.cjs test/universe-layout.test.mjs test/universe-entry.test.mjs test/universe-flight.test.mjs test/universe-transit.test.mjs test/planet-city.test.mjs test/chain-city.test.mjs test/public-mode-gates.test.cjs
       - run: node standalone/dawnmere/test/patches.test.mjs
       - run: node --expose-gc scripts/universe-market-memory.cjs
       - run: |
@@ -37,3 +43,4 @@ jobs:
           for i in $(seq 1 20); do curl --silent --fail http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/universe-pilot-browser.mjs http://127.0.0.1:8080
           node scripts/universe-starline-browser.mjs http://127.0.0.1:8080
+          node scripts/planet-city-browser.mjs http://127.0.0.1:8080

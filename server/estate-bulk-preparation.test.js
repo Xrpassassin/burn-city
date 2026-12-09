@@ -155,3 +155,46 @@ test('replayed receipt cannot be attached to a different batch, and one buyer ca
  assert.equal(f.api.get(b.batchId,buyer,now).phase,'pending');
  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_bulk_receipts').get().n,1);
 });
+
+test('low stock opens stable district lots and one intent covers 1000 trailers exactly',async t=>{
+ const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
+ const first=f.api.maintainStock(now);
+ assert.deepEqual(first.apartment,{released:12,available:12});
+ assert.deepEqual(f.api2.maintainStock(now),first);
+ const request={buyer,key,terms,now,demand:{trailer:1000}};
+ const reservation=f.api.reserveDemand(request);
+ assert.equal(reservation.lots.length,1000);
+ assert.equal(reservation.totalDrops,3000000000);
+ assert.equal(reservation.lots.filter(x=>/^trailer-\d{4}$/.test(x.id)).length,990);
+ assert.equal(new Set(reservation.lots.map(x=>x.id)).size,1000);
+ assert.deepEqual(f.api2.reserveDemand(request),reservation);
+ assert.throws(()=>f.api.reserveDemand({...request,demand:{trailer:999}}),/idempotency_conflict/);
+ assert.throws(()=>f.api.reserveDemand({...request,key:'another-buyer-12345',buyer:other,demand:{trailer:2}}),/district_capacity/);
+ assert.equal(f.api2.maintainStock(now).trailer.released,1000);
+ assert.equal(f.api2.maintainStock(now).trailer.available,0);
+ const intent=await f.api.prepare({id:reservation.batchId,buyer,now});
+ assert.equal(intent.txjson.Amount,'3000000000');
+ f.tx(receipt(intent.txjson));
+ const paid=await f.api.recordVerifiedReceipt({id:reservation.batchId,buyer,hash:txn,now});
+ assert.equal(paid.phase,'paid_review');
+ assert.equal(paid.ownershipAssigned,false);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_bulk_receipts').get().n,1);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_property_ownership').get().n,0);
+});
+
+
+test('demand restock and holds roll back together, and demand is off by default', t=>{
+ const normal=rig(t);assert.throws(()=>normal.api.maintainStock(now),/offline_only/);
+ const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
+ const request={buyer,key,terms,now,demand:{apartment:20}};
+ f.db.exec(`CREATE TRIGGER inject_stock_lock_failure BEFORE INSERT ON estate_sale_reservations
+ WHEN NEW.property_id='apartment-0010' BEGIN SELECT RAISE(ABORT,'stock_test_abort'); END;`);
+ assert.throws(()=>f.api.reserveDemand(request),/stock_test_abort/);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_bulk_stock').get().n,0);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_sale_reservations').get().n,0);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_bulk_batches').get().n,0);
+ f.db.exec('DROP TRIGGER inject_stock_lock_failure');
+ const a=f.api.reserveDemand(request), b=f.api2.reserveDemand({...request,buyer:other,key:'other-district-batch'});
+ assert.equal(new Set([...a.lots,...b.lots].map(x=>x.id)).size,40);
+ assert.throws(()=>f.api.reserve({...request,lotIds:a.lots.map(x=>x.id)}),/idempotency_conflict/);
+});

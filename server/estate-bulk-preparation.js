@@ -6,6 +6,7 @@ const {PROPERTY_BY_ID,TIER_BY_ID}=require('./estate-economy');
 const {MAX_PER_TIER}=require('./estate-purchase-contract');
 const {createEstateSaleReservations}=require('./estate-sale-reservations');
 const {verifyEstateSalePayment}=require('./estate-sale-payment-verifier');
+const {createEstateBulkStock,demandEntries}=require('./estate-bulk-stock');
 
 const MAX_LOTS=2000, HOLD_UNTIL_RECONCILED=253402300799000, LEDGER_WINDOW=80;
 const MEMO='burncity/estate-batch';
@@ -91,7 +92,7 @@ async function proveBatchUnpaid(client,row){
  throw Error('batch_history_incomplete');
 }
 function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,maxPerTier=MAX_PER_TIER,
-  properties=PROPERTY_BY_ID,tiers=TIER_BY_ID,clock=Date.now}={}){
+  properties=PROPERTY_BY_ID,tiers=TIER_BY_ID,clock=Date.now,rehearseDemandStock=false}={}){
  if(network!=='mainnet'||!ADDR.test(treasury||'')||!termsOk(requiredTerms)||!client||typeof client.request!=='function'||!Number.isSafeInteger(maxPerTier)||maxPerTier<1||maxPerTier>MAX_LOTS||typeof clock!=='function')
   throw TypeError('trusted_batch_config_required');
  // Initialize/recognize the existing hold and single-lane Xaman tables.
@@ -116,6 +117,11 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
   FOREIGN KEY(batch_id) REFERENCES estate_bulk_batches(id)
  );`);
  const q=s=>db.prepare(s);
+ const stock=rehearseDemandStock?createEstateBulkStock(db,properties):null;
+ if(stock)db.exec('CREATE TABLE IF NOT EXISTS estate_bulk_demand(batch_id TEXT PRIMARY KEY,request TEXT NOT NULL)');
+ const readDemand=stock?q('SELECT request FROM estate_bulk_demand WHERE batch_id=?'):null;
+ const saveDemand=stock?q('INSERT INTO estate_bulk_demand(batch_id,request) VALUES(?,?)'):null;
+ const propertyFor=id=>properties.get(id)||stock?.find(id);
  const get=q('SELECT * FROM estate_bulk_batches WHERE id=? AND buyer=?');
  const idem=q('SELECT * FROM estate_bulk_batches WHERE buyer=? AND idempotency_key=?');
  const active=q("SELECT 1 FROM estate_sale_reservations WHERE property_id=? AND status='reserved' AND expires_at>?");
@@ -158,28 +164,37 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
    expiresAt:row.expires_at,totalDrops:row.total_drops,lots:lines.map(i=>({id:i.property_id,priceDrops:i.lot_price,shareUnits:i.share_units})),
    paymentTx:receipt.get(row.id)?.tx_hash||null,ownershipAssigned:false,distributable:false};
  }
- function reserve({buyer,key,lotIds,terms,now=Date.now(),ttlMs=600000}={}){
+ function reserve(input={}){return reserveIntent(input);}
+ function reserveDemand(input={}){
+  if(!stock)throw Error('demand_stock_offline_only');
+  const entries=demandEntries(input.demand,MAX_LOTS);
+  return reserveIntent(input,entries);
+ }
+ function reserveIntent({buyer,key,lotIds,terms,now=Date.now(),ttlMs=600000},entries=null){
   window(now);checkTerms(terms);
-  if(!ADDR.test(buyer||'')||buyer===treasury||!KEY.test(key||'')||!Array.isArray(lotIds)||
+  if(!ADDR.test(buyer||'')||buyer===treasury||!KEY.test(key||'')||(!entries&&(!Array.isArray(lotIds)||
     lotIds.length<2||lotIds.length>MAX_LOTS||!lotIds.every(id=>typeof id==='string'&&id.length>0&&id.length<=100)||
-    new Set(lotIds).size!==lotIds.length||!Number.isSafeInteger(ttlMs)||ttlMs<60000||ttlMs>900000)
+    new Set(lotIds).size!==lotIds.length))||!Number.isSafeInteger(ttlMs)||ttlMs<60000||ttlMs>900000)
    throw Error('invalid_batch_request');
-  const ids=[...lotIds].sort();
+  const request=entries&&JSON.stringify(entries);
   return transaction(()=>{
    const prior=idem.get(buyer,key);
-   if(prior){const p=display(prior,now);
-    if(p.lots.length!==ids.length||p.lots.some((lot,i)=>lot.id!==ids[i])||prior.terms_version!==terms.version||
-      prior.terms_digest!==terms.digest.toUpperCase()||prior.treasury!==treasury)throw Error('batch_idempotency_conflict');
+   if(prior){const p=display(prior,now),old=readDemand?.get(prior.id)?.request??null;
+    const asked=entries?null:[...lotIds].sort();
+    if(old!==request||asked&&(p.lots.length!==asked.length||p.lots.some((lot,i)=>lot.id!==asked[i]))||
+      prior.terms_version!==terms.version||prior.terms_digest!==terms.digest.toUpperCase()||prior.treasury!==treasury)
+      throw Error('batch_idempotency_conflict');
     return p;
    }
+   const ids=(entries?stock.select(entries,now):[...lotIds]).sort();
    expire.run(now);
    const used=new Map();
    for(const id of new Set([...owned.all(buyer),...singleHolds.all(buyer,now),...bulkHolds.all(buyer,now)].map(r=>r.property_id))){
-    const type=properties.get(id)?.tier;if(type)used.set(type,1+(used.get(type)||0));
+    const type=propertyFor(id)?.tier;if(type)used.set(type,1+(used.get(type)||0));
    }
    let total=0;
    const planned=ids.map(property=>{
-    const type=properties.get(property)?.tier,tier=tiers.get(type);
+    const type=propertyFor(property)?.tier,tier=tiers.get(type);
     const drops=tier?.price*1000000;
     if(!Number.isSafeInteger(drops)||drops<1||!Number.isSafeInteger(tier.shareUnits)||tier.shareUnits<1)throw Error('property_not_for_sale');
     if(occupied.get(property))throw Error('property_already_owned');
@@ -193,6 +208,7 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
    });
    const id='eb_'+randomBytes(16).toString('hex'),ms=now+ttlMs;
    addBatch.run(id,buyer,key,treasury,terms.version,terms.digest.toUpperCase(),now,ms,total);
+   if(entries)saveDemand.run(id,request);
    for(const t of planned){
     const lock='estate_bulk_lock_'+randomBytes(16).toString('hex');
     add.run(lock,t.property,'bulk-lock:'+id,t.drops,now,ms);
@@ -268,7 +284,9 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
    return display(lookup(id,buyer),now);
   });
  }
- return {reserve,prepare,recordVerifiedReceipt,release,
+ return {reserve,reserveDemand,maintainStock:(now=Date.now())=>{
+  if(!stock)throw Error('demand_stock_offline_only');window(now);return transaction(()=>stock.ensureStock(now));
+ },prepare,recordVerifiedReceipt,release,
   readPreparedIntent:(id,buyer)=>{const r=lookup(id,buyer);if(r.phase!=='pending')throw Error('batch_not_pending');return payload(r);},
   get:(id,buyer,now=Date.now())=>display(lookup(id,buyer),now)};
 }

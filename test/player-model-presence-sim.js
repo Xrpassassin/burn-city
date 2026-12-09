@@ -48,6 +48,18 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   ok(!!await until(()=>conns[3].msgs.find(m=>m.t==='s'&&m.emotes?.[welcome.id]==='moonwalk')), 'purchased moonwalk broadcasts to other players');
   ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m'}));
   ok(!!await until(()=>[...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[welcome.id]===undefined), 'stopping clears the emote from presence');
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 1, dest: 'solana' }));
+  ok(!!await until(() => conns[3].msgs.find(m => m.t === 'sl' && m.pid === ids[0] && m.op === 'depart' && m.bay === 1 && m.dest === 'solana')), 'other players see a personal Starline departure');
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'arrive', bay: 1, dest: 'solana' }));
+  ok(!!await until(() => conns[3].msgs.find(m => m.t === 'sl' && m.op === 'arrive' && m.dest === 'solana')), 'other players see a personal Starline arrival');
+  conns[3].msgs.length = 0;
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 9, dest: 'solana' }));
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'zoom', bay: 0, dest: 'solana' }));
+  await wait(200);
+  ok(!conns[3].msgs.some(m => m.t === 'sl'), 'a bad bay or op is not relayed');
+  for (let i = 0; i < 6; i++) conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 0, dest: 'sui' }));
+  await wait(250);
+  ok(conns[3].msgs.filter(m => m.t === 'sl').length <= 4, 'Starline events are rate limited');
   ownerSocket.close();
   conns.forEach(w => w.close());
 

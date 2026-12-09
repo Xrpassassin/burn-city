@@ -50,23 +50,19 @@ export function buttonPlaces(pilotCities, worlds) {
   return buttons;
 }
 
-export function boardRows(worlds, pilotCities = []) {
+// Personal pods have no timetable. { timetable: true } keeps the old NEXT column (?starlinepods=0).
+export function boardRows(worlds, pilotCities = [], { timetable = false } = {}) {
   const rows = [];
-  pilotCities.forEach((c, i) => rows.push({
-    id: c.id, name: c.label, place: c.planet, gate: c.symbol || c.id.slice(0, 2).toUpperCase(), next: nextLabel(i),
+  pilotCities.forEach(c => rows.push({
+    id: c.id, name: c.label, place: c.planet, gate: c.symbol || c.id.slice(0, 2).toUpperCase(),
   }));
   const seen = new Set(rows.flatMap(r => [r.id, r.name]));
-  worlds.forEach((w, i) => {
-    if (w.board === false || seen.has(w.id) || seen.has(w.name)) return;
-    rows.push({
-      id: w.id, name: w.name, place: w.place, gate: w.gate, range: w.rangeLabel, next: nextLabel(pilotCities.length + i),
-    });
-  });
+  for (const w of worlds) {
+    if (w.board === false || seen.has(w.id) || seen.has(w.name)) continue;
+    rows.push({ id: w.id, name: w.name, place: w.place, gate: w.gate, range: w.rangeLabel });
+  }
+  if (timetable) rows.forEach((r, i) => { r.next = `+${4 + (i * 7) % 26}m`; });
   return rows;
-}
-
-function nextLabel(index) {
-  return `+${4 + (index * 7) % 26}m`;
 }
 
 export function planOf(place) {

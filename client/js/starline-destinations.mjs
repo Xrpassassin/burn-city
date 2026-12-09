@@ -31,10 +31,9 @@
 //   3. No other Starline file needs an edit unless entry is a brand-new scene key
 //      (then teach planOf in starline-travel-core.mjs).
 //
-// Wallet City follow-up (PR #856, still open): do not edit wallet-city-*.mjs.
-// The opener on main still forces explore. starline-travel.mjs reapplies the carried
-// mode after the existing #walletCityBtn click. When #856 merges, that click stops
-// changing mode and jumpWalletDistrict can replace this spawn placement.
+// Wallet City arrival uses window.__city.jumpWalletDistrict (PR #856) with this spawn's
+// x/z plus inner/outer. starline-travel.mjs reapplies the carried movement mode after
+// that jump. Do not edit wallet-city files for this.
 import { STATION } from './universe-transit-core.mjs';
 import { SPAWN as SPACE_SPAWN } from './space-roam-core.mjs';
 import { PAD as MEME_PAD } from '../memes-planet/surface-core.mjs';
@@ -85,7 +84,7 @@ export const DESTINATIONS = Object.freeze([
   }),
   Object.freeze({
     id: 'wallet-city', name: 'Wallet City', planet: 'earth', place: 'Ember Prime', entry: 'wallet-city', gate: 'WC',
-    spawn: Object.freeze({ x: STATION.x + 8, y: 0, z: STATION.z + 10 }),
+    spawn: Object.freeze({ x: STATION.x + 8, y: 0, z: STATION.z + 10, inner: 0, outer: 18 }),
   }),
   Object.freeze({
     id: 'ithren', name: 'Ithren', planet: 'earth', place: 'Dawnmere Vale', entry: 'undercroft', gate: 'IT',

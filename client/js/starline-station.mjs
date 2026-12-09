@@ -46,7 +46,7 @@ function signTexture(THREE) {
   });
 }
 
-function boardTexture(THREE, rows) {
+function boardTexture(THREE, rows, classic = false) {
   return panelTexture(THREE, (g, canvas) => {
     g.fillStyle = '#07131c';
     g.fillRect(0, 0, canvas.width, canvas.height);
@@ -55,19 +55,20 @@ function boardTexture(THREE, rows) {
     g.fillStyle = '#d8fbff';
     g.font = '700 40px system-ui, sans-serif';
     g.textAlign = 'left';
-    g.fillText('DEPARTURES', 28, 52);
-    g.fillStyle = '#ffb15a';
-    g.font = '700 22px system-ui, sans-serif';
-    g.textAlign = 'right';
-    g.fillText('LIVE', canvas.width - 28, 48);
+    g.fillText(classic ? 'DEPARTURES' : 'ROUTES', 28, 52);
+    if (classic) {   // ?starlinepods=0: the old timetable board
+      g.fillStyle = '#ffb15a';
+      g.font = '700 22px system-ui, sans-serif';
+      g.textAlign = 'right';
+      g.fillText('LIVE', canvas.width - 28, 48);
+    }
     g.font = '600 18px system-ui, sans-serif';
     g.fillStyle = '#7f9eae';
     g.textAlign = 'left';
     g.fillText('GATE', 28, 118);
-    g.fillText('DESTINATION', 110, 118);
-    g.fillText('BODY', 300, 118);
-    g.textAlign = 'right';
-    g.fillText('NEXT', canvas.width - 24, 118);
+    g.fillText(classic ? 'DESTINATION' : 'WHERE', classic ? 110 : 120, 118);
+    g.fillText('BODY', classic ? 300 : 320, 118);
+    if (classic) { g.textAlign = 'right'; g.fillText('NEXT', canvas.width - 24, 118); }
     rows.slice(0, 8).forEach((row, i) => {
       const y = 168 + i * 40;
       g.fillStyle = i % 2 ? '#0c2230' : '#0a1b26';
@@ -78,18 +79,20 @@ function boardTexture(THREE, rows) {
       g.fillText(row.gate || '—', 28, y);
       g.fillStyle = '#e7f7ff';
       g.font = '600 20px system-ui, sans-serif';
-      g.fillText(row.name, 110, y);
+      g.fillText(row.name, classic ? 110 : 120, y);
       g.fillStyle = '#8ec9d6';
       g.font = '18px system-ui, sans-serif';
-      g.fillText(String(row.place || '').slice(0, 16), 300, y);
-      g.textAlign = 'right';
-      g.fillStyle = '#9ef0c8';
-      g.fillText(row.next || '', canvas.width - 24, y);
+      g.fillText(String(row.place || '').slice(0, classic ? 16 : 18), classic ? 300 : 320, y);
+      if (classic) {
+        g.textAlign = 'right';
+        g.fillStyle = '#9ef0c8';
+        g.fillText(row.next || '', canvas.width - 24, y);
+      }
     });
   });
 }
 
-export function buildStarlineStation(THREE, { rows = [] } = {}) {
+export function buildStarlineStation(THREE, { rows = [], classic = false } = {}) {
   const root = new THREE.Group();
   root.name = 'starline-concourse';
   const metal = new THREE.MeshStandardMaterial({ color: 0x24384a, metalness: 0.62, roughness: 0.38 });
@@ -127,7 +130,7 @@ export function buildStarlineStation(THREE, { rows = [] } = {}) {
   structure.userData.noBatch = trim.userData.noBatch = 1;
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.95), new THREE.MeshBasicMaterial({ map: signTexture(THREE), toneMapped: false }));
   sign.position.set(-8.15, 3.15, 1.45);
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 3.3), new THREE.MeshBasicMaterial({ map: boardTexture(THREE, rows), toneMapped: false }));
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 3.3), new THREE.MeshBasicMaterial({ map: boardTexture(THREE, rows, classic), toneMapped: false }));
   board.position.set(4.6, 2.15, 4.4);
   root.add(structure, trim, sign, board);
   return {

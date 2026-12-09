@@ -2239,7 +2239,7 @@ const getUniverseSurface=()=>universeSurface ||= import('./universe-surface.mjs'
   try{
    const {railCities,fullCityPreview}=(await getUniverseRoutes())||{};
    if(!Array.isArray(railCities)||railCities.length<2)return;
-   const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import('./universe-transit.mjs'),import('./universe-catalog.mjs')]);
+   const [{mountUniverseTransit,STATION},{previewCivilizations}]=await Promise.all([import(Q.get('starlinepods')==='0'?'./universe-transit-classic.mjs':'./universe-transit.mjs'),import('./universe-catalog.mjs')]);
    const destinations=previewCivilizations(true).filter(c=>railCities.includes(c.id));
    const home=starlineDestination('burn-city');
    const templateJump=(id,probe)=>{

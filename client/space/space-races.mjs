@@ -11,6 +11,7 @@ import { RACES, FLEETS, BORDERS, CONVOYS, RAID, fleetAt, convoyAt, isHostile } f
 import { FACTIONS } from './gof-core.mjs';
 import { RACE_MODELS, loadRaceModels, resolveModel } from './race-models.mjs';
 import { loadShipModels } from './space-ship-models.mjs';
+import { setFlightEuler, fleetFormationOffset } from './ship-facing.mjs';
 import { formatRange } from '../js/space-roam-core.mjs';
 import { why } from './gof-net.mjs';
 
@@ -63,11 +64,10 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
   let engaged = new Set(), raid = null, autoCd = 0, escortCd = 0, lastSys = null;
   const alive = id => (world && worldSys === system() ? world.fleets.find(f => f.id === id)?.alive : null) ?? FLEETS.find(f => f.id === id).max;
   const raided = id => !!(world && worldSys === system() && world.convoys.find(x => x.id === id)?.raided);
-  function place(list, id, x, y, z, yaw, tint) {
-    const o = meshes.get(id); if (!o || o.count >= o.instanceMatrix.count) return; E.set(0, yaw, 0); Qn.setFromEuler(E); M4.compose(V.set(x, y, z), Qn, S1);
+  function place(list, id, x, y, z, yaw, tint, pitch = 0) {
+    const o = meshes.get(id); if (!o || o.count >= o.instanceMatrix.count) return; setFlightEuler(E, yaw, pitch); Qn.setFromEuler(E); M4.compose(V.set(x, y, z), Qn, S1);
     o.setMatrixAt(o.count, M4); COL.set(tint || 0xffffff); o.setColorAt(o.count, COL); o.count++; list.push({ id, x, y, z });
   }
-  function formation(i, yaw, spread) { const side = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2), back = Math.ceil(i / 2); const ox = side * spread, oz = back * spread * 1.2; return { x: ox * Math.cos(yaw) + oz * Math.sin(yaw), z: -ox * Math.sin(yaw) + oz * Math.cos(yaw) }; }
   function layout(f, t) {
     for (const o of meshes.values()) o.count = 0;
     shipsNow.clear(); const sys = system();
@@ -75,13 +75,13 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
     for (const fl of FLEETS) {
       if (fl.system !== sys || engaged.has('fleet:' + fl.id)) continue; const p = fleetAt(fl, t); if (d3(p, f) > SHOW_R) continue;
       const n = Math.min(fl.ships.length, alive(fl.id)), l = [];
-      for (let i = 0; i < n; i++) { const o = formation(i, p.yaw, fl.race === 'vorr' ? 34 : 46); place(l, fl.ships[i], p.x + o.x, p.y + Math.sin(t * .7 + i) * 6, p.z + o.z, p.yaw, null); }
+      for (let i = 0; i < n; i++) { const o = fleetFormationOffset(i, p.yaw, p.pitch, fl.race === 'vorr' ? 34 : 46); place(l, fl.ships[i], p.x + o.x, p.y + o.y + Math.sin(t * .7 + i) * 6, p.z + o.z, p.yaw, null, p.pitch); }
       shipsNow.set('fleet:' + fl.id, l);
     }
     for (const cv of CONVOYS) {
       const p = convoyAt(cv, t); if (p.system !== sys || (raid && raid.cv === cv.id) || d3(p, f) > SHOW_R) continue;
-      const l = [], dock = p.docked ? 260 : 0; place(l, cv.freighter, p.x + dock, p.y + (p.docked ? 40 : 0), p.z, p.yaw, null);
-      if (!raided(cv.id)) cv.escorts.forEach((e, i) => { const o = formation(i + 1, p.yaw, 70); place(l, e, p.x + dock + o.x, p.y + 25, p.z + o.z, p.yaw, null); });
+      const l = [], dock = p.docked ? 260 : 0; place(l, cv.freighter, p.x + dock, p.y + (p.docked ? 40 : 0), p.z, p.yaw, null, p.pitch);
+      if (!raided(cv.id)) cv.escorts.forEach((e, i) => { const o = fleetFormationOffset(i + 1, p.yaw, p.pitch, 70); place(l, e, p.x + dock + o.x, p.y + 25 + o.y, p.z + o.z, p.yaw, null, p.pitch); });
       shipsNow.set('cv:' + cv.id, l);
     }
     for (const o of meshes.values()) { o.visible = o.count > 0; if (o.count) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; } }

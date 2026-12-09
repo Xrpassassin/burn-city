@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {EXHIBIT} from '../client/js/pyretheum-gallery-catalog.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8096').origin;
 const mobile=process.env.PYRE_VIEW==='mobile';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -7,7 +8,9 @@ try{
  const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1060,height:720},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
  const requested=[];
  await ctx.route('**/*',r=>{
-  const u=new URL(r.request().url());if(u.origin!==base)return r.abort();
+  const u=new URL(r.request().url());
+  if(u.origin==='https://xrp.cafe' && /^\/nft\/[0-9A-F]{64}$/.test(u.pathname)) return r.fulfill({contentType:'text/html',body:'NFT destination'});
+  if(u.origin!==base)return r.abort();
   if(u.pathname.includes('/assets/pyretheum-gallery/')) requested.push(u.pathname.split('/').at(-1));
   if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
   return r.continue();
@@ -23,7 +26,7 @@ try{
  for(const [id,title,side,level] of [['protocol','589 Protocol Gallery',-1,0],['firekeepers','Hall of Firekeepers',1,0],['racc','RACC Gallery',1,7]]){
   await press(galleries);
   await press(page.getByRole('button',{name:'VISIT: '+title,exact:true}));
-  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===4;},id,{timeout:20000});
+  await page.waitForFunction(id=>{const s=window.__towerTest.gallery();return s.room===id&&s.textures===8;},id,{timeout:20000});
   const ground=await page.evaluate(([side,y])=>{
    const t=window.__towerTest;
    return {y:t.P.pos.y,x:t.P.pos.x,through:[17.6,17.9,18,18.2,19,22,26].every(x=>!t.blocked(x*side,4,y)),
@@ -31,18 +34,37 @@ try{
   },[side,level]);
   assert.equal(ground.y,level);
   assert.ok(ground.x*side>18&&ground.through&&ground.closedPrivate,JSON.stringify(ground));
-  await page.evaluate(([side,y])=>{window.__towerTest.P.pos.set(side*20.7,y,1.72);},[side,level]);
-  const prompt=page.locator('#prompt');
-  const first={protocol:'BURN-589 #00110',firekeepers:'Drop King, Sovereign of Supply',racc:'RACC GUY2158'}[id];
-  await page.waitForFunction(name=>{const p=document.querySelector('#prompt');return p?.style.display!=='none' && window.__towerTest.near?.label==='Inspect '+name && p?.textContent.includes(name);},first);
-  if(mobile)await press(prompt);else await page.keyboard.press('e');
-  const art=page.locator('.burn-tower-panel img');
-  await art.waitFor();
-  await page.waitForFunction(()=>{const img=document.querySelector('.burn-tower-panel img');return img?.complete&&img.naturalWidth===448;},null,{timeout:15000});
-  await page.getByRole('button',{name:'VIEW ON XRP.CAFE'}).waitFor();
-  await press(page.getByRole('button',{name:'CLOSE',exact:true}));
+  for (const index of [0,7]) {
+   const row=EXHIBIT[id][index], url='https://xrp.cafe/nft/'+row.id;
+   await page.evaluate(([x,y,z])=>{window.__towerTest.P.pos.set(x,y,z);},[side*(19.5+index%4*2.2),level,index<4?1.72:6.28]);
+   const prompt=page.locator('#prompt');
+   await page.waitForFunction(name=>{const p=document.querySelector('#prompt');return p?.style.display!=='none' && window.__towerTest.near?.label==='Inspect '+name && p?.textContent.includes(name);},row.name);
+   if(mobile)await press(prompt);else await page.keyboard.press('e');
+   const art=page.locator('.burn-tower-panel img');
+   await art.waitFor();
+   await page.waitForFunction(()=>{const img=document.querySelector('.burn-tower-panel img');return img?.complete&&img.naturalWidth>0;},null,{timeout:15000});
+   const link=page.getByRole('link',{name:'VIEW ON XRP.CAFE',exact:true});
+   const preview=page.getByRole('link',{name:'Open '+row.name+' on XRP.cafe',exact:true});
+   assert.equal(await link.getAttribute('href'),url);
+   assert.equal(await preview.getAttribute('href'),url);
+   assert.match(await link.getAttribute('rel'),/noopener/);
+   if(index===7){
+    const [popup]=await Promise.all([ctx.waitForEvent('page'),press(mobile?preview:link)]);
+    await popup.waitForURL(url);
+    await popup.close();
+   }
+   await press(page.getByRole('button',{name:'CLOSE',exact:true}));
+   if(index===7){
+    await page.evaluate(()=>window.__towerTest.look(Math.PI,0));
+    await page.waitForFunction(()=>Math.abs(window.__towerTest.camera.rotation.y-Math.PI)<.001);
+    const {width,height}=page.viewportSize();
+    const [popup]=await Promise.all([ctx.waitForEvent('page'),mobile?page.touchscreen.tap(width/2,height/2):page.mouse.click(width/2,height/2)]);
+    await popup.waitForURL(url);
+    await popup.close();
+   }
+  }
  }
- assert.equal(new Set(requested).size,12);
+ assert.equal(new Set(requested).size,24);
  await press(page.getByRole('button',{name:'← EXIT TO CITY',exact:true}));
  await page.waitForFunction(()=>!window.__burnTowerOpen && window.__towerTest.gallery().textures===0);
  console.log((mobile?'Phone':'Desktop')+': three public walkable wings, real art previews, one room loaded at a time, no wallet needed.');

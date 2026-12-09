@@ -139,6 +139,7 @@ export function installPilot(hud) {
       waypoint.replaceChildren(...entries.map(({ id, label }) => new Option(label, id)));
     },
     get waypoint() { return waypoint.value; },
+    select(id) { if ([...waypoint.options].some(o => o.value === id)) { waypoint.value = id; return true; } return false; },
     reset() { throttle.value = '55'; waypoint.selectedIndex = 0; dock.hidden = true; setAuto(false); },
     update(message, canDock) {
       if (cue.textContent !== message) cue.textContent = message;

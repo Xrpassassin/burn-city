@@ -16,6 +16,7 @@ import { planetApproachPoint, PLANET } from './memes-planet-core.mjs';
 import { advanceFreeFlight, flightCourse, flightDirection, flightState, reachedDestination } from '../space/free-flight.mjs';
 import { installPilot } from './city-space-pilot.mjs';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
+import { planetSkyPolicy, planetLaunchRoute } from './planet-sky-policy.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearestPrompt, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
@@ -27,6 +28,7 @@ import { STATION_BODY, DOCK as STATION_DOCK, dockPoint as stationDockPoint } fro
 import { consumeOrbitReturn, orbitStorage } from '../space/orbit-return.mjs';
 const Q = new URLSearchParams(location.search);
 const planetEnabled = Q.get('memes') !== '0';
+const PLANET_SKY = planetSkyPolicy(location.search);   // planets only from space; ?planetsky=1 = old City-sky globe (planet-sky-policy.mjs)
 // Open space above the atmosphere (client/js/space-roam.mjs, loaded only once a pilot boards CB1). ?roam=0 keeps the old City-sky ceiling.
 const roamEnabled = Q.get('roam') !== '0';
 const frontierEnabled = Q.get('spacegame') !== '0';
@@ -343,11 +345,12 @@ function init() {
 
   // The city keeps only a low-poly, untextured distant globe. The destination has its own document and renderer.
   const planetPos = V(PLANET.x, PLANET.y, PLANET.z);
-  const destinations = planetEnabled ? [PLANET_DESTINATION] : [];
+  const destinations = PLANET_SKY.citySky ? [PLANET_DESTINATION] : [];
   const cityWaypoints = [...destinations, { id: 'iss', label: 'ISS' }, { id: 'city', label: 'BURN City' }];
   pilot.setWaypoints(cityWaypoints);
-  if (planetEnabled) {
+  if (PLANET_SKY.citySky) {
     const globe = buildMemesGlobe(PLANET.radius, true);
+    globe.name = 'memes_planet_city_globe'; globe.userData.planet = true;
     globe.position.copy(planetPos);
     globe.quaternion.setFromUnitVectors(UP, V(.53, -.12, .84).normalize());
     S.add(globe);
@@ -368,14 +371,17 @@ function init() {
   let resumeSector = null;
   SP.launch = function launch(opts = {}) {
     const departure = !opts.departCity&&opts.destination==='free-flight'&&bodies.find(b=>b.city===window.__planetCity) || opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
-    const planetFlight = opts.destination === PLANET_DESTINATION.id;
-    const manual = opts.destination === 'free-flight';
+    const route = planetLaunchRoute(PLANET_SKY, opts.destination);
+    if (route === 'refuse') return false;
+    const viaSpace = route === 'space';   // City → Meme Planet: climb CB1 into open space; the planet is the first space waypoint
+    const planetFlight = route === 'direct';
+    const manual = opts.destination === 'free-flight' || viaSpace;
     const orbital = manual && resumeSector;
     if (fs || !SP.ready || blocked() || window.__universeRailActive?.() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
     fs = { stage: orbital ? 'orbit-resume' : manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
-      resumeSector: orbital, camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure };
+      resumeSector: orbital, camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure || viaSpace, aim: viaSpace ? 'memes-planet' : null };
     if (orbital) resumeSector = null;
     if (departure) window.__universePreview?.close();
     const info = document.getElementById('info');
@@ -549,7 +555,7 @@ function init() {
         fs.resumeSector = null;
       }
       fs.stage = 'space'; fs.entering = false; fs.autoClimb = false; fs.t = 0;
-      pilot.setWaypoints(spaceWaypoints()); pilot.show(true);
+      pilot.setWaypoints(spaceWaypoints()); if (fs.aim) { pilot.select(fs.aim); fs.aim = null; } pilot.show(true);
       const w = toWorld(fs.space); ship.position.set(w.x, w.y, w.z);
       const d = spaceDirection(fs.space.yaw, fs.space.pitch); dirS.set(d.x, d.y, d.z);
       camPos.copy(ship.position).addScaledVector(dirS, -60).addScaledVector(UP, 16); C.position.copy(camPos);

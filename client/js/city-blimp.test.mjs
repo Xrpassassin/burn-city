@@ -20,7 +20,7 @@ for (const { file } of BLIMP_POSTERS) {
   assert.ok(data.length < 120_000);
 }
 const lines = [];
-const ctx = { fillRect() {}, strokeText() {}, fillText(value) { lines.push(value); } };
+const ctx = { save() {}, restore() {}, createLinearGradient() { return { addColorStop() {} }; }, fillRect() {}, strokeText() {}, fillText(value) { lines.push(value); } };
 globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
 globalThis.Image = class {};
 globalThis.fetch = () => Promise.reject(Error('offline fixture'));
@@ -38,15 +38,21 @@ for (const panel of blimp.panels) {
   assert.equal(panel.material.map.colorSpace, SRGBColorSpace);
   assert.equal(panel.material.map.anisotropy, 4);
 }
-assert.deepEqual(lines.splice(0), ['BURN CITY', 'STREET LEVEL']);
+assert.deepEqual(lines.splice(0), ['BURN CITY', 'STREET LEVEL', 'ADVERTISE IN INFINICITY']);
 blimp.update(12);
-assert.deepEqual(lines.splice(0), ['BURN CITY', 'XRPL CITY']);
+assert.deepEqual(lines.splice(0), ['BURN CITY', 'XRPL CITY', 'ADVERTISE IN INFINICITY']);
 blimp.update(19);
 assert.equal(lines.length, 0, 'no redraw while the same image is active');
 blimp.update(24);
-assert.deepEqual(lines.splice(0), ['BURN CITY', 'ORBITAL FRONTIER']);
+assert.deepEqual(lines.splice(0), ['BURN CITY', 'ORBITAL FRONTIER', 'ADVERTISE IN INFINICITY']);
 blimp.setSponsor({ ticker: 'FUSE' });
-assert.deepEqual(lines.splice(0), ['SPONSORED', '$FUSE', 'XRPBURN.COM']);
+assert.deepEqual(lines.splice(0), ['SPONSORED', '$FUSE', 'XRPBURN.COM', 'ADVERTISE IN INFINICITY']);
 blimp.setSponsor(null);
-assert.deepEqual(lines.splice(0), ['BURN CITY', 'ORBITAL FRONTIER']);
+assert.deepEqual(lines.splice(0), ['BURN CITY', 'ORBITAL FRONTIER', 'ADVERTISE IN INFINICITY']);
+const offworld=createCityBlimp({scene,renderer:{capabilities:{getMaxAnisotropy:()=>4}},offXrpl:true});
+assert.equal(await offworld.model,false);
+assert.deepEqual(lines.splice(0),['INFINICITY  /  AD SPACE','YOUR PROJECT HERE','ADVERTISE IN INFINICITY']);
+offworld.setSponsor({ticker:'BURN'});
+offworld.update(12);
+assert.equal(lines.length,0,'offworld slots ignore XRPL sponsors and rotate no XRPL posters');
 console.log('City blimp: 3 local posters, crisp downward panels, sponsor overlay, and offline hull passed');

@@ -61,6 +61,7 @@ import {PlayerState,NetClient} from './net.js';
 import {initAmmLock} from './amm-lock.js';
 import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpacity,towerSpiralLane,towerJunctionGradient,towerJunctionOpacity} from './amm-gold-vein-profile.mjs';
 import {createCityBlimp} from './city-blimp.mjs';
+import {ADVERTISING_URL, PLACEMENT, paintPlacement, useSkyline} from './infinicity-ads.mjs';
 import {installCityNature} from './city-nature-render.mjs';
 import {installCityBirds} from './city-birds-render.mjs';   // verified LP-lock halos + per-token black-hole singularities (/api/amm-lock, +3 draws)
 import {placePromoted,HOME as PROMO_HOME,quarterA0} from './memes-promote-core.mjs';   // promoted meme districts: placement beside the Meme Circle quarter
@@ -159,7 +160,7 @@ const planet=planetary?.graph?planetary.profile:null;
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
-if(planet){window.__planetCity=planet.id;window.__cityScene=planet.id;document.documentElement.dataset.planetCity=planet.id;document.documentElement.dataset.cityScene=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}else{window.__cityScene='xrpl';document.documentElement.dataset.cityScene='xrpl';}const $=id=>document.getElementById(id);
+if(planet){window.__planetCity=planet.id;window.__cityScene=planet.id;document.documentElement.dataset.planetCity=planet.id;document.documentElement.dataset.cityScene=planet.id;const loaderDistrict=document.querySelector('#loader .lcity');if(loaderDistrict)loaderDistrict.textContent=planet.label;const loaderSource=document.querySelector('#loader .lsrc');if(loaderSource)loaderSource.textContent='Read-only view of '+planet.label+' market data';document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}else{window.__cityScene='xrpl';document.documentElement.dataset.cityScene='xrpl';}const $=id=>document.getElementById(id);
 // promoted meme districts (server/memes-promote.js, `n.promoted`): ordinary city districts placed beside the Meme Circle quarter.
 // They always sit at the END of E.nodes, so every index-based table built for the existing districts is unchanged. ?promote=0 drops them.
 const PROMO_ON=Q.get('promote')!=='0';{const isP=n=>!!n.promoted,drop=new Set(E.nodes.filter(isP).map(n=>n.name));
@@ -1230,14 +1231,19 @@ const drones=(()=>{const D=[];CORE.concat('XRP').filter(c=>N[c]).forEach(c=>{for
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(D.length*3),3));const m=glowMat(0xaaffff,1.4);const p=new THREE.Points(g,m);p.frustumCulled=false;S.add(p);
  let dph=0,dlt=0;const dc0=m.color.clone();
  return t=>{const th=window.__aegisThreat||0;dph+=Math.min(.1,t-dlt)*(1+th*.6);dlt=t;const a=g.attributes.position;D.forEach((d,i)=>a.setXYZ(i,d.n.pos.x+Math.cos(dph*d.sp+d.ph)*d.r,d.y+Math.sin(t*2+i)*.6,d.n.pos.z+Math.sin(dph*d.sp+d.ph)*d.r));a.needsUpdate=true;m.opacity=.6+.4*Math.sin(t*8);if(th>=2&&!window.__reducedMotion)m.color.setHex(Math.floor(t*3)%2?0xff4040:0x4a7aff);else m.color.copy(dc0)}})();
-const blimp=createCityBlimp({scene:S,renderer:R,skyLight:()=>U.day.value});
+const blimp=createCityBlimp({scene:S,renderer:R,skyLight:()=>U.day.value,offXrpl:!!planet});
 const freighter=blimp.update;
 
 // ---------- sponsored ads (xrpburn.com paid placements, via ads.js built server-side). Only real active ads; labelled "Sponsored". ----------
 const ADS=((!planet&&window.ADS&&window.ADS.active)||[]).filter(a=>a&&a.ticker).slice(0,8);
-if(ADS.length){const bills=pick.filter(m=>m.userData.kind==='billboard');bills.forEach(m=>m.userData.orig=m.material.map);
+{const bills=pick.filter(m=>m.userData.kind==='billboard');bills.forEach(m=>m.userData.orig=m.material.map);
  const logos={};const loadLogo=a=>{if(!a.logo_url||logos[a.ticker]!==undefined)return;logos[a.ticker]=null;const im=new Image();im.crossOrigin='anonymous';im.decoding='async';im.onload=()=>{logos[a.ticker]=im;if(ADS[ai]===a)drawAd(a)};im.onerror=()=>{logos[a.ticker]=false};im.src=a.logo_url};
  const adC=document.createElement('canvas');adC.width=512;adC.height=256;const adX=adC.getContext('2d');const adTex=new THREE.CanvasTexture(adC);
+ const house=document.createElement('canvas');house.width=512;house.height=256;
+ const houseMap=new THREE.CanvasTexture(house);houseMap.colorSpace=THREE.SRGBColorSpace;
+ const houseCtx=house.getContext('2d');
+ const redrawHouse=skyline=>{paintPlacement(houseCtx,512,256,{skyline});houseMap.needsUpdate=true;};
+ redrawHouse();useSkyline(redrawHouse);
  const esc=t=>String(t||'').slice(0,40);
  function badge(x,a,cx,cy,r,col){const im=logos[a.ticker];x.save();x.beginPath();x.arc(cx,cy,r,0,7);x.closePath();if(im){x.clip();try{x.drawImage(im,cx-r,cy-r,r*2,r*2)}catch{}}else{x.fillStyle=col;x.fill();x.fillStyle='#120600';x.font=`bold ${r*.8}px monospace`;x.textAlign='center';x.textBaseline='middle';x.fillText(esc(a.ticker).slice(0,3).toUpperCase(),cx,cy+2)}x.restore()}
  function drawAd(a){const col=a.color||'#ff8a2a',x=adX;x.clearRect(0,0,512,256);x.fillStyle='rgba(16,8,2,.7)';x.fillRect(0,0,512,256);x.strokeStyle=col;x.lineWidth=6;x.strokeRect(6,6,500,244);
@@ -1245,11 +1251,11 @@ if(ADS.length){const bills=pick.filter(m=>m.userData.kind==='billboard');bills.f
   x.fillStyle='#fff';x.shadowColor=col;x.shadowBlur=14;x.font='bold 58px monospace';x.fillText('$'+esc(a.ticker).slice(0,9),22,108);x.shadowBlur=0;x.font='26px monospace';x.fillStyle='#ffe2c4';x.fillText(esc(a.name).slice(0,20),22,150);
   x.fillStyle='#cfd8ef';x.font='20px monospace';x.fillText(esc(a.tagline).slice(0,30),22,186);x.fillStyle=col;x.font='bold 22px monospace';x.fillText('TRADE ON XRPBURN.COM ▸',22,228);adTex.needsUpdate=true;
   blimp.setSponsor(a,logos[a.ticker]);}
- let ai=0,showAd=false;ADS.forEach(loadLogo);drawAd(ADS[0]);
- for(const panel of blimp.panels){panel.userData={kind:'ad',get ad(){return ADS[ai]}};pick.push(panel)}
+ let ai=0,showAd=false;ADS.forEach(loadLogo);if(ADS.length)drawAd(ADS[0]);
+ for(const panel of blimp.panels){panel.userData=ADS.length?{kind:'ad',get ad(){return ADS[ai]}}:PLACEMENT;pick.push(panel)}
  // billboards alternate: 10s token stats, 6s sponsored; blimp always shows the current ad
- let next=0;anim.push(t=>{if(t<next)return;showAd=!showAd;next=t+(showAd?6:10);if(showAd){ai=(ai+1)%ADS.length;drawAd(ADS[ai])}
-  bills.forEach(m=>{m.material.map=showAd?adTex:m.userData.orig;m.userData.ad=showAd?ADS[ai]:null})});}
+ let next=0;anim.push(t=>{if(t<next)return;showAd=!showAd;next=t+(showAd?6:10);if(showAd&&ADS.length){ai=(ai+1)%ADS.length;drawAd(ADS[ai])}
+  bills.forEach(m=>{m.material.map=showAd?(ADS.length?adTex:houseMap):m.userData.orig;m.userData.ad=showAd?ADS[ai]:null;m.userData.adSlot=showAd&&!ADS.length})});}
 
 await stage(0.78,'Weather from market mood');
 // ---------- weather driven by market mood ----------
@@ -1394,7 +1400,7 @@ function descPool(p){if(planet)return `<button class="x" aria-label="Close">✕<
  <tr><td>Traffic basis</td><td>${b&&b.volEst?'est. 2% of TVL':'min 24h vol of pair'} ≈ ${fmt(b&&b.vol)} XRP</td></tr></table>
  <div class="actLeg"><span>Quiet</span><i></i><span>Very active</span></div><div style="margin-top:4px">Top LP:<br>${p.top_lp.map(t=>`${t.acct.slice(0,10)}… ${t.pct}% ${lpTag(t)}`).join('<br>')}</div><div class="dim" style="margin-top:4px;word-break:break-all">AMM ${p.amm}</div>`}
 function descLot(L){return `<button class="x" aria-label="Close">✕</button><h2 style="color:#ffb000">🚧 ${escH(L.ticker)} <small style="opacity:.6">unbonded · Launchpad</small></h2><table><tr><td>Bonding progress</td><td>${L.bond_pct!=null?L.bond_pct.toFixed(1)+'%':'<span class="dim">n/a</span>'}</td></tr><tr><td>Market cap</td><td>${L.mcap!=null?fmt(L.mcap)+' XRP <i class="est" title="bonding-curve price reported by xrpl.fun">est.</i>':'<span class="dim">n/a</span>'}</td></tr><tr><td>Curve liquidity</td><td>${L.liquidity!=null?fmt(L.liquidity)+' XRP <i class="est">est.</i>':'<span class="dim">n/a</span>'}</td></tr><tr><td>Paired with</td><td>${L.base_pair||'—'}</td></tr></table><div class="dim" style="margin-top:4px">No AMM pool yet. When it bonds it rises into a real tower. Data: xrpl.fun, refreshed nightly.</div><div class="cardBtns"><a class="trade" href="${L.url}" target="_blank" rel="noopener">View on xrpl.fun</a>${L.issuer?`<a href="https://livenet.xrpl.org/accounts/${L.issuer}" target="_blank" rel="noopener">Issuer ↗</a>`:''}</div>`}
-function descAd(a){const e=t=>String(t||'').replace(/[<&"]/g,'');return `<button class="x" aria-label="Close">✕</button><div class="spons">Sponsored · ${e(a.tier||'xrpburn.com')}</div><h2 style="color:${a.color||'#ff8a2a'}">$${e(a.ticker)} <small style="opacity:.7">${e(a.name)}</small></h2>${a.tagline?`<div>${e(a.tagline)}</div>`:''}<div class="dim" style="margin-top:4px">Paid placement on xrpburn.com, not an endorsement. DYOR.</div><div class="cardBtns"><a class="trade" href="${encodeURI(a.url||'https://xrpburn.com/')}" target="_blank" rel="noopener sponsored">Open on xrpburn.com</a>${a.issuer?`<a href="https://livenet.xrpl.org/accounts/${e(a.issuer)}" target="_blank" rel="noopener">Issuer ↗</a>`:''}</div>`}
+function descAd(a){const e=t=>String(t||'').replace(/[<&"]/g,'');return `<button class="x" aria-label="Close">✕</button><div class="spons">Sponsored · ${e(a.tier||'xrpburn.com')}</div><h2 style="color:${a.color||'#ff8a2a'}">$${e(a.ticker)} <small style="opacity:.7">${e(a.name)}</small></h2>${a.tagline?`<div>${e(a.tagline)}</div>`:''}<div class="dim" style="margin-top:4px">Paid placement on xrpburn.com, not an endorsement. DYOR.</div><div class="cardBtns"><a href="./advertise.html" target="_blank" rel="noopener">Advertise in Infinicity</a><a class="trade" href="${encodeURI(a.url||'https://xrpburn.com/')}" target="_blank" rel="noopener sponsored">Open on xrpburn.com</a>${a.issuer?`<a href="https://livenet.xrpl.org/accounts/${e(a.issuer)}" target="_blank" rel="noopener">Issuer ↗</a>`:''}</div>`}
 // my own holder building glows (visible only to me): fetch MY trust lines, compute band locally, match a published band. Nothing is sent anywhere.
 (async()=>{if(planet)return;const acct=localStorage.bcAcct;if(!acct||!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(acct))return;let lines=[];
  try{const r=await (await fetch('https://xrplcluster.com/',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({method:'account_lines',params:[{account:acct,limit:400}]})})).json();lines=r.result?.lines||[]}catch(e){return}
@@ -1440,6 +1446,10 @@ const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:
   window.__roadAudit={solid,props};if(solid||props)console.warn('[roads] objects on roads:',solid,props)}}
 
 function showInfo(u){window.__infoU=u;
+ if(u.kind==='ad-slot'||u.adSlot){const info=$('info');info.classList.remove('v2');
+  info.innerHTML=`<button class="x" aria-label="Close">✕</button><div class="spons">INFINICITY · AD SPACE</div><h2>Your project here</h2><p>Put your project on the city screens, blimp, or aerial banners.</p><div class="cardBtns"><a class="trade" href="${ADVERTISING_URL}">Explore advertising placements</a></div>`;
+  info.querySelector('.x').onclick=()=>info.style.display='none';info.style.display='block';info.scrollTop=0;return;}
+
 if(u.kind==='experience'){
  const panel=$('info'); panel.classList.remove('v2'); panel.replaceChildren();
  const close=document.createElement('button'); close.className='x'; close.type='button'; close.textContent='×'; close.setAttribute('aria-label','Close travel details');
@@ -1807,7 +1817,7 @@ $('tour').onclick=()=>{if(tlOn()||window.__estatesIslandLive?.active)return;tour
 const ray=new THREE.Raycaster(),mv2=new THREE.Vector2();
 const hit=e=>{if(window.__estatesIslandLive?.active)return null;mv2.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv2,C);return ray.intersectObjects(pick.filter(o=>o.parent.visible!==false),false)[0]};
 R.domElement.addEventListener('pointermove',e=>{if((mode!=='orbit'&&mode!=='explore'&&mode!=='fly')||e.pointerType==='touch'||RLOOK||document.pointerLockElement)return;const h=hit(e),tip=$('tip');if(h){const u=h.object.userData;tip.style.display='block';tip.style.left=e.clientX+14+'px';tip.style.top=e.clientY+14+'px';
- tip.textContent=u.kind==='ammlock'?(window.__ammLock?window.__ammLock.tip(u):'Black hole'):u.kind==='aegis'?(u.cam?`AEGIS City Watch · ${u.cam.name} · tap for the live feed`:u.label||'AEGIS City Watch'):u.kind==='tackle'?'Tackle & Bait · tap to open':u.kind==='estate'?'Burn City Estates · Coming soon':u.kind==='arena'?`Arena gate · ${u.label} · tap to play (free)`:u.kind==='experience'?`${u.label} · tap to travel`:(u.kind==='ad'||u.ad)?`Sponsored · $${u.ad.ticker}`:u.lot?`Launchpad · ${u.lot.ticker} · ${u.lot.bond_pct!=null?u.lot.bond_pct.toFixed(0)+'% bonded':'bonding'}`:u.node?`${u.kind==='billboard'?'Billboard · ':''}${u.node.name} · ${fmt(u.node.tvl)} XRP TVL`:`${u.kind==='terminal'?'Terminal · ':''}${u.pool.a}⇄${u.pool.b} · ${fmt(u.pool.tvl_xrp)} XRP · ${window.__ammLock?window.__ammLock.lpText(u.pool):u.pool.locked_pct+'% locked'}${u.pool.insider_pct>=50?' ⚑':''}`}else tip.style.display='none'});
+ tip.textContent=(u.kind==='ad-slot'||u.adSlot)?'Advertise in Infinicity · tap for details':u.kind==='ammlock'?(window.__ammLock?window.__ammLock.tip(u):'Black hole'):u.kind==='aegis'?(u.cam?`AEGIS City Watch · ${u.cam.name} · tap for the live feed`:u.label||'AEGIS City Watch'):u.kind==='tackle'?'Tackle & Bait · tap to open':u.kind==='estate'?'Burn City Estates · Coming soon':u.kind==='arena'?`Arena gate · ${u.label} · tap to play (free)`:u.kind==='experience'?`${u.label} · tap to travel`:(u.kind==='ad'||u.ad)?`Sponsored · $${u.ad.ticker}`:u.lot?`Launchpad · ${u.lot.ticker} · ${u.lot.bond_pct!=null?u.lot.bond_pct.toFixed(0)+'% bonded':'bonding'}`:u.node?`${u.kind==='billboard'?'Billboard · ':''}${u.node.name} · ${fmt(u.node.tvl)} XRP TVL`:`${u.kind==='terminal'?'Terminal · ':''}${u.pool.a}⇄${u.pool.b} · ${fmt(u.pool.tvl_xrp)} XRP · ${window.__ammLock?window.__ammLock.lpText(u.pool):u.pool.locked_pct+'% locked'}${u.pool.insider_pct>=50?' ⚑':''}`}else tip.style.display='none'});
 let downXY=null;R.domElement.addEventListener('pointerdown',e=>downXY=[e.clientX,e.clientY]);
 R.domElement.addEventListener('pointerup',e=>{if(e.button===2||window.__burnTowerOpen)return;if((mode!=='orbit'&&!(e.pointerType==='touch'&&(mode==='explore'||mode==='fly'))&&!((mode==='explore'||mode==='fly')&&e.pointerType==='mouse'&&!MOBILE))||!downXY||Math.hypot(e.clientX-downXY[0],e.clientY-downXY[1])>6)return;for(const f of window.__tapHooks||[])if(f(e))return;   // optional modules claim a tap first (Wallet City wallets/routes)
  if(window.__npcChatPick&&window.__npcChatPick(e))return;{const si=pickShip(e.clientX,e.clientY,e.pointerType==='touch');if(si>=0){showTrade(si);return}}const h=hit(e);tapRing(e,!!h);if(h&&h.object.userData.kind==='arena'){try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='arena/?mode='+h.object.userData.arena;return}if(h)showInfo(h.object.userData);else{$('info').style.display='none';if(e.pointerType==='touch'&&mode==='explore'&&(window.__missT=(window.__missT||0)+1)<=3)tipToast('Tap a tower, ship, sign or shop to inspect it')}});

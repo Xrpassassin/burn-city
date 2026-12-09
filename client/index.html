@@ -12,8 +12,17 @@
 <link rel="preload" href="fonts/barlow/Barlow-600.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="fonts/barlow/BarlowCondensed-800.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="style.css">
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
 <script src="data.js" defer></script><script src="burned.js" defer></script><script src="launchpad.js" defer></script><script src="ads.js" defer></script></head><body>
-<div id="loader"><div class="lt">◢ BURN CITY ◣</div><div class="bar"><i id="lbar"></i></div><div id="ltxt">Loading 3D engine…</div><div class="dim lsrc">Read-only view of XRPL ledger data</div></div>
-<script>window.__load=(p,t)=>{const b=document.getElementById('lbar'),x=document.getElementById('ltxt');if(b)b.style.width=Math.round(p*100)+'%';if(x&&t)x.textContent=t};window.__load(.04,'Loading 3D engine…');
+<div id="loader" aria-label="Infinicity loading screen">
+  <svg class="lmark" viewBox="0 0 84 40" width="84" height="40" aria-hidden="true">
+    <path d="M42 20C34 9 28 5 20 5a15 15 0 0 0 0 30c8 0 14-4 22-15S56 5 64 5a15 15 0 0 1 0 30c-8 0-14-4-22-15Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  </svg>
+  <div class="lt">Infinicity</div>
+  <div class="lcity">BURN City <span aria-hidden="true">·</span> XRPL</div>
+  <div class="bar" aria-hidden="true"><i id="lbar"></i></div>
+  <div id="ltxt" role="status">Loading 3D engine…</div>
+  <div class="lsrc">Read-only view of XRPL ledger data</div>
+</div>
+<script>{const id=new URLSearchParams(location.search).get('city'),names={solana:'Sol City',sui:'Sui City'};if(Object.hasOwn(names,id)){document.querySelector('#loader .lcity').textContent=names[id];document.querySelector('#loader .lsrc').textContent='Read-only view of market data'}}window.__load=(p,t)=>{const b=document.getElementById('lbar'),x=document.getElementById('ltxt');if(b)b.style.width=Math.round(p*100)+'%';if(x&&t)x.textContent=t};window.__load(.04,'Loading 3D engine…');
 addEventListener('error',e=>{const x=document.getElementById('ltxt');if(x&&!window.__ready)x.textContent='Could not load (check connection) — retrying may help'});</script>
 <div id="hud"><div class="hdr" id="hudToggle"><span class="brand"><i class="flame"></i>BURN CITY</span><span id="fps"></span><b class="chev" aria-hidden="true"></b></div><div id="hudBody">
  <div id="tot"></div>

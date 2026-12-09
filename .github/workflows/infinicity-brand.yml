@@ -1,0 +1,33 @@
+name: Infinicity loading and ad placement
+on:
+  pull_request:
+    paths:
+      - 'client/index.html'
+      - 'client/style.css'
+      - 'client/js/app.js'
+      - 'client/js/airport.js'
+      - 'client/js/city-blimp*'
+      - 'client/js/infinicity-ads.mjs'
+      - 'client/advertise.html'
+      - 'client/assets/infinicity/**'
+      - 'scripts/infinicity-brand-browser.mjs'
+      - '.github/workflows/infinicity-brand.yml'
+permissions:
+  contents: read
+jobs:
+  placement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test client/js/city-blimp.test.mjs client/js/airport-banner-route.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8095 --bind 127.0.0.1 --directory client >/tmp/infinicity-http.log 2>&1 &
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8095/ >/dev/null && break; sleep 1; done
+          node scripts/infinicity-brand-browser.mjs

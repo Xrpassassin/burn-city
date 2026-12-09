@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { paintPlacement, useSkyline } from './infinicity-ads.mjs';
 
 const assets = new URL('../assets/blimp/', import.meta.url);
 export const BLIMP_POSTERS = Object.freeze([
@@ -41,6 +42,7 @@ function drawPanel(ctx, card, image, ad, logo) {
     ctx.fillStyle = '#ffae59';
     ctx.font = 'bold 26px system-ui, sans-serif';
     ctx.fillText('XRPBURN.COM', 45, 219);
+    ctx.fillStyle = '#e9ffff'; ctx.fillText('ADVERTISE IN INFINICITY', 605, 219, 370);
   } else {
     ctx.fillStyle = '#fff1d9';
     ctx.font = '900 148px system-ui, sans-serif';
@@ -49,15 +51,18 @@ function drawPanel(ctx, card, image, ad, logo) {
     ctx.strokeText('BURN CITY', 42, 151, 945);
     ctx.fillText('BURN CITY', 42, 151, 945);
     ctx.fillStyle = '#ffae59';
-    ctx.font = 'bold 42px system-ui, sans-serif';
+    ctx.font = 'bold 36px system-ui, sans-serif';
     ctx.strokeText(card.title, 45, 216, 945);
-    ctx.fillText(card.title, 45, 216, 945);
+    ctx.fillText(card.title, 45, 216, 460);
+    ctx.fillStyle = '#fff1d9'; ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.strokeText('ADVERTISE IN INFINICITY', 510, 216, 476);
+    ctx.fillText('ADVERTISE IN INFINICITY', 510, 216, 476);
   }
 }
 
-export function createCityBlimp({ scene, renderer, skyLight = () => 1 }) {
+export function createCityBlimp({ scene, renderer, skyLight = () => 1, offXrpl = false }) {
   const group = new THREE.Group();
-  group.name = 'BURN City advertising blimp';
+  group.name = 'Infinicity advertising blimp';
   scene.add(group);
 
   // Immediate lightweight fallback if the local GLB is loading or unavailable.
@@ -133,12 +138,14 @@ export function createCityBlimp({ scene, renderer, skyLight = () => 1 }) {
   }
 
   let index = 0, sponsor = null, sponsorLogo = null;
-  const images = [];
+  const images = []; let skyline;
   const redraw = () => {
-    drawPanel(ctx, BLIMP_POSTERS[index], images[index], sponsor, sponsorLogo);
+    if (offXrpl) paintPlacement(ctx, W, H, { skyline });
+    else drawPanel(ctx, BLIMP_POSTERS[index], images[index], sponsor, sponsorLogo);
     map.needsUpdate = true;
   };
-  for (const [i, card] of BLIMP_POSTERS.entries()) {
+  if (offXrpl) useSkyline(im => { skyline = im; redraw(); });
+  else for (const [i, card] of BLIMP_POSTERS.entries()) {
     const image = new Image();
     image.decoding = 'async';
     image.onload = () => { images[i] = image; if (i === index) redraw(); };
@@ -151,10 +158,11 @@ export function createCityBlimp({ scene, renderer, skyLight = () => 1 }) {
     group.position.set(Math.cos(a) * 120, 170 + Math.sin(t * .3) * 4, Math.sin(a) * 120);
     group.rotation.y = -a - Math.PI / 2;
     const i = Math.floor(Math.max(0, t) / 12) % BLIMP_POSTERS.length;
-    if (i !== index) { index = i; redraw(); }
+    if (!offXrpl && i !== index) { index = i; redraw(); }
     marker.color.setHex(skyLight() < .45 ? 0xffae59 : 0xb77c42);
   }
   function setSponsor(ad, logo) {
+    if (offXrpl) return;
     sponsor = ad;
     sponsorLogo = logo || null;
     redraw();

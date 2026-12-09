@@ -9,6 +9,10 @@ import { guestId } from './gof-net.mjs';
 import { loadShipModels, HULL_MODEL, SHIP_MODELS_ON, shipQuat } from './space-ship-models.mjs';
 
 const SEND_MS = 200, IDLE_CLOSE_MS = 20000, MAX_SHIPS = 15, MAX_WALKERS = 8, LABELS = 6;
+// other pilots' squadron wingmen (presence `wg`, relayed by server/space-mmo.js at 2.5 Hz): drawn with their class hull
+// (talon / raptor / warden / mender, the same InstancedMeshes as peer hulls), nearest MAX_PEER_WINGS. ?wingshare=0 = off.
+const MAX_PEER_WINGS = 24, WING_HULL = ['talon', 'raptor', 'warden', 'mender'];
+const WING_SHARE = (() => { try { return new URLSearchParams(location.search).get('wingshare') !== '0'; } catch { return true; } })();
 function wsUrl() {
   const host = location.hostname, http = /fly\.dev$|localhost$|^127\.0\.0\.1$/.test(host) ? location.origin : 'https://burn-city-game.fly.dev';
   const u = new URL(http); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = '/'; u.search = '';
@@ -18,7 +22,7 @@ function wsUrl() {
 }
 const myName = () => { try { return (localStorage.getItem('bc_name') || 'Pilot').slice(0, 16); } catch { return 'Pilot'; } };
 
-export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1 = () => null, test = false }) {
+export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1 = () => null, getGun = () => null, test = false }) {
   const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
   let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
   const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
@@ -40,11 +44,17 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   function onSnap(m) {
     if (m.zone !== zone) return;
     snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
+    if(Array.isArray(m.patrol)&&(Array.isArray(m.dl)||Array.isArray(m.wh))&&patrolEvents.length<60)patrolEvents.push({e:'dealt',epoch:m.patrolEpoch,dl:m.dl||[],wh:m.wh||[]});   // hit confirmations
     if(Array.isArray(m.patrol))patrol={epoch:m.patrolEpoch,foes:m.patrol.slice(0,12),hg:Array.isArray(m.hg)?m.hg.filter(Number.isSafeInteger).slice(0,8):[],tracers:Array.isArray(m.tracers)?m.tracers.slice(0,24).filter(o=>Array.isArray(o)&&o[6]!==myId):[],at:now};
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
       Object.assign(q, { n: p.n || 'Pilot', tag: p.tag || '', ship: p.ship, lv: p.lv | 0, a: p.a | 0, tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }, seen: now });
+      if (m.wt && WING_SHARE) {   // wing frames: every other snapshot; no `wg` on one = that pilot has no wingmen out
+        const list = Array.isArray(p.wg) ? p.wg.slice(0, 6).filter(w => Array.isArray(w) && w.length >= 6 && w.slice(0, 6).every(Number.isFinite)) : [];
+        q.wg = list.map((w, i) => { const o = q.wg?.[i], t = { x: w[0], y: w[1], z: w[2], yaw: w[3], pitch: w[4] };
+          return { c: Math.max(0, Math.min(3, w[5] | 0)), tgt: t, cur: o && Math.hypot(o.cur.x - t.x, o.cur.y - t.y, o.cur.z - t.z) < 1500 ? o.cur : { ...t } }; });
+      }
     }
     for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
   }
@@ -95,8 +105,9 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
       }
       m = realModels?.get(key); if (!m) return null;
     }
-    o = new THREE.InstancedMesh(m.geometry, m.material, MAX_SHIPS); o.name = 'space_mmo_' + key; o.frustumCulled = false; o.layers.set(layer);
-    o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHIPS * 3).fill(1), 3);
+    const cap = MAX_SHIPS + MAX_PEER_WINGS;   // peer hulls + peers' wingmen of this hull
+    o = new THREE.InstancedMesh(m.geometry, m.material, cap); o.name = 'space_mmo_' + key; o.frustumCulled = false; o.layers.set(layer);
+    o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
     o.count = 0; o.ready = false; o.userData.hull = key; real.set(key, o); root.add(o);
     (async () => { const R = c.R; o.count = 1; try { if (R?.compileAsync) await R.compileAsync(o, C, c.S); } catch {} o.count = 0; o.ready = true; })();
     return null;
@@ -113,9 +124,16 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     d.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
     if (d.dataset.k !== q.n + q.tag) { d.dataset.k = q.n + q.tag; d.firstChild.textContent = q.n; d.lastChild.textContent = q.tag; d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
   }
-  function flight(dt, f, system, patrolEnabled=false) {
+  let wingDraws = 0, lastSend = -1e9, sent = 0;
+  // Presence goes out every SEND_MS of WALL clock. It used to count the frame dt, which the City clamps to 50 ms, so below
+  // 20 fps it slowed down (2 fps → one frame per 2 s) and the shared battle (server/space-patrol.js, 1.6 s staleness)
+  // dropped you from the fight: your shots and lock stopped counting on a struggling phone (Dec 9 2026 hit-registration fix).
+  const due = () => { const n = performance.now(); if (sendT >= SEND_MS) { sendT = 0; lastSend = n - SEND_MS; } if (n - lastSend < SEND_MS) return false; lastSend = n; sent++; return true; };
+  function flight(dt, f, system, patrolEnabled=false, wings=null) {
     use('sys:' + (system || 'burn'));
-    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}) }); trigger=false;special=false; }
+    if (due()) { const wg = WING_SHARE && typeof wings === 'function' ? wings() : null;
+      const gun = patrolEnabled ? getGun() : null;
+      send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), ...(gun&&{gun}), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}), ...(wg&&{wg}) }); trigger=false;special=false; }
     const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
     const camL = P.copy(C.position).sub(root.position).clone();
     list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
@@ -125,6 +143,15 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
       M.compose(P.set(q.cur.x, q.cur.y, q.cur.z), Qt, S1);
       if (o) { if (o.userData.hull === 'cb1') M.multiply(cb1Local); o.setMatrixAt(o.count++, M); continue; }
       ships.setMatrixAt(n, M); ships.setColorAt(n, col.setHex(TAGC[q.tag.split(' ')[0]] || 0x9fd8ff)); n++;
+    }
+    // peers' wingmen (nearest first, ≤ MAX_PEER_WINGS), smoothed like the peers
+    wingDraws = 0;
+    if (WING_SHARE) for (const q of list) for (const w of q.wg || []) {
+      if (wingDraws >= MAX_PEER_WINGS) break;
+      const k = 1 - Math.exp(-dt * 6), cu = w.cur, t = w.tgt;
+      cu.x += (t.x - cu.x) * k; cu.y += (t.y - cu.y) * k; cu.z += (t.z - cu.z) * k; cu.yaw += wrap(t.yaw - cu.yaw) * k; cu.pitch += (t.pitch - cu.pitch) * k;
+      const o = realMesh(WING_HULL[w.c]); if (!o || o.count >= o.instanceMatrix.count) continue;
+      shipQuat(o.userData.hull, cu.yaw, cu.pitch, 0, Qt); M.compose(P.set(cu.x, cu.y, cu.z), Qt, S1); o.setMatrixAt(o.count++, M); wingDraws++;
     }
     for (const o of real.values()) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
     ships.count = n; ships.instanceMatrix.needsUpdate = true; if (ships.instanceColor) ships.instanceColor.needsUpdate = true;
@@ -142,7 +169,7 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   let layerT = 0;
   function walk(dt, pose, { root: sroot, floorY }) {
     use('bst');
-    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: pose.x, y: floorY(pose.level), z: pose.z, yaw: pose.yaw, lv: pose.level, a: pose.moving ? 1 : 0, n: myName() }); }
+    if (due()) { send({ t: 'st', zone, x: pose.x, y: floorY(pose.level), z: pose.z, yaw: pose.yaw, lv: pose.level, a: pose.moving ? 1 : 0, n: myName() }); }
     const now = performance.now() / 1000, wp = new THREE.Vector3(); let li = 0;
     if ((layerT -= dt) <= 0) { layerT = .5; for (const q of peers.values()) q.w?.traverse(o => o.layers.set(11)); }   // models mount asynchronously
     for (const q of peers.values()) {
@@ -162,8 +189,9 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     patrolInput: (fire,useSpecial,lockId=0) => { trigger=trigger||!!fire;special=special||!!useSpecial;lock=Number.isSafeInteger(lockId)&&lockId>0?lockId:0; },
     drainPatrol: () => patrolEvents.splice(0),
     engagePatrol: site => { if(!api.patrol())return false;send({t:'engage',site});return true; },
-    stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
-  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
+    stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, sent, ships: ships.count, peerWings: wingDraws, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
+  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w,
+    wings: (q.wg || []).map(w => ({ c: w.c, hull: WING_HULL[w.c], x: Math.round(w.cur.x), y: Math.round(w.cur.y), z: Math.round(w.cur.z) })) }));
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();
   Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,

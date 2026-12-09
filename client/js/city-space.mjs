@@ -540,6 +540,7 @@ function init() {
       if (mmoEnabled) import('../space/space-mmo.mjs').then(m => { mmo = m.startSpaceMmo({ city: c, root: roam.root, layer: SPACE_LAYER,
         getShip: () => fs?.stage === 'space' && frontier?.customHull ? frontier.market.ship : (syncHull() ? hullId : 'cb1'),
         getCb1: () => { if (!shipViews.lod) wantShip('lod'); return shipViews.lod; },
+        getGun: () => frontier?.market?.fitted?.weapon || null,   // the shared battle fires your fitted gun, not the default
         test: Q.get('spacemmotest') === '1' || Q.get('debug') === '1' }); SP.mmo = mmo; })
         .catch(e => { SP.mmoError = String(e?.message || e); console.warn('space mmo', e); });
       return roam.ready;
@@ -618,7 +619,7 @@ function init() {
     pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : ranges.find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
     if (war && war.frame(dt, { flight: f, seated, mmo, onlinePatrols: !!mmo && !mmo.patrolDisabled() && !gof?.away })?.respawn) respawnAtIss();
-    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn', !!war && !seated && !gof?.away);
+    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn', !!war && !seated && !gof?.away, war?.wingPresence);
     if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : near.name} ${formatRange(near.distance)}`);
   }
@@ -1119,6 +1120,7 @@ function init() {
       return true;
     },
     look(yaw, pitch = 0) { if (fs?.stage !== 'space' || !fs.space) return false; fs.space = spaceState(fs.space, yaw, pitch, 0); return true; },   // test: aim the camera (sky seam checks)
+    at(x, y, z, yaw = 0, pitch = 0, speed = 0) { if (fs?.stage !== 'space') return false; fs.space = spaceState({ x, y, z }, yaw, pitch, speed); return true; },   // test: place the ship (combat smokes)
     prompt: () => wantedPrompt(),
     act() { const p = wantedPrompt(); if (p) spaceAction(p); return p; },
     state: () => ({ stage: fs ? fs.stage : 'parked', active: !!roam?.active, ready: roamReady, local: fs?.space ? { x: Math.round(fs.space.x), y: Math.round(fs.space.y), z: Math.round(fs.space.z), speed: Math.round(fs.space.speed), yaw: +fs.space.yaw.toFixed(3), pitch: +fs.space.pitch.toFixed(3) } : null,

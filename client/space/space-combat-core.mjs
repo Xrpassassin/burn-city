@@ -306,6 +306,49 @@ export function segHit(a, b, c, r) {
   return len(a.x + abx * t - c.x, a.y + aby * t - c.y, a.z + abz * t - c.z) <= r;
 }
 
+// ---------- hull hitboxes (Dec 9, 2026: "my hits were not registering") ----------
+// Bolts used to test a class sphere (fighter 11 m, gunship 16 m …) while the drawn hulls are 13–72 m long and up to 38 m
+// wide, so shots that visibly struck a freighter's bow, a skiff's wingtip or a dreadnought's flank passed through.
+// Now every ship with a model is an oriented box of its real size, posed exactly like drawModels() poses the mesh
+// (Matrix4.lookAt along s.dir with world up, no roll; the GLBs are centred with the nose at −Z). [W, H, L] in metres from
+// the baked GLBs (client/assets/space/ships/ships.glb + races/*.glb; space-combat-core.test.mjs re-reads the files).
+// Ships without a model (CB1, unknown ids) keep the class sphere. Same code on the client and in server/space-patrol.js.
+export const HULL_DIMS = Object.freeze({
+  talon: [15.2, 4, 15], raptor: [7.9, 3, 16], prospector: [10.8, 4.6, 26], warden: [13.7, 7.1, 27], mender: [21.9, 21.9, 20], vanguard: [38.3, 9.5, 30],
+  'cor-skiff': [24.3, 4.7, 13], 'cor-brute': [27.9, 8.1, 20], 'rai-dart': [7.2, 4.5, 15], 'rai-hex': [16.3, 4, 16], 'syn-lancer': [16.5, 4.7, 16], 'syn-dread': [32.7, 6, 30],
+  'vorr-stinger': [14, 3.1, 14], 'vorr-reaver': [24, 26.1, 24], 'lattice-drone': [10.9, 4.3, 12], 'lattice-sentinel': [30, 3, 30],
+  'frt-star': [29.4, 12.6, 66], 'frt-bulk': [32.6, 15.5, 46], 'frt-felipe': [27.8, 27.8, 50], 'frt-old': [37.3, 15.6, 54], 'frt-flatbed': [38.2, 14.3, 72], 'frt-rigger': [60, 39, 46.7],
+});
+// wingmen fly their class's hull (same map as space-ship-models.mjs ALLY_MODEL)
+const MIN_HALF = 3.5;
+export const ALLY_HULL = Object.freeze({ fighter: 'talon', interceptor: 'raptor', gunship: 'warden', support: 'mender' });
+export const hullOf = s => s.hullId || (s.kind === 'enemy' ? s.type : s.kind === 'wing' ? ALLY_HULL[s.cls] : null);
+// Segment a→b against ship s (box of its hull, or its sphere) inflated by pad. Returns the hit fraction 0..1 along a→b, or -1.
+export function hullHit(a, b, s, pad = 2) {
+  const dims = HULL_DIMS[hullOf(s)], f = s.dir;
+  if (!dims || !f) { const r = (s.radius || 11) + pad; return segHit(a, b, s, r) ? segT(a, b, s) : -1; }
+  // basis exactly as Matrix4.lookAt(P, P + dir, UP): z = -dir, x = up × z, y = z × x
+  const zl = len(f.x, f.y, f.z) || 1, zx = -f.x / zl, zy = -f.y / zl, zz = -f.z / zl;
+  let xx = zz, xz = -zx, xl = Math.hypot(xx, xz); if (xl < 1e-4) { xx = 1; xz = 0; xl = 1; }
+  xx /= xl; xz /= xl; const yx = zy * xz, yy = zz * xx - zx * xz, yz = -zy * xx;
+  const rx = a.x - s.x, ry = a.y - s.y, rz = a.z - s.z, dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  const o = [rx * xx + rz * xz, rx * yx + ry * yy + rz * yz, rx * zx + ry * zy + rz * zz], d = [dx * xx + dz * xz, dx * yx + dy * yy + dz * yz, dx * zx + dy * zy + dz * zz];
+  let t0 = 0, t1 = 1;
+  for (let k = 0; k < 3; k++) {
+    const h = Math.max(dims[k] / 2, MIN_HALF) + pad;   // thin hulls (a 4 m tall skiff) keep a fair slab
+    if (Math.abs(d[k]) < 1e-9) { if (o[k] < -h || o[k] > h) return -1; continue; }
+    let u = (-h - o[k]) / d[k], v = (h - o[k]) / d[k]; if (u > v) { const w = u; u = v; v = w; }
+    if (u > t0) t0 = u; if (v < t1) t1 = v; if (t0 > t1) return -1;
+  }
+  return t0;
+}
+function segT(a, b, c) {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z, l2 = abx * abx + aby * aby + abz * abz || 1;
+  return clamp(((c.x - a.x) * abx + (c.y - a.y) * aby + (c.z - a.z) * abz) / l2, 0, 1);
+}
+// kill switch for the box test (the client sets it from ?spacehits=0; the shared server never does)
+export const HITS = { box: true };
+
 // ---------- battle ----------
 export const BOLT_SPEED = 1500, MISSILE_SPEED = 650, MAX_BOLTS = 180, MAX_ENEMIES = 10;
 const RADIUS = { fighter: 11, interceptor: 9, gunship: 16, support: 13 };
@@ -369,7 +412,7 @@ function fire(b, s, target, opts = {}) {
   const speed = opts.missile ? MISSILE_SPEED : BOLT_SPEED;
   let aim = target ? leadPoint(s, target, speed) : { x: s.x + s.dir.x * 100, y: s.y + s.dir.y * 100, z: s.z + s.dir.z * 100 };
   let d = norm({ x: aim.x - s.x, y: aim.y - s.y, z: aim.z - s.z });
-  const spread = opts.spread ?? (s.kind === 'player' ? .006 : .028);
+  const spread = opts.spread ?? (s.kind === 'player' ? .006 : s.team === 'ally' ? .018 : .028);   // wingmen a little steadier than pirates
   const j = (k) => (Math.sin(b.time * 91.7 + s.uid * 13.1 + k) * spread);
   d = norm({ x: d.x + j(1), y: d.y + j(2), z: d.z + j(3) });
   const dmg = opts.dmg ?? s.dps / s.rate;
@@ -387,7 +430,7 @@ function steer(s, point, dt, speedCap) {
 }
 function separate(b, s, dt) {
   for (const o of b.ships) {
-    if (o === s || o.hull <= 0 || o.team !== s.team || o.remotePatrol) continue;
+    if (o === s || o.hull <= 0 || o.team !== s.team || o.remotePatrol || o.shell) continue;
     const dx = s.x - o.x, dy = s.y - o.y, dz = s.z - o.z, d = len(dx, dy, dz);
     if (d > 0 && d < 34) { const k = (34 - d) / d * 2.5 * dt; s.x += dx * k; s.y += dy * k; s.z += dz * k; }
   }
@@ -428,6 +471,7 @@ export function stepBattle(b, dt, input = {}) {
   if (b.playerTarget && b.playerTarget.hull <= 0) b.playerTarget = null;
   for (const s of b.ships) {
     if (s.hull <= 0 || s.remotePatrol) continue;
+    if (s.shell) { s.cool -= dt; continue; }   // server wing shells (space-patrol.js): pose from presence, fired by the server, no AI
     s.cool -= dt; s.specialCd = Math.max(0, s.specialCd - dt); s.lastHit += dt; s.evade = Math.max(0, s.evade - dt); s.over = Math.max(0, (s.over || 0) - dt);
     if (s.lastHit > SHIELD_REGEN_DELAY) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
     if (s.kind === 'player') continue;
@@ -444,7 +488,7 @@ export function stepBattle(b, dt, input = {}) {
     const t = s.target;
     if (t && s.cool <= 0) {
       const d = dist(s, t), c = dot(s.dir, norm({ x: t.x - s.x, y: t.y - s.y, z: t.z - s.z }));
-      if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; }
+      if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; s.shotAt = b.time; s.shotT = t; }
     }
     if (s.cls === 'support' && s.specialCd <= 0) {   // drone repairs: patch the most damaged friend nearby
       const hurt = b.ships.filter(o => o.team === s.team && !o.remotePatrol && (!b.relation || o.group === s.group) && o.hull > 0 && o.hull < o.maxHull && dist(o, s) < 450).sort((a, c) => a.hull / a.maxHull - c.hull / c.maxHull)[0];
@@ -461,10 +505,17 @@ export function stepBattle(b, dt, input = {}) {
     }
     const a = { x: o.x, y: o.y, z: o.z };
     o.x += o.d.x * o.speed * dt; o.y += o.d.y * o.speed * dt; o.z += o.d.z * o.speed * dt; o.life -= dt;
-    let hit = null;
-    for (const s of b.ships) { if (s.hull <= 0 || (b.relation ? !b.relation(o.owner, s) : s.team === o.team)) continue; if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } }
+    let hit = null, ht = 2;
+    for (const s of b.ships) {
+      if (s.hull <= 0 || (b.relation ? !b.relation(o.owner, s) : s.team === o.team)) continue;
+      if (!HITS.box) { if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } continue; }
+      const t = hullHit(a, o, s, o.missile ? 6 : 2.5); if (t >= 0 && t < ht) { ht = t; hit = s; }   // nearest hull along the path
+    }
     if (hit) {
-      if (hit.remotePatrol) continue; // visual client bullets never alter an online hull
+      if (ht <= 1) { o.x = a.x + (o.x - a.x) * ht; o.y = a.y + (o.y - a.y) * ht; o.z = a.z + (o.z - a.z) * ht; }   // impact point on the hull
+      // a shared (server) ship: this bolt is only the local picture; the server's own bolt decides the damage and reports it
+      // back as `dealt` (space-combat.mjs). Show the contact as a predicted spark instead of swallowing it silently.
+      if (hit.remotePatrol) { b.events.push({ type: 'hit', predicted: true, ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team, damage: 0, by: o.from }); continue; }
       const dead = applyDamage(hit, o.dmg);
       b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team, damage: o.dmg, by: o.from });
       if (dead) kill(b, hit, o.from);

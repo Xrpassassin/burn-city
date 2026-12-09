@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+registerHooks({resolve(id,ctx,next){
+ if(id==='three')return {url:new URL('../vendor/three/build/three.module.min.js',import.meta.url).href,shortCircuit:true};
+ return next(id,ctx);
+}});
+const THREE=await import('three');
+const {createPrivateBerth}=await import('./private-berth.mjs');
+const deckA=new THREE.Group(),deckB=new THREE.Group(),geo=new THREE.BoxGeometry(40,8,100),mat=new THREE.MeshStandardMaterial();
+const bed={x:-7,y:-10.605,z:-11.2,rx:5.2,rz:7.6};
+const model={geometry:geo,material:mat},models=new Map([['talon',model],['raptor',model]]);
+let loadCount=0,disposed=0;geo.addEventListener('dispose',()=>disposed++);
+const a=createPrivateBerth({parent:deckA,pad:bed,layer:11,low:true,loadModels:async o=>{assert.equal(o.lo,true);loadCount++;return {models};}});
+const b=createPrivateBerth({parent:deckB,pad:bed,layer:11,loadModels:async()=>({models})});
+await a.update(true,'talon');await b.update(true,'raptor');
+assert.equal(a.state().shipHull,'talon');assert.equal(b.state().shipHull,'raptor');
+assert.equal(deckA.children.length,1);assert.equal(deckB.children.length,1);
+assert.equal(deckA.children[0].children[0].layers.mask,1<<11);
+const bbox=new THREE.Box3().setFromObject(deckA.children[0]);
+assert.ok(Math.hypot((bbox.max.x-bed.x)/bed.rx,(bbox.max.z-bed.z)/bed.rz)<1);
+assert.ok(Math.abs(bbox.min.y-bed.y-.35)<1e-6);
+assert.equal(a.update(true,'talon'),null);
+assert.equal(loadCount,1);
+const stale=a.update(true,'raptor');a.clear();await stale;
+assert.equal(a.state().ship,false);assert.equal(deckA.children.length,0);
+assert.equal(b.state().shipHull,'raptor');assert.equal(disposed,0);
+await a.update(true,'talon');a.update(false,null);assert.equal(a.state().ship,false);
+console.log('Private berth: separate per-client hulls, bounded footprint, old async loads discarded, shared geometry intact');

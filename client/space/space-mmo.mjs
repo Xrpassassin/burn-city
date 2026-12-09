@@ -17,9 +17,8 @@ function wsUrl() {
   return u.toString();
 }
 const myName = () => { try { return (localStorage.getItem('bc_name') || 'Pilot').slice(0, 16); } catch { return 'Pilot'; } };
-const shipId = () => { try { const f = window.__citySpace?.frontier?.(); return (f?.customHull && f.market?.ship) || 'cb1'; } catch { return 'cb1'; } };   // the hull you really fly (was always 'cb1')
 
-export function startSpaceMmo({ city, root, layer, test = false }) {
+export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1 = () => null, test = false }) {
   const c = city, C = c.C, low = c.MOBILE || c.TIER === 'low';
   let ws = null, open = false, lastUse = 0, sendT = 0, backoff = 2000, retryAt = 0, zone = null, me = null, myId = null;
   const peers = new Map();   // id -> { id, n, tag, ship, cur:{x,y,z,yaw,pitch}, tgt, lv, a, seen, w? }
@@ -65,15 +64,34 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   // real hulls (Space Fleet, Dec 8 2026): a peer flying a Frontier/GoF hull draws that model from the shared ship-model cache
   // (space-ship-models.mjs loadShipModels: one load per page, survives every area change). One InstancedMesh per hull that
   // is actually flying near you (≤ 6 hulls), built exactly like Space War's wingmen (instanced colour, same materials) so it
-  // reuses their programs, warmed with compileAsync before it shows; CB1 / unknown hulls / not-yet-warmed keep the dart.
-  const real = new Map(); let realModels = null;
-  if (SHIP_MODELS_ON) loadShipModels({ lo: low }).then(r => { realModels = r.models; }).catch(() => {});
+  // reuses their programs, warmed before showing. For CB1 share the airport low-detail model.
+  // The generic dart is only a temporary loading/error fallback (or if models are disabled).
+  const real = new Map(); let realModels = null, loading = null, retryModelsAt = 0;
+  const cb1Local = new THREE.Matrix4();
   function realMesh(id) {
-    const key = HULL_MODEL[id]; if (!key || !realModels) return null; let o = real.get(key); if (o) return o.ready ? o : null;
-    const m = realModels.get(key); if (!m) return null;
+    if (!SHIP_MODELS_ON) return null;
+    const key = id === 'cb1' ? id : Object.hasOwn(HULL_MODEL, id) ? HULL_MODEL[id] : null;
+    if (!key) return null;
+    let o = real.get(key); if (o) return o.ready ? o : null;
+    let m;
+    if (key === 'cb1') {
+      const source = getCb1(); if (!source) return null;
+      let mesh; source.traverse(node => { if (node.isMesh && !mesh) mesh = node; });
+      if (!mesh) return null;
+      source.updateWorldMatrix(true, true);
+      // Use the model's local airport scale/orientation, without its aircraft's world pose.
+      cb1Local.copy(source.parent.matrixWorld).invert().multiply(mesh.matrixWorld);
+      m = mesh;
+    } else {
+      if (!realModels && !loading && performance.now() >= retryModelsAt) {
+        loading = loadShipModels({ lo: low }).then(r => { realModels = r.models; })
+          .catch(() => { retryModelsAt = performance.now() + 20000; }).finally(() => { loading = null; });
+      }
+      m = realModels?.get(key); if (!m) return null;
+    }
     o = new THREE.InstancedMesh(m.geometry, m.material, MAX_SHIPS); o.name = 'space_mmo_' + key; o.frustumCulled = false; o.layers.set(layer);
     o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SHIPS * 3).fill(1), 3);
-    o.count = 0; o.ready = false; real.set(key, o); root.add(o);
+    o.count = 0; o.ready = false; o.userData.hull = key; real.set(key, o); root.add(o);
     (async () => { const R = c.R; o.count = 1; try { if (R?.compileAsync) await R.compileAsync(o, C, c.S); } catch {} o.count = 0; o.ready = true; })();
     return null;
   }
@@ -91,15 +109,15 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
   }
   function flight(dt, f, system) {
     use('sys:' + (system || 'burn'));
-    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: shipId(), n: myName() }); }
+    if ((sendT += dt * 1000) >= SEND_MS) { sendT = 0; send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), n: myName() }); }
     const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
     const camL = P.copy(C.position).sub(root.position).clone();
     list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
     for (const o of real.values()) o.count = 0;
     for (const q of list) {
-      smooth(q, dt); const o = realMesh(q.ship); shipQuat(o ? HULL_MODEL[q.ship] : 'cb1', q.cur.yaw, q.cur.pitch, 0, Qt);
+      smooth(q, dt); const o = realMesh(q.ship); shipQuat(o?.userData.hull ?? 'cb1', q.cur.yaw, q.cur.pitch, 0, Qt);
       M.compose(P.set(q.cur.x, q.cur.y, q.cur.z), Qt, S1);
-      if (o) { o.setMatrixAt(o.count++, M); continue; }
+      if (o) { if (o.userData.hull === 'cb1') M.multiply(cb1Local); o.setMatrixAt(o.count++, M); continue; }
       ships.setMatrixAt(n, M); ships.setColorAt(n, col.setHex(TAGC[q.tag.split(' ')[0]] || 0x9fd8ff)); n++;
     }
     for (const o of real.values()) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
@@ -133,7 +151,7 @@ export function startSpaceMmo({ city, root, layer, test = false }) {
     ships.count = 0; for (const o of real.values()) { o.count = 0; o.visible = false; }
   }
   const api = { flight, walk, idle, stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, ships: ships.count, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
-  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
+  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w }));
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();
   Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,

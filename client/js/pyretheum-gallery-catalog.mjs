@@ -2,6 +2,7 @@
 // Exact issuer/taxon and non-burned status checked by validated XRPL nft_info (Honeycluster).
 // WebP thumbnails are derived from the canonical on-chain IPFS image. Not market data.
 // Expansion verified as holder-owned at validated XRPL ledger 108864843.
+// Twelve more minted holder-owned editions verified at validated ledger 108865080.
 export const EXHIBIT = {
   "protocol": [
     {
@@ -91,6 +92,50 @@ export const EXHIBIT = {
       "uri": "ipfs://bafybeibqyoncmydxjjcndzvwegnisez2m5wzw2u6m66yloc6zot5xn5gl4/BURN-589 #00305.json",
       "image": "ipfs://bafybeiela3o2vck75zb4mi2n43f5ldyojdgpk2n2ltnjlwhvnr4mk22edi/burn-589-#00305.png",
       "file": "protocol-8.webp"
+    },
+    {
+      "name": "BURN-589 #00500",
+      "id": "00083A98CBA4A5AF2A8012786865E81067D054E55EB874196318B20005B954B2",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 589,
+      "uri": "ipfs://bafybeibqyoncmydxjjcndzvwegnisez2m5wzw2u6m66yloc6zot5xn5gl4/BURN-589 #00500.json",
+      "image": "ipfs://bafybeiela3o2vck75zb4mi2n43f5ldyojdgpk2n2ltnjlwhvnr4mk22edi/burn-589-#00500.png",
+      "file": "protocol-9.webp"
+    },
+    {
+      "name": "BURN-589 #00496",
+      "id": "000B3A98CBA4A5AF2A8012786865E81067D054E55EB87419564D37BE05B95458",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 589,
+      "uri": "ipfs://bafybeibqyoncmydxjjcndzvwegnisez2m5wzw2u6m66yloc6zot5xn5gl4/BURN-589 #00496.json",
+      "image": "ipfs://bafybeiela3o2vck75zb4mi2n43f5ldyojdgpk2n2ltnjlwhvnr4mk22edi/burn-589-#00496.png",
+      "file": "protocol-10.webp"
+    },
+    {
+      "name": "BURN-589 #0027",
+      "id": "00083A98CBA4A5AF2A8012786865E81067D054E55EB874192AC74E6405B9548E",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 589,
+      "uri": "ipfs://bafybeibqyoncmydxjjcndzvwegnisez2m5wzw2u6m66yloc6zot5xn5gl4/BURN-589 #0027.json",
+      "image": "ipfs://bafybeiela3o2vck75zb4mi2n43f5ldyojdgpk2n2ltnjlwhvnr4mk22edi/burn-589-#0027.png",
+      "file": "protocol-11.webp"
+    },
+    {
+      "name": "BURN-589 #00136",
+      "id": "000B3A98CBA4A5AF2A8012786865E81067D054E55EB874196D3304B905B95459",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 589,
+      "uri": "ipfs://bafybeibqyoncmydxjjcndzvwegnisez2m5wzw2u6m66yloc6zot5xn5gl4/BURN-589 #00136.json",
+      "image": "ipfs://bafybeiela3o2vck75zb4mi2n43f5ldyojdgpk2n2ltnjlwhvnr4mk22edi/burn-589-#00136.png",
+      "file": "protocol-12.webp"
     }
   ],
   "firekeepers": [
@@ -181,6 +226,50 @@ export const EXHIBIT = {
       "uri": "ipfs://Qmb8ypz4JgBjRViguupmB5SLLCuiR8dpDtkz3Lg31NqNjA",
       "image": "ipfs://Qmf9AafMU8ojd7rui6wU1Fz9RFcqyoBXZX8eSjYiYf1ZxG",
       "file": "firekeepers-8.webp"
+    },
+    {
+      "name": "The Burned Knight",
+      "id": "0008C350CBA4A5AF2A8012786865E81067D054E55EB87419AB7EBCCB05B9542F",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 1,
+      "uri": "ipfs://QmUWkxwMm8ViJK1PTNPEAVkmhTxngvctuNtvu82Vd6NTzR",
+      "image": "ipfs://Qmdmury4CmYerKYpomziEvAG97qDD1JLr79bCXqMhuL7b3",
+      "file": "firekeepers-9.webp"
+    },
+    {
+      "name": "PYRO – The Flame Incarnate",
+      "id": "0008C350CBA4A5AF2A8012786865E81067D054E55EB87419C2648DCA05B95430",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 1,
+      "uri": "ipfs://QmcZMdgczVWa27mx2fjKJGoVPiJeivfuvkZTLs5o6qDyPJ",
+      "image": "ipfs://Qmeaqz7JEPyiEh8JEwaskPFJLeMjGdyYkpmDUY469mqC3T",
+      "file": "firekeepers-10.webp"
+    },
+    {
+      "name": "Ash-9",
+      "id": "0008C350CBA4A5AF2A8012786865E81067D054E55EB87419071600CF05B95433",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 1,
+      "uri": "ipfs://Qmbc7Pij6PMScQ2NctRXfkKZYm2gNxYY7iAtznD2RUydJw",
+      "image": "ipfs://QmZcfNvAKrVnQspjqhu3yLUpY3vjua3s9Fm6J27a9yrstC",
+      "file": "firekeepers-11.webp"
+    },
+    {
+      "name": "The Architect",
+      "id": "0008C350CBA4A5AF2A8012786865E81067D054E55EB8741934E1A2D105B95435",
+      "width": 448,
+      "height": 448,
+      "issuer": "rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV",
+      "taxon": 1,
+      "uri": "ipfs://QmbApwY6qeivxEpLfzP2P1m4w7WkACZCr2LjwAdZuAzoLA",
+      "image": "ipfs://QmRuVdeN6q2op4U4a8RuiwSEjHNGgcr2EBQ98EyN2hWzom",
+      "file": "firekeepers-12.webp"
     }
   ],
   "racc": [
@@ -271,6 +360,50 @@ export const EXHIBIT = {
       "uri": "ipfs://bafybeihpqtw3evjo5jn56y7w2btldpvfwhu63q6ms3cctywttixzm7yyaq/RACC GUY623.json",
       "image": "ipfs://bafybeifv7pfsilqwbbdqmrck5ugxewugrwijgvwn75nxnj7u7ujmi7nmhi/racc-guy623.png",
       "file": "racc-8.webp"
+    },
+    {
+      "name": "RACC GUY2430",
+      "id": "000A271005C6E016B0AB93B24A603594F2A3989BD75034346B695D8505BF49EA",
+      "width": 448,
+      "height": 448,
+      "issuer": "rXYdhW4ZHdzt27VuHJgNwbD1aJjcKZJ9M",
+      "taxon": 0,
+      "uri": "ipfs://bafybeihpqtw3evjo5jn56y7w2btldpvfwhu63q6ms3cctywttixzm7yyaq/RACC GUY2430.json",
+      "image": "ipfs://bafybeifv7pfsilqwbbdqmrck5ugxewugrwijgvwn75nxnj7u7ujmi7nmhi/racc-guy2430.png",
+      "file": "racc-9.webp"
+    },
+    {
+      "name": "RACC GUY705",
+      "id": "000A271005C6E016B0AB93B24A603594F2A3989BD7503434824F2E8605BF49EB",
+      "width": 448,
+      "height": 448,
+      "issuer": "rXYdhW4ZHdzt27VuHJgNwbD1aJjcKZJ9M",
+      "taxon": 0,
+      "uri": "ipfs://bafybeihpqtw3evjo5jn56y7w2btldpvfwhu63q6ms3cctywttixzm7yyaq/RACC GUY705.json",
+      "image": "ipfs://bafybeifv7pfsilqwbbdqmrck5ugxewugrwijgvwn75nxnj7u7ujmi7nmhi/racc-guy705.png",
+      "file": "racc-10.webp"
+    },
+    {
+      "name": "RACC GUY390",
+      "id": "000A271005C6E016B0AB93B24A603594F2A3989BD75034349D55047C05BF49E1",
+      "width": 448,
+      "height": 448,
+      "issuer": "rXYdhW4ZHdzt27VuHJgNwbD1aJjcKZJ9M",
+      "taxon": 0,
+      "uri": "ipfs://bafybeihpqtw3evjo5jn56y7w2btldpvfwhu63q6ms3cctywttixzm7yyaq/RACC GUY390.json",
+      "image": "ipfs://bafybeifv7pfsilqwbbdqmrck5ugxewugrwijgvwn75nxnj7u7ujmi7nmhi/racc-guy390.png",
+      "file": "racc-11.webp"
+    },
+    {
+      "name": "RACC GUY2761",
+      "id": "0008271005C6E016B0AB93B24A603594F2A3989BD750343488B4EBB305BF4A18",
+      "width": 448,
+      "height": 448,
+      "issuer": "rXYdhW4ZHdzt27VuHJgNwbD1aJjcKZJ9M",
+      "taxon": 0,
+      "uri": "ipfs://bafybeihpqtw3evjo5jn56y7w2btldpvfwhu63q6ms3cctywttixzm7yyaq/RACC GUY2761.json",
+      "image": "ipfs://bafybeifv7pfsilqwbbdqmrck5ugxewugrwijgvwn75nxnj7u7ujmi7nmhi/racc-guy2761.png",
+      "file": "racc-12.webp"
     }
   ]
 };

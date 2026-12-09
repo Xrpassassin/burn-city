@@ -1807,3 +1807,11 @@ Derrik: "when walking around Burn station or any of the stations, can we make th
 - Covers planet landing, docking, station/ISS entry, gate travel and eligible Ground Conquest/outpost approaches; all server and range checks unchanged. Hooks: `space-roam.mjs` `setPrompts`/`actionKey`.
 - Rebase note (Hark): after #879 the roam module's `ready`/`sys` bindings moved; the PR's stale references were fixed so `roam.tp('civilization:solana')` works again.
 - Tests: `node client/js/space-prompt-picker.test.mjs`, `node client/js/space-control-settings.test.mjs`, `scripts/far-wake-interaction-browser.mjs` (workflow far-wake-interaction.yml). Needs a real-phone tap check.
+## Pyretheum galleries: wing looks, My NFTs shelf, 12 editions per wing, gold owner placards, art preview (Dec 9, 2026, Xrpassassin #886 #887 #888, sw bc-v334-pyretheum)
+- Each wing (protocol / firekeepers / racc) gets its own atmosphere (`client/js/pyretheum-gallery-room.mjs`, built in the tower interior's own scene) and a wallet "My NFTs" shelf (`pyretheum-gallery-shelf.mjs`, reads the signed-in wallet's NFTs through the existing /api/nft routes).
+- Catalog: 12 published editions per wing (36 total, webp ≤448 px in client/assets/pyretheum-gallery, < 980 KB) in `pyretheum-gallery-catalog.mjs`.
+- Owner placards: `GET /api/tower/gallery-owners/<room>` (server/pyretheum-owners.js) does bounded, read-only XRPL Clio `nft_info` lookups (honeycluster.io, validated ledger only, 4 at a time, 3 min cache / 30 s backoff, 30 req/min/IP gate). No keys, payments or wallets on the server.
+- Tap an artwork for a full-view preview (`pyretheum-gallery-preview.mjs`) that keeps the whole piece in view at every viewport.
+- The three new modules are in the sw.js PRECACHE (tower-interior.js imports them) and `pyretheum-gallery.test.mjs` guards that.
+- Tests: `node --test client/js/pyretheum-gallery.test.mjs server/pyretheum-owners.test.js`, `scripts/pyretheum-gallery-browser.mjs` (workflow pyretheum-public-galleries.yml).
+- Merged as one squash of #886 + #887 + #888 (own commits cherry-picked onto main; #886's "integrate main" merge commits dropped).

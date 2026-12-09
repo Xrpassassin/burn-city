@@ -13,7 +13,12 @@ export const roomAt = ({x,y,z}) => {
 };
 export const collectionHref = g => 'https://xrp.cafe/collection/'+g.slug;
 export const editionHref = id => /^[0-9A-F]{64}$/.test(id) ? 'https://xrp.cafe/nft/'+id : null;
-export function artworkHref(file) { return /^(protocol|firekeepers|racc)-[1-8]\.webp$/.test(file) ? new URL(file,ART).href : null; }
+export function artworkHref(file) { return /^(protocol|firekeepers|racc)-(?:[1-9]|1[0-2])\.webp$/.test(file) ? new URL(file,ART).href : null; }
+export const galleryFrame = (side,i) => ({x:side*(19.25+(i%6)*1.45),north:i<6,span:1.23});
+export const galleryOwnerLine = (entry,full=false) => entry?.state==='burned'?'Burned · no owner':
+  entry?.state==='owned' && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(entry.wallet)
+    ? 'Owner · '+(full?entry.wallet:entry.wallet.slice(0,6)+'…'+entry.wallet.slice(-5))
+    : 'Owner unavailable';
 export function createExhibitTextures() {
   const loader = new THREE.TextureLoader(), frames = new Map();
   let room = null, ticket = 0;
@@ -35,5 +40,5 @@ export function createExhibitTextures() {
       }).catch(()=>{});
     }
   }
-  return {add,select,stats:()=>({room,textures:(frames.get(room)||[]).filter(f=>f.material.map).length})};
+  return {add,select,materialAt:(key,i)=>frames.get(key)?.[i]?.material,stats:()=>({room,textures:(frames.get(room)||[]).filter(f=>f.material.map).length})};
 }

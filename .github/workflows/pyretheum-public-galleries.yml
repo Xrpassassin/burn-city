@@ -6,6 +6,7 @@ on:
       - 'client/js/pyretheum-gallery*.mjs'
       - 'client/assets/pyretheum-gallery/**'
       - 'scripts/pyretheum-gallery-browser.mjs'
+      - 'server/pyretheum-owners*.js'
       - '.github/workflows/pyretheum-public-galleries.yml'
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: node --test client/js/pyretheum-gallery.test.mjs client/js/tower-shape-core.test.mjs
+      - run: node --test client/js/pyretheum-gallery.test.mjs client/js/tower-shape-core.test.mjs server/pyretheum-owners.test.js
       - run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

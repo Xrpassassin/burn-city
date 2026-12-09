@@ -18,8 +18,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 import { getPlayerModel } from './player-model-choice.mjs';
 import { EXHIBIT } from './pyretheum-gallery-catalog.mjs';
-import { GALLERIES, artworkHref, collectionHref, editionHref, roomAt, createExhibitTextures } from './pyretheum-gallery.mjs';
-import * as NftPick from './nftpick.js';
+import { GALLERIES, collectionHref, roomAt, galleryFrame, createExhibitTextures } from './pyretheum-gallery.mjs';
+import { createGalleryAtmosphere } from './pyretheum-gallery-room.mjs';
+import { openGalleryPreview } from './pyretheum-gallery-preview.mjs';
+import { loadShelf } from './pyretheum-gallery-shelf.mjs';
 import * as EmberBar from './ember-bar.mjs';
 import * as Penthouse from './penthouse.mjs';   // holder-only VIP lounge in the penthouse shell (?penthouse=0 = off)
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
@@ -61,8 +63,8 @@ function useWorld(name) { ({ scene, stations, animated, hitProxies, boxes, cyls,
 function freshWorld() { scene = null; stations = []; animated = []; hitProxies = []; boxes = []; cyls = []; rects = []; discs = []; ramps = []; lights = []; REACT = null; statics = new Map(); }
 function common() { if (M) return; makeMaterials(); camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, .05, 160); camera.rotation.order = 'YXZ'; }   // reactor light (flickers)
 const P = { pos: new THREE.Vector3(0, 0, 21.5), vy: 0, onGround: true, walk: 0, speed: 0, bodyYaw: 0, seated: false, bob: 0 };
-let body = null, MINE = null, nearSt = null;
-let galleryTextures = null;
+let body = null, nearSt = null;
+let galleryTextures = null, galleryAtmosphere = null;
 const _v = new THREE.Vector3(), _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
 
 // ---------------------------------------------------------------- textures (generated once, no downloads)
@@ -655,6 +657,7 @@ function portals() {
 }
 function publicGalleries() {
   galleryTextures = createExhibitTextures();
+  galleryAtmosphere = createGalleryAtmosphere(scene,GALLERIES,EXHIBIT,SRV,(key,i)=>galleryTextures.materialAt(key,i));
   const plane = new THREE.PlaneGeometry(1,1);
   for (const [key,g] of Object.entries(GALLERIES)) {
     const y=g.level,s=g.side,[x0,x1]=s>0?[HX,28]:[-28,-HX];
@@ -667,9 +670,11 @@ function publicGalleries() {
     for(const z of [3.07,4.93]) box(x0+.04,x1-.04,y+.002,y+.013,z,z+.045,M.gold,false);
     plaque(g.short,'XRP.CAFE · FEATURED WORKS',s*27.79,y+3.30,4,-s*Math.PI/2,4.2,g.accent);
     station('gallery-catalog:'+key,'Browse '+g.title,s*26.98,y,4,2,[1.1,2.8,3.2]);
+    const featured=station('gallery-featured:'+key,'View featured artwork',s*18.92,y,2.92,.85,[.12,1.30,1.36]);
+    featured.gallery=key;hitProxies.at(-1).position.y=y+2.12;
     EXHIBIT[key].forEach((row,i)=>{
-      const x=s*(19.5+(i%4)*2.2), north=i<4, z=north?.07:7.93;
-      const sy=1.85*Math.min(1,row.height/row.width),sx=1.85*Math.min(1,row.width/row.height);
+      const {x,north,span}=galleryFrame(s,i), z=north?.07:7.93;
+      const sy=span*Math.min(1,row.height/row.width),sx=span*Math.min(1,row.width/row.height);
       box(x-sx/2-.11,x+sx/2+.11,y+1.95-sy/2-.11,y+1.95+sy/2+.11,z-.05,z+.05,M.gold,false);
       const mat=new THREE.MeshBasicMaterial({color:0x44352f,toneMapped:false});
       const art=new THREE.Mesh(plane,mat); art.name='pyretheum-gallery-'+row.file;
@@ -683,33 +688,62 @@ function publicGalleries() {
   }
 }
 function inspectGalleryItem(id) {
-  const key=Object.keys(EXHIBIT).find(k=>EXHIBIT[k].some(x=>x.id===id));
-  const row=EXHIBIT[key]?.find(x=>x.id===id), href=editionHref(id);
-  if(!row||!href)return;
-  textPanel(row.name,GALLERIES[key].title+' · Check availability or make an offer for this edition on XRP.cafe.');
-  const editionLink=label=>{
-    const a=document.createElement('a');a.href=href;a.target='_blank';a.rel='noopener noreferrer';
-    a.textContent=label;return a;
-  };
-  const img=document.createElement('img'); img.src=artworkHref(row.file); img.alt=row.name;
-  Object.assign(img.style,{display:'block',width:'100%',height:'min(37dvh,295px)',objectFit:'contain',background:'#101014'});
-  const preview=editionLink('');preview.setAttribute('aria-label','Open '+row.name+' on XRP.cafe');
-  Object.assign(preview.style,{display:'block',margin:'0 0 12px'});preview.appendChild(img);
-  const link=editionLink('VIEW ON XRP.CAFE');
-  link.style.cssText=btn('').style.cssText;
-  Object.assign(link.style,{display:'inline-flex',alignItems:'center',boxSizing:'border-box',textDecoration:'none',fontSize:'13px'});
-  Object.assign(panel.style,{boxSizing:'border-box',maxHeight:'calc(100dvh - 26px)',overflowY:'auto'});
-  panel.insertBefore(preview,panel.children[1]);
-  panel.insertBefore(link,panel.lastElementChild);
+  const key=roomAt(P.pos), rows=EXHIBIT[key];
+  const index=rows?.findIndex(row=>row.id===id)??-1;
+  if(index<0)return;
+  panel?.remove();
+  panel=openGalleryPreview({root,rows,index,gallery:GALLERIES[key],button:btn,
+    getOwners:()=>galleryAtmosphere?.getOwners(),
+    onClose:view=>{if(panel===view)panel=null;}});
 }
 function galleryCatalog(key) {
   const g=GALLERIES[key]; if(!g)return;
   textPanel(g.title,'A curated selection from the collection. Browse all editions on XRP.cafe.',
     ()=>window.open(collectionHref(g),'_blank','noopener,noreferrer'),'FULL COLLECTION');
-  if(MINE?.key===g.holderKey && editionHref(MINE.id)){
-    const mine=btn('VIEW MY NFT',true);mine.onclick=()=>window.open(editionHref(MINE.id),'_blank','noopener,noreferrer');panel.appendChild(mine);
-  }
+  const shelf=btn('MY NFTS',true);shelf.onclick=showMyNfts;panel.appendChild(shelf);
 }
+
+function shelfToken(){try{return localStorage.bcToken||'';}catch{return '';}}
+function showMyNfts() {
+  textPanel('MY NFTS','Checking the signed-in wallet on the XRP Ledger…');
+  const view=panel;view.classList.add('burn-tower-shelf');
+  Object.assign(view.style,{boxSizing:'border-box',maxHeight:'min(84dvh,720px)',overflowY:'auto'});
+  const status=view.children[1];status.setAttribute('role','status');
+  const list=document.createElement('div');
+  Object.assign(list.style,{display:'grid',gap:'8px',marginBottom:'12px'});
+  view.insertBefore(list,view.lastElementChild);
+  const token=shelfToken();
+  loadShelf(SRV,token,AbortSignal.timeout(12000)).then(({state,items})=>{
+    if(panel!==view||token!==shelfToken())return;
+    if(state==='signin'){status.textContent='Sign in with Xaman in BURN City, then reopen My NFTs. The public galleries don’t need a wallet.';return;}
+    if(!items.length){status.textContent='No 589 Protocol, Firekeeper, or RACC editions found in this wallet.';return;}
+    status.textContent=items.length+' verified · You can list an edition on XRP.cafe. Sign there using the wallet that holds it.';
+    let offset=0;
+    const more=btn('SHOW MORE',true);more.onclick=next;
+    function next(){
+      for(const item of items.slice(offset,offset+12)){
+        const row=document.createElement('div');
+        Object.assign(row.style,{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:'8px',padding:'8px',border:'1px solid #493827',borderRadius:'8px'});
+        const caption=document.createElement('div'), name=document.createElement('strong'), tag=document.createElement('small');
+        name.textContent=item.name;tag.textContent=item.collection;tag.style.display='block';caption.append(name,tag);
+        const link=document.createElement('a');link.href=item.href;link.target='_blank';link.rel='noopener noreferrer';
+        link.textContent='List on XRP.cafe';link.setAttribute('aria-label','List '+item.name+' on XRP.cafe');
+        link.style.cssText=btn('').style.cssText;
+        Object.assign(link.style,{display:'inline-flex',alignItems:'center',boxSizing:'border-box',fontSize:'11px'});
+        row.append(caption,link);list.append(row);
+      }
+      offset+=12;more.hidden=offset>=items.length;
+    }
+    view.insertBefore(more,view.lastElementChild);next();
+  }).catch(()=>{
+    if(panel!==view||token!==shelfToken())return;
+    status.textContent='Wallet inventory is unavailable. Nothing cached is shown; you can try again.';
+    const retry=btn('TRY AGAIN',true);retry.onclick=showMyNfts;view.insertBefore(retry,view.lastElementChild);
+  });
+}
+function closeShelfForWalletChange(){if(panel?.classList.contains('burn-tower-shelf')){panel.remove();panel=null;}}
+addEventListener('bc:wallet-changed',closeShelfForWalletChange);
+addEventListener('storage',e=>{if(!e.key||e.key==='bcToken')closeShelfForWalletChange();});
 
 function barAndLounge() {
   // THE EMBER BAR moved to its own building on the City street (js/ember-bar-building.mjs); the west gallery keeps a sign that points there
@@ -954,7 +988,7 @@ function towerFrame(dt, t) {
   if (REACT) { const tt = performance.now() / 1000; REACT.intensity *= .9 + .07 * Math.sin(tt * 7.3) + .03 * Math.sin(tt * 19.1); }   // reactor breathes/flickers
   for (const o of animated) o.userData.tick && o.userData.tick(dt, t);
   if (venue === 'ember') EmberBar.frame(dt, t, P);
-  else galleryTextures?.select(roomAt(P.pos));
+  else {const room=roomAt(P.pos);galleryTextures?.select(room);galleryAtmosphere?.update(room,t);panel?.refreshGalleryOwners?.();}
   // nearest station on this level -> reuse the city's prompt and USE button
   nearSt = null; let bd = 1e9;
   for (const st of stations) { if (Math.abs(st.y - P.pos.y) > 2.5) continue; const d = Math.hypot(st.x - P.pos.x, st.z - P.pos.z); if (d < st.r && d < bd) { bd = d; nearSt = st; } }
@@ -967,6 +1001,11 @@ function standUp() { P.seated = false; P.pos.set(14.9, MEZZ, 15.25); }
 // ---------------------------------------------------------------- stations
 function interact(id) {
   panel?.remove(); panel = null;
+  if(id.startsWith('gallery-featured:')) {
+    const key=id.slice(17);
+    if(roomAt(P.pos)===key)inspectGalleryItem(galleryAtmosphere?.featuredId());
+    return;
+  }
   if(id.startsWith('gallery-art:')) { inspectGalleryItem(id.slice(12)); return; }
   if(id.startsWith('gallery-catalog:')) { galleryCatalog(id.slice(16)); return; }
   switch (id) {
@@ -1077,6 +1116,7 @@ function showDirectory(onlyGalleries = false) {
   Object.assign(footer.style, { display: 'flex', flexWrap: 'wrap', gap: '8px', paddingTop: '10px' });
   const lift = btn('OPEN LIFT CONTROLS'); lift.addEventListener('click', () => showLiftMenu());
   const exit = btn('EXIT TO CITY', true); exit.addEventListener('click', close);
+  if(onlyGalleries){const shelf=btn('MY NFTS');shelf.onclick=showMyNfts;footer.append(shelf);}
   footer.append(lift, exit); panel.appendChild(footer);
   root.appendChild(panel);
 }
@@ -1286,10 +1326,6 @@ function privateElevator() {   // UI only: the server is the authority (see /api
 // a separate 'visibility:visible' rule loses on specificity ((1,1,1) < (1,1,2)), which hid the joystick and USE on phones.
 const TOWER_CSS = 'body.in-tower>*:not(canvas):not(#burnTowerInterior):not(#prompt):not(#touch):not(#chat):not(#npcChat){visibility:hidden!important}body.in-tower #tUp,body.in-tower #tDown,body.in-tower #tSkate,body.in-tower #minimap{display:none!important}';
 let onKey = null, onDown = null, onMove = null, onUp = null, styleEl = null;
-function hangMyNft() {
-  let mine = null; try { mine = NftPick.current(); } catch (e) { }
-  MINE = mine && ['fk', '589', 'racc'].includes(mine.key) ? mine : null;
-}
 export async function openBurnTowerInterior(opts = {}) {
   if (active || opening) return; opening = true;
   const want = opts && opts.venue === 'ember' ? 'ember' : 'tower';
@@ -1304,7 +1340,7 @@ export async function openBurnTowerInterior(opts = {}) {
     venue = want;
     if (WORLDS[venue]) useWorld(venue); else { freshWorld(); if (venue === 'ember') buildTavern(); else build(); saveWorld(venue); }
     if (!body) body = makeBody(); scene.add(body);
-    if (venue === 'tower') { hangMyNft(); P.pos.set(0, 0, 21.5); P.bodyYaw = 0; }
+    if (venue === 'tower') { P.pos.set(0, 0, 21.5); P.bodyYaw = 0; }
     else { P.pos.set(EMBER_SPAWN.x, MEZZ, EMBER_SPAWN.z); P.bodyYaw = EMBER_SPAWN.yaw; }
     P.vy = 0; P.onGround = true; P.seated = false; P.speed = 0; P.walk = 0;
     rpass = CITY.comp.passes[0];
@@ -1337,18 +1373,13 @@ function bindInput() {
     _ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); _ray.setFromCamera(_ndc, camera);
     const hit = _ray.intersectObjects(hitProxies, false)[0]; if (!hit || hit.distance >= 9) return;
     const st=hit.object.userData.station;
-    // An intentional click on a frame opens its edition. E/USE retains the inspection panel.
-    if(st.gallery){
-      if(roomAt(P.pos)!==st.gallery)return;
-      const href=editionHref(st.id.slice(12)); if(href)window.open(href,'_blank','noopener,noreferrer');
-      return;
-    }
+    if(st.gallery && roomAt(P.pos)!==st.gallery)return;
     interact(st.id);
   };
   addEventListener('keydown', onKey); cv.addEventListener('pointerdown', onDown); addEventListener('pointermove', onMove); addEventListener('pointerup', onUp);
 }
 function close() {
-  if (!active) return; active = false; if(venue==='tower')galleryTextures?.select(null); window.__burnTowerOpen = false;
+  if (!active) return; active = false; if(venue==='tower'){galleryTextures?.select(null);galleryAtmosphere?.select(null);} window.__burnTowerOpen = false;
   const cv = CITY.R.domElement; removeEventListener('keydown', onKey); cv.removeEventListener('pointerdown', onDown); removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp);
   rpass.scene = saved.scene; rpass.camera = saved.camera; CITY.bokeh.enabled = saved.bokeh;
   [CITY.bloom.strength, CITY.bloom.threshold, CITY.bloom.radius] = saved.bloom;
@@ -1364,7 +1395,7 @@ window.__closeBurnTowerInterior = close;
 window.__towerFrame = towerFrame;
 window.__towerInteract = () => { if (!active) return; if (panel) { panel.remove(); panel = null; return; } if (nearSt) interact(nearSt.id); else toast('Walk up to a sign, a lift or the exit.'); };
 if (Q.has('towertest')) window.__towerTest = {
-  interact, travelTo, P, look: (yaw,pitch) => Object.assign(CITY.input.yp,{yaw,pitch}), gallery:()=>galleryTextures?.stats(), get camera() { return camera; }, get panel() { return panel; },
+  interact, travelTo, P, look: (yaw,pitch) => Object.assign(CITY.input.yp,{yaw,pitch}), gallery:()=>galleryTextures?.stats(), atmosphere:()=>galleryAtmosphere?.stats(), get camera() { return camera; }, get panel() { return panel; },
   get near() { return nearSt; }, get scene() { return scene; }, blocked, groundAt, get stations() { return stations; },
   body: () => body, close, emberBar: EmberBar._test, get venue() { return venue; }, get hitProxies() { return hitProxies; },
   // Quick browser-console diagnostic for directory/lift destination smoke tests.

@@ -26,9 +26,9 @@ const POWER = { league: { name: 'Burn League', short: 'LEAGUE', css: '#ffb35c' }
   covenant: { name: 'Ember Covenant', short: 'COVENANT', css: '#c9f27a' }, vorr: { name: 'The Vorr', short: 'VORR', css: '#8dff5a' }, lattice: { name: 'The Lattice', short: 'LATTICE', css: '#5ad1ff' } };
 const SECTORS = { 'burn-drift': ['Iron Drift', 'burn'], 'burn-belt': ['Asteroid Belt', 'burn'], 'burn-moon': ['Moon Reach', 'burn'], 'ash-field': ['Ore Field', 'ashfall'],
   'ash-gate': ['Veil Gate border', 'ashfall'], 'cri-gate': ['Ashfall Gate border', 'crimson'], 'cri-shoals': ['Veil Shoals', 'crimson'] };
-const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only (last class); no credits, no progress with value
-const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper' }; } catch { return { cls: 'trooper' }; } };
-const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls })); } catch {} };
+const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only; no credits or progress with value
+const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true }; } catch { return { cls: 'trooper', autoFire:false }; } };
+const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true })); } catch {} };
 
 const sector = SECTORS[Q.get('sector')] ? Q.get('sector') : 'burn-drift';
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
@@ -52,7 +52,8 @@ R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(i
 R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
-const C = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, .1, 600);
+const FOV_WIDE = 68, FOV_ZOOM = 43;
+const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6));
 const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun);
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
@@ -221,7 +222,15 @@ $('cqMenu').onclick = () => { if (confirm('Leave the battle? It counts as a loss
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
 const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
-const fireHold = new Set();
+const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire');
+let zoom = false, cameraYaw = null, cameraPitch = null;
+autoFirePref.checked = prefs.autoFire;
+autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs(prefs); };
+function setZoom(next) {
+  zoom = !!next;
+  zoomBtn.setAttribute('aria-pressed', String(zoom));
+}
+zoomBtn.onclick = () => { if (alive && P.alive && !document.hidden) setZoom(!zoom); };
 stick.addEventListener('pointerdown', e => { e.preventDefault(); stickId = e.pointerId; stick.setPointerCapture?.(e.pointerId); moveStick(e); });
 stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
 function moveStick(e) { const r = stick.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1, l = Math.max(1, Math.hypot(x, y)); input.mx = x / l; input.my = y / l; knob.style.setProperty('--sx', input.mx * 34 + 'px'); knob.style.setProperty('--sy', input.my * 34 + 'px'); }
@@ -236,18 +245,37 @@ canvas.addEventListener('pointerdown', e => {
   if (touch || e.button === 2 || e.button === 0) { if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); } }
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = touch ? .0062 : .0042; camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
+addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? .66 : 1); camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
 function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (e.pointerType === 'mouse') fireHold.delete('mouse'); if (!fireHold.size) fireBtn.classList.remove('on'); }
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
-function releaseInput() { stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
-addEventListener('blur', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; input.keys.add(e.code); if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
+addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } input.keys.add(e.code); if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
-const AIM_CONE = Math.cos((touch ? 9 : 5) * Math.PI / 180), muzzle = new THREE.Vector3(), aimEnd = new THREE.Vector3();
+const AIM_CONE = Math.cos((touch ? 9 : 5) * Math.PI / 180), muzzle = new THREE.Vector3(), aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3();
+function traceAutoTarget(v) {
+  if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
+  // A conservative second trace blocks the full rendered cover radius for assisted shots.
+  for (const a of [C.position, P]) {
+    const dx = v.x - a.x, dz = v.z - a.z, l2 = dx * dx + dz * dz || 1;
+    for (const o of map.rocks) {
+      const t = Math.max(0, Math.min(1, ((o.x-a.x)*dx + (o.z-a.z)*dz) / l2));
+      if ((a.x+dx*t-o.x)**2 + (a.z+dz*t-o.z)**2 < (o.r*1.1)**2) return false;
+    }
+  }
+  const y = gy(v.x, v.z) + 1.26;
+  // Also reject intervening terrain. The normal rock trace deliberately works in X/Z.
+  for (let i = 1; i < 12; i++) {
+    const t = i / 12, a = C.position, x = a.x + (v.x - a.x) * t, z = a.z + (v.z - a.z) * t;
+    if (gy(x, z) > a.y + (y - a.y) * t) return false;
+  }
+  autoPoint.set(v.x, y, v.z).project(C);
+  return autoPoint.z >= -1 && autoPoint.z <= 1 && Math.abs(autoPoint.x) <= .07 && Math.abs(autoPoint.y) <= .09;
+}
 function playerStep(dt) {
   if (!alive) return;
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
@@ -257,10 +285,16 @@ function playerStep(dt) {
   if (P.moving) { const n = Math.max(1, Math.hypot(fx, fz)), f = -fz / n, r = fx / n, step = sp * dt * l; [P.x, P.z] = K.pushOut(map, P.x + (Math.sin(camYaw) * f + Math.cos(camYaw) * r) * step, P.z + (-Math.cos(camYaw) * f + Math.sin(camYaw) * r) * step); }
   P.yaw = camYaw;
   // target under the crosshair (aim assist cone), else fire into the distance
-  const fwd = { x: Math.sin(camYaw), z: -Math.cos(camYaw) }; let best = null, bd = 0;
-  for (const v of st.units) { if (v.side === 'p' || !v.alive) continue; const dx = v.x - P.x, dz = v.z - P.z, d = Math.hypot(dx, dz); if (d > K.CLASSES[P.cls].range || d < .5) continue; const c = (dx * fwd.x + dz * fwd.z) / d; if (c > AIM_CONE && c > bd && K.los(map, P, v)) { bd = c; best = v; } }
-  $('cqCross').classList.toggle('on', !!best);
-  const firing = fireHold.size > 0 || k.has('Space');
+  const fwd = { x: Math.sin(camYaw), z: -Math.cos(camYaw) }; let best = null, bd = 0, auto = null, error = Infinity;
+  const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
+  if (aimedAuto) C.updateMatrixWorld();
+  for (const v of st.units) { if (v.side === 'p' || !v.alive) continue; const dx = v.x - P.x, dz = v.z - P.z, d = Math.hypot(dx, dz); if (d > K.CLASSES[P.cls].range || d < .5) continue; const c = (dx * fwd.x + dz * fwd.z) / d; if (c <= AIM_CONE || !K.los(map, P, v)) continue;
+    if (c > bd) { bd = c; best = v; }
+    if (aimedAuto && traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } }
+  $('cqCross').classList.toggle('on', aimedAuto ? !!auto : !!best);
+  const manual = fireHold.size > 0 || k.has('Space');
+  if (!manual) best = auto;
+  const firing = manual || !!auto;
   if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
     muzzle.set(P.x + Math.cos(camYaw) * .25, gy(P.x, P.z) + 1.35, P.z + Math.sin(camYaw) * .25);
     const rocket = P.rocket;
@@ -329,6 +363,9 @@ function cameraStep(dt) {
   camPos.lerp(want, 1 - Math.exp(-dt * (alive ? 14 : 2))); C.position.copy(camPos);
   if (alive) look.set(t.x + fx * 30, y + 1.6 + Math.sin(camPitch) * 30, t.z + fz * 30); else look.set(t.x, y, t.z);
   C.lookAt(look);
+  cameraYaw = camYaw; cameraPitch = camPitch;
+  const fov = FOV_WIDE + (FOV_ZOOM - FOV_WIDE) * Number(alive && zoom);
+  if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)
@@ -454,4 +491,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

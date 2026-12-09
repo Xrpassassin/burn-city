@@ -41,7 +41,7 @@ try {
         cross.classList.add('on');
         const targetDot = getComputedStyle(cross).backgroundColor;
         cross.classList.toggle('on', had);
-        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqMenu'].map(copy) };
+        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu'].map(copy) };
       });
       assert.deepEqual([hud.ret.w, hud.ret.h], [4, 4]);
       assert.notEqual(hud.targetDot, hud.dot, 'aim feedback changes color, not size');

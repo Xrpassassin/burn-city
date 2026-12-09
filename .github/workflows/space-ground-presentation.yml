@@ -8,6 +8,7 @@ on:
       - 'client/js/folk-avatar.mjs'
       - 'client/assets/citizens/*.far.*'
       - 'scripts/conquest-presentation-browser.mjs'
+      - 'scripts/conquest-zoom-browser.mjs'
       - '.github/workflows/space-ground-presentation.yml'
 permissions:
   contents: read
@@ -28,3 +29,4 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/ground-presentation-http.log 2>&1 &
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/conquest-presentation-browser.mjs http://127.0.0.1:8080
+          node scripts/conquest-zoom-browser.mjs http://127.0.0.1:8080

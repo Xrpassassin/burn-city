@@ -82,3 +82,33 @@ test('Space expires only empty shards and removes empty zones, never recycling s
     newSocket.close();
   } finally { Date.now = realNow; }
 });
+
+test('A pilot can leave flight without clearing a still-occupied star system', () => {
+  const S = require('../server/space-mmo');
+  const a = socket(), b = socket(), other = socket();
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    const pilot = S.attach(a, url('mode=space')), wing = S.attach(b, url('mode=space'));
+    S.attach(other, url('mode=space'));
+    a.update({ t:'st', zone:'sys:ashfall', ship:'talon' });
+    b.update({ t:'st', zone:'sys:ashfall', ship:'prospector' });
+    other.update({ t:'st', zone:'sys:crimson', ship:'cb1' });
+    const room = wing.shard.id;
+    S._tick();
+    assert.equal(a.sent.at(-1).peers[0].ship, 'prospector');
+    assert.equal(b.sent.at(-1).peers[0].ship, 'talon');
+    a.update({ t:'st', zone:null }); // exits flight, socket remains open
+    now += S.EMPTY_GRACE_MS + 1; S._tick();
+    assert.equal(pilot.shard, null);
+    assert.equal(wing.shard.id, room);
+    assert.deepEqual(S.stats()['sys:ashfall'], [1]);
+    assert.deepEqual(S.stats()['sys:crimson'], [1]);
+    assert.deepEqual(b.sent.at(-1).peers, []);
+    a.update({ t:'st', zone:'sys:ashfall', ship:'warden' });
+    S._tick();
+    assert.equal(pilot.shard.id, room);
+    assert.equal(b.sent.at(-1).peers[0].ship, 'warden');
+  } finally { a.close(); b.close(); other.close(); Date.now = realNow; }
+});

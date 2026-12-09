@@ -508,7 +508,10 @@ function init() {
         loadGof();
       }).catch(e => { SP.frontierError = String(e?.message || e); console.warn('orbital frontier', e); });
       if (!frontierEnabled) loadGof();
-      if (mmoEnabled) import('../space/space-mmo.mjs').then(m => { mmo = m.startSpaceMmo({ city: c, root: roam.root, layer: SPACE_LAYER, test: Q.get('spacemmotest') === '1' || Q.get('debug') === '1' }); SP.mmo = mmo; })
+      if (mmoEnabled) import('../space/space-mmo.mjs').then(m => { mmo = m.startSpaceMmo({ city: c, root: roam.root, layer: SPACE_LAYER,
+        getShip: () => fs?.stage === 'space' && frontier?.customHull ? frontier.market.ship : (syncHull() ? hullId : 'cb1'),
+        getCb1: () => { if (!shipViews.lod) wantShip('lod'); return shipViews.lod; },
+        test: Q.get('spacemmotest') === '1' || Q.get('debug') === '1' }); SP.mmo = mmo; })
         .catch(e => { SP.mmoError = String(e?.message || e); console.warn('space mmo', e); });
       return roam.ready;
     }).then(() => { roamReady = true; }).catch(e => { SP.error = 'roam: ' + String(e && e.stack || e).slice(0, 240); console.warn('space roam', e); });

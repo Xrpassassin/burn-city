@@ -8,7 +8,11 @@ const GUNS = Object.freeze({
 });
 const mixes = new WeakMap();
 
+const NOOP = Object.freeze({ stop() {}, propulsion() {}, beam() {}, shot() { return false; } });
+const OFF = (() => { try { return new URLSearchParams(location.search).get('flightaudio') === '0'; } catch { return false; } })();   // ?flightaudio=0 kill switch
+
 export function flightAudio(city) {
+  if (OFF) return NOOP;
   if (!mixes.has(city)) mixes.set(city, createFlightAudio(() => city.audio?.()));
   return mixes.get(city);
 }

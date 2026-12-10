@@ -213,7 +213,7 @@ function build() {
   jetwayFallback.name = 'airport-jetway-fallback';
   jetwayFallback.add(new THREE.Mesh(merge(solidJetway(pilotJetway)),mat),new THREE.Mesh(glassJetway(pilotJetway),glass));
   grp.add(jetwayFallback);
-  let jetwayRequested = false;
+  let jetwayRequested = new URLSearchParams(location.search).get('jetway') === '0';   // ?jetway=0 keeps the in-engine bridge (CC0 model off)
   function wantJetway() {
     if (jetwayRequested || Math.hypot(c.C.position.x - pilotJetway.x, c.C.position.y, c.C.position.z - pilotJetway.door.z) > 240) return;
     jetwayRequested = true;

@@ -9,6 +9,17 @@ export const OUTCOMES = Object.freeze({
   medic: { name: 'Hand it to the outpost medic', cost: 'Treat the people waiting here. The shuttle leaves without this crate.', reply: '“Intake is open. Bring them in.” The clinic boards go green. The cold-route manifest stays empty.' },
   runner: { name: 'Hand it to the shuttle runner', cost: 'Supply several clinics on the cold route. The patients here will have to wait.', reply: '“Cold cargo received. Seal the lock.” The shuttle’s launch board goes green. At the clinic, the waiting list stays pinned up.' },
 });
+const CHIEF_LINES = Object.freeze({
+  medic: 'Clinic opened before shift change. Three patients went home. Outer relay’s still waiting on its crate.',
+  runner: 'Cold shuttle made all three relays. Our clinic had to turn people away until the next shipment.',
+});
+
+// Snapshot once at station entry. It’s a private story reaction, not a faction write.
+export function dockChiefLine(storage) {
+  const { state } = readCheckpoint(storage);
+  return state?.step === 'complete' ? CHIEF_LINES[state.recipient] : null;
+}
+
 const stages = ['port', 'orbit', 'cleared', 'pad', 'complete'];
 const callsignOf = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,23}$/u.test(value.trim()) ? value.trim() : null;
 const hullOf = value => typeof value === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(value) ? value : null;

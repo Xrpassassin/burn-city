@@ -26,6 +26,11 @@ try {
   const open = () => tap('#fwCrateOpen');
   const close = () => page.locator('#fwCrate').getByRole('button',{name:'Close',exact:true}).tap();
   const state = () => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+  const nearChief = async () => {
+    assert(await page.evaluate(() => window.__citySpace.station.tp(0,-22.2,-8.6)));
+    await page.waitForFunction(() => window.__citySpace.station.state()?.inside?.prompt?.crew === 'bst-dock-chief');
+  };
+  const followup = () => page.getByRole('button',{name:'Shipment follow-up',exact:true});
   const stage = name => page.waitForFunction(n => window.__citySpace?.state?.().stage === n,name,{timeout:70000});
   const step = name => page.locator('#fwCrateOpen[data-checkpoint='+name+']').waitFor();
   const ready = () => page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:130000});
@@ -75,9 +80,26 @@ try {
   assert.deepEqual([finish.callsign,finish.background,finish.step,finish.recipient],['Rook','clinic','complete', runner ? 'runner' : 'medic']);
   // A completed save must remain intact when the city is reopened without the opt-in.
   await close();
+  await nearChief();
+  assert.equal(await followup().count(),0,'no retrospective line on the delivery visit');
   await page.getByRole('button',{name:/Leave/}).filter({visible:true}).first().tap();
   await stage('bst-docked');
   await page.waitForFunction(() => window.__citySpace.station.shipment() === null);
+  await tap('#bcSpPrompt[data-action=choose]');
+  await page.getByRole('group',{name:'Nearby flight actions'}).getByRole('button',{name:'Enter Burn Station',exact:true}).tap();
+  await stage('bst-inside');
+  await nearChief();
+  await followup().waitFor();
+  const chief = page.locator('#bcBst .shipment-reply');
+  if (runner) await followup().tap(); else await page.keyboard.press('e');
+  assert.match(await chief.innerText(), runner ? /Cold shuttle made all three relays/ : /Three patients went home/);
+  await followup().tap();
+  assert.equal(await chief.locator('strong').count(),1,'repeated interaction cannot stack a caption');
+  assert.equal(await page.evaluate(()=>window.__crateWrites),before+1,'the follow-up must not write');
+  await tap('#bcBstLeave');
+  await stage('bst-docked');
+  assert.equal(await chief.textContent(),'');
+
   await page.goto(base,{waitUntil:'domcontentloaded'});
   await ready();
   assert.equal(await page.locator('#fwCrateOpen').count(),0);
@@ -89,5 +111,5 @@ try {
   assert.match(await page.locator('#fwCrate').innerText(), receipt);
   assert.equal(await page.locator('#fwCrate').getByRole('radio',{name:/Hand it to/}).count(),0);
   assert.deepEqual(await state(),finish);
-  console.log('Far Wake mobile: real orbit and docking, chosen hatch opens and clears on exit, one write, saved recap, normal route unchanged.');
+  console.log('Far Wake mobile: real orbit and docking, chosen hatch opens and clears on exit, one write, private dock-chief follow-up on return, saved recap, normal route unchanged.');
 } finally { await browser.close(); }

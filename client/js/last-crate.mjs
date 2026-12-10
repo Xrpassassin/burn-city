@@ -1,5 +1,5 @@
 import { mountShipment } from './last-crate-scene.mjs';
-import { BACKGROUNDS, OUTCOMES, SAVE_KEY, commitCheckpoint, readCheckpoint } from './last-crate-core.mjs';
+import { BACKGROUNDS, OUTCOMES, SAVE_KEY, commitCheckpoint, dockChiefLine, readCheckpoint } from './last-crate-core.mjs';
 
 const INTRO = 'Burn Port has lost contact with a courier carrying emergency medicine. Follow the flight to Burn Station. Two people on the pad need that crate for different reasons.';
 const PAD = 'Hangar deck · medicine transfer';
@@ -202,4 +202,5 @@ export function installLastCrate({ getFlight, getStation }) {
   window.addEventListener('pagehide', () => { clearInterval(interval); interval = null; scene?.(); scene = null; sceneKey = ''; });
   window.addEventListener('pageshow', resume);
   resume();
+  return () => dockChiefLine(storage);
 }

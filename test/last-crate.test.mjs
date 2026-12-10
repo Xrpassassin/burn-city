@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SAVE_KEY, commitCheckpoint, nextCheckpoint, readCheckpoint } from '../client/js/last-crate-core.mjs';
+import { SAVE_KEY, commitCheckpoint, dockChiefLine, nextCheckpoint, readCheckpoint } from '../client/js/last-crate-core.mjs';
 
 const profile = { type: 'create', callsign: ' Rook ', background: 'clinic', ship: 'cb1' };
 const driveToPad = s => {
@@ -81,4 +81,15 @@ test('an interaction queued behind the save lock must still be valid when it run
   nearby = false;
   run();
   assert.equal(await pending, false);
+});
+
+
+test('dock chief replies are branch-specific, read-only, and absent for invalid or unfinished saves', () => {
+  const pad = driveToPad(nextCheckpoint(null, profile));
+  const view = state => ({ getItem: () => JSON.stringify(state), setItem: () => assert.fail('dialogue must not write') });
+  assert.match(dockChiefLine(view(nextCheckpoint(pad, { type: 'deliver', recipient: 'medic' }))), /Three patients went home/);
+  assert.match(dockChiefLine(view(nextCheckpoint(pad, { type: 'deliver', recipient: 'runner' }))), /Cold shuttle made all three relays/);
+  assert.equal(dockChiefLine(view(pad)), null);
+  assert.equal(dockChiefLine(view({ ...pad, step: 'complete', recipient: 'unknown' })), null);
+  assert.equal(dockChiefLine({ getItem: () => '{broken' }), null);
 });

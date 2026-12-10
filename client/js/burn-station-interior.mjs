@@ -49,6 +49,9 @@ function css() {
 #bcBst.desk .bc-wstick,#bcBst.desk .bc-wrun,#bcBst.sheet .bc-wstick,#bcBst.sheet .bc-wrun{display:none!important}
 #bcBstChip{position:fixed;left:0;top:0;z-index:48;display:flex;gap:6px;pointer-events:none;max-width:300px}
 #bcBstChip[hidden]{display:none}
+#bcBst .shipment-reply{pointer-events:none;position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + max(134px,24dvh));width:min(92vw,460px);box-sizing:border-box;background:#101d29f5;color:#f2faff;border:1px solid #7a9fb6;border-radius:10px;padding:10px 14px;line-height:1.45}
+#bcBst .shipment-reply:empty{display:none}
+#bcBst .shipment-reply strong{color:#ffdc8a;display:block;margin-bottom:4px}
 #bcBstChip button{pointer-events:auto;min-height:40px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
 #bcBstChip button.sub{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcBstFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .34s cubic-bezier(.45,0,.2,1)}#bcBstFade.on{opacity:1}`;
@@ -68,7 +71,7 @@ function skyTexture(low) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false, parkedHull = () => 'cb1' }) {
+export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false, getShipmentReply = null, parkedHull = () => 'cb1' }) {
   // Galaxy on Fire terminals + KOTOR saga talk (client/space/gof-*.mjs, loaded on first entry; ?gof=0 / ?saga=0) and the datapad (?datapad=0)
   const SAGA = gof && new URLSearchParams(location.search).get('saga') !== '0';
   let G = null; const gofLoad = gof ? Promise.all([import('../space/gof-net.mjs'), import('../space/gof-ui.mjs'), import('../space/saga-core.mjs')]).then(([net, ui, saga]) => { G = { net, ui, saga }; return G; }).catch(e => { console.warn('gof ui', e); return null; }) : Promise.resolve(null);
@@ -174,6 +177,23 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   hud.innerHTML = `<div class="look" aria-hidden="true"></div><div class="cap" role="status"><span>Burn Station</span><small>${HINT}</small></div>
 <div class="tr"><button type="button" class="leave" id="bcBstLeave" aria-label="Leave station">Leave<span class="l"> station</span></button></div><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
   document.body.append(hud);
+  let shipmentLine = null, replyTimer = null;
+  const caption = document.createElement('div');
+  caption.className = 'shipment-reply';
+  caption.setAttribute('role', 'status');
+  caption.setAttribute('aria-atomic', 'true');
+  hud.append(caption);
+  const clearShipmentReply = () => {
+    clearTimeout(replyTimer); replyTimer = null; caption.replaceChildren();
+  };
+  function showShipmentReply() {
+    if (!wanted()?.shipment || replyTimer !== null) return false;
+    const name = document.createElement('strong');
+    name.textContent = 'Dock Chief Ivo Rask';
+    caption.append(name, document.createTextNode(shipmentLine));
+    replyTimer = setTimeout(clearShipmentReply, 10000);
+    return true;
+  }
   const $ = s => hud.querySelector(s), capName = $('.cap span'), capHint = $('.cap small');
   const chip = document.createElement('div'); chip.id = 'bcBstChip'; chip.hidden = true; document.body.append(chip);
   const fade = document.createElement('div'); fade.id = 'bcBstFade'; document.body.append(fade);
@@ -206,7 +226,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (n === 'pointerup' && moved < 10 && performance.now() - downAt < 450) { const npc = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); if (npc && String(npc.id).startsWith('bst-')) talk(npc.id); }
   });
   addEventListener('keydown', e => {
-    if (!active || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (!active || document.getElementById('fwCrate')?.open || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (e.code === 'Enter' && e.target.closest?.('#bcBstChip button[data-shipment-reply]')) return;
     if (e.code === 'KeyE' || e.code === 'Enter') { if (!e.repeat) act(); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!KEYS[e.code]) return; keys.add(KEYS[e.code]); e.preventDefault(); e.stopImmediatePropagation();
   }, true);
@@ -225,7 +246,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   function placeChip() {
     const vw = innerWidth, vh = innerHeight; chip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of hud.querySelectorAll('.cap, .tr, .stick, .bc-wrun')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
+    for (const el of hud.querySelectorAll('.cap, .tr, .stick, .bc-wrun, .shipment-reply')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     for (const el of document.querySelectorAll('#bcNotifyLane > .toast, #npcChat:not([hidden]), #bcSwSheet:not([hidden]) .sh')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     const w = Math.min(300, chip.scrollWidth + 4 || 220);
     const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: () => 42, top: 8, bottom: vh - 8 });
@@ -234,12 +255,20 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   }
   const btn = (label, fn, sub = false) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (sub) b.className = 'sub'; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b; };
   function setPrompt(p) {
-    const key = p ? p.id + ':' + p.label + ':' + (p.crew || '') : '';
+    const key = p ? p.id + ':' + p.label + ':' + (p.crew || '') + ':' + !!p.shipment : '';
     prompt = p;
     if (key !== promptKey) {
       promptKey = key; chip.hidden = !p; chip.replaceChildren();
       if (p?.id === 'lift') for (const s of p.lift.stops) chip.append(btn((s.level > p.lift.level ? '▲ ' : '▼ ') + DECKS[s.level].short, () => ride(s.door)));
-      else if (p?.id === 'crew') { if (p.act !== 'talk') chip.append(btn(p.label, () => act(p))); chip.append(btn(p.act !== 'talk' ? 'Talk' : p.label, () => talk(p.crew), p.act !== 'talk')); }
+      else if (p?.id === 'crew') {
+        if (p.shipment) {
+          const reply = btn('Shipment follow-up', showShipmentReply);
+          reply.dataset.shipmentReply = '1';
+          chip.append(reply);
+        }
+        if (p.act !== 'talk') chip.append(btn(p.label, () => act(p, true)));
+        chip.append(btn(p.act !== 'talk' ? 'Talk' : p.label, () => talk(p.crew), p.act !== 'talk'));
+      }
       else if (p?.id === 'point') chip.append(btn(p.label, () => act(p)));
       else if (p) chip.append(btn(p.label, () => act(p)));
       if (p) placeChip();
@@ -249,7 +278,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (!active || riding || !nav) return null;
     if (window.__npcChatOpen || document.querySelector('#bcSwSheet:not([hidden])')) return null;
     if (window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen()) return null;
-    return promptAt(nav, st, crew, G ? STATION_POINTS : []);
+    const target = promptAt(nav, st, crew, G ? STATION_POINTS : []);
+    return shipmentLine && target?.crew === 'bst-dock-chief' ? { ...target, shipment: true } : target;
   }
   function talk(id) {
     const cm = crew.find(m => m.id === id); if (!cm) return false;
@@ -265,8 +295,9 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     G.ui.openDialogue(node, { onFocus: crewId => { focusId = crewId; }, onClose: () => { focusId = null; }, onEvent: e => { if (e === 'recruited') say('Dax Moreno joined you as a wingman'); if (e === 'companion_left') say('Dax left your wing'); if (e === 'side_offered') say('Dax has something to ask you'); } });
   }
   function openTerm(tab) { if (!G) { say('Trade network is off (?gof=0)'); return; } closeNpcChat(); clearInput(); G.ui.openTerminal('burn-station', { tab }); }
-  function act(p = wanted()) {
+  function act(p = wanted(), preserveAction = false) {
     if (!active || !p) return null;
+    if (p.shipment && !preserveAction) { showShipmentReply(); return p; }
     if (p.id === 'lift') ride(p.stop || p.lift.stops[0].door);
     else if (p.id === 'crew') { if (p.act === 'talk') talk(p.crew); else { closeNpcChat(); if (!openFleet?.(p.act)) say('Space War sheets are off (?spacewar=0)'); } }
     else if (p.id === 'ship') onExit?.('ship');
@@ -359,6 +390,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (lamp) { lampSaved = { i: lamp.intensity, c: lamp.color.getHex(), d: lamp.distance }; lamp.layers.enable(STATION_LAYER); }
     slots = (c.lightSlots || []).map(l => ({ l, i: l.intensity, c: l.color.getHex(), d: l.distance, p: l.position.clone() }));
     for (const s of slots) s.l.layers.enable(STATION_LAYER);
+    shipmentLine = getShipmentReply?.() || null;
     root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; headInit = false; clearInput();
     document.body.classList.add('bc-bst'); hud.classList.add('on'); active = true; window.__bstInside = true;
     berthClock=0; void berth?.update(true,parkedHull());
@@ -370,6 +402,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   }
   function exit() {
     if (!active) return;
+    shipmentLine = null; clearShipmentReply();
     active = false; berth?.clear(); window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
     focusId = null; focusK = 0; pad?.setContext(null); try { mmo?.()?.idle?.(); } catch {}
     if (G) { G.ui.closeTerminal(); G.ui.closeDialogue(true); G.net.op({ op: 'undock' }); }
@@ -414,7 +447,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     window.__cityPaused = true;
     if (hemi) hemi.intensity = .85; if (amb) amb.intensity = .45;
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
-    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
+    const chatting = !!(document.getElementById('fwCrate')?.open || window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
     if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
     const stX = cs ? cs.x : stick[0], stY = cs ? cs.forward : stick[1];
     const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stX, iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stY;
@@ -468,6 +501,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   const api = {
     root, ready, enter, exit, act, ride, talk, layer: STATION_LAYER, error: null,
+    shipmentDeck: () => active && !riding && st.level === 0 ? { floorY: nav.floorY(0), near: Math.hypot(st.x + 7, st.z - 3.45) <= 5 } : null,
     get active() { return active; },
     state: () => ({ active, level: st.level, deck: DECKS[st.level]?.name, area: nav ? areaAt(st.level, st.x, st.z) : '', x: +st.x.toFixed(2), z: +st.z.toFixed(2), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2),
       speed: +st.speed.toFixed(2), bumps: st.bumps, dist: +st.dist.toFixed(1), prompt: wanted(), riding: !!riding, rides, camDist: +camDist.toFixed(2), bodyHidden,
@@ -476,6 +510,12 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
       doors: doors.map(d => ({ id: d.id, open: +d.frac.toFixed(2) })), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error || error }),
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
     tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,
+    shipment: test ? () => {
+      const scene = root.getObjectByName('final-shipment');
+      return scene ? { clinicOpen: scene.getObjectByName('clinic-hatch').getObjectByName('hatch').position.y > 2.9,
+        shuttleOpen: scene.getObjectByName('cold-route-airlock').getObjectByName('hatch').position.y > 2.9,
+        delivered: !scene.getObjectByName('medicine-crate').visible } : null;
+    } : undefined,
     look: test ? (yaw, pitch) => { st = { ...st, yaw, pitch }; return true; } : undefined,
     stick: test ? (x, y) => { if (cs) cs.set(x, -y); else { stickRaw = Math.hypot(x, y); setStick(x, y); } return true; } : undefined,
     input: test ? () => ({ controls: cs ? 'city' : 'classic', keys: [...keys], stick: cs ? [cs.x, cs.forward] : [...stick], run: cs ? cs.run : null, stickId, lookId, sheet: sheetOpen }) : undefined,

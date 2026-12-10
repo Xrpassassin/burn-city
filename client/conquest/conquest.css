@@ -203,3 +203,5 @@ body:not(.touch) #cqHud #cqPick{bottom:calc(var(--hud-bottom) + 84px)}
 #cqNadeWarn{position:absolute;left:0;top:0;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#ff3a2acc;color:#fff;font:900 18px system-ui;box-shadow:0 0 12px #ff3a2a;animation:cqWarn .3s steps(2) infinite}
 #cqNadeWarn[hidden]{display:none}
 @keyframes cqWarn{50%{opacity:.55}}
+/* cutscenes (cinematics.mjs + shared cutscene.mjs): the HUD, deploy screen and end card wait under the letterbox */
+body.bc-cut #cqHud,body.bc-cut #cqSpawn,body.bc-cut #cqEnd{visibility:hidden}

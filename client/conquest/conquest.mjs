@@ -25,6 +25,7 @@ import { mountConquestLandmarks } from './landmarks.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
+import { createCinematics } from './cinematics.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -146,6 +147,9 @@ const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vert
 let trI = 0;
 // weapon FX (bolts, flashes, impacts; 2 draws, pooled) + per-unit last shot time for the recoil/fire animation
 const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
+// cutscenes (cinematics.mjs, shared client/js/cutscene.mjs): dropship landing on the first deploy, victory orbit; ?cutscenes=0 = none
+const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: SECTORS[sector][0], from: Q.get('from') || '', FXW, lowTier });
+let showVictor = false;   // keep your soldier drawn for the victory scene
 let shotSeen = 0, kickP = 0, kickY = 0;
 const MZ = new THREE.Matrix4(), MZ_Q = new THREE.Quaternion(), MZ_E = new THREE.Euler(), MZ_BARREL = new THREE.Matrix4().makeTranslation(0, .03, -.62), MZ_1 = new THREE.Vector3(1, 1, 1);
 function muzzleOf(u, out) {   // the end of the gun as drawUnits draws it (GRIP + barrel), in world space
@@ -324,7 +328,15 @@ async function loadMeta() {
   try { const r = await fetch(`/api/space/conquest/rooms?sector=${sector}`, { cache: 'no-store' }); const j = await r.json(); if (j?.ok) roomCounts = j.rooms; } catch {}
   if (!$('cqSpawn').hidden) { drawClasses(); drawSides(); }
 }
-$('cqDeploy').onclick = () => { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; equipLoadout(); if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } if (gearLab) K.equipSandbox(P); alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); };
+$('cqDeploy').onclick = () => {
+  // first deploy of the battle: the dropship scene plays, then you are on the ground (later deploys are instant)
+  if (CIN?.active) return;   // the landing scene is already playing
+  const p = !deployedOnce && CIN && st.posts.find(q => q.id === spawnAt && q.own === 'p');
+  if (p) { const mid = st.posts[1], L = { x: p.x - 6, z: p.z + 6 }; $('cqSpawn').hidden = true;
+    if (CIN.landing(L, Math.atan2(mid.x - L.x, -(mid.z - L.z)), () => { camPos.copy(C.position); doDeploy(); })) return; $('cqSpawn').hidden = false; }
+  doDeploy();
+};
+function doDeploy() { if (!K.unlocked(P.cls, renown)) P.cls = 'trooper'; equipLoadout(); if (!K.spawn(st, P, spawnAt)) { openSpawn('That post was lost. Pick another.'); return; } if (gearLab) K.equipSandbox(P); alive = true; deployedOnce = true; camYaw = P.yaw; $('cqSpawn').hidden = true; hud.hidden = false; askPractice(); }
 // practice battles get a server token at the first deploy (records renown; nothing else); offline = unrecorded practice
 async function askPractice() {
   if (warBattle || practiceAsked || Q.get('practice') === '0') return; practiceAsked = true;
@@ -507,15 +519,15 @@ function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = alive && !!equipped && !playerLook.userData.scoped;
+  playerLook.visible = (alive || showVictor) && !!equipped && !playerLook.userData.scoped;
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
   const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
   if (pv) playerLook.visible = !!equipped;
-  const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive)), ...net.peerUnits()].slice(0, MAXU);
+  const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
-    if ((u === P && equipped && alive) || u === pv) {
+    if ((u === P && equipped && (alive || showVictor)) || u === pv) {
       playerLook.position.set(u.x, y, u.z);
       playerLook.rotation.y = -u.yaw;
       poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
@@ -672,7 +684,7 @@ function frame(now) {
   for (let i = 0; i < TR; i++) if (trLife[i] > 0) { trLife[i] -= dt; if (trLife[i] <= 0) trPos.fill(0, i * 6, i * 6 + 6); }
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
-  drawUnits(now / 1000); cameraStep(dt);
+  drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
   if (frames % 30 === 0) { stats.draws.push(R.info.render.calls); stats.fps.push(Math.round(1 / Math.max(dt, 1e-3))); if (stats.draws.length > 40) { stats.draws.shift(); stats.fps.shift(); } }
@@ -682,6 +694,7 @@ function frame(now) {
 async function finish(over) {
   if (ended) return; ended = true; st.over = st.over || over; alive = false; hud.hidden = true; $('cqSpawn').hidden = true; releaseInput();
   const won = over.win === 'p'; $('cqEnd').hidden = false;
+  if (won && CIN && deployedOnce) { showVictor = P.alive; playerLook.userData.scoped = false; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
   $('cqEndSub').textContent = `${SECTORS[sector][0]} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)
@@ -725,4 +738,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

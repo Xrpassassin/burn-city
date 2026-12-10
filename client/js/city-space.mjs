@@ -551,6 +551,7 @@ function init() {
   function loadGof() {
     if (!gofEnabled || gofLoading || (warEnabled && frontierEnabled && !war && !SP.warError)) return;
     gofLoading = import('../space/gof.mjs').then(m => {
+      import('./ground-battle-launch.mjs').then(g => g.installGroundBattleLaunch()).catch(e => console.warn('ground launch', e));   // window.__groundBattleLaunch (space → Conquest)
       gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, getFlight: () => fs?.stage === 'space' && !frontier?.docked && !frontier?.drilling && !gof?.busy ? fs.space : null, layer: SPACE_LAYER }); SP.gof = gof;
       SP.gofSystemName = () => ({ burn: 'X System', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
       if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());

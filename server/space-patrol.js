@@ -34,6 +34,9 @@ const CAPS = Object.freeze({
 const WING_CLS = Object.freeze(['fighter', 'interceptor', 'gunship', 'support']);
 // weapon types (plasma / acid / beam, space-combat-core.mjs WEAPON_TYPES) come from the fitted gun; SPACE_WEAPONTYPES=0 = bolts only
 if (process.env.SPACE_WEAPONTYPES === '0') W.WEAPONS.on = false;
+// AI gunnery (Dec 10 2026, AIM in space-combat-core.mjs): reaction delay, lagged lead, range/crossing aim error, flinches.
+// SPACE_AIMFIX=0 = the old near-perfect pirate aim in the shared battle.
+if (process.env.SPACE_AIMFIX === '0') W.AIM.on = false;
 // Squadron wingmen (Dec 9 2026): each pilot's launched wingmen ride presence as `wg` (space-mmo.js sanitises it) and become
 // shells in the shared battle, like the pilot's own shell: pose from the client, fired by the server at the shared ship the
 // client says that wingman is shooting (checked: range, nose cone, leash), damage capped. Before this, wingmen bolts only

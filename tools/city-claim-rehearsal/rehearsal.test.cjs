@@ -50,3 +50,27 @@ test('both duplicate proof claims and second credits against the same quote fail
   assert.equal(examine({...q,id:'another'},{...p,quote:'another'},160),'duplicate');
   assert.equal(examine(q,{...p,operation:'1'},160),'duplicate');
 });
+
+test('a reopened ledger retains grants and rejects both forms of replay', t => {
+  const {openFixtureLedger}=require('./fixture-ledger.cjs');
+  const {join}=require('node:path');
+  const {mkdtempSync,rmSync}=require('node:fs');
+  const dir=mkdtempSync(join(require('node:os').tmpdir(),'claim-fixture-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'fixture.sqlite');
+  const [q,p]=pair();
+  let ledger=openFixtureLedger(path,routes);
+  try {
+    assert.equal(ledger.examine(q,{...p,units:'1'},160),'quote_mismatch');
+    assert.equal(ledger.lookup(q.id),undefined);
+    assert.equal(ledger.examine(q,p,160),'would_credit');
+  } finally { ledger.close(); }
+  ledger=openFixtureLedger(path,routes);
+  try {
+    assert.deepEqual({...ledger.lookup(q.id)}, {chain:'solana',player:q.player,item:q.item});
+    assert.equal(ledger.examine(q,{...p,operation:'1'},160),'duplicate');
+    assert.equal(ledger.examine({...q,id:'another'},{...p,quote:'another'},160),'duplicate');
+    assert.equal(ledger.lookup('another'),undefined);
+    assert.equal(ledger.examine(...pair('sui'),160),'would_credit');
+  } finally { ledger.close(); }
+});

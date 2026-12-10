@@ -15,8 +15,21 @@ try {
   await page.goto(origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&spacemmo=0&spacegame=0&gof=0&fleet=0',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:130000});
   await press('#bcMoveGamesOpen'); await press('#bcMgGamesTab'); await press('[data-game=space-rpg]');
+  const arrival = page.locator('#bcSpFade .fwArrival');
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const card = document.querySelector('#bcSpFade.on[data-scene=arrival] .fwArrival');
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      window.__farWakeArrivalObserved = {text:card.textContent, fits:r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth};
+      observer.disconnect();
+    });
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+  });
   await page.waitForFunction(()=>window.__citySpace.roam?.toSpace(),null,{timeout:60000});
   await page.waitForFunction(()=>window.__citySpace.state().stage==='space',null,{timeout:60000});
+  await arrival.waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(()=>window.__farWakeArrivalObserved), {text:'The Far WakeEntering orbit', fits:true});
   assert(await page.evaluate(()=>window.__citySpace.roam.tp('burn-station')));
   await page.locator('#bcSpPrompt[data-action=dock-station]').waitFor({state:'visible'});
   if(mobile)await press('#bcSpPrompt');else await page.keyboard.press('e');

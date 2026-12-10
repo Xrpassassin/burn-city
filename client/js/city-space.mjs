@@ -560,7 +560,7 @@ function init() {
   function enterSpace() {
     if (!fs || !['pilot', 'orbit-resume'].includes(fs.stage) || fs.entering) return;
     fs.entering = true; pilot.show(false);
-    roam.flash(360).then(() => {
+    roam.flash(360, "arrival").then(() => {
       if (!fs || !['pilot', 'orbit-resume'].includes(fs.stage)) { roam.unflash(); return; }
       spaceLayer(ship); spaceLayer(iss);
       roam.enter();

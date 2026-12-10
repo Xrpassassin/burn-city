@@ -1,7 +1,7 @@
 'use strict';
 
 // Synthetic treasury planning only. Never imports the game or a wallet/RPC client.
-const ROUTES = new Map([['solara', ['solana','SOL']], ['suiren', ['sui','SUI']]]);
+const ROUTES = new Map([['solana', ['solana','SOL']], ['sui', ['sui','SUI']]]);
 const SCALE = 10000n;
 const bps = n => Number.isInteger(n) && n >= 0 && n <= 10000;
 const amount = s => {

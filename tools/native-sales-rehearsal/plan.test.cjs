@@ -3,7 +3,7 @@ const test = require('node:test');
 const {equal, deepEqual, throws} = require('node:assert/strict');
 const {plan} = require('./plan.cjs');
 
-function fixture(city='solara', chain='solana', native='SOL') {
+function fixture(city='solana', chain='solana', native='SOL') {
   return {
     city, inventoryUnits:'1000',
     policy:{approved:true,liquidityBps:2500,reserveBps:1000},
@@ -16,7 +16,7 @@ test('nets fees and refunds before rounding reserve and calculating pool invento
   deepEqual(plan(fixture()),{chain:'solana',native:'SOL',count:1,reservedUnits:'88',budgetUnits:'196',status:'review_only',pairedRequiredUnits:'131'});
 });
 test('Sui batches remain denominated in SUI; BURN City is out of scope',()=>{
-  equal(plan(fixture('suiren','sui','SUI')).native,'SUI');
+  equal(plan(fixture('sui','sui','SUI')).native,'SUI');
   equal(plan(fixture('burn','xrpl','XRP')).status,'city_out_of_scope');
 });
 test('no approved allocation, no plan',()=>{
@@ -30,7 +30,7 @@ test('pending rows do not fund liquidity',()=>{
   equal(plan(f).budgetUnits,'0');
 });
 test('wrong city, chain or asset cannot count',()=>{
-  for (const change of [{city:'suiren'},{chain:'sui'},{native:'WSOL'}]){
+  for (const change of [{city:'sui'},{chain:'sui'},{native:'WSOL'}]){
     const f=fixture();
     Object.assign(f.receipts[0],change);
     equal(plan(f).status,'receipt_route_mismatch');

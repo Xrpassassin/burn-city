@@ -10,6 +10,7 @@
 // Low graphics tier: smaller textures, half the lights, no pools/stand outlines/approach lights. All procedural (no outside assets).
 import { attachJobNpc, routeJobNpc, jobEvent, cityNpcNavigation } from './npc-life-adapters.mjs';
 import * as THREE from 'three';
+import { FORECOURT, terminalTrip, yieldsAtCrossing } from './airport-forecourt.mjs';
 import { bannerFlightPose } from './airport-banner-route.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -26,7 +27,7 @@ A.citizenPosts = {
   west: { x: -120, z: TERM.z + TERM.d / 2 + 14 },
   east: { x: -90, z: TERM.z + TERM.d / 2 + 14 }
 };
-const ROAD = { x: 0, z0: -335, z1: -515 }, CURB = { z: -522 };
+const ROAD = { x: 0, z0: FORECOURT.entranceZ, z1: -515 }, CURB = { z: FORECOURT.curbZ };
 
 function runwayTex(low) {   // weathered asphalt + rubber build-up only; markings are real geometry (sharp at any distance)
   const W = low ? 1024 : 2048, H = low ? 128 : 256, k = W / 1100, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
@@ -115,6 +116,24 @@ function build() {
     sw.push(box(172, H, 9, 0, H / 2, CURB.z - 6 - 4.5, K), box(172, H + .04, .3, 0, (H + .04) / 2, CURB.z - 6.15, C));
     for (const z of [ROAD.z1 + 6 + 7.7]) for (const [x0, x1] of [[-87.5, -7.7 - 1.5], [7.7 + 1.5, 87.5]]) sw.push(box(x1 - x0, H, 3, (x0 + x1) / 2, H / 2, z, K));
     add(merge(sw), mat); }
+  // Terminal forecourt: protected waiting strip and two continuous crossing aisles.
+  // Cosmetic changes and low bollard colliders stay north of the terminal/airside.
+  {
+    const surface = [], fixtures = [];
+    for (const x of FORECOURT.crossings) {
+      for (const z of [FORECOURT.joinZ, CURB.z]) {
+        for (let dx = -1.8; dx <= 1.8; dx += .9) surface.push(box(.43,.016,11.8,x+dx,.19,z,0xf3f2df));
+      }
+      surface.push(box(5,.045,1.2,x,.215,-515.5,0xe6c379));
+    }
+    for (const x of FORECOURT.bollards) {
+      const z = -531;
+      fixtures.push(cyl(.22,.28,1.08,x,.72,z,0x49586a,8),cyl(.235,.235,.16,x,1.02,z,0xffc259,8));
+      c.colliders.push({x,z,r:.28,h:1.45,nc:true});
+    }
+    add(merge(surface),mat).name = 'airport-forecourt-crossings';
+    add(merge(fixtures),mat).name = 'airport-forecourt-bollards';
+  }
   const lotM = new THREE.Mesh(new THREE.PlaneGeometry(120, 60).rotateX(-Math.PI / 2).translate(-170, .03, -480), new THREE.MeshStandardMaterial({ color: 0x3a3b40, roughness: .95 })); grp.add(flat(lotM, 2));
 
   // ---- painted markings: ONE merged mesh. quad(): four world-plane corners, either winding (double-sided).
@@ -287,15 +306,15 @@ function build() {
   const NC = tier === 'low' ? 6 : tier === 'high' ? 14 : 10;
   const carIM = new THREE.InstancedMesh(carGeo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .5, roughness: .35 }), NC); carIM.frustumCulled = false; grp.add(carIM);
   const PAL = [0xc8ccd4, 0x1c1f26, 0xe8e8ea, 0x8a1020, 0x16325e, 0xffd23a, 0xe8e8ea, 0x5a5f68];   // yellow = taxi
-  // loop: in-lane down the access road (x=+3), along the curb lane westward, back up the road (x=-3)
-  const inPath = [[3, ROAD.z0 + 40], [3, ROAD.z1 + 6], [3, CURB.z - 3.2]], curbStops = [-60, -30, 0, 30, 60], outPath = [[-75, CURB.z - 3.2], [-75, ROAD.z1 + 3], [-3, ROAD.z1 + 3], [-3, ROAD.z0 + 40]];
+  // Clockwise curb loop, with separate approach/exit lanes and aligned paved spawn.
+  const curbStops = FORECOURT.pickup;
   const cars = []; for (let i = 0; i < NC; i++) { carIM.setColorAt(i, new THREE.Color(PAL[i % PAL.length])); cars.push({ mind: attachJobNpc('airport-driver-'+i,'driver',null,'airport:curb'), state: 'drive', path: null, i: 0, x: 0, z: 0, yaw: 0, t: .1 + i * 6, wait: 0 }); } carIM.instanceColor.needsUpdate = true;
   const pedGeo = merge([colored(new THREE.CapsuleGeometry(.2, .5, 2, 6).translate(0, 1.12, 0), 0xffffff), colored(new THREE.SphereGeometry(.15, 8, 6).translate(0, 1.66, 0), 0xd8a880), box(.13, .7, .15, .1, .38, 0, 0x16181e), box(.13, .7, .15, -.1, .38, 0, 0x16181e), box(.4, .5, .25, .4, .3, 0, 0x2a2e36)]);   // with a rolling suitcase
   const NP = NC + 8, paxIM = new THREE.InstancedMesh(pedGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x101418 }), NP); paxIM.frustumCulled = false; grp.add(paxIM);
   const SH = [0xd23b3b, 0x2f6fd8, 0xe8e2d6, 0x2a2a30, 0x3fa66b, 0xe0a030, 0x8a4fd0, 0x1fb5c0]; const pax = []; for (let i = 0; i < NP; i++) { paxIM.setColorAt(i, new THREE.Color(SH[i % SH.length])); pax.push({ mind: attachJobNpc('airport-traveler-'+i,'traveler',null,'airport:terminal'), on: false, x: 0, z: 0, tx: 0, tz: 0, done: null }); paxIM.setMatrixAt(i, hide); } paxIM.instanceColor.needsUpdate = true;
   const doorZ = TERM.z + TERM.d / 2 + .5;
   function spawnPax(x, z, tx, tz, done) { const p = pax.find(p => !p.on); if (!p) { done && done(); return; } const safe=cityNpcNavigation().stand({x,z}); if(!safe){done?.();return;} Object.assign(p, { on: true, x:safe.x, z:safe.z, tx, tz, done, navigation:null, destination:null, tripDeadline:performance.now()+90000 }); }
-  function startCar(k) { const stop = curbStops[(Math.random() * curbStops.length) | 0]; k.path = [...inPath, [stop, CURB.z - 3.2], ...outPath]; k.stopAt = 3; k.i = 0; k.x = inPath[0][0]; k.z = inPath[0][1]; k.state = 'drive'; k.pick = Math.random() < .5; }
+  function startCar(k) { const stop = curbStops[(Math.random() * curbStops.length) | 0]; const trip = terminalTrip(stop); k.path = trip.path; k.stopAt = trip.stopAt; k.i = 0; [k.x,k.z] = k.path[0]; k.state = 'drive'; k.pick = Math.random() < .5; }
   function updCars(dt) {
     cars.forEach((k, i) => {
       if (k.t > 0) { k.t -= dt; carIM.setMatrixAt(i, hide); if (k.t <= 0) startCar(k); return; }
@@ -306,7 +325,7 @@ function build() {
         const dx = b[0] - k.x, dz = b[1] - k.z, d = Math.hypot(dx, dz), sp = (k.i < 1 ? 13 : 7) * dt;
         // queue: keep a gap to any car ahead heading the same way
         let blocked = false; for (const o of cars) { if (o === k || o.t > 0) continue; const ox = o.x - k.x, oz = o.z - k.z, od = Math.hypot(ox, oz); if (od < 7 && od > .1 && (ox * dx + oz * dz) / (od * (d || 1)) > .7) { blocked = true; break; } }
-        if (!blocked) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { jobEvent(k.mind,'visit','airport:curb'); k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
+        if (!blocked && !yieldsAtCrossing(k, dx / (d || 1), c.P?.pos, k.i === 3 || k.i === 4 ? CURB.z - 3 : FORECOURT.joinZ + (k.i === 1 ? -2 : 2))) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { jobEvent(k.mind,'visit','airport:curb'); k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
       }
       q.setFromAxisAngle(up, k.yaw); m4.compose(v.set(k.x, .06, k.z), q, one); carIM.setMatrixAt(i, m4);
     });
@@ -427,7 +446,7 @@ function build() {
   // (smoothly ramped at every edge so walking/jetpacking on and off the field never pops). Plugged into groundAt() in app.js.
   const SURF = [[-650, 650, -860, -440, .2, 5], [RW.x0 - PADL, RW.x1 + PADL, RW.z - RWH - 7, RW.z + RWH + 7, .28, 2], [RW.x0, RW.x1, RW.z - RWH, RW.z + RWH, .3, 1.5], [RW.x0 + 30, RW.x1 - 30, TW.z - 11.5, TW.z + 11.5, .24, 1.5],
     ...[-500, -120, 260, 500].map(x => [x - 10, x + 10, RW.z + RWH - 2, APRON.z0 + 2, .27, 1.5]), [-145, 145, APRON.z0, APRON.z1, .21, 1.5], [-230, -110, -510, -450, .21, 1.5], [-6, 6, ROAD.z1, ROAD.z0, .24, 1]];
-  window.__apDeck = (x, z) => { if (x < -660 || x > 660 || z < -870 || z > -430) return null; let h = 0; for (const r of SURF) { const d = Math.min(x - r[0], r[1] - x, z - r[2], r[3] - z); if (d > 0) { const v = r[4] * Math.min(1, d / r[5]); if (v > h) h = v; } } return h || null; };
+  window.__apDeck = (x, z) => { if (x < -660 || x > 660 || z < -870 || z > ROAD.z0) return null; let h = 0; for (const r of SURF) { const d = Math.min(x - r[0], r[1] - x, z - r[2], r[3] - z); if (d > 0) { const v = r[4] * Math.min(1, d / r[5]); if (v > h) h = v; } } return h || null; };
   A.flightMind=flightMind;
   A.api = { grp, planeGeo, mat, GATES, RW, TW, APRON };
   A.gates = GATES.length; A.ready = true;

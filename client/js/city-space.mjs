@@ -1092,6 +1092,11 @@ function init() {
   window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
   SP.canDepart = id => roamEnabled && bodies.some(b=>b.city===id);
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
+  if (Q.get('lastcrate') === '1' && !window.__planetCity) {
+    import('./last-crate.mjs').then(m => m.installLastCrate({
+      getFlight: () => ({ stage: fs?.stage || 'parked', ship: fs?.takeoffHull || desiredHull() }),
+    })).catch(e => console.warn('The Last Crate', e));
+  }
   // black-hole dive (blackhole-dive.mjs): flying CB1 through an event horizon parks the ship back on its pad (City-sky pilot only)
   SP.pilotPos = () => (fs?.stage === 'pilot' ? ship.position : null);
   SP.abort = () => { if (fs?.stage !== 'pilot') return false; finish(); return true; };

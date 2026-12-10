@@ -1,0 +1,26 @@
+#fwCrateOpen,#fwCrate {
+  font: 600 14px/1.45 system-ui,sans-serif;
+  color: #e5f7ff; border: 1px solid #547998; background: #101d29; border-radius: 12px;
+}
+#fwCrateOpen {
+  position: fixed; z-index: 58;
+  top: calc(env(safe-area-inset-top,0px) + 8px); right: calc(env(safe-area-inset-right,0px) + 8px);
+  min-height: 44px; padding: 6px 12px; cursor: pointer;
+}
+#fwCrate { width: min(92vw, 440px); max-height: min(85dvh, 640px); padding: 18px; box-sizing: border-box; overflow: auto; }
+#fwCrate::backdrop { background: #050b12bb; }
+#fwCrate header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+#fwCrate h2,#fwCrate h3,#fwCrate p { margin: 0 0 8px; }
+#fwCrate .fwCrateEyebrow { color: #9ad8f4; font-size: 11px; letter-spacing: .16em; }
+#fwCrate .fwCrateMeta { color: #b9c9d1; }
+#fwCrate [role=status]:empty { display:none; }
+#fwCrate [role=status] { color: #ffcf9a; }
+#fwCrate form,#fwCrate form label { display:grid; gap: 5px; }
+#fwCrate form { gap: 12px; }
+#fwCrate button,#fwCrate input,#fwCrate select {
+  font: inherit; min-height:44px; padding:6px 10px; border-radius: 7px; border: 1px solid #6789a7;
+  background:#1a3043; color:#f2faff; max-width:100%; box-sizing:border-box;
+}
+#fwCrate button { cursor:pointer; }
+#fwCrate button:focus-visible,#fwCrate input:focus-visible,#fwCrate select:focus-visible,#fwCrateOpen:focus-visible { outline:2px solid #ffdc8a; outline-offset:2px; }
+#fwCrate .fwCrateChoice { margin-top:12px; padding-top:10px; border-top:1px solid #324b61; }

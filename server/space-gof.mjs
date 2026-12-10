@@ -8,6 +8,7 @@ import * as G from '../client/space/gof-core.mjs';
 import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
 import * as WR from '../client/space/war-core.mjs';
+import * as CB from '../client/space/capital-core.mjs';
 import {cleanOutposts,secureOutpost,outpostOp,outpostView} from './space-outposts.mjs';
 
 export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000, warPlayers: 3000 });
@@ -27,9 +28,64 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   const outpostsOn=()=>warOn()&&process.env.SPACE_CONQUEST!=='0'&&process.env.SPACE_OUTPOSTS!=='0';
   const visits=new Map(), VISIT_TTL=20*60_000;
   if (!store.warp || typeof store.warp !== 'object') store.warp = {};
+  // Capital ships (capital-core.mjs, Dec 10 2026): one flagship battle per contested sector, server-owned phases; a destroyed
+  // flagship flips the sector to the winning member faction, leaves a debris field and unlocks a ground battle there.
+  // SPACE_CAPSHIPS=0 (or SPACE_WAR=0) = no flagships: war-cap answers `closed`, the war view carries no `cap`.
+  const capOn = () => warOn() && process.env.SPACE_CAPSHIPS !== '0';
+  store.cap = CB.cleanCap(store.cap, now());
+  const capSyncAt = new Map();
+  function capState(t) {   // lazy housekeeping on every read: finished battles become debris + cooldown, idle ones reset
+    const c = store.cap; let changed = false;
+    for (const [s, b] of Object.entries(c.b)) {
+      if (CB.phaseAt(b, t) === 'down' && t - b.boomAt > 60e3) { delete c.b[s]; changed = true; }
+      else if (CB.idle(b, t)) { delete c.b[s]; changed = true; }
+    }
+    for (const s of Object.keys(c.cd)) if (c.cd[s] <= t) { delete c.cd[s]; changed = true; }
+    for (const s of Object.keys(c.won)) if (c.won[s].until <= t) { delete c.won[s]; changed = true; }
+    const live = c.d.filter(d => CB.debrisLive(d, t)); if (live.length !== c.d.length) { c.d = live; changed = true; }
+    if (changed) touch();
+    return c;
+  }
+  function capView(key, t) {
+    if (!capOn()) return null;
+    const c = capState(t), w = WAR();
+    // flagships present: every contested, non-home sector off cooldown (owned by its sector owner), plus running battles
+    const ships = CB.SECTOR_IDS.filter(s => c.b[s] || (!c.cd[s] && WR.contested(w, s))).map(s => ({ s, own: c.b[s]?.own || w.own[s] }));
+    return { on: true, ships, b: Object.values(c.b).map(b => CB.viewBattle(b, t, key)), d: c.d.map(d => ({ ...d })), cd: { ...c.cd }, won: { ...c.won } };
+  }
+  function capOp(key, s, body) {
+    const t = now(); if (!capOn()) return { ok: false, reason: 'closed' };
+    const sec = WR.SECTOR[body.sector]; if (!sec || sec.home) return { ok: false, reason: 'bad_sector' };
+    if (s.system !== sec.system) return { ok: false, reason: 'wrong_system', cap: capView(key, t) };
+    const prev = capSyncAt.get(key) || 0; if (t - prev < CB.CAP.syncMs) return { ok: false, reason: 'slow_down', cap: capView(key, t) };
+    capSyncAt.set(key, t); if (capSyncAt.size > 5000) capSyncAt.clear();
+    const c = capState(t), w = WAR();
+    let bat = c.b[sec.id];
+    if (!bat) {
+      if (c.cd[sec.id]) return { ok: false, reason: 'cooldown', cap: capView(key, t) };
+      if (!WR.contested(w, sec.id) || !CB.CAPITALS[w.own[sec.id]]) return { ok: false, reason: 'not_contested', cap: capView(key, t) };
+      bat = CB.newBattle(sec.id, w.own[sec.id], t);
+    }
+    if (s.faction && s.faction === bat.own) return { ok: false, reason: 'own_ship', cap: capView(key, t) };
+    const r = CB.syncBattle(bat, key, s.faction, { x: Number(body.x), y: Number(body.y), z: Number(body.z), kills: body.kills, board: body.board === true, part: body.part }, t);
+    c.b[sec.id] = r.bat; touch();
+    let flip = null, xp = 0;
+    for (const e of r.events) if (e.e === 'core') {
+      const b = r.bat, at = b.boomAt;
+      c.d.push({ s: b.s, own: b.own, at, seed: b.seed, win: b.win }); if (c.d.length > CB.CAP.debrisMax) c.d.splice(0, c.d.length - CB.CAP.debrisMax);
+      c.cd[b.s] = at + (b.win ? CB.CAP.winCdMs : CB.CAP.practiceCdMs);
+      if (b.win) {
+        for (let i = 0; i < 3 && war.own[b.s] !== b.win; i++) { const p = WR.push(WAR(), b.s, b.win, 40, { why: 'capital', from: b.own }, t / 1000); war = p.w; flip = p.flip || flip; }
+        c.won[b.s] = { f: b.win, foe: b.own, until: at + CB.CAP.groundMs };
+        for (const [k, rec] of Object.entries(b.by)) if (rec.f === b.win && rec.d > 0) { const a = warAct(k, b.win, 'capital', null); if (k === key) xp = a?.xp || 0; }
+      }
+      touch();
+    }
+    return { ok: r.ok, ...(r.reason && { reason: r.reason }), events: r.events, flip, xp, cap: capView(key, t) };
+  }
   const WAR = () => { const w = WR.stepWar(war, now() / 1000); if (w !== war) { war = w; touch(); } return war; };
   let dirty = false, timer = null;
-  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; store.world = world; store.war = war; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
+  const flush = () => { timer = null; if (!dirty || !file) return; dirty = false; store.world = world; store.war = war; store.cap = store.cap || {}; try { writeFileSync(file + '.tmp', JSON.stringify(store)); renameSync(file + '.tmp', file); } catch (e) { log.error?.('[space-gof] save failed', e.message); } };
   const touch = () => { dirty = true; if (!timer) { timer = setTimeout(flush, 2000); timer.unref?.(); } };
   const digest = s => createHash('sha256').update(salt + ':' + s).digest('hex').slice(0, 32);
   // acct (Xaman-verified) > guest id (bc_npc_guest, same as NPC chat) > ip
@@ -94,7 +150,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   function warViewFor(key, s) {
     const t=now(), w=WR.warView(WAR(),t/1000);
     if(outpostsOn())for(const sec of w.sectors){const site=store.outposts[sec.id]; sec.outpost=!!site&&site.faction===sec.own;}
-    return {on:warOn(),...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t};
+    return {on:warOn(),...w,me:WR.playerView(warRec(key),s.faction,t),serverTime:t,...(capOn()&&{cap:capView(key,t)})};
   }
   function visitOp(key,s,b) {
     const t=now(), bad=reason=>({ok:false,reason}),sec=typeof b.sector==='string'&&Object.hasOwn(WR.SECTOR,b.sector)?WR.SECTOR[b.sector]:null;
@@ -261,6 +317,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     b = b && typeof b === 'object' ? b : {};
     s = load(key);
     if(typeof b.op==='string'&&b.op.startsWith('outpost-')){const r=visitOp(key,load(key),b);json(res,r.ok?200:409,r);return true;}
+    if (b.op === 'war-cap') { const r = capOp(key, s, b); json(res, r.ok ? 200 : 409, r); return true; }   // flagship battle sync (small reply, no full war view)
     if (typeof b.op === 'string' && b.op.startsWith('war-')) { const r = warOp(key, s, b); json(res, r.ok ? 200 : 409, { ...r, war: warViewFor(key, s) }); return true; }
     if (b.op === 'join' && warOn()) { const until = WR.switchBlocked(warRec(key), String(b.faction || ''), now()); if (until) { json(res, 409, { ok: false, reason: 'switch_cooldown', until, view: viewOf(s) }); return true; } }
     const before = s, r = op(s, b);

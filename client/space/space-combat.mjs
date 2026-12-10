@@ -371,7 +371,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     const before = save.troops.map(t => W.upgradeOptions(t).some(o => o.ready));
     save = W.awardKill(save, e.xp, ups.filter(s => s.troop).map(s => s.troop));
     if (ups.some(s => s.crew)) frontier.setWing(awardWingXp(frontier.wing, Math.max(1, Math.round(e.xp / 2)), 'combat'));
-    say(`+${e.credits} cr · ${W.ENEMIES[e.ship.type]?.name || 'Pirate'}`);
+    say(`+${e.credits} cr · ${W.ENEMIES[e.ship.type]?.name || (e.ship.turret ? 'Flagship turret' : 'Pirate')}`);
     flash(e.at, 0xffa040, 26, .8);
     tractor.add(e.at);
     const lv = W.playerLevel(save);
@@ -446,7 +446,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function drawModels() {
     for (const o of ships.list) o.count = 0;
     for (const s of b.ships) {
-      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe) continue;
+      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe || s.capPart) continue;   // capPart: flagship turrets draw with the flagship
       const o = s.team === 'ally' ? ships.ally[s.cls] || ships.ally.fighter : ships.foe[s.type] || ships.byFaction[s.faction];
       if (!o || o.count >= o.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
@@ -458,7 +458,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     let na = 0, nf = 0;
     if (ships) drawModels();
     else for (const s of b.ships) {
-      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe) continue;
+      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe || s.capPart) continue;   // capPart: flagship turrets draw with the flagship
       const mesh = s.team === 'ally' ? allies : foes, i = s.team === 'ally' ? na++ : nf++;
       if (i >= mesh.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
@@ -636,6 +636,10 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       alive: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).length,
       aliveTypes: tag => b.ships.filter(s => s.ev === tag && s.hull > 0).map(s => s.type),
       spawnTypes(types, point, tag) { if (!b.player) return 0; const out = W.spawnTypes(b, types, point, W.playerLevel(save), (now() / 1000 | 0) ^ types.length); for (const s of out) s.ev = tag; return out.length; },
+      // flagship turrets (capital-battle.mjs): [{x,y,z,faction}] pinned enemies; returns the live ship objects (pose/recoil)
+      scatter(tag, from) { let n = 0; for (const s of b.ships) if (s.ev === tag && s.hull > 0 && !s.turret) { const dx = s.x - from.x, dz = s.z - from.z, d = Math.hypot(dx, dz) || 1; s.flee = { x: s.x + dx / d * 6000, y: s.y + 400, z: s.z + dz / d * 6000 }; s.target = null; n++; } return n; },
+      salvage: at => tractor.add(at),   // cosmetic wreck bits from a flagship debris field (wreck-tractor pulls them in)
+      addTurrets(list, tag) { if (!b.player) return []; return list.map(o => { const s = W.addTurret(b, { x: o.x, y: o.y, z: o.z, faction: o.faction, home: { x: o.x, y: o.y, z: o.z } }); s.ev = tag; return s; }); },
       despawn(tag) { const n = b.ships.filter(s => s.ev === tag).length; b.ships = b.ships.filter(s => s.ev !== tag); return n; },
       onKill: f => { killHooks.push(f); },
       award(cr, why) { cr = clamp(Math.round(cr) || 0, 0, 200); if (cr) { setCredits(credits() + cr); say(`+${cr} cr · ${why}`); } return cr; },

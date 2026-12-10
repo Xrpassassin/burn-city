@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'client/conquest/**'
+      - 'client/assets/conquest/**'
+      - 'client/vendor/meshopt/**'
       - 'client/js/wardrobe-*.mjs'
       - 'client/js/walker.js'
       - 'client/js/folk-avatar.mjs'

@@ -205,3 +205,17 @@ console.log(`conquest core + commander tests passed (commander side ${withCmd}/2
   assert.equal(n, 400); assert.ok(hit > 20 && miss > 150, `hits ${hit} misses ${miss}`); assert.ok(lg.shots.length <= 48, 'shot log is bounded');
   console.log(`aim model: trooper @10/30/50 m ${[close, mid, far].map(x => (x.rate * 100).toFixed(0) + '%').join(' / ')} (moving @30 ${(mov.rate * 100).toFixed(0)}%), first shot after spawn ${mid.first.toFixed(2)} s`);
 }
+
+// ---- near-LOD troopers (Dec 10, 2026): two shared baked soldiers, compressed, with Walk/Idle; one far crowd model on phones
+{
+  const { conquestInfantryRoster, conquestInfantrySkin } = await import('./infantry-model.mjs').catch(() => ({}));
+  for (const id of ['army-officer', 'patrol-officer']) { const f = here(`../assets/conquest/troops/${id}.glb`); assert.ok(existsSync(f), id + ' near model shipped'); assert.ok(statSync(f).size < 320000, `${id}.glb stays slim (${statSync(f).size} B)`);
+    const b = readFileSync(f), j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
+    assert.deepEqual(j.animations.map(a => a.name).sort(), ['Idle', 'Walk']); assert.ok(j.extensionsUsed.includes('EXT_meshopt_compression') && j.extensionsUsed.includes('EXT_texture_webp'));
+    assert.ok(j.materials.every(m => m.normalTexture && m.pbrMetallicRoughness.baseColorTexture), 'PBR base colour + normal map'); }
+  assert.ok(existsSync(here('../vendor/meshopt/meshopt_decoder.mjs')) && readFileSync(here('../vendor/meshopt/LICENSE.md'), 'utf8').includes('MIT'));
+  if (conquestInfantryRoster) {   // infantry-model imports three; skipped when three is not resolvable from node
+    assert.ok(conquestInfantryRoster('league', 'vorr').length <= 2, 'two shared soldier models'); assert.equal(conquestInfantryRoster('corsairs', 'covenant', { low: true }).length, 1, 'one far model on phones');
+    assert.equal(conquestInfantrySkin('league', 4), conquestInfantrySkin('league', 4), 'stable skin per bot id');
+  }
+}

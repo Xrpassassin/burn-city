@@ -18,6 +18,7 @@ import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
 import { hydrateWardrobe } from '../js/wardrobe-state.mjs';
 import { loadConquestInfantry, conquestInfantryRoster, conquestInfantrySkin } from './infantry-model.mjs';
+import { loadNearTroops } from './troops-near.mjs';
 import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
@@ -109,11 +110,21 @@ const legIM = new THREE.InstancedMesh(legGeo, new THREE.MeshStandardMaterial({ r
 bodyIM.name = 'cq_bodies'; legIM.name = 'cq_legs'; bodyIM.frustumCulled = legIM.frustumCulled = false; S.add(bodyIM, legIM);
 bodyIM.setColorAt(0, tmpC);
 const infantry = new Map();
-if (!peacefulVisit) for (const id of conquestInfantryRoster(me, foe)) {
-  void loadConquestInfantry(MAXU, id).then(asset => {
+if (!peacefulVisit) for (const id of conquestInfantryRoster(me, foe, { low: lowTier })) {
+  void loadConquestInfantry(MAXU, id).then(async asset => {
     infantry.set(id, { ...asset, count: 0 }); S.add(asset.mesh);
+    // the crowd's vertex-animation shader reads half-float textures in the vertex stage; if a device can't link it, drop
+    // the crowd mesh (near models + the primitive stand-in carry on) instead of drawing invisible soldiers
+    asset.mesh.count = 1; try { await R.compileAsync(asset.mesh, C, S); } catch {} asset.mesh.count = 0;
+    if ((R.info.programs || []).some(p => p.diagnostics && p.diagnostics.runnable === false)) { infantry.delete(id); S.remove(asset.mesh); vatBroken = true; console.warn('conquest: crowd shader failed, using near models + stand-ins'); }
   }).catch(() => { /* use officer or primitive fallback if an asset is unavailable */ });
 }
+// LOD0: full rigged soldiers for the nearest few (troops-near.mjs)
+let NEAR = null, vatBroken = false, lastDraw = 0;
+if (!peacefulVisit && Q.get('neartroops') !== '0') void loadNearTroops(S, { ids: conquestInfantryRoster(me, foe), lowTier, tint: { p: POWER[me].css, e: POWER[foe].css } }).then(async n => {
+  for (const s of n.slots) s.root.visible = true; try { await R.compileAsync(S, C); } catch {} for (const s of n.slots) s.root.visible = false;   // link the skinned program before anyone walks close
+  NEAR = n;
+}).catch(e => console.warn('near troops', e.message));
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
 const gunIM = new Map(), GUN_FOR = u => u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
@@ -469,6 +480,12 @@ function gunPose(u, t) {
   RE.set(f.lift * env - ready * .55, jit, 0); RQ.setFromEuler(RE);
   return RECOIL.compose(RV.set(0, -ready * .12, f.kick * env + ready * .05), RQ, One);
 }
+// world grip + fore-grip of a unit's gun as drawUnits places it (near-pool soldiers put their hands there)
+const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3(), FORE = new THREE.Vector3();
+function gripOf(u, grip, fore) {
+  GE.set(0, -u.yaw, 0); GQ.setFromEuler(GE); GM.compose(GV.set(u.x, gy(u.x, u.z), u.z), GQ, One).multiply(GRIP).multiply(gunPose(u, performance.now() / 1000));
+  grip.setFromMatrixPosition(GM); fore.set(0, .02, -.34).applyMatrix4(GM); return true;
+}
 const leanOf = (u, t) => { const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
 // deploy-screen preview: the selected class soldier (your equipped avatar + that class's gun) on a slow turntable at the
 // chosen spawn post, framed by cameraStep inside the empty #cqPreview cell of the deploy layout (Battlefront II class view)
@@ -483,16 +500,19 @@ function drawUnits(t) {
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
   playerLook.visible = alive && !!equipped && !playerLook.userData.scoped;
-  const pv = previewUnit(t);
+  const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
+  const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
-    const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer'));
+    const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && alive) || u === pv) {
       playerLook.position.set(u.x, y, u.z);
       playerLook.rotation.y = -u.yaw;
       poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
+    } else if (near?.has(u.id)) {
+      /* full model from the near pool */
     } else if (asset) {
       Eu.set(leanOf(u, t), Math.PI - u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu);
       M4.compose(V1.set(u.x, y, u.z), Qt, One);
@@ -687,4 +707,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

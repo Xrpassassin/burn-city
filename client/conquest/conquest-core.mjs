@@ -4,6 +4,7 @@
 // tests. Sides: 'p' = the player's faction, 'e' = the enemy power (another faction, the Vorr or the Lattice).
 export const RING = 9, FIELD = 120, BLEED_S = 2.5, MAX_S = 480, RESPAWN_S = 4, TICKETS = 150;
 import { gunOf, falloff } from './gunplay-core.mjs';
+import { shieldMax, absorb, regen, onDeath, sees, noise, tactics, tickNades, formSquads, leaderOf, NADES, HEAR_R } from './combat-core.mjs';
 // Classes (Battlefront II style): three open from the start, three unlocked with renown (server-recorded, war-core
 // RENOWN; in-game only). One ability each (Q / the ability button; AI uses theirs too). unlock = renown needed.
 export const CLASSES = Object.freeze({
@@ -48,7 +49,7 @@ export function equipSandbox(u) {
   u.gear = { active: false, spare: sidearmFor(u.cls).mag, charges: 2, pending: null };
 }
 // u.wx = the player's loadout-adjusted weapon stats (loadout-core applyLoadout) while it matches the class
-export const weaponOf = u => u.gear?.active ? sidearmFor(u.cls) : u.wx?.id === u.cls ? u.wx : CLASSES[u.cls];
+export const weaponOf = u => u.pick ? CLASSES[u.pick.cls] : u.gear?.active ? sidearmFor(u.cls) : u.wx?.id === u.cls ? u.wx : CLASSES[u.cls];   // u.pick = a weapon taken from a fallen enemy (combat-core)
 export function swapSandbox(u) {
   if (!u.alive || !u.gear || u.reload > 0 || u.rocket || u.focus) return false;
   [u.mag, u.gear.spare] = [u.gear.spare, u.mag];
@@ -124,12 +125,13 @@ export function createBattle(o) {
   const map = makeMap(o.sector), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
   const own = o.defend ? ['e', 'p', 'p'] : ['p', null, 'e'];
   const st = { map, me: o.me, foe: o.foe, defend: !!o.defend, t: 0, tickets: { p: TICKETS + (o.bonus | 0), e: TICKETS }, bleed: 0, over: null, seq: 1, feed: [],
-    posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
+    posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, halo: o.halo !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
   // AI fills both sides up to cap/2 each (the human slots are taken out of side p's half)
   const per = cap >> 1, humans = Math.max(1, o.humans | 0 || 1);
   for (let i = 0; i < per - humans; i++) addUnit(st, 'p', botClass(st, 'p', i), true);
   for (let i = 0; i < per; i++) addUnit(st, 'e', botClass(st, 'e', i), true);
   for (const u of st.units) spawn(st, u);
+  if (st.halo) formSquads(st);
   return st;
 }
 // bots pick classes too: a fixed opening mix, then (on respawn) st.pickClass(u) from the commander when it has one
@@ -151,6 +153,7 @@ export function spawn(st, u, postId = null) {
   const a = st.rand() * Math.PI * 2, d = 2 + st.rand() * (RING - 3); [u.x, u.z] = pushOut(st.map, p.x + Math.cos(a) * d, p.z + Math.sin(a) * d);
   if (u.ai && st.pickClass) { const k = st.pickClass(u); if (CLASSES[k] && !(CLASSES[k].max && st.units.some(v => v !== u && v.side === u.side && v.cls === k))) u.cls = k; }
   u.buff = null; u.buffT = 0; u.rocket = u.focus = false; u.spawnT = st.t; u.sup = 0; u.bloom = 0; u.aimId = null; u.aimT = 0; u.react = 0;
+  u.shMax = shieldMax(st, u.cls); u.sh = u.shMax; u.shT = -9; u.nades = st.halo === false ? 0 : NADES; u.panicT = 0; u.coverPt = null; u.dodgeT = 0; u.pick = null; u.heard = null;
   const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = weaponOf(u).mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
   const mid = st.posts[1]; u.yaw = Math.atan2(mid.x - u.x, -(mid.z - u.z));
   return true;
@@ -197,6 +200,7 @@ export function aimSpread(st, u, v) {
 function logShot(st, u, v, hit, x, y, z, kind = 'bolt') {
   const L = st.shots ||= []; L.push({ n: st.shotSeq = (st.shotSeq || 0) + 1, t: st.t, id: u.id, side: u.side, cls: u.cls, to: [x, y, z], hit, kind, at: v?.id ?? null });
   if (L.length > 48) L.shift();
+  noise(st, u, HEAR_R);
 }
 // where a shot with offsets (dx lateral, dy vertical, metres at the target) ends: on the target when it hits, else past it
 function shotEnd(st, u, v, dx, dy, hit) {
@@ -256,9 +260,9 @@ export function ability(st, u) {
 }
 export const speedOf = (st, u) => (u.wx?.id === u.cls ? u.wx.speed : CLASSES[u.cls].speed) * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
 export function hurt(st, v, dmg, by = null) {
-  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; v.hp -= dmg;
-  if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } }
-  return dmg;
+  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; const total = dmg; dmg = absorb(st, v, dmg); v.hp -= dmg;
+  if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } onDeath(st, v); }
+  return total;
 }
 export function reload(u) { const c = weaponOf(u); if (u.alive && u.reload <= 0 && u.mag < c.mag) u.reload = c.reload; }
 // AI + capture + tickets for dt seconds. humans = units controlled elsewhere (positions/firing applied by the runtime)
@@ -269,10 +273,12 @@ export function step(st, dt) {
     if (u.cd > 0) u.cd -= dt;
     if (u.sup) u.sup = Math.max(0, u.sup - dt * .5);
     if (u.bloom) u.bloom *= Math.exp(-dt * 4);
+    if (u.alive && u.shMax) regen(st, u, dt);
     if (u.reload > 0) { u.reload -= dt; if (u.reload <= 0) { u.reload = 0; u.mag = weaponOf(u).mag; } }
     if (!u.alive) { if (u.ai && !u.bench && (u.respawn -= dt) <= 0) spawn(st, u); continue; }
     if (u.ai) think(st, u, dt);
   }
+  if (st.halo !== false) tickNades(st, dt);
   capture(st, dt);
   // bleed: the side holding fewer posts loses a ticket every BLEED_S (faster the more posts it is behind)
   const np = st.posts.filter(p => p.own === 'p').length, ne = st.posts.filter(p => p.own === 'e').length;
@@ -304,7 +310,7 @@ function think(st, u, dt) {
   // targets: nearest visible enemy in range, rechecked every 0.4 s
   if ((u.seekT -= dt) <= 0) {
     u.seekT = .4 + st.rand() * .2; let best = null, bd = c.range;
-    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && los(st.map, u, v)) { bd = d; best = v; } }
+    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && sees(st, u, v, d) && los(st.map, u, v)) { bd = d; best = v; } }
     u.target = best ? best.id : null;
   }
   const tgt = u.target != null ? st.units.find(v => v.id === u.target && v.alive) : null;
@@ -324,13 +330,24 @@ function think(st, u, dt) {
     const a = st.rand() * Math.PI * 2, d = st.rand() * (RING - 2); u.goal = { x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d };
     }
   }
+  // squads: grunts keep near their leader (loose wedge); a soldier who heard gunfire and has nothing to shoot goes to look
+  if (st.halo !== false && !tgt) {
+    const L = !u.lead && leaderOf(st, u);
+    if (L && L.alive && L !== u && Math.hypot(L.x - u.x, L.z - u.z) > 14) { const k = (u.id % 3) - 1; u.goal = { x: L.x - Math.sin(L.yaw) * 3 + Math.cos(L.yaw) * k * 3, z: L.z + Math.cos(L.yaw) * 3 + Math.sin(L.yaw) * k * 3 }; u.goalT = Math.max(u.goalT, 1.5); }
+    else if (u.heard && st.t - u.heard.t < 6 && !ordered && Math.hypot(u.heard.x - u.x, u.heard.z - u.z) > 4) { u.goal = { x: u.heard.x, z: u.heard.z }; u.goalT = Math.max(u.goalT, 2); }
+  }
   // abilities: bots use theirs when it helps (cheap checks, no extra scans beyond the target already found)
   if (u.abT <= st.t && (tgt || u.hp < c.hp * .5)) {
     const a = c.ab.id, d = tgt ? Math.hypot(tgt.x - u.x, tgt.z - u.z) : 1e9;
     if ((a === 'rocket' && d < c.range * .8) || (a === 'focus' && d > 40) || (a === 'shield' && tgt) || ((a === 'supply' || a === 'rally') && (u.hp < c.hp * .6 || u.mag < c.mag * .3)) || (a === 'sprint' && !tgt)) ability(st, u);
   } else if (c.ab.id === 'sprint' && u.abT <= st.t && !tgt && u.goal && Math.hypot(u.goal.x - u.x, u.goal.z - u.z) > 40) ability(st, u);
   let mx = 0, mz = 0, sp = speedOf(st, u);
-  if (tgt) {
+  if (tgt && st.halo !== false) {   // Halo-style tactics (combat-core): melee, dodge, grenades, cover, flank, panic
+    u.yaw = Math.atan2(tgt.x - u.x, -(tgt.z - u.z));
+    const d = Math.hypot(tgt.x - u.x, tgt.z - u.z), o = tactics(st, u, tgt, d, c, dt);
+    if (o.fire && u.cd <= 0 && u.reload <= 0 && (st.aim === false || u.aimT >= u.react)) shoot(st, u, tgt);
+    mx = o.mx; mz = o.mz; sp *= o.sp;
+  } else if (tgt) {
     u.yaw = Math.atan2(tgt.x - u.x, -(tgt.z - u.z));
     if (u.cd <= 0 && u.reload <= 0 && (st.aim === false || u.aimT >= u.react)) shoot(st, u, tgt);
     const d = Math.hypot(tgt.x - u.x, tgt.z - u.z); sp *= .45;   // fight while advancing slowly, strafing a little
@@ -358,7 +375,9 @@ export function setHumans(st, n) {
 // compact snapshot for co-op (host → guests) and its inverse; ~25 bytes per unit
 export function snapshot(st) {
   return { t: +st.t.toFixed(1), tk: [st.tickets.p, st.tickets.e], po: st.posts.map(p => [p.own === 'p' ? 1 : p.own === 'e' ? -1 : 0, +p.prog.toFixed(3)]), ov: st.over ? st.over.win : 0,
-    u: st.units.filter(u => u.ai).map(u => [u.id, u.side === 'p' ? 1 : 0, CLASS_IDS.indexOf(u.cls), +u.x.toFixed(1), +u.z.toFixed(1), +u.yaw.toFixed(2), Math.round(u.hp), u.alive ? 1 : 0, u.moving ? 1 : 0]) };
+    u: st.units.filter(u => u.ai).map(u => [u.id, u.side === 'p' ? 1 : 0, CLASS_IDS.indexOf(u.cls), +u.x.toFixed(1), +u.z.toFixed(1), +u.yaw.toFixed(2), Math.round(u.hp), u.alive ? 1 : 0, u.moving ? 1 : 0]),
+    nd: (st.nades || []).slice(0, 8).map(n => [n.id, +n.x.toFixed(1), +n.y.toFixed(1), +n.z.toFixed(1), +n.vx.toFixed(1), +n.vy.toFixed(1), +n.vz.toFixed(1), +n.fuse.toFixed(2), n.side === 'p' ? 1 : 0, n.by]),
+    dr: (st.drops || []).slice(-8).map(d => [d.id, +d.x.toFixed(1), +d.z.toFixed(1), CLASS_IDS.indexOf(d.cls), +(d.until - st.t).toFixed(1)]) };   // weapons on the ground   // live grenades (Halo combat) so guests see them fly
 }
 export function applySnapshot(st, s) {
   if (!s || !Array.isArray(s.u) || !Array.isArray(s.po)) return st;
@@ -371,6 +390,9 @@ export function applySnapshot(st, s) {
     Object.assign(u, { x: +x, z: +z, yaw: +yaw, hp: +hp, alive: !!alive, moving: !!mv });
   }
   st.units = st.units.filter(u => !u.ai || seen.has(u.id));
+  // grenades: the host's list, minus the ones this guest threw itself (st.selfGhost = its ghost id there; drawn locally)
+  if (Array.isArray(s.nd)) st.nades = [...(st.nades || []).filter(n => n.local), ...s.nd.slice(0, 8).filter(a => a[9] !== st.selfGhost).map(([id, x, y, z, vx, vy, vz, fuse, side, by]) => ({ id, x: +x, y: +y, z: +z, vx: +vx, vy: +vy, vz: +vz, fuse: +fuse, side: side ? 'p' : 'e', by }))];
+  if (Array.isArray(s.dr)) { const taken = st.dropsTaken ||= new Set(); st.drops = s.dr.slice(0, 8).filter(a => !taken.has(a[0]) && CLASS_IDS[a[3]]).map(([id, x, z, ci, left]) => ({ id, x: +x, z: +z, cls: CLASS_IDS[ci], side: 'e', until: st.t + Math.max(0, Math.min(30, +left || 0)) })); }
   if (s.ov && !st.over) st.over = { win: s.ov, why: 'host', t: st.t };
   return st;
 }

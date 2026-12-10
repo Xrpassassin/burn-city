@@ -13,6 +13,7 @@ on:
       - 'scripts/conquest-zoom-browser.mjs'
       - 'scripts/conquest-gear-browser.mjs'
       - 'scripts/conquest-landmarks-browser.mjs'
+      - 'scripts/conquest-halo-browser.mjs'
       - 'client/arena/assets/**/kenney-*.glb'
       - '.github/workflows/space-ground-presentation.yml'
 permissions:
@@ -26,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/conquest/conquest-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs server/space-conquest.test.mjs
+      - run: node --test client/conquest/conquest-core.test.mjs client/conquest/combat-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs server/space-conquest.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
@@ -37,3 +38,4 @@ jobs:
           node scripts/conquest-zoom-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-gear-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-landmarks-browser.mjs http://127.0.0.1:8080
+          node scripts/conquest-halo-browser.mjs http://127.0.0.1:8080

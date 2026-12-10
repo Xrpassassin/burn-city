@@ -124,7 +124,7 @@ console.log(`conquest core + commander tests passed (commander side ${withCmd}/2
   const v = s.units.find(x => x.side === 'e');
   const ally = s.units.find(x => x !== u && x.side === 'p');
   Object.assign(u, { alive: true, x: 0, z: 0, mag: 12 });
-  Object.assign(v, { x: 0, z: -20, hp: 100, alive: true });
+  Object.assign(v, { x: 0, z: -20, hp: 100, alive: true, sh: 0, shMax: 0 });   // no Halo shield: this checks raw Lab damage
   Object.assign(ally, { x: 0, z: -20, hp: 100, alive: true });
   assert.equal(K.swapSandbox(u), false);
   K.equipSandbox(u);

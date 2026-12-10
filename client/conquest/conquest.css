@@ -180,3 +180,26 @@ body.touch #cqThrow{left:var(--hud-left);right:auto}
   .depView{visibility:hidden}
   .depMap h2 small{display:none}
 }
+/* Halo-style combat (halo-player.mjs): shield bar over health, melee + grenade buttons, pickup prompt, grenade warning */
+#cqVit .bar.sh{grid-column:1/-1;height:5px;background:#8edfff22}
+#cqVit .bar.sh i{background:linear-gradient(90deg,#4ab8ff,#bdf3ff);transition:width .12s linear}
+#cqVit.shCharge .bar.sh i{background:linear-gradient(90deg,#4ab8ff,#ffffff)}
+#cqVit.shLow .bar.sh{animation:cqShLow .5s steps(2) infinite}
+#cqVit.shBroke{border-color:#ff5a4a;box-shadow:0 0 14px #4ab8ffaa}
+@keyframes cqShLow{50%{background:#ff5a4a55}}
+#cqHit.sh{box-shadow:inset 0 0 54px 10px #4ab8ff88;transition:none}
+#cqHitMark.sh::before,#cqHitMark.sh::after{background:#8edfff}
+#cqHud .cqHalo{position:absolute;width:46px;height:46px;font-size:18px!important}
+#cqHud .cqHalo[hidden]{display:none}
+#cqHud #cqMelee{font-size:10px!important;letter-spacing:.02em}
+#cqHud .cqHalo:disabled,#cqHud .cqHalo.cd{opacity:.45}
+/* right-thumb cluster: melee joins the reload / ability row, the grenade sits beside ADS */
+#cqMelee{right:calc(var(--hud-right) + 100px);bottom:calc(var(--hud-bottom) + var(--fire-size) + 6px)}
+#cqNade{right:calc(var(--hud-right) + 66px);bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px);font-size:14px!important}
+body.cqLab #cqNade{right:calc(var(--hud-right) + 108px)}
+#cqHud #cqPick{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--hud-bottom) + var(--fire-size) + 110px);width:auto;height:auto;min-height:40px;padding:0 14px;max-width:min(64vw,300px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:#8edfff;background:#0d2a36e6;color:#e0faff;font-size:12px!important}
+body:not(.touch) #cqHud #cqPick{bottom:calc(var(--hud-bottom) + 84px)}
+#cqHud #cqPick[hidden]{display:none}
+#cqNadeWarn{position:absolute;left:0;top:0;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#ff3a2acc;color:#fff;font:900 18px system-ui;box-shadow:0 0 12px #ff3a2a;animation:cqWarn .3s steps(2) infinite}
+#cqNadeWarn[hidden]{display:none}
+@keyframes cqWarn{50%{opacity:.55}}

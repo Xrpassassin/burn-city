@@ -23,6 +23,8 @@ import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
+import * as H from './combat-core.mjs';
+import { mountHalo } from './halo-player.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -47,6 +49,8 @@ const warBattle = !!token;   // started from a contested sector in space (factio
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
 const TEST = Q.get('conquesttest') === '1' || Q.get('debug') === '1';
+const HALO_ON = Q.get('halo') !== '0';   // Halo-style combat (combat-core + halo-player); ?halo=0 = the plain Battlefront rules
+let HALO = null;
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const lowTier = touch || (navigator.hardwareConcurrency || 4) <= 4 || Q.get('tier') === 'low';
 document.body.classList.toggle('touch', touch);
@@ -66,7 +70,7 @@ S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6));
 const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun);
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
-const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0' });   // ?groundaim=0 = classic AI hit roll
+const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
 // terrain (1 draw): vertex-coloured height field
@@ -126,7 +130,7 @@ if (!peacefulVisit && Q.get('neartroops') !== '0') void loadNearTroops(S, { ids:
   NEAR = n;
 }).catch(e => console.warn('near troops', e.message));
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
-const gunIM = new Map(), GUN_FOR = u => u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];
+const gunIM = new Map(), GUN_FOR = u => u.pick ? K.GUNS[u.pick.side === 'p' ? me : foe][u.pick.cls] : u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];   // u.pick = a weapon taken off a fallen enemy
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
 if (gearLab) for (const c of K.CLASS_IDS) needGuns.add(K.sidearmFor(c).model);
 let gunsReady = false;
@@ -190,7 +194,8 @@ function renderHud() {
     cap.textContent = here.who === 'both' ? `Post ${here.id} · contested` : mine && here.prog >= 1 ? `Post ${here.id} · secured` : `${here.prog >= 0 ? 'Capturing' : 'Neutralising'} ${here.id} · ${pct}%`; }
   else cap.hidden = true;
   const c = K.CLASSES[P.cls], w = K.weaponOf(P); $('cqHp').style.width = Math.max(0, P.hp / c.hp * 100) + '%';
-  $('cqAmmo').textContent = P.reload > 0 ? 'Reloading…' : P.rocket ? 'ROCKET ready' : `${P.mag} / ${w.mag}`; $('cqCls').textContent = P.gear?.active ? w.name : c.name;
+  $('cqAmmo').textContent = P.reload > 0 ? 'Reloading…' : P.rocket ? 'ROCKET ready' : `${P.mag} / ${w.mag}`; $('cqCls').textContent = P.pick ? `${POWER[P.pick.side === 'p' ? me : foe].short} ${K.CLASSES[P.pick.cls].name} · ${P.pick.mags} mag${P.pick.mags === 1 ? '' : 's'}` : P.gear?.active ? w.name : c.name;
+  HALO?.renderHud();
   if (gearLab && P.gear) {
     $('cqSwap').textContent = P.gear.active ? '1' : '2';
     $('cqSwap').setAttribute('aria-pressed', String(P.gear.active));
@@ -341,7 +346,7 @@ function setZoom(next) {
   zoom = !!next; if (!zoom) { adsT = 0; AIM.breathOn = breathHold = false; }
   zoomBtn.setAttribute('aria-pressed', String(zoom));
 }
-const gunNow = () => P.gear?.active ? G.gunOf(P.cls, true) : P.gx && P.wx?.id === P.cls ? P.gx : G.gunOf(P.cls), sightNow = () => G.sightOf(gunNow());
+const gunNow = () => P.pick ? G.gunOf(P.pick.cls) : P.gear?.active ? G.gunOf(P.cls, true) : P.gx && P.wx?.id === P.cls ? P.gx : G.gunOf(P.cls), sightNow = () => G.sightOf(gunNow());
 const breathBtn = $('cqBreath');
 breathBtn.addEventListener('pointerdown', e => { e.preventDefault(); breathHold = true; breathBtn.setPointerCapture?.(e.pointerId); });
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) breathBtn.addEventListener(n, () => { breathHold = false; });
@@ -372,7 +377,8 @@ stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveSt
 function moveStick(e) { const r = stick.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1, l = Math.max(1, Math.hypot(x, y)); input.mx = x / l; input.my = y / l; knob.style.setProperty('--sx', input.mx * 34 + 'px'); knob.style.setProperty('--sy', input.my * 34 + 'px'); }
 const fireBtn = $('cqFire');
 fireBtn.addEventListener('pointerdown', e => { e.preventDefault(); fireBtn.setPointerCapture?.(e.pointerId); fireHold.add(e.pointerId); fireBtn.classList.add('on'); });
-$('cqReload').addEventListener('pointerdown', e => { e.preventDefault(); K.reload(P); });
+$('cqReload').addEventListener('pointerdown', e => { e.preventDefault(); reloadP(); });
+function reloadP() { if (HALO?.reload()) return; K.reload(P); }
 $('cqAb').addEventListener('pointerdown', e => { e.preventDefault(); useAbility(); });
 function useAbility() { if (!alive) return; if (P.gear?.active && ['rocket', 'focus'].includes(K.CLASSES[P.cls].ab.id)) { feed('Switch to your primary for this ability'); return; } if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
 canvas.addEventListener('pointerdown', e => {
@@ -386,7 +392,7 @@ function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = inp
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
 function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
@@ -395,7 +401,7 @@ addEventListener('keyup', e => input.keys.delete(e.code));
 const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
 let aimingAt = false;
 const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
-let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
+let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : kind === 1.5 ? ' sh' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
 function traceAutoTarget(v) {
   if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
   // A conservative second trace blocks the full rendered cover radius for assisted shots.
@@ -438,12 +444,13 @@ function playerStep(dt) {
   let auto = null, error = Infinity;
   const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
   if (aimedAuto) { C.updateMatrixWorld(); for (const v of foes) { const d = Math.hypot(v.x - P.x, v.z - P.z); if (d > weapon.range || d < .5 || !K.los(map, P, v)) continue; if (traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } } }
-  if (frames % 4 === 0) aimingAt = aimedAuto ? !!auto : !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u;
+  if (frames % 4 === 0) { const u = aimedAuto ? auto : G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }   // the AI dodges the soldier you aim at
   $('cqCross').classList.toggle('on', aimingAt);
   const firing = fireHold.size > 0 || k.has('Space') || !!auto;
   if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
     const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
-    P.cd = weapon.rate; P.mag--; if (P.mag <= 0) P.reload = weapon.reload;
+    P.cd = weapon.rate; P.mag--; if (P.mag <= 0 && !HALO?.magOut()) P.reload = weapon.reload;
+    HALO?.shotNoise(gp);   // the AI hears gunfire (suppressors carry less)
     let marked = 0;
     for (let i = 0; i < pellets; i++) {
       const [ox, oy] = G.sampleCone(curSpread, Math.random);
@@ -451,10 +458,10 @@ function playerStep(dt) {
       const res = G.rayHit(aimO, shotD, rocket ? [] : foes, gy, rocket ? 60 : weapon.range * 1.15, { assist: touch ? .12 : .04, solid: solidAt });
       aimEnd.set(res.point.x, res.point.y, res.point.z);
       if (rocket) { P.rocket = false; if (net.guest) { net.rocketRemote(aimEnd.x, aimEnd.z); boom(aimEnd.x, aimEnd.z); } else K.splash(st, P, aimEnd.x, aimEnd.z); }
-      else if (res.u) { const v = res.u, d = Math.hypot(v.x - P.x, v.z - P.z), before = v.hp;
+      else if (res.u) { const v = res.u, d = Math.hypot(v.x - P.x, v.z - P.z), before = v.hp, shB = v.sh || 0;
         const dmg = K.playerDamage(st, P, v, d, res.head, gp, focus) / pellets * (pellets > 1 ? 1.8 : 1);
         if (net.guest) net.queueHit(v.id, dmg); else { K.hurt(st, v, dmg, P); v.sup = Math.min(K.SUP_MAX, (v.sup || 0) + .15 * (gp.supK || 1)); }
-        marked = Math.max(marked, before > 0 && !v.alive ? 3 : res.head ? 2 : 1); if (before > 0 && !v.alive) feed(`✖ ${v.name}${res.head ? ' · headshot' : ''}`); }
+        marked = Math.max(marked, before > 0 && !v.alive ? 3 : res.head ? 2 : shB > 0 && v.hp >= before ? 1.5 : 1); /* 1.5 = the hit only took shield */ if (before > 0 && !v.alive) feed(`✖ ${v.name}${res.head ? ' · headshot' : ''}`); }
       if (i < 2 || pellets === 1) fireFx(P, type, aimEnd, !!res.u);
     }
     P.focus = false;
@@ -477,8 +484,9 @@ const RECOIL = new THREE.Matrix4(), RQ = new THREE.Quaternion(), RE = new THREE.
 function gunPose(u, t) {
   const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
   const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? (Math.random() - .5) * f.shake * env : 0;
-  RE.set(f.lift * env - ready * .55, jit, 0); RQ.setFromEuler(RE);
-  return RECOIL.compose(RV.set(0, -ready * .12, f.kick * env + ready * .05), RQ, One);
+  const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;   // melee: a short butt-stroke jab
+  RE.set(f.lift * env - ready * .55 - sw * .5, jit, 0); RQ.setFromEuler(RE);
+  return RECOIL.compose(RV.set(0, -ready * .12 + sw * .08, f.kick * env + ready * .05 - sw * .45), RQ, One);
 }
 // world grip + fore-grip of a unit's gun as drawUnits places it (near-pool soldiers put their hands there)
 const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3(), FORE = new THREE.Vector3();
@@ -531,6 +539,9 @@ function drawUnits(t) {
       else { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP).multiply(gunPose(u, t)); }
       im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
   }
+  // weapons dropped by fallen enemies (Halo pickups): the gun lying on its side where they fell
+  for (const d of st.drops || []) { const gid = K.GUNS[d.side === 'p' ? me : foe][d.cls], im = gunIM.get(gid), k = gunN.get(gid) || 0; if (!im || k >= MAXU) continue;
+    Eu.set(0, d.id * 2.4, Math.PI / 2, 'YXZ'); Qt.setFromEuler(Eu); M4.compose(V1.set(d.x, gy(d.x, d.z) + .07, d.z), Qt, One); im.setMatrixAt(k, M4); gunN.set(gid, k + 1); }
   for (const asset of infantry.values()) {
     asset.mesh.count = asset.count; asset.anim.needsUpdate = asset.mesh.instanceMatrix.needsUpdate = asset.mesh.instanceColor.needsUpdate = true;
   }
@@ -588,7 +599,7 @@ function scopeHud(ads, sight, k) {
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)
 const net = (() => {
   const on = Q.get('coop') !== '0' && token !== 'x';
-  let ws = null, id = null, open = false, peers = new Map(), hostId = null, sendT = 0, snapT = 0, lastSnap = 0, hitT = 0; const hitQ = new Map();
+  let ws = null, id = null, open = false, peers = new Map(), hostId = null, sendT = 0, snapT = 0, lastSnap = 0, hitT = 0; const hitQ = new Map(), nadeT = new Map();
   const zone = `gc:${sector}:${me}`;
   function url() { const u = new URL(location.origin); u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'; u.pathname = '/'; u.searchParams.set('mode', 'space');
     try { const g = localStorage.getItem('bc_npc_guest'); if (g) u.searchParams.set('guest', g); const t = localStorage.getItem('bcToken'); if (t) u.searchParams.set('token', t); } catch {} return u.toString(); }
@@ -611,6 +622,8 @@ const net = (() => {
       if (d.k === 'r' && Math.hypot(+d.x - g.x, +d.z - g.z) <= 40) K.splash(st, g, +d.x, +d.z);
       if (d.k === 'a' && ['supply', 'rally'].includes(d.ab)) { g.cls = d.ab === 'supply' ? 'engineer' : 'officer'; g.abT = 0; K.ability(st, g); } }
     else if (d.k === 'd' && d.to === id && alive) K.hurt(st, P, Math.max(0, Math.min(45, +d.dmg || 0)), null);
+    else if (d.k === 'n' && isHost() && st.halo) { const g = st.units.find(u => u.ghost && u.id === 1000 + from), now = performance.now(); if (!g || (nadeT.get(from) || 0) > now) return; nadeT.set(from, now + 1500);   // a guest's grenade (rate-limited)
+      g.nades = 1; H.throwNade(st, g, +d.yaw || 0, Math.max(-.2, Math.min(.9, +d.p || 0)), 15, 1.5); }
   }
   return {
     get guest() { return open && !isHost(); }, get host() { return isHost(); }, get peers() { return peers; }, get id() { return id; }, connect,
@@ -620,9 +633,10 @@ const net = (() => {
     queueHit(id, dmg) { dmg = Math.round(Math.max(0, Math.min(90, dmg))); if (dmg) hitQ.set(id, (hitQ.get(id) || 0) + dmg); },
     rocketRemote(x, z) { send({ k: 'r', x: +x.toFixed(1), z: +z.toFixed(1) }); },
     abRemote(ab) { send({ k: 'a', ab }); },
+    nadeRemote(yaw, p) { send({ k: 'n', yaw: +yaw.toFixed(3), p: +p.toFixed(3) }); },
     peerUnits: () => [...peers.values()].map(o => ({ id: 1000 + o.id, side: 'p', cls: 'trooper', x: o.x, z: o.z, yaw: o.yaw || 0, moving: !!o.a, alive: true })),
     step(dt) {
-      if (!on) return; connect();
+      if (!on) return; connect(); if (id !== null) st.selfGhost = 1000 + id;
       for (const o of peers.values()) { const k = 1 - Math.exp(-dt * 8); o.x += (o.tx - o.x) * k; o.z += (o.tz - o.z) * k; o.yaw = o.tyaw; }
       if ((sendT += dt) >= .2 && open) { sendT = 0; ws.send(JSON.stringify({ t: 'st', zone, x: alive ? P.x : 0, y: alive ? P.hp : 0, z: alive ? P.z : 0, yaw: P.yaw, pitch: 0, a: P.moving ? 1 : 0, n: P.name })); }
       if (isHost() && peers.size && (snapT += dt) >= .25) { snapT = 0; send({ k: 's', s: K.snapshot(st) }); }
@@ -637,6 +651,9 @@ const net = (() => {
   };
 })();
 
+// ---------- Halo-style combat, player side (halo-player.mjs): shields, melee, grenades, pickups, aim marking
+if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
+  foeName: d => `${POWER[d.side === 'p' ? me : foe].short} ${K.CLASSES[d.cls].name}`, ownName: () => K.CLASSES[P.cls].name, onSwap: () => renderHud() });
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;
 const stats = { draws: [], fps: [] };
@@ -644,10 +661,11 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
   net.step(dt);
-  playerStep(dt);
+  playerStep(dt); HALO?.step(dt);
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
   else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; }
   if (gearLab) K.tickSandboxThrow(st, P);
+  HALO?.draw(dt);
   if (st.booms?.length) { for (const b of st.booms) if (!b.drawn) { b.drawn = true; boom(b.x, b.z); } }
   if (P.hp < lastHp && alive) hitFlash(); lastHp = P.hp;
   consumeShots(); FXW.update(dt);
@@ -707,4 +725,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

@@ -32,6 +32,8 @@ const CAPS = Object.freeze({
   wingCone: .5,      // cosine: a wingman only fires at a ship roughly ahead of its reported nose
 });
 const WING_CLS = Object.freeze(['fighter', 'interceptor', 'gunship', 'support']);
+// weapon types (plasma / acid / beam, space-combat-core.mjs WEAPON_TYPES) come from the fitted gun; SPACE_WEAPONTYPES=0 = bolts only
+if (process.env.SPACE_WEAPONTYPES === '0') W.WEAPONS.on = false;
 // Squadron wingmen (Dec 9 2026): each pilot's launched wingmen ride presence as `wg` (space-mmo.js sanitises it) and become
 // shells in the shared battle, like the pilot's own shell: pose from the client, fired by the server at the shared ship the
 // client says that wingman is shooting (checked: range, nose cone, leash), damage capped. Before this, wingmen bolts only
@@ -180,7 +182,7 @@ function tickPatrol(world,players,now,send) {
       const win=(p.boltWin||=[]);while(win.length&&win[0]<=now-1000)win.shift();
       if(win.length>=CAPS.boltsPerSec){if(i===0)p.special=false;continue;}   // explicit hit-rate cap
       const before=b.bolts.length;
-      if(p.trigger||i===0&&p.special)W.firePilot(b,s,{fire:p.trigger,special:i===0&&p.special},s.lockOn||null);
+      if(p.trigger||i===0&&p.special||s.wtype==='beam')W.firePilot(b,s,{fire:p.trigger,special:i===0&&p.special},s.lockOn||null);   // a beam also cools while the trigger is up
       if(i===0)p.special=false;
       for(let k=b.bolts.length-before;k>0;k--)win.push(now);
       if(win.length>CAPS.boltsPerSec)b.bolts.splice(b.bolts.length-(win.length-CAPS.boltsPerSec));
@@ -222,11 +224,21 @@ function snapshot(world){
     id:s.uid,type:s.type,g:world.groups.get(s.group)?.gid||0,x:angle(s.x),y:angle(s.y),z:angle(s.z),
     dir:{x:angle(s.dir.x,3),y:angle(s.dir.y,3),z:angle(s.dir.z,3)},
     vel:{x:angle(s.vel.x),y:angle(s.vel.y),z:angle(s.vel.z)},
-    hull:angle(s.hull),shield:angle(s.shield),maxHull:s.maxHull,maxShield:s.maxShield,
+    hull:angle(s.hull),shield:angle(s.shield),maxHull:s.maxHull,maxShield:s.maxShield,...(s.corrode>0&&{ac:1}),
   }))||[];
 }
 // group ids that are hostile to this pilot (the client tints/marks those ships and counts them as a fight)
 function hostileTo(world,p){ const out=[]; if(world)for(const g of world.groups.values())if(g.hostile.has(p.id))out.push(g.gid); return out; }
+// weapon kind per tracer (index into W.WTYPE_IDS; 0 = bolt), aligned with tracerSnapshot, and the live beams:
+// bm = [[ax,ay,az,ex,ey,ez,hit 0|1,pilot id], …] (≤ 8). Old clients ignore both fields.
+function tracerKinds(world){
+  if(!world)return [];
+  const enemy=world.b.bolts.filter(o=>o.team==='enemy').slice(-12), allied=world.b.bolts.filter(o=>o.team==='ally').slice(-12);
+  return [...enemy,...allied].map(o=>Math.max(0,W.WTYPE_IDS.indexOf(o.kind||'bolt')));
+}
+function beamSnapshot(world){
+  return (world?.b.beams||[]).slice(0,8).map(q=>[angle(q.a.x),angle(q.a.y),angle(q.a.z),angle(q.e.x),angle(q.e.y),angle(q.e.z),q.hit?1:0,q.owner?.pid||0]);
+}
 function tracerSnapshot(world){
   if(!world)return [];
   const enemy=world.b.bolts.filter(o=>o.team==='enemy').slice(-12), allied=world.b.bolts.filter(o=>o.team==='ally').slice(-12);
@@ -241,4 +253,4 @@ function feedback(p){
   if(p.wingHit?.size){out.wh=[...p.wingHit].slice(0,CAPS.wings).map(([i,d])=>[i,angle(d)]);p.wingHit.clear();}
   return out;
 }
-module.exports={GUNS,feedback,WING_CLS,wingUid,tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};
+module.exports={tracerKinds,beamSnapshot,GUNS,feedback,WING_CLS,wingUid,tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};

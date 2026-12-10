@@ -13,6 +13,11 @@ import { createFleetUi } from './space-fleet-ui.mjs';
 import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels , applyNoseM } from './space-ship-models.mjs';
 // ?spacehits=0 = the old class-sphere bolt test (hull boxes are on by default; server/space-patrol.js always uses them)
 try { if (new URLSearchParams(location.search).get('spacehits') === '0') W.HITS.box = false; } catch {}
+// ?weapontypes=0 = every gun fires the classic bolt (plasma / acid / beam items still sell and fit, they just shoot bolts)
+try { if (new URLSearchParams(location.search).get('weapontypes') === '0') W.WEAPONS.on = false; } catch {}
+// per weapon type: bolt instance scale (x/y, z) + colour; the beam draws two stretched bolt instances (glow + core)
+const SHOT_LOOK = { plasma: [3.4, .6, 0xd07bff], acid: [2.5, .32, 0x9dff3a], beam: [3.2, 1, 0xff7a3c] };
+const TK = W.WTYPE_IDS;
 import { createHoldSet } from '../js/flight-input-core.mjs';
 
 const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
@@ -53,6 +58,9 @@ body.bc-space.bc-sw #bcSw{display:block}body:not(.bc-sw-on) #bcSw>:not(.chip){di
 #bcSw .wpn{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 200px);width:116px;height:116px}
 #bcSw .wpn .fire{position:absolute;right:0;bottom:0;width:66px;height:66px;border-radius:50%;font:800 13px system-ui;background:#3a0d0dcc;border-color:#ff8a7a}
 #bcSw .wpn .fire.on{background:#7a1a14ee}
+#bcSw .wpn .fire.wt{font-size:10.5px;letter-spacing:0;padding:0}
+#bcSw .wpn .fire.beam{background:conic-gradient(#ff8a3cdd var(--heat,0deg),#3a0d0dcc 0)}#bcSw .wpn .fire.hot{border-color:#ffd27a;animation:bcSwHot .3s steps(2) infinite}
+@keyframes bcSwHot{50%{opacity:.55}}
 #bcSw .wpn .sp{position:absolute;left:0;bottom:2px;width:44px;height:44px;border-radius:50%;font:800 15px system-ui;background:conic-gradient(#9ff4ff55 var(--cd,360deg),#06141ecc 0)}
 #bcSw .wpn .tg{position:absolute;right:15px;top:0;width:40px;height:40px;border-radius:50%;font:700 11px system-ui}
 #bcSw .mk{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:1.5px solid currentColor;transform-origin:center;opacity:.85}
@@ -99,13 +107,13 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   const inst = (g, m, n) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); group.add(o); return o; };
   const allies = inst(geo, lit, MAX_ALLIES), foes = inst(geo, lit, MAX_FOES);
-  const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS);
+  const boltGeo = new THREE.BoxGeometry(.9, .9, 22), bolts = inst(boltGeo, glow, W.MAX_BOLTS + 24);   // + beams (2 per beam, yours + 8 shared)
   const flashes = inst(new THREE.IcosahedronGeometry(1, 1), glow, MAX_FLASH);
   // ?tractor=0 = no wreck tractor effect (cosmetic only: no loot, credit or wallet hooks)
   const tractor = (()=>{try{return new URLSearchParams(location.search).get('tractor')!=='0';}catch{return true;}})() ? createWreckTractor({THREE, root:group, layer}) : { add(){ return false; }, frame(){}, reset(){}, stats: () => null };
   let tractorSystem;
   group.traverse(o => o.layers.set(layer));
-  const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), COL = new THREE.Color();
+  const M = new THREE.Matrix4(), P = new THREE.Vector3(), T = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), SC = new THREE.Vector3(), T2 = new THREE.Vector3(), COL = new THREE.Color();
   // warm both programs now, while nothing is fighting (tip 25: no mid-session program links)
   allies.count = foes.count = bolts.count = flashes.count = 1;
   try { R.compileAsync(group, C, S).catch(() => {}).finally(() => { allies.count = foes.count = bolts.count = flashes.count = 0; }); }
@@ -244,7 +252,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     if(!wingSent.length)return null;
     return wingSent.map(s=>{
       const d=s.dir||{x:0,y:0,z:-1},t=s.target;
-      const shoot=t&&t.remotePatrol&&t.hull>0&&W.dist(s,t)<s.range&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.7?t.netId:0;
+      const shoot=t&&t.remotePatrol&&!t.peerFoe&&t.hull>0&&W.dist(s,t)<s.range&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.7?t.netId:0;
       return [Math.round(s.x),Math.round(s.y),Math.round(s.z),+Math.atan2(d.x,-d.z).toFixed(3),+Math.asin(Math.max(-1,Math.min(1,d.y))).toFixed(3),CLS_IDX[s.cls]|0,shoot,+(s.dps||0).toFixed(1)];
     });
   }
@@ -255,7 +263,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function syncPatrol(dt){
     const snap=sharedTransport?.patrol?.();
     const sources=snap?.foes||[];
-    const previous=new Map(b.ships.filter(s=>s.remotePatrol).map(s=>[s.netId,s]));
+    const previous=new Map(b.ships.filter(s=>s.remotePatrol&&!s.peerFoe).map(s=>[s.netId,s]));
     const active=new Set();
     const alpha=1-Math.exp(-dt*12);
     sharedTracers=snap;
@@ -269,11 +277,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if(!s||s.epoch!==snap.epoch){s={uid:b.uid++,netId:e.id,epoch:snap.epoch,remotePatrol:true,kind:'enemy',team:'enemy',cls:spec.cls,
         radius:{fighter:11,interceptor:9,gunship:16,support:13}[spec.cls],type:e.type,faction:spec.faction,x:e.x,y:e.y,z:e.z};b.ships.push(s);}
       for(const xyz of ['x','y','z'])s[xyz]+=(e[xyz]-s[xyz])*(W.dist(s,e)>700?1:alpha);
-      Object.assign(s,{hull:e.hull,shield:e.shield,maxHull:e.maxHull,maxShield:e.maxShield,dir:e.dir,vel:e.vel,g:e.g|0,calm:!(snap.hg||[]).includes(e.g)});
+      Object.assign(s,{hull:e.hull,shield:e.shield,maxHull:e.maxHull,maxShield:e.maxShield,dir:e.dir,vel:e.vel,g:e.g|0,calm:!(snap.hg||[]).includes(e.g),ac:e.ac===1});
     }
-    b.ships=b.ships.filter(s=>!s.remotePatrol||s.epoch===snap?.epoch&&active.has(s.netId));
-    if(b.playerTarget?.remotePatrol&&(!active.has(b.playerTarget.netId)||b.playerTarget.epoch!==snap?.epoch))b.playerTarget=null;
-    if(b.assist?.remotePatrol&&(!active.has(b.assist.netId)||b.assist.epoch!==snap?.epoch))b.assist=null;
+    b.ships=b.ships.filter(s=>!s.remotePatrol||s.peerFoe||s.epoch===snap?.epoch&&active.has(s.netId));
+    if(b.playerTarget?.remotePatrol&&!b.playerTarget.peerFoe&&(!active.has(b.playerTarget.netId)||b.playerTarget.epoch!==snap?.epoch))b.playerTarget=null;
+    if(b.assist?.remotePatrol&&!b.assist.peerFoe&&(!active.has(b.assist.netId)||b.assist.epoch!==snap?.epoch))b.assist=null;
     const events=sharedTransport?.drainPatrol?.()||[];
     if(!snap)return;
     for(const e of events){
@@ -311,6 +319,35 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       }
     }
   }
+  // ---- Faction War PvP with wingmen (Dec 9 2026): hostile pilots and their wingmen (from faction-war.mjs, which knows the
+  // factions and contested sectors) become stand-in ships here: never drawn (space-mmo draws them), never damaged locally
+  // (remotePatrol: the server's space-war-pvp.js decides), but your aim assist, target cycling and markers see them, and
+  // your wingmen's own AI turns on them, so they "fight back". wingPvp() lists which of your wingmen are shooting which.
+  function setPeerFoes(list){
+    const keep=new Set(),t=b.time;
+    for(const q of (Array.isArray(list)?list:[]).slice(0,12)){
+      if(![q.x,q.y,q.z].every(Number.isFinite))continue;
+      keep.add(q.key); let s=b.ships.find(o=>o.peerFoe&&o.key===q.key);
+      if(!s){s={uid:b.uid++,key:q.key,peerFoe:true,remotePatrol:true,kind:'enemy',team:'enemy',cls:'fighter',radius:11,hull:100,maxHull:100,shield:0,maxShield:0,
+        x:q.x,y:q.y,z:q.z,vel:{x:0,y:0,z:0},dir:{x:0,y:0,z:-1},seenT:t};b.ships.push(s);}
+      const dt=Math.max(.05,t-s.seenT),v={x:(q.x-s.x)/dt,y:(q.y-s.y)/dt,z:(q.z-s.z)/dt};
+      if(Math.hypot(v.x,v.y,v.z)<1200)s.vel=v;
+      Object.assign(s,{x:q.x,y:q.y,z:q.z,seenT:t,peerId:q.id,peerWing:q.w??null,hullId:W.HULL_DIMS[q.hull]?q.hull:null,cls:q.cls||'fighter',name:q.n||''});
+      if(q.dir)s.dir=q.dir;
+      if(Number.isFinite(q.hp))s.hull=Math.max(1,Math.min(100,q.hp));
+    }
+    b.ships=b.ships.filter(o=>!o.peerFoe||keep.has(o.key));
+    if(b.playerTarget?.peerFoe&&!keep.has(b.playerTarget.key))b.playerTarget=null;
+    if(b.assist?.peerFoe&&!keep.has(b.assist.key))b.assist=null;
+  }
+  function wingPvp(){
+    const out=[];
+    wingSent.forEach((s,i)=>{const t=s.target;if(!t?.peerFoe||s.hull<=0)return;const d=s.dir||{x:0,y:0,z:-1};
+      if(W.dist(s,t)<900&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>.82)out.push({from:i,target:t.peerId,...(t.peerWing!=null&&{w:t.peerWing})});});
+    return out;
+  }
+  function peerFoeHp(id,w,hp){const s=b.ships.find(o=>o.peerFoe&&o.peerId===id&&(o.peerWing??null)===(w??null));if(s&&Number.isFinite(hp)){s.hull=Math.max(1,Math.min(100,hp));s.hitUntil=b.time+.18;flash(s,0xffffff,7,.2);}}
+  function wingDown(i){const s=wingSent[i];if(!s||s.hull<=0)return false;s.hull=0;b.ships=b.ships.filter(o=>o!==s);onWingDown({ship:s,at:{x:s.x,y:s.y,z:s.z}});return true;}
   function clearFoes() { b.ships = b.ships.filter(s => s.team !== 'enemy'); b.bolts = []; }
   function say(text, t = 3.2) { feed.push({ text, t }); if (feed.length > 2) feed.shift(); }
   // the notify lane does not know about this corner HUD (tip 36), so important messages use the same caption, held longer
@@ -360,7 +397,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   chip.addEventListener('click', () => fleet.open());
 
   // ---------- HUD update ----------
-  let hudIn = 0;
+  let hudIn = 0, fizzIn = 0;
   function drawHud(fight) {
     const p = b.player, lo = loadout();
     if (p) { barH.style.setProperty('--v', (100 * p.hull / p.maxHull).toFixed(1) + '%'); barS.style.setProperty('--v', (100 * p.shield / Math.max(1, p.maxShield)).toFixed(1) + '%'); }
@@ -376,6 +413,11 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     const cd = p ? (1 - p.specialCd / W.CLASSES[p.cls].cd) * 360 : 360;
     spBtn.style.setProperty('--cd', cd.toFixed(0) + 'deg'); spBtn.textContent = { overdrive: '⚡', missiles: '➶', barrage: '✸', repair: '✚' }[lo.special];
     spBtn.setAttribute('aria-label', `Special: ${lo.special} (R)`);
+    // weapon type on the FIRE button; the beam's heat fills it as a ring and blinks while overheated
+    const wt = p?.wtype || lo.wtype || 'bolt', label = { bolt: 'FIRE', plasma: 'PLASMA', acid: 'ACID', beam: 'BEAM' }[wt] || 'FIRE';
+    if (fireBtn.textContent !== label) fireBtn.textContent = label;
+    fireBtn.classList.toggle('wt', wt !== 'bolt'); fireBtn.classList.toggle('beam', wt === 'beam'); fireBtn.classList.toggle('hot', wt === 'beam' && !!p?.overheat);
+    if (wt === 'beam') fireBtn.style.setProperty('--heat', ((p?.heat || 0) * 360).toFixed(0) + 'deg');
   }
   function drawMarks(fight) {
     const list = fight ? b.ships.filter(s => s.team === 'enemy' && s.hull > 0) : [];
@@ -391,7 +433,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         const r = Math.min(vw, vh) * .42; arrow.style.transform = `translate(${vw / 2 + Math.cos(a) * r}px,${vh / 2 - Math.sin(a) * r}px) rotate(${-a}rad)`; } return; }
       el.hidden = false; el.classList.toggle('tgt', isT); el.classList.toggle('calm', !!s.calm);   // calm = shared patrol not (yet) hostile to you
       el.classList.toggle('hit', (s.hitUntil || 0) > b.time);
-      el.style.color = hex(W.FACTIONS[s.faction].color);
+      el.style.color = s.peerFoe ? '#ff4d4d' : hex(W.FACTIONS[s.faction].color);   // hostile pilot / wingman (Faction War PvP)
       el.style.transform = `translate(${((v.x + 1) / 2 * vw).toFixed(0)}px,${((1 - v.y) / 2 * vh).toFixed(0)}px)${isT ? '' : ' rotate(45deg)'}`;
       el.firstChild.hidden = !isT; if (isT) el.firstChild.firstChild.style.setProperty('--v', (100 * s.hull / s.maxHull).toFixed(0) + '%');
     });
@@ -400,7 +442,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
   function drawModels() {
     for (const o of ships.list) o.count = 0;
     for (const s of b.ships) {
-      if (s.kind === 'player' || s.hull <= 0) continue;
+      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe) continue;
       const o = s.team === 'ally' ? ships.ally[s.cls] || ships.ally.fighter : ships.foe[s.type] || ships.byFaction[s.faction];
       if (!o || o.count >= o.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
@@ -412,21 +454,37 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     let na = 0, nf = 0;
     if (ships) drawModels();
     else for (const s of b.ships) {
-      if (s.kind === 'player' || s.hull <= 0) continue;
+      if (s.kind === 'player' || s.hull <= 0 || s.peerFoe) continue;
       const mesh = s.team === 'ally' ? allies : foes, i = s.team === 'ally' ? na++ : nf++;
       if (i >= mesh.instanceMatrix.count) continue;
       P.set(s.x, s.y, s.z); T.set(s.x + s.dir.x, s.y + s.dir.y, s.z + s.dir.z);
       M.lookAt(P, T, UP); const k = s.cls === 'gunship' ? 1.05 : s.cls === 'interceptor' ? .6 : .72; M.scale(SC.set(k, k, k)); M.setPosition(P);
       mesh.setMatrixAt(i, M);
-      COL.setHex(s.team === 'ally' ? W.CLASSES[s.cls].color : W.FACTIONS[s.faction].color); mesh.setColorAt(i, COL);
+      COL.setHex(s.team === 'ally' ? W.CLASSES[s.cls].color : W.FACTIONS[s.faction]?.color ?? 0xff4d4d); mesh.setColorAt(i, COL);
     }
     allies.count = na; foes.count = nf;
     let nb = 0;
+    const tw = performance.now() / 1000;
     for (const o of b.bolts) {
       if(nb>=W.MAX_BOLTS)break;
       P.set(o.x, o.y, o.z); T.set(o.x + o.d.x, o.y + o.d.y, o.z + o.d.z); M.lookAt(P, T, UP);
-      if (o.missile) M.scale(SC.set(2.2, 2.2, .5)); M.setPosition(P); bolts.setMatrixAt(nb, M);
-      COL.setHex(o.missile ? 0xffe27a : o.team === 'ally' ? 0x7af0ff : 0xff5a4a); bolts.setColorAt(nb, COL); nb++;
+      const look = o.kind && SHOT_LOOK[o.kind];
+      if (o.missile) M.scale(SC.set(2.2, 2.2, .5));
+      else if (look) { const w = look[0] * (o.kind === 'acid' ? 1 + .3 * Math.sin(tw * 31 + o.from) : 1 + .12 * Math.sin(tw * 47)); M.scale(SC.set(w, o.kind === 'acid' ? w * .8 : w, look[1])); }   // plasma glows, acid wobbles
+      M.setPosition(P); bolts.setMatrixAt(nb, M);
+      COL.setHex(o.missile ? 0xffe27a : look ? look[2] : o.team === 'ally' ? 0x7af0ff : 0xff5a4a); bolts.setColorAt(nb, COL); nb++;
+    }
+    // beams: yours / your squadron's (b.beams, this frame) + other pilots' from the shared snapshot (bm)
+    const beamList = [...(b.beams || []).map(o => [o.a.x, o.a.y, o.a.z, o.e.x, o.e.y, o.e.z, o.hit])];
+    if (sharedTracers?.beams) for (const q of sharedTracers.beams) beamList.push(q);
+    for (const q of beamList.slice(0, 10)) {
+      if (nb + 2 > bolts.instanceMatrix.count) break;
+      P.set(q[0], q[1], q[2]); T.set(q[3], q[4], q[5]); const L = P.distanceTo(T); if (L < 1) continue;
+      const mid = SC.copy(P).add(T).multiplyScalar(.5);
+      for (const [w, c] of [[3.4 + .8 * Math.sin(tw * 53), 0xff7a3c], [1.1, 0xfff0c8]]) {
+        M.lookAt(P, T, UP); M.scale(T2.set(w, w, L / 22)); M.setPosition(mid); bolts.setMatrixAt(nb, M); bolts.setColorAt(nb++, COL.setHex(c));
+      }
+      if (q[6] && Math.random() < .35) flash({ x: q[3], y: q[4], z: q[5] }, 0xffb070, 3 + Math.random() * 3, .12);   // impact sparks
     }
     if(sharedTracers){
       const dt=Math.max(0,Math.min(.2,(performance.now()-sharedTracers.at)/1000))*W.BOLT_SPEED;
@@ -435,8 +493,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         if(!Array.isArray(tuple)||tuple.length!==7)continue;
         const [x,y,z,dx,dy,dz,source]=tuple;
         if(![x,y,z,dx,dy,dz,source].every(Number.isFinite))continue;
-        P.set(x+dx*dt,y+dy*dt,z+dz*dt);T.set(P.x+dx,P.y+dy,P.z+dz);
-        M.lookAt(P,T,UP);M.setPosition(P);bolts.setMatrixAt(nb,M);bolts.setColorAt(nb++,COL.setHex(source>0?0x7af0ff:0xff5a4a));
+        const kind=TK[sharedTracers.kinds?.[sharedTracers.tracers.indexOf(tuple)]|0],look=SHOT_LOOK[kind],v=kind==='bolt'?1:(W.WEAPON_TYPES[kind]?.speed||W.BOLT_SPEED)/W.BOLT_SPEED;
+        P.set(x+dx*dt*v,y+dy*dt*v,z+dz*dt*v);T.set(P.x+dx,P.y+dy,P.z+dz);
+        M.lookAt(P,T,UP);if(look&&kind!=='beam')M.scale(SC.set(look[0],look[0],look[1]));M.setPosition(P);bolts.setMatrixAt(nb,M);bolts.setColorAt(nb++,COL.setHex(look&&kind!=='beam'?look[2]:source>0?0x7af0ff:0xff5a4a));
       }
     }
     bolts.count = nb;
@@ -488,13 +547,14 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
       else { Object.assign(b.player, { cls: lo.cls, maxHull: lo.maxHull, maxShield: lo.maxShield, dps: lo.dps, rate: lo.rate, range: lo.range }); W.syncPlayer(b, f, dt); }
+      b.player.wtype = lo.wtype;
       b.player.hullId = W.HULL_DIMS[frontier.market.ship] ? frontier.market.ship : null;   // pirates hit your real hull (CB1 keeps its sphere)
       onlinePatrols=SHARED_FOES&&!!ctx.onlinePatrols&&!quiet;
       sharedTransport=onlinePatrols?ctx.mmo:null;
       if(onlinePatrols&&!hadOnlinePatrols)b.ships=b.ships.filter(s=>s.team!=='enemy'||s.ev);
       hadOnlinePatrols=onlinePatrols;
       const fire=firing || inputFire;
-      const lockT=b.playerTarget?.remotePatrol?b.playerTarget:b.assist?.remotePatrol?b.assist:null;
+      const lockT=b.playerTarget?.remotePatrol&&!b.playerTarget.peerFoe?b.playerTarget:b.assist?.remotePatrol&&!b.assist.peerFoe?b.assist:null;
       sharedTransport?.patrolInput?.(fire,wantSpecial,lockT?.netId||0);
       syncPatrol(dt);
       syncWings();
@@ -523,6 +583,9 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
           if (e.team === 'ally' && e.ship.kind === 'enemy') { e.ship.hitUntil = b.time + .18; hitStats.local += 1; }
         }
         else if (e.type === 'heal') flash(e.ship, 0x9cff9c, 14, .5);
+        else if (e.type === 'burst') flash(e.at, e.kind === 'acid' ? 0x9dff3a : 0xd07bff, e.kind === 'acid' ? 9 : W.WEAPON_TYPES.plasma.splash * .45, e.kind === 'acid' ? .35 : .5);   // plasma burst ~ its splash radius
+        else if (e.type === 'shot' && e.kind && e.kind !== 'bolt' && e.by === b.player?.uid) { const p0 = b.player, d0 = p0.dir; flash({ x: p0.x + d0.x * 18, y: p0.y + d0.y * 18, z: p0.z + d0.z * 18 }, SHOT_LOOK[e.kind][2], e.kind === 'plasma' ? 6 : 4, .14); }   // muzzle
+        else if (e.type === 'overheat' && e.by === b.player?.uid) say('Beam overheated · cooling');
       }
       // wages tick on flight time
       const w = W.tickWages(save, dt, credits());
@@ -533,6 +596,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (b.player) frontier.setVitals(b.player.hull, b.player.shield);
       dmgAt = Math.max(0, dmgAt - dt); dmg.style.opacity = (dmgAt * 1.6).toFixed(2);
       document.body.classList.toggle('bc-sw-fight', fight);
+      // acid: corroding hulls fizz green (local acid/corrode, or the shared snapshot's `ac` flag)
+      if ((fizzIn -= dt) <= 0) { fizzIn = .14; for (const s of b.ships) if (s.hull > 0 && (s.corrode > 0 || s.ac)) flash({ x: s.x + (Math.random() - .5) * 14, y: s.y + (Math.random() - .5) * 6, z: s.z + (Math.random() - .5) * 14 }, 0x9dff3a, 2.5 + Math.random() * 3, .3); }
       draw3d(dt);
       if (out?.respawn) tractor.reset(); else tractor.frame(dt, f);
       if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight); }
@@ -576,6 +641,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         save = W.createSave(save); store(); setCredits(credits() - price); return null;
       },
       say: t => say(t, 4),
+      setPeerFoes, wingPvp, peerFoeHp, wingDown, peerFoes: () => b.ships.filter(o => o.peerFoe).map(o => ({ key: o.key, id: o.peerId, w: o.peerWing, hp: Math.round(o.hull), d: b.player ? Math.round(W.dist(o, b.player)) : null })),
       setQuiet: q => { quiet = !!q; if (quiet) clearFoes(); },
     },
     inCombat,
@@ -583,7 +649,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     wingPresence,
     sharedOnline: () => onlinePatrols,
     get fleet() { return fleet; },
-    stats: () => ({ flying, fight: inCombat(), hits: { ...hitStats }, firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
+    stats: () => ({ flying, fight: inCombat(), hits: { ...hitStats }, weapon: b.player ? { type: b.player.wtype || 'bolt', heat: +(b.player.heat || 0).toFixed(2), overheat: !!b.player.overheat, beam: !!b.player.beamOn } : null, firing: firing || inputFire, shots: b.shots || 0, tactic: b.tactic, level: W.playerLevel(save), xp: save.xp, credits: credits(), ship: frontier.market.ship, cls: loadout().cls,
       player: b.player ? { hull: Math.round(b.player.hull), shield: Math.round(b.player.shield), max: [b.player.maxHull, b.player.maxShield] } : null,
       enemies: b.ships.filter(s => s.team === 'enemy' && s.hull > 0).map(s => ({ type: s.type, ...(s.remotePatrol&&{sharedId:s.netId}), hull: Math.round(s.hull), d: Math.round(W.dist(s, b.player || s)) })),
       wings: b.ships.filter(s => s.kind === 'wing').map(s => ({ key: s.key, cls: s.cls, hull: Math.round(s.hull), target: !!s.target })),

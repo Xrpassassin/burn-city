@@ -46,6 +46,8 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     snaps++; room = m.room; roomN = m.n; const now = performance.now(), seen = new Set();
     if(Array.isArray(m.patrol)&&(Array.isArray(m.dl)||Array.isArray(m.wh))&&patrolEvents.length<60)patrolEvents.push({e:'dealt',epoch:m.patrolEpoch,dl:m.dl||[],wh:m.wh||[]});   // hit confirmations
     if(Array.isArray(m.patrol))patrol={epoch:m.patrolEpoch,foes:m.patrol.slice(0,12),hg:Array.isArray(m.hg)?m.hg.filter(Number.isSafeInteger).slice(0,8):[],tracers:Array.isArray(m.tracers)?m.tracers.slice(0,24).filter(o=>Array.isArray(o)&&o[6]!==myId):[],at:now};
+    if(patrol&&Array.isArray(m.tracers)&&Array.isArray(m.tk)){const keep=m.tracers.slice(0,24).map((o,i)=>[o,m.tk[i]|0]).filter(([o])=>Array.isArray(o)&&o[6]!==myId);patrol.kinds=keep.map(x=>x[1]);}   // weapon kind per tracer (plasma/acid look)
+    if(patrol&&Array.isArray(m.bm))patrol.beams=m.bm.slice(0,8).filter(q=>Array.isArray(q)&&q.length>=7&&q.slice(0,6).every(Number.isFinite)&&q[7]!==myId);   // other pilots' beams
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
@@ -195,6 +197,7 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();
   Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,
-    list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, x: q.cur.x, y: q.cur.y, z: q.cur.z })) });
+    list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, x: q.cur.x, y: q.cur.y, z: q.cur.z, yaw: q.cur.yaw, pitch: q.cur.pitch,
+      wings: (q.wg || []).map((w, i) => ({ w: i, c: w.c, hull: WING_HULL[w.c], x: w.cur.x, y: w.cur.y, z: w.cur.z, yaw: w.cur.yaw, pitch: w.cur.pitch })) })) });
   return api;
 }

@@ -8,6 +8,7 @@
 import { BODIES } from '../js/space-roam-core.mjs';
 
 export const SAVE_KEY = 'burn-city.space-war.v1';
+const BOLT_SPEED_ = 1500;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const len = (x, y, z) => Math.hypot(x, y, z);
 export const dist = (a, b) => len(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -31,12 +32,30 @@ export const HULL_CLASS = Object.freeze({ cb1: 'fighter', talon: 'fighter', rapt
   warden: 'gunship', mender: 'support', vanguard: 'support' });
 export const classOfHull = id => CLASSES[HULL_CLASS[id] || 'fighter'];
 
+// ---------- weapon types (Dec 9 2026; Derrik: plasma, acid, continuous laser beam) ----------
+// The fitted gun (pilot-market.mjs ITEMS, `wtype`) picks how your shots fly; its `power` still sets the damage per second.
+// bolt   = the classic pulse bolt (Pulse emitter, Twin ion cannons, Plasma lance).
+// plasma = slow glowing bolts, ~half the fire rate, each bursts on impact and splashes nearby hostile hulls.
+// acid   = slower globs with a light direct hit; the target corrodes: damage over time, no shield regen, and it takes
+//          more damage from every source while it fizzes.
+// beam   = hold-to-fire continuous beam (hitscan against hull boxes): no travel time, shorter reach, builds heat and
+//          locks out for a moment when it overheats.
+// All four draw through the same pooled InstancedMeshes (bolts, flashes) with instance colour/scale: no new programs.
+export const WEAPON_TYPES = Object.freeze({
+  bolt: Object.freeze({ id: 'bolt', name: 'Pulse bolts', speed: BOLT_SPEED_, rateK: 1 }),
+  plasma: Object.freeze({ id: 'plasma', name: 'Plasma bursts', speed: 950, rateK: .5, splash: 55, splashK: .7 }),
+  acid: Object.freeze({ id: 'acid', name: 'Acid globs', speed: 780, rateK: .6, directK: .6, dotK: .55, dotS: 4, amp: .2 }),
+  beam: Object.freeze({ id: 'beam', name: 'Burn beam', rangeK: .82, heatS: 3.2, cool: .45, resume: .3, cone: .985 }),
+});
+export const WTYPE_IDS = Object.freeze(Object.keys(WEAPON_TYPES));   // wire order (presence / tracer kinds): append only
+export const WEAPONS = { on: true };   // ?weapontypes=0 (client) / SPACE_WEAPONTYPES=0 (server) = every gun fires bolts
 // Player combat numbers from the frontier ship stats (getShipStats) + hull id.
 export function playerLoadout(stats, hullId) {
   const c = classOfHull(hullId);
   const dps = Math.max(14, (stats?.weapon || 0) * 1.2) * c.dmg;
+  const wtype = WEAPONS.on && WEAPON_TYPES[stats?.weaponType] ? stats.weaponType : 'bolt';
   return { cls: c.id, maxHull: Math.round((stats?.hull || 100) * (c.id === 'gunship' ? 1.1 : 1)),
-    maxShield: Math.round((20 + (stats?.shield || 0)) * c.shield), dps, rate: c.rate, range: c.range, special: c.special, cd: c.cd };
+    maxShield: Math.round((20 + (stats?.shield || 0)) * c.shield), dps, rate: Math.max(1.5, c.rate * (WEAPON_TYPES[wtype].rateK || 1)), range: c.range, special: c.special, cd: c.cd, wtype };
 }
 
 // ---------- factions + patrols ----------
@@ -350,7 +369,7 @@ function segT(a, b, c) {
 export const HITS = { box: true };
 
 // ---------- battle ----------
-export const BOLT_SPEED = 1500, MISSILE_SPEED = 650, MAX_BOLTS = 180, MAX_ENEMIES = 10;
+export const BOLT_SPEED = BOLT_SPEED_, MISSILE_SPEED = 650, MAX_BOLTS = 180, MAX_ENEMIES = 10;
 const RADIUS = { fighter: 11, interceptor: 9, gunship: 16, support: 13 };
 export function createBattle() {
   return { time: 0, ships: [], bolts: [], events: [], player: null, playerTarget: null, anchor: null, uid: 1, tactic: 'follow', rewards: { credits: 0, xp: 0 } };
@@ -409,7 +428,8 @@ export function spawnTypes(b, types, near, level = 1, seed = 1) {
 }
 function fire(b, s, target, opts = {}) {
   if (b.bolts.length >= MAX_BOLTS) return;
-  const speed = opts.missile ? MISSILE_SPEED : BOLT_SPEED;
+  const kind = opts.kind && opts.kind !== 'bolt' && WEAPON_TYPES[opts.kind]?.speed ? opts.kind : null;
+  const speed = opts.missile ? MISSILE_SPEED : kind ? WEAPON_TYPES[kind].speed : BOLT_SPEED;
   let aim = target ? leadPoint(s, target, speed) : { x: s.x + s.dir.x * 100, y: s.y + s.dir.y * 100, z: s.z + s.dir.z * 100 };
   let d = norm({ x: aim.x - s.x, y: aim.y - s.y, z: aim.z - s.z });
   const spread = opts.spread ?? (s.kind === 'player' ? .006 : s.team === 'ally' ? .018 : .028);   // wingmen a little steadier than pirates
@@ -418,7 +438,37 @@ function fire(b, s, target, opts = {}) {
   const dmg = opts.dmg ?? s.dps / s.rate;
   const reach = Math.min(opts.missile ? speed * 3.2 : s.range * 1.2, b.maxRange || Infinity);   // b.maxRange: shared-server cap
   b.bolts.push({ x: s.x + d.x * (s.radius + 4), y: s.y + d.y * (s.radius + 4), z: s.z + d.z * (s.radius + 4), d, speed, dmg, team: s.team, from: s.uid,
-    life: reach / speed, missile: !!opts.missile, target: opts.missile ? target : null, ...(b.relation && { owner: s }) });
+    life: reach / speed, missile: !!opts.missile, target: opts.missile ? target : null, ...(kind && { kind }), ...(kind === 'acid' && { dot: s.dps * WEAPON_TYPES.acid.dotK }), ...(b.relation && { owner: s }) });
+}
+// hostile test shared by bolts, splash and beams (server: b.relation; client: teams)
+const hostileTo = (b, owner, team, s) => s.hull > 0 && (b.relation ? b.relation(owner, s) : s.team !== team);
+const amp = s => s.corrode > 0 ? 1 + WEAPON_TYPES.acid.amp : 1;
+// the continuous beam: called every step while it exists (heat cools when the trigger is up)
+function beam(b, p, input, lockedTarget) {
+  const T = WEAPON_TYPES.beam, dt = b.dt || 0;
+  p.heat = p.heat || 0;
+  if (p.overheat && p.heat <= T.resume) p.overheat = false;
+  const on = !!input.fire && !p.overheat && p.hull > 0;
+  if (!on) { p.heat = Math.max(0, p.heat - T.cool * dt); p.beamOn = false; return; }
+  p.heat = Math.min(1, p.heat + dt / T.heatS); if (p.heat >= 1) { p.overheat = true; b.events.push({ type: 'overheat', by: p.uid }); }
+  p.beamOn = true;
+  const range = Math.min(p.range * T.rangeK, b.maxRange || Infinity);
+  // gentle magnetism onto the assisted / locked ship in a narrow cone (the bolt guns lead their target the same way)
+  let dir = p.dir;
+  const t = lockedTarget?.hull > 0 ? lockedTarget : b.assist && p === b.player ? b.assist : aimAssist(p, b.ships, range, T.cone);
+  if (t && dist(p, t) < range) { const to = norm({ x: t.x - p.x, y: t.y - p.y, z: t.z - p.z }); if (dot(to, p.dir) > T.cone) dir = to; }
+  const a = { x: p.x + dir.x * (p.radius + 3), y: p.y + dir.y * (p.radius + 3), z: p.z + dir.z * (p.radius + 3) }, e = { x: p.x + dir.x * range, y: p.y + dir.y * range, z: p.z + dir.z * range };
+  let hit = null, ht = 2;
+  for (const s of b.ships) { if (s === p || !hostileTo(b, p, p.team, s)) continue; const k = hullHit(a, e, s, 1.5); if (k >= 0 && k < ht) { ht = k; hit = s; } }
+  const end = hit ? { x: a.x + (e.x - a.x) * ht, y: a.y + (e.y - a.y) * ht, z: a.z + (e.z - a.z) * ht } : e;
+  (b.beams ||= []).push({ a, e: end, from: p.uid, team: p.team, hit: !!hit, owner: p });
+  if (!hit) return;
+  p.beamAcc = (p.beamAcc || 0) + dt; p.beamDmg = (p.beamDmg || 0) + (hit.remotePatrol ? 0 : p.dps * dt * amp(hit));
+  if (!hit.remotePatrol) { const dead = applyDamage(hit, p.dps * dt * amp(hit)); if (dead) { b.events.push({ type: 'hit', ship: hit, at: end, team: p.team, damage: p.beamDmg, by: p.uid, kind: 'beam' }); p.beamDmg = 0; p.beamAcc = 0; kill(b, hit, p.uid); return; } }
+  if (p.beamAcc >= .1) {   // report the beam's damage as ~10 hit events a second (flashes, server `dealt`, fight joins)
+    b.events.push({ type: 'hit', ship: hit, at: end, team: p.team, damage: p.beamDmg, by: p.uid, kind: 'beam', ...(hit.remotePatrol && { predicted: true }) });
+    p.beamAcc = 0; p.beamDmg = 0;
+  }
 }
 function steer(s, point, dt, speedCap) {
   const want = norm({ x: point.x - s.x, y: point.y - s.y, z: point.z - s.z });
@@ -446,11 +496,13 @@ export function firePilot(b, p, input, lockedTarget = b.playerTarget) {
   if (p && p.hull > 0) {
     const assist = aimAssist(p, b.ships, p.range);
     if (p === b.player) b.assist = assist;
-    if (input.fire && p.cool <= 0) {
+    const wt = p.wtype && WEAPON_TYPES[p.wtype] && WEAPONS.on ? p.wtype : 'bolt';
+    if (wt === 'beam') beam(b, p, input, lockedTarget && dot(p.dir, norm({ x: lockedTarget.x - p.x, y: lockedTarget.y - p.y, z: lockedTarget.z - p.z })) > .8 ? lockedTarget : null);
+    else if (input.fire && p.cool <= 0) {
       const t = assist || (lockedTarget && dot(p.dir, norm({ x: lockedTarget.x - p.x, y: lockedTarget.y - p.y, z: lockedTarget.z - p.z })) > .8 ? lockedTarget : null);
-      const over = p.over > 0 ? 2 : 1;
-      fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) }); p.cool = 1 / (p.rate * over);
-      b.events.push({ type: 'shot' }); b.shots = (b.shots || 0) + 1;
+      const over = p.over > 0 ? 2 : 1, T = WEAPON_TYPES[wt];
+      fire(b, p, t, { dmg: p.dps / p.rate * (over > 1 ? 1.15 : 1) * (input.dmgScale || 1) * (T.directK || 1), kind: wt }); p.cool = 1 / (p.rate * over);
+      b.events.push({ type: 'shot', kind: wt, by: p.uid }); b.shots = (b.shots || 0) + 1;
     }
     if (input.special && p.specialCd <= 0) {
       const tgt = lockedTarget || assist || nearest(p, b.ships.filter(s => s.team === 'enemy'), 1500);
@@ -465,15 +517,25 @@ export function firePilot(b, p, input, lockedTarget = b.playerTarget) {
 }
 // Player input: { fire, special, target (ship or null) }. Returns events since last step.
 export function stepBattle(b, dt, input = {}) {
-  dt = clamp(dt, 0, .08); b.time += dt; b.events = [];
+  dt = clamp(dt, 0, .08); b.time += dt; b.events = []; b.dt = dt; b.beams = [];
   const p = b.player;
+  // acid: damage over time + corrosion (no shield regen, +20 % damage taken), ticked here, reported every .25 s
+  for (const s of b.ships) {
+    if (s.corrode > 0) s.corrode = Math.max(0, s.corrode - dt);
+    const ac = s.acid; if (!ac || s.hull <= 0 || s.remotePatrol) continue;
+    const d = ac.dps * Math.min(dt, ac.t); ac.t -= dt; ac.acc = (ac.acc || 0) + d; ac.tick = (ac.tick || 0) + dt;
+    const dead = applyDamage(s, d);
+    if (dead || ac.tick >= .25 || ac.t <= 0) { b.events.push({ type: 'hit', ship: s, at: { x: s.x, y: s.y, z: s.z }, team: ac.team, damage: ac.acc, by: ac.by, kind: 'acid', dot: true }); ac.acc = 0; ac.tick = 0; }
+    if (dead) kill(b, s, ac.by);
+    if (ac.t <= 0 || dead) s.acid = null;
+  }
   if (input.target !== undefined) b.playerTarget = input.target;
   if (b.playerTarget && b.playerTarget.hull <= 0) b.playerTarget = null;
   for (const s of b.ships) {
     if (s.hull <= 0 || s.remotePatrol) continue;
     if (s.shell) { s.cool -= dt; continue; }   // server wing shells (space-patrol.js): pose from presence, fired by the server, no AI
     s.cool -= dt; s.specialCd = Math.max(0, s.specialCd - dt); s.lastHit += dt; s.evade = Math.max(0, s.evade - dt); s.over = Math.max(0, (s.over || 0) - dt);
-    if (s.lastHit > SHIELD_REGEN_DELAY) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
+    if (s.lastHit > SHIELD_REGEN_DELAY && !(s.corrode > 0)) s.shield = Math.min(s.maxShield, s.shield + s.maxShield * SHIELD_REGEN * dt);
     if (s.kind === 'player') continue;
     const intent = s.team === 'ally' ? wingIntent(s, b.tactic, b) : enemyIntent(s, b);
     s.target = intent.target;
@@ -515,10 +577,20 @@ export function stepBattle(b, dt, input = {}) {
       if (ht <= 1) { o.x = a.x + (o.x - a.x) * ht; o.y = a.y + (o.y - a.y) * ht; o.z = a.z + (o.z - a.z) * ht; }   // impact point on the hull
       // a shared (server) ship: this bolt is only the local picture; the server's own bolt decides the damage and reports it
       // back as `dealt` (space-combat.mjs). Show the contact as a predicted spark instead of swallowing it silently.
-      if (hit.remotePatrol) { b.events.push({ type: 'hit', predicted: true, ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team, damage: 0, by: o.from }); continue; }
-      const dead = applyDamage(hit, o.dmg);
-      b.events.push({ type: 'hit', ship: hit, at: { x: o.x, y: o.y, z: o.z }, team: o.team, damage: o.dmg, by: o.from });
+      const at = { x: o.x, y: o.y, z: o.z }, T = o.kind && WEAPON_TYPES[o.kind];
+      if (T?.splash || o.kind === 'acid') b.events.push({ type: 'burst', kind: o.kind, at, team: o.team, ...(hit.remotePatrol && { predicted: true }) });
+      if (hit.remotePatrol) { b.events.push({ type: 'hit', predicted: true, ship: hit, at, team: o.team, damage: 0, by: o.from, kind: o.kind }); continue; }
+      const dmg = o.dmg * amp(hit), dead = applyDamage(hit, dmg);
+      b.events.push({ type: 'hit', ship: hit, at, team: o.team, damage: dmg, by: o.from, ...(o.kind && { kind: o.kind }) });
+      if (o.kind === 'acid' && !dead) { const A = WEAPON_TYPES.acid; hit.acid = { dps: Math.max(o.dot || 0, hit.acid?.t > 0 ? hit.acid.dps : 0), t: A.dotS, by: o.from, team: o.team }; hit.corrode = A.dotS; }
       if (dead) kill(b, hit, o.from);
+      if (T?.splash) for (const s2 of b.ships) {   // plasma burst: falloff damage to other hostile hulls nearby
+        if (s2 === hit || s2.remotePatrol || !hostileTo(b, o.owner, o.team, s2)) continue;
+        const d2 = dist(s2, at); if (d2 >= T.splash) continue;
+        const sd = o.dmg * T.splashK * (1 - d2 / T.splash) * amp(s2), dd = applyDamage(s2, sd);
+        b.events.push({ type: 'hit', ship: s2, at: { x: s2.x, y: s2.y, z: s2.z }, team: o.team, damage: sd, by: o.from, kind: 'plasma', splash: true });
+        if (dd) kill(b, s2, o.from);
+      }
       continue;
     }
     if (o.life > 0) keep.push(o);

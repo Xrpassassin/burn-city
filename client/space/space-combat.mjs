@@ -4,6 +4,7 @@
 import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT, spaceSettings } from '../js/space-control-settings.mjs';
 import * as THREE from 'three';
 import { createWreckTractor } from './wreck-tractor.mjs';
+import { flightAudio } from './flight-audio.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as W from './space-combat-core.mjs';
 import { CREW_ROSTER, awardWingXp, pilotProgress } from './pilot-crew.mjs';
@@ -95,7 +96,7 @@ body.bc-sw-fight #bcOrbital .of-controls,body.bc-sw-fight #bcSpaceHud .top,body.
 `;
 
 export function createSpaceWar({ city, root, layer, frontier, test = false }) {
-  const { R, S, C } = city;
+  const { R, S, C } = city, audio = flightAudio(city);
   let save = W.createSave((() => { try { return JSON.parse(localStorage.getItem(W.SAVE_KEY) || 'null'); } catch { return null; } })());
   const store = () => { try { localStorage.setItem(W.SAVE_KEY, JSON.stringify(save)); } catch {} };
   const now = () => Date.now();
@@ -546,7 +547,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (pendingShips && C.layers.isEnabled(layer)) { const go = pendingShips; pendingShips = null; go(); }
       const system = document.body.dataset.gofSystem || 'burn';
       if (tractorSystem !== system) { tractorSystem = system; tractor.reset(); }
-      if (!f || ctx.seated) { tractor.reset(); sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
+      if (!f || ctx.seated) { audio.beam(false); tractor.reset(); sharedTransport=null; onlinePatrols=false;sharedTracers=null;setFlying(false); if (ctx.dockedIss || ctx.seated) { clearFoes(); } return null; }
       setFlying(true); entered += dt;
       const lo = loadout();
       if (!b.player || !vit) { W.setPlayer(b, f, lo, vit || { hull: lo.maxHull, shield: lo.maxShield }); vit = true; b.ships = b.ships.filter(s => s.kind !== 'wing'); }
@@ -575,6 +576,15 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (fight && !b.playerTarget) b.playerTarget = nextTarget();
       const events = W.stepBattle(b, dt, { fire: firing || inputFire, special: wantSpecial });
       wantSpecial = false;
+      // Only actual simulation shots sound. The continuous beam is one loop,
+      // not one event per hit tick, and drops immediately when overheated.
+      audio.beam(b.player.wtype === 'beam' && !!b.player.beamOn && !b.player.overheat && b.player.hull > 0);
+      let nearbyShot = Infinity;
+      for (const e of events) if (e.type === 'shot') {
+        if (e.by === b.player.uid && !e.ai) audio.shot(e.kind || 'bolt');
+        else if (e.ai && e.ship?.team === 'enemy') nearbyShot = Math.min(nearbyShot, W.dist(e.ship, b.player));
+      }
+      if (nearbyShot < 480) audio.shot('bolt', nearbyShot);
       let out = null;
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
       muzzleN = 0;

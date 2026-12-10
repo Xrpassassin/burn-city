@@ -610,7 +610,9 @@ function init() {
     let input = pilot.read();
     if (war) input = war.controls(input, fs.space);
     if (gof) input = gof.controls(input);
-    fs.space = advanceSpaceFlight(fs.space, dt, frontier?.controls(input, fs.space) || input, t, gof?.away ? BODIES : bodies);
+    const flightInput = frontier?.controls(input, fs.space) || input;
+    fs.flightPower = seated || gof?.busy || flightInput.brake ? 0 : flightInput.boost ? 1 : (flightInput.throttle || 0) * .62;
+    fs.space = advanceSpaceFlight(fs.space, dt, flightInput, t, gof?.away ? BODIES : bodies);
     const f = fs.space, w = toWorld(f);
     ship.position.set(w.x, w.y, w.z);
     const d = spaceDirection(f.yaw, f.pitch); facingDir.set(d.x, d.y, d.z);
@@ -1065,7 +1067,7 @@ function init() {
         if (roam.active && !fs) { frontier?.exit(); frontierInFlight = false; frontierSeated = false; roam.exit(); }
         if (war && fs?.stage !== 'space') war.frame(dt, { flight: null, dockedIss: (fs?.stage === 'docked' || ['bst-docked', 'bst-enter', 'bst-inside'].includes(fs?.stage)) && roam.active });
         roam.setPrompts(wantedPrompts());
-        if (!insideIss() && !insideStation() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, selected: pilot.waypoint, t: Date.now() / 1000 });
+        if (!insideIss() && !insideStation() && !frontier?.walkingPort) roam.frame(dt, { shipWorld: ship.position, speed: fs?.stage === 'space' ? fs.space.speed : 0, power: fs?.stage === 'space' && !frontierSeated ? fs.flightPower : null, selected: pilot.waypoint, t: Date.now() / 1000 });
         if (station && roam.active && !insideStation()) station.frame(dt, C.position);
       }
       updateIssChip();

@@ -1,7 +1,7 @@
 import {BURN_DEX_MARKETS,xrplDexFromKey,planetDexUrl} from './burn-dex-links.mjs';
 import { stopAtShopWalls, guardShopCamera } from './walk-in-shop-core.mjs';
 import { enabledPlanet, universeRoutes as getUniverseRoutes } from './planet-entry-policy.mjs';
-import {loadPlanetCity,planetUrl} from './planet-city.mjs';
+import {loadPlanetCity,planetUrl,rankedPlanetPlots} from './planet-city.mjs';
 import {mountChainCity,chainCity} from './chain-city.mjs';
 import {PAD as PLANET_PAD} from './city-space-core.mjs';
 import {districtArrival,moveWithinCity} from './wallet-city-travel.mjs';
@@ -212,6 +212,12 @@ CORE.filter(c=>N[c]).forEach((c,i,arr)=>{const a=i/arr.length*Math.PI*2-Math.PI/
 Object.assign(N.XRP,{pos:new THREE.Vector3(),core:true,ang:0});
 // $BCHAMP landmark: inner plaza between XRP and the core ring, opposite the BURN district
 if(N.BCHAMP){const a=Math.PI/2+Math.PI/CORE.length;Object.assign(N.BCHAMP,{core:true,landmark:true,ang:a,pos:new THREE.Vector3(Math.cos(a)*122,0,Math.sin(a)*122)})}
+if(planet&&E.ranked){
+ const outer=E.nodes.filter(n=>!n.pos&&!n.promoted);
+ rankedPlanetPlots(outer.length).forEach((p,i)=>Object.assign(outer[i],{
+  parent:p.parent,ang:p.ang,pos:new THREE.Vector3(p.x,0,p.z),minor:true
+ }));
+}
 const kids={};E.nodes.filter(n=>!n.pos&&!n.promoted).forEach(n=>{const ps=pools.filter(p=>p.a===n.name||p.b===n.name).sort((a,b)=>b.tvl_xrp-a.tvl_xrp);
  const par=ps.map(p=>p.a===n.name?p.b:p.a).find(x=>N[x].core&&x!=='XRP')||'BURN';n.parent=par;(kids[par]=kids[par]||[]).push(n)});
 Object.entries(kids).forEach(([par,ks])=>{const P0=N[par];ks.sort((a,b)=>b.tvl-a.tvl).forEach((n,i)=>{const a=P0.ang+(i-(ks.length-1)/2)*.1;const r=RING+92+(i%2)*38;
@@ -1382,8 +1388,8 @@ function descNodeTable(n){const ps=pools.filter(p=>p.a===n.name||p.b===n.name).s
 function priceFmt(v){if(v==null)return '—';const a=Math.abs(v);return a>=1?fmt(v,a>=100?0:3):a>=1e-4?(+v).toPrecision(4):(+v).toExponential(2)}
 function descPlanetAsset(n){
  const trade=(n.scenery||n.name==='XRP')?'':`<div class="cardBtns">${dexAction(planetDexUrl(planet.chain,n.symbol,n.marketAddress),'Trade '+n.symbol+' on BURN DEX')}</div>`;
- const rows=n.scenery?'':`<table><tr><td>Price (USD)</td><td>${fmt(n.priceUsd)}</td></tr><tr><td>Circulating market cap (USD)</td><td>${fmt(n.mcap)}</td></tr><tr><td>Indexed liquidity (USD)</td><td>${fmt(n.tvl)}</td></tr></table><p>Burn and LP lock evidence: not verified.</p>`;
- return `<button class="x" aria-label="Close">✕</button><h2>${escH(n.display||tokenName(n))}</h2>${rows}${trade}<p>${escH(planet.label)} · Read-only snapshot${E.partial?' · Partial provider coverage':''}</p>`;
+ const rows=n.scenery?'':`<table><tr><td>Price (USD)</td><td>${fmt(n.priceUsd)}</td></tr><tr><td>Global circulating market cap (USD)</td><td>${fmt(n.mcap)}</td></tr><tr><td>Sampled network liquidity (USD)</td><td>${fmt(n.tvl)}</td></tr></table><p>Burn and LP lock evidence: not verified.</p>`;
+ return `<button class="x" aria-label="Close">✕</button><h2>${escH(n.display||tokenName(n))}</h2>${rows}${trade}<p>${escH(planet.label)} · Read-only snapshot${E.stale?' · Last known data':''}${E.partial?' · Partial provider coverage':''}</p>`;
 }
 function descNode(n){if(planet)return descPlanetAsset(n);const iss=issuerOf(n),col='#'+n.col.getHexString(),bu=n.burn_complete&&n.burned_pct!=null?{burned_pct:n.burned_pct,burned:n.burn_vol}:BURNED[n.name],isX=n.name==='XRP';
  const nb=(n.burn_txs||0)+(n.liveBurns||0),ch=n.pro24h,full=descNodeTable(n),tbl=full.slice(full.indexOf('<table>'),full.indexOf('<div class="cardBtns">'));

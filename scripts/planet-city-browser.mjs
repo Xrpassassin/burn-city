@@ -5,6 +5,8 @@ const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
 const launch={args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']};
 if(process.env.PW_EXEC)launch.executablePath=process.env.PW_EXEC;
+const ranked=process.env.PLANET_LOAD!=='12';
+const count=ranked?50:12;
 const browser=await chromium.launch(launch);
 try{
  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
@@ -15,9 +17,9 @@ try{
   if(u.pathname==='/api/universe/market'){
    const chain=u.searchParams.get('city'),sym=chain==='sui'?'SUI':'SOL';
    const native={id:chain,name:sym,symbol:sym,marketCapUsd:5e9,liquidityUsd:400000,priceUsd:12};
-   const projects=Array.from({length:12},(_,i)=>({id:'token'+i,name:sym+' project '+(i+1),symbol:sym+(i+1),marketCapUsd:5e8-i*1e6,liquidityUsd:57000,priceUsd:1}));
+   const projects=Array.from({length:count},(_,i)=>({id:'token'+i,name:sym+' project '+(i+1),symbol:sym+(i+1),marketCapUsd:5e8-i*1e6,liquidityUsd:57000,priceUsd:1}));
    const pools=projects.map((x,i)=>({id:'pool'+i,a:chain,b:x.id,liquidityUsd:500000,volume24hUsd:3000+i}));
-   return r.fulfill({json:{chain,native,projects,pools,asOf:Date.now()}});
+   return r.fulfill({json:{chain,native,projects,pools,rankBasis:ranked?'catalog':'pool-sample',asOf:Date.now()}});
   }
   return r.continue();
  });
@@ -30,11 +32,12 @@ try{
  const verify=async symbol=>{
   const w=await page.evaluate(()=>({
    native:window.__city.N.XRP.symbol,
+   projects:Object.values(window.__city.N).filter(n=>n.assetId&&n.name!=='XRP'&&n.group).length,
    streets:window.__city.streets.length,
    rails:window.__city.bridges.length,
    previewModels:window.__S.children.filter(o=>o.name.startsWith('universe:')).length
   }));
-  assert.equal(w.native,symbol);assert.ok(w.streets>14);assert.equal(w.rails,12);assert.equal(w.previewModels,0);
+  assert.equal(w.native,symbol);assert.ok(w.streets>14);assert.equal(w.projects,count);assert.equal(w.rails,count);assert.equal(w.previewModels,0);
   await page.evaluate(()=>window.__city.showInfo({node:window.__city.N.XRP}));
   assert.match(await page.locator('#info').innerText(),new RegExp(symbol));
   assert.match(await page.locator('#info').innerText(),/USD/);

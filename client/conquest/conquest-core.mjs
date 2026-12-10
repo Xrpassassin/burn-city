@@ -47,7 +47,8 @@ export function sidearmFor(cls) {
 export function equipSandbox(u) {
   u.gear = { active: false, spare: sidearmFor(u.cls).mag, charges: 2, pending: null };
 }
-export const weaponOf = u => u.gear?.active ? sidearmFor(u.cls) : CLASSES[u.cls];
+// u.wx = the player's loadout-adjusted weapon stats (loadout-core applyLoadout) while it matches the class
+export const weaponOf = u => u.gear?.active ? sidearmFor(u.cls) : u.wx?.id === u.cls ? u.wx : CLASSES[u.cls];
 export function swapSandbox(u) {
   if (!u.alive || !u.gear || u.reload > 0 || u.rocket || u.focus) return false;
   [u.mag, u.gear.spare] = [u.gear.spare, u.mag];
@@ -150,7 +151,7 @@ export function spawn(st, u, postId = null) {
   const a = st.rand() * Math.PI * 2, d = 2 + st.rand() * (RING - 3); [u.x, u.z] = pushOut(st.map, p.x + Math.cos(a) * d, p.z + Math.sin(a) * d);
   if (u.ai && st.pickClass) { const k = st.pickClass(u); if (CLASSES[k] && !(CLASSES[k].max && st.units.some(v => v !== u && v.side === u.side && v.cls === k))) u.cls = k; }
   u.buff = null; u.buffT = 0; u.rocket = u.focus = false; u.spawnT = st.t; u.sup = 0; u.bloom = 0; u.aimId = null; u.aimT = 0; u.react = 0;
-  const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = c.mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
+  const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = weaponOf(u).mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
   const mid = st.posts[1]; u.yaw = Math.atan2(mid.x - u.x, -(mid.z - u.z));
   return true;
 }
@@ -253,7 +254,7 @@ export function ability(st, u) {
   if (!u.ai || st.feedAb) say(st, `${u.name}: ${a.name}`);
   return true;
 }
-export const speedOf = (st, u) => CLASSES[u.cls].speed * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
+export const speedOf = (st, u) => (u.wx?.id === u.cls ? u.wx.speed : CLASSES[u.cls].speed) * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
 export function hurt(st, v, dmg, by = null) {
   if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; v.hp -= dmg;
   if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } }

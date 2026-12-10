@@ -16,11 +16,13 @@ try {
       await ctx.route('**/api/**',r => r.fulfill({ json:{}, status:404 }));
       await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&commander=0&tier=low');
       const pref = page.locator('#cqAutoFire');
-      await pref.waitFor();
+      // the aim prefs live in the deploy screen's "Aim settings" disclosure
+      const openPrefs = async () => { await page.locator('#cqAutoFire').waitFor({ state: 'attached' }); await page.evaluate(() => { document.querySelector('#cqSpawn details.opts').open = true; }); await pref.waitFor(); };
+      await openPrefs();
       assert.equal(await pref.isChecked(), false, 'never opted-in by default');
       await pref.check();
       await page.reload();
-      await pref.waitFor();
+      await openPrefs();
       assert.equal(await pref.isChecked(), true, 'device preference survives reload');
       await page.locator('#cqDeploy').click();
       assert.equal(await page.locator('#cqZoom').getAttribute('aria-pressed'),'false');

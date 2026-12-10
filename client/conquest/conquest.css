@@ -33,30 +33,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#0b0705;color:#ffe3c2;
 #cqMenu{position:absolute;left:var(--hud-left);top:var(--hud-top);width:44px;height:44px}
 #cqKeys{position:absolute;right:var(--hud-right);bottom:var(--hud-bottom);margin:0;font:600 11px system-ui;opacity:.6;max-width:38vw;text-align:right}
 body.touch #cqKeys,body:not(.touch) #cqStick,body:not(.touch) #cqFire,body:not(.touch) #cqReload{display:none}
-#cqSpawn,#cqEnd{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:#0b0705b0;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom))}
-.card{width:min(460px,100%);max-height:100%;overflow:auto;box-sizing:border-box;padding:12px 14px;border-radius:16px;border:2px solid #ff9a4a;background:radial-gradient(120% 90% at 50% 0%,#2a1608f4,#0b0705f6)}
-.card h1{margin:2px 0 2px;font:800 18px ui-monospace,monospace;letter-spacing:.1em;color:#ffb35c}
-.card h2{margin:10px 0 6px;font:800 11px ui-monospace,monospace;letter-spacing:.2em;color:#ff9a4a;text-transform:uppercase}
-.card p{margin:4px 0}.card .note{font-size:12px;opacity:.85}
-.card .row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.card button{min-height:44px;border-radius:10px;border:1px solid #ff9a4a77;background:#24140acc;color:#ffd79a;font:800 12px ui-monospace,monospace;cursor:pointer;padding:4px 6px;touch-action:manipulation}
-.card button small{display:block;font:600 10px system-ui;opacity:.8;margin-top:2px}
-.card button[aria-pressed=true]{background:#ff9a4a;color:#1a0b03}
-.card button:disabled{opacity:.4}
-.card .go{width:100%;margin-top:10px;min-height:48px;font-size:15px;background:#ff6a2a;color:#1a0b03}
-.card a{display:flex;align-items:center;justify-content:center;min-height:44px;margin-top:6px;color:#ffd79a;font:700 13px system-ui}
+#cqEnd{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:#0b0705b0;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom))}
 /* class carousel (Battlefront II spawn screen): scroll-snap track, swipe on phones, ‹ › and ←/→ */
-.car{display:flex;align-items:stretch;gap:4px}
-.car .arw{flex:0 0 44px;font-size:22px!important;padding:0}
-#cqClasses{flex:1;display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;outline:none;padding:2px;-webkit-overflow-scrolling:touch;touch-action:pan-x}
-#cqClasses::-webkit-scrollbar{display:none}
-#cqClasses .cls{flex:0 0 100%;scroll-snap-align:center;box-sizing:border-box;text-align:left;min-height:118px;padding:8px 10px;display:grid;gap:3px;align-content:start}
-#cqClasses .cls b{font:800 15px ui-monospace,monospace;letter-spacing:.06em}
-#cqClasses .cls .st{font:700 11px ui-monospace,monospace;opacity:.9}
-#cqClasses .cls .ab{font:600 11px system-ui;color:#ffe3c2}
-#cqClasses .cls.locked{opacity:.55}
-#cqClasses .cls[aria-selected=true]{border-color:#ffd79a;box-shadow:0 0 0 2px #ff9a4a inset}
-.dots{display:flex;justify-content:center;gap:5px;margin-top:5px}.dots i{width:6px;height:6px;border-radius:50%;background:#ffffff33}.dots i.on{background:#ff9a4a}
 #cqRenown{font:700 10px system-ui;letter-spacing:0;text-transform:none;color:#ffd79a;margin-left:6px}
 #cqMedals{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 #cqMedals span{padding:4px 8px;border-radius:10px;border:1px solid #ff9a4a77;background:#24140acc;font:700 12px system-ui}
@@ -71,7 +49,6 @@ body.touch #cqVit{width:clamp(104px,34vw,148px)}
 @media (max-width:380px){
   body.touch #cqHud{--stick-size:94px;--fire-size:58px}
   #cqStick i{width:25px;height:25px}
-  #cqClasses .cls{min-height:104px}
 }
 @media (max-width:660px){
   #cqTop{left:auto;right:var(--hud-right);transform:none;gap:3px;padding:3px 5px;box-sizing:border-box;max-width:calc(100% - var(--hud-left) - var(--hud-right) - 50px)}
@@ -135,3 +112,71 @@ body.touch #cqThrow{left:var(--hud-left);right:auto}
   repeating-linear-gradient(90deg,transparent 0 calc(4vmin - 1px),#000a calc(4vmin - 1px) 4vmin) 50% 50%/32vmin 8px no-repeat}
 #cqBreath{position:absolute;right:calc(var(--hud-right) + var(--fire-size) + 10px);bottom:var(--hud-bottom);width:52px;height:52px;font-size:22px!important;border-radius:50%!important}
 #cqBreath[hidden]{display:none}
+
+/* ---- Deploy screen (Battlefront II 2005 class view + Battlefield deploy map). The middle cell #cqPreview is left empty:
+   the class soldier is rendered in the 3D view behind it. Portrait: header, preview, loadout, map stacked and scrollable;
+   landscape: map | preview | loadout. Every control >= 44 px. */
+#cqSpawn{position:fixed;inset:0;z-index:30;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:linear-gradient(90deg,#0b0705d0,#0b070530 35%,#0b070530 60%,#0b0705d8);overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.dep{display:grid;gap:6px;min-height:100%;grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "view" "side" "map";grid-template-rows:auto 30vh auto auto}
+.dep h2{margin:2px 0 4px;font:800 11px ui-monospace,monospace;letter-spacing:.18em;color:#ff9a4a;text-transform:uppercase}
+.dep h2 small{letter-spacing:.02em;text-transform:none;font:600 10px system-ui;color:#ffdbad;opacity:.85;margin-left:4px}
+.dep button{min-height:44px;border-radius:10px;border:1px solid #ff9a4a77;background:#24140acc;color:#ffd79a;font:800 12px ui-monospace,monospace;cursor:pointer;padding:4px 6px;touch-action:manipulation}
+.dep button small{display:block;font:600 10px system-ui;opacity:.8;margin-top:1px}
+.dep button[aria-pressed=true]{background:#ff9a4a;color:#1a0b03}
+.dep button:disabled{opacity:.4}
+.depTop{grid-area:top;display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:12px;background:#0b0705e0;border:1px solid #ff9a4a55}
+.depHead{flex:1;min-width:0}
+.depHead h1{margin:0;font:800 15px ui-monospace,monospace;letter-spacing:.08em;color:#ffb35c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.depHead p{margin:1px 0 0;font:600 11px system-ui;color:#ffe3c2;opacity:.85;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#cqSideWrap .row{display:flex;gap:4px}#cqSideWrap button{min-width:58px;font-size:11px;padding:2px 6px}
+#cqLeave{flex:0 0 44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #ff9a4a77;color:#ffd79a;text-decoration:none;font:800 16px system-ui}
+.depView{grid-area:view;pointer-events:none}
+.depMap{grid-area:map;padding:6px;border-radius:12px;background:#0b0705e0;border:1px solid #ff9a4a55;display:grid;gap:6px}
+#cqMap{width:100%;aspect-ratio:1;max-height:62vh;border-radius:8px;display:block;touch-action:manipulation;cursor:pointer}
+.depMap .row{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.depSide>*{flex:none}
+.depSide{grid-area:side;padding:6px 8px;border-radius:12px;background:#0b0705e8;border:1px solid #ff9a4a55;display:flex;flex-direction:column;gap:6px;min-width:0}
+#cqClasses{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;outline:none;padding:1px;touch-action:pan-x}
+#cqClasses::-webkit-scrollbar{display:none}
+#cqClasses .cls{flex:1 1 0;min-width:0;display:grid;justify-items:center;gap:0;padding:3px 4px;min-height:52px}
+#cqClasses .cls i{font-style:normal;font-size:16px;line-height:18px}
+#cqClasses .cls b{font:800 10px ui-monospace,monospace;letter-spacing:.02em;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#cqClasses .cls small{font:700 9px ui-monospace,monospace;margin:0}
+#cqClasses .cls.locked{opacity:.5}
+#cqClasses .cls[aria-selected=true]{border-color:#ffd79a;background:#ff9a4a;color:#1a0b03}
+.info{display:grid;gap:2px;font:600 11px system-ui;color:#ffe3c2}
+.info b{font:800 14px ui-monospace,monospace;color:#ffd79a;letter-spacing:.05em}.info .ab{color:#ffdbad}.info .lock{color:#ffb35c;font-weight:700}
+.load{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px}
+.load .gun{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:3px 8px;align-items:center;font:600 10px ui-monospace,monospace}
+.load .gun>b{grid-row:span 2;font:800 13px ui-monospace,monospace;color:#ffd79a;text-transform:capitalize;max-width:110px}
+.load .bar{display:grid;grid-template-columns:32px 1fr;align-items:center;gap:4px}.load .bar em{font-style:normal;opacity:.75}
+.load .bar i{height:5px;border-radius:3px;background:linear-gradient(90deg,#ff9a4a var(--v),#ffffff1c 0)}
+.load .slot{position:relative;text-align:left;display:grid;gap:0;padding:4px 18px 4px 7px;min-width:0}
+.load .slot em{font:700 9px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;font-style:normal;color:#ff9a4a}
+.load .slot b{font:800 12px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.load .slot small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.load .slot>i{position:absolute;right:6px;top:50%;transform:translateY(-50%);font-style:normal;opacity:.7}
+.load .slot.up{grid-column:1/-1;border-color:#8edfff88}
+.tree{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px}
+.tree .node{text-align:left;padding:4px 7px;display:grid}.tree .node b{font:800 11px ui-monospace,monospace}.tree .node em{font:700 10px ui-monospace,monospace;font-style:normal;color:#8edfff}
+.tree .node.cap,.tree .node.reset{grid-column:1/-1}.tree .node.own{border-color:#8edfff;background:#154252;color:#e0faff}
+.opts summary{min-height:36px;display:flex;align-items:center;font:700 11px ui-monospace,monospace;color:#ffd79a;cursor:pointer}
+#cqDeploy.go{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 12px #0b0705;min-height:56px;font:900 17px ui-monospace,monospace;letter-spacing:.08em;background:#ff6a2a;color:#1a0b03;border-color:#ffd79a;margin-top:auto}
+#cqDeploy.go:disabled{opacity:.55}
+.depSide .note{margin:0;font:600 11px system-ui;opacity:.8}
+@media (orientation:landscape){
+  .dep{height:100%;min-height:0;grid-template-columns:minmax(150px,30%) 1fr minmax(290px,40%);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top top" "map view side"}
+  .depMap{align-content:start;overflow:auto}
+  #cqMap{max-height:none}
+  .depSide{overflow:auto}
+}
+@media (orientation:landscape) and (max-height:450px){
+  .depTop{padding:3px 6px}.depHead p{-webkit-line-clamp:1}
+  .dep{grid-template-columns:minmax(140px,27%) 1fr minmax(300px,44%)}
+  .info span:not(.lock):not(.ab){display:none}
+}
+@media (orientation:landscape) and (max-width:640px){
+  .dep{grid-template-columns:minmax(124px,32%) 0 minmax(0,1fr);gap:6px 4px}
+  .depView{visibility:hidden}
+  .depMap h2 small{display:none}
+}

@@ -37,19 +37,31 @@
   <p id="cqKeys">WASD move · drag or right-drag to look · click / Space fire · R reload · Q ability · Z aim down sights · Shift hold breath · C crouch</p>
 </div>
 <section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
-  <div class="card">
-    <h1 id="cqTitle">Ground Conquest</h1>
-    <p id="cqSub"></p>
-    <div id="cqSideWrap"><h2>Side</h2><div id="cqSides" class="row"></div></div>
-    <h2>Class <span id="cqRenown"></span></h2>
-    <div class="car"><button type="button" class="arw" id="cqPrev" aria-label="Previous class">‹</button><div id="cqClasses" role="listbox" aria-label="Classes" tabindex="0"></div><button type="button" class="arw" id="cqNext" aria-label="Next class">›</button></div>
-    <h2>Spawn at</h2>
-    <div id="cqSpawns" class="row"></div>
-    <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire while zoomed <small>Fires only when a visible enemy is under the reticle.</small></label>
-    <label class="cqAimPref cqGyroPref"><input type="checkbox" id="cqGyro"> Gyro aim while aiming <small>Tilt the phone to fine-tune your aim down sights.</small></label>
-    <button type="button" id="cqDeploy" class="go">Deploy</button>
-    <p id="cqCoop" class="note"></p>
-    <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0">Return to BURN City</a>
+  <div class="dep">
+    <header class="depTop">
+      <div class="depHead"><h1 id="cqTitle">Ground Conquest</h1><p id="cqSub"></p></div>
+      <div id="cqSideWrap"><div id="cqSides" class="row"></div></div>
+      <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0" aria-label="Return to BURN City">✕</a>
+    </header>
+    <div class="depView" id="cqPreview" aria-hidden="true"></div>
+    <div class="depMap">
+      <h2>Spawn <small>tap a post you hold</small></h2>
+      <canvas id="cqMap" aria-label="Tactical map: command posts and your squad"></canvas>
+      <div id="cqSpawns" class="row"></div>
+    </div>
+    <div class="depSide">
+      <h2>Class <span id="cqRenown"></span></h2>
+      <div id="cqClasses" role="listbox" aria-label="Classes" tabindex="0"></div>
+      <div id="cqClassInfo" class="info"></div>
+      <div id="cqLoadout" class="load"></div>
+      <div id="cqTree" class="tree" hidden></div>
+      <details class="opts"><summary>Aim settings</summary>
+        <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire while zoomed <small>Fires only when a visible enemy is under the reticle.</small></label>
+        <label class="cqAimPref cqGyroPref"><input type="checkbox" id="cqGyro"> Gyro aim while aiming <small>Tilt the phone to fine-tune your aim down sights.</small></label>
+      </details>
+      <button type="button" id="cqDeploy" class="go">Deploy</button>
+      <p id="cqCoop" class="note"></p>
+    </div>
   </div>
 </section>
 <section id="cqEnd" role="dialog" aria-label="Battle over" hidden>

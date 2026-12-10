@@ -426,15 +426,57 @@ export function spawnTypes(b, types, near, level = 1, seed = 1) {
   }
   return out;
 }
+// ---------- AI gunnery (Dec 10 2026; Derrik: "AI are aiming too well, they should miss a few more shots") ----------
+// Before: perfect first-order lead + a tiny fixed wobble, so pirates landed ~90 % of bolts on a weaving pilot.
+// Now every AI gun (pirates, wingmen, server shells, capital-ship turrets) aims like a person:
+//  - reaction delay: a fresh target is tracked for `react` seconds before the first shot;
+//  - lagged velocity estimate: the lead uses the target's velocity as the gunner last read it (smoothed), so a
+//    jinking pilot is led to where it WAS going, and the lead time itself is misjudged by up to ±leadErr;
+//  - aim error (radians, ~normal) that grows with range, with how hard the target is turning across the sight
+//    line and with the gunner's skill (`s.skill`: 1 = basic pirate; < 1 steadier, > 1 sloppier);
+//  - flinch: now and then a shot goes wide (`flinch` chance, ×flinchK error).
+// Tuned with /workspace/work/cap/hitsim.mjs → basic pirates land ~30–40 % at mid range on a weaving pilot (test band
+// 25–45 %). `?aimfix=0` (client) / SPACE_AIMFIX=0 (server) = the old deterministic wobble.
+export const AIM = { on: true, react: [.35, .8], track: 3.8, leadErr: .1, base: .003, rangeK: .003, near: 8, turnK: .15, crossK: .01, flinch: .14, flinchK: 3.5, rand: Math.random };
+const gauss = () => { const r = AIM.rand; return (r() + r() + r() + r() - 2) * 1.73; };   // ~N(0,1), bounded ±3.5
+export function aiAim(s, t, speed, dt = 0) {
+  const tv = t.vel || { x: 0, y: 0, z: 0 };
+  if (!s.tv || s.tvFor !== t) { s.tv = { x: tv.x * .5, y: tv.y * .5, z: tv.z * .5 }; s.tvFor = t; }
+  const d = dist(s, t), time = Math.min(2, d / speed) * (1 + AIM.leadErr * (AIM.rand() * 2 - 1));
+  const aim = { x: t.x + s.tv.x * time, y: t.y + s.tv.y * time, z: t.z + s.tv.z * time };
+  // how far the target's real motion strays from the gunner's estimate, as an angle seen from the gun
+  const miss = len(tv.x - s.tv.x, tv.y - s.tv.y, tv.z - s.tv.z) * time / Math.max(60, d);
+  // crossing speed: how fast the target sweeps across the sight (rad/s); a hard crosser is hard to track
+  const u = norm({ x: t.x - s.x, y: t.y - s.y, z: t.z - s.z }), along = dot(tv, u);
+  const cross = len(tv.x - u.x * along, tv.y - u.y * along, tv.z - u.z * along) / Math.max(60, d);
+  const sk = s.skill ?? (s.team === 'ally' ? .8 : 1);
+  let sigma = (AIM.base + AIM.rangeK * d / 600 + AIM.near / Math.max(60, d) + AIM.turnK * miss + AIM.crossK * cross) * sk;
+  if (AIM.rand() < AIM.flinch * sk) sigma *= AIM.flinchK;
+  return { aim, sigma };
+}
+// called every AI step: the gunner's read of the target's velocity catches up at `track` per second
+function aiTrack(s, t, dt) {
+  if (!t) { s.tvFor = null; return; }
+  const tv = t.vel || { x: 0, y: 0, z: 0 };
+  if (!s.tv || s.tvFor !== t) { s.tv = { x: tv.x * .5, y: tv.y * .5, z: tv.z * .5 }; s.tvFor = t; s.react = AIM.react[0] + AIM.rand() * (AIM.react[1] - AIM.react[0]); }
+  const k = clamp(AIM.track * dt, 0, 1);
+  s.tv.x += (tv.x - s.tv.x) * k; s.tv.y += (tv.y - s.tv.y) * k; s.tv.z += (tv.z - s.tv.z) * k;
+  if (s.react > 0) s.react -= dt;
+}
 function fire(b, s, target, opts = {}) {
   if (b.bolts.length >= MAX_BOLTS) return;
   const kind = opts.kind && opts.kind !== 'bolt' && WEAPON_TYPES[opts.kind]?.speed ? opts.kind : null;
   const speed = opts.missile ? MISSILE_SPEED : kind ? WEAPON_TYPES[kind].speed : BOLT_SPEED;
-  let aim = target ? leadPoint(s, target, speed) : { x: s.x + s.dir.x * 100, y: s.y + s.dir.y * 100, z: s.z + s.dir.z * 100 };
+  const ai = AIM.on && target && s.kind !== 'player' && !s.shell && opts.spread === undefined && !opts.missile;   // server wing shells keep the old wobble (their pose is the client's)
+  const A = ai ? aiAim(s, target, speed) : null;
+  let aim = A ? A.aim : target ? leadPoint(s, target, speed) : { x: s.x + s.dir.x * 100, y: s.y + s.dir.y * 100, z: s.z + s.dir.z * 100 };
   let d = norm({ x: aim.x - s.x, y: aim.y - s.y, z: aim.z - s.z });
-  const spread = opts.spread ?? (s.kind === 'player' ? .006 : s.team === 'ally' ? .018 : .028);   // wingmen a little steadier than pirates
-  const j = (k) => (Math.sin(b.time * 91.7 + s.uid * 13.1 + k) * spread);
-  d = norm({ x: d.x + j(1), y: d.y + j(2), z: d.z + j(3) });
+  if (A) d = norm({ x: d.x + gauss() * A.sigma, y: d.y + gauss() * A.sigma, z: d.z + gauss() * A.sigma });
+  else {
+    const spread = opts.spread ?? (s.kind === 'player' ? .006 : s.team === 'ally' ? .018 : .028);   // wingmen a little steadier than pirates
+    const j = (k) => (Math.sin(b.time * 91.7 + s.uid * 13.1 + k) * spread);
+    d = norm({ x: d.x + j(1), y: d.y + j(2), z: d.z + j(3) });
+  }
   const dmg = opts.dmg ?? s.dps / s.rate;
   const reach = Math.min(opts.missile ? speed * 3.2 : s.range * 1.2, b.maxRange || Infinity);   // b.maxRange: shared-server cap
   b.bolts.push({ x: s.x + d.x * (s.radius + 4), y: s.y + d.y * (s.radius + 4), z: s.z + d.z * (s.radius + 4), d, speed, dmg, team: s.team, from: s.uid,
@@ -548,9 +590,10 @@ export function stepBattle(b, dt, input = {}) {
     separate(b, s, dt); avoidBodies(s);
     if (s.team === 'enemy' && s.target && dist(s, s.target) < 90) s.evade = 1.1;
     const t = s.target;
-    if (t && s.cool <= 0) {
+    if (AIM.on) aiTrack(s, t, dt);
+    if (t && s.cool <= 0 && !(AIM.on && s.react > 0)) {
       const d = dist(s, t), c = dot(s.dir, norm({ x: t.x - s.x, y: t.y - s.y, z: t.z - s.z }));
-      if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; s.shotAt = b.time; s.shotT = t; }
+      if (d < s.range && c > (s.team === 'ally' ? .8 : .86)) { fire(b, s, t); s.cool = 1 / s.rate; s.shotAt = b.time; s.shotT = t; b.events.push({ type: 'shot', ai: true, by: s.uid, ship: s }); }   // ai shot: muzzle flash on the client
     }
     if (s.cls === 'support' && s.specialCd <= 0) {   // drone repairs: patch the most damaged friend nearby
       const hurt = b.ships.filter(o => o.team === s.team && !o.remotePatrol && (!b.relation || o.group === s.group) && o.hull > 0 && o.hull < o.maxHull && dist(o, s) < 450).sort((a, c) => a.hull / a.maxHull - c.hull / c.maxHull)[0];

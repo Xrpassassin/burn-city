@@ -15,12 +15,16 @@ import { SHIP_MODELS_ON, ALLY_MODEL, ENEMY_MODEL, HULL_MODEL, loadShipModels , a
 try { if (new URLSearchParams(location.search).get('spacehits') === '0') W.HITS.box = false; } catch {}
 // ?weapontypes=0 = every gun fires the classic bolt (plasma / acid / beam items still sell and fit, they just shoot bolts)
 try { if (new URLSearchParams(location.search).get('weapontypes') === '0') W.WEAPONS.on = false; } catch {}
+// ?aimfix=0 = AI gunners aim like before Dec 10 2026 (perfect lead + tiny wobble; see AIM in space-combat-core.mjs)
+try { if (new URLSearchParams(location.search).get('aimfix') === '0') W.AIM.on = false; } catch {}
 // per weapon type: bolt instance scale (x/y, z) + colour; the beam draws two stretched bolt instances (glow + core)
 const SHOT_LOOK = { plasma: [3.4, .6, 0xd07bff], acid: [2.5, .32, 0x9dff3a], beam: [3.2, 1, 0xff7a3c] };
 const TK = W.WTYPE_IDS;
 import { createHoldSet } from '../js/flight-input-core.mjs';
 
-const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 24;
+const MAX_ALLIES = 8, MAX_FOES = W.MAX_ENEMIES, MAX_FLASH = 40;   // 40 (was 24): AI muzzle flashes share the pool (Dec 10 2026)
+// muzzle flashes on every gun (AI + your pulse bolts); ?aimfix=0 turns them off with the old aim
+let MUZZLE = true; try { if (new URLSearchParams(location.search).get('aimfix') === '0') MUZZLE = false; } catch {}
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚' };
@@ -145,7 +149,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     pendingShips = () => { n0 = R.info.programs?.length || 0; let p; try { p = R.compileAsync(mg, C, S); } catch (e) { p = Promise.reject(e); }
       return p.then(done, e => { mg.removeFromParent(); shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); }); };
   }).catch(e => { shipInfo.status = 'failed'; shipInfo.error = String(e && e.message || e).slice(0, 160); });
-  const flashList = [];
+  const flashList = []; let muzzleN = 0;
   const flash = (at, color, size, life = .45) => { if (flashList.length >= MAX_FLASH) flashList.shift(); flashList.push({ at: { ...at }, color, size, life, t: 0 }); };
 
   // ---------- DOM ----------
@@ -573,6 +577,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       wantSpecial = false;
       let out = null;
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
+      muzzleN = 0;
       for (const e of events) {
         if (e.type === 'kill') onKill(e);
         else if (e.type === 'wingDown') onWingDown(e);
@@ -584,6 +589,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
         }
         else if (e.type === 'heal') flash(e.ship, 0x9cff9c, 14, .5);
         else if (e.type === 'burst') flash(e.at, e.kind === 'acid' ? 0x9dff3a : 0xd07bff, e.kind === 'acid' ? 9 : W.WEAPON_TYPES.plasma.splash * .45, e.kind === 'acid' ? .35 : .5);   // plasma burst ~ its splash radius
+        else if (e.type === 'shot' && e.ai) { const s0 = e.ship; if (MUZZLE && muzzleN < 6 && s0?.hull > 0 && b.player && W.dist(s0, b.player) < 1500) { muzzleN++; const r0 = (s0.radius || 11) + 3, d0 = s0.dir; flash({ x: s0.x + d0.x * r0, y: s0.y + d0.y * r0, z: s0.z + d0.z * r0 }, s0.team === 'ally' ? 0xbff4ff : 0xffb36a, 3.2, .09); } }   // AI muzzle flash (≤ 6 a frame, within 1.5 km)
+        else if (e.type === 'shot' && MUZZLE && (!e.kind || e.kind === 'bolt') && e.by === b.player?.uid) { const p0 = b.player, d0 = p0.dir; flash({ x: p0.x + d0.x * 16, y: p0.y + d0.y * 16, z: p0.z + d0.z * 16 }, 0xd8f6ff, 3, .07); }   // pulse muzzle
         else if (e.type === 'shot' && e.kind && e.kind !== 'bolt' && e.by === b.player?.uid) { const p0 = b.player, d0 = p0.dir; flash({ x: p0.x + d0.x * 18, y: p0.y + d0.y * 18, z: p0.z + d0.z * 18 }, SHOT_LOOK[e.kind][2], e.kind === 'plasma' ? 6 : 4, .14); }   // muzzle
         else if (e.type === 'overheat' && e.by === b.player?.uid) say('Beam overheated · cooling');
       }

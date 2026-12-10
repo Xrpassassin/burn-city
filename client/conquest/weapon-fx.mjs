@@ -70,9 +70,9 @@ export function createWeaponFx(scene, { lowTier = false } = {}) {
   return {
     profile: type => FX[type] || FX.rifle,
     // one shot: type = FX key, side 'p'|'e', from = muzzle, to = where the shot ends (target body on a hit, past it on a miss)
-    fire(type, side, from, to, hit) {
+    fire(type, side, from, to, hit, flashK = 1) {
       const fx = FX[type] || FX.rifle, col = fx.col ?? SIDE_BOLT[side] ?? SIDE_BOLT.e; fired++;
-      flash(from, fx.flash * (.85 + Math.random() * .3), fx.fl, col); flash(from, fx.flash * .45, fx.fl * .8, 0xffffff);
+      flash(from, fx.flash * flashK * (.85 + Math.random() * .3), fx.fl, col); flash(from, fx.flash * flashK * .45, fx.fl * .8, 0xffffff);
       const n = fx.pellets || 1;
       for (let i = 0; i < n; i++) {
         to2.copy(to);

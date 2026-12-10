@@ -15,6 +15,7 @@ export const SIGHTS = Object.freeze({
 });
 export const scoped = sight => sight === 'acog' || sight === 'scope';
 export const sightOf = g => SIGHTS[g.sight] || SIGHTS.iron;
+export const raiseOf = g => sightOf(g).raise * (g.raiseK || 1);   // ADS raise time with loadout modifiers
 // spread = hip spread, ads = multiplier aimed down sights, move = added while moving, fire = bloom per shot, max = cap,
 // recover = bloom recovery deg/s, climb = recoil pitch per shot, pat = horizontal recoil pattern (x climb, repeats),
 // back = share of the climb that comes back after you stop firing, fall = [full-damage range, min-damage range, min factor],
@@ -47,12 +48,13 @@ export function tickAim(g, a, dt) {
   a.bloom = Math.max(0, a.bloom - g.recover * dt); a.quiet += dt;
   if (a.quiet > .12) { const k = 1 - Math.exp(-dt * 7), keep = 1 - g.back; a.rp -= (a.rp - a.rp * keep) * k; a.ry -= (a.ry - a.ry * keep) * k; if (a.quiet > .5) { a.rp *= 1 - k; a.ry *= 1 - k; a.shots = 0; } }
   // hold breath: up to 4 s of steady scope, then shaky until it refills
-  if (a.breathOn && a.breath > 0 && !a.tired) a.breath = Math.max(0, a.breath - dt); else a.breath = Math.min(4, a.breath + dt * .8);
+  const cap = 4 * (g.breathK || 1);
+  if (a.breathOn && a.breath > 0 && !a.tired) a.breath = Math.max(0, a.breath - dt); else a.breath = Math.min(cap, a.breath + dt * .8);
   if (a.breath <= 0) a.tired = 1.5; if (a.tired) a.tired = Math.max(0, a.tired - dt);
 }
 // scope sway (radians) at time t; holding breath steadies it, running out of breath makes it worse
 export function swayAt(g, a, t, ads) {
-  const sw = sightOf(g).sway; if (!sw || !ads) return [0, 0];
+  const sw = sightOf(g).sway * (g.swayK || 1); if (!sw || !ads) return [0, 0];
   const k = a.tired ? 1.8 : a.breathOn && a.breath > 0 ? .12 : 1;
   return [Math.sin(t * .9) * Math.cos(t * .37) * sw * k, Math.sin(t * 1.3 + 1) * sw * .7 * k];
 }

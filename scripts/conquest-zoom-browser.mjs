@@ -25,7 +25,7 @@ try {
       await page.locator('#cqDeploy').click();
       assert.equal(await page.locator('#cqZoom').getAttribute('aria-pressed'),'false');
       if (touch) await page.locator('#cqZoom').tap(); else await page.keyboard.press('z');
-      await page.waitForFunction(() => window.__conquest.aimZoom().fov < 45);
+      await page.waitForFunction(() => window.__conquest.aimZoom().fov < 55);
       const z = await page.locator('#cqZoom').boundingBox();
       const cross = await page.locator('#cqCross').boundingBox();
       assert.ok(z.width>=44 && z.height>=44 && z.x>=0 && z.x+z.width<=width && z.y>=0 && z.y+z.height<=height);

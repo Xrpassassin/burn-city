@@ -54,8 +54,8 @@ export function renownFor(secs, rep) {
   const k = Math.max(0, Math.min(Math.floor(secs / RENOWN.killEveryS), Math.round(+rep?.kills || 0))), c = Math.max(0, Math.min(Math.floor(secs / RENOWN.capEveryS) + 1, Math.round(+rep?.caps || 0)));
   return { kills: k, caps: c, rn: Math.min(RENOWN.perBattle, k * RENOWN.kill + c * RENOWN.capture + (rep?.won === true ? RENOWN.win : RENOWN.loss)) };
 }
-export const XP = Object.freeze({ kill: 8, mission: 25, raid: 20, pvp: 30, battle: 60, battleLoss: 20 });
-export const INF = Object.freeze({ kill: 1, mission: 4, raid: 5, pvp: 3, battle: 12, battleLoss: 0 });
+export const XP = Object.freeze({ kill: 8, mission: 25, raid: 20, pvp: 30, battle: 60, battleLoss: 20, capital: 80 });
+export const INF = Object.freeze({ kill: 1, mission: 4, raid: 5, pvp: 3, battle: 12, battleLoss: 0, capital: 0 });   // capital: the flagship's fall flips the sector itself
 export const RANKS = Object.freeze([[0, 'Recruit'], [150, 'Trooper'], [400, 'Sergeant'], [900, 'Squad Leader'], [1800, 'Lieutenant'], [3500, 'Commander']]);
 // small perks: faction mission pay bonus, influence multiplier, extra ground-battle reinforcement tickets
 const PERKS = [[0, 1, 0], [0, 1, 0], [.03, 1, 0], [.06, 1.1, 10], [.09, 1.2, 15], [.12, 1.25, 20]];

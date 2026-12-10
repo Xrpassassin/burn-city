@@ -30,7 +30,7 @@ font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px sol
 body:not(.bc-space) #bcWarBadge,body.bc-bst #bcWarBadge,body.bc-iss #bcWarBadge{display:none}`;
 
 const CONQUEST_OFF = new URLSearchParams(location.search).get('conquest') === '0';   // ?conquest=0 hides the ground-battle prompt
-export function createFactionWar({ city, war, system, setFlight, getFlight, say, op }) {
+export function createFactionWar({ city, war, system, setFlight, getFlight, say, op, capWon = () => false }) {
   const st = document.createElement('style'); st.textContent = css; document.head.append(st);
   const badge = document.createElement('div'); badge.id = 'bcWarBadge'; badge.hidden = true; badge.setAttribute('data-gm-avoid', ''); badge.setAttribute('aria-live', 'polite');
   badge.innerHTML = '<b></b><span></span>'; document.body.append(badge);
@@ -95,7 +95,7 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     if(!sec||sec.home)return null;
     if(sv?.outpost&&F&&sv.own===F)return {id:'war-surface:'+sec.id,action:'gof-war-ground',sector:sec.id,
       outpost:true,contested:!!sv.hot,label:`Surface outpost: ${sec.name}`,sub:sv.hot?'Trading post, mine, or ground defense':'Trading post and mine'};
-    if(!sv?.hot)return null;
+    if(!sv?.hot&&!(F&&capWon(sec.id)))return null;   // a flagship win (capital-battle.mjs) unlocks the ground battle for 30 min even when the sector cooled down
     return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: F ? `Ground assault: ${sec.name}` : `Ground battle (practice): ${sec.name}`, sub: F ? 'Conquest · moves the war map' : 'Join a faction to fight for real' };
   }
   function eligibleForDescent(sector, f) {

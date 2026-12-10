@@ -285,6 +285,7 @@ export function enemyIntent(e, b) {
   const allies = b.relation ? b.ships.filter(s => s.hull > 0 && b.relation(e, s)) : b.ships.filter(s => s.team === 'ally' && s.hull > 0);
   let best = null, bd = 2200;
   for (const a of allies) { const d = dist(e, a) * (a.kind === 'player' ? .8 : 1); if (d < bd) { bd = d; best = a; } }
+  if (e.flee) return { target: null, point: e.flee };   // capital battle lost: escorts scatter (capital-battle.mjs)
   if (!best) return { target: null, point: e.home || e };
   if (e.evade > 0) return { target: best, point: { x: e.x + e.dir.x * 300 + (e.uid % 2 ? 120 : -120), y: e.y + 80, z: e.z + e.dir.z * 300 } };
   return { target: best, point: { x: best.x + (best.dir?.x || 0) * 60, y: best.y + (best.dir?.y || 0) * 60, z: best.z + (best.dir?.z || 0) * 60 } };
@@ -403,7 +404,7 @@ export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
   const types = patrolFor(z.id, level, seed), r = rng(seed * 13 + 5), lv = 1 + .08 * Math.max(0, level - z.minLevel), out = [];
   const c = near || z;
   for (const id of types) {
-    if (b.ships.filter(s => s.team === 'enemy').length >= MAX_ENEMIES) break;
+    if (b.ships.filter(s => s.team === 'enemy' && !s.turret).length >= MAX_ENEMIES) break;
     const e = ENEMIES[id], a = r() * Math.PI * 2, R = 700 + r() * 300;
     const at = { x: c.x + Math.cos(a) * R, y: c.y + (r() - .5) * 160, z: c.z + Math.sin(a) * R };
     out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: c.x, y: c.y, z: c.z },
@@ -413,12 +414,20 @@ export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
   }
   return out;
 }
+// Capital-ship turret (Dec 10 2026, capital-battle.mjs): an enemy 'ship' pinned to a flagship hardpoint. Turrets swivel,
+// lead and miss like every AI gunner (skill 1.35: big guns are sloppier against fighters), don't count toward MAX_ENEMIES,
+// and are drawn by the flagship renderer (capPart), not Space War.
+export const TURRET = Object.freeze({ hull: 160, shield: 0, dps: 9, rate: 1.1, range: 1300, turn: 1.6, skill: 1.35, credits: 30, xp: 12 });
+export function addTurret(b, o) {
+  return ship(b, { kind: 'enemy', team: 'enemy', type: 'cap-turret', cls: 'gunship', turret: true, capPart: true, maxHull: TURRET.hull, maxShield: TURRET.shield, dps: TURRET.dps,
+    speed: 0, turn: TURRET.turn, range: TURRET.range, rate: TURRET.rate, skill: TURRET.skill, credits: TURRET.credits, xp: TURRET.xp, radius: 14, dir: { x: 0, y: 1, z: 0 }, ...o });
+}
 // Explicit ship list (race fleets, convoys): same stats path as patrols. Returns the ships spawned.
 export function spawnTypes(b, types, near, level = 1, seed = 1) {
   const r = rng(seed * 7 + 3), out = [];
   for (const id of types) {
     const e = ENEMIES[id]; if (!e) continue;
-    if (b.ships.filter(s => s.team === 'enemy').length >= MAX_ENEMIES) break;
+    if (b.ships.filter(s => s.team === 'enemy' && !s.turret).length >= MAX_ENEMIES) break;
     const a = r() * Math.PI * 2, R = 260 + r() * 240, at = { x: near.x + Math.cos(a) * R, y: near.y + (r() - .5) * 120, z: near.z + Math.sin(a) * R };
     out.push(ship(b, { kind: 'enemy', team: 'enemy', type: id, faction: e.faction, cls: e.cls, x: at.x, y: at.y, z: at.z, home: { x: near.x, y: near.y, z: near.z },
       maxHull: e.hull, maxShield: e.shield, dps: e.dps * 1.15, speed: e.speed, turn: 1.25 * CLASSES[e.cls].turn, range: CLASSES[e.cls].range * .8, rate: Math.max(2, CLASSES[e.cls].rate - 2),
@@ -581,6 +590,10 @@ export function stepBattle(b, dt, input = {}) {
     if (s.kind === 'player') continue;
     const intent = s.team === 'ally' ? wingIntent(s, b.tactic, b) : enemyIntent(s, b);
     s.target = intent.target;
+    if (s.turret) {   // capital-ship turret (capital-battle.mjs): fixed on the hull, swivels toward its target, never moves
+      s.vel = { x: 0, y: 0, z: 0 };
+      if (s.target) { const want = norm({ x: s.target.x - s.x, y: s.target.y - s.y, z: s.target.z - s.z }), k = clamp((s.turn || 1) * dt, 0, 1); s.dir = norm({ x: s.dir.x + (want.x - s.dir.x) * k, y: s.dir.y + (want.y - s.dir.y) * k, z: s.dir.z + (want.z - s.dir.z) * k }); }
+    } else {
     const chasing = intent.point === intent.target && intent.target;
     // in formation, match the player's speed; chasing, close in but don't ram
     const cap = !chasing && s.team === 'ally' ? Math.max(120, (p?.speed || 0) * 1.15 + dist(s, intent.point) * .9) : s.speed;
@@ -589,6 +602,7 @@ export function stepBattle(b, dt, input = {}) {
     s.x += s.vel.x * dt; s.y += s.vel.y * dt; s.z += s.vel.z * dt;
     separate(b, s, dt); avoidBodies(s);
     if (s.team === 'enemy' && s.target && dist(s, s.target) < 90) s.evade = 1.1;
+    }
     const t = s.target;
     if (AIM.on) aiTrack(s, t, dt);
     if (t && s.cool <= 0 && !(AIM.on && s.react > 0)) {

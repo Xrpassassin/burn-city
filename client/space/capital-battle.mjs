@@ -17,6 +17,7 @@ import { playCutscene, ease, clamp01, lerp3 } from '../js/cutscene.mjs';
 const Q = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(); } })();
 export const CAPSHIPS_ON = Q.get('capships') !== '0';
 const TEST = Q.get('capshiptest') === '1' || Q.get('debug') === '1';
+const CONQUEST_OFF = Q.get('conquest') === '0';   // ?conquest=0 hides the ground-battle prompt here too (same switch as faction-war.mjs)
 const SYNC_MS = 1500, DRAW_KM = 12, ESC_TAG = 'cap-esc', TUR_TAG = 'cap-tur';
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const css = `#bcCapObj{position:fixed;left:max(10px,env(safe-area-inset-left));top:0;transform:translateY(var(--cy,52vh));z-index:45;pointer-events:none;max-width:min(58vw,240px);
@@ -340,7 +341,7 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
   }
   // ground battle unlock after a win (30 min, server `won`): a prompt in the sector
   function groundPrompt(f) {
-    const v = capView, F = myFaction(); if (!v?.won || !F) return null;
+    const v = capView, F = myFaction(); if (CONQUEST_OFF || !v?.won || !F) return null;
     const sec = WR.sectorAt(system(), f); if (!sec) return null; const w = v.won[sec.id]; if (!w || w.f !== F || w.until < Date.now()) return null;
     return { id: 'cap-ground:' + sec.id, action: 'gof-cap-ground', sector: sec.id, foe: w.foe, label: `Launch ground battle: ${sec.name}`, sub: 'Flagship down · take the surface' };
   }
@@ -356,7 +357,8 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
   async function act(p, f) {
     if (p.action === 'gof-cap-board') { const e = ships.get(p.sector); if (e) board(e, f); return true; }
     if (p.action === 'gof-cap-ground') {
-      const faction = myFaction(), handled = typeof window.__groundBattleLaunch === 'function' ? await window.__groundBattleLaunch({ sector: p.sector, faction, foe: p.foe, from: 'capital' }) : false;
+      const faction = myFaction(), handled = typeof window.__groundBattleLaunch === 'function' ? await window.__groundBattleLaunch({ sector: p.sector, faction, foe: p.foe, from: 'capital', flight: f }) : false;
+      // flight: the server marks the battle as fought on site (outpost development on a win, #872) and "Return to orbit" puts the pilot back here
       if (!handled) fwar()?.act?.({ action: 'gof-war-ground', sector: p.sector, capitalWin: true }, f);
       return true;
     }

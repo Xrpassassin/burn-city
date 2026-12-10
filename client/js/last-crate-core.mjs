@@ -6,8 +6,8 @@ export const BACKGROUNDS = Object.freeze({
   clinic: { name: 'Clinic Volunteer', action: 'Hail on the clinic channel', line: 'Clinic volunteer on approach. I’m requesting emergency clearance.' },
 });
 export const OUTCOMES = Object.freeze({
-  medic: { name: 'Hand it to the outpost medic', cost: 'Treat the people waiting here. The shuttle leaves without this crate.', reply: 'The medic pushes the clinic door open. “Bring it straight in. We’ve got people waiting.” Across the pad, the runner lowers the shuttle ramp without you.' },
-  runner: { name: 'Hand it to the shuttle runner', cost: 'Supply several clinics on the cold route. The patients here will have to wait.', reply: 'The runner straps the crate into a refrigerated rack and holds the ramp for you. The outpost medic folds the list of names and walks back inside.' },
+  medic: { name: 'Hand it to the outpost medic', cost: 'Treat the people waiting here. The shuttle leaves without this crate.', reply: '“Intake is open. Bring them in.” The clinic boards go green. The cold-route manifest stays empty.' },
+  runner: { name: 'Hand it to the shuttle runner', cost: 'Supply several clinics on the cold route. The patients here will have to wait.', reply: '“Cold cargo received. Seal the lock.” The shuttle’s launch board goes green. At the clinic, the waiting list stays pinned up.' },
 });
 const stages = ['port', 'orbit', 'cleared', 'pad', 'complete'];
 const callsignOf = value => typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,23}$/u.test(value.trim()) ? value.trim() : null;
@@ -51,11 +51,12 @@ export function nextCheckpoint(s, event) {
   return null;
 }
 
-export async function commitCheckpoint(storage, locks, event) {
+export async function commitCheckpoint(storage, locks, event, stillValid = () => true) {
   // Tabs on this origin must serialize the whole read/transition/write. If
   // the browser can't lock, fail closed instead of overwriting a decision.
   if (typeof locks?.request !== 'function') throw Error('This browser cannot safely save the opening.');
   return locks.request(LOCK, () => {
+    if (!stillValid()) return false;
     const next = nextCheckpoint(readCheckpoint(storage).state, event);
     if (!next) return false;
     storage.setItem(SAVE_KEY, JSON.stringify(next));

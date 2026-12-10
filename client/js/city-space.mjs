@@ -1092,10 +1092,11 @@ function init() {
   window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
   SP.canDepart = id => roamEnabled && bodies.some(b=>b.city===id);
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
-  if (Q.get('lastcrate') === '1' && !window.__planetCity) {
+  if ((Q.get('finalshipment') === '1' || Q.get('lastcrate') === '1') && !window.__planetCity) {
     import('./last-crate.mjs').then(m => m.installLastCrate({
       getFlight: () => ({ stage: fs?.stage || 'parked', ship: fs?.takeoffHull || desiredHull() }),
-    })).catch(e => console.warn('The Last Crate', e));
+      getStation: () => stationInside?.active ? stationInside : null,
+    })).catch(e => console.warn('The Final Shipment', e));
   }
   // black-hole dive (blackhole-dive.mjs): flying CB1 through an event horizon parks the ship back on its pad (City-sky pilot only)
   SP.pilotPos = () => (fs?.stage === 'pilot' ? ship.position : null);
@@ -1107,6 +1108,7 @@ function init() {
     tp: (...a) => issInside?.tp?.(...a), look: (...a) => issInside?.look?.(...a), act: () => issInside?.act?.()
   };
   if (stationTest) SP.station = {
+    shipment: () => stationInside?.shipment?.() ?? null,
     enter: () => enterStation(), leave: () => leaveStation(), chip: () => ({ hidden: issChip.hidden, text: issChip.textContent, transform: issChip.style.transform }),
     state: () => ({ stage: fs ? fs.stage : 'parked', exterior: station?.stats?.() || null, inside: stationInside ? stationInside.state() : null, entries: SP.stationEntries || 0, error: SP.error, stationError: SP.stationError }),
     tp: (...a) => stationInside?.tp?.(...a), look: (...a) => stationInside?.look?.(...a), act: p => stationInside?.act?.(p), ride: d => stationInside?.ride?.(d), talk: id => stationInside?.talk?.(id),

@@ -71,3 +71,14 @@ test('unsupported locks or unavailable storage never pretend to commit', async (
   await assert.rejects(commitCheckpoint({ getItem: () => null, setItem: () => { throw Error('full'); } }, locks, profile), /full/);
   assert.equal(readCheckpoint(storage).state, null);
 });
+
+test('an interaction queued behind the save lock must still be valid when it runs', async () => {
+  const storage = { getItem: () => { throw Error('must not read a stale interaction'); } };
+  let run;
+  const locks = { request: (_, cb) => new Promise(resolve => { run = () => resolve(cb()); }) };
+  let nearby = true;
+  const pending = commitCheckpoint(storage, locks, { type: 'deliver', recipient: 'medic' }, () => nearby);
+  nearby = false;
+  run();
+  assert.equal(await pending, false);
+});

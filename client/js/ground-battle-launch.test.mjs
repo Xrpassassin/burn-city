@@ -11,4 +11,8 @@ const u = new URL(groundBattleUrl('https://x.test/', { sector: 'burn-drift', me:
 assert.equal(u.pathname, '/conquest/'); assert.deepEqual(Object.fromEntries(u.searchParams), { sector: 'burn-drift', me: 'league', foe: 'vorr', token: 'abc123def456', defend: '1', bonus: '5', from: 'capital', orbit: 'o1' });
 const p = new URL(groundBattleUrl('https://x.test/', { sector: 'ash-field', me: 'league', foe: 'vorr', defend: true, bonus: 5 }));
 assert.equal(p.searchParams.has('defend') || p.searchParams.has('bonus') || p.searchParams.has('token'), false, 'practice carries no war params');
+// capital-battle.mjs (the only caller) passes the flight pose (on-site war battle + orbit return) and honours ?conquest=0
+{ const src = (await import('node:fs')).readFileSync(new URL('../space/capital-battle.mjs', import.meta.url), 'utf8');
+  assert.match(src, /__groundBattleLaunch\(\{[^}]*flight: f/, 'capital launch carries the flight pose');
+  assert.match(src, /CONQUEST_OFF \|\|/, 'capital ground prompt hidden with ?conquest=0'); }
 console.log('ground battle launch tests passed');

@@ -1,7 +1,28 @@
-# The Last Crate: opening pilot
-Start the web client at `/?lastcrate=1` on BURN City (not another world preview). Open **The Last Crate**, choose a callsign and background, then fly the normal Space RPG route. In orbit, reopen the mission panel for your background's clearance dialogue. Dock at **Burn Station** and enter the interior to decide who gets the medicine. The station stands in for the outpost; the two reactions are text, not new NPC animations.
+# The Final Shipment: opening pilot
 
-- The pilot is off without the explicit URL switch. It never uses a wallet, grants currency, writes to the backend, or affects actual station clearance. It reuses the real orbit and station stages but does not introduce a new scene or loading screen.
-- The active hull is captured from the orbital entry. The quest checkpoint is local to the browser on that origin, separate from the flight save. Its commit serializes across tabs with Web Locks. A refresh starts at the existing city spawn: re-fly to the station if the delivery is still open. A completed choice displays its recap without replay or rewards.
-- Acceptance proof in this PR is mobile-emulated Chromium plus state/locking tests. Separate browser contexts isolate choices; this is **not** a multiplayer persistence or physical-phone memory test.
-- Hark handoff: preserve the gate; replace the text outcome with two real actors or personal dialogue at the same shared pad, support return to the actual checkpoint with existing safe resume primitives, then test a forced close in transit and two real players picking opposite outcomes. Keep a single heavy scene loaded and record a physical-phone performance baseline. Add the Solara/Suiren stories and wallet-free Steam homeworld picker only after this path holds up.
+On a build of this branch, open `/?finalshipment=1` in BURN City. The old
+`lastcrate=1` test entry and existing local saves still work. In **The Final
+Shipment**, accept the courier job, enter **Games → Space RPG**, and use the
+courier log to get clearance after reaching orbit. Dock and enter Burn
+Station. The two marked transfer hatches are on the hangar deck ahead of the
+player; use the **Courier log** near them to compare both recipients and
+confirm once. The selected hatch opens and takes the medicine while the
+other stays shut. The log records who received it.
+
+The sequence reuses the normal flight and station. The added dressing is
+personal, non-colliding, contains no downloaded models or lights, and is
+removed on leaving the hangar. Reduced-motion players see the final state
+immediately. It does not change shared navigation, write to the server,
+use a wallet, grant rewards, or enable itself without the URL switch.
+
+The active hull is captured on first orbital entry. Browser-local checkpoints
+use Web Locks to serialize the choice across tabs; the player must still be
+at the hangar marker when the write runs. Refresh starts at the city spawn.
+An unfinished delivery resumes on returning to the station; past deliveries
+show the settled hatch rather than replaying the scene.
+
+Hark: verify on an actual phone and with two real players on opposite
+branches. The hatch and crate payoff is in-engine, but recipient actors,
+the shuttle departure itself, an NPC remembering the choice later, and
+server/account persistence are not in this draft. Keep those additions on
+the shared deck before expanding the opening to more homeworlds.

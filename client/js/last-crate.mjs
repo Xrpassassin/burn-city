@@ -1,7 +1,8 @@
+import { mountShipment } from './last-crate-scene.mjs';
 import { BACKGROUNDS, OUTCOMES, SAVE_KEY, commitCheckpoint, readCheckpoint } from './last-crate-core.mjs';
 
 const INTRO = 'Burn Port has lost contact with a courier carrying emergency medicine. Follow the flight to Burn Station. Two people on the pad need that crate for different reasons.';
-const STATION = 'Burn Station is the outpost stand-in for this pilot.';
+const PAD = 'Hangar deck · medicine transfer';
 const isDocked = flight => flight.stage === 'bst-inside';
 const el = (tag, text) => {
   const node = document.createElement(tag);
@@ -9,12 +10,12 @@ const el = (tag, text) => {
   return node;
 };
 
-export function installLastCrate({ getFlight }) {
+export function installLastCrate({ getFlight, getStation }) {
   if (document.getElementById('fwCrateOpen')) return;
   let storage;
   try { storage = window.localStorage; } catch { storage = null; }
   const read = () => readCheckpoint(storage);
-  const launchButton = el('button', 'The Last Crate');
+  const launchButton = el('button', 'The Final Shipment');
   launchButton.type = 'button';
   launchButton.id = 'fwCrateOpen';
   launchButton.setAttribute('aria-haspopup', 'dialog');
@@ -23,9 +24,9 @@ export function installLastCrate({ getFlight }) {
   dialog.id = 'fwCrate';
   dialog.setAttribute('aria-labelledby', 'fwCrateTitle');
   const header = el('header');
-  const heading = el('h2', 'The Last Crate');
+  const heading = el('h2', 'The Final Shipment');
   heading.id = 'fwCrateTitle';
-  const label = el('p', 'THE FAR WAKE / OPENING PILOT');
+  const label = el('p', 'THE FAR WAKE / COURIER LOG');
   label.className = 'fwCrateEyebrow';
   const close = el('button', 'Close');
   close.type = 'button';
@@ -43,7 +44,17 @@ export function installLastCrate({ getFlight }) {
   style.href = new URL('../last-crate.css', import.meta.url).href;
   document.head.append(style);
   let busy = false, blocked = false, signature = '', message = '';
-  let seen = getFlight();
+  let scene = null, sceneKey = '', seen = getFlight(), armed = null;
+  const deck = () => getStation()?.shipmentDeck();
+  const canDeliver = () => isDocked(current()) && deck()?.near === true;
+  function syncScene(state, animate = false) {
+    const station = getStation(), placement = station?.shipmentDeck();
+    const key = placement && ['pad', 'complete'].includes(state?.step) ? state.recipient || 'waiting' : '';
+    if (key === sceneKey) return;
+    scene?.(); scene = null; sceneKey = key;
+    if (key) scene = mountShipment({ parent: station.root, layer: station.layer, floorY: placement.floorY,
+      recipient: state.recipient, animate: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches });
+  }
   const current = () => getFlight();
   const button = (label, onClick) => {
     const b = el('button', label);
@@ -57,8 +68,13 @@ export function installLastCrate({ getFlight }) {
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     try {
-      const ok = await commitCheckpoint(storage, navigator.locks, event);
-      message = ok || quiet ? '' : 'That step is already saved, or the callsign is not valid.';
+      const guard = event.type === 'deliver' ? canDeliver : event.type === 'enter-outpost' ? () => isDocked(current()) : event.type === 'clear' || event.type === 'arrive-orbit' ? () => current().stage === 'space' : () => true;
+      const ok = await commitCheckpoint(storage, navigator.locks, event, guard);
+      if (ok && event.type === 'deliver') {
+        if (dialog.open) dialog.close();
+        syncScene(read().state, true);
+      }
+      message = ok || quiet ? '' : 'That step is no longer available here, or it was already saved.';
     } catch {
       blocked = true;
       message = 'The opening could not save in this browser. No choice was committed.';
@@ -73,11 +89,13 @@ export function installLastCrate({ getFlight }) {
     const { state: s, reason } = read();
     const next = current();
     const location = isDocked(next) ? 'pad' : next.stage === 'space' ? 'orbit' : next.stage === 'parked' ? 'city' : 'transition';
-    const key = JSON.stringify([s, reason, message, location]);
+    const key = JSON.stringify([s, reason, message, location, canDeliver(), armed]);
     if (!force && key === signature) return;
     signature = key;
     meta.textContent = s ? [s.callsign, BACKGROUNDS[s.background].name, s.ship.toUpperCase()].join(' · ') : 'BURN CITY / DEPARTURE';
     notice.textContent = message || reason;
+    launchButton.dataset.location = location;
+    launchButton.textContent = location === 'pad' ? 'Courier log' : 'The Final Shipment';
     launchButton.dataset.checkpoint = s?.step ?? 'new';
     if (!dialog.open) return;
     const within = body.contains(document.activeElement);
@@ -123,16 +141,32 @@ export function installLastCrate({ getFlight }) {
       }));
       else body.append(el('p', 'Return to open space to request approach clearance.'));
     } else if (location !== 'pad' || s.step === 'cleared') {
-      body.append(el('h3', 'Deliver the medicine'), el('p', 'Set Burn Station as your waypoint. Dock and choose Enter Burn Station to meet both recipients.'), el('p', STATION));
+      body.append(el('h3', 'Deliver the medicine'), el('p', 'Set Burn Station as your waypoint. Dock and choose Enter Burn Station.'), el('p', 'Look for the two lit hatches on the hangar deck.'));
     } else {
-      body.append(el('h3', 'Who gets the crate first?'), el('p', STATION));
-      for (const [recipient, outcome] of Object.entries(OUTCOMES)) {
-        const row = el('div');
-        row.className = 'fwCrateChoice';
-        row.append(el('p', outcome.cost), button(outcome.name, () => {
-          if (isDocked(current())) save({ type: 'deliver', recipient });
-        }));
-        body.append(row);
+      body.append(el('h3', 'Who gets the shipment?'), el('p', PAD));
+      if (!canDeliver()) {
+        armed = null;
+        body.append(el('p', 'Return to the marked hatches on the hangar deck to hand it over.'));
+      } else {
+        const group = el('fieldset');
+        group.append(el('legend', 'Choose where the medicine goes'));
+        for (const [recipient, outcome] of Object.entries(OUTCOMES)) {
+          const row = el('label');
+          row.className = 'fwCrateChoice';
+          const input = el('input');
+          input.type = 'radio'; input.name = 'shipment'; input.value = recipient;
+          input.checked = armed === recipient;
+          const copy = el('span');
+          copy.append(el('strong', outcome.name), el('small', outcome.cost));
+          row.append(input, copy); group.append(row);
+          input.addEventListener('change', () => { armed = recipient; confirm.disabled = false; });
+        }
+        const confirm = button('Confirm handoff', () => {
+          if (armed && canDeliver()) void save({ type: 'deliver', recipient: armed });
+        });
+        confirm.className = 'fwCratePrimary';
+        confirm.disabled = !armed;
+        body.append(group, el('p', 'You can only send the shipment once.'), confirm);
       }
     }
     if (within) (body.querySelector('input,button,select') || close).focus();
@@ -150,7 +184,10 @@ export function installLastCrate({ getFlight }) {
         void save({ type: 'enter-outpost' }, true);
       }
     }
-    if (seen.stage !== now.stage) render();
+    if (seen.stage !== now.stage && dialog.open) dialog.close();
+    const { state } = read();
+    syncScene(state);
+    render();
     seen = now;
   }
   const show = () => { blocked = false; if (!dialog.open) dialog.showModal(); render(true); };
@@ -159,10 +196,10 @@ export function installLastCrate({ getFlight }) {
   // Panel owns its keys while open. Don't let a letter or Enter also steer
   // the ship. Escape is left to the native dialog's cancel behavior.
   dialog.addEventListener('keydown', e => e.stopPropagation());
-  dialog.addEventListener('close', () => launchButton.focus());
+  dialog.addEventListener('close', () => { armed = null; if (!dialog.open && !launchButton.hidden) launchButton.focus(); });
   let interval;
   function resume() { if (!interval) { interval = setInterval(observe, 450); observe(); } }
-  window.addEventListener('pagehide', () => { clearInterval(interval); interval = null; });
+  window.addEventListener('pagehide', () => { clearInterval(interval); interval = null; scene?.(); scene = null; sceneKey = ''; });
   window.addEventListener('pageshow', resume);
   resume();
 }

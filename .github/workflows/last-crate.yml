@@ -4,6 +4,7 @@ on:
     paths:
       - 'client/js/last-crate*.mjs'
       - 'client/js/city-space.mjs'
+      - 'client/js/burn-station-interior.mjs'
       - 'client/last-crate.css'
       - 'test/last-crate.test.mjs'
       - 'scripts/last-crate-browser.mjs'

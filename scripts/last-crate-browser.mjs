@@ -3,6 +3,8 @@ import {chromium} from 'playwright';
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:8184').origin;
 const browser = await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const key = 'far-wake.last-crate.v1';
+const runner = process.env.SHIPMENT_RUNNER === '1';
+const receipt = runner ? /Cold cargo received/ : /Intake is open/;
 try {
   const ctx = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block'});
   await ctx.route('**/*', r => {
@@ -27,8 +29,8 @@ try {
   const stage = name => page.waitForFunction(n => window.__citySpace?.state?.().stage === n,name,{timeout:70000});
   const step = name => page.locator('#fwCrateOpen[data-checkpoint='+name+']').waitFor();
   const ready = () => page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:130000});
-  const base = origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&spacemmo=0&spacegame=0&gof=0&fleet=0';
-  await page.goto(base+'&lastcrate=1',{waitUntil:'domcontentloaded'});
+  const base = origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&stationtest=1&spacetest=1&spacemmo=0&spacegame=0&gof=0&fleet=0';
+  await page.goto(base+'&finalshipment=1',{waitUntil:'domcontentloaded'});
   await ready();
   await open();
   await page.locator('#fwCrate [name=callsign]').fill('Rook');
@@ -57,25 +59,35 @@ try {
   await page.getByRole('group',{name:'Nearby flight actions'}).getByRole('button',{name:'Enter Burn Station',exact:true}).tap();
   await stage('bst-inside');
   await step('pad');
+  await page.waitForFunction(() => window.__citySpace.station.shipment()?.delivered === false);
   await open();
   const before = await page.evaluate(()=>window.__crateWrites);
-  await page.getByRole('button',{name:'Hand it to the outpost medic'}).tap();
+  await page.getByRole('radio',{name: runner ? /Hand it to the shuttle runner/ : /Hand it to the outpost medic/}).check();
+  const confirm = page.getByRole('button',{name:'Confirm handoff'});
+  if (runner) await confirm.tap(); else await confirm.press('Enter');
   await step('complete');
   assert.equal(await page.evaluate(()=>window.__crateWrites),before+1);
+  await page.waitForFunction(() => window.__citySpace.station.shipment()?.delivered);
+  assert.deepEqual(await page.evaluate(() => window.__citySpace.station.shipment()), {clinicOpen:!runner,shuttleOpen:runner,delivered:true});
+  await open();
   assert.match(await page.locator('#fwCrate').innerText(), /Delivery logged/);
   const finish = await state();
-  assert.deepEqual([finish.callsign,finish.background,finish.step,finish.recipient],['Rook','clinic','complete','medic']);
+  assert.deepEqual([finish.callsign,finish.background,finish.step,finish.recipient],['Rook','clinic','complete', runner ? 'runner' : 'medic']);
   // A completed save must remain intact when the city is reopened without the opt-in.
+  await close();
+  await page.getByRole('button',{name:/Leave/}).filter({visible:true}).first().tap();
+  await stage('bst-docked');
+  await page.waitForFunction(() => window.__citySpace.station.shipment() === null);
   await page.goto(base,{waitUntil:'domcontentloaded'});
   await ready();
   assert.equal(await page.locator('#fwCrateOpen').count(),0);
   assert.equal(await page.evaluate(()=>window.__crateWrites),0);
   assert.deepEqual(await state(),finish);
-  await page.goto(base+'&lastcrate=1',{waitUntil:'domcontentloaded'});
+  await page.goto(base+'&finalshipment=1',{waitUntil:'domcontentloaded'});
   await ready();
   await open();
-  assert.match(await page.locator('#fwCrate').innerText(), /The medic pushes the clinic door open/);
-  assert.equal(await page.locator('#fwCrate').getByRole('button',{name:/Hand it to/}).count(),0);
+  assert.match(await page.locator('#fwCrate').innerText(), receipt);
+  assert.equal(await page.locator('#fwCrate').getByRole('radio',{name:/Hand it to/}).count(),0);
   assert.deepEqual(await state(),finish);
-  console.log('Far Wake mobile: real orbit and docking, one delivery write, saved outcome after reload, normal route unchanged.');
+  console.log('Far Wake mobile: real orbit and docking, chosen hatch opens and clears on exit, one write, saved recap, normal route unchanged.');
 } finally { await browser.close(); }

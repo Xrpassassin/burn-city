@@ -23,4 +23,24 @@
 }
 #fwCrate button { cursor:pointer; }
 #fwCrate button:focus-visible,#fwCrate input:focus-visible,#fwCrate select:focus-visible,#fwCrateOpen:focus-visible { outline:2px solid #ffdc8a; outline-offset:2px; }
-#fwCrate .fwCrateChoice { margin-top:12px; padding-top:10px; border-top:1px solid #324b61; }
+/* The city entry is unchanged; the station log sits clear of Leave and the stick. */
+#fwCrateOpen[data-location="pad"] {
+  top: auto; right: auto; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom,0px) + 16px);
+  background: #101d29f5; border-color: #9ad8f4; white-space: nowrap;
+}
+#fwCrate { width: min(94vw, 500px); max-height: min(86dvh, 650px); }
+#fwCrate h2 { font-size: clamp(19px, 5vw, 25px); line-height: 1.15; }
+#fwCrate fieldset { margin: 14px 0 10px; padding: 0; border: 0; min-width: 0; }
+#fwCrate legend { color: #b9c9d1; margin-bottom: 6px; }
+#fwCrate .fwCrateChoice {
+  display: flex; align-items: flex-start; gap: 10px; min-height: 54px;
+  margin: 0 0 8px; padding: 10px; border: 1px solid #547998; border-radius: 8px;
+  background: #172a3b; cursor: pointer; box-sizing: border-box;
+}
+#fwCrate .fwCrateChoice:has(input:checked) { background: #263b4c; border-color: #ffdc8a; }
+#fwCrate .fwCrateChoice input { accent-color: #ffdc8a; margin: 3px 0; padding: 0; min-height: 0; }
+#fwCrate .fwCrateChoice strong,#fwCrate .fwCrateChoice small { display: block; }
+#fwCrate .fwCrateChoice small { color: #c8dbe7; font-size: 13px; font-weight: 500; }
+#fwCrate .fwCratePrimary { width: 100%; background: #ffdc8a; border-color: #ffdc8a; color: #121b22; }
+#fwCrate .fwCratePrimary:disabled { opacity: .65; cursor: default; }

@@ -206,7 +206,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (n === 'pointerup' && moved < 10 && performance.now() - downAt < 450) { const npc = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); if (npc && String(npc.id).startsWith('bst-')) talk(npc.id); }
   });
   addEventListener('keydown', e => {
-    if (!active || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (!active || document.getElementById('fwCrate')?.open || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
     if (e.code === 'KeyE' || e.code === 'Enter') { if (!e.repeat) act(); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!KEYS[e.code]) return; keys.add(KEYS[e.code]); e.preventDefault(); e.stopImmediatePropagation();
   }, true);
@@ -414,7 +414,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     window.__cityPaused = true;
     if (hemi) hemi.intensity = .85; if (amb) amb.intensity = .45;
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
-    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
+    const chatting = !!(document.getElementById('fwCrate')?.open || window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
     if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
     const stX = cs ? cs.x : stick[0], stY = cs ? cs.forward : stick[1];
     const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stX, iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stY;
@@ -468,6 +468,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   const api = {
     root, ready, enter, exit, act, ride, talk, layer: STATION_LAYER, error: null,
+    shipmentDeck: () => active && !riding && st.level === 0 ? { floorY: nav.floorY(0), near: Math.hypot(st.x + 7, st.z - 3.45) <= 5 } : null,
     get active() { return active; },
     state: () => ({ active, level: st.level, deck: DECKS[st.level]?.name, area: nav ? areaAt(st.level, st.x, st.z) : '', x: +st.x.toFixed(2), z: +st.z.toFixed(2), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2),
       speed: +st.speed.toFixed(2), bumps: st.bumps, dist: +st.dist.toFixed(1), prompt: wanted(), riding: !!riding, rides, camDist: +camDist.toFixed(2), bodyHidden,
@@ -476,6 +477,12 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
       doors: doors.map(d => ({ id: d.id, open: +d.frac.toFixed(2) })), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error || error }),
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
     tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,
+    shipment: test ? () => {
+      const scene = root.getObjectByName('final-shipment');
+      return scene ? { clinicOpen: scene.getObjectByName('clinic-hatch').getObjectByName('hatch').position.y > 2.9,
+        shuttleOpen: scene.getObjectByName('cold-route-airlock').getObjectByName('hatch').position.y > 2.9,
+        delivered: !scene.getObjectByName('medicine-crate').visible } : null;
+    } : undefined,
     look: test ? (yaw, pitch) => { st = { ...st, yaw, pitch }; return true; } : undefined,
     stick: test ? (x, y) => { if (cs) cs.set(x, -y); else { stickRaw = Math.hypot(x, y); setStick(x, y); } return true; } : undefined,
     input: test ? () => ({ controls: cs ? 'city' : 'classic', keys: [...keys], stick: cs ? [cs.x, cs.forward] : [...stick], run: cs ? cs.run : null, stickId, lookId, sheet: sheetOpen }) : undefined,

@@ -7,8 +7,12 @@ const FACES=Object.freeze([
  {id:'day',title:'DAILY',window:'Last 24 hours',color:'#f9ac68',count:24},
  {id:'week',title:'WEEKLY',window:'Last 7 days',color:'#c6acff',count:7}
 ]);
-const key=a=>a?.issuer+'-'+a?.currency;
-const valid=a=>typeof a?.name==='string'&&typeof a.issuer==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a.issuer)&&
+const NATIVE=Object.freeze({xrpl:'XRP',solana:'SOL',sui:'SUI',ethereum:'ETH',base:'ETH'});
+const nativeAsset=city=>Object.hasOwn(NATIVE,city)?{name:NATIVE[city],city}:null;
+const quoteOf=a=>a?.city?'USD':'XRP';
+const sourceOf=a=>a?.city?'Coinbase Exchange':'xrpl.to';
+const key=a=>a?.city?'native:'+a.city:a?.issuer+'-'+a?.currency;
+const valid=a=>a?.city?nativeAsset(a.city)?.name===a.name:typeof a?.name==='string'&&typeof a.issuer==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a.issuer)&&
  typeof a.currency==='string'&&/^(?:[!-~]{3}|[0-9A-F]{40})$/.test(a.currency)&&a.currency!=='XRP';
 const format=n=>typeof n==='number'&&Number.isFinite(n)&&n>0?(n<0.0001||n>=100000?n.toExponential(3):Number(n.toPrecision(6)).toLocaleString('en-US',{maximumSignificantDigits:6})):'—';
 const time=t=>Number.isFinite(t)?new Date(t).toISOString().slice(11,16)+' UTC':'—';
@@ -18,15 +22,17 @@ let walletScope=null,notify=()=>{},openPanel=()=>{};
 export function setWalletHologramScope(asset,active=true){walletScope=active?(valid(asset)?asset:BURN):null;notify();}
 export function openMarketHologram(){openPanel();}
 function fromCity(c){
+ const city=window.__cityScene;
+ if(city&&city!=='xrpl'&&nativeAsset(city))return nativeAsset(city);
  const n=window.__infoU?.node;
  if(n?.key&&c?.E?.nodes?.some(x=>x.key===n.key)){
   const m=/^(r[1-9A-HJ-NP-Za-km-z]{24,34})-(.+)$/.exec(n.key);
   if(m){const a={name:n.name,issuer:m[1],currency:m[2]};if(valid(a))return a;}
  }
- return BURN;
+ return nativeAsset('xrpl');
 }
-export function candleSeries(raw,face){
- if(!raw||raw.quote!=='XRP')return [];
+export function candleSeries(raw,face,expectedQuote='XRP'){
+ if(!raw||raw.quote!==expectedQuote)return [];
  const xs=raw.series?.[face.id]?.bars;
  if(!Array.isArray(xs)||xs.length!==face.count)return [];
  return xs.map(r=>Array.isArray(r)&&r.length===6&&r.every(Number.isFinite)&&r[3]>0&&r[2]>=Math.max(r[1],r[4])&&r[3]<=Math.min(r[1],r[4])&&r[5]>=0?r:null);
@@ -34,12 +40,12 @@ export function candleSeries(raw,face){
 function draw(canvas,face,asset,data,status,quote){
  const g=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
  if(!g)return;
- const bar=candleSeries(data,face), valid=bar.filter(Boolean);
+ const bar=candleSeries(data,face,quoteOf(asset)), valid=bar.filter(Boolean);
  g.clearRect(0,0,w,h);
  g.fillStyle='#071327';g.fillRect(5,5,w-10,h-10);
  g.strokeStyle=face.color;g.lineWidth=4;g.strokeRect(6,6,w-12,h-12);
  g.textBaseline='middle';g.font='700 25px system-ui';g.fillStyle=face.color;g.fillText(face.title+' · '+face.window,20,31,w-40);
- g.fillStyle='#edf7ff';g.font='700 34px system-ui';g.fillText(safeTitle(asset.name)+' / XRP',20,68,w-40);
+ g.fillStyle='#edf7ff';g.font='700 34px system-ui';g.fillText(safeTitle(asset.name)+' / '+quoteOf(asset),20,68,w-40);
  if(quote){
   g.textAlign='right';g.font='600 16px system-ui';g.fillStyle='#b0e9de';
   g.fillText('City quote '+format(quote.value)+' XRP',w-20,69,Math.floor(w*.44));g.textAlign='left';
@@ -66,7 +72,7 @@ function draw(canvas,face,asset,data,status,quote){
  }
  g.fillStyle='#bed1e8';g.font='14px system-ui';
  const stamp=data?.last_trade_bucket?time(data.last_trade_bucket):'no trade recorded';
- const footer=valid.length?(status?status+' · ':'')+'Last trade bar '+stamp+' · Data by xrpl.to':'Data by xrpl.to';
+ const footer=valid.length?(status?status+' · ':'')+'Last trade bar '+stamp+' · Data by '+sourceOf(asset):'Data by '+sourceOf(asset);
  g.fillText(footer,20,h-17,w-40);
 }
 const el=(tag,txt)=>{
@@ -82,14 +88,16 @@ export function installMarketHologram({menu,opener,closeMenu,read=defaultRead,no
  const canvases=FACES.map(()=>Object.assign(el('canvas'),{width:640,height:360}));
  const mini=el('canvas');mini.width=640;mini.height=360;mini.setAttribute('aria-label','Selected price chart');
  const baseStyle={color:'#e7f6ff',background:'#101f36',border:'1px solid #6896bd',borderRadius:'8px',minHeight:'36px',padding:'5px 9px',font:'inherit'};
- const metrics=el('p');
+ const metrics=el('p'), credit=el('a');
+ credit.target='_blank';credit.rel='noopener noreferrer';credit.style.color='#9ae5ff';
  const choose=[];
  function repaint(){
   FACES.forEach((f,i)=>{draw(canvases[i],f,scope,data,status,quote);if(panels[i])panels[i].texture.needsUpdate=true;});
   if(modal){
    draw(mini,FACES[selected],scope,data,status,quote);
-   metrics.textContent=safeTitle(scope.name)+' / XRP · Last indexed close '+format(data?.last_close)+
+   metrics.textContent=safeTitle(scope.name)+' / '+quoteOf(scope)+' · Last indexed close '+format(data?.last_close)+
     (data?.fetched_at?' · Fetched '+time(data.fetched_at):'')+(data?.stale?' · Cached snapshot':'')+(quote?' · City quote '+format(quote.value)+' XRP':'')+(status?' · '+status:'');
+   credit.textContent='Data by '+sourceOf(scope);credit.href=scope.city?'https://exchange.coinbase.com':'https://xrpl.to';
    choose.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)));
   }
  }
@@ -120,7 +128,7 @@ export function installMarketHologram({menu,opener,closeMenu,read=defaultRead,no
   next=last+600000;
   void Promise.resolve().then(()=>read(a,signal)).then(result=>{
    if(disposed||serial!==epoch||current!==key(scope)||signal.aborted)return;
-   if(!result||result.issuer!==a.issuer||result.currency!==a.currency||result.quote!=='XRP')throw Error('price_unavailable');
+   if(!result||result.quote!==quoteOf(a)||(a.city?(result.city!==a.city||result.name!==a.name):(result.issuer!==a.issuer||result.currency!==a.currency)))throw Error('price_unavailable');
    data=result;
    status=result.latest_bucket==null?'No price history':result.stale||now()-result.fetched_at>600000||now()-result.latest_bucket>900000?'Cached price history':'';
    repaint();
@@ -147,7 +155,7 @@ export function installMarketHologram({menu,opener,closeMenu,read=defaultRead,no
   if(t>=probeAt){
    probeAt=t+5000;
    const raw=c?.E?.ts, stamp=typeof raw==='string'?Date.parse(raw.replace(' ','T')+(raw.includes('Z')||/[+-]\d\d:\d\d$/.test(raw)?'':'Z')):NaN;
-   const n=c?.E?.live&&stamp<=t+60000&&t-stamp<180000?c.E.nodes?.find(n=>n.key===shownKey):null;
+   const n=!scope.city&&c?.E?.live&&stamp<=t+60000&&t-stamp<180000?c.E.nodes?.find(n=>n.key===shownKey):null;
    const value=typeof n?.price_xrp==='number'&&Number.isFinite(n.price_xrp)&&n.price_xrp>0?n.price_xrp:null;
    if(value!==(quote?.value??null)){quote=value?{value,stamp}:null;repaint();}
   }
@@ -194,7 +202,6 @@ export function installMarketHologram({menu,opener,closeMenu,read=defaultRead,no
   const close=button('Close',closePanel);
   controls.append(toggle,close);
   Object.assign(mini.style,{width:'100%',height:'auto',display:'block'});
-  const credit=el('a','Data by xrpl.to');credit.href='https://xrpl.to';credit.target='_blank';credit.rel='noopener noreferrer';credit.style.color='#9ae5ff';
   metrics.setAttribute('aria-live','polite');
   modal.append(heading,controls,mini,metrics,credit);document.body.append(modal);
   modal.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')closePanel();});
@@ -217,7 +224,7 @@ export function installMarketHologram({menu,opener,closeMenu,read=defaultRead,no
 }
 async function defaultRead(asset,signal){
  const host=trustedServer(/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)?location.origin:DEFAULT_SERVER,DEFAULT_SERVER,location);
- const query=new URLSearchParams({issuer:asset.issuer,currency:asset.currency});
+ const query=new URLSearchParams(asset.city?{city:asset.city}:{issuer:asset.issuer,currency:asset.currency});
  const r=await fetch(host+'/api/market-hologram?'+query,{credentials:'omit',cache:'no-store',redirect:'error',signal});
  if(!r.ok)throw Error('chart_unavailable');
  return r.json();

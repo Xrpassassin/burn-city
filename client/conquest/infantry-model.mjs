@@ -3,13 +3,16 @@ import * as THREE from 'three';
 const ASSETS = new URL('../assets/citizens/', import.meta.url);
 
 const PRIMARY = 'army-officer';
+// Dec 10, 2026: two shared soldier models for every faction (faction told apart by tint), so phones load two bodies, not
+// three or four (Derrik's iPhone had trouble loading the cast). Vorr/Lattice get their own foe sets in a later PR.
 const ALT = Object.freeze({
-  league: 'patrol-officer', corsairs: 'trekker', covenant: 'athletic-black',
-  vorr: 'trekker', lattice: 'athletic-black',
+  league: 'patrol-officer', corsairs: 'patrol-officer', covenant: 'patrol-officer',
+  vorr: 'patrol-officer', lattice: 'patrol-officer',
 });
 
-export const conquestInfantryRoster = (me, foe) =>
-  [...new Set([PRIMARY, ALT[me], ALT[foe]].filter(Boolean))];
+// low tier (phones) loads ONE far crowd model (the smallest); the near pool (troops-near.mjs) still shows both bodies close up
+export const conquestInfantryRoster = (me, foe, { low = false } = {}) =>
+  low ? [ALT[foe] || PRIMARY] : [...new Set([PRIMARY, ALT[me], ALT[foe]].filter(Boolean))];
 
 // Existing stable bot IDs are serialized to co-op guests. Don't use random choice
 // or current class (classes may change on respawn).

@@ -194,6 +194,8 @@
   "client/assets/citizens/trekker.far.json": "ce2a120e12dae4e76b773371e001f04965af85a654afb5cd368316a109c27fd8",
   "client/assets/citizens/trekker.gltf": "b058c14281a43698ce7894aa3884b1dba8b1092e16557b709191480aee57b829",
   "client/assets/citizens/trekker.walk.bin": "12bae8377891b6bce527605fde276f0384ad675851f53898df1dec865db0fe1d",
+  "client/assets/conquest/troops/army-officer.glb": "ecc6e1ab1a6ba3efbd7d22a6433552bff32c533c8a76477af5294de4d247d3c0",
+  "client/assets/conquest/troops/patrol-officer.glb": "ffc125dada1bbccffbc07766076d0e2f52980972054d979f8e7b301b116da693",
   "client/assets/estates-interiors/armchair.bin": "24329001e481717dc7adf09eea025c1d9cae18930b256321f5d70848c482fa55",
   "client/assets/estates-interiors/armchair.gltf": "8cd0917f60eb8747bd9d65cab14fa0e9b7f520c8e916102692e76456af52af22",
   "client/assets/estates-interiors/bed.bin": "ab05cc2233e634d8d8bc5550d5c97fc4ad83ca6e086c27c8ccf82e7979e1ffd1",

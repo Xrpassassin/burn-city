@@ -22,13 +22,13 @@ try {
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await page.waitForFunction(() => {
         const m = window.__conquest?.models();
-        return m?.playerVisible && m.cast['army-officer'] > 0 && m.cast['patrol-officer'] > 0 && m.cast.trekker > 0;
+        return m?.playerVisible && Object.values(m.cast).some(n => n > 0);   // shared crowd model(s) drawn (near-pool soldiers are full models)
       }, {}, { timeout: 45000 });
       const models = await page.evaluate(() => window.__conquest.models());
       assert.equal(models.player, touch ? 'ashenborn' : 'human');
       assert.equal(models.fallback, 0);
       assert.ok(models.infantry < 12);
-      assert.deepEqual(Object.keys(models.cast).sort(), ['army-officer', 'patrol-officer', 'trekker']);
+      assert.ok(Object.keys(models.cast).length >= 1 && Object.keys(models.cast).every(k => ['army-officer', 'patrol-officer'].includes(k)), 'two shared soldier models at most (one far model on low tier)');
       const hud = await page.evaluate(() => {
         const copy = id => {
           const b = document.getElementById(id).getBoundingClientRect();

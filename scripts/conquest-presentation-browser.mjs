@@ -41,7 +41,7 @@ try {
         cross.classList.add('on');
         const targetDot = getComputedStyle(cross).backgroundColor;
         cross.classList.toggle('on', had);
-        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu'].map(copy) };
+        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu', 'cqMelee', 'cqNade'].map(copy) };
       });
       assert.deepEqual([hud.ret.w, hud.ret.h], [4, 4]);
       assert.notEqual(hud.targetDot, hud.dot, 'aim feedback changes color, not size');
@@ -53,6 +53,7 @@ try {
         assert.ok(ctrl.w >= 44 && ctrl.h >= 44, 'touch targets stay usable');
         assert.ok(ctrl.x >= 0 && ctrl.y >= 0 && ctrl.right <= width && ctrl.bottom <= height);
         assert.ok(!hit(ctrl, hud.ret) && !hit(ctrl, hud.vitals) && !hit(ctrl, hud.scores));
+        for (const other of hud.controls) if (other !== ctrl && other.w > 0) assert.ok(!hit(ctrl, other), `controls overlap ${JSON.stringify([ctrl, other])}`);
       }
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, height, touch, models, hud }));

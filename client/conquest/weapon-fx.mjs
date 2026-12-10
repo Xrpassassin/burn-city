@@ -115,6 +115,10 @@ export function createWeaponFx(scene, { lowTier = false } = {}) {
       if (nb) { boltIM.instanceMatrix.needsUpdate = true; boltIM.instanceColor.needsUpdate = true; }
       if (nf) { flashIM.instanceMatrix.needsUpdate = true; flashIM.instanceColor.needsUpdate = true; }
     },
+    // grenade blast (Halo combat): fireball, white core, dust ring and lingering smoke from the same flash pool (0 extra draws)
+    explode(p, r = 6) { const k = r / 6; flash(p, 4.2 * k, .5, 0xff7a24, 2.2); flash(p, 2.2 * k, .22, 0xffffff, 1); flash(p, 5.5 * k, 1.1, 0x3a2e26, 1.6); from2.copy(p); from2.y += .6; flash(from2, 3 * k, .7, 0xffb04a, 1.4); },
+    // one-frame glow (a live grenade's blinking light)
+    blip(p, size, col) { flash(p, size, .045, col); },
     stats: () => ({ fired, bolts: bolts.filter(b => b.on).length, flashes: flashes.filter(f => f.on).length }),
     meshes: [boltIM, flashIM],
   };

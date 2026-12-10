@@ -12,6 +12,7 @@ import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
+import { flightAudio } from '../space/flight-audio.mjs';
 
 export const SPACE_LAYER = 5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -156,7 +157,7 @@ function css() {
 
 const WHITE = new THREE.Color(0xffffff);
 export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
-  const c = city, S = c.S, C = c.C, low = c.TIER === 'low';
+  const c = city, S = c.S, C = c.C, low = c.TIER === 'low', audio = flightAudio(city);
   css();
   const root = new THREE.Group(); root.name = 'space_roam'; root.position.copy(ORIGIN); S.add(root);
   const add = (o, parent = root) => { parent.add(o); return o; };
@@ -402,7 +403,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     if (!pauseHook) { pauseHook = true; (window.__preRender = window.__preRender || []).push(() => { if (active) window.__cityPaused = true; }); }
   }
   function exit() {
-    if (!active) return; active = false;
+    if (!active) return; active = false; audio.stop();
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix();
     if (c.bokeh) c.bokeh.enabled = saved.bokeh;
     document.body.classList.remove('bc-space'); hud.hidden = true; setPrompt(null);
@@ -413,8 +414,9 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const tmp = V(), cam = V(), fwd = V(), proj = V();
   let hemi = null, amb = null, hudT = 0;
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
-  function frame(dt, { shipWorld, speed, selected, t }) {
+  function frame(dt, { shipWorld, speed, selected, t, power = null }) {
     if (!active) return;
+    audio.propulsion(power);
     cam.copy(C.position); sky.position.copy(cam);
     // the City's lights keep running their day cycle: give the ship/ISS a steady sunlit look up here (no recompiles: intensity only)
     if (hemi) hemi.intensity = 1.25; if (amb) amb.intensity = .55;

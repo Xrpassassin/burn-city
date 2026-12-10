@@ -180,7 +180,7 @@ function css() {
 function init() {
   const c = window.__city, BC = window.__BC, S = c.S, C = c.C;
   const hud = css(), $ = id => document.getElementById(id);
-  const radio = createFlightRadio({ caption: $('bcSpRadio'), soundOn: c.soundOn });
+  const radio = Q.get('flightradio') === '0' ? { speak() {}, clear() {}, mute() {} } : createFlightRadio({ caption: $('bcSpRadio'), soundOn: c.soundOn });   // ?flightradio=0 kill switch
   $('audio')?.addEventListener('click', () => { if (!c.soundOn()) radio.mute(); });
   addEventListener('pagehide', radio.clear);
   // Register before flight steering so the arrows navigate the chooser only while it is open.

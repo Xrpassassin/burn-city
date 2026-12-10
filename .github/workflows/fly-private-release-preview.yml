@@ -1,0 +1,44 @@
+name: Fly image release rehearsal
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fly-private-release-preview.yml'
+      - 'Dockerfile'
+      - 'fly.image-release-preview.toml'
+      - 'server/deploy-version.js'
+      - 'scripts/check-image-release.cjs'
+      - 'scripts/deploy-image-release-preview.sh'
+      - 'test/fly-image-release.test.cjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test legacy and image boot paths
+        run: node --test test/fly-image-release.test.cjs
+      - name: Boot the built image without GitHub or Fly credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --build-arg BURN_BUILD_SHA="$GITHUB_SHA" -t burn-image-rehearsal .
+          data="$(mktemp -d)"
+          printf '%s\n' '#!/bin/sh' 'exit 87' > "$data/boot.sh"
+          trap 'docker rm -f burn-image-rehearsal >/dev/null 2>&1 || true; rm -rf "$data"' EXIT
+          docker run -d --name burn-image-rehearsal --network none \
+            --mount "type=bind,src=$data,dst=/data" \
+            -e BURN_IMAGE_RELEASE=1 -e DATA_DIR=/data -e DRY_RUN=true \
+            -e BURN_JOB_IN_SERVER=false -e XRPL_NETWORK=testnet -e NPC_SHARED_MEMORY=0 -e NPC_CHAT=0 \
+            burn-image-rehearsal
+          docker cp scripts/check-image-release.cjs burn-image-rehearsal:/tmp/check-image-release.cjs
+          for _ in $(seq 1 20); do
+            if docker exec burn-image-rehearsal node /tmp/check-image-release.cjs http://127.0.0.1:8080 "$GITHUB_SHA"; then exit 0; fi
+            sleep 2
+          done
+          docker logs burn-image-rehearsal
+          exit 1

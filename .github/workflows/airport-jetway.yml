@@ -1,0 +1,32 @@
+name: Airport jetway model and fallback
+on:
+  pull_request:
+    paths:
+      - 'client/js/airport.js'
+      - 'client/assets/airport/**'
+      - 'scripts/airport-jetway-browser.mjs'
+      - '.github/workflows/airport-jetway.yml'
+permissions:
+  contents: read
+jobs:
+  jetway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      matrix:
+        view: [desktop, mobile]
+    env:
+      JETWAY_VIEW: ${{ matrix.view }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8098 --bind 127.0.0.1 --directory client >/tmp/jetway-http.log 2>&1 &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8098/ >/dev/null && break; sleep 1; done
+          node scripts/airport-jetway-browser.mjs http://127.0.0.1:8098

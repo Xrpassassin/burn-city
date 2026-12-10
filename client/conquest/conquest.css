@@ -101,3 +101,37 @@ body.touch #cqHud .cqGear{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56p
 body.touch #cqSwap{right:calc(var(--hud-right) + 56px)}
 body.touch #cqThrow{left:var(--hud-left);right:auto}
 #cqHud .cqGear:disabled{opacity:.45}
+
+/* PUBG-style crosshair: four ticks whose gap (--g, px) is the live spread (bloom when moving/firing, tight when still,
+   crouched or aimed); hidden under ACOG/scope overlays. Hit marker X: white body hit, yellow headshot, red kill. */
+#cqTicks{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;--g:12px}
+#cqTicks[hidden],#cqScope[hidden]{display:none}
+#cqTicks i{position:absolute;background:#ffffffd9;box-shadow:0 0 0 1px #120d0b80;transition:transform .05s linear}
+#cqTicks i:nth-child(1),#cqTicks i:nth-child(2){width:2px;height:8px;left:-1px}
+#cqTicks i:nth-child(3),#cqTicks i:nth-child(4){width:8px;height:2px;top:-1px}
+#cqTicks i:nth-child(1){top:0;transform:translateY(calc(-1 * var(--g) - 8px))}
+#cqTicks i:nth-child(2){top:0;transform:translateY(var(--g))}
+#cqTicks i:nth-child(3){left:0;transform:translateX(calc(-1 * var(--g) - 8px))}
+#cqTicks i:nth-child(4){left:0;transform:translateX(var(--g))}
+#cqCross.hide{opacity:0}
+#cqHitMark{position:absolute;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none;opacity:0}
+#cqHitMark::before,#cqHitMark::after{content:'';position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#cqHitMark::before{left:10px;top:0;width:2px;height:22px;clip-path:polygon(0 0,100% 0,100% 30%,0 30%,0 70%,100% 70%,100% 100%,0 100%)}
+#cqHitMark::after{top:10px;left:0;height:2px;width:22px;clip-path:polygon(0 0,30% 0,30% 100%,0 100%,0 0,70% 0,100% 0,100% 100%,70% 100%)}
+#cqHitMark.on{opacity:1}
+#cqHitMark.head::before,#cqHitMark.head::after{background:#ffd23a}
+#cqHitMark.kill{width:28px;height:28px}
+#cqHitMark.kill::before,#cqHitMark.kill::after{background:#ff3a2a}
+#cqHitMark.kill::before{left:13px;height:28px}#cqHitMark.kill::after{top:13px;width:28px}
+/* optics: red dot (a dot on a faint glass ring), ACOG (vignetted glass + illuminated chevron), sniper scope (black overlay,
+   fine crosshair with mil ticks) */
+#cqScope{position:absolute;inset:0;pointer-events:none}
+#cqScope.dot .r{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 6px 2px #ff2a2a99,0 0 0 26px #ffffff08,0 0 0 27px #0000002e}
+#cqScope.acog{background:radial-gradient(circle at 50% 50%,transparent 0 31vmin,#0b0d10e6 33vmin,#050607 40vmin)}
+#cqScope.acog .r{position:absolute;left:50%;top:50%;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:13px solid #ff5a2a;margin:0 0 0 -9px;filter:drop-shadow(0 0 3px #ff5a2acc)}
+#cqScope.acog .r::after{content:'';position:absolute;left:-1px;top:13px;width:2px;height:18vmin;background:#111c}
+#cqScope.scope{background:radial-gradient(circle at 50% 50%,transparent 0 36vmin,#000 36.6vmin)}
+#cqScope.scope .r{position:absolute;inset:0;background:linear-gradient(#000c,#000c) 50% 50%/1.5px 72vmin no-repeat,linear-gradient(#000c,#000c) 50% 50%/72vmin 1.5px no-repeat,
+  repeating-linear-gradient(90deg,transparent 0 calc(4vmin - 1px),#000a calc(4vmin - 1px) 4vmin) 50% 50%/32vmin 8px no-repeat}
+#cqBreath{position:absolute;right:calc(var(--hud-right) + var(--fire-size) + 10px);bottom:var(--hud-bottom);width:52px;height:52px;font-size:22px!important;border-radius:50%!important}
+#cqBreath[hidden]{display:none}

@@ -20,17 +20,21 @@
   <div id="cqCap" hidden></div>
   <div id="cqFeed" aria-live="polite"></div>
   <div id="cqCross" aria-hidden="true"></div>
+  <div id="cqTicks" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></div>
+  <div id="cqScope" aria-hidden="true" hidden><i class="r"></i></div>
+  <div id="cqHitMark" aria-hidden="true"></div>
   <div id="cqHit" aria-hidden="true"></div>
   <div id="cqVit" role="group" aria-label="Player status"><div class="bar" aria-label="Health"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span></div>
   <div id="cqStick" aria-hidden="true"><i></i></div>
   <button type="button" id="cqFire" aria-label="Fire (click / hold)">FIRE</button>
-  <button type="button" id="cqZoom" aria-label="Toggle aim zoom (Z)" aria-pressed="false">ZOOM</button>
+  <button type="button" id="cqZoom" aria-label="Aim down sights (Z)" aria-pressed="false">ADS</button>
+  <button type="button" id="cqBreath" aria-label="Hold breath (Shift)" hidden>◎</button>
   <button type="button" id="cqReload" aria-label="Reload (R)">⟳</button>
   <button type="button" id="cqAb" aria-label="Class ability (Q)">★</button>
   <button type="button" id="cqSwap" class="cqGear" aria-label="Switch weapon (X)" aria-pressed="false" hidden>2</button>
   <button type="button" id="cqThrow" class="cqGear" aria-label="Throw equipment (G)" hidden>◈ 2</button>
   <button type="button" id="cqMenu" aria-label="Leave battle">✕</button>
-  <p id="cqKeys">WASD move · drag or right-drag to look · click / Space fire · R reload · Q ability · Z zoom</p>
+  <p id="cqKeys">WASD move · drag or right-drag to look · click / Space fire · R reload · Q ability · Z aim down sights · Shift hold breath · C crouch</p>
 </div>
 <section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
   <div class="card">
@@ -42,6 +46,7 @@
     <h2>Spawn at</h2>
     <div id="cqSpawns" class="row"></div>
     <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire while zoomed <small>Fires only when a visible enemy is under the reticle.</small></label>
+    <label class="cqAimPref cqGyroPref"><input type="checkbox" id="cqGyro"> Gyro aim while aiming <small>Tilt the phone to fine-tune your aim down sights.</small></label>
     <button type="button" id="cqDeploy" class="go">Deploy</button>
     <p id="cqCoop" class="note"></p>
     <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0">Return to BURN City</a>

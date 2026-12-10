@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as K from './conquest-core.mjs';
+import * as G from './gunplay-core.mjs';
 import { createCommander } from './commander.mjs';
 import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
@@ -19,6 +20,7 @@ import { loadConquestInfantry, conquestInfantryRoster, conquestInfantrySkin } fr
 import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
+import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -60,7 +62,7 @@ S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6));
 const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun);
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
-const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1 });
+const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0' });   // ?groundaim=0 = classic AI hit roll
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
 // terrain (1 draw): vertex-coloured height field
@@ -124,6 +126,25 @@ const TR = 48, trPos = new Float32Array(TR * 6), trCol = new Float32Array(TR * 6
 const trGeo = new THREE.BufferGeometry(); trGeo.setAttribute('position', new THREE.BufferAttribute(trPos, 3)); trGeo.setAttribute('color', new THREE.BufferAttribute(trCol, 3));
 const tracers = new THREE.LineSegments(trGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .9, depthWrite: false, toneMapped: false })); tracers.frustumCulled = false; tracers.name = 'cq_tracers'; S.add(tracers);
 let trI = 0;
+// weapon FX (bolts, flashes, impacts; 2 draws, pooled) + per-unit last shot time for the recoil/fire animation
+const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
+let shotSeen = 0, kickP = 0, kickY = 0;
+const MZ = new THREE.Matrix4(), MZ_Q = new THREE.Quaternion(), MZ_E = new THREE.Euler(), MZ_BARREL = new THREE.Matrix4().makeTranslation(0, .03, -.62), MZ_1 = new THREE.Vector3(1, 1, 1);
+function muzzleOf(u, out) {   // the end of the gun as drawUnits draws it (GRIP + barrel), in world space
+  MZ_E.set(0, -u.yaw, 0); MZ_Q.setFromEuler(MZ_E); MZ.compose(out.set(u.x, gy(u.x, u.z), u.z), MZ_Q, MZ_1).multiply(GRIP).multiply(MZ_BARREL);
+  return out.setFromMatrixPosition(MZ);
+}
+const fxType = (u, kind) => kind === 'rocket' ? 'rocket' : fxOf(GUN_FOR(u));
+function fireFx(u, type, to, hit) {
+  FXW.fire(type, u.side, muzzleOf(u, BV), to, hit); fireT.set(u.id, performance.now() / 1000);
+  if (u === P) { const f = FXW.profile(type); kickP += f.cam; kickY += (Math.random() - .5) * f.cam * (f.shake ? 1.6 : .6); }
+}
+// every shot the core resolved (AI and the player) since the last frame -> bolt + muzzle flash + recoil
+const SHOT_TO = new THREE.Vector3();
+function consumeShots() {
+  for (const s of st.shots || []) { if (s.n <= shotSeen) continue; shotSeen = s.n; const u = s.id === P.id ? P : st.units.find(v => v.id === s.id); if (!u || !u.alive) continue; fireFx(u, fxType(u, s.kind), SHOT_TO.fromArray(s.to), s.hit);
+    if (s.kind === 'rocket') for (const b of st.booms || []) if (!b.drawn && Math.abs(b.x - s.to[0]) < .01 && Math.abs(b.z - s.to[2]) < .01) b.drawn = true; }   // the rocket's own blast FX replaces the boom lines
+}
 const BV = new THREE.Vector3(), BW = new THREE.Vector3();
 function boom(x, z) { const y = gy(x, z) + .3; for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; BV.set(x, y, z); BW.set(x + Math.cos(a) * 2.6, y + 1.2 + (i % 2) * 1.4, z + Math.sin(a) * 2.6); tracer(BV, BW, '#ff8a3a'); } }
 function tracer(a, b, css) { const i = trI++ % TR; trPos.set([a.x, a.y, a.z, b.x, b.y, b.z], i * 6); tmpC.set(css); trCol.set([tmpC.r, tmpC.g, tmpC.b, tmpC.r * .4, tmpC.g * .4, tmpC.b * .4], i * 6); trLife[i] = .09; }
@@ -241,10 +262,26 @@ const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire'
 let zoom = false, cameraYaw = null, cameraPitch = null;
 autoFirePref.checked = prefs.autoFire;
 autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs(prefs); };
+// ADS (aim down sights): the class's optic sets the zoom (iron/red dot/ACOG/sniper scope), raising takes the optic's time
+let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
+const AIM = G.newAim();
 function setZoom(next) {
-  zoom = !!next;
+  zoom = !!next; if (!zoom) { adsT = 0; AIM.breathOn = breathHold = false; }
   zoomBtn.setAttribute('aria-pressed', String(zoom));
 }
+const gunNow = () => G.gunOf(P.cls, !!P.gear?.active), sightNow = () => G.sightOf(gunNow());
+const breathBtn = $('cqBreath');
+breathBtn.addEventListener('pointerdown', e => { e.preventDefault(); breathHold = true; breathBtn.setPointerCapture?.(e.pointerId); });
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) breathBtn.addEventListener(n, () => { breathHold = false; });
+// optional gyro aim while aiming down sights (phones; iOS asks for motion permission on the first tick of the box)
+const gyroPref = $('cqGyro'); let gyroOn = false;
+gyroPref.checked = false;
+gyroPref.onchange = async () => { gyroOn = false; if (!gyroPref.checked) return; try { const r = await globalThis.DeviceMotionEvent?.requestPermission?.(); if (r && r !== 'granted') { gyroPref.checked = false; return; } } catch {} gyroOn = true; };
+addEventListener('devicemotion', e => {
+  const r = e.rotationRate; if (!gyroOn || !zoom || !alive || !r) return; const ang = (screen.orientation?.angle ?? 0) % 360, dt = Math.min(.05, (e.interval || 16) / (e.interval > 1 ? 1000 : 1)), k = Math.PI / 180 * dt * .9;
+  const yawR = ang === 90 ? r.beta : ang === 270 ? -r.beta : r.gamma, pitchR = ang === 90 ? -r.gamma : ang === 270 ? r.gamma : r.beta;
+  camYaw -= (yawR || 0) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch + (pitchR || 0) * k));
+});
 zoomBtn.onclick = () => { if (alive && P.alive && !document.hidden) setZoom(!zoom); };
 const swapBtn = $('cqSwap'), throwBtn = $('cqThrow');
 swapBtn.hidden = throwBtn.hidden = !gearLab;
@@ -272,18 +309,21 @@ canvas.addEventListener('pointerdown', e => {
   if (touch || e.button === 2 || e.button === 0) { if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); } }
 });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? .66 : 1); camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
+addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1); /* ADS slows look with the zoom; light touch aim friction on a target */ camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
 function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (e.pointerType === 'mouse') fireHold.delete('mouse'); if (!fireHold.size) fireBtn.classList.remove('on'); }
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
 function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') K.reload(P); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
-const AIM_CONE = Math.cos((touch ? 9 : 5) * Math.PI / 180), muzzle = new THREE.Vector3(), aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3();
+const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
+let aimingAt = false;
+const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
+let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
 function traceAutoTarget(v) {
   if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
   // A conservative second trace blocks the full rendered cover radius for assisted shots.
@@ -311,25 +351,42 @@ function playerStep(dt) {
   P.moving = l > .08;
   if (P.moving) { const n = Math.max(1, Math.hypot(fx, fz)), f = -fz / n, r = fx / n, step = sp * dt * l; [P.x, P.z] = K.pushOut(map, P.x + (Math.sin(camYaw) * f + Math.cos(camYaw) * r) * step, P.z + (-Math.cos(camYaw) * f + Math.sin(camYaw) * r) * step); }
   P.yaw = camYaw;
-  // target under the crosshair (aim assist cone), else fire into the distance
-  const weapon = K.weaponOf(P);
-  const fwd = { x: Math.sin(camYaw), z: -Math.cos(camYaw) }; let best = null, bd = 0, auto = null, error = Infinity;
+  // PUBG-style gunplay (gunplay-core.mjs): bloom/recoil/sway tick, then shots leave the camera through the crosshair inside
+  // the current spread circle and hit whatever capsule or cover the ray meets first (headshots, damage falloff)
+  const weapon = K.weaponOf(P), gp = gunNow(), sight = G.sightOf(gp);
+  if (zoom) adsT = Math.min(sight.raise, adsT + dt);
+  G.tickAim(gp, AIM, dt); AIM.breathOn = zoom && (breathHold || k.has('ShiftLeft') || k.has('ShiftRight'));
+  const adsUp = zoom && adsT >= sight.raise * .7;
+  curSpread = G.spreadNow(gp, AIM, { moving: P.moving, crouch, ads: adsUp }) * (P.focus ? .3 : 1);
+  const foes = st.units.filter(v => v.side === 'e' && v.alive);
+  // light aim assist: touch screens slow the look over an enemy (friction) and get a slightly wider hitbox (magnetism)
+  if (touch && frames % 3 === 0) frictionOn = !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { assist: .9 }).u;
+  else if (!touch) frictionOn = false;
+  let auto = null, error = Infinity;
   const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
-  if (aimedAuto) C.updateMatrixWorld();
-  for (const v of st.units) { if (v.side === 'p' || !v.alive) continue; const dx = v.x - P.x, dz = v.z - P.z, d = Math.hypot(dx, dz); if (d > weapon.range || d < .5) continue; const c = (dx * fwd.x + dz * fwd.z) / d; if (c <= AIM_CONE || !K.los(map, P, v)) continue;
-    if (c > bd) { bd = c; best = v; }
-    if (aimedAuto && traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } }
-  $('cqCross').classList.toggle('on', aimedAuto ? !!auto : !!best);
-  const manual = fireHold.size > 0 || k.has('Space');
-  if (!manual) best = auto;
-  const firing = manual || !!auto;
+  if (aimedAuto) { C.updateMatrixWorld(); for (const v of foes) { const d = Math.hypot(v.x - P.x, v.z - P.z); if (d > weapon.range || d < .5 || !K.los(map, P, v)) continue; if (traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } } }
+  if (frames % 4 === 0) aimingAt = aimedAuto ? !!auto : !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u;
+  $('cqCross').classList.toggle('on', aimingAt);
+  const firing = fireHold.size > 0 || k.has('Space') || !!auto;
   if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
-    muzzle.set(P.x + Math.cos(camYaw) * .25, gy(P.x, P.z) + 1.35, P.z + Math.sin(camYaw) * .25);
-    const rocket = P.rocket;
-    if (best) { const before = best.hp, d = net.guest ? net.hitRemote(best, P) : K.shoot(st, P, best, .15); if (rocket && net.guest) boom(best.x, best.z); aimEnd.set(best.x + (d > 0 ? 0 : (Math.random() - .5) * 1.4), gy(best.x, best.z) + 1.3, best.z); if (d > 0 && before > 0 && !best.alive) feed(`✖ ${best.name}`); }
-    else { P.cd = weapon.rate; P.mag--; if (P.mag <= 0) P.reload = weapon.reload; const far = rocket ? 34 : 70; aimEnd.set(P.x + fwd.x * far, gy(P.x, P.z) + 1.3 + Math.sin(camPitch) * 30, P.z + fwd.z * far);
-      if (rocket) { P.rocket = false; const bx = P.x + fwd.x * far, bz = P.z + fwd.z * far; if (net.guest) { net.rocketRemote(bx, bz); boom(bx, bz); } else K.splash(st, P, bx, bz); } }
-    tracer(muzzle, aimEnd, rocket ? '#ff7a3a' : '#ffe08a');
+    const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
+    P.cd = weapon.rate; P.mag--; if (P.mag <= 0) P.reload = weapon.reload;
+    let marked = 0;
+    for (let i = 0; i < pellets; i++) {
+      const [ox, oy] = G.sampleCone(curSpread, Math.random);
+      shotD.copy(aimD).addScaledVector(aimR, ox).addScaledVector(aimU, oy).normalize();
+      const res = G.rayHit(aimO, shotD, rocket ? [] : foes, gy, rocket ? 60 : weapon.range * 1.15, { assist: touch ? .12 : .04, solid: solidAt });
+      aimEnd.set(res.point.x, res.point.y, res.point.z);
+      if (rocket) { P.rocket = false; if (net.guest) { net.rocketRemote(aimEnd.x, aimEnd.z); boom(aimEnd.x, aimEnd.z); } else K.splash(st, P, aimEnd.x, aimEnd.z); }
+      else if (res.u) { const v = res.u, d = Math.hypot(v.x - P.x, v.z - P.z), before = v.hp;
+        const dmg = K.playerDamage(st, P, v, d, res.head, gp, focus) / pellets * (pellets > 1 ? 1.8 : 1);
+        if (net.guest) net.queueHit(v.id, dmg); else K.hurt(st, v, dmg, P);
+        marked = Math.max(marked, before > 0 && !v.alive ? 3 : res.head ? 2 : 1); if (before > 0 && !v.alive) feed(`✖ ${v.name}${res.head ? ' · headshot' : ''}`); }
+      if (i < 2 || pellets === 1) fireFx(P, type, aimEnd, !!res.u);
+    }
+    P.focus = false;
+    if (marked) hitMark(marked);
+    G.onFire(gp, AIM, { ads: adsUp, crouch });
   }
   if (P.mag <= 0 && P.reload <= 0) K.reload(P);
 }
@@ -341,11 +398,21 @@ let lastHp = P.hp;
 const M4 = new THREE.Matrix4(), Qt = new THREE.Quaternion(), Eu = new THREE.Euler(), V1 = new THREE.Vector3(), One = new THREE.Vector3(1, 1, 1), GRIP = new THREE.Matrix4().makeTranslation(.2, 1.32, -.42);
 const sideCol = { p: new THREE.Color(POWER[me].css), e: new THREE.Color(POWER[foe].css) };
 const axesY = new THREE.Vector3(0, 1, 0);
+const RECOIL = new THREE.Matrix4(), RQ = new THREE.Quaternion(), RE = new THREE.Euler(), RV = new THREE.Vector3();
+// fire animation: the gun kicks back and its muzzle lifts on each shot, recovering over the weapon's own time (heavy repeater
+// = small fast chatter, sniper/shotgun/rocket = big slow kick, pistol = flick up); soldiers out of a fight carry it at low ready
+function gunPose(u, t) {
+  const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
+  const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? (Math.random() - .5) * f.shake * env : 0;
+  RE.set(f.lift * env - ready * .55, jit, 0); RQ.setFromEuler(RE);
+  return RECOIL.compose(RV.set(0, -ready * .12, f.kick * env + ready * .05), RQ, One);
+}
+const leanOf = (u, t) => { const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
 function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = alive && !!equipped;
+  playerLook.visible = alive && !!equipped && !playerLook.userData.scoped;
   const list = [...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
@@ -355,19 +422,19 @@ function drawUnits(t) {
       playerLook.rotation.y = -u.yaw;
       poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
     } else if (asset) {
-      Eu.set(0, Math.PI - u.yaw, 0); Qt.setFromEuler(Eu);
+      Eu.set(leanOf(u, t), Math.PI - u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu);
       M4.compose(V1.set(u.x, y, u.z), Qt, One);
       asset.mesh.setMatrixAt(asset.count, M4);
       asset.mesh.setColorAt(asset.count, tmpC.set(0xffffff).lerp(color, 0.55));
       asset.anim.setXY(asset.count++, t * 1.4 + u.id * .618, u.moving ? 1 : 0);
     } else {
-      Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One);
+      Eu.set(-leanOf(u, t), -u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One);
       bodyIM.setMatrixAt(n, M4); bodyIM.setColorAt(n++, color);
       const sw = u.moving ? Math.sin(t * 9 + u.id) * .6 : 0;
       for (const side of [-1, 1]) { Eu.set(sw * side, -u.yaw, 0, 'YXZ'); Qt.setFromEuler(Eu); const off = V1.set(side * .12, 0, 0).applyAxisAngle(axesY, -u.yaw); M4.compose(V1.set(u.x + off.x, y + .86, u.z + off.z), Qt, One); legIM.setMatrixAt(nl++, M4); }
     }
     const gid = GUN_FOR(u), im = gunIM.get(gid);
-    if (im) { const k = gunN.get(gid) || 0; if (k < MAXU) { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP); im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
+    if (im) { const k = gunN.get(gid) || 0; if (k < MAXU) { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP).multiply(gunPose(u, t)); im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
   }
   for (const asset of infantry.values()) {
     asset.mesh.count = asset.count; asset.anim.needsUpdate = asset.mesh.instanceMatrix.needsUpdate = asset.mesh.instanceColor.needsUpdate = true;
@@ -375,25 +442,41 @@ function drawUnits(t) {
   bodyIM.count = n; legIM.count = nl; bodyIM.instanceMatrix.needsUpdate = legIM.instanceMatrix.needsUpdate = true; if (bodyIM.instanceColor) bodyIM.instanceColor.needsUpdate = true;
   for (const [id, im] of gunIM) { im.count = gunN.get(id) || 0; im.instanceMatrix.needsUpdate = true; }
 }
-// AI shots → tracers (the core doesn't draw): compare magazines each frame
-const lastMag = new Map();
-function aiTracers() {
-  for (const u of st.units) { if (!u.ai || !u.alive) continue; const m = lastMag.get(u.id); if (m !== undefined && u.mag < m && u.target != null) { const v = st.units.find(x => x.id === u.target) || (u.target === P.id ? P : null); if (v) tracer(V1.set(u.x, gy(u.x, u.z) + 1.35, u.z).clone(), new THREE.Vector3(v.x + (Math.random() - .5), gy(v.x, v.z) + 1.2, v.z), u.side === 'p' ? '#ffd08a' : '#9dff7a'); } lastMag.set(u.id, u.mag); }
-}
-
 // ---------- camera: over the right shoulder
 const camPos = new THREE.Vector3(), look = new THREE.Vector3();
+// hip: over the right shoulder · ADS (iron/red dot): pulled in tight over the shoulder · scoped (ACOG/sniper): at the eye,
+// body hidden. The view carries the recoil climb, scope sway and a small visual kick; aim rays come from this camera.
 function cameraStep(dt) {
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const y = gy(t.x, t.z), fx = Math.sin(camYaw), fz = -Math.cos(camYaw), rx = Math.cos(camYaw), rz = Math.sin(camYaw);
-  const want = alive ? V1.set(t.x - fx * 4.2 * Math.cos(camPitch) + rx * .8, y + 2.2 - Math.sin(camPitch) * 3.2, t.z - fz * 4.2 * Math.cos(camPitch) + rz * .8) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, sc = ads && G.scoped(sight.id), k = ads ? Math.min(1, adsT / Math.max(.01, sight.raise)) : 0;
+  const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, ads) : [0, 0];
+  kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
+  const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));
+  const y = gy(t.x, t.z), fx = Math.sin(vy), fz = -Math.cos(vy), rx = Math.cos(vy), rz = Math.sin(vy);
+  const back = sc ? -.25 : 4.2 + (2.0 - 4.2) * k, side = sc ? .12 : .8 + (.62 - .8) * k, up = sc ? 1.62 - (crouch ? .45 : 0) : 2.2 + (1.85 - 2.2) * k - (crouch ? .4 : 0);
+  const want = alive ? V1.set(t.x - fx * back * Math.cos(vp) + rx * side, y + up - Math.sin(vp) * (sc ? 0 : 3.2 * (back / 4.2)), t.z - fz * back * Math.cos(vp) + rz * side) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
   want.y = Math.max(want.y, gy(want.x, want.z) + .6);
-  camPos.lerp(want, 1 - Math.exp(-dt * (alive ? 14 : 2))); C.position.copy(camPos);
-  if (alive) look.set(t.x + fx * 30, y + 1.6 + Math.sin(camPitch) * 30, t.z + fz * 30); else look.set(t.x, y, t.z);
+  camPos.lerp(want, 1 - Math.exp(-dt * (alive ? (sc ? 40 : 14) : 2))); C.position.copy(camPos);
+  if (alive) look.set(t.x + fx * 30 * Math.cos(vp), y + (sc ? up : 1.6) + Math.sin(vp) * 30, t.z + fz * 30 * Math.cos(vp)); else look.set(t.x, y, t.z);
   C.lookAt(look);
+  aimO.copy(C.position); aimD.subVectors(look, C.position).normalize(); aimR.set(rx, 0, rz); aimU.crossVectors(aimR, aimD).normalize();
   cameraYaw = camYaw; cameraPitch = camPitch;
-  const fov = FOV_WIDE + (FOV_ZOOM - FOV_WIDE) * Number(alive && zoom);
+  const fov = ads ? FOV_WIDE + (sight.fov - FOV_WIDE) * k : FOV_WIDE;
   if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
+  scopeHud(ads, sight, k);
+}
+// crosshair ticks follow the real spread; red dot / ACOG chevron / black sniper scope overlay when aimed
+const ticks = $('cqTicks'), scopeEl = $('cqScope');
+let lastHud = '';
+function scopeHud(ads, sight, k) {
+  const ov = ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
+  const key = (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
+  if (key === lastHud) return; lastHud = key;
+  scopeEl.className = ov || ''; scopeEl.hidden = !ov;
+  ticks.hidden = !alive || ov === 'scope' || ov === 'acog'; ticks.style.setProperty('--g', Math.max(3, Math.min(160, gap)).toFixed(0) + 'px');
+  $('cqCross').classList.toggle('hide', ov === 'scope' || ov === 'acog');
+  zoomBtn.textContent = sightNow().label; breathBtn.hidden = !(ov === 'scope' && touch);
+  playerLook.userData.scoped = ov === 'scope' || ov === 'acog';
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)
@@ -426,12 +509,9 @@ const net = (() => {
   return {
     get guest() { return open && !isHost(); }, get host() { return isHost(); }, get peers() { return peers; }, get id() { return id; }, connect,
     coopText: () => !on ? '' : open ? (peers.size ? `Co-op: ${peers.size} ${POWER[me].short.toLowerCase()} pilot${peers.size > 1 ? 's' : ''} in this battle${isHost() ? ' · you run the AI' : ''}` : 'Co-op room open · same-faction pilots who start this battle join you') : 'Co-op: connecting…',
-    // guest shots at AI: resolve hit chance locally (same rules), the host applies the damage
+    // guest shots at AI are resolved locally by the gunplay ray (same rules); the host applies the damage
     // guest hits are batched (≤ 4 frames/s, under the relay's 6/s cap): [[unit id, damage], …]
-    hitRemote(v, u) { const c = K.CLASSES[u.cls]; u.cd = c.rate; u.mag--; if (u.mag <= 0) u.reload = c.reload;
-      if (u.rocket) { u.rocket = false; this.rocketRemote(v.x, v.z); return K.ROCKET_DMG; }
-      const focus = u.focus; u.focus = false; const d = Math.hypot(v.x - u.x, v.z - u.z); const p = Math.max(.08, Math.min(.95, c.acc + .15 + (focus ? .3 : 0) - d / c.range * .45)); if (Math.random() > p) return 0;
-      const dmg = Math.round(c.dmg * (focus ? 2 : 1) * (u.buff === 'rally' && u.buffT > st.t ? 1.25 : 1)); hitQ.set(v.id, (hitQ.get(v.id) || 0) + dmg); return dmg; },
+    queueHit(id, dmg) { dmg = Math.round(Math.max(0, Math.min(90, dmg))); if (dmg) hitQ.set(id, (hitQ.get(id) || 0) + dmg); },
     rocketRemote(x, z) { send({ k: 'r', x: +x.toFixed(1), z: +z.toFixed(1) }); },
     abRemote(ab) { send({ k: 'a', ab }); },
     peerUnits: () => [...peers.values()].map(o => ({ id: 1000 + o.id, side: 'p', cls: 'trooper', x: o.x, z: o.z, yaw: o.yaw || 0, moving: !!o.a, alive: true })),
@@ -464,7 +544,7 @@ function frame(now) {
   if (gearLab) K.tickSandboxThrow(st, P);
   if (st.booms?.length) { for (const b of st.booms) if (!b.drawn) { b.drawn = true; boom(b.x, b.z); } }
   if (P.hp < lastHp && alive) hitFlash(); lastHp = P.hp;
-  aiTracers();
+  consumeShots(); FXW.update(dt);
   for (let i = 0; i < TR; i++) if (trLife[i] > 0) { trLife[i] -= dt; if (trLife[i] <= 0) trPos.fill(0, i * 6, i * 6 + 6); }
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
@@ -520,4 +600,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

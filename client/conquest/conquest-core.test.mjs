@@ -68,7 +68,7 @@ assert.equal(K.setHumans(hu, 1), 5); for (let i = 0; i < 20; i++) K.step(hu, .1)
 const s1 = K.createBattle({ sector: 'cri-shoals', me: 'corsairs', foe: 'lattice', cap: 24, seed: 2 }); for (let i = 0; i < 200; i++) K.step(s1, .1);
 const s2 = K.createBattle({ sector: 'cri-shoals', me: 'corsairs', foe: 'lattice', cap: 24, seed: 99 }); K.applySnapshot(s2, JSON.parse(JSON.stringify(K.snapshot(s1))));
 assert.deepEqual(s2.tickets, s1.tickets); assert.deepEqual(s2.posts.map(p => p.own), s1.posts.map(p => p.own));
-assert.deepEqual(s2.units.filter(u => u.ai).map(u => [u.id, u.cls, Math.round(u.x)]), s1.units.filter(u => u.ai).map(u => [u.id, u.cls, Math.round(u.x)]));
+assert.deepEqual(s2.units.filter(u => u.ai).map(u => [u.id, u.cls, +u.x.toFixed(1)]), s1.units.filter(u => u.ai).map(u => [u.id, u.cls, +u.x.toFixed(1)]));
 
 // ---- medals
 const md = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr' }), hero = K.addUnit(md, 'p', 'trooper', false); hero.kills = 12; hero.caps = 2; md.over = { win: 'p' }; md.tickets.p = 10;
@@ -101,12 +101,14 @@ assert.ok(cors.b.over && cov.b.over, 'battles end'); assert.ok(cors.ordered >= 3
 assert.ok(cors.classes.size >= 5, 'bots re-pick classes on respawn');
 const share = (k, x) => (k[x] || 0) / Object.values(k).reduce((a, b) => a + b, 0);
 assert.ok(share(cors.kinds, 'assault') > share(cov.kinds, 'assault'), 'Corsairs lean on assault more than the Covenant');
-// fairness guard: over 24 seeds the commander side is not worse than plain nearest-post AI by more than noise
+// fairness guard: over 24 seeds the commander side is not worse than plain nearest-post AI by more than noise. The extra
+// soldier is an officer so both sides field the same opening mix (with the aim model a second sniper vs an officer swung the
+// base win rate to ~10 %, where 24 seeds are pure noise)
 let withCmd = 0, without = 0;
 for (let s = 1; s <= 24; s++) {
-  const a = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 12, seed: s }); K.addUnit(a, 'p', 'sniper', true); K.spawn(a, a.units.at(-1)); const ca = createCommander(a, { power: { p: 'league', e: 'vorr' } });
+  const a = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 12, seed: s }); K.addUnit(a, 'p', 'officer', true); K.spawn(a, a.units.at(-1)); const ca = createCommander(a, { power: { p: 'league', e: 'vorr' } });
   for (let i = 0; i < 4800 && !a.over; i++) { ca.update(.1); for (const u of a.units) if (u.side === 'e') u.post = null; K.step(a, .1); } if (a.over?.win === 'p') withCmd++;
-  const n = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 12, seed: s }); K.addUnit(n, 'p', 'sniper', true); K.spawn(n, n.units.at(-1));
+  const n = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 12, seed: s }); K.addUnit(n, 'p', 'officer', true); K.spawn(n, n.units.at(-1));
   for (let i = 0; i < 4800 && !n.over; i++) K.step(n, .1); if (n.over?.win === 'p') without++;
 }
 assert.ok(withCmd >= without - 3, `commander side wins ${withCmd}/24 vs ${without}/24 without`);
@@ -159,4 +161,47 @@ console.log(`conquest core + commander tests passed (commander side ${withCmd}/2
   K.tickSandboxThrow(s, u);
   assert.ok(v.cd >= 1.6);
   assert.equal(v.hp, 76);
+}
+
+// ---- AI aim model (Dec 10, 2026): reaction delay, settle with time on target, penalties, real misses, hit-rate band
+{
+  function duel(cls, d, { moving = false, secs = 6, seeds = 60, aim = true } = {}) {
+    let shots = 0, hits = 0; const first = [];
+    for (let s = 1; s <= seeds; s++) {
+      const b = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 4, seed: s * 7, aim }); b.map.rocks.length = 0;
+      for (const u of b.units) { u.alive = false; u.respawn = 1e9; u.ai = false; }
+      b.posts.forEach(p => { p.x = 500; p.z = 500; });
+      const a = K.addUnit(b, 'e', cls, true); K.spawn(b, a); const v = K.addUnit(b, 'p', 'trooper', false); Object.assign(v, { alive: true, hp: 1e9 });
+      let mag = a.mag, hp = v.hp, t0 = null;
+      for (let i = 0; i < secs * 20; i++) { K.step(b, .05); a.x = a.z = 0; v.x = d; v.z = 0; v.moving = moving;
+        if (a.mag < mag) { shots += mag - a.mag; t0 ??= b.t; } if (v.hp < hp) hits++; mag = a.mag; hp = v.hp; }
+      if (t0 !== null) first.push(t0);
+    }
+    return { rate: hits / Math.max(1, shots), first: Math.min(...first) };
+  }
+  const mid = duel('trooper', 30), mov = duel('trooper', 30, { moving: true }), close = duel('trooper', 10), far = duel('trooper', 50);
+  assert.ok(mid.rate >= .22 && mid.rate <= .4, `trooper @30 m hits ${mid.rate.toFixed(3)} (want ~25-40 %)`);
+  assert.ok(mov.rate < mid.rate && close.rate > mid.rate && far.rate < mid.rate, 'moving targets and range cost hits; close range helps');
+  assert.ok(close.rate < .7, `close range is not a laser (${close.rate.toFixed(3)})`);
+  assert.ok(mid.first >= K.SPAWN_REACT, `no instant shot on spawn (first at ${mid.first.toFixed(2)} s)`);
+  const classic = duel('trooper', 30, { aim: false, seeds: 10 });
+  assert.ok(classic.first < K.SPAWN_REACT, '?groundaim=0 keeps the classic instant engagement');
+  // spread: wide on acquisition, settles with time on target; moving, suppression and bloom widen it; Focus tightens it
+  const b = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 4, seed: 5 }), a = b.units.find(u => u.side === 'e'), v = b.units.find(u => u.side === 'p');
+  Object.assign(a, { cls: 'trooper', react: .5, aimT: .5, moving: false, sup: 0, bloom: 0, focus: false }); for (const u of b.units) if (u.cls === 'officer') u.alive = false;
+  const wide = K.aimSpread(b, a, v); a.aimT = 3; const settled = K.aimSpread(b, a, v);
+  assert.ok(wide > settled * 2.5 && Math.abs(settled - K.AIM.trooper.s0) < .002, `settles ${wide.toFixed(3)} → ${settled.toFixed(3)}`);
+  a.moving = true; assert.ok(K.aimSpread(b, a, v) > settled); a.moving = false; a.sup = 1; assert.ok(K.aimSpread(b, a, v) > settled * 1.4); a.sup = 0;
+  a.focus = true; assert.ok(K.aimSpread(b, a, v) < settled * .5); a.focus = false;
+  // reaction delay before the first shot on a new target (alive for a while, not fresh off the dropship)
+  b.t = 30; a.spawnT = 0; v.spawnT = 0; const rs = Array.from({ length: 200 }, () => K.reactionFor(b, a, v));
+  assert.ok(Math.min(...rs) >= K.AIM.trooper.react * .74 && Math.max(...rs) <= K.AIM.trooper.react * 1.26 + .01, 'reaction 0.75-1.25 x');
+  // misses land away from the target (the bolt flies past), hits on it; every AI shot is logged for the FX
+  const lg = K.createBattle({ sector: 'burn-drift', me: 'league', foe: 'vorr', cap: 4, seed: 11 }); lg.map.rocks.length = 0;
+  for (const u of lg.units) { u.alive = false; u.respawn = 1e9; u.ai = false; }
+  const sh = K.addUnit(lg, 'e', 'heavy', true); K.spawn(lg, sh); const tg = K.addUnit(lg, 'p', 'trooper', false); Object.assign(tg, { alive: true, hp: 1e9, x: 25, z: 0 }); sh.x = sh.z = 0;
+  let n = 0, hit = 0, miss = 0; for (let i = 0; i < 400; i++) { Object.assign(sh, { cd: 0, reload: 0, mag: 60, aimT: 5, react: .5, bloom: 0, moving: false }); const before = lg.shotSeq; K.shoot(lg, sh, tg); if (lg.shotSeq > before) { n++; const s = lg.shots.at(-1), off = Math.hypot(s.to[0] - tg.x, s.to[2] - tg.z);
+    if (s.hit) { hit++; assert.ok(off < K.HITBOX.w + .01, "a hit lands on the body"); } else { miss++; assert.ok(off > K.HITBOX.w * .5 || Math.abs(s.to[1] - (K.heightAt(lg.map, tg.x, tg.z) + 1.15)) > K.HITBOX.h * .5, 'a miss ends off the body'); } } }
+  assert.equal(n, 400); assert.ok(hit > 20 && miss > 150, `hits ${hit} misses ${miss}`); assert.ok(lg.shots.length <= 48, 'shot log is bounded');
+  console.log(`aim model: trooper @10/30/50 m ${[close, mid, far].map(x => (x.rate * 100).toFixed(0) + '%').join(' / ')} (moving @30 ${(mov.rate * 100).toFixed(0)}%), first shot after spawn ${mid.first.toFixed(2)} s`);
 }

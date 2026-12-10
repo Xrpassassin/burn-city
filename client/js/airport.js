@@ -16,6 +16,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const A = window.__airport = { ready: false, log: [] };
 const Q = new URLSearchParams(location.search), RATE = +(Q.get('airrate') || 1);
+const FORECOURT_ON = Q.get('forecourt') !== '0';   // ?forecourt=0: no crossing aisles/bollards and cars don't yield at them (kill switch)
 function colored(g, hex) { g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); if (g.attributes.uv) g.deleteAttribute('uv'); return g; }
 const box = (w, h, d, x, y, z, col) => colored(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col);
 const cyl = (rt, rb, h, x, y, z, col, seg = 12) => colored(new THREE.CylinderGeometry(rt, rb, h, seg).translate(x, y, z), col);
@@ -118,7 +119,7 @@ function build() {
     add(merge(sw), mat); }
   // Terminal forecourt: protected waiting strip and two continuous crossing aisles.
   // Cosmetic changes and low bollard colliders stay north of the terminal/airside.
-  {
+  if (FORECOURT_ON) {
     const surface = [], fixtures = [];
     for (const x of FORECOURT.crossings) {
       for (const z of [FORECOURT.joinZ, CURB.z]) {
@@ -325,7 +326,7 @@ function build() {
         const dx = b[0] - k.x, dz = b[1] - k.z, d = Math.hypot(dx, dz), sp = (k.i < 1 ? 13 : 7) * dt;
         // queue: keep a gap to any car ahead heading the same way
         let blocked = false; for (const o of cars) { if (o === k || o.t > 0) continue; const ox = o.x - k.x, oz = o.z - k.z, od = Math.hypot(ox, oz); if (od < 7 && od > .1 && (ox * dx + oz * dz) / (od * (d || 1)) > .7) { blocked = true; break; } }
-        if (!blocked && !yieldsAtCrossing(k, dx / (d || 1), c.P?.pos, k.i === 3 || k.i === 4 ? CURB.z - 3 : FORECOURT.joinZ + (k.i === 1 ? -2 : 2))) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { jobEvent(k.mind,'visit','airport:curb'); k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
+        if (!blocked && !(FORECOURT_ON && yieldsAtCrossing(k, dx / (d || 1), c.P?.pos, k.i === 3 || k.i === 4 ? CURB.z - 3 : FORECOURT.joinZ + (k.i === 1 ? -2 : 2)))) { if (d <= sp) { k.x = b[0]; k.z = b[1]; k.i++; if (k.i === k.stopAt) { jobEvent(k.mind,'visit','airport:curb'); k.state = 'curb'; k.wait = 5 + Math.random() * 6; const side = k.x, cz = k.z + 2.2; if (k.pick) { k.waitPax = 1; spawnPax(side + (Math.random() - .5) * 6, doorZ, side, cz, () => { k.waitPax = 0; }); } else spawnPax(side, cz, side + (Math.random() - .5) * 8, doorZ, null); } } else { k.x += dx / d * sp; k.z += dz / d * sp; } if (d > .01) k.yaw = Math.atan2(dx, dz); }
       }
       q.setFromAxisAngle(up, k.yaw); m4.compose(v.set(k.x, .06, k.z), q, one); carIM.setMatrixAt(i, m4);
     });

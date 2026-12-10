@@ -551,6 +551,7 @@ function init() {
   function loadGof() {
     if (!gofEnabled || gofLoading || (warEnabled && frontierEnabled && !war && !SP.warError)) return;
     gofLoading = import('../space/gof.mjs').then(m => {
+      import('./ground-battle-launch.mjs').then(g => g.installGroundBattleLaunch()).catch(e => console.warn('ground launch', e));   // window.__groundBattleLaunch (space → Conquest)
       gof = m.createGof({ city: c, roam, war, frontier, iss: () => iss, setFlight: st => { if (fs) fs.space = st; }, getFlight: () => fs?.stage === 'space' && !frontier?.docked && !frontier?.drilling && !gof?.busy ? fs.space : null, layer: SPACE_LAYER }); SP.gof = gof;
       SP.gofSystemName = () => ({ burn: 'X System', ashfall: 'Ashfall Belt', crimson: 'Crimson Veil' })[gof.system];
       if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
@@ -560,7 +561,7 @@ function init() {
   function enterSpace() {
     if (!fs || !['pilot', 'orbit-resume'].includes(fs.stage) || fs.entering) return;
     fs.entering = true; pilot.show(false);
-    roam.flash(360).then(() => {
+    roam.flash(360, "arrival").then(() => {
       if (!fs || !['pilot', 'orbit-resume'].includes(fs.stage)) { roam.unflash(); return; }
       spaceLayer(ship); spaceLayer(iss);
       roam.enter();

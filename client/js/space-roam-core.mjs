@@ -97,8 +97,9 @@ export function advanceSpaceFlight(f, delta, controls = {}, t = 0, bodies = BODI
   if (!Number.isFinite(delta) || delta <= 0) return f;
   const dt = Math.min(delta, .05);
   const turn = clamp(controls.x || 0, -1, 1), tilt = clamp(controls.y || 0, -1, 1);
-  let yaw = f.yaw + turn * 1.3 * dt;
-  let pitch = clamp(f.pitch + tilt * 1.1 * dt, -1.35, 1.35);
+  const agile = clamp(controls.turnScale ?? 1, .6, 1.5);   // hull handling + maneuvering thrusters (gof-hangar-core)
+  let yaw = f.yaw + turn * 1.3 * agile * dt;
+  let pitch = clamp(f.pitch + tilt * 1.1 * agile * dt, -1.35, 1.35);
   const roll = blend(f.roll, clamp(turn * .55 + (controls.roll || 0) * .8, -1, 1), 5, dt);
   const throttle = clamp(controls.throttle ?? 0, 0, 1);
   const targetSpeed = controls.brake ? 0 : controls.boost ? SPACE_SPEED.boost * clamp(controls.boostScale ?? 1, .8, 1.6) : throttle * SPACE_SPEED.cruise;

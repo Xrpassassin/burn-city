@@ -80,14 +80,14 @@ function tick() {
       if(all.some(p=>p.war)&&!s.patrol)s.patrol=patrol.createPatrol();
       if(s.patrol)patrol.tickPatrol(s.patrol,all,now,send);
     }
-    const foes=patrol.snapshot(s.patrol), tracers=patrol.tracerSnapshot(s.patrol), wingTick=(s.wingTick=(s.wingTick|0)+1)%2===0;
+    const foes=patrol.snapshot(s.patrol), tracers=patrol.tracerSnapshot(s.patrol), tk=patrol.tracerKinds(s.patrol), bm=patrol.beamSnapshot(s.patrol), wingTick=(s.wingTick=(s.wingTick|0)+1)%2===0;
     for (const p of all) {
       const peers = [];
       for (const q of all) if (q !== p) peers.push({ id: q.id, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), yaw: +q.yaw.toFixed(3), pitch: +q.pitch.toFixed(3),
         lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag,
         ...(wingTick && q.wg && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < WING_SEE && { wg: q.wg.map(w => [w.x, w.y, w.z, +w.yaw.toFixed(2), +w.pitch.toFixed(2), w.c]) }) });
       send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers, ...(wingTick && { wt: 1 }),
-        ...(p.zone==='sys:burn'&&patrol.ON()&&{patrol:foes,tracers,patrolEpoch:s.patrol?.epoch||null,hg:patrol.hostileTo(s.patrol,p),...patrol.feedback(p)}) });
+        ...(p.zone==='sys:burn'&&patrol.ON()&&{patrol:foes,tracers,...(tk.some(Boolean)&&{tk}),...(bm.length&&{bm}),patrolEpoch:s.patrol?.epoch||null,hg:patrol.hostileTo(s.patrol,p),...patrol.feedback(p)}) });
     }
   }
 }

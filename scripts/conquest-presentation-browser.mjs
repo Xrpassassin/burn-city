@@ -22,13 +22,13 @@ try {
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await page.waitForFunction(() => {
         const m = window.__conquest?.models();
-        return m?.playerVisible && m.cast['army-officer'] > 0 && m.cast['patrol-officer'] > 0 && m.cast.trekker > 0;
+        return m?.playerVisible && Object.values(m.cast).some(n => n > 0);   // shared crowd model(s) drawn (near-pool soldiers are full models)
       }, {}, { timeout: 45000 });
       const models = await page.evaluate(() => window.__conquest.models());
       assert.equal(models.player, touch ? 'ashenborn' : 'human');
       assert.equal(models.fallback, 0);
       assert.ok(models.infantry < 12);
-      assert.deepEqual(Object.keys(models.cast).sort(), ['army-officer', 'patrol-officer', 'trekker']);
+      assert.ok(Object.keys(models.cast).length >= 1 && Object.keys(models.cast).every(k => ['army-officer', 'patrol-officer'].includes(k)), 'two shared soldier models at most (one far model on low tier)');
       const hud = await page.evaluate(() => {
         const copy = id => {
           const b = document.getElementById(id).getBoundingClientRect();
@@ -41,7 +41,7 @@ try {
         cross.classList.add('on');
         const targetDot = getComputedStyle(cross).backgroundColor;
         cross.classList.toggle('on', had);
-        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu'].map(copy) };
+        return { ret: copy('cqCross'), dot, targetDot, vitals: copy('cqVit'), scores: copy('cqTop'), controls: ['cqStick', 'cqFire', 'cqReload', 'cqAb', 'cqZoom', 'cqMenu', 'cqMelee', 'cqNade'].map(copy) };
       });
       assert.deepEqual([hud.ret.w, hud.ret.h], [4, 4]);
       assert.notEqual(hud.targetDot, hud.dot, 'aim feedback changes color, not size');
@@ -53,6 +53,7 @@ try {
         assert.ok(ctrl.w >= 44 && ctrl.h >= 44, 'touch targets stay usable');
         assert.ok(ctrl.x >= 0 && ctrl.y >= 0 && ctrl.right <= width && ctrl.bottom <= height);
         assert.ok(!hit(ctrl, hud.ret) && !hit(ctrl, hud.vitals) && !hit(ctrl, hud.scores));
+        for (const other of hud.controls) if (other !== ctrl && other.w > 0) assert.ok(!hit(ctrl, other), `controls overlap ${JSON.stringify([ctrl, other])}`);
       }
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, height, touch, models, hud }));

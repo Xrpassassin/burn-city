@@ -142,7 +142,15 @@ function css() {
 #bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation}
 #bcSpPrompt[data-action=scan]{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcSpPrompt small{font-weight:500;opacity:.8;font-size:12px;margin-left:6px}
-#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}`;
+#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}
+#bcSpFade[data-scene=arrival]{display:grid;place-items:center;text-align:center;box-sizing:border-box;padding:24px;background:radial-gradient(ellipse at 50% 60%,#19394a,#0b1726 42%,#04080f 78%);color:#eefbff;transition-duration:.12s}
+#bcSpFade:not([data-scene=arrival]) .fwArrival,#bcSpFade:not(.on) .fwArrival{visibility:hidden}
+.fwArrival{max-width:100%;display:grid;justify-items:center;gap:clamp(5px,2vmin,16px);font:600 .76rem system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.fwArrival strong{font-size:clamp(1.65rem,8vmin,4.6rem);line-height:1;letter-spacing:.09em}
+.fwArrival span{color:#b1dce9}
+.fwArrival i{width:clamp(34px,13vmin,88px);height:clamp(34px,13vmin,88px);border:1px solid #6aa6b8;border-radius:50%;display:grid;place-items:center;transform:rotate(-24deg)}
+.fwArrival i::before{content:"";width:144%;height:45%;border:1px solid #abe7f0;border-radius:50%}
+@media(prefers-reduced-motion:reduce){#bcSpFade{transition:none!important}}`;
   document.head.append(s);
 }
 
@@ -364,9 +372,20 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   const setPrompt = p => setPrompts(p ? [p] : []);
   addEventListener(SPACE_SETTINGS_EVENT,()=>setPrompts(picker.items));
 
-  const fade = document.createElement('div'); fade.id = 'bcSpFade'; document.body.append(fade);
-  const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
-  const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
+  const fade = document.createElement('div'); fade.id = 'bcSpFade'; fade.setAttribute('aria-hidden','true');
+  const arrival = document.createElement('div'); arrival.className = 'fwArrival';
+  const orbit = document.createElement('i');
+  const title = document.createElement('strong'); title.textContent = 'The Far Wake';
+  const status = document.createElement('span'); status.textContent = 'Entering orbit';
+  arrival.append(orbit, title, status); fade.append(arrival); document.body.append(fade);
+  const flash = (ms, scene) => new Promise(r => {
+    fade.dataset.scene = scene === 'arrival' ? 'arrival' : 'plain';
+    fade.setAttribute('aria-hidden', String(scene !== 'arrival'));
+    fade.classList.add('on'); setTimeout(r, ms);
+  });
+  const unflash = () => requestAnimationFrame(() => {
+    fade.classList.remove('on'); fade.setAttribute('aria-hidden','true');
+  });
 
   // ---- enter / leave (camera layer + far plane; the City keeps simulating nothing while paused)
   let active = false, saved = null, pauseHook = false;

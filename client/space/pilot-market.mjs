@@ -1,4 +1,7 @@
 // Single-player station economy. Credits never leave this flight save.
+// Outfitting bay (gof-hangar-core.mjs): per-hull armor/handling + bay modules add to getShipStats in the browser only
+// (no localStorage → null bonus, so node tests and ?gofhangar=0 keep the numbers below exactly).
+import { storedBonus, bonusFor } from './gof-hangar-core.mjs';
 export const ITEM_GROUPS = Object.freeze(['Ore', 'Commodity', 'Mining', 'Shields', 'Boosters', 'Weapons', 'Hulls']);
 const makeCatalog = entries => Object.freeze(Object.fromEntries(entries.map(([id, name, group, price, details]) =>
   [id, Object.freeze({ id, name, group, price, ...details })])));
@@ -28,6 +31,10 @@ export const ITEMS = makeCatalog([
   ['gun-basic', 'Pulse emitter', 'Weapons', 125, { slot: 'weapon', power: 12 }],
   ['gun-ion', 'Twin ion cannons', 'Weapons', 390, { slot: 'weapon', power: 21 }],
   ['gun-lance', 'Plasma lance', 'Weapons', 760, { slot: 'weapon', power: 34 }],
+  // weapon types (Dec 9 2026, space-combat-core.mjs WEAPON_TYPES): distinct shots + feel, same weapon slot
+  ['gun-plasma', 'Plasma repeater', 'Weapons', 980, { slot: 'weapon', power: 30, wtype: 'plasma' }],
+  ['gun-acid', 'Acid projector', 'Weapons', 1150, { slot: 'weapon', power: 28, wtype: 'acid' }],
+  ['gun-beam', 'Burn beam laser', 'Weapons', 1400, { slot: 'weapon', power: 36, wtype: 'beam' }],
   ['cb1', 'CB1 Explorer', 'Hulls', 435, { hull: 100, cargoLimit: 30, wingSlots: 2 }],
   ['prospector', 'Prospector Hauler', 'Hulls', 750, { hull: 145, cargoLimit: 68, wingSlots: 2 }],
   ['raptor', 'Raptor Interceptor', 'Hulls', 1050, { hull: 180, cargoLimit: 40, wingSlots: 3 }],
@@ -43,13 +50,13 @@ const station = (id, name, region, description, local, gear) => Object.freeze({
 export const STATIONS = Object.freeze({
   cinder: station('cinder', 'Cinder Gate', 'Near Orbit', 'A well-supplied port close to home. Good prices on food and structural parts.',
     { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, 'intact-core': 115, circuits: 108 },
-    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'cb1', 'prospector', 'talon', 'mender']),
+    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'gun-plasma', 'cb1', 'prospector', 'talon', 'mender']),
   helios: station('helios', 'Helios Refinery', 'Foundry Belt', 'Ore is plentiful here. The refinery crew pays a premium for food, fuel and medical supplies.',
     { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127, 'intact-core': 143 },
-    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'cb1', 'prospector', 'warden']),
+    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'gun-acid', 'cb1', 'prospector', 'warden']),
   veil: station('veil', 'Veil Outpost', 'Outer Reach', 'A remote patrol base that exports rare ore and avionics, and pays extra for supplies.',
     { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129, 'intact-core': 106 },
-    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden']),
+    ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'gun-plasma', 'gun-acid', 'gun-beam', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden']),
 });
 
 const cap = 9_999_999;
@@ -62,7 +69,7 @@ export function createMarketState(raw) {
   const cargo = {}, inventory = {}, fitted = {};
   const candidate = lookup(ITEMS, raw?.ship);
   const ship = candidate?.group === 'Hulls' ? candidate.id : 'cb1';
-  let capacity = ITEMS[ship].cargoLimit;
+  let capacity = ITEMS[ship].cargoLimit + (storedBonus(ship)?.cargo || 0);
   for (const item of Object.values(ITEMS)) {
     if (item.volume) {
       const units = Math.min(count(raw?.cargo?.[item.id], 999), Math.floor(capacity / item.volume));
@@ -80,17 +87,25 @@ export function createMarketState(raw) {
   return { credits: raw ? count(raw.credits, cap) : 330, cargo, inventory, ship, fitted };
 }
 
-export function getShipStats(state) {
+// `hangar` (optional) = an outfitting-bay save to price a what-if (compare cards); default = the stored one.
+export function getShipStats(state, hangar) {
   const hull = lookup(ITEMS, state?.ship);
   const design = hull?.group === 'Hulls' ? hull : ITEMS.cb1;
+  const bonus = hangar ? bonusFor(hangar, design.id) : storedBonus(design.id);
   const effect = (slot, base) => {
     const item = lookup(ITEMS, state?.fitted?.[slot]);
     return item?.slot === slot && state?.inventory?.[item.id] === 1 ? item.power : base;
   };
   const cargoUsed = Object.values(ITEMS).reduce((sum, item) =>
     sum + (item.volume || 0) * count(state?.cargo?.[item.id], 999), 0);
-  return { cargoLimit: design.cargoLimit, cargoUsed, hull: design.hull, shield: effect('shield', 0),
-    weapon: effect('weapon', 0), mining: effect('mining', 0), boost: effect('boost', 1), wingSlots: design.wingSlots };
+  const out = { cargoLimit: design.cargoLimit, cargoUsed, hull: design.hull, shield: effect('shield', 0),
+    weapon: effect('weapon', 0), mining: effect('mining', 0), boost: effect('boost', 1), wingSlots: design.wingSlots,
+    weaponType: (() => { const g = lookup(ITEMS, state?.fitted?.weapon); return g?.slot === 'weapon' && state?.inventory?.[g.id] === 1 ? g.wtype || 'bolt' : 'bolt'; })() };
+  if (bonus) {
+    out.cargoLimit += bonus.cargo; out.hull += bonus.hull; out.shield += bonus.shield; out.mining = +(out.mining + bonus.mining).toFixed(2);
+    out.handling = bonus.handling; out.scan = bonus.scan;
+  }
+  return out;
 }
 
 export function getStationQuote(stationId, itemId) {
@@ -146,7 +161,7 @@ export function fitItem(state, itemId) {
   if (!item || state.inventory[itemId] !== 1) return failure(state, 'You must own that hull or equipment.');
   if (item.group === 'Hulls') {
     const { cargoUsed } = getShipStats(state);
-    if (cargoUsed > item.cargoLimit) return failure(state, 'Unload some cargo before switching to this hull.');
+    if (cargoUsed > item.cargoLimit + (storedBonus(itemId)?.cargo || 0)) return failure(state, 'Unload some cargo before switching to this hull.');
     return { ok: true, state: { ...state, ship: itemId } };
   }
   if (!item.slot) return failure(state, 'That item cannot be fitted.');

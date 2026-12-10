@@ -9,6 +9,8 @@ import { createDrillHud } from './pilot-drill.mjs';
 import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
 import { applyNose, HULL_MODEL, NOSE_OFFSET, SHIP_FACING_ON, poseShip, noseDir } from './space-ship-models.mjs';
+import { GOF_HANGAR_ON, storedBonus } from './gof-hangar-core.mjs';
+import { createShipFx } from './gof-hangar-fx.mjs';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const fnum = x => Math.round(x).toLocaleString('en-US');
@@ -126,6 +128,32 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   const wingTarget = V();
   const fx = [line(0xffbd78), line(0xef6672), ...wings.map(() => line(0x7bedb7))]; group.add(...fx);
   group.traverse(o => o.layers.set(layer));
+  // outfitting-bay visuals (gof-hangar-fx.mjs): engine glow by booster, shield shimmer, drones. Hidden until warmed.
+  let shipFx = null, fxReady = false, fxKey = '';
+  if (GOF_HANGAR_ON) {
+    shipFx = createShipFx({ THREE, layer, lowTier: !!(globalThis.__city?.MOBILE || globalThis.__city?.TIER === 'low') });
+    shipFx.group.visible = false; group.add(shipFx.group);
+    const R = globalThis.__city?.R;
+    const warm = () => { fxReady = true; fxKey = ''; };
+    // compile walks the object regardless of visibility; a camera on the space layer only = the light set used in flight;
+    // against the composer's read buffer (the target the City renders into), like city-space/burn-station warm-ups
+    if (R?.compileAsync) { shipFx.warmAll(); const cam = camera.clone(); cam.layers.set(layer);
+      const comp = globalThis.__city?.comp, rt0 = R.getRenderTarget();
+      let p; try { if (comp?.readBuffer) R.setRenderTarget(comp.readBuffer); p = R.compileAsync(shipFx.group, cam, scene); } catch (e) { p = Promise.reject(e); } finally { R.setRenderTarget(rt0); }
+      p.catch(() => {}).finally(() => { shipFx.group.visible = false; warm(); }); }
+    else warm();
+  }
+  const hullLen = id => { const m = hullModels.get(id); const g = m?.geometry; if (!m || !g?.attributes?.position || !m.isInstancedMesh) return id === 'cb1' ? 14 : 16;
+    if (!g.boundingBox) g.computeBoundingBox(); return (g.boundingBox.max.z - g.boundingBox.min.z) * m.scale.z; };
+  function poseFx(dt) {
+    if (!shipFx) return;
+    shipFx.group.visible = fxReady && !!f && !station;
+    if (!shipFx.group.visible) return;
+    const b = storedBonus(market.ship), key = [market.ship, market.fitted.boost, market.fitted.shield, b?.shieldTier, b?.drones, hullModels.get(market.ship)?.isInstancedMesh].join();
+    if (key !== fxKey) { fxKey = key; shipFx.set({ boost: market.fitted.boost, shieldItem: market.fitted.shield, shieldTier: b?.shieldTier || 0, drones: b?.drones || 0, length: hullLen(market.ship) }); }
+    poseShip(shipFx.group, HULL_MODEL[market.ship] || market.ship, f.x, f.y, f.z, f.yaw, f.pitch, f.roll || 0);
+    shipFx.frame(dt, (f.speed || 0) / 760, shield);
+  }
 
   const style = node('style'); style.textContent = css; document.head.append(style);
   const hud = node('div'); hud.id = 'bcOrbital'; hud.hidden = true; document.body.append(hud);
@@ -343,7 +371,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       }
       active = true; loggedHull = null; group.visible = true; hud.hidden = false; brake = false; refresh();
     },
-    exit() { if (!active) return; active = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
+    exit() { if (!active) return; active = false; if (shipFx) shipFx.group.visible = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
     // ---- Space War hooks (space-combat.mjs / space-fleet-ui.mjs)
     attachWar(w) { war = w; },
@@ -371,6 +399,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     sites: SITES,
     get walkingPort() { return !!physical?.active; },
     get drilling() { return !!drill; },
+    get shipFx() { return shipFx ? { ready: fxReady, visible: shipFx.group.visible, ...shipFx.stats() } : null; },
     get customHull() { return active && market.ship !== 'cb1'; },
     // ?shipfacingtest=1: the hull you fly vs the flight direction (dot ≈ 1 = nose first)
     facing() {
@@ -393,9 +422,9 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       if (auto) {
         const approach = assistFlight(flight, aim);
         if (approach.arrived) { auto = false; brake = true; notice = 'Holding position.'; }
-        return { ...approach.controls, boostScale: Math.max(.8, stats.boost / 1.22) };
+        return { ...approach.controls, boostScale: Math.max(.8, stats.boost / 1.22), turnScale: stats.handling ?? 1 };
       }
-      return { ...input, brake: brake || input.brake, boostScale: Math.max(.8, stats.boost / 1.22) };
+      return { ...input, brake: brake || input.brake, boostScale: Math.max(.8, stats.boost / 1.22), turnScale: stats.handling ?? 1 };
     },
     frame(dt, flight) {
       if (!active) return;
@@ -428,8 +457,9 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
           hull = Math.min(stats.hull, 12); market = { ...market, credits: Math.max(0, market.credits - 40) }; store();
         } else if (foe.hull <= 0) {
           foe.back = elapsed + 75; task = null;
-          wing = awardWingXp(wing, aim.xp, 'combat'); market = { ...market, credits: market.credits + aim.bounty };
-          notice = `Bounty paid: ${aim.bounty} CR. Wing earned sortie XP.`; store();
+          const pay = Math.round(aim.bounty * (1 + (stats.scan || 0)));   // outfitting-bay scanner bonus
+          wing = awardWingXp(wing, aim.xp, 'combat'); market = { ...market, credits: market.credits + pay };
+          notice = `Bounty paid: ${pay} CR. Wing earned sortie XP.`; store();
         }
       } else {
         shield = Math.min(stats.shield, shield + dt * 2.5);
@@ -446,6 +476,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
             model.rotateY(Math.PI); model.rotateZ(-f.roll); applyNose(HULL_MODEL[id] || id, model.quaternion); }   // ?shipfacing=0: old path
         }
       }
+      poseFx(dt);
       for (const s of SITES) {
         const o = sights.get(s.id), ore = remaining[s.id], foe = enemies[s.id];
         if (ore && ore.back && elapsed > ore.back) { ore.back = 0; ore.units = s.units; }

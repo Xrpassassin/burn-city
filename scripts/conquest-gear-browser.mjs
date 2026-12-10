@@ -28,7 +28,7 @@ try {
       for (const id of ['#cqSwap','#cqThrow']) {
         const box = await page.locator(id).boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44 && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height);
-        for (const check of ['#cqCross','#cqVit','#cqZoom','#cqReload','#cqAb','#cqStick','#cqFire','#cqMenu', id === '#cqSwap' ? '#cqThrow' : '#cqSwap']) {
+        for (const check of ['#cqCross','#cqVit','#cqZoom','#cqReload','#cqAb','#cqStick','#cqFire','#cqMenu','#cqMelee','#cqNade', id === '#cqSwap' ? '#cqThrow' : '#cqSwap']) {
           const other = await page.locator(check).boundingBox();
           if (other) assert.ok(!hit(box,other), id + ' overlaps ' + check);
         }

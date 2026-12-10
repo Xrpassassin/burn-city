@@ -129,7 +129,7 @@ test('ranked pilot shares one contract catalog across Sol and Sui and ranks past
    if(poolError)return new Response('',{status:429});
    return Response.json(u.pathname.includes('/sui-network/')?{
     included:[t(invalidSui,'wrong-network')],data:[pool('conflicting',invalidSui,two,100,25)],
-   }:{included:[],data:[evmPool('solana','observed-sol-pool',onlySol,'So11111111111111111111111111111111111111112')]});
+   }:{included:[t(onlySol,'solana-57')],data:[evmPool('solana','observed-sol-pool',onlySol,'So11111111111111111111111111111111111111112')]});
   }
   assert.fail(input);
  }});
@@ -142,6 +142,9 @@ test('ranked pilot shares one contract catalog across Sol and Sui and ranks past
  }
  assert.deepEqual(sol.pools.map(p=>[p.a,p.b]),[['solana-57','solana']]);
  assert.deepEqual(sui.pools,[]);
+ assert.equal(sol.projects[0].marketAddress,onlySol);
+ assert.equal(sol.projects[1].marketAddress,null);
+ assert.equal(sui.projects.find(p=>p.id==='sui-57').marketAddress,null);
  at+=350000;rankError=true;poolError=true;
  const [status,stale]=await read('sui');
  assert.equal(status,200);assert.equal(stale.stale,true);assert.equal(stale.projects.length,50);
@@ -154,4 +157,13 @@ test('provider pool failure still shows ranked towers with no fabricated liquidi
  const [status,result]=await read('sui');
  assert.equal(status,200);assert.equal(result.partial,true);assert.equal(result.poolPagesRead,0);
  assert.equal(result.projects[0].liquidityUsd,null);assert.deepEqual(result.pools,[]);
+});
+
+test('trade identity is present only for a unique observed contract',()=>{
+ const clean=snapshot('sui',rows,[page],40);
+ assert.equal(clean.projects[0].marketAddress,'0x100::one::ONE');
+ assert.equal(clean.native.marketAddress,null);
+ const another={included:[t('0x101::one::ONE','local-a')],data:[]};
+ const ambiguous=snapshot('sui',rows,[page,another],40);
+ assert.equal(ambiguous.projects[0].marketAddress,null);
 });

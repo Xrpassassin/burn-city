@@ -41,6 +41,7 @@ function snapshot(chain, rows, pages, now, rankedContracts=null) {
   }
  }
  for(const a of invalid)byAddress.delete(a);
+ const observed=rankedContracts?new Map(byAddress):byAddress;
  // In ranked mode the platform catalog establishes identity; pool labels
  // never add or override a contract. Disagreement suppresses the rail only.
  if(rankedContracts)for(const [address,id] of rankedContracts){
@@ -71,8 +72,13 @@ function snapshot(chain, rows, pages, now, rankedContracts=null) {
   if(visible.has(a)&&visible.has(b)) pairs.push({id:poolAddress,a,b,liquidityUsd:depth,volume24hUsd:metric(p.volume_usd?.h24),locked:null,
    ...((config.wrapped&&(aAddr===config.gas||bAddr===config.gas))?{wrappedNative:config.wrapped}:{})});
  }
+ // An ambiguous provider contract is not safe to deep-link. Do not use a
+ // ticker or CoinGecko slug to guess which currency the user meant.
+ const addresses=new Map();
+ for(const [address,id] of observed) if(visible.has(id)&&byAddress.get(address)===id)
+  addresses.set(id,addresses.has(id)?null:address);
  const make=(r,id=r.id)=>({
-   id, name:clean(r.name,90), symbol:clean(r.symbol,15).toUpperCase(), logo:assetImage(r.image),
+   id, marketAddress:id===config.native?null:addresses.get(id)??null, name:clean(r.name,90), symbol:clean(r.symbol,15).toUpperCase(), logo:assetImage(r.image),
    marketCapUsd:positive(r)?metric(r.market_cap):null, circulatingSupply:metric(r.circulating_supply),
    marketObservedAt:Number.isFinite(Date.parse(r.last_updated))?new Date(r.last_updated).toISOString():null,
    priceUsd:metric(r.current_price), liquidityUsd:liquidity.get(id)??null, verifiedBurn:null,

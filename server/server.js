@@ -357,6 +357,14 @@ const server = http.createServer(async (req, res) => {
       const b = await body(), result = estatesInstance.leave(String(b.leaseToken || ''));
       return json(res, result.ok ? 200 : 400, result);
     }
+    // Chain cities 50/50 burn/LP split: read-only switch status (all OFF by default); ?cityburntest=1 adds a synthetic dry run.
+    if (url.pathname === '/api/city-burn-split/status' && req.method === 'GET') {
+      if (gate('cbs-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
+      const CBS = require('./city-burn-split'); let out;
+      try { out = CBS.status(CBS.config()); } catch { return json(res, 500, { error: 'invalid_city_burn_split_config' }); }
+      if (url.searchParams.get('cityburntest') === '1') out.dryRun = CBS.dryRun();
+      return json(res, 200, out);
+    }
     if (url.pathname.startsWith('/api/xc/') && xcEstates) {
       if (gate('xc-ip:' + ip, 60, 60e3)) return json(res, 429, { error: 'slow_down' });
       const chain = String(url.searchParams.get('chain') || '');

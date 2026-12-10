@@ -1,0 +1,17 @@
+name: Native sales to liquidity rehearsal
+on:
+  pull_request:
+    paths:
+      - 'tools/native-sales-rehearsal/**'
+      - '.github/workflows/native-sales-rehearsal.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tools/native-sales-rehearsal/*.test.cjs

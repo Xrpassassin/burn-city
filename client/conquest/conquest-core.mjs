@@ -3,6 +3,8 @@
 // ring, spawn at owned posts, three classes, AI soldiers on both sides. Shared by the page runtime (conquest.mjs) and the
 // tests. Sides: 'p' = the player's faction, 'e' = the enemy power (another faction, the Vorr or the Lattice).
 export const RING = 9, FIELD = 120, BLEED_S = 2.5, MAX_S = 480, RESPAWN_S = 4, TICKETS = 150;
+import { gunOf, falloff } from './gunplay-core.mjs';
+import { shieldMax, absorb, regen, onDeath, sees, noise, tactics, tickNades, formSquads, leaderOf, NADES, HEAR_R } from './combat-core.mjs';
 // Classes (Battlefront II style): three open from the start, three unlocked with renown (server-recorded, war-core
 // RENOWN; in-game only). One ability each (Q / the ability button; AI uses theirs too). unlock = renown needed.
 export const CLASSES = Object.freeze({
@@ -46,7 +48,8 @@ export function sidearmFor(cls) {
 export function equipSandbox(u) {
   u.gear = { active: false, spare: sidearmFor(u.cls).mag, charges: 2, pending: null };
 }
-export const weaponOf = u => u.gear?.active ? sidearmFor(u.cls) : CLASSES[u.cls];
+// u.wx = the player's loadout-adjusted weapon stats (loadout-core applyLoadout) while it matches the class
+export const weaponOf = u => u.pick ? CLASSES[u.pick.cls] : u.gear?.active ? sidearmFor(u.cls) : u.wx?.id === u.cls ? u.wx : CLASSES[u.cls];   // u.pick = a weapon taken from a fallen enemy (combat-core)
 export function swapSandbox(u) {
   if (!u.alive || !u.gear || u.reload > 0 || u.rocket || u.focus) return false;
   [u.mag, u.gear.spare] = [u.gear.spare, u.mag];
@@ -105,6 +108,11 @@ export function pushOut(map, x, z, rad = .45) {   // slide out of rocks + clamp 
   for (const o of map.rocks) { const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), m = o.r + rad; if (d < m) { const k = d > 1e-6 ? m / d : 0; x = o.x + dx * k || o.x + m; z = o.z + dz * k; } }
   return [inField(x), inField(z)];
 }
+// is the point (x, y, z) inside solid cover? (rocks: the drawn dodecahedron is ~0.9 r wide and 0.85 h tall at its middle)
+export function solidAt(map, x, y, z) {
+  for (const o of map.rocks) { const dx = x - o.x, dz = z - o.z; if (dx * dx + dz * dz < o.r * o.r * .8 && y < heightAt(map, o.x, o.z) + (o.h || 3) * .85) return true; }
+  return false;
+}
 export function los(map, a, b) {   // line of sight (rocks are tall cylinders)
   const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz || 1;
   for (const o of map.rocks) { const t = Math.max(0, Math.min(1, ((o.x - a.x) * dx + (o.z - a.z) * dz) / L2)), px = a.x + dx * t - o.x, pz = a.z + dz * t - o.z; if (px * px + pz * pz < o.r * o.r * .8) return false; }
@@ -117,12 +125,13 @@ export function createBattle(o) {
   const map = makeMap(o.sector), cap = Math.max(4, Math.min(24, o.cap | 0 || 12));
   const own = o.defend ? ['e', 'p', 'p'] : ['p', null, 'e'];
   const st = { map, me: o.me, foe: o.foe, defend: !!o.defend, t: 0, tickets: { p: TICKETS + (o.bonus | 0), e: TICKETS }, bleed: 0, over: null, seq: 1, feed: [],
-    posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
+    posts: map.posts.map((p, i) => ({ ...p, own: own[i], prog: own[i] === 'p' ? 1 : own[i] === 'e' ? -1 : 0, who: '' })), units: [], cap, aim: o.aim !== false, halo: o.halo !== false, shots: [], shotSeq: 0, rand: rng(o.seed || hash32(o.sector + o.me + o.foe)) };
   // AI fills both sides up to cap/2 each (the human slots are taken out of side p's half)
   const per = cap >> 1, humans = Math.max(1, o.humans | 0 || 1);
   for (let i = 0; i < per - humans; i++) addUnit(st, 'p', botClass(st, 'p', i), true);
   for (let i = 0; i < per; i++) addUnit(st, 'e', botClass(st, 'e', i), true);
   for (const u of st.units) spawn(st, u);
+  if (st.halo) formSquads(st);
   return st;
 }
 // bots pick classes too: a fixed opening mix, then (on respawn) st.pickClass(u) from the commander when it has one
@@ -143,21 +152,91 @@ export function spawn(st, u, postId = null) {
   if (!p) { const foeAt = st.posts.find(x => x.own !== u.side) || st.posts[1]; p = own.slice().sort((a, b) => Math.hypot(a.x - foeAt.x, a.z - foeAt.z) - Math.hypot(b.x - foeAt.x, b.z - foeAt.z))[0]; }
   const a = st.rand() * Math.PI * 2, d = 2 + st.rand() * (RING - 3); [u.x, u.z] = pushOut(st.map, p.x + Math.cos(a) * d, p.z + Math.sin(a) * d);
   if (u.ai && st.pickClass) { const k = st.pickClass(u); if (CLASSES[k] && !(CLASSES[k].max && st.units.some(v => v !== u && v.side === u.side && v.cls === k))) u.cls = k; }
-  u.buff = null; u.buffT = 0; u.rocket = u.focus = false;
-  const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = c.mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
+  u.buff = null; u.buffT = 0; u.rocket = u.focus = false; u.spawnT = st.t; u.sup = 0; u.bloom = 0; u.aimId = null; u.aimT = 0; u.react = 0;
+  u.shMax = shieldMax(st, u.cls); u.sh = u.shMax; u.shT = -9; u.nades = st.halo === false ? 0 : NADES; u.panicT = 0; u.coverPt = null; u.dodgeT = 0; u.pick = null; u.heard = null;
+  const c = CLASSES[u.cls]; u.hp = c.hp; u.alive = true; u.mag = weaponOf(u).mag; u.reload = 0; u.cd = .6; u.target = null; u.goal = null; u.goalT = 0; u.respawn = 0;
   const mid = st.posts[1]; u.yaw = Math.atan2(mid.x - u.x, -(mid.z - u.z));
   return true;
 }
 const say = (st, text) => { st.feed.push({ t: st.t, text }); if (st.feed.length > 6) st.feed.shift(); };
+// ---------- AI aim model (Dec 10, 2026; Derrik: "the AI are aiming too well, they should miss a few more shots instead of
+// blazing everything instantly"). AI shots sample a real angular error (gaussian, radians) against a soldier-sized hitbox,
+// so misses are real misses that fly past (st.shots feeds the bolt FX). The error starts wide when a target is acquired and
+// shrinks with time on target (SETTLE_S); a reaction delay comes first (no instant shot on sight or on spawn). Penalties:
+// shooter moving, target moving, suppression (near misses), recoil bloom from sustained fire. Bonuses: officer aura, Focus.
+// Target: ~25-40 % hits for a basic trooper at mid range (test: conquest-core.test.mjs "aim model"). st.aim === false
+// (?groundaim=0) restores the classic hit-chance roll. Players keep the classic roll (they aim with the crosshair).
+export const AIM = Object.freeze({
+  // s0 = settled spread, s1 = spread on acquiring (rad, 1 sigma, horizontal; vertical is VERT x), react = seconds before
+  // the first shot (x 0.75..1.25), bloom = spread added per shot (decays), tau = settle time constant (s)
+  trooper: Object.freeze({ s0: .013, s1: .06, react: .55, bloom: .003, tau: .55 }),
+  heavy: Object.freeze({ s0: .022, s1: .075, react: .7, bloom: .0025, tau: .7 }),
+  sniper: Object.freeze({ s0: .004, s1: .05, react: .95, bloom: .006, tau: 1 }),
+  engineer: Object.freeze({ s0: .034, s1: .08, react: .5, bloom: .006, tau: .45 }),
+  officer: Object.freeze({ s0: .018, s1: .065, react: .5, bloom: .004, tau: .5 }),
+  elite: Object.freeze({ s0: .013, s1: .052, react: .42, bloom: .0025, tau: .45 }),
+});
+export const HITBOX = Object.freeze({ w: .3, h: .82 }), VERT = .6, JITTER = .3, SPAWN_REACT = .85, SUP_MAX = 1.5;
+const gauss = r => Math.sqrt(-2 * Math.log(Math.max(1e-9, r()))) * Math.cos(2 * Math.PI * r());
+// seconds an AI soldier needs between seeing a target and the first shot
+export function reactionFor(st, u, v) {
+  const a = AIM[u.cls] || AIM.trooper; let s = a.react * (.75 + st.rand() * .5) + (u.sup || 0) * .25;
+  if (st.t - (u.spawnT ?? -9) < 1.5) s = Math.max(s, SPAWN_REACT);   // fresh off the dropship: look around first
+  if (v && st.t - (v.spawnT ?? -9) < 1) s += .3;                       // the target just appeared
+  return s;
+}
+// current 1-sigma angular spread for u shooting at v (pure; tests read it)
+export function aimSpread(st, u, v) {
+  const a = AIM[u.cls] || AIM.trooper, settle = Math.exp(-Math.max(0, (u.aimT || 0) - (u.react || 0)) / a.tau);
+  let s = a.s0 + (a.s1 - a.s0) * settle + (u.bloom || 0);
+  if (u.moving) s *= 1.2;
+  if (v?.moving) s += .006;
+  s *= 1 + (u.sup || 0) * .6;
+  if (aura(st, u)) s *= .85;
+  if (u.focus) s *= .4;
+  return s;
+}
+// shot log for the page FX: { n (seq), t, id (shooter), side, cls, to: [x,y,z], hit, kind: 'bolt'|'rocket', at (target id) }
+function logShot(st, u, v, hit, x, y, z, kind = 'bolt') {
+  const L = st.shots ||= []; L.push({ n: st.shotSeq = (st.shotSeq || 0) + 1, t: st.t, id: u.id, side: u.side, cls: u.cls, to: [x, y, z], hit, kind, at: v?.id ?? null });
+  if (L.length > 48) L.shift();
+  noise(st, u, HEAR_R);
+}
+// where a shot with offsets (dx lateral, dy vertical, metres at the target) ends: on the target when it hits, else past it
+function shotEnd(st, u, v, dx, dy, hit) {
+  const ax = v.x - u.x, az = v.z - u.z, d = Math.hypot(ax, az) || 1, fx = ax / d, fz = az / d, k = hit ? 1 : 1 + (6 + st.rand() * 10) / d;
+  const x = u.x + (ax + -fz * dx) * k, z = u.z + (az + fx * dx) * k, ty = heightAt(st.map, v.x, v.z) + 1.15 + dy;
+  const y = hit ? ty : Math.max(heightAt(st.map, x, z) + .05, heightAt(st.map, u.x, u.z) + 1.35 + (ty - heightAt(st.map, u.x, u.z) - 1.35) * k);
+  return [x, y, z];
+}
+function aimedShot(st, u, v, c, d) {
+  const a = AIM[u.cls] || AIM.trooper, s = aimSpread(st, u, v), dx = gauss(st.rand) * Math.hypot(s * d, JITTER), dy = gauss(st.rand) * Math.hypot(s * VERT * d, JITTER);   // JITTER: sway/strafe, metres, so close range isn't a laser either
+  u.bloom = Math.min(.05, (u.bloom || 0) + a.bloom);
+  const focus = u.focus; u.focus = false;
+  if (u.rocket) { u.rocket = false; const ax = v.x - u.x, az = v.z - u.z, L = Math.hypot(ax, az) || 1, k = 1 + dy / Math.max(4, d) * 4;   // rockets land short/long + wide
+    const bx = u.x + ax * k + -az / L * dx, bz = u.z + az * k + ax / L * dx; logShot(st, u, v, false, bx, heightAt(st.map, bx, bz) + .3, bz, 'rocket'); return splash(st, u, bx, bz); }
+  const hit = Math.abs(dx) < HITBOX.w && Math.abs(dy) < HITBOX.h, end = shotEnd(st, u, v, dx, dy, hit);
+  logShot(st, u, v, hit, end[0], end[1], end[2]);
+  if (!hit) { if (Math.hypot(dx, dy) < 2.5) v.sup = Math.min(SUP_MAX, (v.sup || 0) + .25); return 0; }
+  v.sup = Math.min(SUP_MAX, (v.sup || 0) + .15);
+  return hurt(st, v, c.dmg * falloff(gunOf(u.cls, !!u.gear?.active), d) * (focus ? 2 : 1) * (u.buff === 'rally' && u.buffT > st.t ? 1.25 : 1), u);
+}
+// damage of one hit from u on v at distance d (falloff per weapon, headshots, Focus, Rally); the player's gunplay ray uses it
+export function playerDamage(st, u, v, d, head = false, g = gunOf(u.cls, !!u.gear?.active), focus = u.focus) {
+  return weaponOf(u).dmg * falloff(g, d) * (head ? g.head : 1) * (focus ? 2 : 1) * (u.buff === 'rally' && u.buffT > st.t ? 1.25 : 1);
+}
 // one shot from u at v (already in range + LOS); returns damage dealt (0 = miss)
 export function shoot(st, u, v, bonusAcc = 0) {
   const c = weaponOf(u); if (!u.alive || !v?.alive || u.reload > 0 || u.cd > 0 || u.mag <= 0) return -1;
   u.cd = c.rate; u.mag--; if (u.mag <= 0) u.reload = c.reload;
   const d = Math.hypot(v.x - u.x, v.z - u.z); if (d > c.range) return 0;
-  if (u.rocket) { u.rocket = false; return splash(st, u, v.x, v.z); }   // rockets don't miss the ground
+  if (u.ai && st.aim !== false) return aimedShot(st, u, v, c, d);
+  if (u.rocket) { u.rocket = false; logShot(st, u, v, true, v.x, heightAt(st.map, v.x, v.z) + .3, v.z, 'rocket'); return splash(st, u, v.x, v.z); }   // classic: rockets don't miss the ground
   const focus = u.focus; u.focus = false;
   const p = Math.max(.08, Math.min(.95, c.acc + bonusAcc + aura(st, u) + (focus ? .3 : 0) - d / c.range * .45 - (v.moving ? .08 : 0)));
-  if (st.rand() > p) return 0;
+  const hit = st.rand() <= p, j = hit ? 0 : (st.rand() < .5 ? -1 : 1) * (.5 + st.rand()), end = shotEnd(st, u, v, j, hit ? 0 : (st.rand() - .5), hit);
+  logShot(st, u, v, hit, end[0], end[1], end[2]);
+  if (!hit) return 0;
   return hurt(st, v, c.dmg * (focus ? 2 : 1) * (u.buff === 'rally' && u.buffT > st.t ? 1.25 : 1), u);
 }
 // officer aura: +0.1 accuracy within AURA_R of a living friendly officer (not the officer himself)
@@ -179,11 +258,11 @@ export function ability(st, u) {
   if (!u.ai || st.feedAb) say(st, `${u.name}: ${a.name}`);
   return true;
 }
-export const speedOf = (st, u) => CLASSES[u.cls].speed * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
+export const speedOf = (st, u) => (u.wx?.id === u.cls ? u.wx.speed : CLASSES[u.cls].speed) * (u.buff === 'sprint' && u.buffT > st.t ? 1.6 : 1);
 export function hurt(st, v, dmg, by = null) {
-  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; v.hp -= dmg;
-  if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } }
-  return dmg;
+  if (!v.alive) return 0; if (v.buff === 'shield' && v.buffT > st.t) dmg *= .4; const total = dmg; dmg = absorb(st, v, dmg); v.hp -= dmg;
+  if (v.hp <= 0) { v.hp = 0; v.alive = false; v.deaths++; v.respawn = RESPAWN_S; st.tickets[v.side] = Math.max(0, st.tickets[v.side] - 1); if (by) { by.kills++; if (!by.ai || !v.ai) say(st, `${by.name} ✖ ${v.name}`); } onDeath(st, v); }
+  return total;
 }
 export function reload(u) { const c = weaponOf(u); if (u.alive && u.reload <= 0 && u.mag < c.mag) u.reload = c.reload; }
 // AI + capture + tickets for dt seconds. humans = units controlled elsewhere (positions/firing applied by the runtime)
@@ -192,10 +271,14 @@ export function step(st, dt) {
   st.t += dt;
   for (const u of st.units) {
     if (u.cd > 0) u.cd -= dt;
+    if (u.sup) u.sup = Math.max(0, u.sup - dt * .5);
+    if (u.bloom) u.bloom *= Math.exp(-dt * 4);
+    if (u.alive && u.shMax) regen(st, u, dt);
     if (u.reload > 0) { u.reload -= dt; if (u.reload <= 0) { u.reload = 0; u.mag = weaponOf(u).mag; } }
     if (!u.alive) { if (u.ai && !u.bench && (u.respawn -= dt) <= 0) spawn(st, u); continue; }
     if (u.ai) think(st, u, dt);
   }
+  if (st.halo !== false) tickNades(st, dt);
   capture(st, dt);
   // bleed: the side holding fewer posts loses a ticket every BLEED_S (faster the more posts it is behind)
   const np = st.posts.filter(p => p.own === 'p').length, ne = st.posts.filter(p => p.own === 'e').length;
@@ -227,10 +310,12 @@ function think(st, u, dt) {
   // targets: nearest visible enemy in range, rechecked every 0.4 s
   if ((u.seekT -= dt) <= 0) {
     u.seekT = .4 + st.rand() * .2; let best = null, bd = c.range;
-    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && los(st.map, u, v)) { bd = d; best = v; } }
+    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && sees(st, u, v, d) && los(st.map, u, v)) { bd = d; best = v; } }
     u.target = best ? best.id : null;
   }
   const tgt = u.target != null ? st.units.find(v => v.id === u.target && v.alive) : null;
+  // aim bookkeeping: a new target restarts the reaction delay and the settle clock
+  if ((tgt?.id ?? null) !== u.aimId) { u.aimId = tgt?.id ?? null; u.aimT = 0; u.react = tgt ? reactionFor(st, u, tgt) : 0; } else if (tgt) u.aimT += dt;
   // goal post every ~4 s: the commander's post for this soldier (u.post, commander.mjs) when it has one, else the nearest
   // post not ours (or being taken from us), else hold a random own post
   const ordered = u.post && st.posts.find(p => p.id === u.post);
@@ -245,15 +330,26 @@ function think(st, u, dt) {
     const a = st.rand() * Math.PI * 2, d = st.rand() * (RING - 2); u.goal = { x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d };
     }
   }
+  // squads: grunts keep near their leader (loose wedge); a soldier who heard gunfire and has nothing to shoot goes to look
+  if (st.halo !== false && !tgt) {
+    const L = !u.lead && leaderOf(st, u);
+    if (L && L.alive && L !== u && Math.hypot(L.x - u.x, L.z - u.z) > 14) { const k = (u.id % 3) - 1; u.goal = { x: L.x - Math.sin(L.yaw) * 3 + Math.cos(L.yaw) * k * 3, z: L.z + Math.cos(L.yaw) * 3 + Math.sin(L.yaw) * k * 3 }; u.goalT = Math.max(u.goalT, 1.5); }
+    else if (u.heard && st.t - u.heard.t < 6 && !ordered && Math.hypot(u.heard.x - u.x, u.heard.z - u.z) > 4) { u.goal = { x: u.heard.x, z: u.heard.z }; u.goalT = Math.max(u.goalT, 2); }
+  }
   // abilities: bots use theirs when it helps (cheap checks, no extra scans beyond the target already found)
   if (u.abT <= st.t && (tgt || u.hp < c.hp * .5)) {
     const a = c.ab.id, d = tgt ? Math.hypot(tgt.x - u.x, tgt.z - u.z) : 1e9;
     if ((a === 'rocket' && d < c.range * .8) || (a === 'focus' && d > 40) || (a === 'shield' && tgt) || ((a === 'supply' || a === 'rally') && (u.hp < c.hp * .6 || u.mag < c.mag * .3)) || (a === 'sprint' && !tgt)) ability(st, u);
   } else if (c.ab.id === 'sprint' && u.abT <= st.t && !tgt && u.goal && Math.hypot(u.goal.x - u.x, u.goal.z - u.z) > 40) ability(st, u);
   let mx = 0, mz = 0, sp = speedOf(st, u);
-  if (tgt) {
+  if (tgt && st.halo !== false) {   // Halo-style tactics (combat-core): melee, dodge, grenades, cover, flank, panic
     u.yaw = Math.atan2(tgt.x - u.x, -(tgt.z - u.z));
-    if (u.cd <= 0 && u.reload <= 0) shoot(st, u, tgt);
+    const d = Math.hypot(tgt.x - u.x, tgt.z - u.z), o = tactics(st, u, tgt, d, c, dt);
+    if (o.fire && u.cd <= 0 && u.reload <= 0 && (st.aim === false || u.aimT >= u.react)) shoot(st, u, tgt);
+    mx = o.mx; mz = o.mz; sp *= o.sp;
+  } else if (tgt) {
+    u.yaw = Math.atan2(tgt.x - u.x, -(tgt.z - u.z));
+    if (u.cd <= 0 && u.reload <= 0 && (st.aim === false || u.aimT >= u.react)) shoot(st, u, tgt);
     const d = Math.hypot(tgt.x - u.x, tgt.z - u.z); sp *= .45;   // fight while advancing slowly, strafing a little
     const side = Math.sin(st.t * 1.3 + u.id) * .6; mx = Math.sin(u.yaw + Math.PI / 2) * side; mz = -Math.cos(u.yaw + Math.PI / 2) * side;
     if (d > c.range * .6) { mx += Math.sin(u.yaw); mz -= Math.cos(u.yaw); }
@@ -279,7 +375,9 @@ export function setHumans(st, n) {
 // compact snapshot for co-op (host → guests) and its inverse; ~25 bytes per unit
 export function snapshot(st) {
   return { t: +st.t.toFixed(1), tk: [st.tickets.p, st.tickets.e], po: st.posts.map(p => [p.own === 'p' ? 1 : p.own === 'e' ? -1 : 0, +p.prog.toFixed(3)]), ov: st.over ? st.over.win : 0,
-    u: st.units.filter(u => u.ai).map(u => [u.id, u.side === 'p' ? 1 : 0, CLASS_IDS.indexOf(u.cls), +u.x.toFixed(1), +u.z.toFixed(1), +u.yaw.toFixed(2), Math.round(u.hp), u.alive ? 1 : 0, u.moving ? 1 : 0]) };
+    u: st.units.filter(u => u.ai).map(u => [u.id, u.side === 'p' ? 1 : 0, CLASS_IDS.indexOf(u.cls), +u.x.toFixed(1), +u.z.toFixed(1), +u.yaw.toFixed(2), Math.round(u.hp), u.alive ? 1 : 0, u.moving ? 1 : 0]),
+    nd: (st.nades || []).slice(0, 8).map(n => [n.id, +n.x.toFixed(1), +n.y.toFixed(1), +n.z.toFixed(1), +n.vx.toFixed(1), +n.vy.toFixed(1), +n.vz.toFixed(1), +n.fuse.toFixed(2), n.side === 'p' ? 1 : 0, n.by]),
+    dr: (st.drops || []).slice(-8).map(d => [d.id, +d.x.toFixed(1), +d.z.toFixed(1), CLASS_IDS.indexOf(d.cls), +(d.until - st.t).toFixed(1)]) };   // weapons on the ground   // live grenades (Halo combat) so guests see them fly
 }
 export function applySnapshot(st, s) {
   if (!s || !Array.isArray(s.u) || !Array.isArray(s.po)) return st;
@@ -292,6 +390,9 @@ export function applySnapshot(st, s) {
     Object.assign(u, { x: +x, z: +z, yaw: +yaw, hp: +hp, alive: !!alive, moving: !!mv });
   }
   st.units = st.units.filter(u => !u.ai || seen.has(u.id));
+  // grenades: the host's list, minus the ones this guest threw itself (st.selfGhost = its ghost id there; drawn locally)
+  if (Array.isArray(s.nd)) st.nades = [...(st.nades || []).filter(n => n.local), ...s.nd.slice(0, 8).filter(a => a[9] !== st.selfGhost).map(([id, x, y, z, vx, vy, vz, fuse, side, by]) => ({ id, x: +x, y: +y, z: +z, vx: +vx, vy: +vy, vz: +vz, fuse: +fuse, side: side ? 'p' : 'e', by }))];
+  if (Array.isArray(s.dr)) { const taken = st.dropsTaken ||= new Set(); st.drops = s.dr.slice(0, 8).filter(a => !taken.has(a[0]) && CLASS_IDS[a[3]]).map(([id, x, z, ci, left]) => ({ id, x: +x, z: +z, cls: CLASS_IDS[ci], side: 'e', until: st.t + Math.max(0, Math.min(30, +left || 0)) })); }
   if (s.ov && !st.over) st.over = { win: s.ov, why: 'host', t: st.t };
   return st;
 }

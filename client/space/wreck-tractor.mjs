@@ -1,4 +1,6 @@
 // Local-only ship-wreck scenery. This module has no loot, wallet, inventory or credit hooks.
+// Reach grows with an outfitting-bay tractor beam module (gof-hangar-core flyingBonus, re-read once a second).
+import { flyingBonus } from './gof-hangar-core.mjs';
 export const WRECK_CAP = 12;
 export const WRECK_LIFE = 16;
 export const TRACTOR_RANGE = 260;
@@ -26,7 +28,7 @@ export function createWreckTractor({ THREE, root, layer }) {
   const matrix = new THREE.Matrix4(), source = new THREE.Vector3(), end = new THREE.Vector3();
   const midpoint = new THREE.Vector3(), scale = new THREE.Vector3(), up = new THREE.Vector3(0,1,0);
   const colour = new THREE.Color();
-  let count = 0;
+  let count = 0, range = TRACTOR_RANGE, beamW = .8, rangeAt = -1, clock = 0;
   const reset = () => { wrecks.length = 0; active = null; mesh.count = 0; };
   const put = (p, tint, intensity, matrixFrom = null) => {
     if (!matrixFrom) matrix.makeScale(3.6, 3.6, 3.6).setPosition(p);
@@ -45,9 +47,10 @@ export function createWreckTractor({ THREE, root, layer }) {
     frame(dt, flight) {
       if (!valid(flight)) { reset(); return; }
       dt = Number.isFinite(dt) ? Math.min(.1, Math.max(0,dt)) : 0;
-      count = 0;
+      count = 0; clock += dt;
+      if (clock - rangeAt > 1 || rangeAt < 0) { rangeAt = clock; const b = flyingBonus(); range = TRACTOR_RANGE * (b?.tractor || 1); beamW = .8 + .35 * (b?.tractorTier || 0); }
       source.set(flight.x, flight.y - 7, flight.z);
-      let nearest = -1, closest = TRACTOR_RANGE ** 2;
+      let nearest = -1, closest = range ** 2;
       for (let i = wrecks.length - 1; i >= 0; i--) {
         const w = wrecks[i];
         w.age += dt;
@@ -63,13 +66,13 @@ export function createWreckTractor({ THREE, root, layer }) {
       if (nearest >= 0) { wrecks.splice(nearest,1); active = { point:end.clone(), at:0 }; }
       if (active) {
         active.at += dt;
-        if (active.at >= PULL_SECONDS || source.distanceTo(active.point) > TRACTOR_RANGE * 1.3) active = null;
+        if (active.at >= PULL_SECONDS || source.distanceTo(active.point) > range * 1.3) active = null;
       }
       if (active) {
         const t = active.at / PULL_SECONDS, length = source.distanceTo(active.point);
         if (length > 2) {
           midpoint.copy(source).lerp(active.point,.5);
-          matrix.lookAt(source,active.point,up).scale(scale.set(.8,.8,length)).setPosition(midpoint);
+          matrix.lookAt(source,active.point,up).scale(scale.set(beamW,beamW,length)).setPosition(midpoint);
           put(midpoint,0x4addff,(1-t)*.46,matrix);
         }
         for (let i=0; i<SPARK_COUNT; i++) {

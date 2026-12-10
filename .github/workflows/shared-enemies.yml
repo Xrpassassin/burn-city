@@ -36,4 +36,4 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: node --test client/space/*.test.mjs server/space*.test*
-      - run: node --test test/space-shared-patrol.test.cjs test/space-hits.test.cjs
+      - run: node --test test/space-shared-patrol.test.cjs test/space-hits.test.cjs test/space-weapons.test.cjs

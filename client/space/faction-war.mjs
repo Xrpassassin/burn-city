@@ -17,6 +17,11 @@ import { formatRange, spaceState } from '../js/space-roam-core.mjs';
 // 700 m docking bubbles (ISS, Burn Station) and for 10 s after leaving one or entering a flight zone (space-war-pvp.js).
 const PVP_ON = new URLSearchParams(location.search).get('pvp') !== '0';
 const POLL_MS = 20000, SHOT_MS = 850, CONE = Math.cos(20 * Math.PI / 180), RANGE = 880;
+// Wingmen in PvP (Dec 9 2026): hostile pilots' wingmen are targets too, and your wingmen fight back at hostile pilots and
+// wingmen (server/space-war-pvp.js `w` / `from`). ?wingpvp=0 = pilots only (as before); ?wingshare=0 also turns it off.
+const WING_PVP = (() => { const q = new URLSearchParams(location.search); return q.get('wingpvp') !== '0' && q.get('wingshare') !== '0'; })();
+const WING_SHOT_MS = 1250, SEE = 2500, WCLS = ['fighter', 'interceptor', 'gunship', 'support'];
+const fwdOf = (yaw = 0, pitch = 0) => ({ x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) });
 const css = `#bcWarBadge{position:fixed;left:max(10px,env(safe-area-inset-left));top:0;transform:translateY(var(--wy,60vh));z-index:45;pointer-events:none;
 font:700 10.5px/1.25 system-ui;color:#ffe3c2;background:#140a05b8;border:1px solid #ff9a4a66;border-radius:8px;padding:4px 7px;max-width:min(46vw,190px);text-shadow:0 1px 2px #000}
 #bcWarBadge b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fc,#ffd79a);letter-spacing:.04em}
@@ -168,26 +173,52 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     return true;
   }
   // ---- PvP: pick the enemy pilot in the nose cone, one burst per SHOT_MS while firing; the server decides
+  const wingShotAt = []; let peerFoesOn = false, wingShots = 0;
+  function setFoes(list) { if (!WING_PVP || !war?.ev?.setPeerFoes) return; if (list.length || peerFoesOn) war.ev.setPeerFoes(list); peerFoesOn = list.length > 0; }
   function pvp(f) {
-    const m = mmo(); if (!PVP_ON || !m?.send || !view?.on) return;
+    const m = mmo(); if (!PVP_ON || !m?.send || !view?.on) { setFoes([]); return; }
     if (!pvpOff && m.onEvent) pvpOff = m.onEvent(onEvent);
-    if (performance.now() - lastShot < SHOT_MS || performance.now() < fireCheckAt) return; fireCheckAt = performance.now() + 150;   // war.stats() is not free: poll it at ~7 Hz
-    const F = myFaction(); if (!F || !war?.stats || !(war.stats().firing)) return;
-    const sec = WR.sectorAt(system(), f); if (!sec || !shares(sec.id)?.hot) return;
-    if (performance.now() - lastShot < SHOT_MS) return;
-    const fwd = { x: Math.sin(f.yaw) * Math.cos(f.pitch), y: Math.sin(f.pitch), z: -Math.cos(f.yaw) * Math.cos(f.pitch) };
-    let best = null, bd = RANGE;
+    const now = performance.now();
+    if (now < fireCheckAt) return; fireCheckAt = now + 150;   // war.stats() is not free: poll it at ~7 Hz
+    const F = myFaction(), sec = F && WR.sectorAt(system(), f);
+    if (!F || !sec || !shares(sec.id)?.hot) { setFoes([]); return; }
+    // hostile pilots (and, with wing PvP, their wingmen) within SEE: stand-ins in Space War for aim, markers and your wingmen
+    const foes = [];
     for (const q of m.list()) {
       const qf = WR.powerOfTag(q.tag); if (!qf || qf === F || !WR.POWERS[qf].joinable) continue;
-      const dx = q.x - f.x, dy = q.y - f.y, dz = q.z - f.z, d = Math.hypot(dx, dy, dz); if (d > bd || d < 1) continue;
-      if ((fwd.x * dx + fwd.y * dy + fwd.z * dz) / d < CONE) continue; best = q; bd = d;
+      if (Math.hypot(q.x - f.x, q.y - f.y, q.z - f.z) < SEE) foes.push({ key: 'p' + q.id, id: q.id, x: q.x, y: q.y, z: q.z, hull: q.ship, n: q.n, dir: fwdOf(q.yaw, q.pitch) });
+      if (WING_PVP) for (const w of q.wings || []) if (Math.hypot(w.x - f.x, w.y - f.y, w.z - f.z) < SEE)
+        foes.push({ key: `w${q.id}:${w.w}`, id: q.id, w: w.w, x: w.x, y: w.y, z: w.z, hull: w.hull, cls: WCLS[w.c], dir: fwdOf(w.yaw, w.pitch) });
     }
-    if (!best) return;
-    lastShot = performance.now(); shots++; m.send({ t: 'pvp', target: best.id });
+    setFoes(foes);
+    if (!foes.length) return;
+    // your own burst: the nearest hostile pilot or wingman in the nose cone, one per SHOT_MS while FIRE is held
+    if (now - lastShot >= SHOT_MS && war?.stats?.().firing) {
+      const fwd = fwdOf(f.yaw, f.pitch);
+      let best = null, bd = RANGE;
+      for (const q of foes) {
+        const dx = q.x - f.x, dy = q.y - f.y, dz = q.z - f.z, d = Math.hypot(dx, dy, dz); if (d > bd || d < 1) continue;
+        if ((fwd.x * dx + fwd.y * dy + fwd.z * dz) / d < CONE) continue; best = q; bd = d;
+      }
+      if (best) { lastShot = now; shots++; m.send({ t: 'pvp', target: best.id, ...(best.w != null && { w: best.w }) }); }
+    }
+    // your wingmen fight back: each one shooting a hostile pilot / wingman sends its own burst (server checks its pose)
+    if (WING_PVP) for (const s of war?.ev?.wingPvp?.() || []) {
+      if (now - (wingShotAt[s.from] || 0) < WING_SHOT_MS) continue;
+      wingShotAt[s.from] = now; wingShots++; m.send({ t: 'pvp', ...s });
+    }
   }
   function onEvent(e) {
     const me = mmo()?.myId?.();
-    if (e.e === 'pvpHit') { if (e.from === me) { hits++; tell(`Hit · ${Math.max(0, e.hp)}% hull left`); } else if (e.to === me) { lastHit = performance.now(); tell(`⚠ Under fire · hull ${Math.max(0, e.hp)}%`); } }
+    if (e.e === 'pvpHit' && e.w != null) {   // a wingman was hit (yours, or one your side shot)
+      if (e.from === me) { hits++; war?.ev?.peerFoeHp?.(e.to, e.w, e.hp); if (e.fw == null) tell(`Hit wingman · ${Math.max(0, e.hp)}% left`); }
+      else if (e.to === me) tell(`⚠ Your wingman is under fire · ${Math.max(0, e.hp)}%`, 'war-wing');
+    }
+    else if (e.e === 'pvpHit') { if (e.from === me) { hits++; war?.ev?.peerFoeHp?.(e.to, null, e.hp); tell(e.fw != null ? `Your wingman hit · ${Math.max(0, e.hp)}% hull left` : `Hit · ${Math.max(0, e.hp)}% hull left`); } else if (e.to === me) { lastHit = performance.now(); tell(`⚠ Under fire · hull ${Math.max(0, e.hp)}%`); } }
+    else if (e.e === 'pvpWingDown') {
+      if (e.to === me) { war?.ev?.wingDown?.(e.w); tell(`✖ ${e.killer} shot down one of your wingmen · ejected`); }
+      else if (e.from === me) tell(`✖ A wingman of ${e.victim} is down`);
+    }
     else if (e.e === 'pvpDown') {
       if (e.from === me) tell(e.credited ? `✖ ${e.victim} knocked out · +${e.xp} war XP` : `✖ ${e.victim} knocked out (no credit: same pilot or daily cap)`);
       else if (e.to === me) { lastHit = performance.now(); downs++; tell(`✖ Knocked out by ${e.killer} · limping to a safe zone`); limpHome(); }
@@ -252,5 +283,5 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     return null;
   }
   return { frame, hide, marks, prompt, prompts, act, draw, statLines, where, hideStationNames, refresh: () => poll(true), get view() { return view; },
-    stats: () => ({ on: !!view?.on, faction: myFaction(), rank: view?.me?.rank?.name || null, sector: lastSector, hot: view?.sectors.filter(s => s.hot).map(s => s.id) || [], shots, hits, downs, wing: view?.me?.wing || null }) };
+    stats: () => ({ on: !!view?.on, faction: myFaction(), rank: view?.me?.rank?.name || null, sector: lastSector, hot: view?.sectors.filter(s => s.hot).map(s => s.id) || [], shots, hits, downs, wingShots, peerFoes: peerFoesOn, wing: view?.me?.wing || null }) };
 }

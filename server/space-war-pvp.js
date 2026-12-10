@@ -23,6 +23,15 @@ function inSafe(p, t) {
   return !!st && Math.hypot(p.x - st.x, p.y - st.y, p.z - st.z) < st.radius + SAFE_R;
 }
 const DMG = { cb1: 12, talon: 14, raptor: 13, prospector: 10, warden: 17, mender: 8, vanguard: 11 };
+// Squadron wingmen in PvP (Dec 9 2026): a pilot's wingmen ride presence (`p.wg`, space-mmo.js). Frames may name a target
+// wingman (`w`: 0..5 of the target pilot's wg) and/or a shooting wingman (`from`: 0..5 of yours, its own pose + 35° cone,
+// one burst per WING_HIT_MS each). Same faction / contested-sector / safe-bubble / protection rules as pilots. Wingmen have
+// their own small PvP pool (WING_HP, same lazy regen); a knocked-out wingman sends `pvpWingDown` to both pilots (the
+// owner's client ejects it as wounded, as when pirates shoot it down). No rewards for wingman knock-outs; a pilot knocked
+// out by your wingman counts as your knock-out (war XP/influence as before, never credits). SPACE_WINGPVP=0 = pilots only.
+const WING_HP = 60, WING_HIT_MS = 1200, WING_CONE = Math.cos(35 * Math.PI / 180), WING_DMG = [7, 6, 9, 4];   // fighter, interceptor, gunship, support
+const wingPvpOn = () => process.env.SPACE_WINGPVP !== '0' && process.env.SPACE_WINGSHARE !== '0';
+const wingIdx = v => Number.isSafeInteger(v) && v >= 0 && v < 6 ? v : null;
 const SYS = { 'sys:burn': 'burn', 'sys:ashfall': 'ashfall', 'sys:crimson': 'crimson' };
 // Ground Conquest co-op rooms reuse the presence shards: zone 'gc:<sector>:<faction>' (same faction, same sector battle).
 // Keep the sector list in step with client/space/war-core.mjs (space-war.test.mjs checks it).
@@ -31,9 +40,9 @@ const CONQUEST_ZONES = WAR_SECTORS.flatMap(s => ['league', 'corsairs', 'covenant
 const GC_MAX = 2000, GC_PER_S = 6;
 
 const dirOf = (yaw, pitch) => { const f = Math.cos(pitch); return { x: Math.sin(yaw) * f, y: Math.sin(pitch), z: -Math.cos(yaw) * f }; };
-function hpOf(q, t) {   // lazy regen: full after REGEN_DELAY + time
-  const s = q.pvp; if (!s) return HP;
-  if (t - s.hitAt > REGEN_DELAY) { s.hp = Math.min(HP, s.hp + (t - Math.max(s.regenFrom, s.hitAt + REGEN_DELAY)) / 1000 * REGEN_PER_S); s.regenFrom = t; }
+function hpOf(q, t, max = HP) {   // lazy regen: full after REGEN_DELAY + time (q = pilot, or a wingman's pool holder)
+  const s = q.pvp; if (!s) return max;
+  if (t - s.hitAt > REGEN_DELAY) { s.hp = Math.min(max, s.hp + (t - Math.max(s.regenFrom, s.hitAt + REGEN_DELAY)) / 1000 * REGEN_PER_S); s.regenFrom = t; }
   return s.hp;
 }
 
@@ -50,27 +59,44 @@ function create({ runtime = () => null, now = () => Date.now(), isSafe = inSafe 
     if (!m || m.t !== 'pvp') return null;
     const war = runtime(); if (!war || !war.on() || !pvpOn()) return refuse('off');
     const t = now(); stats.shots++;
-    if (t - (p.pvpShotAt || 0) < HIT_MS) return refuse('rate');
-    p.pvpShotAt = t;
+    const fw = wingIdx(m.from), tw = wingIdx(m.w);
+    if ((fw !== null || tw !== null) && !wingPvpOn()) return refuse('off');
+    if (fw !== null) { const at = (p.pvpWingAt ||= []); if (t - (at[fw] || 0) < WING_HIT_MS) return refuse('rate'); at[fw] = t; }
+    else { if (t - (p.pvpShotAt || 0) < HIT_MS) return refuse('rate'); p.pvpShotAt = t; }
     const system = SYS[p.zone]; if (!system || !p.shard) return refuse('zone');
     const q = [...peers()].find(x => x.id === (m.target | 0) && x !== p);
     if (!q || q.zone !== p.zone || q.shard !== p.shard) return refuse('no_target');
+    const src = fw !== null ? p.wg?.[fw] : p, dst = tw !== null ? q.wg?.[tw] : q;
+    if (!src || !dst) return refuse('no_wing');
     if (t - p.seen > FRESH_MS || t - q.seen > FRESH_MS) return refuse('stale');
     if (isSafe(p, t)) return refuse('safe_zone');
     if (q.pvp && q.pvp.protect > t) return refuse('protected');
     if (p.pvp && p.pvp.protect > t) p.pvp.protect = 0;   // shooting ends your own protection
     const fa = war.faction(ident), fb = q.ident ? war.faction(q.ident) : null;
     if (!fa || !fb || fa === fb) return refuse('faction');
-    const za = war.zone(system, p), zb = war.zone(system, q);
+    const za = war.zone(system, src), zb = war.zone(system, dst);
     if (!za || za !== zb) return refuse('not_contested');
     if (isSafe(q, t) || t - (q.safeAt || 0) < UNDOCK_MS || t - (q.zoneAt || 0) < SPAWN_MS) return refuse('protected');
-    const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z, d = Math.hypot(dx, dy, dz);
+    const dx = dst.x - src.x, dy = dst.y - src.y, dz = dst.z - src.z, d = Math.hypot(dx, dy, dz);
     if (d > RANGE || d < 1) return refuse('range');
-    const f = dirOf(p.yaw, p.pitch); if ((f.x * dx + f.y * dy + f.z * dz) / d < CONE) return refuse('aim');
-    const hp = hpOf(q, t), dmg = DMG[p.ship] || 12;
+    const f = dirOf(src.yaw, src.pitch); if ((f.x * dx + f.y * dy + f.z * dz) / d < (fw !== null ? WING_CONE : CONE)) return refuse('aim');
+    const dmg = fw !== null ? WING_DMG[src.c | 0] || 6 : DMG[p.ship] || 12;
+    if (tw !== null) {   // a wingman of q: its own pool, knocked out → q's client ejects it; no reward
+      const pools = (q.wpvp ||= []), holder = (pools[tw] ||= {}), hp = hpOf(holder, t, WING_HP);
+      holder.pvp = { hp: Math.max(0, hp - dmg), hitAt: t, regenFrom: t };
+      stats.hits++;
+      const out = { t: 'space', e: 'pvpHit', from: p.id, to: q.id, w: tw, ...(fw !== null && { fw }), hp: Math.round(100 * holder.pvp.hp / WING_HP), dmg };
+      send(p, out); send(q, out);
+      if (holder.pvp.hp > 0) return 'hit';
+      pools[tw] = {}; stats.wingDowns = (stats.wingDowns || 0) + 1;
+      const ev = { t: 'space', e: 'pvpWingDown', from: p.id, to: q.id, w: tw, killer: p.name || 'A pilot', victim: q.name || 'a pilot' };
+      send(p, ev); send(q, ev);
+      return 'wing_down';
+    }
+    const hp = hpOf(q, t);
     q.pvp = { hp: Math.max(0, hp - dmg), hitAt: t, regenFrom: t, protect: 0, by: p.id };
     stats.hits++;
-    const out = { t: 'space', e: 'pvpHit', from: p.id, to: q.id, hp: Math.round(q.pvp.hp), dmg };
+    const out = { t: 'space', e: 'pvpHit', from: p.id, to: q.id, ...(fw !== null && { fw }), hp: Math.round(q.pvp.hp), dmg };
     send(p, out); send(q, out);
     if (q.pvp.hp > 0) return 'hit';
     stats.kills++;
@@ -101,4 +127,4 @@ function rooms(stats, sector) {
   const out = {}; for (const f of ['league', 'corsairs', 'covenant']) out[f] = (stats[`gc:${sector}:${f}`] || []).reduce((a, n) => a + n, 0);
   return out;
 }
-module.exports = { create, rooms, inSafe, HIT_MS, RANGE, HP, PROTECT_MS, DMG, SAFE_R, UNDOCK_MS, SPAWN_MS, CONQUEST_ZONES, WAR_SECTORS };
+module.exports = { create, rooms, inSafe, WING_HP, WING_HIT_MS, WING_DMG, HIT_MS, RANGE, HP, PROTECT_MS, DMG, SAFE_R, UNDOCK_MS, SPAWN_MS, CONQUEST_ZONES, WAR_SECTORS };

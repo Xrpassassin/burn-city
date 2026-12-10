@@ -14,6 +14,16 @@ try {
   const page=await ctx.newPage(), press=sel=>mobile?page.locator(sel).tap():page.locator(sel).click();
   await page.goto(origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&spacemmo=0&spacegame=0&gof=0&fleet=0',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:130000});
+  await page.evaluate(() => {
+    const caption = document.querySelector('#bcSpRadio');
+    window.__observedFlightRadio = [];
+    new MutationObserver(() => {
+      if (!caption.dataset.cue) return;
+      const rect = caption.getBoundingClientRect();
+      window.__observedFlightRadio.push({ id:caption.dataset.cue,
+        stage:window.__citySpace.state().stage, fits:rect.left >= 0 && rect.right <= innerWidth && rect.top > 0 && rect.bottom < innerHeight });
+    }).observe(caption, { attributes:true, attributeFilter:['data-cue'] });
+  });
   await press('#bcMoveGamesOpen'); await press('#bcMgGamesTab'); await press('[data-game=space-rpg]');
   const arrival = page.locator('#bcSpFade .fwArrival');
   await page.evaluate(() => {
@@ -32,8 +42,11 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.__farWakeArrivalObserved), {text:'The Far WakeEntering orbit', fits:true});
   assert(await page.evaluate(()=>window.__citySpace.roam.tp('burn-station')));
   await page.locator('#bcSpPrompt[data-action=dock-station]').waitFor({state:'visible'});
+  assert.deepEqual(await page.evaluate(()=>window.__observedFlightRadio), [{id:'liftoff',stage:'pilot-lift',fits:true}]);
   if(mobile)await press('#bcSpPrompt');else await page.keyboard.press('e');
   await page.waitForFunction(()=>window.__citySpace.state().stage==='bst-docked',null,{timeout:70000});
+  await page.waitForFunction(()=>window.__observedFlightRadio.length===2);
+  assert.deepEqual(await page.evaluate(()=>window.__observedFlightRadio.at(-1)), {id:'docked',stage:'bst-docked',fits:true});
   await page.locator('#bcSpPrompt[data-action=choose]').waitFor({state:'visible'});
   if(mobile)await press('#bcSpPrompt');else await page.keyboard.press('e');
   const chooser=page.getByRole('group',{name:'Nearby flight actions'});
@@ -49,5 +62,6 @@ try {
     await page.keyboard.press('e');await page.keyboard.press('ArrowDown');await page.keyboard.press('e');
   }
   await page.waitForFunction(stage=>window.__citySpace.state().stage===stage,mobile?'bst-inside':'space',{timeout:90000});
+  assert.equal(await page.evaluate(()=>window.__observedFlightRadio.length),2);
   console.log(mobile?'Mobile touch: docked, then tapped Enter Burn Station.':'Desktop E: docked, cycled choices, canceled, then confirmed Undock.');
 } finally { await browser.close(); }

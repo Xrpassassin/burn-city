@@ -19,6 +19,7 @@ import { installPilot } from './city-space-pilot.mjs';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { planetSkyPolicy, planetLaunchRoute } from './planet-sky-policy.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
+import { createFlightRadio } from './city-space-radio.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearbySpacePrompts, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
 import { SHIP_MODELS_ON, HULL_MODEL, loadShipModels, noseQuat } from '../space/space-ship-models.mjs';
@@ -131,6 +132,7 @@ function css() {
   s.textContent = `#bcSpaceHud{position:fixed;inset:0;pointer-events:none;z-index:45;font:600 14px system-ui;color:#e7fbff;display:none}
 #bcSpaceHud.on{display:block}#bcSpaceHud .top{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);text-align:center;background:#04121dcc;border:1px solid #43eaff66;border-radius:12px;padding:8px 14px;max-width:88vw}
 #bcSpaceHud .top b{display:block;font-size:15px}#bcSpaceHud .top small{display:block;opacity:.8;font-weight:500;margin-top:2px}
+#bcSpaceHud #bcSpRadio{position:absolute;inset-inline:0;bottom:calc(env(safe-area-inset-bottom) + 138px);width:min(440px,86vw);margin:auto;padding:8px 12px;text-align:center;line-height:1.3;background:#04121df2;border:1px solid #43eaff65;border-radius:8px;color:#e7fbff}
 #bcSpaceHud .bot{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;justify-content:center;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:0 8px}
 #bcSpaceHud button{pointer-events:auto;min-height:44px;min-width:44px;border-radius:10px;border:1px solid #43eaff;background:#082433e6;color:#e7fbff;font:700 14px system-ui;padding:8px 14px;touch-action:none;user-select:none;-webkit-user-select:none}
 #bcSpaceHud .pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}#bcSpaceHud .pad [data-c=up]{grid-column:2}#bcSpaceHud .pad [data-c=left]{grid-column:1;grid-row:2}#bcSpaceHud .pad [data-c=down]{grid-column:2;grid-row:2}#bcSpaceHud .pad [data-c=right]{grid-column:3;grid-row:2}
@@ -159,6 +161,7 @@ function css() {
   h.innerHTML = `<div class="top"><b id="bcSpStatus" role="status">Ready</b><small id="bcSpRange"></small></div><div class="target" id="bcSpTarget" aria-hidden="true" hidden><i class="dot"></i></div><div class="bot"><div class="pad" id="bcSpPad" hidden>
 <button type="button" data-c="up" aria-label="Align up">↑</button><button type="button" data-c="left" aria-label="Align left">←</button><button type="button" data-c="down" aria-label="Align down">↓</button><button type="button" data-c="right" aria-label="Align right">→</button></div>
 <button type="button" data-c="approach" id="bcSpGo" hidden>Hold to approach</button><button type="button" class="ret" id="bcSpRet">Return to BURN City</button></div>
+<div id="bcSpRadio" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <div class="pilot" id="bcSpPilot" hidden>
   <div class="pilot-select">
     <select id="bcSpWaypoint" aria-label="Flight waypoint"></select>
@@ -177,6 +180,9 @@ function css() {
 function init() {
   const c = window.__city, BC = window.__BC, S = c.S, C = c.C;
   const hud = css(), $ = id => document.getElementById(id);
+  const radio = Q.get('flightradio') === '0' ? { speak() {}, clear() {}, mute() {} } : createFlightRadio({ caption: $('bcSpRadio'), soundOn: c.soundOn });   // ?flightradio=0 kill switch
+  $('audio')?.addEventListener('click', () => { if (!c.soundOn()) radio.mute(); });
+  addEventListener('pagehide', radio.clear);
   // Register before flight steering so the arrows navigate the chooser only while it is open.
   addEventListener('keydown', e => {
     // Space intentionally pauses city simulation, so __cityPaused is not an input blocker here.
@@ -428,12 +434,12 @@ function init() {
     camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
     setFrame(issOrbit(Date.now() / 1000));
   }
-  function startReturn() { if (!fs || fs.stage === 'return') return; fleet?.release(); if (gof?.away) { gof.applySystem('burn'); import('../space/gof-net.mjs').then(n => n.op({ op: 'jump', to: 'burn' })); } leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
+  function startReturn() { if (!fs || fs.stage === 'return') return; radio.clear(); fleet?.release(); if (gof?.away) { gof.applySystem('burn'); import('../space/gof-net.mjs').then(n => n.op({ op: 'jump', to: 'burn' })); } leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
   addEventListener('pageshow', event => {
     if (event.persisted && fs?.stage === 'destination-arrived') startReturn();
   });
   function finish() {
-    leaveSpace(); roam?.setPrompt(null); pilot.setWaypoints(cityWaypoints);
+    radio.clear(); leaveSpace(); roam?.setPrompt(null); pilot.setWaypoints(cityWaypoints);
     const prev = fs.prevMode; fs = null; frontierInFlight = false; hud.classList.remove('on'); $('bcSpRet').hidden = false;
     ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0);
     fleet?.release(); const pt = myTop();
@@ -664,7 +670,7 @@ function init() {
     if (p.action === 'undock' && fs.stage === 'bst-docked' && roam?.active) {   // back out of the Burn Station dock, nose away from the hull
       const out = { x: fs.bstTo.x + (fs.bstTo.x - STATION_BODY.x) * .6, y: fs.bstTo.y + 20, z: fs.bstTo.z + (fs.bstTo.z - STATION_BODY.z) * .6 };
       fs.space = spaceState(out, Math.atan2(out.x - STATION_BODY.x, -(out.z - STATION_BODY.z)), 0, 0);
-      fs.stage = 'space'; fs.t = 0; window.__flightRelease?.(); pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
+      radio.clear(); fs.stage = 'space'; fs.t = 0; window.__flightRelease?.(); pilot.show(true); $('bcSpRet').textContent = 'Autopilot · return to BURN City';
       return;
     }
     if (p.action === 'undock' && fs.stage === 'docked' && roam?.active) {
@@ -840,10 +846,15 @@ function init() {
     status(fs.gl.st === 'iss' ? 'Docking computer · ISS' : 'Docking computer · Burn Station', `Port ${fs.slot + 1} · tap to skip`);
     if (u < 1) return;
     fs.t = 0; $('bcSpRet').textContent = 'Undock · return to BURN City';
-    if (fs.gl.st === 'iss') fs.stage = 'docked'; else { fs.stage = 'bst-docked'; war?.onDock?.(); }
+    if (fs.gl.st === 'iss') fs.stage = 'docked'; else finishBurnStationDock();
     fs.glided = true;
   }
+  function finishBurnStationDock() {
+    fs.stage = 'bst-docked'; fs.t = 0;
+    radio.speak('docked'); war?.onDock?.();
+  }
   function beginLaunchOut() {
+    radio.clear();
     const st = fs.stage === 'bst-docked' ? 'bst' : 'iss'; let out, dir;
     if (st === 'iss') { dir = frame.dir.clone().addScaledVector(frame.up, .15).normalize(); out = ship.position.clone().addScaledVector(dir, 170); }
     else { const o = { x: fs.bstTo.x + (fs.bstTo.x - STATION_BODY.x) * .6, y: fs.bstTo.y + 20, z: fs.bstTo.z + (fs.bstTo.z - STATION_BODY.z) * .6 }, w = toWorld(o); out = V(w.x, w.y, w.z); dir = out.clone().sub(ship.position).normalize(); }
@@ -866,6 +877,10 @@ function init() {
 
   function stepFlight(dt) {
     fs.t += dt; const prevPos = ship.position.clone();
+    if (fs.stage === 'pilot-lift' && !fs.liftRadioPlayed && !window.__planetCity) {
+      fs.liftRadioPlayed = true;
+      radio.speak('liftoff');
+    }
     if (fs.stage === 'orbit-resume') {
       status('Returning to orbit', 'Preparing your ship…');
       if (roamReady && gof && fs.orbitValidated) enterSpace();
@@ -955,7 +970,7 @@ function init() {
       toward.set(fs.bstD0.x + (toward.x - fs.bstD0.x) * sk, fs.bstD0.y + (toward.y - fs.bstD0.y) * sk, fs.bstD0.z + (toward.z - fs.bstD0.z) * sk).normalize();
       faceAlong(ship, toward); chase(dt, toward, 70);
       status('Docking at Burn Station', 'Fleet control has you · ' + formatRange(Math.max(0, Math.hypot(STATION_BODY.x - p.x, STATION_BODY.y - p.y, STATION_BODY.z - p.z) - STATION_BODY.radius)));
-      if (u >= 1) { fs.stage = 'bst-docked'; fs.t = 0; war?.onDock?.(); $('bcSpRet').textContent = 'Undock · return to BURN City'; }
+      if (u >= 1) { finishBurnStationDock(); $('bcSpRet').textContent = 'Undock · return to BURN City'; }
     } else if (fs.stage === 'bst-docked') {
       const cw = toWorld(STATION_BODY), a = fs.t * .07, O = STATION_DOCK.orbit;
       camTo(camGoal.set(cw.x + O * Math.cos(a), cw.y + STATION_DOCK.orbitUp, cw.z + O * Math.sin(a)), tmp2.set(cw.x, cw.y, cw.z), dt, 1.5);

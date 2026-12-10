@@ -202,14 +202,44 @@ function build() {
   T.push(box(TERM.w + 8, .5, 10, TERM.x, 6.5, TERM.z + TERM.d / 2 + 5, 0xbfc6cf), ...[-100, -60, -20, 20, 60, 100].map(x => cyl(.3, .3, 6.5, x, 3.25, TERM.z + TERM.d / 2 + 9, 0x8a9098, 8)));   // curb canopy
   T.push(box(TERM.w, .25, .3, TERM.x, 6.3, TERM.z + TERM.d / 2 + 10, 0xff7a1a));
   const GATES = [-90, -54, -18, 18, 54, 90].map((x, i) => ({ i, x, z: -615, door: { x, z: TERM.z - TERM.d / 2 } }));
-  GATES.forEach(gt => { T.push(box(3, 3, 16, gt.x - 4, 5, TERM.z - TERM.d / 2 - 8, 0xcfd4da), box(3.4, .4, 3.4, gt.x - 4, 2.2, TERM.z - TERM.d / 2 - 15, 0x5a6068), cyl(.25, .25, 3.5, gt.x - 4, 1.75, TERM.z - TERM.d / 2 - 15, 0x5a6068, 8), box(.2, .02, 26, gt.x, .07, gt.z + 2, 0xe8c020)); });
+  const pilotJetway = GATES.at(-1);
+  const solidJetway = gt => [box(3, 3, 16, gt.x - 4, 5, TERM.z - TERM.d / 2 - 8, 0xcfd4da), box(3.4, .4, 3.4, gt.x - 4, 2.2, TERM.z - TERM.d / 2 - 15, 0x5a6068), cyl(.25, .25, 3.5, gt.x - 4, 1.75, TERM.z - TERM.d / 2 - 15, 0x5a6068, 8)];
+  const glassJetway = gt => box(2.6, 1.2, 15.6, gt.x - 4, 5.6, TERM.z - TERM.d / 2 - 8, 0x9fd8ff);
+  GATES.forEach(gt => {
+    if (gt !== pilotJetway) T.push(...solidJetway(gt));
+    T.push(box(.2, .02, 26, gt.x, .07, gt.z + 2, 0xe8c020));
+  });
+  const jetwayFallback = new THREE.Group();
+  jetwayFallback.name = 'airport-jetway-fallback';
+  jetwayFallback.add(new THREE.Mesh(merge(solidJetway(pilotJetway)),mat),new THREE.Mesh(glassJetway(pilotJetway),glass));
+  grp.add(jetwayFallback);
+  let jetwayRequested = false;
+  function wantJetway() {
+    if (jetwayRequested || Math.hypot(c.C.position.x - pilotJetway.x, c.C.position.y, c.C.position.z - pilotJetway.door.z) > 240) return;
+    jetwayRequested = true;
+    void import('three/addons/loaders/GLTFLoader.js')
+      .then(({GLTFLoader}) => new GLTFLoader().loadAsync(new URL('../assets/airport/jet-bridge-cc0.glb',import.meta.url).href))
+      .then(({scene}) => {
+        scene.rotation.y = Math.PI / 2;
+        const original = new THREE.Box3().setFromObject(scene), size = original.getSize(new THREE.Vector3());
+        if (![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.1)) throw new Error('invalid jetway dimensions');
+        const placed = new THREE.Group();
+        placed.name = 'airport-jetway-cc0';
+        placed.add(scene);
+        placed.scale.set(5 / size.x, 6.3 / size.y, 18 / size.z);
+        const fitted = new THREE.Box3().setFromObject(placed);
+        placed.position.set(pilotJetway.x - 4 - (fitted.min.x + fitted.max.x) / 2, -fitted.min.y, pilotJetway.door.z - .2 - fitted.max.z);
+        grp.add(placed);
+        jetwayFallback.visible = false;
+      }).catch(e => { A.jetwayError = String(e?.message || e); });
+  }
   const TW_ = { x: 140, z: -600 };
   T.push(cyl(3.2, 4.2, 42, TW_.x, 21, TW_.z, 0xd8dde4, 16), cyl(7, 4.2, 4, TW_.x, 44, TW_.z, 0x2a3240, 16), cyl(7.2, 7.2, .6, TW_.x, 50.6, TW_.z, 0x2a3240, 16), cyl(1.6, 1.6, 5, TW_.x, 53, TW_.z, 0xbfc6cf, 10), cyl(3.4, 3.4, .2, TW_.x, 30, TW_.z, 0xff7a1a, 16));
   T.push(colored(new THREE.CylinderGeometry(1, 1, 60, 20, 1, true, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).scale(36, 22, 1).translate(-220, 0, -615), 0x9aa2ac), box(48, 14, 1, -220, 7, -585, 0x5a6068));   // hangar: 72 x 60 m arch (axis along z), door wall on the north face sized to fit inside the arch
   for (let k = 0; k < 3; k++) T.push(cyl(7, 7, 9, 240 + k * 17, 4.5, -540, 0xe6e8ea, 18), cyl(7.1, 7.1, .5, 240 + k * 17, 8, -540, 0xff7a1a, 18));
   add(merge(T), mat);
   // glass: terminal facade (both sides) + tower cab
-  add(merge([box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z + TERM.d / 2 + .2, 0x9fd8ff), box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z - TERM.d / 2 - .2, 0x9fd8ff), cyl(6.8, 6.8, 5.5, TW_.x, 47.6, TW_.z, 0x9fd8ff, 16), ...GATES.map(gt => box(2.6, 1.2, 15.6, gt.x - 4, 5.6, TERM.z - TERM.d / 2 - 8, 0x9fd8ff))]), glass);
+  add(merge([box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z + TERM.d / 2 + .2, 0x9fd8ff), box(TERM.w - 6, 8, .3, TERM.x, 6.5, TERM.z - TERM.d / 2 - .2, 0x9fd8ff), cyl(6.8, 6.8, 5.5, TW_.x, 47.6, TW_.z, 0x9fd8ff, 16), ...GATES.filter(gt => gt !== pilotJetway).map(glassJetway)]), glass);
   // terminal sign (shared city atlas)
   if (CL && CL.face) { const sg = CL.face(40, 10, 'sign_term'); sg.translate(TERM.x, 18, TERM.z + TERM.d / 2 + 4.5); grp.add(new THREE.Mesh(sg, CL.signMat)); const s45 = CL.face(.6, .75, 'speed45'); s45.translate(ROAD.x + 7.5, 2.15, ROAD.z0 - 20); grp.add(new THREE.Mesh(s45, CL.signMat)); grp.add(new THREE.Mesh(cyl(.04, .04, 2.5, ROAD.x + 7.5, 1.25, ROAD.z0 - 20.05, 0x8a9098, 6), mat)); }
   // Player-facing expedition kiosk: this is a real interaction point, not an ambient aircraft.
@@ -440,7 +470,7 @@ function build() {
     rwMat.emissiveIntensity = .1 * nf; if (poolMesh) poolMesh.material.opacity = .5 * nf; if (floodHeads) floodHeads.material.color.setScalar(.25 + .75 * nf);
     if (sock) sock.rotation.y = -1.2 + Math.sin(t * .35) * .35 + Math.sin(t * 1.7) * .06;
     if (!flight) { if (!A.sharedFlights) { opT += dt; if (opT > nextOp) startFlight(); } } else updFlight(dt);
-    updCars(dt); updTugs(dt); updBannerPlanes();
+    wantJetway(); updCars(dt); updTugs(dt); updBannerPlanes();
   }
   (function tick() { requestAnimationFrame(tick); if (!document.hidden && !window.__cityPaused) update(); })();   // __cityPaused: The Wilds deep area
   // walkable paving height: the airfield group is lifted so its flat layers clear the city ground; this makes feet stand ON the paving

@@ -51,3 +51,15 @@ dd{margin:0;text-align:right}
 
 #planetDirectory .credit{margin:6px 0 0;font-size:11px;opacity:.72}
 #planetDirectory .credit a{color:inherit}
+
+.published-chart{border:1px solid #725a39;border-radius:10px;background:#171c29;padding:0 10px 9px;color:#f6e7c9;font-size:14px}
+.published-chart summary{cursor:pointer;min-height:44px;padding:11px 0 5px;color:#ffdb90}
+.published-chart summary time{font-size:12px;color:#c5bba9;margin-left:6px;white-space:nowrap}
+.published-chart p{line-height:1.4;color:#c6cfdf;margin:7px 0}
+.published-chart p a{display:inline;padding:0;border:0;background:none;text-decoration:underline}
+.published-chart-art{display:grid;gap:6px;width:100%;padding:6px}
+.published-chart-art img{width:100%;height:auto;display:block}
+.published-chart h3{font-size:14px;margin-top:9px}
+.published-chart ol{margin:5px 0 8px;padding-left:26px;font-variant-numeric:tabular-nums}
+.published-chart li{padding:3px 0;border-bottom:1px solid #334052}
+.published-chart li span:last-child{float:right;color:#ffdb90}

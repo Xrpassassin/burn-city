@@ -1,3 +1,4 @@
+import { battlefield } from '../conquest/battlefields.mjs';
 // Capital-ship fleet battles: client runtime (lazy, created by gof.mjs; rules in capital-core.mjs, art in capital-ships.mjs,
 // authority in server/space-gof.mjs `war-cap`). Kill switch ?capships=0 (server SPACE_CAPSHIPS=0); test hook ?capshiptest=1.
 // Flow: a flagship sits in every contested war sector of the system you fly in → within 3.2 km you join its battle (one
@@ -343,7 +344,8 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
   function groundPrompt(f) {
     const v = capView, F = myFaction(); if (CONQUEST_OFF || !v?.won || !F) return null;
     const sec = WR.sectorAt(system(), f); if (!sec) return null; const w = v.won[sec.id]; if (!w || w.f !== F || w.until < Date.now()) return null;
-    return { id: 'cap-ground:' + sec.id, action: 'gof-cap-ground', sector: sec.id, foe: w.foe, label: `Launch ground battle: ${sec.name}`, sub: 'Flagship down · take the surface' };
+    const field = battlefield(sec.id);
+    return { id: 'cap-ground:' + sec.id, action: 'gof-cap-ground', sector: sec.id, foe: w.foe, label: `Launch ground battle: ${field?.name || sec.name}`, sub: 'Flagship down · take the surface' };
   }
   function prompts(f) {
     const out = [];

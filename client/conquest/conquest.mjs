@@ -22,6 +22,7 @@ import { loadNearTroops } from './troops-near.mjs';
 import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
+import { battlefield, battlefieldStyle } from './battlefields.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
@@ -40,12 +41,16 @@ const objOr = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
 const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, loadouts: {}, xp: {} }; } };
 const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
-const sector = SECTORS[Q.get('sector')] ? Q.get('sector') : 'burn-drift';
+const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
+const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
+const postName = id => id + ' · ' + style.posts[id];
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
 const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
 const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' && Q.get('practice') === '0';
+const battleMode = peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? 'Territory defense' : 'Faction conquest') : 'Ground practice';
+document.title = field.name + ' · ' + battleMode + ' | Far Wake';
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
@@ -77,15 +82,15 @@ const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p
 // terrain (1 draw): vertex-coloured height field
 {
   const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, 72, 72); g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
-  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, K.heightAt(map, x, z)); c.copy(base).multiplyScalar(.82 + r() * .3 + pos.getY(i) * .03); c.toArray(col, i * 3); }
+  const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), accent = new THREE.Color(style.groundAccent), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, K.heightAt(map, x, z)); const band = .18 + .16 * Math.sin(x*.087 + Math.cos(z*.055)*2); c.copy(base).lerp(accent, band).multiplyScalar(.88 + r() * .22 + pos.getY(i) * .03); c.toArray(col, i * 3); }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
   const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true })); m.name = 'cq_ground'; S.add(m);
 }
 const gy = (x, z) => K.heightAt(map, x, z);
 // rocks (1 draw)
 {
-  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: new THREE.Color(surf.ground).multiplyScalar(.7), roughness: .95, flatShading: true }), map.rocks.length);
+  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: style.rock, roughness: .95, flatShading: true }), map.rocks.length);
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   map.rocks.forEach((o, i) => { e.set(i, i * 2.1, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, gy(o.x, o.z) + o.h * .35, o.z), q, new THREE.Vector3(o.r * 1.05, o.h, o.r)); im.setMatrixAt(i, M); });
   im.name = 'cq_rocks'; S.add(im);
@@ -100,7 +105,7 @@ st.posts.forEach((p, i) => { const M = new THREE.Matrix4().makeTranslation(p.x, 
 const tmpC = new THREE.Color();
 function paintPosts() { st.posts.forEach((p, i) => { tmpC.set(SIDE_CSS[p.own]); ringIM.setColorAt(i, tmpC); flagIM.setColorAt(i, tmpC); }); ringIM.instanceColor.needsUpdate = flagIM.instanceColor.needsUpdate = true; }
 ringIM.setColorAt(0, tmpC); flagIM.setColorAt(0, tmpC); paintPosts();
-void mountConquestLandmarks(S, st.posts, gy).then(stats => {
+void mountConquestLandmarks(S, st.posts, gy, field.style).then(stats => {
   if (TEST) canvas.dataset.conquestLandmarks = JSON.stringify(stats);
 });
 
@@ -148,7 +153,7 @@ let trI = 0;
 // weapon FX (bolts, flashes, impacts; 2 draws, pooled) + per-unit last shot time for the recoil/fire animation
 const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
 // cutscenes (cinematics.mjs, shared client/js/cutscene.mjs): dropship landing on the first deploy, victory orbit; ?cutscenes=0 = none
-const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: SECTORS[sector][0], from: Q.get('from') || '', FXW, lowTier });
+const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: field.name, from: Q.get('from') || '', FXW, lowTier });
 let showVictor = false;   // keep your soldier drawn for the victory scene
 let shotSeen = 0, kickP = 0, kickY = 0;
 const MZ = new THREE.Matrix4(), MZ_Q = new THREE.Quaternion(), MZ_E = new THREE.Euler(), MZ_BARREL = new THREE.Matrix4().makeTranslation(0, .03, -.62), MZ_1 = new THREE.Vector3(1, 1, 1);
@@ -188,7 +193,7 @@ const input = { mx: 0, my: 0, fire: false, keys: new Set() };
 const hud = $('cqHud'), feedEl = $('cqFeed');
 $('cqNameP').textContent = POWER[me].short; $('cqNameE').textContent = POWER[foe].short;
 $('cqNameP').parentElement.style.setProperty('--c', POWER[me].css); $('cqNameE').parentElement.style.setProperty('--c', POWER[foe].css);
-const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; $('cqPosts').append(e); return e; });
+const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; e.title = postName(p.id); e.setAttribute('aria-label',postName(p.id)); $('cqPosts').append(e); return e; });
 function renderHud() {
   $('cqTkP').textContent = st.tickets.p; $('cqTkE').textContent = st.tickets.e;
   st.posts.forEach((p, i) => { const e = postEls[i], k = Math.abs(p.prog); e.style.setProperty('--c', p.prog >= 0 ? SIDE_CSS.p : SIDE_CSS.e); e.style.setProperty('--p', Math.round(k * 100) + '%'); e.style.setProperty('--b', SIDE_CSS[p.own]); });
@@ -221,13 +226,14 @@ function showFeed(text) { const d = document.createElement('div'); d.textContent
 // small upgrade tree, a big Deploy button. Touch-first; landscape phones get map | preview | loadout columns.
 function openSpawn(msg = '') {
   hud.hidden = true; $('cqSpawn').hidden = false; alive = false; releaseInput();
-  $('cqTitle').textContent = `${SECTORS[sector][0]} · Ground Conquest`;
+  $('cqTitle').textContent = `${field.name}`;
+  $('cqBrief').textContent = field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
   $('cqSub').textContent = msg || `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`;
   if (!K.unlocked(P.cls, renown)) P.cls = 'trooper';
   drawClasses(); drawSides();
   const sp = $('cqSpawns'); sp.replaceChildren(); const own = K.spawnPosts(st, 'p');
   if (!own.some(p => p.id === spawnAt)) spawnAt = own[0]?.id || null;
-  for (const p of st.posts) { const b = document.createElement('button'); b.type = 'button'; b.dataset.post = p.id; b.textContent = 'Post ' + p.id; b.disabled = p.own !== 'p'; b.setAttribute('aria-pressed', String(spawnAt === p.id)); b.onclick = () => pickPost(p.id); sp.append(b); }
+  for (const p of st.posts) { const b = document.createElement('button'); b.type = 'button'; b.dataset.post = p.id; b.textContent = postName(p.id); b.disabled = p.own !== 'p'; b.setAttribute('aria-pressed', String(spawnAt === p.id)); b.onclick = () => pickPost(p.id); sp.append(b); }
   const wait = Math.max(0, respawnAt - performance.now()), dep = $('cqDeploy');
   dep.disabled = !spawnAt || st.tickets.p <= 0 || wait > 0; dep.textContent = !spawnAt ? 'No post to spawn at' : wait > 0 ? `Deploy in ${Math.ceil(wait / 1000)}…` : `Deploy as ${K.CLASSES[P.cls].name}`;
   $('cqCoop').textContent = gearLab ? 'Loadout Lab · solo practice · no rewards' : net.coopText();
@@ -696,7 +702,7 @@ async function finish(over) {
   const won = over.win === 'p'; $('cqEnd').hidden = false;
   if (won && CIN && deployedOnce) { showVictor = P.alive; playerLook.userData.scoped = false; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
-  $('cqEndSub').textContent = `${SECTORS[sector][0]} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
+  $('cqEndSub').textContent = `${field.name} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)
   if (!gearLab && deployedOnce) { const xp = L.xpFor({ kills: P.kills, caps: P.caps, won }); prefs.xp[P.cls] = (prefs.xp[P.cls] | 0) + xp; savePrefs(prefs); $('cqEndSub').textContent += ` · +${xp} ${K.CLASSES[P.cls].name} weapon XP`; }   // weapon XP for the class you ended on (device-local, in-game only)
   const md = K.medals(st, P), mbox = $('cqMedals'); mbox.replaceChildren(...md.map(m => { const e = document.createElement('span'); e.textContent = m; return e; }));

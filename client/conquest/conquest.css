@@ -205,3 +205,6 @@ body:not(.touch) #cqHud #cqPick{bottom:calc(var(--hud-bottom) + 84px)}
 @keyframes cqWarn{50%{opacity:.55}}
 /* cutscenes (cinematics.mjs + shared cutscene.mjs): the HUD, deploy screen and end card wait under the letterbox */
 body.bc-cut #cqHud,body.bc-cut #cqSpawn,body.bc-cut #cqEnd{visibility:hidden}
+
+#cqBrief{color:#b8deee;opacity:1}
+#cqSpawns button{min-width:0;white-space:normal;line-height:1.15}

@@ -16,10 +16,13 @@ try {
       await ctx.route('**/api/**',r => r.fulfill({ json:{}, status:404 }));
       await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&commander=0&tier=low');
       const pref = page.locator('#cqAutoFire');
-      // the aim prefs live in the deploy screen's "Aim settings" disclosure
+      // the camera and aim prefs live in the deploy screen
       const openPrefs = async () => { await page.locator('#cqAutoFire').waitFor({ state: 'attached' }); await page.evaluate(() => { document.querySelector('#cqSpawn details.opts').open = true; }); await pref.waitFor(); };
       await openPrefs();
       assert.equal(await pref.isChecked(), false, 'never opted-in by default');
+      const perspective = page.locator('#cqPerspective');
+      assert.equal(await perspective.inputValue(), 'third');
+      assert.ok((await perspective.boundingBox()).height >= 44, 'camera picker has a touch-sized target');
       await pref.check();
       await page.reload();
       await openPrefs();
@@ -56,7 +59,55 @@ try {
       await page.evaluate(()=>{ window.__conquest.P.alive=false; });
       await page.waitForFunction(()=>!window.__conquest.aimZoom().zoom && !document.getElementById('cqSpawn').hidden);
       assert.deepEqual(faults,[]);
-      console.log(width+'x'+height+': zoom, persistent opt-in, cover, pitch, blur, death');
+      // Third person (default) keeps the PUBG-style scope: aiming an 8x sight moves the camera to the eye with the overlay.
+      const aim = () => touch ? page.locator('#cqZoom').tap() : page.keyboard.press('z');
+      const gun = () => page.evaluate(() => window.__conquest.gun());
+      await page.reload();
+      await openPrefs();
+      await page.locator('[data-cls="sniper"]').click();
+      await page.locator('#cqDeploy').click();
+      await aim();
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === 'scope' && a.fov < 9; });
+      assert.equal((await gun()).sight, 'scope');
+      assert.equal(await page.locator('#cqZoom').getAttribute('aria-label'), 'Aim down sights (Z)');
+      assert.equal(await page.evaluate(() => window.__conquest.models().playerVisible), false, 'scoped: body hidden at the eye');
+      await aim();
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === '' && a.fov > 66; });
+      // Hip third person stays behind the avatar and contracts the boom when cover is behind the avatar.
+      await page.evaluate(() => {
+        const t = window.__conquest;
+        t.st.map.rocks.length = 0;
+        t.tp(0, 30);
+        t.aim(0, 0);
+      });
+      await page.waitForFunction(() => {
+        const t = window.__conquest, [x,,z] = t.aimZoom().position;
+        return Math.hypot(x-t.P.x,z-t.P.z) > 3.6 && Math.hypot(x-t.P.x,z-t.P.z) < 4.8 && t.models().playerVisible;
+      });
+      await page.evaluate(() => { window.__conquest.st.map.rocks.push({ x: .35, z: 31.5, r: .8, h: 6 }); });
+      await page.waitForFunction(() => {
+        const t = window.__conquest, [x,,z] = t.aimZoom().position;
+        return Math.hypot(x-t.P.x,z-t.P.z) < 1.4;
+      });
+      await page.evaluate(() => { window.__conquest.P.alive=false; });
+      await page.locator('#cqSpawn').waitFor();
+      await perspective.selectOption('first');
+      await page.reload();
+      await openPrefs();
+      assert.equal(await perspective.inputValue(), 'first', 'perspective survives reload');
+      await page.locator('#cqDeploy').click();
+      await page.waitForFunction(() => {
+        const t = window.__conquest, [x,,z] = t.aimZoom().position;
+        return Math.hypot(x-t.P.x,z-t.P.z) < .25 && !t.models().playerVisible;
+      });
+      await aim();
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === 'scope' && a.fov < 9; });
+      if (touch) assert.equal(await page.locator('#cqBreath').isVisible(), true);
+      await aim();
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === '' && a.fov > 66; });
+      assert.equal(await page.evaluate(() => window.__conquest.models().playerVisible), false);
+      assert.deepEqual(faults,[]);
+      console.log(width+'x'+height+': third-person scope, cover boom, first-person scope, persistent settings, cover, pitch, blur, death');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

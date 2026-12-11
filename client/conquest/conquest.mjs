@@ -38,9 +38,10 @@ const SECTORS = { 'burn-drift': ['Iron Drift', 'burn'], 'burn-belt': ['Asteroid 
   'ash-gate': ['Veil Gate border', 'ashfall'], 'cri-gate': ['Ashfall Gate border', 'crimson'], 'cri-shoals': ['Veil Shoals', 'crimson'] };
 const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only; no credits or progress with value
 // prefs also keep per-class loadouts (attachments + upgrade-tree picks) and weapon XP: in-game progression only
+const cameraMode = v => v === 'first' ? 'first' : 'third';
 const objOr = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
-const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, loadouts: {}, xp: {} }; } };
-const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, loadouts: p.loadouts, xp: p.xp })); } catch {} };
+const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, perspective: 'third', loadouts: {}, xp: {} }; } };
+const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
 const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
 const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
@@ -71,7 +72,7 @@ R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(i
 R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
-const FOV_WIDE = 68, FOV_ZOOM = 43;
+const FOV_WIDE = 68;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 // surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
 const SURFACE_ART = Q.get('surfaceart') !== '0';
@@ -371,6 +372,12 @@ autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs
 // ADS (aim down sights): the class's optic sets the zoom (iron/red dot/ACOG/sniper scope), raising takes the optic's time
 let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
 const AIM = G.newAim();
+const perspectivePref = $('cqPerspective');
+const CAM_PREF = Q.get('groundcam') !== '0';   // kill switch ?groundcam=0: no camera setting, third person always
+if (!CAM_PREF) perspectivePref.closest('label').hidden = true;
+const firstPerson = () => CAM_PREF && prefs.perspective === 'first';
+perspectivePref.value = prefs.perspective;
+perspectivePref.onchange = () => { prefs.perspective = cameraMode(perspectivePref.value); setZoom(false); savePrefs(prefs); };
 function setZoom(next) {
   zoom = !!next; if (!zoom) { adsT = 0; AIM.breathOn = breathHold = false; }
   zoomBtn.setAttribute('aria-pressed', String(zoom));
@@ -421,7 +428,7 @@ function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = inp
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
 function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select,summary')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
@@ -536,12 +543,13 @@ function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = (alive || showVictor) && !!equipped && !playerLook.userData.scoped;
+  playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && eyeCam);
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
   const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
+    if (u === P && alive && !showVictor && eyeCam) continue;
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
@@ -577,12 +585,16 @@ function drawUnits(t) {
   bodyIM.count = n; legIM.count = nl; bodyIM.instanceMatrix.needsUpdate = legIM.instanceMatrix.needsUpdate = true; if (bodyIM.instanceColor) bodyIM.instanceColor.needsUpdate = true;
   for (const [id, im] of gunIM) { im.count = gunN.get(id) || 0; im.instanceMatrix.needsUpdate = true; }
 }
-// ---------- camera: over the right shoulder
+// ---------- camera: persistent eye or shoulder view
 const camPos = new THREE.Vector3(), look = new THREE.Vector3();
-// hip: over the right shoulder · ADS (iron/red dot): pulled in tight over the shoulder · scoped (ACOG/sniper): at the eye,
-// body hidden. The view carries the recoil climb, scope sway and a small visual kick; aim rays come from this camera.
+// Third person (default, as before): over the right shoulder; aiming pulls in tight, and a scoped/ACOG sight moves the
+// camera to the eye with the optic overlay (PUBG-style). First person (deploy screen setting): the camera stays at the eye
+// even with zoom released. The view carries the recoil climb, scope sway (gunplay swayAt) and a small kick; aim rays come
+// from this camera. Kill switch ?groundcam=0 = no setting, third person always.
 const pvBox = $('cqPreview');
+let liveCameraMode = null, eyeCam = false;   // eyeCam: the camera sits at the eye (first person, or any scoped/ACOG sight while aiming)
 function cameraStep(dt) {
+  if (!alive) liveCameraMode = null;
   if (!alive && !ended && !peacefulVisit && !$('cqSpawn').hidden && PV.x !== 0) {
     const r = pvBox.getBoundingClientRect(), W = innerWidth, H = innerHeight;
     if (r.width > 40 && r.height > 40) {
@@ -594,19 +606,35 @@ function cameraStep(dt) {
   }
   if (C.view?.enabled) { C.clearViewOffset(); }
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, sc = ads && G.scoped(sight.id), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
-  const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, ads) : [0, 0];
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = alive && (firstPerson() || (ads && G.scoped(sight.id))), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
+  const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, fp && ads) : [0, 0];
   kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
   const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));
   const y = gy(t.x, t.z), fx = Math.sin(vy), fz = -Math.cos(vy), rx = Math.cos(vy), rz = Math.sin(vy);
-  const back = sc ? -.25 : 4.2 + (2.0 - 4.2) * k, side = sc ? .12 : .8 + (.62 - .8) * k, up = sc ? 1.62 - (crouch ? .45 : 0) : 2.2 + (1.85 - 2.2) * k - (crouch ? .4 : 0);
-  const want = alive ? V1.set(t.x - fx * back * Math.cos(vp) + rx * side, y + up - Math.sin(vp) * (sc ? 0 : 3.2 * (back / 4.2)), t.z - fz * back * Math.cos(vp) + rz * side) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
+  const back = fp ? -.12 : 4.2 + (2.0 - 4.2) * k, side = fp ? 0 : .8 + (.62 - .8) * k, up = fp ? 1.62 - (crouch ? .45 : 0) : 2.2 + (1.85 - 2.2) * k - (crouch ? .4 : 0);
+  const want = alive ? V1.set(t.x - fx * back * Math.cos(vp) + rx * side, y + up - Math.sin(vp) * (fp ? 0 : 3.2 * (back / 4.2)), t.z - fz * back * Math.cos(vp) + rz * side) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
   want.y = Math.max(want.y, gy(want.x, want.z) + .6);
-  camPos.lerp(want, 1 - Math.exp(-dt * (alive ? (sc ? 40 : 14) : 2))); C.position.copy(camPos);
-  if (alive) look.set(t.x + fx * 30 * Math.cos(vp), y + (sc ? up : 1.6) + Math.sin(vp) * 30, t.z + fz * 30 * Math.cos(vp)); else look.set(t.x, y, t.z);
+  let clipped = false;
+  if (alive && !fp) {
+    // Contract the camera boom before existing cover; don't interpolate through it.
+    const ey = y + 1.62 - (crouch ? .4 : 0);
+    for (let i = 1; i <= 20; i++) {
+      const f = i / 20;
+      if (!solidAt(t.x + (want.x - t.x) * f, ey + (want.y - ey) * f, t.z + (want.z - t.z) * f)) continue;
+      clipped = true;
+      const safe = (i - 1) / 20;
+      want.set(t.x + (want.x - t.x) * safe, ey + (want.y - ey) * safe, t.z + (want.z - t.z) * safe);
+      break;
+    }
+  }
+  const snap = alive && (clipped || liveCameraMode !== prefs.perspective || (!fp && solidAt(camPos.x, camPos.y, camPos.z)));
+  if (alive) liveCameraMode = prefs.perspective;
+  camPos.lerp(want, snap ? 1 : 1 - Math.exp(-dt * (alive ? (fp ? 40 : 14) : 2))); C.position.copy(camPos);
+  if (alive) look.set(t.x + fx * 30 * Math.cos(vp), y + (fp ? up : 1.6) + Math.sin(vp) * 30, t.z + fz * 30 * Math.cos(vp)); else look.set(t.x, y, t.z);
   C.lookAt(look);
   aimO.copy(C.position); aimD.subVectors(look, C.position).normalize(); aimR.set(rx, 0, rz); aimU.crossVectors(aimR, aimD).normalize();
   cameraYaw = camYaw; cameraPitch = camPitch;
+  eyeCam = fp;
   const fov = ads ? FOV_WIDE + (sight.fov - FOV_WIDE) * k : FOV_WIDE;
   if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
   scopeHud(ads, sight, k);
@@ -616,13 +644,13 @@ const ticks = $('cqTicks'), scopeEl = $('cqScope');
 let lastHud = '';
 function scopeHud(ads, sight, k) {
   const ov = ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
-  const key = (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
+  const label = sight.label;
+  const key = label + (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
   if (key === lastHud) return; lastHud = key;
   scopeEl.className = ov || ''; scopeEl.hidden = !ov;
   ticks.hidden = !alive || ov === 'scope' || ov === 'acog'; ticks.style.setProperty('--g', Math.max(3, Math.min(160, gap)).toFixed(0) + 'px');
   $('cqCross').classList.toggle('hide', ov === 'scope' || ov === 'acog');
-  zoomBtn.textContent = sightNow().label; breathBtn.hidden = !(ov === 'scope' && touch);
-  playerLook.userData.scoped = ov === 'scope' || ov === 'acog';
+  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', 'Aim down sights (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)
@@ -711,7 +739,7 @@ function frame(now) {
 async function finish(over) {
   if (ended) return; ended = true; st.over = st.over || over; alive = false; hud.hidden = true; $('cqSpawn').hidden = true; releaseInput();
   const won = over.win === 'p'; $('cqEnd').hidden = false;
-  if (won && CIN && deployedOnce) { showVictor = P.alive; playerLook.userData.scoped = false; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
+  if (won && CIN && deployedOnce) { showVictor = P.alive; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
   $('cqEndSub').textContent = `${field.name} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)

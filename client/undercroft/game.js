@@ -129,17 +129,26 @@ function startCreation() {
   });
 }
 function buildHeroActor(model, race, H = G.save.hero, cls) {
-  const P = G.player; if (P.actor) { scene.remove(P.actor.root); P.actor.dispose(); }
+  const P = G.player;
   const sel = G.previewSel, C = H ? R.classOf(H) : (cls === 'custom' ? R.customClass(sel.custom.major) : R.CLASSES[cls] || R.CLASSES.sentinel);
   const armorId = H ? (R.equipped(H, 'armor') ? H.inv.find(i => i.u === H.eq.armor).id : 'ragged_robe') : C.armor;
   const look = H ? { ...H.look, race: H.race, armor: armorId } : { ...(sel && sel.look || {}), race, armor: armorId };
-  const a = new Hero(G.folk, look); P.actor = a; scene.add(a.root);
-  a.root.position.set(P.x, 0, P.z); a.root.rotation.y = P.yaw;
+  const keepPose = H && G.mode === 'play' && P.actor && JSON.stringify(P.actor.look) === JSON.stringify(look);
+  const a = keepPose ? P.actor : new Hero(G.folk, look);
+  if (P.actor) {
+    if (keepPose) a.rig?.dispose();
+    else { scene.remove(P.actor.root); P.actor.dispose(); }
+  }
+  if (!keepPose) {
+    P.actor = a; scene.add(a.root);
+    a.root.position.set(P.x, P.y || 0, P.z); a.root.rotation.y = P.yaw;
+  }
   // weapon + shield from the arsenal (Rig places them in the hands every frame, IK for two-handed / bows / spears)
   const W = H ? (R.equipped(H, 'weapon') || R.ITEMS.rusty_blade) : R.ITEMS[C.weapon], two = R.TWO_HANDED[W.kind];
   const shD = H ? (!two && R.equipped(H, 'shield')) : (!two && C.off && R.ITEMS[C.off]);
   a.rig = new Rig(a, G.arsenal, { kind: W.kind || 'one', model: W.model || 'sword', shield: shD ? shD.model : null, tint: W.glow || 0, quiver: W.ammo === 'arrows', tier: W.x || 0, shTier: shD ? shD.x || 0 : 0 });   // tier: rarity sheen (arsenal.js)
-  a.play(G.mode === 'create' ? 'Preview' : 'Idle'); P.kind = W.kind || 'one'; P.loaded = true; return a;
+  if (!keepPose) a.play(G.mode === 'create' ? 'Preview' : 'Idle');
+  P.kind = W.kind || 'one'; P.loaded = true; return a;
 }
 // ------------------------------------------------------------------ play
 function startPlay(fresh) {
@@ -303,6 +312,7 @@ function startAim() {
 function startReload() { const P = G.player, S = G.stats; if (!R.countItem(G.save.hero, S.ammo)) return; const want = 1.25 / S.atkSpd, full = P.actor.play('Pistol_Reload', { once: true, speed: 1, fade: .1, force: true }); if (P.actor.cur) P.actor.cur.timeScale = full / want * (P.actor.cur.timeScale || 1); P.state = 'reload'; P.t = 0; P.reloadFor = want * .95; sfx('reload', null, .8); }
 function shoot(draw, tgt) {
   const P = G.player, S = G.stats, H = G.save.hero, rig = P.actor.rig; if (!R.takeItem(H, S.ammo)) { noAmmo(); return; }
+  if (S.kind === 'thrown') rig.pose.released = true;
   P.actor.root.updateMatrixWorld(true); const m = rig.muzzle(), from = m.pos.clone(); if (S.kind === 'thrown') { P.actor.handHolder('r').getWorldPosition(from); }
   const spd = S.kind === 'crossbow' ? 48 : S.kind === 'thrown' ? 22 : 22 + 26 * draw, aim = aimPoint(tgt && tgt.alive ? tgt : null);
   const v = launch(from, aim, spd), model = S.kind === 'bow' ? 'arrow' : S.kind === 'crossbow' ? 'bolt' : 'knife', o = G.arsenal.make(model); o.position.copy(from); scene.add(o);
@@ -812,6 +822,7 @@ function updatePlayer(dt) {
   const P = G.player, S = G.stats, A = P.actor, pose = A.rig ? A.rig.pose : {}; const prevX = P.x, prevZ = P.z; P.t += dt;
   if (P.state !== 'aim') { pose.aim = Math.max(0, (pose.aim || 0) - dt * 4.5); pose.draw = Math.max(0, (pose.draw || 0) - dt * 9); }
   pose.atk = P.state === 'attack' || P.state === 'cast';
+  if (P.state !== 'attack') pose.released = false;
   if (P.state !== 'attack') pose.thrust = Math.max(0, (pose.thrust || 0) - dt * 5); pose.nock = Math.min(1, (pose.nock || 0) + dt * 2.5); pose.loaded = P.loaded ? 1 : 0;
   A.update(dt);
   P.cdFire = Math.max(0, P.cdFire - dt); P.cdHeal = Math.max(0, P.cdHeal - dt); P.cdPot = Math.max(0, P.cdPot - dt); P.stDelay -= dt;

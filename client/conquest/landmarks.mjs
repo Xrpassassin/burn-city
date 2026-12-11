@@ -26,7 +26,7 @@ const THEMES = {
   },
 };
 
-export function mountConquestLandmarks(scene, posts, groundY, style = 'relay') {
+export function mountConquestLandmarks(scene, posts, groundY, style = 'relay', sector = '') {
   const theme = Object.hasOwn(THEMES, style) ? THEMES[style] : RELAY;
 
   const group = new THREE.Group(), vertices = [], colors = [], tint = new THREE.Color();
@@ -51,6 +51,18 @@ export function mountConquestLandmarks(scene, posts, groundY, style = 'relay') {
   marks.name = 'cq_landmark_paint';
   group.add(marks);
   const loader = new GLTFLoader();
+  const backdrop = sector==='ash-field' ? loader.loadAsync(new URL('cosmo/kenney-supports_high.glb',BASE).href).then(({scene:model})=>{
+    // Behind the boundary, not a new obstruction. This backdrop sits over the
+    // refinery skyline and leaves all three existing objective footprints alone.
+    const b=new THREE.Box3().setFromObject(model), h=b.max.y-b.min.y;
+    if(b.isEmpty()||h<=0)return false;
+    const scale=23/h,k=b.getCenter(new THREE.Vector3());
+    const stack=new THREE.Group(); stack.name='cq_stonefire_refinery_gantry';
+    model.scale.multiplyScalar(scale);model.position.set(-k.x*scale,-b.min.y*scale,-k.z*scale);
+    const x=posts.find(p=>p.id==='B')?.x??0,z=-139;
+    stack.position.set(x,groundY(x,z),z);stack.add(model);group.add(stack);
+    return true;
+  }).catch(()=>false) : Promise.resolve(false);
   return Promise.all(known.map(async post => {
     const { asset, width, height, placements } = theme[post.id];
     try {
@@ -71,5 +83,5 @@ export function mountConquestLandmarks(scene, posts, groundY, style = 'relay') {
       }
       return post.id;
     } catch { return null; } // terrain markings remain recognizable if a prop could not load
-  })).then(loaded => ({ style, props:loaded.filter(Boolean), markings:known.map(p => p.id), vertices:vertices.length/3 }));
+  })).then(async loaded => ({ style, props:loaded.filter(Boolean), markings:known.map(p => p.id), vertices:vertices.length/3, refineryGantry:await backdrop }));
 }

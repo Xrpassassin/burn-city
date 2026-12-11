@@ -9,6 +9,7 @@ try {
       if (degraded) await ctx.route('**/kenney-satelliteDish.glb',r=>r.abort());
       await ctx.route('**/api/**',r=>r.fulfill({status:404,json:{}}));
       const page=await ctx.newPage(), faults=[];
+      page.on('console',msg=>{ if(/THREE.WebGLProgram: Shader Error/.test(msg.text()))faults.push(msg.text()); });
       page.on('pageerror',e=>faults.push(e.message));
       await page.goto(url+'&cutscenes=0&guns=0&neartroops=0&sector='+sector);
       assert.equal(await page.locator('#cqTitle').textContent(),name);
@@ -18,9 +19,11 @@ try {
       await page.waitForFunction(()=>document.getElementById('cqView').dataset.conquestLandmarks);
       const stats=await page.evaluate(async()=>{
         const t=window.__conquest, {makeMap}=await import('/conquest/conquest-core.mjs');
-        return { ...JSON.parse(document.getElementById('cqView').dataset.conquestLandmarks), same:JSON.stringify(t.st.map)===JSON.stringify(makeMap(t.st.map.sector)), alive:t.alive };
+        return { ...JSON.parse(document.getElementById('cqView').dataset.conquestLandmarks), surface:document.getElementById('cqView').dataset.conquestSurface, same:JSON.stringify(t.st.map)===JSON.stringify(makeMap(t.st.map.sector)), alive:t.alive };
       });
       assert.equal(stats.style,style);
+      assert.equal(stats.surface,style);
+      assert.equal(stats.refineryGantry,sector==='ash-field');
       assert.deepEqual(stats.markings,['A','B','C']);
       assert.deepEqual(stats.props,degraded?['A','C']:['A','B','C']);
       assert.ok(stats.same && stats.alive && stats.vertices>0 && stats.vertices<1000);

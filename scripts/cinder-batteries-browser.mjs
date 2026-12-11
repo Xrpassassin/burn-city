@@ -104,7 +104,7 @@ try {
         assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
         await dare.tap({timeout:5000});
         await p.evaluate(()=>window.__citySpace.roam.at(-125,-1040,4400,0,-.3));
-        await dare.waitFor({state:'hidden',timeout:4000});
+        await p.locator('#bcCinderChallenge').waitFor({state:'hidden',timeout:4000});
         assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
         await p.keyboard.up('x');
         assert.equal(orbital.id,street.id);

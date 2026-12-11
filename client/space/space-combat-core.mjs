@@ -511,8 +511,12 @@ function beam(b, p, input, lockedTarget) {
   const a = { x: p.x + dir.x * (p.radius + 3), y: p.y + dir.y * (p.radius + 3), z: p.z + dir.z * (p.radius + 3) }, e = { x: p.x + dir.x * range, y: p.y + dir.y * range, z: p.z + dir.z * range };
   let hit = null, ht = 2;
   for (const s of b.ships) { if (s === p || !hostileTo(b, p, p.team, s)) continue; const k = hullHit(a, e, s, 1.5); if (k >= 0 && k < ht) { ht = k; hit = s; } }
-  const end = hit ? { x: a.x + (e.x - a.x) * ht, y: a.y + (e.y - a.y) * ht, z: a.z + (e.z - a.z) * ht } : e;
-  (b.beams ||= []).push({ a, e: end, from: p.uid, team: p.team, hit: !!hit, owner: p });
+  const contact = input.sceneContact;
+  const propT = contact && p === b.player ? hullHit(a, e, contact, 0) : -1;
+  const propHit = propT >= 0 && propT < ht;
+  if (propHit) { hit = null; ht = propT; b.events.push({ type: 'sceneContact', id: contact.id }); }
+  const end = (hit || propHit) ? { x: a.x + (e.x - a.x) * ht, y: a.y + (e.y - a.y) * ht, z: a.z + (e.z - a.z) * ht } : e;
+  (b.beams ||= []).push({ a, e: end, from: p.uid, team: p.team, hit: !!hit || propHit, owner: p });
   if (!hit) return;
   p.beamAcc = (p.beamAcc || 0) + dt; p.beamDmg = (p.beamDmg || 0) + (hit.remotePatrol ? 0 : p.dps * dt * amp(hit));
   if (!hit.remotePatrol) { const dead = applyDamage(hit, p.dps * dt * amp(hit)); if (dead) { b.events.push({ type: 'hit', ship: hit, at: end, team: p.team, damage: p.beamDmg, by: p.uid, kind: 'beam' }); p.beamDmg = 0; p.beamAcc = 0; kill(b, hit, p.uid); return; } }
@@ -629,6 +633,14 @@ export function stepBattle(b, dt, input = {}) {
       if (s.hull <= 0 || (b.relation ? !b.relation(o.owner, s) : s.team === o.team)) continue;
       if (!HITS.box) { if (segHit(a, o, s, s.radius + (o.missile ? 6 : 2))) { hit = s; break; } continue; }
       const t = hullHit(a, o, s, o.missile ? 6 : 2.5); if (t >= 0 && t < ht) { ht = t; hit = s; }   // nearest hull along the path
+    }
+    const contact = input.sceneContact;
+    if (contact && o.from === p?.uid && (!hit || HITS.box)) {
+      const propT = hullHit(a, o, contact, 0);
+      if (propT >= 0 && propT < ht) {
+        b.events.push({ type: 'sceneContact', id: contact.id });
+        continue; // local landmark swallows the effect; no damage, score, or actor result.
+      }
     }
     if (hit) {
       if (ht <= 1) { o.x = a.x + (o.x - a.x) * ht; o.y = a.y + (o.y - a.y) * ht; o.z = a.z + (o.z - a.z) * ht; }   // impact point on the hull

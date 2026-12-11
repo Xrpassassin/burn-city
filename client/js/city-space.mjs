@@ -20,7 +20,7 @@ import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { planetSkyPolicy, planetLaunchRoute } from './planet-sky-policy.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { createFlightRadio } from './city-space-radio.mjs';
-import { advanceSpaceFlight, approachPoint, BODIES, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
+import { advanceSpaceFlight, approachPoint, BODIES, BURN_CITY_BEACON, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearbySpacePrompts, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
 import { SHIP_MODELS_ON, HULL_MODEL, loadShipModels, noseQuat } from '../space/space-ship-models.mjs';
 import { FLEET_PADS, issBerth, stationPort, holdPoint, PORTS as FLEET_PORTS } from './space-fleet-core.mjs';
@@ -627,8 +627,17 @@ function init() {
     const cx = Math.abs(course.yaw) > .14 ? (course.yaw < 0 ? '←' : '→') : '', cy = Math.abs(course.pitch) > .14 ? (course.pitch < 0 ? '↓' : '↑') : '';
     pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : ranges.find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
-    if (war && war.frame(dt, { flight: f, seated, mmo, onlinePatrols: !!mmo && !mmo.patrolDisabled() && !gof?.away })?.respawn) respawnAtIss();
-    gof?.frame(dt, f); mmo?.flight(dt, f, gof?.system || 'burn', !!war && !seated && !gof?.away, war?.wingPresence);
+    const beacon = BURN_CITY_BEACON;
+    const protectedFlight = !!cinder && !seated && !gof?.away && !gof?.busy && !f.turning &&
+      !frontier?.walkingPort && !document.body.classList.contains('gm-open') &&
+      (f.x-beacon.x)**2 + (f.y-beacon.y)**2 + (f.z-beacon.z)**2 < 2000**2;
+    const intercepted = cinder?.towerFrame(protectedFlight);
+    const warOutcome = war?.frame(dt, { flight: f, seated, mmo,
+      onlinePatrols: !!mmo && !mmo.patrolDisabled() && !gof?.away,
+      sceneContact: protectedFlight && !intercepted ? beacon : null, onSceneContact: cinderCityContact });
+    // This bypasses onPlayerDown: the local checkpoint changes position, never vitals or saved progress.
+    if (intercepted || warOutcome?.respawn) respawnAtIss();
+    gof?.frame(dt, fs.space); mmo?.flight(dt, fs.space, gof?.system || 'burn', !!war && !seated && !gof?.away, war?.wingPresence);
     if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : near.name} ${formatRange(near.distance)}`);
   }
@@ -1025,13 +1034,29 @@ function init() {
     }
   }
 
+  // Opt-in until a shared physical-device playtest. No model downloads or network requests outside it.
+  let cinder = null, cinderOrbit = null;
+  const cinderCityContact = id => { if (id === BURN_CITY_BEACON.id) cinder?.acceptCityContact(); };
+  if (Q.get('cinder') === '1' && warEnabled && gofEnabled && window.__cityScene === 'xrpl') {
+    import('./cinder-batteries.mjs').then(({ createCinderBatteries }) => {
+      const earth = BODIES.find(b => b.id === 'earth');
+      if (!earth) return;
+      cinderOrbit = toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 });
+      cinder = createCinderBatteries({ THREE, parent: S, orbitalLayer: SPACE_LAYER,
+        ground: { x: PAD.x + 34, y: c.groundAt?.(PAD.x + 34, PAD.z + 16, 0) ?? 0, z: PAD.z + 16 },
+        orbit: cinderOrbit,
+        districtPos: name => { const n = c.N?.[name]; return n?.pos ? { x: n.pos.x, y: Math.max(110, n.h + 10), z: n.pos.z } : null; },
+        notify: text => window.__bcNotify?.({ text, key: 'cinder-battery', kind: 'hint' }) });
+      if (Q.get('spacetest') === '1') SP.cinder = () => cinder.stats();
+    }).catch(() => {});
+  }
   let lodTimer = 0, lastFrameTime = 0; const sunTint = new THREE.Color();
   (window.__preRender = window.__preRender || []).push((dt, time) => {
     // Scripted travel uses elapsed time so low render rates do not stretch the sequence.
     const travelDelta = Math.min(.25, Math.max(dt, time - lastFrameTime));
     lastFrameTime = time;
     try {
-      if (window.__burnTowerOpen) return;
+      if (window.__burnTowerOpen) { cinder?.frame(null); return; }
       if (!fs || ['pilot', 'pilot-lift', 'space', 'space-land', 'dock-req', 'hold', ...BST_STAGES].includes(fs.stage) || (fs.glided && fs.stage === 'docked') || fs.stage === 'glide' || fs.stage === 'launch-out') setFrame(issNow(Date.now() / 1000));
       iss.position.copy(frame.pos); iss.lookAt(tmp.copy(frame.pos).add(frame.dir));
       const up = !!roam?.active;   // in open space the ISS is always sunlit
@@ -1060,6 +1085,13 @@ function init() {
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
+      if (cinder) {
+        const view = !window.__estatesIslandLive?.active && !insideIss() && !insideStation() && !frontier?.walkingPort
+          ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null;
+        const dx=ship.position.x-cinderOrbit.x, dy=ship.position.y-cinderOrbit.y, dz=ship.position.z-cinderOrbit.z;
+        const nearCity = view === 'orbit' && !frontierSeated && dx*dx + dy*dy + dz*dz < 2000**2;
+        cinder.frame(view, nearCity);
+      }
       fleet?.frame(dt);
       if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation() && !(fleetEnabled && roam?.active && DOCK_PRESENCE.includes(fs?.stage))) mmo?.idle(); }
       // docking / docked / undocking: keep sending space presence from the ship so peers keep seeing it at its port

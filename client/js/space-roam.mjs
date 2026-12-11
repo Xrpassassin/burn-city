@@ -10,7 +10,7 @@ import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
-import { BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
+import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
 import { flightAudio } from '../space/flight-audio.mjs';
 
@@ -210,7 +210,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
   atmo.position.copy(earth.position); atmo.renderOrder = 1;
   const cityBeacon = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#fff1d0'], [.2, 'rgba(255,140,40,.7)'], [1, 'rgba(255,90,20,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
-  cityBeacon.position.set(0, EARTH.y + EARTH.radius + 30, 0); cityBeacon.scale.setScalar(520);
+  cityBeacon.position.set(BURN_CITY_BEACON.x, BURN_CITY_BEACON.y, BURN_CITY_BEACON.z); cityBeacon.scale.setScalar(520);
   // Moon (same program as Earth, uniforms differ)
   const moonB = BODIES.find(b => b.id === 'moon');
   const moon = add(new THREE.Mesh(new THREE.SphereGeometry(moonB.radius, 48, 32), planetMaterial(1, low ? 3 : 4)));

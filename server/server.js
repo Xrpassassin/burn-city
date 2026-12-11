@@ -81,7 +81,7 @@ const npcChatRuntime = npcRuntime.then(()=>import('./npc-chat.mjs')).then(m=>{
   return chat;
 }).catch(e=>{console.error('[npc-chat] unavailable',e.message);return null;});
 // Space: Galaxy on Fire economy + KOTOR saga (/api/space/gof, server-authoritative, in-game credits only; SPACE_GOF=0 closes it) and space presence (ws ?mode=space, SPACE_MMO=0).
-const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json')})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
+const spaceGofRuntime = import('./space-gof.mjs').then(m=>m.createSpaceGof({file:path.join(C.DATA_DIR,'space-gof.json'),cinderSupply:()=>AmmLock.cinderSupply()})).catch(e=>{console.error('[space-gof] unavailable',e.message);return null;});
 const SpaceMmo = require('./space-mmo');
 // Faction War PvP rides the space presence socket; it reads factions/zones from the GoF runtime once that has loaded
 let spaceGofLoaded = null; spaceGofRuntime.then(g => { spaceGofLoaded = g; });

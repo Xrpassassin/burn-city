@@ -9,11 +9,12 @@ import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
 import * as WR from '../client/space/war-core.mjs';
 import * as CB from '../client/space/capital-core.mjs';
+import { CINDER_SECTOR, CINDER_CYCLE, cinderScene, cinderLanes } from '../client/js/cinder-batteries-core.mjs';
 import {cleanOutposts,secureOutpost,outpostOp,outpostView} from './space-outposts.mjs';
 
 export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000, warPlayers: 3000 });
 
-export function createSpaceGof({ file = null, now = () => Date.now(), log = console, salt = 'space-gof' } = {}) {
+export function createSpaceGof({ file = null, now = () => Date.now(), log = console, salt = 'space-gof', cinderSupply = () => null } = {}) {
   G.setRacesOn(process.env.SPACE_RACES !== '0');
   let store = { players: {} };
   if (file) { try { const j = JSON.parse(readFileSync(file, 'utf8')); if (j && typeof j.players === 'object') store = j; } catch { /* first run */ } }
@@ -34,6 +35,7 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   const capOn = () => warOn() && process.env.SPACE_CAPSHIPS !== '0';
   store.cap = CB.cleanCap(store.cap, now());
   const capSyncAt = new Map();
+  let cinderWindow = null; // One bounded snapshot shared by both camera views for each wave.
   function capState(t) {   // lazy housekeeping on every read: finished battles become debris + cooldown, idle ones reset
     const c = store.cap; let changed = false;
     for (const [s, b] of Object.entries(c.b)) {
@@ -299,6 +301,22 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
 
   async function handle(req, res, url, { json, body, who, ip }) {
     if (!url.pathname.startsWith('/api/space/gof')) return false;
+    // Anonymous presentation snapshot; does not load a pilot, advance the war, or persist.
+    if (url.pathname === '/api/space/gof/cinder') {
+      if (req.method !== 'GET') { json(res, 405, { ok: false }); return true; }
+      const t = now(), enabled = process.env.SPACE_GOF !== '0' && process.env.SPACE_CINDER_SHOW !== '0' && capOn();
+      const scene = enabled ? cinderScene(store.cap.b[CINDER_SECTOR], t, CB.CAP.idleMs) : null;
+      if (scene) {
+        const round = Math.floor((t - scene.at) / CINDER_CYCLE);
+        if (cinderWindow?.id !== scene.id || cinderWindow.round !== round)
+          cinderWindow = { id: scene.id, round, lanes: cinderLanes(cinderSupply(), t) };
+        // Refresh the lease at the next wave, never let a client guess a new wave's verified rates.
+        scene.until = Math.min(scene.until, scene.at + (round + 1)*CINDER_CYCLE);
+        scene.lanes = cinderWindow.lanes;
+      }
+      json(res, 200, { ok: true, serverTime: t, scene });
+      return true;
+    }
     if (url.pathname === '/api/space/gof/races' && process.env.SPACE_RACES !== '0' && process.env.SPACE_GOF !== '0') {   // fleets/convoys/bases for one system (positions = f(server time))
       if (limited('ip:' + ip, LIMITS.ipPerMin)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
       const sys = G.SYSTEMS[url.searchParams.get('system')] ? url.searchParams.get('system') : 'burn';

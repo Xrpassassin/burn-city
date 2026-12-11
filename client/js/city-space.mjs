@@ -1025,6 +1025,19 @@ function init() {
     }
   }
 
+  // Opt-in until a shared physical-device playtest. No model downloads or network requests outside it.
+  let cinder = null;
+  if (Q.get('cinder') === '1' && warEnabled && gofEnabled && window.__cityScene === 'xrpl') {
+    import('./cinder-batteries.mjs').then(({ createCinderBatteries }) => {
+      const earth = BODIES.find(b => b.id === 'earth');
+      cinder = createCinderBatteries({ THREE, parent: S, orbitalLayer: SPACE_LAYER,
+        ground: { x: PAD.x + 34, y: c.groundAt?.(PAD.x + 34, PAD.z + 16, 0) ?? 0, z: PAD.z + 16 },
+        orbit: toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 }),
+        districtPos: name => { const n = c.N?.[name]; return n?.pos ? { x: n.pos.x, y: Math.max(110, n.h + 10), z: n.pos.z } : null; },
+        notify: text => window.__bcNotify?.({ text, key: 'cinder-battery', kind: 'hint' }) });
+      if (Q.get('spacetest') === '1') SP.cinder = () => cinder.stats();
+    }).catch(() => {});
+  }
   let lodTimer = 0, lastFrameTime = 0; const sunTint = new THREE.Color();
   (window.__preRender = window.__preRender || []).push((dt, time) => {
     // Scripted travel uses elapsed time so low render rates do not stretch the sequence.
@@ -1060,6 +1073,8 @@ function init() {
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
+      cinder?.frame(!window.__estatesIslandLive?.active && !insideIss() && !insideStation() && !frontier?.walkingPort
+        ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null);
       fleet?.frame(dt);
       if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation() && !(fleetEnabled && roam?.active && DOCK_PRESENCE.includes(fs?.stage))) mmo?.idle(); }
       // docking / docked / undocking: keep sending space presence from the ship so peers keep seeing it at its port

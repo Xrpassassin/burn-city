@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const base = process.argv[2] || 'http://127.0.0.1:8080';
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
+const at = Date.UTC(2026,11,11,21);
+const id = 'burn-drift:' + at;
+try {
+  for (const [width,height,touch] of [[1000,720,false],[390,844,true]]) {
+    const ctx = await browser.newContext({ viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block',reducedMotion:touch?'reduce':'no-preference' });
+    let polls=0,post=0;const faults=[];
+    await ctx.route('**/*', r => {
+      const url = new URL(r.request().url());
+      if (url.origin !== base) return r.abort();
+      if (url.pathname === '/api/space/gof/cinder') {
+        polls++;
+        if (r.request().method() !== 'GET') post++;
+        return r.fulfill({ json:{ ok:true,serverTime:at+1700,scene:{ id,at,until:at+46000,lanes:[{name:"BURN",rate:966364,ledger:108923136}] } } });
+      }
+      if (url.pathname.startsWith('/api/')) return r.fulfill({ status:404,json:{} });
+      return r.continue();
+    });
+    const p = await ctx.newPage();
+    p.on('pageerror', e => faults.push(e.message));
+    p.on('console', e => { if (/Shader Error|VALIDATE_STATUS/.test(e.text())) faults.push(e.text()); });
+    const url=base+'/?q=low&noguide=1&noenv=1&synccompile=1&live=0&noaegis=1&spacetest=1&fleet=0&spacemmo=0&skybox=0';
+    const wait=(fn,arg)=>p.waitForFunction(fn,arg,{timeout:65000});
+    try {
+      if (!touch) {
+        await p.goto(url, { waitUntil:'domcontentloaded' });
+        await wait(()=>window.__ready&&window.__citySpace?.ready);
+        assert.equal(polls,0,'standard city does not poll before the pilot is enabled');
+      }
+      await p.goto(url+'&cinder=1', { waitUntil:'domcontentloaded' });
+      const street = await (await wait(() => {
+        const a=window.__citySpace?.cinder?.();
+        return a?.last?.view==='street' && a.last.index===0 && a.visible && a.last;
+      })).jsonValue();
+      assert.equal(street.id,id);
+      await wait(()=>window.__citySpace?.ready && window.__citySpace.cinder().model);
+      assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'one effect pool');
+      if (touch) {
+        assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
+        await wait(()=>window.__citySpace.roam.toSpace());
+        await wait(()=>window.__citySpace.roam.state().stage==='space');
+        const orbital = await (await wait(() => {
+          const a=window.__citySpace.cinder();
+          return a?.last?.view==='orbit' && a.last.index===0 && a.visible && a.last;
+        })).jsonValue();
+        for (const key of ['id','round','index','kind','district','rate','cleared']) assert.equal(orbital[key],street[key],key);
+        assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'reuse same pool in orbit');
+      }
+      assert.ok(polls>=1 && polls<=4,'bounded reads');
+      assert.equal(post,0);
+      assert.deepEqual(faults,[]);
+      console.log(width+'×'+height+': loaded CC0 emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':'')+', idle without opt-in');
+    } finally { await ctx.close(); }
+  }
+} finally { await browser.close(); }

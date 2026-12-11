@@ -634,11 +634,13 @@ function previewUnit(t) {
   const p = st.posts.find(q => q.id === spawnAt) || st.posts.find(q => q.own === 'p') || st.posts[1];
   PV.cls = K.CLASS_IDS[carIx] || P.cls; [PV.x, PV.z] = K.pushOut(map, p.x - 8, p.z + 9); PV.target = 1; /* just outside the post ring, clear of the squad */ PV.yaw = Math.sin(t * .35) * .7; return PV;
 }
+const eyeModeActive = () => alive && (firstPerson() || (zoom && G.scoped(sightNow().id)));
 function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && eyeCam);
+  const hidePlayer = !showVictor && eyeModeActive();
+  playerLook.visible = (alive || showVictor) && !!equipped && !hidePlayer;
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
   for (const u of st.units) if (u.alive && !u.ghost) stepWeaponVisual(u, ddt, t);
   playerGrip.restore(); playerHolding = false;
@@ -646,7 +648,7 @@ function drawUnits(t) {
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
-    if (u === P && alive && !showVictor && eyeCam) continue;
+    if (u === P && hidePlayer) continue;
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
@@ -725,7 +727,7 @@ function cameraStep(dt) {
   }
   if (C.view?.enabled) { C.clearViewOffset(); }
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = alive && (firstPerson() || (ads && G.scoped(sight.id))), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = eyeModeActive(), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
   const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, fp && ads) : [0, 0];
   kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
   const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));

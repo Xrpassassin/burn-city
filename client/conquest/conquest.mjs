@@ -12,7 +12,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as K from './conquest-core.mjs';
 import * as G from './gunplay-core.mjs';
-import { dressTerrain, shadeRocks, surfaceLighting } from './surface-art.mjs';
+import { dressTerrain, shadeRocks, surfaceHorizon, surfaceLighting } from './surface-art.mjs';
 import * as L from './loadout-core.mjs';
 import { createCommander } from './commander.mjs';
 import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
@@ -74,6 +74,7 @@ S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 26
 const FOV_WIDE = 68, FOV_ZOOM = 43;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 S.add(...surfaceLighting(field.style));
+surfaceHorizon(S,field.style,surf.sky,surf.fog);
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
 const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll

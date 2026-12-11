@@ -50,3 +50,44 @@ export function shadeRocks(mesh,baseColor,rocks){
   const base=new THREE.Color(baseColor), tint=new THREE.Color();
   rocks.forEach((r,i)=>mesh.setColorAt(i,tint.copy(base).multiplyScalar(.82+.23*(.5+.5*Math.sin(r.x*.23+r.z*.17)))));
 }
+
+// Painted horizon and distant terrain only. The ring is outside the square
+// 120m playfield even on its corners and cannot participate in collision.
+export function surfaceHorizon(scene,key,sky,fog){
+  const horizon=new THREE.Color(fog).lerp(new THREE.Color(0xbab0a0),.23);
+  const zenith=new THREE.Color(key==='refinery'?0x212435:key==='glass'?0x26213e:0x111925);
+  const glow=new THREE.Color(key==='refinery'?0xe39f6d:key==='glass'?0xa398c8:0xcbd7df);
+  const dome=new THREE.Mesh(new THREE.SphereGeometry(300,16,10),new THREE.ShaderMaterial({
+    side:THREE.BackSide,depthWrite:false,uniforms:{horizon:{value:horizon},zenith:{value:zenith},glow:{value:glow}},
+    vertexShader:`varying vec3 direction;
+      void main(){ direction=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z=gl_Position.w; }`,
+    fragmentShader:`varying vec3 direction; uniform vec3 horizon,zenith,glow;
+      void main(){ vec3 d=normalize(direction); float h=max(0.0,d.y);
+        vec3 c=mix(horizon,zenith,smoothstep(0.0,.58,h));
+        float sun=max(0.0,dot(d,normalize(vec3(-.75,.16,-.63))));
+        c=mix(c,glow,pow(sun,14.0)*.45);
+        gl_FragColor=vec4(c,1.0);
+        #include <colorspace_fragment>
+      }`
+  }));
+  dome.name='cq_horizon_sky';dome.renderOrder=-100;dome.frustumCulled=false;scene.add(dome);
+  // World-space low-poly silhouettes are cheap, terrain colored, misted,
+  // noninteractive, and never sit in front of a playable piece of cover.
+  const p=[],colors=[],N=80, base=new THREE.Color(sky).lerp(new THREE.Color(fog),.18), c=new THREE.Color();
+  const ring=(i,top)=>{
+    const a=i/N*Math.PI*2, range=181+7*Math.sin(a*4);
+    const peak=Math.pow(Math.max(0,Math.sin(a*5+2)+.42*Math.sin(a*11)+.18*Math.cos(a*19)),1.2);
+    return [Math.cos(a)*range,top?7+(key==='glass'?13:25)*peak:-18,Math.sin(a)*range];
+  };
+  for(let i=0;i<N;i++){
+    c.copy(base).multiplyScalar(.66+.34*(.5+.5*Math.sin(i*.66)));
+    for(const v of [ring(i,false),ring(i+1,false),ring(i,true),ring(i,true),ring(i+1,false),ring(i+1,true)]){
+      p.push(...v);colors.push(c.r,c.g,c.b);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  const ridges=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  ridges.name='cq_horizon_ridges';scene.add(ridges);
+}

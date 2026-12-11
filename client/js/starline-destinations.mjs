@@ -15,8 +15,24 @@
 //   place   board subtitle when the solar-system body name is not the place name
 //   board   false hides the row (BURN City is already on the rail list while the pilot is on)
 //
-// Chain cities reuse one world template. Each also gets a body in the shared
-// flight registry (universe-flight.mjs) and explicit server route availability.
+// Chain cities are not in space-roam BODIES. Their bodies are the public pilot
+// landing bodies (universe-flight.mjs): civilization:solana at Solara,
+// civilization:sui at Suiren and, only with wave two on (server BURN_UNIVERSE_WAVE_TWO=1),
+// civilization:ethereum at Argent and civilization:base at Bluehaven.
+// entry 'pilot' keeps the existing rail button and
+// surface.land scene key. Both share the preview foot (universe-surface ORIGIN + 65 on z).
+//
+// A new chain city that runs the shared BURN City template (games, HUD, menus):
+//   1. Add a body to BODIES only if its planet is not already there.
+//   2. Append one object here. Put the template on `city` in that same object:
+//      chain, planet, theme, dataSource, estateIslandId, currency,
+//      sharedWorlds (destination ids for the one Ithren world and the one space).
+//      No second registry, and no copied game or HUD module.
+//      Starline and orbital landing open that city as its own world (?city=id).
+//      They do not stage a plot on the BURN City map.
+//   3. No other Starline file needs an edit unless entry is a brand-new scene key
+//      (then teach planOf in starline-travel-core.mjs).
+//
 // Wallet City stop is OFF for now (Derrik, Dec 9 2026: "We don't need to add Wallet City
 // to the Starline pods (yet)"). WALLET_CITY below is kept whole. Re-enable it with
 // ?starlinewallet=1 (one session) or by setting STARLINE_WALLET_DEFAULT = true (everyone).

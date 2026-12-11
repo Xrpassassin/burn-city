@@ -68,7 +68,7 @@ document.head.appendChild(style);
 
 const wrap = document.createElement('div');
 wrap.id = 'bcMoveGamesWrap';
-wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">⇄</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Games ▾</span></button>';
+wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">🎮</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Games ▾</span></button>';
 const panel = document.createElement('div');
 panel.id = 'bcMoveGamesPanel';
 panel.setAttribute('role','dialog');

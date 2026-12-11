@@ -20,7 +20,10 @@ export function conquestInfantrySkin(faction, id) {
   return Number.isSafeInteger(id) && id % 3 !== 0 ? ALT[faction] || PRIMARY : PRIMARY;
 }
 
+// Kill switch ?soldierfog=0: distant soldiers fade into the fog like the terrain again (main before #931).
+const SOLDIER_FOG = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('soldierfog') === '0');
 function soldierFog(sh) {
+  if (!SOLDIER_FOG) return;
   // Keep the silhouette distinct farther across the map. Materials still depth-test
   // against terrain and scenery; nothing is outlined or drawn through cover.
   sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>',

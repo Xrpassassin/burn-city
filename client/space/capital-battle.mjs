@@ -201,7 +201,7 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
   const rnd = s => { const x = Math.sin(s * 127.1) * 43758.5453; return x - Math.floor(x); };
 
   // ---- interior (lazy)
-  let interior = null, interiorLoading = false;
+  let interior = null, interiorShip = null, interiorLoading = false;
   async function board(e, f) {
     if (interior?.active || interiorLoading) return;
     boardReq = true; const r = fake ? { cap: view() } : await sync(f, { board: true }); boardReq = false;   // fake = ?capshiptest jump()
@@ -209,12 +209,14 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
     interiorLoading = true;
     try {
       const m = await import('./capital-interior.mjs');
+      interiorShip = e;
       interior = m.createCapitalInterior({ city, cap: e.cap, power: e.power, say: t => say(t, 'cap'),
         onGen: () => { partReq = 'gen'; }, onCore: () => { partReq = 'core'; },
-        phase: () => battle?.ph || 'board', boomIn: () => battle?.boomIn ?? 0,
-        onExit: why => { document.body.classList.remove('bc-cap-in'); if (why === 'pod') say('Escape pod away · you made it out', 'cap'); relaunch(e); } });
+        phase: () => capView?.b.find(b => b.s === e.sector)?.ph || (e.gone ? 'down' : 'board'),
+        boomIn: () => capView?.b.find(b => b.s === e.sector)?.boomIn ?? 0,
+        onExit: why => { interiorShip = null; document.body.classList.remove('bc-cap-in'); if (why === 'pod') say('Escape pod away · you made it out', 'cap'); relaunch(e); } });
       document.body.classList.add('bc-cap-in'); clearFight(e); await interior.enter();
-    } catch (err) { console.warn('capital interior', err); say('Boarding failed · try again', 'cap'); document.body.classList.remove('bc-cap-in'); }
+    } catch (err) { interiorShip = null; console.warn('capital interior', err); say('Boarding failed · try again', 'cap'); document.body.classList.remove('bc-cap-in'); }
     interiorLoading = false;
   }
   function relaunch(e) {   // your ship backs out of the hangar mouth
@@ -226,7 +228,7 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
   let lastSafe = null;
   function frame(dt, f) {
     const v = view(), sys = system(), now = performance.now() / 1000;
-    if (!CAPSHIPS_ON || !v?.on || !f) { obj.hidden = true; return; }
+    if (!CAPSHIPS_ON || !v?.on || !f) { obj.hidden = true; interior?.frame(dt); return; }
     // which flagships exist in this system (from the server list + any running battle there)
     const want = new Map();
     for (const s of v.ships) if (WR.SECTOR[s.s]?.system === sys) want.set(s.s, s.own);
@@ -248,7 +250,10 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
     }
     // the boom clock runs whether you are flying or still aboard (aboard: the boom below fires the escape pod)
     if (active && (ph === 'escape' || ph === 'down') && active.boomT < 0) active.boomT = now + (ph === 'down' ? 0 : battle.boomIn);
-    if (interior?.active) { if (performance.now() - syncAt > SYNC_MS) { const h = CB.hangarAt(active.pose, active.cap); sync(h); } interior.frame(dt); }
+    if (interior?.active) {
+      if (interiorShip && active === interiorShip && performance.now() - syncAt > SYNC_MS) sync(CB.hangarAt(interiorShip.pose, interiorShip.cap));
+      interior.frame(dt);
+    }
     lastPh = ph;
     // flight: keep out of the hulls (the hangar mouth is open once boarding starts)
     let blocked = false;
@@ -262,7 +267,7 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
       e.gone = true; e.mesh.visible = false; e.shield.visible = false; clearFight(e, true);
       const d = v.d.find(x => x.s === e.sector) || { s: e.sector, own: e.power, at: Date.now(), seed: battle?.seed || 1 };
       mountDebris(d, now);
-      if (interior?.active) interior.eject();
+      if (interior?.active && interiorShip === e) interior.eject();
       if (d3(f, e.pose) < 7000) startCine(e);
       if (battle?.win && battle.win === myFaction()) wonShown.delete(e.sector);
     }

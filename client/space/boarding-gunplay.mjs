@@ -3,10 +3,10 @@
 // pattern with partial recovery, falloff, headshots). Derrik asked to reuse that module rather than build a second one;
 // this file is only the thin adapter: each boarding gun = a Conquest class profile + a gun model, damage, rate and magazine.
 // Angles out of here are RADIANS (gunplay-core keeps spread in degrees).
-import { GUNPLAY, SIGHTS, newAim as gpAim, spreadNow, onFire, tickAim, falloff as gpFalloff, sampleCone, swayAt } from '../conquest/gunplay-core.mjs';
+import { GUNPLAY, SIGHTS, newAim as gpAim, spreadNow, onFire, tickAim, falloff as gpFalloff, sampleCone, swayAt, scoped } from '../conquest/gunplay-core.mjs';
 
 const W = (id, name, model, cls, dmg, rate, mag, reload, range) => Object.freeze({ id, name, model, cls, dmg, rate, mag, reload, range,
-  pellets: GUNPLAY[cls].pellets || 1, sight: GUNPLAY[cls].sight, scope: SIGHTS[GUNPLAY[cls].sight].overlay === 'scope',
+  pellets: GUNPLAY[cls].pellets || 1, sight: GUNPLAY[cls].sight, optic: SIGHTS[GUNPLAY[cls].sight].overlay, scope: scoped(GUNPLAY[cls].sight),
   cross: GUNPLAY[cls].pellets ? 'ring' : GUNPLAY[cls].sight === 'dot' || GUNPLAY[cls].sight === 'scope' ? 'dot' : 'cross' });
 // guns: client/assets/guns/*.glb (CC-BY, credited in city-credits.html #guns)
 export const FPS_WEAPONS = Object.freeze({
@@ -45,6 +45,7 @@ export function fireAim(a, { moving = 0, rnd = Math.random } = {}) {
 export function swapWeapon(a, id) { return FPS_WEAPONS[id] ? { ...newAim(id), ads: a.ads } : a; }
 // field of view while aiming: lerp from the hip FOV to the sight's own (iron 56°, red dot 50°, ACOG 18°, scope 8°)
 export const fovOf = (a, fov) => fov + (SIGHTS[FPS_WEAPONS[a.id].sight].fov - fov) * a.ads;
+export const sightOverlay = a => a.ads > .7 ? (FPS_WEAPONS[a.id]?.optic || '') : '';
 export function crosshairGapPx(a, moving, fovDeg, vh) { return clamp(Math.tan(spreadOf(a, moving)) / Math.tan(fovOf(a, fovDeg) * R / 2) * vh / 2, 2, vh * .25); }
 export const falloff = (id, d) => gpFalloff(GUNPLAY[FPS_WEAPONS[id].cls], d);
 export const headMul = id => GUNPLAY[FPS_WEAPONS[id].cls].head;

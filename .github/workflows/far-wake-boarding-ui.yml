@@ -1,0 +1,27 @@
+name: Far Wake boarding movement and optics
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-space*.mjs'
+      - 'client/space/capital-*.mjs'
+      - 'client/space/boarding-*.mjs'
+      - 'client/conquest/gunplay-core.mjs'
+      - 'scripts/far-wake-boarding-ui-browser.mjs'
+      - '.github/workflows/far-wake-boarding-ui.yml'
+jobs:
+  boarding:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test client/space/capital-core.test.mjs client/space/capital-interior-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8301 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          for i in {1..15}; do curl -fsS http://127.0.0.1:8301/ -o /dev/null && break; sleep 1; done
+          node scripts/far-wake-boarding-ui-browser.mjs http://127.0.0.1:8301

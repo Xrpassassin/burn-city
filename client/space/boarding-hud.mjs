@@ -4,7 +4,7 @@
 // headshot, red = kill), scope overlay for scoped guns while aiming, damage-direction arcs, Halo-style shield + health
 // bars, ammo / weapon / grenade readout, objective line and a big centre caption. Phone-first: nothing interactive here
 // (buttons live with the mode's controls), pointer-events none, safe-area aware, sizes in px that read on a 390 px phone.
-import { FPS_WEAPONS, crosshairGapPx } from './boarding-gunplay.mjs';
+import { FPS_WEAPONS, crosshairGapPx, sightOverlay } from './boarding-gunplay.mjs';
 
 const CSS = `#bcFps{position:fixed;inset:0;z-index:70;pointer-events:none;font:700 12px/1.2 system-ui;color:#fff;text-shadow:0 1px 2px #000}
 #bcFps[hidden]{display:none}
@@ -20,6 +20,10 @@ const CSS = `#bcFps{position:fixed;inset:0;z-index:70;pointer-events:none;font:7
 #bcFps .hm::before,#bcFps .hm::after{content:"";position:absolute;left:12px;top:-1px;width:2px;height:28px;background:var(--hc,#fff);transform:rotate(45deg);box-shadow:0 0 2px #000}
 #bcFps .hm::after{transform:rotate(-45deg)}#bcFps .hm.show{opacity:1;transition:none}
 #bcFps .scope{position:absolute;inset:0;opacity:0;background:radial-gradient(circle at 50% 50%,transparent 0 min(40vw,40vh),#000 calc(min(40vw,40vh) + 2px))}
+#bcFps .scope:not([data-optic=scope]){background:none}
+#bcFps .scope:not([data-optic=scope])::before,#bcFps .scope:not([data-optic=scope])::after{display:none}
+#bcFps .scope[data-optic=dot]::before{display:block;width:4px;height:4px;border-radius:50%;background:#ff5644;box-shadow:0 0 3px #fff8;transform:translate(-50%,-50%)}
+#bcFps .scope[data-optic=acog]::before{display:block;width:10px;height:10px;background:none;border-top:2px solid #ff704d;border-left:2px solid #ff704d;transform:translate(-50%,-20%) rotate(45deg)}
 #bcFps .scope::before,#bcFps .scope::after{content:"";position:absolute;background:#000c;left:50%;top:50%}
 #bcFps .scope::before{width:1px;height:min(80vw,80vh);transform:translate(-50%,-50%)}#bcFps .scope::after{height:1px;width:min(80vw,80vh);transform:translate(-50%,-50%)}
 #bcFps .dmg{position:absolute;left:50%;top:50%;width:min(56vw,56vh);height:min(56vw,56vh);margin:calc(min(56vw,56vh) / -2) 0 0 calc(min(56vw,56vh) / -2);border-radius:50%;
@@ -51,7 +55,7 @@ export function createFpsHud() {
       const W = FPS_WEAPONS[aim.id], vh = innerHeight, g = crosshairGapPx(aim, moving, fov, vh);
       set('s', W.cross, v => { xh.dataset.s = v; });
       xh.style.setProperty('--g', g.toFixed(1) + 'px'); xh.classList.toggle('on-target', onTarget);
-      const sc = W.scope && aim.ads > .7; scope.style.opacity = sc ? 1 : 0; xh.style.opacity = sc ? 0 : 1 - aim.ads * (W.zoom > 1.5 ? .25 : 0);
+      const optic = sightOverlay(aim); scope.dataset.optic = optic; scope.style.opacity = optic ? 1 : 0; xh.style.opacity = optic ? 0 : 1;
       if ((hmT -= dt) <= 0) hm.classList.remove('show'); if ((dmgT -= dt) <= 0) dmg.classList.remove('show'); if ((capT -= dt) <= 0) cap.classList.remove('show');
       sh.parentNode.style.setProperty('--p', Math.max(0, shield).toFixed(0) + '%');
       hs.forEach((h, i) => h.classList.toggle('on', hp > i * 25 + 1)); vit.classList.toggle('low', shield <= 0);

@@ -21,6 +21,8 @@ const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-s
 #bcCapIn .fade{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .45s;pointer-events:none;display:flex;align-items:center;justify-content:center;font:700 15px system-ui;color:#ffd9a0;letter-spacing:.1em}
 #bcCapIn .fade.off{opacity:0}
 #bcCapIn .stick{position:absolute;width:118px;height:118px;margin:-59px 0 0 -59px;border-radius:50%;border:2px solid #ffffff55;background:#0006;display:none;pointer-events:none}
+#bcCapIn .stick.rest{left:calc(max(12px,env(safe-area-inset-left)) + 59px);top:auto;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 25px);margin-bottom:0;opacity:.65}
+@media (pointer:coarse){#bcCapIn .stick{display:block}}
 #bcCapIn .stick i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:#ffffff66;transform:translate(var(--sx,0),var(--sy,0))}
 #bcCapIn .hint{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 4px);font:600 11px system-ui;color:#fffa;pointer-events:none;max-width:min(42vw,calc(100vw - 270px))}
 #bcCapIn .btns{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,auto);gap:9px;align-items:end;justify-items:center}
@@ -79,23 +81,44 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   // ---- DOM: controls + markers
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   const ui = document.createElement('div'); ui.id = 'bcCapIn'; ui.hidden = true; ui.setAttribute('data-gm-avoid', '');
-  ui.innerHTML = `<div class="marks"></div><div class="stick"><i></i></div><div class="hint"></div>
+  ui.innerHTML = `<div class="marks"></div><div class="stick rest" aria-hidden="true"><i></i></div><div class="hint"></div>
 <div class="ctx"><button type="button" class="use" hidden></button><button type="button" class="leave" hidden>⬆ Take off</button></div>
 <div class="btns"><button type="button" class="nade" aria-label="Grenade">◉</button><button type="button" class="melee" aria-label="Melee"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5 20.5 3.5 20.5 9.5 10 20 4 14z"/><path d="M7.5 17.5 3.5 21.5M5 13l6 6"/></svg></button><button type="button" class="fire" aria-label="Fire">FIRE</button>
-<button type="button" class="reload" aria-label="Reload">⟳</button><button type="button" class="ads" aria-label="Aim down sights">ADS</button></div><div class="fade">DISEMBARKING…</div>`;
+<button type="button" class="reload" aria-label="Reload">⟳</button><button type="button" class="ads" aria-label="Aim down sights" aria-pressed="false">ADS</button></div><div class="fade">DISEMBARKING…</div>`;
   document.body.append(ui);
   const $ = s => ui.querySelector(s), fade = $('.fade'), stickEl = $('.stick'), marksEl = $('.marks'), hint = $('.hint'), useBtn = $('.use'), leaveBtn = $('.leave'), adsBtn = $('.ads'), nadeBtn = $('.nade');
   const hud = createFpsHud();
   const input = { mx: 0, mz: 0, run: false, fire: false, ads: false, melee: false, nade: false, use: false, reload: false };
-  let yaw = 0, pitch = 0, adsToggle = false;
+  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false;
   const keys = new Set();
   // touch: left half = move stick (push past ~90 % to run), right half = look; buttons on the right
   const touches = new Map();
+  const setAim = () => {
+    const on = adsToggle || mouseAds;
+    adsBtn.classList.toggle('on', on);
+    adsBtn.setAttribute('aria-pressed', String(on));
+  };
+  function resetStick() {
+    input.mx = input.mz = 0; input.run = false;
+    stickEl.classList.add('rest'); stickEl.style.left = stickEl.style.top = '';
+    stickEl.firstChild.style.setProperty('--sx', '0px'); stickEl.firstChild.style.setProperty('--sy', '0px');
+  }
+  function resetInput() {
+    touches.clear(); keys.clear(); resetStick();
+    input.fire = input.melee = input.nade = input.use = input.reload = false;
+    $('.fire').classList.remove('on');
+    adsToggle = mouseAds = false; setAim();
+  }
+  addEventListener('blur', resetInput);
+  addEventListener('pagehide', resetInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
   ui.addEventListener('pointerdown', e => {
-    if (e.target.closest('button')) return;
-    if (e.pointerType === 'mouse') { if (!document.pointerLockElement) ui.requestPointerLock?.(); if (e.button === 0) input.fire = true; if (e.button === 2) adsToggle = true; return; }
-    const left = e.clientX < innerWidth * .45; touches.set(e.pointerId, { kind: left ? 'stick' : 'look', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
-    if (left) { stickEl.style.display = 'block'; stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; }
+    if (!active || e.target.closest('button')) return;
+    if (e.pointerType === 'mouse') { if (!document.pointerLockElement) ui.requestPointerLock?.(); if (e.button === 0) input.fire = true; if (e.button === 2) { mouseAds = true; setAim(); } return; }
+    const left = e.clientX < innerWidth * .45, kind = left ? 'stick' : 'look';
+    if ([...touches.values()].some(t => t.kind === kind)) return;
+    touches.set(e.pointerId, { kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
+    if (left) { stickEl.classList.remove('rest'); stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; }
     ui.setPointerCapture?.(e.pointerId);
   });
   ui.addEventListener('pointermove', e => {
@@ -105,18 +128,30 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     else { const dx = e.clientX - t.x0, dy = e.clientY - t.y0, L = Math.hypot(dx, dy), k = Math.min(1, L / 52); input.mx = L ? dx / L * k : 0; input.mz = L ? -dy / L * k : 0; input.run = L > 50;
       stickEl.firstChild.style.setProperty('--sx', (L ? dx / L * Math.min(L, 40) : 0) + 'px'); stickEl.firstChild.style.setProperty('--sy', (L ? dy / L * Math.min(L, 40) : 0) + 'px'); }
   });
-  const up = e => { if (e.pointerType === 'mouse') { if (e.button === 0) input.fire = false; if (e.button === 2) adsToggle = false; return; } const t = touches.get(e.pointerId); if (t?.kind === 'stick') { input.mx = input.mz = 0; input.run = false; stickEl.style.display = 'none'; } touches.delete(e.pointerId); };
-  ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('contextmenu', e => e.preventDefault());
+  const up = e => { if (e.pointerType === 'mouse') { if (e.button === 0) input.fire = false; if (e.button === 2) { mouseAds = false; setAim(); } return; } const t = touches.get(e.pointerId); if (t?.kind === 'stick') resetStick(); touches.delete(e.pointerId); };
+  ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('lostpointercapture', up); ui.addEventListener('contextmenu', e => e.preventDefault());
   function look(dx, dy, k) { const slow = onTarget ? .55 : 1, z = C.fov / 72; /* look friction over a target (like Conquest's touch assist) and slower while zoomed */ yaw += dx * k * slow * z; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * k * slow * z)); }
   const hold = (btn, key) => { btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; btn.classList.add('on'); }); const off = e => { e.stopPropagation(); input[key] = false; btn.classList.remove('on'); }; btn.addEventListener('pointerup', off); btn.addEventListener('pointercancel', off); btn.addEventListener('pointerleave', off); };
   hold($('.fire'), 'fire');
   const tap = (btn, key) => btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; });
   tap($('.melee'), 'melee'); tap(nadeBtn, 'nade'); tap($('.reload'), 'reload'); tap(useBtn, 'use');
-  adsBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); adsToggle = !adsToggle; adsBtn.classList.toggle('on', adsToggle); });
+  adsBtn.addEventListener('click', e => { e.stopPropagation(); if (!active) return; adsToggle = !adsToggle; setAim(); });
   leaveBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); exit('ship'); });
-  const kd = e => { if (!active) return; keys.add(e.code); if (e.code === 'KeyF' || e.code === 'KeyV') input.melee = true; if (e.code === 'KeyG') input.nade = true; if (e.code === 'KeyR') input.reload = true; if (e.code === 'KeyE') { if (I.atShip(w) && !I.pickupOffer(w)) exit('ship'); else input.use = true; } if (e.code === 'KeyQ') adsToggle = !adsToggle; };
+  const handled = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyF', 'KeyV', 'KeyG', 'KeyR', 'KeyE', 'KeyQ', 'KeyZ']);
+  const kd = e => {
+    if (!active || !handled.has(e.code) || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable=true]') ||
+        (e.code === 'Space' && e.target.closest?.('button'))) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    keys.add(e.code);
+    if (e.repeat) return;
+    if (e.code === 'KeyF' || e.code === 'KeyV') input.melee = true;
+    if (e.code === 'KeyG') input.nade = true;
+    if (e.code === 'KeyR') input.reload = true;
+    if (e.code === 'KeyE') { if (I.atShip(w) && !I.pickupOffer(w)) exit('ship'); else input.use = true; }
+    if (e.code === 'KeyQ' || e.code === 'KeyZ') { adsToggle = !adsToggle; setAim(); }
+  };
   const ku = e => keys.delete(e.code);
-  addEventListener('keydown', kd); addEventListener('keyup', ku);
+  addEventListener('keydown', kd, true); addEventListener('keyup', ku, true);
 
   // ---- world
   let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0, vmKick = 0, flashT = 0;
@@ -135,15 +170,15 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     C.layers.set(INTERIOR_LAYER); poseCam();
     try { await R.compileAsync(root, C, S); } catch { /* links on first frame */ }
     for (const g of vis) { g.vm.visible = false; g.pick.count = 0; }
-    w = I.createWorld(power, (Date.now() / 1000) | 0); yaw = w.player.yaw; pitch = 0;
+    w = I.createWorld(power, (Date.now() / 1000) | 0); yaw = w.player.yaw; pitch = 0; resetInput();
     active = true; entering = false; window.__capInterior = api;
     (window.__preRender = window.__preRender || []).push(preRender);
     hud.show(true); hud.caption(`Aboard the ${cap.name}`, 2.2);
-    hint.textContent = matchMedia('(pointer:fine)').matches ? 'WASD move · Shift run · click to aim with the mouse · LMB fire · Q aim · F melee · G grenade · R reload · E use' : 'Left: move (push far to run) · Right: look';
+    hint.textContent = matchMedia('(pointer:fine)').matches ? 'WASD move · Shift run · click to look with the mouse · LMB fire · Q / Z aim · F melee · G grenade · R reload · E use' : 'Left: move (push far to run) · Right: look';
     setTimeout(() => fade.classList.add('off'), 120);
   }
   function exit(why = 'ship') {
-    if (!active) return; active = false;
+    if (!active) return; active = false; resetInput();
     fade.classList.remove('off');
     const pr = window.__preRender; if (pr) { const i = pr.indexOf(preRender); if (i >= 0) pr.splice(i, 1); }
     if (saved) { C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix(); for (const l of saved.lights) l.layers.disable(INTERIOR_LAYER); saved = null; }
@@ -159,13 +194,15 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (ejecting) { ejecting -= dt; if (ejecting <= 0) { ejecting = 0; exit('pod'); } return; }
     const ph = phase(); if (ph !== lastPh) { I.setPhase(w, ph); lastPh = ph; }
     if (ph === 'down') { eject(); return; }
-    // keys → input
-    if (keys.size) { input.mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0); input.mz = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0); input.run = keys.has('ShiftLeft') || keys.has('ShiftRight'); if (keys.has('Space')) input.fire = true; }
-    input.ads = adsToggle;
-    const ev = I.step(w, dt, { ...input, look: { yaw, pitch } });
+    // Sample each input source independently. A queued key must not cancel touch
+    // movement, and releasing the last key must not leave the player walking.
+    const held = (...codes) => codes.some(code => keys.has(code));
+    const mx = Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft'));
+    const mz = Number(held('KeyW', 'ArrowUp')) - Number(held('KeyS', 'ArrowDown'));
+    const ev = I.step(w, dt, { ...input, mx: mx || input.mx, mz: mz || input.mz, run: input.run || held('ShiftLeft', 'ShiftRight'),
+      fire: input.fire || held('Space'), ads: adsToggle || mouseAds, look: { yaw, pitch } });
     yaw = w.player.yaw; pitch = w.player.pitch;   // recoil + recovery moved the view
     input.melee = input.nade = input.use = input.reload = false;
-    if (keys.size && !keys.has('Space') && !document.pointerLockElement) input.fire = false;
     for (const e of ev) onEvent(e);
     blastMesh.visible = !w.blastOpen;
     draw(dt);

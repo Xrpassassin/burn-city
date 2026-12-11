@@ -77,7 +77,7 @@ R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(i
 R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
-const FOV_WIDE = 68;
+const FOV_WIDE = 68, FOV_SHOULDER = 36;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 // surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
 const SURFACE_ART = Q.get('surfaceart') !== '0';
@@ -634,7 +634,7 @@ function previewUnit(t) {
   const p = st.posts.find(q => q.id === spawnAt) || st.posts.find(q => q.own === 'p') || st.posts[1];
   PV.cls = K.CLASS_IDS[carIx] || P.cls; [PV.x, PV.z] = K.pushOut(map, p.x - 8, p.z + 9); PV.target = 1; /* just outside the post ring, clear of the squad */ PV.yaw = Math.sin(t * .35) * .7; return PV;
 }
-const eyeModeActive = () => alive && (firstPerson() || (zoom && G.scoped(sightNow().id)));
+const eyeModeActive = () => alive && firstPerson();
 function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
@@ -690,12 +690,10 @@ function drawUnits(t) {
 }
 // ---------- camera: persistent eye or shoulder view
 const camPos = new THREE.Vector3(), look = new THREE.Vector3();
-// Third person (default, as before): over the right shoulder; aiming pulls in tight, and a scoped/ACOG sight moves the
-// camera to the eye with the optic overlay (PUBG-style). First person (deploy screen setting): the camera stays at the eye
-// even with zoom released. The view carries the recoil climb, scope sway (gunplay swayAt) and a small kick; aim rays come
-// from this camera. Kill switch ?groundcam=0 = no setting, third person always.
+// Shoulder mode stays third person at every zoom. First person stays at the eye and shows equipped optics when aiming.
+// Aim rays still come from the current camera. Kill switch ?groundcam=0 keeps shoulder mode.
 const pvBox = $('cqPreview');
-let liveCameraMode = null, eyeCam = false;   // eyeCam: the camera sits at the eye (first person, or any scoped/ACOG sight while aiming)
+let liveCameraMode = null, eyeCam = false;
 let viewWeapon = null, viewAim = 0;
 const viewScratch = new THREE.Vector3();
 function drawViewWeapon(dt, t) {
@@ -756,22 +754,22 @@ function cameraStep(dt) {
   aimO.copy(C.position); aimD.subVectors(look, C.position).normalize(); aimR.set(rx, 0, rz); aimU.crossVectors(aimR, aimD).normalize();
   cameraYaw = camYaw; cameraPitch = camPitch;
   eyeCam = fp;
-  const fov = ads ? FOV_WIDE + (sight.fov - FOV_WIDE) * k : FOV_WIDE;
+  const fov = ads ? FOV_WIDE + ((fp ? sight.fov : FOV_SHOULDER) - FOV_WIDE) * k : FOV_WIDE;
   if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
-  scopeHud(ads, sight, k);
+  scopeHud(ads, sight, k, fp);
 }
 // crosshair ticks follow the real spread; red dot / ACOG chevron / black sniper scope overlay when aimed
 const ticks = $('cqTicks'), scopeEl = $('cqScope');
 let lastHud = '';
-function scopeHud(ads, sight, k) {
-  const ov = ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
-  const label = sight.label;
+function scopeHud(ads, sight, k, fp) {
+  const ov = fp && ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
+  const label = fp ? sight.label : "Zoom";
   const key = label + (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
   if (key === lastHud) return; lastHud = key;
   scopeEl.className = ov || ''; scopeEl.hidden = !ov;
   ticks.hidden = !alive || ov === 'scope' || ov === 'acog'; ticks.style.setProperty('--g', Math.max(3, Math.min(160, gap)).toFixed(0) + 'px');
   $('cqCross').classList.toggle('hide', ov === 'scope' || ov === 'acog');
-  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', 'Aim down sights (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
+  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', fp ? 'Aim down sights (Z)' : 'Shoulder zoom (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)

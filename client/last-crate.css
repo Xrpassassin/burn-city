@@ -44,3 +44,29 @@
 #fwCrate .fwCrateChoice small { color: #c8dbe7; font-size: 13px; font-weight: 500; }
 #fwCrate .fwCratePrimary { width: 100%; background: #ffdc8a; border-color: #ffdc8a; color: #121b22; }
 #fwCrate .fwCratePrimary:disabled { opacity: .65; cursor: default; }
+
+/* The tracker reuses the journal's one hit target, not a new HUD layer. */
+#fwCrateOpen[data-tracking="active"],#fwCrateOpen[data-tracking="complete"] {
+  max-inline-size: min(230px, 59vw); text-align: start; line-height: 1.2;
+  border-inline-start: 3px solid #ffdc8a; background: #101d29f5;
+}
+#fwCrateOpen[data-tracking="complete"] { border-inline-start-color: #9bd8b9; }
+#fwCrateOpen:where([data-tracking="active"],[data-tracking="complete"]) .fwCrateHudLabel {
+  display: block; margin-block-end: 3px; color: #b9d8e9;
+  font-size: 10px; text-transform: uppercase; letter-spacing: .09em;
+}
+#fwCrateOpen strong { display: block; font-size: 13px; }
+#fwCrateOpen strong:empty { display: none; }
+#fwCrateOpen[data-location="pad"] { white-space: normal; }
+#fwCrateAnnouncement {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+/* Leave both thumbs clear on phones, including when a platform uses wider text. */
+@media (max-width: 640px) {
+  #fwCrateOpen[data-location="pad"] {
+    top: calc(env(safe-area-inset-top,0px) + 62px);
+    right: max(10px,env(safe-area-inset-right,0px));
+    bottom: auto; left: auto; transform: none;
+  }
+}

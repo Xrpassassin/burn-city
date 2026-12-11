@@ -15,7 +15,7 @@ try {
       if (url.pathname === '/api/space/gof/cinder') {
         polls++;
         if (r.request().method() !== 'GET') post++;
-        return r.fulfill({ json:{ ok:true,serverTime:at+1700,scene:{ id,at,until:at+46000,lanes:[{name:"BURN",rate:966364,ledger:108923136}] } } });
+        return r.fulfill({ json:{ ok:true,serverTime:at+1700,scene:{ id,at,until:at+46000,lanes:[{name:"BURN",rate:966364,ledger:108923136},{name:"IMM",rate:1000000,ledger:108923136}] } } });
       }
       if (url.pathname.startsWith('/api/')) return r.fulfill({ status:404,json:{} });
       return r.continue();
@@ -39,6 +39,18 @@ try {
       assert.equal(street.id,id);
       await wait(()=>window.__citySpace?.ready && window.__citySpace.cinder().model);
       assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'one effect pool');
+      if (!touch) {
+        const sink = await (await wait(() => {
+          const c=window.__city, fx=c.S.getObjectByName('Cinder Batteries'), state=window.__citySpace.cinder();
+          return state?.last?.district==='IMM' && state.last.t>.74 && fx?.visible && {
+            emitter:fx.children[0].visible, x:fx.position.x, z:fx.position.z,
+            tx:c.N.IMM.pos.x, tz:c.N.IMM.pos.z, glow:fx.children[1].visible,
+          };
+        })).jsonValue();
+        assert.deepEqual([sink.x,sink.z],[sink.tx,sink.tz],'sink is over its own tower');
+        assert.equal(sink.emitter,false,'absorption is not the airport effect');
+        assert.equal(sink.glow,true,'confirmed clearing shows an absorption glow');
+      }
       if (touch) {
         assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
         await wait(()=>window.__citySpace.roam.toSpace());
@@ -53,7 +65,7 @@ try {
       assert.ok(polls>=1 && polls<=4,'bounded reads');
       assert.equal(post,0);
       assert.deepEqual(faults,[]);
-      console.log(width+'×'+height+': loaded CC0 emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':'')+', idle without opt-in');
+      console.log(width+'×'+height+': loaded CC0 emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':', district-specific absorption over the IMM tower')+', idle without opt-in');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

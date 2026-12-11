@@ -28,6 +28,7 @@ import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
 import { createCinematics } from './cinematics.mjs';
+import { createShieldLook } from './shield-look.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -215,6 +216,22 @@ const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, t
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
 S.add(playerLook);
+const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null;
+if (TEST) window.__conquestShieldSkin = () => shieldLook?.stats() || null;
+function drawShieldLooks(now) {
+  if (!shieldLook) return;
+  shieldLook.start();
+  const ownHit = shieldLook.observe(P, now);
+  if (alive) shieldLook.paint(playerLook, ownHit, now);
+  for (const u of st.units) if (u.ai) shieldLook.observe(u, now);
+  // Co-op avatars and distant instancing do not gain new state. Only existing
+  // local shield reductions can draw, capped to one nearby NPC on phones.
+  let shown = 0;
+  for (const slot of NEAR?.slots || []) {
+    if (!slot.unit || !slot.root.visible) continue;
+    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now) && ++shown >= (lowTier ? 1 : 3)) break;
+  }
+}
 addEventListener('bc-player-model', () => setWalkerModel(playerLook, getPlayerModel()));
 addEventListener('storage', e => { if (!e.key || ['bc-equipped-character', 'bcToken', 'bcAcct'].includes(e.key)) setWalkerModel(playerLook, getPlayerModel()); });
 void hydrateWardrobe();
@@ -760,6 +777,7 @@ function frame(now) {
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
   drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
+  drawShieldLooks(now / 1000);
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
   if (frames % 30 === 0) { stats.draws.push(R.info.render.calls); stats.fps.push(Math.round(1 / Math.max(dt, 1e-3))); if (stats.draws.length > 40) { stats.draws.shift(); stats.fps.shift(); } }

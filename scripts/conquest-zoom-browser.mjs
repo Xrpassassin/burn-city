@@ -59,7 +59,7 @@ try {
       await page.evaluate(()=>{ window.__conquest.P.alive=false; });
       await page.waitForFunction(()=>!window.__conquest.aimZoom().zoom && !document.getElementById('cqSpawn').hidden);
       assert.deepEqual(faults,[]);
-      // Same equipped scope, different views: a shoulder zoom must never become an optic.
+      // Third person (default) keeps the PUBG-style scope: aiming an 8x sight moves the camera to the eye with the overlay.
       const aim = () => touch ? page.locator('#cqZoom').tap() : page.keyboard.press('z');
       const gun = () => page.evaluate(() => window.__conquest.gun());
       await page.reload();
@@ -67,13 +67,13 @@ try {
       await page.locator('[data-cls="sniper"]').click();
       await page.locator('#cqDeploy').click();
       await aim();
-      await page.waitForFunction(() => window.__conquest.gun().fov < 43);
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === 'scope' && a.fov < 9; });
       assert.equal((await gun()).sight, 'scope');
-      assert.equal((await gun()).scope, '');
-      assert.ok((await gun()).fov > 40);
-      assert.equal(await page.locator('#cqZoom').getAttribute('aria-label'), 'Shoulder zoom (Z)');
-      // Check that tight third person still leaves the avatar in front of the camera,
-      // and contracts the boom when cover is behind the avatar.
+      assert.equal(await page.locator('#cqZoom').getAttribute('aria-label'), 'Aim down sights (Z)');
+      assert.equal(await page.evaluate(() => window.__conquest.models().playerVisible), false, 'scoped: body hidden at the eye');
+      await aim();
+      await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === '' && a.fov > 66; });
+      // Hip third person stays behind the avatar and contracts the boom when cover is behind the avatar.
       await page.evaluate(() => {
         const t = window.__conquest;
         t.st.map.rocks.length = 0;
@@ -82,7 +82,7 @@ try {
       });
       await page.waitForFunction(() => {
         const t = window.__conquest, [x,,z] = t.aimZoom().position;
-        return Math.hypot(x-t.P.x,z-t.P.z) > 1.8 && Math.hypot(x-t.P.x,z-t.P.z) < 2.3;
+        return Math.hypot(x-t.P.x,z-t.P.z) > 3.6 && Math.hypot(x-t.P.x,z-t.P.z) < 4.8 && t.models().playerVisible;
       });
       await page.evaluate(() => { window.__conquest.st.map.rocks.push({ x: .35, z: 31.5, r: .8, h: 6 }); });
       await page.waitForFunction(() => {
@@ -107,7 +107,7 @@ try {
       await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === '' && a.fov > 66; });
       assert.equal(await page.evaluate(() => window.__conquest.models().playerVisible), false);
       assert.deepEqual(faults,[]);
-      console.log(width+'x'+height+': shoulder zoom, first-person scope, persistent settings, cover, pitch, blur, death');
+      console.log(width+'x'+height+': third-person scope, cover boom, first-person scope, persistent settings, cover, pitch, blur, death');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

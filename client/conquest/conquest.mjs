@@ -72,7 +72,7 @@ R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(i
 R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
-const FOV_WIDE = 68, FOV_SHOULDER = 42;
+const FOV_WIDE = 68;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
 // surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
 const SURFACE_ART = Q.get('surfaceart') !== '0';
@@ -373,7 +373,9 @@ autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs
 let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
 const AIM = G.newAim();
 const perspectivePref = $('cqPerspective');
-const firstPerson = () => prefs.perspective === 'first';
+const CAM_PREF = Q.get('groundcam') !== '0';   // kill switch ?groundcam=0: no camera setting, third person always
+if (!CAM_PREF) perspectivePref.closest('label').hidden = true;
+const firstPerson = () => CAM_PREF && prefs.perspective === 'first';
 perspectivePref.value = prefs.perspective;
 perspectivePref.onchange = () => { prefs.perspective = cameraMode(perspectivePref.value); setZoom(false); savePrefs(prefs); };
 function setZoom(next) {
@@ -468,7 +470,7 @@ function playerStep(dt) {
   const weapon = K.weaponOf(P), gp = gunNow(), sight = G.sightOf(gp);
   const raise = G.raiseOf(gp);
   if (zoom) adsT = Math.min(raise, adsT + dt);
-  G.tickAim(gp, AIM, dt); AIM.breathOn = firstPerson() && zoom && G.scoped(sight.id) && (breathHold || k.has('ShiftLeft') || k.has('ShiftRight'));
+  G.tickAim(gp, AIM, dt); AIM.breathOn = zoom && (breathHold || k.has('ShiftLeft') || k.has('ShiftRight'));
   const adsUp = zoom && adsT >= raise * .7;
   curSpread = G.spreadNow(gp, AIM, { moving: P.moving, crouch, ads: adsUp }) * (P.focus ? .3 : 1);
   const foes = st.units.filter(v => v.side === 'e' && v.alive);
@@ -541,13 +543,13 @@ function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && firstPerson());
+  playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && eyeCam);
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
   const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
-    if (u === P && alive && !showVictor && firstPerson()) continue;
+    if (u === P && alive && !showVictor && eyeCam) continue;
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
@@ -585,9 +587,12 @@ function drawUnits(t) {
 }
 // ---------- camera: persistent eye or shoulder view
 const camPos = new THREE.Vector3(), look = new THREE.Vector3();
-// The shoulder view never switches to an optic. First person stays at the eye even when zoom is released.
+// Third person (default, as before): over the right shoulder; aiming pulls in tight, and a scoped/ACOG sight moves the
+// camera to the eye with the optic overlay (PUBG-style). First person (deploy screen setting): the camera stays at the eye
+// even with zoom released. The view carries the recoil climb, scope sway (gunplay swayAt) and a small kick; aim rays come
+// from this camera. Kill switch ?groundcam=0 = no setting, third person always.
 const pvBox = $('cqPreview');
-let liveCameraMode = null;
+let liveCameraMode = null, eyeCam = false;   // eyeCam: the camera sits at the eye (first person, or any scoped/ACOG sight while aiming)
 function cameraStep(dt) {
   if (!alive) liveCameraMode = null;
   if (!alive && !ended && !peacefulVisit && !$('cqSpawn').hidden && PV.x !== 0) {
@@ -601,7 +606,7 @@ function cameraStep(dt) {
   }
   if (C.view?.enabled) { C.clearViewOffset(); }
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = alive && firstPerson(), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = alive && (firstPerson() || (ads && G.scoped(sight.id))), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
   const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, fp && ads) : [0, 0];
   kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
   const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));
@@ -629,22 +634,23 @@ function cameraStep(dt) {
   C.lookAt(look);
   aimO.copy(C.position); aimD.subVectors(look, C.position).normalize(); aimR.set(rx, 0, rz); aimU.crossVectors(aimR, aimD).normalize();
   cameraYaw = camYaw; cameraPitch = camPitch;
-  const fov = ads ? FOV_WIDE + ((fp ? sight.fov : FOV_SHOULDER) - FOV_WIDE) * k : FOV_WIDE;
+  eyeCam = fp;
+  const fov = ads ? FOV_WIDE + (sight.fov - FOV_WIDE) * k : FOV_WIDE;
   if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
-  scopeHud(fp && ads, sight, k);
+  scopeHud(ads, sight, k);
 }
 // crosshair ticks follow the real spread; red dot / ACOG chevron / black sniper scope overlay when aimed
 const ticks = $('cqTicks'), scopeEl = $('cqScope');
 let lastHud = '';
 function scopeHud(ads, sight, k) {
   const ov = ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
-  const label = firstPerson() ? sight.label : 'Zoom';
+  const label = sight.label;
   const key = label + (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
   if (key === lastHud) return; lastHud = key;
   scopeEl.className = ov || ''; scopeEl.hidden = !ov;
   ticks.hidden = !alive || ov === 'scope' || ov === 'acog'; ticks.style.setProperty('--g', Math.max(3, Math.min(160, gap)).toFixed(0) + 'px');
   $('cqCross').classList.toggle('hide', ov === 'scope' || ov === 'acog');
-  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', firstPerson() ? 'Aim down sights (Z)' : 'Shoulder zoom (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
+  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', 'Aim down sights (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)

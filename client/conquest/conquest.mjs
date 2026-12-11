@@ -26,6 +26,7 @@ import { createWeaponFx, fxOf } from './weapon-fx.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
 import { createCinematics } from './cinematics.mjs';
+import { roverPilotEnabled, createRoverPilot } from './rover-pilot.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -46,6 +47,7 @@ const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
 const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
 const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' && Q.get('practice') === '0';
+const roverLab = roverPilotEnabled(Q);
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
@@ -55,6 +57,7 @@ let HALO = null;
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const lowTier = touch || (navigator.hardwareConcurrency || 4) <= 4 || Q.get('tier') === 'low';
 document.body.classList.toggle('touch', touch);
+document.body.classList.toggle('cq-rover-lab', roverLab);
 
 if (OFF) { $('cqLoading').innerHTML = 'Ground Conquest is switched off. <a href="../" style="color:#ffd79a;margin-left:8px">Return to BURN City</a>'; throw new Error('conquest off'); }
 
@@ -72,6 +75,7 @@ const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120,
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
 const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
+if (roverLab) st.units.length = 0;
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
 // terrain (1 draw): vertex-coloured height field
@@ -324,6 +328,7 @@ function drawSides() {
   wrap.title = warBattle ? 'Your faction fights this battle' : 'Pick a side: same-side players share the battle';
 }
 async function loadMeta() {
+  if (roverLab) return;
   try { const { warFetch } = await import('../space/gof-net.mjs'); const w = await warFetch(); if (w?.me) { renown = w.me.renown | 0; if (!alive && K.unlocked(prefs.cls, renown)) { P.cls = prefs.cls; carIx = K.CLASS_IDS.indexOf(P.cls); } } } catch {}
   try { const r = await fetch(`/api/space/conquest/rooms?sector=${sector}`, { cache: 'no-store' }); const j = await r.json(); if (j?.ok) roomCounts = j.rooms; } catch {}
   if (!$('cqSpawn').hidden) { drawClasses(); drawSides(); }
@@ -331,7 +336,7 @@ async function loadMeta() {
 $('cqDeploy').onclick = () => {
   // first deploy of the battle: the dropship scene plays, then you are on the ground (later deploys are instant)
   if (CIN?.active) return;   // the landing scene is already playing
-  const p = !deployedOnce && CIN && st.posts.find(q => q.id === spawnAt && q.own === 'p');
+  const p = !deployedOnce && !roverLab && CIN && st.posts.find(q => q.id === spawnAt && q.own === 'p');
   if (p) { const mid = st.posts[1], L = { x: p.x - 6, z: p.z + 6 }; $('cqSpawn').hidden = true;
     if (CIN.landing(L, Math.atan2(mid.x - L.x, -(mid.z - L.z)), () => { camPos.copy(C.position); doDeploy(); })) return; $('cqSpawn').hidden = false; }
   doDeploy();
@@ -343,7 +348,7 @@ async function askPractice() {
   try { const { op } = await import('../space/gof-net.mjs'); const r = await op({ op: 'war-battle-start', practice: true, sector, me, foe }); if (r?.ok && r.battle?.token) token = r.battle.token; } catch {}
 }
 setInterval(() => { if (!$('cqSpawn').hidden) { const d = $('cqDeploy'), wait = Math.max(0, respawnAt - performance.now()); if (wait > 0) d.textContent = `Deploy in ${Math.ceil(wait / 1000)}…`; else if (spawnAt) { d.textContent = `Deploy as ${K.CLASSES[P.cls].name}`; d.disabled = st.tickets.p <= 0; } } }, 250);
-$('cqMenu').onclick = () => { if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
+$('cqMenu').onclick = () => { if (roverLab) { location.href = '../'; return; } if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
 const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
@@ -404,10 +409,20 @@ function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = inp
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
 function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden && !roverLab) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
+const rover = roverLab ? createRoverPilot({ THREE, scene: S, hud: $('cqHud'), map, field: K.FIELD, ground: gy,
+  mobile: touch, clearInput: releaseInput, onFacing: yaw => { camYaw = yaw; } }) : null;
+if (rover) {
+  rover.action.addEventListener('click', () => rover.toggle(P));
+  addEventListener('keydown', e => {
+    if (e.code === 'KeyE' && !e.repeat && !e.target.closest?.('input,textarea,select') && rover.toggle(P)) e.preventDefault();
+  });
+  $('cqMenu').setAttribute('aria-label', 'Leave driving range');
+  $('cqKeys').textContent = 'WASD move / drive · E enter / exit';
+}
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
 const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
@@ -437,10 +452,12 @@ function playerStep(dt) {
   if (!alive) return;
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
   const k = input.keys, fx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + input.mx, fz = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) + input.my;
+  if (rover?.update(P, fx, -fz, dt)) return;
   const l = Math.min(1, Math.hypot(fx, fz)), sp = K.speedOf(st, P);
   P.moving = l > .08;
   if (P.moving) { const n = Math.max(1, Math.hypot(fx, fz)), f = -fz / n, r = fx / n, step = sp * dt * l; [P.x, P.z] = K.pushOut(map, P.x + (Math.sin(camYaw) * f + Math.cos(camYaw) * r) * step, P.z + (-Math.cos(camYaw) * f + Math.sin(camYaw) * r) * step); }
   P.yaw = camYaw;
+  if (roverLab) return;
   // PUBG-style gunplay (gunplay-core.mjs): bloom/recoil/sway tick, then shots leave the camera through the crosshair inside
   // the current spread circle and hit whatever capsule or cover the ray meets first (headshots, damage falloff)
   const weapon = K.weaponOf(P), gp = gunNow(), sight = G.sightOf(gp);
@@ -525,6 +542,7 @@ function drawUnits(t) {
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
+    if (u === P && rover?.mounted()) { playerLook.visible = false; continue; }
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
@@ -673,11 +691,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
   net.step(dt);
-  playerStep(dt); HALO?.step(dt);
-  if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
+  playerStep(dt); if (!roverLab) HALO?.step(dt);
+  if (roverLab) st.t += dt;
+  else if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
   else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; }
   if (gearLab) K.tickSandboxThrow(st, P);
-  HALO?.draw(dt);
+  if (!roverLab) HALO?.draw(dt);
   if (st.booms?.length) { for (const b of st.booms) if (!b.drawn) { b.drawn = true; boom(b.x, b.z); } }
   if (P.hp < lastHp && alive) hitFlash(); lastHp = P.hp;
   consumeShots(); FXW.update(dt);
@@ -739,3 +758,5 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
 if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+
+if (TEST && rover) window.__conquest.rover = rover.snapshot;

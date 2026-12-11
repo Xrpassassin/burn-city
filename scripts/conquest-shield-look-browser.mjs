@@ -17,7 +17,7 @@ try {
         t.tp(0, 0); t.aim(0, -.08); t.P.hp = 10000;
         for (const u of t.st.units) if (u.ai) { u.alive = false; u.respawn = 1e9; u.bench = true; }
       });
-      await page.waitForTimeout(170);
+      await page.waitForFunction(() => window.__conquestShieldSkin().observed[window.__conquest.P.id] === window.__conquest.P.sh && window.__conquest.P.sh >= 12);
       const baseline = await page.evaluate(() => window.__conquestShieldSkin());
       assert.equal(baseline.painted,0);
       assert.equal(baseline.reducedMotion, reduced === 'reduce');
@@ -42,7 +42,10 @@ try {
           target: null, goal: { x: 1.8, z: -7 }, heard: null, lead: true, moving: false, post: null,
           seekT: 1e6, goalT: 1e6, abT: 1e6, cd: 1e6 });
       });
-      await page.waitForFunction(() => window.__conquest.near().shown === 1);
+      await page.waitForFunction(() => {
+        const t = window.__conquest, npc = t.st.units.find(u => u.ai && u.alive);
+        return t.near().shown === 1 && window.__conquestShieldSkin().observed[npc?.id] === 50;
+      });
       const npc = await hit(true);
       assert.notEqual(npc.id,player.id);
       assert.equal(npc.damage,14);

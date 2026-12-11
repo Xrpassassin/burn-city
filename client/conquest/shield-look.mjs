@@ -64,7 +64,7 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
   let painted = 0, active = 0;
   // Only the opt-in smoke route records actual draws by actor; a short effect
   // can both start and expire between Playwright's animation-frame polls.
-  const renderedByActor = testTrace ? new Map() : null;
+  const renderedByActor = testTrace ? new Map() : null, observed = testTrace ? new Map() : null;
   const life = reducedMotion ? .22 : .34;
   function start() {
     for (const shell of visible) shell.visible = false;
@@ -73,7 +73,8 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
   function observe(u, time) {
     if (!u) return null;
     let hit = impacts.get(u);
-    if (!u.alive || !(u.shMax > 0) || !Number.isFinite(u.sh)) { impacts.delete(u); return null; }
+    if (!u.alive || !(u.shMax > 0) || !Number.isFinite(u.sh)) { impacts.delete(u); observed?.delete(u.id); return null; }
+    observed?.set(u.id, u.sh);
     if (!hit) { hit = { value: u.sh, at: -Infinity }; impacts.set(u, hit); }
     if (u.sh < hit.value - .5) hit.at = time;
     hit.value = u.sh;
@@ -131,5 +132,5 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
     }
     return true;
   }
-  return { start, observe, paint, stats: () => ({ painted, active, reducedMotion, ...(renderedByActor ? { renderedByActor: Object.fromEntries(renderedByActor) } : {}) }) };
+  return { start, observe, paint, stats: () => ({ painted, active, reducedMotion, ...(renderedByActor ? { renderedByActor: Object.fromEntries(renderedByActor), observed: Object.fromEntries(observed) } : {}) }) };
 }

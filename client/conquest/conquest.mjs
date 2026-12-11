@@ -220,20 +220,20 @@ const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, t
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
 S.add(playerLook);
-const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null;
+const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, testTrace: TEST }) : null;
 if (TEST) window.__conquestShieldSkin = () => shieldLook?.stats() || null;
 function drawShieldLooks(now) {
   if (!shieldLook) return;
   shieldLook.start();
   const ownHit = shieldLook.observe(P, now);
-  if (alive) shieldLook.paint(playerLook, ownHit, now);
+  if (alive) shieldLook.paint(playerLook, ownHit, now, P.id);
   for (const u of st.units) if (u.ai) shieldLook.observe(u, now);
   // Co-op avatars and distant instancing do not gain new state. Only existing
   // local shield reductions can draw, capped to one nearby NPC on phones.
   let shown = 0;
   for (const slot of NEAR?.slots || []) {
     if (!slot.unit || !slot.root.visible) continue;
-    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now) && ++shown >= (lowTier ? 1 : 3)) break;
+    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now, slot.unit.id) && ++shown >= (lowTier ? 1 : 3)) break;
   }
 }
 addEventListener('bc-player-model', () => setWalkerModel(playerLook, getPlayerModel()));

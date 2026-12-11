@@ -2,7 +2,7 @@
 // Kill switch ?shieldlook=0 (conquest.mjs). Test hook window.__conquestShieldSkin() with ?conquesttest=1.
 // No expanded geometry, visibility, damage, or networking changes. Geometry/skeleton are
 // borrowed; only the shared glow shader is owned here.
-export function createShieldLook(THREE, { reducedMotion = false } = {}) {
+export function createShieldLook(THREE, { reducedMotion = false, testTrace = false } = {}) {
   const strength = { value: 0 }, progress = { value: 0 }, noWave = { value: reducedMotion ? 1 : 0 };
   const material = new THREE.ShaderMaterial({
     name: 'Ground shield look', transparent: true, depthWrite: false, depthTest: true,
@@ -45,6 +45,9 @@ export function createShieldLook(THREE, { reducedMotion = false } = {}) {
   });
   const bodies = new WeakMap(), impacts = new WeakMap(), visible = new Set();
   let painted = 0, active = 0;
+  // Only the opt-in smoke route records actual draws by actor; a short effect
+  // can both start and expire between Playwright's animation-frame polls.
+  const renderedByActor = testTrace ? new Map() : null;
   const life = reducedMotion ? .22 : .34;
   function start() {
     for (const shell of visible) shell.visible = false;
@@ -59,7 +62,7 @@ export function createShieldLook(THREE, { reducedMotion = false } = {}) {
     hit.value = u.sh;
     return hit;
   }
-  function paint(root, hit, time) {
+  function paint(root, hit, time, actorId) {
     const age = time - (hit?.at ?? -Infinity);
     if (!root?.visible || age < 0 || age >= life) return false;
     const sources = [];
@@ -86,9 +89,14 @@ export function createShieldLook(THREE, { reducedMotion = false } = {}) {
           progress.value = shell.userData.progress;
           material.uniformsNeedUpdate = true;
           painted++;
+          if (renderedByActor) {
+            const id = shell.userData.testActorId;
+            renderedByActor.set(id, (renderedByActor.get(id) || 0) + 1);
+          }
         };
         source.add(shell); bodies.set(source, shell);
       }
+      if (renderedByActor) shell.userData.testActorId = actorId;
       shell.visible = true;
       shell.userData.progress = k;
       shell.userData.strength = (1 - k) * (reducedMotion ? .72 : 1);
@@ -96,5 +104,5 @@ export function createShieldLook(THREE, { reducedMotion = false } = {}) {
     }
     return true;
   }
-  return { start, observe, paint, stats: () => ({ painted, active, reducedMotion }) };
+  return { start, observe, paint, stats: () => ({ painted, active, reducedMotion, ...(renderedByActor ? { renderedByActor: Object.fromEntries(renderedByActor) } : {}) }) };
 }

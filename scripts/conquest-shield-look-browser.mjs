@@ -21,25 +21,31 @@ try {
       const baseline = await page.evaluate(() => window.__conquestShieldSkin());
       assert.equal(baseline.painted,0);
       assert.equal(baseline.reducedMotion, reduced === 'reduce');
-      await page.evaluate(async () => {
+      const hit = ai => page.evaluate(async bot => {
         const t = window.__conquest, K = await import('/conquest/conquest-core.mjs');
-        K.hurt(t.st, t.P, 12);
-      });
-      await page.waitForFunction(() => window.__conquestShieldSkin().painted > 0);
+        const u = bot ? t.st.units.find(u => u.ai && u.alive) : t.P;
+        const before = window.__conquestShieldSkin().renderedByActor[u.id] || 0, shield = u.sh;
+        K.hurt(t.st, u, bot ? 14 : 12);
+        return { id:u.id, before, damage:shield - u.sh };
+      }, ai);
+      const drawn = ({id,before}) => page.waitForFunction(({id,before}) =>
+        (window.__conquestShieldSkin().renderedByActor[id] || 0) > before, {id,before});
+      const player = await hit(false);
+      assert.equal(player.damage,12);
+      await drawn(player);
       assert.equal(await page.locator('#cqHit.sh').count(),0);
-      await page.waitForFunction(() => window.__conquestShieldSkin().painted === 0);
+      await page.waitForFunction(() => window.__conquestShieldSkin().painted === 0 && window.__conquestShieldSkin().active === 0);
       // Put one shield-equipped AI in the existing nearest-troop pool.
       await page.evaluate(() => {
         const t = window.__conquest, npc = t.st.units.find(u => u.ai && u.side === 'e');
         Object.assign(npc, { alive: true, hp: 100, x: 1.8, z: -7, sh: 50, shMax: 50 });
       });
       await page.waitForFunction(() => window.__conquest.near().shown === 1);
-      await page.evaluate(async () => {
-        const t = window.__conquest, K = await import('/conquest/conquest-core.mjs');
-        K.hurt(t.st, t.st.units.find(u => u.ai && u.alive), 14);
-      });
-      await page.waitForFunction(() => window.__conquestShieldSkin().painted > 0);
-      await page.waitForFunction(() => window.__conquestShieldSkin().painted === 0);
+      const npc = await hit(true);
+      assert.notEqual(npc.id,player.id);
+      assert.equal(npc.damage,14);
+      await drawn(npc);
+      await page.waitForFunction(() => window.__conquestShieldSkin().painted === 0 && window.__conquestShieldSkin().active === 0);
       assert.deepEqual(faults, []);
       console.log(reduced + ': rendered and faded skin-following shield on player and nearby AI; no global flash');
     } finally { await page.close(); }

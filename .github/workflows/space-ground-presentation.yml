@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/conquest/conquest-core.test.mjs client/conquest/combat-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs client/js/ground-battle-launch.test.mjs server/space-conquest.test.mjs
+      - run: node --test client/conquest/battlefields.test.mjs client/conquest/conquest-core.test.mjs client/conquest/combat-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs client/js/ground-battle-launch.test.mjs server/space-conquest.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

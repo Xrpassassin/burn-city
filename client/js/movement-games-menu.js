@@ -2,9 +2,18 @@ import { visitSharedWorld } from './planet-entry-policy.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
 import { labelChainMenu } from './chain-city.mjs';
+const coverRoot = new URL('../', import.meta.url);
+const covers = {
+ 'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg',
+ 'space-rpg':'assets/game-covers/far-wake.svg', 'pirate-roost':'assets/game-covers/roost.svg',
+ arena:'dungeon/a/e/zombie.webp', fishing:'assets/game-covers/fishing.svg',
+ undercroft:'dungeon/a/crypt.jpg', emberbar:'assets/game-covers/ember-bar.svg',
+ wilds:'dungeon/a/forest.jpg', city:'og-image.jpg',
+};
+const ember = new URL('assets/game-covers/ember-edge.svg', coverRoot).href;
 const style = document.createElement('style');
 style.textContent = `
-/* the opener lives in the #btns toolbar (before 🎮 Play / ⋯), so it never covers them; #bcMoveGamesWrap is only a fallback when #btns is missing */
+/* One launcher in the toolbar; the overflow shortcut opens the same panel. */
 #bcMoveGamesWrap{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:calc(env(safe-area-inset-right,0px) + 12px);z-index:68}
 #btns #bcMoveGamesOpen{background:rgba(12,10,13,.94);border:1px solid rgba(255,145,65,.6)}
 #bcMoveGamesOpen .bc-mg-short{display:none}
@@ -34,6 +43,14 @@ body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPa
 #bcMoveGamesPanel .bc-mg-icon{width:26px;flex:0 0 26px;text-align:center;font-size:21px;line-height:1.25}
 #bcMoveGamesPanel .bc-mg-entry strong{display:block;font-size:13px;line-height:1.3}
 #bcMoveGamesPanel .bc-mg-entry small{display:block;margin-top:4px;color:#b9b2b0;font:11px/1.4 var(--f-ui,system-ui)}
+#bcMgGames{--rim:url("${ember}")}
+#bcMoveGamesPanel .bc-mg-games [data-game]{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;align-items:center;min-height:75px;padding:8px 9px!important;overflow:hidden;border:1px solid transparent!important;background:linear-gradient(151deg,#21191f,#121118 75%) padding-box,linear-gradient(153deg,#fdb66d,#b64a26 27%,#623338 60%,#ec7636) border-box!important;position:relative;isolation:isolate}
+#bcMoveGamesPanel .bc-mg-games [data-game]::after{content:"";position:absolute;inset:auto 0 0;height:14px;pointer-events:none;background:var(--rim) center bottom/100% 100% no-repeat;opacity:.83;z-index:-1}
+#bcMoveGamesPanel .bc-mg-games [data-game]:focus-visible{outline:2px solid #ffe6ae;outline-offset:2px}
+#bcMoveGamesPanel .bc-mg-games [data-game]:hover{box-shadow:inset 0 0 0 1px #ffc67b88}
+#bcMoveGamesPanel .bc-mg-cover{height:54px;width:100%;border-radius:5px;object-fit:cover;background:linear-gradient(150deg,#562d36,#192336);border:1px solid #ffc38638;box-sizing:border-box}
+#bcMoveGamesPanel [data-game=arena] .bc-mg-cover{object-fit:contain;background:linear-gradient(125deg,#283927,#101713)}
+#bcMoveGamesPanel .bc-mg-games [data-game] small{color:#ddd0c9;line-height:1.3}
 #bcMoveGamesPanel .bc-mg-foot{margin:12px 2px 0;color:#89888f;font:11px/1.45 var(--f-ui,system-ui)}
 @media(max-width:520px){
  #bcMoveGamesWrap{right:calc(env(safe-area-inset-right,0px) + 10px);top:calc(env(safe-area-inset-top,0px) + 10px)}
@@ -43,15 +60,15 @@ body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPa
  #bcMoveGamesPanel .bc-mg-list{grid-template-columns:1fr}
  #bcMoveGamesPanel .bc-mg-entry{min-height:60px}
 }
-/* phones (narrow portrait or short landscape): no room for the full label and both Play buttons beside ✕ Exit / ☰ View, so the opener reads ⇄ Play ▾ and the arena moves into the hub (Multiplayer arena entry) */
-@media(max-width:520px),(max-height:500px){#bcMoveGamesOpen .bc-mg-long{display:none}#bcMoveGamesOpen .bc-mg-short{display:inline}#btns #playBtn{display:none!important}}
+/* On phones, keep the launcher label short. */
+@media(max-width:520px),(max-height:500px){#bcMoveGamesOpen .bc-mg-long{display:none}#bcMoveGamesOpen .bc-mg-short{display:inline}}
 @media(min-width:521px){#bcMoveGamesPanel{padding-right:calc(env(safe-area-inset-right,0px) + 12px)}}
 `;
 document.head.appendChild(style);
 
 const wrap = document.createElement('div');
 wrap.id = 'bcMoveGamesWrap';
-wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">⇄</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Play ▾</span></button>';
+wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">⇄</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Games ▾</span></button>';
 const panel = document.createElement('div');
 panel.id = 'bcMoveGamesPanel';
 panel.setAttribute('role','dialog');
@@ -80,7 +97,7 @@ panel.innerHTML = `
    <div class="bc-mg-list">
     <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
-    <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>Space RPG</strong><small>Board CB1 · fly to space to trade, mine and build a crew</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>The Far Wake</strong><small>Space RPG · trade, mine and build a crew</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
@@ -93,7 +110,7 @@ panel.innerHTML = `
   </section>
  </section>`;
 const bar=document.getElementById('btns');
-if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
+if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);
 const opener=document.getElementById('bcMoveGamesOpen');
 const closeButton=panel.querySelector('.bc-mg-close');
@@ -101,6 +118,20 @@ const movementTab=panel.querySelector('#bcMgMovementTab');
 const gamesTab=panel.querySelector('#bcMgGamesTab');
 const movementPanel=panel.querySelector('#bcMgMovement');
 const gamesPanel=panel.querySelector('#bcMgGames');
+function loadCovers(){
+ for(const entry of gamesPanel.querySelectorAll('[data-game]')){
+  const path=covers[entry.dataset.game], icon=entry.querySelector('.bc-mg-icon');
+  if(!path||!icon||!entry.getClientRects().length)continue;
+  const art=document.createElement('img');
+  art.className='bc-mg-cover';
+  art.alt='';
+  art.decoding='async';
+  art.width=70; art.height=54;
+  art.addEventListener('error',()=>art.replaceWith(icon),{once:true});
+  art.src=new URL(path,coverRoot).href;
+  icon.replaceWith(art);
+ }
+}
 function selectTab(which,focus=false){
  const games=which==='games';
  movementTab.setAttribute('aria-selected',String(!games));
@@ -109,6 +140,7 @@ function selectTab(which,focus=false){
  gamesPanel.hidden=!games;
  movementTab.tabIndex=games?-1:0;
  gamesTab.tabIndex=games?0:-1;
+ if(games&&panel.classList.contains('on'))loadCovers();
  if(focus)(games?gamesTab:movementTab).focus();
 }
 movementTab.addEventListener('click',()=>selectTab('movement'));
@@ -154,10 +186,9 @@ async function travel(k){
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;
- selectTab('movement');
  const fh=panel.querySelector('.bc-mg-flyhint');if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
  const bh=panel.querySelector('.bc-mg-boathint');if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
- panel.classList.add('on');document.body.classList.add('bcMenuOpen');opener.setAttribute('aria-expanded','true');
+ panel.classList.add('on');selectTab('games');document.body.classList.add('bcMenuOpen');opener.setAttribute('aria-expanded','true');
  dispatchEvent(new CustomEvent('bc:navigation-open',{detail:{id:'movement-games'}}));
  closeButton.focus()};
 opener.addEventListener('click',()=>panel.classList.contains('on')?close():open());
@@ -185,7 +216,7 @@ panel.addEventListener('click',e=>{
  const key=move?move.dataset.move:game.dataset.game;
  if(window.__estatesIslandLive?.active){close(false);if(key==='city')window.__estatesIslandLive.returnToCity?.();else say('Return to BURN City before using city travel or games.',true);return}
  close(false);   // every entry closes the panel first, even when it is refused
- if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
+ if(key==='arena'){location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}

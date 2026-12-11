@@ -26,7 +26,7 @@ if (btns) {
   const KEY = { tour: '3' };
   const ORDER = ['tour', 'guideBtn', 'musicBtn', 'audio', 'socialBtn', 'bagBtn', 'copyLink', 'installBtn'];
   const compact = matchMedia('(max-width:700px), (max-height:500px) and (orientation:landscape)');
-  const stay = new Set(['moreBtn', 'playBtn', 'bcMoveGamesOpen', 'vExit']);   // vExit: ☰ View / ✕ Exit lives in the bar flow (app.js)   // bcMoveGamesOpen: Movement & Games hub (movement-games-menu.js)
+  const stay = new Set(['moreBtn', 'bcMoveGamesOpen', 'vExit']);   // vExit: ☰ View / ✕ Exit lives in the bar flow (app.js)   // bcMoveGamesOpen: Movement & Games hub (movement-games-menu.js)
   function adopt(b) {
     if (!b || !b.id || stay.has(b.id) || b.closest('.seg')) return;
     if (b.id === 'tour' && !compact.matches) return; // roomy screens keep Tour on the bar

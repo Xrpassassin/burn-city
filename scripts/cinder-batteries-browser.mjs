@@ -72,16 +72,16 @@ try {
         await wait(()=>window.__citySpace.roam.state().local?.speed < 5);
         assert.ok(await p.evaluate(()=>Math.abs(window.__citySpace.roam.state().local.z - 310) < 300),'holding position near BURN City');
         orbitFixture=true;
-        const sweep = p.getByRole('button',{name:'Sweep orbital debris'});
-        try { await sweep.waitFor({state:'visible',timeout:34000}); } catch (e) {
+        const terminate = p.getByRole('button',{name:'Terminate orbital debris'});
+        try { await terminate.waitFor({state:'visible',timeout:34000}); } catch (e) {
           console.error(await p.evaluate(()=>({ship:window.__citySpace.roam.state(),cue:window.__citySpace.cinder()})));
           throw e;
         }
-        const box=await sweep.boundingBox();
+        const box=await terminate.boundingBox();
         assert.ok(box.height>=44 && box.x>=0 && box.x+box.width<=width,'touch target fits');
         const before=polls;
         await p.touchscreen.tap(box.x + box.width/2, box.y + box.height/2);
-        await sweep.waitFor({state:'hidden',timeout:3000});
+        await terminate.waitFor({state:'hidden',timeout:3000});
         assert.equal(polls,before,'interaction did not request new sky data');
         const orbital = await (await wait(() => {
           const a=window.__citySpace.cinder();

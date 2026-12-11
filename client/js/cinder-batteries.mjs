@@ -17,7 +17,7 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       button = document.createElement('button');
       button.id = 'bcCinderAssist';
       button.type = 'button';
-      button.textContent = 'Sweep orbital debris';
+      button.textContent = 'Terminate orbital debris';
       button.style.cssText = 'position:fixed;z-index:65;top:calc(env(safe-area-inset-top, 0px) + 98px);left:50%;transform:translateX(-50%);min-height:44px;max-width:62vw;padding:6px 14px;border:1px solid #81ead9;border-radius:9px;background:#081c26f5;color:#bcfff1;font:700 13px system-ui;box-shadow:0 0 15px #68ffdf2c;pointer-events:auto;touch-action:manipulation';
       for (const event of ['pointerdown', 'pointerup']) button.addEventListener(event, e => e.stopPropagation());
       button.addEventListener('click', e => {
@@ -25,7 +25,7 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
         const tick = clock();
         if (document.hidden || tick >= lease || !assist.engage(assistScene, tick + offset)) return;
         offerButton(false);
-        notify?.('Sweep linked · guiding debris away from BURN City');
+        notify?.('Termination queued · debris breaking up near BURN City');
       });
       document.body.append(button);
     }

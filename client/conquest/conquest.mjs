@@ -73,8 +73,10 @@ const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
 const FOV_WIDE = 68, FOV_ZOOM = 43;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
-S.add(...surfaceLighting(field.style));
-surfaceHorizon(S,field.style,surf.sky,surf.fog);
+// surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
+const SURFACE_ART = Q.get('surfaceart') !== '0';
+if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, field.style, surf.sky, surf.fog); }
+else { S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6)); const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun); }
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
 const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
@@ -84,9 +86,17 @@ const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p
 const gy = (x, z) => K.heightAt(map, x, z);
 {
   const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, 72, 72); g.rotateX(-Math.PI / 2);
-  const m = new THREE.Mesh(g, dressTerrain(g,field.style,surf.ground,style.groundAccent,st.posts,gy));
+  let mat;
+  if (SURFACE_ART) mat = dressTerrain(g, field.style, surf.ground, style.groundAccent, st.posts, gy);
+  else {   // flat vertex-coloured height field (1 draw)
+    const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), accent = new THREE.Color(style.groundAccent), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, gy(x, z)); const band = .18 + .16 * Math.sin(x*.087 + Math.cos(z*.055)*2); c.copy(base).lerp(accent, band).multiplyScalar(.88 + r() * .22 + pos.getY(i) * .03); c.toArray(col, i * 3); }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+    mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true });
+  }
+  const m = new THREE.Mesh(g, mat);
   m.name = 'cq_ground'; S.add(m);
-  if (TEST) canvas.dataset.conquestSurface = field.style;
+  if (TEST) canvas.dataset.conquestSurface = SURFACE_ART ? field.style : 'flat';
 }
 // rocks (1 draw)
 {

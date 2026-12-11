@@ -14,6 +14,7 @@ import * as K from './conquest-core.mjs';
 import * as G from './gunplay-core.mjs';
 import { dressTerrain, shadeRocks, surfaceHorizon, surfaceLighting } from './surface-art.mjs';
 import * as L from './loadout-core.mjs';
+import { allowsCloakLab, contestingPost, createCloak, mountCloak } from './cloak-device.mjs';
 import { createCommander } from './commander.mjs';
 import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
@@ -60,6 +61,7 @@ const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get(
 const TEST = Q.get('conquesttest') === '1' || Q.get('debug') === '1';
 const HALO_ON = Q.get('halo') !== '0';   // Halo-style combat (combat-core + halo-player); ?halo=0 = the plain Battlefront rules
 let HALO = null;
+const cloak = allowsCloakLab(Q) ? createCloak() : null;
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const lowTier = touch || (navigator.hardwareConcurrency || 4) <= 4 || Q.get('tier') === 'low';
 document.body.classList.toggle('touch', touch);
@@ -239,6 +241,17 @@ const input = { mx: 0, my: 0, fire: false, keys: new Set() };
 
 // ---------- HUD
 const hud = $('cqHud'), feedEl = $('cqFeed');
+const cloakAtPost = () => contestingPost(P, st.posts, K.RING);
+const revealCloak = () => cloak?.reveal(st.t);
+const cloakActivate = () => cloak?.activate(st.t, alive && P.alive && !hud.hidden && !st.over && !document.hidden && !cloakAtPost());
+let cloakHud = null;
+if (cloak) {
+  cloakHud = mountCloak({ document, activate: cloakActivate, status: () => cloak.status(st.t), blocked: cloakAtPost });
+  st.canNotice = (_u, v, d) => v !== P || cloak.detectable(st.t, d);
+  addEventListener('keydown', e => {
+    if (e.code === 'KeyV' && !e.repeat && !e.target.closest?.('input, textarea, select')) cloakActivate();
+  });
+}
 $('cqNameP').textContent = POWER[me].short; $('cqNameE').textContent = POWER[foe].short;
 $('cqNameP').parentElement.style.setProperty('--c', POWER[me].css); $('cqNameE').parentElement.style.setProperty('--c', POWER[foe].css);
 const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; e.title = postName(p.id); e.setAttribute('aria-label',postName(p.id)); $('cqPosts').append(e); return e; });
@@ -520,6 +533,7 @@ function playerStep(dt) {
   $('cqCross').classList.toggle('on', aimingAt);
   const firing = fireHold.size > 0 || k.has('Space') || !!auto;
   if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
+    revealCloak();
     const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
     P.cd = weapon.rate; P.mag--; if (P.mag <= 0 && !HALO?.magOut()) P.reload = weapon.reload;
     HALO?.shotNoise(gp);   // the AI hears gunfire (suppressors carry less)
@@ -756,7 +770,7 @@ const net = (() => {
 })();
 
 // ---------- Halo-style combat, player side (halo-player.mjs): shields, melee, grenades, pickups, aim marking
-if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
+if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
   foeName: d => `${POWER[d.side === 'p' ? me : foe].short} ${K.CLASSES[d.cls].name}`, ownName: () => K.CLASSES[P.cls].name, onSwap: () => renderHud() });
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;
@@ -766,6 +780,8 @@ function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now; frames++;
   net.step(dt);
   playerStep(dt); HALO?.step(dt);
+  if (cloak && (!P.alive || cloakAtPost())) revealCloak();
+  cloakHud?.paint();
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
   else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; }
   if (gearLab) K.tickSandboxThrow(st, P);

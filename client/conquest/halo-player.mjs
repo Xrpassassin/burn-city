@@ -33,6 +33,7 @@ export function mountHalo(o) {
   const alive = () => o.alive() && P.alive && !st.over;
   function doMelee() {
     if (!alive() || (P.meleeT ?? -9) > st.t) return null;
+    o.onAttack?.();
     P.yaw = o.yaw();
     const guest = net.guest, aim = H.meleeTarget(st, P), before = !!aim?.alive, v = H.melee(st, P, !guest);
     if (v) { if (guest) net.queueHit(v.id, H.MELEE_DMG); const kill = before && !v.alive; hitMark(kill ? 3 : 1); if (kill) feed(`✖ ${v.name} · melee`); }
@@ -44,6 +45,7 @@ export function mountHalo(o) {
     lastNadeT = st.t;
     const yaw = o.yaw(), pitch = Math.max(-.2, Math.min(.9, o.pitch() + .32));
     const n = H.throwNade(st, P, yaw, pitch, 15, 1.5);
+    if (n) o.onAttack?.();
     if (n && net.guest) { n.local = true; net.nadeRemote(yaw, pitch); }
     H.noise(st, P, 18);
     return n;

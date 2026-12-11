@@ -610,7 +610,9 @@ function init() {
     let input = pilot.read();
     if (war) input = war.controls(input, fs.space);
     if (gof) input = gof.controls(input);
-    const flightInput = frontier?.controls(input, fs.space) || input;
+    let flightInput = frontier?.controls(input, fs.space) || input;
+    // Arcade consequence is pilot-local and never modifies damage, steering, or shared game state.
+    if (cinder?.suppressBoost() && flightInput.boost) flightInput = { ...flightInput, boost: false };
     fs.flightPower = seated || gof?.busy || flightInput.brake ? 0 : flightInput.boost ? 1 : (flightInput.throttle || 0) * .62;
     fs.space = advanceSpaceFlight(fs.space, dt, flightInput, t, gof?.away ? BODIES : bodies);
     const f = fs.space, w = toWorld(f);
@@ -1075,11 +1077,16 @@ function init() {
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
-      cinder?.frame(!window.__estatesIslandLive?.active && !insideIss() && !insideStation() && !frontier?.walkingPort
-        ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null,
-        !!cinderOrbit && !!fs?.space && !frontierSeated &&
-          !frontier?.walkingPort &&
-          (ship.position.x-cinderOrbit.x)**2 + (ship.position.y-cinderOrbit.y)**2 + (ship.position.z-cinderOrbit.z)**2 < 2000**2);
+      if (cinder) {
+        const view = !window.__estatesIslandLive?.active && !insideIss() && !insideStation() && !frontier?.walkingPort
+          ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null;
+        const dx=ship.position.x-cinderOrbit.x, dy=ship.position.y-cinderOrbit.y, dz=ship.position.z-cinderOrbit.z;
+        const nearCity = view === 'orbit' && !frontierSeated && dx*dx + dy*dy + dz*dz < 2000**2;
+        // Deliberately separate the optional dare from the center of the arrival/landing area.
+        const challengeZone = nearCity && dx*dx + dz*dz > 390**2 && !document.body.classList.contains('gm-open')
+          && !gof?.busy && !fs.space?.turning;
+        cinder.frame(view, nearCity, challengeZone);
+      }
       fleet?.frame(dt);
       if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation() && !(fleetEnabled && roam?.active && DOCK_PRESENCE.includes(fs?.stage))) mmo?.idle(); }
       // docking / docked / undocking: keep sending space presence from the ship so peers keep seeing it at its port

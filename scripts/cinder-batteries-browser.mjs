@@ -38,6 +38,7 @@ try {
       })).jsonValue();
       assert.equal(street.id,id);
       assert.equal(await p.locator('#bcCinderAssist').count(),0,'no street interaction');
+      assert.equal(await p.locator('#bcCinderChallenge').count(),0,'no city provocation on foot');
       await wait(()=>window.__citySpace?.ready && window.__citySpace.cinder().model);
       assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'one effect pool');
       if (!touch) {
@@ -87,6 +88,24 @@ try {
           const a=window.__citySpace.cinder();
           return a?.last?.view==='orbit' && a.last.guided && a.visible && a.last;
         })).jsonValue();
+        const dare=p.getByRole('button',{name:'Provoke city defenses'});
+        const st=p.locator('#bcCinderChallenge [role=status]');
+        await dare.tap({timeout:6000});
+        assert.match(await st.textContent(), /CITY DEFENSE/);
+        const release=p.getByRole('button',{name:'Break off'});
+        const widthCheck=await release.boundingBox();
+        assert.ok(widthCheck.height>=44);
+        await release.tap({timeout:3000});
+        await dare.waitFor({timeout:3000});
+        await dare.tap({timeout:6000});
+        await wait(()=>window.__citySpace.cinder().challenge==='repelled');
+        assert.match(await st.textContent(), /boost recovering/);
+        await dare.waitFor({timeout:9000});
+        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
+        await dare.tap({timeout:5000});
+        await p.evaluate(()=>window.__citySpace.roam.at(-125,-1040,4400,0,-.3));
+        await dare.waitFor({state:'hidden',timeout:4000});
+        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
         await p.keyboard.up('x');
         assert.equal(orbital.id,street.id);
         assert.equal(orbital.kind,'debris');

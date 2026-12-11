@@ -4,10 +4,15 @@
 // borrowed; only the shared glow shader is owned here.
 export function createShieldLook(THREE, { reducedMotion = false, testTrace = false } = {}) {
   const strength = { value: 0 }, progress = { value: 0 }, noWave = { value: reducedMotion ? 1 : 0 };
+  // Use donor color alpha for the bundled skinned MASK and BLEND meshes.
+  // Their base color textures all use the first UV set.
+  const donorColor = { value: null }, donorUv = { value: new THREE.Matrix3() };
+  const donorCut = { value: 0 }, donorOpacity = { value: 1 };
+  const donorBlend = { value: false }, donorTextured = { value: false };
   const material = new THREE.ShaderMaterial({
     name: 'Ground shield look', transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    uniforms: { strength, progress, noWave },
+    uniforms: { strength, progress, noWave, donorColor, donorUv, donorCut, donorOpacity, donorBlend, donorTextured },
     vertexShader: `
       #include <common>
       #include <morphtarget_pars_vertex>
@@ -15,7 +20,9 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
       varying vec3 shellN;
       varying vec3 shellView;
       varying float shellY;
+      varying vec2 shellUv;
       void main() {
+        shellUv = uv;
         #include <beginnormal_vertex>
         #include <morphnormal_vertex>
         #include <skinbase_vertex>
@@ -33,14 +40,24 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
       uniform float strength;
       uniform float progress;
       uniform float noWave;
+      uniform sampler2D donorColor;
+      uniform mat3 donorUv;
+      uniform float donorCut;
+      uniform float donorOpacity;
+      uniform bool donorBlend;
+      uniform bool donorTextured;
       varying vec3 shellN;
       varying vec3 shellView;
       varying float shellY;
+      varying vec2 shellUv;
       void main() {
+        float coverage = donorOpacity;
+        if (donorTextured) coverage *= texture2D(donorColor, (donorUv * vec3(shellUv, 1.0)).xy).a;
+        if (coverage < donorCut) discard;
         float rim = pow(1.0 - abs(dot(normalize(shellN), normalize(shellView))), 2.8);
         float pulse = (0.30 + 0.70 * pow(0.5 + 0.5 * cos(shellY * 13.0 - progress * 12.0), 3.0));
         float alpha = strength * (0.32 * rim + 0.13 * rim * mix(pulse, 0.35, noWave));
-        gl_FragColor = vec4(0.25, 0.73, 1.0, alpha);
+        gl_FragColor = vec4(0.25, 0.73, 1.0, alpha * (donorBlend ? coverage : 1.0));
       }`
   });
   const bodies = new WeakMap(), impacts = new WeakMap(), visible = new Set();
@@ -68,8 +85,7 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
     const sources = [];
     root.traverseVisible(m => {
       if (m.isMesh && !m.userData.groundShield && m.geometry && m.material &&
-          (m.material.isMeshStandardMaterial || m.material.isMeshPhysicalMaterial) &&
-          !m.material.transparent && !(m.material.alphaTest > 0)) sources.push(m);
+          (m.material.isMeshStandardMaterial || m.material.isMeshPhysicalMaterial)) sources.push(m);
     });
     if (!sources.length) return false;
     const k = age / life;
@@ -87,6 +103,17 @@ export function createShieldLook(THREE, { reducedMotion = false, testTrace = fal
         shell.onBeforeRender = () => {
           strength.value = shell.userData.strength;
           progress.value = shell.userData.progress;
+          const donor = source.material;
+          const masked = donor.alphaTest > 0, blended = donor.transparent;
+          const map = (masked || blended) && donor.map?.channel === 0 && source.geometry.hasAttribute('uv') ? donor.map : null;
+          donorColor.value = map; donorTextured.value = !!map;
+          if (map) {
+            if (map.matrixAutoUpdate) map.updateMatrix();
+            donorUv.value.copy(map.matrix);
+          }
+          donorOpacity.value = masked || blended ? donor.opacity : 1;
+          donorCut.value = masked ? donor.alphaTest : 0;
+          donorBlend.value = blended;
           material.uniformsNeedUpdate = true;
           painted++;
           if (renderedByActor) {

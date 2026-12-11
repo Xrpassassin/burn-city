@@ -21,7 +21,7 @@ test('boarding is on foot, near the station, and unavailable in a conflicting ex
 });
 test('every Starline world uses a solar-system body and a real entry',()=>{
  // Wallet City pod stop is off for now (?starlinewallet=1 re-enables it).
- const ids=['burn-city','solana','sui','meme-planet','ithren','space'];
+ const ids=['burn-city','solana','sui','ethereum','base','meme-planet','ithren','space'];
  assert.equal(STARLINE_WALLET,false);
  assert.deepEqual(DESTINATIONS.map(d=>d.id),ids);
  for(const d of DESTINATIONS){
@@ -50,9 +50,9 @@ test('every Starline world uses a solar-system body and a real entry',()=>{
  assert.match(readFileSync(new URL('../client/js/app.js',import.meta.url),'utf8'),/starlinepods'\)==='0'\?'\.\/universe-transit-classic\.mjs'/);
  assert.ok(rows.some(r=>r.name==='Ithren'&&r.place==='Dawnmere Vale'));
 });
-test('Sol City and Sui City reuse the public pilot landing bodies',()=>{
+test('Chain cities reuse their dedicated public pilot landing bodies',()=>{
  const worlds=resolveWorlds();
- for(const [id,place,x,y,z] of [['solana','Solara',-4300,920,-3240],['sui','Suiren',4250,-100,-2380]]){
+ for(const [id,place,x,y,z] of [['solana','Solara',-4300,920,-3240],['sui','Suiren',4250,-100,-2380],['ethereum','Argent',-6650,1800,-4300],['base','Bluehaven',6450,950,-4850]]){
   const d=destination(id);
   assert.equal(d.entry,'pilot');
   assert.equal(d.place,place);
@@ -145,7 +145,7 @@ test('Wallet City stop stays off unless ?starlinewallet=1, and comes back whole'
  try{
   const on=await import('../client/js/starline-destinations.mjs?starlinewallet=1');
   assert.equal(on.STARLINE_WALLET,true);
-  assert.deepEqual(on.DESTINATIONS.map(d=>d.id),['burn-city','solana','sui','meme-planet','wallet-city','ithren','space']);
+  assert.deepEqual(on.DESTINATIONS.map(d=>d.id),['burn-city','solana','sui','ethereum','base','meme-planet','wallet-city','ithren','space']);
  }finally{ if(prev===undefined)delete globalThis.location; else globalThis.location=prev; }
  const travel=readFileSync(new URL('../client/js/starline-travel.mjs',import.meta.url),'utf8');
  assert.match(travel,/STARLINE_WALLET \? arriveWallet\(/);

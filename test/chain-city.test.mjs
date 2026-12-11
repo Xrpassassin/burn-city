@@ -12,10 +12,11 @@ const REQUIRED = ['chain', 'planet', 'theme', 'dataSource', 'estateIslandId', 'c
 
 test('each chain city is one destination entry and BURN City is not rethemed', () => {
   const cities = chainCities();
-  assert.deepEqual(cities.map(c => c.id), ['solana', 'sui']);
+  assert.deepEqual(cities.map(c => c.id), ['solana', 'sui', 'ethereum', 'base']);
   assert.equal(destination('burn-city').city, undefined);
   assert.equal(chainCity('burn-city'), null);
-  assert.equal(chainCity('ethereum'), null);
+  assert.equal(chainCity('ethereum').place, 'Argent');
+  assert.equal(chainCity('base').place, 'Bluehaven');
   const islands = new Set();
   for (const row of cities) {
     assert.equal(DESTINATIONS.filter(d => d.id === row.id).length, 1);
@@ -40,7 +41,7 @@ test('getCityCurrency is the client hook and stays a placeholder', () => {
   assert.equal(getCityCurrency('xrpl'), HOME_CURRENCY);
   assert.equal(getCityCurrency('burn-city'), HOME_CURRENCY);
   assert.equal(getCityCurrency(), HOME_CURRENCY);
-  assert.equal(getCityCurrency('ethereum'), null);
+  for (const city of ['ethereum','base']) assert.deepEqual(getCityCurrency(city), { code: 'ETH', label: 'ETH', placeholder: true });
   const profile = cityProfile('solana');
   assert.equal(profile.planet, 'Solara');
   assert.equal(profile.label, 'Sol City');
@@ -54,7 +55,7 @@ test('every city resolves to the same Ithren and space rooms', () => {
     { id: 'ithren', room: 'ithren', save: 'bcUndercroftRPG', mode: 'ithren' },
     { id: 'space', room: 'sys:burn', save: 'burn-city.orbital-frontier.v1', mode: 'space' },
   ];
-  const seen = ['solana', 'sui', 'burn-city', 'xrpl'].map(id => sharedRoomsFor(id).map(r => ({ id: r.id, room: r.room, save: r.save, mode: r.mode })));
+  const seen = ['solana', 'sui', 'ethereum', 'base', 'burn-city', 'xrpl'].map(id => sharedRoomsFor(id).map(r => ({ id: r.id, room: r.room, save: r.save, mode: r.mode })));
   for (const rooms of seen) assert.deepEqual(rooms, expect);
   const packed = JSON.stringify(expect);
   assert.equal(packed.includes('solana'), false);
@@ -71,12 +72,15 @@ test('every city resolves to the same Ithren and space rooms', () => {
 });
 
 test('presence rooms use only enabled chain ids and keep an isolated home default', () => {
-  const routes = { landingCities: ['solana','sui','not-configured'] };
+  const routes = { landingCities: ['solana','sui','ethereum','base','not-configured'] };
   const key = s => roomKey(s,routes);
   assert.equal(key('/?mode=city'), 'xrpl');
   assert.equal(key('/?mode=city&city=burn-city'), 'xrpl');
   assert.equal(key('/?mode=city&city=solana'), 'solana');
   assert.equal(key('/?mode=city&city=sui'), 'sui');
+  assert.equal(key('/?mode=city&city=ethereum'), 'ethereum');
+  assert.equal(key('/?mode=city&city=base'), 'base');
+  assert.equal(roomKey('/?mode=city&city=base',{landingCities:['solana','sui']}), 'xrpl');
   assert.equal(key('/?mode=city&city=not-configured'), 'xrpl');
   assert.equal(key('/?mode=city&city=../solana'), 'xrpl');
   assert.equal(key('/?mode=city&city=solana&city=sui'), 'xrpl');
@@ -107,5 +111,5 @@ test('full city load reads the destination data source', async () => {
   assert.deepEqual(urls, ['/api/universe/market?city=sui']);
   assert.equal(loaded.profile.chain, 'sui');
   assert.equal(loaded.profile.currency.placeholder, true);
-  assert.equal(await loadPlanetCity('?planetary=1&city=ethereum', async () => { throw new Error('no'); }), null);
+  assert.equal(await loadPlanetCity('?planetary=1&city=unknown', async () => { throw new Error('no'); }), null);
 });

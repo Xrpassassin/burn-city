@@ -13,9 +13,9 @@ try{
  await context.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.origin!==new URL(base).origin)return r.abort();
-  if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui'],railCities:['xrpl','solana','sui'],fullCityPreview:['solana','sui']}});
+  if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui','ethereum','base'],railCities:['xrpl','solana','sui','ethereum','base'],fullCityPreview:[]}});
   if(u.pathname==='/api/universe/market'){
-   const chain=u.searchParams.get('city'),sym=chain==='sui'?'SUI':'SOL';
+   const chain=u.searchParams.get('city'),sym=({sui:'SUI',solana:'SOL',ethereum:'ETH',base:'ETH'})[chain];
    const native={id:chain,name:sym,symbol:sym,marketCapUsd:5e9,liquidityUsd:400000,priceUsd:12};
    const projects=Array.from({length:count},(_,i)=>({id:'token'+i,name:sym+' project '+(i+1),symbol:sym+(i+1),marketCapUsd:5e8-i*1e6,liquidityUsd:57000,priceUsd:1}));
    const pools=projects.map((x,i)=>({id:'pool'+i,a:chain,b:x.id,liquidityUsd:500000,volume24hUsd:3000+i}));
@@ -82,6 +82,17 @@ try{
   return {heap:heap.usedSize,documents:dom.documents,nodes:dom.nodes,...render,...census};
  };
  await verify('SOL');
+ await starline('Base City','base');await verify('ETH');
+ await starline('Ethereum City','ethereum');await verify('ETH');
+ await page.getByRole('button',{name:'Universe',exact:true}).click();
+ await page.getByRole('button',{name:'Launch to orbit',exact:true}).click();
+ await page.waitForFunction(()=>window.__citySpace?.roam?.toSpace(),{},{timeout:45000});
+ await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:45000});
+ assert.ok((await page.evaluate(()=>window.__citySpace.roam.state().local.x)) < -6200,'launched from Argent');
+ assert.ok(await page.evaluate(()=>window.__citySpace.roam.tp('civilization:base')));
+ await page.getByRole('button',{name:/Land on Bluehaven/}).click();
+ await page.waitForURL(/city=base.*arrival=orbit/,{timeout:45000});
+ await ready('base');await verify('ETH');
  await starline('Sui City','sui');await verify('SUI');
  await page.getByRole('button',{name:'Universe',exact:true}).click();
  await page.getByRole('button',{name:'Launch to orbit',exact:true}).click();
@@ -93,7 +104,8 @@ try{
  await page.waitForURL(/city=solana.*arrival=orbit/,{timeout:45000});
  await ready('solana');await verify('SOL');
  const circuit=async()=>{
-  await starline('Sui City','sui');
+  await starline('Ethereum City','ethereum');
+  await starline('Base City','base');
   await starline('BURN City','xrpl');
   await starline('Sol City','solana');
   // Sample both times from the same arrival pad and allow streamed props to settle.

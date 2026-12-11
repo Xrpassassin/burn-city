@@ -107,8 +107,10 @@ test('the production web pilot opens only Sol and Sui with Starline; kill switch
     pilot:true,waveTwo:false,routes:{landingCities:['solana','sui'],railCities:['xrpl','solana','sui']},
   });
   assert.deepEqual(universeRelease({...prod,BURN_UNIVERSE_RAIL:'0'}).routes,{landingCities:['solana','sui'],railCities:[]});
-  assert.deepEqual(universeRelease({BURN_UNIVERSE_PILOT:'1',BURN_UNIVERSE_RAIL:'1',BURN_UNIVERSE_WAVE_TWO:'1'}).routes.railCities,
-    ['xrpl','solana','sui','ethereum','base']);
+  const wave = universeRelease({BURN_UNIVERSE_PILOT:'1',BURN_UNIVERSE_RAIL:'1',BURN_UNIVERSE_WAVE_TWO:'1'}).routes;
+  assert.deepEqual(wave.landingCities, ['solana','sui','ethereum','base']);
+  assert.deepEqual(wave.railCities, ['xrpl',...wave.landingCities]);
+  assert.deepEqual(universeRelease({BURN_UNIVERSE_PILOT:'0',BURN_UNIVERSE_WAVE_TWO:'1'}).routes, {landingCities:[],railCities:[]});
 });
 
 test('ranked pilot shares one contract catalog across Sol and Sui and ranks past the sampled pools',async()=>{

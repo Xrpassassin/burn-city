@@ -15,9 +15,11 @@
 //   place   board subtitle when the solar-system body name is not the place name
 //   board   false hides the row (BURN City is already on the rail list while the pilot is on)
 //
-// Sol City and Sui City are not in space-roam BODIES. Their bodies are the public
-// pilot landing bodies (universe-flight.mjs): civilization:solana at Solara and
-// civilization:sui at Suiren. entry 'pilot' keeps the existing rail button and
+// Chain cities are not in space-roam BODIES. Their bodies are the public pilot
+// landing bodies (universe-flight.mjs): civilization:solana at Solara,
+// civilization:sui at Suiren and, only with wave two on (server BURN_UNIVERSE_WAVE_TWO=1),
+// civilization:ethereum at Argent and civilization:base at Bluehaven.
+// entry 'pilot' keeps the existing rail button and
 // surface.land scene key. Both share the preview foot (universe-surface ORIGIN + 65 on z).
 //
 // A new chain city that runs the shared BURN City template (games, HUD, menus):
@@ -91,6 +93,34 @@ export const DESTINATIONS = Object.freeze([
       dataSource: '/api/universe/market?city=sui',
       estateIslandId: 'sui',
       currency: 'SUI',
+      sharedWorlds: Object.freeze(['ithren', 'space']),
+    }),
+  }),
+  Object.freeze({
+    id: 'ethereum', name: 'Ethereum City', planet: 'civilization:ethereum', place: 'Argent', entry: 'pilot', gate: 'ETH',
+    spawn: Object.freeze({ x: -610, y: 0, z: 590 }),
+    city: Object.freeze({
+      chain: 'ethereum', planet: 'Argent',
+      theme: Object.freeze({
+        color: 0xaebfd6, accent: 0x9a7afe,
+        orbit: Object.freeze({ ocean: Object.freeze([.045, .036, .105]), shore: Object.freeze([.15, .115, .23]), terrain: Object.freeze([.21, .225, .29]), high: Object.freeze([.52, .57, .68]), cityLight: Object.freeze([.79, .74, 1]), beacon: Object.freeze([.68, .49, 1]), freq: 14 }),
+      }),
+      dataSource: '/api/universe/market?city=ethereum',
+      estateIslandId: 'ethereum', currency: 'ETH',
+      sharedWorlds: Object.freeze(['ithren', 'space']),
+    }),
+  }),
+  Object.freeze({
+    id: 'base', name: 'Base City', planet: 'civilization:base', place: 'Bluehaven', entry: 'pilot', gate: 'BASE',
+    spawn: Object.freeze({ x: -610, y: 0, z: 590 }),
+    city: Object.freeze({
+      chain: 'base', planet: 'Bluehaven',
+      theme: Object.freeze({
+        color: 0x1765ff, accent: 0x7cd8ff,
+        orbit: Object.freeze({ ocean: Object.freeze([.007, .025, .16]), shore: Object.freeze([.02, .11, .39]), terrain: Object.freeze([.055, .12, .36]), high: Object.freeze([.25, .38, .68]), cityLight: Object.freeze([.29, .75, 1]), beacon: Object.freeze([.23, .63, 1]), freq: 19 }),
+      }),
+      dataSource: '/api/universe/market?city=base',
+      estateIslandId: 'base', currency: 'ETH',
       sharedWorlds: Object.freeze(['ithren', 'space']),
     }),
   }),

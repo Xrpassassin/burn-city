@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SU from 'three/addons/utils/SkeletonUtils.js';
+import { PoseBlend } from './weapon-motion.mjs';
 const MD = new URL('assets/models/folk/', import.meta.url).href;
 
 // ---------------------------------------------------------------- folk looks (original races, not any commercial IP)
@@ -99,7 +100,7 @@ export class Hero {
     // features in the Head bone frame (built from the rest pose)
     this.model.updateMatrixWorld(true); this.features(fk, skinCol, hc);
     this.handR = this.bones.hand_r; this.handL = this.bones.hand_l;
-    this.mixer = new THREE.AnimationMixer(this.model); this.actions = {}; this.clips = F.folk_anims.clips; this.cur = null; this.flash = 0; this.t = 0;
+    this.mixer = new THREE.AnimationMixer(this.model); this.actions = {}; this.poseBlend = new PoseBlend(); this.clips = F.folk_anims.clips; this.cur = null; this.flash = 0; this.t = 0;
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false })); blob.scale.setScalar(1.15 * fk.w); blob.position.y = .03; blob.renderOrder = 2; this.root.add(blob); this.blob = blob; this.disp.push(blob.geometry, blob.material);
   }
   bone(n) { return this.bones[n] || this.bones[n.replace(/_\d+$/, '')] || this.bones.root; }
@@ -143,11 +144,11 @@ export class Hero {
     g.computeVertexNormals(); const m = new THREE.MeshStandardMaterial({ color: skinCol.clone().multiplyScalar(kind === 'cat' ? .62 : .7), roughness: kind === 'cat' ? 1 : .55 }); if (kind === 'lizard') patternSkin(m, 'scales'); this.mats.push(m); m.userData.e0 = m.emissive.clone(); m.userData.ei0 = 0;
     this.mesh(g, m, sway, [0, 0, 0]);
   }
-  action(name) { if (!this.actions[name]) { const map = CLIP[name] || [name, 1]; const c = this.clips[map[0]]; if (!c) return null; const a = this.mixer.clipAction(c); a.userData = { k: map[1], hold: map[2] === 'hold' }; this.actions[name] = a; } return this.actions[name]; }
+  action(name) { if (!this.actions[name]) { const map = CLIP[name] || [name, 1]; const c = this.clips[map[0]]; if (!c) return null; const a = this.mixer.clipAction(new THREE.AnimationClip(name, c.duration, c.tracks, c.blendMode)); a.userData = { k: map[1], hold: map[2] === 'hold' }; this.actions[name] = a; } return this.actions[name]; }
   play(name, { fade = .15, once = false, speed = 1, force = false } = {}) {
     const a = this.action(name); if (!a) return 0; const k = a.userData.k, hold = a.userData.hold, sp = speed * k; if (this.cur === a && !force && !once) { a.timeScale = sp; return a.getClip().duration / sp; }
-    a.reset(); a.timeScale = sp; const one = once || hold; a.setLoop(one ? THREE.LoopOnce : THREE.LoopRepeat, one ? 1 : Infinity); a.clampWhenFinished = one; a.enabled = true; a.setEffectiveWeight(1);
-    if (this.cur && this.cur !== a) a.crossFadeFrom(this.cur, fade, false); a.play(); this.cur = a; this.curName = name; return a.getClip().duration / sp;
+    const weight = a.getEffectiveWeight(); a.reset(); a.timeScale = sp; const one = once || hold; a.setLoop(one ? THREE.LoopOnce : THREE.LoopRepeat, one ? 1 : Infinity); a.clampWhenFinished = one; a.enabled = true; a.setEffectiveWeight(weight);
+    this.poseBlend.play(a, fade); a.play(); this.cur = a; this.curName = name; return a.getClip().duration / sp;
   }
   attach(obj, right = true, { s = 1, rx = 0, ry = 0, rz = 0, x = 0, y = 0, z = 0 } = {}) {
     const o = obj.clone(); o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.material = m.material.clone(); this.mats.push(m.material); m.material.userData.e0 = m.material.emissive.clone(); m.material.userData.ei0 = m.material.emissiveIntensity; } });
@@ -184,7 +185,7 @@ export class Hero {
     if (this.blob) this.blob.visible = !hide;
   }
   update(dt) {
-    this.t += dt; this.mixer.update(dt);
+    this.t += dt; this.poseBlend.update(dt); this.mixer.update(dt);
     // HartRest: the pack has no lie clip, so the idle body is pitched onto its back. Peers
     // playing the same clip name get the same pose. The weapon IK stays out of the way.
     if (this.curName === 'HartRest') {
@@ -197,7 +198,7 @@ export class Hero {
     } else {
       if (this.model.rotation.x) { this.model.rotation.x = 0; this.model.position.y = 0; }
       this.stowGear(false);
-      if (this.rig) this.rig.apply();
+      if (this.rig) this.rig.apply(dt);
     }
     if (this.tailSway) { const cat = this.tailKind === 'cat'; this.tailSway.rotation.y = Math.sin(this.t * (cat ? 1.6 : 1)) * (cat ? .35 : .14); this.tailSway.rotation.x = cat ? Math.sin(this.t * .8) * .08 : 0; }
     if (this.flash > 0) { this.flash -= dt; const f = Math.max(0, this.flash / .14); for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0).lerp(this.flashCol, f); m.emissiveIntensity = (m.userData.ei0 || 0) + f * 1.6; } if (this.flash <= 0) for (const m of this.mats) if (m.emissive && m.userData.e0) { m.emissive.copy(m.userData.e0); m.emissiveIntensity = m.userData.ei0; } }

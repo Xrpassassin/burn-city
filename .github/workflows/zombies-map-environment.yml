@@ -6,7 +6,7 @@ on:
       - 'client/arena/zombies-room-dressing*.mjs'
       - 'client/arena/zombies-ruined-architecture*.mjs'
       - 'client/arena/zombies-map-ambience*.mjs'
-      - 'client/arena/zombies-map-incident.mjs'
+      - 'client/arena/zombies-map-incident*.mjs'
       - 'client/arena/zombies-bio-containment*.mjs'
       - 'client/arena/zombies-original-body-horror.mjs'
       - 'client/arena/zombie-model-pilot.mjs'
@@ -59,6 +59,7 @@ jobs:
           node client/arena/zombies-room-dressing.test.mjs
           node client/arena/zombies-ruined-architecture.test.mjs
           node client/arena/zombies-map-ambience.test.mjs
+          node client/arena/zombies-map-incident.test.mjs
           node client/arena/zombies-bio-containment.test.mjs
           node client/arena/zombie-official-model-audit.test.mjs
       - name: Preserve original Zombies authoritative maps, progression, helicopter and combat

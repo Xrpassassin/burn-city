@@ -25,13 +25,27 @@ export function planIncidentSites(layout, low = false) {
  return sites;
 }
 
-function plaqueAtlas(sites, cosmo) {
+export function incidentPlaqueCopy(layout, site) {
+ const zoneAt = point => point ? layout.grid?.[Math.floor(point.z/layout.cell+layout.gh/2)]?.[Math.floor(point.x/layout.cell+layout.gw/2)] : -1;
+ const powerZone=zoneAt(layout.power), forgeZone=zoneAt(layout.forge);
+ const roomName = zone => (layout.zones?.[zone]?.n || '').toUpperCase();
+ if (site.zone===0) {
+  const route=roomName(powerZone) || roomName(forgeZone);
+  return ['EVACUATION POINT', route ? (powerZone>=0?'POWER / ':'FORGE / ')+route : messages.spawn[1]];
+ }
+ if (site.zone===powerZone) return ['MAINS CONTROL', 'RESTORE POWER FOR PERKS + FORGE'];
+ if (site.zone===forgeZone) return ['INFERNO FORGE', 'WEAPON UPGRADE STATION'];
+ if (layout.kind==='cosmodrome' && /telemetry/i.test(layout.zones?.[site.zone]?.n||'')) return ['TELEMETRY', 'RELAY 04 NOT RESPONDING'];
+ return messages[site.theme] || messages.industrial;
+}
+
+function plaqueAtlas(sites, layout, cosmo) {
  const cv = document.createElement('canvas');
  cv.width = 512; cv.height = 1024;
  const ctx = cv.getContext('2d');
  sites.forEach((s, i) => {
   const x=(i%2)*256, y=Math.floor(i/2)*128;
-  const [title,note] = messages[s.theme] || messages.industrial;
+  const [title,note] = incidentPlaqueCopy(layout,s);
   ctx.fillStyle='#252931'; ctx.fillRect(x,y,256,128);
   ctx.fillStyle='#676359'; ctx.fillRect(x+4,y+4,248,120);
   ctx.fillStyle=cosmo?'#292e33':'#33322d'; ctx.fillRect(x+7,y+7,242,114);
@@ -56,7 +70,7 @@ export function addZombiesIncidentAtmosphere(root, layout, {low=false,g=x=>x,bas
  const sites=planIncidentSites(layout,low);
  if (!sites.length || typeof document==='undefined') return {update(){},dispose(){},stats:()=>({sites:0,drawCalls:0,power:0})};
  const cosmo=layout.kind==='cosmodrome';
- const map=plaqueAtlas(sites,cosmo);
+ const map=plaqueAtlas(sites,layout,cosmo);
  const p=[], uv=[], floor=[], tint=[];
  for (const [i,s] of sites.entries()) {
   const nx=Math.sin(s.yaw), nz=Math.cos(s.yaw), tx=nz, tz=-nx;

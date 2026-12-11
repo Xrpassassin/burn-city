@@ -2,7 +2,7 @@
 
 On a build of this branch, open `/?finalshipment=1` in BURN City. The old
 `lastcrate=1` test entry and existing local saves still work. In **The Final
-Shipment**, accept the courier job, enter **Games → Space RPG**, and use the
+Shipment**, accept the courier job, enter **Games → The Far Wake**, and use the
 courier log to get clearance after reaching orbit. Dock and enter Burn
 Station. The two marked transfer hatches are on the hangar deck ahead of the
 player; use the **Courier log** near them to compare both recipients and

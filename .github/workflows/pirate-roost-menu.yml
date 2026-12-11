@@ -6,6 +6,8 @@ on:
       - 'client/js/pirate-party-barge*.mjs'
       - 'client/arena/index.html'
       - 'scripts/pirate-roost-menu-browser.mjs'
+      - 'scripts/games-covers-browser.mjs'
+      - 'client/assets/game-covers/**'
       - '.github/workflows/pirate-roost-menu.yml'
 jobs:
   roost:
@@ -25,3 +27,4 @@ jobs:
           trap 'kill $!' EXIT
           for i in {1..15}; do curl -fsS http://127.0.0.1:8090/ -o /dev/null && break; sleep 1; done
           node scripts/pirate-roost-menu-browser.mjs http://127.0.0.1:8090
+          node scripts/games-covers-browser.mjs http://127.0.0.1:8090

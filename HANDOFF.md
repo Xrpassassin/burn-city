@@ -2009,3 +2009,8 @@ Part 3 of the capital-ship work: the hangar → shield generator → reactor fig
 ## Conquest: solo-practice cloaking device (Dec 11, 2026, Xrpassassin PR #934 dot/far-wake-cloak-device; Hark review)
 - Opt-in only: `/conquest/?cloak=lab&coop=0&practice=0` (no token/visit/loadout = an unrecorded solo field; `allowsCloakLab`). Off everywhere else, so no URL = the kill switch. A Cloak [V] button under the vitals: 5 s active, 16 s recharge; AI farther than 14 m drop and can't pick you as a target (`st.canNotice` hook in conquest-core, only set in the lab); firing, melee, grenades, dying or entering a contested capture ring reveal you. No damage change, no server writes, no visual effect on the body yet.
 - Files `client/conquest/cloak-device.mjs` (+ test). Browser test `scripts/conquest-cloak-browser.mjs`.
+
+## Movement & Games: Games tab first + illustrated covers (Dec 11, 2026, Xrpassassin PR #932 dot/unified-games-ember-cards; Hark review)
+- The hub (`movement-games-menu.js`) now opens on the Games tab; every game card gets a small cover (`client/assets/game-covers/*.svg` original vector art for Chicken Run, The Far Wake, The Roost, Fishing, Ember Bar + the ember rim; existing bundled art for Vael Ithren/Undercroft/Wilds/arena/City), loaded only when the Games tab is shown, falling back to the emoji icon on error. "Space RPG" card reads "The Far Wake · Space RPG" (Final Shipment log copy matches).
+- Kept from main (Derrik's layout): the 🎮 Play arena button in `#btns` (hidden on phones as before), the HUD menu "Play arena" entry and the arena card's `#playBtn` route; every existing game entry stays.
+- Test `scripts/games-covers-browser.mjs` (pirate-roost-menu.yml).

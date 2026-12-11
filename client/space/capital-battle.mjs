@@ -345,7 +345,7 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
     const v = capView, F = myFaction(); if (CONQUEST_OFF || !v?.won || !F) return null;
     const sec = WR.sectorAt(system(), f); if (!sec) return null; const w = v.won[sec.id]; if (!w || w.f !== F || w.until < Date.now()) return null;
     const field = battlefield(sec.id);
-    return { id: 'cap-ground:' + sec.id, action: 'gof-cap-ground', sector: sec.id, foe: w.foe, label: field?.name || sec.name, sub: 'Ground conquest · flagship down' };
+    return { id: 'cap-ground:' + sec.id, action: 'gof-cap-ground', sector: sec.id, foe: w.foe, label: `Launch ground battle: ${field?.name || sec.name}`, sub: 'Flagship down · take the surface' };
   }
   function prompts(f) {
     const out = [];

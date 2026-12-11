@@ -94,12 +94,11 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     if (CONQUEST_OFF) return null;
     const sec=WR.sectorAt(system(),f),sv=sec&&shares(sec.id);
     if(!sec||sec.home)return null;
-    const field = battlefield(sec.id);
-    if (!field) return null;
+    const field = battlefield(sec.id) || { name: sec.name, terrain: 'surface' };
     if(sv?.outpost&&F&&sv.own===F)return {id:'war-surface:'+sec.id,action:'gof-war-ground',sector:sec.id,
-      outpost:true,contested:!!sv.hot,label:`Outpost: ${field.name}`,sub:sv.hot?'Trading post, mine, or ground defense':'Trading post and mine'};
+      outpost:true,contested:!!sv.hot,label:`Surface outpost: ${field.name}`,sub:sv.hot?'Trading post, mine, or ground defense':'Trading post and mine'};
     if(!sv?.hot&&!(F&&capWon(sec.id)))return null;   // a flagship win (capital-battle.mjs) unlocks the ground battle for 30 min even when the sector cooled down
-    return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: field.name, sub: (F ? 'Conquest' : 'Practice') + ' · ' + field.terrain };
+    return { id: 'war-ground:' + sec.id, action: 'gof-war-ground', sector: sec.id, label: (F ? 'Ground assault: ' : 'Practice battle: ') + field.name, sub: (F ? 'Conquest' : 'Practice') + ' · ' + field.terrain };
   }
   function eligibleForDescent(sector, f) {
     const vitals = war?.stats?.().player;
@@ -129,7 +128,7 @@ export function createFactionWar({ city, war, system, setFlight, getFlight, say,
     try {
       let visit=!!route.outpost;
       if(route.outpost&&route.contested){
-        const choice=await surfaceChoice(battlefield(p.sector).name);
+        const choice=await surfaceChoice(battlefield(p.sector)?.name || WR.SECTOR[p.sector].name);
         if(choice!=='visit'&&choice!=='fight')return;
         visit=choice==='visit';
       }

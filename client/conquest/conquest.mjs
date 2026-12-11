@@ -42,7 +42,7 @@ const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_K
 const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
 const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
-const field = battlefield(sector), style = battlefieldStyle(field.style);
+const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
 const postName = id => id + ' · ' + style.posts[id];
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
@@ -227,7 +227,7 @@ function showFeed(text) { const d = document.createElement('div'); d.textContent
 function openSpawn(msg = '') {
   hud.hidden = true; $('cqSpawn').hidden = false; alive = false; releaseInput();
   $('cqTitle').textContent = `${field.name}`;
-  $('cqBrief').textContent = battleMode + ' · ' + field.terrain;
+  $('cqBrief').textContent = field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
   $('cqSub').textContent = msg || `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`;
   if (!K.unlocked(P.cls, renown)) P.cls = 'trooper';
   drawClasses(); drawSides();

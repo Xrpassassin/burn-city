@@ -1,16 +1,20 @@
 // Presentation only: canonical sector IDs, collision, spawn and co-op state stay in the war core.
+// Each ground map is a named site INSIDE its war sector (war-core.mjs SECTORS), so the map name keeps the sector's
+// own place name (Iron Drift, Moon Reach, Veil Gate, Veil Shoals …) and never renames the sector itself.
 const fields = Object.freeze({
-  'burn-drift': ['Iron Drift Relay', 'Moon-dust relay yard', 'relay'],
-  'burn-belt': ['Cinder Salvage Yard', 'Asteroid salvage yard', 'relay'],
-  'burn-moon': ['Pale Reach Observatory', 'Highlands survey site', 'relay'],
-  'ash-field': ['Redstone Refinery', 'Ashfall ore refinery', 'refinery'],
+  'burn-drift': ['Iron Drift Relay', 'Iron-dust relay yard', 'relay'],
+  'burn-belt': ['Beltline Salvage Yard', 'Asteroid salvage yard', 'relay'],
+  'burn-moon': ['Moon Reach Observatory', 'Highlands survey site', 'relay'],
+  'ash-field': ['Stonefire Refinery', 'Ashfall ore refinery', 'refinery'],
   'ash-gate': ['Veil Gate Pumpworks', 'Basalt pumping station', 'refinery'],
   'cri-gate': ['Glassline Gateyard', 'Crimson glass flats', 'glass'],
-  'cri-shoals': ['Violet Shoals Array', 'Violet salt basin', 'glass'],
+  'cri-shoals': ['Veil Shoals Array', 'Violet salt basin', 'glass'],
 });
 
+// Kill switch ?fieldnames=0: every caller falls back to the war sector's own name and the relay look.
+const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('fieldnames') === '0';
 export function battlefield(sector) {
-  if (!Object.hasOwn(fields, sector)) return null;
+  if (OFF || !Object.hasOwn(fields, sector)) return null;
   const [name, terrain, style] = fields[sector];
   return { name, terrain, style };
 }

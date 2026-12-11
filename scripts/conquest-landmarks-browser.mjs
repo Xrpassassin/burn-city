@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 const url=(process.argv[2] || 'http://127.0.0.1:8080')+'/conquest/?conquesttest=1&coop=0&practice=0&tier=low';
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try {
-  for (const [width,height,touch,degraded,sector,name,style,post] of [[390,844,true,false,'ash-field','Redstone Refinery','refinery','Intake Pipes'],[1024,720,false,false,'cri-shoals','Violet Shoals Array','glass','Border Arch'],[568,320,true,true,'burn-drift','Iron Drift Relay','relay','Cargo Pad']]) {
+  for (const [width,height,touch,degraded,sector,name,style,post] of [[390,844,true,false,'ash-field','Stonefire Refinery','refinery','Intake Pipes'],[1024,720,false,false,'cri-shoals','Veil Shoals Array','glass','Border Arch'],[568,320,true,true,'burn-drift','Iron Drift Relay','relay','Cargo Pad']]) {
     const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch});
     try {
       if (degraded) await ctx.route('**/kenney-satelliteDish.glb',r=>r.abort());

@@ -11,7 +11,7 @@ const clamp = p => Math.max(0, Math.min(1, p));
 
 export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch, clock = () => performance.now() }) {
   let scene = null, offset = 0, next = 0, pending = false, pack = null, announced = '', last = null, lease = 0, drawing = null;
-  const assist = createCinderAssist(), challenge = createChallengeHud();
+  const assist = createCinderAssist(), challenge = createChallengeHud(notify);
   let button = null, assistScene = null;
   function offerButton(show) {
     if (!button && show) {
@@ -70,9 +70,9 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     }, undefined, () => {});
     return { root, body, hinge, flash, traces, chunks, aim, anchor, point, axis, pulse, get stationModel() { return stationModel; } };
   };
-  function frame(view, nearCity = false, challengeZone = false) {
+  function frame(view, nearCity = false) {
     const tick = clock();
-    challenge.frame(view === 'orbit' && challengeZone && !document.hidden, tick);
+    if (view !== 'orbit') challenge.frame(false, tick);
     if (view && !document.hidden && !pending && tick >= next) void pull(tick);
     const t = tick + offset, present = view && !document.hidden && tick < lease;
     const sample = present ? cinderSample(scene, t) : null;
@@ -128,5 +128,5 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     flash.visible=reached;
     if (reached) { const fade=clamp((p-hit)/(1-hit)); flash.position.copy(point); flash.scale.setScalar(calm?6:4+15*fade); pulse.opacity=(calm?.54:.8)*(1-fade); }
   }
-  return { frame, suppressBoost: challenge.suppressBoost, stats: () => ({ last, challenge: challenge.phase(), model: pack?.stationModel ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
+  return { frame, towerFrame: inZone => challenge.frame(inZone, clock()), acceptCityContact: () => challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: pack?.stationModel ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
 }

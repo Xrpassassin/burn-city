@@ -88,31 +88,62 @@ try {
           const a=window.__citySpace.cinder();
           return a?.last?.view==='orbit' && a.last.guided && a.visible && a.last;
         })).jsonValue();
-        const dare=p.getByRole('button',{name:'Provoke city defenses'});
-        const st=p.locator('#bcCinderChallenge [role=status]');
-        await dare.tap({timeout:6000});
-        assert.match(await st.textContent(), /CITY DEFENSE/);
-        const release=p.getByRole('button',{name:'Break off'});
-        const widthCheck=await release.boundingBox();
-        assert.ok(widthCheck.height>=44);
-        await release.tap({timeout:3000});
-        await dare.waitFor({timeout:3000});
-        await dare.tap({timeout:6000});
-        await wait(()=>window.__citySpace.cinder().challenge==='repelled');
-        assert.match(await st.textContent(), /boost recovering/);
-        await dare.waitFor({timeout:9000});
-        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
-        await dare.tap({timeout:5000});
-        await p.evaluate(()=>window.__citySpace.roam.at(-125,-1040,4400,0,-.3));
-        await p.locator('#bcCinderChallenge').waitFor({state:'hidden',timeout:4000});
-        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle');
         await p.keyboard.up('x');
         assert.equal(orbital.id,street.id);
         assert.equal(orbital.kind,'debris');
         if (orbital.index===0) for (const key of ['district','rate','cleared']) assert.equal(orbital[key],street[key],key);
         assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'reuse same pool in orbit');
       }
-      assert.ok(polls>=1 && polls<=4,'bounded reads');
+      if (!touch) {
+        assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
+        await wait(()=>window.__citySpace.roam.toSpace());
+        await wait(()=>window.__citySpace.roam.state().stage==='space');
+      }
+      await p.keyboard.down('x');
+      const dc=touch ? await ctx.newCDPSession(p) : null;
+      const pose=(toward=true)=>p.evaluate(aim=>window.__citySpace.roam.at(0,-1040,310,aim?0:Math.PI,aim?Math.atan2(-230,310):0),toward);
+      const phase=(expected)=>wait(x=>window.__citySpace.cinder().challenge===x,expected);
+      const start=async ()=>{
+        if (!touch) return p.keyboard.down('f');
+        const fire=p.locator('#bcSw .wpn .fire');
+        await fire.waitFor({state:'visible',timeout:8000});
+        const {x,y,width,height}=await fire.boundingBox();
+        await dc.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+width/2,y:y+height/2}]});
+      };
+      const stop=()=>touch?dc.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}):p.keyboard.up('f');
+      const onHUD=p.locator('#bcCinderChallenge');
+      const fireOne=async()=>{
+        const n=await p.evaluate(()=>window.__citySpace.war.stats().shots);
+        await start();
+        await wait(shots=>window.__citySpace.war.stats().shots>shots,n);
+        await stop();
+      };
+      try {
+        await pose(false);
+        await wait(()=>window.__citySpace.war?.stats().flying);
+        assert.equal(await onHUD.count(),0,'ordinary orbit has no provocation control');
+        await fireOne();
+        await p.waitForTimeout(850); // game clock: let the ordinary bolt travel well past the beacon distance
+        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().challenge),'idle','fire away does not engage tower');
+        await pose();
+        await fireOne();
+        await phase('warning');
+        assert.match(await onHUD.textContent(), /TOWER CONTROL: Cease fire and break off/);
+        await p.evaluate(()=>window.__citySpace.roam.at(0,300,4400,0,0));
+        await onHUD.waitFor({state:'hidden',timeout:4000});
+        await phase('idle');
+
+        await pose();
+        const pilotBefore=await p.evaluate(()=>window.__citySpace.war.stats());
+        await start();
+        try {
+          await phase('warning');
+          await wait(()=>window.__citySpace.roam.state().local.y>0 && window.__citySpace.roam.state().local.z<0);
+        } finally { await stop(); }
+        const pilotAfter=await p.evaluate(()=>window.__citySpace.war.stats());
+        for(const key of ['player','credits','kills','xp','ship']) assert.deepEqual(pilotAfter[key],pilotBefore[key],key);
+      } finally { await p.keyboard.up('x'); }
+      assert.ok(polls>=1 && polls<=5,'bounded reads');
       assert.equal(post,0);
       assert.deepEqual(faults,[]);
       console.log(width+'×'+height+': loaded CC0 emitter, canonical beat'+(touch?', actual city-to-orbit transition matched street outcome':', district-specific absorption over the IMM tower')+', idle without opt-in');

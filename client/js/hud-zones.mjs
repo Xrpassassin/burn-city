@@ -21,6 +21,7 @@ export const HZ_ZONES = {
 export const HZ_MENU = [
   { cat: 'Play & games', items: [
     { id: 'hzGames', icon: 'device-gamepad-2', label: 'Movement & games', target: '#bcMoveGamesOpen' },
+    { id: 'hzArena', icon: 'sword', label: 'Play arena', target: '#playBtn' },
     { id: 'tour' }] },
   { cat: 'Estates', items: [
     { id: 'hzEstates', icon: 'home', label: 'Estates', target: '#estatesPreviewLink' }] },

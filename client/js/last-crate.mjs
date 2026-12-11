@@ -152,7 +152,7 @@ export function installLastCrate({ getFlight, getStation }) {
       body.append(el('h3', 'Delivery logged'), el('p', OUTCOMES[s.recipient].reply));
     } else if (location === 'city' || location === 'transition' || s.step === 'port') {
       body.append(el('h3', s.step === 'port' ? 'Report to the flight line' : 'Return to Burn Station'));
-      body.append(el('p', location === 'transition' ? 'Flight transition in progress. The log updates when you reach orbit.' : 'Board your ship from the airport, or open Games → Space RPG. Fly into orbit to continue.'));
+      body.append(el('p', location === 'transition' ? 'Flight transition in progress. The log updates when you reach orbit.' : 'Board your ship from the airport, or open Games → The Far Wake. Fly into orbit to continue.'));
     } else if (s.step === 'orbit') {
       const role = BACKGROUNDS[s.background];
       body.append(el('h3', 'Emergency approach clearance'), el('p', role.line));

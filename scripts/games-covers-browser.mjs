@@ -15,7 +15,6 @@ try {
       await opener.click({timeout:45000});
       const games=panel.getByRole('tab',{name:/Games/});
       assert.equal(await games.getAttribute('aria-selected'),'true');
-      assert.equal(await page.locator('#playBtn,#hzArena').count(),0,'no second city arena launcher');
       const entries=panel.locator('#bcMgGames [data-game]');
       assert.equal(await entries.count(),10);
       for (const entry of await entries.all()) {
@@ -36,7 +35,7 @@ try {
       const arena=panel.locator('[data-game="arena"]');
       await ctx.route('**/arena/', r=>r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Arena route test</title>'}));
       await Promise.all([page.waitForURL('**/arena/'),arena.click()]);
-      console.log(width+'x'+height+': single launcher, all ten covers loaded, Movement and arena route verified');
+      console.log(width+'x'+height+': Games tab first, all ten covers loaded, Movement and arena route verified');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

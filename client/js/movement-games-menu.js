@@ -13,7 +13,7 @@ const covers = {
 const ember = new URL('assets/game-covers/ember-edge.svg', coverRoot).href;
 const style = document.createElement('style');
 style.textContent = `
-/* One launcher in the toolbar; the overflow shortcut opens the same panel. */
+/* the opener lives in the #btns toolbar (before 🎮 Play / ⋯), so it never covers them; #bcMoveGamesWrap is only a fallback when #btns is missing */
 #bcMoveGamesWrap{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:calc(env(safe-area-inset-right,0px) + 12px);z-index:68}
 #btns #bcMoveGamesOpen{background:rgba(12,10,13,.94);border:1px solid rgba(255,145,65,.6)}
 #bcMoveGamesOpen .bc-mg-short{display:none}
@@ -60,15 +60,15 @@ body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPa
  #bcMoveGamesPanel .bc-mg-list{grid-template-columns:1fr}
  #bcMoveGamesPanel .bc-mg-entry{min-height:60px}
 }
-/* On phones, keep the launcher label short. */
-@media(max-width:520px),(max-height:500px){#bcMoveGamesOpen .bc-mg-long{display:none}#bcMoveGamesOpen .bc-mg-short{display:inline}}
+/* phones (narrow portrait or short landscape): no room for the full label and both Play buttons beside ✕ Exit / ☰ View, so the opener reads 🎮 Games ▾ and the arena moves into the hub (Multiplayer arena entry) */
+@media(max-width:520px),(max-height:500px){#bcMoveGamesOpen .bc-mg-long{display:none}#bcMoveGamesOpen .bc-mg-short{display:inline}#btns #playBtn{display:none!important}}
 @media(min-width:521px){#bcMoveGamesPanel{padding-right:calc(env(safe-area-inset-right,0px) + 12px)}}
 `;
 document.head.appendChild(style);
 
 const wrap = document.createElement('div');
 wrap.id = 'bcMoveGamesWrap';
-wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">🎮</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Games ▾</span></button>';
+wrap.innerHTML = '<button id="bcMoveGamesOpen" type="button" aria-label="Movement and games" aria-haspopup="dialog" aria-expanded="false" aria-controls="bcMoveGamesPanel"><span class="bc-mg-mark" aria-hidden="true">⇄</span><span class="bc-mg-long">Movement &amp; Games ▾</span><span class="bc-mg-short" aria-hidden="true">Games ▾</span></button>';
 const panel = document.createElement('div');
 panel.id = 'bcMoveGamesPanel';
 panel.setAttribute('role','dialog');
@@ -110,7 +110,7 @@ panel.innerHTML = `
   </section>
  </section>`;
 const bar=document.getElementById('btns');
-if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
+if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);
 const opener=document.getElementById('bcMoveGamesOpen');
 const closeButton=panel.querySelector('.bc-mg-close');
@@ -216,7 +216,7 @@ panel.addEventListener('click',e=>{
  const key=move?move.dataset.move:game.dataset.game;
  if(window.__estatesIslandLive?.active){close(false);if(key==='city')window.__estatesIslandLive.returnToCity?.();else say('Return to BURN City before using city travel or games.',true);return}
  close(false);   // every entry closes the panel first, even when it is refused
- if(key==='arena'){location.href='arena/';return}
+ if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}

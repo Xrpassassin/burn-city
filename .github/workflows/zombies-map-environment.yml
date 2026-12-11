@@ -66,6 +66,7 @@ jobs:
         run: |
           node test/zombie-map-progression-sim.js
           node test/zombie-cosmodrome-sim.js
+          node --test test/zombies-solid-footprint.test.mjs
           node test/zombie-helicopter-arrival-sim.js
           node test/zombie-wave-director-sim.js
       - name: Preserve existing original Zombies animated model/horde regressions

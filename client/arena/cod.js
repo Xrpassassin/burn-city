@@ -1,3 +1,4 @@
+import { solidFootprint } from './zombies-solid-footprint.mjs';
 // Burn City Arena: Zombie Survival map layer (zones, doors, wall-buys, mystery box, perk machines) + interaction prompts.
 // Built once from the server's layout; per-frame work is just visibility toggles + a few transforms. No lights, no textures
 // beyond small canvas labels, so it stays cheap on phones and Safari.
@@ -55,7 +56,14 @@ export function createCodWorld(scene, L, { low = false } = {}) {
   const wallMat=basic(0xffffff,{vertexColors:true,map:zombieConcreteScan() || TEX('wall')});
   const obstacleMat=basic(0xffffff,{vertexColors:true,map:TEX('wall')});
   surfaceGeometry('zombies-structural-walls',wallMat);
-  for (const [c0, c1, r0, r1, h, st] of L.obst) { if (st === 'rocket' || st === 'spinner') continue; const [b, t] = STY[st] || STY.pillar; boxV(WX(c0) - (st === 'pillar' ? 0.6 : 0.95), WX(c1) + (st === 'pillar' ? 0.6 : 0.95), 0, h, WZ(r0) - (st === 'pillar' ? 0.6 : 0.95), WZ(r1) + (st === 'pillar' ? 0.6 : 0.95), C2.setHex(b).clone(), new THREE.Color(t)); }
+  for (const solid of L.obst) {
+    const [, , , , h, st] = solid;
+    const { x0,x1,z0,z1 } = solidFootprint(L,solid);
+    const [b,t] = STY[st] || STY.pillar;
+    // The launch platform/spin well get a visible collision base underneath their landmark.
+    const base = st === 'rocket' ? .64 : st === 'spinner' ? .48 : h;
+    boxV(x0,x1,0,base,z0,z1,C2.setHex(b).clone(),new THREE.Color(t));
+  }
   surfaceGeometry('zombies-structural-obstacles',obstacleMat);
   // ===== upper level (the Gantry): taller outer walls with vents, steel catwalk slabs, ramps, guard rails, outside ledges for the vent crawlers =====
   let slabMat = null, upLabel = null; const upFlame = new Set();

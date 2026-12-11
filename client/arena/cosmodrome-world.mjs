@@ -1,3 +1,4 @@
+import { fitSolidDressing } from './zombies-solid-footprint.mjs';
 // Visual dressing for The Ashen Cosmodrome: ember launch complex, Kenney Space Kit (CC0) props,
 // a stacked BURN rocket, spin well, and Ash Pad trams. Collision stays on the server obst list.
 import * as THREE from 'three';
@@ -234,9 +235,9 @@ export function addCosmodromeWorld(root, L, { low, g, basic, label, scene }) {
     const name = kindMap[st];
     if (!name) continue;
     const x = (WX(c0) + WX(c1)) / 2, z = (WZ(r0) + WZ(r1)) / 2;
-    const foot = Math.max((c1 - c0 + 1) * CELL, (r1 - r0 + 1) * CELL);
+    const width = (c1-c0+1)*CELL, depth = (r1-r0+1)*CELL;
     const zi = L.zones.findIndex(z => c0 >= z.r[0] && c1 <= z.r[1] && r0 >= z.r[2] && r1 <= z.r[3] && !z.lv);
-    jobs.push({ name, x, z, y: 0, h, foot, zone: zi < 0 ? 0 : zi });
+    jobs.push({ name, x, z, h, width, depth, zone: zi < 0 ? 0 : zi });
   }
   const used = low ? jobs.filter((_, i) => i % 2 === 0) : jobs;
   const byName = new Map();
@@ -248,10 +249,16 @@ export function addCosmodromeWorld(root, L, { low, g, basic, label, scene }) {
     loadModel(name).then(m => {
       if (!m) return;
       for (const job of list) {
-        const s = Math.max(0.6, job.foot / Math.max(m.size.x, m.size.z, 0.01) * 0.9);
-        const inst = stamp(m, job.x, job.y, job.z, (job.x + job.z) * 0.13, s);
+        const yaw = (job.x + job.z) * .13;
+        const s = fitSolidDressing(m.size,job.width,job.depth,yaw);
+        // Center and rotate in a wrapper so off-origin assets don't drift into the next tile.
+        const mount = new THREE.Group();
+        mount.position.set(job.x,job.h+.025,job.z);
+        mount.rotation.y = yaw;
+        const inst = stamp(m,0,m.size.y*s/2,0,0,s);
         tint(inst, 0xc45a20, 0.16);
-        (zones[job.zone] || always).add(inst);
+        mount.add(inst);
+        (zones[job.zone] || always).add(mount);
       }
     }).catch(() => {});
   }

@@ -218,6 +218,14 @@ async function start(m, ranked = null, extra = '') {
     .on('map', e => { if (mode !== 'zombie' || !e.map) return; world?.dispose(); world = createCodWorld(scene, e.map, { low: LOW }); scene.fog.color.setHex(0x0a0504); scene.fog.near = 14; scene.fog.far = 95; world.applyEnv?.(); ZENV.start(e.map); toast('🗺️ New map: ' + world.title(), 4000); })
     .on('draft', e => { if (e.id === net?.me) { showDraft(e.o); sfx.perk(); } }).on('drafted', e => { if (e.id === net?.me) { showDraft(null); toast((e.ic || '✨') + ' ' + e.n + (e.lv > 1 ? ' ' + 'I'.repeat(e.lv) : ''), 1800); } }).on('jcharge', e => { toast('⚠️ Juggernaut charging!', 1200); sfx.rip?.(0.9); ZA.roar(net?.state()?.zombies?.find(z => z.id === e.id)); })
     .on('note', e => { qNote = { n: e.n, t: e.t, x: e.x }; sfx.radio(); showNote(qNote, !!e.again); }).on('qpick', e => { toast(e.id === net?.me ? `${e.ic} You picked up the ${e.n}. Take it to the Flare Console` : `${e.ic} ${esc(net.roster.get(e.id)?.name || 'A teammate')} has the ${e.n}`, 3200); sfx.buy(); if (e.k === 3) setTimeout(() => toast('⚠️ Something big is coming for the key card…', 2600), 1400); })
+    .on('moon_relay', e => {
+      // Broadcast the transmission as a brief, optional caption. No HUD lock.
+      const line = e.pad
+        ? (e.live ? '“We hear you, Ashen. Keep the gate shut. The other voice isn’t ours.”' : '“Lock the hatch from the inside. Next stop: Moon Relay.”')
+        : (e.live ? '“Ashen, answer. Something down there is using your call sign. Try the Launch Pad.”' : '“If the relay goes quiet, take the recording to the Launch Pad.”');
+      qNote={n:0,t:e.live?'Relay 04 · live carrier':'Relay 04 · archived recording',x:line};
+      sfx.radio(); showNote(qNote);
+    })
     .on('qdrop', () => toast('📻 The quest part was dropped. Pick it back up!', 2400)).on('qfit', e => { sfx.perk(); toast(`🔩 ${e.n} fitted${e.k < 3 ? ' · listen for the radio after this round' : ''}`, 3000); })
     .on('qreward', e => { if (e.id !== net?.me) return; const pk = net.map?.perks.find(k => k.k === e.gift); toast(`🔥 THE FLARE STACK IS LIT<br><small>+${e.pts} pts · ${e.gift === 'forge' ? '⚒️ your ' + (world?.wname(e.w) || 'weapon') + ' was reforged free' : pk ? '🥤 free perk: ' + pk.name : '+1500 bonus pts'}</small>`, 5000); })
     .on('qdone', () => { qNote = null; sfx.roundStart(); }).on('warden', () => { toast('☠️ The Cinder Warden woke up', 2600); ZA.roar(null); })

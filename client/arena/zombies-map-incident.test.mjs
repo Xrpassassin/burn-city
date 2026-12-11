@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {incidentPlaqueCopy,planIncidentSites} from './zombies-map-incident.mjs';
+import {incidentPlaqueCopy,planIncidentSites,planIncidentGraffiti} from './zombies-map-incident.mjs';
 const require=createRequire(import.meta.url);
 const {Room}=require('../../server/game');
 const Cod=require('../../server/cod');
@@ -19,6 +19,13 @@ for(const name of ['refinery','cosmodrome','procedural'])for(let i=0;i<(name==='
   for(const s of sites){
    assert.equal(layout.grid[s.r][s.c],s.zone,'sign is mounted within its assigned room');
    assert.equal(layout.grid[s.r+s.dr][s.c+s.dc],-1,'sign attaches to a real wall');
+  }
+  const paint=planIncidentGraffiti(layout,sites);
+  if(paint) {
+   assert.ok(sites.includes(paint.site),'no extra wall mounting point');
+   assert.notEqual(paint.site.zone,0,'always keep spawn directions');
+   assert.ok(!['MAINS CONTROL','INFERNO FORGE','TELEMETRY'].includes(incidentPlaqueCopy(layout,paint.site)[0]),'leave important room markers intact');
+   assert.deepEqual(paint,planIncidentGraffiti(layout,sites),'stable graffiti placement and copy');
   }
   const fallback=layout.power||layout.forge;
   const zone=layout.grid[Math.floor(fallback.z/layout.cell+layout.gh/2)][Math.floor(fallback.x/layout.cell+layout.gw/2)];

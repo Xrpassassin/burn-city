@@ -39,12 +39,44 @@ export function incidentPlaqueCopy(layout, site) {
  return messages[site.theme] || messages.industrial;
 }
 
+// Original writing. Keep the clue and directions readable; only the least
+// gameplay-critical placard site becomes paint on the existing wall.
+export function planIncidentGraffiti(layout, sites) {
+ const safe = sites.filter(s=>s.zone!==0 && incidentPlaqueCopy(layout,s)[0]!=='MAINS CONTROL' &&
+  incidentPlaqueCopy(layout,s)[0]!=='INFERNO FORGE' && incidentPlaqueCopy(layout,s)[0]!=='TELEMETRY');
+ const site = safe.find(s=>s.theme==='industrial'||s.theme==='loading'||s.theme==='corridor') || safe[0];
+ if(!site) return null;
+ if(layout.kind==='classic') return {site,lines:['BURN CITY.','STILL OPEN, TECHNICALLY.']};
+ if(layout.kind==='cosmodrome') return {site,lines:['LAST ONE OUT','TURN OFF THE MOON.']};
+ return {site,lines:site.hash%2 ? ['I WAS TOLD','THERE WOULD BE COFFEE.'] : ['CITY OF BURN','PLEASE DO NOT FEED THE LINE.']};
+}
+
+function stencil(ctx,x,y,lines,seed) {
+ ctx.save();
+ ctx.translate(x+22,y+27);
+ ctx.rotate((seed%2 ? -1 : 1)*.028);
+ ctx.fillStyle='#d6caba';
+ ctx.font='900 27px sans-serif';
+ ctx.fillText(lines[0],0,29,211);
+ ctx.font='900 17px sans-serif';
+ ctx.fillText(lines[1],4,55,205);
+ // Chip away at the lettering instead of painting a matching rectangle on the wall.
+ ctx.globalCompositeOperation='destination-out';
+ for(let j=0;j<135;j++) {
+  const px=(seed+j*103)%208, py=(seed+j*71)%53;
+  ctx.fillRect(px,9+py,1+j%4,1+(j%3===0));
+ }
+ ctx.restore();
+}
+
 function plaqueAtlas(sites, layout, cosmo) {
  const cv = document.createElement('canvas');
  cv.width = 512; cv.height = 1024;
  const ctx = cv.getContext('2d');
+ const graffiti = planIncidentGraffiti(layout,sites);
  sites.forEach((s, i) => {
   const x=(i%2)*256, y=Math.floor(i/2)*128;
+  if(s===graffiti?.site) { stencil(ctx,x,y,graffiti.lines,s.hash); return; }
   const [title,note] = incidentPlaqueCopy(layout,s);
   ctx.fillStyle='#252931'; ctx.fillRect(x,y,256,128);
   ctx.fillStyle='#676359'; ctx.fillRect(x+4,y+4,248,120);
@@ -95,7 +127,7 @@ export function addZombiesIncidentAtmosphere(root, layout, {low=false,g=x=>x,bas
   }
  }
  const pg=g(new THREE.BufferGeometry()); pg.setAttribute('position',new THREE.Float32BufferAttribute(p,3)); pg.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
- const sign=new THREE.Mesh(pg,basic(0xffffff,{map})); sign.name='zombies-incident-placards'; root.add(sign);
+ const sign=new THREE.Mesh(pg,basic(0xffffff,{map,alphaTest:.42})); sign.name='zombies-incident-placards'; root.add(sign);
  const fg=g(new THREE.BufferGeometry()); fg.setAttribute('position',new THREE.Float32BufferAttribute(floor,3)); fg.setAttribute('color',new THREE.Float32BufferAttribute(tint,4));
  const fm=basic(0xffffff,{vertexColors:true,transparent:true,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-2});
  const wash=new THREE.Mesh(fg,fm); wash.name='zombies-incident-practical-pools'; root.add(wash);

@@ -187,7 +187,7 @@ function init() {
   addEventListener('keydown', e => {
     // Space intentionally pauses city simulation, so __cityPaused is not an input blocker here.
     if (!fs || window.__burnTowerOpen || window.__estatesIslandLive?.active || e.defaultPrevented || document.querySelector('dialog[open]') ||
-        document.body.classList.contains('gm-open') || !roam?.actionKey(e)) return;
+        document.body.classList.contains('gm-open') || document.body.classList.contains('bc-cap-in') || !roam?.actionKey(e)) return;
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   const pilot = installPilot(hud);

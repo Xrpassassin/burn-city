@@ -77,7 +77,7 @@ export function installPilot(hud) {
     if (event.target.matches('[data-pilot]') && [' ', 'Enter'].includes(event.key)) held.press('k:' + event.target.dataset.pilot, event.target.dataset.pilot);
   });
   addEventListener('keydown', event => {
-    if (panel.hidden || event.defaultPrevented || document.body.classList.contains('gm-open') ||
+    if (panel.hidden || event.defaultPrevented || document.body.classList.contains('gm-open') || document.body.classList.contains('bc-cap-in') ||
         !FLIGHT_ACTIONS.some(a=>matchesSpaceKey(a,event.code)) || event.altKey || event.ctrlKey || event.metaKey ||
         event.target.closest?.('input:not([type=range]), textarea, select, [contenteditable]') ||   // a focused throttle slider must not eat WASD
         event.code==='Space'&&event.target.closest?.('button,a')) return;

@@ -46,9 +46,9 @@ export function planIncidentGraffiti(layout, sites) {
   incidentPlaqueCopy(layout,s)[0]!=='INFERNO FORGE' && incidentPlaqueCopy(layout,s)[0]!=='TELEMETRY');
  const site = safe.find(s=>s.theme==='industrial'||s.theme==='loading'||s.theme==='corridor') || safe[0];
  if(!site) return null;
- if(layout.kind==='classic') return {site,lines:['BURN CITY.','STILL OPEN, TECHNICALLY.']};
- if(layout.kind==='cosmodrome') return {site,lines:['LAST ONE OUT','TURN OFF THE MOON.']};
- return {site,lines:site.hash%2 ? ['I WAS TOLD','THERE WOULD BE COFFEE.'] : ['CITY OF BURN','PLEASE DO NOT FEED THE LINE.']};
+ if(layout.kind==='classic') return {site,lines:['THEY HEARD','THE GENERATOR.']};
+ if(layout.kind==='cosmodrome') return {site,lines:['IF THE MOON RELAY ANSWERS,','WE HAVE A WAY OUT.']};
+ return {site,lines:site.hash%2 ? ['IF THEY KNOCK,','DO NOT ANSWER.'] : ['BOARDS BUY TIME.','THEY DO NOT BUY SILENCE.']};
 }
 
 function stencil(ctx,x,y,lines,seed) {

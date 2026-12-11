@@ -6,6 +6,7 @@ on:
       - 'client/arena/zombies-room-dressing*.mjs'
       - 'client/arena/zombies-ruined-architecture*.mjs'
       - 'client/arena/zombies-map-ambience*.mjs'
+      - 'client/arena/zombies-map-incident.mjs'
       - 'client/arena/zombies-bio-containment*.mjs'
       - 'client/arena/zombies-original-body-horror.mjs'
       - 'client/arena/zombie-model-pilot.mjs'
@@ -41,6 +42,7 @@ jobs:
           node --check client/arena/zombies-ruined-architecture.mjs
           node --check client/arena/zombies-ruined-architecture.test.mjs
           node --check client/arena/zombies-map-ambience.mjs
+          node --check client/arena/zombies-map-incident.mjs
           node --check client/arena/zombies-map-ambience.test.mjs
           node --check client/arena/zombies-bio-containment-plan.mjs
           node --check client/arena/zombies-bio-containment.mjs

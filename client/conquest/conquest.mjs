@@ -12,6 +12,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as K from './conquest-core.mjs';
 import * as G from './gunplay-core.mjs';
+import { dressTerrain, shadeRocks, surfaceLighting } from './surface-art.mjs';
 import * as L from './loadout-core.mjs';
 import { createCommander } from './commander.mjs';
 import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
@@ -72,27 +73,26 @@ const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
 const FOV_WIDE = 68, FOV_ZOOM = 43;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
-S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6));
-const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun);
+S.add(...surfaceLighting(field.style));
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
 const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
-// terrain (1 draw): vertex-coloured height field
+// Same height field and single mesh, with mipmapped terrain grain and blended work pads.
+const gy = (x, z) => K.heightAt(map, x, z);
 {
   const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, 72, 72); g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), accent = new THREE.Color(style.groundAccent), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
-  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, K.heightAt(map, x, z)); const band = .18 + .16 * Math.sin(x*.087 + Math.cos(z*.055)*2); c.copy(base).lerp(accent, band).multiplyScalar(.88 + r() * .22 + pos.getY(i) * .03); c.toArray(col, i * 3); }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true })); m.name = 'cq_ground'; S.add(m);
+  const m = new THREE.Mesh(g, dressTerrain(g,field.style,surf.ground,style.groundAccent,st.posts,gy));
+  m.name = 'cq_ground'; S.add(m);
+  if (TEST) canvas.dataset.conquestSurface = field.style;
 }
-const gy = (x, z) => K.heightAt(map, x, z);
 // rocks (1 draw)
 {
-  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: style.rock, roughness: .95, flatShading: true }), map.rocks.length);
+  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), map.rocks.length);
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   map.rocks.forEach((o, i) => { e.set(i, i * 2.1, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, gy(o.x, o.z) + o.h * .35, o.z), q, new THREE.Vector3(o.r * 1.05, o.h, o.r)); im.setMatrixAt(i, M); });
+  shadeRocks(im, style.rock, map.rocks);
   im.name = 'cq_rocks'; S.add(im);
 }
 // command posts: ground rings (1 draw) + pole/flag (1 draw), coloured by owner
@@ -105,7 +105,7 @@ st.posts.forEach((p, i) => { const M = new THREE.Matrix4().makeTranslation(p.x, 
 const tmpC = new THREE.Color();
 function paintPosts() { st.posts.forEach((p, i) => { tmpC.set(SIDE_CSS[p.own]); ringIM.setColorAt(i, tmpC); flagIM.setColorAt(i, tmpC); }); ringIM.instanceColor.needsUpdate = flagIM.instanceColor.needsUpdate = true; }
 ringIM.setColorAt(0, tmpC); flagIM.setColorAt(0, tmpC); paintPosts();
-void mountConquestLandmarks(S, st.posts, gy, field.style).then(stats => {
+void mountConquestLandmarks(S, st.posts, gy, field.style, sector).then(stats => {
   if (TEST) canvas.dataset.conquestLandmarks = JSON.stringify(stats);
 });
 

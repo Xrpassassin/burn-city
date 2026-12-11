@@ -12,6 +12,7 @@ on:
       - 'scripts/conquest-presentation-browser.mjs'
       - 'scripts/conquest-distance-browser.mjs'
       - 'scripts/conquest-zoom-browser.mjs'
+      - 'scripts/conquest-cloak-browser.mjs'
       - 'scripts/conquest-gear-browser.mjs'
       - 'scripts/conquest-landmarks-browser.mjs'
       - 'scripts/conquest-halo-browser.mjs'
@@ -42,6 +43,8 @@ jobs:
           node scripts/conquest-presentation-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-distance-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-zoom-browser.mjs http://127.0.0.1:8080
+          node --test client/conquest/cloak-device.test.mjs
+          node scripts/conquest-cloak-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-gear-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-landmarks-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-halo-browser.mjs http://127.0.0.1:8080

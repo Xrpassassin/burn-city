@@ -20,14 +20,28 @@ export function conquestInfantrySkin(faction, id) {
   return Number.isSafeInteger(id) && id % 3 !== 0 ? ALT[faction] || PRIMARY : PRIMARY;
 }
 
-function farMaterial(meta, tex, vatP, vatN) {
+function soldierFog(sh) {
+  // Keep the silhouette distinct farther across the map. Materials still depth-test
+  // against terrain and scenery; nothing is outlined or drawn through cover.
+  sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>',
+    THREE.ShaderChunk.fog_fragment.replace('smoothstep( fogNear, fogFar,', 'smoothstep( fogNear + 20.0, fogFar + 95.0,'));
+}
+function farBaseMaterial(meta, tex) {
   const m = new THREE.MeshStandardMaterial({ map: tex, roughness: .85, metalness: 0, emissive: 0x101418,
     alphaTest: meta.alphaCutoff ?? 0, side: meta.alphaCutoff ? THREE.DoubleSide : THREE.FrontSide });
+  m.onBeforeCompile = soldierFog;
+  m.customProgramCacheKey = () => 'soldier-still';
+  return m;
+}
+
+function farMaterial(meta, tex, vatP, vatN) {
+  const m = farBaseMaterial(meta, tex);
   // One shared program for every far model: the per-model sizes ride in a uniform instead of being baked into the
   // shader text, so the crowd costs one shader compile instead of one per model (each compile stalls the frame
   // when a new model's first instances appear).
   const vatInfo = new THREE.Vector4(meta.verts, meta.frames, meta.walkFrames, meta.idleFrame);
   m.onBeforeCompile = sh => {
+    soldierFog(sh);
     Object.assign(sh.uniforms, { vatP: { value: vatP }, vatN: { value: vatN }, vatInfo: { value: vatInfo } });
     sh.vertexShader = `attribute float vid;\nattribute vec2 aAnim;\nuniform sampler2D vatP;\nuniform sampler2D vatN;\nuniform vec4 vatInfo;\n` + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `float vatF = fract(aAnim.x) * vatInfo.z;
@@ -67,5 +81,11 @@ export async function loadConquestInfantry(cap, id = PRIMARY) {
   const mesh = new THREE.InstancedMesh(g, farMaterial(meta, tex, vatP, vatN), cap);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; mesh.name = 'cq_infantry_' + id;
   mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-  return { meta, mesh, anim, stride: meta.strideMetersPerCycle };
+  function useStillModel() {
+    mesh.material.dispose();
+    vatP.dispose();
+    vatN.dispose();
+    mesh.material = farBaseMaterial(meta, tex);
+  }
+  return { meta, mesh, anim, stride: meta.strideMetersPerCycle, useStillModel };
 }

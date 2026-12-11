@@ -134,11 +134,20 @@ bodyIM.setColorAt(0, tmpC);
 const infantry = new Map();
 if (!peacefulVisit) for (const id of conquestInfantryRoster(me, foe, { low: lowTier })) {
   void loadConquestInfantry(MAXU, id).then(async asset => {
-    infantry.set(id, { ...asset, count: 0 }); S.add(asset.mesh);
-    // the crowd's vertex-animation shader reads half-float textures in the vertex stage; if a device can't link it, drop
-    // the crowd mesh (near models + the primitive stand-in carry on) instead of drawing invisible soldiers
-    asset.mesh.count = 1; try { await R.compileAsync(asset.mesh, C, S); } catch {} asset.mesh.count = 0;
-    if ((R.info.programs || []).some(p => p.diagnostics && p.diagnostics.runnable === false)) { infantry.delete(id); S.remove(asset.mesh); vatBroken = true; console.warn('conquest: crowd shader failed, using near models + stand-ins'); }
+    // Compile before replacing the visible stand-ins. If VAT is unavailable, keep the
+    // same full textured body and ordinary lighting using its baked idle geometry.
+    S.add(asset.mesh);
+    asset.mesh.count = 1;
+    if (TEST && Q.get('stilltroops') === '1') asset.useStillModel();
+    else {
+      let failed = false;
+      try { await R.compileAsync(asset.mesh, C, S); } catch { failed = true; }
+      if (failed || (R.info.programs || []).some(p => p.diagnostics?.runnable === false)) {
+        asset.useStillModel(); vatBroken = true;
+      }
+    }
+    asset.mesh.count = 0;
+    infantry.set(id, { ...asset, count: 0 });
   }).catch(() => { /* use officer or primitive fallback if an asset is unavailable */ });
 }
 // LOD0: full rigged soldiers for the nearest few (troops-near.mjs)
@@ -149,6 +158,13 @@ if (!peacefulVisit && Q.get('neartroops') !== '0') void loadNearTroops(S, { ids:
 }).catch(e => console.warn('near troops', e.message));
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
 const gunIM = new Map(), GUN_FOR = u => u.pick ? K.GUNS[u.pick.side === 'p' ? me : foe][u.pick.cls] : u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];   // u.pick = a weapon taken off a fallen enemy
+const gunSockets = new Map();
+void fetch(new URL('../assets/guns/guns.json', import.meta.url)).then(r => r.ok ? r.json() : {}).then(rows => {
+  for (const [id, entry] of Object.entries(rows)) {
+    const m = entry?.muzzle;
+    if (Array.isArray(m) && m.length === 3 && m.every(Number.isFinite)) gunSockets.set(id, m);
+  }
+}).catch(() => {});
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
 if (gearLab) for (const c of K.CLASS_IDS) needGuns.add(K.sidearmFor(c).model);
 let gunsReady = false;
@@ -168,14 +184,17 @@ const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
 const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: field.name, from: Q.get('from') || '', FXW, lowTier });
 let showVictor = false;   // keep your soldier drawn for the victory scene
 let shotSeen = 0, kickP = 0, kickY = 0;
-const MZ = new THREE.Matrix4(), MZ_Q = new THREE.Quaternion(), MZ_E = new THREE.Euler(), MZ_BARREL = new THREE.Matrix4().makeTranslation(0, .03, -.62), MZ_1 = new THREE.Vector3(1, 1, 1);
-function muzzleOf(u, out) {   // the end of the gun as drawUnits draws it (GRIP + barrel), in world space
-  MZ_E.set(0, -u.yaw, 0); MZ_Q.setFromEuler(MZ_E); MZ.compose(out.set(u.x, gy(u.x, u.z), u.z), MZ_Q, MZ_1).multiply(GRIP).multiply(MZ_BARREL);
-  return out.setFromMatrixPosition(MZ);
+const MZ = new THREE.Matrix4();
+function muzzleOf(u, t, out) {
+  const socket = gunSockets.get(GUN_FOR(u));
+  const m = weaponMatrix(u, u.yaw, t, MZ);
+  return socket ? out.fromArray(socket).applyMatrix4(m) : out.set(0, .07, -.40).applyMatrix4(m);
 }
 const fxType = (u, kind) => kind === 'rocket' ? 'rocket' : fxOf(GUN_FOR(u));
 function fireFx(u, type, to, hit) {
-  FXW.fire(type, u.side, muzzleOf(u, BV), to, hit, u === P ? gunNow().flashK || 1 : 1); fireT.set(u.id, performance.now() / 1000);
+  const time = performance.now() / 1000;
+  fireT.set(u.id, { time, type });
+  FXW.fire(type, u.side, muzzleOf(u, time, BV), to, hit, u === P ? gunNow().flashK || 1 : 1);
   if (u === P) { const f = FXW.profile(type); kickP += f.cam; kickY += (Math.random() - .5) * f.cam * (f.shake ? 1.6 : .6); }
 }
 // every shot the core resolved (AI and the player) since the last frame -> bolt + muzzle flash + recoil
@@ -518,19 +537,30 @@ const RECOIL = new THREE.Matrix4(), RQ = new THREE.Quaternion(), RE = new THREE.
 // fire animation: the gun kicks back and its muzzle lifts on each shot, recovering over the weapon's own time (heavy repeater
 // = small fast chatter, sniper/shotgun/rocket = big slow kick, pistol = flick up); soldiers out of a fight carry it at low ready
 function gunPose(u, t) {
-  const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
-  const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? (Math.random() - .5) * f.shake * env : 0;
+  const shot = fireT.get(u.id), f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : 9, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
+  const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? Math.sin(age * 145 + u.id * 3) * f.shake * env * .5 : 0;
   const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;   // melee: a short butt-stroke jab
   RE.set(f.lift * env - ready * .55 - sw * .5, jit, 0); RQ.setFromEuler(RE);
   return RECOIL.compose(RV.set(0, -ready * .12 + sw * .08, f.kick * env + ready * .05 - sw * .45), RQ, One);
 }
 // world grip + fore-grip of a unit's gun as drawUnits places it (near-pool soldiers put their hands there)
-const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3(), FORE = new THREE.Vector3();
-function gripOf(u, grip, fore) {
-  GE.set(0, -u.yaw, 0); GQ.setFromEuler(GE); GM.compose(GV.set(u.x, gy(u.x, u.z), u.z), GQ, One).multiply(GRIP).multiply(gunPose(u, performance.now() / 1000));
-  grip.setFromMatrixPosition(GM); fore.set(0, .02, -.34).applyMatrix4(GM); return true;
+const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3();
+function weaponMatrix(u, yaw, t, out) {
+  GE.set(0, -yaw, 0); GQ.setFromEuler(GE);
+  return out.compose(GV.set(u.x, gy(u.x, u.z), u.z), GQ, One).multiply(GRIP).multiply(gunPose(u, t));
 }
-const leanOf = (u, t) => { const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
+function gripOf(u, grip, fore, t) {
+  const id = GUN_FOR(u), socket = gunSockets.get(id);
+  if (!gunIM.has(id)) return false;
+  weaponMatrix(u, u.yaw, t, GM);
+  grip.setFromMatrixPosition(GM);
+  // Compact sidearms use a support hand under the firing hand; long models use
+  // a forward support point within the model's visible receiver.
+  if (id === 'plasma-pistol') fore.set(-.03, -.035, -.025);
+  else fore.set(0, .01, (socket?.[2] || -.42) * .64);
+  fore.applyMatrix4(GM); return true;
+}
+const leanOf = (u, t) => { const shot = fireT.get(u.id), f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : 9; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
 // deploy-screen preview: the selected class soldier (your equipped avatar + that class's gun) on a slow turntable at the
 // chosen spawn post, framed by cameraStep inside the empty #cqPreview cell of the deploy layout (Battlefront II class view)
 const PV_GUN_S = new THREE.Vector3(1.7, 1.7, 1.7), PV = { id: -7, side: 'p', cls: 'trooper', x: 0, z: 0, yaw: 0, moving: false, alive: true, ai: false, gear: null, target: null };
@@ -545,7 +575,7 @@ function drawUnits(t) {
   const equipped = playerLook.userData.defaultAvatar?.ready;
   playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && eyeCam);
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
-  const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
+  const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, (u, grip, fore) => gripOf(u, grip, fore, t)) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
@@ -573,7 +603,7 @@ function drawUnits(t) {
     const gid = GUN_FOR(u), im = gunIM.get(gid);
     if (im) { const k = gunN.get(gid) || 0; if (k < MAXU) {
       if (u === pv) { Eu.set(.08, Math.PI / 2 + Math.sin(t * .6) * .35, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x + .95, y + 1.15 + Math.sin(t * 1.3) * .03, u.z - .25), Qt, PV_GUN_S); }   /* the class weapon on show beside the soldier */
-      else { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP).multiply(gunPose(u, t)); }
+      else weaponMatrix(u, u.yaw, t, M4);
       im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
   }
   // weapons dropped by fallen enemies (Halo pickups): the gun lying on its side where they fell
@@ -783,4 +813,4 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

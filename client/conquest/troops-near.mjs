@@ -72,9 +72,10 @@ export async function loadNearTroops(scene, { ids, lowTier = false, tint = {} } 
         s.w += ((u.moving ? 1 : 0) - s.w) * (1 - Math.exp(-dt * 6));   // cross-fade Idle <-> Walk
         s.walk.setEffectiveWeight(s.w); s.idle.setEffectiveWeight(1 - s.w); s.walk.timeScale = .9 + s.w * .25;
         s.mixer.update(dt);
-        if (gripOf && s.armR && s.armL && gripOf(u, G1, G2)) {   // hands onto the gun (grip + fore-grip, world space)
+        if (gripOf && (s.armR || s.armL) && gripOf(u, G1, G2)) {
           s.root.updateMatrixWorld(true); const rx = Math.cos(u.yaw), rz = Math.sin(u.yaw);
-          armIK(s.armR, G1, P1.set(rx * .6, -1, rz * .6)); armIK(s.armL, G2, P1.set(-rx * .6, -1, -rz * .6));
+          if (s.armR) armIK(s.armR, G1, P1.set(rx * .6, -1, rz * .6));
+          if (s.armL) armIK(s.armL, G2, P1.set(-rx * .6, -1, -rz * .6));
         }
       }
       for (const s of slots) if (s.unit && !want.has(s.unit.id)) { byUnit.delete(s.unit.id); s.unit = null; s.root.visible = false; }   // over the pool cap: back to the crowd

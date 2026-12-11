@@ -8,14 +8,14 @@ const id = 'burn-drift:' + at;
 try {
   for (const [width,height,touch] of [[1000,720,false],[390,844,true]]) {
     const ctx = await browser.newContext({ viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block',reducedMotion:touch?'reduce':'no-preference' });
-    let polls=0,post=0;const faults=[];
+    let polls=0,post=0, orbitFixture=false;const faults=[];
     await ctx.route('**/*', r => {
       const url = new URL(r.request().url());
       if (url.origin !== base) return r.abort();
       if (url.pathname === '/api/space/gof/cinder') {
         polls++;
         if (r.request().method() !== 'GET') post++;
-        return r.fulfill({ json:{ ok:true,serverTime:at+1700,scene:{ id,at,until:at+46000,lanes:[{name:"BURN",rate:966364,ledger:108923136},{name:"IMM",rate:1000000,ledger:108923136}] } } });
+        return r.fulfill({ json:{ ok:true,serverTime:at+(orbitFixture?0:1700),scene:{ id,at,until:at+46000,lanes:[{name:"BURN",rate:966364,ledger:108923136},{name:"IMM",rate:1000000,ledger:108923136}] } } });
       }
       if (url.pathname.startsWith('/api/')) return r.fulfill({ status:404,json:{} });
       return r.continue();
@@ -67,7 +67,11 @@ try {
         assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
         await wait(()=>window.__citySpace.roam.toSpace());
         await wait(()=>window.__citySpace.roam.state().stage==='space');
+        await p.keyboard.down('x');
         assert.ok(await p.evaluate(()=>window.__citySpace.roam.at(-125,-1040,310,0,-.3)));
+        await wait(()=>window.__citySpace.roam.state().local?.speed < 5);
+        assert.ok(await p.evaluate(()=>Math.abs(window.__citySpace.roam.state().local.z - 310) < 300),'holding position near BURN City');
+        orbitFixture=true;
         const sweep = p.getByRole('button',{name:'Sweep orbital debris'});
         try { await sweep.waitFor({state:'visible',timeout:34000}); } catch (e) {
           console.error(await p.evaluate(()=>({ship:window.__citySpace.roam.state(),cue:window.__citySpace.cinder()})));
@@ -76,13 +80,14 @@ try {
         const box=await sweep.boundingBox();
         assert.ok(box.height>=44 && box.x>=0 && box.x+box.width<=width,'touch target fits');
         const before=polls;
-        await sweep.tap();
+        await p.touchscreen.tap(box.x + box.width/2, box.y + box.height/2);
         await sweep.waitFor({state:'hidden',timeout:3000});
         assert.equal(polls,before,'interaction did not request new sky data');
         const orbital = await (await wait(() => {
           const a=window.__citySpace.cinder();
           return a?.last?.view==='orbit' && a.last.guided && a.visible && a.last;
         })).jsonValue();
+        await p.keyboard.up('x');
         assert.equal(orbital.id,street.id);
         assert.equal(orbital.kind,'debris');
         if (orbital.index===0) for (const key of ['district','rate','cleared']) assert.equal(orbital[key],street[key],key);

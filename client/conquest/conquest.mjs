@@ -216,7 +216,7 @@ const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, t
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
 S.add(playerLook);
-const shieldLook = HALO_ON && !peacefulVisit ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null;
+const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null;
 if (TEST) window.__conquestShieldSkin = () => shieldLook?.stats() || null;
 function drawShieldLooks(now) {
   if (!shieldLook) return;

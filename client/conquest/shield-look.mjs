@@ -1,4 +1,5 @@
-// Cosmetic ground shield: for a short moment, render the existing animated surface again.
+// Cosmetic ground shield (Halo-style shimmer on a shield hit): for a short moment, render the existing animated surface again.
+// Kill switch ?shieldlook=0 (conquest.mjs). Test hook window.__conquestShieldSkin() with ?conquesttest=1.
 // No expanded geometry, visibility, damage, or networking changes. Geometry/skeleton are
 // borrowed; only the shared glow shader is owned here.
 export function createShieldLook(THREE, { reducedMotion = false } = {}) {

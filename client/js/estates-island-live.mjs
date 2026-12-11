@@ -533,6 +533,7 @@ export async function installEstatesIslandLive({
       if(!response.ok)return;const result=await response.json();
       if(disposed||!Array.isArray(result.properties))return;
       verifiedAppearances=result.properties;
+      renderer.setYardLevels(verifiedAppearances);
       applyAppearance();
     }catch{}finally{appearanceFetching=false;}
   }

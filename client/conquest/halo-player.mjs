@@ -28,7 +28,7 @@ export function mountHalo(o) {
   nadeIM.count = 0; nadeIM.frustumCulled = false; nadeIM.name = 'cq_nades'; S.add(nadeIM);
   const M = new THREE.Matrix4(), Qt = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), One = new THREE.Vector3(1, 1, 1), W = new THREE.Vector3();
 
-  const hitEl = $('cqHit'); let frameSh = P.sh || 0, shHitT = 0;
+  let frameSh = P.sh || 0, shHitT = 0;
   let wasSh = P.sh || 0, brokeT = 0, lastNadeT = -9, pickT = 0, near = null;
   const alive = () => o.alive() && P.alive && !st.over;
   function doMelee() {
@@ -77,8 +77,8 @@ export function mountHalo(o) {
     if (st.drops?.length) st.drops = st.drops.filter(d => d.until > st.t);
   }
   function draw(dt) {
-    // shield hits flash the screen edge blue (health hits keep the page's red flash)
-    const sh = P.sh || 0; if (sh < frameSh - .5 && alive()) { hitEl.classList.add('sh'); clearTimeout(shHitT); shHitT = setTimeout(() => hitEl.classList.remove('sh'), 140); } frameSh = sh;
+    // Compact shield hit indicator remains visible when the body is hidden in first person.
+    const sh = P.sh || 0; if (sh < frameSh - .5 && alive()) { vit.classList.add('shHit'); clearTimeout(shHitT); shHitT = setTimeout(() => vit.classList.remove('shHit'), 220); } frameSh = sh;
     // blasts: take the grenade booms before the page's line-burst fallback sees them
     for (const b of st.booms || []) if (b.nade && !b.drawn) { b.drawn = true; FXW.explode(V.set(b.x, gy(b.x, b.z) + .4, b.z), H.NADE_R); if (Math.hypot(b.x - P.x, b.z - P.z) < H.NADE_R * 1.6 && alive()) o.kick(.035); }
     const L = st.nades || []; let n = 0, warnAt = null;

@@ -122,7 +122,7 @@ function findRoom(mode, ranked, daily, mapId = null, arrivalSpawn = false, fligh
   if (daily && mode === 'zombie') { const d = Retain.daily(); let r = rooms.zombie.find(x => x.daily?.day === d.day && !x.full); if (!r) { r = new Room(roomSeq++, 'zombie'); r.daily = d; r.mod = d.mod; r.rng = Retain.rng(d.seed); r.onLife = x => Retain.recordDaily({ ...x, day: d.day }); rooms.zombie.push(r); } return r; }
   if (ranked) { let r = rooms.zombie.find(x => x.ranked?.id === ranked); if (r && r.full) return null; if (!r) { r = new Room(roomSeq++, 'zombie');
     r.ranked = { state: 'lobby', countdown: null, max: Ranked.R.MAX, min: Ranked.R.MIN, cap: 20 * 60, results: new Map(), id: ranked, opened: r.t }; rooms.zombie.push(r); } return r; }
-  const wantedMap = mode === 'zombie' && mapId === 'refinery' ? 'refinery' : null;
+  const wantedMap = mode === 'zombie' && (mapId === 'refinery' || (!arrivalSpawn && mapId === 'cosmodrome')) ? mapId : null;
   const flightId = mode === 'zombie' && arrivalSpawn && typeof flight === 'string' && /^flight-\d{1,9}-[0-9a-f]{8}$/.test(flight) ? flight : null;
   let r = rooms[mode].find(r => !r.ranked && !r.tl && !r.daily && !r.full && (r.mapId || null) === wantedMap && !!r.arrivalSpawn === !!arrivalSpawn && (r.flightId || null) === flightId);
   if (!r) { r = new Room(roomSeq++, mode, wantedMap); r.arrivalSpawn = !!arrivalSpawn; if (flightId) r.flightId = flightId; rooms[mode].push(r); r.onLife = LB.record; }
@@ -745,7 +745,7 @@ wss.on('connection', (ws, req) => {
   else if (rt) { room = gm === 'tron' ? tronRoom({ id: lob.id, ranked: true, cfg: lob.cfg, creatorAcct: lob.creator }) : findRoom('zombie', lob.id); if (!room) return ws.close(4005, 'match_already_started'); }
   else if (gm === 'tron' && url.searchParams.get('create')) room = tronRoom({ cfg: { teams: +url.searchParams.get('teams') || 0, ff: url.searchParams.get('ff') !== '0', bo3: url.searchParams.get('bo3') === '1' } });
   else if (gm === 'tron' && url.searchParams.get('room')) { room = rooms.tron.find(r => r.tl && !r.tl.ranked && r.tl.id === url.searchParams.get('room')); if (!room || room.full) return ws.close(4005, 'match_already_started_or_full'); }
-  else room = findRoom(gm, null, url.searchParams.get('daily') === '1', url.searchParams.get('map') === 'refinery' ? 'refinery' : null, gm === 'zombie' && url.searchParams.get('arrival') === 'helicopter', url.searchParams.get('flight'));
+  else room = findRoom(gm, null, url.searchParams.get('daily') === '1', url.searchParams.get('map'), gm === 'zombie' && url.searchParams.get('arrival') === 'helicopter', url.searchParams.get('flight'));
   let p, id;
   if (rsOk) { p = rs.p; id = p.id; const old = p.ws; p.ws = ws; p.away = 0; p.resumeUntil = 0; p.ip = ip; p.msgs = 0; p.win = Date.now(); clearTimeout(p.awayT); p.awayT = null; if (old && old !== ws) { try { old.terminate(); } catch {} } }   // resumed: same player, same points/guns/perks
   else {

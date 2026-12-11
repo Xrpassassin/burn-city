@@ -26,9 +26,10 @@ const finite = n => typeof n === 'number' && Number.isFinite(n);
 function point(x,y,z) { return Object.freeze({x,y,z}); }
 function descriptor(id,kind,position,dimensions,material,extra={}) { return Object.freeze({id,kind,position,dimensions,material,...extra}); }
 
-export function buildEstatesIslandScene({catalog,seed=20261024}={}) {
+export function buildEstatesIslandScene({catalog,seed=20261024,expansion=null}={}) {
   if (!catalog || !Array.isArray(catalog.properties) || !Array.isArray(catalog.tiers)) throw new TypeError('Estate catalog with properties and tiers is required');
   if (catalog.properties.length > SLOT_LAYOUT.length) throw new RangeError('Estate catalog exceeds available island lot anchors; expand the island before adding more properties');
+  if(expansion&&(!Array.isArray(expansion.lots)||!Array.isArray(expansion.districts)||typeof expansion.nearbyBlocks!=='function'))throw new TypeError('Invalid Estates expansion plan');
   if (!Number.isSafeInteger(seed)) throw new TypeError('seed must be a safe integer');
   const tierById = new Map(catalog.tiers.map(t=>[t.id,t]));
   const propertyIds=catalog.properties.map(p=>p.id);
@@ -132,12 +133,17 @@ export function buildEstatesIslandScene({catalog,seed=20261024}={}) {
       if(((x+dx)/139)**2+((z+dz)/149)**2>1)
         throw new Error('Estate lot reaches the shoreline water: '+lot.id);
   }
+  if(expansion?.lots.some(l=>propertyIds.includes(l.propertyId)||ids.includes(l.id)||!tierById.has(l.tier)))throw new Error('Estate expansion allocation collides with the base island');
+  // Expansion data is navigable/selectable, but streamed separately from the
+  // legacy island object list. Don't create one renderer object per future lot.
+  const hasExpansion=!!expansion?.lots.length;
   return Object.freeze({
     id:'estates-island',version:1,seed,coordinateSystem:'right-handed-y-up-metres',status:'renderer-adapter-required',
     topology:{islandSurroundedByContinuousLake:true,lakeRing:true,walkableShoreline:true,waterCollision:true,swimmingEnabled:false,boatsEnabled:false},
-    districts:DISTRICTS,spawn:point(0,0.1,123),returnAnchor:'estates-island-entrance',
-    bounds:{minX:-145,maxX:145,minZ:-155,maxZ:155},
-    fishingSpots,terrain:Object.freeze(terrain),access:Object.freeze([...access,...fishingAccess]),roads:Object.freeze(roads),lots:Object.freeze(lots),vegetation:Object.freeze(vegetation),landmarks:Object.freeze(landmarks),streetFurniture,objects:Object.freeze(objects)
+    districts:hasExpansion?Object.freeze([...DISTRICTS,...expansion.districts]):DISTRICTS,spawn:point(0,0.1,123),returnAnchor:'estates-island-entrance',
+    bounds:hasExpansion?expansion.bounds:{minX:-145,maxX:145,minZ:-155,maxZ:155},
+    ...(hasExpansion&&{expansion}),
+    fishingSpots,terrain:Object.freeze(terrain),access:Object.freeze([...access,...fishingAccess]),roads:Object.freeze(roads),lots:Object.freeze(hasExpansion?[...lots,...expansion.lots]:lots),vegetation:Object.freeze(vegetation),landmarks:Object.freeze(landmarks),streetFurniture,objects:Object.freeze(objects)
   });
 }
 

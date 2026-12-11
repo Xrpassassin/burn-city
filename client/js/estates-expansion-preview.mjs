@@ -1,0 +1,80 @@
+import {previewEstateExpansion} from './estates-expansion-layout.mjs';
+const SCENARIOS=Object.freeze({
+ mixed:Object.freeze({trailer:1000,apartment:43,starter:90,family:46,mansion:44}),
+ trailers:Object.freeze({trailer:1000}),
+ homes:Object.freeze({starter:400,family:320,mansion:180})
+});
+const locale=new Intl.NumberFormat('en-US'),$=id=>document.getElementById(id);
+let current=null;
+export const getEstatesExpansionPreviewState=()=>current;
+const planEvent=plan=>document.dispatchEvent(new CustomEvent('estate-expansion-preview-plan',{detail:{plan}}));
+async function start(){
+ if(new URLSearchParams(location.search).get('preview')!=='1')return;
+ const gate=$('estate-preview-gate');gate.textContent='Loading the read-only district plan…';
+ let catalog;
+ try {
+  const response=await fetch('./data/estate-catalog.json',{cache:'no-cache'});
+  if(!response.ok)throw Error('catalog unavailable');
+  catalog=await response.json();
+ }catch{gate.textContent='The planning catalog could not be loaded. Existing Estates are unaffected.';return;}
+ const scenario=$('estate-preview-scenario'),picker=$('estate-preview-district'),summary=$('estate-preview-summary'),blockStatus=$('estate-preview-block');
+ const prev=$('estate-preview-prev'),next=$('estate-preview-next'),viewport=$('estate-preview-viewport'),fallback=$('estate-preview-fallback');
+ let districtIndex=0,blockIndex=0,frame=0,stage=null;
+ function jump(){
+  const district=current?.districts[districtIndex],block=district?.blocks[blockIndex];if(!block)return;
+  blockStatus.textContent=district.label+' · block '+(blockIndex+1)+' of '+district.blocks.length+' · '+block.lots.length+' planned plots';
+  prev.disabled=blockIndex===0;next.disabled=blockIndex>=district.blocks.length-1;
+  if(!stage)return;
+  const {x,z}=block.terrain.position;
+  stage.camera.position.set(x+71,74,z+100);stage.controls.target.set(x,0,z);
+  stage.controls.update();stage.preview.update({x,z},{district:district.id});
+ }
+ function createPlan(){
+  current=previewEstateExpansion(catalog,SCENARIOS[scenario.value]??SCENARIOS.mixed);
+  districtIndex=0;blockIndex=0;
+  picker.replaceChildren(...current.districts.map(d=>new Option(d.label+' · '+locale.format(d.total)+' total',d.id)));
+  summary.textContent=locale.format(catalog.properties.length)+' existing homes unchanged · '+locale.format(current.properties.length)+' new planned parcels · '+locale.format(current.catalog.properties.length)+' total capacity in this scenario';
+  if(stage){
+   stage.preview.dispose();stage.preview=stage.makePreview({expansion:current});
+  }
+  jump();planEvent(current);
+ }
+ scenario.addEventListener('change',createPlan);
+ picker.addEventListener('change',()=>{districtIndex=picker.selectedIndex;blockIndex=0;jump();});
+ prev.onclick=()=>{if(blockIndex>0){blockIndex--;jump();}};
+ next.onclick=()=>{if(blockIndex<current.districts[districtIndex].blocks.length-1){blockIndex++;jump();}};
+ $('estate-preview-content').hidden=false;gate.hidden=true;createPlan();
+ try{
+  const [T,{OrbitControls},{createEstatesExpansionRenderer}]=await Promise.all([
+   import('three'),import('three/addons/controls/OrbitControls.js'),import('./estates-expansion-renderer.mjs')
+  ]);
+  const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});
+  renderer.setPixelRatio(Math.min(1.45,window.devicePixelRatio||1));
+  const scene=new T.Scene();
+  scene.background=new T.Color(0x799fa6);scene.fog=new T.FogExp2(0x799fa6,.0022);
+  scene.add(new T.HemisphereLight(0xf2f8ff,0x806b55,2.15));
+  const sun=new T.DirectionalLight(0xffe6bc,2);sun.position.set(-70,100,50);scene.add(sun);
+  const ground=new T.Mesh(new T.PlaneGeometry(7000,7000),new T.MeshStandardMaterial({color:0x426670,roughness:.5}));
+  ground.rotation.x=-Math.PI/2;ground.position.y=-.25;scene.add(ground);
+  renderer.domElement.setAttribute('aria-hidden','true');viewport.append(renderer.domElement);
+  const camera=new T.PerspectiveCamera(51,1,.2,850);
+  const controls=new OrbitControls(camera,renderer.domElement);
+  controls.enableDamping=true;controls.minDistance=20;controls.maxDistance=205;controls.maxPolarAngle=Math.PI*.47;
+  const makePreview=({expansion})=>createEstatesExpansionRenderer({THREE:T,scene,expansion,preview:true,maxBlocks:innerWidth<600?2:4});
+  stage={renderer,scene,camera,controls,makePreview,preview:makePreview({expansion:current})};
+  const resize=()=>{
+   const w=viewport.clientWidth,h=viewport.clientHeight;if(!w||!h)return;
+   renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  };
+  const sizes=new ResizeObserver(resize);sizes.observe(viewport);resize();jump();
+  const tick=()=>{frame=requestAnimationFrame(tick);if(document.hidden)return;
+   controls.update();stage.preview.update(controls.target,{district:current.districts[districtIndex].id});renderer.render(scene,camera);
+  };
+  tick();
+  window.addEventListener('pagehide',()=>{
+   cancelAnimationFrame(frame);sizes.disconnect();controls.dispose();stage.preview.dispose();
+   ground.geometry.dispose();ground.material.dispose();renderer.dispose();
+  },{once:true});
+ }catch(error){console.warn('Estates planning preview renderer unavailable',error);fallback.hidden=false;}
+}
+if(typeof document!=='undefined')void start();

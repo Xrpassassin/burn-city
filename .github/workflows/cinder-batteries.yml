@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test server/cinder-batteries.test.mjs server/space-capital.test.mjs
+      - run: node --test client/js/cinder-batteries-assist.test.mjs server/cinder-batteries.test.mjs server/space-capital.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

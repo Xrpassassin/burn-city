@@ -1,20 +1,43 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CINDER_CYCLE, cinderSample } from './cinder-batteries-core.mjs';
 
+import { createCinderAssist } from './cinder-batteries-assist.mjs';
+
 const DISH = new URL('../arena/assets/cosmo/kenney-satelliteDish.glb', import.meta.url);
 const POLL_MS = 24000;
 const SHAPES = [[-42, 190, -38], [27, 231, -65], [62, 164, -16]];
 const clamp = p => Math.max(0, Math.min(1, p));
 
-export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch }) {
+export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch, clock = () => performance.now() }) {
   let scene = null, offset = 0, next = 0, pending = false, pack = null, announced = '', last = null, lease = 0, drawing = null;
+  const assist = createCinderAssist();
+  let button = null, assistScene = null;
+  function offerButton(show) {
+    if (!button && show) {
+      button = document.createElement('button');
+      button.id = 'bcCinderAssist';
+      button.type = 'button';
+      button.textContent = 'Sweep orbital debris';
+      button.style.cssText = 'position:fixed;z-index:65;top:calc(env(safe-area-inset-top, 0px) + 98px);left:50%;transform:translateX(-50%);min-height:44px;max-width:62vw;padding:6px 14px;border:1px solid #81ead9;border-radius:9px;background:#081c26f5;color:#bcfff1;font:700 13px system-ui;box-shadow:0 0 15px #68ffdf2c;pointer-events:auto;touch-action:manipulation';
+      for (const event of ['pointerdown', 'pointerup']) button.addEventListener(event, e => e.stopPropagation());
+      button.addEventListener('click', e => {
+        e.stopPropagation();
+        const tick = clock();
+        if (document.hidden || tick >= lease || !assist.engage(assistScene, tick + offset)) return;
+        offerButton(false);
+        notify?.('Sweep linked · guiding debris away from BURN City');
+      });
+      document.body.append(button);
+    }
+    if (button && button.hidden === show) button.hidden = !show;
+  }
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const pull = async tick => {
     next = tick + POLL_MS; pending = true;
     try {
       const r = await fetchCue('/api/space/gof/cinder', { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
       if (!r.ok) { scene = null; return; }
-      const reply = await r.json(), end = performance.now(), v = reply?.scene;
+      const reply = await r.json(), end = clock(), v = reply?.scene;
       if (Number.isSafeInteger(reply?.serverTime)) {
         offset = reply.serverTime - (tick + end) / 2; lease = end + POLL_MS * 1.7;
         if (Number.isSafeInteger(v?.until)) next = Math.min(next, end + Math.max(1500, v.until - reply.serverTime + 100));
@@ -46,12 +69,17 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     }, undefined, () => {});
     return { root, body, hinge, flash, traces, chunks, aim, anchor, point, axis, pulse, get stationModel() { return stationModel; } };
   };
-  function frame(view) {
-    const tick = performance.now();
+  function frame(view, nearCity = false) {
+    const tick = clock();
     if (view && !document.hidden && !pending && tick >= next) void pull(tick);
     const t = tick + offset, present = view && !document.hidden && tick < lease;
     const sample = present ? cinderSample(scene, t) : null;
-    last = sample ? { id: scene.id, view, ...sample } : null;
+    // Keep the button out of the street, boarding, other sectors and hidden tabs.
+    // No timers, requests, ledger traffic, gameplay rewards or settlement for the assist.
+    assistScene = present && view === 'orbit' && nearCity ? scene : null;
+    offerButton(assist.canAssist(assistScene, t));
+    const guided = sample && assistScene && assist.active(assistScene, t, sample.index);
+    last = sample ? { id: scene.id, view, ...sample, guided: !!guided } : null;
     if (sample) {
       const round = Math.floor((t - scene.at) / CINDER_CYCLE), wave = scene.id + ':' + round;
       if (announced !== wave) { announced = wave; notify?.(`Orbital debris inbound · ${sample.district} defense ${(sample.rate / 10000).toFixed(4)}%`); }
@@ -63,10 +91,10 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     root.visible = true; root.position.set(origin.x, origin.y, origin.z); root.scale.setScalar(far ? 2.6 : 1);
     if (drawing !== view) { drawing = view; root.traverse(x => x.layers.set(far ? orbitalLayer : 0)); }
     body.visible = !far && !absorbs;
-    const p = sample.t, hit = .68, reached = sample.cleared && p >= hit, calm = motion.matches, [x, y, z] = SHAPES[sample.index];
-    pulse.color.setHex(absorbs ? 0xb887ff : 0xffe4aa);
+    const p = sample.t, hit = .68, reached = (sample.cleared || guided) && p >= hit, calm = motion.matches, [x, y, z] = SHAPES[sample.index];
+    pulse.color.setHex(guided ? 0x82ffee : absorbs ? 0xb887ff : 0xffe4aa);
     anchor.set(0, 4, 0); point.set(absorbs ? 0 : x, absorbs ? 27 : y, absorbs ? 0 : z); aim.copy(point).sub(anchor);
-    chunks[0].material.color.setHex(sample.kind === 'barrage' ? 0xff8366 : 0xffaa66);
+    chunks[0].material.color.setHex(guided ? 0x7efce7 : sample.kind === 'barrage' ? 0xff8366 : 0xffaa66);
     // Only a decorative hinge follows the authored camera-friendly poses.
     const settle = calm ? 1 : clamp(p / .23);
     hinge.rotation.set(.15 + settle * .72, 0, -.22 + sample.index * .22 * settle);
@@ -83,7 +111,13 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       const c=chunks[i], n=clamp(p/hit);
       c.visible=!calm||i===0;
       c.position.copy(point).add( a.anchor.set((i-1)*8+(1-n)*(-80), (1-n)*115, (1-n)*43));
-      if (!sample.cleared && p>hit) c.position.add(a.anchor.set((p-hit)*124,-(p-hit)*55,(p-hit)*55));
+      if (!sample.cleared && !guided && p>hit) c.position.add(a.anchor.set((p-hit)*124,-(p-hit)*55,(p-hit)*55));
+      if (guided && !calm && n < 1) {
+        const radius = 30 * (1 - n) * Math.sin(Math.PI * n);
+        const phase = n * Math.PI * 2 + i * 2.1;
+        c.position.x += Math.cos(phase) * radius;
+        c.position.z += Math.sin(phase) * radius;
+      }
       if (reached) c.position.add(a.anchor.set((p-hit)*(i-1)*(absorbs?12:62),-(p-hit)*(absorbs?18:48),(p-hit)*(i-1)*27));
       c.scale.setScalar(Math.max(.1,(i===1?3.3:1.8)*(reached?1-(p-hit)*(absorbs?3.1:2.9):1)));
       c.rotation.set(calm?0:p*(i+2),calm?0:p*3,0);

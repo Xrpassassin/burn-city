@@ -1026,13 +1026,15 @@ function init() {
   }
 
   // Opt-in until a shared physical-device playtest. No model downloads or network requests outside it.
-  let cinder = null;
+  let cinder = null, cinderOrbit = null;
   if (Q.get('cinder') === '1' && warEnabled && gofEnabled && window.__cityScene === 'xrpl') {
     import('./cinder-batteries.mjs').then(({ createCinderBatteries }) => {
       const earth = BODIES.find(b => b.id === 'earth');
+      if (!earth) return;
+      cinderOrbit = toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 });
       cinder = createCinderBatteries({ THREE, parent: S, orbitalLayer: SPACE_LAYER,
         ground: { x: PAD.x + 34, y: c.groundAt?.(PAD.x + 34, PAD.z + 16, 0) ?? 0, z: PAD.z + 16 },
-        orbit: toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 }),
+        orbit: cinderOrbit,
         districtPos: name => { const n = c.N?.[name]; return n?.pos ? { x: n.pos.x, y: Math.max(110, n.h + 10), z: n.pos.z } : null; },
         notify: text => window.__bcNotify?.({ text, key: 'cinder-battery', kind: 'hint' }) });
       if (Q.get('spacetest') === '1') SP.cinder = () => cinder.stats();
@@ -1044,7 +1046,7 @@ function init() {
     const travelDelta = Math.min(.25, Math.max(dt, time - lastFrameTime));
     lastFrameTime = time;
     try {
-      if (window.__burnTowerOpen) return;
+      if (window.__burnTowerOpen) { cinder?.frame(null); return; }
       if (!fs || ['pilot', 'pilot-lift', 'space', 'space-land', 'dock-req', 'hold', ...BST_STAGES].includes(fs.stage) || (fs.glided && fs.stage === 'docked') || fs.stage === 'glide' || fs.stage === 'launch-out') setFrame(issNow(Date.now() / 1000));
       iss.position.copy(frame.pos); iss.lookAt(tmp.copy(frame.pos).add(frame.dir));
       const up = !!roam?.active;   // in open space the ISS is always sunlit
@@ -1074,7 +1076,10 @@ function init() {
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
       cinder?.frame(!window.__estatesIslandLive?.active && !insideIss() && !insideStation() && !frontier?.walkingPort
-        ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null);
+        ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null,
+        !!cinderOrbit && !!fs?.space && !frontierSeated &&
+          !frontier?.walkingPort &&
+          (ship.position.x-cinderOrbit.x)**2 + (ship.position.y-cinderOrbit.y)**2 + (ship.position.z-cinderOrbit.z)**2 < 2000**2);
       fleet?.frame(dt);
       if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation() && !(fleetEnabled && roam?.active && DOCK_PRESENCE.includes(fs?.stage))) mmo?.idle(); }
       // docking / docked / undocking: keep sending space presence from the ship so peers keep seeing it at its port

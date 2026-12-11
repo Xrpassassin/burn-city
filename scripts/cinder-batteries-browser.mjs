@@ -37,16 +37,28 @@ try {
         return a?.last?.view==='street' && a.last.index===0 && a.visible && a.last;
       })).jsonValue();
       assert.equal(street.id,id);
+      assert.equal(await p.locator('#bcCinderAssist').count(),0,'no street interaction');
       await wait(()=>window.__citySpace?.ready && window.__citySpace.cinder().model);
       assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'one effect pool');
       if (!touch) {
-        const sink = await (await wait(() => {
-          const c=window.__city, fx=c.S.getObjectByName('Cinder Batteries'), state=window.__citySpace.cinder();
-          return state?.last?.district==='IMM' && state.last.t>.74 && fx?.visible && {
-            emitter:fx.children[0].visible, x:fx.position.x, z:fx.position.z,
-            tx:c.N.IMM.pos.x, tz:c.N.IMM.pos.z, glow:fx.children[1].visible,
-          };
-        })).jsonValue();
+        const sink = await p.evaluate(async ({at,id}) => {
+          const { createCinderBatteries } = await import('/js/cinder-batteries.mjs');
+          const THREE = await import('three');
+          const parent = new THREE.Group(), n=window.__city.N.IMM;
+          let t = 0;
+          const render=createCinderBatteries({THREE, parent, orbitalLayer:1, ground:{x:0,y:0,z:0}, orbit:{x:0,y:0,z:0},
+            districtPos:() => ({x:n.pos.x,y:110,z:n.pos.z}), clock:() => t,
+            fetchCue:async () => ({ok:true,json:async()=>({serverTime:at+4200,scene:{id,at,until:at+46000,lanes:[
+              {name:'BURN',rate:966364},{name:'IMM',rate:1000000}]}})})});
+          render.frame('street');
+          // Flush the two async fixture operations before advancing the authored beat.
+          await Promise.resolve();
+          await Promise.resolve();
+          t=1500; render.frame('street');
+          const fx=parent.getObjectByName('Cinder Batteries');
+          return { emitter:fx.children[0].visible,x:fx.position.x,z:fx.position.z,
+            tx:n.pos.x,tz:n.pos.z,glow:fx.children[1].visible };
+        },{at,id});
         assert.deepEqual([sink.x,sink.z],[sink.tx,sink.tz],'sink is over its own tower');
         assert.equal(sink.emitter,false,'absorption is not the airport effect');
         assert.equal(sink.glow,true,'confirmed clearing shows an absorption glow');
@@ -55,11 +67,25 @@ try {
         assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
         await wait(()=>window.__citySpace.roam.toSpace());
         await wait(()=>window.__citySpace.roam.state().stage==='space');
+        assert.ok(await p.evaluate(()=>window.__citySpace.roam.at(-125,-1040,310,0,-.3)));
+        const sweep = p.getByRole('button',{name:'Sweep orbital debris'});
+        try { await sweep.waitFor({state:'visible',timeout:34000}); } catch (e) {
+          console.error(await p.evaluate(()=>({ship:window.__citySpace.roam.state(),cue:window.__citySpace.cinder()})));
+          throw e;
+        }
+        const box=await sweep.boundingBox();
+        assert.ok(box.height>=44 && box.x>=0 && box.x+box.width<=width,'touch target fits');
+        const before=polls;
+        await sweep.tap();
+        await sweep.waitFor({state:'hidden',timeout:3000});
+        assert.equal(polls,before,'interaction did not request new sky data');
         const orbital = await (await wait(() => {
           const a=window.__citySpace.cinder();
-          return a?.last?.view==='orbit' && a.last.index===0 && a.visible && a.last;
+          return a?.last?.view==='orbit' && a.last.guided && a.visible && a.last;
         })).jsonValue();
-        for (const key of ['id','round','index','kind','district','rate','cleared']) assert.equal(orbital[key],street[key],key);
+        assert.equal(orbital.id,street.id);
+        assert.equal(orbital.kind,'debris');
+        if (orbital.index===0) for (const key of ['district','rate','cleared']) assert.equal(orbital[key],street[key],key);
         assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'reuse same pool in orbit');
       }
       assert.ok(polls>=1 && polls<=4,'bounded reads');

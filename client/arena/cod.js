@@ -388,6 +388,11 @@ export function createCodWorld(scene, L, { low = false } = {}) {
       }
       let n = 0; for (let v = perkBits; v; v >>= 1) n += v & 1;
       for (let i = 0; i < L.perks.length; i++) { const k = L.perks[i]; if (near(me, k.x, k.z, 3, k.lv || 0)) return perkBits & (1 << i) ? { t: `${k.name} (owned)`, c: 0, no: 1 } : n >= L.maxPerks ? { t: `Max ${L.maxPerks} perks`, c: 0, no: 1 } : { t: `${k.name}: ${k.desc}`, c: k.cost }; }
+      const relay=L.moonRelay;
+      if(relay && pw && Math.abs(me.y||0)<1.1) {
+        if(((open>>relay.console.zone)&1) && near(me,relay.console.x,relay.console.z,2)) return {t:'Relay 04: listen',c:0};
+        if(m[5]>0 && ((open>>relay.pad.zone)&1) && near(me,relay.pad.x,relay.pad.z,2)) return {t:'Launch Pad: hear the return signal',c:0};
+      }
       return null; },
     dispose() { incident.dispose(); cosmo?.dispose(); wreckage.dispose(); bioContainment.dispose(); ruinedArchitecture.dispose(); const hemi = scene.children.find(c => c.isHemisphereLight); if (hemi && hemi.userData.prev) { hemi.intensity = hemi.userData.prev.i; hemi.color.setHex(hemi.userData.prev.c); hemi.groundColor.setHex(hemi.userData.prev.g); }  for (const tr of enemyTracers) { tr.line.geometry.dispose(); tr.line.material.dispose(); } enemyTracers.length = 0; if (SKY) scene.background.setHex(0x050208); mm.remove(); scene.remove(root); root.traverse(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); for (const x of mats) x.dispose(); for (const x of geos) x.dispose(); },
   };

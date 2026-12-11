@@ -17,21 +17,21 @@ try {
       assert.ok((await action.boundingBox()).height >=44);
       if(touch) await action.tap(); else await page.keyboard.press('e');
       await page.getByRole('button',{name:'Exit rover'}).waitFor();
-      const before=await page.evaluate(()=>window.__conquest.rover());
+      const before=await page.evaluate(()=>window.__stonefireRoverTest());
       if(touch){
         const cdp=await context.newCDPSession(page);
         const {x,y,width,height}=await page.locator('#cqStick').boundingBox();
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+width*.70,y:y+height*.12,id:1}]});
-        await page.waitForFunction(({x,z,yaw})=>{const p=window.__conquest.rover();return Math.hypot(p.x-x,p.z-z)>1 && Math.abs(p.yaw-yaw)>.1},before);
+        await page.waitForFunction(({x,z,yaw})=>{const p=window.__stonefireRoverTest();return Math.hypot(p.x-x,p.z-z)>1 && Math.abs(p.yaw-yaw)>.1},before);
         await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         await page.getByRole('button',{name:'Exit rover'}).tap();
       } else {
         await page.keyboard.down('ArrowUp');await page.keyboard.down('ArrowRight');
-        await page.waitForFunction(({x,z,yaw})=>{const p=window.__conquest.rover();return Math.hypot(p.x-x,p.z-z)>1 && Math.abs(p.yaw-yaw)>.1},before);
+        await page.waitForFunction(({x,z,yaw})=>{const p=window.__stonefireRoverTest();return Math.hypot(p.x-x,p.z-z)>1 && Math.abs(p.yaw-yaw)>.1},before);
         await page.keyboard.up('ArrowUp');await page.keyboard.up('ArrowRight');await page.keyboard.press('e');
       }
       await action.waitFor();
-      assert.equal(await page.evaluate(()=>window.__conquest.rover().mounted),false);
+      assert.equal(await page.evaluate(()=>window.__stonefireRoverTest().mounted),false);
       assert.deepEqual(calls,[],'the driving range never reads or writes gameplay APIs');
       assert.deepEqual(faults,[]);
       await page.goto(base+'/conquest/'+q.replace('practice=0','practice=1'));

@@ -10,32 +10,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from '../vendor/meshopt/meshopt_decoder.mjs';   // meshoptimizer 1.3.0, MIT (client/vendor/meshopt/LICENSE.md)
+import { arm, armIK } from './weapon-grip.mjs';
 const BASE = new URL('../assets/conquest/troops/', import.meta.url);
 export const NEAR_IN = 20, NEAR_OUT = 25;
-// two-bone arm IK so pooled soldiers hold their rifle: right hand on the grip, left hand on the fore-grip, elbows down and
-// out. Bone length axis = the child's rest offset (rig-agnostic). Runs after the mixer, before render.
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3(), _q = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion();
-function aimBone(bone, axisLocal, target) {
-  bone.getWorldPosition(_a); bone.getWorldQuaternion(_q);
-  _b.copy(axisLocal).applyQuaternion(_q).normalize(); _c.subVectors(target, _a).normalize();
-  _qr.setFromUnitVectors(_b, _c); _q.premultiply(_qr);
-  bone.parent.getWorldQuaternion(_qp); bone.quaternion.copy(_qp.invert().multiply(_q)); bone.updateMatrixWorld(true);
-}
-function armIK(arm, target, pole) {
-  arm.up.getWorldPosition(_d); arm.fore.getWorldPosition(_e); const a = _d.distanceTo(_e); arm.hand.getWorldPosition(_a); const b = _e.distanceTo(_a);
-  const S = _d.clone(), T = target, dir = _b.subVectors(T, S), dist = Math.min(dir.length(), (a + b) * .999); dir.normalize();
-  const along = (a * a - b * b + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, a * a - along * along));
-  const perp = _c.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
-  const elbow = S.clone().addScaledVector(dir, along).addScaledVector(perp, h), hand = S.clone().addScaledVector(dir, dist);
-  aimBone(arm.up, arm.upAxis, elbow); aimBone(arm.fore, arm.foreAxis, hand);
-}
-function arm(root, side) {
-  const by = n => root.getObjectByName(n + '.' + side) || root.getObjectByName(n + side);   // GLTFLoader sanitises 'upperarm.R' to 'upperarmR'
-  const up = by('upperarm'), fore = by('forearm'), hand = by('hand');
-  if (!up || !fore || !hand) return null;
-  return { up, fore, hand, upAxis: fore.position.clone().normalize(), foreAxis: hand.position.clone().normalize() };
-}
-
 export async function loadNearTroops(scene, { ids, lowTier = false, tint = {} } = {}) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), models = new Map();
   await Promise.all(ids.map(id => loader.loadAsync(new URL(id + '.glb', BASE).href).then(g => { models.set(id, g); }).catch(e => console.warn('troop', id, e.message))));

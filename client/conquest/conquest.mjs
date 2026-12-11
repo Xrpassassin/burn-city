@@ -26,6 +26,8 @@ import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
 import { battlefield, battlefieldStyle } from './battlefields.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
+import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from './weapon-motion.mjs';
+import { createPlayerWeaponGrip } from './weapon-grip.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
 import { createCinematics } from './cinematics.mjs';
@@ -196,7 +198,7 @@ function muzzleOf(u, t, out) {
 const fxType = (u, kind) => kind === 'rocket' ? 'rocket' : fxOf(GUN_FOR(u));
 function fireFx(u, type, to, hit) {
   const time = performance.now() / 1000;
-  fireT.set(u.id, { time, type });
+  fireT.set(u.id, { time, type, model: GUN_FOR(u) });
   FXW.fire(type, u.side, muzzleOf(u, time, BV), to, hit, u === P ? gunNow().flashK || 1 : 1);
   if (u === P) { const f = FXW.profile(type); kickP += f.cam; kickY += (Math.random() - .5) * f.cam * (f.shake ? 1.6 : .6); }
 }
@@ -218,20 +220,20 @@ const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, t
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
 S.add(playerLook);
-const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null;
+const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, testTrace: TEST }) : null;
 if (TEST) window.__conquestShieldSkin = () => shieldLook?.stats() || null;
 function drawShieldLooks(now) {
   if (!shieldLook) return;
   shieldLook.start();
   const ownHit = shieldLook.observe(P, now);
-  if (alive) shieldLook.paint(playerLook, ownHit, now);
+  if (alive) shieldLook.paint(playerLook, ownHit, now, P.id);
   for (const u of st.units) if (u.ai) shieldLook.observe(u, now);
   // Co-op avatars and distant instancing do not gain new state. Only existing
   // local shield reductions can draw, capped to one nearby NPC on phones.
   let shown = 0;
   for (const slot of NEAR?.slots || []) {
     if (!slot.unit || !slot.root.visible) continue;
-    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now) && ++shown >= (lowTier ? 1 : 3)) break;
+    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now, slot.unit.id) && ++shown >= (lowTier ? 1 : 3)) break;
   }
 }
 addEventListener('bc-player-model', () => setWalkerModel(playerLook, getPlayerModel()));
@@ -565,14 +567,46 @@ const M4 = new THREE.Matrix4(), Qt = new THREE.Quaternion(), Eu = new THREE.Eule
 const sideCol = { p: new THREE.Color(POWER[me].css), e: new THREE.Color(POWER[foe].css) };
 const axesY = new THREE.Vector3(0, 1, 0);
 const RECOIL = new THREE.Matrix4(), RQ = new THREE.Quaternion(), RE = new THREE.Euler(), RV = new THREE.Vector3();
-// fire animation: the gun kicks back and its muzzle lifts on each shot, recovering over the weapon's own time (heavy repeater
-// = small fast chatter, sniper/shotgun/rocket = big slow kick, pistol = flick up); soldiers out of a fight carry it at low ready
+// Visually blend carry, walk, swap, recharge and recovery without affecting combat.
+const visuals = new WeakMap(), action = {}, actionInput = {};
+const playerGrip = createPlayerWeaponGrip(), playerHand = new THREE.Vector3(), playerSupport = new THREE.Vector3();
+let playerHolding = false;
+function stepWeaponVisual(u, dt, t) {
+  const id = GUN_FOR(u), shot = fireT.get(u.id), age = shot ? t - shot.time : Infinity;
+  const ready = u === P || u.target != null || age < 2;
+  let v = visuals.get(u);
+  if (!v) { v = { id, since: t - 1, gait: 0, phase: u.id * 2, ready: +ready, load: 0, settle: 0 }; visuals.set(u, v); }
+  if (v.id !== id) { v.id = id; v.since = t; if (shot?.model !== id) fireT.delete(u.id); }
+  v.gait = blendVisual(v.gait, u.moving ? 1 : 0, dt, 10);
+  v.phase += dt * 9 * v.gait;
+  v.ready = blendVisual(v.ready, +ready, dt, ready ? 18 : 6);
+  stepRecharge(v, u.reload, u.reload > 0 ? K.weaponOf(u).reload : 0, id === 'plasma-pistol', dt);
+}
+function sampleHeld(u, t, sightBlend) {
+  let shot = fireT.get(u.id);
+  const model = GUN_FOR(u);
+  if (shot?.model !== model) shot = null;
+  const f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : Infinity;
+  const v = visuals.get(u), compact = model === 'plasma-pistol';
+  const r = 1 - (v?.ready ?? +(u === P || age < 2 || u.target != null));
+  actionInput.recharge = v;
+  actionInput.swapAge = t - (v?.since ?? t - 1); actionInput.move = v?.gait ?? 0; actionInput.phase = v?.phase ?? 0;
+  actionInput.ads = sightBlend ?? (u === P ? (zoom ? 1 : 0) : (1 - r) * .4);
+  actionInput.shotAge = age; actionInput.recovery = f.rec; actionInput.compact = compact;
+  actionMotion(actionInput, action);
+  action.r = r;
+  return f;
+}
 function gunPose(u, t) {
-  const shot = fireT.get(u.id), f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : 9, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
-  const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? Math.sin(age * 145 + u.id * 3) * f.shake * env * .5 : 0;
-  const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;   // melee: a short butt-stroke jab
-  RE.set(f.lift * env - ready * .55 - sw * .5, jit, 0); RQ.setFromEuler(RE);
-  return RECOIL.compose(RV.set(0, -ready * .12 + sw * .08, f.kick * env + ready * .05 - sw * .45), RQ, One);
+  const f = sampleHeld(u, t), m = action, r = m.r, age = actionInput.shotAge, compact = actionInput.compact;
+  const jit = f.shake && m.kick > .2 ? Math.sin(age * 145 + u.id * 3) * f.shake * m.kick * .5 : 0;
+  const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;
+  const dip = m.load * (compact ? .55 : .37);
+  RE.set(f.lift * m.kick - r * .55 - sw * .5 - dip - m.raise * .6 + m.bob * .045,
+    jit + m.sway * .04, m.load * (compact ? .24 : -.26) + m.settle * .055);
+  RQ.setFromEuler(RE);
+  return RECOIL.compose(RV.set(m.sway * .032, -r * .12 + sw * .08 - dip * .22 - m.raise * .1 + m.bob * .025,
+    f.kick * m.kick + r * .05 - sw * .45 + dip * .22 + m.raise * .09), RQ, One);
 }
 // world grip + fore-grip of a unit's gun as drawUnits places it (near-pool soldiers put their hands there)
 const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3();
@@ -600,23 +634,31 @@ function previewUnit(t) {
   const p = st.posts.find(q => q.id === spawnAt) || st.posts.find(q => q.own === 'p') || st.posts[1];
   PV.cls = K.CLASS_IDS[carIx] || P.cls; [PV.x, PV.z] = K.pushOut(map, p.x - 8, p.z + 9); PV.target = 1; /* just outside the post ring, clear of the squad */ PV.yaw = Math.sin(t * .35) * .7; return PV;
 }
+const eyeModeActive = () => alive && (firstPerson() || (zoom && G.scoped(sightNow().id)));
 function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = (alive || showVictor) && !!equipped && !(alive && !showVictor && eyeCam);
+  const hidePlayer = !showVictor && eyeModeActive();
+  playerLook.visible = (alive || showVictor) && !!equipped && !hidePlayer;
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
+  for (const u of st.units) if (u.alive && !u.ghost) stepWeaponVisual(u, ddt, t);
+  playerGrip.restore(); playerHolding = false;
   const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, (u, grip, fore) => gripOf(u, grip, fore, t)) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
-    if (u === P && alive && !showVictor && eyeCam) continue;
+    if (u === P && hidePlayer) continue;
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
       playerLook.position.set(u.x, y, u.z);
       playerLook.rotation.y = -u.yaw;
-      poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
+      const v = visuals.get(u);
+      poseWalker(playerLook, v?.phase ?? t * 9, v?.gait ?? (u.moving ? 1 : 0), t, false, (v?.gait ?? 0) * K.speedOf(st, u));
+      if (u === P && gripOf(u, playerHand, playerSupport, t)) {
+        playerHolding = playerGrip.apply(playerLook, playerLook.userData.defaultAvatar, u.yaw, playerHand, playerSupport);
+      }
     } else if (near?.has(u.id)) {
       /* full model from the near pool */
     } else if (asset) {
@@ -654,6 +696,24 @@ const camPos = new THREE.Vector3(), look = new THREE.Vector3();
 // from this camera. Kill switch ?groundcam=0 = no setting, third person always.
 const pvBox = $('cqPreview');
 let liveCameraMode = null, eyeCam = false;   // eyeCam: the camera sits at the eye (first person, or any scoped/ACOG sight while aiming)
+let viewWeapon = null, viewAim = 0;
+const viewScratch = new THREE.Vector3();
+function drawViewWeapon(dt, t) {
+  if (viewWeapon) viewWeapon.visible = false;
+  if (!alive || !eyeCam || CIN?.active) { viewAim = 0; return; }
+  viewAim = blendVisual(viewAim, zoom ? 1 : 0, dt, 15);
+  if (zoom && G.scoped(sightNow().id) && !scopeEl.hidden) return;
+  const src = gunIM.get(GUN_FOR(P));
+  if (!src) return;
+  if (!viewWeapon) {
+    viewWeapon = new THREE.Mesh(src.geometry, src.material);
+    viewWeapon.frustumCulled = false; viewWeapon.name = 'cq_view_weapon'; S.add(viewWeapon);
+  }
+  viewWeapon.geometry = src.geometry; viewWeapon.material = src.material;
+  const fx = sampleHeld(P, t, viewAim);
+  poseHeldProp(viewWeapon, C, null, viewScratch, action, fx, viewAim, actionInput.compact);
+  viewWeapon.visible = true;
+}
 function cameraStep(dt) {
   if (!alive) liveCameraMode = null;
   if (!alive && !ended && !peacefulVisit && !$('cqSpawn').hidden && PV.x !== 0) {
@@ -667,7 +727,7 @@ function cameraStep(dt) {
   }
   if (C.view?.enabled) { C.clearViewOffset(); }
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = alive && (firstPerson() || (ads && G.scoped(sight.id))), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = eyeModeActive(), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
   const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, fp && ads) : [0, 0];
   kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
   const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));
@@ -793,6 +853,7 @@ function frame(now) {
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
   drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
+  drawViewWeapon(dt, now / 1000);
   drawShieldLooks(now / 1000);
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
@@ -847,4 +908,7 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
+  const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
+  return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };
+}, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

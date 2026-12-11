@@ -39,6 +39,22 @@ requestAnimationFrame(frame);
       await page.evaluate(()=>window.battle.act(window.battle.prompts().find(x=>x.action==='gof-cap-board')));
       await page.waitForFunction(()=>window.__capInterior?.stats().active,null,{timeout:35000});
       const after = () => page.evaluate(()=>({ ...window.__capInterior.stats(), fov:window.cam.fov, optic:document.querySelector('#bcFps .scope').dataset.optic||'', t:window.__capInterior.world().t }));
+      await page.waitForFunction(()=>window.__capInterior.weaponPose().visible && window.__capInterior.weaponPose().raise < .01);
+      // Verify a real control triggers the visual recharge, rather than deriving its amount in the test.
+      await page.evaluate(()=>window.__capInterior.world().player.aim.ammo--);
+      if (mobile) await page.locator('#bcCapIn button.reload').tap(); else await page.keyboard.press('r');
+      await page.waitForFunction(()=>window.__capInterior.weaponPose().load>.6);
+      await page.waitForFunction(()=>window.__capInterior.weaponPose().load<.01 && !window.__capInterior.world().player.aim.reload);
+      await page.evaluate(()=>{
+        const w=window.__capInterior.world();
+        // Put a pickup inside interaction range. The regular E/use dispatch performs the swap.
+        w.drops.push({id:999, x:w.player.x, z:w.player.z, weapon:'pistol', t:w.t});
+      });
+      await page.locator('#bcCapIn button.use').waitFor();
+      if (mobile) await page.locator('#bcCapIn button.use').tap(); else await page.keyboard.press('e');
+      await page.waitForFunction(()=>{const p=window.__capInterior.weaponPose(); return p.model==='plasma-pistol' && p.raise>0;});
+      await page.waitForFunction(()=>window.__capInterior.weaponPose().raise===0);
+      await page.evaluate(async()=>{const A=await import('/space/boarding-gunplay.mjs');window.__capInterior.world().player.aim=A.newAim('rifle');});
       const initial=await after();
       if (mobile) {
         const stick=page.locator('#bcCapIn .stick');
@@ -74,7 +90,7 @@ requestAnimationFrame(frame);
       await toggle();
       await page.waitForFunction(()=>window.cam.fov>=71.9&&!document.querySelector('#bcFps .scope').dataset.optic);
       assert.deepEqual(errors,[]);
-      console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding movement, release, lost exterior view, red dot, 4×, 8× and zoom reset');
+      console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding recharge, pickup raise, movement, release, lost exterior view, red dot, 4×, 8× and zoom reset');
     } finally { await ctx.close(); }
   }
 }finally{await browser.close();}

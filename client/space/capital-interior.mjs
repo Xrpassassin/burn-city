@@ -11,6 +11,8 @@ import * as I from './capital-interior-core.mjs';
 import { FPS_WEAPONS, fovOf, swayOf } from './boarding-gunplay.mjs';
 import { createFpsHud } from './boarding-hud.mjs';
 import { hullMaterial } from './capital-ships.mjs';
+import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from '../conquest/weapon-motion.mjs';
+import { FX, fxOf } from '../conquest/weapon-fx.mjs';
 
 export const INTERIOR_LAYER = 12, ORIGIN_Y = 144000;
 const Q = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(); } })();
@@ -154,7 +156,9 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   addEventListener('keydown', kd, true); addEventListener('keyup', ku, true);
 
   // ---- world
-  let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0, vmKick = 0, flashT = 0;
+  let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0;
+  let motion = 0, motionPhase = 0, shotAt = -Infinity, raiseAt = -Infinity, meleeAt = -Infinity;
+  const viewPose = {}, recharging = { load: 0, settle: 0 }, viewPoseInput = { recharge: recharging };
   const glowStatic = staticGlows(cap);
   async function enter() {
     if (active || entering) return; entering = true;
@@ -171,6 +175,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     try { await R.compileAsync(root, C, S); } catch { /* links on first frame */ }
     for (const g of vis) { g.vm.visible = false; g.pick.count = 0; }
     w = I.createWorld(power, (Date.now() / 1000) | 0); yaw = w.player.yaw; pitch = 0; resetInput();
+    bob = walkPh = motion = motionPhase = recharging.load = recharging.settle = 0; shotAt = meleeAt = -Infinity; raiseAt = w.t;
     active = true; entering = false; window.__capInterior = api;
     (window.__preRender = window.__preRender || []).push(preRender);
     hud.show(true); hud.caption(`Aboard the ${cap.name}`, 2.2);
@@ -218,7 +223,8 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (e.e === 'boom') booms.push({ x: e.x, y: e.y, z: e.z, t: w.t });
     else if (e.e === 'hit') hud.hit(e.kills ? 'kill' : e.head ? 'head' : 'body');
     else if (e.e === 'hurt') { const a = e.from ? Math.atan2(e.from.x - w.player.x, -(e.from.z - w.player.z)) - yaw : 0; hud.hurt(a); }
-    else if (e.e === 'shot') { vmKick = 1; flashT = .05; }
+    else if (e.e === 'shot') shotAt = w.t;
+    else if (e.e === 'melee') meleeAt = w.t;
     else if (e.e === 'flee') hud.caption('Their leader is down · the squad breaks!', 1.8);
     else if (e.e === 'kill' && e.leader) say?.('Squad leader down');
     else if (e.e === 'node') hud.caption('Emitter destroyed', 1.4);
@@ -226,7 +232,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     else if (e.e === 'blast') hud.caption('Blast door open · reactor ahead', 2.2);
     else if (e.e === 'core') { hud.caption('☢ CORE BREACHED · RUN TO YOUR SHIP!', 3); onCore?.(); }
     else if (e.e === 'down') { hud.caption('Down! Regrouping at your ship…', 2.6); }
-    else if (e.e === 'swap') hud.caption(FPS_WEAPONS[e.weapon].name, 1.2);
+    else if (e.e === 'swap') { shotAt = -Infinity; raiseAt = w.t; hud.caption(FPS_WEAPONS[e.weapon].name, 1.2); }
     else if (e.e === 'pick') hud.caption(e.what === 'grenade' ? '+1 grenade' : 'Ammo', .9);
   }
   // ---- drawing
@@ -280,8 +286,13 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     // what is under the crosshair (aim slowdown + red crosshair)
     const { o, d } = I.eyeRay(w.player); onTarget = false; const tw = I.wallT(w, o, d, 80);
     for (const f of w.foes) { if (f.state === 'dead') continue; const h = I.rayBody(o, d, f); if (h && h.t < tw) { onTarget = true; break; } }
-    vmKick = Math.max(0, vmKick - dt * 9); flashT -= dt;
-    const moving = w.player.speed > .5; if (moving) walkPh += dt * w.player.speed * 1.6; bob = moving ? Math.sin(walkPh) * .035 * (1 - w.player.aim.ads) : bob * .9;
+    const moving = w.player.speed > .5;
+    motion = blendVisual(motion, moving ? Math.min(1, w.player.speed / 4) : 0, dt, 10);
+    const aim = w.player.aim, weapon = FPS_WEAPONS[aim.id];
+    stepRecharge(recharging, aim.reload, weapon.reload, weapon.model === 'plasma-pistol', dt);
+    motionPhase += dt * 7 * motion;
+    if (moving) walkPh += dt * w.player.speed * 1.6;
+    bob = moving ? Math.sin(walkPh) * .035 * (1 - w.player.aim.ads) : bob * .9;
   }
   let booms = [];
   function poseCam() {
@@ -293,9 +304,14 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     const a = w.player.aim, gm = guns.get(FPS_WEAPONS[a.id].model);
     for (const g of guns.values()) g.vm.visible = false;
     if (gm && !(FPS_WEAPONS[a.id].scope && a.ads > .7)) {
-      const ads = a.ads, rl = a.reload > 0 ? Math.sin(Math.min(1, a.reload / FPS_WEAPONS[a.id].reload) * Math.PI) : 0;
-      V.set(.17 * (1 - ads), -.17 + .06 * ads - rl * .12 + bob * .5, -.36 + vmKick * .05 + .06 * ads);
-      gm.vm.position.copy(V.applyQuaternion(C.quaternion).add(C.position).sub(root.position)); gm.vm.quaternion.copy(C.quaternion); gm.vm.rotateX(vmKick * .08 + rl * .5); gm.vm.visible = true;
+      const weapon = FPS_WEAPONS[a.id], fx = FX[fxOf(weapon.model)], ads = a.ads, compact = weapon.model === 'plasma-pistol';
+      viewPoseInput.swapAge = w.t - raiseAt;
+      viewPoseInput.move = motion; viewPoseInput.phase = motionPhase; viewPoseInput.ads = ads;
+      viewPoseInput.shotAge = w.t - shotAt; viewPoseInput.recovery = fx.rec; viewPoseInput.compact = compact;
+      const p = actionMotion(viewPoseInput, viewPose);
+      const ma = w.t - meleeAt, jab = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) ** 2 : 0;
+      poseHeldProp(gm.vm, C, root.position, V, p, fx, ads, compact, jab);
+      gm.vm.visible = true;
     }
   }
   function preRender() { if (active) { C.layers.set(INTERIOR_LAYER); poseCam(); } }
@@ -314,6 +330,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   }
   const api = {
     enter, exit, eject, frame, get active() { return active || entering; },
+    ...(TEST ? { weaponPose: () => ({ ...viewPose, move: motion, model: FPS_WEAPONS[w.player.aim.id].model, visible: !!guns.get(FPS_WEAPONS[w.player.aim.id].model)?.vm.visible }) } : {}),
     stats: () => ({ active, x: +w.player.x.toFixed(1), z: +w.player.z.toFixed(1), hp: Math.round(w.player.hp), shield: Math.round(w.player.shield), weapon: w.player.aim.id, ammo: w.player.aim.ammo, nades: w.player.nades,
       foes: w.foes.filter(f => f.state !== 'dead').length, dead: w.foes.filter(f => f.state === 'dead').length, squads: Object.keys(w.squads), gen: w.genDown, core: w.coreDown, blast: w.blastOpen, phase: w.phase, kills: w.player.kills,
       draws: { glow: glow.count, orbs: orbs.count, crew: crew?.im.count || 0 }, programs: R.info.programs?.length || 0 }),

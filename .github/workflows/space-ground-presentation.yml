@@ -11,6 +11,7 @@ on:
       - 'client/assets/citizens/*.far.*'
       - 'scripts/conquest-presentation-browser.mjs'
       - 'scripts/conquest-distance-browser.mjs'
+      - 'scripts/far-wake-ground-motion-browser.mjs'
       - 'scripts/conquest-zoom-browser.mjs'
       - 'scripts/conquest-cloak-browser.mjs'
       - 'scripts/conquest-gear-browser.mjs'
@@ -33,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/conquest/battlefields.test.mjs client/conquest/conquest-core.test.mjs client/conquest/combat-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs client/js/ground-battle-launch.test.mjs server/space-conquest.test.mjs
+      - run: node --test client/conquest/weapon-motion.test.mjs client/conquest/battlefields.test.mjs client/conquest/conquest-core.test.mjs client/conquest/combat-core.test.mjs client/conquest/gunplay-core.test.mjs client/conquest/loadout-core.test.mjs client/js/ground-battle-launch.test.mjs server/space-conquest.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
@@ -41,6 +42,7 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/ground-presentation-http.log 2>&1 &
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/conquest-presentation-browser.mjs http://127.0.0.1:8080
+          node scripts/far-wake-ground-motion-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-distance-browser.mjs http://127.0.0.1:8080
           node scripts/conquest-zoom-browser.mjs http://127.0.0.1:8080
           node --test client/conquest/cloak-device.test.mjs

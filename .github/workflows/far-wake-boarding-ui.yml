@@ -6,6 +6,7 @@ on:
       - 'client/space/capital-*.mjs'
       - 'client/space/boarding-*.mjs'
       - 'client/conquest/gunplay-core.mjs'
+      - 'client/conquest/weapon-motion.mjs'
       - 'scripts/far-wake-boarding-ui-browser.mjs'
       - '.github/workflows/far-wake-boarding-ui.yml'
 jobs:

@@ -70,7 +70,17 @@ try{
     catch(e){console.log(await p.evaluate(()=>({car:window.__traffic.loaners.cars[0],b:window.__roadTestBlock,k:window.__city.input.keys.KeyW,h:document.getElementById('city-loaner-status')?.textContent})));throw e;}
     await p.keyboard.up('w');
     assert.match(await p.locator('#city-loaner-status').textContent(),/Condition (?:[0-9]|[1-9][0-9])%/);
-    await p.waitForFunction(()=>window.__traffic.grp.getObjectByName('traffic-vehicles').geometry.attributes.iCrash.array.some(x=>x>0));
+    await p.waitForFunction(()=>{
+     const t=window.__traffic, car=t.loaners.cars[0];
+     const mesh=t.grp.getObjectByName(t.stats().streetFleet==='ready'?'street-fleet-'+car.type:'traffic-vehicles');
+     if(!mesh?.visible)return false;
+     const damage=mesh.geometry.attributes.iCrash?.array, positions=mesh.instanceMatrix.array;
+     for(let slot=0;damage&&slot<mesh.count;slot++){
+      if(Math.hypot(positions[slot*16+12]-car.x,positions[slot*16+14]-car.z)>.04)continue;
+      if(damage.slice(slot*4,slot*4+4).some(x=>x>0))return true;
+     }
+     return false;
+    });
    }
    if(mobile){
     const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();

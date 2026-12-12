@@ -8,12 +8,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import {decodeStreetFleet,streetFleetStyle} from './traffic-art.mjs';
+import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
 const LOANER_PREVIEW = Q.get('garage') === 'preview';
 const STREET_FLEET = Q.get('street-fleet') === '1';
+const WEAR_PREVIEW=LOANER_PREVIEW&&Q.get('vehicle-wear')==='1';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
@@ -21,7 +23,8 @@ const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error
 function part(g, col, vt) {
   g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, c = new THREE.Color(col), a = new Float32Array(n * 3), t = new Float32Array(n).fill(vt);
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.setAttribute('vt', new THREE.BufferAttribute(t, 1)); if (g.attributes.uv) g.deleteAttribute('uv'); return g;
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.setAttribute('vt', new THREE.BufferAttribute(t, 1));
+  if(WEAR_PREVIEW)g.setAttribute('wearSurface',new THREE.Uint8BufferAttribute(new Uint8Array(n).fill(col===GLASS?1:col===TYRE?2:0),1)); if (g.attributes.uv) g.deleteAttribute('uv'); return g;
 }
 // Lazily reused by the authored INFAMOUS parking bay; no traffic agent or simulation.
 TR.makeParkedSedan=()=>new THREE.Mesh(vehicleGeo(0),new THREE.MeshStandardMaterial({vertexColors:true,color:0x849bac,roughness:.51,metalness:.24}));
@@ -83,7 +86,38 @@ function vehicleMaterial(preview, streetFleet=false) {
       `);
     };
   }
-  m.customProgramCacheKey = () => (streetFleet?'street-':'classic-')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
+  if(WEAR_PREVIEW){
+    const prior=m.onBeforeCompile;
+    m.onBeforeCompile=sh=>{
+      prior(sh);
+      sh.vertexShader=`attribute float wearSurface;
+attribute float iGlassDamage;
+attribute vec4 iFlatTires;
+varying float vGlassDamage;
+varying vec3 vWearLocal;
+`+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+vWearLocal=position;
+vGlassDamage=wearSurface==1.0?iGlassDamage:0.0;
+if(wearSurface==2.0){
+ float deflate=position.z>=0.0?(position.x>=0.0?iFlatTires.x:iFlatTires.y):(position.x>=0.0?iFlatTires.z:iFlatTires.w);
+ transformed.y *= 1.0-.26*deflate;
+ transformed.x *= 1.0+.095*deflate*(1.0-smoothstep(.06,.45,position.y));
+}`);
+      sh.fragmentShader=`varying float vGlassDamage;
+varying vec3 vWearLocal;
+`+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+if(vGlassDamage>.5){
+ vec2 glass=vec2(vWearLocal.x+vWearLocal.z*.66,vWearLocal.y);
+ vec2 h=glass*vec2(17.,24.);
+ float chip=fract(sin(dot(floor(h),vec2(12.9898,78.233)))*43758.5453);
+ if(vGlassDamage>1.5 && chip>.29) discard;
+ float edge=abs(fract(h.x+h.y*.31)-.5);
+ float cracks=1.-smoothstep(.014,.054,edge);
+ diffuseColor.rgb=mix(diffuseColor.rgb*.74,vec3(.58,.71,.75),cracks*.82);
+}`);
+    };
+  }
+  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?'street-':'classic-')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -116,6 +150,14 @@ function build() {
   const impact = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
   const footprint = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
   if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
+  const wearBuffers=g=>{
+    if(!WEAR_PREVIEW)return null;
+    const glass=new THREE.InstancedBufferAttribute(new Float32Array(N),1).setUsage(THREE.DynamicDrawUsage);
+    const tires=new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('iGlassDamage',glass);g.setAttribute('iFlatTires',tires);
+    return {glass,tires};
+  };
+  const legacyWear=wearBuffers(geo);
   const veh = new THREE.InstancedMesh(geo, vehicleMaterial(LOANER_PREVIEW), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
   let fleet=null, fleetFailed=false;
@@ -130,6 +172,8 @@ function build() {
         g.setAttribute('color',new THREE.Uint8BufferAttribute(part.color,3,true));
         g.setAttribute('paintMask',new THREE.Uint8BufferAttribute(part.paint,1,true));
         g.setIndex(new THREE.Uint16BufferAttribute(part.indices,1));
+        if(WEAR_PREVIEW)g.setAttribute('wearSurface',new THREE.Uint8BufferAttribute(part.paint.map((v,i)=>fleetWearSurface(...part.color.slice(i*3,i*3+3),v)),1));
+        const wear=wearBuffers(g);
         const dents=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
         const size=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
         if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
@@ -137,7 +181,7 @@ function build() {
         mesh.setColorAt(0,new THREE.Color(1,1,1));
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.count=0;mesh.frustumCulled=false;mesh.name='street-fleet-'+type;mesh.userData.traffic=true;grp.add(mesh);
-        return {mesh,dents,size,lamps:part.lamps,count:0};
+        return {mesh,dents,size,wear,lamps:part.lamps,count:0};
       });
       veh.visible=false;veh.count=0;
     }).catch(()=>{fleetFailed=true;});
@@ -350,7 +394,7 @@ function build() {
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
   if(LOANER_PREVIEW) void import('./city-loaners.mjs').then(({createCityLoaners})=>{
-    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear});
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,wear:WEAR_PREVIEW});
   }).catch(error=>console.warn('Vehicle preview unavailable',error));
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
@@ -381,6 +425,12 @@ function build() {
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
       mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
       const zones=car.damageZones;
+      const worn=art?art.wear:legacyWear;
+      if(worn){
+        const flats=car.wear?.flats;
+        worn.glass.setX(slot,car.wear?.glass??0);
+        worn.tires.setXYZW(slot,flats?.[0]??0,flats?.[1]??0,flats?.[2]??0,flats?.[3]??0);
+      }
       if(impact){
         (art?.dents??impact).setXYZW(slot,zones?.[0]||0,zones?.[1]||0,zones?.[2]||0,zones?.[3]||0);
         (art?.size??footprint).setXY(slot,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
@@ -409,10 +459,12 @@ function build() {
         a.mesh.count=a.count;if(!a.count)continue;
         a.mesh.instanceMatrix.needsUpdate=true;a.mesh.instanceColor.needsUpdate=true;
         if(a.dents){a.dents.needsUpdate=true;a.size.needsUpdate=true;}
+        if(a.wear){a.wear.glass.needsUpdate=true;a.wear.tires.needsUpdate=true;}
       }
     }else{
       veh.count=k;veh.instanceMatrix.needsUpdate=true;veh.instanceColor.needsUpdate=true;iType.needsUpdate=true;
       if(impact){impact.needsUpdate=true;footprint.needsUpdate=true;}
+      if(legacyWear){legacyWear.glass.needsUpdate=true;legacyWear.tires.needsUpdate=true;}
     }
     let sparks=0;
     const fxImpact=TR.loaners?.effect;

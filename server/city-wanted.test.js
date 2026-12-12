@@ -168,3 +168,37 @@ test('Combat is capped at eight seats even in a full presence room; leaving or d
   assert.ok(system.position(players[59]));
   assert.equal(system.position(players[58]),undefined);
 });
+
+test('Alternate entries require a nearby designated sedan or a fresh NPC warning and deliberate escalation',()=>{
+  const a={...players[0]}, b={...players[1]}, events=[], replies=[];
+  const s=makeWanted(new Map([[a.id,a],[b.id,b]]),m=>events.push(m),()=>{},{
+    knownNpc:id=>['nia','maya'].includes(id),reply:(c,m)=>replies.push([c.id,m.kind,m.npc])
+  });
+  const act=(c,op,fields,now)=>{c.posAt=now;s.handle(c,{op,...fields},now)};
+  act(a,'take-parked-car',{car:'plaza-parked-sedan'},1100);
+  a.x=11;a.z=56;
+  act(a,'take-parked-car',{car:'some-player-car'},1700);
+  act(a,'theft',{car:'plaza-parked-sedan'},2300);
+  assert.equal(events.length,0);
+  act(a,'take-parked-car',{car:'plaza-parked-sedan'},2900);
+  assert.equal(events[0].why,'theft');
+  act(a,'leave',{},3000);
+  assert.deepEqual(events.at(-1).pos,{x:11,y:0,z:56});
+  act(a,'cross-npc',{npc:'nia'},3500);
+  act(a,'warn-npc',{npc:'nobody'},4100);
+  act(a,'warn-npc',{npc:'nia'},4700);
+  assert.deepEqual(replies.at(-1),[a.id,'warning','nia']);
+  act(b,'cross-npc',{npc:'nia'},4800);
+  act(a,'cross-npc',{npc:'maya'},5300);
+  act(a,'warn-npc',{npc:'nia'},5900);
+  act(a,'cross-npc',{npc:'nia'},21500);
+  act(a,'warn-npc',{npc:'maya'},22100);
+  a.x=30;
+  act(a,'cross-npc',{npc:'maya'},22700);
+  assert.equal(s.roster().length,0);
+  act(a,'warn-npc',{npc:'maya'},23300);
+  assert.equal(s.roster().length,0);
+  act(a,'cross-npc',{npc:'maya'},23900);
+  assert.equal(events.at(-1).why,'provocation');
+  assert.deepEqual(s.roster().map(row=>row[0]),[a.id]);
+});

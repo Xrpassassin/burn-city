@@ -7,3 +7,18 @@ The deck reuses one bounded server tick and the existing presence feed, with a m
 
 ## Rollout
 Production Fly app `burn-city-game`: on by default for XRPL only. Explicit `CITY_INFAMOUS=0` turns the feature off at application restart/redeploy. Other environments default off; use `CITY_INFAMOUS=1` for staging. A branch merge is not a production verification: check the served revision and health, then test a participant and spectator before announcing live. No other modes or currencies are enabled by this switch.
+
+### Alternate entries
+
+In the XRPL pilot, the designated parked sedan beside the Plaza can trigger INFAMOUS.
+Check the sedan first, then choose **Take the sedan · opt into PvP**. Patrol
+responds before departure: the entry uses the existing Plaza Deck, not a
+drivable stolen vehicle. Loaners and other players' cars are unaffected.
+
+When talking to a nearby city citizen, **Provoke this citizen** gets a warning.
+Choose **Push your luck · opt into PvP** within 15 seconds to enter; close the
+chat or walk away to back off. Ordinary messages and AI responses are never
+inputs to PvP. The room validates the citizen ID, per-connection warning,
+fresh walking position, range from the start of the confrontation, and deck
+capacity. Citizen proximity itself is checked on the client because their
+walking paths are local. Responses to an unfinished confrontation are private.

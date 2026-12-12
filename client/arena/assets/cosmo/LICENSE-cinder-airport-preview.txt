@@ -1,0 +1,5 @@
+Centurion C-RAM game-art asset
+Original: https://sketchfab.com/3d-models/centurion-c-ram-10ea7349c7574ca7a43991eece92c9a9
+Author: Muhamad Mirza Arrafi
+License: Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/)
+Changes: reduced polygon count and texture resolution; repacked as a self-contained GLB for the optional BURN City airport art preview.

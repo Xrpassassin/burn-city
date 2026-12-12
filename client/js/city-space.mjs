@@ -1045,7 +1045,7 @@ function init() {
       if (!earth) return;
       cinderOrbit = toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 });
       cinder = createCinderBatteries({ THREE, parent: S, orbitalLayer: SPACE_LAYER,
-        ground: cinderGround, eventsEnabled: cinderEvents,
+        ground: cinderGround, eventsEnabled: cinderEvents, airportArt: Q.get('cinderArt') === '1',
         orbit: cinderOrbit,
         districtPos: name => { const n = c.N?.[name]; return n?.pos ? { x: n.pos.x, y: Math.max(110, n.h + 10), z: n.pos.z } : null; },
         notify: text => window.__bcNotify?.({ text, key: 'cinder-battery', kind: 'hint' }) });

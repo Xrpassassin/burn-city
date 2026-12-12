@@ -34,7 +34,7 @@ test('Same-room participants both must challenge; shield soaks pulse and strike;
   system.handle(b,challenge,3100);
   b.x=10;system.handle(a,{op:'strike',target:b.id},3800);assert.equal(events.length,2);
   b.x=5;system.handle(a,{op:'strike',target:b.id},4400);assert.deepEqual(system.roster()[1].slice(0,3),[2,100,32]);
-  system.handle(a,{op:'strike',target:b.id},5100);assert.equal(events.length,3);
+  system.handle(a,{op:'strike',target:b.id},5100);assert.equal(events.length,4);
   for(const p of [a,b])p.posAt=7601;
   system.tick(7601);assert.deepEqual(system.roster()[0].slice(0,3),[1,100,36]);
   system.handle(b,{op:'leave'},7650);
@@ -51,4 +51,34 @@ test('Trusted theft hook starts once; disconnect/expiry clears bounded in-memory
   b.posAt=62000;system.carStolen(b,62000);
   b.md='f';system.tick(62001);
   assert.deepEqual(system.roster(),[]);
+});
+
+test('Heat is server-derived, caps at three, speeds up only the participant patrol, and clears on leaving',()=>{
+  const {a,b,c,system,events}=setup(), challenge={op:'challenge',npc:'plaza-patrol',heat:3};
+  system.handle(a,challenge,1100);system.handle(b,challenge,1100);
+  const heat=p=>system.roster().find(r=>r[0]===p.id)?.[4];
+  const action=(time,target=b,op='strike')=>{
+    a.posAt=b.posAt=c.posAt=time;
+    system.handle(a,{op,target:target.id,heat:3},time);
+  };
+  assert.equal(heat(a),1);
+  action(2000,b,'heat');action(2600,c);
+  assert.equal(heat(a),1);assert.equal(heat(c),undefined);
+  action(3200);
+  assert.equal(heat(a),2);assert.equal(heat(b),1);
+  action(3800); // strike cooldown
+  assert.equal(heat(a),2);
+  action(4800);action(6400);action(8000);
+  assert.equal(heat(a),3);
+  assert.deepEqual(events.filter(e=>e.why==='heat').map(e=>e.heat),[2,3]);
+  system.tick(8000);
+  assert.ok(events.some(e=>e.why==='pulse'&&e.id===a.id));
+  let pulses=events.filter(e=>e.why==='pulse'&&e.id===a.id).length;
+  for(const p of [a,b,c])p.posAt=11500;
+  system.tick(11500);
+  assert.equal(events.filter(e=>e.why==='pulse'&&e.id===a.id).length,pulses+1);
+  assert.equal(events.filter(e=>e.why==='pulse'&&e.id===b.id).length,1);
+  system.handle(a,{op:'leave'},11501);
+  assert.equal(heat(a),undefined);assert.equal(events.at(-1).heat,0);
+  system.handle(a,challenge,11502);assert.equal(heat(a),1);
 });

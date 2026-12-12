@@ -102,7 +102,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
     panel.hidden=!(near||local||(safe()&&now<eventUntil));
     if(panel.hidden)return;
-    const {status,gauges,hp,shield,start,strike,drop}=panel.parts;
+    const {status,gauges,hp,shield,start,strike,drop,gear}=panel.parts;
     const text=now<eventUntil?eventText:local?'Wanted · patrol pursuing':'Plaza checkpoint · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     gauges.hidden=!local; start.hidden=!!local||!near; strike.hidden=!local; drop.hidden=!local; gear.hidden=!local;

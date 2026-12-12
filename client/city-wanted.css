@@ -19,3 +19,7 @@
 .bc-gear-ring button{position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);max-width:38%}
 .bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(235px,43vh)}
 .bc-gear-ring:not([data-slots="1"]) button{width:29%;white-space:normal;overflow-wrap:anywhere}
+.bc-wanted-panel button[title^="Open gear"]{touch-action:none;user-select:none;-webkit-touch-callout:none}
+.bc-gear-wheel button[data-drag-target]{outline:2px solid #a8dcff;outline-offset:3px;background:#16364a}
+.bc-gear-hint{font-size:.75rem;margin:.2rem 0}
+@media(pointer:fine){.bc-gear-hint{display:none}}

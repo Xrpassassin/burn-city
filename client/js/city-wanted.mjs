@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
-import { POST, HEALTH, SHIELD, MAX_HEAT, PERIMETER } from './city-wanted-rules.mjs';
+import { POST, HEALTH, SHIELD, MAX_HEAT, DECK, COVER, moveContest } from './city-wanted-rules.mjs';
 
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
-  let gearWheel, equipped=null;
+  let gearWheel, equipped=null, deck, predicted, returnTo, intentAt=0;
   const wanted=new Map();
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
@@ -38,7 +38,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   const feedback=(text) => { eventText=text; eventUntil=performance.now()+2700; };
   const safe = () => {
     const w=world();
-    return w?.getMode() === 'explore' && !w.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active && !window.__jetThrust;
+    return w?.getMode() === 'explore' && !w.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active && !window.__skate?.active && !window.__traffic?.loaners?.active && !window.__estatesIslandLive?.active && !window.__jetThrust;
   };
   function closest() {
     let dist=4.8, result=null;
@@ -47,7 +47,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     for(const [id] of wanted) {
       if(id===self())continue;
       const p=peers.get(id);
-      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9||Math.hypot(p.tx-POST.x,p.tz-POST.z)>PERIMETER)continue;
+      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9)continue;
       const d=Math.hypot(me.x-p.tx,me.z-p.tz);
       if(d<dist){dist=d;result=id;}
     }
@@ -55,6 +55,40 @@ export function makeCityWanted({ world, peers, send, self }) {
   }
   const tell=(op, data={}) => send({t:'wanted',op,...data});
   function leave(){tell('leave');}
+  function applyPose(pos){
+    const w=world();if(!w?.P?.pos||!pos)return;
+    w.P.pos.set(pos.x,pos.y,pos.z);w.P.vel?.set(0,0,0);w.P.onGround=true;
+  }
+  function drive(dt,x,z){
+    if(!own)return false;
+    const now=performance.now();
+    if(!safe()||!predicted){leave();return true;}
+    if(document.querySelector('.bc-gear-wheel[open]'))x=z=0;
+    const qx=Math.round(Math.max(-1,Math.min(1,x))*100),qz=Math.round(Math.max(-1,Math.min(1,z))*100);
+    if (now-intentAt>=250){
+      send({t:'p',wd:[qx,qz]});intentAt=now;
+    }
+    // Predict only against the same static deck, then reconcile every server snapshot.
+    predicted=moveContest(predicted,qx/100,qz/100,dt);
+    applyPose(predicted);
+    return true;
+  }
+  function loadDeck(){
+    if(deck||!world()?.S)return;
+    deck=new THREE.Group();
+    deck.name='infamous-contest-deck';
+    const add=(x,y,z,w,h,d,color)=>{
+      const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:.63,metalness:.38}));
+      m.position.set(x,y,z);deck.add(m);
+    };
+    add(DECK.x,DECK.y-.38,DECK.z,DECK.hx*2,.76,DECK.hz*2,0x242c34);
+    for(const {x,z,hx,hz,h} of COVER)add(x,DECK.y+h/2,z,2*hx,h,2*hz,0x874c32);
+    for(const dir of [-1,1]){
+      add(DECK.x,DECK.y+.37,DECK.z+dir*DECK.hz,DECK.hx*2,.74,.2,0x625650);
+      add(DECK.x+dir*DECK.hx,DECK.y+.37,DECK.z,.2,.74,DECK.hz*2,0x625650);
+    }
+    world().S.add(deck);
+  }
   function mount() {
     if(panel)return;
     panel=make('section',null,'bc-wanted-panel'); panel.setAttribute('aria-label','INFAMOUS city activity'); panel.hidden=true;
@@ -75,7 +109,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     start.onclick=()=>{
       const p=world()?.P?.pos;
       if(!p||!safe()||Math.hypot(p.x-POST.x,p.z-POST.z)>POST.range-0.2)return;
-      if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter the plaza contest. Walk out to stand down.”');return;}
+      if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter the plaza deck. Use Stand down to return to the city.”');return;}
       armed=false; tell('challenge',{npc:POST.id});
     };
     strike.onclick=()=>{const target=closest();if(safe()&&own&&equipped===LOANER&&target!==null)tell('strike',{target});};
@@ -110,6 +144,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(!near)armed=false;
     if(!panel&&(near||local))mount();
     if(patrol||near||wanted.size)loadProps();
+    if(near||wanted.size)loadDeck();
+    if(deck)deck.visible=near||wanted.size>0;
     if(post)post.visible=w.C?.position.distanceToSquared(post.position)<80*80;
     if(patrol) {
       let n=0;
@@ -154,25 +190,43 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    if(own&&returnTo)applyPose(returnTo);
+    own=null; predicted=null; returnTo=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(post)post.visible=false;
     if(patrol)patrol.count=0;
+    if(deck)deck.visible=false;
   }
-  function syncOwn() {
+  function syncOwn(pos){
     const next=wanted.get(self());
-    if(!next)equipped=null;
-    else if(!own)equipped=LOANER;
+    if(!next){
+      if (own)applyPose(pos||returnTo);
+      equipped=null; predicted=null; returnTo=null;
+    }else{
+      if(!own){
+        const p=world()?.P?.pos;
+        returnTo=p&&{x:p.x,y:p.y,z:p.z};
+        equipped=LOANER;intentAt=0;
+      }
+      const center=next[5];
+      if(center){
+        const error=predicted?Math.hypot(predicted.x-center.x,predicted.z-center.z):Infinity;
+        if(error>1.65||!own) predicted=center;
+        else if(error>.35)predicted=moveContest(center,(predicted.x-center.x)/3,(predicted.z-center.z)/3,.28);
+        applyPose(predicted);
+      }
+    }
     own=next;
     gearWheel?.update();
   }
   return {
+    drive, get active(){return !!own;}, leave,
     welcome:next=>reset(next===true), close:()=>reset(false),
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
     event(m){
       if(!enabled)return;
-      if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat]); else wanted.delete(m.id);
-      syncOwn(); repaint();
+      if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
+      syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self())feedback(({challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update

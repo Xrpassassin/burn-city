@@ -1,6 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {makeWanted}=require('./city-wanted');
+const {DECK,COVER,ENTRY_SPOTS,moveContest,clearContestLine}=require('../client/js/city-wanted-rules.mjs');
 const players=[
   {id:1,x:4,y:0,z:54,md:'w',seen:true,posAt:1000},
   {id:2,x:5,y:0,z:54,md:'w',seen:true,posAt:1000},
@@ -32,10 +33,9 @@ test('Same-room participants both must challenge; shield soaks pulse and strike;
   system.handle(c,{op:'strike',target:a.id},3000);
   assert.equal(events.length,1);
   system.handle(b,challenge,3100);
-  b.x=10;system.observe(b,3800);system.handle(a,{op:'strike',target:b.id},3800);assert.equal(events.length,2);
-  b.x=5;system.observe(b,4400);system.handle(a,{op:'strike',target:b.id},4400);assert.deepEqual(system.roster()[1].slice(0,3),[2,100,32]);
+  system.handle(a,{op:'strike',target:b.id},4400);assert.deepEqual(system.roster()[1].slice(0,3),[2,100,32]);
   system.handle(a,{op:'strike',target:b.id},5100);assert.equal(events.length,4);
-  for(const p of [a,b])p.posAt=7601;
+  for(const p of [a,b])system.input(p,[0,0],7601);
   system.tick(7601);assert.deepEqual(system.roster()[0].slice(0,3),[1,100,36]);
   system.handle(b,{op:'leave'},7650);
   system.handle(a,{op:'strike',target:b.id},8100);assert.equal(events.at(-1).why,'leave');
@@ -49,7 +49,7 @@ test('Trusted theft hook starts once; disconnect/expiry clears bounded in-memory
   assert.equal(events.length,1);assert.equal(events[0].why,'theft');
   system.tick(61300);assert.deepEqual(system.roster(),[]);
   b.posAt=62000;system.carStolen(b,62000);
-  b.md='f';system.tick(62001);
+  system.disconnect(b.id);
   assert.deepEqual(system.roster(),[]);
 });
 
@@ -59,6 +59,7 @@ test('Heat is server-derived, caps at three, speeds up only the participant patr
   const heat=p=>system.roster().find(r=>r[0]===p.id)?.[4];
   const action=(time,target=b,op='strike')=>{
     a.posAt=b.posAt=c.posAt=time;
+    [a,b,c].forEach(p=>system.input(p,[0,0],time));
     system.handle(a,{op,target:target.id,heat:3},time);
   };
   assert.equal(heat(a),1);
@@ -74,7 +75,7 @@ test('Heat is server-derived, caps at three, speeds up only the participant patr
   system.tick(8000);
   assert.ok(events.some(e=>e.why==='pulse'&&e.id===a.id));
   let pulses=events.filter(e=>e.why==='pulse'&&e.id===a.id).length;
-  for(const p of [a,b,c])p.posAt=11500;
+  for(const p of [a,b,c]){p.posAt=11500;system.input(p,[0,0],11500);}
   system.tick(11500);
   assert.equal(events.filter(e=>e.why==='pulse'&&e.id===a.id).length,pulses+1);
   assert.equal(events.filter(e=>e.why==='pulse'&&e.id===b.id).length,1);
@@ -82,30 +83,65 @@ test('Heat is server-derived, caps at three, speeds up only the participant patr
   assert.equal(heat(a),undefined);assert.equal(events.at(-1).heat,0);
   system.handle(a,challenge,11502);assert.equal(heat(a),1);
 });
-test('Walk out into a neutral area, stand down immediately, and reject a discontinuous return',()=>{
+test('Only validated direction is integrated, time is server-owned, and stand down restores the plaza',()=>{
   const {a,system,events}=setup(), challenge={op:'challenge',npc:'plaza-patrol'};
   system.handle(a,challenge,1100);
-  for(let i=1;i<=5;i++){
-    const at=1100+i*1000;
-    a.posAt=at;a.x+=5;system.observe(a,at);
+  assert.deepEqual(system.position(a),ENTRY_SPOTS[0]);
+  system.input(a,[101,0],1150);system.tick(1300);
+  assert.deepEqual(system.position(a),ENTRY_SPOTS[0]);
+  for(let t=1301;t<1400;t++)system.input(a,[100,0],t);
+  system.tick(1400);
+  assert.ok(Math.abs(system.position(a).x-2.46)<1e-8);
+  system.tick(2400);
+  assert.ok(Math.abs(system.position(a).x-2.46)<1e-8,'stale intent stops moving');
+  system.handle(a,{op:'leave'},2500);
+  assert.equal(system.position(a),undefined);
+  assert.deepEqual(events.at(-1).pos,{x:4,y:0,z:54});
+});
+test('Fixed geometry blocks edge movement, physical cover and a nearby strike through a wall',()=>{
+  const q=COVER[0];
+  const south={x:q.x,y:DECK.y,z:q.z+1.5},north={x:q.x,y:DECK.y,z:q.z-1.5};
+  assert.equal(clearContestLine(south,north),false);
+  assert.equal(clearContestLine({...south,x:5},{...north,x:5}),true);
+  let p=south;
+  for(let i=0;i<50;i++)p=moveContest(p,0,-1,.34);
+  assert.ok(p.z>=q.z+q.hz+.34,'cannot cross the cover');
+  for(let i=0;i<50;i++)p=moveContest(p,1,0,.34);
+  assert.ok(p.x<=DECK.x+DECK.hx-.34,'cannot walk off the edge');
+  assert.equal(p.y,DECK.y);
+  const {a,b,events,system}=setup(),challenge={op:'challenge',npc:'plaza-patrol'};
+  system.handle(a,challenge,1100);system.handle(b,challenge,1100);
+  // Drive the actual simulation to opposite sides of a cover box.
+  let now=1100;
+  function travel(c,x,z,duration) {
+    for(let i=0;i<duration;i++){now+=100;for(const other of [a,b])system.input(other,other===c?[x,z]:[0,0],now);system.tick(now);}
   }
-  assert.deepEqual(system.roster(),[]);
-  assert.equal(events.at(-1).why,'boundary');
-  a.x=4;a.posAt=6601;system.handle(a,challenge,6601);
-  assert.deepEqual(system.roster(),[],'neutral exit has a short re-entry cooldown');
-  a.posAt=11500;system.handle(a,challenge,11500);
-  assert.equal(system.roster().length,1);
-  a.x=15;a.posAt=11600;system.observe(a,11600);
-  assert.deepEqual(system.roster(),[]);
-  assert.equal(events.at(-1).why,'movement');
+  travel(a,0,-100,9); // x 2, south of cover
+  travel(b,0,-100,19); // x 6, can go around east edge
+  travel(b,-100,0,9);
+  const p1=system.position(a),p2=system.position(b);
+  assert.ok(Math.hypot(p1.x-p2.x,p1.z-p2.z)<5);
+  assert.equal(clearContestLine(p1,p2),false);
+  system.handle(a,{op:'strike',target:b.id},now);
+  assert.equal(events.some(e=>e.why==='strike'),false);
 });
 test('Independent rival strikes share a victim grace window and never affect passive spectators',()=>{
   const {a,b,c,system,events}=setup(), challenge={op:'challenge',npc:'plaza-patrol'};
   system.handle(a,challenge,1100);system.handle(b,challenge,1100);system.handle(c,challenge,1100);
-  system.handle(a,{op:'strike',target:b.id},2800);
-  system.handle(c,{op:'strike',target:b.id},2810);
+  let n=1100;
+  for(const [dx,dz,steps] of [[0,100,13],[100,0,16]]){
+    for(let i=0;i<steps;i++){
+      n+=100;
+      [a,b,c].forEach(p=>system.input(p,p===c?[dx,dz]:[0,0],n));
+      system.tick(n);
+    }
+  }
+  assert.ok(Math.hypot(system.position(c).x-system.position(b).x,system.position(c).z-system.position(b).z)<5);
+  assert.ok(clearContestLine(system.position(c),system.position(b)));
+  system.handle(a,{op:'strike',target:b.id},n);
+  system.handle(c,{op:'strike',target:b.id},n+10);
   assert.equal(events.filter(e=>e.id===b.id&&e.why==='strike').length,1);
-  system.handle(b,{op:'leave'},2820);
-  system.handle(a,{op:'strike',target:b.id},5000);
+  system.handle(b,{op:'leave'},n+20);
+  system.handle(a,{op:'strike',target:b.id},n+2000);
   assert.equal(events.filter(e=>e.id===b.id&&e.why==='strike').length,1);
 });

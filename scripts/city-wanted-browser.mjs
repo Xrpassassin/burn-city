@@ -9,12 +9,17 @@ const HARNESS=`<!doctype html><meta name="viewport" content="width=device-width,
 import * as THREE from 'three';
 const x=Number(new URLSearchParams(location.search).get('x'));
 const C=new THREE.PerspectiveCamera(48,1,.1,1000);
-C.position.set(4,4,65); C.lookAt(4,3,54); C.updateMatrixWorld();
+C.position.set(4,9,84); C.lookAt(4,9,54); C.updateMatrixWorld();
 window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(x,0,54)},getMode:()=> 'explore',isTour:()=>false,TIER:'low',MOBILE:matchMedia('(pointer:coarse)').matches};
 window.__ready=true;
 await import('/js/city.js');
+window.__deckHarnessKeys=new Set();
+addEventListener('keydown',e=>window.__deckHarnessKeys.add(e.code));
+addEventListener('keyup',e=>window.__deckHarnessKeys.delete(e.code));
+function drive(){requestAnimationFrame(drive); const K=window.__deckHarnessKeys;window.__cityWanted.drive(1/60,(K.has('KeyD')?1:0)-(K.has('KeyA')?1:0),(K.has('KeyS')?1:0)-(K.has('KeyW')?1:0));}
+drive();
 </script>`;
-const FULL=process.env.WANTED_FULL_CITY==='1';
+const FULL=mobile=>process.env.WANTED_FULL_CITY===(mobile?'phone':'desktop')||process.env.WANTED_FULL_CITY==='1';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 async function session(mobile,x) {
   const ctx=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:390,height:660}:{width:820,height:490},isMobile:mobile,hasTouch:mobile});
@@ -30,7 +35,7 @@ async function session(mobile,x) {
   page.on('websocket',ws=>ws.on('framereceived',({payload})=>{try {const m=JSON.parse(payload);if(m.t==='wanted'||m.t==='w')received.push(m);}catch{}}));
   page.on('pageerror',e=>console.warn('Page warning:',e.message));
   const q=new URLSearchParams({citysrv:origin,mode:'explore',pos:x+',54,0',x:String(x),q:'low',noguide:'1'});
-  await page.goto(origin+(FULL?'/?':'/__wanted-test.html?')+q,{waitUntil:'domcontentloaded'});
+  await page.goto(origin+(FULL(mobile)?'/?':'/__wanted-test.html?')+q,{waitUntil:'domcontentloaded'});
   return {ctx,page,received};
 }
 async function lateJoin(activeId,level) {
@@ -75,6 +80,8 @@ try {
   const activeId=a.received.find(m=>m.t==='w').id;
   await lateJoin(activeId,1);
   await a.page.locator('.bc-wanted-heat[data-heat="1"]').waitFor();
+  await a.page.waitForFunction(()=>window.__city.P.pos.y===12);
+  await b.page.waitForFunction(()=>window.__city.S.getObjectByName('infamous-contest-deck')?.visible&&window.__city.P.pos.y===0);
   assert.equal(await a.page.locator('.bc-infamous-lit').count(),3);
   assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
   await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
@@ -142,9 +149,27 @@ try {
   await b.page.locator('.bc-wanted-badge[data-heat="2"]').waitFor();
   assert.equal(await b.page.locator('.bc-wanted-badge .bc-flame-lit').count(),2);
   await lateJoin(activeId,2);
+  const old=await b.page.evaluate(()=>[window.__city.P.pos.x,window.__city.P.pos.z]);
+  await b.page.keyboard.down('w');
+  await a.page.waitForFunction(({old,id})=>{const peer=window.__peers.get(id);return peer&&Math.hypot(peer.tx-old[0],peer.tz-old[1])>1.6;},{old,id:b.received.find(m=>m.t==='w').id});
+  await b.page.keyboard.up('w');
   await b.page.getByRole('button',{name:'Stand down'}).click();
+  await b.page.waitForFunction(()=>window.__city.P.pos.y===0);
   await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
   assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
+  if(FULL(true)){
+    const old=await a.page.evaluate(()=>[window.__city.P.pos.x,window.__city.P.pos.z]);
+    const joy=await a.page.locator('#joy').boundingBox();
+    const point={x:Math.round(joy.x+joy.width/2),y:Math.round(joy.y+joy.height/2),id:17};
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+    try {
+      await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...point,y:point.y-35}]});
+      await b.page.waitForFunction(({old,id})=>{const peer=window.__peers.get(id);return peer&&Math.hypot(peer.tx-old[0],peer.tz-old[1])>1.2;},{old,id:activeId});
+    } finally {await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+    await a.page.getByRole('button',{name:'Stand down'}).tap();
+    await a.page.waitForFunction(()=>window.__city.P.pos.y<4&&!window.__cityWanted.active);
+    console.log('Full-render phone joystick moves a server-owned contender visible to the desktop spectator; touch returns to the plaza.');
+  }
   console.log('Phone tap joins the same live city room; desktop sees Wanted badge/patrol while passive; both opt in before damage; stand down restores immunity.');
 }finally{await browser.close();}

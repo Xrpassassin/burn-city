@@ -35,7 +35,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   dialog.append(header, note, ring, hint);
   document.body.append(dialog);
 
-  let timer = null, drag = null, slots = [], buttons = [], suppressClickUntil = 0;
+  let timer = null, drag = null, slots = [], buttons = [], suppressClickUntil = 0, suppressedPointer = null;
   function endDrag() {
     if (!drag) return;
     const {id} = drag;
@@ -46,6 +46,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   function preview(e) {
     const i = gearSlotAt(e.clientX - drag.x, e.clientY - drag.y, slots.length);
     if (i >= 0) drag.moved = true;
+    drag.slot = i;
     buttons.forEach((b, j) => b.toggleAttribute('data-drag-target', i === j));
     return i;
   }
@@ -59,7 +60,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     equip(id);
     dialog.close();
   }
-  function open() {
+  function open(previewOnly=false) {
     if (!isActive() || dialog.open || document.querySelector('dialog[open]') ||
         document.body.classList.contains('gm-open')) return;
     ring.replaceChildren();
@@ -75,18 +76,33 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
       ring.append(b);
       return b;
     });
-    dialog.showModal();
-    (buttons.find(b=>b.getAttribute('aria-pressed')==='true') || buttons[0]).focus();
+    if(previewOnly){
+      dialog.classList.add('bc-gear-drag-preview');
+      dialog.setAttribute('open',''); // visual only: do not move focus or make the captured opener inert
+    }else showPicker();
     return true;
+
+  }
+  function showPicker(){
+    if(dialog.classList.contains('bc-gear-drag-preview')){
+      dialog.removeAttribute('open');dialog.classList.remove('bc-gear-drag-preview');
+    }
+    dialog.showModal();
+    (buttons.find(b=>b.getAttribute('aria-pressed')==='true') || buttons[0]).focus({preventScroll:true});
+  }
+  function dismiss(){
+    if(dialog.classList.contains('bc-gear-drag-preview')){
+      dialog.removeAttribute('open');dialog.classList.remove('bc-gear-drag-preview');
+    }else dialog.close();
   }
   opener.addEventListener('click',e => {
     if(e.detail && performance.now() < suppressClickUntil) {e.preventDefault(); return;}
     open();
   });
   opener.addEventListener('pointerdown',e => {
-    if(e.pointerType!=='touch' || !e.isPrimary || drag || !open()) return;
+    if(e.pointerType!=='touch' || !e.isPrimary || drag || !open(true)) return;
     e.preventDefault();
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1};
     opener.setPointerCapture?.(e.pointerId);
   });
   // Listen in capture phase so dragging across the modal/backdrop stays one gesture.
@@ -95,17 +111,26 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   },{capture:true,passive:false});
   document.addEventListener('pointerup',e=>{
     if(drag?.id!==e.pointerId)return;
-    const i=preview(e), moved=drag.moved;
+    const {slot:i,moved}=drag;
     endDrag();
+    suppressedPointer=e.pointerId;
     suppressClickUntil=performance.now()+400;
-    if(i>=0){e.preventDefault();choose(slots[i].id);}
-    else if(moved){e.preventDefault();dialog.close();}
+    if(i>=0){e.preventDefault();dismiss();choose(slots[i].id);}
+    else if(moved){e.preventDefault();dismiss();}
+    else showPicker();
     // A stationary tap leaves the wheel open for deliberate tap selection.
   },{capture:true,passive:false});
+  // showModal can retarget a touch compatibility click if it shifts the viewport.
+  // Do not let the opener's gesture click through to a slot or city control.
+  document.addEventListener('click',e=>{
+    if(e.pointerType==='touch' && e.pointerId===suppressedPointer && performance.now()<suppressClickUntil){
+      e.preventDefault();e.stopImmediatePropagation();
+    }
+  },true);
   document.addEventListener('pointercancel',e=>{
     if(drag?.id!==e.pointerId)return;
     endDrag();
-    if(dialog.open)dialog.close();
+    if(dialog.open)dismiss();
   },true);
   dialog.addEventListener('close',() => {
     endDrag();
@@ -131,12 +156,12 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   document.addEventListener('keyup',e=>{ if(e.code==='KeyG')stopHold(); });
   window.addEventListener('blur',()=>{
     stopHold();
-    if(drag){endDrag(); if(dialog.open)dialog.close();}
+    if(drag){endDrag(); if(dialog.open)dismiss();}
   });
   return { update() {
     if(!isActive()) {
       stopHold();
-      if(dialog.open)dialog.close();
+      if(dialog.open)dismiss();
     }
   }};
 }

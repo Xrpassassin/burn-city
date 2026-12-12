@@ -37,3 +37,5 @@
 .bc-infamous-title .bc-infamous-lit:nth-child(even){animation-delay:-.85s}
 @keyframes bc-infamous-ember{to{text-shadow:0 -2px 3px #ec7745,0 -6px 10px #c94221}}
 @media(prefers-reduced-motion:reduce){.bc-infamous-title .bc-infamous-lit{animation:none}}
+
+.bc-gear-drag-preview{position:fixed;inset:0;margin:auto;height:max-content;z-index:999;pointer-events:none;text-align:center}

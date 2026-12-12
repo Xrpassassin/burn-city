@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import WebSocket from 'ws';
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const HARNESS=`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/style.css">
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {decodeStreetFleet,streetFleetStyle} from './traffic-art.mjs';
+import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled} from './traffic-art.mjs';
 import {VEHICLES} from './traffic-core.mjs';
 const b=readFileSync(new URL('../assets/traffic/street-fleet.bin',import.meta.url));
 const read=()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
@@ -27,4 +27,15 @@ test('fallback on truncated or bad assets; use rarity only for ambient styles',(
  assert.equal(streetFleetStyle({type:4,i:10,spec:{}}),4);
  assert.equal(streetFleetStyle({type:0,i:0}),0);
  assert.equal(streetFleetStyle({type:6,i:1}),6);
+});
+
+test('new art is the default only in BURN City and existing links and escape hatch still work',()=>{
+ assert.equal(streetFleetEnabled(null,'xrpl'),true);
+ assert.equal(streetFleetEnabled('', 'xrpl'),false);
+ assert.equal(streetFleetEnabled('0','xrpl'),false);
+ assert.equal(streetFleetEnabled('1','xrpl'),true);
+ for(const other of ['solana','sui','ethereum','base',undefined]){
+  assert.equal(streetFleetEnabled(null,other),false);
+  assert.equal(streetFleetEnabled('1',other),true);
+ }
 });

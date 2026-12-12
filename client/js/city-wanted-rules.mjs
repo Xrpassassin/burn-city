@@ -13,8 +13,12 @@ export const MAX_HEAT = HEAT_INTERVAL.length - 1;
 // combat geometry from an unknown city district or from a client report.
 export const COURT = Object.freeze({x:4.5,y:0,z:52,hx:10.5,hz:10});
 export const CONTEST_CAPACITY=8;
-// Parked interaction prop (long axis east–west after its city-scene rotation).
-export const COVER=Object.freeze([Object.freeze({x:PARKED_CAR.x,z:PARKED_CAR.z,hx:2.5,hz:1.1})]);
+export const COVER=Object.freeze([
+  // Parked interaction prop (long axis east–west after its city-scene rotation).
+  Object.freeze({x:PARKED_CAR.x,z:PARKED_CAR.z,hx:2.5,hz:1.1}),
+  // Conservative bounds around the small plaza-side prop observed in the actual scene.
+  Object.freeze({x:6.75,z:56.25,hx:.8,hz:.8}),
+]);
 export const CONTEST_SPEED = 4.6;
 const PAD=.36;
 export function inContestStreet({x,y,z}){

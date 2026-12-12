@@ -415,7 +415,7 @@ setInterval(() => { if (!$('cqSpawn').hidden) { const d = $('cqDeploy'), wait = 
 $('cqMenu').onclick = () => { if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
-const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
+const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0, mouseDrag = 0;
 const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire'), autoMeleePref = $('cqAutoMelee');
 let zoom = false, cameraYaw = null, cameraPitch = null;
 autoFirePref.checked = prefs.autoFire;
@@ -472,20 +472,40 @@ function reloadP() { if (HALO?.reload()) return; K.reload(P); }
 $('cqAb').addEventListener('pointerdown', e => { e.preventDefault(); useAbility(); });
 function useAbility() { if (!alive) return; if (P.gear?.active && ['rocket', 'focus'].includes(K.CLASSES[P.cls].ab.id)) { feed('Switch to your primary for this ability'); return; } if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
 canvas.addEventListener('pointerdown', e => {
-  if (!alive) return;
-  if (touch || e.button === 2 || e.button === 0) { if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); } }
+  if (!alive || (!touch && e.pointerType === 'mouse')) return;
+  if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); }
 });
-// A mouse pointerdown only reports the first button of a chord. Listen to each actual
-// mouse button transition so primary fire is independent from the captured aim drag.
+function steerView(e) {
+  const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1);
+  camYaw += (e.clientX - lookX) * k;
+  camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k));
+  lookX = e.clientX; lookY = e.clientY;
+}
+// Mouse events report individual button transitions; pointer capture follows a single
+// pointer and cannot model whether only fire or only aim is still held during a chord.
 if (!touch) {
-  canvas.addEventListener('mousedown', e => { if (e.button === 0 && alive && P.alive) fireHold.add('mouse'); });
-  addEventListener('mouseup', e => { if (e.button === 0) fireHold.delete('mouse'); }, true);
+  canvas.addEventListener('mousedown', e => {
+    if (!alive || !P.alive || (e.button !== 0 && e.button !== 2)) return;
+    if (!mouseDrag) { lookX = e.clientX; lookY = e.clientY; }
+    mouseDrag |= e.button === 0 ? 1 : 2;
+    if (e.button === 0) fireHold.add('mouse');
+  });
+  addEventListener('mouseup', e => {
+    if (e.button === 0) { fireHold.delete('mouse'); mouseDrag &= ~1; }
+    if (e.button === 2) mouseDrag &= ~2;
+  }, true);
+  addEventListener('mousemove', e => {
+    if (!mouseDrag) return;
+    mouseDrag &= e.buttons;  // recover if release happened outside the page
+    if (!(mouseDrag & 1)) fireHold.delete('mouse');
+    if (mouseDrag) steerView(e);
+  });
 }
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1); /* ADS slows look with the zoom; light touch aim friction on a target */ camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
-function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (e.pointerType === 'mouse') fireHold.delete('mouse'); if (!fireHold.size) fireBtn.classList.remove('on'); }
+addEventListener('pointermove', e => { if (e.pointerId === lookId) steerView(e); });
+function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (!fireHold.size) fireBtn.classList.remove('on'); }
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
-function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
+function releaseInput() { setZoom(false); stickId = lookId = null; mouseDrag = 0; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
 addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select,summary')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }

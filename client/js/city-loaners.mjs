@@ -1,5 +1,6 @@
 import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
+import {citySeatScene} from './city-seat-scene.mjs';
 
 // The public city does not load this unless the explicit loaner preview is requested.
 // Cars are a local road test, not authority for taking another player's/NPC's vehicle.
@@ -11,11 +12,13 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
  Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
  document.body.append(hud);
  const getSim=sim;
+ const seatScene = new URLSearchParams(location.search).get('seat-preview')==='1'&&window.__cityScene==='xrpl' ? citySeatScene(c) : null;
+ let npcCar=null;
  const showroom=document.createElement('details');showroom.id='city-loaner-showroom';showroom.hidden=true;
  Object.assign(showroom.style,{position:'fixed',top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',width:'min(340px,calc(100vw - 32px))',zIndex:37,border:'1px solid #738a9a',borderRadius:'10px',background:'#111b24f0',color:'#f2e9dd',font:'500 13px system-ui',boxSizing:'border-box'});
  const title=document.createElement('summary');title.textContent='Loaner Garage · Preview';Object.assign(title.style,{cursor:'pointer',padding:'11px 13px',minHeight:'44px',display:'list-item',boxSizing:'border-box'});
  const list=document.createElement('div');Object.assign(list.style,{padding:'0 13px 13px',maxHeight:'min(240px,44dvh)',overflowY:'auto'});
- const note=document.createElement('p');note.textContent='Free local test drives. Approach a curbside loaner and press E or USE. Not for sale.';list.append(note);
+ const note=document.createElement('p');note.textContent=seatScene?'Local animation test. Approach the driver’s side of the Ember sedan. This does not start shared INFAMOUS.':'Free local test drives. Approach a curbside loaner and press E or USE. Not for sale.';list.append(note);
  showroom.append(title,list);document.body.append(showroom);
  const overlap=(x,z,r,q,R)=>Math.abs(x-q.x)<r+R&&Math.abs(z-q.z)<r+R&&(x-q.x)**2+(z-q.z)**2<(r+R)**2;
  function solid(x,z,r) {
@@ -80,6 +83,12 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
    if(!poseClear(car,t.x,t.z,t.yaw,check))continue;
    if(![1,2,3,4].every(m=>poseClear(car,t.x+Math.sin(t.yaw)*m,t.z+Math.cos(t.yaw)*m,t.yaw,check)))continue;
    if(!loanerExit(car,(x,z)=>!solid(x,z,.42)))continue;
+   if(seatScene&&spec.type===0){
+    // Fixed local preview; always start the animation on the clear curb side.
+    const x0=t.x+Math.cos(t.yaw)*2.45,z0=t.z-Math.sin(t.yaw)*2.45;
+    if(solid(x0,z0,.75))continue;
+    npcCar=car;
+   }
    available.push(car);break;
   }
  }
@@ -110,7 +119,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   const facing=Math.abs(dx)>Math.abs(dz)?direction:heading;
   recallStatus.textContent=selected.spec.name+' parked '+Math.round(bay.d)+' m '+facing+'.';
  });
- function syncShowroom(){showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
+ function syncShowroom(){if(npcCar)seatScene.approach(npcCar,!npcCar.vacated&&accessible()&&Math.hypot(cPos.x-npcCar.x,cPos.z-npcCar.z)<18);showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
  function getNear(){
   if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
   let closest=null, distance=5.8;
@@ -124,12 +133,19 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   return closest;
  }
  let entry=null;
+ function takeSeat(q){
+   active=q;selected=q;c.P.near=null;
+   recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
+   cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);
+ }
+
  return {
   cars:available,
   get effect(){return effect;},
-  get active(){return !!active;},
-  get label(){const q=active||getNear();return q&&(active?'Exit '+q.spec.name:q.body>0?'Drive '+q.spec.name:null);},
+  get active(){return !!active || !!seatScene?.active;},
+  get label(){const q=active||getNear();return seatScene?.active?'Taking the driver’s seat…':q&&(active?'Exit '+q.spec.name:q.body>0?(q===npcCar&&!q.vacated?(seatScene.ready?'Take occupied '+q.spec.name:'Driver loading…'):'Drive '+q.spec.name):null);},
   use(){
+   if(seatScene?.active)return true;
    if(active){
     if(Math.abs(active.speed)>1){msg='Brake before exiting';hitLabel=1.2;return true;}
     const exit=loanerExit(active,exitClear);
@@ -140,16 +156,26 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
     return true;
    }
    const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
-   entry=cPos.clone();active=q;selected=q;c.P.near=null;
-   recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
-   cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);return true;
+   if(q===npcCar&&!q.vacated){
+    const side=(cPos.x-q.x)*Math.cos(q.yaw)-(cPos.z-q.z)*Math.sin(q.yaw);
+    if(!seatScene.ready||side<q.spec.width/2||!exitClear(q.x+Math.cos(q.yaw)*2.45,q.z-Math.sin(q.yaw)*2.45))return false;
+    if(!seatScene.begin(q))return false;
+    entry=cPos.clone();c.P.near=null;return true;
+   }
+   entry=cPos.clone();takeSeat(q); return true;
   },
   cancel(){
+   if(seatScene?.active){seatScene.reset();if(entry)cPos.copy(entry);entry=null;cooldown=.55;}
    if(active){active.speed=0;active=null;if(entry)cPos.copy(entry);entry=null;cooldown=.55;}
    hud.hidden=true;syncShowroom();
   },
   syncShowroom,
   drive(dt,f,s){
+   if(seatScene?.active){
+    if(!accessible()||document.hidden){this.cancel();return false;}
+    if(seatScene.step()){npcCar.vacated=true;seatScene.reset();takeSeat(npcCar);}
+    return true;
+   }
    if(!active){cooldown=Math.max(0,cooldown-dt);return false;}
    if(!accessible()){this.cancel();return false;}
    const q=active;

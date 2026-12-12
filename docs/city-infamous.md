@@ -22,3 +22,9 @@ inputs to PvP. The room validates the citizen ID, per-connection warning,
 fresh walking position, range from the start of the confrontation, and deck
 capacity. Citizen proximity itself is checked on the client because their
 walking paths are local. Responses to an unfinished confrontation are private.
+
+On touch screens, a slim HUD shows heat, health and shield near the top edge.
+**Attack** takes the ordinary **USE** button's spot while the player is on the
+deck. It strikes only with the practice baton equipped and an opted-in rival
+in range; the button is disabled otherwise. **Stand down** restores the
+ordinary city controls.

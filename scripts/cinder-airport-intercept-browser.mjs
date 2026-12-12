@@ -21,6 +21,7 @@ try {
     const launchPose = await p.evaluate(()=>window.__city.P.pos.toArray());
     assert.ok(await p.evaluate(()=>{
       Object.defineProperty(window.__cityWanted, "active", { configurable:true, value:true });
+      Object.defineProperty(window.__cityWanted, "citywide", { configurable:true, value:true });
       return window.__citySpace.launch({destination:'free-flight'});
     }));
     await wait(()=>window.__citySpace.isInfamousIntercept() && document.querySelector('#bcSpStatus')?.textContent.includes('Unauthorised launch'));

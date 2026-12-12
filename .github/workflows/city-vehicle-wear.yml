@@ -1,0 +1,29 @@
+name: City vehicle glass and tire preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-vehicle-wear.yml'
+      - 'client/js/city-vehicle-wear*.mjs'
+      - 'client/js/city-loaner*.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'scripts/traffic-art/vehicle-wear-browser.mjs'
+permissions:
+  contents: read
+jobs:
+  wear:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/city-vehicle-wear.test.mjs client/js/city-loaner-core.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          for i in {1..15}; do curl -fsS http://127.0.0.1:8080/ -o /dev/null && break; sleep 1; done
+          node scripts/traffic-art/vehicle-wear-browser.mjs http://127.0.0.1:8080

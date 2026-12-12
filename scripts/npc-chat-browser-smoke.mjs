@@ -20,9 +20,11 @@ import * as THREE from 'three';
 const cv = document.getElementById('c');
 const C = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .1, 1000); C.position.set(0, 1.7, 7); C.lookAt(0, 1, 0); C.updateMatrixWorld(); C.updateProjectionMatrix();
 const bub = document.createElement('div'); bub.className = 'czBub'; document.body.append(bub);
+const market = new URLSearchParams(location.search).has('cinder-market');
+window.__cityScene = 'xrpl';
 window.__city = { C, R: { domElement: cv } };
 window.__cityCitizens = { agents: [
-  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: 'maya', name: 'Maya Brooks', role: 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
+  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: market ? 'nia' : 'maya', name: market ? 'Nia Moss' : 'Maya Brooks', role: market ? 'gang' : 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
   { x: 30, y: 0, z: -5, hidden: true, mind: { profile: { id: 'dex', name: 'Dex', role: 'resident' } } } ] };
 window.__gameKeys = 0; addEventListener('keydown', () => window.__gameKeys++);
 let down = null; cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
@@ -95,6 +97,21 @@ try {
       if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
       await page.locator('#npcChat').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#npcChat .npcc-m.me').count(), 2, 'history kept per NPC');
+      assert.equal(await page.locator('.npcc-cinder').count(), 0, 'ordinary city chat has no catalog');
+      await page.goto(ORIGIN + '/__npcchat.html?cinder-market=1');
+      await page.waitForFunction(() => window.__ready);
+      const [nx, ny] = await page.evaluate(() => window.__npcAt());
+      if (touch) await page.touchscreen.tap(nx, ny); else await page.mouse.click(nx, ny);
+      await page.locator('#npcChat').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#npcChat .npcc-who b').textContent(), 'Nia Moss');
+      const browse = page.getByText('Browse the Cinder Outfitter');
+      assert.ok((await browse.boundingBox()).height >= 44);
+      if (touch) await browse.tap(); else await browse.click();
+      assert.equal(await page.locator('.npcc-cinder li').count(), 8);
+      assert.equal(await page.locator('.npcc-cinder li:visible').count(), 8);
+      const shelf = await page.locator('.npcc-cinder').boundingBox();
+      assert.ok(shelf.width <= vp.width && shelf.x >= 0);
+      assert.equal(sent.length, 2, 'opening the catalog makes no API call');
       assert.deepEqual(errors, []);
       console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
     } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }

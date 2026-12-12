@@ -110,22 +110,21 @@ try{
    fail(screen.name,'AEGIS snooze did not respect new alerts');
   await page.locator('#bcMoveGamesOpen').click();
   // Measure final position after the short scale/fade entry animation, not an in-flight transform.
-  await page.locator('#bcMoveGamesPanel .bc-mg-card').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
-  const bounds=await page.locator('#bcMoveGamesPanel .bc-mg-card').boundingBox();
+  await page.locator('#bcGameMenu .gm-frame').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  const bounds=await page.locator('#bcGameMenu .gm-frame').boundingBox();
   if(!bounds||bounds.x<-2||bounds.y<-2||bounds.x+bounds.width>screen.width+2||bounds.y+bounds.height>screen.height+2){
    fail(screen.name,'movement and games drawer is offscreen: '+JSON.stringify(bounds));
   }
-  await page.locator('#bcMgGamesTab').click();
   const lineup=await page.locator('#bcMgGames [data-game]').evaluateAll(cards=>cards.slice(0,3).map(card=>card.dataset.game));
   if(lineup.join(',')!=='vael-ithren,chicken-run,space-rpg')fail(screen.name,'featured Games lineup: '+lineup.join(','));
   if(await page.locator('#bcMgGames [data-game="blacktide"]').count())fail(screen.name,'Blacktide is still featured');
-  await page.locator('#bcMoveGamesPanel .bc-mg-close').focus();
+  await page.locator('#gmClose').focus();
   await page.keyboard.press('Shift+Tab');
-  if(!await page.evaluate(()=>document.querySelector('#bcMoveGamesPanel')?.contains(document.activeElement))){
+  if(!await page.evaluate(()=>document.querySelector('#bcGameMenu')?.contains(document.activeElement))){
    fail(screen.name,'reverse Tab escaped the modal');
   }
   await page.keyboard.press('Escape');
-  if(await page.locator('#bcMoveGamesPanel').evaluate(el=>el.classList.contains('on'))){
+  if(await page.locator('#bcGameMenu').evaluate(el=>el.classList.contains('vis'))){
    fail(screen.name,'Escape did not close the drawer');
   }
   // WAI-ARIA menu button: keyboard entry, roving focus, Escape and focus restoration.
@@ -152,7 +151,7 @@ try{
   await moreButton.click();
   await page.locator('#bcMoveGamesOpen').click();
   if(await page.locator('#more').evaluate(el=>el.classList.contains('open')))fail(screen.name,'two top-level menus were open');
-  if(!await page.locator('#bcMoveGamesPanel').evaluate(el=>el.classList.contains('on')))fail(screen.name,'games drawer did not replace secondary menu');
+  if(!await page.locator('#bcGameMenu').evaluate(el=>el.classList.contains('on')))fail(screen.name,'games drawer did not replace secondary menu');
   await page.keyboard.press('Escape');
   await page.goto(BASE+'/estate-properties.html',{waitUntil:'domcontentloaded',timeout:90000});
   await page.locator('#estate-views').waitFor();

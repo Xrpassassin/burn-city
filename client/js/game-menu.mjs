@@ -7,7 +7,7 @@
 // #minor, #dof, #shakeOpt, fx2's #f_* toggles, aegis' #aegisToggle, #playerModel, #tlOpen, #npcSuggestionsOpen):
 // the same elements, ids, handlers and localStorage keys move into the menu rows. Rows that other modules
 // append to #secSettings later (and do not know about) are adopted whole into Game > More.
-// Toolbar functions (sound, music, guide, wallet, rewards, games hub) are proxied: the row clicks the real button.
+// Toolbar functions (sound, music, guide, wallet and rewards) are proxied: the row clicks the real button.
 //
 // Open: the HUD "Settings" summary, ⋯ > Settings (#hzSettings), the weather chip, Esc in Orbit when nothing
 // else is open, "⚙ Settings" in the Explore/Fly pause menu, gamepad Start.
@@ -23,6 +23,7 @@ const CLASSIC = Q.get('menu') === 'classic';
 const $ = id => document.getElementById(id);
 
 export const TABS = [
+  ['destinations', 'Destinations', 'M12 22a10 10 0 100-20 10 10 0 000 20zM16 8l-2 6-6 2 2-6z'],
   ['game', 'Game', 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z'],
   ['graphics', 'Graphics', 'M3 5h18v12H3zM8 21h8M12 17v4'],
   ['audio', 'Audio', 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12'],
@@ -50,13 +51,11 @@ export const SPEC = [
   { id: 'shakeOpt', tab: 'graphics', group: 'Camera', title: 'Burn shake', desc: 'Shake the camera when a big burn lands.', kind: 'toggle' },
   { id: 'audio', tab: 'audio', group: 'Sound', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
   { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Open the player: our own tracks, streamed only when you press play.', kind: 'proxy', label: 'Open' },
-  { id: 'bcMoveGamesOpen', tab: 'controls', group: 'Play', title: 'Movement & games', desc: 'Board, web, jetpack, races and mini-games in one hub.', kind: 'proxy', label: 'Open' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
   { id: 'f_bag', tab: 'account', group: 'Wallet', title: 'Highlight my holdings', desc: 'Glow the towers of tokens your wallet holds.', kind: 'toggle', def: true },
   { id: 'bcDevicesOpen', tab: 'account', group: 'Wallet', title: 'Signed-in devices', desc: 'Where your wallet is signed in; trust or sign out any device.', kind: 'action', label: 'Manage' },
   { id: 'bcWalletChip', tab: 'account', group: 'Wallet', title: 'Wallet', desc: 'Connect or view your XRPL wallet (read-only in the city).', kind: 'proxy', label: 'Open' },
   { id: 'rChip', tab: 'account', group: 'Rewards', title: 'Streak & rewards', desc: 'Visit streak, daily challenge and hidden coins.', kind: 'proxy', label: 'Open' },
-  { id: 'estatesPreviewLink', tab: 'account', group: 'Rewards', title: 'Estates', desc: 'Browse properties, owned homes and wallet rewards.', kind: 'proxy', label: 'Open' },
   { id: 'guideBtn', tab: 'help', group: 'Guide', title: 'How to read the city', desc: 'Towers, bridges, fire and weather explained in six cards.', kind: 'proxy', label: 'Open' },
   { id: 'copyLink', tab: 'help', group: 'Share', title: 'Copy link to this view', desc: 'Share exactly where you are looking.', kind: 'proxy', label: 'Copy' },
   { id: 'npcSuggestionsOpen', tab: 'help', group: 'Feedback', title: 'NPC ideas · coding feedback', desc: 'Read what the citizens want built next.', kind: 'action', label: 'Open' },
@@ -69,7 +68,12 @@ const KEYS = [
 const byId = Object.fromEntries(SPEC.map(s => [s.id, s]));
 
 const CSS = `
-#bcGameMenu{position:fixed;inset:0;z-index:150;display:none;align-items:center;justify-content:center;
+#bcGameMenu{
+ --gm-accent:var(--bc-ember,#ff8b39);--gm-hot:var(--bc-ember-hot,#ff5b14);
+ --gm-light:color-mix(in srgb,var(--gm-accent) 44%,white);
+ --gm-edge:color-mix(in srgb,var(--gm-accent) 53%,transparent);
+ --gm-glow:color-mix(in srgb,var(--gm-hot) 23%,transparent);
+ --gm-soft:color-mix(in srgb,var(--gm-accent) 13%,transparent);position:fixed;inset:0;z-index:150;display:none;align-items:center;justify-content:center;
  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
  background:radial-gradient(ellipse at center,rgba(8,6,4,.55) 0%,rgba(3,2,1,.86) 70%,rgba(0,0,0,.94) 100%);
  color:var(--bc-text,#f7f4f0);font:500 15px/1.3 var(--bc-font-ui,system-ui,sans-serif);opacity:0;transition:opacity .22s ease;overscroll-behavior:contain;touch-action:none}
@@ -79,16 +83,16 @@ const CSS = `
 #bcGameMenu .gm-frame{position:relative;display:grid;grid-template-columns:212px 1fr;grid-template-rows:auto 1fr auto;grid-template-areas:'head head' 'tabs body' 'foot foot';
  width:min(1000px,100%);height:min(660px,100%);min-height:0;overflow:hidden;border-radius:6px;
  background:linear-gradient(135deg,var(--bc-ember,#ff8b39) 0 10px,transparent 10.5px) top left/22px 22px no-repeat,linear-gradient(315deg,var(--bc-ember,#ff8b39) 0 10px,transparent 10.5px) bottom right/22px 22px no-repeat,
-  linear-gradient(180deg,rgba(28,22,18,.93),rgba(10,9,8,.95));
- box-shadow:0 0 0 1px rgba(255,139,57,.42),0 0 0 3px rgba(0,0,0,.7),0 0 60px rgba(255,107,26,.18),inset 0 0 80px rgba(0,0,0,.55);
+  linear-gradient(180deg,color-mix(in srgb,var(--gm-accent) 7%,#18151a),#0a090d);
+ box-shadow:0 0 0 1px rgba(255,139,57,.42),0 0 0 3px rgba(0,0,0,.7),0 0 60px var(--gm-glow),inset 0 0 80px rgba(0,0,0,.55);
  transform:translateY(10px) scale(.985);transition:transform .26s cubic-bezier(.2,.8,.2,1)}
 #bcGameMenu.vis .gm-frame{transform:none}
 #bcGameMenu .gm-frame::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:3;
  background:repeating-linear-gradient(180deg,rgba(255,170,90,.035) 0 1px,transparent 1px 3px);mix-blend-mode:screen}
 #bcGameMenu .gm-frame::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:3;box-shadow:inset 0 0 120px rgba(0,0,0,.6)}
-#bcGameMenu .gm-head{grid-area:head;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 18px;border-bottom:1px solid rgba(255,139,57,.28);
- background:linear-gradient(90deg,rgba(255,139,57,.14),transparent 60%)}
-#bcGameMenu .gm-title{flex:1;min-width:0;font:800 24px/1 var(--bc-font-display,sans-serif);letter-spacing:.14em;text-transform:uppercase;color:#ffd7a8;text-shadow:0 0 14px rgba(255,120,40,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bcGameMenu .gm-head{grid-area:head;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 18px;border-bottom:1px solid var(--gm-edge);
+ background:linear-gradient(90deg,var(--gm-soft),transparent 60%)}
+#bcGameMenu .gm-title{flex:1;min-width:0;font:800 24px/1 var(--bc-font-display,sans-serif);letter-spacing:.14em;text-transform:uppercase;color:var(--gm-light);text-shadow:0 0 14px var(--gm-glow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bcGameMenu .gm-title small{font:700 11px var(--bc-font-display,sans-serif);letter-spacing:.2em;color:var(--bc-ember,#ff8b39);margin-left:10px;opacity:.85}
 #bcGameMenu button{font:inherit;color:inherit;cursor:pointer}
 #bcGameMenu .gm-hbtn{min-width:44px;min-height:44px;padding:0 14px;border-radius:4px;border:1px solid rgba(255,139,57,.45);background:rgba(30,20,14,.85);
@@ -97,15 +101,15 @@ const CSS = `
 #bcGameMenu .gm-hbtn[hidden]{display:none}
 #bcGameMenu .gm-reset.arm{background:#ff5b14;color:#fff;border-color:#ffc54d}
 #bcGameMenu .gm-x{padding:0;font-size:22px}
-#bcGameMenu .gm-tabs{grid-area:tabs;display:flex;flex-direction:column;gap:4px;padding:12px 8px 12px 10px;overflow:auto;border-right:1px solid rgba(255,139,57,.2);min-height:0}
+#bcGameMenu .gm-tabs{grid-area:tabs;display:flex;flex-direction:column;gap:4px;padding:12px 8px 12px 10px;overflow:auto;border-right:1px solid var(--gm-edge);min-height:0}
 #bcGameMenu .gm-tab{position:relative;display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border:0;border-radius:3px;background:transparent;text-align:left;
- font:800 17px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:rgba(255,215,168,.62);flex:none}
+ font:800 17px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:color-mix(in srgb,var(--gm-light) 82%,#77707d);flex:none}
 #bcGameMenu .gm-tab,#bcGameMenu .gm-tab *{transition:none!important}
 #bcGameMenu .gm-tab svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#bcGameMenu .gm-tab:hover{color:#ffd7a8;background:rgba(255,139,57,.08)}
-#bcGameMenu .gm-tab[aria-selected=true]{color:#1a0d05;background:linear-gradient(90deg,#ffc54d,#ff8b39 70%,rgba(255,91,20,.85));box-shadow:0 0 18px rgba(255,120,40,.35)}
+#bcGameMenu .gm-tab:hover{color:var(--gm-light);background:var(--gm-soft)}
+#bcGameMenu .gm-tab[aria-selected=true]{color:#101017;background:linear-gradient(90deg,var(--gm-light),color-mix(in srgb,var(--gm-accent) 72%,white) 80%);box-shadow:0 0 18px var(--gm-glow)}
 #bcGameMenu .gm-tab:focus-visible{outline:2px solid #ffc54d;outline-offset:1px}
-#bcGameMenu .gm-body{grid-area:body;overflow-y:auto;overflow-x:hidden;min-height:0;padding:8px 14px 18px;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#ff8b39 transparent}
+#bcGameMenu .gm-body{grid-area:body;overflow-y:auto;overflow-x:hidden;min-height:0;padding:8px 14px 18px;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:var(--gm-accent) transparent}
 #bcGameMenu .gm-pane[hidden],#bcGameMenu .gm-tab[hidden]{display:none}
 #bcGameMenu .gm-space-status{color:#ffd79a;min-height:22px;margin:4px 0 0;font-size:12px}
 #bcGameMenu .gm-space-status:empty{display:none}
@@ -114,8 +118,8 @@ const CSS = `
 #bcGameMenu .gm-grp::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(255,139,57,.45),transparent)}
 #bcGameMenu .gm-row{position:relative;display:flex;align-items:center;gap:14px;min-height:60px;padding:8px 12px 8px 22px;margin:2px 0;border-radius:3px;
  border:1px solid transparent;background:rgba(255,255,255,.015);cursor:pointer;transition:background .12s,border-color .12s;-webkit-tap-highlight-color:transparent;outline:none}
-#bcGameMenu .gm-row::before{content:'';position:absolute;left:8px;top:50%;width:0;height:0;border:6px solid transparent;border-left:7px solid #ffc54d;transform:translateY(-50%) scaleX(0);transition:transform .14s}
-#bcGameMenu .gm-row.sel{background:linear-gradient(90deg,rgba(255,139,57,.22),rgba(255,139,57,.05) 70%,transparent);border-color:rgba(255,170,90,.5);box-shadow:inset 3px 0 0 #ffc54d}
+#bcGameMenu .gm-row::before{content:'';position:absolute;left:8px;top:50%;width:0;height:0;border:6px solid transparent;border-left:7px solid var(--gm-light);transform:translateY(-50%) scaleX(0);transition:transform .14s}
+#bcGameMenu .gm-row.sel{background:linear-gradient(90deg,var(--gm-soft),transparent);border-color:var(--gm-edge);box-shadow:inset 3px 0 0 var(--gm-light)}
 #bcGameMenu .gm-row.sel::before{transform:translateY(-50%) scaleX(1)}
 #bcGameMenu .gm-row:focus,#bcGameMenu .gm-row:focus-visible{outline:none!important}
 #bcGameMenu .gm-row.info{cursor:default;min-height:44px}
@@ -130,15 +134,15 @@ const CSS = `
  background:#16110d;border:1px solid rgba(255,139,57,.45);box-shadow:inset 0 2px 6px rgba(0,0,0,.6)}
 #bcGameMenu input[type=checkbox]::before{content:'OFF';position:absolute;right:7px;top:50%;transform:translateY(-50%);font:800 11px var(--bc-font-display,sans-serif);letter-spacing:.12em;color:rgba(255,215,168,.5)}
 #bcGameMenu input[type=checkbox]::after{content:'';position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:1px;background:linear-gradient(180deg,#5b4a3d,#3a2e25);transition:left .16s,background .16s}
-#bcGameMenu input[type=checkbox]:checked{background:linear-gradient(180deg,#ff9a44,#ff5b14);border-color:#ffc54d;box-shadow:0 0 12px rgba(255,107,26,.45)}
+#bcGameMenu input[type=checkbox]:checked{background:linear-gradient(180deg,var(--gm-light),var(--gm-accent));border-color:var(--gm-light);box-shadow:0 0 12px var(--gm-glow)}
 #bcGameMenu input[type=checkbox]:checked::before{content:'ON';left:9px;right:auto;color:#2a1104}
 #bcGameMenu input[type=checkbox]:checked::after{left:35px;background:linear-gradient(180deg,#fff2dc,#ffc54d)}
 #bcGameMenu input[type=checkbox]:focus-visible{outline:2px solid #7ce2ff;outline-offset:2px}
 /* slider */
 #bcGameMenu input[type=range]{appearance:none;-webkit-appearance:none;width:200px;max-width:100%;height:44px;background:transparent;margin:0;cursor:pointer;--p:0%}
-#bcGameMenu input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:1px;background:linear-gradient(90deg,#ff8b39 0 var(--p),#2a211b var(--p));border:1px solid rgba(255,139,57,.45)}
+#bcGameMenu input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:1px;background:linear-gradient(90deg,var(--gm-accent) 0 var(--p),#2a211b var(--p));border:1px solid rgba(255,139,57,.45)}
 #bcGameMenu input[type=range]::-moz-range-track{height:8px;background:#2a211b;border:1px solid rgba(255,139,57,.45)}
-#bcGameMenu input[type=range]::-moz-range-progress{height:8px;background:#ff8b39}
+#bcGameMenu input[type=range]::-moz-range-progress{height:8px;background:var(--gm-accent)}
 #bcGameMenu input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:26px;margin-top:-10px;border-radius:2px;background:linear-gradient(180deg,#fff2dc,#ffc54d);border:2px solid #2a1104;box-shadow:0 0 10px rgba(255,140,40,.7)}
 #bcGameMenu input[type=range]::-moz-range-thumb{width:18px;height:24px;border-radius:2px;background:#ffc54d;border:2px solid #2a1104}
 #bcGameMenu .gm-val{min-width:46px;text-align:right;font:700 15px var(--bc-font-data,sans-serif);font-variant-numeric:tabular-nums;color:#ffc54d}
@@ -159,7 +163,7 @@ const CSS = `
 #bcGameMenu .gm-legend i.dash{background:none;border-top:2px dashed}#bcGameMenu .gm-legend .actLeg{display:flex;align-items:center;gap:6px}
 #bcGameMenu .gm-legend .actLeg i{flex:1;height:6px;background:linear-gradient(90deg,#2f7bff,#9a4bff,#ff8a2a,#ff3d14)}
 #bcGameMenu .gm-legend a{color:#ffc54d}
-#bcGameMenu .gm-foot{grid-area:foot;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid rgba(255,139,57,.28);
+#bcGameMenu .gm-foot{grid-area:foot;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--gm-edge);
  font:700 12px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:rgba(255,215,168,.6)}
 #bcGameMenu .gm-foot kbd{font:700 11px var(--bc-font-mono,monospace);color:#2a1104;background:#ffc54d;border-radius:2px;padding:2px 6px;margin-right:5px}
 /* phones / narrow: top tab strip, stacked rows */
@@ -167,7 +171,7 @@ const CSS = `
  #bcGameMenu{padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
  #bcGameMenu .gm-frame{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;grid-template-areas:'head' 'tabs' 'body';height:100%}
  #bcGameMenu .gm-head{padding:6px 6px 6px 12px;gap:6px}#bcGameMenu .gm-title{font-size:20px}#bcGameMenu .gm-title small{display:none}
- #bcGameMenu .gm-tabs{flex-direction:row;gap:4px;padding:6px;border-right:0;border-bottom:1px solid rgba(255,139,57,.2);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x}
+ #bcGameMenu .gm-tabs{flex-direction:row;gap:4px;padding:6px;border-right:0;border-bottom:1px solid var(--gm-edge);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x}
  #bcGameMenu .gm-tabs::-webkit-scrollbar{display:none}
  #bcGameMenu .gm-tab{min-height:44px;padding:0 12px;font-size:15px;gap:6px}
  #bcGameMenu .gm-foot{display:none}
@@ -183,7 +187,7 @@ const CSS = `
 @media (max-height:480px) and (min-width:560px){
  #bcGameMenu .gm-frame{grid-template-columns:64px 1fr;grid-template-rows:auto 1fr;grid-template-areas:'head head' 'tabs body';height:100%}
  #bcGameMenu .gm-head{padding:4px 6px 4px 14px}#bcGameMenu .gm-title{font-size:20px}
- #bcGameMenu .gm-tabs{flex-direction:column;padding:6px;border-right:1px solid rgba(255,139,57,.2);border-bottom:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y}
+ #bcGameMenu .gm-tabs{flex-direction:column;padding:6px;border-right:1px solid var(--gm-edge);border-bottom:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y}
  #bcGameMenu .gm-tab{justify-content:center;padding:0;min-height:44px}#bcGameMenu .gm-tab span{display:none}
  #bcGameMenu .gm-foot{display:none}
  #bcGameMenu .gm-row{flex-wrap:nowrap}#bcGameMenu .gm-row:has(select,input[type=range]) .gm-ctl{flex:none}
@@ -209,9 +213,9 @@ function boot() {
   const root = document.createElement('div'); root.id = 'bcGameMenu'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Settings'); root.hidden = false;
   root.innerHTML = `<div class="gm-frame"><div class="gm-head"><div class="gm-title" id="gmTitle">Settings<small>BURN CITY · TERMINAL</small></div>
 <button type="button" class="gm-hbtn gm-reset" id="gmReset" aria-label="Reset this tab to defaults">↺ <span>Reset</span></button><button type="button" class="gm-hbtn gm-x" id="gmClose" aria-label="Close settings">✕</button></div>
-<div class="gm-tabs" role="tablist" aria-label="Settings categories">${TABS.map(([k, n, d]) => `<button type="button" role="tab" class="gm-tab" id="gmTab-${k}" data-tab="${k}" aria-controls="gmPane-${k}" aria-selected="false" tabindex="-1">${svg(d)}<span>${n}</span></button>`).join('')}</div>
+<div class="gm-tabs" role="tablist" aria-label="Settings categories">${TABS.map(([k, n, d]) => `<button type="button" role="tab" class="gm-tab" id="gmTab-${k}" data-tab="${k}" aria-label="${n}" aria-controls="gmPane-${k}" aria-selected="false" tabindex="-1">${svg(d)}<span>${n}</span></button>`).join('')}</div>
 <div class="gm-body">${TABS.map(([k, n]) => `<section class="gm-pane" id="gmPane-${k}" role="tabpanel" aria-labelledby="gmTab-${k}" data-tab="${k}" hidden></section>`).join('')}</div>
-<div class="gm-foot"><span><kbd>↑↓</kbd>Select</span><span><kbd>←→</kbd>Change</span><span><kbd>Enter</kbd>Toggle</span><span><kbd>Q/E</kbd>Tab</span><span><kbd>Esc</kbd>Back</span></div></div>`;
+<div class="gm-foot"><span><kbd>↑↓</kbd>Select</span><span><kbd>←→</kbd>Change</span><span><kbd>Enter</kbd><span data-gm-activate>Toggle</span></span><span><kbd>Q/E</kbd>Tab</span><span><kbd>Esc</kbd>Back</span></div></div>`;
   // one host for menu + gear: modes that hide every direct child of <body> (the tower: visibility:hidden on body.in-tower>*) hide the host, the children opt back in
   const host = document.createElement('div'); host.id = 'bcMenuHost'; document.body.append(host); host.append(root);
   const pane = k => root.querySelector(`#gmPane-${k}`), groups = new Map();
@@ -431,16 +435,19 @@ function boot() {
   // ---- state + navigation
   let tab = 'game', sel = 0, isOpen = false, opener = null, paused = false, hideT = 0;
   const tabs = [...root.querySelectorAll('.gm-tab')];
-  const rows = () => [...pane(tab).querySelectorAll('.gm-row')].filter(r => !r.closest('[hidden]'));
+  const rows = () => [...pane(tab).querySelectorAll('.gm-row')].filter(r => !r.closest('[hidden]') && (tab !== 'destinations' || r.getClientRects().length));
   const setTab = (k, focusTab) => {
     if(!tabs.some(t=>t.dataset.tab===k&&!t.hidden))return false;
     clearSpaceCapture();
     tab = k; sel = 0;
+    root.querySelector('[data-gm-activate]').textContent = k === 'destinations' ? 'Open' : 'Toggle';
     for (const t of tabs) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
     for (const p of root.querySelectorAll('.gm-pane')) p.hidden = p.dataset.tab !== k;
     root.querySelector('.gm-body').scrollTop = 0; disarm();
     resetBtn.hidden = k!=='space' && !SPEC.some(s => s.tab === k && rowFor.has(s.id) && /^(toggle|range|select|proxyToggle)$/.test(s.kind));
     const tb = tabs.find(t => t.dataset.tab === k); tb?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (isOpen && k === 'destinations') pane(k).dispatchEvent(new Event('bc:destinations-visible'));
+    else document.dispatchEvent(new Event('bc:destinations-hidden'));
     if (focusTab) tb?.focus({ preventScroll: true }); else mark(true);
   };
   const mark = (focus) => {
@@ -449,7 +456,7 @@ function boot() {
     const r = rs[sel]; if (!r) return; r.classList.add('sel');
     if (focus) { r.focus({ preventScroll: true }); r.scrollIntoView({ block: 'nearest' }); }
   };
-  const ctrl = r => r && (r.querySelector('select,input,button,a'));
+  const ctrl = r => r && (r.matches('button,a') ? r : r.querySelector('select,input,button,a'));
   function step(s, d) {
     const el = $(s.id); if (!el) return; const n = el.options.length; if (!n) return;
     el.selectedIndex = (el.selectedIndex + d + n) % n;
@@ -508,6 +515,8 @@ function boot() {
   function open(opts = {}) {
     if (CLASSIC) return false;
     scan();
+    const branding = root.querySelector('#gmTitle small');
+    branding.textContent = (window.__chainCity?.label || 'BURN CITY').toUpperCase() + ' · TERMINAL';
     const spaced=!LITE&&/^(?:space|pilot|dock)$/.test(window.__citySpace?.state?.()?.stage||'');
     if (!isOpen) {
       window.__flightRelease?.();
@@ -518,7 +527,9 @@ function boot() {
       if (document.pointerLockElement) document.exitPointerLock?.();
       paused = !LITE && !window.__cityPaused; if (paused) { window.__cityPaused = true; holdPause(true); }
       document.body.classList.add('gm-open'); gear.hidden = true;
-      root.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));
+      root.classList.add('on');
+      dispatchEvent(new CustomEvent('bc:navigation-open', { detail: { id: 'settings' } }));
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));
     }
     setTab(opts.tab || (spaced?'space':tab));
     if (opts.focus) { const i = rows().findIndex(r => r.dataset.id === opts.focus); if (i >= 0) { sel = i; mark(true); } }
@@ -526,6 +537,7 @@ function boot() {
   }
   function close(opts = {}) {
     if (!isOpen) return false; isOpen = false; disarm();clearSpaceCapture();
+    document.dispatchEvent(new Event('bc:destinations-hidden'));
     const sq = SPEC.find(s => s.commit && rowFor.get(s.id)?.classList.contains('pending'));
     if (sq) { const el = $(sq.id); if (el && sq.applied != null) el.value = sq.applied; rowFor.get(sq.id)?.classList.remove('pending'); }   // un-applied quality pick is dropped
     holdPause(false); if (paused && window.__cityPaused) window.__cityPaused = false; paused = false;
@@ -539,6 +551,12 @@ function boot() {
   root.addEventListener('pointerdown', e => { if (e.target === root) close(); });
   for (const t of tabs) t.addEventListener('click', () => setTab(t.dataset.tab));
   root.addEventListener('pointermove', e => { const r = e.target.closest?.('.gm-row'); if (!r || r.classList.contains('sel') || e.pointerType !== 'mouse') return; const i = rows().indexOf(r); if (i >= 0) { sel = i; mark(false); } });
+  root.addEventListener('focusin', e => {
+    const row=e.target.closest?.('[data-kind=destination]');
+    if (!row) return;
+    const i=rows().indexOf(row);
+    if (i>=0 && i!==sel) { sel=i; mark(false); }
+  });
   root.addEventListener('click', e => { const r = e.target.closest?.('.gm-row'); if (!r) return; const i = rows().indexOf(r); if (i >= 0) { sel = i; mark(false); }
     if (r.dataset.kind === 'action' || r.dataset.kind === 'proxy') { if (!e.target.closest('button,a')) ctrl(r)?.click(); } });
   // wheel/touch scroll stays inside the panel
@@ -622,7 +640,15 @@ function boot() {
   addEventListener('gamepadconnected', () => { if (!padRaf) padRaf = requestAnimationFrame(poll); });
   if ([...(navigator.getGamepads?.() || [])].some(Boolean)) padRaf = requestAnimationFrame(poll);
 
-  window.__bcMenu = { open, close, isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
+  function mountDestinations(directory) {
+    if (LITE || !directory) return false;
+    const dest = pane('destinations');
+    if (dest.childElementCount) return false;
+    dest.append(directory);
+    hideEmptyTabs();
+    return true;
+  }
+  window.__bcMenu = { open, close, mountDestinations, isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
 }
 
 if (!CLASSIC && typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot(); }

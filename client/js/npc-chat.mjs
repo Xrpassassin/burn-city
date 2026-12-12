@@ -1,6 +1,8 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
+
 const Q = new URLSearchParams(location.search);
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
@@ -56,6 +58,12 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-size:14px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;overflow-wrap:anywhere}
 #npcChat .npcc-x{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
+#npcChat .npcc-cinder{background:#24160e;border:1px solid #a8673d;border-radius:9px;margin:1px 0 6px;padding:0 9px;color:#ffe0c0}
+#npcChat .npcc-cinder summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
+#npcChat .npcc-cinder p{font-size:12px;margin:0 0 6px}
+#npcChat .npcc-cinder ul{list-style:none;margin:0;padding:0}
+#npcChat .npcc-cinder li{border-top:1px solid #a8673d66;padding:6px 0}
+#npcChat .npcc-cinder li span{display:block;color:#dfbfaa;font-size:12px}
 #npcChat .npcc-log{flex:1;min-height:64px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
 #npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
 #npcChat .npcc-m.me{align-self:flex-end;background:#ff7a1a33;border:1px solid #ff7a1a66}
@@ -103,6 +111,7 @@ function render() {
   const log = sheet.querySelector('.npcc-log'); log.textContent = '';
   const h = histories.get(current.id) || [];
   if (!h.length) line('sys', `You walk up to ${current.name}.`);
+  if (cinderMarketAvailable(window.__cityScene, Q.get('cinder-market'), current.id)) addCinderMarket(log);
   for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text, m.ev || null);
 }
 export function openNpcChat(npc) {
@@ -132,7 +141,7 @@ async function send(raw) {
   const h = histories.get(npc.id) || []; histories.set(npc.id, h);
   const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
   h.push({ role: 'user', text }); if (h.length > 12) h.splice(0, h.length - 12);
-  if (sheet.querySelector('.npcc-m.sys') && h.length === 1) sheet.querySelector('.npcc-log').textContent = '';
+  if (h.length === 1) sheet.querySelector('.npcc-m.sys')?.remove();
   line('me', text); input.value = ''; busy = true; btn.disabled = true; state.sent++;
   const typing = line('npc npcc-typing', ''); typing.innerHTML = '<span></span><span></span><span></span>'; typing.setAttribute('aria-label', npc.name + ' is typing');
   let reply = null, ai = false, data = null;

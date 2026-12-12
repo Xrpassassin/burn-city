@@ -17,12 +17,13 @@ try{
     return r.continue();
    });
    if(!touch){
-    await p.goto(base+path,{waitUntil:'domcontentloaded'});
+    await p.goto(base+path+'&street-fleet=0',{waitUntil:'domcontentloaded'});
     await p.waitForFunction(()=>window.__traffic?.ready&&window.__traffic.stats().visible>0,null,{timeout:90000});
     assert.equal(assets,0);
     assert.equal(await p.evaluate(()=>window.__traffic.stats().streetFleet),'off');
    }
-   await p.goto(base+path+'&street-fleet=1&garage=preview',{waitUntil:'domcontentloaded'});
+   // Both ordinary views omit street-fleet; fallback uses the previously shared explicit opt-in.
+   await p.goto(base+path+'&garage=preview'+(blocked?'&street-fleet=1':''),{waitUntil:'domcontentloaded'});
    await p.waitForFunction(state=>window.__traffic?.stats().streetFleet===state&&window.__traffic.stats().visible>0,blocked?'fallback':'ready',{timeout:90000});
    if(!blocked){
     await p.waitForFunction(()=>window.__traffic.loaners?.cars.length===8);

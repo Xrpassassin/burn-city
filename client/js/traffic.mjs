@@ -7,13 +7,12 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
-import {decodeStreetFleet,streetFleetStyle} from './traffic-art.mjs';
+import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled} from './traffic-art.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
 const LOANER_PREVIEW = Q.get('garage') === 'preview';
-const STREET_FLEET = Q.get('street-fleet') === '1';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
@@ -103,6 +102,8 @@ function arrowAtlas() {
 
 // ------------------------------------------------------------ main
 function build() {
+  // app.js establishes the city identity after module import, before traffic build.
+  const STREET_FLEET = streetFleetEnabled(Q.get('street-fleet'),window.__cityScene);
   const c = window.__city, L = window.__cityLife, S = c.S, tier = c.TIER || 'medium', LOW = tier === 'low';
   const st = c.streets, sIdx = s => st.indexOf(s);
   const junctions = (L.signals || []).map(p => ({ x: p.x, z: p.z, s: p.s.map(sIdx), off: p.off, signal: true, ref: p }));

@@ -1,0 +1,64 @@
+'use strict';
+const { CITY_CURB_FLEET, nearCityVehicle } = require('../client/js/city-curb-fleet.mjs');
+
+const ENTER_MS = 1300, EXPIRE_MS = 3500, PARK_MS = 45000;
+const angle = n => Math.atan2(Math.sin(n), Math.cos(n));
+const quantize = n => Math.round(n * 100) / 100;
+const finite = n => typeof n === 'number' && Number.isFinite(n);
+
+function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
+  const cars = new Map(bays.map(b => [b.id, { bay:b, x:b.x, z:b.z, yaw:b.yaw }]));
+  const drivers = new Map();
+  const resolve = c => drivers.get(c.id);
+  const release = (id, now, reset = false) => {
+    const v = drivers.get(id);
+    if (!v) return false;
+    drivers.delete(id);
+    v.driver = null;
+    v.resetAt = reset ? now : now + PARK_MS;
+    mark();
+    return true;
+  };
+  function claim(c, id, now, origin) {
+    const v = typeof id === 'string' ? cars.get(id) : undefined;
+    if (!v || v.driver || resolve(c) || !nearCityVehicle(origin, v)
+        || c.b || c.j || c.sh || c.md!=='w' || !c.seen || now - c.posAt > 1800) return false;
+    if (!startWanted(c, now)) return false;
+    drivers.set(c.id, v);
+    v.driver = c.id;
+    v.claimedAt = v.last = now;
+    v.resetAt = Infinity;
+    v.vacated = true;
+    mark();
+    return true;
+  }
+  function move(c, update, now, accept=()=>true) {
+    const v = resolve(c);
+    if (!v || !Array.isArray(update) || update.length !== 3) return null;
+    const [x,z,yaw] = update;
+    if (![x,z,yaw].every(finite) || Math.abs(x)>900 || Math.abs(z)>900
+        || now < v.claimedAt + ENTER_MS) return null;
+    const dt = Math.max(0, Math.min(.65, (now-v.last)/1000));
+    const reach = (v.bay.max + .5) * dt + .35;
+    if (Math.hypot(x-v.x,z-v.z) > reach ||
+        Math.abs(angle(yaw-v.yaw)) > 2.6 * dt + .2) return null;
+    const clean={x:quantize(x),z:quantize(z),yaw:quantize(angle(yaw))};
+    if(!accept(clean))return null;
+    Object.assign(v,clean,{last:now});
+    mark();
+    return v;
+  }
+  function tick(now) {
+    for (const v of cars.values()) {
+      if (v.driver && now - v.last > EXPIRE_MS) release(v.driver, now);
+      if (!v.driver && v.resetAt <= now) {
+        v.resetAt=Infinity; v.x=v.bay.x; v.z=v.bay.z; v.yaw=v.bay.yaw; v.vacated=false;
+        mark();
+      }
+    }
+  }
+  return { claim, move, release, tick, driver:id=>drivers.get(id),
+    snapshot:()=>[...cars.values()].filter(v=>v.driver||v.vacated)
+      .map(v=>[v.bay.id,v.driver||0,v.x,v.z,v.yaw,v.vacated?1:0]) };
+}
+module.exports={makeCityVehicles};

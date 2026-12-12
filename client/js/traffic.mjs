@@ -7,6 +7,7 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled} from './traffic-art.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
@@ -103,6 +104,8 @@ function arrowAtlas() {
 // ------------------------------------------------------------ main
 function build() {
   // app.js establishes the city identity after module import, before traffic build.
+  const CURB_FLEET=window.__cityScene==='xrpl';
+  const VEHICLE_DAMAGE=LOANER_PREVIEW||CURB_FLEET;
   const STREET_FLEET = streetFleetEnabled(Q.get('street-fleet'),window.__cityScene);
   const c = window.__city, L = window.__cityLife, S = c.S, tier = c.TIER || 'medium', LOW = tier === 'low';
   const st = c.streets, sIdx = s => st.indexOf(s);
@@ -113,17 +116,17 @@ function build() {
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap + (LOANER_PREVIEW ? 8 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
-  const impact = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
-  const footprint = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
+  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const impact = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
+  const footprint = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
   if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
-  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(LOANER_PREVIEW), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
+  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(VEHICLE_DAMAGE), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
   let fleet=null, fleetFailed=false;
   if(STREET_FLEET)void fetch(new URL('../assets/traffic/street-fleet.bin',import.meta.url))
     .then(r=>{if(!r.ok)throw Error('Street fleet unavailable');return r.arrayBuffer();})
     .then(data=>{
-      const decoded=decodeStreetFleet(data), shared=vehicleMaterial(LOANER_PREVIEW,true);
+      const decoded=decodeStreetFleet(data), shared=vehicleMaterial(VEHICLE_DAMAGE,true);
       fleet=decoded.map((part,type)=>{
         const g=new THREE.BufferGeometry();
         g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));
@@ -131,8 +134,8 @@ function build() {
         g.setAttribute('color',new THREE.Uint8BufferAttribute(part.color,3,true));
         g.setAttribute('paintMask',new THREE.Uint8BufferAttribute(part.paint,1,true));
         g.setIndex(new THREE.Uint16BufferAttribute(part.indices,1));
-        const dents=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
-        const size=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
+        const dents=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
+        const size=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
         if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
         const mesh=new THREE.InstancedMesh(g,shared,N);
         mesh.setColorAt(0,new THREE.Color(1,1,1));
@@ -350,9 +353,15 @@ function build() {
   };
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
-  if(LOANER_PREVIEW) void import('./city-loaners.mjs').then(({createCityLoaners})=>{
-    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear});
-  }).catch(error=>console.warn('Vehicle preview unavailable',error));
+  function openVehicles(){
+   if(TR.loaners||openVehicles.started||(!LOANER_PREVIEW&&!(CURB_FLEET&&window.__cityCurbCars?.enabled)))return;
+   openVehicles.started=true;
+   void import('./city-loaners.mjs').then(({createCityLoaners})=>{
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,preview:LOANER_PREVIEW,curb:CURB_FLEET});
+   }).catch(error=>console.warn('Vehicle preview unavailable',error));
+  }
+  openVehicles();
+  if(CURB_FLEET)addEventListener('bc-curb-vehicles',openVehicles);
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }

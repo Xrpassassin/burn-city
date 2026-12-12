@@ -7,7 +7,7 @@ const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
-  let enabled=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
+  let enabled=false, citywide=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const point=new THREE.Vector3();
@@ -46,11 +46,11 @@ export function makeCityWanted({ world, peers, send, self }) {
   function closest() {
     let dist=4.8, result=null;
     const me=world()?.P?.pos;
-    if(!me)return null;
+    if(!me||citywide&&(!inContestStreet(me)||window.__traffic?.loaners?.active))return null;
     for(const [id] of wanted) {
       if(id===self())continue;
       const p=peers.get(id);
-      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9)continue;
+      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9||citywide&&!inContestStreet({x:p.tx,y:p.ty,z:p.tz}))continue;
       const d=Math.hypot(me.x-p.tx,me.z-p.tz);
       if(d<dist&&clearContestLine(me,p.g.position)){dist=d;result=id;}
     }
@@ -67,7 +67,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     w.P.pos.set(pos.x,pos.y,pos.z);w.P.vel?.set(0,0,0);w.P.onGround=true;
   }
   function drive(dt,x,z){
-    if(!own)return false;
+    if(!own||citywide)return false;
     const now=performance.now();
     if(!safe()||!predicted){leave();return true;}
     if(document.querySelector('.bc-gear-wheel[open]'))x=z=0;
@@ -153,7 +153,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(parkedCar)parkedCar.visible=near(p,carNeighborhood);
     const nearby=nearPost||nearCar;
-    const local=own&&safe();
+    const local=own&&(safe()||citywide&&w.getMode()==='explore');
     if(!nearPost)armed=false;
     if(!panel&&(nearby||local))mount();
     if(patrol||nearby||wanted.size)loadProps();
@@ -174,11 +174,12 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
     panel.hidden=!(nearby||local||(safe()&&now<eventUntil));
     if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
+    if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
-    const text=showFeedback?eventText:local?'Wanted · patrol pursuing':'Plaza streets · passive players are safe';
+    const text=showFeedback?eventText:local?(citywide&&!inContestStreet(p)?'Wanted · exploring city streets':'Wanted · patrol pursuing'):'Plaza streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -187,7 +188,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
-    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar; strike.hidden=!local; drop.hidden=!local; gear.hidden=!local;
+    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar; strike.hidden=!local||citywide&&(!inContestStreet(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
     if(local){ hp.value=own[1];shield.value=own[2];strike.disabled=equipped!==LOANER||closest()===null; }
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
     if(car.textContent!==carLabel)car.textContent=carLabel;
@@ -216,14 +217,14 @@ export function makeCityWanted({ world, peers, send, self }) {
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
-      if (own)applyPose(pos||predicted);
+      if (own&&!citywide)applyPose(pos||predicted);
       equipped=null; predicted=null;
     }else{
       if(!own){
         equipped=LOANER;intentAt=0;
       }
       const center=next[5];
-      if(center){
+      if(center&&!citywide){
         const error=predicted?Math.hypot(predicted.x-center.x,predicted.z-center.z):Infinity;
         if(error>1.65||!own) predicted=center;
         else if(error>.35)predicted=moveContest(center,(predicted.x-center.x)/3,(predicted.z-center.z)/3,.28);
@@ -234,10 +235,11 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
-    drive, get active(){return !!own;}, leave,
+    drive, get active(){return !!own;}, get citywide(){return citywide;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    correct(m){if(citywide&&own)applyPose(m.pos);},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;
-      return enabled&&onFoot()&&!!p&&inContestStreet(p)&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
+      return enabled&&onFoot()&&!!p&&(citywide||inContestStreet(p))&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
     },
     provoke(npc,confirmed){
       if (!this.canProvoke(npc))return false;
@@ -247,11 +249,11 @@ export function makeCityWanted({ world, peers, send, self }) {
     },
     dialog(m){
       if(!enabled)return;
-      if(m.kind==='outside'&&!m.npc)feedback('INFAMOUS is only available on the open plaza streets.');
-      else if(m.kind==='full'&&!m.npc)feedback('The plaza is full. Try again when a slot opens.');
+      if(m.kind==='outside'&&!m.npc)feedback(citywide?'Stand on a city street to become INFAMOUS.':'INFAMOUS is only available on the open plaza streets.');
+      else if(m.kind==='full'&&!m.npc)feedback(citywide?'All patrol slots are full. Try again shortly.':'The plaza is full. Try again when a slot opens.');
       else window.__npcWantedReply?.(m);
     },
-    welcome:next=>reset(next===true), close:()=>reset(false),
+    welcome(next,roam){citywide=next===true&&roam===true;reset(next===true);}, close(){citywide=false;reset(false);},
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
     event(m){
       if(!enabled)return;

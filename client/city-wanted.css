@@ -80,7 +80,7 @@
 
 @media (pointer:coarse){
   /* Contest movement is walk-only. Trade the idle city controls for one thumb action. */
-  html:has(.bc-wanted-panel[data-active="true"]:not([hidden])) #touch.on :is(#tUse,#tJump,#tRun){visibility:hidden}
+  html:has(.bc-wanted-panel[data-active="true"]:not([data-roam="true"]):not([hidden])) #touch.on :is(#tUse,#tJump,#tRun){visibility:hidden}
   .bc-wanted-panel[data-active="true"]{transform:none}
   .bc-wanted-panel[data-active="true"] .bc-wanted-strike{
     position:fixed;box-sizing:border-box;
@@ -91,6 +91,9 @@
     font:800 .8rem system-ui;
     touch-action:manipulation;pointer-events:auto;
   }
+  /* In the main city, keep navigation controls and give contextual USE priority. */
+  html:has(#tUse.hot) .bc-wanted-panel[data-roam="true"] .bc-wanted-strike{visibility:hidden}
+  html:has(.bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike:not([hidden])) #touch.on #tUse:not(.hot){visibility:hidden}
   .bc-wanted-panel[data-active="true"] .bc-wanted-strike:disabled{opacity:.68;background:#211b1a;border-color:#927769}
   .bc-wanted-panel[data-active="true"] .bc-wanted-strike:active:not(:disabled){background:#ffb46d;color:#2b1407}
 }

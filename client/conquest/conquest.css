@@ -211,3 +211,9 @@ body.bc-cut #cqHud,body.bc-cut #cqSpawn,body.bc-cut #cqEnd{visibility:hidden}
 
 #cqBrief{color:#b8deee;opacity:1}
 #cqSpawns button{min-width:0;white-space:normal;line-height:1.15}
+/* Optional Stonefire practice: reuse the move stick, show only one vehicle action. */
+body.cq-rover-lab :is(#cqTop,#cqFire,#cqReload,#cqAb,#cqZoom,#cqBreath,#cqCross,#cqTicks,#cqVit,#cqMelee,#cqNade,#cqPick){display:none!important}
+#cqRover,#cqRoverHint{position:absolute}
+#cqRover{right:var(--hud-right);bottom:var(--hud-bottom);padding:0 12px;min-width:104px!important}
+#cqRoverHint{right:var(--hud-right);bottom:calc(var(--hud-bottom) + 48px);margin:0;padding:5px 8px;border-radius:6px;background:#100a07d4;font-size:11px;max-width:46vw;text-align:right}
+body.cq-rover-lab #cqKeys{bottom:calc(var(--hud-bottom) + 78px)}

@@ -206,6 +206,8 @@ export function createCapitalBattle({ city, war, layer, parent, roam, system, sa
     if (interior?.active || interiorLoading) return;
     boardReq = true; const r = fake ? { cap: view() } : await sync(f, { board: true }); boardReq = false;   // fake = ?capshiptest jump()
     if (!r?.cap?.b?.find(b => b.s === e.sector)?.me?.b) { say(r?.reason === 'too_far' ? 'Fly closer to the hangar' : 'The hangar is sealed', 'cap'); return; }
+    // The flight prompt can be retriggered while the boarding ticket is in flight.
+    if (interior?.active || interiorLoading) return;
     interiorLoading = true;
     try {
       const m = await import('./capital-interior.mjs');

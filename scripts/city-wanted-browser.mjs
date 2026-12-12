@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import WebSocket from 'ws';
+const origin=process.argv[2]||'http://127.0.0.1:8382';
+const HARNESS=`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+const x=Number(new URLSearchParams(location.search).get('x'));
+const C=new THREE.PerspectiveCamera(48,1,.1,1000);
+C.position.set(4,2,60); C.lookAt(4,2,54); C.updateMatrixWorld();
+window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(x,0,54)},getMode:()=> 'explore',isTour:()=>false,TIER:'low',MOBILE:matchMedia('(pointer:coarse)').matches};
+window.__ready=true;
+await import('/js/city.js');
+</script>`;
+const FULL=process.env.WANTED_FULL_CITY==='1';
+const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+async function session(mobile,x) {
+  const ctx=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:390,height:660}:{width:820,height:490},isMobile:mobile,hasTouch:mobile});
+  await ctx.route('**/*',r=>{
+    const u=new URL(r.request().url());
+    if(u.origin!==origin)return r.abort();
+    if(u.pathname==='/__wanted-test.html')return r.fulfill({contentType:'text/html',body:HARNESS});
+    return r.continue();
+  });
+  const page=await ctx.newPage();
+  page.setDefaultTimeout(18000);
+  const received=[];
+  page.on('websocket',ws=>ws.on('framereceived',({payload})=>{try {const m=JSON.parse(payload);if(m.t==='wanted'||m.t==='w')received.push(m);}catch{}}));
+  page.on('pageerror',e=>console.warn('Page warning:',e.message));
+  const q=new URLSearchParams({citysrv:origin,mode:'explore',pos:x+',54,0',x:String(x),q:'low',noguide:'1'});
+  await page.goto(origin+(FULL?'/?':'/__wanted-test.html?')+q,{waitUntil:'domcontentloaded'});
+  return {ctx,page,received};
+}
+async function lateJoin(activeId) {
+  const s=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
+  try {
+    await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(Error('Late spectator did not receive shared Wanted roster')),7000);
+      s.on('error',e=>{clearTimeout(timeout);reject(e);});
+      s.on('message',b=>{
+        const m=JSON.parse(b);
+        if(m.t==='w') {
+          assert.equal(m.room,'xrpl');
+          s.send(JSON.stringify({t:'p',x:6,y:0,z:54,r:0,md:'w'}));
+          s.send(JSON.stringify({t:'wanted',op:'strike',target:activeId}));
+          s.send(JSON.stringify({t:'wanted',op:'fire',target:activeId}));
+        }
+        if(m.t==='s'&&m.wanted?.some(row=>row[0]===activeId)){clearTimeout(timeout);resolve();}
+      });
+    });
+  }finally{s.close();}
+}
+async function challenge({page,mobile}) {
+  const act=async (name)=> {
+    const b=page.getByRole('button',{name,exact:true});
+    await b.waitFor({state:'visible',timeout:50000});
+    if(mobile)await b.tap();else await b.click();
+  };
+  await act('Speak to Marshal Vale');
+  await act('Defy the marshal · opt into PvP');
+  await page.getByRole('progressbar',{name:'Shield'}).waitFor({state:'visible'});
+}
+try {
+  const a=await session(true,4); a.mobile=true;
+  await a.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:90000});
+  console.log('Phone entered checkpoint');
+  const b=await session(false,5);
+  await b.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:90000});
+  assert.ok(a.received.find(m=>m.t==='w')?.wantedPreview);
+  console.log('Desktop entered same checkpoint');
+  await challenge(a);
+  console.log('Phone challenged the marshal');
+  const activeId=a.received.find(m=>m.t==='w').id;
+  await lateJoin(activeId);
+  assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
+  await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
+  assert.equal(await b.page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
+  assert.equal(await a.page.getByRole('button',{name:'Challenge nearby rival'}).isDisabled(),true);
+  await b.page.waitForFunction(()=>window.__city.S.getObjectByName('wanted-patrol-drones')?.count>0);
+  console.log('Passive desktop sees patrol and cannot be challenged');
+  await challenge(b);
+  console.log('Desktop challenged the marshal');
+  const rival=a.page.getByRole('button',{name:'Challenge nearby rival'});
+  await rival.waitFor({state:'visible'});
+  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===false);
+  await a.page.waitForTimeout(1500);
+  await rival.tap();
+  await b.page.waitForFunction(()=>document.querySelector('.bc-wanted-status').textContent==='A rival hit you');
+  await b.page.getByRole('button',{name:'Stand down'}).click();
+  await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
+  await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
+  console.log('Phone tap joins the same live city room; desktop sees Wanted badge/patrol while passive; both opt in before damage; stand down restores immunity.');
+}finally{await browser.close();}

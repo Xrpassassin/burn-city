@@ -1,0 +1,39 @@
+/* Server-gated Wanted preview. Ordinary city browsing gets no combat controls. */
+.bc-wanted-panel{position:fixed;top:max(4rem,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:8;background:#0c121ceb;color:#f4eadf;border:1px solid #bf7555;border-radius:.65rem;padding:.5rem;max-width:min(90vw,22rem);text-align:center;font:500 .8rem system-ui;box-shadow:0 .4rem 1rem #0008}
+.bc-wanted-panel button{margin:.15rem;min-height:44px;background:#281811;color:#fff0dd;border:1px solid #bf7555;border-radius:.4rem;padding:.35rem .5rem}
+.bc-wanted-panel button:disabled{opacity:.48}
+.bc-wanted-panel [hidden],.bc-wanted-panel[hidden]{display:none!important}
+.bc-wanted-gauges{display:grid;grid-template-columns:auto minmax(4rem,10rem);align-items:center;gap:.1rem .4rem;margin:.35rem}
+.bc-wanted-gauges progress{width:100%;height:.6rem;accent-color:#e87555}
+.bc-wanted-gauges progress:last-child{accent-color:#74c7f4}
+.bc-wanted-badge{margin-right:.35em;padding:.1em .3em;border-radius:.2em;background:#a63a28;color:#fff6d6;font-weight:900;letter-spacing:.04em}
+
+.bc-gear-wheel{color:#f4eadf;background:#111923;border:1px solid #bf7555;border-radius:.8rem;width:min(86vw,24rem);max-height:88dvh;overflow:auto;padding:.85rem;font:500 .9rem system-ui;text-align:center}
+.bc-gear-wheel::backdrop{background:#080b13bc}
+.bc-gear-wheel header{display:flex;justify-content:space-between;align-items:center;gap:1rem;text-align:left}
+.bc-gear-wheel h2{margin:0;font-size:1.25rem}
+.bc-gear-wheel button{min-height:44px;padding:.25rem .55rem;border:1px solid #bf7555;border-radius:.45rem;color:#fff0dd;background:#281811;cursor:pointer}
+.bc-gear-wheel button:focus-visible{outline:2px solid #a8dcff;outline-offset:2px}
+.bc-gear-wheel button[aria-pressed="true"]{background:#64301e;border-color:#ffd294}
+.bc-gear-ring{position:relative;min-height:134px;margin:0 0 .7rem;background:radial-gradient(ellipse,#242f3f 0%,#171e28 62%,transparent 65%)}
+.bc-gear-ring button{position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);max-width:38%}
+.bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(235px,43vh)}
+.bc-gear-ring:not([data-slots="1"]) button{width:29%;white-space:normal;overflow-wrap:anywhere}
+.bc-wanted-panel button[title^="Open gear"]{touch-action:none;user-select:none;-webkit-touch-callout:none}
+.bc-gear-wheel button[data-drag-target]{outline:2px solid #a8dcff;outline-offset:3px;background:#16364a}
+.bc-gear-hint{font-size:.75rem;margin:.2rem 0}
+@media(pointer:fine){.bc-gear-hint{display:none}}
+/* One compact, static indicator: filled silhouettes plus a text readout for the driver. */
+.bc-wanted-heat,.bc-wanted-badge{display:inline-flex;align-items:center;gap:.22rem}
+.bc-wanted-heat{margin:.25rem 0 .1rem;font-weight:700}
+.bc-wanted-badge{vertical-align:middle;background:#29170f;padding:.19em .3em}
+.bc-heat-count{margin-right:.28rem}
+.bc-flame{display:inline-block;width:.86em;height:1.08em;background:#988178;clip-path:polygon(50% 0,63% 17%,63% 32%,76% 25%,92% 50%,98% 71%,89% 87%,72% 97%,50% 100%,27% 96%,10% 85%,2% 70%,9% 53%,28% 35%,36% 14%)}
+.bc-flame-lit{background:#ffb149}
+@media(forced-colors:active){.bc-flame{forced-color-adjust:none;background:GrayText}.bc-flame-lit{background:CanvasText}}
+
+.bc-infamous-title{display:flex;justify-content:center;gap:.08em;margin:.02rem 0 .14rem;font-weight:900;font-size:clamp(1rem,4vw,1.25rem);letter-spacing:.07em;color:#e2d3c6}
+.bc-infamous-title .bc-infamous-lit{color:#ffc26a;text-shadow:0 -2px 6px #e65d27,0 -6px 16px #c94221;animation:bc-infamous-ember 1.7s ease-in-out alternate infinite;}
+.bc-infamous-title .bc-infamous-lit:nth-child(even){animation-delay:-.85s}
+@keyframes bc-infamous-ember{to{text-shadow:0 -2px 3px #ec7745,0 -6px 10px #c94221}}
+@media(prefers-reduced-motion:reduce){.bc-infamous-title .bc-infamous-lit{animation:none}}

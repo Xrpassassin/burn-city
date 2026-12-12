@@ -36,6 +36,21 @@ try {
       return window.__cityLife.shops.map(o=>o.id);
    });
    assert.deepEqual(shops,['mart','smoke','disp','coffee','arcade']);
+   assert.ok(await page.evaluate(async()=>{
+     const {Raycaster,Vector3}=await import('three');
+     const {worldShopPoint}=await import('/js/walk-in-shop-core.mjs');
+     const mesh=window.__city.S.getObjectByName('main-street-interiors');
+     const ray=new Raycaster(),down=new Vector3(0,-1,0);
+     return window.__cityLife.shops.every(({layout})=>{
+       // Sample the empty aisle across the radius where the river plane is
+       // otherwise drawn at 12 cm. The finished surface remains above it.
+       const origin=worldShopPoint(layout,2.6,1,3.5);
+       ray.set(new Vector3(origin.x,origin.y,origin.z),down);
+       const y=ray.intersectObject(mesh,false)[0]?.point.y;
+       return y>.12 && y<.17;
+     });
+   }), 'all five finished floors sit above the city river plane');
+
    const cdp=mobile?await ctx.newCDPSession(page):null;
    async function move(key,done,ms){
     if(!mobile)await page.keyboard.down(key);

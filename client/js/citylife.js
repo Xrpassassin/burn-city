@@ -301,7 +301,7 @@ function build() {
   for (const b of artBoards) boards.push({ ...b, n: b.file });
 
   // ---------------- buildings: Main Street shops, police, fire, power plant, wind farm
-  const blds = [], signs = [];
+  const blds = [], signs = [], interiors = [];
   // Main Street: a row of five shops along a straight avenue near the spawn
   const spawn = { x: 0, z: 52 };
   const SHOPS = [['mart', 0xd8562a, 0x2a1810], ['smoke', 0x7a4a9a, 0x1a1420], ['disp', 0x2f9a5a, 0x0f2014], ['coffee', 0xc8902a, 0x2a1c0c], ['arcade', 0x2a7ad8, 0x0c1424]];
@@ -319,14 +319,13 @@ function build() {
     coffee: [[1.1,.72,1.16,-2.5,.36,4],[1.1,.72,1.16,-2.6,.36,6.1],[3.25,1.1,.85,1.4,.55,7.4]],
     arcade: [[.82,1.66,.8,-3.85,.83,3.45],[.82,1.66,.8,-3.85,.83,4.75],[.82,1.66,.8,-3.85,.83,6.05],[.82,1.66,.8,-3.85,.83,7.35]]
   };
-  const shopGeo = (id,wall,trim) => merge([
+  const shopGeo = (wall,trim) => merge([
     ...storeWalls.map((b,i)=>box(...b,i===6?trim:wall)),
-    ...streetShopInterior(id,fixtures[id],{box,cyl}),
     box(5.8,2.25,.09,-1.72,1.93,-.045,0x293e46), box(5.63,.045,.08,-1.72,2.52,-.10,0x67818b),
     box(10.6,.18,1.6,0,3.75,-.75,trim),box(10.6,.06,1.62,0,3.86,-.75,0xff8a2a),
     box(.15,2.86,.17,1.53,1.43,-.08,trim),box(.15,2.86,.17,3.67,1.43,-.08,trim),
     box(2.23,.18,.15,2.6,2.83,-.08,trim),box(.19,.36,.15,3.93,2.49,-.13,0xffbc74),
-    box(.8,.025,1.25,2.6,.028,.65,0x353335)
+    box(.8,.025,1.25,2.6,.156,.65,0x353335)
   ]);
   // storefront spots: frontage 6.3 m from the street centre, body 9 m deep, nearest the spawn first
   const spots = [];
@@ -338,7 +337,9 @@ function build() {
   for (const [id, wall, trim] of SHOPS) {
     const o = spots.find(o => free(o.p.x + o.rx * 10.8, o.p.z + o.rz * 10.8, 6.4, { offroad: true })); if (!o) break;
     const x = o.p.x + o.rx * 6.3, z = o.p.z + o.rz * 6.3, yaw = Math.atan2(o.rx, o.rz);
-    blds.push({ geo: shopGeo(id, wall, trim), x, z, yaw }); signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
+    blds.push({ geo: shopGeo(wall, trim), x, z, yaw });
+    interiors.push({geo:merge(streetShopInterior(id,fixtures[id],{box,cyl})),x,z,yaw});
+    signs.push({ slot: 'sign_' + id, w: 6.4, h: 1.6, x, z, yaw, lx: 0, ly: 4.9, lz: -.08 });
     signs.push({slot:'interior_'+id,w:3.18,h:.65,x,z,yaw,lx:0,ly:2.83,lz:8.63});
     const door = { x: x + Math.cos(yaw) * 2.6 - Math.sin(yaw) * .2, z: z - Math.sin(yaw) * 2.6 - Math.cos(yaw) * .2 };
     const layout = registerWalkInShop('main-street:'+id,{x,y:0,z},yaw,{walls:storeWalls,furniture:fixtures[id]});
@@ -398,6 +399,20 @@ function build() {
 
   // merged buildings (one draw call) + signs (one draw call, atlas)
   if (blds.length) grp.add(new THREE.Mesh(merge(blds.map(b => xf(b.geo, b.x, b.z, b.yaw))), mat));
+  if (interiors.length) {
+    // Baked bounce light under shop fixtures keeps stock legible after sunset,
+    // with one batched draw call and no run-time lights or shadows.
+    const interiorMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,emissive:0x14100c});
+    interiorMat.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * 0.30;');
+    };
+    const pieces=interiors.map(b=>xf(b.geo,b.x,b.z,b.yaw));
+    const all=merge(pieces);
+    for(const geo of pieces)geo.dispose();
+    const mesh=new THREE.Mesh(all,interiorMat);mesh.name='main-street-interiors';grp.add(mesh);
+    for(const item of interiors)item.geo.dispose();
+  }
   if (signs.length) { const gs = signs.map(sg => { const g = facePlane(sg.w, sg.h, sg.slot); g.rotateY(Math.PI); g.translate(sg.lx, sg.ly, sg.lz); return xf(g, sg.x, sg.z, sg.yaw); }); grp.add(new THREE.Mesh(merge(gs), signMat)); }
   // ember glow on the power-plant stack
   if (L.power) { const fl = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, .7, .15), toneMapped: false })); fl.position.set(L.power.stack.x, L.power.stack.y + .6, L.power.stack.z); grp.add(fl); }

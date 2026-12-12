@@ -10,15 +10,15 @@ const palettes={
 };
 export const shopPalette = id => palettes[id];
 
-export function shopFloor(box,{x=0,z,w,d,tile,secondary,planks=false}) {
-  const parts=[box(w,.11,d,x,-.049,z,0x443e37)];
+export function shopFloor(box,{x=0,z,w,d,tile,secondary,planks=false,elevation=.036}) {
+  const parts=[box(w,.11,d,x,elevation-.055,z,0x443e37)];
   const cols=planks?12:9, rows=planks?4:8;
   const sx=w/cols, sz=d/rows, shades=[tile,secondary,tile,tile,secondary];
   for(let j=0;j<rows;j++) for(let i=0;i<cols;i++){
     const stagger=planks && j%2===1, step=stagger?sx/2:0;
     const a=Math.max(0,i*sx-step), b=Math.min(w,(i+1)*sx-step);
-    parts.push(box(b-a-.018,.025,sz-.018,x+(a+b)/2-w/2,.01,z+(j+.5)*sz-d/2,shades[(i*3+j*2+i*j)%5]));
-    if(stagger&&i===cols-1)parts.push(box(step-.018,.025,sz-.018,x+w/2-step/2,.01,z+(j+.5)*sz-d/2,tile));
+    parts.push(box(b-a-.018,.025,sz-.018,x+(a+b)/2-w/2,elevation+.01,z+(j+.5)*sz-d/2,shades[(i*3+j*2+i*j)%5]));
+    if(stagger&&i===cols-1)parts.push(box(step-.018,.025,sz-.018,x+w/2-step/2,elevation+.01,z+(j+.5)*sz-d/2,tile));
   }
   return parts;
 }
@@ -27,7 +27,7 @@ export function streetShopInterior(id,fixtures,{box,cyl}) {
   const p=palettes[id], b=[], stock=[0x8fb49a,0xdfb454,0xd67c5b,0x6d89a1,0xb3a38f];
   const add=(...args)=>b.push(box(...args));
   const turn=(...args)=>b.push(cyl(...args));
-  b.push(...shopFloor(box,{w:9.71,d:8.37,z:4.5,tile:p.tile,secondary:p.secondary,planks:id==='coffee'||id==='smoke'}));
+  b.push(...shopFloor(box,{w:9.77,d:8.41,z:4.49,elevation:.135,tile:p.tile,secondary:p.secondary,planks:id==='coffee'||id==='smoke'}));
   // Lower wall panelling, visible dado and dropped pendant strips, within the old shell.
   for(const x of [-4.88,4.88]){
     add(.035,1.1,8.38,x,.55,4.5,p.trim);

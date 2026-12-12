@@ -1,4 +1,4 @@
-import { airportInterception, airportInterceptionFrame } from './cinder-airport-intercept.mjs';
+import { airportInterception, airportInterceptionFrame, LAUNCH_WARNING_SECONDS } from './cinder-airport-intercept.mjs';
 import { airportHull, readFrontierSave, markFlown, closeToShip } from './space-last-ship.mjs';
 // The ISS and the CB1 spaceship inside the main BURN City scene (credits: city-credits.html, assets: assets/space/).
 // - The ISS orbits high over the City on a slow game-scale orbit (same clock for every player), lit to match the
@@ -181,6 +181,7 @@ function css() {
 function init() {
   const c = window.__city, BC = window.__BC, S = c.S, C = c.C;
   const hud = css(), $ = id => document.getElementById(id);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const radio = Q.get('flightradio') === '0' ? { speak() {}, clear() {}, mute() {} } : createFlightRadio({ caption: $('bcSpRadio'), soundOn: c.soundOn });   // ?flightradio=0 kill switch
   $('audio')?.addEventListener('click', () => { if (!c.soundOn()) radio.mute(); });
   addEventListener('pagehide', radio.clear);
@@ -437,7 +438,7 @@ function init() {
     camPos.copy(ship.position).add(V(0, 24, 90)); C.position.copy(camPos); look.copy(ship.position); C.lookAt(look);
     setFrame(issOrbit(Date.now() / 1000));
   }
-  function startReturn() { if (!fs || fs.stage === 'return') return; radio.clear(); fleet?.release(); if (gof?.away) { gof.applySystem('burn'); import('../space/gof-net.mjs').then(n => n.op({ op: 'jump', to: 'burn' })); } leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
+  function startReturn() { if (!fs || fs.stage === 'return') return; if (fs.intercepted) engine.material.color.setHex(0x7fe6ff); radio.clear(); fleet?.release(); if (gof?.away) { gof.applySystem('burn'); import('../space/gof-net.mjs').then(n => n.op({ op: 'jump', to: 'burn' })); } leaveSpace(); fs.stage = 'return'; fs.t = 0; fs.from3 = ship.position.clone(); pilot.show(false); showDockingControls(false); $('bcSpRet').hidden = true; }
   addEventListener('pageshow', event => {
     if (event.persisted && fs?.stage === 'destination-arrived') startReturn();
   });
@@ -901,14 +902,16 @@ function init() {
       ship.position.copy(fs.start);
       ship.position.y += beat.lift;
       camTo(camGoal.copy(ship.position).add(tmp.set(38, 12, 58)), ship.position, dt, 3);
+      if (beat.hit && !reducedMotion.matches) ship.rotation.z = -.17 * sm((fs.t - LAUNCH_WARNING_SECONDS) / .7);
       if (beat.warned) {
         status('TOWER CONTROL · Unauthorised launch', 'Cinder Battery responding · Abort to land safely');
       } else {
         status('CINDER BATTERY · Intercepted', 'Emergency landing engaged');
         if (!fs.intercepted) {
           fs.intercepted = true;
+          engine.material.color.setHex(0xff913b);
           const banner = $('bcSpStatus');
-          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          if (!reducedMotion.matches) {
             banner.animate?.([{ color: '#fff4d5', textShadow: '0 0 18px #ff871e' }, { color: '#ffb675', textShadow:'none' }], { duration: 420 });
           }
         }
@@ -1104,6 +1107,8 @@ function init() {
       padFx.visible = nearPad; FILL.value = .3 + .35 * nf;
       beamMat.opacity = .16 * nf; beamMesh.visible = nf > .03; poolMat.opacity = .15 + .3 * nf;
       engine.material.opacity = fs ? 1 : .35 + .5 * nf; engine.scale.setScalar(roam?.active ? (fs?.stage === 'space' ? 5 + 7 * streakAmount(fs.space.speed) : 5) : fs && fs.stage !== 'docked' ? 16 : 7);
+      const interceptGlow = fs?.stage === 'airport-intercept' && fs.intercepted;
+      if (interceptGlow) engine.scale.setScalar(21);
       beacon.material.opacity = (tNow % 1.2 < .15) ? 1 : .08;
       if (fs) stepFlight(['pilot', 'dock', 'space'].includes(fs.stage) ? dt : travelDelta);
       if (cinder) {

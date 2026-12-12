@@ -148,7 +148,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   const $ = s => ui.querySelector(s), fade = $('.fade'), stickEl = $('.stick'), marksEl = $('.marks'), hint = $('.hint'), useBtn = $('.use'), leaveBtn = $('.leave'), adsBtn = $('.ads'), nadeBtn = $('.nade');
   const hud = createFpsHud();
   const input = { mx: 0, mz: 0, run: false, fire: false, ads: false, melee: false, nade: false, use: false, reload: false };
-  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false;
+  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false, mouseFire = false;
   const keys = new Set();
   // touch: left half = move stick (push past ~90 % to run), right half = look; buttons on the right
   const touches = new Map();
@@ -157,6 +157,9 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     adsBtn.classList.toggle('on', on);
     adsBtn.setAttribute('aria-pressed', String(on));
   };
+  function clearMouse() {
+    mouseFire = mouseAds = false; setAim();
+  }
   function resetStick() {
     input.mx = input.mz = 0; input.run = false;
     stickEl.classList.add('rest'); stickEl.style.left = stickEl.style.top = '';
@@ -166,14 +169,32 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     touches.clear(); keys.clear(); resetStick();
     input.fire = input.melee = input.nade = input.use = input.reload = false;
     $('.fire').classList.remove('on');
-    adsToggle = mouseAds = false; setAim();
+    adsToggle = false; clearMouse();
   }
   addEventListener('blur', resetInput);
   addEventListener('pagehide', resetInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
+  // A mouse pointer emits pointerdown on its first button and pointerup on its
+  // last. Use the individual button transitions so aim and fire can overlap.
+  ui.addEventListener('mousedown', e => {
+    if (!active || e.target.closest('button') || e.sourceCapabilities?.firesTouchEvents ||
+        (e.button !== 0 && e.button !== 2)) return;
+    if (document.pointerLockElement && document.pointerLockElement !== ui) return;
+    if (!document.pointerLockElement) ui.requestPointerLock?.()?.catch?.(() => {});
+    if (e.button === 0) mouseFire = true;
+    else { mouseAds = true; setAim(); }
+  });
+  addEventListener('mouseup', e => {
+    if (!active || e.sourceCapabilities?.firesTouchEvents) return;
+    if (e.button === 0) mouseFire = false;
+    if (e.button === 2) { mouseAds = false; setAim(); }
+  }, true);
+  document.addEventListener('pointerlockchange', () => {
+    if (active && document.pointerLockElement !== ui) clearMouse();
+  });
   ui.addEventListener('pointerdown', e => {
-    if (!active || e.target.closest('button')) return;
-    if (e.pointerType === 'mouse') { if (!document.pointerLockElement) ui.requestPointerLock?.(); if (e.button === 0) input.fire = true; if (e.button === 2) { mouseAds = true; setAim(); } return; }
+    if (!active || e.pointerType === 'mouse' || e.target.closest('button')) return;
+    e.preventDefault(); // touch look/movement must not synthesize a mouse shot
     const left = e.clientX < innerWidth * .45, kind = left ? 'stick' : 'look';
     if ([...touches.values()].some(t => t.kind === kind)) return;
     touches.set(e.pointerId, { kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
@@ -187,7 +208,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     else { const dx = e.clientX - t.x0, dy = e.clientY - t.y0, L = Math.hypot(dx, dy), k = Math.min(1, L / 52); input.mx = L ? dx / L * k : 0; input.mz = L ? -dy / L * k : 0; input.run = L > 50;
       stickEl.firstChild.style.setProperty('--sx', (L ? dx / L * Math.min(L, 40) : 0) + 'px'); stickEl.firstChild.style.setProperty('--sy', (L ? dy / L * Math.min(L, 40) : 0) + 'px'); }
   });
-  const up = e => { if (e.pointerType === 'mouse') { if (e.button === 0) input.fire = false; if (e.button === 2) { mouseAds = false; setAim(); } return; } const t = touches.get(e.pointerId); if (t?.kind === 'stick') resetStick(); touches.delete(e.pointerId); };
+  const up = e => {
+    if (e.pointerType === 'mouse') { if (e.type === 'pointercancel') clearMouse(); return; }
+    const t = touches.get(e.pointerId);
+    if (t?.kind === 'stick') resetStick();
+    touches.delete(e.pointerId);
+  };
   ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('lostpointercapture', up); ui.addEventListener('contextmenu', e => e.preventDefault());
   function look(dx, dy, k) { const slow = onTarget ? .55 : 1, z = C.fov / 72; /* look friction over a target (like Conquest's touch assist) and slower while zoomed */ yaw += dx * k * slow * z; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * k * slow * z)); }
   const hold = (btn, key) => { btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; btn.classList.add('on'); }); const off = e => { e.stopPropagation(); input[key] = false; btn.classList.remove('on'); }; btn.addEventListener('pointerup', off); btn.addEventListener('pointercancel', off); btn.addEventListener('pointerleave', off); };
@@ -273,7 +299,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     const mx = Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft'));
     const mz = Number(held('KeyW', 'ArrowUp')) - Number(held('KeyS', 'ArrowDown'));
     const ev = I.step(w, dt, { ...input, mx: mx || input.mx, mz: mz || input.mz, run: input.run || held('ShiftLeft', 'ShiftRight'),
-      fire: input.fire || held('Space'), ads: adsToggle || mouseAds, look: { yaw, pitch } });
+      fire: input.fire || mouseFire || held('Space'), ads: adsToggle || mouseAds, look: { yaw, pitch } });
     yaw = w.player.yaw; pitch = w.player.pitch;   // recoil + recovery moved the view
     input.melee = input.nade = input.use = input.reload = false;
     for (const e of ev) onEvent(e);

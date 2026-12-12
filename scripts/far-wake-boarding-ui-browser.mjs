@@ -121,6 +121,72 @@ requestAnimationFrame(frame);
       await checkOptic('scope',8.1);
       await toggle();
       await page.waitForFunction(()=>window.cam.fov>=71.9&&!document.querySelector('#bcFps .scope').dataset.optic);
+      if (!mobile) {
+        await page.evaluate(async()=>{
+          const b=window.__capInterior;
+          const {newAim}=await import('/space/boarding-gunplay.mjs');
+          b.world().player.aim=newAim('rifle');
+          b.tp(0,6,0);
+          b.god(true);
+        });
+        const aimButton=page.locator('#bcCapIn button.ads');
+        await page.mouse.move(520,310);
+        await page.mouse.down({button:'right'});
+        await page.waitForFunction(()=>document.pointerLockElement?.id==='bcCapIn');
+        await checkOptic('dot',50.1);
+        const startYaw=await page.evaluate(()=>window.__capInterior.world().player.yaw);
+        // CDP mouse moves are absolute; furnish a relative delta while pointer
+        // lock is active. The held/released buttons below are actual Chromium input.
+        await page.evaluate(()=>document.pointerLockElement.dispatchEvent(new PointerEvent('pointermove',{
+          pointerType:'mouse',movementX:90,movementY:0,buttons:2,bubbles:true
+        })));
+        await page.waitForFunction(yaw=>Math.abs(window.__capInterior.world().player.yaw-yaw)>.015,startYaw);
+        const first=await after();
+        await page.mouse.down({button:'left'});
+        await page.waitForFunction(ammo=>window.__capInterior.stats().ammo<ammo,first.ammo,{timeout:5000});
+        assert.equal(await aimButton.getAttribute('aria-pressed'),'true','left down does not release aim');
+        await page.mouse.up({button:'left'});
+        const lReleased=await after();
+        await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,lReleased.t);
+        assert.equal((await after()).ammo,lReleased.ammo,'left up stops firing while aim remains held');
+        assert.equal(await aimButton.getAttribute('aria-pressed'),'true');
+        await page.mouse.down({button:'left'});
+        await page.waitForFunction(ammo=>window.__capInterior.stats().ammo<ammo,lReleased.ammo);
+        const rReleased=await after();
+        await page.mouse.up({button:'right'});
+        await page.waitForFunction(()=>document.querySelector('#bcCapIn button.ads').getAttribute('aria-pressed')==='false');
+        await page.waitForFunction(ammo=>window.__capInterior.stats().ammo<ammo,rReleased.ammo);
+        // Invert press order: aim can be engaged while already firing, too.
+        await page.mouse.down({button:'right'});
+        await checkOptic('dot',50.1);
+        await page.mouse.up({button:'left'});
+        await page.mouse.up({button:'right'});
+        const allReleased=await after();
+        await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,allReleased.t);
+        assert.equal((await after()).ammo,allReleased.ammo,'all released does not leave firing stuck');
+        await page.evaluate(()=>document.exitPointerLock?.());
+        await page.waitForFunction(()=>!document.pointerLockElement&&window.cam.fov>=71.9);
+        console.log('1280×800 mouse: RMB aim/look + LMB fire, both release orders, both press orders');
+      } else {
+        await page.evaluate(async()=>{
+          const b=window.__capInterior;
+          const {newAim}=await import('/space/boarding-gunplay.mjs');
+          b.world().player.aim=newAim('rifle');
+          b.god(true);
+        });
+        const fire=await page.locator('#bcCapIn button.fire').boundingBox();
+        assert.ok(fire,'touch fire button');
+        const cdp=await ctx.newCDPSession(page), x=Math.round(fire.x+fire.width/2), y=Math.round(fire.y+fire.height/2);
+        const beforeFire=(await after()).ammo;
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:2}]});
+        await page.waitForFunction(ammo=>window.__capInterior.stats().ammo<ammo,beforeFire);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        const releasedFire=await after();
+        await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,releasedFire.t);
+        assert.equal((await after()).ammo,releasedFire.ammo,'mobile fire release remains independent and responsive');
+        assert.equal(await page.evaluate(()=>document.pointerLockElement),null,'touch never requests mouse lock');
+        console.log('390×844 touch: fire hold and release');
+      }
       // Check the actual WebGL pixels of a full distant body and hull occlusion, not
       // just whether instances made it into the scene. Pin the foe in an idle pose.
       await page.evaluate(()=>{

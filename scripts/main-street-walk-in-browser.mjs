@@ -5,8 +5,8 @@ const { chromium }=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080', origin=new URL(base).origin;
 const browser=await chromium.launch({executablePath:process.env.PW_EXEC||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try {
- for(const id of ['xrpl','solana','sui']){
-  const ctx=await browser.newContext({viewport:{width:840,height:560},serviceWorkers:'block'});
+ for(const [id,mobile] of [['xrpl',false],['xrpl',true],['solana',false],['sui',false]]){
+  const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:840,height:560},serviceWorkers:'block',isMobile:mobile,hasTouch:mobile});
   try{
    await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
@@ -36,20 +36,39 @@ try {
       return window.__cityLife.shops.map(o=>o.id);
    });
    assert.deepEqual(shops,['mart','smoke','disp','coffee','arcade']);
+   const cdp=mobile?await ctx.newCDPSession(page):null;
+   async function move(key,done,ms){
+    if(!mobile)await page.keyboard.down(key);
+    else{
+      const r=await page.locator('#joy').boundingBox();
+      assert.ok(r,'phone joystick must be visible');
+      const x=r.x+r.width/2,y=r.y+r.height/2;
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y+(key==='w'?-31:31),id:1}]});
+    }
+    try{
+      if(done)await page.waitForFunction(done,null,{timeout:16000});
+      else await page.waitForTimeout(ms);
+    }finally{
+      if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      else await page.keyboard.up(key);
+    }
+   }
    for(const shop of shops){
     await page.evaluate(shop=>window.storeFixture(shop,2.6,-1.45),shop);
-    await page.keyboard.down('w');
-    await page.waitForFunction(()=>window.storeLocal().z>1.0,null,{timeout:15000});
-    await page.keyboard.up('w');
-    await page.keyboard.down('s');
-    await page.waitForFunction(()=>window.storeLocal().z<-.75,null,{timeout:15000});
-    await page.keyboard.up('s');
+    await move('w',()=>window.storeLocal().z>1.0);
+    await move('s',()=>window.storeLocal().z<-.75);
    }
    await page.evaluate(()=>window.storeFixture('mart',-.5,-1.25));
-   await page.keyboard.down('w'); await page.waitForTimeout(1000); await page.keyboard.up('w');
+   await move('w',null,1000);
    assert.ok(await page.evaluate(()=>window.storeLocal().z<-.30),'opaque front wall still blocks entry outside the doorway');
+   await page.evaluate(()=>window.storeFixture('coffee',2.6,3.5));
+   await page.waitForFunction(()=>{
+     const shop=window.__cityLife.shops.find(s=>s.id==='coffee');
+     return window.__city.S.getObjectByName('shop-furniture:coffee')?.children.length===2 && shop.layout.solids.length===12;
+   },null,{timeout:15000});
    assert.ok(!faults.filter(x=>/walk-in-shop|citylife|store layout/i.test(x)).length, faults.join('\n'));
-   console.log(id+': walked in/out of all five shops; solid front wall verified');
+   console.log(id+' '+(mobile?'mobile joystick':'keyboard')+': all five shops, solid façade, and licensed chair collision');
   } finally {await ctx.close();}
  }
 } finally{await browser.close();}

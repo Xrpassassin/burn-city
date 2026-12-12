@@ -44,9 +44,15 @@ try {
   assert.ok(peerPose,'passive client observes Wanted player across the old Plaza boundary');
   const last=await page.evaluate(()=>window.__city.P.pos.toArray());
   assert.ok(last[0]<before[0]-4);
+  await page.waitForFunction(()=>window.__citySpace?.ready,null,{timeout:90000});
+  assert.equal(await page.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})),true);
+  await page.waitForFunction(()=>window.__cityWanted.active && document.querySelector('#bcSpStatus')?.textContent.includes('Intercepted'),null,{timeout:18000});
+  await page.waitForFunction(()=>window.__cityWanted.active && window.__citySpace.state().stage==='parked',null,{timeout:18000});
+  const grounded = await page.evaluate(()=>window.__city.P.pos.toArray());
+  assert.ok(Math.hypot(last[0]-grounded[0],last[2]-grounded[2])<.5,'remains INFAMOUS back at origin');
   await page.getByRole('button',{name:'Stand down'}).click();
   await page.waitForFunction(()=>!window.__cityWanted.active);
   const stopped=await page.evaluate(()=>window.__city.P.pos.toArray());
   assert.ok(Math.hypot(stopped[0]-last[0],stopped[2]-last[2])<.5);
-  console.log('Full city: INFAMOUS starts in place, walks out of Plaza, remains visible to a passive WebSocket, and stands down in place');
+  console.log('Full city: INFAMOUS starts in place, walks out of Plaza, remains visible to a passive WebSocket, gets intercepted without losing Wanted, and stands down in place');
 } finally { ws.close();await browser.close(); }

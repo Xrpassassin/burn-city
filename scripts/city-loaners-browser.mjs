@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const {chromium}=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/')('playwright');
+const base=process.argv[2]||'http://127.0.0.1:8054';
+const args=['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'];
+const browser=await chromium.launch({args});
+try{
+ for(const mobile of [false,true]){
+  const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:960,height:640},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+  try{
+   await ctx.route('**/*',r=>{
+    const u=new URL(r.request().url());
+    if(u.origin!==base)return r.abort();
+    if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
+    return r.continue();
+   });
+   const p=await ctx.newPage(),faults=[];
+   p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Vehicle preview unavailable/.test(m.text()))console.error(m.text());});
+   const q='/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&traffictest';
+   await p.goto(base+q+(mobile?'':'&garage=preview'),{waitUntil:'domcontentloaded'});
+   await p.waitForFunction(()=>window.__traffic?.ready,null,{timeout:120000});
+   if(mobile){
+    assert.ok(!await p.evaluate(()=>!!window.__traffic.loaners),'default city has no preview');
+    await p.goto(base+q+'&garage=preview',{waitUntil:'domcontentloaded'});
+   }
+   if(faults.length)console.log('page faults',faults);
+   await p.waitForFunction(()=>window.__traffic?.loaners?.cars.length>=4,null,{timeout:90000});
+   const data=await p.evaluate(()=>window.__traffic.loaners.cars.map(({x,z,spec})=>({x,z,name:spec.name})));
+   console.log(data);
+   assert.equal(new Set(data.map(q=>q.name)).size,4);
+   await p.evaluate(()=>{
+    const car=window.__traffic.loaners.cars[0], city=window.__city;
+    window.__setBurnMode('explore');city.P.pos.set(car.x+Math.cos(car.yaw)*1.8,0,car.z-Math.sin(car.yaw)*1.8);
+    city.P.onGround=true;city.P.vel.set(0,0,0);city.P.spawned=1;
+   });
+   await p.locator('#city-loaner-showroom summary').click();
+   assert.match(await p.locator('#city-loaner-showroom').textContent(),/Free local test drives/);
+   await p.locator('#city-loaner-showroom summary').click();
+   await p.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Drive Comet'));
+   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   await p.waitForFunction(()=>window.__traffic.loaners.active);
+   await p.locator('#city-loaner-status').waitFor();
+   assert.match(await p.locator('#city-loaner-status').textContent(),/Condition 100%/);
+   if(mobile){
+    const stick=await p.locator('#joy').boundingBox(), cdp=await ctx.newCDPSession(p);
+    const x=Math.round(stick.x+stick.width/2),y=Math.round(stick.y+stick.height/2);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    try {
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-33}]});
+     await p.waitForFunction(()=>window.__traffic.loaners.cars[0].speed>1.25,null,{timeout:12000});
+    } finally {await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+    await p.waitForFunction(()=>Math.abs(window.__traffic.loaners.cars[0].speed)<1,null,{timeout:12000});
+   }else{
+    // Inject one ordinary city circle collider ahead; the actual frame and user inputs still drive the test.
+    await p.evaluate(()=>{
+     const q=window.__traffic.loaners.cars[0],city=window.__city;
+     window.__traffic.sim().cars.forEach(c=>c.on=false); // keep ambient cars from racing the injected obstacle
+     window.__roadTestBlock={x:q.x+Math.sin(q.yaw)*4.5,z:q.z+Math.cos(q.yaw)*4.5,r:.45,h:2};
+     city.colliders.push(window.__roadTestBlock);
+    });
+    await p.keyboard.down('w');
+    try{await p.waitForFunction(()=>window.__traffic.loaners.cars[0].body<78,null,{timeout:22000});}
+    catch(e){console.log(await p.evaluate(()=>({car:window.__traffic.loaners.cars[0],b:window.__roadTestBlock,k:window.__city.input.keys.KeyW,h:document.getElementById('city-loaner-status')?.textContent})));throw e;}
+    await p.keyboard.up('w');
+    assert.match(await p.locator('#city-loaner-status').textContent(),/Condition (?:[0-9]|[1-9][0-9])%/);
+   }
+   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);
+   assert.ok(!faults.length,faults.join('\n'));
+   console.log(mobile?'Phone: preview hidden by default, USE boards/exits, stick accelerates and release brakes':'Desktop: E boards, W impacts/loses condition, E exits safely');
+  }finally{await ctx.close();}
+ }
+}finally{await browser.close();}

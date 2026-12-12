@@ -1,0 +1,133 @@
+import {LOANERS,poseClear,stepLoaner,loanerExit} from './city-loaner-core.mjs';
+import {distToStreet, lanePoint} from './traffic-core.mjs';
+
+// The public city does not load this unless the explicit loaner preview is requested.
+// Cars are a local road test, not authority for taking another player's/NPC's vehicle.
+export function createCityLoaners(c,sim,{wet}) {
+ const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
+ let active=null, cooldown=0, hitLabel=0, msg='', lastStatus='';
+ const hud=document.createElement('div');
+ hud.id='city-loaner-status';hud.role='status';hud.setAttribute('aria-live','off');hud.hidden=true;
+ Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
+ document.body.append(hud);
+ const getSim=sim;
+ const showroom=document.createElement('details');showroom.id='city-loaner-showroom';showroom.hidden=true;
+ Object.assign(showroom.style,{position:'fixed',top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',width:'min(340px,calc(100vw - 32px))',zIndex:37,border:'1px solid #738a9a',borderRadius:'10px',background:'#111b24f0',color:'#f2e9dd',font:'500 13px system-ui',boxSizing:'border-box'});
+ const title=document.createElement('summary');title.textContent='Loaner Garage · Preview';Object.assign(title.style,{cursor:'pointer',padding:'11px 13px',minHeight:'44px',display:'list-item',boxSizing:'border-box'});
+ const list=document.createElement('div');Object.assign(list.style,{padding:'0 13px 13px',maxHeight:'min(240px,44dvh)',overflowY:'auto'});
+ const note=document.createElement('p');note.textContent='Free local test drives. Approach a curbside loaner and press E or USE. Not for sale.';list.append(note);
+ showroom.append(title,list);document.body.append(showroom);
+ const overlap=(x,z,r,q,R)=>Math.abs(x-q.x)<r+R&&Math.abs(z-q.z)<r+R&&(x-q.x)**2+(z-q.z)**2<(r+R)**2;
+ function solid(x,z,r) {
+  return Math.abs(x)+r>900||Math.abs(z)+r>900||wet(x,z)
+    ||c.colliders.some(q=>q.r>0&&q.h>.22&&overlap(x,z,r,q,q.r));
+ }
+ function vehicleHit(q,x,z,r) {
+  const fx=q.hx??Math.sin(q.yaw),fz=q.hz??Math.cos(q.yaw),w=q.spec?.width??q.T.w,half=q.spec?.len/2||(q.len/2);
+  const dx=x-q.x,dz=z-q.z;
+  if(Math.abs(dx)>half+r+1||Math.abs(dz)>half+r+1)return false;
+  const dxOutside=Math.max(0,Math.abs(dx*fz-dz*fx)-w*.5);
+  const dzOutside=Math.max(0,Math.abs(dx*fx+dz*fz)-half);
+  return dxOutside*dxOutside+dzOutside*dzOutside<r*r;
+ }
+ function nearRoad(x,z) {return c.streets.some(q=>distToStreet(q,x,z)<5.9);}
+ function hit(x,z,r,except=null) {
+  return solid(x,z,r)||available.some(q=>q!==except&&vehicleHit(q,x,z,r))
+    ||getSim().cars.some(q=>q.on&&vehicleHit(q,x,z,r));
+ }
+ const accessible=()=>c.getMode()==='explore'&&!window.__cityPaused&&!window.__burnTowerOpen&&!window.__estatesIslandLive?.active
+   &&!window.__skate?.active&&!window.__boat?.active&&!window.__exploreLock?.()&&!window.__wildsTravelLocked?.();
+ const exitClear=(x,z)=>!hit(x,z,.4)&&c.groundAt(x,z,.4)<.3;
+ // Deterministically choose legal curb bays near the default arrival point (no new geometry/roads).
+ const candidates=[];
+ for(const lane of getSim().G.road){
+  const da=lane.L>65?8:4;
+  for(let at=da;at<lane.L-da;at+=5){
+   const p=lanePoint(lane,at,{i:0}),d=Math.hypot(p.x-anchor.x,p.z-anchor.z);
+   if(d>94)continue;
+   for(const side of [-1,1]){
+    const x=p.x+p.hz*side*3.8,z=p.z-p.hx*side*3.8;
+    if(c.streets.some(road=>distToStreet(road,x,z)<4.25)) continue;
+    candidates.push({x,z,yaw:Math.atan2(p.hx,p.hz),d});
+   }
+  }
+ }
+ candidates.sort((a,b)=>a.d-b.d);
+ for(const spec of LOANERS){
+  for(const t of candidates){
+   if(available.some(q=>Math.hypot(q.x-t.x,q.z-t.z)<9))continue;
+   const car={...t,spec,body:spec.body,speed:0,type:spec.type,col:spec.color,on:true,brake:true,blink:0};
+   const check=(x,z,r)=>solid(x,z,r)||!nearRoad(x,z);
+   if(!poseClear(car,t.x,t.z,t.yaw,check))continue;
+   if(![1,2,3,4].every(m=>poseClear(car,t.x+Math.sin(t.yaw)*m,t.z+Math.cos(t.yaw)*m,t.yaw,check)))continue;
+   if(!loanerExit(car,(x,z)=>!solid(x,z,.42)))continue;
+   available.push(car);break;
+  }
+ }
+ for(const {spec} of available){
+  const row=document.createElement('p');row.textContent=spec.name+' · '+Math.round(spec.max*3.6)+' km/h · Body '+spec.body+' · Accel '+spec.accel.toFixed(1)+' m/s²';list.append(row);
+ }
+ function syncShowroom(){showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
+ function getNear(){
+  if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
+  let closest=null, distance=4.4;
+  for(const car of available){
+   const d=Math.hypot(car.x-cPos.x,car.z-cPos.z);
+   if(d<distance){closest=car;distance=d;}
+  }
+  if(!closest)return null;
+  // No climb through a solid wall between walker and the car.
+  for(const k of [.25,.5,.75])if(solid(cPos.x+(closest.x-cPos.x)*k,cPos.z+(closest.z-cPos.z)*k,.25))return null;
+  return closest;
+ }
+ let entry=null;
+ return {
+  cars:available,
+  get active(){return !!active;},
+  get label(){const q=active||getNear();return q&&(active?'Exit '+q.spec.name:q.body>0?'Drive '+q.spec.name:null);},
+  use(){
+   if(active){
+    if(Math.abs(active.speed)>1){msg='Brake before exiting';hitLabel=1.2;return true;}
+    const exit=loanerExit(active,exitClear);
+    if(!exit){msg='No clear exit. Move away from the obstacle.';hitLabel=1.6;return true;}
+    cPos.set(exit.x,c.groundAt(exit.x,exit.z,.3),exit.z);c.P.vel.set(0,0,0);
+    c.input.yp.yaw=active.yaw+Math.PI;c.input.yp.pitch=-.13;
+    active.speed=0;active=null;entry=null;hud.hidden=true;cooldown=.55;
+    return true;
+   }
+   const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
+   entry=cPos.clone();active=q;c.P.near=null;
+   cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);return true;
+  },
+  cancel(){
+   if(active){active.speed=0;active=null;if(entry)cPos.copy(entry);entry=null;cooldown=.55;}
+   hud.hidden=true;syncShowroom();
+  },
+  syncShowroom,
+  drive(dt,f,s){
+   if(!active){cooldown=Math.max(0,cooldown-dt);return false;}
+   if(!accessible()){this.cancel();return false;}
+   const q=active;
+   hitLabel=Math.max(0,hitLabel-dt);
+   const fwd=q.body>0?f:0;
+   const impacted=stepLoaner(q,dt,fwd,s,(x,z,r)=>hit(x,z,r,q)
+     // Driving stays on/near public paved streets and away from shorelines.
+     ||!nearRoad(x,z)||Math.hypot(x-anchor.x,z-anchor.z)>118);
+   if(impacted){hitLabel=.65;msg=q.body>0?'Impact':'Disabled · Exit vehicle';}
+   q.brake=impacted||f<=0;
+   c.P.pos.set(q.x,0,q.z);c.P.vel.set(0,0,0);c.P.onGround=true;
+   c.avatar.position.copy(cPos);c.avatar.visible=false;
+   const sx=Math.sin(q.yaw),sz=Math.cos(q.yaw);
+   const tx=q.x-sx*6.5,tz=q.z-sz*6.5;
+   // Avoid pulling the chase camera into buildings.
+   const clear=!solid(tx,tz,.55);
+   const cam=c.C.position,a=1-Math.exp(-14*dt);
+   cam.x+=((clear?tx:q.x-sx*2)-cam.x)*a;cam.y+=((clear?3.4:5.1)-cam.y)*a;cam.z+=((clear?tz:q.z-sz*2)-cam.z)*a;
+   c.C.lookAt(q.x+sx*4,1.04,q.z+sz*4);
+   const hp=Math.ceil(q.body/q.spec.body*100);
+   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'%'+(hitLabel>0?' · '+msg:'');
+   if(label!==lastStatus){hud.textContent=label;lastStatus=label;}hud.hidden=false;
+   return true;
+  }
+ };
+}

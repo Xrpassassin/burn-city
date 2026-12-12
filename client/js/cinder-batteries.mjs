@@ -9,7 +9,7 @@ const POLL_MS = 24000;
 const SHAPES = [[-42, 190, -38], [27, 231, -65], [62, 164, -16]];
 const clamp = p => Math.max(0, Math.min(1, p));
 
-export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch, clock = () => performance.now() }) {
+export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, eventsEnabled = true, fetchCue = fetch, clock = () => performance.now() }) {
   let scene = null, offset = 0, next = 0, pending = false, pack = null, announced = '', last = null, lease = 0, drawing = null;
   const assist = createCinderAssist(), challenge = createChallengeHud(notify);
   let button = null, assistScene = null;
@@ -46,31 +46,48 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       }
     } catch { /* no active cue when the last one expires */ } finally { pending = false; }
   };
+  let station = null;
+  const mountStation = () => {
+    const body = new THREE.Group(), hinge = new THREE.Group();
+    body.name = 'Cinder Battery · Airport';
+    body.position.set(ground.x, ground.y, ground.z);
+    body.add(hinge);
+    parent.add(body);
+    const plate = new THREE.MeshStandardMaterial({ color: 0x536b7b, roughness: .72 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5, .85, 8), plate);
+    base.position.y = .425; body.add(base);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.1, .16, .15),
+      new THREE.MeshBasicMaterial({ color: 0x86eada }));
+    lamp.position.set(0, .57, 4.49); body.add(lamp);
+    hinge.position.y = 1.5;
+    hinge.rotation.x = .22;
+    const carrier = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), plate);
+    carrier.scale.set(2.6, .65, 2.6); hinge.add(carrier);
+    let model = false;
+    // Kenney Space Kit / CC0. The existing dish is a fictional debris emitter.
+    new GLTFLoader().load(DISH.href, ({ scene: dish }) => {
+      dish.scale.setScalar(6); hinge.add(dish); carrier.visible = false; model = true;
+    }, undefined, () => {});
+    return { body, hinge, get model() { return model; } };
+  };
   const mount = () => {
     const root = new THREE.Group(); root.name = 'Cinder Batteries'; parent.add(root);
-    const body = new THREE.Group(), hinge = new THREE.Group(); root.add(body); body.add(hinge);
     const stone = new THREE.IcosahedronGeometry(1, 0);
     const streakGeo = new THREE.CylinderGeometry(.22, .54, 1, 5);
-    const plateGeo = new THREE.CylinderGeometry(4.5, 5, .85, 8);
-    const plate = new THREE.MeshBasicMaterial({ color: 0x394b5b });
     const lit = new THREE.MeshBasicMaterial({ color: 0xffac59, toneMapped: false, fog: false });
     const ember = new THREE.MeshBasicMaterial({ color: 0xff7a43, toneMapped: false, fog: false });
     const pulse = new THREE.MeshBasicMaterial({ color: 0xffe4aa, transparent: true, depthWrite: false, toneMapped: false, fog: false });
-    const base = new THREE.Mesh(plateGeo, plate); body.add(base);
-    hinge.position.y = 1.5;
-    const carrier = new THREE.Mesh(stone, plate); carrier.scale.set(2.6, .65, 2.6); hinge.add(carrier);
     const flash = new THREE.Mesh(stone, pulse); root.add(flash);
     const traces = [0, 1, 2].map(() => { const m = new THREE.Mesh(streakGeo, lit); root.add(m); return m; });
     const chunks = [0, 1, 2].map(() => { const m = new THREE.Mesh(stone, ember); root.add(m); return m; });
     const aim = new THREE.Vector3(), anchor = new THREE.Vector3(), point = new THREE.Vector3(), axis = new THREE.Vector3(0, 1, 0);
-    let stationModel = false;
-    // Kenney Space Kit / CC0. Existing bundled dish, reimagined as a sci-fi emitter. No extra asset package.
-    new GLTFLoader().load(DISH.href, ({ scene: dish }) => {
-      dish.scale.setScalar(6); hinge.add(dish); dish.traverse(x => x.layers.set(drawing === 'orbit' ? orbitalLayer : 0)); carrier.visible = false; stationModel = true;
-    }, undefined, () => {});
-    return { root, body, hinge, flash, traces, chunks, aim, anchor, point, axis, pulse, get stationModel() { return stationModel; } };
+    return { root, flash, traces, chunks, aim, anchor, point, axis, pulse };
   };
-  function frame(view, nearCity = false) {
+  function frame(view, nearCity = false, nearAirport = true) {
+    const showStation = view === 'street' && nearAirport && !document.hidden;
+    if (showStation && !station) station = mountStation();
+    if (station) station.body.visible = showStation;
+    if (!eventsEnabled) return;
     const tick = clock();
     if (view !== 'orbit') challenge.frame(false, tick);
     if (view && !document.hidden && !pending && tick >= next) void pull(tick);
@@ -86,20 +103,26 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       const round = Math.floor((t - scene.at) / CINDER_CYCLE), wave = scene.id + ':' + round;
       if (announced !== wave) { announced = wave; notify?.(`Orbital debris inbound · ${sample.district} defense ${(sample.rate / 10000).toFixed(4)}%`); }
     }
-    if (!sample) { if (pack) pack.root.visible = false; return; }
-    const a = pack || (pack = mount()), { root, body, hinge, flash, traces, chunks, aim, anchor, point, axis, pulse } = a;
+    if (!sample) {
+      if (pack) pack.root.visible = false;
+      if (showStation) station.hinge.rotation.set(.22, 0, 0);
+      return;
+    }
+    const a = pack || (pack = mount()), { root, flash, traces, chunks, aim, anchor, point, axis, pulse } = a;
     const far = view === 'orbit', absorbs = sample.district !== 'BURN';
     const origin = far ? orbit : (absorbs ? districtPos?.(sample.district) || ground : ground);
     root.visible = true; root.position.set(origin.x, origin.y, origin.z); root.scale.setScalar(far ? 2.6 : 1);
     if (drawing !== view) { drawing = view; root.traverse(x => x.layers.set(far ? orbitalLayer : 0)); }
-    body.visible = !far && !absorbs;
     const p = sample.t, hit = .68, reached = (sample.cleared || guided) && p >= hit, calm = motion.matches, [x, y, z] = SHAPES[sample.index];
     pulse.color.setHex(guided ? 0x82ffee : absorbs ? 0xb887ff : 0xffe4aa);
     anchor.set(0, 4, 0); point.set(absorbs ? 0 : x, absorbs ? 27 : y, absorbs ? 0 : z); aim.copy(point).sub(anchor);
     chunks[0].material.color.setHex(guided ? 0x7efce7 : sample.kind === 'barrage' ? 0xff8366 : 0xffaa66);
     // Only a decorative hinge follows the authored camera-friendly poses.
     const settle = calm ? 1 : clamp(p / .23);
-    hinge.rotation.set(.15 + settle * .72, 0, -.22 + sample.index * .22 * settle);
+    if (showStation) {
+      if (absorbs) station.hinge.rotation.set(.22, 0, 0);
+      else station.hinge.rotation.set(.15 + settle * .72, 0, -.22 + sample.index * .22 * settle);
+    }
     for (let i=0;i<3;i++) {
       const m=traces[i], u=(p-.20-i*.08)/.45;
       m.visible=!absorbs && u>0 && u<1 && (!calm||i===0);
@@ -114,7 +137,7 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       c.visible=!calm||i===0;
       c.position.copy(point).add( a.anchor.set((i-1)*8+(1-n)*(-80), (1-n)*115, (1-n)*43));
       if (!sample.cleared && !guided && p>hit) c.position.add(a.anchor.set((p-hit)*124,-(p-hit)*55,(p-hit)*55));
-      if (guided && !calm && n < 1) {
+      if ((guided || (absorbs && sample.cleared)) && !calm && n < 1) {
         const radius = 30 * (1 - n) * Math.sin(Math.PI * n);
         const phase = n * Math.PI * 2 + i * 2.1;
         c.position.x += Math.cos(phase) * radius;
@@ -128,5 +151,5 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     flash.visible=reached;
     if (reached) { const fade=clamp((p-hit)/(1-hit)); flash.position.copy(point); flash.scale.setScalar(calm?6:4+15*fade); pulse.opacity=(calm?.54:.8)*(1-fade); }
   }
-  return { frame, towerFrame: inZone => challenge.frame(inZone, clock()), acceptCityContact: () => challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: pack?.stationModel ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
+  return { frame, towerFrame: inZone => eventsEnabled && challenge.frame(inZone, clock()), acceptCityContact: () => eventsEnabled && challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: station?.model ?? false, landmark: station?.body.visible ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
 }

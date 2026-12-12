@@ -1,0 +1,71 @@
+import { cityProfile } from './chain-city.mjs';
+
+// A session-only rehearsal. Never use these balances or outcomes for live ownership.
+export const TARGETS = Object.freeze([
+ Object.freeze({ id:'runner', label:'Scrap runner drone', hp:18, hit:6, drop:Object.freeze([4,8]) }),
+ Object.freeze({ id:'guard', label:'Armored salvage drone', hp:36, hit:14, drop:Object.freeze([11,18]) })
+]);
+const item=(id,kind,label,price,quantity=1)=>Object.freeze({id,kind,label,price,quantity});
+export const CATALOG = Object.freeze([
+ item('pulse','weapon','Pulse sidearm',14), item('carbine','weapon','Ember carbine',32),
+ item('cells','ammo','Energy cells × 12',5,12), item('shield','shield','Energy shield · 30 capacity',12),
+ item('comet','vehicle','Comet hatchback',28), item('ember','vehicle','Ember sedan',40),
+ item('mesa','vehicle','Mesa SUV',50), item('forge','vehicle','Forge pickup',60)
+]);
+export function creditsPreviewAvailable(scene,flag,npc) { return flag==='preview' && npc==='nia' && (scene==='xrpl' || !!cityProfile(scene)); }
+
+// One reward roll at the defeat transition. A pickup must be claimed before the next run.
+// Encounter and inventory stay private to this closure: no world hooks, requests or save.
+export function createCreditsRehearsal(random=Math.random) {
+ const goods=new Map();
+ let credits=0, ammo=0, shield=0, fight=null, pickup=0, notice='Choose a hostile drone to run the salvage drill.';
+ const has=id=>goods.has(id);
+ const getWeapon=id=>id==='pulse'&&has(id)?18:id==='carbine'&&has(id)?25:0;
+ const tell=t=>(notice=t,{ok:false});
+ return {
+  state:()=>({credits,ammo,shield,inventory:[...goods.keys()],fight:fight?{ ...fight }:null,pickup,notice}),
+  start(id){
+   if(fight||pickup) return tell('Finish the drill or collect the pending salvage first.');
+   const target=TARGETS.find(q=>q.id===id);if(!target)return tell('Choose a marked training drone.');
+   fight={id,hp:target.hp,player:40};notice=target.label+' is active.';
+   return {ok:true};
+  },
+  strike(id){
+   if(!fight)return tell('Start a salvage drill first.');
+   if(id!=='baton'&&!getWeapon(id))return tell('Purchase that weapon first.');
+   if(id!=='baton'&&ammo<1)return tell('No energy cells. Use the training baton.');
+   const target=TARGETS.find(q=>q.id===fight.id);
+   if(id!=='baton')ammo--;
+   fight.hp=Math.max(0,fight.hp-(id==='baton'?9:getWeapon(id)));
+   if(fight.hp===0){
+    const [min,max]=target.drop, roll=random();
+    pickup=min+Math.min(max-min,Math.floor(Math.max(0,Number.isFinite(roll)?roll:0)*(max-min+1)));
+    fight=null;notice=target.label+' disabled. Pick up its '+pickup+' City Credits.';
+    return {ok:true};
+   }
+   const absorbed=Math.min(target.hit,shield);shield-=absorbed;
+   fight.player=Math.max(0,fight.player-target.hit+absorbed);
+   if(fight.player===0){fight=null;notice='Drill lost. No credits dropped.';}
+   else notice=target.label+' returned fire.'+(absorbed?' Your shield absorbed '+absorbed+'.':'');
+   return {ok:true};
+  },
+  collect(){
+   if(!pickup)return tell('No salvage to collect.');
+   credits+=pickup;notice='Collected '+pickup+' City Credits.';pickup=0;
+   return {ok:true};
+  },
+  buy(id){
+   if(fight)return tell('Finish the drill before shopping.');
+   const spec=CATALOG.find(q=>q.id===id);
+   if(!spec)return tell('Product unavailable.');
+   if((spec.kind==='weapon'||spec.kind==='vehicle')&&has(id))return tell('Already purchased in this rehearsal.');
+   if(spec.kind==='shield'&&shield===30)return tell('Shield is already at full capacity.');
+   if(credits<spec.price)return tell('Not enough City Credits.');
+   credits-=spec.price;
+   if(spec.kind==='ammo')ammo+=spec.quantity;
+   else {goods.set(id,true);if(spec.kind==='shield')shield=30;}
+   notice='Purchased '+spec.label+(spec.kind==='vehicle'?' in the showroom rehearsal.':'')+' for '+spec.price+' City Credits.';
+   return {ok:true};
+  }
+ };
+}

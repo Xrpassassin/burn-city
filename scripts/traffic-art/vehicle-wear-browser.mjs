@@ -24,8 +24,8 @@ try{
    await p.waitForFunction(()=>window.__traffic.loaners.active);
    await p.evaluate(()=>{
     const t=window.__traffic,c=window.__city,q=t.loaners.cars[0],f=Math.sin(q.yaw),g=Math.cos(q.yaw);
-    c.colliders.push({x:q.x+f*3+g*.8,z:q.z+g*3-f*.8,r:.45,h:2});
-    q.speed=17;
+    c.colliders.push({x:q.x+f*2.6+g*.8,z:q.z+g*2.6-f*.8,r:.45,h:2});
+    q.speed=19.7;
    });
    try{
     await p.waitForFunction(()=>{

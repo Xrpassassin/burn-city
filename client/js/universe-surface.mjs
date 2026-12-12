@@ -128,6 +128,9 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    #universe-preview h2,#universe-preview h3{margin:4px 0 10px}#universe-preview h3 img{vertical-align:middle;margin-right:8px}#universe-preview p{margin:5px 0}
    #universe-preview button,#universe-toggle{font:600 13px system-ui;min-height:36px;padding:6px 9px;background:#28294b;color:#f5f6ff;border:1px solid #807ccc;border-radius:7px;cursor:pointer;margin:2px}
    #universe-toggle{position:fixed;right:12px;bottom:max(42px,calc(env(safe-area-inset-bottom) + 18px));z-index:50}
+   body.touch:is(.mExplore,.mFly) #universe-toggle{right:calc(env(safe-area-inset-right,0px) + 12px);bottom:calc(env(safe-area-inset-bottom,0px) + 186px);min-height:44px}
+   body.touch:is(.mExplore,.mFly) #universe-preview{right:calc(env(safe-area-inset-right,0px) + 12px);bottom:calc(env(safe-area-inset-bottom,0px) + 236px);max-height:min(46vh,calc(100dvh - env(safe-area-inset-bottom,0px) - 244px))}
+   @media (max-height:420px){body.touch:is(.mExplore,.mFly) #universe-preview{top:54px;bottom:auto;max-height:calc(100dvh - 94px)}}
    #universe-preview input{box-sizing:border-box;width:100%;background:#101625;color:#f5f6ff;padding:7px}
    #universe-preview select{width:100%;max-height:200px;margin-top:6px;background:#101625;color:#f5f6ff;padding:7px;font:inherit}
    #universe-preview[hidden],.bc-space #universe-preview,.bc-space #universe-toggle,.bc-starline-ride #universe-preview,.bc-starline-ride #universe-toggle{display:none}`;

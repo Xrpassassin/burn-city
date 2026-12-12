@@ -40,7 +40,11 @@ try{
    assert.match(await p.locator('#city-loaner-showroom').textContent(),/Free local test drives/);
    await p.locator('#city-loaner-showroom summary').click();
    await p.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Drive Comet'));
-   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   if(mobile){
+    const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
+    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    await p.locator('#tUse').tap();
+   }else await p.keyboard.press('e');
    await p.waitForFunction(()=>window.__traffic.loaners.active);
    await p.locator('#city-loaner-status').waitFor();
    assert.match(await p.locator('#city-loaner-status').textContent(),/Condition 100%/);
@@ -68,7 +72,11 @@ try{
     assert.match(await p.locator('#city-loaner-status').textContent(),/Condition (?:[0-9]|[1-9][0-9])%/);
     await p.waitForFunction(()=>window.__traffic.grp.getObjectByName('traffic-vehicles').geometry.attributes.iCrash.array.some(x=>x>0));
    }
-   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   if(mobile){
+    const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
+    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    await p.locator('#tUse').tap();
+   }else await p.keyboard.press('e');
    await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);
    await p.evaluate(()=>{
     const q=window.__traffic.loaners.cars[3],city=window.__city;

@@ -1,9 +1,11 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 
 const Q = new URLSearchParams(location.search);
+let creditsPreview;
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
@@ -64,6 +66,12 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-cinder ul{list-style:none;margin:0;padding:0}
 #npcChat .npcc-cinder li{border-top:1px solid #a8673d66;padding:6px 0}
 #npcChat .npcc-cinder li span{display:block;color:#dfbfaa;font-size:12px}
+#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
+#npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
+#npcChat .npcc-credits button{display:block;width:100%;min-height:44px;margin:4px 0;border:1px solid var(--bc-ember,#ab7954);border-radius:7px;background:#252234;color:inherit;text-align:left;padding:5px 9px;cursor:pointer}
+#npcChat .npcc-credits button[hidden]{display:none}
+#npcChat .npcc-credits button:focus-visible{outline:2px solid var(--bc-ember-hot,#ffbd73);outline-offset:1px}
+#npcChat .npcc-credits [role=status]{min-height:1.3em;margin:7px 0}
 #npcChat .npcc-log{flex:1;min-height:64px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
 #npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
 #npcChat .npcc-m.me{align-self:flex-end;background:#ff7a1a33;border:1px solid #ff7a1a66}
@@ -78,7 +86,13 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat button[type=submit]{flex:none;height:38px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font-weight:700;cursor:pointer}
 #npcChat button[disabled]{opacity:.5}
 #npcChat .npcc-foot{font-size:10px;color:#ffffff70;text-align:center;padding:0 8px 6px}
-@media (max-height:600px){#npcChat{max-height:min(58vh,300px)}#npcChat .npcc-log{min-height:48px}}`;
+@media (max-height:600px){#npcChat{max-height:min(58vh,300px)}#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
+#npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
+#npcChat .npcc-credits button{display:block;width:100%;min-height:44px;margin:4px 0;border:1px solid var(--bc-ember,#ab7954);border-radius:7px;background:#252234;color:inherit;text-align:left;padding:5px 9px;cursor:pointer}
+#npcChat .npcc-credits button[hidden]{display:none}
+#npcChat .npcc-credits button:focus-visible{outline:2px solid var(--bc-ember-hot,#ffbd73);outline-offset:1px}
+#npcChat .npcc-credits [role=status]{min-height:1.3em;margin:7px 0}
+#npcChat .npcc-log{min-height:48px}}`;
 
 function build() {
   if (sheet) return sheet;
@@ -112,6 +126,12 @@ function render() {
   const h = histories.get(current.id) || [];
   if (!h.length) line('sys', `You walk up to ${current.name}.`);
   if (cinderMarketAvailable(window.__cityScene, Q.get('cinder-market'), current.id)) addCinderMarket(log);
+  if(creditsPreviewAvailable(window.__cityScene,Q.get('city-credits'),current.id)){
+    const mount=document.createElement('div');log.append(mount);
+    (creditsPreview ??= import('./city-credits-preview.mjs')).then(({addCreditsPreview})=>{
+      if(mount.isConnected&&current?.id==='nia')addCreditsPreview(mount);
+    }).catch(()=>{if(mount.isConnected)mount.textContent='City Credits rehearsal unavailable.';});
+  }
   for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text, m.ev || null);
 }
 export function openNpcChat(npc) {

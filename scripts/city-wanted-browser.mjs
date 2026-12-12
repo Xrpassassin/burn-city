@@ -1,17 +1,37 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import WebSocket from 'ws';
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 async function session(mobile,x) {
-  const ctx=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:390,height:660}:{width:1100,height:700},isMobile:mobile,hasTouch:mobile});
+  const ctx=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:390,height:660}:{width:820,height:490},isMobile:mobile,hasTouch:mobile});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const page=await ctx.newPage();
   const received=[];
   page.on('websocket',ws=>ws.on('framereceived',({payload})=>{try {const m=JSON.parse(payload);if(m.t==='wanted'||m.t==='w')received.push(m);}catch{}}));
   page.on('pageerror',e=>console.warn('Page warning:',e.message));
-  const q=new URLSearchParams({citysrv:origin,mode:'explore',pos:x+',54,0',quality:'low'});
+  const q=new URLSearchParams({citysrv:origin,mode:'explore',pos:x+',54,0',q:'low',noguide:'1'});
   await page.goto(origin+'/?'+q,{waitUntil:'domcontentloaded'});
   return {ctx,page,received};
+}
+async function lateJoin(activeId) {
+  const s=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
+  try {
+    await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(Error('Late spectator did not receive shared Wanted roster')),7000);
+      s.on('error',e=>{clearTimeout(timeout);reject(e);});
+      s.on('message',b=>{
+        const m=JSON.parse(b);
+        if(m.t==='w') {
+          assert.equal(m.room,'xrpl');
+          s.send(JSON.stringify({t:'p',x:6,y:0,z:54,r:0,md:'w'}));
+          s.send(JSON.stringify({t:'wanted',op:'strike',target:activeId}));
+          s.send(JSON.stringify({t:'wanted',op:'fire',target:activeId}));
+        }
+        if(m.t==='s'&&m.wanted?.some(row=>row[0]===activeId)){clearTimeout(timeout);resolve();}
+      });
+    });
+  }finally{s.close();}
 }
 async function challenge({page,mobile}) {
   const act=async (name)=> {
@@ -24,11 +44,15 @@ async function challenge({page,mobile}) {
   await page.getByRole('progressbar',{name:'Shield'}).waitFor({state:'visible'});
 }
 try {
-  const a=await session(true,4), b=await session(false,5);
-  a.mobile=true;
-  await Promise.all([a,b].map(s=>s.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:60000})));
+  const a=await session(true,4); a.mobile=true;
+  await a.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:90000});
+  const b=await session(false,5);
+  await b.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:90000});
   assert.ok(a.received.find(m=>m.t==='w')?.wantedPreview);
   await challenge(a);
+  const activeId=a.received.find(m=>m.t==='w').id;
+  await lateJoin(activeId);
+  assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
   await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
   assert.equal(await b.page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
   assert.equal(await a.page.getByRole('button',{name:'Challenge nearby rival'}).isDisabled(),true);

@@ -6,7 +6,7 @@ from mathutils import Vector, Matrix
 
 source, inner, output = map(Path, sys.argv[sys.argv.index('--')+1:])
 inner_styles={0:'sedan',1:'hatch',2:'suv',3:'pickup',5:'sedan'}
-detailed_filter=lambda n: any(k in n for k in ['body shell','glaz','specific window','windscreen','windshield','side door glass','quarter glass','tyre','rim lip','center_cap','flush swept transparent headlamp','flush corner wrapping ruby lamp','mirror painted cap','lower body protective cladding']) and not any(k in n for k in ('seal','rubber seal','wiper','stop lens'))
+detailed_filter=lambda n: any(k in n for k in ['body shell','glaz','specific window','windscreen','windshield','side door glass','quarter glass','tyre','rim lip','alloy_five_spoke_rim','center_cap','roof pressing','roof side flange','roof spoiler','pillar','door transparent glass','closed door panel','flush swept transparent headlamp','flush corner wrapping ruby lamp','mirror painted cap','lower body protective cladding']) and not any(k in n for k in ('seal','rubber seal','wiper','stop lens'))
 # Match the existing traffic bodies. The two special trims use a sedan and van footprint.
 specs=[('Sedan',1.80,4.30,1.32),('Hatchback',1.72,3.70,1.35),
  ('SUV',1.90,4.60,1.67),('Pickup',1.95,5.20,1.67),('Van',1.95,5.,1.91),
@@ -52,7 +52,7 @@ for style,(name,width,length,height) in enumerate(specs):
    if n<48:continue
    key=o.name.lower()
    target=960 if 'body shell' in key or 'coachwork' in key else (
-     130 if any(part in key for part in ('tyre','tire','rim lip','cab and roof')) else 28)
+     240 if 'roof pressing' in key else 130 if any(part in key for part in ('tyre','tire','rim lip','alloy_five_spoke_rim','cab and roof')) else 28)
    if n>target:
     modifier=o.modifiers.new('Street LOD','DECIMATE');modifier.ratio=target/n
     bpy.ops.object.modifier_apply(modifier=modifier.name)

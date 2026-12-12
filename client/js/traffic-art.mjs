@@ -4,7 +4,7 @@ export function decodeStreetFleet(buffer){
  const v=new DataView(buffer);
  if(v.byteLength<HEADER||v.getUint32(0,true)!==0x31464342)throw Error('Bad street fleet header');
  const n=v.getUint32(4,true),m=v.getUint32(8,true);
- if(n<30||n>30000||m<30||m>60000||m%3||v.byteLength!==HEADER+n*STRIDE+m*2)throw Error('Bad street fleet size');
+ if(n<30||n>33500||m<30||m>69000||m%3||v.byteLength!==HEADER+n*STRIDE+m*2)throw Error('Bad street fleet size');
  const batches=Array.from({length:TYPES},(_,i)=>({
   positions:[],normals:[],color:[],paint:[],indices:[],
   lamps:Array.from({length:6},(_,k)=>v.getFloat32(12+i*24+k*4,true)),

@@ -6,7 +6,6 @@ export const DURATION = 60000;
 // Index zero is passive. Only completed, eligible strikes raise a participant's heat.
 export const HEAT_INTERVAL = Object.freeze([0,6500,5000,3500]);
 export const MAX_HEAT = HEAT_INTERVAL.length - 1;
-export const PERIMETER = 22;
 // The plaza contest has its own fixed, data-only floor. Shared by server and renderer;
 // never infer combat walls from the dynamic city scene or from a client report.
 export const DECK = Object.freeze({x:4,y:12,z:54,hx:13,hz:10});

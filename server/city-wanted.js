@@ -1,5 +1,5 @@
 'use strict';
-const { POST, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, PERIMETER, ENTRY_SPOTS, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { POST, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, ENTRY_SPOTS, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
 const walking = (c, now) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && Math.abs(c.y) < 4);
 const hit = (state, points) => {
@@ -8,6 +8,13 @@ const hit = (state, points) => {
   state.health = Math.max(0, state.health - points + absorbed);
 };
 
+// Match the existing Fly public-pilot convention: only the production web app
+// defaults on; staging and dry-run remain opt-in. Scope is never switchable by query.
+function infamousEnabled(room,env=process.env) {
+  if (room !== 'xrpl') return false;
+  if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
+  return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
+}
 function makeWanted(clients, emit, dirty) {
   const states = new Map();
   const rejoin = new WeakMap();
@@ -87,7 +94,7 @@ function makeWanted(clients, emit, dirty) {
   return { handle, tick, input, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
     roster:()=>[...states].map(([id,s])=>[id,s.health,s.shield,s.until,s.heat,s.position]),
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
-    carStolen(c, now) { if (clients.get(c.id)===c && !states.has(c.id) && walking(c,now) && inRadius(c,POST,PERIMETER) && now >= (rejoin.get(c) ?? 0)) start(c,now,'theft'); }
+    carStolen(c, now) { if (clients.get(c.id)===c && !states.has(c.id) && walking(c,now) && inRadius(c,POST,POST.range) && now >= (rejoin.get(c) ?? 0)) start(c,now,'theft'); }
   };
 }
-module.exports = {makeWanted};
+module.exports = {makeWanted,infamousEnabled};

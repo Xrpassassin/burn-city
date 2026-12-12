@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {makeWanted}=require('./city-wanted');
+const {makeWanted,infamousEnabled}=require('./city-wanted');
 const {DECK,COVER,ENTRY_SPOTS,moveContest,clearContestLine}=require('../client/js/city-wanted-rules.mjs');
 const players=[
   {id:1,x:4,y:0,z:54,md:'w',seen:true,posAt:1000},
@@ -144,4 +144,27 @@ test('Independent rival strikes share a victim grace window and never affect pas
   system.handle(b,{op:'leave'},n+20);
   system.handle(a,{op:'strike',target:b.id},n+2000);
   assert.equal(events.filter(e=>e.id===b.id&&e.why==='strike').length,1);
+});
+
+test('Only production BURN City defaults on; switch off always succeeds, Solana/Sui never opt in',()=>{
+  const prod={FLY_APP_NAME:'burn-city-game'};
+  assert.equal(infamousEnabled('xrpl',prod),true);
+  assert.equal(infamousEnabled('xrpl',{...prod,CITY_INFAMOUS:'0'}),false);
+  assert.equal(infamousEnabled('xrpl',{...prod,DRY_RUN:'true'}),false);
+  assert.equal(infamousEnabled('xrpl',{FLY_APP_NAME:'burn-city-staging'}),false);
+  assert.equal(infamousEnabled('xrpl',{CITY_INFAMOUS:'1'}),true);
+  for (const id of ['solana','sui','ethereum','base'])assert.equal(infamousEnabled(id,{...prod,CITY_INFAMOUS:'1'}),false);
+});
+test('Combat is capped at eight seats even in a full presence room; leaving or disconnect frees capacity',()=>{
+  const players=Array.from({length:60},(_,id)=>({id,x:4,y:0,z:54,md:'w',seen:true,posAt:1000}));
+  const system=makeWanted(new Map(players.map(p=>[p.id,p])),()=>{},()=>{});
+  const action={op:'challenge',npc:'plaza-patrol'};
+  for(const p of players)system.handle(p,action,1100);
+  assert.equal(system.roster().length,8);
+  assert.equal(new Set(system.roster().map((row)=>JSON.stringify(row[5]))).size,8);
+  system.disconnect(0);
+  system.handle(players[59],action,1700);
+  assert.equal(system.roster().length,8);
+  assert.ok(system.position(players[59]));
+  assert.equal(system.position(players[58]),undefined);
 });

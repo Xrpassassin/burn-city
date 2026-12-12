@@ -31,12 +31,12 @@ const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova',
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
-const { makeWanted } = require('./city-wanted');
+const { makeWanted, infamousEnabled } = require('./city-wanted');
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
     room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
-    if (key === 'xrpl' && process.env.CITY_WANTED_PREVIEW === '1') {
+    if (infamousEnabled(key)) {
       room.wanted = makeWanted(room.clients, o => {
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);

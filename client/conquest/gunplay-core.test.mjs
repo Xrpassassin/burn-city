@@ -61,5 +61,6 @@ console.log('gunplay core tests passed');
   assert.equal(at([p, e], 10, (_, __, z) => z < -2 && z > -3), null, 'cover in front');
   assert.equal(at([p, e], 10, () => false, () => false), null, 'player cannot see target around cover');
   assert.equal(at([p, { ...e, side: 'p', z: -4 }, e]), null, 'friendly unit in foreground');
-  assert.equal(at([p, { ...e, alive: false }, { ...e, x: 4 }]), null, 'dead or off reticle');
+  assert.equal(at([p, { ...e, alive: false }, { ...e, x: 4 }], 10, () => { assert.fail('empty reticle must not march terrain'); }), null, 'dead or off reticle');
+  assert.ok(G.rayHit(o, d, [], () => 0, 10, {solid: () => true}).point, 'ordinary shots still get an impact with no actors');
 }

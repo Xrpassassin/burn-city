@@ -112,9 +112,8 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(!carArmed){carArmed=true;feedback('Taking the sedan enters the INFAMOUS deck and enables PvP.');return;}
       carArmed=false; tell('take-parked-car',{car:PARKED_CAR.id});
     };
-    const strike=make('button',null,'bc-wanted-action bc-wanted-strike');
-    strike.append(make('span','Challenge nearby rival','bc-wanted-strike-label'));
-    strike.setAttribute('aria-label','Challenge nearby rival');
+    const strike=make('button','Attack','bc-wanted-action bc-wanted-strike');
+    strike.title='Strike with the practice baton when an opted-in rival is in range';
     const gear=make('button','Gear','bc-wanted-action'); gear.title='Open gear wheel (hold G)';
     const drop=make('button','Stand down','bc-wanted-action');
     for(const b of [start,strike,drop,gear])b.type='button';
@@ -186,6 +185,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(!panel)return;
     gearWheel?.update();
     panel.hidden=!(nearby||local||(safe()&&now<eventUntil));
+    if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.hidden)return;
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;

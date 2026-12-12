@@ -41,7 +41,7 @@
 .bc-gear-drag-preview{position:fixed;inset:0;margin:auto;height:max-content;z-index:999;pointer-events:none;text-align:center}
 
 /* Keep the camera center, steering stick and bottom-right thumb controls clear. */
-@media (max-width:600px), (pointer:coarse) and (max-height:520px){
+@media (max-width:600px), (pointer:coarse){
   .bc-wanted-panel{
     top:calc(env(safe-area-inset-top,0px) + 52px);
     left:calc(env(safe-area-inset-left,0px) + 8px);
@@ -69,12 +69,28 @@
   }
   .bc-wanted-panel .bc-wanted-gauges progress{height:5px}
   .bc-wanted-panel .bc-wanted-action{flex:1 1 auto}
-  .bc-wanted-panel .bc-wanted-strike-label{display:none}
-  .bc-wanted-panel .bc-wanted-strike::after{content:'Strike'}
+
 }
 @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
   .bc-wanted-panel{
     left:auto;right:calc(env(safe-area-inset-right,0px) + 8px);
     top:calc(env(safe-area-inset-top,0px) + 50px);
   }
+}
+
+@media (pointer:coarse){
+  /* Contest movement is walk-only. Trade the idle city controls for one thumb action. */
+  html:has(.bc-wanted-panel[data-active="true"]:not([hidden])) #touch.on :is(#tUse,#tJump,#tRun){visibility:hidden}
+  .bc-wanted-panel[data-active="true"]{transform:none}
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike{
+    position:fixed;box-sizing:border-box;
+    right:calc(env(safe-area-inset-right,0px) + 22px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 24px);
+    width:64px;height:64px;padding:4px;border-radius:50%;
+    border:2px solid #ff9c57;background:#542513;color:#fff0dc;
+    font:800 .8rem system-ui;
+    touch-action:manipulation;pointer-events:auto;
+  }
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike:disabled{opacity:.68;background:#211b1a;border-color:#927769}
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike:active:not(:disabled){background:#ffb46d;color:#2b1407}
 }

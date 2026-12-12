@@ -1,0 +1,10 @@
+The street fleet game meshes are adapted from Free Low Poly Vehicles Pack by
+Raphael Gonçalves (RGS_Dev), dedicated to the public domain under CC0 1.0.
+Author page: https://rgsdev.itch.io/free-low-poly-vehicles-pack
+Source archive: https://opengameart.org/content/free-low-poly-vehicles-pack
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+BURN City modifications: fitted the eight shapes to existing game footprints,
+baked material colors and lamp coordinates, and added two original light-bar
+trims. Rebuild with scripts/traffic-art/bake-rgs.py from only the authorized
+FBX assets. No upstream scripts or textures are shipped.

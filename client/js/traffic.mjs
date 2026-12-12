@@ -7,11 +7,13 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import {decodeStreetFleet,streetFleetStyle} from './traffic-art.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
 const LOANER_PREVIEW = Q.get('garage') === 'preview';
+const STREET_FLEET = Q.get('street-fleet') === '1';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
@@ -50,9 +52,14 @@ function vehicleGeo(only = -1) {
 // head / tail / indicator points per type: [x, y, zFront, zRear]
 const LIGHT = [[.62, .62, 2.16, -2.16], [.6, .62, 1.86, -1.86], [.68, .86, 2.31, -2.31], [.7, .86, 2.5, -2.58], [.72, .9, 2.5, -2.46], [.62, .62, 2.16, -2.16], [.85, 1.0, 3.36, -3.17], [.95, .9, 4.51, -4.51]];
 
-function vehicleMaterial(preview) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .55, roughness: .35, envMapIntensity: 1 });
+function vehicleMaterial(preview, streetFleet=false) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: streetFleet ? .31 : .55, roughness:streetFleet ? .53 : .35, envMapIntensity: 1 });
   m.onBeforeCompile = sh => {
+    if(streetFleet){
+      const color=THREE.ShaderChunk.color_vertex.replace('vColor.xyz *= instanceColor.xyz;','vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, paintMask);');
+      sh.vertexShader='attribute float paintMask;\n'+sh.vertexShader.replace('#include <color_vertex>',color);
+      return;
+    }
     sh.vertexShader = 'attribute float vt;\nattribute float iType;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nif (abs(vt - iType) > .5) transformed = vec3(0.);');
   };
   if(preview){
@@ -76,7 +83,7 @@ function vehicleMaterial(preview) {
       `);
     };
   }
-  m.customProgramCacheKey = () => preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'; return m;
+  m.customProgramCacheKey = () => (streetFleet?'street-':'classic-')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -111,6 +118,29 @@ function build() {
   if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
   const veh = new THREE.InstancedMesh(geo, vehicleMaterial(LOANER_PREVIEW), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
+  let fleet=null, fleetFailed=false;
+  if(STREET_FLEET)void fetch(new URL('../assets/traffic/street-fleet.bin',import.meta.url))
+    .then(r=>{if(!r.ok)throw Error('Street fleet unavailable');return r.arrayBuffer();})
+    .then(data=>{
+      const decoded=decodeStreetFleet(data), shared=vehicleMaterial(LOANER_PREVIEW,true);
+      fleet=decoded.map((part,type)=>{
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));
+        g.setAttribute('normal',new THREE.Int8BufferAttribute(part.normals,3,true));
+        g.setAttribute('color',new THREE.Uint8BufferAttribute(part.color,3,true));
+        g.setAttribute('paintMask',new THREE.Uint8BufferAttribute(part.paint,1,true));
+        g.setIndex(new THREE.Uint16BufferAttribute(part.indices,1));
+        const dents=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
+        const size=LOANER_PREVIEW?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
+        if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
+        const mesh=new THREE.InstancedMesh(g,shared,N);
+        mesh.setColorAt(0,new THREE.Color(1,1,1));
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.count=0;mesh.frustumCulled=false;mesh.name='street-fleet-'+type;mesh.userData.traffic=true;grp.add(mesh);
+        return {mesh,dents,size,lamps:part.lamps,count:0};
+      });
+      veh.visible=false;veh.count=0;
+    }).catch(()=>{fleetFailed=true;});
   // lights: 6 points per car (2 head, 2 tail/brake, 2 indicators), additive sprites, one draw
   const lp = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lc = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lg = new THREE.BufferGeometry();
   lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3).setUsage(THREE.DynamicDrawUsage)); lg.setDrawRange(0, 0);
@@ -335,25 +365,29 @@ function build() {
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
     const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
+    if(fleet)for(const part of fleet)part.count=0;
     for (const car of TR.loaners ? sim.cars.concat(TR.loaners.cars) : sim.cars) {
       if (!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
       if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
       if (!car.on) continue; const dx = car.x - cam.x, dz = car.z - cam.z; if (dx * dx + dz * dz > LOD * LOD) continue;
       sph.center.set(car.x, 1, car.z); sph.radius = (car.spec?.len??car.len) * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
       const yaw=car.spec ? car.yaw : Math.atan2(car.hx,car.hz);
-      qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col);
+      qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
+      const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
+      mesh.setMatrixAt(slot,m4);
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
-      veh.setColorAt(k, col); iType.array[k] = car.type;
+      mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
       const zones=car.damageZones;
       if(impact){
-        impact.setXYZW(k,zones?.[0]||0,zones?.[1]||0,zones?.[2]||0,zones?.[3]||0);
-        footprint.setXY(k,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
+        (art?.dents??impact).setXYZW(slot,zones?.[0]||0,zones?.[1]||0,zones?.[2]||0,zones?.[3]||0);
+        (art?.size??footprint).setXY(slot,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
       }
       const Lt = LIGHT[car.type], fx = car.spec ? Math.sin(yaw) : car.hx, fz = car.spec ? Math.cos(yaw) : car.hz, rx = -fz, rz = fx, o = k * 18;
       const head = .35 + 1.4 * night, tail = car.brake ? 2.2 : .25 + .75 * night, ind = car.blink && blinkOn ? 2.2 : 0;
       const put = (j, lx, y, lz, r, g, b) => { P[o + j * 3] = car.x + rx * lx + fx * lz; P[o + j * 3 + 1] = y; P[o + j * 3 + 2] = car.z + rz * lx + fz * lz; C[o + j * 3] = r; C[o + j * 3 + 1] = g; C[o + j * 3 + 2] = b; };
-      put(0, Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8); put(1, -Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8);
-      put(2, Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05); put(3, -Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05);
+      const [lx,ly,lz,bx,by,bz]=art?.lamps??[Lt[0],Lt[1],Lt[2],Lt[0],Lt[1]+.04,Lt[3]];
+      put(0,lx,ly,lz+.04,head,head*.95,head*.8); put(1,-lx,ly,lz+.04,head,head*.95,head*.8);
+      put(2,bx,by,bz-.04,tail,tail*.08,tail*.05); put(3,-bx,by,bz-.04,tail,tail*.08,tail*.05);
       // A severe hit can knock out the lamp nearest the damaged quarter.
       for(let j=0;j<4;j++){
         const zone=j<2?0:1,sideZone=j%2?2:3;
@@ -365,7 +399,17 @@ function build() {
       put(4, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[2] - .1, ind, ind * .55, 0); put(5, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[3] + .1, ind, ind * .55, 0);
       k++;
     }
-    veh.count = k; visN = k; veh.instanceMatrix.needsUpdate = true; if (veh.instanceColor) veh.instanceColor.needsUpdate = true; iType.needsUpdate = true; if(impact){impact.needsUpdate=true;footprint.needsUpdate=true;}
+    visN=k;
+    if(fleet){
+      for(const a of fleet){
+        a.mesh.count=a.count;if(!a.count)continue;
+        a.mesh.instanceMatrix.needsUpdate=true;a.mesh.instanceColor.needsUpdate=true;
+        if(a.dents){a.dents.needsUpdate=true;a.size.needsUpdate=true;}
+      }
+    }else{
+      veh.count=k;veh.instanceMatrix.needsUpdate=true;veh.instanceColor.needsUpdate=true;iType.needsUpdate=true;
+      if(impact){impact.needsUpdate=true;footprint.needsUpdate=true;}
+    }
     let sparks=0;
     const fxImpact=TR.loaners?.effect;
     if(fxImpact){
@@ -388,7 +432,7 @@ function build() {
     if (arrows) arrows.visible = cam.y < (LOW ? 90 : 160);
   };
 
-  TR.stats = () => ({ on: TR.on, classic: false, tier, cap, active: sim.st.active, target: sim.st.target, visible: visN, hour: +hour.toFixed(2), demand: +TC.demand(hour).toFixed(2), lanes: sim.G.lanes.length, junctions: sim.G.juncs.length,
+  TR.stats = () => ({ on: TR.on, classic: false, tier, cap, active: sim.st.active, target: sim.st.target, visible: visN, streetFleet:fleet?'ready':fleetFailed?'fallback':STREET_FLEET?'loading':'off', hour: +hour.toFixed(2), demand: +TC.demand(hour).toFixed(2), lanes: sim.G.lanes.length, junctions: sim.G.juncs.length,
     entries: sim.st.entries, redRuns: sim.st.redRuns, rtor: sim.st.rtor, laneChanges: sim.st.laneChanges, lcGiveUp: sim.st.lcGiveUp, longTurns: sim.st.longTurns, thruLinks: sim.st.thru, reroutes: sim.st.reroutes || 0, flashJ: flashRef.size, avenueXings: TR.avX || 0, pedYields: sim.st.pedYields, pullovers: sim.st.pullovers, cleared: sim.st.cleared || 0, arrows: TR.arrowCount || 0, market, shopsOpen: TR.shopsOpen, lod: LOD,
     avgSpeed: +(sim.cars.filter(c => c.on).reduce((a, c) => a + c.v, 0) / Math.max(1, sim.st.active)).toFixed(2), types: sim.cars.filter(c => c.on).reduce((o, c) => (o[c.T.id] = (o[c.T.id] || 0) + 1, o), {}) });
   if (TEST) TR.sim = () => sim;

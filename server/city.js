@@ -31,10 +31,17 @@ const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova',
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
+const { makeWanted, infamousEnabled } = require('./city-wanted');
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
     room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
+    if (infamousEnabled(key)) {
+      room.wanted = makeWanted(room.clients, o => {
+        const payload = JSON.stringify(o);
+        for (const c of room.clients.values()) send(c.ws, payload);
+      }, () => { room.dirty = true; });
+    }
     rooms.set(key, room);
   }
   return room;
@@ -57,16 +64,19 @@ function attach(ws, url, pass, ip, routes) {
   if (acct) c.fl = Flair.tier(acct, v => { c.fl = v; mark(); });
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true } : {}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
+    if (m.t === 'wanted') { room.wanted?.handle(c, m, n); return; }
+    if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;
+    if (room.wanted?.position(c)) return; // contest cannot mutate ordinary city state until standing down
     if (m.t === 'dock' || m.t === 'undock') { Fleet.dock(c, m, clients, o => send(ws, o)); return; }   // multi-ship docking ports (server/space-fleet.js)
     if (m.t === 'p') { c.x = num(m.x); c.y = num(m.y); c.z = num(m.z); c.r = Math.round((+m.r || 0) * 100) / 100; c.b = m.b ? 1 : 0; c.bt = Fish.BOATS.some(v => v.id === m.bt) ? m.bt : 'skiff'; if (c.acct && c.bt !== 'skiff') { if (!c.btOk || c.btOk.id !== c.bt || n - c.btOk.t > 30e3) { let own = false; try { own = Fish.get(c.acct).boats.includes(c.bt); } catch (e) { } c.btOk = { id: c.bt, t: n, ok: own }; } if (!c.btOk.ok) c.bt = 'skiff'; }   /* signed-in: only show a boat class the server says this wallet owns */ c.md = ['w', 'f', 'b'].includes(m.md) ? m.md : 'f'; c.j = (hasJet(acct) && m.j) ? 1 : 0; if (m.k && c.k === undefined) { try { c.k = !!(c.acct && Pay.owned(c.acct).includes('drone_burncoin')); } catch (e) { c.k = false; } } else if (!m.k) c.k = undefined; c.pm = PlayerLook.authorizedPm(m.pm, c.acct); c.sh = Fleet.shipState(m.sh, c, clients);   /* flying CB1 in City airspace: [x,y,z,yaw,pitch,pad] (server/space-fleet.js) */
       if(m.em===MOONWALK.id&&c.md==='w'&&!c.b&&!c.j&&c.acct&&Pay.hasItem(c.acct,MOONWALK.item)){
         if(!c.emHeld)c.emUntil=n+MOONWALK.duration*1000;
         c.emHeld=true;
-      }else{c.emHeld=false;c.emUntil=0} c.seen = true; mark(); }
+      }else{c.emHeld=false;c.emUntil=0} c.seen = true; c.posAt = n; mark(); }
     else if (m.t === 'fs') {   // fishing pose others can see: 0 off | 1 waiting | 2 bite | 3 reeling, bobber spot, rod look
       if (rate('fs:' + room.key + ':' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; mark(); }
     else if (m.t === 'fc') {   // a catch: signed-in players show the server-landed fish; guests a generic one
@@ -97,18 +107,19 @@ function attach(ws, url, pass, ip, routes) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
+  ws.on('close', () => { Fleet.release(c); room.wanted?.disconnect(id); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {
     const clients = room.clients;
     for (const c of clients.values()) if (c.emUntil && c.emUntil <= Date.now()) { c.emUntil = 0; room.dirty = true; }
+    room.wanted?.tick(Date.now());
     if (!room.dirty) continue;
     room.dirty = false;
-    const p = [...clients.values()].filter(c => c.seen).map(c => [c.id, c.name, c.guest ? 1 : 0, c.x, c.y, c.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]);
+    const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });
     const emotes = {};
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster() } : {}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

@@ -1,0 +1,9 @@
+# INFAMOUS: Plaza Deck
+In [BURN City](https://burn-city-game.fly.dev/?mode=explore), walk to Marshal Vale near the central Plaza (`x=4, z=54`). Speak to the Marshal and confirm **Defy** to enter the deck. Everyone else remains a passive visitor in the same XRPL room. The deck and participants are visible from below; use the camera to look up. Solana and Sui are not in this first rollout.
+
+Use the regular walk controls (WASD/arrows or the on-screen stick). The practice baton is free; the gear wheel still supports directional drag or tap and keyboard G. Rival strikes require both players to have opted in and a clear, short path. An eligible strike lights up the next part of the INFAMOUS title at the first and third accepted strikes; the counter and flame icons identify all three levels. **Stand down** returns you to the street and clears the round. No damage reaches spectators, no carryover between rounds, no payments, rewards, cars, or civilian combat.
+
+The deck reuses one bounded server tick and the existing presence feed, with a maximum of eight active contestants per XRPL room and a 60-second round. Active positions are integrated from direction only, not the ordinary city coordinates clients report. Fixed geometry defines both the deck's visual cover and the server's shape; edge collisions and strike line of sight are authoritative on this deck, not a new authority claim for the wider city. Normal city walking remains unchanged.
+
+## Rollout
+Production Fly app `burn-city-game`: on by default for XRPL only. Explicit `CITY_INFAMOUS=0` turns the feature off at application restart/redeploy. Other environments default off; use `CITY_INFAMOUS=1` for staging. A branch merge is not a production verification: check the served revision and health, then test a participant and spectator before announcing live. No other modes or currencies are enabled by this switch.

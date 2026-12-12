@@ -1,0 +1,42 @@
+name: BURN City Wanted preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-wanted-preview.yml'
+      - 'server/city.js'
+      - 'server/city-wanted*'
+      - 'client/js/city.js'
+      - 'client/js/city-gear-wheel*.mjs'
+      - 'client/js/city-wanted*'
+      - 'client/city-wanted.css'
+      - 'scripts/city-wanted-browser.mjs'
+      - 'scripts/city-infamous-rooms.mjs'
+      - 'client/js/app.js'
+permissions:
+  contents: read
+jobs:
+  wanted-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test server/city-wanted.test.js client/js/city-gear-wheel.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 on
+          node scripts/city-wanted-browser.mjs
+          kill "$pid"
+          wait "$pid" || true
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=0 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-disabled.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 off

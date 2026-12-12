@@ -51,3 +51,15 @@ assert.equal(body, K.CLASSES.trooper.dmg); assert.equal(head, body * G.GUNPLAY.t
 bt.map.rocks.length = 0; bt.map.rocks.push({ x: 0, z: 0, r: 2, h: 3 }); const h0 = K.heightAt(bt.map, 0, 0);
 assert.ok(K.solidAt(bt.map, .5, h0 + 1, .5) && !K.solidAt(bt.map, .5, h0 + 3.5, .5) && !K.solidAt(bt.map, 3, h0 + 1, 0));
 console.log('gunplay core tests passed');
+
+{
+  const p = { x: 0, z: 0, side: 'p', alive: true }, e = { x: 0, z: -8, side: 'e', alive: true };
+  const o = { x: 0, y: 1, z: 3 }, d = { x: 0, y: 0, z: -1 };
+  const at = (units, range = 10, solid = () => false, clear = () => true) => G.reticleEnemy(o, d, units, p, () => 0, range, solid, clear);
+  assert.equal(at([p, e]), e, 'camera behind player does not shrink the weapon range');
+  assert.equal(at([p, e], 7), null, 'out of weapon range');
+  assert.equal(at([p, e], 10, (_, __, z) => z < -2 && z > -3), null, 'cover in front');
+  assert.equal(at([p, e], 10, () => false, () => false), null, 'player cannot see target around cover');
+  assert.equal(at([p, { ...e, side: 'p', z: -4 }, e]), null, 'friendly unit in foreground');
+  assert.equal(at([p, { ...e, alive: false }, { ...e, x: 4 }]), null, 'dead or off reticle');
+}

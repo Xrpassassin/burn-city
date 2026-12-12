@@ -2,7 +2,7 @@
 // health, grenades, melee, weapon pickups from fallen enemies, enemy squads with leaders (grunts scatter when the leader
 // dies), AI that dodges, seeks cover and flanks"; also AI that looks for enemies with perception). Pure, no DOM / three.
 // Hooked from conquest-core (hurt, spawn, step, think). st.halo === false (?halo=0) turns all of it off.
-import { CLASSES, hurt, los, heightAt, pushOut, FIELD } from './conquest-core.mjs';
+import { CLASSES, hurt, los, heightAt, pushOut, solidAt, FIELD } from './conquest-core.mjs';
 
 // ---- shields: absorb damage first, recharge after SHIELD_DELAY s without damage
 export const SHIELD = Object.freeze({ trooper: 50, heavy: 60, sniper: 35, engineer: 50, officer: 55, elite: 90 });
@@ -18,16 +18,26 @@ export function regen(st, u, dt) { if (u.shMax > 0 && u.sh < u.shMax && st.t - (
 // ---- melee: a rifle-butt strike on the nearest enemy in front within MELEE_R (Halo: drops shields, kills when they're down)
 export const MELEE_R = 2.3, MELEE_DMG = 70, MELEE_CD = 1;
 // the soldier a melee strike would hit right now (nearest foe within MELEE_R, inside a ~63° cone ahead), or null
-export function meleeTarget(st, u) {
+export function meleeTarget(st, u, eligible = null) {
   const fx = Math.sin(u.yaw), fz = -Math.cos(u.yaw); let best = null, bd = MELEE_R;
-  for (const v of st.units) { if (!v.alive || v.side === u.side) continue; const dx = v.x - u.x, dz = v.z - u.z, d = Math.hypot(dx, dz); if (d < bd && (dx * fx + dz * fz) / (d || 1) > .45) { bd = d; best = v; } }
+  for (const v of st.units) { if (!v.alive || v.side === u.side) continue; const dx = v.x - u.x, dz = v.z - u.z, d = Math.hypot(dx, dz); if (d < bd && (dx * fx + dz * fz) / (d || 1) > .45 && (!eligible || eligible(v))) { bd = d; best = v; } }
   return best;
 }
+// Automatic input rejects solid props and terrain along the short reach.
+export function clearClosePath(st, u, v) {
+  if (!los(st.map, u, v)) return false;
+  const y0 = heightAt(st.map, u.x, u.z) + 1, y1 = heightAt(st.map, v.x, v.z) + 1;
+  for (let i = 1; i < 5; i++) {
+    const t = i / 5, x = u.x + (v.x - u.x) * t, z = u.z + (v.z - u.z) * t;
+    if (solidAt(st.map, x, y0 + (y1 - y0) * t, z)) return false;
+  }
+  return true;
+}
 // apply = false: the strike is resolved elsewhere (a co-op guest sends the hit to the host)
-export function melee(st, u, apply = true) {
+export function melee(st, u, apply = true, eligible = null) {
   if (!u.alive || st.halo === false || (u.meleeT ?? -9) > st.t) return null;
   u.meleeT = st.t + MELEE_CD;
-  const best = meleeTarget(st, u);
+  const best = meleeTarget(st, u, eligible);
   (st.melees ||= []).push({ t: st.t, id: u.id, at: best?.id ?? null }); if (st.melees.length > 8) st.melees.shift();
   if (best && apply) hurt(st, best, MELEE_DMG, u);
   return best;

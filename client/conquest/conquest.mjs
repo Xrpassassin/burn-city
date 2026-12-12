@@ -44,8 +44,8 @@ const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only; no credit
 // prefs also keep per-class loadouts (attachments + upgrade-tree picks) and weapon XP: in-game progression only
 const cameraMode = v => v === 'first' ? 'first' : 'third';
 const objOr = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
-const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, perspective: 'third', loadouts: {}, xp: {} }; } };
-const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
+const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire !== false, autoMelee: j.autoMelee !== false, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: true, autoMelee: true, perspective: 'third', loadouts: {}, xp: {} }; } };
+const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire, autoMelee: p.autoMelee, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
 const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
 const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
@@ -416,10 +416,13 @@ $('cqMenu').onclick = () => { if (confirm('Leave the battle? It counts as a loss
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
 const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
-const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire');
+const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire'), autoMeleePref = $('cqAutoMelee');
 let zoom = false, cameraYaw = null, cameraPitch = null;
 autoFirePref.checked = prefs.autoFire;
 autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs(prefs); };
+autoMeleePref.checked = prefs.autoMelee;
+autoMeleePref.onchange = () => { prefs.autoMelee = autoMeleePref.checked; savePrefs(prefs); };
+autoMeleePref.closest('label').hidden = !HALO_ON;
 // ADS (aim down sights): the class's optic sets the zoom (iron/red dot/ACOG/sniper scope), raising takes the optic's time
 let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
 const AIM = G.newAim();
@@ -485,29 +488,10 @@ addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select
 addEventListener('keyup', e => input.keys.delete(e.code));
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
-const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
+const aimEnd = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
 let aimingAt = false;
 const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
 let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : kind === 1.5 ? ' sh' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
-function traceAutoTarget(v) {
-  if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
-  // A conservative second trace blocks the full rendered cover radius for assisted shots.
-  for (const a of [C.position, P]) {
-    const dx = v.x - a.x, dz = v.z - a.z, l2 = dx * dx + dz * dz || 1;
-    for (const o of map.rocks) {
-      const t = Math.max(0, Math.min(1, ((o.x-a.x)*dx + (o.z-a.z)*dz) / l2));
-      if ((a.x+dx*t-o.x)**2 + (a.z+dz*t-o.z)**2 < (o.r*1.1)**2) return false;
-    }
-  }
-  const y = gy(v.x, v.z) + 1.26;
-  // Also reject intervening terrain. The normal rock trace deliberately works in X/Z.
-  for (let i = 1; i < 12; i++) {
-    const t = i / 12, a = C.position, x = a.x + (v.x - a.x) * t, z = a.z + (v.z - a.z) * t;
-    if (gy(x, z) > a.y + (y - a.y) * t) return false;
-  }
-  autoPoint.set(v.x, y, v.z).project(C);
-  return autoPoint.z >= -1 && autoPoint.z <= 1 && Math.abs(autoPoint.x) <= .07 && Math.abs(autoPoint.y) <= .09;
-}
 function playerStep(dt) {
   if (!alive) return;
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
@@ -528,13 +512,17 @@ function playerStep(dt) {
   // light aim assist: touch screens slow the look over an enemy (friction) and get a slightly wider hitbox (magnetism)
   if (touch && frames % 3 === 0) frictionOn = !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { assist: .9 }).u;
   else if (!touch) frictionOn = false;
-  let auto = null, error = Infinity;
-  const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
-  if (aimedAuto) { C.updateMatrixWorld(); for (const v of foes) { const d = Math.hypot(v.x - P.x, v.z - P.z); if (d > weapon.range || d < .5 || !K.los(map, P, v)) continue; if (traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } } }
-  if (frames % 4 === 0) { const u = aimedAuto ? auto : G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }   // the AI dodges the soldier you aim at
+  const manual = fireHold.size > 0 || k.has('Space');
+  const ready = P.cd <= 0 && P.reload <= 0 && P.mag > 0;
+  const assistActive = !manual && !document.hidden && document.hasFocus() && !hud.hidden && !st.over
+    && !CIN?.active && cloak?.status(st.t).phase !== 'active';
+  const swung = assistActive && prefs.autoMelee && !P.rocket && P.reload <= 0 && HALO?.autoMelee();
+  const auto = assistActive && !swung && (P.meleeT ?? -9) <= st.t + H.MELEE_CD - .32 && prefs.autoFire && ready && !P.rocket
+    && cameraYaw === camYaw && cameraPitch === camPitch
+    && G.reticleEnemy(aimO, aimD, st.units, P, gy, weapon.range, solidAt, v => K.los(map, P, v));
+  if (frames % 4 === 0) { const u = auto || G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }
   $('cqCross').classList.toggle('on', aimingAt);
-  const firing = fireHold.size > 0 || k.has('Space') || !!auto;
-  if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
+  if ((manual || auto) && ready) {
     revealCloak();
     const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
     P.cd = weapon.rate; P.mag--; if (P.mag <= 0 && !HALO?.magOut()) P.reload = weapon.reload;
@@ -828,7 +816,7 @@ const net = (() => {
 })();
 
 // ---------- Halo-style combat, player side (halo-player.mjs): shields, melee, grenades, pickups, aim marking
-if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
+if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, manualTouchMelee: () => !prefs.autoMelee, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
   foeName: d => `${POWER[d.side === 'p' ? me : foe].short} ${K.CLASSES[d.cls].name}`, ownName: () => K.CLASSES[P.cls].name, onSwap: () => renderHud() });
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;

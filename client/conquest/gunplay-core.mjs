@@ -81,3 +81,14 @@ export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null
   const t = best ? best.t : range;
   return { u: best?.u || null, t, head: !!best?.head, point: { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t } };
 }
+
+/** Ground Conquest input assist. A friendly actor or solid scene prop blocks auto-fire. */
+export function reticleEnemy(o, d, units, player, ground, range, solid, clearFromPlayer) {
+  const targets = units.filter(u => u !== player && u.alive);
+  if (!targets.length) return null;
+  // The shoulder camera may be behind the player; eligibility still uses the player's weapon range.
+  const reach = range + Math.hypot(o.x - player.x, o.z - player.z);
+  const u = rayHit(o, d, targets, ground, reach, { solid }).u;
+  return u && u.side !== player.side && Math.hypot(u.x - player.x, u.z - player.z) <= range
+    && clearFromPlayer(u) ? u : null;
+}

@@ -57,3 +57,16 @@ for (const seed of [1, 2, 3]) { const st = K.createBattle({ sector: 'ash-field',
   g.selfGhost = snap.nd[0][9]; K.applySnapshot(g, snap); assert.equal(g.nades.length, 0, "a guest's own grenade isn't doubled");
   const me = put(g, 'p', 'trooper', 4, 0); assert.ok(H.takeDrop(g, me, H.nearDrop(g, me))); K.applySnapshot(g, snap); assert.equal(g.drops.length, 0, 'taken stays taken'); }
 console.log('combat core tests passed');
+
+{
+  const st = bare(), p = put(st, 'p', 'trooper', 0, 0), e = put(st, 'e', 'trooper', 0, -2);
+  p.yaw = 0;
+  const visible = v => H.clearClosePath(st, p, v);
+  st.map.rocks.push({ x: 0, z: -1, r: .4, h: 4 });
+  assert.equal(H.meleeTarget(st, p, visible), null, 'cannot auto-melee through a prop');
+  st.map.rocks.length = 0;
+  assert.equal(H.meleeTarget(st, p, visible), e, 'eligible enemy in close reach');
+  assert.equal(H.melee(st, p, false, visible), e, 'guest uses the existing strike path');
+  assert.equal(e.hp + e.sh, 150, 'guest applies no local damage');
+  assert.equal(H.melee(st, p, false, visible), null, 'same cooldown as manual melee');
+}

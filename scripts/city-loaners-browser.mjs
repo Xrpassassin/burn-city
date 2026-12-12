@@ -66,8 +66,34 @@ try{
    }
    if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
    await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);
+   await p.evaluate(()=>{
+    const q=window.__traffic.loaners.cars[3],city=window.__city;
+    city.P.pos.set(q.x+Math.cos(q.yaw)*2.3,0,q.z-Math.sin(q.yaw)*2.3);
+    city.P.vel.set(0,0,0);city.P.onGround=true;
+   });
+   await p.locator('#city-loaner-showroom summary').click();
+   const call=p.getByRole('button',{name:'Call Comet hatchback'});
+   const readCars=()=>p.evaluate(()=>window.__traffic.loaners.cars.map(({x,z,body})=>({x,z,body})));
+   const before=await readCars();
+   // Block all local bays for one click; restore the world before the next physics step.
+   await p.evaluate(()=>{
+    const {colliders,P}=window.__city;
+    const block={x:P.pos.x,z:P.pos.z,r:55,h:3};
+    colliders.push(block);
+    document.querySelector('#city-loaner-showroom button').click();
+    colliders.splice(colliders.indexOf(block),1);
+   });
+   assert.match(await p.locator('#city-loaner-recall').textContent(),/No clear curb/);
+   assert.deepEqual(await readCars(),before,'blocked recall must not move or reset any car');
+   await p.waitForTimeout(3000);
+   if(mobile)await call.tap();else await call.click();
+   const after=await readCars();
+   assert.match(await p.locator('#city-loaner-recall').textContent(),/Comet hatchback parked [0-9]+ m/);
+   assert.equal(after[0].body,before[0].body,'recall preserves damage');
+   assert.ok(Math.hypot(after[0].x-before[0].x,after[0].z-before[0].z)>3,"caller's car moves");
+   assert.deepEqual(after.slice(1),before.slice(1),'other loaners never move');
    assert.ok(!faults.length,faults.join('\n'));
-   console.log(mobile?'Phone: preview hidden by default, USE boards/exits, stick accelerates and release brakes':'Desktop: E boards, W impacts/loses condition, E exits safely');
+   console.log(mobile?'Phone: preview hidden by default, USE boards/exits, stick accelerates and release brakes, recall only the last-driven car':'Desktop: E boards, W impacts/loses condition, E exits safely, blocked and successful recall');
   }finally{await ctx.close();}
  }
 }finally{await browser.close();}

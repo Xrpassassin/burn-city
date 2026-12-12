@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {LOANERS,loanerExit,poseClear,stepLoaner} from './city-loaner-core.mjs';
+import {LOANERS,chooseRecallBay,loanerExit,poseClear,stepLoaner} from './city-loaner-core.mjs';
 const free=()=>false;
 const newCar=(spec=LOANERS[0],patch={})=>({spec,x:0,z:0,yaw:0,speed:0,body:spec.body,...patch});
 const run=(car,d=30,throttle=1,steer=0,hit=free)=>{
@@ -37,4 +37,14 @@ test('disabled vehicle stops, exit never chooses a blocked point',()=>{
  assert.ok(loanerExit(car,(x,z)=>x<0).x<0);
  assert.ok(loanerExit(car,(x,z)=>z<-3).z<-3);
  assert.equal(loanerExit(car,()=>false),null);
+});
+test('recall skips close, far, occupied or boxed-in bays without moving or repairing the vehicle',()=>{
+ const car=newCar(LOANERS[0],{body:39});
+ const bays=[{x:0,z:1,yaw:0},{x:0,z:33,yaw:0},{x:0,z:7,yaw:0},{x:12,z:7,yaw:0},{x:15,z:7,yaw:0}];
+ const result=chooseRecallBay(car,{x:0,z:0},bays,(x,z,r)=>Math.abs(x)<2, x=>x>15.1);
+ assert.equal(result.x,15);
+ assert.equal(car.x,0);assert.equal(car.body,39);
+ assert.equal(chooseRecallBay(car,{x:0,z:0},bays,()=>true,()=>true),null);
+ assert.equal(chooseRecallBay({...car,body:0},{x:0,z:0},bays,()=>false,()=>true),null);
+ assert.equal(chooseRecallBay({...car,speed:1},{x:0,z:0},bays,()=>false,()=>true),null);
 });

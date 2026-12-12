@@ -49,3 +49,16 @@ export function loanerExit(car, clear) {
  }
  return null;
 }
+
+// Recall searches existing curb poses; it does not move the walker or repair the car.
+export function chooseRecallBay(car, player, bays, hit, exitClear) {
+ if(!car||car.body<=0||Math.abs(car.speed)>.1)return null;
+ const sorted=bays.map(q=>({q,d:Math.hypot(q.x-player.x,q.z-player.z)}))
+   .filter(({q,d})=>Number.isFinite(q.yaw)&&d>=4&&d<=28).sort((a,b)=>a.d-b.d);
+ for(const {q,d} of sorted){
+  if(![0,1,2,3].every(m=>poseClear(car,q.x+Math.sin(q.yaw)*m,q.z+Math.cos(q.yaw)*m,q.yaw,hit)))continue;
+  if(!loanerExit({...car,...q},exitClear))continue;
+  return {x:q.x,z:q.z,yaw:q.yaw,d};
+ }
+ return null;
+}

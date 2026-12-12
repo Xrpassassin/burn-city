@@ -1,11 +1,11 @@
-import {LOANERS,poseClear,stepLoaner,loanerExit} from './city-loaner-core.mjs';
+import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 
 // The public city does not load this unless the explicit loaner preview is requested.
 // Cars are a local road test, not authority for taking another player's/NPC's vehicle.
-export function createCityLoaners(c,sim,{wet}) {
+export function createCityLoaners(c,sim,{wet,peopleNear}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
- let active=null, cooldown=0, hitLabel=0, msg='', lastStatus='';
+ let active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
  const hud=document.createElement('div');
  hud.id='city-loaner-status';hud.role='status';hud.setAttribute('aria-live','off');hud.hidden=true;
  Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
@@ -67,6 +67,30 @@ export function createCityLoaners(c,sim,{wet}) {
  for(const {spec} of available){
   const row=document.createElement('p');row.textContent=spec.name+' · '+Math.round(spec.max*3.6)+' km/h · Body '+spec.body+' · Accel '+spec.accel.toFixed(1)+' m/s²';list.append(row);
  }
+ const recall=document.createElement('button');recall.type='button';recall.textContent='Call my loaner';recall.disabled=true;
+ Object.assign(recall.style,{minHeight:'44px',width:'100%',border:'1px solid #9bb1bb',background:'#263c49',color:'#f5e9d8',borderRadius:'8px',font:'600 13px system-ui'});
+ const recallStatus=document.createElement('p');recallStatus.id='city-loaner-recall';recallStatus.role='status';recallStatus.textContent='Drive a loaner first to call it back.';recall.setAttribute('aria-describedby',recallStatus.id);
+ list.append(recall,recallStatus);
+ recall.addEventListener('click',()=>{
+  if(active||!selected||!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115||window.__npcChatOpen)return;
+  if(selected.body<=0){recallStatus.textContent='This loaner is disabled. Calling it won’t repair it.';return;}
+  if(Math.hypot(cPos.x-selected.x,cPos.z-selected.z)<8){recallStatus.textContent='Your '+selected.spec.name+' is already nearby.';return;}
+  if(performance.now()-lastCall<2800){recallStatus.textContent='Wait a moment before calling again.';return;}
+  lastCall=performance.now();
+  const peers=[...(window.__peers?.values()??[])].map(p=>({x:p.tx,y:p.ty,z:p.tz})).filter(p=>p.y>=-.5&&p.y<2);
+  const occupied=(x,z,r)=>hit(x,z,r,selected)||overlap(x,z,r,cPos,.8)
+    ||(peopleNear?.(x,z)??[]).some(p=>overlap(x,z,r,p,.65))
+    ||peers.some(p=>overlap(x,z,r,p,.85));
+  const bay=chooseRecallBay(selected,cPos,candidates,
+    (x,z,r)=>Math.hypot(x-anchor.x,z-anchor.z)>116||occupied(x,z,r)||!nearRoad(x,z),
+    (x,z)=>!occupied(x,z,.4)&&c.groundAt(x,z,.4)<.3);
+  if(!bay){recallStatus.textContent='No clear curb nearby. Try from another block.';return;}
+  Object.assign(selected,{x:bay.x,z:bay.z,yaw:bay.yaw,speed:0,brake:true});
+  const dx=bay.x-cPos.x,dz=bay.z-cPos.z;
+  const direction=dx>=0?'east':'west',heading=dz>=0?'south':'north';
+  const facing=Math.abs(dx)>Math.abs(dz)?direction:heading;
+  recallStatus.textContent=selected.spec.name+' parked '+Math.round(bay.d)+' m '+facing+'.';
+ });
  function syncShowroom(){showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
  function getNear(){
   if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
@@ -96,7 +120,8 @@ export function createCityLoaners(c,sim,{wet}) {
     return true;
    }
    const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
-   entry=cPos.clone();active=q;c.P.near=null;
+   entry=cPos.clone();active=q;selected=q;c.P.near=null;
+   recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
    cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);return true;
   },
   cancel(){

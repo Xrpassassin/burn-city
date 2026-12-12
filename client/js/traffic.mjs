@@ -294,7 +294,7 @@ function build() {
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
   if(LOANER_PREVIEW) void import('./city-loaners.mjs').then(({createCityLoaners})=>{
-    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet});
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear});
   }).catch(error=>console.warn('Vehicle preview unavailable',error));
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;

@@ -27,7 +27,7 @@
   <div id="cqVit" role="group" aria-label="Player status"><div class="bar" aria-label="Health"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span></div>
   <div id="cqStick" aria-hidden="true"><i></i></div>
   <button type="button" id="cqFire" aria-label="Fire (click / hold)">FIRE</button>
-  <button type="button" id="cqZoom" aria-label="Aim down sights (Z)" aria-pressed="false">ADS</button>
+  <button type="button" id="cqZoom" aria-label="Shoulder zoom (Z)" aria-pressed="false">Zoom</button>
   <button type="button" id="cqBreath" aria-label="Hold breath (Shift)" hidden>◎</button>
   <button type="button" id="cqReload" aria-label="Reload (R)">⟳</button>
   <button type="button" id="cqAb" aria-label="Class ability (Q)">★</button>
@@ -39,7 +39,7 @@
 <section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
   <div class="dep">
     <header class="depTop">
-      <div class="depHead"><h1 id="cqTitle">Ground Conquest</h1><p id="cqSub"></p></div>
+      <div class="depHead"><h1 id="cqTitle">Ground Conquest</h1><p id="cqBrief"></p><p id="cqSub"></p></div>
       <div id="cqSideWrap"><div id="cqSides" class="row"></div></div>
       <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0" aria-label="Return to BURN City">✕</a>
     </header>
@@ -55,8 +55,10 @@
       <div id="cqClassInfo" class="info"></div>
       <div id="cqLoadout" class="load"></div>
       <div id="cqTree" class="tree" hidden></div>
-      <details class="opts"><summary>Aim settings</summary>
-        <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire while zoomed <small>Fires only when a visible enemy is under the reticle.</small></label>
+      <details class="opts"><summary>Camera &amp; aim settings</summary>
+        <label class="cqCameraPref" for="cqPerspective">Battle camera<select id="cqPerspective"><option value="third">Third person</option><option value="first">First person</option></select><small>First person uses your equipped optic. Third person zooms over your shoulder without switching views.</small></label>
+        <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire <small>Fires only at a visible enemy under the reticle and within range.</small></label>
+        <label class="cqAimPref"><input type="checkbox" id="cqAutoMelee"> Auto-melee <small>Strikes nearby enemies in front. Turn off to show the manual melee button on touch.</small></label>
         <label class="cqAimPref cqGyroPref"><input type="checkbox" id="cqGyro"> Gyro aim while aiming <small>Tilt the phone to fine-tune your aim down sights.</small></label>
       </details>
       <button type="button" id="cqDeploy" class="go">Deploy</button>

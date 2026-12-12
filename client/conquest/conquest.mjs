@@ -13,7 +13,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as K from './conquest-core.mjs';
 import * as G from './gunplay-core.mjs';
+import { dressTerrain, shadeRocks, surfaceHorizon, surfaceLighting } from './surface-art.mjs';
 import * as L from './loadout-core.mjs';
+import { allowsCloakLab, contestingPost, createCloak, mountCloak } from './cloak-device.mjs';
 import { createCommander } from './commander.mjs';
 import { buildPlayerWalker, poseWalker, setWalkerModel } from '../js/walker.js';
 import { getPlayerModel } from '../js/player-model-choice.mjs';
@@ -23,10 +25,14 @@ import { loadNearTroops } from './troops-near.mjs';
 import { enableOrbitReturn } from './orbit-result.mjs';
 import { mountOutpostPanel } from './outpost-panel.mjs';
 import { mountConquestLandmarks } from './landmarks.mjs';
+import { battlefield, battlefieldStyle } from './battlefields.mjs';
 import { createWeaponFx, fxOf } from './weapon-fx.mjs';
+import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from './weapon-motion.mjs';
+import { createPlayerWeaponGrip } from './weapon-grip.mjs';
 import * as H from './combat-core.mjs';
 import { mountHalo } from './halo-player.mjs';
 import { createCinematics } from './cinematics.mjs';
+import { createShieldLook } from './shield-look.mjs';
 
 const Q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -38,22 +44,28 @@ const SECTORS = { 'burn-drift': ['Iron Drift', 'burn'], 'burn-belt': ['Asteroid 
   'ash-gate': ['Veil Gate border', 'ashfall'], 'cri-gate': ['Ashfall Gate border', 'crimson'], 'cri-shoals': ['Veil Shoals', 'crimson'] };
 const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only; no credits or progress with value
 // prefs also keep per-class loadouts (attachments + upgrade-tree picks) and weapon XP: in-game progression only
+const cameraMode = v => v === 'first' ? 'first' : 'third';
 const objOr = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
-const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, loadouts: {}, xp: {} }; } };
-const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, loadouts: p.loadouts, xp: p.xp })); } catch {} };
+const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire !== false, autoMelee: j.autoMelee !== false, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: true, autoMelee: true, perspective: 'third', loadouts: {}, xp: {} }; } };
+const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire, autoMelee: p.autoMelee, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
-const sector = SECTORS[Q.get('sector')] ? Q.get('sector') : 'burn-drift';
+const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
+const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
+const postName = id => id + ' · ' + style.posts[id];
 const me = POWER[Q.get('me')] && ['league', 'corsairs', 'covenant'].includes(Q.get('me')) ? Q.get('me') : 'league';
 const foe = POWER[Q.get('foe')] && Q.get('foe') !== me ? Q.get('foe') : 'vorr';
 let token = /^[a-z0-9]{6,24}$/.test(Q.get('token') || '') ? Q.get('token') : null;
 const peacefulVisit = !token && /^[a-f0-9]{24}$/.test(Q.get('visit')||'') ? Q.get('visit') : null;
 const gearLab = !token && Q.get('loadout') === 'lab' && Q.get('coop') === '0' && Q.get('practice') === '0';
+const battleMode = peacefulVisit ? 'Surface outpost' : gearLab ? 'Loadout Lab' : token ? (Q.get('defend') === '1' ? 'Territory defense' : 'Faction conquest') : 'Ground practice';
+document.title = field.name + ' · ' + battleMode + ' | Far Wake';
 const warBattle = !!token;   // started from a contested sector in space (faction locked); else a practice battle (side picked here)
 let renown = 0, practiceAsked = false;   // server-recorded renown (class unlocks); read from /api/space/gof/war
 const defend = Q.get('defend') === '1', bonus = Math.max(0, Math.min(30, +Q.get('bonus') || 0));
 const TEST = Q.get('conquesttest') === '1' || Q.get('debug') === '1';
 const HALO_ON = Q.get('halo') !== '0';   // Halo-style combat (combat-core + halo-player); ?halo=0 = the plain Battlefront rules
 let HALO = null;
+const cloak = allowsCloakLab(Q) ? createCloak() : null;
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const lowTier = touch || (navigator.hardwareConcurrency || 4) <= 4 || Q.get('tier') === 'low';
 document.body.classList.toggle('touch', touch);
@@ -68,30 +80,40 @@ R.setPixelRatio(Math.min(devicePixelRatio || 1, lowTier ? 1 : 1.5)); R.setSize(i
 R.outputColorSpace = THREE.SRGBColorSpace;
 const S = new THREE.Scene(), surf = K.SURFACE[SECTORS[sector][1]];
 S.background = new THREE.Color(surf.sky); S.fog = new THREE.Fog(surf.fog, 60, 260);
-const FOV_WIDE = 68, FOV_ZOOM = 43;
+const FOV_WIDE = 68, FOV_SHOULDER = 36;
 const C = new THREE.PerspectiveCamera(FOV_WIDE, innerWidth / innerHeight, .1, 600);
-S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6));
-const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun);
+// surface art (surface-art.mjs): per-look sun/fill, painted sky dome + far ridges, grained terrain. Kill switch ?surfaceart=0 = the flat look from before.
+const SURFACE_ART = Q.get('surfaceart') !== '0';
+if (SURFACE_ART) { S.add(...surfaceLighting(field.style)); surfaceHorizon(S, field.style, surf.sky, surf.fog); }
+else { S.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a20, 1.6)); const sun = new THREE.DirectionalLight(0xfff0dc, 1.8); sun.position.set(60, 120, 40); S.add(sun); }
 addEventListener('resize', () => { R.setSize(innerWidth, innerHeight, false); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
 
 const st = K.createBattle({ sector, me, foe, defend, bonus, cap: lowTier ? 12 : 20, humans: 1, aim: Q.get('groundaim') !== '0', halo: HALO_ON });   // ?groundaim=0 = classic AI hit roll
 if (roverLab) st.units.length = 0;
 const map = st.map;
 const CMD = Q.get('commander') === '0' ? null : createCommander(st, { power: { p: me, e: foe } });
-// terrain (1 draw): vertex-coloured height field
+// Same height field and single mesh, with mipmapped terrain grain and blended work pads.
+const gy = (x, z) => K.heightAt(map, x, z);
 {
   const g = new THREE.PlaneGeometry(K.FIELD * 2.6, K.FIELD * 2.6, 72, 72); g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
-  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, K.heightAt(map, x, z)); c.copy(base).multiplyScalar(.82 + r() * .3 + pos.getY(i) * .03); c.toArray(col, i * 3); }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true })); m.name = 'cq_ground'; S.add(m);
+  let mat;
+  if (SURFACE_ART) mat = dressTerrain(g, field.style, surf.ground, style.groundAccent, st.posts, gy);
+  else {   // flat vertex-coloured height field (1 draw)
+    const pos = g.attributes.position, col = new Float32Array(pos.count * 3), base = new THREE.Color(surf.ground), accent = new THREE.Color(style.groundAccent), c = new THREE.Color(), r = K.rng(K.hash32(sector + ':ground'));
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); pos.setY(i, gy(x, z)); const band = .18 + .16 * Math.sin(x*.087 + Math.cos(z*.055)*2); c.copy(base).lerp(accent, band).multiplyScalar(.88 + r() * .22 + pos.getY(i) * .03); c.toArray(col, i * 3); }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+    mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true });
+  }
+  const m = new THREE.Mesh(g, mat);
+  m.name = 'cq_ground'; S.add(m);
+  if (TEST) canvas.dataset.conquestSurface = SURFACE_ART ? field.style : 'flat';
 }
-const gy = (x, z) => K.heightAt(map, x, z);
 // rocks (1 draw)
 {
-  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: new THREE.Color(surf.ground).multiplyScalar(.7), roughness: .95, flatShading: true }), map.rocks.length);
+  const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95, flatShading: true }), map.rocks.length);
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   map.rocks.forEach((o, i) => { e.set(i, i * 2.1, 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, gy(o.x, o.z) + o.h * .35, o.z), q, new THREE.Vector3(o.r * 1.05, o.h, o.r)); im.setMatrixAt(i, M); });
+  shadeRocks(im, style.rock, map.rocks);
   im.name = 'cq_rocks'; S.add(im);
 }
 // command posts: ground rings (1 draw) + pole/flag (1 draw), coloured by owner
@@ -104,7 +126,7 @@ st.posts.forEach((p, i) => { const M = new THREE.Matrix4().makeTranslation(p.x, 
 const tmpC = new THREE.Color();
 function paintPosts() { st.posts.forEach((p, i) => { tmpC.set(SIDE_CSS[p.own]); ringIM.setColorAt(i, tmpC); flagIM.setColorAt(i, tmpC); }); ringIM.instanceColor.needsUpdate = flagIM.instanceColor.needsUpdate = true; }
 ringIM.setColorAt(0, tmpC); flagIM.setColorAt(0, tmpC); paintPosts();
-void mountConquestLandmarks(S, st.posts, gy).then(stats => {
+void mountConquestLandmarks(S, st.posts, gy, field.style, sector).then(stats => {
   if (TEST) canvas.dataset.conquestLandmarks = JSON.stringify(stats);
 });
 
@@ -121,11 +143,20 @@ bodyIM.setColorAt(0, tmpC);
 const infantry = new Map();
 if (!peacefulVisit) for (const id of conquestInfantryRoster(me, foe, { low: lowTier })) {
   void loadConquestInfantry(MAXU, id).then(async asset => {
-    infantry.set(id, { ...asset, count: 0 }); S.add(asset.mesh);
-    // the crowd's vertex-animation shader reads half-float textures in the vertex stage; if a device can't link it, drop
-    // the crowd mesh (near models + the primitive stand-in carry on) instead of drawing invisible soldiers
-    asset.mesh.count = 1; try { await R.compileAsync(asset.mesh, C, S); } catch {} asset.mesh.count = 0;
-    if ((R.info.programs || []).some(p => p.diagnostics && p.diagnostics.runnable === false)) { infantry.delete(id); S.remove(asset.mesh); vatBroken = true; console.warn('conquest: crowd shader failed, using near models + stand-ins'); }
+    // Compile before replacing the visible stand-ins. If VAT is unavailable, keep the
+    // same full textured body and ordinary lighting using its baked idle geometry.
+    S.add(asset.mesh);
+    asset.mesh.count = 1;
+    if (TEST && Q.get('stilltroops') === '1') asset.useStillModel();
+    else {
+      let failed = false;
+      try { await R.compileAsync(asset.mesh, C, S); } catch { failed = true; }
+      if (failed || (R.info.programs || []).some(p => p.diagnostics?.runnable === false)) {
+        asset.useStillModel(); vatBroken = true;
+      }
+    }
+    asset.mesh.count = 0;
+    infantry.set(id, { ...asset, count: 0 });
   }).catch(() => { /* use officer or primitive fallback if an asset is unavailable */ });
 }
 // LOD0: full rigged soldiers for the nearest few (troops-near.mjs)
@@ -136,6 +167,13 @@ if (!peacefulVisit && Q.get('neartroops') !== '0') void loadNearTroops(S, { ids:
 }).catch(e => console.warn('near troops', e.message));
 // guns: one InstancedMesh per gun model in use (baked GLBs, barrel -Z, grip at origin)
 const gunIM = new Map(), GUN_FOR = u => u.pick ? K.GUNS[u.pick.side === 'p' ? me : foe][u.pick.cls] : u.gear?.active ? K.weaponOf(u).model : K.GUNS[u.side === 'p' ? me : foe][u.cls];   // u.pick = a weapon taken off a fallen enemy
+const gunSockets = new Map();
+void fetch(new URL('../assets/guns/guns.json', import.meta.url)).then(r => r.ok ? r.json() : {}).then(rows => {
+  for (const [id, entry] of Object.entries(rows)) {
+    const m = entry?.muzzle;
+    if (Array.isArray(m) && m.length === 3 && m.every(Number.isFinite)) gunSockets.set(id, m);
+  }
+}).catch(() => {});
 const needGuns = new Set([...K.CLASS_IDS.map(c => K.GUNS[me][c]), ...K.CLASS_IDS.map(c => K.GUNS[foe][c])]);
 if (gearLab) for (const c of K.CLASS_IDS) needGuns.add(K.sidearmFor(c).model);
 let gunsReady = false;
@@ -152,17 +190,20 @@ let trI = 0;
 // weapon FX (bolts, flashes, impacts; 2 draws, pooled) + per-unit last shot time for the recoil/fire animation
 const FXW = createWeaponFx(S, { lowTier }), fireT = new Map();
 // cutscenes (cinematics.mjs, shared client/js/cutscene.mjs): dropship landing on the first deploy, victory orbit; ?cutscenes=0 = none
-const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: SECTORS[sector][0], from: Q.get('from') || '', FXW, lowTier });
+const CIN = peacefulVisit || gearLab ? null : createCinematics({ S, C, gy, me, power: POWER[me], sectorName: field.name, from: Q.get('from') || '', FXW, lowTier });
 let showVictor = false;   // keep your soldier drawn for the victory scene
 let shotSeen = 0, kickP = 0, kickY = 0;
-const MZ = new THREE.Matrix4(), MZ_Q = new THREE.Quaternion(), MZ_E = new THREE.Euler(), MZ_BARREL = new THREE.Matrix4().makeTranslation(0, .03, -.62), MZ_1 = new THREE.Vector3(1, 1, 1);
-function muzzleOf(u, out) {   // the end of the gun as drawUnits draws it (GRIP + barrel), in world space
-  MZ_E.set(0, -u.yaw, 0); MZ_Q.setFromEuler(MZ_E); MZ.compose(out.set(u.x, gy(u.x, u.z), u.z), MZ_Q, MZ_1).multiply(GRIP).multiply(MZ_BARREL);
-  return out.setFromMatrixPosition(MZ);
+const MZ = new THREE.Matrix4();
+function muzzleOf(u, t, out) {
+  const socket = gunSockets.get(GUN_FOR(u));
+  const m = weaponMatrix(u, u.yaw, t, MZ);
+  return socket ? out.fromArray(socket).applyMatrix4(m) : out.set(0, .07, -.40).applyMatrix4(m);
 }
 const fxType = (u, kind) => kind === 'rocket' ? 'rocket' : fxOf(GUN_FOR(u));
 function fireFx(u, type, to, hit) {
-  FXW.fire(type, u.side, muzzleOf(u, BV), to, hit, u === P ? gunNow().flashK || 1 : 1); fireT.set(u.id, performance.now() / 1000);
+  const time = performance.now() / 1000;
+  fireT.set(u.id, { time, type, model: GUN_FOR(u) });
+  FXW.fire(type, u.side, muzzleOf(u, time, BV), to, hit, u === P ? gunNow().flashK || 1 : 1);
   if (u === P) { const f = FXW.profile(type); kickP += f.cam; kickY += (Math.random() - .5) * f.cam * (f.shake ? 1.6 : .6); }
 }
 // every shot the core resolved (AI and the player) since the last frame -> bolt + muzzle flash + recoil
@@ -183,6 +224,22 @@ const playerLook = buildPlayerWalker({ model: getPlayerModel(), lite: lowTier, t
 playerLook.name = 'cq_selected_player';
 playerLook.visible = false;
 S.add(playerLook);
+const shieldLook = HALO_ON && !peacefulVisit && Q.get('shieldlook') !== '0' ? createShieldLook(THREE, { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, testTrace: TEST }) : null;
+if (TEST) window.__conquestShieldSkin = () => shieldLook?.stats() || null;
+function drawShieldLooks(now) {
+  if (!shieldLook) return;
+  shieldLook.start();
+  const ownHit = shieldLook.observe(P, now);
+  if (alive) shieldLook.paint(playerLook, ownHit, now, P.id);
+  for (const u of st.units) if (u.ai) shieldLook.observe(u, now);
+  // Co-op avatars and distant instancing do not gain new state. Only existing
+  // local shield reductions can draw, capped to one nearby NPC on phones.
+  let shown = 0;
+  for (const slot of NEAR?.slots || []) {
+    if (!slot.unit || !slot.root.visible) continue;
+    if (shieldLook.paint(slot.root, shieldLook.observe(slot.unit, now), now, slot.unit.id) && ++shown >= (lowTier ? 1 : 3)) break;
+  }
+}
 addEventListener('bc-player-model', () => setWalkerModel(playerLook, getPlayerModel()));
 addEventListener('storage', e => { if (!e.key || ['bc-equipped-character', 'bcToken', 'bcAcct'].includes(e.key)) setWalkerModel(playerLook, getPlayerModel()); });
 void hydrateWardrobe();
@@ -190,9 +247,20 @@ const input = { mx: 0, my: 0, fire: false, keys: new Set() };
 
 // ---------- HUD
 const hud = $('cqHud'), feedEl = $('cqFeed');
+const cloakAtPost = () => contestingPost(P, st.posts, K.RING);
+const revealCloak = () => cloak?.reveal(st.t);
+const cloakActivate = () => cloak?.activate(st.t, alive && P.alive && !hud.hidden && !st.over && !document.hidden && !cloakAtPost());
+let cloakHud = null;
+if (cloak) {
+  cloakHud = mountCloak({ document, activate: cloakActivate, status: () => cloak.status(st.t), blocked: cloakAtPost });
+  st.canNotice = (_u, v, d) => v !== P || cloak.detectable(st.t, d);
+  addEventListener('keydown', e => {
+    if (e.code === 'KeyV' && !e.repeat && !e.target.closest?.('input, textarea, select')) cloakActivate();
+  });
+}
 $('cqNameP').textContent = POWER[me].short; $('cqNameE').textContent = POWER[foe].short;
 $('cqNameP').parentElement.style.setProperty('--c', POWER[me].css); $('cqNameE').parentElement.style.setProperty('--c', POWER[foe].css);
-const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; $('cqPosts').append(e); return e; });
+const postEls = st.posts.map(p => { const e = document.createElement('span'); e.className = 'post'; e.textContent = p.id; e.title = postName(p.id); e.setAttribute('aria-label',postName(p.id)); $('cqPosts').append(e); return e; });
 function renderHud() {
   $('cqTkP').textContent = st.tickets.p; $('cqTkE').textContent = st.tickets.e;
   st.posts.forEach((p, i) => { const e = postEls[i], k = Math.abs(p.prog); e.style.setProperty('--c', p.prog >= 0 ? SIDE_CSS.p : SIDE_CSS.e); e.style.setProperty('--p', Math.round(k * 100) + '%'); e.style.setProperty('--b', SIDE_CSS[p.own]); });
@@ -225,13 +293,14 @@ function showFeed(text) { const d = document.createElement('div'); d.textContent
 // small upgrade tree, a big Deploy button. Touch-first; landscape phones get map | preview | loadout columns.
 function openSpawn(msg = '') {
   hud.hidden = true; $('cqSpawn').hidden = false; alive = false; releaseInput();
-  $('cqTitle').textContent = `${SECTORS[sector][0]} · Ground Conquest`;
+  $('cqTitle').textContent = `${field.name}`;
+  $('cqBrief').textContent = field.terrain ? battleMode + ' · ' + field.terrain : battleMode;
   $('cqSub').textContent = msg || `${POWER[me].name} ${defend ? 'defends' : 'attacks'} against ${POWER[foe].name}. Hold more command posts to bleed their reinforcements.`;
   if (!K.unlocked(P.cls, renown)) P.cls = 'trooper';
   drawClasses(); drawSides();
   const sp = $('cqSpawns'); sp.replaceChildren(); const own = K.spawnPosts(st, 'p');
   if (!own.some(p => p.id === spawnAt)) spawnAt = own[0]?.id || null;
-  for (const p of st.posts) { const b = document.createElement('button'); b.type = 'button'; b.dataset.post = p.id; b.textContent = 'Post ' + p.id; b.disabled = p.own !== 'p'; b.setAttribute('aria-pressed', String(spawnAt === p.id)); b.onclick = () => pickPost(p.id); sp.append(b); }
+  for (const p of st.posts) { const b = document.createElement('button'); b.type = 'button'; b.dataset.post = p.id; b.textContent = postName(p.id); b.disabled = p.own !== 'p'; b.setAttribute('aria-pressed', String(spawnAt === p.id)); b.onclick = () => pickPost(p.id); sp.append(b); }
   const wait = Math.max(0, respawnAt - performance.now()), dep = $('cqDeploy');
   dep.disabled = !spawnAt || st.tickets.p <= 0 || wait > 0; dep.textContent = !spawnAt ? 'No post to spawn at' : wait > 0 ? `Deploy in ${Math.ceil(wait / 1000)}…` : `Deploy as ${K.CLASSES[P.cls].name}`;
   $('cqCoop').textContent = gearLab ? 'Loadout Lab · solo practice · no rewards' : net.coopText();
@@ -351,14 +420,23 @@ setInterval(() => { if (!$('cqSpawn').hidden) { const d = $('cqDeploy'), wait = 
 $('cqMenu').onclick = () => { if (roverLab) { location.href = '../'; return; } if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
-const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
-const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire');
+const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0, mouseDrag = 0;
+const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire'), autoMeleePref = $('cqAutoMelee');
 let zoom = false, cameraYaw = null, cameraPitch = null;
 autoFirePref.checked = prefs.autoFire;
 autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs(prefs); };
+autoMeleePref.checked = prefs.autoMelee;
+autoMeleePref.onchange = () => { prefs.autoMelee = autoMeleePref.checked; savePrefs(prefs); };
+autoMeleePref.closest('label').hidden = !HALO_ON;
 // ADS (aim down sights): the class's optic sets the zoom (iron/red dot/ACOG/sniper scope), raising takes the optic's time
 let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
 const AIM = G.newAim();
+const perspectivePref = $('cqPerspective');
+const CAM_PREF = Q.get('groundcam') !== '0';   // kill switch ?groundcam=0: no camera setting, third person always
+if (!CAM_PREF) perspectivePref.closest('label').hidden = true;
+const firstPerson = () => CAM_PREF && prefs.perspective === 'first';
+perspectivePref.value = prefs.perspective;
+perspectivePref.onchange = () => { prefs.perspective = cameraMode(perspectivePref.value); setZoom(false); savePrefs(prefs); };
 function setZoom(next) {
   zoom = !!next; if (!zoom) { adsT = 0; AIM.breathOn = breathHold = false; }
   zoomBtn.setAttribute('aria-pressed', String(zoom));
@@ -399,17 +477,42 @@ function reloadP() { if (HALO?.reload()) return; K.reload(P); }
 $('cqAb').addEventListener('pointerdown', e => { e.preventDefault(); useAbility(); });
 function useAbility() { if (!alive) return; if (P.gear?.active && ['rocket', 'focus'].includes(K.CLASSES[P.cls].ab.id)) { feed('Switch to your primary for this ability'); return; } if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
 canvas.addEventListener('pointerdown', e => {
-  if (!alive) return;
-  if (!touch && e.button === 0) { fireHold.add('mouse'); }
-  if (touch || e.button === 2 || e.button === 0) { if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); } }
+  if (!alive || (!touch && e.pointerType === 'mouse')) return;
+  if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); }
 });
+function steerView(e) {
+  const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1);
+  camYaw += (e.clientX - lookX) * k;
+  camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k));
+  lookX = e.clientX; lookY = e.clientY;
+}
+// Mouse events report individual button transitions; pointer capture follows a single
+// pointer and cannot model whether only fire or only aim is still held during a chord.
+if (!touch) {
+  canvas.addEventListener('mousedown', e => {
+    if (!alive || !P.alive || (e.button !== 0 && e.button !== 2)) return;
+    if (!mouseDrag) { lookX = e.clientX; lookY = e.clientY; }
+    mouseDrag |= e.button === 0 ? 1 : 2;
+    if (e.button === 0) fireHold.add('mouse');
+  });
+  addEventListener('mouseup', e => {
+    if (e.button === 0) { fireHold.delete('mouse'); mouseDrag &= ~1; }
+    if (e.button === 2) mouseDrag &= ~2;
+  }, true);
+  addEventListener('mousemove', e => {
+    if (!mouseDrag) return;
+    mouseDrag &= e.buttons;  // recover if release happened outside the page
+    if (!(mouseDrag & 1)) fireHold.delete('mouse');
+    if (mouseDrag) steerView(e);
+  });
+}
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1); /* ADS slows look with the zoom; light touch aim friction on a target */ camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
-function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (e.pointerType === 'mouse') fireHold.delete('mouse'); if (!fireHold.size) fireBtn.classList.remove('on'); }
+addEventListener('pointermove', e => { if (e.pointerId === lookId) steerView(e); });
+function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (!fireHold.size) fireBtn.classList.remove('on'); }
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
-function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
+function releaseInput() { setZoom(false); stickId = lookId = null; mouseDrag = 0; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
-addEventListener('keydown', e => { if (e.target.closest?.('input,textarea')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
+addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select,summary')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
   if (!alive && e.code === 'Enter' && !$('cqDeploy').disabled) $('cqDeploy').click(); });
 addEventListener('keyup', e => input.keys.delete(e.code));
@@ -432,29 +535,10 @@ if (rover) {
 }
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
-const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
+const aimEnd = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
 let aimingAt = false;
 const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
 let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : kind === 1.5 ? ' sh' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
-function traceAutoTarget(v) {
-  if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
-  // A conservative second trace blocks the full rendered cover radius for assisted shots.
-  for (const a of [C.position, P]) {
-    const dx = v.x - a.x, dz = v.z - a.z, l2 = dx * dx + dz * dz || 1;
-    for (const o of map.rocks) {
-      const t = Math.max(0, Math.min(1, ((o.x-a.x)*dx + (o.z-a.z)*dz) / l2));
-      if ((a.x+dx*t-o.x)**2 + (a.z+dz*t-o.z)**2 < (o.r*1.1)**2) return false;
-    }
-  }
-  const y = gy(v.x, v.z) + 1.26;
-  // Also reject intervening terrain. The normal rock trace deliberately works in X/Z.
-  for (let i = 1; i < 12; i++) {
-    const t = i / 12, a = C.position, x = a.x + (v.x - a.x) * t, z = a.z + (v.z - a.z) * t;
-    if (gy(x, z) > a.y + (y - a.y) * t) return false;
-  }
-  autoPoint.set(v.x, y, v.z).project(C);
-  return autoPoint.z >= -1 && autoPoint.z <= 1 && Math.abs(autoPoint.x) <= .07 && Math.abs(autoPoint.y) <= .09;
-}
 function playerStep(dt) {
   if (!alive) return;
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
@@ -477,13 +561,18 @@ function playerStep(dt) {
   // light aim assist: touch screens slow the look over an enemy (friction) and get a slightly wider hitbox (magnetism)
   if (touch && frames % 3 === 0) frictionOn = !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { assist: .9 }).u;
   else if (!touch) frictionOn = false;
-  let auto = null, error = Infinity;
-  const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
-  if (aimedAuto) { C.updateMatrixWorld(); for (const v of foes) { const d = Math.hypot(v.x - P.x, v.z - P.z); if (d > weapon.range || d < .5 || !K.los(map, P, v)) continue; if (traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } } }
-  if (frames % 4 === 0) { const u = aimedAuto ? auto : G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }   // the AI dodges the soldier you aim at
+  const manual = fireHold.size > 0 || k.has('Space');
+  const ready = P.cd <= 0 && P.reload <= 0 && P.mag > 0;
+  const assistActive = !manual && !document.hidden && document.hasFocus() && !hud.hidden && !st.over
+    && !CIN?.active && cloak?.status(st.t).phase !== 'active';
+  const swung = assistActive && prefs.autoMelee && !P.rocket && P.reload <= 0 && HALO?.autoMelee();
+  const auto = assistActive && !swung && (P.meleeT ?? -9) <= st.t + H.MELEE_CD - .32 && prefs.autoFire && ready && !P.rocket
+    && cameraYaw === camYaw && cameraPitch === camPitch
+    && G.reticleEnemy(aimO, aimD, st.units, P, gy, weapon.range, solidAt, v => K.los(map, P, v));
+  if (frames % 4 === 0) { const u = auto || G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }
   $('cqCross').classList.toggle('on', aimingAt);
-  const firing = fireHold.size > 0 || k.has('Space') || !!auto;
-  if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
+  if ((manual || auto) && ready) {
+    revealCloak();
     const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
     P.cd = weapon.rate; P.mag--; if (P.mag <= 0 && !HALO?.magOut()) P.reload = weapon.reload;
     HALO?.shotNoise(gp);   // the AI hears gunfire (suppressors carry less)
@@ -515,22 +604,65 @@ const M4 = new THREE.Matrix4(), Qt = new THREE.Quaternion(), Eu = new THREE.Eule
 const sideCol = { p: new THREE.Color(POWER[me].css), e: new THREE.Color(POWER[foe].css) };
 const axesY = new THREE.Vector3(0, 1, 0);
 const RECOIL = new THREE.Matrix4(), RQ = new THREE.Quaternion(), RE = new THREE.Euler(), RV = new THREE.Vector3();
-// fire animation: the gun kicks back and its muzzle lifts on each shot, recovering over the weapon's own time (heavy repeater
-// = small fast chatter, sniper/shotgun/rocket = big slow kick, pistol = flick up); soldiers out of a fight carry it at low ready
+// Visually blend carry, walk, swap, recharge and recovery without affecting combat.
+const visuals = new WeakMap(), action = {}, actionInput = {};
+const playerGrip = createPlayerWeaponGrip(), playerHand = new THREE.Vector3(), playerSupport = new THREE.Vector3();
+let playerHolding = false;
+function stepWeaponVisual(u, dt, t) {
+  const id = GUN_FOR(u), shot = fireT.get(u.id), age = shot ? t - shot.time : Infinity;
+  const ready = u === P || u.target != null || age < 2;
+  let v = visuals.get(u);
+  if (!v) { v = { id, since: t - 1, gait: 0, phase: u.id * 2, ready: +ready, load: 0, settle: 0 }; visuals.set(u, v); }
+  if (v.id !== id) { v.id = id; v.since = t; if (shot?.model !== id) fireT.delete(u.id); }
+  v.gait = blendVisual(v.gait, u.moving ? 1 : 0, dt, 10);
+  v.phase += dt * 9 * v.gait;
+  v.ready = blendVisual(v.ready, +ready, dt, ready ? 18 : 6);
+  stepRecharge(v, u.reload, u.reload > 0 ? K.weaponOf(u).reload : 0, id === 'plasma-pistol', dt);
+}
+function sampleHeld(u, t, sightBlend) {
+  let shot = fireT.get(u.id);
+  const model = GUN_FOR(u);
+  if (shot?.model !== model) shot = null;
+  const f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : Infinity;
+  const v = visuals.get(u), compact = model === 'plasma-pistol';
+  const r = 1 - (v?.ready ?? +(u === P || age < 2 || u.target != null));
+  actionInput.recharge = v;
+  actionInput.swapAge = t - (v?.since ?? t - 1); actionInput.move = v?.gait ?? 0; actionInput.phase = v?.phase ?? 0;
+  actionInput.ads = sightBlend ?? (u === P ? (zoom ? 1 : 0) : (1 - r) * .4);
+  actionInput.shotAge = age; actionInput.recovery = f.rec; actionInput.compact = compact;
+  actionMotion(actionInput, action);
+  action.r = r;
+  return f;
+}
 function gunPose(u, t) {
-  const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft, env = age < f.rec * 4 ? Math.exp(-age / f.rec) : 0;
-  const ready = u === P || age < 2 || u.target != null ? 0 : 1, jit = f.shake && env > .2 ? (Math.random() - .5) * f.shake * env : 0;
-  const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;   // melee: a short butt-stroke jab
-  RE.set(f.lift * env - ready * .55 - sw * .5, jit, 0); RQ.setFromEuler(RE);
-  return RECOIL.compose(RV.set(0, -ready * .12 + sw * .08, f.kick * env + ready * .05 - sw * .45), RQ, One);
+  const f = sampleHeld(u, t), m = action, r = m.r, age = actionInput.shotAge, compact = actionInput.compact;
+  const jit = f.shake && m.kick > .2 ? Math.sin(age * 145 + u.id * 3) * f.shake * m.kick * .5 : 0;
+  const ma = u.meleeT ? st.t - (u.meleeT - H.MELEE_CD) : 9, sw = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) : 0;
+  const dip = m.load * (compact ? .55 : .37);
+  RE.set(f.lift * m.kick - r * .55 - sw * .5 - dip - m.raise * .6 + m.bob * .045,
+    jit + m.sway * .04, m.load * (compact ? .24 : -.26) + m.settle * .055);
+  RQ.setFromEuler(RE);
+  return RECOIL.compose(RV.set(m.sway * .032, -r * .12 + sw * .08 - dip * .22 - m.raise * .1 + m.bob * .025,
+    f.kick * m.kick + r * .05 - sw * .45 + dip * .22 + m.raise * .09), RQ, One);
 }
 // world grip + fore-grip of a unit's gun as drawUnits places it (near-pool soldiers put their hands there)
-const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3(), FORE = new THREE.Vector3();
-function gripOf(u, grip, fore) {
-  GE.set(0, -u.yaw, 0); GQ.setFromEuler(GE); GM.compose(GV.set(u.x, gy(u.x, u.z), u.z), GQ, One).multiply(GRIP).multiply(gunPose(u, performance.now() / 1000));
-  grip.setFromMatrixPosition(GM); fore.set(0, .02, -.34).applyMatrix4(GM); return true;
+const GM = new THREE.Matrix4(), GQ = new THREE.Quaternion(), GE = new THREE.Euler(), GV = new THREE.Vector3();
+function weaponMatrix(u, yaw, t, out) {
+  GE.set(0, -yaw, 0); GQ.setFromEuler(GE);
+  return out.compose(GV.set(u.x, gy(u.x, u.z), u.z), GQ, One).multiply(GRIP).multiply(gunPose(u, t));
 }
-const leanOf = (u, t) => { const f = FXW.profile(fxType(u)), ft = fireT.get(u.id), age = ft === undefined ? 9 : t - ft; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
+function gripOf(u, grip, fore, t) {
+  const id = GUN_FOR(u), socket = gunSockets.get(id);
+  if (!gunIM.has(id)) return false;
+  weaponMatrix(u, u.yaw, t, GM);
+  grip.setFromMatrixPosition(GM);
+  // Compact sidearms use a support hand under the firing hand; long models use
+  // a forward support point within the model's visible receiver.
+  if (id === 'plasma-pistol') fore.set(-.03, -.035, -.025);
+  else fore.set(0, .01, (socket?.[2] || -.42) * .64);
+  fore.applyMatrix4(GM); return true;
+}
+const leanOf = (u, t) => { const shot = fireT.get(u.id), f = FXW.profile(shot?.type || fxType(u)), age = shot ? Math.max(0, t - shot.time) : 9; return age < f.rec * 4 ? -f.lift * .35 * Math.exp(-age / f.rec) : 0; };
 // deploy-screen preview: the selected class soldier (your equipped avatar + that class's gun) on a slow turntable at the
 // chosen spawn post, framed by cameraStep inside the empty #cqPreview cell of the deploy layout (Battlefront II class view)
 const PV_GUN_S = new THREE.Vector3(1.7, 1.7, 1.7), PV = { id: -7, side: 'p', cls: 'trooper', x: 0, z: 0, yaw: 0, moving: false, alive: true, ai: false, gear: null, target: null };
@@ -539,23 +671,32 @@ function previewUnit(t) {
   const p = st.posts.find(q => q.id === spawnAt) || st.posts.find(q => q.own === 'p') || st.posts[1];
   PV.cls = K.CLASS_IDS[carIx] || P.cls; [PV.x, PV.z] = K.pushOut(map, p.x - 8, p.z + 9); PV.target = 1; /* just outside the post ring, clear of the squad */ PV.yaw = Math.sin(t * .35) * .7; return PV;
 }
+const eyeModeActive = () => alive && firstPerson();
 function drawUnits(t) {
   let n = 0, nl = 0; const gunN = new Map();
   for (const asset of infantry.values()) asset.count = 0;
   const equipped = playerLook.userData.defaultAvatar?.ready;
-  playerLook.visible = (alive || showVictor) && !!equipped && !playerLook.userData.scoped;
+  const hidePlayer = !showVictor && eyeModeActive();
+  playerLook.visible = (alive || showVictor) && !!equipped && !hidePlayer;
   const pv = previewUnit(t), ddt = Math.min(.1, Math.max(0, t - (lastDraw || t))); lastDraw = t;
-  const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, gripOf) : null;
+  for (const u of st.units) if (u.alive && !u.ghost) stepWeaponVisual(u, ddt, t);
+  playerGrip.restore(); playerHolding = false;
+  const near = NEAR ? NEAR.update(st.units.filter(u => u.ai && u.alive && !u.ghost), C.position, ddt, u => conquestInfantrySkin(u.side === 'p' ? me : foe, u.id), gy, (u, grip, fore) => gripOf(u, grip, fore, t)) : null;
   if (pv) playerLook.visible = !!equipped;
   const list = [...(pv ? [pv] : []), ...st.units.filter(u => u.alive && !u.ghost && (u !== P || alive || showVictor)), ...net.peerUnits()].slice(0, MAXU);
   for (const u of list) {
+    if (u === P && hidePlayer) continue;
     const y = gy(u.x, u.z), color = sideCol[u.side] || sideCol.p;
     if (u === P && rover?.mounted()) { playerLook.visible = false; continue; }
     const asset = u.ai && (infantry.get(conquestInfantrySkin(u.side === 'p' ? me : foe, u.id)) || infantry.get('army-officer') || infantry.values().next().value);
     if ((u === P && equipped && (alive || showVictor)) || u === pv) {
       playerLook.position.set(u.x, y, u.z);
       playerLook.rotation.y = -u.yaw;
-      poseWalker(playerLook, t * 9, u.moving ? 1 : 0, t, false, u.moving ? K.speedOf(st, u) : 0);
+      const v = visuals.get(u);
+      poseWalker(playerLook, v?.phase ?? t * 9, v?.gait ?? (u.moving ? 1 : 0), t, false, (v?.gait ?? 0) * K.speedOf(st, u));
+      if (u === P && gripOf(u, playerHand, playerSupport, t)) {
+        playerHolding = playerGrip.apply(playerLook, playerLook.userData.defaultAvatar, u.yaw, playerHand, playerSupport);
+      }
     } else if (near?.has(u.id)) {
       /* full model from the near pool */
     } else if (asset) {
@@ -573,7 +714,7 @@ function drawUnits(t) {
     const gid = GUN_FOR(u), im = gunIM.get(gid);
     if (im) { const k = gunN.get(gid) || 0; if (k < MAXU) {
       if (u === pv) { Eu.set(.08, Math.PI / 2 + Math.sin(t * .6) * .35, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x + .95, y + 1.15 + Math.sin(t * 1.3) * .03, u.z - .25), Qt, PV_GUN_S); }   /* the class weapon on show beside the soldier */
-      else { Eu.set(0, -u.yaw, 0); Qt.setFromEuler(Eu); M4.compose(V1.set(u.x, y, u.z), Qt, One).multiply(GRIP).multiply(gunPose(u, t)); }
+      else weaponMatrix(u, u.yaw, t, M4);
       im.setMatrixAt(k, M4); gunN.set(gid, k + 1); } }
   }
   // weapons dropped by fallen enemies (Halo pickups): the gun lying on its side where they fell
@@ -585,12 +726,32 @@ function drawUnits(t) {
   bodyIM.count = n; legIM.count = nl; bodyIM.instanceMatrix.needsUpdate = legIM.instanceMatrix.needsUpdate = true; if (bodyIM.instanceColor) bodyIM.instanceColor.needsUpdate = true;
   for (const [id, im] of gunIM) { im.count = gunN.get(id) || 0; im.instanceMatrix.needsUpdate = true; }
 }
-// ---------- camera: over the right shoulder
+// ---------- camera: persistent eye or shoulder view
 const camPos = new THREE.Vector3(), look = new THREE.Vector3();
-// hip: over the right shoulder · ADS (iron/red dot): pulled in tight over the shoulder · scoped (ACOG/sniper): at the eye,
-// body hidden. The view carries the recoil climb, scope sway and a small visual kick; aim rays come from this camera.
+// Shoulder mode stays third person at every zoom. First person stays at the eye and shows equipped optics when aiming.
+// Aim rays still come from the current camera. Kill switch ?groundcam=0 keeps shoulder mode.
 const pvBox = $('cqPreview');
+let liveCameraMode = null, eyeCam = false;
+let viewWeapon = null, viewAim = 0;
+const viewScratch = new THREE.Vector3();
+function drawViewWeapon(dt, t) {
+  if (viewWeapon) viewWeapon.visible = false;
+  if (!alive || !eyeCam || CIN?.active) { viewAim = 0; return; }
+  viewAim = blendVisual(viewAim, zoom ? 1 : 0, dt, 15);
+  if (zoom && G.scoped(sightNow().id) && !scopeEl.hidden) return;
+  const src = gunIM.get(GUN_FOR(P));
+  if (!src) return;
+  if (!viewWeapon) {
+    viewWeapon = new THREE.Mesh(src.geometry, src.material);
+    viewWeapon.frustumCulled = false; viewWeapon.name = 'cq_view_weapon'; S.add(viewWeapon);
+  }
+  viewWeapon.geometry = src.geometry; viewWeapon.material = src.material;
+  const fx = sampleHeld(P, t, viewAim);
+  poseHeldProp(viewWeapon, C, null, viewScratch, action, fx, viewAim, actionInput.compact);
+  viewWeapon.visible = true;
+}
 function cameraStep(dt) {
+  if (!alive) liveCameraMode = null;
   if (!alive && !ended && !peacefulVisit && !$('cqSpawn').hidden && PV.x !== 0) {
     const r = pvBox.getBoundingClientRect(), W = innerWidth, H = innerHeight;
     if (r.width > 40 && r.height > 40) {
@@ -602,35 +763,51 @@ function cameraStep(dt) {
   }
   if (C.view?.enabled) { C.clearViewOffset(); }
   const t = alive ? P : (st.posts.find(p => p.own === 'p') || st.posts[1]);
-  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, sc = ads && G.scoped(sight.id), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
-  const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, ads) : [0, 0];
+  const sight = alive ? sightNow() : G.SIGHTS.iron, ads = alive && zoom, fp = eyeModeActive(), k = ads ? Math.min(1, adsT / Math.max(.01, G.raiseOf(gunNow()))) : 0;
+  const [swY, swP] = alive ? G.swayAt(gunNow(), AIM, performance.now() / 1000, fp && ads) : [0, 0];
   kickP *= Math.exp(-dt * 11); kickY *= Math.exp(-dt * 11);
   const vy = camYaw + AIM.ry + swY + kickY, vp = Math.max(-.85, Math.min(.65, camPitch + AIM.rp + swP + kickP));
   const y = gy(t.x, t.z), fx = Math.sin(vy), fz = -Math.cos(vy), rx = Math.cos(vy), rz = Math.sin(vy);
-  const back = sc ? -.25 : 4.2 + (2.0 - 4.2) * k, side = sc ? .12 : .8 + (.62 - .8) * k, up = sc ? 1.62 - (crouch ? .45 : 0) : 2.2 + (1.85 - 2.2) * k - (crouch ? .4 : 0);
-  const want = alive ? V1.set(t.x - fx * back * Math.cos(vp) + rx * side, y + up - Math.sin(vp) * (sc ? 0 : 3.2 * (back / 4.2)), t.z - fz * back * Math.cos(vp) + rz * side) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
+  const back = fp ? -.12 : 4.2 + (2.0 - 4.2) * k, side = fp ? 0 : .8 + (.62 - .8) * k, up = fp ? 1.62 - (crouch ? .45 : 0) : 2.2 + (1.85 - 2.2) * k - (crouch ? .4 : 0);
+  const want = alive ? V1.set(t.x - fx * back * Math.cos(vp) + rx * side, y + up - Math.sin(vp) * (fp ? 0 : 3.2 * (back / 4.2)), t.z - fz * back * Math.cos(vp) + rz * side) : V1.set(t.x + 30 * Math.cos(performance.now() / 9000), y + 26, t.z + 30 * Math.sin(performance.now() / 9000));
   want.y = Math.max(want.y, gy(want.x, want.z) + .6);
-  camPos.lerp(want, 1 - Math.exp(-dt * (alive ? (sc ? 40 : 14) : 2))); C.position.copy(camPos);
-  if (alive) look.set(t.x + fx * 30 * Math.cos(vp), y + (sc ? up : 1.6) + Math.sin(vp) * 30, t.z + fz * 30 * Math.cos(vp)); else look.set(t.x, y, t.z);
+  let clipped = false;
+  if (alive && !fp) {
+    // Contract the camera boom before existing cover; don't interpolate through it.
+    const ey = y + 1.62 - (crouch ? .4 : 0);
+    for (let i = 1; i <= 20; i++) {
+      const f = i / 20;
+      if (!solidAt(t.x + (want.x - t.x) * f, ey + (want.y - ey) * f, t.z + (want.z - t.z) * f)) continue;
+      clipped = true;
+      const safe = (i - 1) / 20;
+      want.set(t.x + (want.x - t.x) * safe, ey + (want.y - ey) * safe, t.z + (want.z - t.z) * safe);
+      break;
+    }
+  }
+  const snap = alive && (clipped || liveCameraMode !== prefs.perspective || (!fp && solidAt(camPos.x, camPos.y, camPos.z)));
+  if (alive) liveCameraMode = prefs.perspective;
+  camPos.lerp(want, snap ? 1 : 1 - Math.exp(-dt * (alive ? (fp ? 40 : 14) : 2))); C.position.copy(camPos);
+  if (alive) look.set(t.x + fx * 30 * Math.cos(vp), y + (fp ? up : 1.6) + Math.sin(vp) * 30, t.z + fz * 30 * Math.cos(vp)); else look.set(t.x, y, t.z);
   C.lookAt(look);
   aimO.copy(C.position); aimD.subVectors(look, C.position).normalize(); aimR.set(rx, 0, rz); aimU.crossVectors(aimR, aimD).normalize();
   cameraYaw = camYaw; cameraPitch = camPitch;
-  const fov = ads ? FOV_WIDE + (sight.fov - FOV_WIDE) * k : FOV_WIDE;
+  eyeCam = fp;
+  const fov = ads ? FOV_WIDE + ((fp ? sight.fov : FOV_SHOULDER) - FOV_WIDE) * k : FOV_WIDE;
   if (Math.abs(C.fov - fov) > .01) { C.fov += (fov - C.fov) * (1 - Math.exp(-dt * 18)); C.updateProjectionMatrix(); }
-  scopeHud(ads, sight, k);
+  scopeHud(ads, sight, k, fp);
 }
 // crosshair ticks follow the real spread; red dot / ACOG chevron / black sniper scope overlay when aimed
 const ticks = $('cqTicks'), scopeEl = $('cqScope');
 let lastHud = '';
-function scopeHud(ads, sight, k) {
-  const ov = ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
-  const key = (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
+function scopeHud(ads, sight, k, fp) {
+  const ov = fp && ads && k > .65 ? sight.overlay : null, gap = Math.tan(curSpread * Math.PI / 180) / Math.tan(C.fov * Math.PI / 360) * innerHeight / 2;
+  const label = fp ? sight.label : "Zoom";
+  const key = label + (ov || '-') + Math.round(gap) + (zoom ? 1 : 0) + (alive ? 1 : 0);
   if (key === lastHud) return; lastHud = key;
   scopeEl.className = ov || ''; scopeEl.hidden = !ov;
   ticks.hidden = !alive || ov === 'scope' || ov === 'acog'; ticks.style.setProperty('--g', Math.max(3, Math.min(160, gap)).toFixed(0) + 'px');
   $('cqCross').classList.toggle('hide', ov === 'scope' || ov === 'acog');
-  zoomBtn.textContent = sightNow().label; breathBtn.hidden = !(ov === 'scope' && touch);
-  playerLook.userData.scoped = ov === 'scope' || ov === 'acog';
+  zoomBtn.textContent = label; zoomBtn.setAttribute('aria-label', fp ? 'Aim down sights (Z)' : 'Shoulder zoom (Z)'); breathBtn.hidden = !(ov === 'scope' && touch);
 }
 
 // ---------- co-op over the space presence socket (zone gc:<sector>:<faction>)
@@ -689,7 +866,7 @@ const net = (() => {
 })();
 
 // ---------- Halo-style combat, player side (halo-player.mjs): shields, melee, grenades, pickups, aim marking
-if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
+if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, manualTouchMelee: () => !prefs.autoMelee, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
   foeName: d => `${POWER[d.side === 'p' ? me : foe].short} ${K.CLASSES[d.cls].name}`, ownName: () => K.CLASSES[P.cls].name, onSwap: () => renderHud() });
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;
@@ -704,6 +881,8 @@ function frame(now) {
   }
   net.step(dt);
   playerStep(dt); HALO?.step(dt);
+  if (cloak && (!P.alive || cloakAtPost())) revealCloak();
+  cloakHud?.paint();
   if (!net.guest) { CMD?.update(dt); K.step(st, dt); net.ghostHits(); }
   else { st.t += dt; if (P.reload > 0) { P.reload -= dt; if (P.reload <= 0) { P.reload = 0; P.mag = K.weaponOf(P).mag; } } else if (P.cd > 0) P.cd -= dt; }
   if (gearLab) K.tickSandboxThrow(st, P);
@@ -715,6 +894,8 @@ function frame(now) {
   trGeo.attributes.position.needsUpdate = trGeo.attributes.color.needsUpdate = true;
   if (frames % 6 === 0) paintPosts();
   drawUnits(now / 1000); if (!CIN?.step(dt)) cameraStep(dt);
+  drawViewWeapon(dt, now / 1000);
+  drawShieldLooks(now / 1000);
   R.render(S, C);
   if (frames % 4 === 0) renderHud();
   if (frames % 30 === 0) { stats.draws.push(R.info.render.calls); stats.fps.push(Math.round(1 / Math.max(dt, 1e-3))); if (stats.draws.length > 40) { stats.draws.shift(); stats.fps.shift(); } }
@@ -724,9 +905,9 @@ function frame(now) {
 async function finish(over) {
   if (ended) return; ended = true; st.over = st.over || over; alive = false; hud.hidden = true; $('cqSpawn').hidden = true; releaseInput();
   const won = over.win === 'p'; $('cqEnd').hidden = false;
-  if (won && CIN && deployedOnce) { showVictor = P.alive; playerLook.userData.scoped = false; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
+  if (won && CIN && deployedOnce) { showVictor = P.alive; CIN.victory(P.alive ? P : st.posts[1], () => { showVictor = false; }); }   // the end card waits under the scene (CSS)
   $('cqEndTitle').textContent = won ? 'Victory' : 'Defeat';
-  $('cqEndSub').textContent = `${SECTORS[sector][0]} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
+  $('cqEndSub').textContent = `${field.name} · ${over.why === 'tickets' ? (won ? 'the enemy ran out of reinforcements' : 'your reinforcements ran out') : over.why === 'posts' ? (won ? 'every post is yours' : 'all posts lost') : over.why === 'left' ? 'you left the field' : 'time ran out'} · tickets ${st.tickets.p} / ${st.tickets.e} · ${P.kills} kills`;
   // medals (BF2-style end screen awards; cosmetic, computed here)
   if (!gearLab && deployedOnce) { const xp = L.xpFor({ kills: P.kills, caps: P.caps, won }); prefs.xp[P.cls] = (prefs.xp[P.cls] | 0) + xp; savePrefs(prefs); $('cqEndSub').textContent += ` · +${xp} ${K.CLASSES[P.cls].name} weapon XP`; }   // weapon XP for the class you ended on (device-local, in-game only)
   const md = K.medals(st, P), mbox = $('cqMedals'); mbox.replaceChildren(...md.map(m => { const e = document.createElement('span'); e.textContent = m; return e; }));
@@ -768,4 +949,7 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
+  const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
+  return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };
+}, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

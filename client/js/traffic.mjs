@@ -11,6 +11,7 @@ import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
+const LOANER_PREVIEW = Q.get('garage') === 'preview';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
@@ -76,12 +77,12 @@ function build() {
   const st = c.streets, sIdx = s => st.indexOf(s);
   const junctions = (L.signals || []).map(p => ({ x: p.x, z: p.z, s: p.s.map(sIdx), off: p.off, signal: true, ref: p }));
   const cap = Q.get('traffic') && isFinite(+Q.get('traffic')) ? +Q.get('traffic') : LOW ? 64 : tier === 'medium' ? 150 : 260;
-  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
+  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', kind: s.kind, a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
   let sim = TC.createSim({ streets: base, junctions, cap, seed: 11 });
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap, geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const N = cap + (LOANER_PREVIEW ? 4 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
   const veh = new THREE.InstancedMesh(geo, vehicleMaterial(), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
   // lights: 6 points per car (2 head, 2 tail/brake, 2 indicators), additive sprites, one draw
@@ -271,7 +272,7 @@ function build() {
   if (!Q.has('nomarkettraffic')) { const poll = () => { if (!tryMarket()) setTimeout(poll, 1500); }; setTimeout(poll, 1500); }
 
   // ---------------- per frame (called from app.js updGround while traffic is on)
-  const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1), vv = new THREE.Vector3(), col = new THREE.Color();
+  const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1), vv = new THREE.Vector3(), col = new THREE.Color(), damagedPaint=new THREE.Color(0x4c4540);
   const frus = new THREE.Frustum(), pv = new THREE.Matrix4(), sph = new THREE.Sphere();
   const LOD = Q.get('trafficlod') ? +Q.get('trafficlod') : LOW ? 170 : tier === 'medium' ? 280 : 420;
   const realtime = () => { try { return localStorage.getItem('bc_f_realtime') !== '0' && !Q.has('tod'); } catch (e) { return false; } };
@@ -292,9 +293,13 @@ function build() {
   };
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
+  if(LOANER_PREVIEW) void import('./city-loaners.mjs').then(({createCityLoaners})=>{
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear});
+  }).catch(error=>console.warn('Vehicle preview unavailable',error));
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
+    TR.loaners?.syncShowroom();
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;
     for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);
     npcBuckets.clear();for(const p of npcWalkers.values()){const k=npcCell(p.x,p.z);if(!npcBuckets.has(k))npcBuckets.set(k,[]);npcBuckets.get(k).push(p);}
@@ -304,13 +309,16 @@ function build() {
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
     const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
-    for (const car of sim.cars) {
-      if (!car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
+    for (const car of TR.loaners ? sim.cars.concat(TR.loaners.cars) : sim.cars) {
+      if (!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
       if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
       if (!car.on) continue; const dx = car.x - cam.x, dz = car.z - cam.z; if (dx * dx + dz * dz > LOD * LOD) continue;
-      sph.center.set(car.x, 1, car.z); sph.radius = car.len * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
-      qq.setFromAxisAngle(UP, Math.atan2(car.hx, car.hz)); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col); veh.setColorAt(k, col); iType.array[k] = car.type;
-      const Lt = LIGHT[car.type], fx = car.hx, fz = car.hz, rx = -fz, rz = fx, o = k * 18;
+      sph.center.set(car.x, 1, car.z); sph.radius = (car.spec?.len??car.len) * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
+      const yaw=car.spec ? car.yaw : Math.atan2(car.hx,car.hz);
+      qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col);
+      if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
+      veh.setColorAt(k, col); iType.array[k] = car.type;
+      const Lt = LIGHT[car.type], fx = car.spec ? Math.sin(yaw) : car.hx, fz = car.spec ? Math.cos(yaw) : car.hz, rx = -fz, rz = fx, o = k * 18;
       const head = .35 + 1.4 * night, tail = car.brake ? 2.2 : .25 + .75 * night, ind = car.blink && blinkOn ? 2.2 : 0;
       const put = (j, lx, y, lz, r, g, b) => { P[o + j * 3] = car.x + rx * lx + fx * lz; P[o + j * 3 + 1] = y; P[o + j * 3 + 2] = car.z + rz * lx + fz * lz; C[o + j * 3] = r; C[o + j * 3 + 1] = g; C[o + j * 3 + 2] = b; };
       put(0, Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8); put(1, -Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8);

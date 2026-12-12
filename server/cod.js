@@ -66,6 +66,7 @@ const CLASSIC = { name: 'The BURN Refinery', env: null,
   upper: { zone: 7, h: 3.6, atrium: [25, 38, 21, 30], walk: [[25, 38, 21, 22], [25, 38, 29, 30], [25, 26, 23, 28], [37, 38, 23, 28]], walls: [[24, 39, 20, 20], [24, 39, 31, 31], [24, 24, 20, 31], [39, 39, 20, 31]], void: [[27, 36, 23, 28]],
     ramps: [{ c: [29, 30], r: [23, 26], up: 'n' }, { c: [33, 34], r: [25, 28], up: 's' }],
     extra: [{ zone: 8, walk: [[16, 23, 21, 30]], walls: [[15, 24, 20, 20], [15, 24, 31, 31], [15, 15, 20, 31]] }] } };
+const MoonRelay = require('./zombie-moon-relay');
 const { COSMODROME, LANDER_COST } = require('./cosmodrome-map');
 if (process.env.ZOMBIE_TEST_PROPS && !process.env.FLY_APP_NAME) { CLASSIC.box.push([17, 22, 1, 0]); CLASSIC.forge = [22, 22, 1, 0]; }   // local screenshot runs only
 const FORGE_COST = +process.env.ZOMBIE_FORGE_COST || 5000, FORGE2_COST = 10000;
@@ -91,7 +92,9 @@ function build(def, kind) {
   for (const w of def.windef) if (!w[4]) SEE[w[1]][w[0]] = 1;
   const UPSEE = U ? UPG.map(row => row.map(v => v === -2 ? 1 : 0)) : null; if (U) for (const w of def.windef) if (w[4]) UPSEE[w[1]][w[0]] = 1;
   const P = s => ({ ...at(...s), ...(s[4] ? { lv: 1 } : {}) });
-  return { kind, gw: GW, gh: GH, name: def.name, env: def.env, seed: def.seed, LANDERS: (def.landers || []).map(s => ({ id: s.id, name: s.name, zone: s.zone, x: WX(s.c), z: WZ(s.r) })), GRID, SEE, DOORS, WINDOWS, ZONES: def.zones, OBST: def.obst, UPG, UPSEE, UH, RAMPAT, RAMPS, ATR: U ? U.atrium : null, UZ: U ? U.zone : -1, UXZ: U ? (U.extra || []).map(e => e.zone) : [], QDEF: def.quest || null,
+  const relayPoint = ([c,r,zone]) => ({x:WX(c),z:WZ(r),zone});
+  const relay = def.moonRelay ? {console:relayPoint(def.moonRelay.console),pad:relayPoint(def.moonRelay.pad)} : null;
+  return { MOON_RELAY:relay, kind, gw: GW, gh: GH, name: def.name, env: def.env, seed: def.seed, LANDERS: (def.landers || []).map(s => ({ id: s.id, name: s.name, zone: s.zone, x: WX(s.c), z: WZ(s.r) })), GRID, SEE, DOORS, WINDOWS, ZONES: def.zones, OBST: def.obst, UPG, UPSEE, UH, RAMPAT, RAMPS, ATR: U ? U.atrium : null, UZ: U ? U.zone : -1, UXZ: U ? (U.extra || []).map(e => e.zone) : [], QDEF: def.quest || null,
     WALLBUYS: def.wallbuys.map(w => ({ w: w.w, cost: w.cost, ...P(w.s) })), BOX_SPOTS: def.box.map(s => { const p = P(s); return [p.x, p.z, p.face]; }),
     FORGE: { ...P(def.forge), cost: FORGE_COST, name: 'Inferno Forge' }, forge2Cost: FORGE2_COST, POWER: def.power ? { ...P(def.power), name: 'Power Switch' } : null,
     PERKS: PERK_KEYS.map(k => ({ k, ...PERKINFO[k], ...P(def.perks[k]) })) };
@@ -145,11 +148,11 @@ const BOARDS = 6, BOARD_PTS = 10, REPAIR_CAP = 500, REPAIR_T = 0.75, TEAR_T = 1.
 const MAX_PERKS = 4, START_PTS = +process.env.ZOMBIE_START_POINTS || 500,   // env override is for local testing only
   USE_R = 3, REVIVE_R = 2.6;
 const PB = Object.fromEntries(PERKS.map((p, i) => [p.k, 1 << i]));
-const layout = () => ({ up: UPG ? { grid: UPG, h: UH, ramps: RAMPS, atrium: ATR, zone: M.UZ, zones: [M.UZ, ...(M.UXZ || [])] } : null, quest: M.QDEF ? 1 : 0, grid: GRID, cell: CELL, gw: GW, gh: GH, obst: OBST, windows: WINDOWS, boards: BOARDS, repairCap: REPAIR_CAP, zones: ZONES, doors: DOORS, wallbuys: WALLBUYS, box: BOX_SPOTS, boxCost: BOX_COST, forge: FORGE, forge2Cost: FORGE2_COST, power: POWER, name: M.name, env: M.env, kind: M.kind, landers: LANDERS || [], landerCost: LANDER_COST, perks: PERKS, weapons: WEAPONS.map(w => ({ id: w.id, name: w.name, kind: w.kind, up: UPW[w.id].name, up2: UP2W[w.id].name })), maxPerks: MAX_PERKS });
+const layout = () => ({ ...(M.MOON_RELAY?{moonRelay:M.MOON_RELAY}:{}), up: UPG ? { grid: UPG, h: UH, ramps: RAMPS, atrium: ATR, zone: M.UZ, zones: [M.UZ, ...(M.UXZ || [])] } : null, quest: M.QDEF ? 1 : 0, grid: GRID, cell: CELL, gw: GW, gh: GH, obst: OBST, windows: WINDOWS, boards: BOARDS, repairCap: REPAIR_CAP, zones: ZONES, doors: DOORS, wallbuys: WALLBUYS, box: BOX_SPOTS, boxCost: BOX_COST, forge: FORGE, forge2Cost: FORGE2_COST, power: POWER, name: M.name, env: M.env, kind: M.kind, landers: LANDERS || [], landerCost: LANDER_COST, perks: PERKS, weapons: WEAPONS.map(w => ({ id: w.id, name: w.name, kind: w.kind, up: UPW[w.id].name, up2: UP2W[w.id].name })), maxPerks: MAX_PERKS });
 
 const WIN_MAX = 2, WIN_GAP = 1.3, RUNNER = 1.4;   // runner speed mult (was 1.7)
 const scaleN = n => n <= 1 ? 0.75 : Math.min(1.9, 0.7 + 0.3 * n), hpN = n => n <= 1 ? 0.85 : Math.min(1.5, 0.8 + 0.12 * n), waveGap = n => n <= 1 ? 12 : Math.max(8, 12 - (n - 1));
-function resetMap(room) { room.M = newMap(room); use_(room.M); room.power = POWER ? 0 : 1; room.flowD = null; room.boards = WINDOWS.map(() => BOARDS); room.winLast = WINDOWS.map(() => -99); room.zt = 0; room.open = 1; room.box = { spot: process.env.ZOMBIE_TEST_BOX ? Math.min(+process.env.ZOMBIE_TEST_BOX, BOX_SPOTS.length - 1) : 0, state: 0, t: 0, uses: 0, moveAfter: 4 + Math.floor(Math.random() * 4) }; room.proj = []; room.pools = [];
+function resetMap(room) { room.M = newMap(room); use_(room.M); MoonRelay.init(room,Date.now()); room.power = POWER ? 0 : 1; room.flowD = null; room.boards = WINDOWS.map(() => BOARDS); room.winLast = WINDOWS.map(() => -99); room.zt = 0; room.open = 1; room.box = { spot: process.env.ZOMBIE_TEST_BOX ? Math.min(+process.env.ZOMBIE_TEST_BOX, BOX_SPOTS.length - 1) : 0, state: 0, t: 0, uses: 0, moveAfter: 4 + Math.floor(Math.random() * 4) }; room.proj = []; room.pools = [];
   if (process.env.ZOMBIE_TEST_OPEN && !process.env.FLY_APP_NAME) room.open = +process.env.ZOMBIE_TEST_OPEN;   // local test runs only: start with these zones unlocked (bitmask)
   room.lander = (LANDERS && LANDERS.length) ? { pad: 0, st: 'idle', t: 0, riders: [], cd: 0, next: 0 } : null; require('./quest').init(room); }
 const unlocked = (room, z) => (room.open >> z) & 1;
@@ -212,6 +215,7 @@ function use(room, p, ev) {
     (tier === 2 ? p.up2 : p.up).push(w); p.fuel = 100; p.cd = 0; return ev.push({ e: 'forge', id: p.id, w, tier }); }
   for (const k of PERKS) if (near(k.x, k.z, USE_R, k.lv || 0)) { if (has(p, k.k)) return; if (!room.power) return ev.push({ e: 'nopower', id: p.id }); let n = 0; for (let v = p.perks; v; v >>= 1) n += v & 1; if (n >= MAX_PERKS) return ev.push({ e: 'perkmax', id: p.id });
     if (!spend(p, k.cost)) return ev.push({ e: 'nopts', id: p.id }); p.perks |= PB[k.k]; if (k.k === 'jug') p.hp = Math.min(250, p.hp + 150); return ev.push({ e: 'perk', id: p.id, k: k.k }); }
+  if (room.moonRelay) MoonRelay.use(room,p,ev,cellAt,Date.now());
 }
 function tickBox(room, ev) { const b = room.box; if (!b.state) return; if ((b.t -= room.dtNow) > 0) return;
   if (b.state === 1) { const p = room.players.get(b.by); if (p && p.alive && !p.down) { give(p, b.w); ev.push({ e: 'box_give', id: p.id, w: b.w }); } b.state = 0; }

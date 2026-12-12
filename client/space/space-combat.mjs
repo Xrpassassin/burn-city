@@ -403,7 +403,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
 
   // ---------- HUD update ----------
   let hudIn = 0, fizzIn = 0;
-  function drawHud(fight) {
+  function drawHud(fight, hasSceneContact) {
     const p = b.player, lo = loadout();
     if (p) { barH.style.setProperty('--v', (100 * p.hull / p.maxHull).toFixed(1) + '%'); barS.style.setProperty('--v', (100 * p.shield / Math.max(1, p.maxShield)).toFixed(1) + '%'); }
     const cr = `${fmt(credits())} cr · Lv ${W.playerLevel(save)}${save.unpaid ? ' · unpaid' : ''}`; if (crEl.textContent !== cr) crEl.textContent = cr;
@@ -414,7 +414,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
     for (const [id, until] of Object.entries(save.crewWounded)) if (until > t) icons.push(`<b class="down" title="${id} (wounded)">✚</b>`);
     const html = icons.join(''); if (wingsEl.innerHTML !== html) wingsEl.innerHTML = html;
     const fh = feed.map(f => `<span>${f.text}</span>`).join(''); if (feedEl.innerHTML !== fh) feedEl.innerHTML = fh;
-    tac.hidden = !launchedCount(); wpn.hidden = !fight;
+    tac.hidden = !launchedCount(); wpn.hidden = !fight && !hasSceneContact; tgBtn.hidden = spBtn.hidden = !fight;
     const cd = p ? (1 - p.specialCd / W.CLASSES[p.cls].cd) * 360 : 360;
     spBtn.style.setProperty('--cd', cd.toFixed(0) + 'deg'); spBtn.textContent = { overdrive: '⚡', missiles: '➶', barrage: '✸', repair: '✚' }[lo.special];
     spBtn.setAttribute('aria-label', `Special: ${lo.special} (R)`);
@@ -574,7 +574,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (cycle) { b.playerTarget = nextTarget(); cycle = false; }
       const fight = inCombat();
       if (fight && !b.playerTarget) b.playerTarget = nextTarget();
-      const events = W.stepBattle(b, dt, { fire: firing || inputFire, special: wantSpecial });
+      const events = W.stepBattle(b, dt, { fire: firing || inputFire, special: wantSpecial, sceneContact: ctx.sceneContact });
       wantSpecial = false;
       // Only actual simulation shots sound. The continuous beam is one loop,
       // not one event per hit tick, and drops immediately when overheated.
@@ -589,7 +589,8 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if (b.player.hull <= 0 && !events.some(e => e.type === 'playerDown')) events.push({ type: 'playerDown', at: { x: b.player.x, y: b.player.y, z: b.player.z } });
       muzzleN = 0;
       for (const e of events) {
-        if (e.type === 'kill') onKill(e);
+        if (e.type === 'sceneContact') ctx.onSceneContact?.(e.id);
+        else if (e.type === 'kill') onKill(e);
         else if (e.type === 'wingDown') onWingDown(e);
         else if (e.type === 'playerDown') out = onPlayerDown(e);
         else if (e.type === 'hit') {
@@ -617,7 +618,7 @@ export function createSpaceWar({ city, root, layer, frontier, test = false }) {
       if ((fizzIn -= dt) <= 0) { fizzIn = .14; for (const s of b.ships) if (s.hull > 0 && (s.corrode > 0 || s.ac)) flash({ x: s.x + (Math.random() - .5) * 14, y: s.y + (Math.random() - .5) * 6, z: s.z + (Math.random() - .5) * 14 }, 0x9dff3a, 2.5 + Math.random() * 3, .3); }
       draw3d(dt);
       if (out?.respawn) tractor.reset(); else tractor.frame(dt, f);
-      if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight); }
+      if ((hudIn -= dt) <= 0 || fight) { hudIn = .2; drawHud(fight, !!ctx.sceneContact); }
       drawMarks(fight);
       return out;
     },

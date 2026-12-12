@@ -6,6 +6,7 @@ on:
       - 'client/js/fishing-*'
       - 'client/js/walk-in-shop-*.mjs'
       - 'client/js/walk-in-shop.mjs'
+      - 'client/js/shop-fitout*.mjs'
       - 'scripts/walk-in-shop-browser.mjs'
       - 'client/js/citylife.js'
       - 'scripts/main-street-walk-in-browser.mjs'

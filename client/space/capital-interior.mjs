@@ -4,23 +4,92 @@
 // their own camera layer (12; ISS 10, Burn Station 11, debug 1–7 + 9). While inside, the camera renders only layer 12,
 // the City's lights get layer 12 enabled (same light set = no program recompiles), near/far/fov/layers are restored on exit.
 // Draws: decks 1 (one merged mesh, the flagship hull material = the same 'cap-proc' program), glow 1 (additive instanced:
-// light strips, door chevrons, landing pad, emitters, core, tracers, flashes), crew 1 per citizen model used (the City's own
+// light strips, door chevrons, landing pad, emitters, core, tracers, flashes), crew 1 (the City's own
 // VAT people, same program), guns ≤ 1 per model in view (viewmodel + pickups). No lights added.
 import * as THREE from 'three';
 import * as I from './capital-interior-core.mjs';
 import { FPS_WEAPONS, fovOf, swayOf } from './boarding-gunplay.mjs';
 import { createFpsHud } from './boarding-hud.mjs';
 import { hullMaterial } from './capital-ships.mjs';
+import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from '../conquest/weapon-motion.mjs';
+import { FX, fxOf } from '../conquest/weapon-fx.mjs';
+import { loadConquestInfantry } from '../conquest/infantry-model.mjs';
 
 export const INTERIOR_LAYER = 12, ORIGIN_Y = 144000;
 const Q = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(); } })();
 const TEST = Q.get('capshiptest') === '1' || Q.get('debug') === '1';
-const CREW_MODELS = ['army-officer', 'patrol-officer', 'trekker', 'athletic-black'];
+const CREW_MODEL = 'patrol-officer'; // 1,483-triangle, textured full body across the whole deck
+const CREW_CAPACITY = I.MAX_ALIVE + 8;
+const CREW_WAIT_MS = 4000;
+const crewResources = new WeakMap();
+
+function makeCrewMesh(geometry, material) {
+  const im = new THREE.InstancedMesh(geometry, material, CREW_CAPACITY);
+  im.layers.set(INTERIOR_LAYER);
+  im.frustumCulled = false;
+  im.count = 0;
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Material compilation for an instanced color must see the attribute on its first draw.
+  im.setColorAt(0, new THREE.Color(1, 1, 1));
+  return im;
+}
+
+function boardingCrew(renderer) {
+  const cached = crewResources.get(renderer);
+  if (cached) return cached;
+  const job = (async () => {
+    const source = window.__cityCitizens?.far?.[CREW_MODEL];
+    if (!source) {
+      // A player can launch straight to space before the city crowd is loaded. Load one
+      // existing body on demand rather than permanently committing to gray capsules.
+      const { mesh, anim, stride } = await loadConquestInfantry(CREW_CAPACITY, CREW_MODEL);
+      dressCrew(mesh.material);
+      mesh.layers.set(INTERIOR_LAYER);
+      mesh.name = 'boarding_crew';
+      return { im: mesh, anim, stride, textured: true };
+    }
+    const base = source.mesh.geometry, g = new THREE.BufferGeometry();
+    for (const k of ['position', 'normal', 'uv', 'vid']) g.setAttribute(k, base.getAttribute(k));
+    g.setIndex(base.index);
+    const anim = new THREE.InstancedBufferAttribute(new Float32Array(CREW_CAPACITY * 2), 2);
+    anim.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aAnim', anim);
+    const material = source.mesh.material.clone();
+    // Three's material clone does not retain onBeforeCompile; preserve the VAT walk.
+    material.onBeforeCompile = source.mesh.material.onBeforeCompile;
+    material.customProgramCacheKey = source.mesh.material.customProgramCacheKey;
+    const im = makeCrewMesh(g, dressCrew(material));
+    im.name = 'boarding_crew';
+    return { im, anim, stride: source.stride || 1.4, textured: true };
+  })();
+  crewResources.set(renderer, job);
+  job.catch(() => { if (crewResources.get(renderer) === job) crewResources.delete(renderer); });
+  return job;
+}
+
+function crewDuringBoarding(renderer) {
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), CREW_WAIT_MS); });
+  // A slow but successful load stays cached for the next deck; it must not attach
+  // itself later to a scene the player may already have left.
+  return Promise.race([boardingCrew(renderer), deadline]).catch(() => null).finally(() => clearTimeout(timer));
+}
+
+function dressCrew(material) {
+  // Lift the actual albedo out of the shadow without flattening it to a solid tint.
+  // No x-ray outlines: the hull and crates still occlude the depth-tested body.
+  material.fog = false;
+  material.emissiveMap = material.map;
+  material.emissive.setHex(0x666666);
+  return material;
+}
 const TINT = { league: [1.7, 1.6, 1.45], corsairs: [1.9, 1.25, 1.05], covenant: [1.55, 1.75, 1.25], vorr: [1.5, 1.85, 1.2], lattice: [1.3, 1.6, 1.95] };
 const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-select:none;-webkit-user-select:none}#bcCapIn[hidden]{display:none}
 #bcCapIn .fade{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .45s;pointer-events:none;display:flex;align-items:center;justify-content:center;font:700 15px system-ui;color:#ffd9a0;letter-spacing:.1em}
 #bcCapIn .fade.off{opacity:0}
 #bcCapIn .stick{position:absolute;width:118px;height:118px;margin:-59px 0 0 -59px;border-radius:50%;border:2px solid #ffffff55;background:#0006;display:none;pointer-events:none}
+#bcCapIn .stick.rest{left:calc(max(12px,env(safe-area-inset-left)) + 59px);top:auto;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 25px);margin-bottom:0;opacity:.65}
+@media (pointer:coarse){#bcCapIn .stick{display:block}}
 #bcCapIn .stick i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:#ffffff66;transform:translate(var(--sx,0),var(--sy,0))}
 #bcCapIn .hint{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 4px);font:600 11px system-ui;color:#fffa;pointer-events:none;max-width:min(42vw,calc(100vw - 270px))}
 #bcCapIn .btns{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,auto);gap:9px;align-items:end;justify-items:center}
@@ -43,22 +112,14 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   const MAXG = 200, glow = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glowMat, MAXG);
   glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXG * 3), 3); glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage); glow.frustumCulled = false; root.add(glow);
   const orbs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), glowMat, 64); orbs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3); orbs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); orbs.frustumCulled = false; root.add(orbs);
-  // ---- crew: the City's VAT citizens (one instanced draw per model); fallback = simple bodies in the hull material
-  let crew = null; const tint = TINT[power] || TINT.league;
-  function buildCrew() {
-    const far = window.__cityCitizens?.far, id = far && CREW_MODELS.find(m => far[m]);
-    if (id) {
-      const src = far[id], g = new THREE.BufferGeometry();
-      for (const k of ['position', 'normal', 'uv', 'vid']) if (src.mesh.geometry.getAttribute(k)) g.setAttribute(k, src.mesh.geometry.getAttribute(k));
-      g.setIndex(src.mesh.geometry.index);
-      const anim = new THREE.InstancedBufferAttribute(new Float32Array(I.MAX_ALIVE * 2 + 16), 2); anim.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAnim', anim);
-      const im = new THREE.InstancedMesh(g, src.mesh.material, I.MAX_ALIVE + 8); im.frustumCulled = false; im.count = 0; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      for (let k = 0; k < I.MAX_ALIVE + 8; k++) im.setColorAt(k, new THREE.Color(...tint));
-      root.add(im); return { im, anim, stride: src.stride || 1.4, vat: true };
-    }
-    const body = new THREE.CapsuleGeometry(.38, 1.1, 3, 8); body.translate(0, .93, 0);
-    const im = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: .6, metalness: .3 }), I.MAX_ALIVE + 8); im.frustumCulled = false; im.count = 0; root.add(im);
-    return { im, anim: null, stride: 1.4, vat: false };
+  // Reuse one crew batch across repeat boardings; not attached while in space.
+  let crew = null;
+  const tint = new THREE.Color(...(TINT[power] || TINT.league)).lerp(new THREE.Color(1, 1, 1), .65);
+  function fallbackCrew() {
+    const geometry = new THREE.CapsuleGeometry(.38, 1.1, 3, 8);
+    geometry.translate(0, .93, 0);
+    return { im: makeCrewMesh(geometry, new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: .6, metalness: .3 })),
+      anim: null, stride: 1.4, textured: false };
   }
   // ---- guns (CC-BY GLBs in client/assets/guns, credited in city-credits.html #guns): viewmodel + pickups share geometry
   const guns = new Map(); let gunsReady = null;
@@ -79,23 +140,65 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   // ---- DOM: controls + markers
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   const ui = document.createElement('div'); ui.id = 'bcCapIn'; ui.hidden = true; ui.setAttribute('data-gm-avoid', '');
-  ui.innerHTML = `<div class="marks"></div><div class="stick"><i></i></div><div class="hint"></div>
+  ui.innerHTML = `<div class="marks"></div><div class="stick rest" aria-hidden="true"><i></i></div><div class="hint"></div>
 <div class="ctx"><button type="button" class="use" hidden></button><button type="button" class="leave" hidden>⬆ Take off</button></div>
 <div class="btns"><button type="button" class="nade" aria-label="Grenade">◉</button><button type="button" class="melee" aria-label="Melee"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5 20.5 3.5 20.5 9.5 10 20 4 14z"/><path d="M7.5 17.5 3.5 21.5M5 13l6 6"/></svg></button><button type="button" class="fire" aria-label="Fire">FIRE</button>
-<button type="button" class="reload" aria-label="Reload">⟳</button><button type="button" class="ads" aria-label="Aim down sights">ADS</button></div><div class="fade">DISEMBARKING…</div>`;
+<button type="button" class="reload" aria-label="Reload">⟳</button><button type="button" class="ads" aria-label="Aim down sights" aria-pressed="false">ADS</button></div><div class="fade">DISEMBARKING…</div>`;
   document.body.append(ui);
   const $ = s => ui.querySelector(s), fade = $('.fade'), stickEl = $('.stick'), marksEl = $('.marks'), hint = $('.hint'), useBtn = $('.use'), leaveBtn = $('.leave'), adsBtn = $('.ads'), nadeBtn = $('.nade');
   const hud = createFpsHud();
   const input = { mx: 0, mz: 0, run: false, fire: false, ads: false, melee: false, nade: false, use: false, reload: false };
-  let yaw = 0, pitch = 0, adsToggle = false;
+  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false, mouseFire = false;
   const keys = new Set();
   // touch: left half = move stick (push past ~90 % to run), right half = look; buttons on the right
   const touches = new Map();
+  const setAim = () => {
+    const on = adsToggle || mouseAds;
+    adsBtn.classList.toggle('on', on);
+    adsBtn.setAttribute('aria-pressed', String(on));
+  };
+  function clearMouse() {
+    mouseFire = mouseAds = false; setAim();
+  }
+  function resetStick() {
+    input.mx = input.mz = 0; input.run = false;
+    stickEl.classList.add('rest'); stickEl.style.left = stickEl.style.top = '';
+    stickEl.firstChild.style.setProperty('--sx', '0px'); stickEl.firstChild.style.setProperty('--sy', '0px');
+  }
+  function resetInput() {
+    touches.clear(); keys.clear(); resetStick();
+    input.fire = input.melee = input.nade = input.use = input.reload = false;
+    $('.fire').classList.remove('on');
+    adsToggle = false; clearMouse();
+  }
+  addEventListener('blur', resetInput);
+  addEventListener('pagehide', resetInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
+  // A mouse pointer emits pointerdown on its first button and pointerup on its
+  // last. Use the individual button transitions so aim and fire can overlap.
+  ui.addEventListener('mousedown', e => {
+    if (!active || e.target.closest('button') || e.sourceCapabilities?.firesTouchEvents ||
+        (e.button !== 0 && e.button !== 2)) return;
+    if (document.pointerLockElement && document.pointerLockElement !== ui) return;
+    if (!document.pointerLockElement) ui.requestPointerLock?.()?.catch?.(() => {});
+    if (e.button === 0) mouseFire = true;
+    else { mouseAds = true; setAim(); }
+  });
+  addEventListener('mouseup', e => {
+    if (!active || e.sourceCapabilities?.firesTouchEvents) return;
+    if (e.button === 0) mouseFire = false;
+    if (e.button === 2) { mouseAds = false; setAim(); }
+  }, true);
+  document.addEventListener('pointerlockchange', () => {
+    if (active && document.pointerLockElement !== ui) clearMouse();
+  });
   ui.addEventListener('pointerdown', e => {
-    if (e.target.closest('button')) return;
-    if (e.pointerType === 'mouse') { if (!document.pointerLockElement) ui.requestPointerLock?.(); if (e.button === 0) input.fire = true; if (e.button === 2) adsToggle = true; return; }
-    const left = e.clientX < innerWidth * .45; touches.set(e.pointerId, { kind: left ? 'stick' : 'look', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
-    if (left) { stickEl.style.display = 'block'; stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; }
+    if (!active || e.pointerType === 'mouse' || e.target.closest('button')) return;
+    e.preventDefault(); // touch look/movement must not synthesize a mouse shot
+    const left = e.clientX < innerWidth * .45, kind = left ? 'stick' : 'look';
+    if ([...touches.values()].some(t => t.kind === kind)) return;
+    touches.set(e.pointerId, { kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
+    if (left) { stickEl.classList.remove('rest'); stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; }
     ui.setPointerCapture?.(e.pointerId);
   });
   ui.addEventListener('pointermove', e => {
@@ -105,28 +208,52 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     else { const dx = e.clientX - t.x0, dy = e.clientY - t.y0, L = Math.hypot(dx, dy), k = Math.min(1, L / 52); input.mx = L ? dx / L * k : 0; input.mz = L ? -dy / L * k : 0; input.run = L > 50;
       stickEl.firstChild.style.setProperty('--sx', (L ? dx / L * Math.min(L, 40) : 0) + 'px'); stickEl.firstChild.style.setProperty('--sy', (L ? dy / L * Math.min(L, 40) : 0) + 'px'); }
   });
-  const up = e => { if (e.pointerType === 'mouse') { if (e.button === 0) input.fire = false; if (e.button === 2) adsToggle = false; return; } const t = touches.get(e.pointerId); if (t?.kind === 'stick') { input.mx = input.mz = 0; input.run = false; stickEl.style.display = 'none'; } touches.delete(e.pointerId); };
-  ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('contextmenu', e => e.preventDefault());
+  const up = e => {
+    if (e.pointerType === 'mouse') { if (e.type === 'pointercancel') clearMouse(); return; }
+    const t = touches.get(e.pointerId);
+    if (t?.kind === 'stick') resetStick();
+    touches.delete(e.pointerId);
+  };
+  ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('lostpointercapture', up); ui.addEventListener('contextmenu', e => e.preventDefault());
   function look(dx, dy, k) { const slow = onTarget ? .55 : 1, z = C.fov / 72; /* look friction over a target (like Conquest's touch assist) and slower while zoomed */ yaw += dx * k * slow * z; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * k * slow * z)); }
   const hold = (btn, key) => { btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; btn.classList.add('on'); }); const off = e => { e.stopPropagation(); input[key] = false; btn.classList.remove('on'); }; btn.addEventListener('pointerup', off); btn.addEventListener('pointercancel', off); btn.addEventListener('pointerleave', off); };
   hold($('.fire'), 'fire');
   const tap = (btn, key) => btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; });
   tap($('.melee'), 'melee'); tap(nadeBtn, 'nade'); tap($('.reload'), 'reload'); tap(useBtn, 'use');
-  adsBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); adsToggle = !adsToggle; adsBtn.classList.toggle('on', adsToggle); });
+  adsBtn.addEventListener('click', e => { e.stopPropagation(); if (!active) return; adsToggle = !adsToggle; setAim(); });
   leaveBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); exit('ship'); });
-  const kd = e => { if (!active) return; keys.add(e.code); if (e.code === 'KeyF' || e.code === 'KeyV') input.melee = true; if (e.code === 'KeyG') input.nade = true; if (e.code === 'KeyR') input.reload = true; if (e.code === 'KeyE') { if (I.atShip(w) && !I.pickupOffer(w)) exit('ship'); else input.use = true; } if (e.code === 'KeyQ') adsToggle = !adsToggle; };
+  const handled = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyF', 'KeyV', 'KeyG', 'KeyR', 'KeyE', 'KeyQ', 'KeyZ']);
+  const kd = e => {
+    if (!active || !handled.has(e.code) || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable=true]') ||
+        (e.code === 'Space' && e.target.closest?.('button'))) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    keys.add(e.code);
+    if (e.repeat) return;
+    if (e.code === 'KeyF' || e.code === 'KeyV') input.melee = true;
+    if (e.code === 'KeyG') input.nade = true;
+    if (e.code === 'KeyR') input.reload = true;
+    if (e.code === 'KeyE') { if (I.atShip(w) && !I.pickupOffer(w)) exit('ship'); else input.use = true; }
+    if (e.code === 'KeyQ' || e.code === 'KeyZ') { adsToggle = !adsToggle; setAim(); }
+  };
   const ku = e => keys.delete(e.code);
-  addEventListener('keydown', kd); addEventListener('keyup', ku);
+  addEventListener('keydown', kd, true); addEventListener('keyup', ku, true);
 
   // ---- world
-  let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0, vmKick = 0, flashT = 0;
+  let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0;
+  let motion = 0, motionPhase = 0, shotAt = -Infinity, raiseAt = -Infinity, meleeAt = -Infinity;
+  const viewPose = {}, recharging = { load: 0, settle: 0 }, viewPoseInput = { recharge: recharging };
   const glowStatic = staticGlows(cap);
   async function enter() {
     if (active || entering) return; entering = true;
     ui.hidden = false; fade.classList.remove('off'); fade.textContent = 'DISEMBARKING…';
-    if (!crew) crew = buildCrew();
-    S.add(root); root.visible = true; root.traverse(o => o.layers.set(INTERIOR_LAYER));
-    await loadGuns().catch(() => {});
+    S.add(root); root.visible = true;
+    // The model and existing viewmodel assets warm in parallel. Only an actual asset
+    // failure or timeout uses the fallback, leaving the next boarding free to recover.
+    [crew] = await Promise.all([crewDuringBoarding(R), loadGuns().catch(() => {})]);
+    if (!crew) crew = fallbackCrew();
+    root.add(crew.im);
+    for (let i = 0; i < CREW_CAPACITY; i++) crew.im.setColorAt(i, tint);
+    crew.im.instanceColor.needsUpdate = true;
     root.traverse(o => o.layers.set(INTERIOR_LAYER));
     saved = { mask: C.layers.mask, near: C.near, far: C.far, fov: C.fov, lights: [] };
     S.traverse(o => { if (o.isLight && !o.layers.isEnabled(INTERIOR_LAYER) && o.layers.isEnabled(5)) { o.layers.enable(INTERIOR_LAYER); saved.lights.push(o); } });
@@ -135,18 +262,25 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     C.layers.set(INTERIOR_LAYER); poseCam();
     try { await R.compileAsync(root, C, S); } catch { /* links on first frame */ }
     for (const g of vis) { g.vm.visible = false; g.pick.count = 0; }
-    w = I.createWorld(power, (Date.now() / 1000) | 0); yaw = w.player.yaw; pitch = 0;
+    w = I.createWorld(power, (Date.now() / 1000) | 0); yaw = w.player.yaw; pitch = 0; resetInput();
+    bob = walkPh = motion = motionPhase = recharging.load = recharging.settle = 0; shotAt = meleeAt = -Infinity; raiseAt = w.t;
     active = true; entering = false; window.__capInterior = api;
     (window.__preRender = window.__preRender || []).push(preRender);
     hud.show(true); hud.caption(`Aboard the ${cap.name}`, 2.2);
-    hint.textContent = matchMedia('(pointer:fine)').matches ? 'WASD move · Shift run · click to aim with the mouse · LMB fire · Q aim · F melee · G grenade · R reload · E use' : 'Left: move (push far to run) · Right: look';
+    hint.textContent = matchMedia('(pointer:fine)').matches ? 'WASD move · Shift run · click to look with the mouse · LMB fire · Q / Z aim · F melee · G grenade · R reload · E use' : 'Left: move (push far to run) · Right: look';
     setTimeout(() => fade.classList.add('off'), 120);
   }
   function exit(why = 'ship') {
-    if (!active) return; active = false;
+    if (!active) return; active = false; resetInput();
     fade.classList.remove('off');
     const pr = window.__preRender; if (pr) { const i = pr.indexOf(preRender); if (i >= 0) pr.splice(i, 1); }
     if (saved) { C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix(); for (const l of saved.lights) l.layers.disable(INTERIOR_LAYER); saved = null; }
+    if (crew) {
+      crew.im.count = 0;
+      crew.im.removeFromParent();
+      if (!crew.textured) { crew.im.dispose(); crew.im.geometry.dispose(); crew.im.material.dispose(); }
+      crew = null;
+    }
     root.visible = false; root.removeFromParent(); hud.show(false); ui.hidden = true; if (document.pointerLockElement === ui) document.exitPointerLock?.();
     if (window.__capInterior === api) window.__capInterior = null;
     onExit?.(why);
@@ -159,13 +293,15 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (ejecting) { ejecting -= dt; if (ejecting <= 0) { ejecting = 0; exit('pod'); } return; }
     const ph = phase(); if (ph !== lastPh) { I.setPhase(w, ph); lastPh = ph; }
     if (ph === 'down') { eject(); return; }
-    // keys → input
-    if (keys.size) { input.mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0); input.mz = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0); input.run = keys.has('ShiftLeft') || keys.has('ShiftRight'); if (keys.has('Space')) input.fire = true; }
-    input.ads = adsToggle;
-    const ev = I.step(w, dt, { ...input, look: { yaw, pitch } });
+    // Sample each input source independently. A queued key must not cancel touch
+    // movement, and releasing the last key must not leave the player walking.
+    const held = (...codes) => codes.some(code => keys.has(code));
+    const mx = Number(held('KeyD', 'ArrowRight')) - Number(held('KeyA', 'ArrowLeft'));
+    const mz = Number(held('KeyW', 'ArrowUp')) - Number(held('KeyS', 'ArrowDown'));
+    const ev = I.step(w, dt, { ...input, mx: mx || input.mx, mz: mz || input.mz, run: input.run || held('ShiftLeft', 'ShiftRight'),
+      fire: input.fire || mouseFire || held('Space'), ads: adsToggle || mouseAds, look: { yaw, pitch } });
     yaw = w.player.yaw; pitch = w.player.pitch;   // recoil + recovery moved the view
     input.melee = input.nade = input.use = input.reload = false;
-    if (keys.size && !keys.has('Space') && !document.pointerLockElement) input.fire = false;
     for (const e of ev) onEvent(e);
     blastMesh.visible = !w.blastOpen;
     draw(dt);
@@ -181,7 +317,8 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (e.e === 'boom') booms.push({ x: e.x, y: e.y, z: e.z, t: w.t });
     else if (e.e === 'hit') hud.hit(e.kills ? 'kill' : e.head ? 'head' : 'body');
     else if (e.e === 'hurt') { const a = e.from ? Math.atan2(e.from.x - w.player.x, -(e.from.z - w.player.z)) - yaw : 0; hud.hurt(a); }
-    else if (e.e === 'shot') { vmKick = 1; flashT = .05; }
+    else if (e.e === 'shot') shotAt = w.t;
+    else if (e.e === 'melee') meleeAt = w.t;
     else if (e.e === 'flee') hud.caption('Their leader is down · the squad breaks!', 1.8);
     else if (e.e === 'kill' && e.leader) say?.('Squad leader down');
     else if (e.e === 'node') hud.caption('Emitter destroyed', 1.4);
@@ -189,7 +326,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     else if (e.e === 'blast') hud.caption('Blast door open · reactor ahead', 2.2);
     else if (e.e === 'core') { hud.caption('☢ CORE BREACHED · RUN TO YOUR SHIP!', 3); onCore?.(); }
     else if (e.e === 'down') { hud.caption('Down! Regrouping at your ship…', 2.6); }
-    else if (e.e === 'swap') hud.caption(FPS_WEAPONS[e.weapon].name, 1.2);
+    else if (e.e === 'swap') { shotAt = -Infinity; raiseAt = w.t; hud.caption(FPS_WEAPONS[e.weapon].name, 1.2); }
     else if (e.e === 'pick') hud.caption(e.what === 'grenade' ? '+1 grenade' : 'Ammo', .9);
   }
   // ---- drawing
@@ -231,7 +368,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
         if (f.moving) f.ph += dt * (f.state === 'flee' ? 5.4 : 3.6) / crew.stride;
         E.set(-fall * Math.PI / 2 * .95, Math.PI - f.yaw, 0, 'YXZ');   // citizen meshes face +z at rotation 0
         M.compose(P.set(f.x, -fall * .2, f.z), Qt.setFromEuler(E), Sc.set(s, s, s)); crew.im.setMatrixAt(n, M);
-        if (crew.vat) { crew.anim.array[n * 2] = f.ph; crew.anim.array[n * 2 + 1] = f.moving && !dead ? 1 : 0; }
+        if (crew.anim) { crew.anim.array[n * 2] = f.ph; crew.anim.array[n * 2 + 1] = f.moving && !dead ? 1 : 0; }
         // leader: a crest light over the head; muzzle flash when it just fired
         if (f.leader && !dead) orb(f.x, 2.35 * s, f.z, .16, f.state === 'flee' ? 0x888888 : 0xffd27a, 1);
         n++;
@@ -243,8 +380,13 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     // what is under the crosshair (aim slowdown + red crosshair)
     const { o, d } = I.eyeRay(w.player); onTarget = false; const tw = I.wallT(w, o, d, 80);
     for (const f of w.foes) { if (f.state === 'dead') continue; const h = I.rayBody(o, d, f); if (h && h.t < tw) { onTarget = true; break; } }
-    vmKick = Math.max(0, vmKick - dt * 9); flashT -= dt;
-    const moving = w.player.speed > .5; if (moving) walkPh += dt * w.player.speed * 1.6; bob = moving ? Math.sin(walkPh) * .035 * (1 - w.player.aim.ads) : bob * .9;
+    const moving = w.player.speed > .5;
+    motion = blendVisual(motion, moving ? Math.min(1, w.player.speed / 4) : 0, dt, 10);
+    const aim = w.player.aim, weapon = FPS_WEAPONS[aim.id];
+    stepRecharge(recharging, aim.reload, weapon.reload, weapon.model === 'plasma-pistol', dt);
+    motionPhase += dt * 7 * motion;
+    if (moving) walkPh += dt * w.player.speed * 1.6;
+    bob = moving ? Math.sin(walkPh) * .035 * (1 - w.player.aim.ads) : bob * .9;
   }
   let booms = [];
   function poseCam() {
@@ -256,9 +398,14 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     const a = w.player.aim, gm = guns.get(FPS_WEAPONS[a.id].model);
     for (const g of guns.values()) g.vm.visible = false;
     if (gm && !(FPS_WEAPONS[a.id].scope && a.ads > .7)) {
-      const ads = a.ads, rl = a.reload > 0 ? Math.sin(Math.min(1, a.reload / FPS_WEAPONS[a.id].reload) * Math.PI) : 0;
-      V.set(.17 * (1 - ads), -.17 + .06 * ads - rl * .12 + bob * .5, -.36 + vmKick * .05 + .06 * ads);
-      gm.vm.position.copy(V.applyQuaternion(C.quaternion).add(C.position).sub(root.position)); gm.vm.quaternion.copy(C.quaternion); gm.vm.rotateX(vmKick * .08 + rl * .5); gm.vm.visible = true;
+      const weapon = FPS_WEAPONS[a.id], fx = FX[fxOf(weapon.model)], ads = a.ads, compact = weapon.model === 'plasma-pistol';
+      viewPoseInput.swapAge = w.t - raiseAt;
+      viewPoseInput.move = motion; viewPoseInput.phase = motionPhase; viewPoseInput.ads = ads;
+      viewPoseInput.shotAge = w.t - shotAt; viewPoseInput.recovery = fx.rec; viewPoseInput.compact = compact;
+      const p = actionMotion(viewPoseInput, viewPose);
+      const ma = w.t - meleeAt, jab = ma >= 0 && ma < .32 ? Math.sin(ma / .32 * Math.PI) ** 2 : 0;
+      poseHeldProp(gm.vm, C, root.position, V, p, fx, ads, compact, jab);
+      gm.vm.visible = true;
     }
   }
   function preRender() { if (active) { C.layers.set(INTERIOR_LAYER); poseCam(); } }
@@ -277,6 +424,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   }
   const api = {
     enter, exit, eject, frame, get active() { return active || entering; },
+    ...(TEST ? { crewVisual: () => {
+      if (!crew) return null;
+      const { im, textured } = crew;
+      return { textured, map: !!im.material.map, depthTest: im.material.depthTest, triangles: im.geometry.index?.count / 3,
+        count: im.count, capacity: im.instanceMatrix.count, layer: im.layers.isEnabled(INTERIOR_LAYER), fog: im.material.fog };
+    }, weaponPose: () => ({ ...viewPose, move: motion, model: FPS_WEAPONS[w.player.aim.id].model, visible: !!guns.get(FPS_WEAPONS[w.player.aim.id].model)?.vm.visible }) } : {}),
     stats: () => ({ active, x: +w.player.x.toFixed(1), z: +w.player.z.toFixed(1), hp: Math.round(w.player.hp), shield: Math.round(w.player.shield), weapon: w.player.aim.id, ammo: w.player.aim.ammo, nades: w.player.nades,
       foes: w.foes.filter(f => f.state !== 'dead').length, dead: w.foes.filter(f => f.state === 'dead').length, squads: Object.keys(w.squads), gen: w.genDown, core: w.coreDown, blast: w.blastOpen, phase: w.phase, kills: w.player.kills,
       draws: { glow: glow.count, orbs: orbs.count, crew: crew?.im.count || 0 }, programs: R.info.programs?.length || 0 }),

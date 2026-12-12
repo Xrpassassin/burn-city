@@ -20,6 +20,14 @@ export function installLastCrate({ getFlight, getStation }) {
   launchButton.id = 'fwCrateOpen';
   launchButton.setAttribute('aria-haspopup', 'dialog');
   launchButton.hidden = true;
+  const hudLabel = el('span', 'The Final Shipment');
+  hudLabel.className = 'fwCrateHudLabel';
+  const hudObjective = el('strong');
+  launchButton.replaceChildren(hudLabel, hudObjective);
+  const hudAnnouncement = el('p');
+  hudAnnouncement.id = 'fwCrateAnnouncement';
+  hudAnnouncement.setAttribute('role', 'status');
+  hudAnnouncement.setAttribute('aria-atomic', 'true');
   const dialog = el('dialog');
   dialog.id = 'fwCrate';
   dialog.setAttribute('aria-labelledby', 'fwCrateTitle');
@@ -38,7 +46,7 @@ export function installLastCrate({ getFlight, getStation }) {
   notice.setAttribute('role', 'status');
   const body = el('section');
   dialog.append(label, header, meta, notice, body);
-  document.body.append(launchButton, dialog);
+  document.body.append(launchButton, hudAnnouncement, dialog);
   const style = el('link');
   style.rel = 'stylesheet';
   style.href = new URL('../last-crate.css', import.meta.url).href;
@@ -95,7 +103,19 @@ export function installLastCrate({ getFlight, getStation }) {
     meta.textContent = s ? [s.callsign, BACKGROUNDS[s.background].name, s.ship.toUpperCase()].join(' · ') : 'BURN CITY / DEPARTURE';
     notice.textContent = message || reason;
     launchButton.dataset.location = location;
-    launchButton.textContent = location === 'pad' ? 'Courier log' : 'The Final Shipment';
+    const objective = s?.step === 'complete' ? ''
+      : location === 'transition' || !s ? ''
+      : location === 'city' ? (s.step === 'port' ? 'Reach orbit' : 'Return to orbit')
+      : location === 'orbit' ? (s.step === 'orbit' ? 'Hail Burn Station' : 'Dock at Burn Station')
+      : s.step === 'orbit' ? 'Return to orbit to hail'
+      : s.step === 'pad' ? (canDeliver() ? 'Choose a recipient' : 'Find the lit hatches') : '';
+    const hudTitle = location === 'pad' || s?.step === 'complete' ? 'Courier log' : 'The Final Shipment';
+    const hudText = s?.step === 'complete' ? 'Delivery logged' : objective;
+    if (hudLabel.textContent !== hudTitle) hudLabel.textContent = hudTitle;
+    if (hudObjective.textContent !== hudText) hudObjective.textContent = hudText;
+    if (hudAnnouncement.textContent !== hudText) hudAnnouncement.textContent = hudText;
+    launchButton.dataset.tracking = objective ? 'active' : 'idle';
+    if (s?.step === 'complete') launchButton.dataset.tracking = 'complete';
     launchButton.dataset.checkpoint = s?.step ?? 'new';
     if (!dialog.open) return;
     const within = body.contains(document.activeElement);
@@ -132,7 +152,7 @@ export function installLastCrate({ getFlight, getStation }) {
       body.append(el('h3', 'Delivery logged'), el('p', OUTCOMES[s.recipient].reply));
     } else if (location === 'city' || location === 'transition' || s.step === 'port') {
       body.append(el('h3', s.step === 'port' ? 'Report to the flight line' : 'Return to Burn Station'));
-      body.append(el('p', location === 'transition' ? 'Flight transition in progress. The log updates when you reach orbit.' : 'Board your ship from the airport, or open Games → Space RPG. Fly into orbit to continue.'));
+      body.append(el('p', location === 'transition' ? 'Flight transition in progress. The log updates when you reach orbit.' : 'Board your ship from the airport, or open Games → The Far Wake. Fly into orbit to continue.'));
     } else if (s.step === 'orbit') {
       const role = BACKGROUNDS[s.background];
       body.append(el('h3', 'Emergency approach clearance'), el('p', role.line));

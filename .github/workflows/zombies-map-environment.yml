@@ -6,6 +6,7 @@ on:
       - 'client/arena/zombies-room-dressing*.mjs'
       - 'client/arena/zombies-ruined-architecture*.mjs'
       - 'client/arena/zombies-map-ambience*.mjs'
+      - 'client/arena/zombies-map-incident*.mjs'
       - 'client/arena/zombies-bio-containment*.mjs'
       - 'client/arena/zombies-original-body-horror.mjs'
       - 'client/arena/zombie-model-pilot.mjs'
@@ -41,6 +42,7 @@ jobs:
           node --check client/arena/zombies-ruined-architecture.mjs
           node --check client/arena/zombies-ruined-architecture.test.mjs
           node --check client/arena/zombies-map-ambience.mjs
+          node --check client/arena/zombies-map-incident.mjs
           node --check client/arena/zombies-map-ambience.test.mjs
           node --check client/arena/zombies-bio-containment-plan.mjs
           node --check client/arena/zombies-bio-containment.mjs
@@ -57,12 +59,14 @@ jobs:
           node client/arena/zombies-room-dressing.test.mjs
           node client/arena/zombies-ruined-architecture.test.mjs
           node client/arena/zombies-map-ambience.test.mjs
+          node client/arena/zombies-map-incident.test.mjs
           node client/arena/zombies-bio-containment.test.mjs
           node client/arena/zombie-official-model-audit.test.mjs
       - name: Preserve original Zombies authoritative maps, progression, helicopter and combat
         run: |
           node test/zombie-map-progression-sim.js
           node test/zombie-cosmodrome-sim.js
+          node --test test/zombies-solid-footprint.test.mjs test/zombie-moon-relay.test.mjs
           node test/zombie-helicopter-arrival-sim.js
           node test/zombie-wave-director-sim.js
       - name: Preserve existing original Zombies animated model/horde regressions

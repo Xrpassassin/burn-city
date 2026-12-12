@@ -1,3 +1,4 @@
+import { plazaStreetLinks } from './city-street-links.mjs';
 import {BURN_DEX_MARKETS,xrplDexFromKey,planetDexUrl} from './burn-dex-links.mjs';
 import { stopAtShopWalls, guardShopCamera } from './walk-in-shop-core.mjs';
 import { enabledPlanet, universeRoutes as getUniverseRoutes } from './planet-entry-policy.mjs';
@@ -637,6 +638,14 @@ CORE.filter(c=>N[c]).forEach(c=>{const n=N[c];streets.push({type:'line',a:new TH
   const a=new THREE.Vector3(n.pos.x+ux*R1,0,n.pos.z+uz*R1),b=new THREE.Vector3(m.pos.x-ux*R2,0,m.pos.z-uz*R2);
   if(Math.min(Math.hypot(a.x,a.z),Math.hypot(b.x,b.z),segC(0,0,a,b))<90)return;
   if([...DR].every(([o,r])=>o===n||o===m||o.name==='XRP'||segC(o.pos.x,o.pos.z,a,b)>r+3))streets.push({type:'line',a,b,ave:2})})})}
+// A BURN City preview: reserve the road corridor before surrounding parcels
+// are laid out. Both ends join real junctions in the existing renderer and traffic graph.
+if(!planet&&Q.get('street-links')==='1'&&N.XRP){
+ const hub=streets.filter(s=>s.type==='ring'&&s.c===N.XRP.pos);
+ for(const link of plazaStreetLinks({inner:hub[0],outer:hub[1],streets,colliders,plaza:{x:0,z:52},park:PARKA})){
+  streets.push({...link,a:new THREE.Vector3(link.a.x,0,link.a.z),b:new THREE.Vector3(link.b.x,0,link.b.z)});
+ }
+}
 // road clearance (streets are 9.6 m incl. sidewalks); used deterministically by every placement below and by the load-time audit
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;
 
@@ -1512,7 +1521,7 @@ const avatar=(()=>{const g=buildPlayerWalker({suit:0x2c4468,accent:0x7ee0ff,skin
  const pl=new THREE.PointLight(0x7ee0ff,0,6,2);S.add(pl);g.userData.pl=pl;g.visible=false;S.add(g);return g})();
 // avatar glow stays in the scene at 0 intensity while hidden: toggling a light's visibility changes the light count and recompiles every lit shader (hitch on entering Explore)
 anim.push(()=>{const pl=avatar.userData.pl;pl.intensity=avatar.visible?2:0;if(avatar.visible)pl.position.set(avatar.position.x,avatar.position.y+1.5,avatar.position.z)});
-let NET=null;const peers=new Map();window.__city={pedMesh:pedM,audio:()=>({AC,on:!!aud.on,master:aud.master}),pick,colliders,groundAt,streets,drone:()=>DRONE&&DRONE.grp,avatar,S,C,P,R,N,orbit,streetMaterial:STREETM,MOBILE,bridges,comp,bloom,sanitize,RT_BYTE,APPLE_GPU,U,E,TIER,sfx:{whoosh:()=>{if(!AC||!aud.on)return;const t0=AC.currentTime,s=AC.createBufferSource();s.buffer=aud.nb;const f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=1.2;f.frequency.setValueAtTime(300,t0);f.frequency.exponentialRampToValueAtTime(2400,t0+.7);const g=AC.createGain();g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(.5,t0+.25);g.gain.exponentialRampToValueAtTime(.001,t0+1.1);s.connect(f).connect(g).connect(aud.master);s.start(t0);s.stop(t0+1.2)}},isTour:()=>!!tour,getMode:()=>mode,soundOn:()=>!!aud.on,showInfo,input:{keys,yp,get joy(){return joy},get tb(){return tb}},get bokeh(){return bokeh}};
+let NET=null;const peers=new Map();window.__city={pedMesh:pedM,audio:()=>({AC,on:!!aud.on,master:aud.master}),pick,colliders,groundAt,isCitySurfaceWet:wet,streets,drone:()=>DRONE&&DRONE.grp,avatar,S,C,P,R,N,orbit,streetMaterial:STREETM,MOBILE,bridges,comp,bloom,sanitize,RT_BYTE,APPLE_GPU,U,E,TIER,sfx:{whoosh:()=>{if(!AC||!aud.on)return;const t0=AC.currentTime,s=AC.createBufferSource();s.buffer=aud.nb;const f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=1.2;f.frequency.setValueAtTime(300,t0);f.frequency.exponentialRampToValueAtTime(2400,t0+.7);const g=AC.createGain();g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(.5,t0+.25);g.gain.exponentialRampToValueAtTime(.001,t0+1.1);s.connect(f).connect(g).connect(aud.master);s.start(t0);s.stop(t0+1.2)}},isTour:()=>!!tour,getMode:()=>mode,soundOn:()=>!!aud.on,showInfo,input:{keys,yp,get joy(){return joy},get tb(){return tb}},get bokeh(){return bokeh}};
 function tlOn(){return !!(window.__wildsTravelLocked&&window.__wildsTravelLocked())}
 // Local player pose for every on-foot path (city, Estates island, home interiors): the shared
 // walker, plus an NFT holder's own Gas Mask Guy, which otherwise stayed frozen off the city
@@ -1526,7 +1535,7 @@ function poseMe(dt,amp,run,air=false,state=null){const L=avatar.userData,t=perfo
  const motion={verticalSpeed:P.vel.y};
  poseWalker(avatar,P.walk,amp,t,run,sp,up,state,motion);
  if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,false,run,L.groundSpeed,up,false,state,motion);}
-function setMode(m){if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
+function setMode(m){if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;if(m!=='explore')window.__traffic?.loaners?.cancel();mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
  $('touch').classList.toggle('on',MOBILE&&(m==='explore'||m==='fly'));['tUp','tDown'].forEach(i=>$(i).style.display=m==='fly'?'':'none');['tJump','tRun','tUse'].forEach(i=>$(i).style.display=m==='explore'?'':'none');
  if(m!=='orbit'&&prev!==m){const d=C.getWorldDirection(new THREE.Vector3());yp.yaw=Math.atan2(-d.x,-d.z);yp.pitch=Math.asin(Math.max(-1,Math.min(1,d.y)))}
  if(m==='explore'){if(prev==='fly'){/* drop the walker right under the drone, same heading; over the lake -> nearest shore */const q=C.position,es=window.__estate;let x=q.x,z=q.z;if(es&&es.inCityIsland?.(x,z)){x=es.islandEntrance.x;z=es.islandEntrance.z;}else if(es&&es.inLake(x,z)){let dx=x-es.lakeC.x,dz=z-es.lakeC.z;if(Math.hypot(dx,dz)<1){dx=-es.dir.x;dz=-es.dir.z}const dl=Math.hypot(dx,dz);for(let k=0;k<400&&(es.inLake(x,z)||es.inCityIsland?.(x,z));k++){x+=dx/dl;z+=dz/dl}x+=dx/dl*2;z+=dz/dl*2}
@@ -1595,7 +1604,7 @@ window.__estateExit=()=>{
 };
 
 document.querySelectorAll('#btns [data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
-addEventListener('keydown',e=>{if(document.activeElement===$('chatIn'))return;keys[e.code]=1;if(mode==='explore'){if(e.code==='KeyE')interact();if(e.code==='KeyV'){P.fp=!P.fp}}if(e.code==='Enter'&&NET){$('chatIn').focus();e.preventDefault()}});
+addEventListener('keydown',e=>{if(document.activeElement===$('chatIn'))return;keys[e.code]=1;if(mode==='explore'){if(e.code==='KeyE'&&(!e.repeat||!window.__traffic?.loaners?.active))interact();if(e.code==='KeyV'&&!window.__traffic?.loaners?.active){P.fp=!P.fp}}if(e.code==='Enter'&&NET){$('chatIn').focus();e.preventDefault()}});
 addEventListener('keyup',e=>keys[e.code]=0);
 // Third-person camera zoom: keep scroll from moving the page while exploring, and clamp to a comfortable collision-safe range.
 R.domElement.addEventListener('wheel',e=>{if(mode!=='explore'||P.fp)return;e.preventDefault();exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+Math.sign(e.deltaY)*.85,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX)},{passive:false});
@@ -1714,9 +1723,14 @@ const walkShopPrevious=new THREE.Vector3();
 function updExplore(dt){const locked=window.__exploreLock?.();
  if(moonwalk.active&&canMoonwalk()==null)moonwalk.stop();
  if(WEB.a&&(locked||window.__estatesIslandLive?.active||window.__skate?.active||window.__boat?.active)){webDrop();WEB.mom.set(0,0,0)}
- if(locked){P.near=null;$('prompt').style.display='none';P.vel.set(0,0,0);me.set(P.pos,avatar.rotation.y,'idle',P.district);return}   // a modal owns the player (The Wilds: warning / encounter / dialogue)
+ if(locked){window.__traffic?.loaners?.cancel();P.near=null;$('prompt').style.display='none';P.vel.set(0,0,0);me.set(P.pos,avatar.rotation.y,'idle',P.district);return}   // a modal owns the player (The Wilds: warning / encounter / dialogue)
  const run=keys.ShiftLeft||keys.ShiftRight||tb.run,sp=speedFor(run);
  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-joy.y,s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+joy.x;
+ const loaner=window.__traffic?.loaners;
+ if(loaner?.drive(dt,f,s)){
+  P.near=null;const prompt=$('prompt');prompt.style.display='block';prompt.textContent=(MOBILE?'Tap USE · ':'E · ')+loaner.label;
+  $('tUse')?.classList.add('hot');me.set(P.pos,avatar.rotation.y,'idle',P.district);return;
+ }
  if(window.__estatesIslandLive?.active){
   const island=window.__estatesIslandLive;
   if(island.flightActive){
@@ -1768,7 +1782,7 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  else{const want=P.pos.clone().setY(P.pos.y+2.3).addScaledVector(dir,-exploreCamDistance);want.y=Math.max(want.y,P.pos.y+.6,.6);const estateCam=window.__estateCameraGuard&&window.__estateCameraGuard(want);C.position.lerp(guardShopCamera(P.pos,estateCam||want),1-Math.pow(.0005,dt));guardShopCamera(P.pos,C.position);C.lookAt(P.pos.clone().setY(P.pos.y+1.6).addScaledVector(dir,4))}
  let best=null,bd=1e9;E.nodes.forEach(n=>{const d=Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z);if(d<n.distR&&d<bd){bd=d;best=n}});const dn=best?best.name:'';
  if(dn!==P.district){P.district=dn;if(dn){const b=$('banner');b.innerHTML=`${dn} DISTRICT<small>${fmt(best.tvl)} XRP pool TVL · ${best.pools} pools${best.pro24h!=null?' · 24h '+pct(best.pro24h):''}</small>`;b.style.color='#'+best.col.getHexString();b.style.textShadow='0 0 14px #'+best.col.getHexString();b.style.opacity=1;clearTimeout(P.bt);P.bt=setTimeout(()=>b.style.opacity=0,2800)}}
- P.near=nearestInteract();$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
+ P.near=nearestInteract();if(loaner&&!P.near?.act){const driveLabel=loaner.label;if(driveLabel)P.near={label:driveLabel,act:()=>loaner.use()};}$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);
  me.set(P.pos,avatar.rotation.y,ml>.05?(run?'run':'walk'):'idle',dn)}
 // Called only from Wallet City's own navigation, not from market refreshes.
 if(window.__city)window.__city.jumpWalletDistrict=target=>{
@@ -1787,7 +1801,7 @@ function nearestInteract(){let best=null,bd=10;const p=P.pos;
  for(const f of window.__interactors||[]){const r=f(p);if(r&&r.d<bd){bd=r.d;best=r}}   // other modules (The Wilds) offer things to USE
  for(const f of window.__nearHooks||[]){const ex=f(p,bd);if(ex){best=ex;break}}   // optional modules (aegis.js) offer a closer thing to USE: {label,act}
  return best}
-function interact(){if(window.__burnTowerOpen){window.__towerInteract&&window.__towerInteract();return}const n=P.near||nearestInteract();if(!n)return;if(n.act){n.act();return}if(n.tower==='burn'&&window.__openBurnTowerInterior){window.__openBurnTowerInterior();return}showInfo(n.u)}   // BURN Tower entrance -> js/tower-interior.js overlay (only once that module has loaded)
+function interact(){if(window.__burnTowerOpen){window.__towerInteract&&window.__towerInteract();return}if(window.__traffic?.loaners?.active){window.__traffic.loaners.use();return}const n=P.near||nearestInteract();if(!n)return;if(n.act){n.act();return}if(n.tower==='burn'&&window.__openBurnTowerInterior){window.__openBurnTowerInterior();return}showInfo(n.u)}   // BURN Tower entrance -> js/tower-interior.js overlay (only once that module has loaded)
 let DRONE=null;function updFly(dt){if(!DRONE)DRONE=initDrone(window.__city,{keys,tb,MOBILE});const sp=(keys.ShiftLeft?140:60)*DRONE.speedMul()*dt,dir=dirOf(),rt=new THREE.Vector3(-dir.z,0,dir.x).normalize();const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y,s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x;
  C.position.addScaledVector(dir,f*sp).addScaledVector(rt,s*sp);C.position.y=Math.max(1.5,C.position.y+((keys.Space||tb.up?1:0)-(keys.KeyC||keys.ControlLeft||tb.down?1:0))*sp);C.lookAt(C.position.clone().add(dir));DRONE.update(dt,U.t.value,dir,f,s,colliders)}
 

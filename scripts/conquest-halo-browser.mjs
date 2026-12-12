@@ -1,5 +1,5 @@
 // node scripts/conquest-halo-browser.mjs http://127.0.0.1:8080 — Halo-style combat on the real page (iPhone SE portrait +
-// desktop): shield bar + recharge, melee button/key, grenade throw (flies, blasts, splashes), weapon pickup prompt + take
+// desktop): shield bar + recharge, automatic melee and desktop F, grenade throw (flies, blasts, splashes), weapon pickup prompt + take
 // + run dry back to your own gun, aim marking, and ?halo=0 turning all of it off. Writes screenshots when SHOTS=dir.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -14,6 +14,9 @@ try {
       const faults = []; page.on('pageerror', e => faults.push(e.message));
       await page.route('**/api/**', r => r.fulfill({ status: 404, json: {} }));
       await page.goto(base + '/conquest/?conquesttest=1&coop=0&practice=0&tier=low&commander=0', { waitUntil: 'domcontentloaded' });
+      await page.locator('#cqDeploy').waitFor({ timeout: 60000 });
+      await page.evaluate(() => { const b = document.getElementById('cqAutoFire'); b.checked = false; b.dispatchEvent(new Event('change')); });
+      if (!touch) await page.evaluate(() => { const b = document.getElementById('cqAutoMelee'); b.checked = false; b.dispatchEvent(new Event('change')); });
       await page.locator('#cqDeploy').click({ timeout: 60000 });
       await until(page, () => window.__conquest?.alive && window.__conquest.halo());
       // a quiet field: every AI benched far away, rocks gone, one foe placed by each check
@@ -25,14 +28,16 @@ try {
       await until(page, () => { const w = parseFloat(document.getElementById('cqSh').style.width); return w > 20 && w < 40; });
       if (shots) await page.screenshot({ path: `${shots}/halo-shield-${width}.png` });
       await until(page, () => { const { P } = window.__conquest; return P.sh >= P.shMax - .01; }, null, 30000);
-      // melee: a foe right in front (rifle butt), button on touch / F on desktop
+      // Melee: automatic when close and facing a foe on touch; desktop fallback using F.
       const place = (cls, x, z) => page.evaluate(([cls, x, z]) => { const { st } = window.__conquest; const v = st.units.find(u => u.ai && u.side === 'e' && !u.alive); Object.assign(v, { cls, alive: true, bench: true, x, z, hp: 100, sh: 0, shMax: 0, yaw: 0, ai: true, nades: 0 }); return v.id; }, [cls, x, z]);
       // keep the placed foe still: the core only moves AI in step(); pin it each frame
       await page.evaluate(() => { const { st } = window.__conquest; const pin = () => { for (const u of st.units) if (u.pin) { u.x = u.pin[0]; u.z = u.pin[1]; } requestAnimationFrame(pin); }; pin(); });
       const id = await place('trooper', 0, -1.4); await page.evaluate(id => { const v = window.__conquest.st.units.find(u => u.id === id); v.pin = [0, -1.4]; }, id);
       await page.evaluate(() => window.__conquest.aim(0, -.1));
-      if (touch) await page.locator('#cqMelee').tap(); else await page.keyboard.press('f');
+      assert.equal(await page.locator('#cqMelee').isVisible(), false, 'no dedicated melee button in default touch setup');
+      if (!touch) await page.keyboard.press('f');
       await until(page, id => { const v = window.__conquest.st.units.find(u => u.id === id); return !v.alive || v.hp < 100; }, id, 8000);
+      await page.evaluate(id => { const v = window.__conquest.st.units.find(u => u.id === id); v.alive = false; v.pin = null; }, id);
       // pickup: kill a heavy next to you -> its gun drops -> prompt -> take -> heavy weapon in hand
       const hid = await place('heavy', 1.2, 0);
       await page.evaluate(async hid => { const { st, P } = window.__conquest, K = await import('/conquest/conquest-core.mjs'); st.drops = []; const v = st.units.find(u => u.id === hid); v.pin = [1.2, 0]; K.hurt(st, v, 500, P); }, hid);
@@ -66,7 +71,7 @@ try {
       for (const p of [-.1, -.07, -.04, -.01, .02]) { for (const y of [0, -.03, .03, -.06, .06]) { await page.evaluate(([y, p]) => window.__conquest.aim(y, p), [y, p]); await page.waitForTimeout(700); marked = await page.evaluate(() => window.__conquest.st.aimedAt); if (marked === aid) break; } if (marked === aid) break; }
       assert.equal(marked, aid, 'the foe under the crosshair is marked for the AI');
       // HUD: new buttons are usable touch targets inside the viewport and clear of each other
-      if (touch) for (const sel of ['#cqMelee', '#cqNade']) { const b = await page.locator(sel).boundingBox(); assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, sel); }
+      if (touch) for (const sel of ['#cqNade']) { const b = await page.locator(sel).boundingBox(); assert.ok(b && b.width >= 44 && b.height >= 44 && b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, sel); }
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, touch, s0, blast, marked }));
     } finally { await page.close(); }

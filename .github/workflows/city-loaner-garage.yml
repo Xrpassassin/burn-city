@@ -1,0 +1,30 @@
+name: City loaner garage
+on:
+  pull_request:
+    paths:
+      - .github/workflows/city-loaner-garage.yml
+      - 'client/js/city-loaner*'
+      - client/js/traffic.mjs
+      - client/js/traffic-core.mjs
+      - client/js/app.js
+      - scripts/city-loaners-browser.mjs
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  garage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/city-loaner-core.test.mjs client/js/traffic-core.test.mjs
+      - run: npm install --no-save --ignore-scripts --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8054 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          for i in {1..15}; do curl -fsS http://127.0.0.1:8054/ -o /dev/null && break; sleep 1; done
+          node scripts/city-loaners-browser.mjs http://127.0.0.1:8054

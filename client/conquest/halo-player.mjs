@@ -1,5 +1,5 @@
 // Ground Conquest · Halo-style combat, the player's side (Dec 10, 2026). Rules live in combat-core.mjs; this module is the
-// page part: shield bar over health (recharges after 4 s out of fire, breaks with a flash), melee (F / ✊ button), frag
+// page part: shield bar over health (recharges after 4 s out of fire, breaks with a flash), melee (F / optional touch control), frag
 // grenades (G / ● button, two per life, arc along your aim, blinking light, blast FX, a warning arrow when one lands near
 // you), weapon pickups from fallen enemies (E / tap the prompt: 3 magazines, then back to your own gun), the enemy under
 // your crosshair is marked so the AI knows to dodge, and your shots make noise the AI can hear (suppressors are quiet).
@@ -17,7 +17,8 @@ export function mountHalo(o) {
   const shBar = document.createElement('div'); shBar.className = 'bar sh'; shBar.setAttribute('aria-label', 'Shield'); shBar.innerHTML = '<i id="cqSh"></i>'; vit.prepend(shBar);
   const mk = (id, label, text) => { const b = document.createElement('button'); b.type = 'button'; b.id = id; b.className = 'cqHalo'; b.setAttribute('aria-label', label); b.textContent = text; hud.append(b); return b; };
   const NADE_KEY = gearLab ? 'KeyT' : 'KeyG';
-  const meleeBtn = mk('cqMelee', 'Melee (F)', 'MELEE'), nadeBtn = mk('cqNade', `Throw grenade (${NADE_KEY.slice(3)})`, '● 2');
+  const meleeBtn = mk('cqMelee', 'Melee (F)', 'MELEE'); meleeBtn.hidden = true;
+  const nadeBtn = mk('cqNade', `Throw grenade (${NADE_KEY.slice(3)})`, '● 2');
   const pickBtn = mk('cqPick', 'Take weapon (E)', ''); pickBtn.hidden = true;
   const warn = document.createElement('div'); warn.id = 'cqNadeWarn'; warn.setAttribute('aria-hidden', 'true'); warn.hidden = true; warn.textContent = '⚠'; hud.append(warn);
   document.body.classList.add('halo'); document.body.classList.toggle('cqLab', !!gearLab);
@@ -28,14 +29,17 @@ export function mountHalo(o) {
   nadeIM.count = 0; nadeIM.frustumCulled = false; nadeIM.name = 'cq_nades'; S.add(nadeIM);
   const M = new THREE.Matrix4(), Qt = new THREE.Quaternion(), E = new THREE.Euler(), V = new THREE.Vector3(), One = new THREE.Vector3(1, 1, 1), W = new THREE.Vector3();
 
-  const hitEl = $('cqHit'); let frameSh = P.sh || 0, shHitT = 0;
+  let frameSh = P.sh || 0, shHitT = 0;
   let wasSh = P.sh || 0, brokeT = 0, lastNadeT = -9, pickT = 0, near = null;
   const alive = () => o.alive() && P.alive && !st.over;
-  function doMelee() {
+  function doMelee(auto = false) {
     if (!alive() || (P.meleeT ?? -9) > st.t) return null;
     P.yaw = o.yaw();
-    const guest = net.guest, aim = H.meleeTarget(st, P), before = !!aim?.alive, v = H.melee(st, P, !guest);
-    if (v) { if (guest) net.queueHit(v.id, H.MELEE_DMG); const kill = before && !v.alive; hitMark(kill ? 3 : 1); if (kill) feed(`✖ ${v.name} · melee`); }
+    const visible = auto ? v => H.clearClosePath(st, P, v) : null;
+    if (auto && !H.meleeTarget(st, P, visible)) return null;
+    o.onAttack?.();
+    const guest = net.guest, v = H.melee(st, P, !guest, visible);
+    if (v) { if (guest) net.queueHit(v.id, H.MELEE_DMG); const kill = !v.alive; hitMark(kill ? 3 : 1); if (kill) feed(`✖ ${v.name} · melee`); }
     o.kick(.03);
     return v;
   }
@@ -44,6 +48,7 @@ export function mountHalo(o) {
     lastNadeT = st.t;
     const yaw = o.yaw(), pitch = Math.max(-.2, Math.min(.9, o.pitch() + .32));
     const n = H.throwNade(st, P, yaw, pitch, 15, 1.5);
+    if (n) o.onAttack?.();
     if (n && net.guest) { n.local = true; net.nadeRemote(yaw, pitch); }
     H.noise(st, P, 18);
     return n;
@@ -63,7 +68,7 @@ export function mountHalo(o) {
   function backToOwn() { P.mag = K.weaponOf(P).mag; P.reload = 0; P.cd = .5; feed(`Out of ammo · back to your ${ownName()}`); o.onSwap(); }
 
   const press = (b, fn) => b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); fn(); });
-  press(meleeBtn, doMelee); press(nadeBtn, doNade); press(pickBtn, doPick);
+  press(meleeBtn, () => doMelee()); press(nadeBtn, doNade); press(pickBtn, doPick);
   addEventListener('keydown', e => {
     if (e.repeat || e.target.closest?.('input,textarea') || hud.hidden) return;
     if (e.code === 'KeyF') doMelee(); else if (e.code === NADE_KEY) doNade(); else if (e.code === 'KeyE') doPick();
@@ -77,8 +82,8 @@ export function mountHalo(o) {
     if (st.drops?.length) st.drops = st.drops.filter(d => d.until > st.t);
   }
   function draw(dt) {
-    // shield hits flash the screen edge blue (health hits keep the page's red flash)
-    const sh = P.sh || 0; if (sh < frameSh - .5 && alive()) { hitEl.classList.add('sh'); clearTimeout(shHitT); shHitT = setTimeout(() => hitEl.classList.remove('sh'), 140); } frameSh = sh;
+    // Compact shield hit indicator remains visible when the body is hidden in first person.
+    const sh = P.sh || 0; if (sh < frameSh - .5 && alive()) { vit.classList.add('shHit'); clearTimeout(shHitT); shHitT = setTimeout(() => vit.classList.remove('shHit'), 220); } frameSh = sh;
     // blasts: take the grenade booms before the page's line-burst fallback sees them
     for (const b of st.booms || []) if (b.nade && !b.drawn) { b.drawn = true; FXW.explode(V.set(b.x, gy(b.x, b.z) + .4, b.z), H.NADE_R); if (Math.hypot(b.x - P.x, b.z - P.z) < H.NADE_R * 1.6 && alive()) o.kick(.035); }
     const L = st.nades || []; let n = 0, warnAt = null;
@@ -106,7 +111,7 @@ export function mountHalo(o) {
     wasSh = sh;
     nadeBtn.textContent = '● ' + (P.nades | 0); nadeBtn.disabled = !(P.nades > 0);
     meleeBtn.classList.toggle('cd', (P.meleeT ?? -9) > st.t);
-    meleeBtn.hidden = !touch || !$('cqBreath').hidden;   // the hold-breath button takes this spot while scoped
+    meleeBtn.hidden = !touch || !o.manualTouchMelee?.() || !$('cqBreath').hidden;   // the hold-breath button takes this spot while scoped
     nadeBtn.hidden = !touch;
     if (near) { const t = `${touch ? 'Tap' : 'E'} · take ${foeName(near)}`; if (pickBtn.textContent !== t) pickBtn.textContent = t; }
     pickBtn.hidden = !near;
@@ -114,6 +119,6 @@ export function mountHalo(o) {
   // the enemy under the crosshair (the AI dodges when you aim at it) and the noise your shots make
   const aimAt = v => { st.aimedAt = v ? v.id : null; };
   const shotNoise = gp => H.noise(st, P, H.HEAR_R * (gp?.loud ?? 1));
-  return { step, draw, renderHud, reload, magOut, aimAt, shotNoise, melee: doMelee, nade: doNade, pick: doPick,
+  return { step, draw, renderHud, reload, magOut, aimAt, shotNoise, autoMelee: () => doMelee(true), melee: () => doMelee(), nade: doNade, pick: doPick,
     state: () => ({ sh: P.sh, shMax: P.shMax, nades: P.nades, pick: P.pick, near: near && { cls: near.cls, id: near.id }, drops: (st.drops || []).length, live: (st.nades || []).length, aimedAt: st.aimedAt ?? null, meleeT: P.meleeT ?? null }) };
 }

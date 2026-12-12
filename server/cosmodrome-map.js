@@ -145,6 +145,7 @@ const COSMODROME = {
     { id: 2, name: 'Pad Coil', zone: 3, c: 8, r: 26 },
     { id: 3, name: 'Pad Flare', zone: 5, c: 8, r: 8 }
   ],
+  moonRelay: { console: [9,40,2], pad: [40,9,7] },
   quest: null,
   // Spawn balcony around the spin well (same zone, open from the start). Ramp climbs north from the south ring.
   upper: {

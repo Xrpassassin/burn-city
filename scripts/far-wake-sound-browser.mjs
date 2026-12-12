@@ -27,7 +27,7 @@ try {
   const page = await ctx.newPage();
   await page.goto(origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&spacemmo=0&gof=0&fleet=0',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:150000});
-  for(const sel of ['#bcMoveGamesOpen','#bcMgGamesTab','[data-game=space-rpg]']) await page.locator(sel).click();
+  for(const sel of ['#bcMoveGamesOpen','[data-game=space-rpg]']) await page.locator(sel).click();
   const deadline = {timeout:130000,polling:300};
   await page.waitForFunction(()=>window.__citySpace.roam?.toSpace(),null,deadline);
   await page.waitForFunction(()=>window.__citySpace.war?.stats().flying&&window.__soundProbe.some(o=>o.hz===52&&o.wave==='sine'),null,deadline);

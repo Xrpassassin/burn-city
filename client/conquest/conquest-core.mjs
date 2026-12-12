@@ -307,10 +307,16 @@ function capture(st, dt) {
 }
 function think(st, u, dt) {
   const c = CLASSES[u.cls];
+  // Only the offline gadget lab supplies this extra visibility check.
+  const current = st.canNotice && u.target != null && st.units.find(v => v.id === u.target);
+  if (current && !st.canNotice(u, current, Math.hypot(current.x - u.x, current.z - u.z))) {
+    u.target = null;
+    u.seekT = 0;
+  }
   // targets: nearest visible enemy in range, rechecked every 0.4 s
   if ((u.seekT -= dt) <= 0) {
     u.seekT = .4 + st.rand() * .2; let best = null, bd = c.range;
-    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && sees(st, u, v, d) && los(st.map, u, v)) { bd = d; best = v; } }
+    for (const v of st.units) { if (v.side === u.side || !v.alive) continue; const d = Math.hypot(v.x - u.x, v.z - u.z); if (d < bd && (!st.canNotice || st.canNotice(u, v, d)) && sees(st, u, v, d) && los(st.map, u, v)) { bd = d; best = v; } }
     u.target = best ? best.id : null;
   }
   const tgt = u.target != null ? st.units.find(v => v.id === u.target && v.alive) : null;

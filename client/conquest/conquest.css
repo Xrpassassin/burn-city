@@ -66,6 +66,9 @@ body.touch #cqVit{width:clamp(104px,34vw,148px)}
 #cqZoom{position:absolute;right:var(--hud-right);bottom:calc(var(--hud-bottom) + 58px);padding:0 7px;font-size:11px;min-width:50px}
 body.touch #cqZoom{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px)}
 #cqHud #cqZoom[aria-pressed=true]{border-color:#8edfff;background:#154252;color:#e0faff}
+.cqCameraPref{display:grid;gap:4px;font-size:12px;margin-top:6px}
+.cqCameraPref select{min-height:44px;width:100%;box-sizing:border-box;padding:0 8px;background:#24150e;color:#fff2e5;border:1px solid #9c6130;border-radius:6px;font:inherit}
+.cqCameraPref small{color:#ffdbad}
 .cqAimPref{min-height:38px;box-sizing:border-box;display:grid;grid-template-columns:auto 1fr;align-content:center;align-items:center;gap:0 7px;margin-top:8px;font-size:12px}
 .cqAimPref input{width:16px;height:16px;margin:0;accent-color:#ff9a4a}
 .cqAimPref small{grid-column:2;font-weight:500;color:#ffdbad}
@@ -187,7 +190,7 @@ body.touch #cqThrow{left:var(--hud-left);right:auto}
 #cqVit.shLow .bar.sh{animation:cqShLow .5s steps(2) infinite}
 #cqVit.shBroke{border-color:#ff5a4a;box-shadow:0 0 14px #4ab8ffaa}
 @keyframes cqShLow{50%{background:#ff5a4a55}}
-#cqHit.sh{box-shadow:inset 0 0 54px 10px #4ab8ff88;transition:none}
+#cqVit.shHit .bar.sh{box-shadow:0 0 0 1px #9af0ff,0 0 7px #56c6ff8c}
 #cqHitMark.sh::before,#cqHitMark.sh::after{background:#8edfff}
 #cqHud .cqHalo{position:absolute;width:46px;height:46px;font-size:18px!important}
 #cqHud .cqHalo[hidden]{display:none}
@@ -206,6 +209,8 @@ body:not(.touch) #cqHud #cqPick{bottom:calc(var(--hud-bottom) + 84px)}
 /* cutscenes (cinematics.mjs + shared cutscene.mjs): the HUD, deploy screen and end card wait under the letterbox */
 body.bc-cut #cqHud,body.bc-cut #cqSpawn,body.bc-cut #cqEnd{visibility:hidden}
 
+#cqBrief{color:#b8deee;opacity:1}
+#cqSpawns button{min-width:0;white-space:normal;line-height:1.15}
 /* Optional Stonefire practice: reuse the move stick, show only one vehicle action. */
 body.cq-rover-lab :is(#cqTop,#cqFire,#cqReload,#cqAb,#cqZoom,#cqBreath,#cqCross,#cqTicks,#cqVit,#cqMelee,#cqNade,#cqPick){display:none!important}
 #cqRover,#cqRoverHint{position:absolute}

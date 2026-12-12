@@ -28,7 +28,7 @@ try {
       // Real menu, normal foot interaction, no payment or match started.
       const press = selector => mobile ? page.locator(selector).tap() : page.locator(selector).click();
       await press('#bcMoveGamesOpen');
-      await press('#bcMgGamesTab');
+
       assert(await page.locator('[data-game="chicken-run"]').isVisible());
       await press('[data-game="pirate-roost"]');
       const arrived = () => page.waitForFunction(() => {
@@ -44,7 +44,7 @@ try {
         const { yaw } = window.__city.input.yp;
         return -Math.sin(yaw) * (face.x - x) - Math.cos(yaw) * (face.z - z) > Math.hypot(face.x - x, face.z - z) * .99;
       }), "player faces the Roost on arrival");
-      assert(!(await page.locator('#bcMoveGamesPanel').evaluate(el => el.classList.contains('on'))));
+      assert(!(await page.locator('#bcGameMenu').isVisible()));
       if (mobile) await press('#prompt');
       else await page.keyboard.press('e');
       await page.locator('.chicken-arena-card[open]').waitFor({ state: 'visible' });

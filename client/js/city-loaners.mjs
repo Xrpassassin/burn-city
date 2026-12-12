@@ -193,7 +193,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
   get label(){
    if(pending)return pending.granted?'Taking the driver’s seat…':'Waiting for the driver’s seat…';
    const q=active||getNear();
-   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(arm?.id===q.publicId&&arm.until>performance.now()?'Confirm take · enters INFAMOUS':'Take '+q.spec.name):'Drive '+q.spec.name);
+   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(arm?.id===q.publicId&&arm.until>performance.now()?(window.__cityWanted?.active?'Confirm take':'Confirm take · enters INFAMOUS'):'Take '+q.spec.name):'Drive '+q.spec.name);
   },
   use(){
    if(pending)return true;

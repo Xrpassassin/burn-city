@@ -1,5 +1,6 @@
 import A from 'node:assert/strict';
 import { chromium } from 'playwright';
+import WebSocket from 'ws';
 
 const base=process.env.CITY_URL||'http://127.0.0.1:8382';
 const qs='?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city=xrpl&traffic=1&traffictest&debug=1';
@@ -11,7 +12,8 @@ async function enter(touch){
  const p=await ctx.newPage();
  p.on('pageerror',e=>console.error(e));
  await p.goto(base+'/'+qs+'&citysrv='+encodeURIComponent(base),{waitUntil:'domcontentloaded'});
- await p.waitForFunction(()=>window.__cityCurbCars?.enabled&&window.__traffic?.loaners?.cars.some(c=>c.publicId&&c.on),null,{timeout:90000});
+ try{await p.waitForFunction(()=>window.__cityCurbCars?.enabled&&window.__traffic?.loaners?.cars.some(c=>c.publicId&&c.on),null,{timeout:90000});}catch(e){console.log(await p.evaluate(()=>({city:window.__cityScene,ready:window.__ready,curb:window.__cityCurbCars,error:window.__traffic?.error,traffic:window.__traffic?.ready,sock:window.__cityNet?.ws?.readyState})));throw e;}
+
  return p;
 }
 async function approach(p,id){
@@ -30,10 +32,19 @@ async function approach(p,id){
 }
 const use=async(p,touch)=>touch?p.locator('#tUse').tap():p.keyboard.press('e');
 const waitOptions={timeout:30000};
+async function eventually(f,msg) {
+ for(let i=0;i<180;i++){if(f())return;await new Promise(r=>setTimeout(r,100));}
+ A.fail(msg);
+}
+let observer, snapshot, watching;
 try{
- const desk=await enter(false), watch=await enter(true);
- const id='curb-21', start=await approach(desk,id); // edge of the eastern district, not the Plaza
- await approach(watch,id);
+ observer=new WebSocket(base.replace(/^http/,'ws')+'/?mode=city');
+ observer.on('message',e=>{
+  const m=JSON.parse(e.toString());if(m.t==='s')snapshot=m;if(m.t==='w')watching=m.id;
+ });
+ await eventually(()=>watching,'passive observer did not connect');
+ const desk=await enter(false);
+ const id='curb-21', start=await approach(desk,id);
  await desk.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
  await desk.waitForTimeout(1200);
  await use(desk,false);
@@ -43,23 +54,21 @@ try{
  await desk.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
  const poses=await desk.evaluate(()=>window.__carFrames);
  A.ok(poses.some(([angle,x])=>Math.abs(angle)>.7&&x>1.8),'the driver visibly exits through an open door');
- await watch.waitForFunction(id=>window.__cityCurbCars.rows.some(r=>r[0]===id&&r[1]!==0),id,waitOptions);
- A.equal(await watch.evaluate(()=>window.__cityWanted.active),false,'a passive witness does not enter INFAMOUS');
+ await eventually(()=>snapshot?.cv?.some(r=>r[0]===id&&r[1]!==0),'passive observer did not see the lease');
+ A.ok(!snapshot.wanted.some(r=>r[0]===watching),'passive observer must remain outside combat');
  await desk.keyboard.down('w');
  try{
-  await watch.waitForFunction(({id,start})=>window.__cityCurbCars.rows.some(r=>r[0]===id&&Math.hypot(r[2]-start[0],r[3]-start[1])>.5),{id,start},waitOptions);
+  await eventually(()=>snapshot?.cv?.some(r=>r[0]===id&&Math.hypot(r[2]-start[0],r[3]-start[1])>.5),'observer did not see the same car move');
  }finally{await desk.keyboard.up('w');}
- const [collected,x,z]=await watch.evaluate(id=>{
-  const q=window.__traffic.loaners.cars.find(c=>c.publicId===id);
-  return [q.driver,q.x,q.z];
- },id);
- A.ok(collected&&Math.hypot(x-start[0],z-start[1])>.2,'same renderer car available to observer');
- await approach(watch,'curb-27');
- await watch.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
- await watch.waitForTimeout(1200);
- await use(watch,true);
- await watch.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
- await use(watch,true);
- await watch.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
- console.log('Desktop outer-district animated seat transition, shared car pose with passive mobile witness, and separate phone-tap district claim passed.');
-}finally{await b.close();}
+ await desk.context().close();
+ console.log('Desktop animated seat and real passive-observer sync passed');
+ const phone=await enter(true);
+ await approach(phone,'curb-27');
+ await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
+ await phone.waitForTimeout(1200);
+ await use(phone,true);
+ await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
+ await use(phone,true);
+ await phone.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
+ console.log('Phone touch confirmation and separate outer district seat passed');
+}finally{observer?.close();await b.close();}

@@ -76,7 +76,21 @@ try {
   assert.ok(a.received.find(m=>m.t==='w')?.wantedPreview);
   console.log('Desktop entered same checkpoint');
   await challenge(a);
-  console.log('Phone challenged the marshal');
+  const verifyPhoneDock=async(width,height,maxWidth)=>{
+    await a.page.setViewportSize({width,height});
+    const hud=a.page.locator('.bc-wanted-panel');
+    const bounds=await hud.boundingBox();
+    assert.ok(bounds.width<=maxWidth && bounds.height<=108,JSON.stringify(bounds));
+    assert.ok(bounds.y+bounds.height<height/2,'HUD stays out of the central view');
+    for(const name of ['Gear','Challenge nearby rival','Stand down']){
+      const hit=await a.page.getByRole('button',{name,exact:true}).boundingBox();
+      assert.ok(hit&&hit.width>=44&&hit.height>=44,name+' remains finger-sized');
+    }
+  };
+  await verifyPhoneDock(320,568,216);
+  await verifyPhoneDock(568,320,216);
+  await a.page.setViewportSize({width:390,height:660});
+  console.log('Phone challenged the marshal; compact HUD clears center in portrait and landscape');
   const activeId=a.received.find(m=>m.t==='w').id;
   await lateJoin(activeId,1);
   await a.page.locator('.bc-wanted-heat[data-heat="1"]').waitFor();
@@ -107,7 +121,7 @@ try {
   await touchGear.tap();
   await dialog.getByRole('button',{name:'Empty hands'}).tap();
   const nearby=a.page.getByRole('button',{name:'Challenge nearby rival'});
-  const waitStrike=disabled=>a.page.waitForFunction(d=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===d,disabled);
+  const waitStrike=disabled=>a.page.waitForFunction(d=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.getAttribute('aria-label')==='Challenge nearby rival')?.disabled===d,disabled);
   await waitStrike(true);
   let pt=await start();
   await slide(pt,-56);
@@ -139,7 +153,7 @@ try {
   await b.page.keyboard.press('Escape');
   const rival=a.page.getByRole('button',{name:'Challenge nearby rival'});
   await rival.waitFor({state:'visible'});
-  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===false);
+  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.getAttribute('aria-label')==='Challenge nearby rival')?.disabled===false);
   await a.page.waitForTimeout(1500);
   await rival.tap();
   await b.page.waitForFunction(()=>document.querySelector('.bc-wanted-status').textContent==='A rival hit you');

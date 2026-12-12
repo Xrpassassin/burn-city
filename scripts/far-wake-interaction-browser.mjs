@@ -24,7 +24,7 @@ try {
         stage:window.__citySpace.state().stage, fits:rect.left >= 0 && rect.right <= innerWidth && rect.top > 0 && rect.bottom < innerHeight });
     }).observe(caption, { attributes:true, attributeFilter:['data-cue'] });
   });
-  await press('#bcMoveGamesOpen'); await press('#bcMgGamesTab'); await press('[data-game=space-rpg]');
+  await press('#bcMoveGamesOpen'); await press('[data-game=space-rpg]');
   const arrival = page.locator('#bcSpFade .fwArrival');
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {

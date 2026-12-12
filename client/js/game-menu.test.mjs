@@ -27,6 +27,10 @@ for (const p of ['../arena/index.html', '../arena/homefront.html', '../dungeon/i
 assert.match(fs.readFileSync(new URL('../../standalone/dawnmere/build.mjs', import.meta.url), 'utf8'), /game-menu\.mjs"><\/script>', ''\)/, 'standalone strips the gear');
 // the CI selectors other smokes rely on are untouched by this module
 for (const sel of ['bcMoveGamesOpen', 'aegisNews', 'hzSettings']) assert.ok(!new RegExp(`id\\s*=\\s*['"]${sel}`).test(src), `${sel} must not be re-created here`);
+assert.equal(M.TABS.filter(t => t[0] === 'destinations').length, 1);
+assert.ok(!M.SPEC.some(s => s.id === 'bcMoveGamesOpen' || s.id === 'estatesPreviewLink'), 'no secondary destinations entries in other tabs');
+assert.match(src,/--gm-accent:var\(--bc-ember/,'menu reuses each city palette');
+assert.match(src,/mountDestinations\(directory\)/,'settings mounts a single existing directory');
 // the gear never sits on the Space War hull/credits corner (pointer-events:none) or on a full-screen dialog (datapad map)
 assert.ok(src.includes('#bcSw .vit') && /modalOpen\(\)\) \{ gear\.classList\.add\('gm-tucked'\)/.test(src), 'gear avoids Space War vitals and tucks behind modals');
 console.log(`game-menu: ${M.SPEC.length} settings across ${M.TABS.length} tabs, classic switch, ${5} game pages wired`);

@@ -11,9 +11,17 @@ try {
       const page=await ctx.newPage();
       await page.goto(base+'/?noguide=1&hubtest=1&tier=low',{waitUntil:'domcontentloaded'});
       const opener=page.locator('#bcMoveGamesOpen');
-      const panel=page.locator('#bcMoveGamesPanel.on');
+      const panel=page.locator('#bcGameMenu.on #gmPane-destinations');
       await opener.click({timeout:45000});
-      const games=panel.getByRole('tab',{name:/Games/});
+      const games=page.getByRole('tab',{name:'Destinations'});
+      assert.equal(await page.locator('#bcMoveGamesPanel').count(),1);
+      assert.equal(await page.locator('#bcMoveGamesOpen').getAttribute('aria-expanded'),'true');
+      assert.equal(await page.locator('#estatesPreviewLink').isVisible(),false);
+      assert.equal(await page.locator('#tour').isVisible(),false);
+      assert.equal(await page.locator('#playBtn').isVisible(),false);
+      assert.equal(await page.locator('#hzArena').count(),0);
+      assert.equal(await panel.locator('[data-move="estates"]').isVisible(),true);
+      assert.equal(await panel.locator('[data-game="homefront"],[data-game="blacktide"],[data-game="eternal-grind"]').count(),0);
       assert.equal(await games.getAttribute('aria-selected'),'true');
       const entries=panel.locator('#bcMgGames [data-game]');
       assert.equal(await entries.count(),10);
@@ -29,13 +37,17 @@ try {
         await games.scrollIntoViewIfNeeded();
         await page.screenshot({path:process.env.GAMES_COVER_SHOTS+'/'+width+'.png'});
       }
-      await panel.getByRole('tab',{name:/Movement/}).click();
       assert.equal(await panel.locator('#bcMgMovement').isVisible(),true);
+      await page.keyboard.press('Escape');
+      await panel.waitFor({state:'hidden'});
+      assert.equal(await opener.getAttribute('aria-expanded'),'false');
+      await page.locator('#bcMenuGear').click();
       await games.click();
+      assert.equal(await panel.locator('[data-move="tour"]').isVisible(),true);
       const arena=panel.locator('[data-game="arena"]');
       await ctx.route('**/arena/', r=>r.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Arena route test</title>'}));
       await Promise.all([page.waitForURL('**/arena/'),arena.click()]);
-      console.log(width+'x'+height+': Games tab first, all ten covers loaded, Movement and arena route verified');
+      console.log(width+'x'+height+': shared settings directory, all ten covers, compact HUD and arena route verified');
     } finally { await ctx.close(); }
   }
 } finally { await browser.close(); }

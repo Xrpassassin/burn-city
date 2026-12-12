@@ -2,6 +2,7 @@ import { visitSharedWorld } from './planet-entry-policy.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
 import { labelChainMenu } from './chain-city.mjs';
+const Q=new URLSearchParams(location.search);
 const coverRoot = new URL('../', import.meta.url);
 const covers = {
  'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg',
@@ -28,7 +29,7 @@ style.textContent = `
 #bcMoveGamesPanel .bc-mg-close{width:44px;min-width:44px;height:44px;padding:0;border-radius:50%;font-size:19px}
 #bcMoveGamesPanel .bc-mg-lock{display:none;margin:12px 0 0;padding:10px 12px;border:1px solid #7dffb055;border-radius:11px;background:#7dffb00f;color:#d9f7e4;font:12px/1.45 var(--f-ui,system-ui)}
 body.wl-travel #bcMoveGamesPanel .bc-mg-lock{display:block}
-body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPanel [data-move=fly],body.wl-travel #bcMoveGamesPanel [data-move=tour],body.wl-travel #bcMoveGamesPanel [data-move=boat],body.wl-travel #bcMoveGamesPanel [data-game]:not([data-game=arena]){display:none!important}
+body.wl-travel #bcMoveGamesPanel [data-move=estates],body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPanel [data-move=fly],body.wl-travel #bcMoveGamesPanel [data-move=tour],body.wl-travel #bcMoveGamesPanel [data-move=boat],body.wl-travel #bcMoveGamesPanel [data-game]:not([data-game=arena]){display:none!important}
 #bcMoveGamesPanel.no-wilds [data-game=wilds]{display:none}
 #bcMoveGamesPanel .bc-mg-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}
 #bcMoveGamesPanel .bc-mg-tab{min-height:44px;border:1px solid #ffffff24;border-radius:10px;background:#ffffff08;color:#c8c0bc;font:800 12px/1.2 var(--f-mono,monospace)}
@@ -63,6 +64,26 @@ body.wl-travel #bcMoveGamesPanel [data-move=orbit],body.wl-travel #bcMoveGamesPa
 /* phones (narrow portrait or short landscape): no room for the full label and both Play buttons beside ✕ Exit / ☰ View, so the opener reads 🎮 Games ▾ and the arena moves into the hub (Multiplayer arena entry) */
 @media(max-width:520px),(max-height:500px){#bcMoveGamesOpen .bc-mg-long{display:none}#bcMoveGamesOpen .bc-mg-short{display:inline}#btns #playBtn{display:none!important}}
 @media(min-width:521px){#bcMoveGamesPanel{padding-right:calc(env(safe-area-inset-right,0px) + 12px)}}
+/* One directory in Settings. Native controls remain in the DOM for canonical handlers. */
+body.bc-destinations-ready #playBtn,body.bc-destinations-ready #tour,
+body.bc-destinations-ready #btns #estatesPreviewLink{display:none!important}
+body.bc-destinations-ready #bcMoveGamesOpen{width:44px;min-width:44px;padding:0 10px;border-color:var(--bc-ember,#ff8b39)}
+body.bc-destinations-ready #bcMoveGamesOpen .bc-mg-mark{margin:0!important;font-size:20px;color:var(--bc-ember,#ff8b39)}
+body.bc-destinations-ready #bcMoveGamesOpen .bc-mg-long,
+body.bc-destinations-ready #bcMoveGamesOpen .bc-mg-short{display:none!important}
+#bcGameMenu #bcMoveGamesPanel.bc-destinations{display:block;position:static;inset:auto;background:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;z-index:auto;padding:0!important}
+#bcMoveGamesPanel.bc-destinations .bc-mg-card{width:100%!important;max-height:none!important;overflow:visible;padding:3px 0 10px!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:none!important;animation:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;display:block}
+#bcMoveGamesPanel.bc-destinations .bc-mg-head,#bcMoveGamesPanel.bc-destinations .bc-mg-tabs{display:none}
+#bcMoveGamesPanel.bc-destinations .bc-mg-games [data-game]{background:linear-gradient(151deg,#222124,#121118 75%) padding-box,linear-gradient(153deg,var(--gm-light),var(--gm-accent) 32%,#332d37 75%,var(--gm-edge)) border-box!important}
+#bcMoveGamesPanel.bc-destinations .bc-mg-games [data-game]::after{background-color:var(--gm-accent);background-image:none;mask:var(--rim) center bottom/100% 100% no-repeat}
+#bcMoveGamesPanel.bc-destinations .bc-mg-entry:focus-visible,#bcMoveGamesPanel.bc-destinations .bc-mg-entry.sel,#bcMoveGamesPanel.bc-destinations .bc-mg-foot a.sel{outline-color:var(--gm-light)}
+#bcMoveGamesPanel.bc-destinations .bc-mg-mark svg,#bcMoveGamesOpen .bc-mg-mark svg{width:20px;height:20px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
+#bcMoveGamesPanel.bc-destinations .bc-mg-entry{min-width:0}
+#bcMoveGamesPanel.bc-destinations .bc-mg-entry.sel,#bcMoveGamesPanel.bc-destinations .bc-mg-entry:focus-visible{box-shadow:inset 0 0 0 2px var(--gm-light);outline-offset:-2px}
+#bcMoveGamesPanel.bc-destinations .gm-row::before{display:none}
+#bcMoveGamesPanel.bc-destinations .bc-mg-foot a{display:inline-flex;align-items:center;min-height:44px;padding:0 8px}
+#bcMoveGamesPanel.bc-destinations .bc-mg-foot a.sel{box-shadow:inset 0 0 0 2px var(--gm-light)}
+@media(max-width:380px){#bcMoveGamesPanel.bc-destinations .bc-mg-games [data-game]{grid-template-columns:58px minmax(0,1fr)}}
 `;
 document.head.appendChild(style);
 
@@ -118,6 +139,7 @@ const movementTab=panel.querySelector('#bcMgMovementTab');
 const gamesTab=panel.querySelector('#bcMgGamesTab');
 const movementPanel=panel.querySelector('#bcMgMovement');
 const gamesPanel=panel.querySelector('#bcMgGames');
+let settingsDirectory=false;
 function loadCovers(){
  for(const entry of gamesPanel.querySelectorAll('[data-game]')){
   const path=covers[entry.dataset.game], icon=entry.querySelector('.bc-mg-icon');
@@ -148,7 +170,6 @@ gamesTab.addEventListener('click',()=>selectTab('games'));
 [movementTab,gamesTab].forEach((tab,index)=>tab.addEventListener('keydown',e=>{
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();selectTab(index===0?'games':'movement',true)}
 }));
-const Q=new URLSearchParams(location.search);
 if(Q.has('nowilds'))panel.classList.add('no-wilds');
 const touch=()=>window.__city?!!window.__city.MOBILE:matchMedia('(pointer:coarse)').matches;
 const locked=()=>!!(window.__wildsTravelLocked&&window.__wildsTravelLocked())||document.body.classList.contains('wl-travel');
@@ -186,6 +207,7 @@ async function travel(k){
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;
+ if(settingsDirectory)return window.__bcMenu?.open({tab:'destinations'});
  const fh=panel.querySelector('.bc-mg-flyhint');if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
  const bh=panel.querySelector('.bc-mg-boathint');if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
  panel.classList.add('on');selectTab('games');document.body.classList.add('bcMenuOpen');opener.setAttribute('aria-expanded','true');
@@ -212,12 +234,17 @@ panel.addEventListener('click',e=>{
  if(e.target===panel){close();return}
  const move=e.target.closest('[data-move]');
  const game=e.target.closest('[data-game]');
- if(!move&&!game)return;
+ if(!move&&!game){
+  if(settingsDirectory&&e.target.closest('.bc-mg-foot a')) window.__bcMenu?.close({instant:true});
+  return;
+ }
  const key=move?move.dataset.move:game.dataset.game;
  if(window.__estatesIslandLive?.active){close(false);if(key==='city')window.__estatesIslandLive.returnToCity?.();else say('Return to BURN City before using city travel or games.',true);return}
  close(false);   // every entry closes the panel first, even when it is refused
+ if(settingsDirectory)window.__bcMenu?.close({instant:true});
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
+ if(key==='estates'){document.getElementById('estatesPreviewLink')?.click();return}
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
  if(key==='city'){go('orbit');return}
@@ -232,6 +259,46 @@ panel.addEventListener('click',e=>{
  }
  if(spots[key])travel(key);
 });
+function mountSettingsDirectory(){
+ const menu=window.__bcMenu;
+ if(settingsDirectory||!menu?.mountDestinations?.(panel))return;
+ settingsDirectory=true;
+ panel.classList.add('bc-destinations');
+ panel.removeAttribute('role');panel.removeAttribute('aria-modal');panel.removeAttribute('aria-labelledby');
+ panel.querySelector('.bc-mg-tabs').hidden=true;
+ panel.querySelector('.bc-mg-head').hidden=true;
+ for(const section of [gamesPanel,movementPanel]){
+  section.hidden=false; section.removeAttribute('role');
+  section.setAttribute('aria-labelledby',section===gamesPanel?'bcMgGamesTitle':'bcMgMovementTitle');
+ }
+ movementPanel.before(gamesPanel);
+ movementPanel.insertAdjacentHTML('afterend', `<section class="bc-mg-section" aria-labelledby="bcMgServicesTitle"><h3 id="bcMgServicesTitle" class="bc-mg-section-title">City services</h3><div class="bc-mg-list"><button class="bc-mg-entry" data-move="estates" type="button"><span class="bc-mg-icon" aria-hidden="true">🏡</span><span><strong>Estates</strong><small>Browse properties and owned homes.</small></span></button></div></section>`);
+ for(const entry of panel.querySelectorAll('[data-game],[data-move],.bc-mg-foot a')){
+  entry.classList.add('gm-row');
+  entry.dataset.kind='destination';
+  entry.dataset.id=entry.dataset.game||entry.dataset.move||'city-credits';
+  const icon=entry.querySelector('.bc-mg-icon');if(icon)icon.setAttribute('aria-hidden','true');
+ }
+ opener.setAttribute('aria-label','Destinations');opener.title='Destinations';
+ opener.setAttribute('aria-controls','gmPane-destinations');
+ opener.setAttribute('aria-expanded','false');
+ opener.querySelector('.bc-mg-mark').innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 8-2 6-6 2 2-6z"/></svg>';
+ document.body.classList.add('bc-destinations-ready');
+ document.dispatchEvent(new Event('bc:destinations-mounted'));
+ panel.parentElement.addEventListener('bc:destinations-visible',()=>{
+  opener.setAttribute('aria-expanded','true');
+  const fh=panel.querySelector('.bc-mg-flyhint');
+  if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
+  const bh=panel.querySelector('.bc-mg-boathint');
+  if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
+  loadCovers();
+ });
+ document.addEventListener('bc:destinations-hidden',()=>opener.setAttribute('aria-expanded','false'));
+}
+if(Q.get('menu')!=='classic'){
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mountSettingsDirectory,{once:true});
+ else mountSettingsDirectory();
+}
 // capture phase: Esc closes the hub without also opening the city pause menu underneath
 addEventListener('keydown',e=>{if(e.key==='Escape'&&panel.classList.contains('on')){e.stopImmediatePropagation();e.preventDefault();close()}},true);
 addEventListener('pageshow',()=>close(false));
@@ -250,4 +317,4 @@ if(arrivalGame==='chicken-run'||arrivalGame==='pirate-roost'){
  };
  arrive();
 }
-if(Q.has('debug')||Q.has('hubtest'))window.__hub={open,close,travel,spots,locked};
+if(Q.has('debug')||Q.has('hubtest'))window.__hub={open,close:()=>settingsDirectory?window.__bcMenu?.close():close(),travel,spots,locked};

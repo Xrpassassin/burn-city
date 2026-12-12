@@ -39,7 +39,7 @@ try {
  for(const viewport of [{width:1280,height:800},{width:390,height:844},{width:667,height:375}]) {
   const mobile=viewport.width<700,page=await browser.newPage({viewport,isMobile:mobile,hasTouch:mobile});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?hubtest=1');await page.waitForFunction(()=>window.ready);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?menu=classic&hubtest=1');await page.waitForFunction(()=>window.ready);
   const cityDisplays=await page.evaluate(()=>['tour','bcMoveGamesOpen','vExit'].map(id=>getComputedStyle(document.getElementById(id)).display));
   await page.evaluate(()=>host.enterFromCity());await page.getByRole('button',{name:'Browse Estates'}).waitFor();
   assert.equal(await page.evaluate(()=>document.body.classList.contains('bc-estates-active')),true);

@@ -64,7 +64,7 @@ try {
   }));
   await close();
   await objective('Reach orbit');
-  await tap('#bcMoveGamesOpen');await tap('#bcMgGamesTab');await tap('[data-game=space-rpg]');
+  await tap('#bcMoveGamesOpen');await tap('[data-game=space-rpg]');
   // Skip only the climb and approach distance; use the actual flight entry,
   // public touch docking, station interior and mission UI for the rest.
   await page.waitForFunction(()=>window.__citySpace.roam?.toSpace(),null,{timeout:60000});

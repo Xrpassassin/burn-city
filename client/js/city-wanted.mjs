@@ -143,7 +143,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const nearPost=onFoot()&&near(p,POST,.3)&&!window.__npcChatOpen;
     const nearCar=onFoot()&&near(p,PARKED_CAR,.25)&&!window.__npcChatOpen;
     if(!nearCar)carArmed=false;
-    if(!parkedCar&&near(p,carNeighborhood)&&w.S){
+    if(!window.__cityCurbCars?.enabled&&!parkedCar&&near(p,carNeighborhood)&&w.S){
       parkedCar=window.__traffic?.makeParkedSedan?.();
       if(parkedCar){
         parkedCar.name='infamous-parked-sedan';
@@ -151,7 +151,7 @@ export function makeCityWanted({ world, peers, send, self }) {
         parkedCar.rotation.y=Math.PI/2;w.S.add(parkedCar);
       }
     }
-    if(parkedCar)parkedCar.visible=near(p,carNeighborhood);
+    if(parkedCar)parkedCar.visible=!window.__cityCurbCars?.enabled&&near(p,carNeighborhood);
     const nearby=nearPost||nearCar;
     const local=own&&(safe()||citywide&&w.getMode()==='explore');
     if(!nearPost)armed=false;
@@ -188,7 +188,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
-    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar; strike.hidden=!local||citywide&&(!inContestStreet(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
+    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!inContestStreet(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
     if(local){ hp.value=own[1];shield.value=own[2];strike.disabled=equipped!==LOANER||closest()===null; }
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
     if(car.textContent!==carLabel)car.textContent=carLabel;

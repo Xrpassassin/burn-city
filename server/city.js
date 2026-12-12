@@ -100,7 +100,7 @@ function attach(ws, url, pass, ip, routes) {
       cvChecked=true;
       }
     }
-    if (m.t === 'wanted') { room.wanted?.handle(c, m, n); return; }
+    if (m.t === 'wanted') { if(!(room.vehicles&&m.op==='take-parked-car'))room.wanted?.handle(c, m, n); return; }
     if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;
     if (m.t==='p' && !cvChecked && room.wanted?.roam(c,m,n)===false) return;
     if (room.wanted?.position(c) && !(room.wanted.citywide && m.t==='p')) return; // no state-mutating city actions during contest

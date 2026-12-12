@@ -1,3 +1,8 @@
+// The original BURN City gets the new fleet; other planets keep their defaults.
+export function streetFleetEnabled(choice,scene){
+ return choice==='1'||(choice==null&&scene==='xrpl');
+}
+
 // Static display geometry only. The traffic simulation still uses its original eight types.
 const TYPES=10, STRIDE=14, HEADER=12+TYPES*24;
 export function decodeStreetFleet(buffer){

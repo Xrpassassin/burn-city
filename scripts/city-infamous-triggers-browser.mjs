@@ -11,11 +11,11 @@ import '/js/traffic.mjs';
 import { openNpcChat, startNpcChat } from '/js/npc-chat.mjs';
 const C=new THREE.PerspectiveCamera();
 C.position.set(11,4,60);
-window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(11,0,56)},getMode:()=> 'explore',isTour:()=>false,TIER:'low'};
+window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(11,0,58.2)},getMode:()=> 'explore',isTour:()=>false,TIER:'low'};
 window.__ready=true;
 await import('/js/city.js');
 startNpcChat();
-document.querySelector('#talk').onclick=()=>openNpcChat({id:'maya',name:'Maya',agent:{x:11,y:0,z:56}});
+document.querySelector('#talk').onclick=()=>openNpcChat({id:'maya',name:'Maya',agent:{x:11,y:0,z:58.2}});
 function drive(){requestAnimationFrame(drive);window.__cityWanted.drive(1/60,0,0);}
 drive();
 </script>`;
@@ -38,7 +38,7 @@ try {
   assert.equal(await page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
   await page.getByRole('button',{name:'Take the sedan · opt into PvP'}).tap();
   await page.getByRole('progressbar',{name:'Shield'}).waitFor({state:'visible'});
-  assert.ok(messages.some(m=>m.t==='wanted'&&m.why==='theft'&&m.active));
+  assert.deepEqual(messages.find(m=>m.t==='wanted'&&m.why==='theft'&&m.active)?.pos,{x:11,y:0,z:58.2});
   await page.getByRole('button',{name:'Stand down'}).tap();
   await page.waitForFunction(()=>window.__city.P.pos.y===0&&!window.__cityWanted.active);
   await page.getByRole('button',{name:'Talk to Maya'}).tap();
@@ -58,7 +58,7 @@ try {
   await page.getByRole('button',{name:'Push your luck · opt into PvP'}).tap();
   await page.getByRole('progressbar',{name:'Shield'}).waitFor({state:'visible'});
   assert.equal(await page.getByRole('dialog',{name:'Chat with a citizen'}).isVisible(),false);
-  assert.ok(messages.some(m=>m.t==='wanted'&&m.why==='provocation'&&m.active));
+  assert.deepEqual(messages.find(m=>m.t==='wanted'&&m.why==='provocation'&&m.active)?.pos,{x:11,y:0,z:58.2});
   await page.getByRole('button',{name:'Stand down'}).tap();
   await page.waitForFunction(()=>window.__city.P.pos.y===0&&!window.__cityWanted.active);
   console.log('Phone: parked sedan confirmation, NPC chat stays passive, warned player can back off or enter and stand down.');

@@ -9,31 +9,27 @@ export const DURATION = 60000;
 // Index zero is passive. Only completed, eligible strikes raise a participant's heat.
 export const HEAT_INTERVAL = Object.freeze([0,6500,5000,3500]);
 export const MAX_HEAT = HEAT_INTERVAL.length - 1;
-// The plaza contest has its own fixed, data-only floor. Shared by server and renderer;
-// never infer combat walls from the dynamic city scene or from a client report.
-export const DECK = Object.freeze({x:4,y:12,z:54,hx:13,hz:10});
-export const COVER = Object.freeze([
-  Object.freeze({x:.5,z:48,hx:2.8,hz:.55,h:2.1}),
-  Object.freeze({x:7.5,z:60,hx:2.8,hz:.55,h:2.1}),
-  Object.freeze({x:-3.8,z:57,hx:.6,hz:2.1,h:2.1}),
-  Object.freeze({x:11.8,z:51,hx:.6,hz:2.1,h:2.1}),
-]);
-export const ENTRY_SPOTS = Object.freeze([
-  [-2,0],[2,0],[-7,-6],[7,6],[-7,6],[7,-6],[-9,0],[9,0],
-].map(([x,z])=>Object.freeze({x:DECK.x+x,y:DECK.y,z:DECK.z+z})));
+// Street-level pilot: only the known flat, open plaza. Do not infer authoritative
+// combat geometry from an unknown city district or from a client report.
+export const COURT = Object.freeze({x:4.5,y:0,z:52,hx:10.5,hz:10});
+export const CONTEST_CAPACITY=8;
+// Parked interaction prop (long axis east–west after its city-scene rotation).
+export const COVER=Object.freeze([Object.freeze({x:PARKED_CAR.x,z:PARKED_CAR.z,hx:2.5,hz:1.1})]);
 export const CONTEST_SPEED = 4.6;
 const PAD=.36;
+export function inContestStreet({x,y,z}){
+  return Number.isFinite(x)&&Number.isFinite(z)&&Number.isFinite(y)&&Math.abs(y-COURT.y)<=.1&&
+    Math.abs(x-COURT.x)<=COURT.hx-PAD&&Math.abs(z-COURT.z)<=COURT.hz-PAD&&
+    !COVER.some(q=>Math.abs(x-q.x)<q.hx+PAD&&Math.abs(z-q.z)<q.hz+PAD);
+}
 export function moveContest(from, x, z, dt){
   const l=Math.max(1,Math.hypot(x,z));
   const dx=x/l*CONTEST_SPEED*Math.min(dt,.34),dz=z/l*CONTEST_SPEED*Math.min(dt,.34);
   const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.22));
   let a=from.x,b=from.z;
-  function free(px,pz){
-    return Math.abs(px-DECK.x)<=DECK.hx-PAD&&Math.abs(pz-DECK.z)<=DECK.hz-PAD&&
-      !COVER.some(q=>Math.abs(px-q.x)<q.hx+PAD&&Math.abs(pz-q.z)<q.hz+PAD);
-  }
+  const free=(x,z)=>inContestStreet({x,y:from.y,z});
   for(let i=0;i<n;i++){if(free(a+dx/n,b))a+=dx/n;if(free(a,b+dz/n))b+=dz/n;}
-  return {x:a,y:DECK.y,z:b};
+  return {x:a,y:from.y,z:b};
 }
 export function clearContestLine(a,b){
   return !COVER.some(q=>{

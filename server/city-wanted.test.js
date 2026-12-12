@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {makeWanted,infamousEnabled}=require('./city-wanted');
-const {DECK,COVER,ENTRY_SPOTS,moveContest,clearContestLine}=require('../client/js/city-wanted-rules.mjs');
+const {COURT,COVER,inContestStreet,moveContest,clearContestLine}=require('../client/js/city-wanted-rules.mjs');
 const players=[
   {id:1,x:4,y:0,z:54,md:'w',seen:true,posAt:1000},
   {id:2,x:5,y:0,z:54,md:'w',seen:true,posAt:1000},
@@ -83,43 +83,36 @@ test('Heat is server-derived, caps at three, speeds up only the participant patr
   assert.equal(heat(a),undefined);assert.equal(events.at(-1).heat,0);
   system.handle(a,challenge,11502);assert.equal(heat(a),1);
 });
-test('Only validated direction is integrated, time is server-owned, and stand down restores the plaza',()=>{
+test('Only validated direction is integrated, time is server-owned, and activation and stand down keep the current street coordinate',()=>{
   const {a,system,events}=setup(), challenge={op:'challenge',npc:'plaza-patrol'};
   system.handle(a,challenge,1100);
-  assert.deepEqual(system.position(a),ENTRY_SPOTS[0]);
+  assert.deepEqual(system.position(a),{x:4,y:0,z:54});
   system.input(a,[101,0],1150);system.tick(1300);
-  assert.deepEqual(system.position(a),ENTRY_SPOTS[0]);
+  assert.deepEqual(system.position(a),{x:4,y:0,z:54});
   for(let t=1301;t<1400;t++)system.input(a,[100,0],t);
   system.tick(1400);
-  assert.ok(Math.abs(system.position(a).x-2.46)<1e-8);
+  assert.ok(Math.abs(system.position(a).x-4.46)<1e-8);
   system.tick(2400);
-  assert.ok(Math.abs(system.position(a).x-2.46)<1e-8,'stale intent stops moving');
+  assert.ok(Math.abs(system.position(a).x-4.46)<1e-8,'stale intent stops moving');
   system.handle(a,{op:'leave'},2500);
   assert.equal(system.position(a),undefined);
-  assert.deepEqual(events.at(-1).pos,{x:4,y:0,z:54});
+  assert.deepEqual(events.at(-1).pos,{x:4.46,y:0,z:54});
 });
 test('Fixed geometry blocks edge movement, physical cover and a nearby strike through a wall',()=>{
   const q=COVER[0];
-  const south={x:q.x,y:DECK.y,z:q.z+1.5},north={x:q.x,y:DECK.y,z:q.z-1.5};
+  const south={x:q.x,y:COURT.y,z:q.z+1.9},north={x:q.x,y:COURT.y,z:q.z-1.9};
   assert.equal(clearContestLine(south,north),false);
   assert.equal(clearContestLine({...south,x:5},{...north,x:5}),true);
   let p=south;
   for(let i=0;i<50;i++)p=moveContest(p,0,-1,.34);
   assert.ok(p.z>=q.z+q.hz+.34,'cannot cross the cover');
   for(let i=0;i<50;i++)p=moveContest(p,1,0,.34);
-  assert.ok(p.x<=DECK.x+DECK.hx-.34,'cannot walk off the edge');
-  assert.equal(p.y,DECK.y);
+  assert.ok(p.x<=COURT.x+COURT.hx-.34,'cannot walk off the edge');
+  assert.equal(p.y,COURT.y);
   const {a,b,events,system}=setup(),challenge={op:'challenge',npc:'plaza-patrol'};
+  Object.assign(a,south);Object.assign(b,north);
   system.handle(a,challenge,1100);system.handle(b,challenge,1100);
-  // Drive the actual simulation to opposite sides of a cover box.
-  let now=1100;
-  function travel(c,x,z,duration) {
-    for(let i=0;i<duration;i++){now+=100;for(const other of [a,b])system.input(other,other===c?[x,z]:[0,0],now);system.tick(now);}
-  }
-  travel(a,0,-100,9); // x 2, south of cover
-  travel(b,0,-100,19); // x 6, can go around east edge
-  travel(b,-100,0,9);
-  const p1=system.position(a),p2=system.position(b);
+  const now=2700,p1=system.position(a),p2=system.position(b);
   assert.ok(Math.hypot(p1.x-p2.x,p1.z-p2.z)<5);
   assert.equal(clearContestLine(p1,p2),false);
   system.handle(a,{op:'strike',target:b.id},now);
@@ -128,14 +121,7 @@ test('Fixed geometry blocks edge movement, physical cover and a nearby strike th
 test('Independent rival strikes share a victim grace window and never affect passive spectators',()=>{
   const {a,b,c,system,events}=setup(), challenge={op:'challenge',npc:'plaza-patrol'};
   system.handle(a,challenge,1100);system.handle(b,challenge,1100);system.handle(c,challenge,1100);
-  let n=1100;
-  for(const [dx,dz,steps] of [[0,100,13],[100,0,16]]){
-    for(let i=0;i<steps;i++){
-      n+=100;
-      [a,b,c].forEach(p=>system.input(p,p===c?[dx,dz]:[0,0],n));
-      system.tick(n);
-    }
-  }
+  const n=2700;
   assert.ok(Math.hypot(system.position(c).x-system.position(b).x,system.position(c).z-system.position(b).z)<5);
   assert.ok(clearContestLine(system.position(c),system.position(b)));
   system.handle(a,{op:'strike',target:b.id},n);
@@ -161,7 +147,7 @@ test('Combat is capped at eight seats even in a full presence room; leaving or d
   const action={op:'challenge',npc:'plaza-patrol'};
   for(const p of players)system.handle(p,action,1100);
   assert.equal(system.roster().length,8);
-  assert.equal(new Set(system.roster().map((row)=>JSON.stringify(row[5]))).size,8);
+  assert.ok(system.roster().every(row=>row[5].x===4&&row[5].z===54),'never spreads players onto new seats');
   system.disconnect(0);
   system.handle(players[59],action,1700);
   assert.equal(system.roster().length,8);
@@ -176,14 +162,14 @@ test('Alternate entries require a nearby designated sedan or a fresh NPC warning
   });
   const act=(c,op,fields,now)=>{c.posAt=now;s.handle(c,{op,...fields},now)};
   act(a,'take-parked-car',{car:'plaza-parked-sedan'},1100);
-  a.x=11;a.z=56;
+  a.x=11;a.z=58.2;
   act(a,'take-parked-car',{car:'some-player-car'},1700);
   act(a,'theft',{car:'plaza-parked-sedan'},2300);
   assert.equal(events.length,0);
   act(a,'take-parked-car',{car:'plaza-parked-sedan'},2900);
   assert.equal(events[0].why,'theft');
   act(a,'leave',{},3000);
-  assert.deepEqual(events.at(-1).pos,{x:11,y:0,z:56});
+  assert.deepEqual(events.at(-1).pos,{x:11,y:0,z:58.2});
   act(a,'cross-npc',{npc:'nia'},3500);
   act(a,'warn-npc',{npc:'nobody'},4100);
   act(a,'warn-npc',{npc:'nia'},4700);
@@ -199,6 +185,31 @@ test('Alternate entries require a nearby designated sedan or a fresh NPC warning
   act(a,'warn-npc',{npc:'maya'},23300);
   assert.equal(s.roster().length,0);
   act(a,'cross-npc',{npc:'maya'},23900);
+  assert.deepEqual(replies.at(-1),[a.id,'outside','maya']);
+  assert.equal(s.roster().length,0);
+  a.x=10;
+  act(a,'warn-npc',{npc:'maya'},24500);
+  act(a,'cross-npc',{npc:'maya'},25100);
   assert.equal(events.at(-1).why,'provocation');
+  assert.deepEqual(events.at(-1).pos,{x:10,y:0,z:58.2});
   assert.deepEqual(s.roster().map(row=>row[0]),[a.id]);
+});
+
+test('Only the street footprint is eligible; roofs, parked geometry and outside locations fail closed',()=>{
+  for(const p of [{x:4,y:.3,z:54},{x:17,y:0,z:54},{x:11,y:0,z:56}]){
+    const {a,system}=setup();
+    Object.assign(a,p);
+    assert.equal(inContestStreet(a),false);
+    system.handle(a,{op:'challenge',npc:'plaza-patrol'},1100);
+    assert.equal(system.position(a),undefined);
+  }
+});
+
+test('Exact local trigger point only replaces rounded presence within the same safe court',()=>{
+  const {a,system}=setup(), action={op:'challenge',npc:'plaza-patrol'};
+  system.handle(a,{...action,origin:{x:7,y:0,z:54}},1100);
+  assert.equal(system.position(a),undefined);
+  const origin={x:4.044,y:0,z:54.015};
+  system.handle(a,{...action,origin},1700);
+  assert.deepEqual(system.position(a),origin);
 });

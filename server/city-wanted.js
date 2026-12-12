@@ -1,5 +1,5 @@
 'use strict';
-const { POST, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, ENTRY_SPOTS, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, ENTRY_SPOTS, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
 const walking = (c, now) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && Math.abs(c.y) < 4);
 const hit = (state, points) => {
@@ -15,21 +15,25 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty) {
+function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={}) {
+  const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
   const wait = Symbol('wanted request time');
+  const warnWait=Symbol('wanted warning request time');
   function publish(c, state, why, returnTo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
     dirty();
   }
   function start(c, now, why) {
-    if(states.size>=ENTRY_SPOTS.length)return;
+    if(states.size>=ENTRY_SPOTS.length)return false;
     const position=ENTRY_SPOTS.find(p=>!Array.from(states.values()).some(q=>inRadius(p,q.position,2.2)));
-    if(!position)return;
+    if(!position)return false;
     const s = { health:HEALTH, shield:SHIELD, until:now+DURATION, heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position, returnTo:{x:c.x,y:c.y,z:c.z}, at:now, inputAt:now, dir:null };
     states.set(c.id,s);
+    warning.delete(c);
     publish(c,s,why);
+    return true;
   }
   function end(c, why, now) {
     const state=states.get(c.id);
@@ -49,14 +53,33 @@ function makeWanted(clients, emit, dirty) {
     return true;
   }
   function handle(c, m, now) {
-    if (m.op === 'leave') { end(c,'leave'); return; }
-    if (Number.isFinite(c[wait]) && now-c[wait] < 500) return;
-    c[wait] = now;
+    if (m.op === 'leave') { warning.delete(c); end(c,'leave'); return; }
+    const throttle=m.op==='warn-npc'?warnWait:wait;
+    if (m.op !== 'cross-npc') {
+      if (Number.isFinite(c[throttle]) && now-c[throttle]<500) return;
+      c[throttle]=now;
+    }
     const s = states.get(c.id);
     if (!s&&!walking(c,now)) return;
     // An explicit challenge bound to the city NPC's fixed patrol post; no direct toggle.
     if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range)) {
       start(c,now,'challenge');
+    } else if (!s && m.op === 'take-parked-car' && m.car === PARKED_CAR.id && inRadius(c,PARKED_CAR,PARKED_CAR.range)) {
+      // Resolve the authored interaction here; no arbitrary theft claims or ownership changes.
+      if (now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft')) reply(c,{t:'wanted-dialog',kind:'full'});
+    } else if (!s && (m.op === 'warn-npc' || m.op === 'cross-npc') && typeof m.npc==='string' && m.npc.length<=64 && knownNpc(m.npc)) {
+      if (now < (rejoin.get(c) ?? 0)) return;
+      if (m.op === 'warn-npc') {
+        warning.set(c,{npc:m.npc,until:now+PROVOCATION_WINDOW,x:c.x,y:c.y,z:c.z});
+        reply(c,{t:'wanted-dialog',kind:'warning',npc:m.npc});
+      } else {
+        const w=warning.get(c);
+        if (!w || w.npc!==m.npc || now>=w.until || !inRadius(c,w,4)) {
+          warning.delete(c);
+          return reply(c,{t:'wanted-dialog',kind:'expired',npc:m.npc});
+        }
+        if (!start(c,now,'provocation')) reply(c,{t:'wanted-dialog',kind:'full',npc:m.npc});
+      }
     } else if (m.op === 'strike' && s && now-s.lastAttack >= 1400 && Number.isSafeInteger(m.target) && c.id !== m.target) {
       const other = clients.get(m.target);
       const victim = states.get(m.target);

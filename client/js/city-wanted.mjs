@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
-import { POST, HEALTH, SHIELD, MAX_HEAT, DECK, COVER, moveContest } from './city-wanted-rules.mjs';
+import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, DECK, COVER, moveContest } from './city-wanted-rules.mjs';
 
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
-  let gearWheel, equipped=null, deck, predicted, returnTo, intentAt=0;
+  let gearWheel, equipped=null, deck, predicted, returnTo, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
@@ -40,6 +40,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     const w=world();
     return w?.getMode() === 'explore' && !w.isTour?.() && !window.__fleetShip?.() && !window.__boat?.active && !window.__skate?.active && !window.__traffic?.loaners?.active && !window.__estatesIslandLive?.active && !window.__jetThrust;
   };
+  const near = (pos, spot, margin=0) => !!pos && Math.abs(pos.y-spot.y)<2.8 && Math.hypot(pos.x-spot.x,pos.z-spot.z)<=spot.range-margin;
+  const carNeighborhood = {...PARKED_CAR,range:42};
+  const onFoot = () => safe() && !own && Math.abs(world()?.P?.pos?.y ?? Infinity)<3.8;
   function closest() {
     let dist=4.8, result=null;
     const me=world()?.P?.pos;
@@ -102,9 +105,17 @@ export function makeCityWanted({ world, peers, send, self }) {
     const shield=make('progress'); shield.max=SHIELD; shield.setAttribute('aria-label','Shield');
     gauges.append(make('label','Health'),hp,make('label','Shield'),shield);
     const start=make('button','Speak to '+POST.name);
-    const strike=make('button','Challenge nearby rival');
-    const gear=make('button','Gear'); gear.title='Open gear wheel (hold G)';
-    const drop=make('button','Stand down');
+    const car=make('button','Check the parked sedan');
+    car.type='button';
+    car.onclick=()=>{
+      if(!onFoot()||!near(world()?.P?.pos,PARKED_CAR,.2))return;
+      if(!carArmed){carArmed=true;feedback('Taking the sedan enters the INFAMOUS deck and enables PvP.');return;}
+      carArmed=false; tell('take-parked-car',{car:PARKED_CAR.id});
+    };
+    const strike=make('button','Attack','bc-wanted-action bc-wanted-strike');
+    strike.title='Strike with the practice baton when an opted-in rival is in range';
+    const gear=make('button','Gear','bc-wanted-action'); gear.title='Open gear wheel (hold G)';
+    const drop=make('button','Stand down','bc-wanted-action');
     for(const b of [start,strike,drop,gear])b.type='button';
     start.onclick=()=>{
       const p=world()?.P?.pos;
@@ -114,10 +125,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     };
     strike.onclick=()=>{const target=closest();if(safe()&&own&&equipped===LOANER&&target!==null)tell('strike',{target});};
     drop.onclick=leave;
-    panel.append(mark,status,heatReadout,gauges,start,gear,strike,drop);
+    panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?[LOANER]:[],selection:()=>equipped,
       equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear});
-    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,strike,drop,gear};
+    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear};
     document.body.append(panel);
   }
   function loadProps() {
@@ -139,13 +150,25 @@ export function makeCityWanted({ world, peers, send, self }) {
   function update(now) {
     if(!enabled||!world())return;
     const w=world(), p=w.P?.pos;
-    const near=!!p&&safe()&&Math.hypot(p.x-POST.x,p.z-POST.z)<POST.range-0.3;
+    const nearPost=onFoot()&&near(p,POST,.3)&&!window.__npcChatOpen;
+    const nearCar=onFoot()&&near(p,PARKED_CAR,.25)&&!window.__npcChatOpen;
+    if(!nearCar)carArmed=false;
+    if(!parkedCar&&near(p,carNeighborhood)&&w.S){
+      parkedCar=window.__traffic?.makeParkedSedan?.();
+      if(parkedCar){
+        parkedCar.name='infamous-parked-sedan';
+        parkedCar.position.set(PARKED_CAR.x,w.groundAt?.(PARKED_CAR.x,PARKED_CAR.z)||0,PARKED_CAR.z);
+        parkedCar.rotation.y=Math.PI/2;w.S.add(parkedCar);
+      }
+    }
+    if(parkedCar)parkedCar.visible=near(p,carNeighborhood);
+    const nearby=nearPost||nearCar;
     const local=own&&safe();
-    if(!near)armed=false;
-    if(!panel&&(near||local))mount();
-    if(patrol||near||wanted.size)loadProps();
-    if(near||wanted.size)loadDeck();
-    if(deck)deck.visible=near||wanted.size>0;
+    if(!nearPost)armed=false;
+    if(!panel&&(nearby||local))mount();
+    if(patrol||nearby||wanted.size)loadProps();
+    if(nearby||wanted.size)loadDeck();
+    if(deck)deck.visible=nearby||wanted.size>0;
     if(post)post.visible=w.C?.position.distanceToSquared(post.position)<80*80;
     if(patrol) {
       let n=0;
@@ -161,10 +184,13 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(!panel)return;
     gearWheel?.update();
-    panel.hidden=!(near||local||(safe()&&now<eventUntil));
+    panel.hidden=!(nearby||local||(safe()&&now<eventUntil));
+    if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.hidden)return;
-    const {mark,letters,status,heatReadout,gauges,hp,shield,start,strike,drop,gear}=panel.parts;
-    const text=now<eventUntil?eventText:local?'Wanted · patrol pursuing':'Plaza contest · passive players are safe';
+    const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear}=panel.parts;
+    const showFeedback=now<eventUntil&&!!eventText;
+    status.classList.toggle('bc-wanted-feedback',showFeedback);
+    const text=showFeedback?eventText:local?'Wanted · patrol pursuing':'Plaza contest · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -173,8 +199,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
-    gauges.hidden=!local; start.hidden=!!local||!near; strike.hidden=!local; drop.hidden=!local; gear.hidden=!local;
+    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar; strike.hidden=!local; drop.hidden=!local; gear.hidden=!local;
     if(local){ hp.value=own[1];shield.value=own[2];strike.disabled=equipped!==LOANER||closest()===null; }
+    const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
+    if(car.textContent!==carLabel)car.textContent=carLabel;
     const label=armed?'Defy the marshal · opt into PvP':'Speak to '+POST.name;
     if(start.textContent!==label)start.textContent=label;
   }
@@ -196,6 +224,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(post)post.visible=false;
     if(patrol)patrol.count=0;
     if(deck)deck.visible=false;
+    if(parkedCar)parkedCar.visible=false;
+    carArmed=false;
   }
   function syncOwn(pos){
     const next=wanted.get(self());
@@ -221,13 +251,28 @@ export function makeCityWanted({ world, peers, send, self }) {
   }
   return {
     drive, get active(){return !!own;}, leave,
+    canProvoke(npc){
+      const p=world()?.P?.pos, agent=npc?.agent;
+      return enabled&&onFoot()&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
+    },
+    provoke(npc,confirmed){
+      if (!this.canProvoke(npc))return false;
+      tell(confirmed?'cross-npc':'warn-npc',{npc:npc.id});
+      return true;
+    },
+    dialog(m){
+      if(!enabled)return;
+      if(m.kind==='full'&&!m.npc)feedback('The deck is full. Try again when a seat opens.');
+      else window.__npcWantedReply?.(m);
+    },
     welcome:next=>reset(next===true), close:()=>reset(false),
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
     event(m){
       if(!enabled)return;
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
-      if(m.id===self())feedback(({challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
+      if(m.id===self())feedback(({challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

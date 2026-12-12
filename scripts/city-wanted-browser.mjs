@@ -76,7 +76,23 @@ try {
   assert.ok(a.received.find(m=>m.t==='w')?.wantedPreview);
   console.log('Desktop entered same checkpoint');
   await challenge(a);
-  console.log('Phone challenged the marshal');
+  const verifyPhoneDock=async(width,height,maxWidth)=>{
+    await a.page.setViewportSize({width,height});
+    const hud=a.page.locator('.bc-wanted-panel');
+    const bounds=await hud.boundingBox();
+    assert.ok(bounds.width<=maxWidth && bounds.height<=108,JSON.stringify(bounds));
+    assert.ok(bounds.y+bounds.height<height/2,'HUD stays out of the central view');
+    const attack=await a.page.getByRole('button',{name:'Attack',exact:true}).boundingBox();
+    assert.ok(attack.x>width/2&&attack.y>height/2&&attack.x+attack.width<=width&&attack.y+attack.height<=height,'Attack sits in thumb reach');
+    for(const name of ['Gear','Attack','Stand down']){
+      const hit=await a.page.getByRole('button',{name,exact:true}).boundingBox();
+      assert.ok(hit&&hit.width>=44&&hit.height>=44,name+' remains finger-sized');
+    }
+  };
+  await verifyPhoneDock(320,568,216);
+  await verifyPhoneDock(568,320,216);
+  await a.page.setViewportSize({width:390,height:660});
+  console.log('Phone challenged the marshal; compact HUD clears center in portrait and landscape');
   const activeId=a.received.find(m=>m.t==='w').id;
   await lateJoin(activeId,1);
   await a.page.locator('.bc-wanted-heat[data-heat="1"]').waitFor();
@@ -86,7 +102,7 @@ try {
   assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
   await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
   assert.equal(await b.page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
-  assert.equal(await a.page.getByRole('button',{name:'Challenge nearby rival'}).isDisabled(),true);
+  assert.equal(await a.page.getByRole('button',{name:'Attack'}).isDisabled(),true);
   await b.page.waitForFunction(()=>window.__city.S.getObjectByName('wanted-patrol-drones')?.count>0);
   assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
   console.log('Passive desktop sees patrol and cannot be challenged');
@@ -106,8 +122,8 @@ try {
   const release=()=>touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await touchGear.tap();
   await dialog.getByRole('button',{name:'Empty hands'}).tap();
-  const nearby=a.page.getByRole('button',{name:'Challenge nearby rival'});
-  const waitStrike=disabled=>a.page.waitForFunction(d=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===d,disabled);
+  const nearby=a.page.getByRole('button',{name:'Attack'});
+  const waitStrike=disabled=>a.page.waitForFunction(d=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent==='Attack')?.disabled===d,disabled);
   await waitStrike(true);
   let pt=await start();
   await slide(pt,-56);
@@ -115,7 +131,7 @@ try {
   await slide(pt,0);
   await release();
   await dialog.waitFor({state:'hidden'});
-  assert.equal(await a.page.getByRole('button',{name:'Challenge nearby rival'}).isDisabled(),true,'return to center cancels');
+  assert.equal(await a.page.getByRole('button',{name:'Attack'}).isDisabled(),true,'return to center cancels');
   pt=await start();
   await slide(pt,-56);
   await dialog.locator('button[data-drag-target]').filter({hasText:'Practice baton'}).waitFor({state:'visible'});
@@ -137,9 +153,9 @@ try {
   await b.page.getByRole('dialog',{name:'Wanted gear'}).waitFor({state:'visible'});
   await b.page.keyboard.up('g');
   await b.page.keyboard.press('Escape');
-  const rival=a.page.getByRole('button',{name:'Challenge nearby rival'});
+  const rival=a.page.getByRole('button',{name:'Attack'});
   await rival.waitFor({state:'visible'});
-  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===false);
+  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent==='Attack')?.disabled===false);
   await a.page.waitForTimeout(1500);
   await rival.tap();
   await b.page.waitForFunction(()=>document.querySelector('.bc-wanted-status').textContent==='A rival hit you');
@@ -159,6 +175,8 @@ try {
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
   assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
   if(FULL(true)){
+    assert.equal(await a.page.locator('#tUse').isVisible(),false,'Attack replaces USE only during the contest');
+    assert.equal(await a.page.getByRole('button',{name:'Attack',exact:true}).isVisible(),true);
     const old=await a.page.evaluate(()=>[window.__city.P.pos.x,window.__city.P.pos.z]);
     const joy=await a.page.locator('#joy').boundingBox();
     const point={x:Math.round(joy.x+joy.width/2),y:Math.round(joy.y+joy.height/2),id:17};
@@ -169,6 +187,8 @@ try {
     } finally {await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
     await a.page.getByRole('button',{name:'Stand down'}).tap();
     await a.page.waitForFunction(()=>window.__city.P.pos.y<4&&!window.__cityWanted.active);
+    assert.equal(await a.page.getByRole('button',{name:'Attack',exact:true}).isVisible(),false);
+    assert.equal(await a.page.locator('#tUse').isVisible(),true,'ordinary USE returns on stand down');
     console.log('Full-render phone joystick moves a server-owned contender visible to the desktop spectator; touch returns to the plaza.');
   }
   console.log('Phone tap joins the same live city room; desktop sees Wanted badge/patrol while passive; both opt in before damage; stand down restores immunity.');

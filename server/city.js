@@ -32,6 +32,7 @@ const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.m
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled } = require('./city-wanted');
+const { canonicalNpcProfile } = require('./npc-world.mjs');
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
@@ -40,7 +41,7 @@ function roomOf(key) {
       room.wanted = makeWanted(room.clients, o => {
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; });
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id) });
     }
     rooms.set(key, room);
   }

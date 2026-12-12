@@ -21,11 +21,13 @@ function part(g, col, vt) {
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.setAttribute('vt', new THREE.BufferAttribute(t, 1)); if (g.attributes.uv) g.deleteAttribute('uv'); return g;
 }
+// Lazily reused by the authored INFAMOUS parking bay; no traffic agent or simulation.
+TR.makeParkedSedan=()=>new THREE.Mesh(vehicleGeo(0),new THREE.MeshStandardMaterial({vertexColors:true,color:0x849bac,roughness:.51,metalness:.24}));
 const PAINT = 0xffffff, GLASS = 0x0b0f16, TYRE = 0x0a0a0c, TRIM = 0x22252b, CHROME = 0x8a9098;
-function vehicleGeo() {
+function vehicleGeo(only = -1) {
   const all = [];
-  const B = (vt, w, h, d, x, y, z, col) => all.push(part(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col, vt));
-  const wheels = (vt, xs, zs, r = .34) => { for (const x of xs) for (const z of zs) all.push(part(new THREE.CylinderGeometry(r, r, .26, 8).rotateZ(Math.PI / 2).translate(x, r, z), TYRE, vt)); };
+  const B = (vt, w, h, d, x, y, z, col) => { if(only<0||only===vt)all.push(part(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col, vt)); };
+  const wheels = (vt, xs, zs, r = .34) => { if(only>=0&&only!==vt)return; for (const x of xs) for (const z of zs) all.push(part(new THREE.CylinderGeometry(r, r, .26, 8).rotateZ(Math.PI / 2).translate(x, r, z), TYRE, vt)); };
   // 0 sedan
   B(0, 1.8, .52, 4.3, 0, .56, 0, PAINT); B(0, 1.56, .46, 2.0, 0, 1.03, -.2, GLASS); B(0, 1.5, .06, 1.8, 0, 1.28, -.25, PAINT); B(0, 1.82, .16, .2, 0, .42, 2.12, TRIM); B(0, 1.82, .16, .2, 0, .42, -2.12, TRIM); wheels(0, [-.86, .86], [1.32, -1.32]);
   // 1 hatchback

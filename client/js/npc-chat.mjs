@@ -10,6 +10,7 @@ const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
 let sheet = null, current = null, busy = false, histories = new Map();
+let confrontation, confrontationButton, confrontationStatus, warned=false;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
 
 function guestId() {
@@ -81,6 +82,9 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#ffe2b8;opacity:.3;animation:npcc-dot 1s infinite}
 #npcChat .npcc-typing span:nth-child(2){animation-delay:.15s}#npcChat .npcc-typing span:nth-child(3){animation-delay:.3s}
 @keyframes npcc-dot{50%{opacity:1;transform:translateY(-2px)}}
+#npcChat .npcc-confront{padding:4px 8px;border-top:1px solid #ffffff1a}
+#npcChat .npcc-confront button{min-height:44px;color:#ffe0c0;background:#281811;border:1px solid #a8673d;border-radius:8px;padding:4px 9px}
+#npcChat .npcc-confront [role=status]:empty{display:none}
 #npcChat form{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff1a}
 #npcChat input{flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font-size:16px}
 #npcChat button[type=submit]{flex:none;height:38px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font-weight:700;cursor:pointer}
@@ -99,6 +103,14 @@ function build() {
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
   sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
+  confrontation=document.createElement('div');confrontation.className='npcc-confront';confrontation.hidden=true;
+  confrontationStatus=document.createElement('div');confrontationStatus.setAttribute('role','status');
+  confrontationButton=document.createElement('button');confrontationButton.type='button';
+  confrontation.append(confrontationStatus,confrontationButton);
+  const formNode=sheet.querySelector('form');sheet.insertBefore(confrontation,formNode);
+  confrontationButton.onclick=()=>{
+    if(!window.__cityWanted?.provoke(current,warned)) resetConfrontation('Move closer to this citizen to continue.');
+  };
   document.body.append(sheet);
   const input = sheet.querySelector('input'), form = sheet.querySelector('form');
   // Keys typed here never reach the game (WASD/E/Q/H/V shortcuts); Esc closes.
@@ -134,8 +146,13 @@ function render() {
   }
   for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text, m.ev || null);
 }
+function resetConfrontation(text='') {
+  warned=false;
+  confrontationButton.textContent='Provoke this citizen';
+  confrontationStatus.textContent=text;
+}
 export function openNpcChat(npc) {
-  if (OFF || !npc?.id) return false;
+  if (OFF || !npc?.id || window.__cityWanted?.active) return false;
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
@@ -145,6 +162,8 @@ export function openNpcChat(npc) {
   bio.textContent = detail;
   bio.title = detail;
   try { window.__stationEvents?.close?.(); window.__flightRelease?.(); } catch { /* optional modules */ }
+  resetConfrontation();
+  confrontation.hidden=!window.__cityWanted?.canProvoke(current);
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
   const input = sheet.querySelector('input'); input.value = '';
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
@@ -188,6 +207,17 @@ async function send(raw) {
 // ---------- hooks into app.js ----------
 export function startNpcChat({ server = '', token } = {}) {
   if (OFF || window.__npcChatStarted) return;
+  window.__npcWantedReply = m => {
+    if(!state.open)return;
+    if(m.kind==='joined'){closeNpcChat();return;}
+    if(m.npc!==current?.id||confrontation.hidden)return;
+    if(m.kind==='warning'){
+      warned=true;
+      confrontationStatus.textContent=current.name+': “Back off, or I’m calling the patrol.”';
+      confrontationButton.textContent='Push your luck · opt into PvP';
+    }else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
+    else if(m.kind==='full')resetConfrontation('The deck is full. Try again when a seat opens.');
+  };
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
   // app.js pointerup calls this before tower/sign picking; true = handled.
   window.__npcChatPick = e => { if (state.open && e.target !== window.__city?.R?.domElement) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };

@@ -77,7 +77,7 @@ function build() {
   const st = c.streets, sIdx = s => st.indexOf(s);
   const junctions = (L.signals || []).map(p => ({ x: p.x, z: p.z, s: p.s.map(sIdx), off: p.off, signal: true, ref: p }));
   const cap = Q.get('traffic') && isFinite(+Q.get('traffic')) ? +Q.get('traffic') : LOW ? 64 : tier === 'medium' ? 150 : 260;
-  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
+  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', kind: s.kind, a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
   let sim = TC.createSim({ streets: base, junctions, cap, seed: 11 });
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
 

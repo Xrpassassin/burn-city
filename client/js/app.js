@@ -1543,7 +1543,7 @@ function poseMe(dt,amp,run,air=false,state=null){const L=avatar.userData,t=perfo
  const motion={verticalSpeed:P.vel.y};
  poseWalker(avatar,P.walk,amp,t,run,sp,up,state,motion);
  if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,false,run,L.groundSpeed,up,false,state,motion);}
-function setMode(m){if(m!=='explore'&&window.__cityWanted?.active){window.__cityWanted.leave();return}if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;if(m!=='explore')window.__traffic?.loaners?.cancel();mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
+function setMode(m){if(m!=='explore'&&window.__cityWanted?.active&&!(m==='orbit'&&window.__citySpace?.isInfamousIntercept?.())){if(!window.__cityWanted.citywide)window.__cityWanted.leave();return}if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;if(m!=='explore')window.__traffic?.loaners?.cancel();mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
  $('touch').classList.toggle('on',MOBILE&&(m==='explore'||m==='fly'));['tUp','tDown'].forEach(i=>$(i).style.display=m==='fly'?'':'none');['tJump','tRun','tUse'].forEach(i=>$(i).style.display=m==='explore'?'':'none');
  if(m!=='orbit'&&prev!==m){const d=C.getWorldDirection(new THREE.Vector3());yp.yaw=Math.atan2(-d.x,-d.z);yp.pitch=Math.asin(Math.max(-1,Math.min(1,d.y)))}
  if(m==='explore'){if(prev==='fly'){/* drop the walker right under the drone, same heading; over the lake -> nearest shore */const q=C.position,es=window.__estate;let x=q.x,z=q.z;if(es&&es.inCityIsland?.(x,z)){x=es.islandEntrance.x;z=es.islandEntrance.z;}else if(es&&es.inLake(x,z)){let dx=x-es.lakeC.x,dz=z-es.lakeC.z;if(Math.hypot(dx,dz)<1){dx=-es.dir.x;dz=-es.dir.z}const dl=Math.hypot(dx,dz);for(let k=0;k<400&&(es.inLake(x,z)||es.inCityIsland?.(x,z));k++){x+=dx/dl;z+=dz/dl}x+=dx/dl*2;z+=dz/dl*2}
@@ -1735,7 +1735,7 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  const run=keys.ShiftLeft||keys.ShiftRight||tb.run,sp=speedFor(run);
  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-joy.y,s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+joy.x;
  const contest=window.__cityWanted;
- if(contest?.active){
+ if(contest?.active&&!contest.citywide){
   const u=-Math.sin(yp.yaw)*f+Math.cos(yp.yaw)*s,v=-Math.cos(yp.yaw)*f-Math.sin(yp.yaw)*s;
   const ml=Math.min(1,Math.hypot(u,v));
   if(moonwalk.active)moonwalk.stop();if(WEB.a)webDrop();
@@ -1824,7 +1824,7 @@ function nearestInteract(){let best=null,bd=10;const p=P.pos;
  for(const f of window.__interactors||[]){const r=f(p);if(r&&r.d<bd){bd=r.d;best=r}}   // other modules (The Wilds) offer things to USE
  for(const f of window.__nearHooks||[]){const ex=f(p,bd);if(ex){best=ex;break}}   // optional modules (aegis.js) offer a closer thing to USE: {label,act}
  return best}
-function interact(){if(window.__cityWanted?.active)return;if(window.__burnTowerOpen){window.__towerInteract&&window.__towerInteract();return}if(window.__traffic?.loaners?.active){window.__traffic.loaners.use();return}const n=P.near||nearestInteract();if(!n)return;if(n.act){n.act();return}if(n.tower==='burn'&&window.__openBurnTowerInterior){window.__openBurnTowerInterior();return}showInfo(n.u)}   // BURN Tower entrance -> js/tower-interior.js overlay (only once that module has loaded)
+function interact(){if(window.__cityWanted?.active&&!window.__cityWanted.citywide)return;if(window.__burnTowerOpen){window.__towerInteract&&window.__towerInteract();return}if(window.__traffic?.loaners?.active){window.__traffic.loaners.use();return}const n=P.near||nearestInteract();if(!n)return;if(n.act){n.act();return}if(n.tower==='burn'&&window.__openBurnTowerInterior){window.__openBurnTowerInterior();return}showInfo(n.u)}   // BURN Tower entrance -> js/tower-interior.js overlay (only once that module has loaded)
 let DRONE=null;function updFly(dt){if(!DRONE)DRONE=initDrone(window.__city,{keys,tb,MOBILE});const sp=(keys.ShiftLeft?140:60)*DRONE.speedMul()*dt,dir=dirOf(),rt=new THREE.Vector3(-dir.z,0,dir.x).normalize();const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y,s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x;
  C.position.addScaledVector(dir,f*sp).addScaledVector(rt,s*sp);C.position.y=Math.max(1.5,C.position.y+((keys.Space||tb.up?1:0)-(keys.KeyC||keys.ControlLeft||tb.down?1:0))*sp);C.lookAt(C.position.clone().add(dir));DRONE.update(dt,U.t.value,dir,f,s,colliders)}
 

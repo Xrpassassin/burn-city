@@ -1,5 +1,9 @@
 'use strict';
 const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { MOTION } = require('../client/js/player-motion.mjs');
+const ROAM_DURATION = 5 * 60 * 1000;
+const ROAM_LIMIT = 1200;
+const roamPose = (p) => Boolean(p && [p.x,p.y,p.z].every(Number.isFinite) && Math.abs(p.x)<=ROAM_LIMIT && Math.abs(p.z)<=ROAM_LIMIT && p.y>=-5 && p.y<=200);
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
 const walking = (c, now) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && Math.abs(c.y) < 4);
 const hit = (state, points) => {
@@ -15,7 +19,7 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={}) {
+function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -29,10 +33,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
     // Passive presence is rounded/coalesced. Preserve the trigger point only if
     // consistent with that last ground snapshot and the same server-owned footprint.
     const position=reported===undefined ? {x:c.x,y:c.y,z:c.z} : reported;
-    if(!position||typeof position!=='object'||!inContestStreet(c)||!inContestStreet(position)||
+    const valid = citywide ? roamPose : inContestStreet;
+    if(!position||typeof position!=='object'||!valid(c)||!valid(position)||
       Math.abs(position.y-c.y)>.1||!inRadius(c,position,1.1))return 'outside';
     if(states.size>=CONTEST_CAPACITY)return 'full';
-    const s = { health:HEALTH, shield:SHIELD, until:now+DURATION, heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
+    const s = { health:HEALTH, shield:SHIELD, until:now+(citywide?ROAM_DURATION:DURATION), heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
@@ -54,10 +59,30 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
   // buy speed: the room tick integrates from server time, with bounded catch-up.
   function input(c, raw, now) {
     const s=states.get(c.id);
-    if(!s)return false;
+    if(!s||citywide)return false;
     if (Array.isArray(raw)&&raw.length===2&&raw.every(v=>Number.isInteger(v)&&Math.abs(v)<=100)) {
       s.dir=[raw[0]/100,raw[1]/100];s.inputAt=now;
     }else s.dir=null;
+    return true;
+  }
+  // Use the normal city controller for terrain and shop collision. Outside the
+  // authored server footprint this position is presence only, never hit authority.
+  function roam(c,m,now) {
+    const s=states.get(c.id);
+    if(!citywide||!s)return null;
+    const driving=canDrive(c);
+    const next={x:m.x,y:m.y,z:m.z};
+    const dt=Math.min(.8,Math.max(0,now-s.inputAt)/1000);
+    const a=s.position;
+    const ground=m.md==='w'&&!m.b&&!m.j&&!m.sh;
+    if (!ground||!roamPose(next)||Math.hypot(next.x-a.x,next.z-a.z)>(driving?65:MOTION.run)*dt+.35||
+      Math.abs(next.y-a.y)>(driving?42:34)*dt+.35||
+      (inContestStreet(a)&&inContestStreet(next)&&!clearContestLine(a,next))) {
+      reply(c,{t:'wanted-correct',pos:a});
+      return false;
+    }
+    s.inputAt=now;
+    s.position=next;
     return true;
   }
   function handle(c, m, now) {
@@ -91,7 +116,8 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
     } else if (m.op === 'strike' && s && now-s.lastAttack >= 1400 && Number.isSafeInteger(m.target) && c.id !== m.target) {
       const other = clients.get(m.target);
       const victim = states.get(m.target);
-      if (!other || !victim || now >= s.until || now >= victim.until || now-victim.lastDamage<1000 || !inRadius(s.position,victim.position,5) || !clearContestLine(s.position,victim.position)) return;
+      if (!other || !victim || now >= s.until || now >= victim.until || now-victim.lastDamage<1000 || !inRadius(s.position,victim.position,5) || !clearContestLine(s.position,victim.position) ||
+          (citywide && (canDrive(c)||canDrive(other)||!inContestStreet(s.position)||!inContestStreet(victim.position)))) return;
       s.lastAttack = now;
       s.strikes = Math.min(3, s.strikes + 1);
       const heat = Math.min(MAX_HEAT, s.strikes >= 3 ? 3 : s.strikes + 1);
@@ -115,17 +141,21 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
         const p=moveContest(s.position,...s.dir,t);
         if(p.x!==s.position.x||p.z!==s.position.z){s.position=p;dirty();}
       }
-      if (now < s.guardAt) continue;
+      if (now < s.guardAt || citywide && !inContestStreet(s.position)) continue;
       s.guardAt = now+HEAT_INTERVAL[s.heat];
       // Fictional city patrol pulse, not a projectile simulation. Shield is consumed first.
       hit(s,14);
       if (!s.health) end(c,'caught',now); else publish(c,s,'pulse');
     }
   }
-  return { handle, tick, input, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
+  return { handle, tick, input, roam, citywide, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
     roster:()=>[...states].map(([id,s])=>[id,s.health,s.shield,s.until,s.heat,s.position]),
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
-    carStolen(c, now) { if (clients.get(c.id)===c && !states.has(c.id) && walking(c,now) && inRadius(c,POST,POST.range) && now >= (rejoin.get(c) ?? 0)) start(c,now,'theft'); }
+    carStolen(c, now) {
+      if (clients.get(c.id)!==c) return false;
+      if(states.has(c.id)) return true;
+      return walking(c,now) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft');
+    }
   };
 }
 module.exports = {makeWanted,infamousEnabled};

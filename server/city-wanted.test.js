@@ -213,3 +213,56 @@ test('Exact local trigger point only replaces rounded presence within the same s
   system.handle(a,{...action,origin},1700);
   assert.deepEqual(system.position(a),origin);
 });
+
+test('citywide stays active beyond Plaza, validates presence and keeps unverified areas out of PvP',()=>{
+  const [a,b,c]=players.map(p=>({...p}));
+  const events=[], replies=[];
+  const wanted=makeWanted(new Map([[1,a],[2,b],[3,c]]),e=>events.push(e),()=>{},{
+    citywide:true, reply:(p,e)=>replies.push([p.id,e]), knownNpc:n=>n==='citizen',
+  });
+  const pose=(p,x,z,t,extra={})=>wanted.roam(p,{md:'w',x,y:0,z,...extra},t);
+  wanted.handle(a,{op:'challenge',npc:'plaza-patrol',origin:{x:4.04,y:0,z:54}},1000);
+  assert.deepEqual(wanted.position(a),{x:4.04,y:0,z:54});
+  assert.equal(wanted.input(a,[100,0],1010),false);
+  assert.equal(pose(a,300,54,1250),false);
+  assert.deepEqual(replies.at(-1)[1].pos,{x:4.04,y:0,z:54});
+  assert.equal(pose(a,7,54,1300,{sh:[1]}),false);
+  let at=1300;
+  for(let x=7;x<=109;x+=3,at+=300) {
+    assert.equal(pose(a,x,54,at),true);
+    wanted.tick(at);
+  }
+  const hold=wanted.position(a);
+  assert.equal(hold.x,109);
+  assert.equal(wanted.roster()[0][2],50);
+  Object.assign(b,{x:110,posAt:at});
+  Object.assign(c,{x:109.5,posAt:at});
+  wanted.handle(b,{op:'warn-npc',npc:'citizen'},at);
+  wanted.handle(b,{op:'cross-npc',npc:'citizen'},at+80);
+  wanted.handle(a,{op:'strike',target:b.id},at+1900);
+  wanted.handle(a,{op:'strike',target:c.id},at+2000);
+  assert.equal(wanted.roster().length,2);
+  assert.equal(wanted.roster()[1][2],50);
+  wanted.handle(a,{op:'leave'},at+2010);
+  assert.equal(wanted.position(a),undefined);
+  assert.equal(events.at(-1).why,'leave');
+  assert.deepEqual(events.at(-1).pos,hold);
+  assert.equal(a.x,109);
+});
+
+test('citywide only authoritative trusted theft opens at a distant parked location',()=>{
+  const [a,b]=players.map(p=>({...p}));
+  a.x=350;b.x=351;
+  const drivers=new Set(),events=[];
+  const wanted=makeWanted(new Map([[1,a],[2,b]]),e=>events.push(e),()=>{},{citywide:true,canDrive:c=>drivers.has(c.id)});
+  wanted.handle(a,{op:'take-parked-car',car:'untrusted'},1100);
+  assert.equal(wanted.position(a),undefined);
+  assert.equal(wanted.carStolen({...a},1200),false);
+  assert.equal(wanted.carStolen(a,1300),true);
+  assert.equal(wanted.carStolen(a,1301),true);
+  assert.equal(events.length,1);
+  assert.equal(wanted.roam(a,{md:'w',x:361,y:0,z:54},1550),false);
+  drivers.add(a.id);
+  assert.equal(wanted.roam(a,{md:'w',x:361,y:0,z:54},1600),true);
+  assert.equal(wanted.roam(a,{md:'w',x:500,y:0,z:54},1610),false);
+});

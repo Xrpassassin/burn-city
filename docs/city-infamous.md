@@ -28,3 +28,15 @@ On touch screens, a slim HUD shows heat, health and shield near the top edge.
 deck. It strikes only with the practice baton equipped and an opted-in rival
 in range; the button is disabled otherwise. **Stand down** restores the
 ordinary city controls.
+
+## Citywide movement preview
+
+Enable only on a test server with `CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1`.
+Wanted stays active while crossing district boundaries in the XRPL room. The
+normal controller still handles terrain, street and shop collision; the server
+rejects impossible presence changes and applies the unchanged participant-only
+baton damage rules in the previously verified Plaza footprint. It does not
+infer a collision map from client reports or allow PvP elsewhere. Passive
+players in the city still see Wanted players and cannot take Wanted damage.
+Standing down stays where you are. The roaming timer is five minutes; idle
+socket timeout and opt-in protections still apply. No currency changes.

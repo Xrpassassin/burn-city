@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { creditsPreviewAvailable, createCreditsRehearsal } from './city-credits-core.mjs';
+import { creditsPreviewAvailable, createCreditsRehearsal, readCreditsSave } from './city-credits-core.mjs';
 
 function run(s){
  assert.ok(s.start('runner').ok);
@@ -53,4 +53,36 @@ test('market spends credits, rejects invalid or duplicate purchases and applies 
  assert.ok(s.strike('pulse').ok);
  assert.equal(s.state().fight.player,40);assert.equal(s.state().shield,16);assert.equal(s.state().ammo,11);
  assert.ok(s.strike('pulse').ok);assert.equal(s.state().ammo,10);assert.equal(s.state().pickup,18);
+});
+
+test('spent and earned balances, gear and pending pickup round-trip separately from the drill',()=>{
+ const original=createCreditsRehearsal(()=>.99);
+ for(let i=0;i<5;i++)run(original);
+ for(const id of ['pulse','cells','shield'])assert.ok(original.buy(id).ok);
+ original.start('guard');original.strike('pulse');
+ const mid=createCreditsRehearsal(()=>.99,readCreditsSave(JSON.stringify(original.save())));
+ assert.equal(mid.state().fight,null);
+ assert.equal(mid.state().ammo,11);
+ assert.equal(mid.state().shield,16);
+ original.strike('pulse');
+ const saved=JSON.stringify(original.save());
+ const restored=createCreditsRehearsal(()=>.99,readCreditsSave(saved));
+ assert.deepEqual(restored.save(),original.save());
+ assert.equal(restored.state().earned,40);
+ assert.equal(restored.state().credits,9);
+ assert.ok(restored.collect().ok);
+ assert.equal(restored.state().earned,58);
+ assert.equal(restored.state().credits,27);
+ const again=createCreditsRehearsal(()=>.99,readCreditsSave(JSON.stringify(restored.save())));
+ assert.equal(again.collect().ok,false);
+ assert.equal(again.state().credits,27);
+});
+
+test('invalid or unknown browser saves cannot break the practice market',()=>{
+ const s={v:1,earned:20,credits:10,ammo:0,shield:0,pickup:0,inventory:[]};
+ assert.deepEqual(readCreditsSave(JSON.stringify(s)),s);
+ for(const x of [null,'{',JSON.stringify({...s,v:2}),...[
+  {credits:21},{earned:-1},{ammo:1e9},{shield:31},{pickup:19},{inventory:['wallet']},
+  {inventory:['pulse','pulse']},{inventory:['cells']}
+ ].map(p=>JSON.stringify({...s,...p}))]) assert.equal(readCreditsSave(x),null);
 });

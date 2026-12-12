@@ -19,9 +19,9 @@ try{
    });
    const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));
    const act=async target=>mobile?target.tap({timeout:12000}):target.click({timeout:12000});
-   const open=async flag=>{
-    await p.goto(base+common+(city==='xrpl'?'':'&city='+city)+(flag?'&city-credits=preview':''),{waitUntil:'domcontentloaded'});
-    await p.waitForFunction(id=>window.__ready&&window.__cityScene===id&&window.__npcChat?.candidates().some(n=>n.id==='nia'),city,{timeout:100000});
+   const open=async (flag,destination=city)=>{
+    await p.goto(base+common+(destination==='xrpl'?'':'&city='+destination)+(flag?'&city-credits=preview':''),{waitUntil:'domcontentloaded'});
+    await p.waitForFunction(id=>window.__ready&&window.__cityScene===id&&window.__npcChat?.candidates().some(n=>n.id==='nia'),destination,{timeout:100000});
     // Start a step from the real Nia model; open the real interaction using the touch prompt/E below.
     await p.evaluate(()=>{
      const n=window.__npcChat.candidates().find(q=>q.id==='nia'),c=window.__city;
@@ -66,6 +66,15 @@ try{
     await act(panel.getByRole('button',{name:'Fire pulse sidearm'}));
     await act(panel.getByRole('button',{name:/^Collect 1[1-8] City Credits$/}));
     assert.match(await panel.locator('[data-credits-balance]').textContent(),/10 cells/);
+    const previous=await panel.locator('[data-credits-balance]').textContent();
+    const reopened=(await open(true)).locator('.npcc-credits');
+    await act(reopened.getByText('City Credits · Salvage rehearsal'));
+    assert.equal(await reopened.locator('[data-credits-balance]').textContent(),previous);
+    await act(reopened.getByText('Outfitter & vehicle market'));
+    assert.equal(await reopened.getByRole('button',{name:'Pulse sidearm · Purchased'}).isEnabled(),false);
+    const traveled=(await open(true,'solana')).locator('.npcc-credits');
+    await act(traveled.getByText('City Credits · Salvage rehearsal'));
+    assert.equal(await traveled.locator('[data-credits-balance]').textContent(),previous);
    }
    assert.deepEqual(writes,[]);
    assert.deepEqual(errors,[]);

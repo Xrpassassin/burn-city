@@ -1,6 +1,6 @@
 import { cityProfile } from './chain-city.mjs';
 
-// A session-only rehearsal. Never use these balances or outcomes for live ownership.
+// A browser-only rehearsal. Never use these balances or outcomes for live ownership.
 export const TARGETS = Object.freeze([
  Object.freeze({ id:'runner', label:'Scrap runner drone', hp:18, hit:6, drop:Object.freeze([4,8]) }),
  Object.freeze({ id:'guard', label:'Armored salvage drone', hp:36, hit:14, drop:Object.freeze([11,18]) })
@@ -14,16 +14,34 @@ export const CATALOG = Object.freeze([
 ]);
 export function creditsPreviewAvailable(scene,flag,npc) { return flag==='preview' && npc==='nia' && (scene==='xrpl' || !!cityProfile(scene)); }
 
-// One reward roll at the defeat transition. A pickup must be claimed before the next run.
-// Encounter and inventory stay private to this closure: no world hooks, requests or save.
-export function createCreditsRehearsal(random=Math.random) {
- const goods=new Map();
- let credits=0, ammo=0, shield=0, fight=null, pickup=0, notice='Choose a hostile drone to run the salvage drill.';
+export const CREDITS_SAVE_KEY='burn.city-credits.rehearsal.v1';
+const max=1_000_000;
+const integer=(n,high)=>Number.isSafeInteger(n)&&n>=0&&n<=high;
+export function readCreditsSave(raw){
+ if(typeof raw!=='string'||raw.length>2048)return null;
+ try{
+  const s=JSON.parse(raw);
+  if(!s||s.v!==1||!integer(s.earned,max)||!integer(s.credits,s.earned)
+     ||!integer(s.ammo,max)||!integer(s.shield,30)||!integer(s.pickup,18)
+     ||!Array.isArray(s.inventory)||s.inventory.length>CATALOG.length)return null;
+  const inventory=[...new Set(s.inventory)];
+  if(inventory.length!==s.inventory.length||!inventory.every(id=>CATALOG.some(q=>q.id===id&&q.kind!=='ammo')))return null;
+  return {v:1,earned:s.earned,credits:s.credits,ammo:s.ammo,shield:s.shield,pickup:s.pickup,inventory};
+ }catch{return null;}
+}
+
+// Save only practice progress, not identity, credentials, or a running fight.
+export function createCreditsRehearsal(random=Math.random,saved=null) {
+ const goods=new Map((saved?.inventory??[]).map(id=>[id,true]));
+ let credits=saved?.credits??0, earned=saved?.earned??0, ammo=saved?.ammo??0, shield=saved?.shield??0;
+ let fight=null, pickup=saved?.pickup??0;
+ let notice=pickup?'You have a pending salvage pickup.':'Choose a hostile drone to run the salvage drill.';
  const has=id=>goods.has(id);
  const getWeapon=id=>id==='pulse'&&has(id)?18:id==='carbine'&&has(id)?25:0;
  const tell=t=>(notice=t,{ok:false});
  return {
-  state:()=>({credits,ammo,shield,inventory:[...goods.keys()],fight:fight?{ ...fight }:null,pickup,notice}),
+  save:()=>({v:1,earned,credits,ammo,shield,pickup,inventory:[...goods.keys()]}),
+  state:()=>({earned,credits,ammo,shield,inventory:[...goods.keys()],fight:fight?{ ...fight }:null,pickup,notice}),
   start(id){
    if(fight||pickup) return tell('Finish the drill or collect the pending salvage first.');
    const target=TARGETS.find(q=>q.id===id);if(!target)return tell('Choose a marked training drone.');
@@ -51,7 +69,8 @@ export function createCreditsRehearsal(random=Math.random) {
   },
   collect(){
    if(!pickup)return tell('No salvage to collect.');
-   credits+=pickup;notice='Collected '+pickup+' City Credits.';pickup=0;
+   const gained=Math.min(pickup,max-earned);
+   credits+=gained;earned+=gained;notice=gained?'Collected '+gained+' City Credits.':'Practice earning limit reached.';pickup=0;
    return {ok:true};
   },
   buy(id){
@@ -60,6 +79,7 @@ export function createCreditsRehearsal(random=Math.random) {
    if(!spec)return tell('Product unavailable.');
    if((spec.kind==='weapon'||spec.kind==='vehicle')&&has(id))return tell('Already purchased in this rehearsal.');
    if(spec.kind==='shield'&&shield===30)return tell('Shield is already at full capacity.');
+   if(spec.kind==='ammo'&&ammo+spec.quantity>max)return tell('Energy cells are full.');
    if(credits<spec.price)return tell('Not enough City Credits.');
    credits-=spec.price;
    if(spec.kind==='ammo')ammo+=spec.quantity;

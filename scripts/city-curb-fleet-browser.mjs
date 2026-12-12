@@ -8,7 +8,13 @@ const b=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=ang
 
 async function enter(touch){
  const ctx=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
- await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+ await ctx.route('**/*',async r=>{
+  const u=new URL(r.request().url());
+  if(u.origin!==base)return r.abort();
+  if(touch&&u.pathname.endsWith('/casual-m-b.gltf')&&u.searchParams.get('gait')==='4')
+    await new Promise(resolve=>setTimeout(resolve,2600));
+  return r.continue();
+ });
  const p=await ctx.newPage();
  p.on('pageerror',e=>console.error(e));
  await p.goto(base+'/'+qs+'&citysrv='+encodeURIComponent(base),{waitUntil:'domcontentloaded'});
@@ -64,11 +70,18 @@ try{
  console.log('Desktop animated seat and real passive-observer sync passed');
  const phone=await enter(true);
  await approach(phone,'curb-27');
+ await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Driver animation loading'),null,waitOptions);
+ A.equal(await phone.evaluate(()=>window.__cityWanted.active),false,'loading a driver does not make a player wanted');
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
  await phone.waitForTimeout(1200);
  await use(phone,true);
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  await use(phone,true);
- await phone.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
+ try {
+  await phone.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
+ }catch(e){
+  console.error(await phone.evaluate(()=>({prompt:document.getElementById('prompt').textContent,status:document.getElementById('city-loaner-status')?.textContent,active:window.__cityWanted.active,car:window.__cityCurbCars.rows.find(r=>r[0]==='curb-27')})));
+  throw e;
+ }
  console.log('Phone touch confirmation and separate outer district seat passed');
 }finally{observer?.close();await b.close();}

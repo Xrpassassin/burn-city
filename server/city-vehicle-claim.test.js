@@ -42,10 +42,14 @@ test('disconnect, ordinary exit and inactivity unlock the bay and reset it witho
  A.ok(f.claim(p,b.id,now,p));
  A.ok(f.release(p.id,now+1,true));f.tick(now+1);A.equal(f.snapshot().length,0);
  A.ok(f.claim(p,b.id,now+2,p));
- f.tick(now+3503);A.equal(f.driver(p.id),undefined);
+ f.tick(now+3503);A.ok(f.driver(p.id),'the slow-render handoff still holds the initial seat safely');
+ f.tick(now+7003);A.equal(f.driver(p.id),undefined);
  A.equal(f.snapshot()[0][1],0);
- f.tick(now+50000);A.equal(f.snapshot().length,0);
- const q=citizen(2,b,now+50000);A.ok(f.claim(q,b.id,now+50001,q));
+ f.tick(now+53000);A.equal(f.snapshot().length,0);
+ const q=citizen(2,b,now+53000);A.ok(f.claim(q,b.id,now+53001,q));
+ const moveAt=now+54400;
+ A.ok(f.move(q,[b.x,b.z,b.yaw],moveAt));
+ f.tick(moveAt+3501);A.equal(f.driver(q.id),undefined,'ordinary driving heartbeat retains the original timeout');
 });
 
 test('parked fleet covers the central hub and all outer city sectors with several model families',()=>{

@@ -16,7 +16,9 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
   const spec=LOANERS.find(q=>q.type===b.type);
   return {...b,publicId:b.id,bay:b,body:spec.body,speed:0,spec,col:spec.color,on:false,brake:true,blink:0};
  }):[];
- available.push(...PUBLIC);
+ // Keep the private showroom's stable ordering and eight-car roster; room vehicles
+ // are appended only while the server advertises the XRPL fleet.
+ let curbMounted=false;
  let pending=null,arm=null,seatScene=null;
  const feedback=text=>{hud.textContent=text;hud.hidden=false;hitLabel=1.8;};
  const send=(op,id)=>window.__citySend?.({t:'cv',op,id});
@@ -133,10 +135,15 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
  });
  function syncShowroom(){
   const snap=window.__cityCurbCars;
-  if(publicOn()&&snap!==syncShowroom.previous){syncShowroom.previous=snap;book(snap);}
-  if(!publicOn()){
-   for(const v of PUBLIC)v.on=false;
+  if(publicOn()){
+   if(!curbMounted){available.push(...PUBLIC);curbMounted=true;}
+   if(snap!==syncShowroom.previous){syncShowroom.previous=snap;book(snap);}
+  }else if(curbMounted){
    if(isPublic(active)||pending)cancelPublic(false);
+   seatScene?.reset();
+   for(const v of PUBLIC)v.on=false;
+   available.splice(available.length-PUBLIC.length,PUBLIC.length);
+   syncShowroom.previous=null;curbMounted=false;
   }
   showroom.hidden=!preview||!available.some(q=>!isPublic(q))||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;
   if(showroom.hidden)showroom.open=false;
@@ -159,6 +166,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
   for(const k of [.25,.5,.75])if(solid(cPos.x+(closest.x-cPos.x)*k,cPos.z+(closest.z-cPos.z)*k,.25))return null;
   return closest;
  }
+ const seatReady=q=>!q.bay?.occupied||q.vacated||seatScene?.ready||seatScene?.failed;
  let entry=null;
  const takePublic=q=>{
   active=q;pending=null;c.P.near=null;
@@ -193,7 +201,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
   get label(){
    if(pending)return pending.granted?'Taking the driver’s seat…':'Waiting for the driver’s seat…';
    const q=active||getNear();
-   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(arm?.id===q.publicId&&arm.until>performance.now()?(window.__cityWanted?.active?'Confirm take':'Confirm take · enters INFAMOUS'):'Take '+q.spec.name):'Drive '+q.spec.name);
+   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(!seatReady(q)?'Driver animation loading…':arm?.id===q.publicId&&arm.until>performance.now()?(window.__cityWanted?.active?'Confirm take':'Confirm take · enters INFAMOUS'):'Take '+q.spec.name):'Drive '+q.spec.name);
   },
   use(){
    if(pending)return true;
@@ -209,10 +217,10 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
    }
    const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
    if(isPublic(q)){
+    if(!seatReady(q))return true; // do not arm an unavailable action
     if(arm?.id!==q.publicId||arm.until<performance.now()){
       arm={id:q.publicId,until:performance.now()+3900};return true;
     }
-    if(q.bay.occupied&&!q.vacated&&!seatScene?.ready&&!seatScene?.failed){feedback('Driver animation is still loading. Try again in a moment.');return true;}
     arm=null;pending={car:q,submitted:performance.now()};send('claim',q.publicId);return true;
    }
    entry=cPos.clone();active=q;selected=q;c.P.near=null;
@@ -227,7 +235,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
   syncShowroom,
   drive(dt,f,s){
    if(pending){
-    if(!accessible()||document.hidden||performance.now()-pending.submitted>3100){cancelPublic();return false;}
+    if(!accessible()||document.hidden||performance.now()-pending.submitted>(pending.granted?6500:3100)){cancelPublic();return false;}
     if(pending.granted){
      const done=pending.animate?seatScene.step():performance.now()-pending.granted>1350;
      if(done){const q=pending.car;seatScene?.reset();takePublic(q);}

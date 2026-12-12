@@ -118,6 +118,7 @@ panel.innerHTML = `
    <div class="bc-mg-list">
     <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="infamous" hidden><span class="bc-mg-icon" aria-hidden="true">🔥</span><span><strong>INFAMOUS</strong><small>Start a pursuit from where you are</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>The Far Wake</strong><small>Space RPG · trade, mine and build a crew</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
@@ -139,6 +140,14 @@ const movementTab=panel.querySelector('#bcMgMovementTab');
 const gamesTab=panel.querySelector('#bcMgGamesTab');
 const movementPanel=panel.querySelector('#bcMgMovement');
 const gamesPanel=panel.querySelector('#bcMgGames');
+const infamousEntry=gamesPanel.querySelector('[data-game="infamous"]');
+function syncInfamousEntry(){
+ const visible=window.__cityWanted?.citywide===true;
+ infamousEntry.hidden=!visible;
+ infamousEntry.style.display=visible?'':'none';
+}
+addEventListener('bc:wanted-availability',syncInfamousEntry);
+syncInfamousEntry();
 let settingsDirectory=false;
 function loadCovers(){
  for(const entry of gamesPanel.querySelectorAll('[data-game]')){
@@ -244,6 +253,10 @@ panel.addEventListener('click',e=>{
  if(settingsDirectory)window.__bcMenu?.close({instant:true});
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
+ if(key==='infamous'){
+  if(!window.__cityWanted?.openStreetEntry?.())say(window.__cityWanted?.active?'You are already INFAMOUS. Use Stand down to end the pursuit.':'Stand on foot in BURN City to start INFAMOUS.',true);
+  return;
+ }
  if(key==='estates'){document.getElementById('estatesPreviewLink')?.click();return}
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}

@@ -52,3 +52,6 @@ The pilot uses the existing city socket and car batches, not a second simulation
 loop. The server owns reservations, proximity, timeout and movement envelopes;
 continuous chassis collision remains the existing local simulation. Set
 `CITY_INFAMOUS_CURB=0` to disable curb cars independently.
+
+### Start anywhere on foot
+When the XRPL citywide pilot is enabled, Settings → Destinations → INFAMOUS opens a confirmation without changing scene or position. The marshal is optional; car and NPC triggers still work. Cancel leaves you passive. This expands entry, not the verified PvP damage footprint.

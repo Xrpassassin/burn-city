@@ -5,7 +5,7 @@ const ROAM_DURATION = 5 * 60 * 1000;
 const ROAM_LIMIT = 1200;
 const roamPose = (p) => Boolean(p && [p.x,p.y,p.z].every(Number.isFinite) && Math.abs(p.x)<=ROAM_LIMIT && Math.abs(p.z)<=ROAM_LIMIT && p.y>=-5 && p.y<=200);
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
-const walking = (c, now) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && Math.abs(c.y) < 4);
+const walking = (c, now, citywide) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && (citywide ? roamPose(c) : Math.abs(c.y) < 4));
 const hit = (state, points) => {
   const absorbed = Math.min(state.shield, points);
   state.shield -= absorbed;
@@ -93,9 +93,12 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       c[throttle]=now;
     }
     const s = states.get(c.id);
-    if (!s&&!walking(c,now)) return;
-    // An explicit challenge bound to the city NPC's fixed patrol post; no direct toggle.
-    if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range) && (!m.origin || inRadius(m.origin,POST,POST.range))) {
+    if (!s&&!walking(c,now,citywide)) return;
+    // An explicit citywide entry can only affect the requesting grounded player.
+    if (m.op === 'street-start' && citywide && !s && now >= (rejoin.get(c) ?? 0)) {
+      attempt(c,now,'street-start',m.origin);
+    // Keep the marshal as an optional encounter rather than a required entry point.
+    } else if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range) && (!m.origin || inRadius(m.origin,POST,POST.range))) {
       attempt(c,now,'challenge',m.origin);
     } else if (!s && m.op === 'take-parked-car' && m.car === PARKED_CAR.id && inRadius(c,PARKED_CAR,PARKED_CAR.range) && (!m.origin || inRadius(m.origin,PARKED_CAR,PARKED_CAR.range))) {
       // Resolve the authored interaction here; no arbitrary theft claims or ownership changes.
@@ -154,7 +157,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     carStolen(c, now) {
       if (clients.get(c.id)!==c) return false;
       if(states.has(c.id)) return true;
-      return walking(c,now) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft');
+      return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft');
     }
   };
 }

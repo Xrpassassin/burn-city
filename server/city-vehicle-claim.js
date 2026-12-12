@@ -1,7 +1,7 @@
 'use strict';
 const { CITY_CURB_FLEET, nearCityVehicle } = require('../client/js/city-curb-fleet.mjs');
 
-const ENTER_MS = 1300, EXPIRE_MS = 3500, PARK_MS = 45000;
+const ENTER_MS = 1300, INITIAL_EXPIRE_MS = 7000, EXPIRE_MS = 3500, PARK_MS = 45000;
 const angle = n => Math.atan2(Math.sin(n), Math.cos(n));
 const quantize = n => Math.round(n * 100) / 100;
 const finite = n => typeof n === 'number' && Number.isFinite(n);
@@ -50,7 +50,7 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
   }
   function tick(now) {
     for (const v of cars.values()) {
-      if (v.driver && now - v.last > EXPIRE_MS) release(v.driver, now);
+      if (v.driver && now - v.last > (v.last===v.claimedAt?INITIAL_EXPIRE_MS:EXPIRE_MS)) release(v.driver, now);
       if (!v.driver && v.resetAt <= now) {
         v.resetAt=Infinity; v.x=v.bay.x; v.z=v.bay.z; v.yaw=v.bay.yaw; v.vacated=false;
         mark();

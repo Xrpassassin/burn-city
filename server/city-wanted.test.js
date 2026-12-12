@@ -266,3 +266,29 @@ test('citywide only authoritative trusted theft opens at a distant parked locati
   assert.equal(wanted.roam(a,{md:'w',x:361,y:0,z:54},1600),true);
   assert.equal(wanted.roam(a,{md:'w',x:500,y:0,z:54},1610),false);
 });
+
+test('street start is intentional, in-place in outer districts, and citywide-gated',()=>{
+  const [a,b,c]=players.map(p=>({...p}));
+  const origin={x:192.03,y:.02,z:13.98};
+  Object.assign(a,{x:192,y:0,z:14});
+  const clients=new Map([[1,a],[2,b],[3,c]]);
+  const legacy=makeWanted(clients,()=>{},()=>{});
+  legacy.handle(a,{op:'street-start',origin},1100);
+  assert.equal(legacy.position(a),undefined);
+  const system=makeWanted(clients,()=>{},()=>{},{citywide:true});
+  a.md='f';
+  system.handle(a,{op:'street-start',origin},1700);
+  assert.equal(system.position(a),undefined);
+  a.md='w';
+  system.handle(a,{op:'street-start',origin:{...origin,x:400}},2300);
+  assert.equal(system.position(a),undefined);
+  system.handle(a,{op:'street-start',origin},8500);
+  assert.equal(system.position(a),undefined);
+  a.posAt=9000;
+  system.handle(a,{op:'street-start',origin,target:b.id},9200);
+  assert.deepEqual(system.position(a),origin);
+  assert.equal(system.position(b),undefined);
+  system.handle(a,{op:'leave'},9400);
+  assert.equal(system.position(a),undefined);
+  assert.deepEqual([a.x,a.y,a.z],[origin.x,origin.y,origin.z]);
+});

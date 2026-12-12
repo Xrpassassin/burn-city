@@ -8,7 +8,7 @@ const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
-  let gearWheel, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
+  let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
@@ -43,6 +43,35 @@ export function makeCityWanted({ world, peers, send, self }) {
   const near = (pos, spot, margin=0) => !!pos && Math.abs(pos.y-spot.y)<2.8 && Math.hypot(pos.x-spot.x,pos.z-spot.z)<=spot.range-margin;
   const carNeighborhood = {...PARKED_CAR,range:42};
   const onFoot = () => safe() && !own && Math.abs(world()?.P?.pos?.y ?? Infinity)<3.8;
+  const canStartStreet = () => enabled && citywide && safe() && !own && world()?.P?.onGround &&
+    !window.__burnTowerOpen && !window.__undercroft?.active && !window.__exploreLock?.();
+  function openStreetEntry(){
+    if(!canStartStreet())return false;
+    if(!entryDialog){
+      entryDialog=make('dialog',null,'bc-gear-wheel');
+      entryDialog.setAttribute('aria-label','Start INFAMOUS');
+      const title=make('h2','Start INFAMOUS');
+      const summary=make('p','The patrol will mark you Wanted right here. Bystanders stay safe. Stand down whenever you want to end the pursuit.');
+      const cancel=make('button','Cancel');
+      const confirm=make('button','Become INFAMOUS');
+      cancel.type=confirm.type='button';cancel.autofocus=true;
+      cancel.onclick=()=>entryDialog.close();
+      confirm.onclick=()=>{
+        entryDialog.close();
+        if(!canStartStreet()){
+          window.__bcNotify?.({text:'Stand on foot in BURN City to start INFAMOUS.',key:'wanted-entry',kind:'hint'});
+          return;
+        }
+        mount();
+        feedback('Contacting city patrol…');
+        enter('street-start');
+      };
+      entryDialog.append(title,summary,cancel,' ',confirm);
+      document.body.append(entryDialog);
+    }
+    if(!entryDialog.open)entryDialog.showModal();
+    return true;
+  }
   function closest() {
     let dist=4.8, result=null;
     const me=world()?.P?.pos;
@@ -209,6 +238,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
     own=null; predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
+    if(entryDialog?.open)entryDialog.close();
+    dispatchEvent(new Event('bc:wanted-availability'));
     if(post)post.visible=false;
     if(patrol)patrol.count=0;
     if(parkedCar)parkedCar.visible=false;
@@ -235,7 +266,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
-    drive, get active(){return !!own;}, get citywide(){return citywide;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     correct(m){if(citywide&&own)applyPose(m.pos);},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;
@@ -260,7 +291,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self())feedback(({challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

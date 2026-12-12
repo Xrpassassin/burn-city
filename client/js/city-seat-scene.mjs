@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {citySeatPose} from './city-seat-handoff.mjs';
+import {advanceCitySeat,citySeatPose} from './city-seat-handoff.mjs';
 
 // Only one nearby authored NPC car and one visual actor may be mounted.
 export function citySeatScene(c) {
@@ -45,8 +45,14 @@ export function citySeatScene(c) {
  return {
   get failed(){return failed;}, get ready(){return !!model;}, get active(){return !!active;},
   approach(car,visible){if(active)return;if(!visible){group.visible=false;return;}void prepare();if(model)frame(car);},
-  begin(car){if(!model||active)return false;active={car,from:c.P.pos.clone(),previous:0,at:performance.now()};return true;},
-  step(){return !!active&&frame(active.car,(performance.now()-active.at)/1000);},
+  begin(car){if(!model||active)return false;active={car,from:c.P.pos.clone(),previous:0,seconds:0,last:performance.now()};return true;},
+  step(){
+   if(!active)return false;
+   const now=performance.now();
+   active.seconds=advanceCitySeat(active.seconds,(now-active.last)/1000);
+   active.last=now;
+   return frame(active.car,active.seconds);
+  },
   reset(){active=null;group.visible=false;},
  };
 }

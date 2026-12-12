@@ -16,6 +16,8 @@ on:
       - 'client/city-wanted.css'
       - 'scripts/city-wanted-browser.mjs'
       - 'scripts/city-infamous-roaming-browser.mjs'
+      - 'scripts/city-infamous-street-start-browser.mjs'
+      - 'client/js/movement-games-menu.js'
       - 'scripts/city-infamous-rooms.mjs'
       - 'client/js/app.js'
       - 'client/js/npc-chat.mjs'
@@ -56,5 +58,6 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-street-start-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-curb-fleet-browser.mjs

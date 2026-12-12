@@ -4,7 +4,7 @@
 // their own camera layer (12; ISS 10, Burn Station 11, debug 1–7 + 9). While inside, the camera renders only layer 12,
 // the City's lights get layer 12 enabled (same light set = no program recompiles), near/far/fov/layers are restored on exit.
 // Draws: decks 1 (one merged mesh, the flagship hull material = the same 'cap-proc' program), glow 1 (additive instanced:
-// light strips, door chevrons, landing pad, emitters, core, tracers, flashes), crew 1 per citizen model used (the City's own
+// light strips, door chevrons, landing pad, emitters, core, tracers, flashes), crew 1 (the City's own
 // VAT people, same program), guns ≤ 1 per model in view (viewmodel + pickups). No lights added.
 import * as THREE from 'three';
 import * as I from './capital-interior-core.mjs';
@@ -13,11 +13,76 @@ import { createFpsHud } from './boarding-hud.mjs';
 import { hullMaterial } from './capital-ships.mjs';
 import { actionMotion, blendVisual, poseHeldProp, stepRecharge } from '../conquest/weapon-motion.mjs';
 import { FX, fxOf } from '../conquest/weapon-fx.mjs';
+import { loadConquestInfantry } from '../conquest/infantry-model.mjs';
 
 export const INTERIOR_LAYER = 12, ORIGIN_Y = 144000;
 const Q = (() => { try { return new URLSearchParams(location.search); } catch { return new URLSearchParams(); } })();
 const TEST = Q.get('capshiptest') === '1' || Q.get('debug') === '1';
-const CREW_MODELS = ['army-officer', 'patrol-officer', 'trekker', 'athletic-black'];
+const CREW_MODEL = 'patrol-officer'; // 1,483-triangle, textured full body across the whole deck
+const CREW_CAPACITY = I.MAX_ALIVE + 8;
+const CREW_WAIT_MS = 4000;
+const crewResources = new WeakMap();
+
+function makeCrewMesh(geometry, material) {
+  const im = new THREE.InstancedMesh(geometry, material, CREW_CAPACITY);
+  im.layers.set(INTERIOR_LAYER);
+  im.frustumCulled = false;
+  im.count = 0;
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Material compilation for an instanced color must see the attribute on its first draw.
+  im.setColorAt(0, new THREE.Color(1, 1, 1));
+  return im;
+}
+
+function boardingCrew(renderer) {
+  const cached = crewResources.get(renderer);
+  if (cached) return cached;
+  const job = (async () => {
+    const source = window.__cityCitizens?.far?.[CREW_MODEL];
+    if (!source) {
+      // A player can launch straight to space before the city crowd is loaded. Load one
+      // existing body on demand rather than permanently committing to gray capsules.
+      const { mesh, anim, stride } = await loadConquestInfantry(CREW_CAPACITY, CREW_MODEL);
+      dressCrew(mesh.material);
+      mesh.layers.set(INTERIOR_LAYER);
+      mesh.name = 'boarding_crew';
+      return { im: mesh, anim, stride, textured: true };
+    }
+    const base = source.mesh.geometry, g = new THREE.BufferGeometry();
+    for (const k of ['position', 'normal', 'uv', 'vid']) g.setAttribute(k, base.getAttribute(k));
+    g.setIndex(base.index);
+    const anim = new THREE.InstancedBufferAttribute(new Float32Array(CREW_CAPACITY * 2), 2);
+    anim.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aAnim', anim);
+    const material = source.mesh.material.clone();
+    // Three's material clone does not retain onBeforeCompile; preserve the VAT walk.
+    material.onBeforeCompile = source.mesh.material.onBeforeCompile;
+    material.customProgramCacheKey = source.mesh.material.customProgramCacheKey;
+    const im = makeCrewMesh(g, dressCrew(material));
+    im.name = 'boarding_crew';
+    return { im, anim, stride: source.stride || 1.4, textured: true };
+  })();
+  crewResources.set(renderer, job);
+  job.catch(() => { if (crewResources.get(renderer) === job) crewResources.delete(renderer); });
+  return job;
+}
+
+function crewDuringBoarding(renderer) {
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), CREW_WAIT_MS); });
+  // A slow but successful load stays cached for the next deck; it must not attach
+  // itself later to a scene the player may already have left.
+  return Promise.race([boardingCrew(renderer), deadline]).catch(() => null).finally(() => clearTimeout(timer));
+}
+
+function dressCrew(material) {
+  // Lift the actual albedo out of the shadow without flattening it to a solid tint.
+  // No x-ray outlines: the hull and crates still occlude the depth-tested body.
+  material.fog = false;
+  material.emissiveMap = material.map;
+  material.emissive.setHex(0x666666);
+  return material;
+}
 const TINT = { league: [1.7, 1.6, 1.45], corsairs: [1.9, 1.25, 1.05], covenant: [1.55, 1.75, 1.25], vorr: [1.5, 1.85, 1.2], lattice: [1.3, 1.6, 1.95] };
 const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-select:none;-webkit-user-select:none}#bcCapIn[hidden]{display:none}
 #bcCapIn .fade{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .45s;pointer-events:none;display:flex;align-items:center;justify-content:center;font:700 15px system-ui;color:#ffd9a0;letter-spacing:.1em}
@@ -47,22 +112,14 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   const MAXG = 200, glow = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glowMat, MAXG);
   glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXG * 3), 3); glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage); glow.frustumCulled = false; root.add(glow);
   const orbs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), glowMat, 64); orbs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3); orbs.instanceMatrix.setUsage(THREE.DynamicDrawUsage); orbs.frustumCulled = false; root.add(orbs);
-  // ---- crew: the City's VAT citizens (one instanced draw per model); fallback = simple bodies in the hull material
-  let crew = null; const tint = TINT[power] || TINT.league;
-  function buildCrew() {
-    const far = window.__cityCitizens?.far, id = far && CREW_MODELS.find(m => far[m]);
-    if (id) {
-      const src = far[id], g = new THREE.BufferGeometry();
-      for (const k of ['position', 'normal', 'uv', 'vid']) if (src.mesh.geometry.getAttribute(k)) g.setAttribute(k, src.mesh.geometry.getAttribute(k));
-      g.setIndex(src.mesh.geometry.index);
-      const anim = new THREE.InstancedBufferAttribute(new Float32Array(I.MAX_ALIVE * 2 + 16), 2); anim.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aAnim', anim);
-      const im = new THREE.InstancedMesh(g, src.mesh.material, I.MAX_ALIVE + 8); im.frustumCulled = false; im.count = 0; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      for (let k = 0; k < I.MAX_ALIVE + 8; k++) im.setColorAt(k, new THREE.Color(...tint));
-      root.add(im); return { im, anim, stride: src.stride || 1.4, vat: true };
-    }
-    const body = new THREE.CapsuleGeometry(.38, 1.1, 3, 8); body.translate(0, .93, 0);
-    const im = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: .6, metalness: .3 }), I.MAX_ALIVE + 8); im.frustumCulled = false; im.count = 0; root.add(im);
-    return { im, anim: null, stride: 1.4, vat: false };
+  // Reuse one crew batch across repeat boardings; not attached while in space.
+  let crew = null;
+  const tint = new THREE.Color(...(TINT[power] || TINT.league)).lerp(new THREE.Color(1, 1, 1), .65);
+  function fallbackCrew() {
+    const geometry = new THREE.CapsuleGeometry(.38, 1.1, 3, 8);
+    geometry.translate(0, .93, 0);
+    return { im: makeCrewMesh(geometry, new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: .6, metalness: .3 })),
+      anim: null, stride: 1.4, textured: false };
   }
   // ---- guns (CC-BY GLBs in client/assets/guns, credited in city-credits.html #guns): viewmodel + pickups share geometry
   const guns = new Map(); let gunsReady = null;
@@ -163,9 +220,14 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   async function enter() {
     if (active || entering) return; entering = true;
     ui.hidden = false; fade.classList.remove('off'); fade.textContent = 'DISEMBARKING…';
-    if (!crew) crew = buildCrew();
-    S.add(root); root.visible = true; root.traverse(o => o.layers.set(INTERIOR_LAYER));
-    await loadGuns().catch(() => {});
+    S.add(root); root.visible = true;
+    // The model and existing viewmodel assets warm in parallel. Only an actual asset
+    // failure or timeout uses the fallback, leaving the next boarding free to recover.
+    [crew] = await Promise.all([crewDuringBoarding(R), loadGuns().catch(() => {})]);
+    if (!crew) crew = fallbackCrew();
+    root.add(crew.im);
+    for (let i = 0; i < CREW_CAPACITY; i++) crew.im.setColorAt(i, tint);
+    crew.im.instanceColor.needsUpdate = true;
     root.traverse(o => o.layers.set(INTERIOR_LAYER));
     saved = { mask: C.layers.mask, near: C.near, far: C.far, fov: C.fov, lights: [] };
     S.traverse(o => { if (o.isLight && !o.layers.isEnabled(INTERIOR_LAYER) && o.layers.isEnabled(5)) { o.layers.enable(INTERIOR_LAYER); saved.lights.push(o); } });
@@ -187,6 +249,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     fade.classList.remove('off');
     const pr = window.__preRender; if (pr) { const i = pr.indexOf(preRender); if (i >= 0) pr.splice(i, 1); }
     if (saved) { C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix(); for (const l of saved.lights) l.layers.disable(INTERIOR_LAYER); saved = null; }
+    if (crew) {
+      crew.im.count = 0;
+      crew.im.removeFromParent();
+      if (!crew.textured) { crew.im.dispose(); crew.im.geometry.dispose(); crew.im.material.dispose(); }
+      crew = null;
+    }
     root.visible = false; root.removeFromParent(); hud.show(false); ui.hidden = true; if (document.pointerLockElement === ui) document.exitPointerLock?.();
     if (window.__capInterior === api) window.__capInterior = null;
     onExit?.(why);
@@ -274,7 +342,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
         if (f.moving) f.ph += dt * (f.state === 'flee' ? 5.4 : 3.6) / crew.stride;
         E.set(-fall * Math.PI / 2 * .95, Math.PI - f.yaw, 0, 'YXZ');   // citizen meshes face +z at rotation 0
         M.compose(P.set(f.x, -fall * .2, f.z), Qt.setFromEuler(E), Sc.set(s, s, s)); crew.im.setMatrixAt(n, M);
-        if (crew.vat) { crew.anim.array[n * 2] = f.ph; crew.anim.array[n * 2 + 1] = f.moving && !dead ? 1 : 0; }
+        if (crew.anim) { crew.anim.array[n * 2] = f.ph; crew.anim.array[n * 2 + 1] = f.moving && !dead ? 1 : 0; }
         // leader: a crest light over the head; muzzle flash when it just fired
         if (f.leader && !dead) orb(f.x, 2.35 * s, f.z, .16, f.state === 'flee' ? 0x888888 : 0xffd27a, 1);
         n++;
@@ -330,7 +398,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   }
   const api = {
     enter, exit, eject, frame, get active() { return active || entering; },
-    ...(TEST ? { weaponPose: () => ({ ...viewPose, move: motion, model: FPS_WEAPONS[w.player.aim.id].model, visible: !!guns.get(FPS_WEAPONS[w.player.aim.id].model)?.vm.visible }) } : {}),
+    ...(TEST ? { crewVisual: () => {
+      if (!crew) return null;
+      const { im, textured } = crew;
+      return { textured, map: !!im.material.map, depthTest: im.material.depthTest, triangles: im.geometry.index?.count / 3,
+        count: im.count, capacity: im.instanceMatrix.count, layer: im.layers.isEnabled(INTERIOR_LAYER), fog: im.material.fog };
+    }, weaponPose: () => ({ ...viewPose, move: motion, model: FPS_WEAPONS[w.player.aim.id].model, visible: !!guns.get(FPS_WEAPONS[w.player.aim.id].model)?.vm.visible }) } : {}),
     stats: () => ({ active, x: +w.player.x.toFixed(1), z: +w.player.z.toFixed(1), hp: Math.round(w.player.hp), shield: Math.round(w.player.shield), weapon: w.player.aim.id, ammo: w.player.aim.ammo, nades: w.player.nades,
       foes: w.foes.filter(f => f.state !== 'dead').length, dead: w.foes.filter(f => f.state === 'dead').length, squads: Object.keys(w.squads), gen: w.genDown, core: w.coreDown, blast: w.blastOpen, phase: w.phase, kills: w.player.kills,
       draws: { glow: glow.count, orbs: orbs.count, crew: crew?.im.count || 0 }, programs: R.info.programs?.length || 0 }),

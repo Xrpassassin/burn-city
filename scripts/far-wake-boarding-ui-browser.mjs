@@ -4,11 +4,16 @@ import { chromium } from 'playwright';
 const origin = process.argv[2] || 'http://127.0.0.1:8080';
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 try {
-  for (const mobile of [false,true]) {
+  for (const mode of ['warm','cold','slow']) {
+    const mobile=mode!=='warm';
     const ctx = await browser.newContext({ viewport:mobile?{width:390,height:844}:{width:1280,height:800}, hasTouch:mobile,isMobile:mobile });
     try {
       const page=await ctx.newPage();
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
+      if (mode==='slow') await page.route('**/patrol-officer.far.bin',async route=>{
+        await new Promise(resolve=>setTimeout(resolve,6000));
+        await route.continue().catch(()=>{}); // the test may already have closed this tab
+      });
       await page.route('**/boarding-test.html*',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0}canvas{display:block}body.bc-cap-in #bcSpaceHud{display:none}</style>
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
@@ -19,6 +24,27 @@ import {createCapitalBattle} from '/space/capital-battle.mjs';
 import {capitalPose} from '/space/capital-core.mjs';
 import {installPilot} from '/js/city-space-pilot.mjs';
 const R=new T.WebGLRenderer(), S=new T.Scene(), C=new T.PerspectiveCamera(72,innerWidth/innerHeight,.1,10000), parent=new T.Group();
+if (!${mobile}) {
+  const {loadConquestInfantry}=await import('/conquest/infantry-model.mjs');
+  window.__cityCitizens={far:{'patrol-officer':await loadConquestInfantry(15,'patrol-officer')}};
+}
+window.crewImageDifference=()=>{
+  const crew=S.getObjectByName('boarding_crew'), gl=R.getContext();
+  const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+  const on=new Uint8Array(w*h*4),off=new Uint8Array(on.length);
+  R.render(S,C);
+  gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,on);
+  crew.visible=false;
+  try { R.render(S,C); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,off); }
+  finally { crew.visible=true; }
+  let pixels=0,low=h,high=0, maxDifference=0;
+  for(let i=0;i<on.length;i+=4){
+    const d=Math.max(Math.abs(on[i]-off[i]),Math.abs(on[i+1]-off[i+1]),Math.abs(on[i+2]-off[i+2]));
+    if(d>12){const y=Math.floor(i/(4*w));pixels++;low=Math.min(low,y);high=Math.max(high,y);maxDifference=Math.max(maxDifference,d);}
+  }
+  return {pixels, height:pixels?high-low+1:0, maxDifference};
+};
+window.crewMounted=()=>!!S.getObjectByName('boarding_crew');
 R.setSize(innerWidth,innerHeight);document.body.append(R.domElement);S.add(parent);C.layers.set(5);window.pilot=installPilot(document.querySelector('#bcSpaceHud'));
 S.add(new T.HemisphereLight(0xffffff,0xaabbee,3));S.children.at(-1).layers.enable(5);
 let f={...capitalPose('burn-drift'),speed:0,yaw:0,pitch:0}, t=performance.now();
@@ -38,6 +64,12 @@ requestAnimationFrame(frame);
       // Call the same action dispatcher as the orbit prompt with the available prompt.
       await page.evaluate(()=>window.battle.act(window.battle.prompts().find(x=>x.action==='gof-cap-board')));
       await page.waitForFunction(()=>window.__capInterior?.stats().active,null,{timeout:35000});
+      if (mode==='slow') {
+        assert.equal(await page.evaluate(()=>window.__capInterior.crewVisual().textured),false,'slow asset must not block entry');
+        assert.deepEqual(errors,[]);
+        console.log('390×844 touch: stalled crew asset falls back and boarding opens');
+        continue;
+      }
       const after = () => page.evaluate(()=>({ ...window.__capInterior.stats(), fov:window.cam.fov, optic:document.querySelector('#bcFps .scope').dataset.optic||'', t:window.__capInterior.world().t }));
       await page.waitForFunction(()=>window.__capInterior.weaponPose().visible && window.__capInterior.weaponPose().raise < .01);
       // Verify a real control triggers the visual recharge, rather than deriving its amount in the test.
@@ -89,8 +121,27 @@ requestAnimationFrame(frame);
       await checkOptic('scope',8.1);
       await toggle();
       await page.waitForFunction(()=>window.cam.fov>=71.9&&!document.querySelector('#bcFps .scope').dataset.optic);
+      // Check the actual WebGL pixels of a full distant body and hull occlusion, not
+      // just whether instances made it into the scene. Pin the foe in an idle pose.
+      await page.evaluate(()=>{
+        const b=window.__capInterior, w=b.world();
+        const sample=w.foes.find(f=>!f.leader);
+        for (const id of ['hangar','corA','gen','bridge','reactor']) w.squads[id]={};
+        w.foes.splice(0,w.foes.length,{...sample,id:700,state:'idle',x:0,z:-78,yaw:0,ph:0,cool:9,react:99,hp:80,lastHit:-99,alert:false,moveTo:null,squad:'hangar'});
+        b.god(true);
+        b.tp(0,-35,0);
+      });
+      await page.waitForFunction(()=>window.__capInterior.crewVisual()?.count===1);
+      assert.deepEqual(await page.evaluate(()=>window.__capInterior.crewVisual()),{textured:true,map:true,depthTest:true,triangles:1483,count:1,capacity:15,layer:true,fog:false});
+      const exposed=await page.evaluate(()=>window.crewImageDifference());
+      assert.ok(exposed.pixels>=15&&exposed.height>=12&&exposed.maxDifference>=20,'43m full-body contrast '+JSON.stringify(exposed));
+      await page.evaluate(()=>{const b=window.__capInterior; b.world().foes[0].z=-130;b.tp(0,-110,0);});
+      await page.waitForFunction(()=>window.cam.position.z < -108);
+      assert.equal((await page.evaluate(()=>window.crewImageDifference())).pixels,0,'blast door hides crew completely');
+      await page.evaluate(()=>window.__capInterior.exit('ship'));
+      assert.equal(await page.evaluate(()=>window.crewMounted()),false,'crew batch leaves the scene on exit');
       assert.deepEqual(errors,[]);
-      console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding recharge, pickup raise, movement, release, lost exterior view, red dot, 4×, 8× and zoom reset');
+      console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding recharge, pickup raise, movement, release, lost exterior view, red dot, 4×, 8× and zoom reset; 43m textured crew visible ('+JSON.stringify(exposed)+'), hull occlusion and mounted cleanup');
     } finally { await ctx.close(); }
   }
 }finally{await browser.close();}

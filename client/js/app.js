@@ -1,4 +1,5 @@
-import { plazaStreetLinks } from './city-street-links.mjs';
+import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
+import { FORECOURT } from './airport-forecourt.mjs';
 import {BURN_DEX_MARKETS,xrplDexFromKey,planetDexUrl} from './burn-dex-links.mjs';
 import { stopAtShopWalls, guardShopCamera } from './walk-in-shop-core.mjs';
 import { enabledPlanet, universeRoutes as getUniverseRoutes } from './planet-entry-policy.mjs';
@@ -640,11 +641,18 @@ CORE.filter(c=>N[c]).forEach(c=>{const n=N[c];streets.push({type:'line',a:new TH
   if([...DR].every(([o,r])=>o===n||o===m||o.name==='XRP'||segC(o.pos.x,o.pos.z,a,b)>r+3))streets.push({type:'line',a,b,ave:2})})})}
 // A BURN City preview: reserve the road corridor before surrounding parcels
 // are laid out. Both ends join real junctions in the existing renderer and traffic graph.
-if(!planet&&Q.get('street-links')==='1'&&N.XRP){
+const connectedRoads=Q.get('city-roads')==='preview';
+if(!planet&&(Q.get('street-links')==='1'||connectedRoads)&&N.XRP){
  const hub=streets.filter(s=>s.type==='ring'&&s.c===N.XRP.pos);
  for(const link of plazaStreetLinks({inner:hub[0],outer:hub[1],streets,colliders,plaza:{x:0,z:52},park:PARKA})){
   streets.push({...link,a:new THREE.Vector3(link.a.x,0,link.a.z),b:new THREE.Vector3(link.b.x,0,link.b.z)});
  }
+}
+if(!planet&&connectedRoads&&N.XRP){
+ const linkRoads=connectedStreetPreview({streets,hub:N.XRP.pos,
+  airport:Q.has('noairport')?null:{x:0,z:FORECOURT.entranceZ},colliders,park:PARKA,
+  isWet:estateLake(BASE_NODES,[LPD.c])});
+ for(const link of linkRoads)streets.push({...link,a:new THREE.Vector3(link.a.x,0,link.a.z),b:new THREE.Vector3(link.b.x,0,link.b.z)});
 }
 // road clearance (streets are 9.6 m incl. sidewalks); used deterministically by every placement below and by the load-time audit
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;

@@ -41,3 +41,28 @@ test('blocked or malformed sites fail closed instead of paving through an obstac
   assert.deepEqual(plazaStreetLinks({...fixture,colliders:[{x:0,z:0,r:70}]}),[]);
   assert.deepEqual(plazaStreetLinks({...fixture,outer:{...outer,r:41}}),[]);
 });
+
+test('regional preview attaches nested district streets and the airport to the main graph',async()=>{
+ const {connectedStreetPreview}=await import('./city-street-links.mjs');
+ const {findJunctions,buildGraph}=await import('./traffic-core.mjs');
+ const c={x:0,z:0}, district={x:0,z:-175};
+ const streets=[{type:'ring',c,r:62},{type:'ring',c:district,r:25},{type:'ring',c:district,r:42},
+  {type:'line',a:{x:0,z:-62},b:{x:0,z:-133}}];
+ const links=connectedStreetPreview({streets,hub:c,airport:{x:0,z:-335}});
+ assert.deepEqual(links.map(r=>r.tag),['district-access','airport-approach']);
+ assert.deepEqual(links[1].a,{x:0,z:-335});
+ assert.deepEqual(links[1].b,{x:0,z:-217});
+ const roads=[...streets,...links],g=buildGraph(roads,findJunctions(roads));
+ function route(from,to){
+  const stack=g.lanes.filter(l=>l.kind==='road'&&l.street===from),seen=new Set(stack);
+  while(stack.length){const lane=stack.pop();if(lane.kind==='road'&&lane.street===to)return true;
+    for(const next of lane.outs)if(!seen.has(next)){seen.add(next);stack.push(next);}
+  }
+  return false;
+ }
+ assert.ok(route(0,5)&&route(5,0),'airport has actual lane routes both ways');
+ assert.ok(route(0,1)&&route(1,0),'short district outlet is wired in both directions');
+ const barred=connectedStreetPreview({streets,hub:c,airport:{x:0,z:-335},isWet:(_,z)=>z<-260});
+ assert.deepEqual(barred.map(r=>r.tag),['district-access'],'never cross water to force a connection');
+ assert.equal(connectedStreetPreview({streets,hub:c}).length,1);
+});

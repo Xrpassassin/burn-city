@@ -48,12 +48,33 @@ function vehicleGeo() {
 // head / tail / indicator points per type: [x, y, zFront, zRear]
 const LIGHT = [[.62, .62, 2.16, -2.16], [.6, .62, 1.86, -1.86], [.68, .86, 2.31, -2.31], [.7, .86, 2.5, -2.58], [.72, .9, 2.5, -2.46], [.62, .62, 2.16, -2.16], [.85, 1.0, 3.36, -3.17], [.95, .9, 4.51, -4.51]];
 
-function vehicleMaterial() {
+function vehicleMaterial(preview) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .55, roughness: .35, envMapIntensity: 1 });
   m.onBeforeCompile = sh => {
     sh.vertexShader = 'attribute float vt;\nattribute float iType;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nif (abs(vt - iType) > .5) transformed = vec3(0.);');
   };
-  m.customProgramCacheKey = () => 'bc-traffic-veh-1'; return m;
+  if(preview){
+    const original=m.onBeforeCompile;
+    m.onBeforeCompile=sh=>{
+      original(sh);
+      sh.vertexShader='attribute vec4 iCrash;\nattribute vec2 iFootprint;\n'+sh.vertexShader.replace(
+        '#include <begin_vertex>',`#include <begin_vertex>
+        float forward = transformed.z / max(iFootprint.y, 0.1);
+        float side = transformed.x / max(iFootprint.x, 0.1);
+        float nose = iCrash.x * smoothstep(0.43, 1.0, forward);
+        float rear = iCrash.y * smoothstep(0.43, 1.0, -forward);
+        float rightHit = iCrash.z * smoothstep(0.64, 1.0, side);
+        float leftHit = iCrash.w * smoothstep(0.64, 1.0, -side);
+        transformed.z += 0.28 * (rear-nose);
+        transformed.x += 0.16 * (leftHit-rightHit);
+        transformed.y -= 0.09 * max(max(nose,rear),max(rightHit,leftHit));
+        #if defined(USE_COLOR) || defined(USE_INSTANCING_COLOR)
+          vColor.rgb *= 1.0 - 0.52 * max(max(nose,rear),max(rightHit,leftHit));
+        #endif
+      `);
+    };
+  }
+  m.customProgramCacheKey = () => preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'; return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -82,11 +103,14 @@ function build() {
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap + (LOANER_PREVIEW ? 4 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
-  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
+  const N = cap + (LOANER_PREVIEW ? 8 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const impact = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
+  const footprint = LOANER_PREVIEW ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
+  if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
+  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(LOANER_PREVIEW), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
   // lights: 6 points per car (2 head, 2 tail/brake, 2 indicators), additive sprites, one draw
-  const lp = new Float32Array(N * 6 * 3), lc = new Float32Array(N * 6 * 3), lg = new THREE.BufferGeometry();
+  const lp = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lc = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lg = new THREE.BufferGeometry();
   lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3).setUsage(THREE.DynamicDrawUsage)); lg.setDrawRange(0, 0);
   const lights = new THREE.Points(lg, new THREE.PointsMaterial({ size: 1.1, map: spriteTex(), vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: true, toneMapped: false }));
   lights.frustumCulled = false; lights.name = 'traffic-lights'; grp.add(lights);
@@ -318,17 +342,45 @@ function build() {
       qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col);
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
       veh.setColorAt(k, col); iType.array[k] = car.type;
+      const zones=car.damageZones;
+      if(impact){
+        impact.setXYZW(k,zones?.[0]||0,zones?.[1]||0,zones?.[2]||0,zones?.[3]||0);
+        footprint.setXY(k,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
+      }
       const Lt = LIGHT[car.type], fx = car.spec ? Math.sin(yaw) : car.hx, fz = car.spec ? Math.cos(yaw) : car.hz, rx = -fz, rz = fx, o = k * 18;
       const head = .35 + 1.4 * night, tail = car.brake ? 2.2 : .25 + .75 * night, ind = car.blink && blinkOn ? 2.2 : 0;
       const put = (j, lx, y, lz, r, g, b) => { P[o + j * 3] = car.x + rx * lx + fx * lz; P[o + j * 3 + 1] = y; P[o + j * 3 + 2] = car.z + rz * lx + fz * lz; C[o + j * 3] = r; C[o + j * 3 + 1] = g; C[o + j * 3 + 2] = b; };
       put(0, Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8); put(1, -Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8);
       put(2, Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05); put(3, -Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05);
+      // A severe hit can knock out the lamp nearest the damaged quarter.
+      for(let j=0;j<4;j++){
+        const zone=j<2?0:1,sideZone=j%2?2:3;
+        if(car.body<=0||(zones?.[zone]??0)>.91||(zones?.[sideZone]??0)>.77){
+          C[o+j*3]=C[o+j*3+1]=C[o+j*3+2]=0;
+        }
+      }
       const sx = car.blink > 0 ? Lt[0] + .08 : -Lt[0] - .08;   // indicator on the turning side, front + rear
       put(4, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[2] - .1, ind, ind * .55, 0); put(5, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[3] + .1, ind, ind * .55, 0);
       k++;
     }
-    veh.count = k; visN = k; veh.instanceMatrix.needsUpdate = true; if (veh.instanceColor) veh.instanceColor.needsUpdate = true; iType.needsUpdate = true;
-    lg.setDrawRange(0, k * 6); lg.attributes.position.needsUpdate = true; lg.attributes.color.needsUpdate = true;
+    veh.count = k; visN = k; veh.instanceMatrix.needsUpdate = true; if (veh.instanceColor) veh.instanceColor.needsUpdate = true; iType.needsUpdate = true; if(impact){impact.needsUpdate=true;footprint.needsUpdate=true;}
+    let sparks=0;
+    const fxImpact=TR.loaners?.effect;
+    if(fxImpact){
+      const age=(performance.now()-fxImpact.at)/1000;
+      if(age>=0&&age<.24&&Math.abs(fxImpact.x-cam.x)<40&&Math.abs(fxImpact.z-cam.z)<40){
+        sparks=fxImpact.kind==='crash'?8:3;
+        for(let j=0;j<sparks;j++){
+          const side=(j-(sparks-1)/2)*.7, push=(1+j%3)*age, o=(k*6+j)*3;
+          P[o]=fxImpact.x+age*side*fxImpact.nz+push*fxImpact.nx;
+          P[o+1]=.43+age*(1.4+j%3)-age*age*5;
+          P[o+2]=fxImpact.z-age*side*fxImpact.nx+push*fxImpact.nz;
+          const glow=(1-age/.24)*.89;
+          C[o]=glow;C[o+1]=glow*.4;C[o+2]=glow*.1;
+        }
+      }
+    }
+    lg.setDrawRange(0, k * 6 + sparks); lg.attributes.position.needsUpdate = true; lg.attributes.color.needsUpdate = true;
     // shops: hours + windows; the whole shop dressing is culled past 260 m
     shopTick(hour, day); shopGrp.visible = Math.hypot(cam.x - shopC.x, cam.z - shopC.z) < (LOW ? 200 : 300);
     if (arrows) arrows.visible = cam.y < (LOW ? 90 : 160);

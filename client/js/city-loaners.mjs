@@ -1,11 +1,11 @@
-import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay} from './city-loaner-core.mjs';
+import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 
 // The public city does not load this unless the explicit loaner preview is requested.
 // Cars are a local road test, not authority for taking another player's/NPC's vehicle.
 export function createCityLoaners(c,sim,{wet,peopleNear}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
- let active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
+ let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
  const hud=document.createElement('div');
  hud.id='city-loaner-status';hud.role='status';hud.setAttribute('aria-live','off');hud.hidden=true;
  Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
@@ -22,18 +22,37 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   return Math.abs(x)+r>900||Math.abs(z)+r>900||wet(x,z)
     ||c.colliders.some(q=>q.r>0&&q.h>.22&&overlap(x,z,r,q,q.r));
  }
- function vehicleHit(q,x,z,r) {
-  const fx=q.hx??Math.sin(q.yaw),fz=q.hz??Math.cos(q.yaw),w=q.spec?.width??q.T.w,half=q.spec?.len/2||(q.len/2);
+ function vehicleContact(q,x,z,r) {
+  const fx=q.hx??Math.sin(q.yaw),fz=q.hz??Math.cos(q.yaw),w=q.spec?.width??q.T.w,length=q.spec?.len??q.len;
   const dx=x-q.x,dz=z-q.z;
-  if(Math.abs(dx)>half+r+1||Math.abs(dz)>half+r+1)return false;
-  const dxOutside=Math.max(0,Math.abs(dx*fz-dz*fx)-w*.5);
-  const dzOutside=Math.max(0,Math.abs(dx*fx+dz*fz)-half);
-  return dxOutside*dxOutside+dzOutside*dzOutside<r*r;
+  if(Math.abs(dx)>length*.5+r+1.5||Math.abs(dz)>length*.5+r+1.5)return null;
+  const contact=boxContact(dx,dz,fx,fz,w,length,r);
+  if(contact&&q.v){contact.vx=fx*q.v;contact.vz=fz*q.v;}
+  return contact;
+ }
+ function driveContact(x,z,r,self) {
+  // A road-limit stop isn't a crash into an invisible object.
+  if(Math.abs(x)+r>900||Math.abs(z)+r>900||wet(x,z))return {boundary:true};
+  for(const q of c.colliders){
+   if(!(q.r>0&&q.h>.22&&overlap(x,z,r,q,q.r)))continue;
+   const dx=x-q.x,dz=z-q.z,d=Math.hypot(dx,dz);
+   if(d<1e-5)return true;
+   return {nx:dx/d,nz:dz/d};
+  }
+  for(const q of available){
+   if(q===self)continue;
+   const contact=vehicleContact(q,x,z,r);if(contact)return contact;
+  }
+  for(const q of getSim().cars){
+   if(!q.on)continue;
+   const contact=vehicleContact(q,x,z,r);if(contact)return contact;
+  }
+  return (!nearRoad(x,z)||Math.hypot(x-anchor.x,z-anchor.z)>118)?{boundary:true}:null;
  }
  function nearRoad(x,z) {return c.streets.some(q=>distToStreet(q,x,z)<5.9);}
  function hit(x,z,r,except=null) {
-  return solid(x,z,r)||available.some(q=>q!==except&&vehicleHit(q,x,z,r))
-    ||getSim().cars.some(q=>q.on&&vehicleHit(q,x,z,r));
+  return solid(x,z,r)||available.some(q=>q!==except&&vehicleContact(q,x,z,r))
+    ||getSim().cars.some(q=>q.on&&vehicleContact(q,x,z,r));
  }
  const accessible=()=>c.getMode()==='explore'&&!window.__cityPaused&&!window.__burnTowerOpen&&!window.__estatesIslandLive?.active
    &&!window.__skate?.active&&!window.__boat?.active&&!window.__exploreLock?.()&&!window.__wildsTravelLocked?.();
@@ -94,10 +113,10 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
  function syncShowroom(){showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
  function getNear(){
   if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
-  let closest=null, distance=4.4;
+  let closest=null, distance=5.8;
   for(const car of available){
    const d=Math.hypot(car.x-cPos.x,car.z-cPos.z);
-   if(d<distance){closest=car;distance=d;}
+   if(d<Math.max(4.4,car.spec.len*.5+1.3)&&d<distance){closest=car;distance=d;}
   }
   if(!closest)return null;
   // No climb through a solid wall between walker and the car.
@@ -107,6 +126,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
  let entry=null;
  return {
   cars:available,
+  get effect(){return effect;},
   get active(){return !!active;},
   get label(){const q=active||getNear();return q&&(active?'Exit '+q.spec.name:q.body>0?'Drive '+q.spec.name:null);},
   use(){
@@ -135,10 +155,13 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
    const q=active;
    hitLabel=Math.max(0,hitLabel-dt);
    const fwd=q.body>0?f:0;
-   const impacted=stepLoaner(q,dt,fwd,s,(x,z,r)=>hit(x,z,r,q)
-     // Driving stays on/near public paved streets and away from shorelines.
-     ||!nearRoad(x,z)||Math.hypot(x-anchor.x,z-anchor.z)>118);
-   if(impacted){hitLabel=.65;msg=q.body>0?'Impact':'Disabled · Exit vehicle';}
+   const impacted=stepLoaner(q,dt,fwd,s,(x,z,r)=>driveContact(x,z,r,q));
+   if(impacted){
+    const {kind,damage}=q.lastImpact;
+    if(damage&&kind!=='edge')effect={...q.lastImpact,at:performance.now()};
+    const label={edge:'Road limit',crash:'Hard impact',scrape:'Sideswipe',bump:'Bump'}[kind];
+    if(damage||hitLabel===0){hitLabel=.9;msg=q.body>0?label:'Disabled · Exit vehicle';}
+   }
    q.brake=impacted||f<=0;
    c.P.pos.set(q.x,0,q.z);c.P.vel.set(0,0,0);c.P.onGround=true;
    c.avatar.position.copy(cPos);c.avatar.visible=false;
@@ -150,7 +173,8 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
    cam.x+=((clear?tx:q.x-sx*2)-cam.x)*a;cam.y+=((clear?3.4:5.1)-cam.y)*a;cam.z+=((clear?tz:q.z-sz*2)-cam.z)*a;
    c.C.lookAt(q.x+sx*4,1.04,q.z+sz*4);
    const hp=Math.ceil(q.body/q.spec.body*100);
-   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'%'+(hitLabel>0?' · '+msg:'');
+   const state=hp===0?'Disabled':hp<=35?'Critical':hp<=72?'Damaged':hp<100?'Scuffed':'Intact';
+   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'% · '+state+(hitLabel>0?' · '+msg:'');
    if(label!==lastStatus){hud.textContent=label;lastStatus=label;}hud.hidden=false;
    return true;
   }

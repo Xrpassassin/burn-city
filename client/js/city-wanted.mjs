@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
-import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, DECK, COVER, moveContest } from './city-wanted-rules.mjs';
+import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearContestLine, moveContest } from './city-wanted-rules.mjs';
 
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
-  let gearWheel, equipped=null, deck, predicted, returnTo, intentAt=0, parkedCar, carArmed=false;
+  let gearWheel, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
@@ -52,11 +52,15 @@ export function makeCityWanted({ world, peers, send, self }) {
       const p=peers.get(id);
       if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9)continue;
       const d=Math.hypot(me.x-p.tx,me.z-p.tz);
-      if(d<dist){dist=d;result=id;}
+      if(d<dist&&clearContestLine(me,p.g.position)){dist=d;result=id;}
     }
     return result;
   }
   const tell=(op, data={}) => send({t:'wanted',op,...data});
+  function enter(op,data){
+    const {x,y,z}=world().P.pos;
+    tell(op,{...data,origin:{x,y,z}});
+  }
   function leave(){tell('leave');}
   function applyPose(pos){
     const w=world();if(!w?.P?.pos||!pos)return;
@@ -71,26 +75,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     if (now-intentAt>=250){
       send({t:'p',wd:[qx,qz]});intentAt=now;
     }
-    // Predict only against the same static deck, then reconcile every server snapshot.
+    // Predict only against the same static then reconcile every server snapshot.
     predicted=moveContest(predicted,qx/100,qz/100,dt);
     applyPose(predicted);
     return true;
-  }
-  function loadDeck(){
-    if(deck||!world()?.S)return;
-    deck=new THREE.Group();
-    deck.name='infamous-contest-deck';
-    const add=(x,y,z,w,h,d,color)=>{
-      const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:.63,metalness:.38}));
-      m.position.set(x,y,z);deck.add(m);
-    };
-    add(DECK.x,DECK.y-.38,DECK.z,DECK.hx*2,.76,DECK.hz*2,0x242c34);
-    for(const {x,z,hx,hz,h} of COVER)add(x,DECK.y+h/2,z,2*hx,h,2*hz,0x874c32);
-    for(const dir of [-1,1]){
-      add(DECK.x,DECK.y+.37,DECK.z+dir*DECK.hz,DECK.hx*2,.74,.2,0x625650);
-      add(DECK.x+dir*DECK.hx,DECK.y+.37,DECK.z,.2,.74,DECK.hz*2,0x625650);
-    }
-    world().S.add(deck);
   }
   function mount() {
     if(panel)return;
@@ -109,8 +97,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     car.type='button';
     car.onclick=()=>{
       if(!onFoot()||!near(world()?.P?.pos,PARKED_CAR,.2))return;
-      if(!carArmed){carArmed=true;feedback('Taking the sedan enters the INFAMOUS deck and enables PvP.');return;}
-      carArmed=false; tell('take-parked-car',{car:PARKED_CAR.id});
+      if(!inContestStreet(world().P.pos))return feedback('Stand beside the sedan to opt into PvP.');
+      if(!carArmed){carArmed=true;feedback('Taking the sedan enables INFAMOUS PvP right here on the street.');return;}
+      carArmed=false; enter('take-parked-car',{car:PARKED_CAR.id});
     };
     const strike=make('button','Attack','bc-wanted-action bc-wanted-strike');
     strike.title='Strike with the practice baton when an opted-in rival is in range';
@@ -120,8 +109,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     start.onclick=()=>{
       const p=world()?.P?.pos;
       if(!p||!safe()||Math.hypot(p.x-POST.x,p.z-POST.z)>POST.range-0.2)return;
-      if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter the plaza deck. Use Stand down to return to the city.”');return;}
-      armed=false; tell('challenge',{npc:POST.id});
+      if(!inContestStreet(p))return feedback('Step onto the open plaza streets to opt into PvP.');
+      if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter INFAMOUS right here. Stand down to turn PvP off.”');return;}
+      armed=false; enter('challenge',{npc:POST.id});
     };
     strike.onclick=()=>{const target=closest();if(safe()&&own&&equipped===LOANER&&target!==null)tell('strike',{target});};
     drop.onclick=leave;
@@ -167,8 +157,6 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(!nearPost)armed=false;
     if(!panel&&(nearby||local))mount();
     if(patrol||nearby||wanted.size)loadProps();
-    if(nearby||wanted.size)loadDeck();
-    if(deck)deck.visible=nearby||wanted.size>0;
     if(post)post.visible=w.C?.position.distanceToSquared(post.position)<80*80;
     if(patrol) {
       let n=0;
@@ -190,7 +178,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
-    const text=showFeedback?eventText:local?'Wanted · patrol pursuing':'Plaza contest · passive players are safe';
+    const text=showFeedback?eventText:local?'Wanted · patrol pursuing':'Plaza streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -218,24 +206,20 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    if(own&&returnTo)applyPose(returnTo);
-    own=null; predicted=null; returnTo=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null; predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(post)post.visible=false;
     if(patrol)patrol.count=0;
-    if(deck)deck.visible=false;
     if(parkedCar)parkedCar.visible=false;
     carArmed=false;
   }
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
-      if (own)applyPose(pos||returnTo);
-      equipped=null; predicted=null; returnTo=null;
+      if (own)applyPose(pos||predicted);
+      equipped=null; predicted=null;
     }else{
       if(!own){
-        const p=world()?.P?.pos;
-        returnTo=p&&{x:p.x,y:p.y,z:p.z};
         equipped=LOANER;intentAt=0;
       }
       const center=next[5];
@@ -253,16 +237,18 @@ export function makeCityWanted({ world, peers, send, self }) {
     drive, get active(){return !!own;}, leave,
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;
-      return enabled&&onFoot()&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
+      return enabled&&onFoot()&&!!p&&inContestStreet(p)&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
     },
     provoke(npc,confirmed){
       if (!this.canProvoke(npc))return false;
-      tell(confirmed?'cross-npc':'warn-npc',{npc:npc.id});
+      if(confirmed)enter('cross-npc',{npc:npc.id});
+      else tell('warn-npc',{npc:npc.id});
       return true;
     },
     dialog(m){
       if(!enabled)return;
-      if(m.kind==='full'&&!m.npc)feedback('The deck is full. Try again when a seat opens.');
+      if(m.kind==='outside'&&!m.npc)feedback('INFAMOUS is only available on the open plaza streets.');
+      else if(m.kind==='full'&&!m.npc)feedback('The plaza is full. Try again when a slot opens.');
       else window.__npcWantedReply?.(m);
     },
     welcome:next=>reset(next===true), close:()=>reset(false),

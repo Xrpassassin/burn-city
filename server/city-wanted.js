@@ -1,5 +1,5 @@
 'use strict';
-const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, ENTRY_SPOTS, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
 const walking = (c, now) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && Math.abs(c.y) < 4);
 const hit = (state, points) => {
@@ -25,21 +25,29 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
     dirty();
   }
-  function start(c, now, why) {
-    if(states.size>=ENTRY_SPOTS.length)return false;
-    const position=ENTRY_SPOTS.find(p=>!Array.from(states.values()).some(q=>inRadius(p,q.position,2.2)));
-    if(!position)return false;
-    const s = { health:HEALTH, shield:SHIELD, until:now+DURATION, heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position, returnTo:{x:c.x,y:c.y,z:c.z}, at:now, inputAt:now, dir:null };
+  function start(c, now, why, reported) {
+    // Passive presence is rounded/coalesced. Preserve the trigger point only if
+    // consistent with that last ground snapshot and the same server-owned footprint.
+    const position=reported===undefined ? {x:c.x,y:c.y,z:c.z} : reported;
+    if(!position||typeof position!=='object'||!inContestStreet(c)||!inContestStreet(position)||
+      Math.abs(position.y-c.y)>.1||!inRadius(c,position,1.1))return 'outside';
+    if(states.size>=CONTEST_CAPACITY)return 'full';
+    const s = { health:HEALTH, shield:SHIELD, until:now+DURATION, heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
-    return true;
+    return null;
+  }
+  function attempt(c, now, why, origin, npc) {
+    const kind=start(c,now,why,origin);
+    if(kind)reply(c,{t:'wanted-dialog',kind,...(npc?{npc}:{})});
   }
   function end(c, why, now) {
     const state=states.get(c.id);
     if (states.delete(c.id)) {
       if (why === 'caught' || why === 'movement' || why === 'boundary') rejoin.set(c,now+5000);
-      publish(c,null,why,state.returnTo);
+      Object.assign(c,state.position);
+      publish(c,null,why,state.position);
     }
   }
   // Active participants submit direction, never position. Packet frequency cannot
@@ -62,11 +70,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
     const s = states.get(c.id);
     if (!s&&!walking(c,now)) return;
     // An explicit challenge bound to the city NPC's fixed patrol post; no direct toggle.
-    if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range)) {
-      start(c,now,'challenge');
-    } else if (!s && m.op === 'take-parked-car' && m.car === PARKED_CAR.id && inRadius(c,PARKED_CAR,PARKED_CAR.range)) {
+    if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range) && (!m.origin || inRadius(m.origin,POST,POST.range))) {
+      attempt(c,now,'challenge',m.origin);
+    } else if (!s && m.op === 'take-parked-car' && m.car === PARKED_CAR.id && inRadius(c,PARKED_CAR,PARKED_CAR.range) && (!m.origin || inRadius(m.origin,PARKED_CAR,PARKED_CAR.range))) {
       // Resolve the authored interaction here; no arbitrary theft claims or ownership changes.
-      if (now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft')) reply(c,{t:'wanted-dialog',kind:'full'});
+      if (now >= (rejoin.get(c) ?? 0)) attempt(c,now,'theft',m.origin);
     } else if (!s && (m.op === 'warn-npc' || m.op === 'cross-npc') && typeof m.npc==='string' && m.npc.length<=64 && knownNpc(m.npc)) {
       if (now < (rejoin.get(c) ?? 0)) return;
       if (m.op === 'warn-npc') {
@@ -74,11 +82,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false }={
         reply(c,{t:'wanted-dialog',kind:'warning',npc:m.npc});
       } else {
         const w=warning.get(c);
-        if (!w || w.npc!==m.npc || now>=w.until || !inRadius(c,w,4)) {
+        if (!w || w.npc!==m.npc || now>=w.until || !inRadius(c,w,4) || (m.origin && !inRadius(m.origin,w,4))) {
           warning.delete(c);
           return reply(c,{t:'wanted-dialog',kind:'expired',npc:m.npc});
         }
-        if (!start(c,now,'provocation')) reply(c,{t:'wanted-dialog',kind:'full',npc:m.npc});
+        attempt(c,now,'provocation',m.origin,m.npc);
       }
     } else if (m.op === 'strike' && s && now-s.lastAttack >= 1400 && Number.isSafeInteger(m.target) && c.id !== m.target) {
       const other = clients.get(m.target);

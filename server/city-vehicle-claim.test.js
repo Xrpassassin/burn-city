@@ -1,0 +1,58 @@
+'use strict';
+const test=require('node:test'),A=require('node:assert/strict');
+const { makeCityVehicles }=require('./city-vehicle-claim');
+const { CITY_CURB_FLEET }=require('../client/js/city-curb-fleet.mjs');
+const now=100000;
+const fleet=(bays=CITY_CURB_FLEET)=>makeCityVehicles({bays,startWanted:c=>!c.block,mark:()=>{}});
+const citizen=(id,b,n=now)=>({id,x:b.x+2.15*Math.cos(b.yaw),y:0,z:b.z-2.15*Math.sin(b.yaw),md:'w',seen:true,posAt:n});
+
+test('private IDs, out of reach, roof, stale pose, moving modes and failed Wanted activation cannot take a public car',()=>{
+ const park=CITY_CURB_FLEET[0], f=fleet(), p=citizen(1,park);
+ for(const [id,o] of [[park.id,{x:p.x+30}],[park.id,{y:4}],['owned-car-1',{}],[park.id,{posAt:1}],[park.id,{sh:[1,2,3]}],[park.id,{j:true}],[park.id,{b:true}],[park.id,{block:true}]]) {
+  const q={...p,...o};A.equal(f.claim(q,id,now,q),false);
+ }
+ A.deepEqual(f.snapshot(),[]);
+});
+
+test('same curb car can have only one claimant even in simultaneous requests and one player cannot claim two',()=>{
+ const f=fleet(),b=CITY_CURB_FLEET[0],a=citizen(1,b),other=citizen(2,b);
+ A.equal(f.claim(a,b.id,now,a),true);
+ A.equal(f.claim(other,b.id,now,other),false);
+ const b2=CITY_CURB_FLEET[14];
+ A.equal(f.claim(a,b2.id,now,citizen(a.id,b2)),false);
+ A.equal(f.driver(a.id).bay,b);
+ A.equal(f.snapshot()[0][1],a.id);
+});
+
+test('driving changes the same public car only after the seat transition, with finite poses and bounded speed',()=>{
+ const b=CITY_CURB_FLEET[12],p=citizen(1,b),f=fleet();A.ok(f.claim(p,b.id,now,p));
+ A.equal(f.move(p,[b.x,b.z,b.yaw],now+100),null);
+ A.equal(f.move(p,[NaN,b.z,b.yaw],now+1310),null);
+ A.equal(f.move(p,[b.x+100,b.z,b.yaw],now+1310),null);
+ A.equal(f.move(p,[b.x,b.z,b.yaw+Math.PI],now+1310),null);
+ A.equal(f.move({id:2},[b.x,b.z,b.yaw],now+1310),null);
+ A.equal(f.move(p,[b.x+1,b.z,b.yaw],now+1310,()=>false),null);
+ A.equal(f.snapshot()[0][2],b.x);
+ const m=f.move(p,[b.x+1,b.z,b.yaw],now+1310);A.ok(m);A.equal(m.bay,b);
+ A.deepEqual(f.snapshot()[0].slice(0,4),[b.id,p.id,b.x+1,b.z]);
+});
+
+test('disconnect, ordinary exit and inactivity unlock the bay and reset it without duplicating cars',()=>{
+ const f=fleet(),b=CITY_CURB_FLEET.at(-1),p=citizen(1,b);
+ A.ok(f.claim(p,b.id,now,p));
+ A.ok(f.release(p.id,now+1,true));f.tick(now+1);A.equal(f.snapshot().length,0);
+ A.ok(f.claim(p,b.id,now+2,p));
+ f.tick(now+3503);A.equal(f.driver(p.id),undefined);
+ A.equal(f.snapshot()[0][1],0);
+ f.tick(now+50000);A.equal(f.snapshot().length,0);
+ const q=citizen(2,b,now+50000);A.ok(f.claim(q,b.id,now+50001,q));
+});
+
+test('parked fleet covers the central hub and all outer city sectors with several model families',()=>{
+ A.equal(new Set(CITY_CURB_FLEET.map(b=>b.id)).size,CITY_CURB_FLEET.length);
+ A.ok(CITY_CURB_FLEET.some(b=>Math.hypot(b.x,b.z)<50));
+ const outer=CITY_CURB_FLEET.filter(b=>Math.hypot(b.x,b.z)>195);
+ A.equal(outer.length,8);
+ A.equal(new Set(outer.map(b=>Math.round((4*Math.atan2(b.z,b.x)/Math.PI+8)%8)%8)).size,8);
+ A.ok(new Set(CITY_CURB_FLEET.map(b=>b.type)).size>=6);
+});

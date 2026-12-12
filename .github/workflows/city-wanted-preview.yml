@@ -5,11 +5,17 @@ on:
       - '.github/workflows/city-wanted-preview.yml'
       - 'server/city.js'
       - 'server/city-wanted*'
+      - 'server/city-vehicle-claim*'
+      - 'client/js/city-curb-fleet.mjs'
+      - 'client/js/city-seat-*'
+      - 'client/js/city-loaners.mjs'
+      - 'scripts/city-curb-fleet-browser.mjs'
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
       - 'client/js/city-wanted*'
       - 'client/city-wanted.css'
       - 'scripts/city-wanted-browser.mjs'
+      - 'scripts/city-infamous-roaming-browser.mjs'
       - 'scripts/city-infamous-rooms.mjs'
       - 'client/js/app.js'
       - 'client/js/npc-chat.mjs'
@@ -27,7 +33,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test server/city-wanted.test.js client/js/city-gear-wheel.test.mjs
+      - run: node --test server/city-wanted.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js client/js/city-seat-handoff.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: |
@@ -44,3 +50,11 @@ jobs:
           pid=$!
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 off
+
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-roaming-browser.mjs
+          node scripts/city-curb-fleet-browser.mjs

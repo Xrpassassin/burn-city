@@ -215,8 +215,9 @@ export function startNpcChat({ server = '', token } = {}) {
       warned=true;
       confrontationStatus.textContent=current.name+': “Back off, or I’m calling the patrol.”';
       confrontationButton.textContent='Push your luck · opt into PvP';
-    }else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
-    else if(m.kind==='full')resetConfrontation('The deck is full. Try again when a seat opens.');
+    }else if(m.kind==='outside')resetConfrontation('INFAMOUS is only available on the open plaza streets.');
+    else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
+    else if(m.kind==='full')resetConfrontation('The plaza is full. Try again when a slot opens.');
   };
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
   // app.js pointerup calls this before tower/sign picking; true = handled.

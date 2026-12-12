@@ -78,9 +78,22 @@ try {
   assert.equal(await b.page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
   assert.equal(await a.page.getByRole('button',{name:'Challenge nearby rival'}).isDisabled(),true);
   await b.page.waitForFunction(()=>window.__city.S.getObjectByName('wanted-patrol-drones')?.count>0);
+  assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
   console.log('Passive desktop sees patrol and cannot be challenged');
   await challenge(b);
   console.log('Desktop challenged the marshal');
+  const touchGear=a.page.getByRole('button',{name:'Gear',exact:true});
+  const dialog=a.page.getByRole('dialog',{name:'Wanted gear'});
+  await touchGear.tap();
+  await dialog.getByRole('button',{name:'Empty hands'}).tap();
+  await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].some(e=>e.textContent.startsWith('Challenge nearby')&&e.disabled));
+  await touchGear.tap();
+  assert.equal(await dialog.getByRole('button',{name:'Practice baton'}).count(),1);
+  await dialog.getByRole('button',{name:'Practice baton'}).tap();
+  await b.page.keyboard.down('g');
+  await b.page.getByRole('dialog',{name:'Wanted gear'}).waitFor({state:'visible'});
+  await b.page.keyboard.up('g');
+  await b.page.keyboard.press('Escape');
   const rival=a.page.getByRole('button',{name:'Challenge nearby rival'});
   await rival.waitFor({state:'visible'});
   await a.page.waitForFunction(()=>[...document.querySelectorAll('.bc-wanted-panel button')].find(b=>b.textContent.startsWith('Challenge nearby'))?.disabled===false);
@@ -90,5 +103,6 @@ try {
   await b.page.getByRole('button',{name:'Stand down'}).click();
   await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
+  assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
   console.log('Phone tap joins the same live city room; desktop sees Wanted badge/patrol while passive; both opt in before damage; stand down restores immunity.');
 }finally{await browser.close();}

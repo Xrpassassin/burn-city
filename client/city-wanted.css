@@ -7,3 +7,15 @@
 .bc-wanted-gauges progress{width:100%;height:.6rem;accent-color:#e87555}
 .bc-wanted-gauges progress:last-child{accent-color:#74c7f4}
 .bc-wanted-badge{margin-right:.35em;padding:.1em .3em;border-radius:.2em;background:#a63a28;color:#fff6d6;font-weight:900;letter-spacing:.04em}
+
+.bc-gear-wheel{color:#f4eadf;background:#111923;border:1px solid #bf7555;border-radius:.8rem;width:min(86vw,24rem);max-height:88dvh;overflow:auto;padding:.85rem;font:500 .9rem system-ui;text-align:center}
+.bc-gear-wheel::backdrop{background:#080b13bc}
+.bc-gear-wheel header{display:flex;justify-content:space-between;align-items:center;gap:1rem;text-align:left}
+.bc-gear-wheel h2{margin:0;font-size:1.25rem}
+.bc-gear-wheel button{min-height:44px;padding:.25rem .55rem;border:1px solid #bf7555;border-radius:.45rem;color:#fff0dd;background:#281811;cursor:pointer}
+.bc-gear-wheel button:focus-visible{outline:2px solid #a8dcff;outline-offset:2px}
+.bc-gear-wheel button[aria-pressed="true"]{background:#64301e;border-color:#ffd294}
+.bc-gear-ring{position:relative;min-height:134px;margin:0 0 .7rem;background:radial-gradient(ellipse,#242f3f 0%,#171e28 62%,transparent 65%)}
+.bc-gear-ring button{position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);max-width:38%}
+.bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(235px,43vh)}
+.bc-gear-ring:not([data-slots="1"]) button{width:29%;white-space:normal;overflow-wrap:anywhere}

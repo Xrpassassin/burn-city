@@ -1,3 +1,4 @@
+import { airportInterception, airportInterceptionFrame } from './cinder-airport-intercept.mjs';
 import { airportHull, readFrontierSave, markFlown, closeToShip } from './space-last-ship.mjs';
 // The ISS and the CB1 spaceship inside the main BURN City scene (credits: city-credits.html, assets: assets/space/).
 // - The ISS orbits high over the City on a slow game-scale orbit (same clock for every player), lit to match the
@@ -318,7 +319,7 @@ function init() {
     }
     return on;
   }
-  const HULL_STAGES = ['preflight', 'pilot-lift', 'pilot', 'ascent', 'return', 'dock', 'docked', 'dock-req', 'hold', 'glide', 'launch-out', 'bst-approach', 'bst-docked', 'bst-enter', 'bst-inside', 'iss-enter', 'iss-inside', 'space-land'];
+  const HULL_STAGES = ['airport-intercept', 'preflight', 'pilot-lift', 'pilot', 'ascent', 'return', 'dock', 'docked', 'dock-req', 'hold', 'glide', 'launch-out', 'bst-approach', 'bst-docked', 'bst-enter', 'bst-inside', 'iss-enter', 'iss-inside', 'space-land'];
   const DOCK_PRESENCE = ['dock-req', 'hold', 'glide', 'docked', 'bst-approach', 'bst-docked', 'launch-out'];
   // ---- CB1
   const ship = new THREE.Group(); ship.name = 'cb1_ship'; S.add(ship);
@@ -406,18 +407,20 @@ function init() {
     const orbital = manual && resumeSector;
     if (fs || !SP.ready || blocked() || window.__universeRailActive?.() || (opts.departCity && (!manual || !departure)) || (planetFlight && !planetEnabled)) return false;
     if (fleetEnabled && Number.isInteger(opts.pad) && padTops[opts.pad]) { myPad = opts.pad; ship.position.copy(parkPos()); ship.rotation.set(0, -Math.PI / 2, 0); }
+    const airportIntercept = airportInterception({ city: window.__cityScene,
+      wanted: window.__cityWanted?.active });
     const mode = window.__burnMode ? window.__burnMode() : 'orbit';
-    fs = { stage: orbital ? 'orbit-resume' : manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
+    fs = { stage: airportIntercept ? 'airport-intercept' : orbital ? 'orbit-resume' : manual ? (fleetEnabled ? 'preflight' : 'pilot-lift') : planetFlight ? 'planet-approach' : 'ascent', t: 0, prevMode: mode,
       resumeSector: orbital, camFrom: C.position.clone(), start: ship.position.clone(), departure, autoClimb: !!departure || viaSpace, aim: viaSpace ? 'memes-planet' : null, takeoffHull: desiredHull() };
     prepHull(fs.takeoffHull);
-    if (orbital) resumeSector = null;
+    if (orbital && !airportIntercept) resumeSector = null;
     if (departure) window.__universePreview?.close();
     const info = document.getElementById('info');
     document.activeElement?.blur?.();
     if (info) info.style.display = 'none';
     window.__setBurnMode && window.__setBurnMode('orbit'); if (BC && BC.orbit) BC.orbit.enabled = false;
-    if (manual) { pilot.setWaypoints(cityWaypoints); pilot.reset(); wantRoam(); }
-    if (!planetFlight && !manual) {
+    if (manual && !airportIntercept) { pilot.setWaypoints(cityWaypoints); pilot.reset(); wantRoam(); }
+    if (!airportIntercept && !planetFlight && !manual) {
       setFrame(issOrbit(Date.now() / 1000));
       fs.rdv = approachPos(beginFlight(), V());
       loadIss('near');
@@ -893,7 +896,25 @@ function init() {
       fs.liftRadioPlayed = true;
       radio.speak('liftoff');
     }
-    if (fs.stage === 'orbit-resume') {
+    if (fs.stage === 'airport-intercept') {
+      const beat = airportInterceptionFrame(fs.t);
+      ship.position.copy(fs.start);
+      ship.position.y += beat.lift;
+      camTo(camGoal.copy(ship.position).add(tmp.set(38, 12, 58)), ship.position, dt, 3);
+      if (beat.warned) {
+        status('TOWER CONTROL · Unauthorised launch', 'Cinder Battery responding · Abort to land safely');
+      } else {
+        status('CINDER BATTERY · Intercepted', 'Emergency landing engaged');
+        if (!fs.intercepted) {
+          fs.intercepted = true;
+          const banner = $('bcSpStatus');
+          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            banner.animate?.([{ color: '#fff4d5', textShadow: '0 0 18px #ff871e' }, { color: '#ffb675', textShadow:'none' }], { duration: 420 });
+          }
+        }
+      }
+      if (beat.done) startReturn();
+    } else if (fs.stage === 'orbit-resume') {
       status('Returning to orbit', 'Preparing your ship…');
       if (roamReady && gof && fs.orbitValidated) enterSpace();
       else if (!fs.orbitCheck && gof) {
@@ -1029,7 +1050,7 @@ function init() {
       if (u > .8) { const k = (u - .8) / .2; ship.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)), k); }
       if (u < .85) camTo(camGoal.copy(ship.position).addScaledVector(vel.lengthSq() > 1e-6 ? vel.clone().normalize() : UP, -40).addScaledVector(UP, 14), ship.position, dt, 2.5);
       else camTo(camGoal.set(myTop().x + 46, myTop().y + 20, myTop().z + 46), ship.position, dt, 2);
-      status('Returning to BURN City', `Altitude ${Math.round(ship.position.y - myTop().y)} m`);
+      status(fs.intercepted ? 'Emergency landing · BURN City' : 'Returning to BURN City', `Altitude ${Math.round(ship.position.y - myTop().y)} m`);
       if (u >= 1) finish();
     }
   }
@@ -1139,7 +1160,7 @@ function init() {
   }).catch(e => { SP.fleetError = String(e?.message || e); console.warn('space fleet', e); });
   // City presence ship field (city.js sendPos): only while CB1 flies in City airspace
   const shipNose = V();
-  window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
+  window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['airport-intercept', 'preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
   SP.canDepart = id => roamEnabled && bodies.some(b=>b.city===id);
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
   if ((Q.get('finalshipment') === '1' || Q.get('lastcrate') === '1') && !window.__planetCity) {

@@ -7,3 +7,11 @@
 .bc-wanted-gauges progress{width:100%;height:.6rem;accent-color:#e87555}
 .bc-wanted-gauges progress:last-child{accent-color:#74c7f4}
 .bc-wanted-badge{margin-right:.35em;padding:.1em .3em;border-radius:.2em;background:#a63a28;color:#fff6d6;font-weight:900;letter-spacing:.04em}
+/* One compact, static indicator: filled silhouettes plus a text readout for the driver. */
+.bc-wanted-heat,.bc-wanted-badge{display:inline-flex;align-items:center;gap:.22rem}
+.bc-wanted-heat{margin:.25rem 0 .1rem;font-weight:700}
+.bc-wanted-badge{vertical-align:middle;background:#29170f;padding:.19em .3em}
+.bc-heat-count{margin-right:.28rem}
+.bc-flame{display:inline-block;width:.86em;height:1.08em;background:#988178;clip-path:polygon(50% 0,63% 17%,63% 32%,76% 25%,92% 50%,98% 71%,89% 87%,72% 97%,50% 100%,27% 96%,10% 85%,2% 70%,9% 53%,28% 35%,36% 14%)}
+.bc-flame-lit{background:#ffb149}
+@media(forced-colors:active){.bc-flame{forced-color-adjust:none;background:GrayText}.bc-flame-lit{background:CanvasText}}

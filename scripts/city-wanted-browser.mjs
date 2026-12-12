@@ -8,7 +8,7 @@ const HARNESS=`<!doctype html><meta name="viewport" content="width=device-width,
 import * as THREE from 'three';
 const x=Number(new URLSearchParams(location.search).get('x'));
 const C=new THREE.PerspectiveCamera(48,1,.1,1000);
-C.position.set(4,2,60); C.lookAt(4,2,54); C.updateMatrixWorld();
+C.position.set(4,4,65); C.lookAt(4,3,54); C.updateMatrixWorld();
 window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(x,0,54)},getMode:()=> 'explore',isTour:()=>false,TIER:'low',MOBILE:matchMedia('(pointer:coarse)').matches};
 window.__ready=true;
 await import('/js/city.js');
@@ -32,7 +32,7 @@ async function session(mobile,x) {
   await page.goto(origin+(FULL?'/?':'/__wanted-test.html?')+q,{waitUntil:'domcontentloaded'});
   return {ctx,page,received};
 }
-async function lateJoin(activeId) {
+async function lateJoin(activeId,level) {
   const s=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
   try {
     await new Promise((resolve,reject)=>{
@@ -46,7 +46,7 @@ async function lateJoin(activeId) {
           s.send(JSON.stringify({t:'wanted',op:'strike',target:activeId}));
           s.send(JSON.stringify({t:'wanted',op:'fire',target:activeId}));
         }
-        if(m.t==='s'&&m.wanted?.some(row=>row[0]===activeId)){clearTimeout(timeout);resolve();}
+        if(m.t==='s'&&m.wanted?.some(row=>row[0]===activeId&&row[4]===level)){clearTimeout(timeout);resolve();}
       });
     });
   }finally{s.close();}
@@ -72,7 +72,8 @@ try {
   await challenge(a);
   console.log('Phone challenged the marshal');
   const activeId=a.received.find(m=>m.t==='w').id;
-  await lateJoin(activeId);
+  await lateJoin(activeId,1);
+  await a.page.locator('.bc-wanted-heat[data-heat="1"]').waitFor();
   assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
   await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
   assert.equal(await b.page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
@@ -87,6 +88,11 @@ try {
   await a.page.waitForTimeout(1500);
   await rival.tap();
   await b.page.waitForFunction(()=>document.querySelector('.bc-wanted-status').textContent==='A rival hit you');
+  await a.page.locator('.bc-wanted-heat[data-heat="2"]').waitFor();
+  assert.equal(await a.page.locator('.bc-wanted-heat .bc-flame-lit').count(),2);
+  await b.page.locator('.bc-wanted-badge[data-heat="2"]').waitFor();
+  assert.equal(await b.page.locator('.bc-wanted-badge .bc-flame-lit').count(),2);
+  await lateJoin(activeId,2);
   await b.page.getByRole('button',{name:'Stand down'}).click();
   await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});

@@ -5,18 +5,20 @@ const base=process.argv[2]||'http://127.0.0.1:8054';
 const args=['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'];
 const browser=await chromium.launch({args});
 try{
- for(const mobile of [false,true]){
+ for(const [cityId,mobile] of [['xrpl',false],['xrpl',true],['solana',true],['sui',true]].filter(([id])=>!process.env.GARAGE_CITY||id===process.env.GARAGE_CITY)){
   const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:960,height:640},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
   try{
    await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==base)return r.abort();
+    if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui'],railCities:['xrpl','solana','sui'],fullCityPreview:['solana','sui']}});
     if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
     return r.continue();
    });
    const p=await ctx.newPage(),faults=[];
+   p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text());});
    p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Vehicle preview unavailable/.test(m.text()))console.error(m.text());});
-   const q='/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&traffictest';
+   const q='/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&traffictest&street-links=1&city='+cityId;
    await p.goto(base+q+(mobile?'':'&garage=preview'),{waitUntil:'domcontentloaded'});
    await p.waitForFunction(()=>window.__traffic?.ready,null,{timeout:120000});
    if(mobile){
@@ -24,10 +26,11 @@ try{
     await p.goto(base+q+'&garage=preview',{waitUntil:'domcontentloaded'});
    }
    if(faults.length)console.log('page faults',faults);
-   await p.waitForFunction(()=>window.__traffic?.loaners?.cars.length>=4,null,{timeout:90000});
+   await p.waitForFunction(()=>window.__traffic?.loaners?.cars.length===8,null,{timeout:90000});
    const data=await p.evaluate(()=>window.__traffic.loaners.cars.map(({x,z,spec})=>({x,z,name:spec.name})));
-   console.log(data);
-   assert.equal(new Set(data.map(q=>q.name)).size,4);
+   console.log(cityId,data.map(q=>q.name));
+   if(cityId!=='xrpl')assert.equal(await p.evaluate(()=>window.__planetCity),cityId);
+   assert.equal(new Set(data.map(q=>q.name)).size,8);
    await p.evaluate(()=>{
     const car=window.__traffic.loaners.cars[0], city=window.__city;
     window.__setBurnMode('explore');city.P.pos.set(car.x+Math.cos(car.yaw)*1.8,0,car.z-Math.sin(car.yaw)*1.8);
@@ -37,7 +40,11 @@ try{
    assert.match(await p.locator('#city-loaner-showroom').textContent(),/Free local test drives/);
    await p.locator('#city-loaner-showroom summary').click();
    await p.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Drive Comet'));
-   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   if(mobile){
+    const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
+    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    await p.locator('#tUse').tap();
+   }else await p.keyboard.press('e');
    await p.waitForFunction(()=>window.__traffic.loaners.active);
    await p.locator('#city-loaner-status').waitFor();
    assert.match(await p.locator('#city-loaner-status').textContent(),/Condition 100%/);
@@ -63,8 +70,13 @@ try{
     catch(e){console.log(await p.evaluate(()=>({car:window.__traffic.loaners.cars[0],b:window.__roadTestBlock,k:window.__city.input.keys.KeyW,h:document.getElementById('city-loaner-status')?.textContent})));throw e;}
     await p.keyboard.up('w');
     assert.match(await p.locator('#city-loaner-status').textContent(),/Condition (?:[0-9]|[1-9][0-9])%/);
+    await p.waitForFunction(()=>window.__traffic.grp.getObjectByName('traffic-vehicles').geometry.attributes.iCrash.array.some(x=>x>0));
    }
-   if(mobile) await p.locator('#tUse').tap();else await p.keyboard.press('e');
+   if(mobile){
+    const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
+    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    await p.locator('#tUse').tap();
+   }else await p.keyboard.press('e');
    await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);
    await p.evaluate(()=>{
     const q=window.__traffic.loaners.cars[3],city=window.__city;

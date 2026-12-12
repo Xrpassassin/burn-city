@@ -44,8 +44,8 @@ const SAVE_KEY = 'bc.conquest.v1';   // device-local preferences only; no credit
 // prefs also keep per-class loadouts (attachments + upgrade-tree picks) and weapon XP: in-game progression only
 const cameraMode = v => v === 'first' ? 'first' : 'third';
 const objOr = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
-const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire === true, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: false, perspective: 'third', loadouts: {}, xp: {} }; } };
-const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire === true, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
+const loadPrefs = () => { try { const j = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'), c = K.OLD_CLASS[j.cls] || j.cls; return { cls: K.CLASSES[c] ? c : 'trooper', autoFire: j.autoFire !== false, autoMelee: j.autoMelee !== false, perspective: cameraMode(j.perspective), loadouts: objOr(j.loadouts), xp: objOr(j.xp) }; } catch { return { cls: 'trooper', autoFire: true, autoMelee: true, perspective: 'third', loadouts: {}, xp: {} }; } };
+const savePrefs = p => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ cls: p.cls, autoFire: p.autoFire, autoMelee: p.autoMelee, perspective: p.perspective, loadouts: p.loadouts, xp: p.xp })); } catch {} };
 
 const sector = Object.hasOwn(SECTORS, Q.get('sector')) ? Q.get('sector') : 'burn-drift';
 const field = battlefield(sector) || { name: SECTORS[sector][0], terrain: '', style: 'relay' }, style = battlefieldStyle(field.style);
@@ -415,11 +415,14 @@ setInterval(() => { if (!$('cqSpawn').hidden) { const d = $('cqDeploy'), wait = 
 $('cqMenu').onclick = () => { if (confirm('Leave the battle? It counts as a loss.')) finish({ win: 'e', why: 'left' }); };
 
 // ---------- input: stick + look drag + fire (per pointer id), keyboard + mouse on desktop
-const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0;
-const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire');
+const stick = $('cqStick'), knob = stick.firstElementChild; let stickId = null, lookId = null, lookX = 0, lookY = 0, mouseDrag = 0;
+const fireHold = new Set(), zoomBtn = $('cqZoom'), autoFirePref = $('cqAutoFire'), autoMeleePref = $('cqAutoMelee');
 let zoom = false, cameraYaw = null, cameraPitch = null;
 autoFirePref.checked = prefs.autoFire;
 autoFirePref.onchange = () => { prefs.autoFire = autoFirePref.checked; savePrefs(prefs); };
+autoMeleePref.checked = prefs.autoMelee;
+autoMeleePref.onchange = () => { prefs.autoMelee = autoMeleePref.checked; savePrefs(prefs); };
+autoMeleePref.closest('label').hidden = !HALO_ON;
 // ADS (aim down sights): the class's optic sets the zoom (iron/red dot/ACOG/sniper scope), raising takes the optic's time
 let adsT = 0, crouch = false, breathHold = false, frictionOn = false, curSpread = 1;
 const AIM = G.newAim();
@@ -469,15 +472,40 @@ function reloadP() { if (HALO?.reload()) return; K.reload(P); }
 $('cqAb').addEventListener('pointerdown', e => { e.preventDefault(); useAbility(); });
 function useAbility() { if (!alive) return; if (P.gear?.active && ['rocket', 'focus'].includes(K.CLASSES[P.cls].ab.id)) { feed('Switch to your primary for this ability'); return; } if (net.guest) { if (P.abT > st.t) return; const c = K.CLASSES[P.cls]; if (['supply', 'rally'].includes(c.ab.id)) net.abRemote(c.ab.id); } K.ability(st, P); }
 canvas.addEventListener('pointerdown', e => {
-  if (!alive) return;
-  if (!touch && e.button === 0) { fireHold.add('mouse'); }
-  if (touch || e.button === 2 || e.button === 0) { if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); } }
+  if (!alive || (!touch && e.pointerType === 'mouse')) return;
+  if (lookId === null) { lookId = e.pointerId; lookX = e.clientX; lookY = e.clientY; canvas.setPointerCapture?.(e.pointerId); }
 });
+function steerView(e) {
+  const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1);
+  camYaw += (e.clientX - lookX) * k;
+  camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k));
+  lookX = e.clientX; lookY = e.clientY;
+}
+// Mouse events report individual button transitions; pointer capture follows a single
+// pointer and cannot model whether only fire or only aim is still held during a chord.
+if (!touch) {
+  canvas.addEventListener('mousedown', e => {
+    if (!alive || !P.alive || (e.button !== 0 && e.button !== 2)) return;
+    if (!mouseDrag) { lookX = e.clientX; lookY = e.clientY; }
+    mouseDrag |= e.button === 0 ? 1 : 2;
+    if (e.button === 0) fireHold.add('mouse');
+  });
+  addEventListener('mouseup', e => {
+    if (e.button === 0) { fireHold.delete('mouse'); mouseDrag &= ~1; }
+    if (e.button === 2) mouseDrag &= ~2;
+  }, true);
+  addEventListener('mousemove', e => {
+    if (!mouseDrag) return;
+    mouseDrag &= e.buttons;  // recover if release happened outside the page
+    if (!(mouseDrag & 1)) fireHold.delete('mouse');
+    if (mouseDrag) steerView(e);
+  });
+}
 canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = (touch ? .0062 : .0042) * (zoom ? Math.max(.12, C.fov / FOV_WIDE) * .95 : 1) * (frictionOn ? .55 : 1); /* ADS slows look with the zoom; light touch aim friction on a target */ camYaw += (e.clientX - lookX) * k; camPitch = Math.max(-.7, Math.min(.5, camPitch - (e.clientY - lookY) * k)); lookX = e.clientX; lookY = e.clientY; });
-function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (e.pointerType === 'mouse') fireHold.delete('mouse'); if (!fireHold.size) fireBtn.classList.remove('on'); }
+addEventListener('pointermove', e => { if (e.pointerId === lookId) steerView(e); });
+function lift(e) { if (e.pointerId === stickId) { stickId = null; input.mx = input.my = 0; knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); } if (e.pointerId === lookId) lookId = null; fireHold.delete(e.pointerId); if (!fireHold.size) fireBtn.classList.remove('on'); }
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(n, lift, true);
-function releaseInput() { setZoom(false); stickId = lookId = null; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
+function releaseInput() { setZoom(false); stickId = lookId = null; mouseDrag = 0; input.mx = input.my = 0; fireHold.clear(); input.keys.clear(); fireBtn.classList.remove('on'); knob.style.setProperty('--sx', '0px'); knob.style.setProperty('--sy', '0px'); }
 addEventListener('blur', releaseInput); addEventListener('pagehide', releaseInput); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
 addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select,summary')) return; if (e.code === 'KeyZ' && !e.repeat && alive) { if (!document.hidden) setZoom(!zoom); return; } if (gearLab && !e.repeat && e.code === 'KeyX') { switchSlot(); return; } if (gearLab && !e.repeat && e.code === 'KeyG') { throwGear(); return; } input.keys.add(e.code); if (e.code === 'KeyC' && !e.repeat && alive) crouch = !crouch; if (e.code === 'KeyR') reloadP(); if (e.code === 'KeyQ') useAbility(); if (e.code === 'Space') e.preventDefault();
   if (!alive && !$('cqSpawn').hidden) { if (e.code === 'ArrowRight') stepCar(1); else if (e.code === 'ArrowLeft') stepCar(-1); }
@@ -485,29 +513,10 @@ addEventListener('keydown', e => { if (e.target.closest?.('input,textarea,select
 addEventListener('keyup', e => input.keys.delete(e.code));
 
 // ---------- player step: move relative to the camera, aim along the camera, fire with a small aim assist
-const aimEnd = new THREE.Vector3(), autoPoint = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
+const aimEnd = new THREE.Vector3(), aimO = new THREE.Vector3(), aimD = new THREE.Vector3(0, 0, -1), aimR = new THREE.Vector3(1, 0, 0), aimU = new THREE.Vector3(0, 1, 0), shotD = new THREE.Vector3();
 let aimingAt = false;
 const solidAt = (x, y, z) => K.solidAt(map, x, y, z);
 let hmT = 0; function hitMark(kind) { const e = $('cqHitMark'); e.className = 'on' + (kind === 3 ? ' kill' : kind === 2 ? ' head' : kind === 1.5 ? ' sh' : ''); clearTimeout(hmT); hmT = setTimeout(() => { e.className = ''; }, kind === 3 ? 260 : 140); }
-function traceAutoTarget(v) {
-  if (!K.los(map, C.position, v) || cameraYaw !== camYaw || cameraPitch !== camPitch) return false;
-  // A conservative second trace blocks the full rendered cover radius for assisted shots.
-  for (const a of [C.position, P]) {
-    const dx = v.x - a.x, dz = v.z - a.z, l2 = dx * dx + dz * dz || 1;
-    for (const o of map.rocks) {
-      const t = Math.max(0, Math.min(1, ((o.x-a.x)*dx + (o.z-a.z)*dz) / l2));
-      if ((a.x+dx*t-o.x)**2 + (a.z+dz*t-o.z)**2 < (o.r*1.1)**2) return false;
-    }
-  }
-  const y = gy(v.x, v.z) + 1.26;
-  // Also reject intervening terrain. The normal rock trace deliberately works in X/Z.
-  for (let i = 1; i < 12; i++) {
-    const t = i / 12, a = C.position, x = a.x + (v.x - a.x) * t, z = a.z + (v.z - a.z) * t;
-    if (gy(x, z) > a.y + (y - a.y) * t) return false;
-  }
-  autoPoint.set(v.x, y, v.z).project(C);
-  return autoPoint.z >= -1 && autoPoint.z <= 1 && Math.abs(autoPoint.x) <= .07 && Math.abs(autoPoint.y) <= .09;
-}
 function playerStep(dt) {
   if (!alive) return;
   if (!P.alive) { alive = false; respawnAt = performance.now() + K.RESPAWN_S * 1000; hitFlash(); openSpawn(`You were taken down. ${st.tickets.p} reinforcements left.`); return; }
@@ -528,13 +537,17 @@ function playerStep(dt) {
   // light aim assist: touch screens slow the look over an enemy (friction) and get a slightly wider hitbox (magnetism)
   if (touch && frames % 3 === 0) frictionOn = !!G.rayHit(aimO, aimD, foes, gy, weapon.range, { assist: .9 }).u;
   else if (!touch) frictionOn = false;
-  let auto = null, error = Infinity;
-  const aimedAuto = zoom && prefs.autoFire && !document.hidden && !hud.hidden && !st.over;
-  if (aimedAuto) { C.updateMatrixWorld(); for (const v of foes) { const d = Math.hypot(v.x - P.x, v.z - P.z); if (d > weapon.range || d < .5 || !K.los(map, P, v)) continue; if (traceAutoTarget(v)) { const d2 = autoPoint.x ** 2 + autoPoint.y ** 2; if (d2 < error) { error = d2; auto = v; } } } }
-  if (frames % 4 === 0) { const u = aimedAuto ? auto : G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }   // the AI dodges the soldier you aim at
+  const manual = fireHold.size > 0 || k.has('Space');
+  const ready = P.cd <= 0 && P.reload <= 0 && P.mag > 0;
+  const assistActive = !manual && !document.hidden && document.hasFocus() && !hud.hidden && !st.over
+    && !CIN?.active && cloak?.status(st.t).phase !== 'active';
+  const swung = assistActive && prefs.autoMelee && !P.rocket && P.reload <= 0 && HALO?.autoMelee();
+  const auto = assistActive && !swung && (P.meleeT ?? -9) <= st.t + H.MELEE_CD - .32 && prefs.autoFire && ready && !P.rocket
+    && cameraYaw === camYaw && cameraPitch === camPitch
+    && G.reticleEnemy(aimO, aimD, st.units, P, gy, weapon.range, solidAt, v => K.los(map, P, v));
+  if (frames % 4 === 0) { const u = auto || G.rayHit(aimO, aimD, foes, gy, weapon.range, { solid: solidAt }).u; aimingAt = !!u; HALO?.aimAt(u); }
   $('cqCross').classList.toggle('on', aimingAt);
-  const firing = fireHold.size > 0 || k.has('Space') || !!auto;
-  if (firing && P.cd <= 0 && P.reload <= 0 && P.mag > 0) {
+  if ((manual || auto) && ready) {
     revealCloak();
     const rocket = P.rocket, focus = P.focus, type = rocket ? 'rocket' : fxType(P), pellets = rocket ? 1 : gp.pellets || 1;
     P.cd = weapon.rate; P.mag--; if (P.mag <= 0 && !HALO?.magOut()) P.reload = weapon.reload;
@@ -828,7 +841,7 @@ const net = (() => {
 })();
 
 // ---------- Halo-style combat, player side (halo-player.mjs): shields, melee, grenades, pickups, aim marking
-if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
+if (HALO_ON && !peacefulVisit) HALO = mountHalo({ S, st, P, C, gy, touch, gearLab, FXW, net, feed, hitMark, alive: () => alive, manualTouchMelee: () => !prefs.autoMelee, onAttack: revealCloak, yaw: () => camYaw, pitch: () => camPitch, kick: k => { kickP += k; kickY += (Math.random() - .5) * k; },
   foeName: d => `${POWER[d.side === 'p' ? me : foe].short} ${K.CLASSES[d.cls].name}`, ownName: () => K.CLASSES[P.cls].name, onSwap: () => renderHud() });
 // ---------- loop
 let last = performance.now(), ended = false, frames = 0;
@@ -906,7 +919,7 @@ $('cqAgain').onclick = () => { const u = new URL(location.href); u.searchParams.
   }
   spawnAt = K.spawnPosts(st, 'p')[0]?.id || null; openSpawn(); requestAnimationFrame(frame); loadMeta();
 })();
-if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
+if (TEST) window.__conquest = { st, P, net, stats, aimZoom: () => ({ zoom, auto: prefs.autoFire, yaw: camYaw, fov: C.fov, position: C.position.toArray() }), cmd: () => CMD?.stats() || null, ability: useAbility, pick: pickClass, step: stepCar, get renown() { return renown; }, set renown(v) { renown = v; drawClasses(); }, get token() { return token; }, deploy: () => $('cqDeploy').click(), finish, aim: (yaw, pitch = camPitch) => { camYaw = yaw; camPitch = pitch; AIM.rp = AIM.ry = 0; }, tp: (x, z) => { [P.x, P.z] = K.pushOut(map, x, z); }, fire: on => { if (on) fireHold.add('test'); else fireHold.delete('test'); }, guns: () => [...gunIM.keys()], gun: () => ({ ...AIM, spread: curSpread, sight: sightNow().id, ads: zoom, adsT, crouch, fov: C.fov, scope: scopeEl.className }), crouch: on => { crouch = !!on; }, breath: on => { breathHold = !!on; }, fx: () => FXW.stats(), preview: () => ({ pv: previewUnit(performance.now() / 1000), ready: !!playerLook.userData.defaultAvatar?.ready, vis: playerLook.visible, ended, alive }), shots: () => (st.shots || []).length, aimOn: () => st.aim !== false, near: () => NEAR?.stats() || null, cine: () => CIN && { active: CIN.active, kind: CIN.kind, ship: !!CIN.ship, shipVisible: !!CIN.ship?.visible, fov: C.fov, cam: C.position.toArray().map(v => +v.toFixed(1)), shipAt: CIN.ship ? CIN.ship.position.toArray().map(v => +v.toFixed(1)) : null, shipSize: CIN.ship ? new THREE.Box3().setFromObject(CIN.ship).getSize(new THREE.Vector3()).toArray().map(v => +v.toFixed(1)) : null }, skipCine: () => CIN?.skip(), halo: () => HALO && { ...HALO.state(), melee: HALO.melee, nade: HALO.nade, pick: HALO.pick }, vatBroken: () => vatBroken, modelSockets: () => Object.fromEntries(gunSockets), crowdDetail: () => [...infantry.values()].map(a => ({ count: a.mesh.count, still: a.mesh.material.customProgramCacheKey() !== 'vat-shared' })), weaponPose: () => {
   const matrix = weaponMatrix(P, P.yaw, lastDraw, new THREE.Matrix4()).toArray();
   return { holding: playerHolding, ...visuals.get(P), ...action, matrix, first: !!viewWeapon?.visible };
 }, models: () => ({ player: playerLook.userData.avatarSkin.model, playerVisible: playerLook.visible, infantry: [...infantry.values()].reduce((n, a) => n + a.mesh.count, 0), cast: Object.fromEntries([...infantry].map(([id, a]) => [id, a.mesh.count])), fallback: bodyIM.count }), get alive() { return alive; } };

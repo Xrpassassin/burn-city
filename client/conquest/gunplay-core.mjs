@@ -65,7 +65,7 @@ export function sampleCone(spreadDeg, r) { const R = spreadDeg * Math.PI / 180 *
 // blocked(o, point) -> true when cover/terrain is in the way. Returns { u, t, head, point } or { u: null, t, point } (the
 // first cover/terrain hit, or the end of range). Hitbox: vertical capsule radius HIT_R (+ assist), 1.85 m tall, head > 1.52 m.
 export const HIT_R = .36, BODY_H = 1.85, HEAD_Y = 1.52;
-export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null } = {}) {
+export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null, targetOnly = false } = {}) {
   let best = null, bt = range;
   const hl = Math.hypot(d.x, d.z) || 1e-9;
   for (const u of soldiers) {
@@ -75,9 +75,22 @@ export function rayHit(o, d, soldiers, ground, range, { assist = 0, solid = null
     const gy = ground(u.x, u.z), y = o.y + d.y * t; if (y < gy - .05 || y > gy + BODY_H) continue;
     best = { u, t, head: y > gy + HEAD_Y }; bt = t;
   }
+  // Reticle queries don't need a terrain impact when the ray misses every actor.
+  if (targetOnly && !best) return { u: null, t: range, point: null };
   // first solid thing along the ray before the soldier (terrain, rocks, walls): march in 0.75 m steps
   const end = best ? best.t : range;
   for (let t = .5; t < end; t += .75) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (y < ground(x, z) || solid?.(x, y, z)) return { u: null, t, point: { x, y, z } }; }
   const t = best ? best.t : range;
   return { u: best?.u || null, t, head: !!best?.head, point: { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t } };
+}
+
+/** Ground Conquest input assist. A friendly actor or solid scene prop blocks auto-fire. */
+export function reticleEnemy(o, d, units, player, ground, range, solid, clearFromPlayer) {
+  const targets = units.filter(u => u !== player && u.alive);
+  if (!targets.length) return null;
+  // The shoulder camera may be behind the player; eligibility still uses the player's weapon range.
+  const reach = range + Math.hypot(o.x - player.x, o.z - player.z);
+  const u = rayHit(o, d, targets, ground, reach, { solid, targetOnly: true }).u;
+  return u && u.side !== player.side && Math.hypot(u.x - player.x, u.z - player.z) <= range
+    && clearFromPlayer(u) ? u : null;
 }

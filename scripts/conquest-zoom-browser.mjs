@@ -19,14 +19,15 @@ try {
       // the camera and aim prefs live in the deploy screen
       const openPrefs = async () => { await page.locator('#cqAutoFire').waitFor({ state: 'attached' }); await page.evaluate(() => { document.querySelector('#cqSpawn details.opts').open = true; }); await pref.waitFor(); };
       await openPrefs();
-      assert.equal(await pref.isChecked(), false, 'never opted-in by default');
+      assert.equal(await pref.isChecked(), true, 'auto-fire is on for a fresh player');
       const perspective = page.locator('#cqPerspective');
       assert.equal(await perspective.inputValue(), 'third');
       assert.ok((await perspective.boundingBox()).height >= 44, 'camera picker has a touch-sized target');
-      await pref.check();
+      await pref.uncheck();
       await page.reload();
       await openPrefs();
-      assert.equal(await pref.isChecked(), true, 'device preference survives reload');
+      assert.equal(await pref.isChecked(), false, 'manual-fire preference survives reload');
+      await pref.check();
       await page.locator('#cqDeploy').click();
       assert.equal(await page.locator('#cqZoom').getAttribute('aria-pressed'),'false');
       if (touch) await page.locator('#cqZoom').tap(); else await page.keyboard.press('z');
@@ -48,11 +49,14 @@ try {
       });
       await page.waitForTimeout(600);
       assert.equal(await page.evaluate(()=>window.__conquest.P.mag),30,'no fire through a rock');
+      // Exit shoulder zoom and test that the same assist works using the wide reticle.
+      if (touch) await page.locator('#cqZoom').tap(); else await page.keyboard.press('z');
       await page.evaluate(()=>window.__conquest.st.map.rocks.pop());
-      await page.waitForFunction(()=>window.__conquest.P.mag<30);
+      await page.waitForFunction(()=>!window.__conquest.aimZoom().zoom && window.__conquest.P.mag<30);
       await page.evaluate(()=>{const t=window.__conquest;t.aim(0,.45);t.P.mag=30;});
       await page.waitForTimeout(600);
       assert.equal(await page.evaluate(()=>window.__conquest.P.mag),30,'no fire when looking over the target');
+      if (touch) await page.locator('#cqZoom').tap(); else await page.keyboard.press('z');
       await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
       await page.waitForFunction(()=>!window.__conquest.aimZoom().zoom && window.__conquest.aimZoom().fov>66);
       if (touch) await page.locator('#cqZoom').tap(); else await page.keyboard.press('z');
@@ -98,6 +102,7 @@ try {
       await page.reload();
       await openPrefs();
       assert.equal(await perspective.inputValue(), 'first', 'perspective survives reload');
+      if (!touch) await pref.uncheck();
       await page.locator('#cqDeploy').click();
       await page.waitForFunction(() => {
         const t = window.__conquest, [x,,z] = t.aimZoom().position;
@@ -106,6 +111,46 @@ try {
       await aim();
       await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === 'scope' && a.fov < 9; });
       if (touch) assert.equal(await page.locator('#cqBreath').isVisible(), true);
+      else {
+        // Real button chords with autofire explicitly off. The right-drag stays usable
+        // when primary is released first, and firing stays held when aim is released first.
+        await page.evaluate(() => {
+          const t = window.__conquest;
+          for (const u of t.st.units) if (u !== t.P) { u.ai = false; u.x = 120; u.z = 100; }
+          t.P.hp = 99999;
+          Object.assign(t.P, { mag: 5, cd: 0, reload: 0 });
+        });
+        assert.equal(await page.evaluate(() => window.__conquest.aimZoom().auto), false);
+        const point = { x: Math.round(width * .6), y: Math.round(height * .47) };
+        const yaw = () => page.evaluate(() => window.__conquest.aimZoom().yaw);
+        const mag = () => page.evaluate(() => window.__conquest.P.mag);
+        const nextShot = old => page.waitForFunction(n => window.__conquest.P.mag < n, old);
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down({ button: 'right' });
+        const initialYaw = await yaw();
+        await page.mouse.move(point.x + 35, point.y);
+        assert.notEqual(await yaw(), initialYaw, 'right drag reticle turns while scoped');
+        await page.mouse.down({ button: 'left' });
+        await nextShot(5);
+        await page.mouse.up({ button: 'left' });
+        const afterLeft = await mag(), leftReleaseYaw = await yaw();
+        await page.mouse.move(point.x + 68, point.y + 6);
+        assert.notEqual(await yaw(), leftReleaseYaw, 'aim drag survives left button release');
+        await page.waitForTimeout(1250); // longer than the Sniper weapon cooldown
+        assert.equal(await mag(), afterLeft, 'left release stops fire while right is still down');
+        await page.mouse.up({ button: 'right' });
+        await page.mouse.down({ button: 'right' });
+        await page.mouse.down({ button: 'left' });
+        await nextShot(afterLeft);
+        await page.mouse.up({ button: 'right' });
+        const afterRight = await mag();
+        await nextShot(afterRight);
+        await page.mouse.up({ button: 'left' });
+        const finalMag = await mag();
+        await page.waitForTimeout(1250);
+        assert.equal(await mag(), finalMag, 'both releases leave no stuck fire');
+        assert.equal(await page.evaluate(() => window.__conquest.aimZoom().zoom), true);
+      }
       await aim();
       await page.waitForFunction(() => { const a = window.__conquest.gun(); return a.scope === '' && a.fov > 66; });
       assert.equal(await page.evaluate(() => window.__conquest.models().playerVisible), false);

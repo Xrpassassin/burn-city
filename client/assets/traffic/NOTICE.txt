@@ -1,10 +1,16 @@
-The street fleet game meshes are adapted from Free Low Poly Vehicles Pack by
+The commercial, shuttle, and sport bodies are adapted from Free Low Poly Vehicles Pack by
 Raphael Gonçalves (RGS_Dev), dedicated to the public domain under CC0 1.0.
 Author page: https://rgsdev.itch.io/free-low-poly-vehicles-pack
 Source archive: https://opengameart.org/content/free-low-poly-vehicles-pack
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
-BURN City modifications: fitted the eight shapes to existing game footprints,
+Passenger vehicles (including the taxi base) are adapted from original Innerscene models,
+released under CC0 1.0:
+* Sedan: https://www.innerscene.com/tools/library/3d-parts/sedan-car-42109739
+* Hatchback: https://www.innerscene.com/tools/library/3d-parts/silver-five-door-compact-hatchback-6bf4a878
+* Compact SUV: https://www.innerscene.com/tools/library/3d-parts/generic-compact-suv-9f157ee5
+* Pickup: https://www.innerscene.com/tools/library/3d-parts/pickup-truck-da45aa3f
+
+BURN City modifications: stripped details and decimated high-detail art,  fitted the eight shapes to existing game footprints,
 baked material colors and lamp coordinates, and added two original light-bar
-trims. Rebuild with scripts/traffic-art/bake-rgs.py from only the authorized
-FBX assets. No upstream scripts or textures are shipped.
+trims. Rebuild with scripts/traffic-art/bake-rgs.py from the authorized RGS FBX and Innerscene GLB source assets. No upstream scripts or textures are shipped.

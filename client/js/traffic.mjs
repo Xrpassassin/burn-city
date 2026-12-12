@@ -365,7 +365,10 @@ function build() {
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
     const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
-    if(fleet)for(const part of fleet)part.count=0;
+    if(fleet){
+      for(const part of fleet)part.count=0;
+      lights.material.size=.61;
+    }
     for (const car of TR.loaners ? sim.cars.concat(TR.loaners.cars) : sim.cars) {
       if (!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
       if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
@@ -383,7 +386,7 @@ function build() {
         (art?.size??footprint).setXY(slot,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
       }
       const Lt = LIGHT[car.type], fx = car.spec ? Math.sin(yaw) : car.hx, fz = car.spec ? Math.cos(yaw) : car.hz, rx = -fz, rz = fx, o = k * 18;
-      const head = .35 + 1.4 * night, tail = car.brake ? 2.2 : .25 + .75 * night, ind = car.blink && blinkOn ? 2.2 : 0;
+      const head = art ? .12+1.35*night : .35+1.4*night, tail = car.brake ? 2.2 : .25+.75*night, ind = car.blink && blinkOn ? 2.2 : 0;
       const put = (j, lx, y, lz, r, g, b) => { P[o + j * 3] = car.x + rx * lx + fx * lz; P[o + j * 3 + 1] = y; P[o + j * 3 + 2] = car.z + rz * lx + fz * lz; C[o + j * 3] = r; C[o + j * 3 + 1] = g; C[o + j * 3 + 2] = b; };
       const [lx,ly,lz,bx,by,bz]=art?.lamps??[Lt[0],Lt[1],Lt[2],Lt[0],Lt[1]+.04,Lt[3]];
       put(0,lx,ly,lz+.04,head,head*.95,head*.8); put(1,-lx,ly,lz+.04,head,head*.95,head*.8);
@@ -395,8 +398,9 @@ function build() {
           C[o+j*3]=C[o+j*3+1]=C[o+j*3+2]=0;
         }
       }
-      const sx = car.blink > 0 ? Lt[0] + .08 : -Lt[0] - .08;   // indicator on the turning side, front + rear
-      put(4, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[2] - .1, ind, ind * .55, 0); put(5, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[3] + .1, ind, ind * .55, 0);
+      const sign=car.blink>0?1:-1;   // indicator on the turning side, front + rear
+      put(4, ind?sign*(lx+.08):0, ind?ly+.1:-50, lz-.1, ind, ind*.55, 0);
+      put(5, ind?sign*(bx+.08):0, ind?by+.1:-50, bz+.1, ind, ind*.55, 0);
       k++;
     }
     visN=k;

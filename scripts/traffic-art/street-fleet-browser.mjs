@@ -35,12 +35,16 @@ try{
      const car=window.__traffic.loaners.cars[0], c=window.__city;
      c.P.pos.set(car.x+Math.cos(car.yaw)*1.8,0,car.z-Math.sin(car.yaw)*1.8);c.P.onGround=true;c.P.vel.set(0,0,0);c.P.spawned=1;
     });
-    await p.waitForFunction(()=>window.__traffic.loaners.label?.includes('Drive Comet'));
+    await p.waitForFunction(()=>{
+     const t=window.__traffic, car=t.loaners.cars[0];
+     return document.getElementById('prompt').textContent.includes('Drive Comet')&&
+       !t.sim().cars.some(q=>q.on&&Math.hypot(q.x-car.x,q.z-car.z)<5.5);
+    });
+    if(process.env.FLEET_SCREENSHOT&&!touch)await p.screenshot({path:process.env.FLEET_SCREENSHOT});
     if(touch)await p.locator('#tUse').tap();else await p.keyboard.press('e');
     await p.waitForFunction(()=>window.__traffic.loaners.active && !document.getElementById('city-loaner-status').hidden);
     const before=await p.evaluate(()=>window.__traffic.loaners.cars[0].body);
     assert.ok(before>0);
-    if(process.env.FLEET_SCREENSHOT&&!touch)await p.screenshot({path:process.env.FLEET_SCREENSHOT});
    }else assert.equal(await p.evaluate(()=>window.__traffic.grp.getObjectByName('traffic-vehicles').visible),true);
    assert.equal(assets,1);assert.deepEqual(faults,[]);
    console.log(width+'×'+height+': '+(blocked?'asset failure returned to existing visible traffic':'replacement bodies render in traffic; existing garage controls work'));

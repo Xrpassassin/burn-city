@@ -9,6 +9,8 @@ on:
       - 'server/space-gof.mjs'
       - 'server/cinder-batteries.test.mjs'
       - 'scripts/cinder-batteries-browser.mjs'
+      - 'scripts/cinder-airport-art-browser.mjs'
+      - 'client/arena/assets/cosmo/cinder-airport-preview.glb'
       - '.github/workflows/cinder-batteries.yml'
 permissions:
   contents: read
@@ -29,3 +31,4 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/cinder-http.log 2>&1 &
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/cinder-batteries-browser.mjs http://127.0.0.1:8080
+          node scripts/cinder-airport-art-browser.mjs http://127.0.0.1:8080

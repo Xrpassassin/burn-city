@@ -5,11 +5,12 @@ import { createChallengeHud } from './cinder-batteries-challenge.mjs';
 import { createCinderAssist } from './cinder-batteries-assist.mjs';
 
 const DISH = new URL('../arena/assets/cosmo/kenney-satelliteDish.glb', import.meta.url);
+const AIRPORT_PREVIEW = new URL('../arena/assets/cosmo/cinder-airport-preview.glb', import.meta.url);
 const POLL_MS = 24000;
 const SHAPES = [[-42, 190, -38], [27, 231, -65], [62, 164, -16]];
 const clamp = p => Math.max(0, Math.min(1, p));
 
-export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, eventsEnabled = true, fetchCue = fetch, clock = () => performance.now() }) {
+export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, eventsEnabled = true, airportArt = false, fetchCue = fetch, clock = () => performance.now() }) {
   let scene = null, offset = 0, next = 0, pending = false, pack = null, announced = '', last = null, lease = 0, drawing = null;
   const assist = createCinderAssist(), challenge = createChallengeHud(notify);
   let button = null, assistScene = null;
@@ -63,12 +64,23 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     hinge.rotation.x = .22;
     const carrier = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), plate);
     carrier.scale.set(2.6, .65, 2.6); hinge.add(carrier);
-    let model = false;
-    // Kenney Space Kit / CC0. The existing dish is a fictional debris emitter.
-    new GLTFLoader().load(DISH.href, ({ scene: dish }) => {
-      dish.scale.setScalar(6); hinge.add(dish); carrier.visible = false; model = true;
+    let model = false, art = 'placeholder';
+    const loader = new GLTFLoader();
+    // Kenney Space Kit / CC0 baseline remains the default and failure fallback.
+    const loadDish = () => loader.load(DISH.href, ({ scene: dish }) => {
+      dish.scale.setScalar(6); hinge.add(dish); carrier.visible = false; model = true; art = 'dish';
     }, undefined, () => {});
-    return { body, hinge, get model() { return model; } };
+    if (airportArt) loader.load(AIRPORT_PREVIEW.href, ({ scene: preview }) => {
+      const bounds = new THREE.Box3().setFromObject(preview), size = bounds.getSize(new THREE.Vector3());
+      const span = Math.max(size.x, size.y, size.z);
+      if (!Number.isFinite(span) || span <= .01) return loadDish();
+      const group = new THREE.Group(), center = bounds.getCenter(new THREE.Vector3()), scale = 7.5 / span;
+      preview.position.add(new THREE.Vector3(-center.x, -bounds.min.y, -center.z));
+      group.add(preview); group.scale.setScalar(scale); group.position.y = .85; body.add(group);
+      carrier.visible = false; model = true; art = 'airport-preview';
+    }, undefined, loadDish);
+    else loadDish();
+    return { body, hinge, get model() { return model; }, get art() { return art; } };
   };
   const mount = () => {
     const root = new THREE.Group(); root.name = 'Cinder Batteries'; parent.add(root);
@@ -151,5 +163,5 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     flash.visible=reached;
     if (reached) { const fade=clamp((p-hit)/(1-hit)); flash.position.copy(point); flash.scale.setScalar(calm?6:4+15*fade); pulse.opacity=(calm?.54:.8)*(1-fade); }
   }
-  return { frame, towerFrame: inZone => eventsEnabled && challenge.frame(inZone, clock()), acceptCityContact: () => eventsEnabled && challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: station?.model ?? false, landmark: station?.body.visible ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
+  return { frame, towerFrame: inZone => eventsEnabled && challenge.frame(inZone, clock()), acceptCityContact: () => eventsEnabled && challenge.contact(true, clock()), stats: () => ({ last, challenge: challenge.phase(), model: station?.model ?? false, art: station?.art ?? null, landmark: station?.body.visible ?? false, allocated: !!pack, visible: pack?.root.visible ?? false }) };
 }

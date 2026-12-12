@@ -18,14 +18,18 @@ try {
     await wait(()=>window.__ready && window.__citySpace?.ready && window.__cityWanted);
     assert.equal(await p.evaluate(()=>window.__cityScene),'xrpl');
     // Inject the Wanted reader contract; the renderer and public launch method are real.
+    const launchPose = await p.evaluate(()=>window.__city.P.pos.toArray());
     assert.ok(await p.evaluate(()=>{
       Object.defineProperty(window.__cityWanted, "active", { configurable:true, value:true });
       return window.__citySpace.launch({destination:'free-flight'});
     }));
-    await wait(()=>document.querySelector('#bcSpStatus')?.textContent.includes('Unauthorised launch'));
+    await wait(()=>window.__citySpace.isInfamousIntercept() && document.querySelector('#bcSpStatus')?.textContent.includes('Unauthorised launch'));
     await wait(()=>document.querySelector('#bcSpStatus')?.textContent.includes('Intercepted'));
     await wait(()=>document.querySelector('#bcSpStatus')?.textContent.includes('Emergency landing'));
     await wait(()=>window.__citySpace.state().stage==='parked');
+    assert.equal(await p.evaluate(()=>window.__citySpace.isInfamousIntercept()),false);
+    const returned = await p.evaluate(()=>window.__city.P.pos.toArray());
+    assert.ok(Math.hypot(returned[0]-launchPose[0],returned[2]-launchPose[2])<.25,'returned to the prelaunch street position');
     const standardStage=await p.evaluate(()=>{
       Object.defineProperty(window.__cityWanted, "active", { configurable:true, value:false });
       if (!window.__citySpace.launch({destination:'free-flight'})) return null;

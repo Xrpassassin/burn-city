@@ -5,6 +5,11 @@ on:
       - '.github/workflows/city-wanted-preview.yml'
       - 'server/city.js'
       - 'server/city-wanted*'
+      - 'server/city-vehicle-claim*'
+      - 'client/js/city-curb-fleet.mjs'
+      - 'client/js/city-seat-*'
+      - 'client/js/city-loaners.mjs'
+      - 'scripts/city-curb-fleet-browser.mjs'
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
       - 'client/js/city-wanted*'
@@ -28,7 +33,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test server/city-wanted.test.js client/js/city-gear-wheel.test.mjs
+      - run: node --test server/city-wanted.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js client/js/city-seat-handoff.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: |
@@ -52,3 +57,4 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-infamous-roaming-browser.mjs
+          node scripts/city-curb-fleet-browser.mjs

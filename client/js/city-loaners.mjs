@@ -1,9 +1,10 @@
 import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
+import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
+import {citySeatScene} from './city-seat-scene.mjs';
 
-// The public city does not load this unless the explicit loaner preview is requested.
-// Cars are a local road test, not authority for taking another player's/NPC's vehicle.
-export function createCityLoaners(c,sim,{wet,peopleNear}) {
+// The garage remains a private local preview. Curb cars use separate room-owned identities.
+export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
  let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
  const hud=document.createElement('div');
@@ -11,6 +12,26 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
  Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
  document.body.append(hud);
  const getSim=sim;
+ const PUBLIC=curb?CITY_CURB_FLEET.map(b=>{
+  const spec=LOANERS.find(q=>q.type===b.type);
+  return {...b,publicId:b.id,bay:b,body:spec.body,speed:0,spec,col:spec.color,on:false,brake:true,blink:0};
+ }):[];
+ available.push(...PUBLIC);
+ let pending=null,arm=null,seatScene=null;
+ const feedback=text=>{hud.textContent=text;hud.hidden=false;hitLabel=1.8;};
+ const send=(op,id)=>window.__citySend?.({t:'cv',op,id});
+ const publicOn=()=>curb&&window.__cityCurbCars?.enabled===true;
+ const isPublic=q=>q?.publicId!==undefined;
+ function book(snap) {
+  if(!publicOn())return;
+  for(const v of PUBLIC){
+   const row=snap.rows.find(q=>q[0]===v.publicId);
+   v.on=true;v.driver=row?.[1]||0;v.vacated=!!row?.[5];
+   if(v!==active){
+    v.x=row?.[2]??v.bay.x;v.z=row?.[3]??v.bay.z;v.yaw=row?.[4]??v.bay.yaw;
+   }
+  }
+ }
  const showroom=document.createElement('details');showroom.id='city-loaner-showroom';showroom.hidden=true;
  Object.assign(showroom.style,{position:'fixed',top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',width:'min(340px,calc(100vw - 32px))',zIndex:37,border:'1px solid #738a9a',borderRadius:'10px',background:'#111b24f0',color:'#f2e9dd',font:'500 13px system-ui',boxSizing:'border-box'});
  const title=document.createElement('summary');title.textContent='Loaner Garage · Preview';Object.assign(title.style,{cursor:'pointer',padding:'11px 13px',minHeight:'44px',display:'list-item',boxSizing:'border-box'});
@@ -40,18 +61,18 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
    return {nx:dx/d,nz:dz/d};
   }
   for(const q of available){
-   if(q===self)continue;
+   if(q===self||!q.on)continue;
    const contact=vehicleContact(q,x,z,r);if(contact)return contact;
   }
   for(const q of getSim().cars){
    if(!q.on)continue;
    const contact=vehicleContact(q,x,z,r);if(contact)return contact;
   }
-  return (!nearRoad(x,z)||Math.hypot(x-anchor.x,z-anchor.z)>118)?{boundary:true}:null;
+  return (!nearRoad(x,z)||(!isPublic(self)&&Math.hypot(x-anchor.x,z-anchor.z)>118))?{boundary:true}:null;
  }
  function nearRoad(x,z) {return c.streets.some(q=>distToStreet(q,x,z)<5.9);}
  function hit(x,z,r,except=null) {
-  return solid(x,z,r)||available.some(q=>q!==except&&vehicleContact(q,x,z,r))
+  return solid(x,z,r)||available.some(q=>q.on&&q!==except&&vehicleContact(q,x,z,r))
     ||getSim().cars.some(q=>q.on&&vehicleContact(q,x,z,r));
  }
  const accessible=()=>c.getMode()==='explore'&&!window.__cityPaused&&!window.__burnTowerOpen&&!window.__estatesIslandLive?.active
@@ -72,9 +93,9 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   }
  }
  candidates.sort((a,b)=>a.d-b.d);
- for(const spec of LOANERS){
+ for(const spec of preview?LOANERS:[]){
   for(const t of candidates){
-   if(available.some(q=>Math.hypot(q.x-t.x,q.z-t.z)<9))continue;
+   if(available.some(q=>(!isPublic(q)||publicOn())&&Math.hypot(q.x-t.x,q.z-t.z)<9))continue;
    const car={...t,spec,body:spec.body,speed:0,type:spec.type,col:spec.color,on:true,brake:true,blink:0};
    const check=(x,z,r)=>solid(x,z,r)||!nearRoad(x,z);
    if(!poseClear(car,t.x,t.z,t.yaw,check))continue;
@@ -83,7 +104,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
    available.push(car);break;
   }
  }
- for(const {spec} of available){
+ for(const {spec} of available.filter(q=>!isPublic(q))){
   const row=document.createElement('p');row.textContent=spec.name+' · '+Math.round(spec.max*3.6)+' km/h · Body '+spec.body+' · Accel '+spec.accel.toFixed(1)+' m/s²';list.append(row);
  }
  const recall=document.createElement('button');recall.type='button';recall.textContent='Call my loaner';recall.disabled=true;
@@ -110,11 +131,26 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   const facing=Math.abs(dx)>Math.abs(dz)?direction:heading;
   recallStatus.textContent=selected.spec.name+' parked '+Math.round(bay.d)+' m '+facing+'.';
  });
- function syncShowroom(){showroom.hidden=!available.length||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;if(showroom.hidden)showroom.open=false;}
+ function syncShowroom(){
+  const snap=window.__cityCurbCars;
+  if(publicOn()&&snap!==syncShowroom.previous){syncShowroom.previous=snap;book(snap);}
+  if(!publicOn()){
+   for(const v of PUBLIC)v.on=false;
+   if(isPublic(active)||pending)cancelPublic(false);
+  }
+  showroom.hidden=!preview||!available.some(q=>!isPublic(q))||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;
+  if(showroom.hidden)showroom.open=false;
+  if(publicOn()&&!active&&!pending&&accessible()){
+   const next=PUBLIC.find(v=>v.on&&!v.driver&&!v.vacated&&v.bay.occupied&&Math.hypot(v.x-cPos.x,v.z-cPos.z)<7);
+   if(next){seatScene??=citySeatScene(c);seatScene.approach(next,true);}
+   else seatScene?.approach(null,false);
+  }
+ }
  function getNear(){
   if (!accessible()||!c.P.onGround||Math.abs(cPos.y)>.45||cooldown>0)return null;
   let closest=null, distance=5.8;
   for(const car of available){
+   if(!car.on||(isPublic(car)?car.driver||!nearCityVehicle(cPos,car):window.__cityWanted?.active))continue;
    const d=Math.hypot(car.x-cPos.x,car.z-cPos.z);
    if(d<Math.max(4.4,car.spec.len*.5+1.3)&&d<distance){closest=car;distance=d;}
   }
@@ -124,33 +160,82 @@ export function createCityLoaners(c,sim,{wet,peopleNear}) {
   return closest;
  }
  let entry=null;
+ const takePublic=q=>{
+  active=q;pending=null;c.P.near=null;
+  cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);
+ };
+ function cancelPublic(notify=true) {
+  const q=pending?.car??active;
+  if(!isPublic(q))return;
+  if(notify)send('release',q.publicId);
+  seatScene?.reset();
+  pending=null;active=null;entry=null;cooldown=.55;
+  hud.hidden=true;
+ }
  return {
+  acceptsPublic:()=>isPublic(active)||isPublic(getNear())||!!pending,
+  get publicDrive(){return isPublic(active)?[active.x,active.z,active.yaw]:null;},
+  reply(m){
+   if(m.op==='correct'&&isPublic(active)&&m.id===active.publicId&&Array.isArray(m.pose)){
+    const [x,z,yaw]=m.pose;Object.assign(active,{x,z,yaw,speed:0});return;
+   }
+   if(!pending||m.id!==pending.car.publicId)return;
+   if(m.op!=='granted'){pending=null;seatScene?.reset();feedback('That driver’s seat is no longer available.');return;}
+   const q=pending.car;
+   const canAnimate=q.bay.occupied&&!q.vacated&&seatScene?.begin(q);
+   q.driver=window.__cityCurbCars?.self;
+   pending.granted=performance.now();
+   pending.animate=!!canAnimate;
+  },
   cars:available,
   get effect(){return effect;},
-  get active(){return !!active;},
-  get label(){const q=active||getNear();return q&&(active?'Exit '+q.spec.name:q.body>0?'Drive '+q.spec.name:null);},
+  get active(){return !!active||!!pending;},
+  get label(){
+   if(pending)return pending.granted?'Taking the driver’s seat…':'Waiting for the driver’s seat…';
+   const q=active||getNear();
+   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(arm?.id===q.publicId&&arm.until>performance.now()?'Confirm take · enters INFAMOUS':'Take '+q.spec.name):'Drive '+q.spec.name);
+  },
   use(){
+   if(pending)return true;
    if(active){
     if(Math.abs(active.speed)>1){msg='Brake before exiting';hitLabel=1.2;return true;}
     const exit=loanerExit(active,exitClear);
     if(!exit){msg='No clear exit. Move away from the obstacle.';hitLabel=1.6;return true;}
     cPos.set(exit.x,c.groundAt(exit.x,exit.z,.3),exit.z);c.P.vel.set(0,0,0);
     c.input.yp.yaw=active.yaw+Math.PI;c.input.yp.pitch=-.13;
+    if(isPublic(active))send('release',active.publicId);
     active.speed=0;active=null;entry=null;hud.hidden=true;cooldown=.55;
     return true;
    }
    const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
+   if(isPublic(q)){
+    if(arm?.id!==q.publicId||arm.until<performance.now()){
+      arm={id:q.publicId,until:performance.now()+3900};return true;
+    }
+    if(q.bay.occupied&&!q.vacated&&!seatScene?.ready&&!seatScene?.failed){feedback('Driver animation is still loading. Try again in a moment.');return true;}
+    arm=null;pending={car:q,submitted:performance.now()};send('claim',q.publicId);return true;
+   }
    entry=cPos.clone();active=q;selected=q;c.P.near=null;
    recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
    cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);return true;
   },
   cancel(){
+   if(pending||isPublic(active))cancelPublic();
    if(active){active.speed=0;active=null;if(entry)cPos.copy(entry);entry=null;cooldown=.55;}
    hud.hidden=true;syncShowroom();
   },
   syncShowroom,
   drive(dt,f,s){
-   if(!active){cooldown=Math.max(0,cooldown-dt);return false;}
+   if(pending){
+    if(!accessible()||document.hidden||performance.now()-pending.submitted>3100){cancelPublic();return false;}
+    if(pending.granted){
+     const done=pending.animate?seatScene.step():performance.now()-pending.granted>1350;
+     if(done){const q=pending.car;seatScene?.reset();takePublic(q);}
+    }
+    return true;
+   }
+   if(!active){cooldown=Math.max(0,cooldown-dt);if(hitLabel>0){hitLabel-=dt;if(hitLabel<=0)hud.hidden=true;}return false;}
+   if(isPublic(active)&&(active.driver!==window.__cityCurbCars?.self||!window.__cityWanted?.active)){cancelPublic();return false;}
    if(!accessible()){this.cancel();return false;}
    const q=active;
    hitLabel=Math.max(0,hitLabel-dt);

@@ -40,3 +40,15 @@ infer a collision map from client reports or allow PvP elsewhere. Passive
 players in the city still see Wanted players and cannot take Wanted damage.
 Standing down stays where you are. The roaming timer is five minutes; idle
 socket timeout and opt-in protections still apply. No currency changes.
+
+### Shared curb fleet
+In the XRPL street pilot, synced curb cars span the hub and eight city sectors.
+Approach a marked driver's side with E / USE, then confirm before INFAMOUS
+starts. Some cars have one lazily reused NPC model and an authored exit animation.
+Only stable, room-owned public curb bays can be claimed. Decorative moving traffic,
+personal cars, and garage loaners remain ineligible. Use E / USE again when stopped
+to exit; the shared car can be retaken from where it was parked until it resets.
+The pilot uses the existing city socket and car batches, not a second simulation
+loop. The server owns reservations, proximity, timeout and movement envelopes;
+continuous chassis collision remains the existing local simulation. Set
+`CITY_INFAMOUS_CURB=0` to disable curb cars independently.

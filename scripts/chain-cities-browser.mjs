@@ -227,7 +227,6 @@ try {
   await assertMounted(mobile, city);
   await assertSharedRooms(mobile, city);
   if (shots) await mobile.screenshot({ path: shots + '/solara-landing-mobile.png' });
-  await mobile.evaluate(() => { document.getElementById('bcMoveGamesPanel')?.classList.remove('on'); });
   const tier = await mobile.evaluate(() => window.__city?.TIER);
   assert.equal(tier, 'low', 'low-tier mobile');
   if (shots) await mobile.screenshot({ path: shots + '/' + city.id + '-hud-mobile.png' });

@@ -1,0 +1,9 @@
+/* Server-gated Wanted preview. Ordinary city browsing gets no combat controls. */
+.bc-wanted-panel{position:fixed;top:max(4rem,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:8;background:#0c121ceb;color:#f4eadf;border:1px solid #bf7555;border-radius:.65rem;padding:.5rem;max-width:min(90vw,22rem);text-align:center;font:500 .8rem system-ui;box-shadow:0 .4rem 1rem #0008}
+.bc-wanted-panel button{margin:.15rem;min-height:44px;background:#281811;color:#fff0dd;border:1px solid #bf7555;border-radius:.4rem;padding:.35rem .5rem}
+.bc-wanted-panel button:disabled{opacity:.48}
+.bc-wanted-panel [hidden],.bc-wanted-panel[hidden]{display:none!important}
+.bc-wanted-gauges{display:grid;grid-template-columns:auto minmax(4rem,10rem);align-items:center;gap:.1rem .4rem;margin:.35rem}
+.bc-wanted-gauges progress{width:100%;height:.6rem;accent-color:#e87555}
+.bc-wanted-gauges progress:last-child{accent-color:#74c7f4}
+.bc-wanted-badge{margin-right:.35em;padding:.1em .3em;border-radius:.2em;background:#a63a28;color:#fff6d6;font-weight:900;letter-spacing:.04em}

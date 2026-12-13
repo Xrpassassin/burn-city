@@ -3,7 +3,7 @@
 // police + fire stations, a power plant and a wind farm outside town.
 // Budget: every repeated thing is one InstancedMesh; every sign/billboard face samples ONE canvas atlas (one material).
 import { npcLife } from './npc-life.mjs';
-import { registerWalkInShop } from './walk-in-shop-core.mjs';
+import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
 import * as THREE from 'three';
@@ -307,18 +307,6 @@ function build() {
   const SHOPS = [['mart', 0xd8562a, 0x2a1810], ['smoke', 0x7a4a9a, 0x1a1420], ['disp', 0x2f9a5a, 0x0f2014], ['coffee', 0xc8902a, 0x2a1c0c], ['arcade', 0x2a7ad8, 0x0c1424]];
   // Keep the original storefront footprint, awning, sign atlas and NPC threshold.
   // For these lots the street is -Z (the lakeside tackle shop faces +Z).
-  const storeWalls = [
-    [.3,6.4,9,-5.05,3.2,4.5],[.3,6.4,9,5.05,3.2,4.5],[9.8,6.4,.3,0,3.2,8.85],
-    [6.38,6.4,.3,-1.71,3.2,.15],[1.18,6.4,.3,4.31,3.2,.15],
-    [2.24,3.5,.3,2.6,4.65,.15],[10.6,.5,9.2,0,6.6,4.5]
-  ];
-  const fixtures = {
-    mart: [[1,1.65,3.4,-3.7,.825,5.2],[.85,1.4,2.6,-.8,.7,5.65],[2.8,1.05,.8,1.9,.525,7.4]],
-    smoke: [[.65,1.65,3.5,-4.16,.825,5.2],[3.05,1.05,.9,.7,.525,7.55]],
-    disp: [[.75,1.55,3.35,-4.03,.775,5.2],[3.3,1.08,.94,1.2,.54,7.4]],
-    coffee: [[1.1,.72,1.16,-2.5,.36,4],[1.1,.72,1.16,-2.6,.36,6.1],[3.25,1.1,.85,1.4,.55,7.4]],
-    arcade: [[.82,1.66,.8,-3.85,.83,3.45],[.82,1.66,.8,-3.85,.83,4.75],[.82,1.66,.8,-3.85,.83,6.05],[.82,1.66,.8,-3.85,.83,7.35]]
-  };
   const shopGeo = (wall,trim) => merge([
     ...storeWalls.map((b,i)=>box(...b,i===6?trim:wall)),
     box(5.8,2.25,.09,-1.72,1.93,-.045,0x293e46), box(5.63,.045,.08,-1.72,2.52,-.10,0x67818b),

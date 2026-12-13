@@ -26,3 +26,14 @@ assert.equal(db.prepare('SELECT 1 FROM estate_property_ownership WHERE property_
 assert.equal(reservations.get(b.reservationId).status,'reserved');
 assert.equal(capital.reservedDrops(),'2970000');
 console.log('Estates capital: versioned IMG/RLUSD routing, atomic settlement, restart/replay, privacy and failed-write rollback passed');
+
+db.exec(`CREATE TABLE estate_v4_splits(purchase_tx TEXT PRIMARY KEY,plx_drops TEXT,xrp_drops TEXT,rlusd_drops TEXT);
+ CREATE TABLE estate_v4_deposits(purchase_tx TEXT,state TEXT,note TEXT,xrp_remaining_drops TEXT);`);
+db.prepare('INSERT INTO estate_v4_splits VALUES(?,?,?,?)').run('A'.repeat(64),'2970000','0','0');
+let routed=capital.state(owner).capitalAllocations[0];
+assert.equal(routed.fundingState,'pending','a funding plan alone is not an invested leg');
+assert.equal(routed.pool,'IMG/PLX');
+assert.deepEqual(routed.fundingLegs,[{pair:'IMG/PLX',drops:'2970000'}],'accurately report a folded split');
+db.prepare("INSERT INTO estate_v4_deposits VALUES(?,'deposited',NULL,'0')").run('A'.repeat(64));
+routed=capital.state(owner).capitalAllocations[0];
+assert.equal(routed.fundingState,'invested');

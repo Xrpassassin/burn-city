@@ -186,7 +186,8 @@ try {
   await b.page.keyboard.up('w');
   await b.page.getByRole('button',{name:'Stand down'}).click();
   await b.page.waitForFunction(({old})=>!window.__cityWanted.active&&window.__city.P.pos.y===0&&Math.hypot(window.__city.P.pos.x-old[0],window.__city.P.pos.z-old[1])>1,{old});
-  await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
+  await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-strike')?.disabled===true);
+  assert.ok(b.received.some(m=>m.t==='wanted'&&m.id===b.received.find(v=>v.t==='w').id&&m.why==='leave'), 'server acknowledged Stand down');
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
   assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
   if(FULL(true)){

@@ -67,3 +67,22 @@ equip/recoil/reload motion. Accepted hits, ammo and reload timing are owned by
 the city server. Those hits still require the verified Plaza footprint and an
 opted-in rival; roaming, driving and passive observation are unchanged.
 There are no purchases, persistent inventory changes or wallet actions.
+
+### Whole-city release gate
+
+INFAMOUS starts at the interaction point in the existing city room. The Plaza
+is only a temporary hit-validation footprint, not a destination. Keep player
+movement, pursuit, traffic and passive observers in that room.
+
+Use one compact, versioned layout of gameplay blockers for the renderer and
+the room. Visual quality may change detail, not which solids block movement
+or hits. Start from the shared building placement and oriented shop definitions;
+index static blockers once per layout, rather than walking scene meshes on the
+room tick. Cursor/input and presence messages must not supply geometry.
+An older layout can continue spectating; it must not join combat until synced.
+
+Before enabling whole-city hits, compare the room's and clients' geometry in
+each district at all graphics tiers. Playtest downtown, a district seam, and
+a walk-in shop with two opted-in players and an immune third observer. Confirm
+entry and Stand down preserve position, the same doorway behaves on phone and
+desktop, solid walls block hits, and room memory and tick time do not regress.

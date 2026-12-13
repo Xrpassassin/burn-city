@@ -7,7 +7,7 @@ const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftsh
 const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:920,height:700}});
 await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
 const page=await ctx.newPage();
-let id, activation;
+let id, activation, stoodDown;
 let observed;
 const ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
 ws.on('message',str=>{const m=JSON.parse(str);if(m.t==='s')observed=m;});
@@ -16,6 +16,7 @@ page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
     const m=JSON.parse(payload);
     if(m.t==='w'&&m.wantedCitywide)id=m.id;
     if(m.t==='wanted'&&m.active&&m.id===id&&!activation)activation=m.pos;
+    if(m.t==='wanted'&&!m.active&&m.id===id&&m.why==='leave')stoodDown=true;
   }catch{}
 }));
 try {
@@ -52,6 +53,7 @@ try {
   assert.ok(Math.hypot(last[0]-grounded[0],last[2]-grounded[2])<.5,'remains INFAMOUS back at origin');
   await page.getByRole('button',{name:'Stand down'}).click();
   await page.waitForFunction(()=>!window.__cityWanted.active);
+  assert.ok(stoodDown,'server confirmed the player chose Stand down rather than expiring or disconnecting');
   const stopped=await page.evaluate(()=>window.__city.P.pos.toArray());
   assert.ok(Math.hypot(stopped[0]-last[0],stopped[2]-last[2])<.5);
   console.log('Full city: INFAMOUS starts in place, walks out of Plaza, remains visible to a passive WebSocket, gets intercepted without losing Wanted, and stands down in place');

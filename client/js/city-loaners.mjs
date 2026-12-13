@@ -1,10 +1,11 @@
+import {vehicleWearLabel} from './city-vehicle-wear.mjs';
 import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
 import {citySeatScene} from './city-seat-scene.mjs';
 
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
-export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}) {
+export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,curb=false}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
  let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
  const hud=document.createElement('div');
@@ -103,6 +104,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
    if(!poseClear(car,t.x,t.z,t.yaw,check))continue;
    if(![1,2,3,4].every(m=>poseClear(car,t.x+Math.sin(t.yaw)*m,t.z+Math.cos(t.yaw)*m,t.yaw,check)))continue;
    if(!loanerExit(car,(x,z)=>!solid(x,z,.42)))continue;
+   if(wear)car.wear={glass:0,flats:[0,0,0,0]};
    available.push(car);break;
   }
  }
@@ -267,7 +269,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,preview=true,curb=false}
    c.C.lookAt(q.x+sx*4,1.04,q.z+sz*4);
    const hp=Math.ceil(q.body/q.spec.body*100);
    const state=hp===0?'Disabled':hp<=35?'Critical':hp<=72?'Damaged':hp<100?'Scuffed':'Intact';
-   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'% · '+state+(hitLabel>0?' · '+msg:'');
+   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'% · '+state+vehicleWearLabel(q.wear)+(hitLabel>0?' · '+msg:'');
    if(label!==lastStatus){hud.textContent=label;lastStatus=label;}hud.hidden=false;
    return true;
   }

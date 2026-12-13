@@ -19,7 +19,7 @@ try{
         await press(settings);
         await press(page.getByRole('tab',{name:'Destinations',exact:true}));
       }else await press(page.getByRole('button',{name:'Movement and games',exact:true}));
-      await press(page.locator('[data-game="infamous"]'));
+      await press(page.locator('[data-city-action="infamous"]'));
       await page.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
     };
     const start=await actor();

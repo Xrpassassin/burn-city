@@ -54,4 +54,4 @@ continuous chassis collision remains the existing local simulation. Set
 `CITY_INFAMOUS_CURB=0` to disable curb cars independently.
 
 ### Start anywhere on foot
-When the XRPL citywide pilot is enabled, Settings → Destinations → INFAMOUS opens a confirmation without changing scene or position. The marshal is optional; car and NPC triggers still work. Cancel leaves you passive. This expands entry, not the verified PvP damage footprint.
+When the XRPL citywide pilot is enabled, Settings → Destinations → City activities → INFAMOUS opens a confirmation without changing scene or position. The marshal is optional; car and NPC triggers still work. Cancel leaves you passive. This expands entry, not the verified PvP damage footprint.

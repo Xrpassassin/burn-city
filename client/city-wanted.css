@@ -108,3 +108,8 @@
 @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
   html.hz .bc-wanted-panel{left:var(--left,8px);right:auto}
 }
+
+/* Outside the Plaza, patrol feedback should not shift the Stand down target. */
+@media (min-width:601px) and (pointer:fine){
+  .bc-wanted-panel[data-active="true"][data-roam="true"]{width:min(22rem,90vw);box-sizing:border-box}
+}

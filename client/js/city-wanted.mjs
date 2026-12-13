@@ -182,7 +182,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(parkedCar)parkedCar.visible=!window.__cityCurbCars?.enabled&&near(p,carNeighborhood);
     const nearby=nearPost||nearCar;
-    const local=own&&(safe()||citywide&&w.getMode()==='explore');
+    // A returning ship can still own the camera and overlay. Restore the street HUD only when the landing completes.
+    const local=own&&(citywide?w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.():safe());
     if(!nearPost)armed=false;
     if(!panel&&(nearby||local))mount();
     if(patrol||nearby||wanted.size)loadProps();

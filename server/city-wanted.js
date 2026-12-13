@@ -1,5 +1,6 @@
 'use strict';
 const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { CITY_PULSE:PULSE } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
 const ROAM_DURATION = 5 * 60 * 1000;
 const ROAM_LIMIT = 1200;
@@ -19,12 +20,13 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false }={}) {
+function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
   const wait = Symbol('wanted request time');
   const warnWait=Symbol('wanted warning request time');
+  const reloadWait=Symbol('wanted reload request time');
   function publish(c, state, why, returnTo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
     dirty();
@@ -38,9 +40,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       Math.abs(position.y-c.y)>.1||!inRadius(c,position,1.1))return 'outside';
     if(states.size>=CONTEST_CAPACITY)return 'full';
     const s = { health:HEALTH, shield:SHIELD, until:now+(citywide?ROAM_DURATION:DURATION), heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
+    if(pulse&&citywide)s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
+    kit(c,s,'ready');
     return null;
   }
   function attempt(c, now, why, origin, npc) {
@@ -85,9 +89,42 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     s.position=next;
     return true;
   }
+  function kit(c,s,event){
+    if(s.pulse)reply(c,{t:'wanted-kit',event,rounds:s.pulse.rounds,reserve:s.pulse.reserve,reloading:!!s.pulse.reloadAt});
+  }
+  function completeReload(c,s,now){
+    const p=s.pulse;
+    if(!p?.reloadAt||now<p.reloadAt)return;
+    const add=Math.min(PULSE.capacity-p.rounds,p.reserve);
+    p.rounds+=add;p.reserve-=add;p.reloadAt=0;
+    kit(c,s,'loaded');
+  }
+  function attack(c,s,m,now){
+    const fired=m.op==='pulse-fire', p=s.pulse;
+    if(fired){
+      if(!p)return;
+      completeReload(c,s,now);
+      if(p.reloadAt||!p.rounds)return;
+    }
+    if(now-s.lastAttack<(fired?PULSE.shotMs:1400)||!Number.isSafeInteger(m.target)||c.id===m.target)return;
+    const other=clients.get(m.target),victim=states.get(m.target);
+    if(!other||!victim||now>=s.until||now>=victim.until||now-victim.lastDamage<1000||
+      !inRadius(s.position,victim.position,fired?PULSE.range:5)||!clearContestLine(s.position,victim.position)||
+      (citywide&&(canDrive(c)||canDrive(other)||!inContestStreet(s.position)||!inContestStreet(victim.position))))return;
+    s.lastAttack=now;
+    if(fired){p.rounds--;kit(c,s,'fired');}
+    s.strikes=Math.min(3,s.strikes+1);
+    const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
+    if(heat!==s.heat){
+      s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');
+    }
+    victim.lastDamage=now;
+    hit(victim,fired?PULSE.damage:18);
+    if(!victim.health)end(other,'caught',now);else publish(other,victim,'strike');
+  }
   function handle(c, m, now) {
     if (m.op === 'leave') { warning.delete(c); end(c,'leave'); return; }
-    const throttle=m.op==='warn-npc'?warnWait:wait;
+    const throttle=m.op==='warn-npc'?warnWait:m.op==='pulse-reload'?reloadWait:wait;
     if (m.op !== 'cross-npc') {
       if (Number.isFinite(c[throttle]) && now-c[throttle]<500) return;
       c[throttle]=now;
@@ -116,29 +153,18 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
         }
         attempt(c,now,'provocation',m.origin,m.npc);
       }
-    } else if (m.op === 'strike' && s && now-s.lastAttack >= 1400 && Number.isSafeInteger(m.target) && c.id !== m.target) {
-      const other = clients.get(m.target);
-      const victim = states.get(m.target);
-      if (!other || !victim || now >= s.until || now >= victim.until || now-victim.lastDamage<1000 || !inRadius(s.position,victim.position,5) || !clearContestLine(s.position,victim.position) ||
-          (citywide && (canDrive(c)||canDrive(other)||!inContestStreet(s.position)||!inContestStreet(victim.position)))) return;
-      s.lastAttack = now;
-      s.strikes = Math.min(3, s.strikes + 1);
-      const heat = Math.min(MAX_HEAT, s.strikes >= 3 ? 3 : s.strikes + 1);
-      if (heat !== s.heat) {
-        s.heat = heat;
-        s.guardAt = Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);
-        publish(c,s,'heat');
-      }
-      victim.lastDamage=now;
-      hit(victim,18);
-      if (!victim.health) end(other,'caught',now); else publish(other,victim,'strike');
-    }
+    } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&inContestStreet(s.position)&&!canDrive(c)) {
+      completeReload(c,s,now);
+      const p=s.pulse;
+      if(!p.reloadAt&&p.rounds<PULSE.capacity&&p.reserve>0){p.reloadAt=now+PULSE.reloadMs;kit(c,s,'reloading');}
+    } else if(s&&(m.op==='strike'||m.op==='pulse-fire'))attack(c,s,m,now);
   }
   function tick(now) {
     for (const [id,s] of states) {
       const c=clients.get(id);
       if (!c) { states.delete(id); continue; }
       if (now >= s.until || (s.inputAt??s.at)+6500<=now) { end(c, 'clear'); continue; }
+      completeReload(c,s,now);
       const t=Math.max(0,(now-s.at)/1000);s.at=now;
       if(s.dir&&now-s.inputAt<=800&&(s.dir[0]||s.dir[1])){
         const p=moveContest(s.position,...s.dir,t);

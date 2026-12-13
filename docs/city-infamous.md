@@ -55,3 +55,15 @@ continuous chassis collision remains the existing local simulation. Set
 
 ### Start anywhere on foot
 When the XRPL citywide pilot is enabled, Settings → Destinations → City activities → INFAMOUS opens a confirmation without changing scene or position. The marshal is optional; car and NPC triggers still work. Cancel leaves you passive. This expands entry, not the verified PvP damage footprint.
+
+### Pulse sidearm rehearsal
+
+Only the XRPL citywide staging room can opt in with
+`CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1`. The loaner is
+session-only, starts with a loaded cell and finite spare charges, and disappears
+when the player stands down. Select it in Gear, then use Fire and Reload.
+The city uses the existing credited plasma model and Far Wake's cosmetic
+equip/recoil/reload motion. Accepted hits, ammo and reload timing are owned by
+the city server. Those hits still require the verified Plaza footprint and an
+opted-in rival; roaming, driving and passive observation are unchanged.
+There are no purchases, persistent inventory changes or wallet actions.

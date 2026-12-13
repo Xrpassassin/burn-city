@@ -1,15 +1,19 @@
 import * as THREE from 'three';
+import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
+import { cityPulseVisual } from './city-pulse-visual.mjs';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
 import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearContestLine, moveContest } from './city-wanted-rules.mjs';
 
 const LOANER = 'marshal-baton';
-const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'}]);
+const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
+  const pulseVisual=cityPulseVisual();
+  let kit=null;
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
     const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e;
@@ -73,7 +77,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     return true;
   }
   function closest() {
-    let dist=4.8, result=null;
+    let dist=equipped===PULSE.id?PULSE.range-.1:4.8, result=null;
     const me=world()?.P?.pos;
     if(!me||citywide&&(!inContestStreet(me)||window.__traffic?.loaners?.active))return null;
     for(const [id] of wanted) {
@@ -132,6 +136,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     };
     const strike=make('button','Attack','bc-wanted-action bc-wanted-strike');
     strike.title='Strike with the practice baton when an opted-in rival is in range';
+    const ammo=make('span',null,'bc-wanted-ammo'); ammo.hidden=true; ammo.setAttribute('aria-label','Pulse ammunition');
+    const reload=make('button','Reload','bc-wanted-action');reload.type='button';reload.hidden=true;
+    reload.onclick=()=>{if(own&&safe()&&equipped===PULSE.id&&kit&&!kit.reloading)tell('pulse-reload');};
     const gear=make('button','Gear','bc-wanted-action'); gear.title='Open gear wheel (hold G)';
     const drop=make('button','Stand down','bc-wanted-action');
     for(const b of [start,strike,drop,gear])b.type='button';
@@ -142,12 +149,18 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter INFAMOUS right here. Stand down to turn PvP off.”');return;}
       armed=false; enter('challenge',{npc:POST.id});
     };
-    strike.onclick=()=>{const target=closest();if(safe()&&own&&equipped===LOANER&&target!==null)tell('strike',{target});};
+    strike.onclick=()=>{
+      if(!safe()||!own)return;
+      const target=closest();
+      if(target===null)return;
+      if(equipped===PULSE.id&&kit?.rounds>0&&!kit.reloading)tell('pulse-fire',{target});
+      else if(equipped===LOANER)tell('strike',{target});
+    };
     drop.onclick=leave;
-    panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,drop);
-    gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?[LOANER]:[],selection:()=>equipped,
+    panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,ammo,reload,drop);
+    gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
       equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear});
-    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear};
+    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload};
     document.body.append(panel);
   }
   function loadProps() {
@@ -184,6 +197,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const nearby=nearPost||nearCar;
     // A returning ship can still own the camera and overlay. Restore the street HUD only when the landing completes.
     const local=own&&(citywide?w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.():safe());
+    pulseVisual.frame(w,!!local&&safe()&&equipped===PULSE.id,now);
     if(!nearPost)armed=false;
     if(!panel&&(nearby||local))mount();
     if(patrol||nearby||wanted.size)loadProps();
@@ -206,7 +220,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
-    const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear}=panel.parts;
+    const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
     const text=showFeedback?eventText:local?(citywide&&!inContestStreet(p)?'Wanted · exploring city streets':'Wanted · patrol pursuing'):'Plaza streets · passive players are safe';
@@ -219,7 +233,22 @@ export function makeCityWanted({ world, peers, send, self }) {
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
     gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!inContestStreet(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
-    if(local){ hp.value=own[1];shield.value=own[2];strike.disabled=equipped!==LOANER||closest()===null; }
+    const charged=!!local&&!!kit&&equipped===PULSE.id;
+    ammo.hidden=reload.hidden=!charged;
+    if(charged){
+      const label=kit.reloading?'Reloading…':kit.rounds+' / '+kit.reserve;
+      if(ammo.textContent!==label)ammo.textContent=label;
+      reload.disabled=kit.reloading||kit.rounds>=PULSE.capacity||!kit.reserve||!safe()||!inContestStreet(p);
+    }
+    const attackLabel=charged?'Fire':'Attack';
+    if(strike.textContent!==attackLabel){
+      strike.textContent=attackLabel;
+      strike.title=charged?'Fire the Pulse sidearm at an eligible rival':'Strike with the practice baton when an opted-in rival is in range';
+    }
+    if(local){
+      hp.value=own[1];shield.value=own[2];
+      strike.disabled=!safe()||(charged?kit.reloading||!kit.rounds:equipped!==LOANER)||closest()===null;
+    }
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
     if(car.textContent!==carLabel)car.textContent=carLabel;
     const label=armed?'Defy the marshal · opt into PvP':'Speak to '+POST.name;
@@ -237,7 +266,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null; predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -250,7 +279,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const next=wanted.get(self());
     if(!next){
       if (own&&!citywide)applyPose(pos||predicted);
-      equipped=null; predicted=null;
+      equipped=null;kit=null; predicted=null;
     }else{
       if(!own){
         equipped=LOANER;intentAt=0;
@@ -268,6 +297,13 @@ export function makeCityWanted({ world, peers, send, self }) {
   }
   return {
     drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    kitEvent(m){
+      if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
+         !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>PULSE.reserve)return;
+      kit=m;gearWheel?.update();
+      if(m.event==='fired')pulseVisual.fire(performance.now());
+      if(m.event==='reloading')pulseVisual.recharge(performance.now());
+    },
     correct(m){if(citywide&&own)applyPose(m.pos);},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;

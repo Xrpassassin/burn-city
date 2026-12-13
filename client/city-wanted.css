@@ -113,3 +113,6 @@
 @media (min-width:601px) and (pointer:fine){
   .bc-wanted-panel[data-active="true"][data-roam="true"]{width:min(22rem,90vw);box-sizing:border-box}
 }
+
+.bc-wanted-panel .bc-wanted-ammo{font:700 .82rem system-ui;font-variant-numeric:tabular-nums;align-self:center;color:#ffdfa5}
+.bc-wanted-panel .bc-wanted-ammo[hidden]{display:none}

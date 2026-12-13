@@ -1,7 +1,7 @@
 import {mountEstatePurchase,mountEstateImgTrustline} from './estate-purchase-ui.mjs';
 import {mountEstateTycoon} from './estate-tycoon-ui.mjs';
 import {mountEstateHangarLogbook} from './estates-hangar-ui.mjs';
-import {formatRewardUnits,sharePercent,rewardScenario} from './estate-reward-scenario.mjs';
+import {formatRewardUnits,sharePercent} from './estate-reward-scenario.mjs';
 
 export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localStorage,api}={}){
  api??=(/localhost|127\.0\.0\.1|fly\.dev$/.test(location.hostname)?location.origin:'https://burn-city-game.fly.dev');
@@ -71,9 +71,8 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   if(!shown)$('properties').append(make('p','No properties match those filters. Try another home type or turn off “Unowned only”.','muted'));
  }
  function clearPrivate(message){
-  trustlineDispose?.();trustlineDispose=null;current=null;$('scenario-property').replaceChildren();$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
-  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-controls').hidden=true;$('scenario-fields').disabled=true;
-  $('scenario-result').textContent='Sign in to calculate from your verified property shares.';
+  trustlineDispose?.();trustlineDispose=null;current=null;$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
+  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-controls').hidden=true;
   renderCatalog();
  }
  function renderHistory(s){
@@ -169,25 +168,10 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   $('wallet-controls').hidden=false;$('payout-currency').value=s.payoutPreference?.currency||'';
   trustlineDispose?.();const auth=token();trustlineDispose=mountEstateImgTrustline($('wallet-controls'),$('payout-currency'),{doc,alwaysVisible:true,request:async(path,body)=>{if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');const r=await request(path,auth,body);if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');return r;}});
 
-  renderHistory(s);renderScenarioOptions();renderCatalog();
- }
- function renderScenarioOptions(){
-  const select=$('scenario-property'),prior=select.value;select.replaceChildren();
-  const add=(v,t)=>{const o=make('option',t);o.value=v;select.append(o);};
-  add('portfolio','All my properties');for(const p of current?.owned||[])add(p.propertyId,p.property?.address||p.propertyId);
-  if([...select.options].some(o=>o.value===prior))select.value=prior;
-  $('scenario-fields').disabled=!(current?.owned?.length);calculate();
- }
- function calculate(){
-  if(!current?.owned?.length){$('scenario-result').textContent='A verified owned property is required for this calculator.';return;}
-  try{
-   const id=$('scenario-property').value,weight=id==='portfolio'?current.portfolio.portfolioShareUnits:current.owned.find(p=>p.propertyId===id)?.shareUnits;
-   const result=rewardScenario({netEarnings:$('scenario-net').value,shareUnits:weight,totalShareUnits:current.portfolio.totalShareUnits});
-   $('scenario-result').textContent='Hypothetical allocation: '+result.amount+' '+$('scenario-asset').value+' for the selected '+$('scenario-period').value+' scenario ('+result.sharePercent+'% current share).';
-  }catch(e){$('scenario-result').textContent=e.message;}
+  renderHistory(s);renderCatalog();
  }
  async function refresh(){
-  const seq=++generation,auth=token();if(auth!==lastToken)$('scenario-net').value='0';lastToken=auth;
+  const seq=++generation,auth=token();lastToken=auth;
   salesState='checking';$('live-status').textContent='Checking live sales status…';$('reward-status').textContent='Checking reward processing…';
   clearPrivate(auth?'Loading verified ownership…':'Sign in with Xaman in BURN City, then refresh this page to view your properties.');
   $('session-status').textContent=auth?'Loading your wallet portfolio…':'No Xaman wallet session on this page.';
@@ -213,7 +197,6 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   try{await request('/payout-preference',auth,{currency});if(token()===auth)$('preference-status').textContent='Wallet payout preference saved. Existing payout requests may retain their original currency. New IMG/RLUSD profits follow your selection. PLX/IMG rewards follow the asset the pool pays.';}
   catch(e){$('preference-status').textContent=e.message;}finally{$('save-preference').disabled=false;}
  });
- for(const id of ['scenario-property','scenario-net','scenario-asset','scenario-period'])$(id).addEventListener('input',calculate);
  doc.defaultView?.addEventListener('storage',onStorage);doc.defaultView?.addEventListener('focus',onFocus);
  const ready=(async()=>{try{const r=await fetcher('./data/estate-catalog.json',{cache:'no-store'});if(!r.ok)throw Error('catalog');catalog=await r.json();if(!Array.isArray(catalog.properties)||!Array.isArray(catalog.tiers))throw Error('catalog');renderCatalog();}catch{$('properties').textContent='The property catalog could not be loaded. Please refresh.';}await refresh();})();
  return {ready,refresh,dispose(){trustlineDispose?.();disposed=true;generation++;doc.defaultView?.removeEventListener('storage',onStorage);doc.defaultView?.removeEventListener('focus',onFocus);}};

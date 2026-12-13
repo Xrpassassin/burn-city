@@ -31,6 +31,12 @@ export async function op(body) {
     return j;
   } catch { lastErr = 'offline'; return { ok: false, reason: 'offline' }; }
 }
+// Transient, opt-in arcade scene action; never changes the economy view or last trade error.
+export async function cinderAssist(body) {
+  const r = await fetch('/api/space/gof', { method: 'POST', headers: headers(), body: JSON.stringify(body),
+    cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(4000) });
+  return r.json();
+}
 export const REASONS = Object.freeze({ credits: 'Not enough credits', hold_full: 'Cargo hold is full', not_docked: 'Dock first', not_sold_here: 'Not sold here', not_enough: 'You don\'t have that many',
   cooldown: 'Too soon, try again in a moment', daily_cap: 'Daily limit reached (resets at midnight Arizona time)', rep_low: 'Your reputation is too low', members_only: 'Faction members only',
   too_many: 'You already have 3 missions', not_ready: 'Not finished yet', wrong_system: 'That station is in another system', hostile: 'They refuse to let you dock', no_gate: 'No gate to that system',

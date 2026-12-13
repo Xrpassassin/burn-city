@@ -64,6 +64,39 @@ try {
         assert.equal(sink.emitter,false,'absorption is not the airport effect');
         assert.equal(sink.glow,true,'confirmed clearing shows an absorption glow');
       }
+      // Two actual renderers: pilot submits on touch/desktop; street viewer receives only the shared cue.
+      const shared = await p.evaluate(async ({at,id,touch}) => {
+        const { createCinderBatteries } = await import('/js/cinder-batteries.mjs');
+        const THREE = await import('three');
+        let time=0, beat=null, sends=0;
+        const warnings=[];
+        const cue=()=>({id,at,until:at+46000,sharedAssist:true,assistRound:0,assistBeat:beat,
+          lanes:[{name:'BURN',rate:0,ledger:108923136}]});
+        const fetchCue=async()=>({ok:true,json:async()=>({serverTime:at+time,scene:cue()})});
+        const flush=async()=>{for(let i=0;i<8;i++) await Promise.resolve();};
+        const origin={x:0,y:0,z:0};
+        const create=extra=>createCinderBatteries({THREE,parent:new THREE.Group(),orbitalLayer:1,ground:origin,
+          orbit:origin,clock:()=>time,fetchCue,...extra});
+        const pilot=create({sendAssist:async body=>{if(body.id!==id||body.round!==0)throw Error('bad wave');
+          sends++; beat=2; return {ok:true,scene:cue()};}});
+        const street=create({notify:t=>warnings.push(t)});
+        pilot.frame('orbit',true); street.frame('street'); await flush();
+        pilot.frame('orbit',true);
+        const button=document.querySelector('#bcCinderAssist');
+        if (!button || button.hidden) throw Error('shared pilot button not visible');
+        button.click(); await flush();
+        time=1020; street.frame('street'); await flush(); street.frame('street');
+        time=8150; // countdown crossed; both use same snapshot before the next poll
+        street.frame('street'); pilot.frame('orbit',true);
+        const result={sends,warning:warnings.some(w=>w.includes('termination imminent')),street:street.stats().last,pilot:pilot.stats().last};
+        await flush();
+        button.remove(); // Do not affect the route's original preview controls.
+        return result;
+      },{at,id,touch});
+      assert.equal(shared.sends,1);
+      assert.ok(shared.warning);
+      assert.equal(shared.street.guided,true); assert.equal(shared.pilot.guided,true);
+      assert.equal(shared.street.index,shared.pilot.index);
       if (touch) {
         assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));
         await wait(()=>window.__citySpace.roam.toSpace());

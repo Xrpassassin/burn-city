@@ -8,6 +8,9 @@ export const CINDER_BEATS = Object.freeze([1600, 4200, 7100]);
 export const CINDER_VISUAL_MS = 1900;
 // Preview snapshot supplied by the owner: token burn progress, not LP lock progress.
 export const CINDER_PREVIEW_RATE = 966364;
+export const CINDER_SHARED_POLL_MS = 1000;
+export const CINDER_ASSIST_LEAD_MS = 2600;
+export const CINDER_ACTIVE_MS = CINDER_BEATS.at(-1) + CINDER_VISUAL_MS;
 const MILLION = 1000000;
 const validRate = n => Number.isInteger(n) && n >= 0 && n <= MILLION;
 const IDENTITIES = Object.freeze({
@@ -55,5 +58,19 @@ export function cinderSample(scene, time) {
   const lanes = scene.lanes;
   const lane = Array.isArray(lanes) && lanes.length ? lanes[(round + index) % lanes.length] : null;
   if (!lane || !CINDER_DISTRICTS.includes(lane.name) || !validRate(lane.rate)) return null;
-  return { round, index, district: lane.name, rate: lane.rate, cleared: roll(scene.at, round, index) < lane.rate, kind: (round + index) % 3 === 1 ? 'barrage' : 'debris', t: (phase - CINDER_BEATS[index]) / CINDER_VISUAL_MS };
+  const guided = scene.sharedAssist === true && scene.assistBeat === index && scene.assistRound === round && (round + index) % 3 !== 1;
+  return { round, index, ...(guided && { guided }), district: lane.name, rate: lane.rate, cleared: roll(scene.at, round, index) < lane.rate, kind: (round + index) % 3 === 1 ? 'barrage' : 'debris', t: (phase - CINDER_BEATS[index]) / CINDER_VISUAL_MS };
+}
+
+// One shared, pre-announced debris beat per round. Never affects barrage or player state.
+export function cinderSharedTarget(scene, time) {
+  if (!scene?.sharedAssist || scene.assistBeat != null || !Number.isSafeInteger(scene.at) ||
+      !Number.isFinite(time) || time < scene.at || time >= scene.until) return -1;
+  const round = Math.floor((time - scene.at) / CINDER_CYCLE);
+  const base = scene.at + round * CINDER_CYCLE;
+  return CINDER_BEATS.findIndex((beat, index) => {
+    const start = base + beat;
+    return time + CINDER_ASSIST_LEAD_MS <= start && start + CINDER_VISUAL_MS <= scene.until &&
+      (round + index) % 3 !== 1 && cinderSample(scene, start) !== null;
+  });
 }

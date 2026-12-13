@@ -9,7 +9,7 @@ import * as SG from '../client/space/saga-core.mjs';
 import * as RC from '../client/space/races-core.mjs';
 import * as WR from '../client/space/war-core.mjs';
 import * as CB from '../client/space/capital-core.mjs';
-import { CINDER_SECTOR, CINDER_CYCLE, cinderScene, cinderLanes } from '../client/js/cinder-batteries-core.mjs';
+import { CINDER_SECTOR, CINDER_CYCLE, cinderScene, cinderLanes, cinderSharedTarget } from '../client/js/cinder-batteries-core.mjs';
 import {cleanOutposts,secureOutpost,outpostOp,outpostView} from './space-outposts.mjs';
 
 export const LIMITS = Object.freeze({ perMin: 90, ipPerMin: 240, players: 50000, warPlayers: 3000 });
@@ -35,7 +35,24 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
   const capOn = () => warOn() && process.env.SPACE_CAPSHIPS !== '0';
   store.cap = CB.cleanCap(store.cap, now());
   const capSyncAt = new Map();
-  let cinderWindow = null; // One bounded snapshot shared by both camera views for each wave.
+  const cinderPilotAt = new Map();
+  let cinderWindow = null; // One bounded, transient snapshot shared by both camera views for each wave.
+  function cinderSnapshot(t) {
+    if (process.env.SPACE_GOF === '0' || process.env.SPACE_CINDER_SHOW === '0' || !capOn()) return null;
+    const scene = cinderScene(store.cap.b[CINDER_SECTOR], t, CB.CAP.idleMs);
+    if (!scene) return null;
+    const round = Math.floor((t - scene.at) / CINDER_CYCLE);
+    if (cinderWindow?.id !== scene.id || cinderWindow.round !== round)
+      cinderWindow = { id: scene.id, round, lanes: cinderLanes(cinderSupply(), t), assistBeat: null };
+    scene.until = Math.min(scene.until, scene.at + (round + 1)*CINDER_CYCLE);
+    scene.lanes = cinderWindow.lanes;
+    if (process.env.SPACE_CINDER_SHARED_ASSIST === '1' && scene.lanes.length) {
+      scene.sharedAssist = true;
+      scene.assistRound = round;
+      scene.assistBeat = cinderWindow.assistBeat;
+    }
+    return scene;
+  }
   function capState(t) {   // lazy housekeeping on every read: finished battles become debris + cooldown, idle ones reset
     const c = store.cap; let changed = false;
     for (const [s, b] of Object.entries(c.b)) {
@@ -71,6 +88,10 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     if (s.faction && s.faction === bat.own) return { ok: false, reason: 'own_ship', cap: capView(key, t) };
     const r = CB.syncBattle(bat, key, s.faction, { x: Number(body.x), y: Number(body.y), z: Number(body.z), kills: body.kills, board: body.board === true, part: body.part }, t);
     c.b[sec.id] = r.bat; touch();
+    if (process.env.SPACE_CINDER_SHARED_ASSIST === '1' && sec.id === CINDER_SECTOR && r.ok && Object.hasOwn(r.bat.by, key)) {
+      if (cinderPilotAt.size >= 128) for (const [id, seen] of cinderPilotAt) if (t - seen > 6500) cinderPilotAt.delete(id);
+      if (cinderPilotAt.size < 128 || cinderPilotAt.has(key)) cinderPilotAt.set(key, t);
+    }
     let flip = null, xp = 0;
     for (const e of r.events) if (e.e === 'core') {
       const b = r.bat, at = b.boomAt;
@@ -304,17 +325,8 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     // Anonymous presentation snapshot; does not load a pilot, advance the war, or persist.
     if (url.pathname === '/api/space/gof/cinder') {
       if (req.method !== 'GET') { json(res, 405, { ok: false }); return true; }
-      const t = now(), enabled = process.env.SPACE_GOF !== '0' && process.env.SPACE_CINDER_SHOW !== '0' && capOn();
-      const scene = enabled ? cinderScene(store.cap.b[CINDER_SECTOR], t, CB.CAP.idleMs) : null;
-      if (scene) {
-        const round = Math.floor((t - scene.at) / CINDER_CYCLE);
-        if (cinderWindow?.id !== scene.id || cinderWindow.round !== round)
-          cinderWindow = { id: scene.id, round, lanes: cinderLanes(cinderSupply(), t) };
-        // Refresh the lease at the next wave, never let a client guess a new wave's verified rates.
-        scene.until = Math.min(scene.until, scene.at + (round + 1)*CINDER_CYCLE);
-        scene.lanes = cinderWindow.lanes;
-      }
-      json(res, 200, { ok: true, serverTime: t, scene });
+      const t = now();
+      json(res, 200, { ok: true, serverTime: t, scene: cinderSnapshot(t) });
       return true;
     }
     if (url.pathname === '/api/space/gof/races' && process.env.SPACE_RACES !== '0' && process.env.SPACE_GOF !== '0') {   // fleets/convoys/bases for one system (positions = f(server time))
@@ -334,6 +346,22 @@ export function createSpaceGof({ file = null, now = () => Date.now(), log = cons
     let b; try { b = await body(); } catch { json(res, 400, { ok: false, error: 'bad_body' }); return true; }
     b = b && typeof b === 'object' ? b : {};
     s = load(key);
+    if (b.op === 'cinder-assist') {
+      const t = now(), scene = cinderSnapshot(t);
+      const last = cinderPilotAt.get(key);
+      if (!scene?.sharedAssist || b.id !== scene.id || b.round !== scene.assistRound) {
+        json(res, 409, { ok: false, reason: 'wave_unavailable' }); return true;
+      }
+      if ((!acct && (typeof guest !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(guest))) ||
+          s.system !== 'burn' || s.docked || !Object.hasOwn(store.cap.b[CINDER_SECTOR].by, key) ||
+          !Number.isFinite(last) || t - last > 6500) {
+        json(res, 409, { ok: false, reason: 'join_battle' }); return true;
+      }
+      const beat = cinderSharedTarget(scene, t);
+      if (beat < 0) { json(res, 409, { ok: false, reason: scene.assistBeat == null ? 'wave_unavailable' : 'already_queued' }); return true; }
+      cinderWindow.assistBeat = beat;
+      json(res, 200, { ok: true, serverTime: t, scene: cinderSnapshot(t) }); return true;
+    }
     if(typeof b.op==='string'&&b.op.startsWith('outpost-')){const r=visitOp(key,load(key),b);json(res,r.ok?200:409,r);return true;}
     if (b.op === 'war-cap') { const r = capOp(key, s, b); json(res, r.ok ? 200 : 409, r); return true; }   // flagship battle sync (small reply, no full war view)
     if (typeof b.op === 'string' && b.op.startsWith('war-')) { const r = warOp(key, s, b); json(res, r.ok ? 200 : 409, { ...r, war: warViewFor(key, s) }); return true; }

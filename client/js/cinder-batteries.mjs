@@ -1,18 +1,30 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CINDER_CYCLE, cinderSample } from './cinder-batteries-core.mjs';
+import { CINDER_BEATS, CINDER_ACTIVE_MS, CINDER_CYCLE, CINDER_SHARED_POLL_MS, cinderSample, cinderSharedTarget } from './cinder-batteries-core.mjs';
 
 import { createChallengeHud } from './cinder-batteries-challenge.mjs';
 import { createCinderAssist } from './cinder-batteries-assist.mjs';
+import { cinderAssist } from '../space/gof-net.mjs';
 
 const DISH = new URL('../arena/assets/cosmo/kenney-satelliteDish.glb', import.meta.url);
 const POLL_MS = 24000;
 const SHAPES = [[-42, 190, -38], [27, 231, -65], [62, 164, -16]];
 const clamp = p => Math.max(0, Math.min(1, p));
 
-export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch, clock = () => performance.now() }) {
+export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLayer, districtPos, notify, fetchCue = fetch, sendAssist = cinderAssist, clock = () => performance.now() }) {
   let scene = null, offset = 0, next = 0, pending = false, pack = null, announced = '', last = null, lease = 0, drawing = null;
   const assist = createCinderAssist(), challenge = createChallengeHud(notify);
-  let button = null, assistScene = null;
+  let button = null, assistScene = null, submitting = false, attempted = '', announcedAssist = '';
+  function queueShared(target) {
+    submitting = true;
+    attempted = target.id + ':' + target.assistRound;
+    offerButton(false);
+    void Promise.resolve(sendAssist({ op: 'cinder-assist', id: target.id, round: target.assistRound })).then(reply => {
+      if (reply?.ok && scene?.id === target.id && scene.assistRound === target.assistRound)
+        scene = { ...scene, assistBeat: reply.scene.assistBeat };
+      if (!reply?.ok) notify?.(reply?.reason === 'already_queued' ? 'Another pilot already queued termination' :
+        reply?.reason === 'join_battle' ? 'Join the Iron Drift battle to assist' : 'Termination window closed');
+    }).catch(() => notify?.('Tower Control link unavailable')).finally(() => { submitting = false; });
+  }
   function offerButton(show) {
     if (!button && show) {
       button = document.createElement('button');
@@ -24,7 +36,13 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       button.addEventListener('click', e => {
         e.stopPropagation();
         const tick = clock();
-        if (document.hidden || tick >= lease || !assist.engage(assistScene, tick + offset)) return;
+        if (document.hidden || tick >= lease || submitting || !assistScene) return;
+        if (assistScene.sharedAssist) {
+          if (attempted !== assistScene.id + ':' + assistScene.assistRound && cinderSharedTarget(assistScene, tick + offset) >= 0)
+            queueShared(assistScene);
+          return;
+        }
+        if (!assist.engage(assistScene, tick + offset)) return;
         offerButton(false);
         notify?.('Termination queued · debris breaking up near BURN City');
       });
@@ -42,7 +60,12 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
       if (Number.isSafeInteger(reply?.serverTime)) {
         offset = reply.serverTime - (tick + end) / 2; lease = end + POLL_MS * 1.7;
         if (Number.isSafeInteger(v?.until)) next = Math.min(next, end + Math.max(1500, v.until - reply.serverTime + 100));
+        const previous = scene;
         scene = v && typeof v.id === 'string' && Number.isSafeInteger(v.at) && Number.isSafeInteger(v.until) && v.at <= reply.serverTime && v.until > reply.serverTime ? v : null;
+        if (scene?.sharedAssist && scene.id === previous?.id && scene.assistRound === previous.assistRound && previous.assistBeat != null)
+          scene = { ...scene, assistBeat: previous.assistBeat }; // A late GET cannot undo the server acknowledgement.
+        if (scene?.sharedAssist && (reply.serverTime - scene.at) % CINDER_CYCLE < CINDER_ACTIVE_MS)
+          next = end + CINDER_SHARED_POLL_MS;
       }
     } catch { /* no active cue when the last one expires */ } finally { pending = false; }
   };
@@ -77,10 +100,19 @@ export function createCinderBatteries({ THREE, parent, ground, orbit, orbitalLay
     const t = tick + offset, present = view && !document.hidden && tick < lease;
     const sample = present ? cinderSample(scene, t) : null;
     // Keep the button out of the street, boarding, other sectors and hidden tabs.
-    // No timers, requests, ledger traffic, gameplay rewards or settlement for the assist.
-    assistScene = present && view === 'orbit' && nearCity ? scene : null;
-    offerButton(assist.canAssist(assistScene, t));
-    const guided = sample && assistScene && assist.active(assistScene, t, sample.index);
+    // Shared mode checks active flagship participation on the server; local mode stays near the city.
+    assistScene = present && view === 'orbit' && (nearCity || scene?.sharedAssist) ? scene : null;
+    offerButton(assistScene?.sharedAssist
+      ? !submitting && attempted !== assistScene.id + ':' + assistScene.assistRound && cinderSharedTarget(assistScene, t) >= 0
+      : assist.canAssist(assistScene, t));
+    if (present && scene?.sharedAssist && scene.assistBeat != null) {
+      const key = scene.id + ':' + scene.assistRound;
+      if (announcedAssist !== key && t < scene.at + scene.assistRound * CINDER_CYCLE + CINDER_BEATS[scene.assistBeat]) {
+        announcedAssist = key;
+        notify?.('Tower Control · debris termination imminent');
+      }
+    }
+    const guided = sample && (scene.sharedAssist ? sample.guided === true : assistScene && assist.active(assistScene, t, sample.index));
     last = sample ? { id: scene.id, view, ...sample, guided: !!guided } : null;
     if (sample) {
       const round = Math.floor((t - scene.at) / CINDER_CYCLE), wave = scene.id + ':' + round;

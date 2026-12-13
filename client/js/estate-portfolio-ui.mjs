@@ -1,7 +1,8 @@
+import {estateFundingRoute,estatePayoutRoute} from './estate-funding-route.mjs';
 import {mountEstatePurchase,mountEstateImgTrustline} from './estate-purchase-ui.mjs';
 import {mountEstateTycoon} from './estate-tycoon-ui.mjs';
 import {mountEstateHangarLogbook} from './estates-hangar-ui.mjs';
-import {formatRewardUnits,sharePercent,rewardScenario} from './estate-reward-scenario.mjs';
+import {formatRewardUnits,sharePercent} from './estate-reward-scenario.mjs';
 
 export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localStorage,api}={}){
  api??=(/localhost|127\.0\.0\.1|fly\.dev$/.test(location.hostname)?location.origin:'https://burn-city-game.fly.dev');
@@ -9,6 +10,7 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
  let catalog=null,current=null,publicOwners=new Map(),salesState='checking',generation=0,lastToken=null,disposed=false,trustlineDispose=null;
  const token=()=>{try{return storage.getItem('bcToken')||'';}catch{return '';}};
  const field=(label,value)=>make('p',label+': '+value);
+ const validUnit=v=>typeof v==='string'&&/^\d+$/.test(v);
  function cityLink(propertyId,label='Locate in 3D city'){
   const a=make('a',label,'action-link');a.href='./?estateProperty='+encodeURIComponent(propertyId);return a;
  }
@@ -27,11 +29,9 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   }[salesState];
  }
  function renderStatus(s){
-  const pollux=s.monthlyPlan?.policyV4?.polluxPayoutsEnabled===true;
-  const paused=s.monthlyPlan?.blockers?.includes('treasury_paused');
-  $('reward-status').textContent=pollux?(paused?'PLX/IMG pool reward payments are paused.':'PLX/IMG pool rewards are paid in IMG or XRP as received.')+(s.monthlyPlan.polluxXrpError?' XRP reward processing is delayed.':''):s.distributionsEnabled?'Discretionary bonus processing is enabled; no payout is guaranteed.':'Discretionary bonuses are paused or unavailable; no payout is guaranteed.';
-  const allocation=$('allocation-status');if(allocation)allocation.textContent=s.capitalAllocationPolicy?.version===2?'New purchases: 99% allocated to IMG/RLUSD; 1% retained for XRP operating costs. '+(s.imgRlusdFundingEnabled?'Pool routing enabled.':'Pool routing awaits activation; proceeds remain reserved in the treasury.'):'Checking purchase allocation policy…';
-  const pool=$('pool-status');if(pool)pool.textContent=(s.imgRlusdPositionCount??s.liquidityPositions?.length??0)+' tracked IMG/RLUSD positions · '+({awaiting_pool_activation:'Awaiting pool activation',enabled:'Processing enabled',treasury_paused:'Treasury paused',disabled:'Routing disabled'}[s.imgRlusdStatus]||'Processing delayed or requires review')+'.';
+  $('reward-status').textContent=estatePayoutRoute(s);
+  $('allocation-status').textContent=estateFundingRoute(s);
+  $('pool-status').textContent='Owner resales are different: the buyer pays the current owner directly.';
  }
  function renderCatalog(){
   if(!catalog)return;const tiers=new Map(catalog.tiers.map(t=>[t.id,t])),owned=new Set((current?.owned||[]).map(p=>p.propertyId));
@@ -71,15 +71,20 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   if(!shown)$('properties').append(make('p','No properties match those filters. Try another home type or turn off “Unowned only”.','muted'));
  }
  function clearPrivate(message){
-  trustlineDispose?.();trustlineDispose=null;current=null;$('scenario-property').replaceChildren();$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
-  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-controls').hidden=true;$('scenario-fields').disabled=true;
-  $('scenario-result').textContent='Sign in to calculate from your verified property shares.';
+  trustlineDispose?.();trustlineDispose=null;current=null;$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
+  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-pending').replaceChildren();$('wallet-received').textContent='';$('wallet-reward-route').textContent='';$('wallet-controls').hidden=true;
   renderCatalog();
  }
  function renderHistory(s){
-  const list=$('wallet-history');list.replaceChildren();
-  const labels={queued:'Awaiting payment',preparing:'Preparing payment',submitted:'Awaiting ledger validation',confirmed:'Payment confirmed',held:'Held for review'};
-  const add=(text,hash)=>{const p=make('p',text);if(/^[A-Fa-f0-9]{64}$/.test(hash||'')){const a=make('a',' View transaction');a.href='https://livenet.xrpl.org/transactions/'+hash;a.target='_blank';a.rel='noopener noreferrer';p.append(a);}list.append(p);};
+  const list=$('wallet-history'),pending=$('wallet-pending');list.replaceChildren();pending.replaceChildren();
+  const receipts=s.portfolio?.walletReceived;
+  $('wallet-received').textContent=receipts?.complete&&validUnit(receipts.imgUnits)&&validUnit(receipts.xrpDrops)
+   ?(typeof receipts.imgAmount==='string'&&/^\d+(?:\.\d+)?$/.test(receipts.imgAmount)?receipts.imgAmount:formatRewardUnits(receipts.imgUnits))+' IMG · '+formatRewardUnits(receipts.xrpDrops)+' XRP'+
+    (typeof receipts.rlusdAmount==='string'&&/^\d+(?:\.\d+)?$/.test(receipts.rlusdAmount)?' · '+receipts.rlusdAmount+' RLUSD':'')
+   :'Confirmed wallet totals are unavailable. Review the individual confirmed records below.';
+  $('wallet-reward-route').textContent=estatePayoutRoute(s);
+  const labels={queued:'Awaiting payment',preparing:'Preparing payment',submitted:'Awaiting ledger validation',confirmed:'Delivery not verified',held:'Held for review'};
+  const add=(text,hash,paid=false)=>{const p=make('p',text),proved=/^[A-Fa-f0-9]{64}$/.test(hash||'');if(proved){const a=make('a',' View transaction');a.href='https://livenet.xrpl.org/transactions/'+hash;a.target='_blank';a.rel='noopener noreferrer';p.append(a);}if(!proved&&paid)p.textContent=text.replace('Payment confirmed','Delivery not verified');(paid&&proved?list:pending).append(p);};
   const pollux=s.polluxRewards;
   if(pollux){
    const credits=$('pollux-credits');
@@ -88,7 +93,7 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
      field('IMG carried forward',formatRewardUnits(pollux.imgCreditUnits)+' IMG'),
      field(pollux.xrp.payoutAsset==='img'?'XRP rewards awaiting conversion to IMG':'XRP awaiting payment',formatRewardUnits(pollux.xrp.pendingDrops)+' XRP'),
      make('p',pollux.xrp.payoutAsset==='img'
-      ?'XRP rewards are converted to IMG every hour and paid in IMG once your share reaches '+formatRewardUnits(pollux.xrp.minPayoutDrops)+' XRP; smaller amounts carry forward.'
+      ?'Eligible XRP rewards can be converted to IMG for payment once your balance reaches '+formatRewardUnits(pollux.xrp.minPayoutDrops)+' XRP; smaller amounts carry forward.'
       :'XRP payouts start at '+formatRewardUnits(pollux.xrp.minPayoutDrops)+' XRP per wallet, before the network fee.','muted'));
    }
    const recent=[
@@ -97,23 +102,28 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
     ...(pollux.xrp.imgPayments||[]).map(r=>({at:r.created_ms,asset:'IMG',amount:r.img_units,state:r.state,hash:r.tx_hash}))
    ].sort((a,b)=>b.at-a.at).slice(0,20);
    const states={paid:'Payment confirmed',pending:'Awaiting payment',carried:'Carried forward',held:'Held for review'};
-   for(const r of recent)add('PLX/IMG pool · '+new Date(r.at).toLocaleString()+' · '+formatRewardUnits(r.amount)+' '+r.asset+' · '+states[r.state],r.hash);
+   for(const r of recent){if(!validUnit(String(r.amount))||BigInt(r.amount)===0n)continue;add('PLX/IMG pool · '+new Date(r.at).toLocaleString()+' · '+formatRewardUnits(r.amount)+' '+r.asset+' · '+states[r.state],r.hash,r.state==='paid');}
   }
   for(const r of (s.payouts||[]).slice(0,20)){
    let amount='Amount pending settlement';
    if(r.state==='confirmed'&&r.delivered){try{const d=JSON.parse(r.delivered);if(typeof d==='string'&&/^\d+$/.test(d))amount=formatRewardUnits(d)+' XRP';else if(d?.currency==='IMG'&&typeof d.value==='string')amount=d.value+' IMG';}catch{}}
    const reason=({recipient_img_trustline_unavailable:'An IMG trustline is needed in the receiving wallet.',owner_currency_selection_required:'Choose IMG or XRP above.',daily_payment_budget_limit:'Waiting for the next payment budget.',unfunded_img_liabilities:'Awaiting verified funding.',below_net_reward_minimum_carried:'Accrued toward a future payout after fees.',funding_reward_network_fees:'Funding fees from earned IMG.',awaiting_net_reward_payment:'Preparing reward after fees.',reward_transaction_review_required:'Held for review; no automatic replacement.'})[r.note];
-   add('Reward hour '+new Date(r.epoch_start_ms).toLocaleString()+' · IMG earnings · '+(r.note==='below_net_reward_minimum_carried'?'Accrued for a future payout':labels[r.state]||'Pending')+' · '+amount+(reason?' · '+reason:''),r.tx_hash);
+   add('Reward hour '+new Date(r.epoch_start_ms).toLocaleString()+' · IMG earnings · '+(r.note==='below_net_reward_minimum_carried'?'Accrued for a future payout':r.state==='confirmed'&&amount!=='Amount pending settlement'?'Payment confirmed':labels[r.state]||'Pending')+' · '+amount+(reason?' · '+reason:''),r.tx_hash,r.state==='confirmed'&&amount!=='Amount pending settlement');
   }
   for(const r of (s.xrpProfitPayouts||[]).slice(0,20)){
    let amount=formatRewardUnits(r.amount_drops)+' XRP equivalent allocated';
    if(r.state==='confirmed'&&r.delivered){try{const d=JSON.parse(r.delivered);amount=typeof d==='string'?formatRewardUnits(d)+' XRP delivered':d.value+' IMG delivered';}catch{amount='Delivery requires review';}}
-   else if(r.state==='confirmed')amount=formatRewardUnits(r.amount_drops)+' XRP delivered';
-   add('Eligible after '+new Date(r.available_after_ms).toLocaleString()+' · '+(r.payout_policy===2?'IMG/RLUSD realized profit':'Legacy XRP pool profit')+' · '+amount+' · '+(r.carried?'Accrued for a future payout':r.note==='reward_transaction_review_required'?'Held for review':labels[r.state]||'Pending')+(r.note==='owner_currency_selection_required'?' · Choose IMG or XRP above.':r.note==='recipient_img_trustline_unavailable'?' · An IMG trustline is needed.':r.note==='quote_expired_review_required'?' · Conversion quote needs review.':''),r.tx_hash);
+   else if(r.state==='confirmed'&&r.payout_policy!==2&&validUnit(String(r.amount_drops)))amount=formatRewardUnits(r.amount_drops)+' XRP delivered';
+   add('Eligible after '+new Date(r.available_after_ms).toLocaleString()+' · '+(r.payout_policy===2?'IMG/RLUSD realized profit':'Legacy XRP pool profit')+' · '+amount+' · '+(r.carried?'Accrued for a future payout':r.note==='reward_transaction_review_required'?'Held for review':r.state==='confirmed'&&amount.endsWith(' delivered')?'Payment confirmed':labels[r.state]||'Pending')+(r.note==='owner_currency_selection_required'?' · Choose IMG or XRP above.':r.note==='recipient_img_trustline_unavailable'?' · An IMG trustline is needed.':r.note==='quote_expired_review_required'?' · Conversion quote needs review.':''),r.tx_hash,r.state==='confirmed'&&amount.endsWith(' delivered'));
+  }
+  for(const r of s.portfolio?.monthlyPayments||[]){
+   if(typeof r.amount!=='string'||!/^\d+(?:\.\d+)?$/.test(r.amount)||!['IMG','RLUSD'].includes(r.currency))continue;
+   add('IMG/RLUSD pool · '+r.period+' · '+r.amount+' '+r.currency+' · '+(r.state==='paid'?'Payment confirmed':r.state==='carried'?'Carried forward':r.state==='unverified'?'Receipt unavailable':'Awaiting payment'),r.hash,r.state==='paid');
   }
   for(const [key,asset] of [['rewardXrpCreditDrops','XRP'],['rewardImgCreditUnits','IMG']])if(BigInt(s[key]||'0')>0n)add('Retained '+asset+' reward credit: '+formatRewardUnits(s[key])+' '+asset+'. Included in a future eligible payout.');
   if(BigInt(s.xrpProfitCreditDrops||'0')>0n)add('Unpaid XRP reward credit: '+formatRewardUnits(s.xrpProfitCreditDrops)+' XRP. Included with a future eligible payment.');
-  if(!list.childElementCount)list.append(make('p','No wallet payments recorded yet. Allocations appear separately from confirmed payments.'));
+  if(!list.childElementCount)list.append(make('p','No confirmed payment records are available to display.'));
+  if(!pending.childElementCount)pending.append(make('p','No pending payment records are available to display.'));
  }
  function renderPortfolio(s){
   current=s;const report=s.portfolio,records=new Map(report.properties.map(p=>[p.propertyId,p]));
@@ -125,6 +135,10 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
    const r=records.get(p.propertyId),tycoon=tycoonRows.get(p.propertyId),card=make('article');card.dataset.ownedProperty=p.propertyId;
    card.append(make('h3',p.property?.address||p.propertyId),make('p',p.tier?.label||p.property?.tier||''),
     field('Current reward share',sharePercent(p.shareUnits,report.totalShareUnits)+'% ('+p.shareUnits+' units)'));
+   const allocation=s.capitalAllocations?.find(a=>a.property_id===p.propertyId),funding=allocation?.fundingState;
+   const legs=(allocation?.fundingLegs||[]).filter(x=>['IMG/PLX','IMG/XRP','IMG/RLUSD'].includes(x.pair)&&validUnit(x.drops));
+   card.append(field('Funding route',legs.length?legs.map(x=>formatRewardUnits(x.drops)+' XRP set aside for '+x.pair).join(' · '):allocation?.pool||'No funding record available'));
+   card.append(field('Pool funding',({awaiting_pool:'Awaiting IMG/RLUSD pool activation',invested:'Invested',in_progress:'In progress',pending:'Awaiting execution',review_needed:'Awaiting review',held:'Held for review',legacy_retired_review:'Legacy route retired · prior funding under review'})[funding]||'Status unavailable'));
    if(tycoon)card.append(field('Tycoon development value',formatRewardUnits(tycoon.recordedValueDrops)+' XRP (verified spending, not market appraisal)'),field('Recorded property share balance',tycoon.recordedShareUnits+' units ('+tycoon.upgradeShareUnits+(tycoon.sharePolicy==='active_for_distributions'?' from upgrades; counted in hourly payout weight)':' from upgrades; not counted while upgrade payouts are off)')));
    // Upgrade straight from the Estates tab: the same tycoon shop and Xaman flow as in the
    // 3D city (server-priced items, validated-ledger settlement), no travel needed.
@@ -145,9 +159,7 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
    upgrade.dataset.ownedUpgrade=p.propertyId;upgrade.className='primary';upgrade.setAttribute('aria-expanded','false');
    upgrade.setAttribute('aria-label','Upgrade '+(p.property?.address||p.propertyId)+' without travelling to it');
    card.append(installed,upgrade,upgradePanel);
-   const funding=s.capitalAllocations?.find(a=>a.property_id===p.propertyId)?.fundingState;
-   const allocation=s.capitalAllocations?.find(a=>a.property_id===p.propertyId);if(allocation)card.append(field(allocation.policy_version===1?'Historic funding record':'Funding route',allocation.pool||'Funding record unavailable'));
-   card.append(field('Pool funding',({awaiting_pool:'Awaiting IMG/RLUSD pool activation',invested:'Invested',in_progress:'In progress',pending:'Awaiting execution',review_needed:'Awaiting review',legacy_retired_review:'Legacy route retired · prior funding under review'})[funding]||'Status unavailable'));
+
    const img=report.imgHistoryAvailable&&r,xrp=report.xrpHistoryAvailable&&r;
    card.append(field('IMG allocated · last 24h',img?formatRewardUnits(r.imgAllocated24hUnits)+' IMG':'History unavailable'),
     field('Approx. historical hourly average',img?formatRewardUnits(r.imgAverageHourlyUnits)+' IMG/h':'Unavailable'),
@@ -169,25 +181,10 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   $('wallet-controls').hidden=false;$('payout-currency').value=s.payoutPreference?.currency||'';
   trustlineDispose?.();const auth=token();trustlineDispose=mountEstateImgTrustline($('wallet-controls'),$('payout-currency'),{doc,alwaysVisible:true,request:async(path,body)=>{if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');const r=await request(path,auth,body);if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');return r;}});
 
-  renderHistory(s);renderScenarioOptions();renderCatalog();
- }
- function renderScenarioOptions(){
-  const select=$('scenario-property'),prior=select.value;select.replaceChildren();
-  const add=(v,t)=>{const o=make('option',t);o.value=v;select.append(o);};
-  add('portfolio','All my properties');for(const p of current?.owned||[])add(p.propertyId,p.property?.address||p.propertyId);
-  if([...select.options].some(o=>o.value===prior))select.value=prior;
-  $('scenario-fields').disabled=!(current?.owned?.length);calculate();
- }
- function calculate(){
-  if(!current?.owned?.length){$('scenario-result').textContent='A verified owned property is required for this calculator.';return;}
-  try{
-   const id=$('scenario-property').value,weight=id==='portfolio'?current.portfolio.portfolioShareUnits:current.owned.find(p=>p.propertyId===id)?.shareUnits;
-   const result=rewardScenario({netEarnings:$('scenario-net').value,shareUnits:weight,totalShareUnits:current.portfolio.totalShareUnits});
-   $('scenario-result').textContent='Hypothetical allocation: '+result.amount+' '+$('scenario-asset').value+' for the selected '+$('scenario-period').value+' scenario ('+result.sharePercent+'% current share).';
-  }catch(e){$('scenario-result').textContent=e.message;}
+  renderHistory(s);renderCatalog();
  }
  async function refresh(){
-  const seq=++generation,auth=token();if(auth!==lastToken)$('scenario-net').value='0';lastToken=auth;
+  const seq=++generation,auth=token();lastToken=auth;
   salesState='checking';$('live-status').textContent='Checking live sales status…';$('reward-status').textContent='Checking reward processing…';
   clearPrivate(auth?'Loading verified ownership…':'Sign in with Xaman in BURN City, then refresh this page to view your properties.');
   $('session-status').textContent=auth?'Loading your wallet portfolio…':'No Xaman wallet session on this page.';
@@ -196,9 +193,9 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   const pub=results[0].status==='fulfilled'?results[0].value:null,
     privateStatus=results[1].status==='fulfilled'?results[1].value:null;
   renderSales(typeof pub?.salesEnabled==='boolean'?pub:privateStatus);
-  if(pub)renderStatus(pub);else $('reward-status').textContent='Reward status unavailable.';
+  if(pub)renderStatus(pub);else {$('reward-status').textContent='Reward status unavailable.';$('allocation-status').textContent=estateFundingRoute(null);$('pool-status').textContent='';}
   publicOwners=new Map(results[2].status==='fulfilled'&&Array.isArray(results[2].value.properties)?results[2].value.properties.filter(p=>typeof p.propertyId==='string'&&typeof p.owner==='string').map(p=>[p.propertyId,p.owner]):[]);
-  if(results[1].status==='fulfilled'&&results[1].value){renderPortfolio(results[1].value);renderStatus(results[1].value);$('session-status').textContent='Verified wallet portfolio loaded.';}
+  if(results[1].status==='fulfilled'&&results[1].value){renderPortfolio(results[1].value);$('session-status').textContent='Verified wallet portfolio loaded.';}
   else if(auth){clearPrivate('Portfolio unavailable. '+(results[1].reason?.message||'Please refresh.'));$('session-status').textContent=results[1].reason?.message||'Portfolio unavailable.';}
   renderCatalog();
  }
@@ -213,7 +210,6 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   try{await request('/payout-preference',auth,{currency});if(token()===auth)$('preference-status').textContent='Wallet payout preference saved. Existing payout requests may retain their original currency. New IMG/RLUSD profits follow your selection. PLX/IMG rewards follow the asset the pool pays.';}
   catch(e){$('preference-status').textContent=e.message;}finally{$('save-preference').disabled=false;}
  });
- for(const id of ['scenario-property','scenario-net','scenario-asset','scenario-period'])$(id).addEventListener('input',calculate);
  doc.defaultView?.addEventListener('storage',onStorage);doc.defaultView?.addEventListener('focus',onFocus);
  const ready=(async()=>{try{const r=await fetcher('./data/estate-catalog.json',{cache:'no-store'});if(!r.ok)throw Error('catalog');catalog=await r.json();if(!Array.isArray(catalog.properties)||!Array.isArray(catalog.tiers))throw Error('catalog');renderCatalog();}catch{$('properties').textContent='The property catalog could not be loaded. Please refresh.';}await refresh();})();
  return {ready,refresh,dispose(){trustlineDispose?.();disposed=true;generation++;doc.defaultView?.removeEventListener('storage',onStorage);doc.defaultView?.removeEventListener('focus',onFocus);}};

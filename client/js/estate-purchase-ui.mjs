@@ -1,10 +1,12 @@
+import {estateFundingRoute} from './estate-funding-route.mjs';
 // The server owns price, reservations, signing identity and settlement status.
 export function mountEstatePurchase(container,propertyId,{api='https://burn-city-game.fly.dev',fetcher=fetch,storage=localStorage,onSettled=()=>{},onAuthenticated=()=>{}}={}){
  const section=document.createElement('section');section.style.cssText='padding:12px;border:1px solid #ffb45b66;border-radius:10px;margin-top:12px';
  const title=document.createElement('h3');title.textContent='Virtual Estate details · '+propertyId;
  const note=document.createElement('p');note.setAttribute('role','status');note.setAttribute('aria-live','polite');
  const extraIncome=document.createElement('p');extraIncome.textContent='Purchasing provides virtual, in-game property access only. It is not real estate, ownership of treasury funds, or an AMM liquidity position. Check access terms and service availability before purchasing.';
- const actions=document.createElement('div');actions.style.cssText='display:grid;gap:8px';const terms=document.createElement('p');terms.textContent='No financial return, yield, APY, or reward is promised with a property purchase. Any separately authorized discretionary bonus may be zero, delayed, suspended, or never offered; rewards are never guaranteed. Buying property does not itself create a claim on future profits, treasury reserves or pooled assets. Existing verified payment obligations, if any, are accounted for separately.';section.append(title,terms,extraIncome,note,actions);container.append(section);
+ const funding=document.createElement('p');funding.dataset.estateFundingRoute='';funding.textContent='Checking current funding route…';
+ const actions=document.createElement('div');actions.style.cssText='display:grid;gap:8px';const terms=document.createElement('p');terms.textContent='No financial return, yield, APY, or reward is promised with a property purchase. Any separately authorized discretionary bonus may be zero, delayed, suspended, or never offered; rewards are never guaranteed. Buying property does not itself create a claim on future profits, treasury reserves or pooled assets. Existing verified payment obligations, if any, are accounted for separately.';section.append(title,funding,terms,extraIncome,note,actions);container.append(section);
  let distributionsActive=false,xrpProfitActive=false;const payoutNote=()=>distributionsActive?'Separate bonus processing is active, but no reward amount or timing is guaranteed.':'Separate discretionary bonuses are currently unavailable; purchases do not create bonus entitlements.';
  const sessionToken=storage.getItem('bcToken');
  let wallet='signed-in';try{wallet=JSON.parse(atob((storage.getItem('bcToken')||'').split('.')[0].replace(/-/g,'+').replace(/_/g,'/'))).acct||wallet;}catch{}
@@ -44,6 +46,9 @@ export function mountEstatePurchase(container,propertyId,{api='https://burn-city
    }});
   }catch(error){if(error?.code!=='sign_in_cancelled')throw error;}
  }
+ const routeReady=fetcher(api+'/api/estates/status',{method:'GET',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(8000)})
+  .then(async r=>estateFundingRoute(r.ok?await r.json():null)).catch(()=>estateFundingRoute(null))
+  .then(text=>{funding.textContent='Funding route: '+text;});
  async function load(){
   if(!storage.getItem('bcToken')){
    note.textContent='Connect your Xaman wallet to view the server-verified price and purchase availability. Signing in does not reserve a home or authorize a payment.';
@@ -57,6 +62,7 @@ export function mountEstatePurchase(container,propertyId,{api='https://burn-city
   if(!quote.ok){note.textContent=quote.error==='estate_treasury_cannot_purchase'?'Choose a purchasing wallet different from the Estates treasury.':quote.error;return;}
   note.textContent='Virtual property price: '+(BigInt(quote.priceDrops)/1000000n).toString()+' XRP. This purchases gameplay access, not an investment or a payout right. '+payoutNote();
   if(!quote.salesEnabled){note.textContent+=' Purchases are currently disabled; no Xaman payment request can be created.';return;}
+  await routeReady;
   const approval=quote.purchaseTerms;
   let termsUrl;try{termsUrl=new URL(approval?.url||'');}catch{}
   if(!approval||!termsUrl||termsUrl.protocol!=='https:'||!approval.version||

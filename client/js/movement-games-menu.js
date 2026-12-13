@@ -115,7 +115,7 @@ panel.innerHTML = `
   <section class="bc-mg-section" id="bcMgCityActions" aria-labelledby="bcMgCityActionsTitle" hidden>
    <h3 class="bc-mg-section-title" id="bcMgCityActionsTitle">City activities</h3>
    <div class="bc-mg-list">
-    <button class="bc-mg-entry" type="button" data-city-action="infamous" hidden><span class="bc-mg-icon" aria-hidden="true">🔥</span><span><strong>INFAMOUS</strong><small>Start a pursuit from where you are</small></span></button>
+    <button class="bc-mg-entry" type="button" data-city-action="infamous"><span class="bc-mg-icon" aria-hidden="true">🔥</span><span><strong>INFAMOUS</strong><small>Start a pursuit from where you are</small></span></button>
    </div>
   </section>
   <p class="bc-mg-lock" role="note">🌲 You are in the Wilds: travel is on foot only. Walk back out through the gate for Orbit, Flight, Tour and the other games.</p>

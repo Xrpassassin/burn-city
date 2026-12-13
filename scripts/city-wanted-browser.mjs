@@ -13,10 +13,10 @@ C.position.set(4,9,84); C.lookAt(4,9,54); C.updateMatrixWorld();
 window.__city={S:new THREE.Scene(),C,P:{pos:new THREE.Vector3(x,0,54)},getMode:()=> 'explore',isTour:()=>false,TIER:'low',MOBILE:matchMedia('(pointer:coarse)').matches};
 window.__ready=true;
 await import('/js/city.js');
-window.__deckHarnessKeys=new Set();
-addEventListener('keydown',e=>window.__deckHarnessKeys.add(e.code));
-addEventListener('keyup',e=>window.__deckHarnessKeys.delete(e.code));
-function drive(){requestAnimationFrame(drive); const K=window.__deckHarnessKeys;window.__cityWanted.drive(1/60,(K.has('KeyD')?1:0)-(K.has('KeyA')?1:0),(K.has('KeyS')?1:0)-(K.has('KeyW')?1:0));}
+window.__streetHarnessKeys=new Set();
+addEventListener('keydown',e=>window.__streetHarnessKeys.add(e.code));
+addEventListener('keyup',e=>window.__streetHarnessKeys.delete(e.code));
+function drive(){requestAnimationFrame(drive); const K=window.__streetHarnessKeys;window.__cityWanted.drive(1/60,(K.has('KeyD')?1:0)-(K.has('KeyA')?1:0),(K.has('KeyS')?1:0)-(K.has('KeyW')?1:0));}
 drive();
 </script>`;
 const FULL=mobile=>process.env.WANTED_FULL_CITY===(mobile?'phone':'desktop')||process.env.WANTED_FULL_CITY==='1';
@@ -74,6 +74,21 @@ try {
   const b=await session(false,5);
   await b.page.getByRole('button',{name:'Speak to Marshal Vale'}).waitFor({timeout:90000});
   assert.ok(a.received.find(m=>m.t==='w')?.wantedPreview);
+  if(FULL(true)||FULL(false)){
+    const full=FULL(true)?a.page:b.page;
+    const integrity=await full.evaluate(async()=>{
+      const {COURT,inContestStreet}=await import('/js/city-wanted-rules.mjs');
+      const w=window.__city, defects=[];
+      for(let x=COURT.x-COURT.hx;x<COURT.x+COURT.hx;x+=.5){
+        for(let z=COURT.z-COURT.hz;z<COURT.z+COURT.hz;z+=.5){
+          if(!inContestStreet({x,y:COURT.y,z}))continue;
+          if(w.groundAt(x,z,2)!==COURT.y||w.colliders.some(q=>q.h>0&&Math.hypot(q.x-x,q.z-z)<q.r+.36))defects.push([x,z]);
+        }
+      }
+      return defects;
+    });
+    assert.deepEqual(integrity,[],'the verified footprint does not overlap the city terrain/solid buildings');
+  }
   console.log('Desktop entered same checkpoint');
   await challenge(a);
   const verifyPhoneDock=async(width,height,maxWidth)=>{
@@ -96,8 +111,8 @@ try {
   const activeId=a.received.find(m=>m.t==='w').id;
   await lateJoin(activeId,1);
   await a.page.locator('.bc-wanted-heat[data-heat="1"]').waitFor();
-  await a.page.waitForFunction(()=>window.__city.P.pos.y===12);
-  await b.page.waitForFunction(()=>window.__city.S.getObjectByName('infamous-contest-deck')?.visible&&window.__city.P.pos.y===0);
+  await a.page.waitForFunction(()=>window.__cityWanted.active&&window.__city.P.pos.x===4&&window.__city.P.pos.z===54&&window.__city.P.pos.y===0);
+  await b.page.waitForFunction(()=>!window.__city.S.getObjectByName('infamous-contest-deck')&&window.__city.P.pos.y===0);
   assert.equal(await a.page.locator('.bc-infamous-lit').count(),3);
   assert.equal(a.received.some(m=>m.t==='wanted'&&m.why==='strike'),false);
   await b.page.waitForFunction(()=>[...window.__peers.values()].some(p=>p.tag.querySelector('.bc-wanted-badge')));
@@ -170,7 +185,7 @@ try {
   await a.page.waitForFunction(({old,id})=>{const peer=window.__peers.get(id);return peer&&Math.hypot(peer.tx-old[0],peer.tz-old[1])>1.6;},{old,id:b.received.find(m=>m.t==='w').id});
   await b.page.keyboard.up('w');
   await b.page.getByRole('button',{name:'Stand down'}).click();
-  await b.page.waitForFunction(()=>window.__city.P.pos.y===0);
+  await b.page.waitForFunction(({old})=>!window.__cityWanted.active&&window.__city.P.pos.y===0&&Math.hypot(window.__city.P.pos.x-old[0],window.__city.P.pos.z-old[1])>1,{old});
   await a.page.waitForFunction(()=>document.querySelector('.bc-wanted-panel button:nth-last-child(2)').disabled);
   await b.page.getByRole("progressbar",{name:"Shield"}).waitFor({state:"hidden"});
   assert.equal(await b.page.getByRole('button',{name:'Gear',exact:true}).isVisible(),false);
@@ -189,7 +204,7 @@ try {
     await a.page.waitForFunction(()=>window.__city.P.pos.y<4&&!window.__cityWanted.active);
     assert.equal(await a.page.getByRole('button',{name:'Attack',exact:true}).isVisible(),false);
     assert.equal(await a.page.locator('#tUse').isVisible(),true,'ordinary USE returns on stand down');
-    console.log('Full-render phone joystick moves a server-owned contender visible to the desktop spectator; touch returns to the plaza.');
+    console.log('Full-render phone joystick moves a server-owned contender visible to the desktop spectator; touch stand down keeps the street position.');
   }
   console.log('Phone tap joins the same live city room; desktop sees Wanted badge/patrol while passive; both opt in before damage; stand down restores immunity.');
 }finally{await browser.close();}

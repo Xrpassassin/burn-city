@@ -1,3 +1,4 @@
+import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
 import { FORECOURT } from './airport-forecourt.mjs';
 import {BURN_DEX_MARKETS,xrplDexFromKey,planetDexUrl} from './burn-dex-links.mjs';
@@ -657,36 +658,22 @@ if(!planet&&connectedRoads&&N.XRP){
 // road clearance (streets are 9.6 m incl. sidewalks); used deterministically by every placement below and by the load-time audit
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;
 
-function satsFor(n){const act=n.active!=null?n.active:n.holders!=null?n.holders/10:0;n.dens=Math.min(1,Math.log10(1+act)/3.3);
- // top holders (nightly tools/holders.py: share bands + roles only, never addresses) are the main buildings; density filler stays small
- const HB=[.1,.16,.24,.34,.46,.6],ROLEC={amm:0x3cf3ff,blackhole:0x2a2a33,exchange:0xffc23a};n.holderB=[];
- if(n.top&&n.top.length&&!n.minor){const tn=n.top.length;n.top.forEach(([b,role],j)=>{for(let tr=0;tr<8;tr++){const a=(j+tr*.37)/tn*Math.PI*2+.3,r=Math.max(n.w*2.9,n.w*2.05+(1.6+b*.35)*1.02+2.2)+(j%2)*4.5+tr*1.5;const x=n.pos.x+Math.cos(a)*r,z=n.pos.z+Math.sin(a)*r,bw=1.6+b*.35,h=4+n.h*HB[b];
-   if(poolSegs.some(([p,q])=>segD(x,z,p,q)<bw+2))continue;if(onRoad(x,z,bw*1.02+1))continue;if(colliders.some(c=>Math.hypot(c.x-x,c.z-z)<c.r+bw+2))continue;
-   const sb={x,z,w:bw,h,c:role?new THREE.Color(ROLEC[role]):n.col.clone().lerp(new THREE.Color(0xffffff),.15),rot:a,n,holder:{b,role,j}};sats.push(sb);n.holderB.push(sb);colliders.push({x,z,r:bw*1.02,h});break}})}
- const k=Math.round((n.name==='XRP'?70:n.minor?Math.min(14,2+12*n.dens):Math.min(56,8+48*n.dens))*LV.sats*(n.holderB.length?.6:1));
- const rnd=(s=>()=>(s=(s*1664525+1013904223)>>>0)/4294967296)([...n.name].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7));
- const span=(n.distR-n.w*2.5-2)*(1-.35*n.dens);
- for(let i=0,tries=0;i<k&&tries<k*12;tries++){const a=rnd()*Math.PI*2,r0=n.w*2.5+rnd()*span;
-  const bw=1.1+rnd()*(n.minor?1.4:2.4),h=3+Math.pow(rnd(),1.6)*n.h*(n.minor?.5:n.holderB.length?.22:.55);
-  const r=Math.max(r0,n.w*2.05+bw*1.02+2.2),x=n.pos.x+Math.cos(a)*r,z=n.pos.z+Math.sin(a)*r;   // >= 2.2 m off the tower pad
-  if(PARKA&&Math.abs(x-PARKA.x)<PARKA.hx+bw+2&&Math.abs(z-PARKA.z)<PARKA.hz+bw+2)continue;
-  if(Math.abs(Math.hypot(x,z)-81)<9)continue;if(poolSegs.some(([p,q])=>segD(x,z,p,q)<bw+2.2))continue;if(onRoad(x,z,bw*1.02+1))continue;if(colliders.some(c=>Math.hypot(c.x-x,c.z-z)<c.r+bw+2))continue;
-  sats.push({x,z,w:bw,h,c:n.col,rot:rnd()*Math.PI,n});colliders.push({x,z,r:bw*1.02,h});i++}}
+const ROLEC={amm:0x3cf3ff,blackhole:0x2a2a33,exchange:0xffc23a};
+function satsFor(n){
+ n.holderB=[];
+ n.dens=placeDistrictBuildings(n,{colliders,poolSegs,segD,onRoad,park:PARKA,densityScale:LV.sats,emit:(s)=>{
+  const role=s.holder?.role;
+  const cell={...s,n,c:s.holder?(role?new THREE.Color(ROLEC[role]):n.col.clone().lerp(new THREE.Color(0xffffff),.15)):n.col};
+  sats.push(cell);if(s.holder)n.holderB.push(cell);
+ }});
+}
 BASE_NODES.forEach(satsFor);
-// infill: ordinary low/mid-rise city blocks lining the streets between districts (same facades, rooftops & signs as satellites), deterministic
-{const r0=(s=>()=>(s=(s*1664525+1013904223)>>>0)/4294967296)(90210);const cap=Math.round((TIER==='low'?160:TIER==='medium'?520:1000));
- const hubs=E.nodes.filter(n=>n.pos),Rmax=Math.max(...[...DR].map(([n,r])=>Math.hypot(n.pos.x,n.pos.z)+r*.9));
+// Infill uses the same placement data as its walking collision footprint.
+{const cap=TIER==='low'?160:TIER==='medium'?520:1000;
+ const hubs=E.nodes.filter(n=>n.pos),maxRadius=Math.max(...[...DR].map(([n,r])=>Math.hypot(n.pos.x,n.pos.z)+r*.9));
  const IPAL=[0x9aa6b8,0x8fb3c9,0xc2b59b,0xa59bc0,0x9cc0b0,0xc9a99a,0xb8c4d0,0x7f93ad].map(c=>new THREE.Color(c));
- const distS=(x,z)=>streets.reduce((m,s)=>Math.min(m,s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b)),1e9);
- const inD=(x,z,pad)=>hubs.some(n=>Math.hypot(x-n.pos.x,z-n.pos.z)<(DR.get(n)||n.distR)+pad);let placed=0;const inLake=estateLake(BASE_NODES,[LPD.c]);
- for(let tries=0;tries<cap*17&&placed<cap;tries++){/* 17 (was 14): the 2 m spacing rule rejects more candidates; keeps the density */const a=r0()*6.2832,r=95+Math.sqrt(r0())*(Rmax-95),x=Math.cos(a)*r,z=Math.sin(a)*r;
-  const ds=distS(x,z),bw=1.6+r0()*2.6;if(ds>34&&r0()<.85)continue;if(ds<4.8+bw*1.02+1)continue;if(inD(x,z,bw+2))continue;
-  if(poolSegs.some(([p,q])=>segD(x,z,p,q)<bw+2.2))continue;if(colliders.some(c=>Math.hypot(c.x-x,c.z-z)<c.r+bw+2))continue;
-  if(PARKA&&Math.abs(x-PARKA.x)<PARKA.hx+bw+2&&Math.abs(z-PARKA.z)<PARKA.hz+bw+2)continue;if(inLake(x,z,bw*1.2+3))continue;
-  const near=Math.max(0,1-ds/34),h=3.5+Math.pow(r0(),1.8)*(10+22*near)*(1-.45*(r-95)/(Rmax-95+1));
-  let rot=r0()*Math.PI;{let best=1e9;streets.forEach(s=>{const d=s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b);if(d<best){best=d;rot=s.type==='ring'?Math.atan2(z-s.c.z,x-s.c.x):Math.atan2(s.b.x-s.a.x,s.b.z-s.a.z)}})}
-  sats.push({x,z,w:bw,h,c:IPAL[(r0()*IPAL.length)|0].clone().multiplyScalar(.8+r0()*.3),rot,n:null,infill:1});colliders.push({x,z,r:bw*1.02,h});placed++}
- window.__infill=placed}
+ window.__infill=placeStreetInfill({colliders,streets,poolSegs,segD,hubs,districtRadius:n=>DR.get(n)||n.distR,maxRadius,cap,
+  park:PARKA,inLake:estateLake(BASE_NODES,[LPD.c]),emit:({palette,shade,...s})=>sats.push({...s,c:IPAL[palette].clone().multiplyScalar(shade),n:null,infill:1})});}
 poolSegs=poolSegsAll;E.nodes.filter(n=>n.promoted).forEach(satsFor);   // promoted districts' blocks come after the infill (same per-district rules)
 {const segs=[],trims=[],crowns=[];sats.forEach(s=>{let y=0,w=s.w;const ns=s.h>22?4:s.h>12?3:s.h>6?2:(rnd()<.4?2:1),FR=[[1],[.62,.38],[.5,.3,.2],[.4,.26,.2,.14]][ns-1].map(f=>f*(.85+rnd()*.3)),fs=FR.reduce((a,b)=>a+b,0),slab=rnd()<.28,shr=.7+rnd()*.18,ca=Math.cos(s.rot),sa=Math.sin(s.rot);let ox=0,oz=0;s._seg=segs.length;s._trim=trims.length;
  for(let j=0;j<ns;j++){const sh=s.h*FR[j]/fs,ax=slab?1.2:1,az=slab?.8:1;if(j&&rnd()<.6){const o=(rnd()-.5)*w*.22;ox+=o*ca;oz+=o*sa}

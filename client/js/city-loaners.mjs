@@ -237,6 +237,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   syncShowroom,
   drive(dt,f,s){
    if(pending){
+    if(pending.granted&&!window.__cityWanted?.active){cancelPublic(false);return false;}
     if(!accessible()||document.hidden||performance.now()-pending.submitted>(pending.granted?6500:3100)){cancelPublic();return false;}
     if(pending.granted){
      const done=pending.animate?seatScene.step():performance.now()-pending.granted>1350;

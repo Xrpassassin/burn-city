@@ -23,13 +23,16 @@ try {
     const p = await ctx.newPage();
     p.on('pageerror', e => faults.push(e.message));
     p.on('console', e => { if (/Shader Error|VALIDATE_STATUS/.test(e.text())) faults.push(e.text()); });
-    const url=base+'/?q=low&noguide=1&noenv=1&synccompile=1&live=0&noaegis=1&spacetest=1&fleet=0&spacemmo=0&skybox=0';
+    const url=base+'/?mode=explore&pos=225,-590,0&q=low&noguide=1&noenv=1&synccompile=1&live=0&noaegis=1&spacetest=1&fleet=0&spacemmo=0&skybox=0';
     const wait=(fn,arg)=>p.waitForFunction(fn,arg,{timeout:65000});
     try {
       if (!touch) {
         await p.goto(url, { waitUntil:'domcontentloaded' });
         await wait(()=>window.__ready&&window.__citySpace?.ready);
-        assert.equal(polls,0,'standard city does not poll before the pilot is enabled');
+        await wait(()=>window.__citySpace.cinder?.()?.model && window.__citySpace.cinder().landmark);
+        assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Battery · Airport').length),1);
+        assert.equal(polls,0,'ordinary airport does not poll before the pilot is enabled');
+        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().allocated),false,'ordinary airport does not allocate a sky effect pool');
       }
       await p.goto(url+'&cinder=1', { waitUntil:'domcontentloaded' });
       const street = await (await wait(() => {
@@ -57,11 +60,12 @@ try {
           await Promise.resolve();
           t=1500; render.frame('street');
           const fx=parent.getObjectByName('Cinder Batteries');
-          return { emitter:fx.children[0].visible,x:fx.position.x,z:fx.position.z,
-            tx:n.pos.x,tz:n.pos.z,glow:fx.children[1].visible };
+          const station=parent.getObjectByName('Cinder Battery · Airport');
+          return { station: [station.position.x,station.position.y,station.position.z],x:fx.position.x,z:fx.position.z,
+            tx:n.pos.x,tz:n.pos.z,glow:fx.children[0].visible };
         },{at,id});
         assert.deepEqual([sink.x,sink.z],[sink.tx,sink.tz],'sink is over its own tower');
-        assert.equal(sink.emitter,false,'absorption is not the airport effect');
+        assert.deepEqual(sink.station,[0,0,0],'airport stays in place during an absorption wave');
         assert.equal(sink.glow,true,'confirmed clearing shows an absorption glow');
       }
       if (touch) {
@@ -93,6 +97,7 @@ try {
         assert.equal(orbital.kind,'debris');
         if (orbital.index===0) for (const key of ['district','rate','cleared']) assert.equal(orbital[key],street[key],key);
         assert.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','Cinder Batteries').length),1,'reuse same pool in orbit');
+        assert.equal(await p.evaluate(()=>window.__citySpace.cinder().landmark),false,'street landmark is hidden in orbit');
       }
       if (!touch) {
         assert.ok(await p.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})));

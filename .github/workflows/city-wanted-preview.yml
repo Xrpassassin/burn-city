@@ -17,6 +17,7 @@ on:
       - 'client/js/city-seat-*'
       - 'client/js/city-loaners.mjs'
       - 'scripts/city-curb-fleet-browser.mjs'
+      - 'scripts/city-curb-stand-down.mjs'
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
       - 'client/js/city-wanted*'
@@ -67,6 +68,7 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-infamous-street-start-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
+          node scripts/city-curb-stand-down.mjs
           node scripts/city-curb-fleet-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382

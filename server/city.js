@@ -40,6 +40,7 @@ function roomOf(key) {
     room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
     if (infamousEnabled(key)) {
       room.wanted = makeWanted(room.clients, o => {
+        if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
       }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
@@ -84,10 +85,9 @@ function attach(ws, url, pass, ip, routes) {
     }
     let cvChecked=false;
     if(m.t==='p' && room.vehicles?.driver(id)){
-      const seat=room.vehicles.driver(id);
-      if(m.cv===undefined && n>=seat.claimedAt+1800)return;
-      if(m.cv!==undefined){
-      if(m.sh||m.b||m.j||m.md!=='w')return;
+      // The door/step-out animation moves the local avatar only. Until the first
+      // accepted drive pose, Stand down must use the original curb position.
+      if(m.cv===undefined || m.sh || m.b || m.j || m.md!=='w')return;
       const v=room.vehicles.move(c,m.cv,n,({x,z})=>
         room.wanted.roam(c,{...m,x,y:0,z,md:'w'},n)!==false);
       if(!v){
@@ -98,7 +98,6 @@ function attach(ws, url, pass, ip, routes) {
       }
       m.x=v.x;m.y=0;m.z=v.z;
       cvChecked=true;
-      }
     }
     if (m.t === 'wanted') { if(!(room.vehicles&&m.op==='take-parked-car'))room.wanted?.handle(c, m, n); return; }
     if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;

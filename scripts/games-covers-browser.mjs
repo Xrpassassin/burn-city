@@ -24,7 +24,7 @@ try {
       assert.equal(await panel.locator('[data-game="homefront"],[data-game="blacktide"],[data-game="eternal-grind"]').count(),0);
       assert.equal(await games.getAttribute('aria-selected'),'true');
       const entries=panel.locator('#bcMgGames [data-game]');
-      assert.equal(await entries.count(),10);
+      assert.equal(await entries.count(),11);
       for (const entry of await entries.all()) {
         await entry.scrollIntoViewIfNeeded();
         const art=entry.locator('img.bc-mg-cover');

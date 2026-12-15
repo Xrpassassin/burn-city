@@ -5,7 +5,7 @@ import { labelChainMenu } from './chain-city.mjs';
 const Q=new URLSearchParams(location.search);
 const coverRoot = new URL('../', import.meta.url);
 const covers = {
- 'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg',
+ 'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg','chicken-academy':'assets/game-covers/chicken-run.svg',
  'space-rpg':'assets/game-covers/far-wake.svg', 'pirate-roost':'assets/game-covers/roost.svg',
  arena:'dungeon/a/e/zombie.webp', fishing:'assets/game-covers/fishing.svg',
  undercroft:'dungeon/a/crypt.jpg', emberbar:'assets/game-covers/ember-bar.svg',
@@ -125,6 +125,7 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>The Far Wake</strong><small>Space RPG · trade, mine and build a crew</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
@@ -257,6 +258,7 @@ panel.addEventListener('click',e=>{
  if(window.__estatesIslandLive?.active){close(false);if(key==='city')window.__estatesIslandLive.returnToCity?.();else say('Return to BURN City before using city travel or games.',true);return}
  close(false);   // every entry closes the panel first, even when it is refused
  if(settingsDirectory)window.__bcMenu?.close({instant:true});
+ if(key==='chicken-academy'){import('./chicken-academy.mjs').then(m=>m.openChickenAcademy()).catch(()=>say('Chicken Academy could not load. Try again.',true));return}
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='infamous'){

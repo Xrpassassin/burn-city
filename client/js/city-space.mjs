@@ -628,7 +628,7 @@ function init() {
     pilot.update(`${cx}${cy || (cx ? '' : '●')}  ${formatRange(site || gp || gof?.away ? course.range : ranges.find(x => x.id === sel.id).distance)}`, false);
     frontier?.frame(dt, f);
     const beacon = BURN_CITY_BEACON;
-    const protectedFlight = !!cinder && !seated && !gof?.away && !gof?.busy && !f.turning &&
+    const protectedFlight = cinderEvents && !!cinder && !seated && !gof?.away && !gof?.busy && !f.turning &&
       !frontier?.walkingPort && !document.body.classList.contains('gm-open') &&
       (f.x-beacon.x)**2 + (f.y-beacon.y)**2 + (f.z-beacon.z)**2 < 2000**2;
     const intercepted = cinder?.towerFrame(protectedFlight);
@@ -1034,16 +1034,18 @@ function init() {
     }
   }
 
-  // Opt-in until a shared physical-device playtest. No model downloads or network requests outside it.
+  // Show the airport landmark in BURN City; only opt-in pilots subscribe to debris waves.
   let cinder = null, cinderOrbit = null;
+  const cinderEvents = Q.get('cinder') === '1' && warEnabled && gofEnabled;
+  const cinderGround = { x: PAD.x + 20, y: c.groundAt?.(PAD.x + 20, PAD.z + 19, 0) ?? 0, z: PAD.z + 19 };
   const cinderCityContact = id => { if (id === BURN_CITY_BEACON.id) cinder?.acceptCityContact(); };
-  if (Q.get('cinder') === '1' && warEnabled && gofEnabled && window.__cityScene === 'xrpl') {
+  if (window.__cityScene === 'xrpl') {
     import('./cinder-batteries.mjs').then(({ createCinderBatteries }) => {
       const earth = BODIES.find(b => b.id === 'earth');
       if (!earth) return;
       cinderOrbit = toWorld({ x: -125, y: earth.y + earth.radius + 30, z: -160 });
       cinder = createCinderBatteries({ THREE, parent: S, orbitalLayer: SPACE_LAYER,
-        ground: { x: PAD.x + 34, y: c.groundAt?.(PAD.x + 34, PAD.z + 16, 0) ?? 0, z: PAD.z + 16 },
+        ground: cinderGround, eventsEnabled: cinderEvents,
         orbit: cinderOrbit,
         districtPos: name => { const n = c.N?.[name]; return n?.pos ? { x: n.pos.x, y: Math.max(110, n.h + 10), z: n.pos.z } : null; },
         notify: text => window.__bcNotify?.({ text, key: 'cinder-battery', kind: 'hint' }) });
@@ -1090,7 +1092,8 @@ function init() {
           ? (!fs ? 'street' : (roam?.active && fs.stage === 'space' && (gof?.system || 'burn') === 'burn' ? 'orbit' : null)) : null;
         const dx=ship.position.x-cinderOrbit.x, dy=ship.position.y-cinderOrbit.y, dz=ship.position.z-cinderOrbit.z;
         const nearCity = view === 'orbit' && !frontierSeated && dx*dx + dy*dy + dz*dz < 2000**2;
-        cinder.frame(view, nearCity);
+        const nearAirport = view === 'street' && (C.position.x-cinderGround.x)**2 + (C.position.z-cinderGround.z)**2 < 650**2;
+        cinder.frame(view, nearCity, nearAirport);
       }
       fleet?.frame(dt);
       if (fs?.stage !== 'space') { gof?.hide(); if (!insideStation() && !(fleetEnabled && roam?.active && DOCK_PRESENCE.includes(fs?.stage))) mmo?.idle(); }

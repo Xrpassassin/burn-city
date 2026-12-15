@@ -25,7 +25,7 @@ function burnTx(client, account, token, drops, out, memoType, memoText, maxSlipp
     Memos: [{ Memo: { MemoType: Buffer.from(memoType).toString('hex').toUpperCase(), MemoData: Buffer.from(memoText).toString('hex').toUpperCase() } }] });
 }
 async function run({ force = false } = {}) {
-  const owed = S.load('burn_owed.json', { drops: 0 });
+  const MS = require('./money-store').get(), owed = { drops: MS.burnOwed.get() };
   if (owed.drops < C.BURN_MIN_DROPS && !force) return { skipped: 'below_threshold', owed: owed.drops };
   if (!C.TREASURY_SEED) throw new Error('TREASURY_SEED not set');
   const w = xrpl.Wallet.fromSeed(C.TREASURY_SEED);
@@ -40,7 +40,7 @@ async function run({ force = false } = {}) {
     const bad = await require('./guard').check(client, w.classicAddress, drops + 100); if (bad) { rec.blocked = bad; S.append('burns.jsonl', rec); return rec; }
     const r = await client.submitAndWait(w.sign(tx).tx_blob);
     rec.hash = r.result.hash; rec.result = r.result.meta.TransactionResult; rec.delivered = r.result.meta.delivered_amount;
-    if (rec.result === 'tesSUCCESS') { owed.drops -= drops; S.save('burn_owed.json', owed); }
+    if (rec.result === 'tesSUCCESS') { MS.burnOwed.sub(drops); }
     require('./guard').log('burn', { hash: rec.hash, result: rec.result, drops }); S.append('burns.jsonl', rec); console.log('BURN TX', rec.hash, rec.result); return rec;   // public via GET /burns
   } finally { await client.disconnect(); }
 }

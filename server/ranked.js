@@ -9,7 +9,7 @@
 // Prizes come ONLY from collected entries minus a fee buffer -> the project can never pay out more than it took in.
 // Payouts: admin-approved, one by one. DRY_RUN (default) never submits anything.
 const crypto = require('crypto'), C = require('./config'), S = require('./store'), Claims = require('./treasury-tx-claims');
-const E = process.env;
+const E = process.env, MS = require('./money-store').get();
 const R = {
   ENTRY: +(E.RANKED_ENTRY_DROPS || 200000), BURN: Math.min(1, Math.max(0, Number.isFinite(+E.BURN_PCT) && E.BURN_PCT !== '' && E.BURN_PCT !== undefined ? +E.BURN_PCT : 3.22) / 100), SPLIT: [0.5, 0.3, 0.2],
   BUFFER: +(E.RANKED_FEE_BUFFER_DROPS || 100000),      // kept back each week for tx fees/reserve wiggle
@@ -27,7 +27,7 @@ const lobbies = S.load('ranked_lobbies.json', {});   // id -> {id, buyin, creato
 const saveL = () => S.save('ranked_lobbies.json', lobbies);
 function openLobbies() { const now = Date.now(); for (const l of Object.values(lobbies)) if (l.state === 'open' && now - l.created > R.LOBBY_TTL) l.state = 'expired';
   return Object.values(lobbies).filter(l => l.state === 'open'); }
-const sessions = new Map(Object.entries(S.load('ranked_sessions.json', {}))), tickets = S.load('ranked_tickets.json', {}), usedTx = new Set(S.load('ranked_used_tx.json', []));
+const sessions = new Map(Object.entries(S.load('ranked_sessions.json', {}))), tickets = MS.tickets.load(), usedTx = MS.usedTx;   // money state lives in SQLite (server/money-store.js)
 const hex = s => Buffer.from(s, 'utf8').toString('hex').toUpperCase();
 const saveS = () => S.save('ranked_sessions.json', Object.fromEntries(sessions));
 function newTag() { const used = new Set([...sessions.values()].map(s => s.tag)); let t; do t = 100000 + crypto.randomInt(4e9); while (used.has(t)); return t; }
@@ -68,7 +68,8 @@ async function verify(sid, ledger, sdk, acct) {
   const v = check(r, s, sid); if (!v.ok) return v;
   if (usedTx.has(h) || s.done) return s.done ? { ok: true, ticket: s.ticket } : { ok: false, reason: 'replay' };   // re-check after the await: concurrent verifies of one tx
   if (!Claims.claim(h, 'ranked', sid).ok) return { ok: false, reason: 'replay' };   // one tx settles one product, ever
-  usedTx.add(h); S.save('ranked_used_tx.json', [...usedTx]); return credit(s, sid, h, v.drops);
+  if (!usedTx.add(h)) return { ok: false, reason: 'replay' };   // UNIQUE key in SQLite: the first writer wins
+  return credit(s, sid, h, v.drops);
 }
 function check(r, s, sid) {     // pure ledger truth
   const tx = r.tx_json || r, m = r.meta;
@@ -82,12 +83,12 @@ function check(r, s, sid) {     // pure ledger truth
 }
 function credit(s, sid, hash, drops) {
   const burn = Math.floor(drops * R.BURN);   // burn is taken from every deposit, at deposit time
-  if (burn > 0) { const o = S.load('burn_owed.json', { drops: 0 }); o.drops += burn; S.save('burn_owed.json', o); }
+  if (burn > 0) MS.burnOwed.add(burn);
   const h = S.load('ranked_entries.json', []); h.push({ t: Date.now(), sid, hash, account: s.account, drops, burn, match: s.match }); S.save('ranked_entries.json', h.slice(-20000));
   if (s.create && !lobbies[s.match]) lobbies[s.match] = { id: s.match, game: s.game || 'zombie', cfg: s.cfg || {}, buyin: drops, creator: s.account, created: Date.now(), paid: [], state: 'open' };
   const l = lobbies[s.match] || { state: 'expired', created: 0, paid: [] }; if (l.state === 'open' && !l.paid.includes(s.account)) l.paid.push(s.account); saveL();
   const ticket = 'TK' + crypto.randomBytes(16).toString('hex');
-  tickets[ticket] = { account: s.account, match: s.match, exp: l.created + R.LOBBY_TTL, used: false, sid, hash, drops, burn, paidAt: Date.now() }; S.save('ranked_tickets.json', tickets);
+  tickets[ticket] = { account: s.account, match: s.match, exp: l.created + R.LOBBY_TTL, used: false, sid, hash, drops, burn, paidAt: Date.now() }; MS.tickets.save(tickets);
   s.done = true; s.ticket = ticket; s.hash = hash; saveS(); return { ok: true, ticket, match: s.match, hash, lobbyOpen: l.state === 'open' };
 }
 const ticketOk = (ticket, acct, match) => { const t = tickets[ticket]; return !!t && !t.left && !t.used && !t.refunded && t.exp > Date.now() && t.account === acct && (!match || t.match === match) && lobbies[t.match]?.state === 'open'; };
@@ -98,7 +99,7 @@ function lobbyPay(id) { const l = lobbies[id]; if (!l) return { paid: [], pendin
 const reconOk = (rt, acct, lob) => { const t = rt && tickets[rt]; return !!(t && acct && lob && lob.state === 'started' && (lob.game || 'zombie') === 'zombie' && t.used && !t.refunded && t.account === acct && t.match === lob.id); };
 function markStarted(id) { if (lobbies[id]) { lobbies[id].state = 'started'; lobbies[id].started = Date.now(); saveL(); } }
 function useTicket(ticket, acct, matchId) {   // consumed only when the match actually starts
-  if (!ticketOk(ticket, acct, matchId)) return false; const t = tickets[ticket]; t.used = Date.now(); S.save('ranked_tickets.json', tickets); return true;
+  if (!ticketOk(ticket, acct, matchId)) return false; const t = tickets[ticket]; t.used = Date.now(); MS.tickets.save(tickets); return true;
 }
 // ---- match settlement + anti-cheat ----
 const KPM_CAP = +(E.RANKED_MAX_KPM || 30);
@@ -125,7 +126,7 @@ function settle(m) {
   const dep = players.reduce((a, p) => a + (tickets[p.ticket]?.drops || 0), 0), burned = players.reduce((a, p) => a + (tickets[p.ticket]?.burn || 0), 0), pot = dep - burned, sp = { ...split(pot, players.length), depositsDrops: dep, burnDrops: burned };
   const rec = { id: m.id, t: Date.now(), status: players.some(p => p.flags.length) ? 'held_for_review' : 'auto', dryRun: C.DRY_RUN,
     ...sp, standings: players.map((p, i) => ({ rank: i + 1, acct: p.acct, kills: p.kills, secs: Math.round(p.secs), wave: p.wave, flags: p.flags, prizeDrops: sp.amounts[i] || 0 })) };
-  const all = S.load('ranked_matches.json', {}); all[m.id] = rec; S.save('ranked_matches.json', all);
+  const all = MS.matches.load(); all[m.id] = rec; MS.matches.save(all);
   return autoPay(m.id);
 }
 // Shared ranked flags: several wallets from one IP in one match (possible multi-accounting / collusion), very short matches.
@@ -147,9 +148,9 @@ function settleTron({ id, ranking, team, winners, secs, extraFlags = new Map() }
   const rec = { id, game: 'tron', team: !!team, t: Date.now(), dryRun: C.DRY_RUN, depositsDrops: dep, burnDrops: burned, potDrops: pot, prizeDrops: paid, feeReserveDrops: pot - paid,
     standings: ranking.map((p, i) => ({ rank: i + 1, acct: p.acct, team: p.team ?? null, place: p.place, wins: p.wins, flags: mf.get(p.acct) || [], prizeDrops: amounts[i] })) };
   rec.status = rec.standings.some(s => s.flags.length) ? 'held_for_review' : 'auto';
-  const all = S.load('ranked_matches.json', {}); all[id] = rec; S.save('ranked_matches.json', all); return autoPay(id);
+  const all = MS.matches.load(); all[id] = rec; MS.matches.save(all); return autoPay(id);
 }
-const matches = () => S.load('ranked_matches.json', {});
+const matches = () => MS.matches.load();
 function publicInfo(live_) {
   const recent = Object.values(matches()).sort((a, b) => b.t - a.t).slice(0, 6).map(m => ({ id: m.id, game: m.game || 'zombie', team: !!m.team, t: m.t, potXrp: m.potDrops / 1e6, status: m.status,
     top: m.standings.filter((s, i) => i < 3 || s.prizeDrops > 0).slice(0, 8).map(s => ({ acct: s.acct, kills: s.kills, place: s.place, team: s.team, prizeXrp: s.prizeDrops / 1e6 })) }));
@@ -164,11 +165,11 @@ function review(id, acct, accept) {   // accept = flags cleared; reject = that p
   const all = matches(), m = all[id]; if (!m) return { error: 'not_found' }; const s0 = m.standings.find(x => x.acct === acct); if (!s0) return { error: 'not_in_match' };
   S.append('ranked_reviews.jsonl', { t: Date.now(), id, acct, accept: !!accept, flags: s0.flags });
   if (accept) s0.flags = []; else { s0.disqualified = true; s0.flags = []; }
-  if (m.team) { if (!accept) { m.forfeitDrops = (m.forfeitDrops || 0) + s0.prizeDrops; s0.prizeDrops = 0; } if (!m.standings.some(x => x.flags.length)) m.status = 'auto'; all[id] = m; S.save('ranked_matches.json', all); return { ok: true, match: autoPay(id) }; }
+  if (m.team) { if (!accept) { m.forfeitDrops = (m.forfeitDrops || 0) + s0.prizeDrops; s0.prizeDrops = 0; } if (!m.standings.some(x => x.flags.length)) m.status = 'auto'; all[id] = m; MS.matches.save(all); return { ok: true, match: autoPay(id) }; }
   const ok = m.standings.filter(x => !x.disqualified), sp = split(m.potDrops, m.standings.length);
   m.standings.forEach(x => x.prizeDrops = 0); ok.slice(0, 3).forEach((x, i) => x.prizeDrops = sp.amounts[i] || 0);   // places pass down to the next eligible player
   m.forfeitDrops = sp.amounts.slice(ok.length).reduce((a, b) => a + b, 0);   // fewer than 3 eligible left: unclaimed share is burned on approval
-  if (!m.standings.some(x => x.flags.length)) m.status = 'auto'; all[id] = m; S.save('ranked_matches.json', all); return { ok: true, match: autoPay(id) };
+  if (!m.standings.some(x => x.flags.length)) m.status = 'auto'; all[id] = m; MS.matches.save(all); return { ok: true, match: autoPay(id) };
 }
 const Q = require('./payq');
 // Automatic payout: once a match is settled with no flags, its prize rows go straight into the persistent queue.
@@ -178,22 +179,22 @@ function autoPay(id, admin = false) {
   if (m.status === 'held_for_review') return m;
   if (['queued', 'held_guard', 'paid', 'paying'].includes(m.status) && !admin) return m;
   const pays = m.standings.filter(s => s.prizeDrops > 0 && !s.disqualified), total = pays.reduce((a, s) => a + s.prizeDrops, 0);
-  if (total + (m.forfeitDrops || 0) > m.potDrops) { m.status = 'held_guard'; m.holdReason = 'exceeds_pot'; all[id] = m; S.save('ranked_matches.json', all); return m; }
+  if (total + (m.forfeitDrops || 0) > m.potDrops) { m.status = 'held_guard'; m.holdReason = 'exceeds_pot'; all[id] = m; MS.matches.save(all); return m; }
   const bad = pays.find(s => !Object.values(tickets).some(t => t.account === s.acct && t.match === id && t.used && !t.refunded && t.hash));
-  if (bad) { m.status = 'held_guard'; m.holdReason = 'payee_not_verified_entrant:' + bad.acct; all[id] = m; S.save('ranked_matches.json', all); return m; }
-  if (m.forfeitDrops && !m.forfeitBooked) { const o = S.load('burn_owed.json', { drops: 0 }); o.drops += m.forfeitDrops; S.save('burn_owed.json', o); m.forfeitBooked = true; }
+  if (bad) { m.status = 'held_guard'; m.holdReason = 'payee_not_verified_entrant:' + bad.acct; all[id] = m; MS.matches.save(all); return m; }
+  if (m.forfeitDrops && !m.forfeitBooked) { MS.burnOwed.add(m.forfeitDrops); m.forfeitBooked = true; }
   const rows = pays.map(s => ({ id: `${id}:prize:${s.rank}`, kind: 'prize', match: id, dest: s.acct, drops: s.prizeDrops, memo: `${id} rank ${s.rank}` }));
-  if (C.DRY_RUN || !live()) { S.append('ranked_payouts.jsonl', { t: Date.now(), id, dryRun: true, rows }); m.status = 'approved_dry_run'; all[id] = m; S.save('ranked_matches.json', all); return m; }
+  if (C.DRY_RUN || !live()) { S.append('ranked_payouts.jsonl', { t: Date.now(), id, dryRun: true, rows }); m.status = 'approved_dry_run'; all[id] = m; MS.matches.save(all); return m; }
   const r = Q.submitMatch(rows, false); if (admin) Q.release(id);
-  m.status = r.status === 'held' && !admin ? 'held_guard' : 'queued'; if (!rows.length) m.status = 'paid'; all[id] = m; S.save('ranked_matches.json', all); return m;
+  m.status = r.status === 'held' && !admin ? 'held_guard' : 'queued'; if (!rows.length) m.status = 'paid'; all[id] = m; MS.matches.save(all); return m;
 }
 async function approve(id) {   // admin: release a match held by a guard ceiling (flags must be reviewed first)
   const m = matches()[id]; if (!m) return { error: 'not_found' }; if (m.status === 'held_for_review') return { error: 'review_flags_first' };
   const x = autoPay(id, true); return { ok: true, status: x.status, released: Q.release(id), payouts: Q.forMatch(id) };
 }
 Q.hooks.onPaid = r => {
-  if (r.kind === 'refund' && tickets[r.ticket]) { tickets[r.ticket].refunded = Date.now(); tickets[r.ticket].refundHash = r.hash; S.save('ranked_tickets.json', tickets); }
-  if (r.kind === 'prize') { const all = matches(), m = all[r.match]; if (m && Q.forMatch(r.match).filter(x => x.kind === 'prize').every(x => x.status === 'paid')) { m.status = 'paid'; all[r.match] = m; S.save('ranked_matches.json', all); } }
+  if (r.kind === 'refund' && tickets[r.ticket]) { tickets[r.ticket].refunded = Date.now(); tickets[r.ticket].refundHash = r.hash; MS.tickets.save(tickets); }
+  if (r.kind === 'prize') { const all = matches(), m = all[r.match]; if (m && Q.forMatch(r.match).filter(x => x.kind === 'prize').every(x => x.status === 'paid')) { m.status = 'paid'; all[r.match] = m; MS.matches.save(all); } }
 };
 // Cancelled match (never started before its deadline) or a paid entry that never got into a started match:
 // refund = verified buy-in minus its 3.22% burn (burn is irreversible and already owed to the BURN job). No admin step.
@@ -202,18 +203,18 @@ function sweepRefunds() {
   for (const r of refunds()) { const t = tickets[r.ticket]; if (t.refundQueued) continue;
     n += Q.enqueue([{ id: 'refund:' + r.ticket, kind: 'refund', match: r.match, dest: r.acct, drops: r.drops, memo: `refund ${r.match}`, ticket: r.ticket }]);
     t.refundQueued = Date.now(); }
-  if (n) S.save('ranked_tickets.json', tickets); return n;
+  if (n) MS.tickets.save(tickets); return n;
 }
 // Paid in XAMAN but the page was closed / server restarted before verify: finish verifying server-side so the money is never lost.
 async function sweepSessions(ledger, sdk) { for (const [sid, s] of sessions) if (s.uuid && !s.done) { try { await verify(sid, ledger, sdk); } catch {} } }
 // No fair result (e.g. every rider left before any round finished): refund each verified entry minus its burn.
 function refundMatch(id, tks, reason) {
-  const all = matches(); all[id] = { id, game: 'tron', t: Date.now(), status: 'cancelled_refunded', reason, potDrops: 0, standings: [] }; S.save('ranked_matches.json', all);
+  const all = matches(); all[id] = { id, game: 'tron', t: Date.now(), status: 'cancelled_refunded', reason, potDrops: 0, standings: [] }; MS.matches.save(all);
   if (lobbies[id]) { lobbies[id].state = 'cancelled'; saveL(); }
   if (C.DRY_RUN || !live()) return 0; let n = 0;
   for (const k of tks) { const t = tickets[k]; if (!t || t.match !== id || t.refunded || t.refundQueued || !t.hash) continue;
     n += Q.enqueue([{ id: 'refund:' + k, kind: 'refund', match: id, dest: t.account, drops: t.drops - (t.burn || 0), memo: `refund ${id}`, ticket: k }]); t.refundQueued = Date.now(); }
-  S.save('ranked_tickets.json', tickets); return n;
+  MS.tickets.save(tickets); return n;
 }
 function payoutStatus(id) { const m = matches()[id]; const L = lobbies[id];
   return { match: id, status: m?.status || (L ? 'lobby_' + L.state : 'unknown'), holdReason: m?.holdReason, payouts: Q.forMatch(id).map(r => ({ kind: r.kind, to: r.dest, xrp: r.drops / 1e6, status: r.status, hash: r.status === 'paid' || r.status === 'submitted' ? r.hash : null })) }; }
@@ -222,7 +223,7 @@ function payoutStatus(id) { const m = matches()[id]; const L = lobbies[id];
 function refunds() { openLobbies(); return Object.entries(tickets).filter(([, t]) => !t.used && !t.refunded && !t.refundQueued && (t.left || t.exp < Date.now() || lobbies[t.match]?.state === 'expired' || lobbies[t.match]?.state === 'started'))
   .map(([k, t]) => ({ ticket: k, match: t.match, acct: t.account, drops: t.drops - (t.burn || 0), entryHash: t.hash, unsignedTx: { TransactionType: 'Payment', Account: C.TREASURY, Destination: t.account, Amount: String(t.drops - (t.burn || 0)), Memos: [{ Memo: { MemoType: hex('burncity/ranked-refund'), MemoData: hex(k) } }] } })); }
 // player pressed Leave in a ranked lobby before start: the confirmed entry goes to the normal refund flow and can't be reused
-function leaveLobby(ticket) { const t = tickets[ticket]; if (!t || t.used || t.refunded || t.left) return false; t.left = Date.now(); S.save('ranked_tickets.json', tickets); return true; }
-function markRefunded(ticket) { const t = tickets[ticket]; if (!t) return { error: 'not_found' }; t.refunded = Date.now(); S.save('ranked_tickets.json', tickets); return { ok: true }; }
-function unconsume(ticket) { const t = tickets[ticket]; if (t) { t.used = false; S.save('ranked_tickets.json', tickets); } }   // aborted match
+function leaveLobby(ticket) { const t = tickets[ticket]; if (!t || t.used || t.refunded || t.left) return false; t.left = Date.now(); MS.tickets.save(tickets); return true; }
+function markRefunded(ticket) { const t = tickets[ticket]; if (!t) return { error: 'not_found' }; t.refunded = Date.now(); MS.tickets.save(tickets); return { ok: true }; }
+function unconsume(ticket) { const t = tickets[ticket]; if (t) { t.used = false; MS.tickets.save(tickets); } }   // aborted match
 module.exports = { leaveLobby, reconOk, tickets, refunds, lobbyPay, maskA, refundMatch, autoPay, sweepRefunds, sweepSessions, payoutStatus, Q, sessions, settleTron, matchFlags, R, live, status, lobbies, openLobbies, ticketMatch, markStarted, enter, xamanPayload, verify, check, credit, ticketOk, useTicket, unconsume, sanity, rankCmp, split, settle, publicInfo, adminMatches, review, approve, refunds, markRefunded, tickets };

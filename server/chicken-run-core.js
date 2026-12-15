@@ -143,11 +143,13 @@ const MAX_STACK = 9;
 // currency adapters: { id, label, balance(c), debit(c, n) }. Only 'seeds' ships. Registering another is how token payments plug in later.
 const CURRENCIES = { seeds: { id: 'seeds', label: 'Seeds', balance: c => c.seeds, debit(c, n) { if (c.seeds < n) return false; c.seeds -= n; return true; } } };
 function registerCurrency(adapter) { if (!adapter || typeof adapter.id !== 'string' || Object.hasOwn(CURRENCIES, adapter.id)) throw new Error('bad_currency'); CURRENCIES[adapter.id] = adapter; }
+function grantItem(c, id) { if (!Object.hasOwn(ITEMS, id)) return false; if (ITEMS[id].kind === 'food') c.items[id] = Math.min(MAX_STACK, (c.items[id] || 0) + 1); else c.items[id] = 1; return true; }
 function grant(c, id) { if (ITEMS[id].kind === 'food') c.items[id] = Math.min(MAX_STACK, (c.items[id] || 0) + 1); else c.items[id] = 1; }
 function buy(c, id, currency = 'seeds') {
   const it = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null, cur = Object.hasOwn(CURRENCIES, currency) ? CURRENCIES[currency] : null;
   if (!it) return { error: 'unknown_item' };
-  if (!cur || cur.sync === false) return { error: 'unknown_currency' };
+  if (!cur) return { error: 'unknown_currency' };
+  if (cur.sync === false) return { error: 'order_required' };      // async currencies (tokens) go through a pending order, never a direct debit
   const price = it.prices[currency];
   if (!Number.isInteger(price) || price <= 0) return { error: 'not_sold_for_currency' };
   if (it.kind !== 'food' && c.items[id]) return { error: 'already_owned' };
@@ -175,4 +177,4 @@ function equip(c, id, slot) {
 const cleanName = s => { const n = String(s ?? '').replace(/\s+/g, ' ').trim(); return /^[A-Za-z0-9 _'-]{2,16}$/.test(n) ? n : null; };
 
 module.exports = { STATS, STAT_CAP, LEAGUES, LEAGUE_INFO, ENERGY, RACES, ITEMS, CURRENCIES, MAX_BOOSTS, Drills, newChicken, level, totalStats, energyMax, regen, trainGain,
-  applyTraining, rivalStats, racerTimes, buildRivals, raceTimeline, placeOf, applyRace, leagueOpen, buy, useFood, equip, registerCurrency, cleanName, statCurve };
+  grantItem, applyTraining, rivalStats, racerTimes, buildRivals, raceTimeline, placeOf, applyRace, leagueOpen, buy, useFood, equip, registerCurrency, cleanName, statCurve };

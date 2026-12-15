@@ -12,7 +12,7 @@ async function api(path, body) {
     return { status: r.status, d: await r.json().catch(() => ({})) };
   } catch { return { status: 0, d: { error: 'offline' } }; }
 }
-const ERR = { sign_in_with_xaman: 'Sign in with Xaman to keep your chicken.', tired: 'Your chicken is tired. Rest or eat a snack.', too_fast: 'Almost! Let the run finish.', league_locked: 'Win the previous league cup first.', slow_down: 'Easy there. Try again in a few seconds.', offline: 'Can\u2019t reach the server.', academy_off: 'The Academy is closed for now.', not_enough_seeds: 'Not enough seeds yet.', already_owned: 'You already own that.', stack_full: 'You can\u2019t carry more of those.', energy_full: 'Your chicken is already full of energy.', bad_name: 'Names are 2 to 16 letters, numbers, spaces, - _ or \u2019.' };
+const ERR = { sign_in_with_xaman: 'Sign in with Xaman to keep your chicken.', tired: 'Your chicken is tired. Rest or eat a snack.', too_fast: 'Almost! Let the run finish.', league_locked: 'Win the previous league cup first.', slow_down: 'Easy there. Try again in a few seconds.', offline: 'Can\u2019t reach the server.', academy_off: 'The Academy is closed for now.', not_enough_seeds: 'Not enough seeds yet.', already_owned: 'You already own that.', stack_full: 'You can\u2019t carry more of those.', energy_full: 'Your chicken is already full of energy.', chicken_pay_off: 'CHICKEN payments are off right now.', xaman_unavailable: 'Xaman payments aren\u2019t available right now.', too_many_open_orders: 'Finish or wait out your open orders first.', declined: 'The payment was declined in Xaman.', order_required: 'Use the CHICKEN button for that.', bad_name: 'Names are 2 to 16 letters, numbers, spaces, - _ or \u2019.' };
 const say = e => ERR[e] || 'Something went wrong. Try again.';
 const TERRAIN = { run: ['Dirt', '#a67c52', '\u{1F3C3}'], swim: ['Water', '#2f7fc1', '\u{1F3CA}'], fly: ['Sky', '#7fc8f0', '\u{1FAB6}'], climb: ['Wall', '#8d8a86', '\u{1F9D7}'] };
 const STAT_LABEL = { run: 'Run', swim: 'Swim', fly: 'Fly', climb: 'Climb', stamina: 'Stamina' };
@@ -76,7 +76,7 @@ export function openChickenAcademy({ onClose } = {}) {
     '<div class="ca-tabs" role="tablist">' + ['barn:Barn', 'train:Train', 'race:Race', 'shop:Shop'].map(t => '<button role="tab" data-tab="' + t.split(':')[0] + '">' + t.split(':')[1] + '</button>').join('') + '</div><div class="ca-body" data-body></div>';
   document.body.append(root);
   const body = root.querySelector('[data-body]'), q = s => root.querySelector(s);
-  let S = null, cat = null, tab = 'barn', stop = null, msg = '', timers = [];
+  let S = null, cat = null, shopCur = 'seeds', tab = 'barn', stop = null, msg = '', timers = [];
   const itemOf = id => cat?.items.find(i => i.id === id) || null;
   const close = () => { stop?.(); timers.forEach(clearInterval); root.remove(); document.removeEventListener('keydown', onKey, true); onClose?.(); };
   const onKey = e => { if (e.key === 'Escape') close(); };
@@ -234,19 +234,41 @@ export function openChickenAcademy({ onClose } = {}) {
   }
   // ---- Shop (prices come from the server catalog as a per-currency map; only the seeds currency exists today)
   function shop() {
-    const cur = cat.currencies[0].id, label = cat.currencies[0].label;
-    body.innerHTML = '<div class="ca-msg" data-msg>' + esc(msg) + '</div><div class="ca-card"><b>\u{1F33E} ' + S.seeds + ' ' + esc(label) + '</b><br><small>Earn seeds by training and racing. Hats and gear are just for style. Food gives short boosts.</small></div>' +
+    const hasChicken = !!cat.chicken && cat.currencies.some(c => c.id === 'chicken');
+    if (!hasChicken) shopCur = 'seeds';
+    const cur = shopCur, label = shopCur === 'chicken' ? 'CHICKEN' : cat.currencies[0].label;
+    body.innerHTML = '<div class="ca-msg" data-msg>' + esc(msg) + '</div><div class="ca-card"><b>\u{1F33E} ' + S.seeds + ' Seeds</b>' + (hasChicken ? ' <span class="ca-row" style="display:inline-flex;margin-left:10px"><button class="ca-btn ' + (cur === 'seeds' ? '' : 'alt') + '" data-cur="seeds">Seeds</button><button class="ca-btn ' + (cur === 'chicken' ? '' : 'alt') + '" data-cur="chicken">CHICKEN</button></span>' : '') + '<br><small>' + (cur === 'chicken' ? 'Pay with CHICKEN from your Xaman wallet. 100% of the CHICKEN you spend is burned. Small amounts only.' : 'Earn seeds by training and racing. Hats and gear are just for style. Food gives short boosts.') + '</small></div><div data-order></div>' +
       [['food', 'Food'], ['hat', 'Hats'], ['gear', 'Gear']].map(([k, n]) => '<div class="ca-card"><h3 style="margin:0 0 8px">' + n + '</h3><div class="ca-grid" data-sec="' + k + '"></div></div>').join('');
+    body.querySelectorAll('[data-cur]').forEach(b => b.onclick = () => { shopCur = b.dataset.cur; msg = ''; render(); });
     for (const it of cat.items) {
-      const price = it.prices[cur]; if (!price) continue;
+      const price = cur === 'chicken' ? cat.chicken.prices[it.id] : it.prices[cur]; if (!price) continue;
       const card = document.createElement('div'); card.className = 'ca-card'; card.style.margin = 0;
       const owned = it.kind !== 'food' && S.items[it.id], eq = S.equipped[it.kind] === it.id;
       card.innerHTML = '<b>' + esc(it.name) + '</b><br><small>' + esc(it.desc) + (it.kind === 'food' && S.items[it.id] ? ' \u00B7 own ' + S.items[it.id] : '') + '</small><div style="margin-top:8px"></div>';
       if (it.color && it.kind !== 'food') { const c = document.createElement('canvas'); c.width = 90; c.height = 80; drawChicken(c.getContext('2d'), 40, 42, 70, it.kind === 'hat' ? { hat: it } : { gear: it }); card.insertBefore(c, card.firstChild); }
       const b = document.createElement('button'); b.className = 'ca-btn' + (owned ? ' alt' : ''); const slot = card.lastChild;
       if (owned) { b.textContent = eq ? 'Take off' : 'Wear'; b.onclick = () => act('/equip', { item: eq ? null : it.id, slot: it.kind }, eq ? 'Taken off.' : it.name + ' on!'); }
+      else if (cur === 'chicken') { b.textContent = '\u{1F414} ' + price + ' CHICKEN'; b.onclick = () => payChicken(it, price); }
       else { b.textContent = '\u{1F33E} ' + price; b.disabled = S.seeds < price; b.onclick = () => act('/shop/buy', { item: it.id, currency: cur }, 'Bought ' + it.name + '.'); }
       slot.append(b); body.querySelector('[data-sec="' + it.kind + '"]').append(card);
+    }
+  }
+  // CHICKEN checkout: the server makes a pending order, the player signs one Xaman payment to the issuer, the server verifies the ledger and credits.
+  async function payChicken(it, price) {
+    const r = await api('/shop/order', { item: it.id });
+    if (r.status !== 200) { msg = say(r.d.error); return render(); }
+    const slot = body.querySelector('[data-order]'), o = r.d.order, p = r.d.payload; let alive = true, tries = 0;
+    slot.innerHTML = '<div class="ca-card"><b>Pay ' + price + ' CHICKEN for ' + esc(it.name) + '</b><p style="margin:6px 0">Sign the payment in Xaman. It goes to the CHICKEN issuer, which burns it. Nothing goes to the treasury.</p>' +
+      '<a class="ca-btn" style="display:inline-block;text-decoration:none;line-height:28px" target="_blank" rel="noopener" href="' + esc(p.deeplink) + '">Open Xaman</a> <button class="ca-btn alt" data-cancel-order>Close</button>' +
+      (p.qr ? '<div style="margin-top:8px"><img alt="Xaman QR code" width="160" height="160" src="' + esc(p.qr) + '"></div>' : '') + '<div class="ca-msg" data-ostat>Waiting for your signature\u2026</div></div>';
+    const prevStop = stop; stop = () => { alive = false; prevStop?.(); };
+    slot.querySelector('[data-cancel-order]').onclick = () => { alive = false; slot.innerHTML = ''; };
+    while (alive && tries++ < 225) {
+      await new Promise(res => setTimeout(res, 4000)); if (!alive) break;
+      const v = await api('/shop/order/verify', { id: o.id });
+      if (v.status === 200 && v.d.ok) { alive = false; msg = 'Bought ' + it.name + '! ' + price + ' CHICKEN burned.'; update(v.d); return render(); }
+      if (v.d.error === 'declined') { alive = false; msg = say('declined'); return render(); }
+      const st = slot.querySelector('[data-ostat]'); if (st && v.d.reason && v.d.reason !== 'waiting_for_signature') st.textContent = v.d.reason === 'not_validated_yet' || v.d.reason === 'tx_not_found' ? 'Confirming on the ledger\u2026' : 'That payment didn\u2019t match this order. Try again.';
     }
   }
   async function act(path, b, ok) { const r = await api(path, b); msg = r.status === 200 ? ok : say(r.d.error); update(r.d); render(); }

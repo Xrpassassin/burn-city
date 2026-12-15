@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const Sessions = require('./auth-sessions');
 const Core = require('./chicken-run-core');
+const ChickenPay = require('./chicken-pay');   // CHICKEN token orders (flag CHICKEN_PAY, default off)
 const { Drills } = Core;
 
 let db = null;
@@ -62,7 +63,8 @@ function view(c, now) {
   };
 }
 const catalog = () => ({
-  currencies: Object.values(Core.CURRENCIES).filter(x => x.sync !== false).map(x => ({ id: x.id, label: x.label })),
+  ...ChickenPay.catalogExtra(),
+  currencies: Object.values(Core.CURRENCIES).filter(x => x.sync !== false || (x.id === 'chicken' && ChickenPay.enabled())).map(x => ({ id: x.id, label: x.label, async: x.sync === false })),
   items: Object.values(Core.ITEMS),
   leagues: Core.LEAGUES.map(id => ({ id, name: Core.LEAGUE_INFO[id].name, races: Object.values(Core.RACES).filter(r => r.league === id) })),
   drills: Drills.DRILLS, drillDuration: Drills.DURATION, obstacles: Drills.OBSTACLES, energy: Core.ENERGY,
@@ -143,6 +145,14 @@ async function handle(req, res, url, { json, checkToken }) {
   if ((name === 'get') !== (req.method === 'GET')) return json(res, 405, { error: 'method' }), true;
   let b = {};
   if (req.method === 'POST') { b = await readBody(req, 8 * 1024); if (b.tooBig) return json(res, 413, { error: 'too_big' }), true; }
+  if (name === 'shop/order' || name === 'shop/order/verify' || name === 'shop/order/status') {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method' }), true;
+    const now = clock.now(); let r;
+    if (name === 'shop/order') { const c = load(u.acct); Core.regen(c, now); r = await ChickenPay.createOrder(u.acct, String(b.item), c); }
+    else if (name === 'shop/order/verify') { r = await ChickenPay.verify(u.acct, b.id, typeof b.txid === 'string' ? b.txid : '', { load, save }); if (r.d?.ok && !r.d.already) r.d.chicken = view(load(u.acct), now); }
+    else r = ChickenPay.status(u.acct, b.id);
+    return json(res, r.status, r.d), true;
+  }
   const r = act(u.acct, name, b);
   return json(res, r.status, r.d), true;
 }

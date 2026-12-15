@@ -49,7 +49,7 @@ async function stableLayout() {
   return previous;
 }
 const view = await stableLayout();
-const version = view.v;
+let version = view.v;
 const mapped = p => isMapped(view, p);
 const cityBlocked = (a, b) => segmentBlocked(view.index, a, b);
 const HARNESS = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -78,8 +78,8 @@ function chain(from, to) {
   pts[pts.length - 1] = { x: round1(to.x), y: 0, z: round1(to.z) };
   return pts;
 }
-function wallLane() {
-  for (const box of view.boxes) {
+function wallLane(live) {
+  for (const box of live.boxes) {
     if (Math.hypot(box.x, box.z - 52) < 140 || box.hx > 1.4 || box.district === 'street' || box.district === 'hub') continue;
     const west = { x: round1(box.x - box.hx - 0.7), y: 0, z: round1(box.z) };
     const east = { x: round1(box.x + box.hx + 0.7), y: 0, z: round1(box.z) };
@@ -96,8 +96,8 @@ function wallLane() {
   }
   throw new Error('no far building lane');
 }
-function crossLane() {
-  for (const A of view.districts) for (const B of view.districts) {
+function crossLane(live) {
+  for (const A of live.districts) for (const B of live.districts) {
     if (A.id >= B.id || Math.hypot(A.x - B.x, A.z - B.z) > 90) continue;
     if (Math.hypot(A.x, A.z - 52) < 100) continue;
     for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) {
@@ -110,8 +110,8 @@ function crossLane() {
   }
   throw new Error('no far cross-district lane');
 }
-const wall = wallLane();
-const cross = crossLane();
+let wall = wallLane(view);
+let cross = crossLane(view);
 if (!mapped(wall.observer)) wall.observer = { x: wall.west.x, y: 0, z: round1(wall.west.z - 3.4) };
 assert.equal(mapped(wall.observer), true);
 const car = CITY_CURB_FLEET.find(item => {
@@ -162,6 +162,42 @@ async function press(actor, name) {
   const button = actor.page.getByRole('button', { name, exact: true });
   if (actor.mobile) await button.tap(); else await button.click();
 }
+function holdsWall(live, lane) {
+  const open = p => isMapped(live, p);
+  const blocked = (a, b) => segmentBlocked(live.index, a, b);
+  if (!open(lane.west) || !open(lane.east) || !blocked(lane.west, lane.east)) return false;
+  if (lane.around.some(p => !open(p))) return false;
+  if (blocked(lane.west, lane.around[0]) || blocked(lane.around[0], lane.around[1]) || blocked(lane.around[1], lane.east)) return false;
+  return open(lane.observer);
+}
+function holdsCross(live, pair) {
+  const open = p => isMapped(live, p);
+  const d = Math.hypot(pair.p.x - pair.q.x, pair.p.z - pair.q.z);
+  return d <= 4.5 && d >= 1.2 && open(pair.p) && open(pair.q) && !segmentBlocked(live.index, pair.p, pair.q);
+}
+async function place(actor, x, z) {
+  const q = new URLSearchParams({ citysrv: origin, x: String(x), z: String(z), tier: actor.mobile ? 'low' : 'high' });
+  actor.received.length = 0;
+  await actor.page.goto(origin + '/__walls.html?' + q, { waitUntil: 'domcontentloaded' });
+}
+// Discovery can publish a new district after the snapshot. Follow the layout the
+// room is enforcing now, and rejoin if this page's welcome is already stale.
+async function adopt(specs, retarget) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await Promise.all(specs.map(s => s.actor.page.waitForFunction(() => Number.isInteger(window.__cityWanted?.layoutV), null, { timeout: 30000 })));
+    const live = await serverLayout();
+    const vs = await Promise.all(specs.map(s => s.actor.page.evaluate(() => window.__cityWanted.layoutV)));
+    const moved = retarget(live);
+    if (vs.every(v => v === live.v) && !moved) {
+      version = live.v;
+      console.log('layout settled v=' + version);
+      return;
+    }
+    console.log('layout moved', JSON.stringify({ room: live.v, pages: vs, retargeted: moved }));
+    await Promise.all(specs.map(s => place(s.actor, s.x(), s.z())));
+  }
+  throw new Error('fight layout did not settle on the derived lane');
+}
 async function optIn(actor) {
   try {
     await actor.page.waitForFunction(v => window.__cityWanted?.layoutV === v, version, { timeout: 30000 });
@@ -202,6 +238,17 @@ try {
   const phone = await session(true, wall.west.x, wall.west.z);
   const rival = await session(false, wall.west.x, wall.west.z);
   const observer = await session(false, wall.observer.x, wall.observer.z);
+  await adopt([
+    { actor: phone, x: () => wall.west.x, z: () => wall.west.z },
+    { actor: rival, x: () => wall.west.x, z: () => wall.west.z },
+    { actor: observer, x: () => wall.observer.x, z: () => wall.observer.z },
+  ], live => {
+    if (holdsWall(live, wall)) return false;
+    wall = wallLane(live);
+    if (!isMapped(live, wall.observer)) wall.observer = { x: wall.west.x, y: 0, z: round1(wall.west.z - 3.4) };
+    assert.equal(isMapped(live, wall.observer), true, 'observer spot stays on a mapped street');
+    return true;
+  });
   const phonePose = await optIn(phone);
   const rivalPose = await optIn(rival);
   assert.ok(Math.hypot(phonePose.x - rivalPose.x, phonePose.z - rivalPose.z) < 0.45);
@@ -232,6 +279,15 @@ try {
   const east = await session(true, cross.p.x, cross.p.z);
   const west = await session(false, cross.p.x, cross.p.z);
   const watch = await session(false, cross.q.x, cross.q.z);
+  await adopt([
+    { actor: east, x: () => cross.p.x, z: () => cross.p.z },
+    { actor: west, x: () => cross.p.x, z: () => cross.p.z },
+    { actor: watch, x: () => cross.q.x, z: () => cross.q.z },
+  ], live => {
+    if (holdsCross(live, cross)) return false;
+    cross = crossLane(live);
+    return true;
+  });
   await optIn(east);
   await optIn(west);
   await watch.page.waitForFunction(v => window.__cityWanted?.layoutV === v, version);

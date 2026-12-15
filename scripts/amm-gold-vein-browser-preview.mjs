@@ -40,8 +40,11 @@ try{
   const state=await page.evaluate(()=>{
    const gold=window.__ammGold.mesh,values=gold.geometry.getAttribute('gShare').array,
     fades=gold.geometry.getAttribute('gFade')?.array;
-   const shares=[...new Set(Array.from(values).map(x=>Math.round(x*1000)/1000))];
-   return {goldSegments:window.__ammGold.segments,goldType:gold.type,shareValues:shares,
+   const shareSet=new Set();
+   for(let i=0;i<values.length;i++)shareSet.add(Math.round(values[i]*1000)/1000);
+   let fadeMin=Infinity,fadeMax=-Infinity;
+   if(fades)for(let i=0;i<fades.length;i++){const v=fades[i];if(v<fadeMin)fadeMin=v;if(v>fadeMax)fadeMax=v;}
+   return {goldSegments:window.__ammGold.segments,goldType:gold.type,shareValues:[...shareSet],
     goldVeins:window.__swirl.veins?.length,spirals:window.__swirl.n,
     expectedSpirals:window.__swirl.expected,missingSpirals:window.__swirl.missing,
     poolCount:window.__city?.bridges?.length,
@@ -49,7 +52,7 @@ try{
     minorSpirals:window.__swirl.minor,
     towerCounts:window.__swirl.perTower,
     lockDraws:window.__ammLock.draws(),
-    tailFade:fades?{min:Math.min(...fades),max:Math.max(...fades)}:null,
+    tailFade:fades?{min:fadeMin,max:fadeMax}:null,
     ringFree:window.__ammLock.objs?.every(m=>m.geometry?.type!=='TorusGeometry')??false,
     bodyColor:window.__swirl.paths?.[0]?.b?.actCol?.getHexString?.(),
     canvas:document.querySelectorAll('canvas').length,

@@ -211,8 +211,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(parkedCar)parkedCar.visible=!window.__cityCurbCars?.enabled&&near(p,carNeighborhood);
     const nearby=nearPost||nearCar;
-    // A returning ship can still own the camera and overlay. Restore the street HUD only when the landing completes.
-    const local=own&&(citywide?w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.():safe());
+    // A returning ship can still own the camera. Stand down comes back once the player is on the street and the intercept has finished, even if the camera mode has not flipped yet.
+    const flight=window.__citySpace?.state?.().stage;
+    const backOnStreet=citywide&&own&&!window.__citySpace?.isInfamousIntercept?.()&&(!flight||flight==='parked')&&Math.abs(p?.y??9)<3;
+    const local=own&&(citywide?(w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.())||backOnStreet:safe());
     const onStreet=citywide&&onFoot()&&fightSpot(p);
     pulseVisual.frame(w,!!local&&safe()&&equipped===PULSE.id,now);
     if(!nearPost)armed=false;

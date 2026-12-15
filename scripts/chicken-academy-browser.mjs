@@ -10,7 +10,7 @@ import { chromium, devices } from 'playwright';
 const require = createRequire(import.meta.url);
 const OUT = process.argv[2] || '/workspace/verify'; mkdirSync(OUT, { recursive: true });
 const PORT = 8400 + Math.floor(Math.random() * 400), DIR = mkdtempSync(path.join(tmpdir(), 'chicken-smoke-'));
-const env = { ...process.env, PORT: String(PORT), DATA_DIR: DIR, TOKEN_SECRET: 'chicken-smoke', SESSIONS_STRICT: '0', DRY_RUN: 'true', BURN_JOB_IN_SERVER: 'false', XRPL_WSS: 'ws://127.0.0.1:1' };
+const env = { ...process.env, PORT: String(PORT), DATA_DIR: DIR, TOKEN_SECRET: 'chicken-smoke', SESSIONS_STRICT: '0', DRY_RUN: 'true', CHICKEN_PAY: '1', XAMAN_API_KEY: '', XAMAN_API_SECRET: '', XUMM_API_KEY: '', XUMM_API_SECRET: '', BURN_JOB_IN_SERVER: 'false', XRPL_WSS: 'ws://127.0.0.1:1' };
 Object.assign(process.env, env);
 const Pay = require('../server/payments.js');
 const server = spawn('node', ['server/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -53,6 +53,13 @@ async function run(label, ctxOpts, { race }) {
     assert.ok(after.chicken.raced === 1, 'race result saved on server');
   }
   await press('[data-tab=shop]'); await page.waitForSelector('[data-sec=food] button');
+  // CHICKEN tab: prices shown in CHICKEN; with no Xaman keys the order is refused politely and nothing is credited
+  await press('[data-cur=chicken]'); await page.waitForSelector('[data-sec=food] button');
+  assert.match(await page.textContent('[data-sec=food] button'), /\d+ CHICKEN/, label + ': CHICKEN prices shown');
+  await page.screenshot({ path: path.join(OUT, 'chicken-shop-chicken-' + label + '.png') });
+  await press('[data-sec=food] button');
+  await page.waitForFunction(() => /Xaman payments/.test(document.querySelector('[data-msg]')?.textContent || ''));
+  await press('[data-cur=seeds]'); await page.waitForSelector('[data-sec=food] button');
   await press('[data-sec=food] button');          // buy a Seed Snack
   await page.waitForFunction(() => /Bought/.test(document.querySelector('[data-msg]')?.textContent || ''));
   await press('[data-tab=barn]'); assert.ok(await page.locator('[data-food] button').count() >= 1, label + ': bought snack shows in the barn');

@@ -114,7 +114,7 @@ now += 3600e3;
   const c0 = call(A, 'get').d.chicken;
   ok(call(B, 'shop/buy', { item: 'crest' }).d.error === 'not_enough_seeds', 'cannot buy without seeds');
   ok(call(A, 'shop/buy', { item: 'nope' }).status === 404, 'unknown item');
-  ok(call(A, 'shop/buy', { item: 'snack', currency: 'chicken' }).d.error === 'unknown_currency', 'no token currency exists in this build');
+  ok(call(A, 'shop/buy', { item: 'snack', currency: 'chicken' }).d.error === 'order_required', 'CHICKEN can only be bought through an order');
   ok(call(A, 'shop/buy', { item: 'snack', currency: '__proto__' }).d.error === 'unknown_currency', 'proto keys are not currencies');
   const sv = call(A, 'get'); const cc = Core.newChicken(now); cc.seeds = 500;
   ok(Core.buy(cc, 'straw').ok && cc.seeds === 460 && Core.buy(cc, 'straw').error === 'already_owned', 'hat bought once');

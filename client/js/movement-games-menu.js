@@ -123,9 +123,9 @@ panel.innerHTML = `
    <h3 class="bc-mg-section-title" id="bcMgGamesTitle">🎮 Games &amp; Activities</h3>
    <div class="bc-mg-list">
     <button class="bc-mg-entry" type="button" data-game="vael-ithren"><span class="bc-mg-icon">🗡️</span><span><strong>Vael Ithren</strong><small>Fantasy RPG · create a hero and explore Dawnmere Vale</small></span></button>
-    <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="chicken-run"><span class="bc-mg-icon">🐓</span><span><strong>Chicken Run</strong><small>Go to the waterfront track · race or watch from the stands</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="space-rpg"><span class="bc-mg-icon">🚀</span><span><strong>The Far Wake</strong><small>Space RPG · trade, mine and build a crew</small></span></button>
+    <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>

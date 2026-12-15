@@ -141,7 +141,7 @@ const rf = Q.get('refund:' + vc.ticket); ok(rf.drops === 10e6 - Math.floor(10e6 
 await Q.tick(deps); await Q.tick(deps); ok(R.tickets[vc.ticket].refunded && R.tickets[vd.ticket].refundHash, 'refunds paid, tx hash stored on tickets');
 ok(R.payoutStatus(ec.match).payouts.length === 2 && R.payoutStatus(ec.match).payouts.every(p => p.kind === 'refund' && p.status === 'paid' && p.hash), 'refund status + tx link visible to players');
 ok(R.refunds().length === 0, 'nothing left refundable');
-const burnOwed = S.load('burn_owed.json', { drops: 0 }).drops; ok(burnOwed >= 2 * Math.floor(10e6 * 0.0322), 'burn share stays owed to the BURN job (not refunded)');
+const burnOwed = require('../server/money-store').get().burnOwed.get(); ok(burnOwed >= 2 * Math.floor(10e6 * 0.0322), 'burn share stays owed to the BURN job (not refunded)');
 // player paid but never got in before start: refunded after the deadline
 const Ex = acct(), ee = await join(Ex, { create: true, buyinXrp: 1 }); const ve = await ver(ee, pay(ee), Ex); R.lobbies[ee.match].state = 'started';
 ok(!R.useTicket(ve.ticket, Ex, ee.match), 'cannot start with a ticket after the match started without them'); R.tickets[ve.ticket].exp = Date.now() - 1;

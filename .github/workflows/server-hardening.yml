@@ -1,0 +1,39 @@
+name: Server hardening
+on:
+  pull_request:
+    paths:
+      - 'server/store.js'
+      - 'server/store.test.js'
+      - 'server/xrpl-client.js'
+      - 'server/xrpl-client.test.js'
+      - 'server/payments.js'
+      - 'server/ranked.js'
+      - 'server/xc-chains.js'
+      - 'test/xc-chains-sdk.test.mjs'
+      - 'test/release-promote.test.mjs'
+      - 'scripts/release-promote.mjs'
+      - 'scripts/boot.sh'
+      - 'scripts/litestream-sidecar.sh'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/server-hardening.yml'
+      - '.github/workflows/release-promote.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hardening:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Atomic store, XRPL client pool, release promote
+        run: npm run -s test:hardening
+      - name: Payments simulation (uses the shared XRPL client)
+        run: node test/payments-sim.js
+      - name: Shell scripts parse
+        run: sh -n scripts/boot.sh && sh -n scripts/litestream-sidecar.sh

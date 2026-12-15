@@ -1,0 +1,31 @@
+name: Release promote (green-only deploy)
+# The live server (scripts/boot.sh) follows the 'release' branch. This job fast-forwards 'release' to the newest main commit
+# whose CI check runs have all finished green. Vercel is ignored (it also fails on main). Never force-pushes.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/20 * * * *'     # safety net: catches a commit whose checks finished after the push job gave up
+  workflow_dispatch:
+permissions:
+  contents: write
+  checks: read
+concurrency:
+  group: release-promote
+  cancel-in-progress: false
+jobs:
+  release-promote:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fast-forward release to green main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WAIT_MIN: ${{ github.event_name == 'push' && '40' || '0' }}
+        run: node scripts/release-promote.mjs

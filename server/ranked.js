@@ -64,7 +64,7 @@ async function verify(sid, ledger, sdk, acct) {
   let h = s.hash || null; if (!h && s.uuid && sdk) { const p = await sdk().payload.get(s.uuid); h = p?.meta?.signed ? p.response.txid : null; }
   if (!/^[0-9A-F]{64}$/i.test(h || '')) return { ok: false, reason: 'no_tx' }; h = h.toUpperCase();
   if (usedTx.has(h)) return { ok: false, reason: 'replay' };
-  let r; try { r = (await (await ledger()).request({ command: 'tx', transaction: h })).result; } catch { return { ok: false, reason: 'tx_not_found' }; }
+  let r; try { r = await require('./xrpl-client').lookupTx(ledger, h); } catch { return { ok: false, reason: 'tx_not_found' }; }   // txnNotFound is retried for a few ledgers first
   const v = check(r, s, sid); if (!v.ok) return v;
   if (usedTx.has(h) || s.done) return s.done ? { ok: true, ticket: s.ticket } : { ok: false, reason: 'replay' };   // re-check after the await: concurrent verifies of one tx
   if (!Claims.claim(h, 'ranked', sid).ok) return { ok: false, reason: 'replay' };   // one tx settles one product, ever

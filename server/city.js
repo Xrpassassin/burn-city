@@ -32,6 +32,8 @@ const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.m
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled } = require('./city-wanted');
+const { useEco } = require('./city-blockers');
+useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
 const { canonicalNpcProfile } = require('./npc-world.mjs');
 function roomOf(key) {

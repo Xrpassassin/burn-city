@@ -1,5 +1,5 @@
-# INFAMOUS: Plaza Deck
-In [BURN City](https://burn-city-game.fly.dev/?mode=explore), walk to Marshal Vale near the central Plaza (`x=4, z=54`). Speak to the Marshal and confirm **Defy** to enter the deck. Everyone else remains a passive visitor in the same XRPL room. The deck and participants are visible from below; use the camera to look up. Solana and Sui are not in this first rollout.
+# INFAMOUS
+In [BURN City](https://burn-city-game.fly.dev/?mode=explore), the whole city is the fight area. Walk up to Marshal Vale (`x=4, z=54`) and confirm **Defy**, or start from City activities anywhere you are standing. Everyone else remains a passive visitor in the same XRPL room. Solana and Sui are not in this first rollout.
 
 Use the regular walk controls (WASD/arrows or the on-screen stick). The practice baton is free; the gear wheel still supports directional drag or tap and keyboard G. Rival strikes require both players to have opted in and a clear, short path. An eligible strike lights up the next part of the INFAMOUS title at the first and third accepted strikes; the counter and flame icons identify all three levels. **Stand down** returns you to the street and clears the round. No damage reaches spectators, no carryover between rounds, no payments, rewards, cars, or civilian combat.
 
@@ -10,9 +10,9 @@ Production Fly app `burn-city-game`: on by default for XRPL only. Explicit `CITY
 
 ### Alternate entries
 
-In the XRPL pilot, the designated parked sedan beside the Plaza can trigger INFAMOUS.
+In the XRPL pilot, the designated parked sedan near Marshal Vale can trigger INFAMOUS.
 Check the sedan first, then choose **Take the sedan · opt into PvP**. Patrol
-responds before departure: the entry uses the existing Plaza Deck, not a
+responds before departure: the entry uses the city fight, not a
 drivable stolen vehicle. Loaners and other players' cars are unaffected.
 
 When talking to a nearby city citizen, **Provoke this citizen** gets a warning.
@@ -33,13 +33,13 @@ ordinary city controls.
 
 Enable only on a test server with `CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1`.
 Wanted stays active while crossing district boundaries in the XRPL room. The
-normal controller still handles terrain, street and shop collision; the server
-rejects impossible presence changes and any step through an authored blocker.
-Opted-in rivals can damage each other in districts whose blockers are in the
-current layout (Plaza and Hub East). Both must report that layout version; a
-stale client can watch but not fight. The room never takes blocker geometry
-from a client message. Unmapped districts stay out of PvP. Passive players
-still see Wanted players and cannot take Wanted damage.
+normal controller still handles terrain, street and shop collision. The room
+publishes one blocker layout for every district and building, derived from the
+same placement inputs at a fixed density. Clients collide with that layout, so
+a building hidden on a low graphics tier still blocks a shot. Both rivals must
+report the layout hash of the power-of-two placement buckets; a stale client can watch but not fight. The room never
+takes blocker geometry from a client message. Outside the city bounds there is
+no fight. Passive players still see Wanted players and cannot take damage.
 Standing down stays where you are. The roaming timer is five minutes; idle
 socket timeout and opt-in protections still apply. No currency changes.
 
@@ -66,16 +66,16 @@ session-only, starts with a loaded cell and finite spare charges, and disappears
 when the player stands down. Select it in Gear, then use Fire and Reload.
 The city uses the existing credited plasma model and Far Wake's cosmetic
 equip/recoil/reload motion. Accepted hits, ammo and reload timing are owned by
-the city server. Those hits require an authored district on the current blocker
-layout, a clear segment, and an opted-in rival. Driving and passive observation
-stay out of the fight.
+the city server. Those hits require both players inside the city, a clear
+segment, and an opted-in rival. Driving and passive observation stay out of
+the fight. Patrol can pursue anywhere in the city.
 There are no purchases, persistent inventory changes or wallet actions.
 
 ### Whole-city release gate
 
-INFAMOUS starts at the interaction point in the existing city room. The Plaza
-is only a temporary hit-validation footprint, not a destination. Keep player
-movement, pursuit, traffic and passive observers in that room.
+INFAMOUS starts at the interaction point in the existing city room. The whole
+city is the play area. Keep player movement, pursuit, traffic and passive
+observers in that room.
 
 Use one compact, versioned layout of gameplay blockers for the renderer and
 the room. Visual quality may change detail, not which solids block movement

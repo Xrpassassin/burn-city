@@ -25,12 +25,17 @@ function shopOf(spec) {
   return shop;
 }
 
-export function occluded(a, b, boxes, shopSpecs) {
-  if (!a || !b || ![a.x, a.z, b.x, b.z].every(finite)) return true;
-  if (!clearContestLine(a, b)) return true;
-  if ((boxes || []).some(box => segmentHitsBox(a, b, box))) return true;
-  if (!shopSpecs || !shopSpecs.length) return false;
+export function shopsOcclude(a, b, shopSpecs) {
+  if (!shopSpecs || !shopSpecs.length || !a || !b) return false;
   const from = { x: a.x, y: (finite(a.y) ? a.y : 0) + 1, z: a.z };
   const to = { x: b.x, y: (finite(b.y) ? b.y : 0) + 1, z: b.z };
   return shopSpecs.some(spec => spec && [spec.x, spec.z].every(finite) && shopOccludes(shopOf(spec), from, to));
+}
+
+export function occluded(a, b, boxes, shopSpecs) {
+  if (!a || !b || ![a.x, a.z, b.x, b.z].every(finite)) return true;
+  if (boxes && boxes.length) {
+    if (boxes.some(box => segmentHitsBox(a, b, box))) return true;
+  } else if (!clearContestLine(a, b)) return true;
+  return shopsOcclude(a, b, shopSpecs);
 }

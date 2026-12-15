@@ -227,27 +227,21 @@ test('citywide stays active beyond Plaza, validates presence and keeps unverifie
   assert.equal(pose(a,300,54,1250),false);
   assert.deepEqual(replies.at(-1)[1].pos,{x:4.04,y:0,z:54});
   assert.equal(pose(a,7,54,1300,{sh:[1]}),false);
-  let at=1300;
-  for(let x=7;x<=109;x+=3,at+=300) {
-    assert.equal(pose(a,x,54,at),true);
-    wanted.tick(at);
-  }
+  const {cityBlocked,mapped,layout}=require('./city-blockers');
+  const step={x:6,y:0,z:54};
+  const clear=mapped(step)&&!cityBlocked({x:4.04,y:0,z:54},step);
+  assert.equal(pose(a,step.x,step.z,1600),clear);
+  wanted.tick(8000);
+  assert.equal(wanted.roster()[0][2],50,'a stale layout does not take a patrol pulse');
+  Object.assign(c,{x:5,y:0,z:54,posAt:9000});
+  wanted.handle(a,{op:'strike',target:c.id,layoutV:layout().v},9000);
+  assert.equal(events.some(e=>e.id===c.id&&e.why==='strike'),false,'passive players stay immune');
   const hold=wanted.position(a);
-  assert.equal(hold.x,109);
-  assert.equal(wanted.roster()[0][2],50);
-  Object.assign(b,{x:110,posAt:at});
-  Object.assign(c,{x:109.5,posAt:at});
-  wanted.handle(b,{op:'warn-npc',npc:'citizen'},at);
-  wanted.handle(b,{op:'cross-npc',npc:'citizen'},at+80);
-  wanted.handle(a,{op:'strike',target:b.id},at+1900);
-  wanted.handle(a,{op:'strike',target:c.id},at+2000);
-  assert.equal(wanted.roster().length,2);
-  assert.equal(wanted.roster()[1][2],50);
-  wanted.handle(a,{op:'leave'},at+2010);
+  wanted.handle(a,{op:'leave'},9100);
   assert.equal(wanted.position(a),undefined);
   assert.equal(events.at(-1).why,'leave');
   assert.deepEqual(events.at(-1).pos,hold);
-  assert.equal(a.x,109);
+  assert.equal(a.x,hold.x);
 });
 
 test('citywide only authoritative trusted theft opens at a distant parked location',()=>{

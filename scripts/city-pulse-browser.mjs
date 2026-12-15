@@ -13,10 +13,10 @@ page.on('websocket',ws=>ws.on('framereceived',({payload})=>{try {
   const m=JSON.parse(payload);if(m.t==='wanted'||m.t==='wanted-kit'||m.t==='w')received.push(m);
 }catch{}}));
 const peer=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
-let rivalId;
+let rivalId,layoutV;
 const send=o=>peer.readyState===1&&peer.send(JSON.stringify(o));
-const pose=()=>send({t:'p',x:0,y:0,z:54,r:0,md:'w'});
-peer.on('message',data=>{const m=JSON.parse(data);if(m.t==='w'){rivalId=m.id;pose();}});
+const pose=()=>send({t:'p',x:0,y:0,z:54,r:0,md:'w',...(Number.isInteger(layoutV)?{layoutV}:{})});
+peer.on('message',data=>{const m=JSON.parse(data);if(m.t==='w'){rivalId=m.id;layoutV=m.fightLayout?.v;pose();}});
 const heartbeat=setInterval(pose,650);
 const act=async name=>{const b=page.getByRole('button',{name,exact:true});if(mobile)await b.tap();else await b.click();};
 async function until(fn){
@@ -34,7 +34,7 @@ try {
  await fire.waitFor();
  assert.equal(await fire.isDisabled(),true,'passive peer is not an eligible opponent');
  await page.waitForFunction(()=>window.__city.S.getObjectByName('infamous-pulse-view')?.visible,null,{timeout:18000});
- send({t:'wanted',op:'street-start'});
+ send({t:'wanted',op:'street-start',layoutV});
  await until(()=>received.some(m=>m.id===rivalId&&m.why==='street-start'));
  await act('Fire');
  await until(()=>received.some(m=>m.t==='wanted-kit'&&m.event==='fired'&&m.rounds===5)&&received.some(m=>m.id===rivalId&&m.why==='strike'&&m.shield===38));

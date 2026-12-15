@@ -34,10 +34,12 @@ ordinary city controls.
 Enable only on a test server with `CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1`.
 Wanted stays active while crossing district boundaries in the XRPL room. The
 normal controller still handles terrain, street and shop collision; the server
-rejects impossible presence changes and applies the unchanged participant-only
-baton damage rules in the previously verified Plaza footprint. It does not
-infer a collision map from client reports or allow PvP elsewhere. Passive
-players in the city still see Wanted players and cannot take Wanted damage.
+rejects impossible presence changes and any step through an authored blocker.
+Opted-in rivals can damage each other in districts whose blockers are in the
+current layout (Plaza and Hub East). Both must report that layout version; a
+stale client can watch but not fight. The room never takes blocker geometry
+from a client message. Unmapped districts stay out of PvP. Passive players
+still see Wanted players and cannot take Wanted damage.
 Standing down stays where you are. The roaming timer is five minutes; idle
 socket timeout and opt-in protections still apply. No currency changes.
 
@@ -64,8 +66,9 @@ session-only, starts with a loaded cell and finite spare charges, and disappears
 when the player stands down. Select it in Gear, then use Fire and Reload.
 The city uses the existing credited plasma model and Far Wake's cosmetic
 equip/recoil/reload motion. Accepted hits, ammo and reload timing are owned by
-the city server. Those hits still require the verified Plaza footprint and an
-opted-in rival; roaming, driving and passive observation are unchanged.
+the city server. Those hits require an authored district on the current blocker
+layout, a clear segment, and an opted-in rival. Driving and passive observation
+stay out of the fight.
 There are no purchases, persistent inventory changes or wallet actions.
 
 ### Whole-city release gate

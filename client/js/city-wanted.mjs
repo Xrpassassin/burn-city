@@ -3,13 +3,14 @@ import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
-import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearContestLine, moveContest } from './city-wanted-rules.mjs';
+import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, moveContest } from './city-wanted-rules.mjs';
+import { districtOf, occluded } from './city-fight-block.mjs';
 
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE]);
 
 export function makeCityWanted({ world, peers, send, self }) {
-  let enabled=false, citywide=false, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
+  let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const pulseVisual=cityPulseVisual();
@@ -79,17 +80,25 @@ export function makeCityWanted({ world, peers, send, self }) {
   function closest() {
     let dist=equipped===PULSE.id?PULSE.range-.1:4.8, result=null;
     const me=world()?.P?.pos;
-    if(!me||citywide&&(!inContestStreet(me)||window.__traffic?.loaners?.active))return null;
+    if(!me||citywide&&(!fightSpot(me)||window.__traffic?.loaners?.active))return null;
     for(const [id] of wanted) {
       if(id===self())continue;
       const p=peers.get(id);
-      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9||citywide&&!inContestStreet({x:p.tx,y:p.ty,z:p.tz}))continue;
+      const pose=p&&{x:p.tx,y:p.ty,z:p.tz};
+      if(!p||p.md!=='w'||Math.abs(me.y-p.ty)>2.9||citywide&&!fightSpot(pose))continue;
       const d=Math.hypot(me.x-p.tx,me.z-p.tz);
-      if(d<dist&&clearContestLine(me,p.g.position)){dist=d;result=id;}
+      if(d<dist&&shotOpen(me,pose)){dist=d;result=id;}
     }
     return result;
   }
-  const tell=(op, data={}) => send({t:'wanted',op,...data});
+  function acceptLayout(raw){
+    if(!raw||!Number.isInteger(raw.v)||raw.v<1||raw.v>999999||!Array.isArray(raw.districts)||!raw.districts.length)return null;
+    if(raw.boxes&&!Array.isArray(raw.boxes)||raw.shops&&!Array.isArray(raw.shops))return null;
+    return {v:raw.v,districts:raw.districts,boxes:Array.isArray(raw.boxes)?raw.boxes:[],shops:Array.isArray(raw.shops)?raw.shops:[]};
+  }
+  const fightSpot=pos=>pos&&(citywide?!!districtOf(fightLayout,pos):inContestStreet(pos));
+  const shotOpen=(a,b)=>!!(a&&b&&!occluded(a,b,fightLayout?.boxes,fightLayout?.shops));
+  const tell=(op, data={}) => send({t:'wanted',op,...data,...(Number.isInteger(fightLayout?.v)?{layoutV:fightLayout.v}:{})});
   function enter(op,data){
     const {x,y,z}=world().P.pos;
     tell(op,{...data,origin:{x,y,z}});
@@ -223,7 +232,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
-    const text=showFeedback?eventText:local?(citywide&&!inContestStreet(p)?'Wanted · exploring city streets':'Wanted · patrol pursuing'):'Plaza streets · passive players are safe';
+    const text=showFeedback?eventText:local?(citywide&&!fightSpot(p)?'Wanted · exploring city streets':'Wanted · patrol pursuing'):'Plaza streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -232,13 +241,13 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     heatReadout.hidden=!local;
     if(local)paintHeat(heatReadout,heat,true);
-    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!inContestStreet(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
+    gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!fightSpot(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
     const charged=!!local&&!!kit&&equipped===PULSE.id;
     ammo.hidden=reload.hidden=!charged;
     if(charged){
       const label=kit.reloading?'Reloading…':kit.rounds+' / '+kit.reserve;
       if(ammo.textContent!==label)ammo.textContent=label;
-      reload.disabled=kit.reloading||kit.rounds>=PULSE.capacity||!kit.reserve||!safe()||!inContestStreet(p);
+      reload.disabled=kit.reloading||kit.rounds>=PULSE.capacity||!kit.reserve||!safe()||!fightSpot(p);
     }
     const attackLabel=charged?'Fire':'Attack';
     if(strike.textContent!==attackLabel){
@@ -296,7 +305,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
-    drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
          !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>PULSE.reserve)return;
@@ -321,7 +330,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       else if(m.kind==='full'&&!m.npc)feedback(citywide?'All patrol slots are full. Try again shortly.':'The plaza is full. Try again when a slot opens.');
       else window.__npcWantedReply?.(m);
     },
-    welcome(next,roam){citywide=next===true&&roam===true;reset(next===true);}, close(){citywide=false;reset(false);},
+    welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;reset(next===true);}, close(){citywide=false;fightLayout=null;reset(false);},
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
     event(m){
       if(!enabled)return;

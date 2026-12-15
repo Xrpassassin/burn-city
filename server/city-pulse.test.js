@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'), assert=require('node:assert/strict');
 const {makeWanted}=require('./city-wanted');
+const {LAYOUT}=require('./city-blockers');
 const {CITY_PULSE:P}=require('../client/js/city-pulse-spec.mjs');
 
 function setup(pulse=true){
@@ -11,7 +12,7 @@ function setup(pulse=true){
   const w=makeWanted(new Map([a,b,bystander].map(q=>[q.id,q])),e=>events.push(e),()=>{},{
     citywide:true,pulse,reply:(c,e)=>messages.push({id:c.id,...e})
   });
-  for(const c of [a,b])w.handle(c,{op:'street-start'},1000);
+  for(const c of [a,b])w.handle(c,{op:'street-start',layoutV:LAYOUT.v},1000);
   return {a,b,bystander,w,messages,events};
 }
 
@@ -23,7 +24,7 @@ test('Pulse ammo and reload are server-owned; passive targets and spoofed damage
   w.handle(bystander,{op:'pulse-fire',target:a.id},1700);
   assert.equal(ammo().rounds,P.capacity);
   assert.equal(events.filter(x=>x.why==='strike').length,0);
-  w.handle(a,{op:'pulse-fire',target:b.id,damage:1000,rounds:999},2200);
+  w.handle(a,{op:'pulse-fire',target:b.id,damage:1000,rounds:999,layoutV:LAYOUT.v,boxes:[]},2200);
   assert.equal(ammo().rounds,5);
   assert.equal(w.roster().find(r=>r[0]===b.id)[2],50-P.damage);
   w.handle(a,{op:'pulse-reload',reserve:999},2800);
@@ -43,15 +44,15 @@ test('preview does not extend damage to unknown streets or bypass cover; disable
   const a={id:1,x:5.1,y:0,z:56.3,md:'w',seen:true,posAt:1000},b={...a,id:2,x:8.1};
   const e=[],m=[];
   const w=makeWanted(new Map([[1,a],[2,b]]),x=>e.push(x),()=>{},{citywide:true,pulse:true,reply:(c,x)=>m.push(x)});
-  for(const c of [a,b])w.handle(c,{op:'street-start'},1000);
-  w.handle(a,{op:'pulse-fire',target:2},2000);
+  for(const c of [a,b])w.handle(c,{op:'street-start',layoutV:LAYOUT.v},1000);
+  w.handle(a,{op:'pulse-fire',target:2,layoutV:LAYOUT.v,boxes:[]},2000);
   assert.equal(e.filter(x=>x.why==='strike').length,0);
   assert.equal(m.filter(x=>x.event==='fired').length,0);
-  const outside={...a,id:3,x:17,z:52};
-  const edge={...a,x:14,z:52};
+  const outside={...a,id:3,x:33,z:54};
+  const edge={...a,x:28,z:54};
   const v=makeWanted(new Map([[1,edge],[3,outside]]),x=>e.push(x),()=>{},{citywide:true,pulse:true,reply:(c,x)=>m.push(x)});
-  for(const c of [edge,outside])v.handle(c,{op:'street-start'},1000);
-  v.handle(edge,{op:'pulse-fire',target:3},2000);
+  for(const c of [edge,outside])v.handle(c,{op:'street-start',layoutV:LAYOUT.v},1000);
+  v.handle(edge,{op:'pulse-fire',target:3,layoutV:LAYOUT.v},2000);
   assert.equal(e.filter(x=>x.why==='strike').length,0);
   const off=setup(false);
   off.w.handle(off.a,{op:'pulse-fire',target:2},2500);

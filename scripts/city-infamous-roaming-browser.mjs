@@ -27,14 +27,15 @@ function walkStart(view){
     const start={x:round1(POST.x+dx),y:0,z:round1(POST.z+dz)};
     if(start.x<=-2||!clear(start))continue;
     let blocked=false,prev=start;
-    for(let step=1;step<=6;step++){
-      const next={x:round1(start.x-step*2),y:0,z:start.z};
+    for(let step=1;step<=28;step++){
+      const next={x:round1(start.x-step*0.5),y:0,z:start.z};
       if(!clear(next)||segmentBlocked(layout.index,prev,next)){blocked=true;break;}
       prev=next;
+      if(prev.x<-8)break;
     }
     if(!blocked&&prev.x<-8)found.push(start);
   }
-  found.sort((a,b)=>Math.hypot(a.x-POST.x,a.z-POST.z)-Math.hypot(b.x-POST.x,b.z-POST.z));
+  found.sort((a,b)=>Math.abs(a.z-POST.z)-Math.abs(b.z-POST.z)||Math.abs(a.x+2)-Math.abs(b.x+2));
   if(found.length)return found[0];
   throw new Error('no open westward walk from the marshal');
 }
@@ -73,7 +74,7 @@ try {
     await page.keyboard.up('ShiftLeft');
   }
   let peerPose;
-  for(let tries=0;tries<60;tries++){
+  for(let tries=0;tries<160;tries++){
     const participant=observed?.wanted?.find(r=>r[0]===id);
     const player=observed?.p?.find(r=>r[0]===id);
     if(participant?.[5]?.x< -8&&player?.[3]< -8){peerPose=participant[5];break;}

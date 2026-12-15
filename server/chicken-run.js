@@ -1,5 +1,5 @@
 // Chicken Academy: persistent per-wallet chicken, server-authoritative training, races, seeds and shop (docs/chicken-run.md).
-// One JSON row per wallet in DATA_DIR/account-sync.db (table chickens). Identity = the Xaman sign-in bearer token (payments.checkToken).
+// One JSON row per wallet in the shared accounts sqlite file (table chickens). Identity = the Xaman sign-in bearer token (payments.checkToken).
 // Free soft currency only ("seeds"). NO XRPL / payment / payout code lives here; shop prices are a per-currency map so a token
 // adapter can be registered later (core.registerCurrency). Kill switch: CHICKEN_ACADEMY=0.
 // Routes: GET /api/chicken · POST /api/chicken/{name,train/start,train/finish,race/start,race/finish,shop/buy,use,equip}

@@ -1,5 +1,6 @@
 'use strict';
-const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest } = require('../client/js/city-wanted-rules.mjs');
+const { LAYOUT, blocked, districtAt, layout: fightLayout } = require('./city-blockers');
 const { CITY_PULSE:PULSE } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
 const ROAM_DURATION = 5 * 60 * 1000;
@@ -27,11 +28,15 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
   const wait = Symbol('wanted request time');
   const warnWait=Symbol('wanted warning request time');
   const reloadWait=Symbol('wanted reload request time');
+  const noted = m => Number.isInteger(m?.layoutV) && m.layoutV >= 0 && m.layoutV <= 999999;
+  function remember(s, m) { if (s && noted(m)) s.layoutV = m.layoutV; }
+  // A mapped district plus the room's current layout. Stale clients stay visible and take no part in the fight.
+  const fightReady = s => !citywide || (!!s && s.layoutV === LAYOUT.v && !!districtAt(s.position));
   function publish(c, state, why, returnTo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
     dirty();
   }
-  function start(c, now, why, reported) {
+  function start(c, now, why, reported, layoutV) {
     // Passive presence is rounded/coalesced. Preserve the trigger point only if
     // consistent with that last ground snapshot and the same server-owned footprint.
     const position=reported===undefined ? {x:c.x,y:c.y,z:c.z} : reported;
@@ -41,14 +46,15 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     if(states.size>=CONTEST_CAPACITY)return 'full';
     const s = { health:HEALTH, shield:SHIELD, until:now+(citywide?ROAM_DURATION:DURATION), heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
     if(pulse&&citywide)s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};
+    if(noted({layoutV}))s.layoutV=layoutV;
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
     kit(c,s,'ready');
     return null;
   }
-  function attempt(c, now, why, origin, npc) {
-    const kind=start(c,now,why,origin);
+  function attempt(c, now, why, origin, npc, layoutV) {
+    const kind=start(c,now,why,origin,layoutV);
     if(kind)reply(c,{t:'wanted-dialog',kind,...(npc?{npc}:{})});
   }
   function end(c, why, now) {
@@ -69,19 +75,18 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }else s.dir=null;
     return true;
   }
-  // Use the normal city controller for terrain and shop collision. Outside the
-  // authored server footprint this position is presence only, never hit authority.
+  // Terrain stays on the city controller. A step through an authored blocker is rejected.
   function roam(c,m,now) {
     const s=states.get(c.id);
     if(!citywide||!s)return null;
     const driving=canDrive(c);
+    remember(s,m);
     const next={x:m.x,y:m.y,z:m.z};
     const dt=Math.min(.8,Math.max(0,now-s.inputAt)/1000);
     const a=s.position;
     const ground=m.md==='w'&&!m.b&&!m.j&&!m.sh;
     if (!ground||!roamPose(next)||Math.hypot(next.x-a.x,next.z-a.z)>(driving?65:MOTION.run)*dt+.35||
-      Math.abs(next.y-a.y)>(driving?42:34)*dt+.35||
-      (inContestStreet(a)&&inContestStreet(next)&&!clearContestLine(a,next))) {
+      Math.abs(next.y-a.y)>(driving?42:34)*dt+.35||blocked(a,next)) {
       reply(c,{t:'wanted-correct',pos:a});
       return false;
     }
@@ -109,8 +114,8 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     if(now-s.lastAttack<(fired?PULSE.shotMs:1400)||!Number.isSafeInteger(m.target)||c.id===m.target)return;
     const other=clients.get(m.target),victim=states.get(m.target);
     if(!other||!victim||now>=s.until||now>=victim.until||now-victim.lastDamage<1000||
-      !inRadius(s.position,victim.position,fired?PULSE.range:5)||!clearContestLine(s.position,victim.position)||
-      (citywide&&(canDrive(c)||canDrive(other)||!inContestStreet(s.position)||!inContestStreet(victim.position))))return;
+      !inRadius(s.position,victim.position,fired?PULSE.range:5)||blocked(s.position,victim.position)||
+      (citywide&&(canDrive(c)||canDrive(other)||!fightReady(s)||!fightReady(victim))))return;
     s.lastAttack=now;
     if(fired){p.rounds--;kit(c,s,'fired');}
     s.strikes=Math.min(3,s.strikes+1);
@@ -130,16 +135,17 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       c[throttle]=now;
     }
     const s = states.get(c.id);
+    remember(s,m);
     if (!s&&!walking(c,now,citywide)) return;
     // An explicit citywide entry can only affect the requesting grounded player.
     if (m.op === 'street-start' && citywide && !s && now >= (rejoin.get(c) ?? 0)) {
-      attempt(c,now,'street-start',m.origin);
+      attempt(c,now,'street-start',m.origin,undefined,m.layoutV);
     // Keep the marshal as an optional encounter rather than a required entry point.
     } else if (m.op === 'challenge' && !s && m.npc === POST.id && now >= (rejoin.get(c) ?? 0) && inRadius(c,POST,POST.range) && (!m.origin || inRadius(m.origin,POST,POST.range))) {
-      attempt(c,now,'challenge',m.origin);
+      attempt(c,now,'challenge',m.origin,undefined,m.layoutV);
     } else if (!s && m.op === 'take-parked-car' && m.car === PARKED_CAR.id && inRadius(c,PARKED_CAR,PARKED_CAR.range) && (!m.origin || inRadius(m.origin,PARKED_CAR,PARKED_CAR.range))) {
       // Resolve the authored interaction here; no arbitrary theft claims or ownership changes.
-      if (now >= (rejoin.get(c) ?? 0)) attempt(c,now,'theft',m.origin);
+      if (now >= (rejoin.get(c) ?? 0)) attempt(c,now,'theft',m.origin,undefined,m.layoutV);
     } else if (!s && (m.op === 'warn-npc' || m.op === 'cross-npc') && typeof m.npc==='string' && m.npc.length<=64 && knownNpc(m.npc)) {
       if (now < (rejoin.get(c) ?? 0)) return;
       if (m.op === 'warn-npc') {
@@ -151,9 +157,9 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
           warning.delete(c);
           return reply(c,{t:'wanted-dialog',kind:'expired',npc:m.npc});
         }
-        attempt(c,now,'provocation',m.origin,m.npc);
+        attempt(c,now,'provocation',m.origin,m.npc,m.layoutV);
       }
-    } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&inContestStreet(s.position)&&!canDrive(c)) {
+    } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
       const p=s.pulse;
       if(!p.reloadAt&&p.rounds<PULSE.capacity&&p.reserve>0){p.reloadAt=now+PULSE.reloadMs;kit(c,s,'reloading');}
@@ -170,14 +176,14 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
         const p=moveContest(s.position,...s.dir,t);
         if(p.x!==s.position.x||p.z!==s.position.z){s.position=p;dirty();}
       }
-      if (now < s.guardAt || citywide && !inContestStreet(s.position)) continue;
+      if (now < s.guardAt || citywide && !fightReady(s)) continue;
       s.guardAt = now+HEAT_INTERVAL[s.heat];
       // Fictional city patrol pulse, not a projectile simulation. Shield is consumed first.
       hit(s,14);
       if (!s.health) end(c,'caught',now); else publish(c,s,'pulse');
     }
   }
-  return { handle, tick, input, roam, citywide, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
+  return { handle, tick, input, roam, citywide, layout:fightLayout, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
     roster:()=>[...states].map(([id,s])=>[id,s.health,s.shield,s.until,s.heat,s.position]),
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
     carStolen(c, now) {

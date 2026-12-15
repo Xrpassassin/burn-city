@@ -35,16 +35,19 @@ export function moveContest(from, x, z, dt){
   for(let i=0;i<n;i++){if(free(a+dx/n,b))a+=dx/n;if(free(a,b+dz/n))b+=dz/n;}
   return {x:a,y:from.y,z:b};
 }
+// Liang-Barsky slab test on the ground plane. A touching edge counts as a hit.
+export function segmentHitsBox(a,b,box){
+  if(!box||![box.x,box.z,box.hx,box.hz].every(n=>typeof n==='number'&&Number.isFinite(n)))return false;
+  let t0=0,t1=1;
+  for(const [start,end,mid,half] of [[a.x,b.x,box.x,box.hx],[a.z,b.z,box.z,box.hz]]){
+    const delta=end-start,lo=mid-half,hi=mid+half;
+    if(!delta){if(start<lo||start>hi)return false;continue;}
+    const u=(lo-start)/delta,v=(hi-start)/delta;
+    t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v));
+    if(t0>t1)return false;
+  }
+  return true;
+}
 export function clearContestLine(a,b){
-  return !COVER.some(q=>{
-    let t0=0,t1=1;
-    for(const [start,end,mid,half] of [[a.x,b.x,q.x,q.hx],[a.z,b.z,q.z,q.hz]]){
-      const delta=end-start,lo=mid-half,hi=mid+half;
-      if(!delta){if(start<lo||start>hi)return false;continue;}
-      const u=(lo-start)/delta,v=(hi-start)/delta;
-      t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v));
-      if(t0>t1)return false;
-    }
-    return true;
-  });
+  return !COVER.some(q=>segmentHitsBox(a,b,q));
 }

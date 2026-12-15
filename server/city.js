@@ -29,7 +29,9 @@ function rate(key, n, ms) { const t = Date.now(), a = (buckets.get(key) || []).f
 setInterval(() => { const t = Date.now(); for (const [k, a] of buckets) if (!a.some(x => t - x < 600e3)) buckets.delete(k); }, 600e3).unref();
 const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova', 'Pyro', 'Spark'], NOUN = ['Fox', 'Runner', 'Owl', 'Wolf', 'Drifter', 'Moth', 'Hawk', 'Lynx'];
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
-const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
+// The fight layout rides on the welcome frame. A 64KB cap dropped the next
+// wanted or curb message while that frame was still buffered.
+const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled } = require('./city-wanted');
 const { useEco } = require('./city-blockers');

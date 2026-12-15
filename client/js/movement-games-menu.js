@@ -112,6 +112,12 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-move="boat"><span class="bc-mg-icon">⛵</span><span><strong>Lake boat</strong><small class="bc-mg-boathint">Takes you to the boat dock · board with E</small></span></button>
    </div>
   </section>
+  <section class="bc-mg-section" id="bcMgCityActions" aria-labelledby="bcMgCityActionsTitle" hidden>
+   <h3 class="bc-mg-section-title" id="bcMgCityActionsTitle">City activities</h3>
+   <div class="bc-mg-list">
+    <button class="bc-mg-entry" type="button" data-city-action="infamous"><span class="bc-mg-icon" aria-hidden="true">🔥</span><span><strong>INFAMOUS</strong><small>Start a pursuit from where you are</small></span></button>
+   </div>
+  </section>
   <p class="bc-mg-lock" role="note">🌲 You are in the Wilds: travel is on foot only. Walk back out through the gate for Orbit, Flight, Tour and the other games.</p>
   <section class="bc-mg-section bc-mg-games" id="bcMgGames" role="tabpanel" aria-labelledby="bcMgGamesTab" hidden>
    <h3 class="bc-mg-section-title" id="bcMgGamesTitle">🎮 Games &amp; Activities</h3>
@@ -139,6 +145,14 @@ const movementTab=panel.querySelector('#bcMgMovementTab');
 const gamesTab=panel.querySelector('#bcMgGamesTab');
 const movementPanel=panel.querySelector('#bcMgMovement');
 const gamesPanel=panel.querySelector('#bcMgGames');
+const cityActions=panel.querySelector('#bcMgCityActions');
+function syncInfamousEntry(){
+ const visible=window.__cityWanted?.citywide===true;
+ cityActions.hidden=!visible;
+ cityActions.style.display=visible?'':'none';
+}
+addEventListener('bc:wanted-availability',syncInfamousEntry);
+syncInfamousEntry();
 let settingsDirectory=false;
 function loadCovers(){
  for(const entry of gamesPanel.querySelectorAll('[data-game]')){
@@ -234,16 +248,21 @@ panel.addEventListener('click',e=>{
  if(e.target===panel){close();return}
  const move=e.target.closest('[data-move]');
  const game=e.target.closest('[data-game]');
- if(!move&&!game){
+ const action=e.target.closest('[data-city-action]');
+ if(!move&&!game&&!action){
   if(settingsDirectory&&e.target.closest('.bc-mg-foot a')) window.__bcMenu?.close({instant:true});
   return;
  }
- const key=move?move.dataset.move:game.dataset.game;
+ const key=move?move.dataset.move:game?game.dataset.game:action.dataset.cityAction;
  if(window.__estatesIslandLive?.active){close(false);if(key==='city')window.__estatesIslandLive.returnToCity?.();else say('Return to BURN City before using city travel or games.',true);return}
  close(false);   // every entry closes the panel first, even when it is refused
  if(settingsDirectory)window.__bcMenu?.close({instant:true});
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
+ if(key==='infamous'){
+  if(!window.__cityWanted?.openStreetEntry?.())say(window.__cityWanted?.active?'You are already INFAMOUS. Use Stand down to end the pursuit.':'Stand on foot in BURN City to start INFAMOUS.',true);
+  return;
+ }
  if(key==='estates'){document.getElementById('estatesPreviewLink')?.click();return}
  if(key==='fly'||key==='orbit'||key==='explore'){go(key);return}
  if(key==='tour'){document.querySelector('#tour')?.click();return}
@@ -273,10 +292,10 @@ function mountSettingsDirectory(){
  }
  movementPanel.before(gamesPanel);
  movementPanel.insertAdjacentHTML('afterend', `<section class="bc-mg-section" aria-labelledby="bcMgServicesTitle"><h3 id="bcMgServicesTitle" class="bc-mg-section-title">City services</h3><div class="bc-mg-list"><button class="bc-mg-entry" data-move="estates" type="button"><span class="bc-mg-icon" aria-hidden="true">🏡</span><span><strong>Estates</strong><small>Browse properties and owned homes.</small></span></button></div></section>`);
- for(const entry of panel.querySelectorAll('[data-game],[data-move],.bc-mg-foot a')){
+ for(const entry of panel.querySelectorAll('[data-game],[data-move],[data-city-action],.bc-mg-foot a')){
   entry.classList.add('gm-row');
   entry.dataset.kind='destination';
-  entry.dataset.id=entry.dataset.game||entry.dataset.move||'city-credits';
+  entry.dataset.id=entry.dataset.game||entry.dataset.move||entry.dataset.cityAction||'city-credits';
   const icon=entry.querySelector('.bc-mg-icon');if(icon)icon.setAttribute('aria-hidden','true');
  }
  opener.setAttribute('aria-label','Destinations');opener.title='Destinations';

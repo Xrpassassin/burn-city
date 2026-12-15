@@ -28,3 +28,61 @@ On touch screens, a slim HUD shows heat, health and shield near the top edge.
 deck. It strikes only with the practice baton equipped and an opted-in rival
 in range; the button is disabled otherwise. **Stand down** restores the
 ordinary city controls.
+
+## Citywide movement preview
+
+Enable only on a test server with `CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1`.
+Wanted stays active while crossing district boundaries in the XRPL room. The
+normal controller still handles terrain, street and shop collision; the server
+rejects impossible presence changes and applies the unchanged participant-only
+baton damage rules in the previously verified Plaza footprint. It does not
+infer a collision map from client reports or allow PvP elsewhere. Passive
+players in the city still see Wanted players and cannot take Wanted damage.
+Standing down stays where you are. The roaming timer is five minutes; idle
+socket timeout and opt-in protections still apply. No currency changes.
+
+### Shared curb fleet
+In the XRPL street pilot, synced curb cars span the hub and eight city sectors.
+Approach a marked driver's side with E / USE, then confirm before INFAMOUS
+starts. Some cars have one lazily reused NPC model and an authored exit animation.
+Only stable, room-owned public curb bays can be claimed. Decorative moving traffic,
+personal cars, and garage loaners remain ineligible. Use E / USE again when stopped
+to exit; the shared car can be retaken from where it was parked until it resets.
+The pilot uses the existing city socket and car batches, not a second simulation
+loop. The server owns reservations, proximity, timeout and movement envelopes;
+continuous chassis collision remains the existing local simulation. Set
+`CITY_INFAMOUS_CURB=0` to disable curb cars independently.
+
+### Start anywhere on foot
+When the XRPL citywide pilot is enabled, Settings → Destinations → City activities → INFAMOUS opens a confirmation without changing scene or position. The marshal is optional; car and NPC triggers still work. Cancel leaves you passive. This expands entry, not the verified PvP damage footprint.
+
+### Pulse sidearm rehearsal
+
+Only the XRPL citywide staging room can opt in with
+`CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1`. The loaner is
+session-only, starts with a loaded cell and finite spare charges, and disappears
+when the player stands down. Select it in Gear, then use Fire and Reload.
+The city uses the existing credited plasma model and Far Wake's cosmetic
+equip/recoil/reload motion. Accepted hits, ammo and reload timing are owned by
+the city server. Those hits still require the verified Plaza footprint and an
+opted-in rival; roaming, driving and passive observation are unchanged.
+There are no purchases, persistent inventory changes or wallet actions.
+
+### Whole-city release gate
+
+INFAMOUS starts at the interaction point in the existing city room. The Plaza
+is only a temporary hit-validation footprint, not a destination. Keep player
+movement, pursuit, traffic and passive observers in that room.
+
+Use one compact, versioned layout of gameplay blockers for the renderer and
+the room. Visual quality may change detail, not which solids block movement
+or hits. Start from the shared building placement and oriented shop definitions;
+index static blockers once per layout, rather than walking scene meshes on the
+room tick. Cursor/input and presence messages must not supply geometry.
+An older layout can continue spectating; it must not join combat until synced.
+
+Before enabling whole-city hits, compare the room's and clients' geometry in
+each district at all graphics tiers. Playtest downtown, a district seam, and
+a walk-in shop with two opted-in players and an immune third observer. Confirm
+entry and Stand down preserve position, the same doorway behaves on phone and
+desktop, solid walls block hits, and room memory and tick time do not regress.

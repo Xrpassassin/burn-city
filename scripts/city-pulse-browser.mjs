@@ -56,9 +56,10 @@ function openGround(layout, p) {
 function pulseLane(view) {
   const layout = withIndex(view);
   const reach = CITY_PULSE.range - 1.6;
-  for (let dx = -10; dx <= 10; dx += 0.5) {
-    for (let dz = -10; dz <= 10; dz += 0.5) {
-      if (Math.hypot(dx, dz) > POST.range - 0.8) continue;
+  const found = [];
+  for (let dx = -8; dx <= 8; dx += 0.5) {
+    for (let dz = -8; dz <= 8; dz += 0.5) {
+      if (Math.hypot(dx, dz) > 6) continue;
       const player = { x: round1(POST.x + dx), y: 0, z: round1(POST.z + dz) };
       if (!openGround(layout, player)) continue;
       for (let i = 0; i < 16; i++) {
@@ -69,12 +70,15 @@ function pulseLane(view) {
         };
         const d = Math.hypot(player.x - rival.x, player.z - rival.z);
         if (d < 2.4 || d > reach) continue;
+        if (Math.hypot(rival.x - POST.x, rival.z - POST.z) > POST.range - 1) continue;
         if (!openGround(layout, rival) || segmentBlocked(layout.index, player, rival)) continue;
-        return { player, rival, v: view.v, d };
+        found.push({ player, rival, v: view.v, d, rank: Math.hypot(dx, dz) });
       }
     }
   }
-  throw new Error('no open pulse lane on the live layout');
+  found.sort((a, b) => a.rank - b.rank);
+  if (!found.length) throw new Error('no open pulse lane on the live layout');
+  return found[0];
 }
 
 const view = await stableLayout();
@@ -113,7 +117,7 @@ const act = async name => {
 };
 async function until(fn) {
   for (let i = 0; i < 120; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 90)); }
-  assert.fail('server did not confirm requested state ' + JSON.stringify(received.slice(-8)));
+  assert.fail('server did not confirm requested state ' + JSON.stringify(received.slice(-8).map(m => ({ t: m.t, id: m.id, why: m.why, event: m.event, shield: m.shield, rounds: m.rounds }))));
 }
 try {
   const pos = lane.player.x + ',' + lane.player.z + ',0';
@@ -133,6 +137,7 @@ try {
   lane.v = fresh.v;
   lane.d = fresh.d;
   layoutV = fresh.v;
+  console.log('pulse aim v=' + lane.v + ' player=' + lane.player.x + ',' + lane.player.z + ' rival=' + lane.rival.x + ',' + lane.rival.z);
   await page.evaluate(p => {
     const body = window.__city;
     body.P.pos.set(p.x, 0, p.z);

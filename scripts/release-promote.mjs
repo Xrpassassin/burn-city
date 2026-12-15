@@ -61,8 +61,8 @@ export async function run({ fetchImpl = fetch, env = process.env, sleep = ms => 
         moved = target; log('release ->', target); 
       }
     }
-    const head = commits[0];
-    if (head.state === 'pending' && now() < deadline) { await sleep(60000); continue; }
+    const head = commits[0], waiting = commits.some(c => c.state === 'pending');   // any commit ahead of release still running
+    if (waiting && now() < deadline) { await sleep(60000); continue; }
     if (head.state === 'red') log('newest main commit is red:', (head.red || []).join(', '));
     return { moved, head: head.sha, headState: head.state };
   }

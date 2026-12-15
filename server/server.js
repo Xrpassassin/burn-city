@@ -61,6 +61,7 @@ setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
 const Wardrobe = require('./avatar-wardrobe');
 const RoostFeed = require('./roost-feed');
+const ChickenRun = require('./chicken-run');   // Chicken Academy: server-saved chickens, drills, races, seed shop
 const ProgressSync = require('./progress-sync');   // wallet cloud saves + device sessions (auth-sessions.js)
 const roostFlock=require('./chicken-arena-checkout-http').createRoostFlockHttp({config:C,pay:Pay});
 const EmberBar = require('./ember-bar');   // Ember Bar 1 XRP cosmetic drinks (/api/ember-bar), on unless EMBER_BAR_PAYMENTS=0
@@ -234,6 +235,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }
     const body = async () => { let b = ''; for await (const c of req) { b += c; if (b.length > 8000) throw new Error('big'); } try { const o = JSON.parse(b || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
     const who = () => Pay.checkToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if (url.pathname === '/api/chicken' || url.pathname.startsWith('/api/chicken/')) { if (await ChickenRun.handle(req, res, url, { json, checkToken: Pay.checkToken })) return; }
     if (url.pathname === '/api/progress' || url.pathname.startsWith('/api/sessions')) { if (await ProgressSync.handle(req, res, url, { json, checkToken: Pay.checkToken, sign: Pay.sign })) return; }   // wallet cloud saves + device sessions
     if(url.pathname==='/api/npcs/chat'||url.pathname==='/api/npcs/chat/status'){
       const chat=await npcChatRuntime;

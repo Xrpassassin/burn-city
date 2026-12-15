@@ -229,7 +229,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/img-burns') { try { return json(res, 200, require('./img-burn').publicLog()); } catch (e) { return json(res, 503, { error: 'unavailable' }); } }   // jetpack IMG buy-and-burn ledger (public)
     if (url.pathname === '/burns') {    // public transparency log of every burn batch
       let lines = []; try { lines = fs.readFileSync(S.file('burns.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch {}
-      return json(res, 200, { dryRun: C.DRY_RUN, owedDrops: S.load('burn_owed.json', { drops: 0 }).drops, burns: lines.slice(-200) });
+      return json(res, 200, { dryRun: C.DRY_RUN, owedDrops: require('./money-store').get().burnOwed.get(), burns: lines.slice(-200) });
     }
     if (url.pathname === '/stats') { const a = [...stats.tickMs].sort((x, y) => x - y);
       return json(res, 200, { tickAvgMs: a.reduce((x, y) => x + y, 0) / (a.length || 1), tickP99Ms: a[Math.floor(a.length * 0.99)] || 0, tickMaxMs: a.at(-1) || 0, bytesOut: stats.bytesOut, upS: (Date.now() - stats.started) / 1e3, mem: process.memoryUsage().rss }); }

@@ -65,3 +65,11 @@ test('run: waits for a pending head, then promotes it', async () => {
   const r = await run({ fetchImpl: g.f, env: { ...env, RELEASE_WAIT_MIN: '30' }, log: quiet, now: () => t, sleep: async ms => { slept++; t += ms; if (slept === 2) runs.c2 = [cr('t')]; } });
   assert.equal(r.moved, 'c2'); assert.equal(release.sha, 'c2'); assert.ok(slept >= 2);
 });
+
+test('run: keeps waiting for an older pending commit even when the newest one is red', async () => {
+  const release = { sha: 'a1' }, runs = { c2: [cr('t', 'completed', 'failure')], c1: [cr('t', 'in_progress')] };
+  const g = fakeGitHub({ commits: ['c2', 'c1', 'a1'], release, runs });
+  let t = 0, slept = 0;
+  const r = await run({ fetchImpl: g.f, env: { ...env, RELEASE_WAIT_MIN: '30' }, log: quiet, now: () => t, sleep: async ms => { slept++; t += ms; if (slept === 2) runs.c1 = [cr('t')]; } });
+  assert.equal(r.moved, 'c1'); assert.equal(release.sha, 'c1'); assert.ok(slept >= 2);
+});

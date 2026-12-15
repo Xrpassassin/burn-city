@@ -126,7 +126,7 @@ async function verify(sid, txHash) {
   if (sdb.prepare('INSERT OR IGNORE INTO used_tx VALUES(?,?,?)').run(txHash, sid, Date.now()).changes !== 1) return sdb.prepare('SELECT sid FROM used_tx WHERE hash=?').get(txHash)?.sid === sid ? { ok: true, item: s.item } : { ok: false, reason: 'replay' };   // atomic: a hash is used once, ever
   const burnDrops = Math.floor(+d * C.BURN_SHARE);
   S.append('sales.jsonl', { t: Date.now(), sid, txHash, account: tx.Account, item: s.item, drops: +d, burnDrops });
-  const owed = S.load('burn_owed.json', { drops: 0 }); owed.drops += burnDrops; S.save('burn_owed.json', owed);
+  require('./money-store').get().burnOwed.add(burnDrops);
   sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)').run(tx.Account, s.item, txHash, Date.now());
   sdb.prepare('UPDATE buy_sessions SET done=1 WHERE sid=?').run(sid);
   s.done = true; return { ok: true, item: s.item, hash: txHash };

@@ -7,6 +7,13 @@ on:
       - 'server/xrpl-client.js'
       - 'server/xrpl-client.test.js'
       - 'server/payments.js'
+      - 'server/burn.js'
+      - 'server/server.js'
+      - 'server/money-store.js'
+      - 'server/money-store.test.js'
+      - 'scripts/money-rollback.js'
+      - 'test/tron-sim.js'
+      - 'test/payments-sim.js'
       - 'server/ranked.js'
       - 'server/xc-chains.js'
       - 'test/xc-chains-sdk.test.mjs'
@@ -34,6 +41,6 @@ jobs:
       - name: Atomic store, XRPL client pool, release promote
         run: npm run -s test:hardening
       - name: Payments simulation (uses the shared XRPL client)
-        run: node test/payments-sim.js
+        run: node test/payments-sim.js && node test/tron-sim.js
       - name: Shell scripts parse
         run: sh -n scripts/boot.sh && sh -n scripts/litestream-sidecar.sh

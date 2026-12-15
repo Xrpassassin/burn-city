@@ -118,7 +118,30 @@ async function until(fn) {
 try {
   const pos = lane.player.x + ',' + lane.player.z + ',0';
   await page.goto(origin + '/?' + new URLSearchParams({ mode: 'explore', pos, q: 'low', noguide: '1', citysrv: origin }), { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(v => window.__cityWanted?.layoutV === v, lane.v, { timeout: 90000 });
+  await page.waitForFunction(() => Number.isInteger(window.__cityWanted?.layoutV), null, { timeout: 90000 });
+  const pageV = await page.evaluate(() => window.__cityWanted.layoutV);
+  let synced = null;
+  for (let i = 0; i < 8; i++) {
+    const live = await serverLayout();
+    if (live.v === pageV) { synced = live; break; }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  assert.ok(synced, 'page layout ' + pageV + ' is not the layout the room is serving');
+  const fresh = pulseLane(synced);
+  lane.player = fresh.player;
+  lane.rival = fresh.rival;
+  lane.v = fresh.v;
+  lane.d = fresh.d;
+  layoutV = fresh.v;
+  await page.evaluate(p => {
+    const body = window.__city;
+    body.P.pos.set(p.x, 0, p.z);
+    body.P.onGround = true;
+    body.P.vel?.set?.(0, 0, 0);
+    body.P.spawned = 1;
+  }, lane.player);
+  pose();
+  await new Promise(r => setTimeout(r, 700));
   await page.getByRole('button', { name: 'Speak to Marshal Vale' }).waitFor({ timeout: 90000 });
   await act('Speak to Marshal Vale');
   await act('Defy the marshal · opt into PvP');

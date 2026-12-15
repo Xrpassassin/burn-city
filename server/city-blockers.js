@@ -25,12 +25,24 @@ function readEco() {
   return loadDataJs();
 }
 
+const HOLD_MS = 180000;
+
+function shapeOf(eco) {
+  const names = (eco.nodes || []).map(n => n && n.name).filter(Boolean).sort().join('\n');
+  const pairs = (eco.pools || []).map(p => (p && p.a && p.b) ? p.a + '>' + p.b : '').filter(Boolean).sort().join('\n');
+  return names + '\n' + pairs;
+}
+
 function ensure() {
   const eco = readEco();
   const key = layoutVersion(eco.nodes, eco.pools);
-  if (!cache || cache.key !== key) {
+  const shape = shapeOf(eco);
+  // A new district publishes immediately. Quote movement that only crosses a
+  // bucket waits, so a fight is not cancelled by the next market tick.
+  const due = !cache || cache.shape !== shape || (cache.key !== key && Date.now() - cache.at >= HOLD_MS);
+  if (due) {
     const full = buildFightLayout(eco);
-    cache = { key, full, view: publicLayout(full) };
+    cache = { key: full.v, shape, at: Date.now(), full, view: publicLayout(full) };
   }
   return cache;
 }

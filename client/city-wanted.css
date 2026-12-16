@@ -105,8 +105,15 @@
     left:var(--left,8px);
   }
 }
+/* Short landscape: Board/Web sit in a left column under the brand, so the panel
+   moves beside that column (and under a skate gear button) instead of on top of it. */
 @media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
-  html.hz .bc-wanted-panel{left:var(--left,8px);right:auto}
+  html.hz .bc-wanted-panel{
+    left:calc(var(--left,8px) + 104px + var(--bc-wanted-skate,0px));right:auto;
+    top:calc(env(safe-area-inset-top,0px) + 58px);
+    max-width:min(216px,calc(100vw - var(--left,8px) - 112px - env(safe-area-inset-right,0px) - var(--bc-wanted-skate,0px)));
+  }
+  html.hz:has(#skGearBtn) .bc-wanted-panel{--bc-wanted-skate:52px}
 }
 
 /* Outside the Plaza, patrol feedback should not shift the Stand down target. */

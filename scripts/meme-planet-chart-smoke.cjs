@@ -30,7 +30,9 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('.published-chart img').naturalWidth >= 1000);
       const entries = chart.locator('ol > li');
       assert.equal(await entries.count(), 15);
-      assert.match(await entries.nth(12).innerText(), /BURN\s+77\.6/);
+      assert.match(await entries.nth(0).innerText(), /ATM\s+88\.2/);
+      assert.match(await entries.nth(12).innerText(), /ARMY \(r319\)\s+76\.3/);
+      assert.match(await chart.innerText(), /BURN at #18 \(74\.2\)/);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const [full] = await Promise.all([page.waitForEvent('popup'), chart.locator('.published-chart-art').click()]);
       await full.waitForLoadState();

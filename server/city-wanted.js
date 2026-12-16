@@ -1,6 +1,6 @@
 'use strict';
-const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest } = require('../client/js/city-wanted-rules.mjs');
-const { LAYOUT, blocked, districtAt, layout: fightLayout } = require('./city-blockers');
+const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
+const { layout: fightLayout, mapped, cityBlocked } = require('./city-blockers');
 const { CITY_PULSE:PULSE } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
 const ROAM_DURATION = 5 * 60 * 1000;
@@ -28,10 +28,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
   const wait = Symbol('wanted request time');
   const warnWait=Symbol('wanted warning request time');
   const reloadWait=Symbol('wanted reload request time');
-  const noted = m => Number.isInteger(m?.layoutV) && m.layoutV >= 0 && m.layoutV <= 999999;
+  const noted = m => Number.isInteger(m?.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF;
   function remember(s, m) { if (s && noted(m)) s.layoutV = m.layoutV; }
-  // A mapped district plus the room's current layout. Stale clients stay visible and take no part in the fight.
-  const fightReady = s => !citywide || (!!s && s.layoutV === LAYOUT.v && !!districtAt(s.position));
+  // Anywhere in the city that is not inside a building. A stale layout can watch and cannot fight.
+  const fightReady = s => !citywide || (!!s && s.layoutV === fightLayout().v && mapped(s.position));
+  const obstructed = (a, b) => citywide ? cityBlocked(a, b) : !clearContestLine(a, b);
   function publish(c, state, why, returnTo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
     dirty();
@@ -86,7 +87,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     const a=s.position;
     const ground=m.md==='w'&&!m.b&&!m.j&&!m.sh;
     if (!ground||!roamPose(next)||Math.hypot(next.x-a.x,next.z-a.z)>(driving?65:MOTION.run)*dt+.35||
-      Math.abs(next.y-a.y)>(driving?42:34)*dt+.35||blocked(a,next)) {
+      Math.abs(next.y-a.y)>(driving?42:34)*dt+.35||cityBlocked(a,next)) {
       reply(c,{t:'wanted-correct',pos:a});
       return false;
     }
@@ -114,7 +115,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     if(now-s.lastAttack<(fired?PULSE.shotMs:1400)||!Number.isSafeInteger(m.target)||c.id===m.target)return;
     const other=clients.get(m.target),victim=states.get(m.target);
     if(!other||!victim||now>=s.until||now>=victim.until||now-victim.lastDamage<1000||
-      !inRadius(s.position,victim.position,fired?PULSE.range:5)||blocked(s.position,victim.position)||
+      !inRadius(s.position,victim.position,fired?PULSE.range:5)||obstructed(s.position,victim.position)||
       (citywide&&(canDrive(c)||canDrive(other)||!fightReady(s)||!fightReady(victim))))return;
     s.lastAttack=now;
     if(fired){p.rounds--;kit(c,s,'fired');}
@@ -169,7 +170,9 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     for (const [id,s] of states) {
       const c=clients.get(id);
       if (!c) { states.delete(id); continue; }
-      if (now >= s.until || (s.inputAt??s.at)+6500<=now) { end(c, 'clear'); continue; }
+      // A claimed curb car is not a standing player. Foot roam pauses through the
+      // door animation, and a layout rebuild can stall that pause past the idle window.
+      if (now >= s.until || (!canDrive(c) && (s.inputAt??s.at)+6500<=now)) { end(c, 'clear'); continue; }
       completeReload(c,s,now);
       const t=Math.max(0,(now-s.at)/1000);s.at=now;
       if(s.dir&&now-s.inputAt<=800&&(s.dir[0]||s.dir[1])){
@@ -189,7 +192,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     carStolen(c, now) {
       if (clients.get(c.id)!==c) return false;
       if(states.has(c.id)) return true;
-      return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft');
+      return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft',undefined,c.layoutV);
     }
   };
 }

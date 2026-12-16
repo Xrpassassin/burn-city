@@ -3,8 +3,9 @@ import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
 import { buildPlayerWalker } from './walker.js';
 import { makeCityGearWheel } from './city-gear-wheel.mjs';
-import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, moveContest } from './city-wanted-rules.mjs';
-import { districtOf, occluded } from './city-fight-block.mjs';
+import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearContestLine, moveContest } from './city-wanted-rules.mjs';
+import { shopsOcclude } from './city-fight-block.mjs';
+import { isMapped, indexBoxes, segmentBlocked } from './city-layout-core.mjs';
 
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE]);
@@ -92,12 +93,18 @@ export function makeCityWanted({ world, peers, send, self }) {
     return result;
   }
   function acceptLayout(raw){
-    if(!raw||!Number.isInteger(raw.v)||raw.v<1||raw.v>999999||!Array.isArray(raw.districts)||!raw.districts.length)return null;
-    if(raw.boxes&&!Array.isArray(raw.boxes)||raw.shops&&!Array.isArray(raw.shops))return null;
-    return {v:raw.v,districts:raw.districts,boxes:Array.isArray(raw.boxes)?raw.boxes:[],shops:Array.isArray(raw.shops)?raw.shops:[]};
+    if(!raw||!Number.isInteger(raw.v)||raw.v<1||raw.v>0xFFFFFFFF||!raw.bounds||!Number.isFinite(raw.bounds.limit))return null;
+    if(!Array.isArray(raw.districts)||!Array.isArray(raw.boxes))return null;
+    const shops=Array.isArray(raw.shops)?raw.shops:[];
+    const layout={v:raw.v,bounds:raw.bounds,districts:raw.districts,boxes:raw.boxes,shops,index:indexBoxes(raw.boxes)};
+    return layout;
   }
-  const fightSpot=pos=>pos&&(citywide?!!districtOf(fightLayout,pos):inContestStreet(pos));
-  const shotOpen=(a,b)=>!!(a&&b&&!occluded(a,b,fightLayout?.boxes,fightLayout?.shops));
+  const fightSpot=pos=>pos&&(citywide?isMapped(fightLayout,pos):inContestStreet(pos));
+  const shotOpen=(a,b)=>{
+    if(!a||!b)return false;
+    if(!citywide)return clearContestLine(a,b);
+    return !!(fightLayout?.index)&&!segmentBlocked(fightLayout.index,a,b)&&!shopsOcclude(a,b,fightLayout.shops);
+  };
   const tell=(op, data={}) => send({t:'wanted',op,...data,...(Number.isInteger(fightLayout?.v)?{layoutV:fightLayout.v}:{})});
   function enter(op,data){
     const {x,y,z}=world().P.pos;
@@ -139,7 +146,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     car.type='button';
     car.onclick=()=>{
       if(!onFoot()||!near(world()?.P?.pos,PARKED_CAR,.2))return;
-      if(!inContestStreet(world().P.pos))return feedback('Stand beside the sedan to opt into PvP.');
+      if(!citywide&&!inContestStreet(world().P.pos))return feedback('Stand beside the sedan to opt into PvP.');
       if(!carArmed){carArmed=true;feedback('Taking the sedan enables INFAMOUS PvP right here on the street.');return;}
       carArmed=false; enter('take-parked-car',{car:PARKED_CAR.id});
     };
@@ -154,7 +161,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     start.onclick=()=>{
       const p=world()?.P?.pos;
       if(!p||!safe()||Math.hypot(p.x-POST.x,p.z-POST.z)>POST.range-0.2)return;
-      if(!inContestStreet(p))return feedback('Step onto the open plaza streets to opt into PvP.');
+      if(!citywide&&!inContestStreet(p))return feedback('Stand on the open street to opt into PvP.');
       if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter INFAMOUS right here. Stand down to turn PvP off.”');return;}
       armed=false; enter('challenge',{npc:POST.id});
     };
@@ -204,11 +211,14 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(parkedCar)parkedCar.visible=!window.__cityCurbCars?.enabled&&near(p,carNeighborhood);
     const nearby=nearPost||nearCar;
-    // A returning ship can still own the camera and overlay. Restore the street HUD only when the landing completes.
-    const local=own&&(citywide?w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.():safe());
+    // A returning ship can still own the camera. Stand down comes back once the player is on the street and the intercept has finished, even if the camera mode has not flipped yet.
+    const flight=window.__citySpace?.state?.().stage;
+    const backOnStreet=citywide&&own&&!window.__citySpace?.isInfamousIntercept?.()&&(!flight||flight==='parked')&&Math.abs(p?.y??9)<3;
+    const local=own&&(citywide?(w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.())||backOnStreet:safe());
+    const onStreet=citywide&&onFoot()&&fightSpot(p);
     pulseVisual.frame(w,!!local&&safe()&&equipped===PULSE.id,now);
     if(!nearPost)armed=false;
-    if(!panel&&(nearby||local))mount();
+    if(!panel&&(nearby||local||onStreet))mount();
     if(patrol||nearby||wanted.size)loadProps();
     if(post)post.visible=w.C?.position.distanceToSquared(post.position)<80*80;
     if(patrol) {
@@ -225,14 +235,14 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(!panel)return;
     gearWheel?.update();
-    panel.hidden=!(nearby||local||(safe()&&now<eventUntil));
+    panel.hidden=!(nearby||local||onStreet||(safe()&&now<eventUntil));
     if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
-    const text=showFeedback?eventText:local?(citywide&&!fightSpot(p)?'Wanted · exploring city streets':'Wanted · patrol pursuing'):'Plaza streets · passive players are safe';
+    const text=showFeedback?eventText:local?(citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -326,11 +336,11 @@ export function makeCityWanted({ world, peers, send, self }) {
     },
     dialog(m){
       if(!enabled)return;
-      if(m.kind==='outside'&&!m.npc)feedback(citywide?'Stand on a city street to become INFAMOUS.':'INFAMOUS is only available on the open plaza streets.');
-      else if(m.kind==='full'&&!m.npc)feedback(citywide?'All patrol slots are full. Try again shortly.':'The plaza is full. Try again when a slot opens.');
+      if(m.kind==='outside'&&!m.npc)feedback(citywide?'Stand on a city street to become INFAMOUS.':'INFAMOUS is only available on the open streets.');
+      else if(m.kind==='full'&&!m.npc)feedback(citywide?'All patrol slots are full. Try again shortly.':'Every patrol slot is full. Try again when one opens.');
       else window.__npcWantedReply?.(m);
     },
-    welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;reset(next===true);}, close(){citywide=false;fightLayout=null;reset(false);},
+    welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;window.__fightIndex=fightLayout?.index||null;reset(next===true);}, close(){citywide=false;fightLayout=null;window.__fightIndex=null;reset(false);},
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
     event(m){
       if(!enabled)return;

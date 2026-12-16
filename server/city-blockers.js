@@ -1,41 +1,64 @@
 'use strict';
-// Server-authored fight geometry. Bump LAYOUT.v when a footprint, box, or shop changes.
-// Presence and wanted messages may report layoutV only. They never supply boxes.
-const { COVER } = require('../client/js/city-wanted-rules.mjs');
-const { districtOf, occluded } = require('../client/js/city-fight-block.mjs');
+// Whole-city fight geometry. Built once per ecosystem snapshot from the shared
+// placement module. Client messages never supply boxes; they only report layoutV.
+const fs = require('fs');
+const path = require('path');
+const { buildFightLayout, publicLayout, isMapped, segmentBlocked, layoutVersion } = require('../client/js/city-layout-core.mjs');
+const { shopOccludes, makeWalkInShop } = require('../client/js/walk-in-shop-core.mjs');
 
-const box = (district, x, z, hx, hz) => Object.freeze({ district, x, z, hx, hz });
-const LAYOUT = Object.freeze({
-  v: 1,
-  districts: Object.freeze([
-    Object.freeze({ id: 'plaza', x: 4.5, z: 52, hx: 10.5, hz: 10 }),
-    // East edge meets the Plaza at x=15 so a short shot can cross the seam.
-    Object.freeze({ id: 'hub-east', x: 22, z: 52, hx: 7, hz: 10 }),
-  ]),
-  boxes: Object.freeze([
-    ...COVER.map(q => box('plaza', q.x, q.z, q.hx, q.hz)),
-    // South of the open z=54 street. A straight east-west step there is refused.
-    box('hub-east', 16, 48, 0.45, 2.4),
-  ]),
-  // Default walk-in shell. The doorway faces +Z; the rear wall faces the Plaza.
-  shops: Object.freeze([
-    Object.freeze({ district: 'hub-east', x: 24, y: 0, z: 58, yaw: 0 }),
-  ]),
-});
+let source = () => null;
+let cache = null;
 
-// Sample lanes kept off the wire layout. Tests and the browser gate share them.
-const FIGHT = Object.freeze({
-  open: Object.freeze([Object.freeze({ x: 13, y: 0, z: 54 }), Object.freeze({ x: 17, y: 0, z: 54 })]),
-  wall: Object.freeze([Object.freeze({ x: 14.2, y: 0, z: 48 }), Object.freeze({ x: 17.8, y: 0, z: 48 })]),
-});
+function useEco(read) { source = read; cache = null; }
 
-function districtAt(p) { return districtOf(LAYOUT, p); }
-function blocked(a, b) { return occluded(a, b, LAYOUT.boxes, LAYOUT.shops); }
-function layout() {
-  return { v: LAYOUT.v, districts: LAYOUT.districts, boxes: LAYOUT.boxes, shops: LAYOUT.shops };
-}
-function enabledDistricts() {
-  return LAYOUT.districts.map(d => d.id).filter(id => LAYOUT.boxes.some(b => b.district === id) || LAYOUT.shops.some(s => s.district === id));
+function loadDataJs() {
+  const file = path.join(__dirname, '..', 'client', 'data.js');
+  const text = fs.readFileSync(file, 'utf8');
+  return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
 }
 
-module.exports = { LAYOUT, FIGHT, districtAt, blocked, layout, enabledDistricts };
+function readEco() {
+  try {
+    const live = source();
+    if (live && Array.isArray(live.nodes) && live.nodes.length) return live;
+  } catch { /* fall through to the committed city snapshot */ }
+  return loadDataJs();
+}
+
+const HOLD_MS = 180000;
+
+function shapeOf(eco) {
+  const names = (eco.nodes || []).map(n => n && n.name).filter(Boolean).sort().join('\n');
+  const pairs = (eco.pools || []).map(p => (p && p.a && p.b) ? p.a + '>' + p.b : '').filter(Boolean).sort().join('\n');
+  return names + '\n' + pairs;
+}
+
+function ensure() {
+  const eco = readEco();
+  const key = layoutVersion(eco.nodes, eco.pools);
+  const shape = shapeOf(eco);
+  // A new district publishes immediately. Quote movement that only crosses a
+  // bucket waits, so a fight is not cancelled by the next market tick.
+  const due = !cache || cache.shape !== shape || (cache.key !== key && Date.now() - cache.at >= HOLD_MS);
+  if (due) {
+    const full = buildFightLayout(eco);
+    cache = { key: full.v, shape, at: Date.now(), full, view: publicLayout(full) };
+  }
+  return cache;
+}
+
+function layout() { return ensure().view; }
+function mapped(p) { return isMapped(ensure().full, p); }
+
+function cityBlocked(a, b) {
+  const full = ensure().full;
+  if (segmentBlocked(full.index, a, b)) return true;
+  return (full.shops || []).some(spec => {
+    const shop = makeWalkInShop({ x: spec.x, y: spec.y || 0, z: spec.z }, spec.yaw || 0);
+    const from = { x: a.x, y: (a.y || 0) + 1, z: a.z };
+    const to = { x: b.x, y: (b.y || 0) + 1, z: b.z };
+    return shopOccludes(shop, from, to);
+  });
+}
+
+module.exports = { useEco, layout, mapped, cityBlocked, ensure };

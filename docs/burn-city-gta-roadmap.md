@@ -4,7 +4,7 @@ Four gameplay steps for INFAMOUS in the existing city room. Health, shields, and
 
 ## 1. Citywide fights with server-side walls
 
-Opted-in rivals can damage each other in districts that have a server-authored blocker layout. Layout version 1 enables the Plaza and the neighbouring Hub East street. A shot or a step that crosses a blocker is refused. Shop doorways use the shared walk-in shell, so a door stays open and a wall does not. A client on an older layout can watch the room and cannot fight until it reports the current version. Passive players are immune in every district. Unmapped districts keep the old rule: you can walk there, and you cannot trade hits there.
+The whole city is the fight area. The room builds one blocker layout from the same district and building placement the client uses, at a fixed density that does not follow the graphics tier. Its version is a hash of those placement inputs rounded to the next lower power of two, so a doubled figure or a new district makes a stale client spectate until it reports the new version. A smaller market tick does not move a wall. Open ground inside the city bounds is in play. Buildings block shots and steps, including buildings a low tier does not draw. Shop doorways stay open. Passive players are immune everywhere.
 
 ## 2. Police and wanted levels
 

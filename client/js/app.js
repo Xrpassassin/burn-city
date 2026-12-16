@@ -1,4 +1,5 @@
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
+import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
 import { FORECOURT } from './airport-forecourt.mjs';
 import {BURN_DEX_MARKETS,xrplDexFromKey,planetDexUrl} from './burn-dex-links.mjs';
@@ -1623,7 +1624,7 @@ $('tUse').addEventListener('touchstart',e=>{interact();e.preventDefault()},{pass
 function groundAt(x,z,y){let g=0;for(const c of colliders){if(c.h<=y+.35&&c.h>g&&Math.hypot(x-c.x,z-c.z)<c.r)g=c.h}if(window.__deckAt){const dk=window.__deckAt(x,z,y+1.4);if(dk!=null&&dk<=y+1.4&&dk>g)g=dk}if(window.__hwDeck){const hd=window.__hwDeck(x,z);if(hd!=null&&hd<=y+1.4&&hd>g)g=hd}if(window.__apDeck){const ad=window.__apDeck(x,z);if(ad!=null&&ad<=y+1.4&&ad>g)g=ad}return g}
 // walkers stay out of the water except on docks and the lake bridge
 function wet(x,z){const es=window.__estate;if(!es)return false;if(es.inCityIsland?.(x,z))return true;if(!es.inLake(x,z))return false;if(window.__deckAt&&window.__deckAt(x,z)!=null)return false;return true}
-function collide(p){for(const c of colliders){if(p.y>=c.h-.05)continue;const dx=p.x-c.x,dz=p.z-c.z,m=c.r+.38;if(Math.abs(dx)>m||Math.abs(dz)>m)continue;const d=Math.hypot(dx,dz);if(d<m){const k=(m-d)/(d||1);p.x+=dx*k;p.z+=dz*k}}}
+function collide(p){for(const c of colliders){if(p.y>=c.h-.05)continue;const dx=p.x-c.x,dz=p.z-c.z,m=c.r+.38;if(Math.abs(dx)>m||Math.abs(dz)>m)continue;const d=Math.hypot(dx,dz);if(d<m){const k=(m-d)/(d||1);p.x+=dx*k;p.z+=dz*k}}if(window.__fightIndex)pushOutOfLayout(window.__fightIndex,p)}
 const dirOf=()=>_t.set(-Math.sin(yp.yaw)*Math.cos(yp.pitch),Math.sin(yp.pitch),-Math.cos(yp.yaw)*Math.cos(yp.pitch)).clone();
 // ---------- web shooters: Web mode on -> HOLD jump = attach to the best anchor ahead & above and swing; release = let go, keep momentum ----------
 const WEB={on:localStorage.bcWeb==='1',a:null,L:0,prev:false,cd:0,mom:new THREE.Vector3(),line:null};
@@ -2328,7 +2329,7 @@ if(!planet&&!logosOff(location.search))setTimeout(()=>loadLogos({tier:TIER}).the
   sp.style.cssText=`display:inline-block;vertical-align:-2px;width:${n.minor?12:15}px;height:${n.minor?12:15}px;margin-right:4px;border-radius:50%;background:url("${L.src}") ${c.pos}/${c.size} no-repeat`;n.lblEl.prepend(sp)});
  if(Q.has('debug'))window.__showTower=name=>{const n=N[name];if(n&&n.group)showInfo({kind:'tower',node:n});return !!n};
  window.__logoStats=()=>({tier:TIER,mode:LOGO_CB?'crown-badges':'labels',towers:LOGO_CB?LOGO_CB.count():towers.filter(n=>L.has(n.key)).length,atlas:L.src,cell:L.cell,n:Object.keys(L.idx.keys).length});
- const u=window.__infoU,el=$('info');if(u&&u.node&&el&&el.style.display==='block')showInfo(u)}).catch(()=>{}),Q.has('shot')?0:1500);window.__startDemo&&window.__startDemo();{const lift=()=>{if($('loader').classList.contains('done'))return;window.__load(1,'Ready');if(Q.has('shot'))$('loader').style.transition='none';$('loader').classList.add('done')};
+ const u=window.__infoU,el=$('info');if(u&&u.node&&el&&el.style.display==='block')showInfo(u)}).catch(()=>{}),Q.has('shot')?0:1500);window.__startDemo&&window.__startDemo();{const lift=()=>{if($('loader').classList.contains('done'))return;window.__load(1,'Ready');if(Q.has('shot')){const loader=$('loader');loader.style.transition='none';void loader.offsetWidth;loader.style.visibility='hidden';loader.style.opacity='0'} $('loader').classList.add('done')};
  // lift the loading screen after the first painted frames; the timer covers phones where the first frames stall (shader compile, tab briefly hidden) so the overlay never sits over the menu
  requestAnimationFrame(()=>requestAnimationFrame(lift));setTimeout(lift,1200)}
 addEventListener('resize',()=>{C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);comp.setSize(innerWidth,innerHeight);labelEls.forEach(l=>l.w=0)});

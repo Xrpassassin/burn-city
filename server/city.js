@@ -29,9 +29,13 @@ function rate(key, n, ms) { const t = Date.now(), a = (buckets.get(key) || []).f
 setInterval(() => { const t = Date.now(); for (const [k, a] of buckets) if (!a.some(x => t - x < 600e3)) buckets.delete(k); }, 600e3).unref();
 const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova', 'Pyro', 'Spark'], NOUN = ['Fox', 'Runner', 'Owl', 'Wolf', 'Drifter', 'Moth', 'Hawk', 'Lynx'];
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
-const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
+// The fight layout rides on the welcome frame. A 64KB cap dropped the next
+// wanted or curb message while that frame was still buffered.
+const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
 const { makeWanted, infamousEnabled } = require('./city-wanted');
+const { useEco } = require('./city-blockers');
+useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
 const { canonicalNpcProfile } = require('./npc-world.mjs');
 function roomOf(key) {
@@ -83,6 +87,7 @@ function attach(ws, url, pass, ip, routes) {
       }
       return;
     }
+    if (m.t==='p' && Number.isInteger(m.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF) c.layoutV = m.layoutV;
     let cvChecked=false;
     if(m.t==='p' && room.vehicles?.driver(id)){
       // The door/step-out animation moves the local avatar only. Until the first

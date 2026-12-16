@@ -40,3 +40,20 @@ catalog now maps to credited Kenney pieces; it is not wired into the island rend
   ground-level footprint contract.
 
 Run `node --test client/js/estates-yard-grid.test.mjs`.
+
+## Editor rehearsal
+
+Serve the repository root locally (e.g. `python3 -m http.server 8091`) and
+open `/tools/estates-yard-rehearsal/`. It uses an actual Starter Home footprint,
+a fixed level 3, and a sample movable upgrade planter. Select a piece, tap
+the map to preview, rotate if needed, then confirm. Tap an existing piece (or
+choose it in the placed list) to move it. Cancel, remove, undo and redo are
+available; existing upgrade pieces can move but not be removed. Nudge enables
+cell-by-cell movement when the map is small. Nothing is saved or published.
+
+The pick/rotate/commit pattern is inspired by [The Sims 4 Build Mode](https://help.ea.com/en/articles/the-sims/the-sims-4/how-to-rotate-sims-4/),
+not copied UI or code. Deliberate second-tap confirmation replaces instant
+placement on the map. The top-down rehearsal exercises the same pure editor
+state that a future in-world viewport can drive. The Canvas Screen and Art
+Cube would use the same placement flow and add a separate Edit Artwork action
+once public uploads, storage and moderation are designed.

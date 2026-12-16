@@ -87,6 +87,7 @@ function attach(ws, url, pass, ip, routes) {
       }
       return;
     }
+    if (m.t==='p' && Number.isInteger(m.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF) c.layoutV = m.layoutV;
     let cvChecked=false;
     if(m.t==='p' && room.vehicles?.driver(id)){
       // The door/step-out animation moves the local avatar only. Until the first

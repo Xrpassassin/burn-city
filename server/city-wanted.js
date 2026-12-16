@@ -170,7 +170,9 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     for (const [id,s] of states) {
       const c=clients.get(id);
       if (!c) { states.delete(id); continue; }
-      if (now >= s.until || (s.inputAt??s.at)+6500<=now) { end(c, 'clear'); continue; }
+      // A claimed curb car is not a standing player. Foot roam pauses through the
+      // door animation, and a layout rebuild can stall that pause past the idle window.
+      if (now >= s.until || (!canDrive(c) && (s.inputAt??s.at)+6500<=now)) { end(c, 'clear'); continue; }
       completeReload(c,s,now);
       const t=Math.max(0,(now-s.at)/1000);s.at=now;
       if(s.dir&&now-s.inputAt<=800&&(s.dir[0]||s.dir[1])){
@@ -190,7 +192,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     carStolen(c, now) {
       if (clients.get(c.id)!==c) return false;
       if(states.has(c.id)) return true;
-      return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft');
+      return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft',undefined,c.layoutV);
     }
   };
 }

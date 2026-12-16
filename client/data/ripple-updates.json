@@ -1,0 +1,12 @@
+{
+  "account": "Ripple",
+  "profile": "https://x.com/Ripple",
+  "refreshed": "2026-12-16",
+  "note": "Static snapshot of public @Ripple posts, checked one by one against X's public embed endpoint. Refresh by updating this file.",
+  "posts": [
+    { "id": "2133298137569894838", "at": "2026-12-16T20:28:05Z", "text": "2 years of Ripple USD. $0 → ~$3B. Investment-grade rated by @moodysratings. Issued by Ripple, with 85+ licenses worldwide." },
+    { "id": "2130430516931485870", "at": "2026-12-08T22:33:11Z", "text": "At the @UNWaterConfUAE in Abu Dhabi, Ripple joined @Water for the launch of Blue Access, a global coalition to finance water and sanitation for 100 million people." },
+    { "id": "2125490603802742951", "at": "2026-11-25T07:23:44Z", "text": "More institutional momentum in Türkiye. @YapiKredi, one of the country's largest private banks, is leveraging Ripple Custody to power secure digital asset services." },
+    { "id": "2125351297909985427", "at": "2026-11-24T22:10:11Z", "text": "Missed a session at Swell, or want to rewatch one? Every session is now available on YouTube." }
+  ]
+}

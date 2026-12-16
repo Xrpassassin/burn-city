@@ -36,6 +36,8 @@ on:
       - 'client/js/city-fight-block.mjs'
       - 'client/js/city-layout-core.mjs'
       - 'scripts/city-infamous-walls-browser.mjs'
+      - 'scripts/city-infamous-mobile-hud-browser.mjs'
+      - 'client/js/game-menu.mjs'
 permissions:
   contents: read
 jobs:
@@ -74,6 +76,7 @@ jobs:
           node scripts/city-infamous-street-start-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-infamous-walls-browser.mjs
+          node scripts/city-infamous-mobile-hud-browser.mjs
           node scripts/city-curb-stand-down.mjs
           node scripts/city-curb-fleet-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382

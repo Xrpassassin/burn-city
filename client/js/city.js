@@ -49,7 +49,13 @@ const MOB=matchMedia('(pointer:coarse)').matches||/Mobi|Android|iPhone|iPad/.tes
 const token=()=>{try{return localStorage.bcToken||''}catch(e){return ''}};
 const PAL=[0x3cf3ff,0xff8a2a,0xb06bff,0x4dff9a,0xffd23c,0xff5ab4,0x5aa0ff,0xff4d4d];
 const colOf=s=>{let h=0;for(const ch of String(s))h=(h*31+ch.charCodeAt(0))|0;return PAL[Math.abs(h)%PAL.length]};
-window.__citySend=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
+window.__citySend=o=>{
+  if(!ws||ws.readyState!==1)return;
+  // A touch event can arrive after a long frame. Refresh the walking pose
+  // before the claim on this same socket; the server still validates the lease.
+  if(o.t==='cv'&&o.op==='claim')sendPos(performance.now(),true);
+  ws.send(JSON.stringify(o));
+};
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
 const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
 let geo=null;const mats=new Map();
@@ -148,10 +154,10 @@ addEventListener('pagehide',()=>{try{if(ws){ws.onclose=null;ws.close();ws=null}}
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
 function myPos(){const c=W(),m=c.getMode();if(m==='explore')return [c.P.pos.x,c.P.pos.y,c.P.pos.z];if(m==='fly'){const d=c.drone&&c.drone();const q=d&&d.visible?d.position:c.C.position;return [q.x,q.y-2.4,q.z]}return [c.C.position.x,Math.max(0,c.C.position.y-2.4),c.C.position.z]}
 window.__cityWanted=cityWanted;
-function sendPos(now){const cv=window.__traffic?.loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||now-lastSend<250)return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
+function sendPos(now,urgent=false){const cv=window.__traffic?.loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&now-lastSend<250))return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
   // Keep the existing presence heartbeat comfortably inside Wanted’s 6.5s idle limit.
   const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
-  if(k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}
+  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}
 
 let fr=0,lastLoop=0;function loop(now){requestAnimationFrame(loop);const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);cityWanted.update(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
   if(selfBub&&c.P&&c.P.pos){if(selfT&&Date.now()>selfT){selfBub.classList.add('out');selfT=0;setTimeout(()=>{if(!selfT)selfBub.style.display='none'},450)}if(selfBub.style.display!=='none'){_v.set(c.P.pos.x,c.P.pos.y+(c.getMode&&c.getMode()==='walk'?3.2:5),c.P.pos.z);_v.project(c.C);selfBub.style.transform=`translate3d(${((_v.x+1)/2*innerWidth).toFixed(1)}px,${((1-_v.y)/2*innerHeight).toFixed(1)}px,0) translate(-50%,-100%)`;selfBub.style.visibility=_v.z<1?'':'hidden'}}

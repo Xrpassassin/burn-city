@@ -100,6 +100,25 @@ try{
  A.equal(await phone.evaluate(()=>window.__cityWanted.active),false,'loading a driver does not make a player wanted');
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
  await confirmedApproach(phone,'curb-27');
+ // Reproduce a stale room pose without freezing Chromium or its touch input.
+ // Let the real tap/claim handler send normally, but pause the periodic pose
+ // heartbeat long enough to exceed the server's 1.8 s freshness gate.
+ await phone.evaluate(()=>{
+  const socket=window.__cityNet.ws, transmit=socket.send, send=window.__citySend;
+  let claiming=false;
+  window.__citySend=function(message){
+   claiming=message.t==='cv'&&message.op==='claim';
+   try{return send(message);}finally{
+    if(claiming){socket.send=transmit;window.__citySend=send;}
+    claiming=false;
+   }
+  };
+  socket.send=function(data){
+   if(!claiming&&JSON.parse(data).t==='p')return;
+   return transmit.call(this,data);
+  };
+ });
+ await new Promise(resolve=>setTimeout(resolve,1950));
  await use(phone,true);
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  await seat(phone,'curb-27',true);

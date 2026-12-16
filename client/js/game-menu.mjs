@@ -395,7 +395,7 @@ function boot() {
     const r = e.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * .5;   // full-screen layers (HUD roots, overlays' clear parts)
   };
   // HUD that may be pointer-events:none (invisible to elementsFromPoint) is checked by its box: the thumb stick, hint lanes, toasts…
-  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,#bcSw .vit,#bcSw .feed,[data-gm-avoid]';   // #bcSw is pointer-events:none, so elementsFromPoint never sees its hull/credits corner
+  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,.bc-wanted-panel,.bc-wanted-panel button,#bcSw .vit,#bcSw .feed,[data-gm-avoid]';   // #bcSw is pointer-events:none, so elementsFromPoint never sees its hull/credits corner
   const boxHit = p => { for (const e of document.querySelectorAll(AVOID)) { if (e === gear || root.contains(e)) continue; const r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3 || r.width * r.height > innerWidth * innerHeight * .5) continue;
     if (r.right > p.x - 2 && r.left < p.x + 46 && r.bottom > p.y - 2 && r.top < p.y + 46) { const cs = getComputedStyle(e); if (cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > .05) return e; } } return null; };
   // what an element actually draws: its box if it paints one (background, border, shadow, control, image), else only its text

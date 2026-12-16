@@ -120,17 +120,22 @@ async function until(fn) {
   assert.fail('server did not confirm requested state ' + JSON.stringify(received.slice(-8).map(m => ({ t: m.t, id: m.id, why: m.why, event: m.event, shield: m.shield, rounds: m.rounds }))));
 }
 try {
-  const pos = lane.player.x + ',' + lane.player.z + ',0';
-  await page.goto(origin + '/?' + new URLSearchParams({ mode: 'explore', pos, q: 'low', noguide: '1', citysrv: origin }), { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => Number.isInteger(window.__cityWanted?.layoutV), null, { timeout: 90000 });
-  const pageV = await page.evaluate(() => window.__cityWanted.layoutV);
+  let spawn = lane.player;
   let synced = null;
-  for (let i = 0; i < 8; i++) {
+  let pageV, roomV;
+  for (let i = 0; i < 3; i++) {
+    const pos = spawn.x + ',' + spawn.z + ',0';
+    await page.goto(origin + '/?' + new URLSearchParams({ mode: 'explore', pos, q: 'low', noguide: '1', citysrv: origin }), { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Number.isInteger(window.__cityWanted?.layoutV), null, { timeout: 90000 });
+    pageV = await page.evaluate(() => window.__cityWanted.layoutV);
     const live = await serverLayout();
-    if (live.v === pageV) { synced = live; break; }
-    await new Promise(r => setTimeout(r, 400));
+    roomV = live.v;
+    if (roomV === pageV) { synced = live; break; }
+    // The browser got an older welcome snapshot while discovery published a new map.
+    // Rejoin on the current layout instead of waiting on the old version.
+    spawn = pulseLane(live).player;
   }
-  assert.ok(synced, 'page layout ' + pageV + ' is not the layout the room is serving');
+  assert.ok(synced, 'page layout ' + pageV + ' is not the layout the room is serving (' + roomV + ')');
   const fresh = pulseLane(synced);
   lane.player = fresh.player;
   lane.rival = fresh.rival;

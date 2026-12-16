@@ -96,19 +96,30 @@ function wallLane(live) {
   }
   throw new Error('no far building lane');
 }
+const inside = (p, d) => Math.hypot(p.x - d.x, p.z - d.z) <= d.r;
+
 function crossLane(live) {
+  // Sample the facing arcs rather than 16 compass points: market-dependent district
+  // radii can leave a real, narrow crossing between samples on the committed map.
+  const edge = (d, bearing) => [0.95, 0.97, 0.99].flatMap(scale =>
+    Array.from({ length: 33 }, (_, i) => {
+      const angle = bearing + (i - 16) * Math.PI / 96;
+      return { x: round1(d.x + Math.cos(angle) * d.r * scale), y: 0,
+        z: round1(d.z + Math.sin(angle) * d.r * scale) };
+    }));
   for (const A of live.districts) for (const B of live.districts) {
-    if (A.id >= B.id || Math.hypot(A.x - B.x, A.z - B.z) > 90) continue;
+    if (A.id >= B.id || Math.hypot(A.x - B.x, A.z - B.z) > Math.min(90, A.r + B.r + 4.5)) continue;
     if (Math.hypot(A.x, A.z - 52) < 100) continue;
-    for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) {
-      const p = { x: round1(A.x + Math.cos(i / 16 * Math.PI * 2) * A.r * 0.95), y: 0, z: round1(A.z + Math.sin(i / 16 * Math.PI * 2) * A.r * 0.95) };
-      const q = { x: round1(B.x + Math.cos(j / 16 * Math.PI * 2) * B.r * 0.95), y: 0, z: round1(B.z + Math.sin(j / 16 * Math.PI * 2) * B.r * 0.95) };
+    const bearing = Math.atan2(B.z - A.z, B.x - A.x);
+    const a = edge(A, bearing), b = edge(B, bearing + Math.PI);
+    for (const p of a) for (const q of b) {
       const d = Math.hypot(p.x - q.x, p.z - q.z);
-      if (d > 4.5 || d < 1.2 || !mapped(p) || !mapped(q) || cityBlocked(p, q)) continue;
+      if (d > 4.5 || d < 1.2 || !inside(p, A) || inside(p, B) || !inside(q, B) || inside(q, A) ||
+          !isMapped(live, p) || !isMapped(live, q) || segmentBlocked(live.index, p, q)) continue;
       return { A: A.id, B: B.id, p, q };
     }
   }
-  throw new Error('no far cross-district lane');
+  throw new Error('no far cross-district lane for layout ' + live.v);
 }
 let wall = wallLane(view);
 let cross = crossLane(view);
@@ -173,7 +184,9 @@ function holdsWall(live, lane) {
 function holdsCross(live, pair) {
   const open = p => isMapped(live, p);
   const d = Math.hypot(pair.p.x - pair.q.x, pair.p.z - pair.q.z);
-  return d <= 4.5 && d >= 1.2 && open(pair.p) && open(pair.q) && !segmentBlocked(live.index, pair.p, pair.q);
+  const A = live.districts.find(d => d.id === pair.A), B = live.districts.find(d => d.id === pair.B);
+  return A && B && inside(pair.p, A) && !inside(pair.p, B) && inside(pair.q, B) && !inside(pair.q, A) &&
+    d <= 4.5 && d >= 1.2 && open(pair.p) && open(pair.q) && !segmentBlocked(live.index, pair.p, pair.q);
 }
 async function place(actor, x, z) {
   const q = new URLSearchParams({ citysrv: origin, x: String(x), z: String(z), tier: actor.mobile ? 'low' : 'high' });

@@ -91,9 +91,12 @@
     font:800 .8rem system-ui;
     touch-action:manipulation;pointer-events:auto;
   }
-  /* In the main city, keep navigation controls and give contextual USE priority. */
-  html:has(#tUse.hot) .bc-wanted-panel[data-roam="true"] .bc-wanted-strike{visibility:hidden}
-  html:has(.bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike:not([hidden])) #touch.on #tUse:not(.hot){visibility:hidden}
+  /* Roaming needs USE and combat at the same time. Give combat its own
+     thumb target above Run, regardless of which NPC or object is nearby. */
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    bottom:calc(env(safe-area-inset-bottom,0px) + 184px);
+    width:58px;height:58px;
+  }
   .bc-wanted-panel[data-active="true"] .bc-wanted-strike:disabled{opacity:.68;background:#211b1a;border-color:#927769}
   .bc-wanted-panel[data-active="true"] .bc-wanted-strike:active:not(:disabled){background:#ffb46d;color:#2b1407}
 }
@@ -112,6 +115,14 @@
     left:calc(var(--left,8px) + 104px + var(--bc-wanted-skate,0px));right:auto;
     top:calc(env(safe-area-inset-top,0px) + 58px);
     max-width:min(216px,calc(100vw - var(--left,8px) - 112px - env(safe-area-inset-right,0px) - var(--bc-wanted-skate,0px)));
+  }
+  /* The wallet chip occupies the upper-right slot in short landscape. */
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    bottom:calc(env(safe-area-inset-bottom,0px) + 104px);
+    right:calc(env(safe-area-inset-right,0px) + 104px);
+  }
+  html:has(#tSkate) .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    right:calc(env(safe-area-inset-right,0px) + 176px);
   }
   html.hz:has(#skGearBtn) .bc-wanted-panel{--bc-wanted-skate:52px}
 }

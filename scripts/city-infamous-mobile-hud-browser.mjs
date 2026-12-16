@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { CITY_CURB_FLEET } from '../client/js/city-curb-fleet.mjs';
 
 const base=process.argv[2]||process.env.CITY_URL||'http://127.0.0.1:8382';
 const shots=process.env.SHOTS||'';
@@ -35,9 +36,12 @@ async function measure(page){
       if(!visible(e)||getComputedStyle(e).pointerEvents==='none')continue;
       controls.push({name:name(e),box:box(e)});
     }
-    const hit=r=>{const inter=(a,b)=>a.x<b.x+b.w-0.5&&b.x<a.x+a.w-0.5&&a.y<b.y+b.h-0.5&&b.y<a.y+a.h-0.5;return inter;};
-    const overlaps=[]; const inter=hit();
+    const inter=(a,b)=>a.x<b.x+b.w-0.5&&b.x<a.x+a.w-0.5&&a.y<b.y+b.h-0.5&&b.y<a.y+a.h-0.5;
+    const overlaps=[];
     for(const p of parts) for(const c of controls) if(inter(p.box,c.box)) overlaps.push(p.name+' overlaps '+c.name+' '+JSON.stringify([p.box,c.box].map(b=>[b.x,b.y,b.w,b.h].map(Math.round))));
+    const actions=parts.filter(p=>p.button);
+    for(const [i,a] of actions.entries()) for(const b of actions.slice(i+1))
+      if(inter(a.box,b.box)) overlaps.push(a.name+' overlaps '+b.name);
     // Panel buttons must receive their own taps (not be covered by another control).
     const covered=[];
     for(const b of panelShown?panel.querySelectorAll('button'):[]){
@@ -60,7 +64,10 @@ async function measure(page){
       if(getComputedStyle(panel).pointerEvents!=='none') through.push('panel pointer-events is '+getComputedStyle(panel).pointerEvents);
     }
     const buttons=panelShown?[...panel.querySelectorAll('button')].filter(b=>!b.hidden&&visible(b)).map(b=>b.textContent.trim()):[];
-    return {panelShown,active:panel?.dataset.active,overlaps,covered,through,buttons,controls:controls.map(c=>c.name)};
+    const use=document.querySelector('#tUse');
+    const useBox=use?.getBoundingClientRect();
+    const useTarget=useBox&&document.elementFromPoint(useBox.x+useBox.width/2,useBox.y+useBox.height/2);
+    return {useHot:use?.classList.contains('hot'),useTappable:!!use&&visible(use)&&use.contains(useTarget),panelShown,active:panel?.dataset.active,overlaps,covered,through,buttons,controls:controls.map(c=>c.name)};
   });
 }
 
@@ -73,7 +80,9 @@ try{
     const page=await ctx.newPage();
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));
     try{
-      await page.goto(base+'/?'+new URLSearchParams({mode:'explore',pos:'-104,-5,0',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});
+      const bay=CITY_CURB_FLEET.find(b=>b.id==='curb-28');
+      const curbX=bay.x+Math.cos(bay.yaw)*2.15,curbZ=bay.z-Math.sin(bay.yaw)*2.15;
+      await page.goto(base+'/?'+new URLSearchParams({mode:'explore',pos:curbX+','+curbZ+',0',q:'low',noguide:'1',traffic:'1',citysrv:base}),{waitUntil:'domcontentloaded'});
       await page.waitForFunction(()=>window.__cityWanted?.citywide&&window.__city?.P?.onGround,null,{timeout:120000});
       const press=l=>l.tap();
       const settings=page.getByRole('button',{name:'Settings',exact:true});
@@ -83,7 +92,13 @@ try{
       await page.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
       await press(page.getByRole('button',{name:'Become INFAMOUS',exact:true}));
       await page.waitForFunction(()=>window.__cityWanted.active,null,{timeout:15000});
+      await press(page.getByRole('button',{name:'Gear',exact:true}));
+      await press(page.getByRole('button',{name:'Pulse sidearm',exact:true}));
+      await page.getByRole('button',{name:'Reload',exact:true}).waitFor();
       await page.waitForTimeout(3500);
+      // Spawn beside an actual curb interaction so USE is hot when Fire is shown.
+      await page.waitForFunction(id=>window.__traffic?.loaners?.cars.some(c=>c.publicId===id&&c.on),bay.id);
+      await page.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take ')&&document.getElementById('tUse').classList.contains('hot'));
       const states=[];
       states.push(['wanted',await measure(page)]);
       // Feedback line shown (patrol message) makes the panel taller for a moment.
@@ -94,10 +109,19 @@ try{
       await page.setViewportSize({width:rw,height:rh});
       await page.waitForTimeout(5000);
       states.push(['wanted after rotate',await measure(page)]);
+      await press(page.locator('#tUse'));
+      await page.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'));
+      await press(page.locator('#tUse'));
+      await page.waitForFunction(()=>window.__traffic?.loaners?.label?.startsWith('Exit '));
+      states.push(['driving',await measure(page)]);
+      await press(page.getByRole('button',{name:'Stand down',exact:true}));
+      await page.waitForFunction(()=>!window.__cityWanted.active&&!window.__traffic?.loaners?.active);
       const problems=[];
       for(const [state,m] of states){
         if(!m.panelShown||m.active!=='true') problems.push(state+': INFAMOUS panel not shown as wanted');
-        if(!m.buttons.includes('Stand down')||!m.buttons.some(b=>/Attack|Fire/.test(b))) problems.push(state+': fight buttons missing '+JSON.stringify(m.buttons));
+        if(!m.buttons.includes('Stand down')||!m.buttons.includes('Reload')||(state==='driving'?m.buttons.includes('Fire'):!m.buttons.includes('Fire'))) problems.push(state+': unexpected fight buttons '+JSON.stringify(m.buttons));
+        if(!m.useHot||!m.useTappable) problems.push(state+': contextual USE not tappable');
+        for(const id of ['#joy','#tJump','#tRun']) if(!m.controls.some(c=>c.startsWith('div'+id)||c.startsWith('button'+id))) problems.push(state+': missing '+id);
         for(const k of ['overlaps','covered','through']) for(const p of m[k]) problems.push(state+': '+p);
       }
       if(problems.length){failures++;console.log('FAIL '+label+'\n  '+problems.join('\n  '));}

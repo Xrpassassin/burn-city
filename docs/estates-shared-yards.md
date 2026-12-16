@@ -9,7 +9,7 @@ This first slice has no production wiring. It plans disjoint 1 m build cells
 for all 33 catalog lots and composes starter prop layouts and move/rotate
 overrides without changing a prop's ID. It does not modify the rendered island,
 purchase or ownership logic, prices, upgrades, or payouts. The current prop
-catalog is a footprint model, not a list of integrated Estate assets.
+catalog now maps to credited Kenney pieces; it is not wired into the island renderer.
 
 ## Before enabling saves
 

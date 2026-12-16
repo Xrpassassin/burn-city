@@ -1,20 +1,14 @@
 import {yardHasCell} from './estates-yard-grid.mjs';
+import {yardPieceFootprint} from './estates-yard-assets.mjs';
 
-// Footprints in grid cells. Asset selection is by kind; saved edits contain
-// no URLs, model data, or client-supplied dimensions.
-const PROPS=Object.freeze({
-  block:[1,1], planter:[1,1], bench:[2,1], fence:[2,1],
-  path:[1,1], 'garden-table':[2,2],
-});
-const QUARTER_TURNS=[0,90,180,270];
 export const YARD_PROP_LIMIT=128;
 
 function propCells(prop,yard,level) {
   if(!prop||typeof prop.id!=='string'||!/^[a-z0-9-]{1,48}$/.test(prop.id)||
-     !Object.hasOwn(PROPS,prop.kind)||!QUARTER_TURNS.includes(prop.rotation)||
      !yardHasCell(yard,prop.x,prop.z,level)) return null;
-  const [w,d]=PROPS[prop.kind];
-  const [width,depth]=prop.rotation%180===0?[w,d]:[d,w];
+  const footprint=yardPieceFootprint(prop.kind,prop.rotation);
+  if(!footprint)return null;
+  const [width,depth]=footprint;
   const cells=[];
   for(let dx=0;dx<width;dx++) for(let dz=0;dz<depth;dz++) {
     const x=prop.x+dx,z=prop.z+dz;

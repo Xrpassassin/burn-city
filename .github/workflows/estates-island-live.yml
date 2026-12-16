@@ -33,6 +33,7 @@ jobs:
           node client/js/lake-casting-geometry.test.mjs
           node client/js/estates-island-scene.test.mjs
           node --test client/js/estates-yard-grid.test.mjs
+          node --test client/js/estates-yard-assets.test.mjs
           node client/js/estates-island-renderer.test.mjs
           node client/js/estates-house-design.test.mjs
           node --test client/js/estates-lot-dressing.test.mjs

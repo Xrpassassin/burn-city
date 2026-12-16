@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSpaceGof } from './space-gof.mjs';
-import { CAP, newBattle } from '../client/space/capital-core.mjs';
+import { CAP, capitalPose, newBattle } from '../client/space/capital-core.mjs';
 import { CINDER_BEATS, CINDER_CYCLE, CINDER_PREVIEW_RATE, cinderLanes, cinderSample, cinderScene } from '../client/js/cinder-batteries-core.mjs';
 
 test('a shared arcade outcome follows the token burn rate, with no changes to battle state', () => {
@@ -86,6 +86,69 @@ test('pilots and street guests get the same small cue; closed and expired never 
     assert.equal((await read('GET','street42')).payload.scene, null);
     g.flush();
     assert.equal(readFileSync(file,'utf8'),raw);
+  } finally {
+    for (const [k,v] of Object.entries(prev)) if (v===undefined) delete process.env[k]; else process.env[k]=v;
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test('active Iron Drift pilots share one safe debris result with both views and late arrivals', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cinder-shared-')), file = join(dir, 'space-gof.json');
+  const at = Date.UTC(2026, 11, 11, 21);
+  let t = at;
+  writeFileSync(file, JSON.stringify({ players: {}, cap: { b: { 'burn-drift': newBattle('burn-drift', 'league', at) } } }));
+  const burn = {
+    issuer:'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd',currency:'4255524E00000000000000000000000000000000',issuer_keys_disabled:true,
+    supply_reconciliation:{token_key:'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd-4255524E00000000000000000000000000000000',
+      status:'verified',method:'fixed_issuance_supply_v1',issued:'1000000000000000',t_ms:at,ledger_index:108923136,ledger_hash:'A'.repeat(64),
+      evidence:{issuer_verified:true,launch_supply_verified:true,escrow_reconciled:true,no_excluded_wallets:true},burned_pct:96.6364},
+  };
+  const env = ['SPACE_GOF','SPACE_WAR','SPACE_CAPSHIPS','SPACE_CINDER_SHOW','SPACE_CINDER_SHARED_ASSIST'];
+  const prev = Object.fromEntries(env.map(k => [k, process.env[k]]));
+  try {
+    for (const k of env) process.env[k]='1';
+    const g = createSpaceGof({file, now:() => t, cinderSupply:() => ({BURN:burn})});
+    const call = async (guest, payload) => {
+      const res={};
+      await g.handle({method:payload?'POST':'GET',headers:{'x-bc-guest':guest}}, res,
+        new URL('http://local/api/space/gof'+(payload?'':'/cinder')), {
+          json:(r,code,data)=>Object.assign(r,{code,...data}), body:async()=>payload, who:()=>null, ip:'local-test',
+        });
+      return res;
+    };
+    const sync = {op:'war-cap',sector:'burn-drift',...capitalPose('burn-drift')};
+    const pilot='active-pilot', wing='wing-pilot', guest='watch-guest';
+    assert.equal((await call(pilot,sync)).ok,true);
+    assert.equal((await call(wing,sync)).ok,true);
+    const before=g.tagOf({guest:pilot});
+    const start=(await call(guest)).scene;
+    const assist={op:'cinder-assist',id:start.id,round:start.assistRound};
+    assert.equal((await call(guest,assist)).reason,'join_battle');
+    assert.equal((await call(pilot,{...assist,round:1})).reason,'wave_unavailable');
+    process.env.SPACE_CINDER_SHARED_ASSIST='0';
+    assert.equal((await call(pilot,assist)).reason,'wave_unavailable');
+    process.env.SPACE_CINDER_SHARED_ASSIST='1';
+    const results=await Promise.all([call(pilot,assist),call(wing,assist)]);
+    assert.equal(results.filter(r=>r.ok).length,1);
+    assert.equal(results.find(r=>!r.ok).reason,'already_queued');
+    const queued=results.find(r=>r.ok).scene;
+    assert.equal(queued.assistBeat,2,'skip barrage and leave time for the warning');
+    t=at+CINDER_BEATS[2]+500;
+    const street=(await call(guest)).scene, orbit=(await call(pilot)).scene, late=(await call('late-guest')).scene;
+    assert.deepEqual(street,orbit); assert.deepEqual(orbit,late);
+    assert.equal(cinderSample(street,t).guided,true);
+    assert.equal(cinderSample(street,at+CINDER_BEATS[1]+500).guided,undefined,'barrage untouched');
+    assert.equal(cinderSample(street,t).cleared,cinderSample(start,t).cleared,'baseline verified odds remain unchanged');
+    assert.equal(g.tagOf({guest:pilot}),before);
+    t=at+CINDER_CYCLE+1;
+    assert.equal((await call(guest)).scene.assistBeat,null);
+    assert.equal((await call(pilot,{...assist,round:1})).reason,'join_battle','stale participant cannot vote');
+    await call(pilot,sync);
+    t+=6800;
+    assert.equal((await call(pilot,{...sync,x:1e8})).reason,'too_far');
+    assert.equal((await call(pilot,{...assist,round:1})).reason,'join_battle','rejected sync never refreshes eligibility');
+    g.flush();
+    assert.ok(!readFileSync(file,'utf8').includes('assistBeat'),'no new persistent state');
   } finally {
     for (const [k,v] of Object.entries(prev)) if (v===undefined) delete process.env[k]; else process.env[k]=v;
     rmSync(dir,{recursive:true,force:true});

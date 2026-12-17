@@ -31,12 +31,16 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
   if(!ground) throw new TypeError('Island ground descriptor is required');
   const rx=ground.dimensions.width/2-radius-0.5;
   const rz=ground.dimensions.depth/2-radius-0.5;
-  const buildings=manifest.lots.filter(l=>l.buildingFootprint).map(l=>({
+  const allLotsById=new Map(manifest.lots.filter(l=>l.propertyId).map(l=>[l.propertyId,l]));
+  const baseLots=manifest.lots.filter(l=>!l.blockId);
+  const makeBuilding=l=>({
     id:l.id, propertyId:l.propertyId, address:l.address, tier:l.tier,
     x:l.position.x,z:l.position.z,
     halfW:l.buildingFootprint.width/2+radius,
     halfD:l.buildingFootprint.depth/2+radius
-  }));
+  });
+  const buildings=baseLots.filter(l=>l.buildingFootprint).map(makeBuilding);
+  const buildingCount=manifest.lots.filter(l=>l.buildingFootprint).length;
   const trees=manifest.vegetation.map(t=>({
     id:t.id,x:t.position.x,z:t.position.z,
     r:Math.max(t.dimensions.width,t.dimensions.depth)*0.28+radius
@@ -73,11 +77,19 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
     const service=Math.abs(x+91)<=3.9 && z>=91 && z<=135;
     // Public cross-city bridge joins the island's north approach to the city-side gate.
     const cityBridge=x>=-220 && x<=0 && z>=183 && z<=193;
-    return primary || service || cityBridge;
+    // Water is still blocked. The explicit north causeway and released blocks
+    // are walkable only if the caller mounted an approved expansion layout.
+    return primary || service || cityBridge ||
+      (manifest.expansion?.isWalkable(x,z,radius)??false) ||
+      (!!manifest.expansion&&Math.abs(x)<=5.2&&z>=-145&&z<=-138);
   }
   function collides(x,z) {
     for (const b of buildings) {
       if (Math.abs(x-b.x)<b.halfW && Math.abs(z-b.z)<b.halfD) return true;
+    }
+    for(const b of manifest.expansion?.collisionLots(x,z,Math.max(10,radius+8))??[]){
+      const f=b.buildingFootprint;
+      if(f&&Math.abs(x-b.position.x)<f.width/2+radius&&Math.abs(z-b.position.z)<f.depth/2+radius)return true;
     }
     for (const blocker of landmarkBlockers) {
       if(circleRectOverlap(x,z,radius,blocker)) return true;
@@ -127,7 +139,7 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
   function propertyApproach(propertyId, clearance=3) {
     if(typeof propertyId!=='string'||!propertyId) throw new TypeError('invalid property id');
     if(!finite(clearance)||clearance<=0) throw new TypeError('invalid clearance');
-    const lot=manifest.lots.find(l=>l.propertyId===propertyId);
+    const lot=allLotsById.get(propertyId);
     if(!lot) return null;
     const footprint=lot.buildingFootprint;
     if(!footprint) return accessibleApproach(lot.position,clearance);
@@ -149,7 +161,8 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
     validPoint(position);
     if(!finite(interactionRadius)||interactionRadius<=0) throw new TypeError('interactionRadius must be positive');
     let best=null,bestD=interactionRadius;
-    for(const lot of manifest.lots) {
+    const near=manifest.expansion?.collisionLots(position.x,position.z,interactionRadius+12)??[];
+    for(const lot of near.length?[...baseLots,...near]:baseLots) {
       // Interact from the accessible edge of the building, not its blocked centre.
       // Large mansions must be inspectable without walking through their colliders.
       const footprint=lot.buildingFootprint;
@@ -173,8 +186,8 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
 
   return Object.freeze({
     move, nearbyProperty, isWalkable, accessibleApproach, propertyApproach,
-    get collisionCount(){return buildings.length+trees.length+landmarkBlockers.length+streetBlockers.length;},
-    get buildingColliderCount(){return buildings.length;},
+    get collisionCount(){return buildingCount+trees.length+landmarkBlockers.length+streetBlockers.length;},
+    get buildingColliderCount(){return buildingCount;},
     get treeColliderCount(){return trees.length;},
     get landmarkColliderCount(){return landmarkBlockers.length;}
   });

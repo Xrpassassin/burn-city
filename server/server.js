@@ -46,6 +46,9 @@ const estatePrestige = require('./estate-prestige-runtime').createEstatePrestige
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
 const estateTycoon = createEstateTycoonRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 const EstateAccess = require('./estate-access');
+const estateYard = process.env.ESTATES_SHARED_YARDS_ENABLED==='1'
+  ? require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level})
+  : null;
 const estateHome = require('./estate-home-interior').createEstateHomeInteriorStore({db:Pay.sdb,accessFor:EstateAccess.accessFor,tycoonStore:estateTycoon.store});
 const estateFreeStyles = require('./estate-free-style').createEstateFreeStyleStore({db:Pay.sdb});
 const estateHangar = require('./estate-hangar-logbook').createEstateHangarLogbook({db:Pay.sdb,tycoonStore:estateTycoon.store,accessFor:EstateAccess.accessFor});
@@ -416,6 +419,10 @@ const server = http.createServer(async (req, res) => {
       if (gate('estates-appearance-ip:' + ip, 60, 60e3)) return json(res, 429, {error:'slow_down'});
       return json(res, 200, estatePrestige.publicState());
     }
+    if (url.pathname === '/api/estates/yards' && req.method === 'GET') {
+      if(gate('estate-yards-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
+      return json(res,200,estateYard?.world()??{enabled:false});
+    }
     if (url.pathname === '/api/estates/free-styles' && req.method === 'GET') {
       if(gate('estates-free-styles-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,estateFreeStyles.publicState());
@@ -437,6 +444,18 @@ const server = http.createServer(async (req, res) => {
         ...Estates.getState(u.acct),...estateSales.status(),...estateSales.capitalState(u.acct),...estateHourly.status(u.acct),
         polluxRewards:estateMonthly.polluxRewards(u.acct),monthlyPlan:estateMonthly.status(),
         portfolio:readEstatePortfolio({db:Pay.sdb,owner:u.acct}),tycoon:estateTycoon.portfolio(u.acct)});
+      if (url.pathname === '/api/estates/yard') {
+        if(!estateYard)return json(res,404,{ok:false,error:'yard_unavailable'});
+        const reading=req.method==='GET';
+        if(!reading&&req.method!=='POST')return json(res,405,{ok:false,error:'method_not_allowed'});
+        if(!reading&&gate('estate-yard-edit:'+u.acct,18,60000))return json(res,429,{ok:false,error:'slow_down'});
+        const input=reading?null:await body();
+        const result=reading?estateYard.state(url.searchParams.get('propertyId'),u.acct):
+          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props});
+        const code=result.ok?200:result.error==='unknown_property'?404:result.error==='property_owner_required'?403:
+          ['yard_revision_conflict','yard_grid_changed'].includes(result.error)?409:400;
+        return json(res,code,result);
+      }
       if (url.pathname === '/api/estates/free-style' && req.method === 'GET') {
         const result=estateFreeStyles.state({propertyId:String(url.searchParams.get('propertyId')||''),acct:u.acct});
         return json(res,result.ok?200:result.error==='unknown_property'?404:403,result);

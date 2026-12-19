@@ -10,6 +10,10 @@ on:
       - 'client/js/app.js'
       - 'scripts/estates-gameplay-browser-preview.mjs'
       - 'scripts/estates-curb-browser.mjs'
+      - 'scripts/estates-shared-yard-browser.mjs'
+      - 'client/js/estates-yard-*.mjs'
+      - 'client/data/estates-yard-zones-v1.json'
+      - 'server/estate-shared-yard*.js'
       - 'client/js/estates-lot-dressing.mjs'
       - '.github/workflows/estates-gameplay-browser-preview.yml'
   workflow_dispatch:
@@ -51,6 +55,9 @@ jobs:
         run: node scripts/estates-curb-browser.mjs
         env:
           ESTATES_CURB_ARTIFACTS: estates-gameplay-preview-output/curb
+      - name: Save on a phone and view as a signed-out Estates visitor
+        if: matrix.browser == 'chromium'
+        run: node scripts/estates-shared-yard-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

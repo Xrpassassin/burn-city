@@ -34,16 +34,18 @@ const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,
 const timeout=60000;
 async function open(context,acct=null){
   if(acct)await context.addInitScript(({token,acct})=>{localStorage.setItem('bcToken',token);localStorage.setItem('bcAcct',acct);},{token:sign(acct),acct});
-  const page=await context.newPage();page.on('pageerror',e=>console.log('browser error:',e.message));
+  const page=await context.newPage();
+  page.on('response', r=>{if(r.url().includes('/api/estates/')&&r.status()>=400)console.log('Estates response',r.status(),r.url());});
+  page.on('pageerror',e=>console.log('browser error:',e.message));
   const yardRead=page.waitForResponse(r=>r.url().endsWith('/api/estates/yards')&&r.ok(),{timeout});
   yardRead.catch(()=>{});
   await page.goto(url,{waitUntil:'domcontentloaded',timeout});
   console.log("Loaded Estates page",page.url());
   await page.waitForFunction(()=>window.__estatesIslandLive?.manifest,null,{timeout});
   console.log("Estates controller is available");
-  await yardRead;
-  console.log('Yard feature loaded');
   await page.waitForFunction(()=>window.__estatesIslandLive?.active,null,{timeout});
+  await yardRead;
+  console.log('Yard feature loaded',acct?'owner':'visitor');
   return page;
 }
 async function tapCell(page,cell){
@@ -54,7 +56,6 @@ async function tapCell(page,cell){
 }
 const touch=(width,height)=>browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
 async function editor(page){
-  page.on('response',async r=>{if(r.url().includes('/api/estates/yard'))console.log('Yard result',r.status(),r.url(),(await r.text().catch(()=>'' )).slice(0,250));});
   const propEdit=page.getByRole('button',{name:'Edit',exact:true});
   await propEdit.click({timeout,force:true});
   await page.getByRole('button',{name:'Edit yard',exact:true}).click({timeout});

@@ -259,6 +259,7 @@ export async function installEstatesIslandLive({
     const row = document.createElement('div'); row.className='actions';
     for (const action of actions) {
       const b=document.createElement('button'); b.textContent=action.label;
+      if(action.yard){b.dataset.estateYard='';b.hidden=!yardWorld.enabled;}
       if(action.primary)b.className='primary';
       b.addEventListener('click',action.run); row.appendChild(b);
     }
@@ -363,7 +364,7 @@ export async function installEstatesIslandLive({
       [{label:'Navigate to property',primary:true,run:()=>{const lot=manifest.lots.find(l=>l.id===property.lotId);if(lot){targetLot=lot;if(selectedLotBeacon){selectedLotBeacon.group.position.set(lot.position.x,.4,lot.position.z);selectedLotBeacon.group.visible=active;}if(guidanceHud)guidanceHud.style.display='block';hidePanel();}}},
        showHomeAllowed(property.propertyId)?{label:'Tour this show home',primary:true,run:()=>void enterSecretRoom(property.propertyId,'home',{tour:true})}:
         {label:'Enter home · owner or invited guest',primary:true,run:()=>void enterSecretRoom(property.propertyId,'home')},
-       ...(catalogued&&yardWorld.enabled?[{label:'Edit yard',run:()=>void openYard(property)}]:[]),
+       ...(catalogued?[{label:'Edit yard',yard:true,run:()=>void openYard(property)}]:[]),
        {label:'Explore other private rooms',run:()=>void openSecretRoomMenu(property.propertyId)},
        {label:'Board estate helicopter',run:()=>void boardEstateHelicopter(property.propertyId)},
        {label:'Hangar logbook & customization',run:()=>showEstateHangar(property.propertyId)},
@@ -491,7 +492,11 @@ export async function installEstatesIslandLive({
         if(!zones.ok)return;
         yardWorld.setZones(await zones.json());yardZones=true;
       }
-      if(active&&!disposed&&generation===yardGeneration)yardWorld.setWorld(world);
+      if(active&&!disposed&&generation===yardGeneration){
+        yardWorld.setWorld(world);
+        const yardButton=panel.querySelector('[data-estate-yard]');
+        if(yardButton)yardButton.hidden=!yardWorld.enabled;
+      }
     }catch{}finally{yardFetching=false;}
   }
   async function yardRequest(propertyId,token,payload){
@@ -1198,6 +1203,7 @@ export async function installEstatesIslandLive({
     returnPosition = {x:player.pos.x,y:player.pos.y,z:player.pos.z};
     returnCamera = {position:camera.position.clone(),quaternion:camera.quaternion.clone()};
     active=true; root.visible=true; islandControls(true); nearCityGate=false; hidePanel(); directoryButton.style.display='block';
+    yardRefreshAt=0;void refreshYards();
     if(root.userData.propertyDeepLinkHint)root.userData.propertyDeepLinkHint.style.display='none';
     exitButton.style.display='block';
     hideCityScene();

@@ -13,6 +13,12 @@ Object.assign(process.env,{DATA_DIR:dir,PORT:'0',DRY_RUN:'true',BURN_JOB_IN_SERV
   ESTATES_SHARED_YARDS_ENABLED:'1',XRPL_NETWORK:'testnet',XRPL_WSS:'ws://127.0.0.1:1'});
 const Pay=require('../server/payments');
 const {server}=require('../server/server');
+const requestCounts=new Map();
+server.prependListener('request',req=>{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  const kind=pathname.split('/').slice(0,3).join('/');
+  requestCounts.set(kind,(requestCounts.get(kind)||0)+1);
+});
 const propertyId='trailer-01',owner='rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV';
 const guest='rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb';
 const sign=acct=>{
@@ -33,8 +39,17 @@ const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,
   ...(engine==='chromium'?{args,executablePath:process.env.CHROMIUM_PATH}:{} )});
 const timeout=60000;
 async function open(context,acct=null){
+  // The preview exercises the real Estates API, auth, assets and browser
+  // controls; unrelated city feeds must not exhaust the local API limit.
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if((url.pathname.startsWith('/assets/')&&!url.pathname.startsWith('/assets/estates-kit/'))||
+      ['image','media','font'].includes(route.request().resourceType())&&!url.pathname.startsWith('/assets/estates-kit/'))return route.abort();
+    if(url.origin!==base||url.pathname.startsWith('/api/')&&!/^\/api\/(estates(?:\/|$)|sessions(?:\/|$))/.test(url.pathname))return route.abort();
+    return route.continue();
+  });
   if(acct)await context.addInitScript(({token,acct})=>{localStorage.setItem('bcToken',token);localStorage.setItem('bcAcct',acct);},{token:sign(acct),acct});
-  const page=await context.newPage();
+  const page=await context.newPage();page.setDefaultTimeout(25000);
   page.on('response', r=>{if(r.url().includes('/api/estates/')&&r.status()>=400)console.log('Estates response',r.status(),r.url());});
   page.on('pageerror',e=>console.log('browser error:',e.message));
   const yardRead=page.waitForResponse(r=>r.url().endsWith('/api/estates/yards')&&r.ok(),{timeout});
@@ -56,8 +71,8 @@ async function tapCell(page,cell){
 }
 const touch=(width,height)=>browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:true,isMobile:true,serviceWorkers:'block'});
 async function editor(page){
-  const propEdit=page.getByRole('button',{name:'Edit',exact:true});
-  await propEdit.click({timeout,force:true});
+  const propEdit=page.locator('#bcEstatesWorldPrompt').getByRole('button',{name:'Edit',exact:true});
+  await propEdit.tap({timeout});
   await page.getByRole('button',{name:'Edit yard',exact:true}).click({timeout});
   const dlg=page.getByRole('dialog',{name:'Edit yard'});
   try{await dlg.waitFor({timeout:8000});}catch(e){
@@ -105,6 +120,6 @@ try{
   assert.match(await landscapeDlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
   await ownAgain.close();
   console.log('Shared yard: phone place/move/rotate/save, anonymous visitor, owner reload and permissions passed');
-}catch(e){console.error(e);code=1;}
+}catch(e){console.error(e);console.log('Local requests by route',Object.fromEntries(requestCounts));code=1;}
 finally{await browser.close();server.close();rmSync(dir,{recursive:true,force:true});}
 process.exit(code);

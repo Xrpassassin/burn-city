@@ -487,6 +487,7 @@ export async function installEstatesIslandLive({
       const res=await fetch(apiBase+'/api/estates/yards',{cache:'no-store',signal:AbortSignal.timeout(8000)});
       if(!res.ok)return;
       const world=await res.json();
+      if(world.enabled===false)yardRefreshAt=Infinity;
       if(world.enabled&&!yardZones){
         const zones=await fetch(new URL('../data/estates-yard-zones-v1.json',import.meta.url),{signal:AbortSignal.timeout(8000)});
         if(!zones.ok)return;
@@ -534,7 +535,7 @@ export async function installEstatesIslandLive({
           yardGeneration++;yardRefreshAt=0;void refreshYards();
           return updated;
         },
-        onClose:()=>{yardTray=null;yardWorld.setPreview();yardRefreshAt=0;void refreshYards();}
+        onClose:()=>{yardTray=null;yardWorld.setPreview();}
       });
     }catch(e){if(active&&!disposed&&generation===yardGeneration)showPanel('EDIT YARD',e.message,[{label:'Back',run:()=>showLotInspection(property)}]);}
     finally{yardOpening=false;}

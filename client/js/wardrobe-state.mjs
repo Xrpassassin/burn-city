@@ -1,6 +1,8 @@
-import { BASIC_MODEL, OWNER_LOOK, selectableLook } from './wardrobe-catalog.mjs';
+import { BASIC_MODEL, OWNER_LOOK, freeHumanLook, selectableLook } from './wardrobe-catalog.mjs';
 
 const KEY = 'bc-equipped-character';
+const GUEST_KEY = 'bc-guest-human-look';
+let guestLook = BASIC_MODEL;
 let revision = 0;
 export const login = storage => {
   try { storage ??= globalThis.localStorage; return { token: storage?.getItem('bcToken') || '', account: storage?.getItem('bcAcct') || '' }; }
@@ -17,7 +19,22 @@ function savedModel(storage) {
   return null;
 }
 export function getWardrobeModel(_search, storage) {
-  return savedModel(storage) || BASIC_MODEL;
+  const { token, account } = login(storage);
+  if (token && account) return savedModel(storage) || BASIC_MODEL;
+  try {
+    const saved = (storage ?? globalThis.localStorage)?.getItem(GUEST_KEY);
+    if (freeHumanLook(saved)) return saved;
+  } catch {}
+  return storage == null ? guestLook : BASIC_MODEL;
+}
+export function equipGuestHuman(model) {
+  const { token, account } = login();
+  if ((token && account) || !freeHumanLook(model)) return false;
+  const before = getWardrobeModel();
+  guestLook = model;
+  try { localStorage.setItem(GUEST_KEY, model); } catch {}
+  if (before !== model) dispatchEvent(new Event('bc-player-model'));
+  return true;
 }
 export async function hydrateWardrobe() {
   if (login().token && !savedModel()) await refreshWardrobe().catch(() => {});

@@ -1,5 +1,5 @@
 'use strict';
-const { BASIC_MODEL, OWNER_LOOK, WARDROBE, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
+const { BASIC_MODEL, OWNER_LOOK, WARDROBE, freeHumanLook, wardrobeModel, wardrobeWire, wardrobeItem } = require('../client/js/wardrobe-catalog.mjs');
 const { MOONWALK } = require('../client/js/emote-core.mjs');
 const Jetpack = require('./jetpack');
 const Pay = require('./payments');
@@ -7,7 +7,7 @@ const Pay = require('./payments');
 const read = Pay.sdb.prepare('SELECT model FROM equipped_character WHERE acct=?');
 const save = Pay.sdb.prepare('INSERT INTO equipped_character VALUES(?,?) ON CONFLICT(acct) DO UPDATE SET model=excluded.model');
 const grant = Pay.sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)');
-const premium = WARDROBE.filter(look => look.id !== BASIC_MODEL);
+const premium = WARDROBE.filter(look => !freeHumanLook(look.id));
 
 // Match the City free jetpack rule, including the deployment's OWNER_ACCT override.
 // Paid jetpack grants are deliberately outside this exemption.
@@ -22,7 +22,7 @@ function unlockExempt(acct) {
 }
 function canEquip(acct, model) {
   if (model === OWNER_LOOK.id) return acct === (process.env.OWNER_ACCT || Jetpack.DEFAULT_OWNER);
-  return model === BASIC_MODEL || Boolean(acct && wardrobeModel(model) &&
+  return Boolean(freeHumanLook(model)) || Boolean(acct && wardrobeModel(model) &&
     (freeWardrobe(acct) || Pay.hasItem(acct, wardrobeItem(model))));
 }
 function equipped(acct) {

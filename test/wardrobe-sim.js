@@ -13,7 +13,7 @@ process.env.JETPACK_FREE_CITY = configured;
 const Pay = require('../server/payments');
 const Wardrobe = require('../server/avatar-wardrobe');
 const Looks = require('../server/player-look');
-const { WARDROBE, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
+const { WARDROBE, FREE_HUMAN_LOOKS, wardrobeItem, SKIN_PRICE_DROPS } = require('../client/js/wardrobe-catalog.mjs');
 
 async function main() {
   const owner = 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA';
@@ -38,7 +38,16 @@ async function main() {
   Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(other, 'city', 'paid', null, Date.now());
   assert(Jetpack.ownsCity(other));
   assert.equal(Wardrobe.state(other).exempt, false);
-  assert.deepEqual(Wardrobe.state(regular).owned, ['human']);
+  assert.deepEqual(Wardrobe.state(regular).owned, FREE_HUMAN_LOOKS.map(({ id }) => id));
+  assert.equal(FREE_HUMAN_LOOKS.length, 6);
+  for (const { id, wire } of FREE_HUMAN_LOOKS) {
+    assert(Wardrobe.canEquip(null, id));
+    assert(Wardrobe.equip(regular, id));
+    assert.equal(Wardrobe.state(regular).selected, id);
+    assert.equal(Looks.authorizedPm(wire, null), wire);
+    assert.equal(Pay.newPurchase(regular, wardrobeItem(id)), null, 'free looks are not purchasable');
+  }
+  assert(Wardrobe.equip(regular, 'human'));
   assert.equal(Wardrobe.equip(regular, 'ashenborn'), false);
   assert.equal(Looks.authorizedPm('ash', regular), 'h');
   assert.equal(Looks.authorizedPm('ash', configured), 'ash');

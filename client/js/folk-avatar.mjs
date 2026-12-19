@@ -1,14 +1,15 @@
 import { createFolkMotion, folkClip } from './folk-motion.mjs';
-import { BASIC_MODEL } from './wardrobe-catalog.mjs';
+import { BASIC_MODEL, freeHumanLook } from './wardrobe-catalog.mjs';
 
 // The same skinned rig and clips as Vael Ithren. Host experiences retain their own physics and input.
 export function mountFolkAvatar(root, { model = BASIC_MODEL, height = 2, yaw = 0, offset = [0, 0, 0], seated = false, fallback } = {}) {
+  const { race = model, sex = 'm', skin = 0 } = freeHumanLook(model) ?? {};
   let hero, motion, disposed = false, visible = true;
   fallback?.(false, 'loading');
   import('../undercroft/hero.js').then(async ({ Hero, loadFolk }) => {
-    const assets = await loadFolk(['m']);
+    const assets = await loadFolk([sex]);
     if (disposed) return;
-    hero = new Hero(assets, { race: model, sex: 'm', armor: 'leather_cuirass' });
+    hero = new Hero(assets, { race, sex, skin, armor: 'leather_cuirass' });
     motion = createFolkMotion(hero);
     hero.root.name = 'folk-avatar';
     hero.root.position.fromArray(offset);

@@ -31,6 +31,10 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   conns[0].msgs.length = 0; sendP(conns[0], 'm');
   snap = await until(() => { const s = snapOf(conns[0]); return s && pm(s, ids[0]) === 'h' ? s : null; });
   ok(!!snap, 'A cannot switch to Hover Mage mid-session');
+  sendP(conns[0], 'hf2');
+  ok(!!await until(() => pm(snapOf(conns[3]), ids[0]) === 'hf2'), 'guest free look reaches another City player');
+  sendP(conns[0], 'ash');
+  ok(!!await until(() => pm(snapOf(conns[3]), ids[0]) === 'h'), 'guest cannot equip a premium look');
   const owner = process.env.OWNER_ACCT || Jetpack.DEFAULT_OWNER;
   const token = Pay.sign({ acct: owner, exp: Date.now() + 60e3 });
   ok(Wardrobe.equip(owner, 'hover-mage'), 'owner can equip Hover Mage');

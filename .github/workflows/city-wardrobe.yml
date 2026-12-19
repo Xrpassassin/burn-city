@@ -1,0 +1,29 @@
+name: City wardrobe checks
+on:
+  pull_request:
+    paths:
+      - 'client/js/wardrobe-*.mjs'
+      - 'client/js/folk-avatar.mjs'
+      - 'client/js/player-look*'
+      - 'client/wardrobe.css'
+      - 'server/avatar-wardrobe.js'
+      - 'server/player-look.js'
+      - 'server/shop.js'
+      - 'test/wardrobe-sim.js'
+      - 'test/player-model-presence-sim.js'
+      - '.github/workflows/city-wardrobe.yml'
+permissions:
+  contents: read
+jobs:
+  wardrobe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:shared-avatar
+      - run: node test/wardrobe-sim.js
+      - run: node test/player-model-presence-sim.js

@@ -72,12 +72,12 @@ async function open(context,acct=null){
   const page=await context.newPage();page.setDefaultTimeout(25000);
   page.on('response', r=>{if(r.url().includes('/api/estates/')&&r.status()>=400)console.log('Estates response',r.status(),r.url());});
   page.on('pageerror',e=>console.log('browser error:',e.message));
-  const url=base+'/?noguide=1&trustask=0&live=0&q=low&view=street&estateProperty='+propertyId;
+  const url=base+'/?noguide=1&synccompile=1&trustask=0&live=0&q=low&view=street&estateProperty='+propertyId;
   const yardRead=page.waitForResponse(r=>r.url().endsWith('/api/estates/yards')&&r.ok(),{timeout});
   yardRead.catch(()=>{});
   await page.goto(url,{waitUntil:'domcontentloaded',timeout});
   console.log("Loaded Estates page",page.url());
-  await page.waitForFunction(()=>window.__estatesIslandLive?.manifest,null,{timeout});
+  await page.waitForFunction(()=>window.__ready&&window.__estatesIslandLive?.manifest,null,{timeout});
   console.log("Estates controller is available");
   await page.waitForFunction(()=>window.__estatesIslandLive?.active,null,{timeout});
   await yardRead;

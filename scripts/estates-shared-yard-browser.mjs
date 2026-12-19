@@ -4,36 +4,56 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
-const require=createRequire(import.meta.url);
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 const browserRequire=createRequire(join(process.env.PLAYWRIGHT_DIR||process.cwd(),'package.json'));
 const {chromium,webkit}=browserRequire('playwright');
 const engine=process.env.ESTATES_BROWSER==='webkit'?'webkit':'chromium';
 const dir=mkdtempSync(join(tmpdir(),'estate-yard-browser-'));
 Object.assign(process.env,{DATA_DIR:dir,PORT:'0',DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',
   ESTATES_SHARED_YARDS_ENABLED:'1',XRPL_NETWORK:'testnet',XRPL_WSS:'ws://127.0.0.1:1'});
-const Pay=require('../server/payments');
-const {server}=require('../server/server');
-const requestCounts=new Map();
-server.prependListener('request',req=>{
-  const pathname=new URL(req.url,'http://localhost').pathname;
-  const kind=pathname.split('/').slice(0,3).join('/');
-  requestCounts.set(kind,(requestCounts.get(kind)||0)+1);
-});
 const propertyId='trailer-01',owner='rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV';
 const guest='rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb';
-const sign=acct=>{
-  const {sid,exp}=require('../server/auth-sessions').create(acct,{trusted:true});
-  return Pay.sign({acct,sid,exp,tr:1});
-};
-Pay.sdb.prepare('INSERT INTO estate_property_ownership VALUES(?,?,?,?,?,?)').run(propertyId,owner,'B'.repeat(64),3000000,1,Date.now());
+let worker=null,base='',tokens={};
+async function stopServer(){
+  if(!worker)return;
+  const child=worker;worker=null;
+  if(child.exitCode!==null||child.signalCode!==null)return;
+  const stopped=once(child,'exit');
+  child.kill();await stopped;
+}
+async function startServer(){
+  // Start a normal isolated HTTP process for each fresh browser. The SQLite
+  // directory is retained so this also proves the save survives a restart.
+  // No test rate-limit overrides, mocked Estates routes, or synthetic IPs.
+  await stopServer();
+  worker=spawn(process.execPath,['-e',`
+    const Pay=require('./server/payments'),{server}=require('./server/server');
+    const auth=require('./server/auth-sessions'), [propertyId,owner,guest]=process.argv.slice(1);
+    Pay.sdb.prepare('INSERT OR IGNORE INTO estate_property_ownership VALUES(?,?,?,?,?,?)')
+      .run(propertyId,owner,'B'.repeat(64),3000000,1,Date.now());
+    const sign=acct=>{
+      const {sid,exp}=auth.create(acct,{trusted:true});
+      return Pay.sign({acct,sid,exp,tr:1});
+    };
+    const ready=()=>process.send({port:server.address().port,tokens:{[owner]:sign(owner),[guest]:sign(guest)}});
+    if(server.listening)ready();else server.once('listening',ready);
+  `,propertyId,owner,guest],{stdio:['ignore','inherit','inherit','ipc']});
+  const child=worker;
+  const meta=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Local Estates server did not start')),25000);
+    child.once('message',data=>{clearTimeout(timer);resolve(data);});
+    const failed=error=>{clearTimeout(timer);reject(error);};
+    child.once('error',failed);
+    child.once('exit',code=>failed(Error('Local Estates server exited: '+code)));
+  });
+  base='http://127.0.0.1:'+meta.port;tokens=meta.tokens;
+}
 const manifest=JSON.parse(readFileSync(new URL('../client/data/estates-yard-zones-v1.json',import.meta.url)));
 const [,,flat]=manifest.plots[propertyId],cells=[];
 for(let i=0;i<flat.length;i+=3)cells.push({x:flat[i],z:flat[i+1],level:flat[i+2]});
 const [first,second]=cells.filter(c=>c.level===0),x0=Math.min(...cells.map(c=>c.x)),z0=Math.min(...cells.map(c=>c.z));
 const width=Math.max(...cells.map(c=>c.x))-x0+1,depth=Math.max(...cells.map(c=>c.z))-z0+1;
-const before=await new Promise(resolve=>server.listening?resolve(server.address().port):server.once('listening',()=>resolve(server.address().port)));
-const base='http://127.0.0.1:'+before;
-const url=base+'/?noguide=1&trustask=0&live=0&q=low&view=street&estateProperty='+propertyId;
 const args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage'];
 const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,
   ...(engine==='chromium'?{args,executablePath:process.env.CHROMIUM_PATH}:{} )});
@@ -48,10 +68,11 @@ async function open(context,acct=null){
     if(url.origin!==base||url.pathname.startsWith('/api/')&&!/^\/api\/(estates(?:\/|$)|sessions(?:\/|$))/.test(url.pathname))return route.abort();
     return route.continue();
   });
-  if(acct)await context.addInitScript(({token,acct})=>{localStorage.setItem('bcToken',token);localStorage.setItem('bcAcct',acct);},{token:sign(acct),acct});
+  if(acct)await context.addInitScript(({token,acct})=>{localStorage.setItem('bcToken',token);localStorage.setItem('bcAcct',acct);},{token:tokens[acct],acct});
   const page=await context.newPage();page.setDefaultTimeout(25000);
   page.on('response', r=>{if(r.url().includes('/api/estates/')&&r.status()>=400)console.log('Estates response',r.status(),r.url());});
   page.on('pageerror',e=>console.log('browser error:',e.message));
+  const url=base+'/?noguide=1&trustask=0&live=0&q=low&view=street&estateProperty='+propertyId;
   const yardRead=page.waitForResponse(r=>r.url().endsWith('/api/estates/yards')&&r.ok(),{timeout});
   yardRead.catch(()=>{});
   await page.goto(url,{waitUntil:'domcontentloaded',timeout});
@@ -86,6 +107,7 @@ function inWorld(page,n){
 }
 let code=0;
 try{
+  await startServer();
   const phone=await touch(390,844),page=await open(phone,owner),dlg=await editor(page);
   await dlg.getByRole('combobox',{name:'Choose building piece'}).selectOption('crate');
   await tapCell(page,first);
@@ -100,6 +122,7 @@ try{
   await dlg.getByRole('button',{name:'Close',exact:true}).tap();
   await inWorld(page,1);
   await phone.close(); // Owner offline.
+  await startServer();
   const landscape=await touch(667,375),visitor=await open(landscape);
   await inWorld(visitor,1);
   const visible=await visitor.evaluate(id=>{
@@ -109,17 +132,18 @@ try{
   assert.deepEqual(visible,{x:manifest.plots[propertyId][0]+second.x+.5,z:manifest.plots[propertyId][1]+second.z+.5,yaw:Math.PI/2});
   const layout=(await fetch(base+'/api/estates/yards').then(r=>r.json())).yards[0];
   assert.deepEqual(Object.keys(layout).sort(),['propertyId','props','revision']);
-  for(const [token,status] of [[null,401],[sign(guest),403]]){
+  for(const [token,status] of [[null,401],[tokens[guest],403]]){
     const denied=await fetch(base+'/api/estates/yard',{method:'POST',headers:{'content-type':'application/json',
       ...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify({...layout,version:1})});
     assert.equal(denied.status,status);
   }
   await landscape.close();
+  await startServer();
   const ownAgain=await touch(667,375),reloaded=await open(ownAgain,owner),landscapeDlg=await editor(reloaded);
   const bounds=await landscapeDlg.boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=667&&bounds.y>=0&&bounds.y+bounds.height<=375);
   assert.match(await landscapeDlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
   await ownAgain.close();
   console.log('Shared yard: phone place/move/rotate/save, anonymous visitor, owner reload and permissions passed');
-}catch(e){console.error(e);console.log('Local requests by route',Object.fromEntries(requestCounts));code=1;}
-finally{await browser.close();server.close();rmSync(dir,{recursive:true,force:true});}
+}catch(e){console.error(e);code=1;}
+finally{await browser.close();await stopServer();rmSync(dir,{recursive:true,force:true});}
 process.exit(code);

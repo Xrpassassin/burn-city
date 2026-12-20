@@ -1,3 +1,4 @@
+import {cedarLotSite,cedarStreetPlan} from './estates-expansion-cedar.mjs';
 // An opt-in planning catalog. Nothing in this module creates a listing or
 // confers ownership. Version/ordinal are permanent allocation coordinates.
 export const EXPANSION_LAYOUT_VERSION=1;
@@ -22,6 +23,7 @@ const FOOTPRINTS=Object.freeze({
  family:Object.freeze({width:10,depth:9,height:6}),
  mansion:Object.freeze({width:13,depth:11,height:8})
 });
+const CEDAR_HOME=Object.freeze({width:9,depth:4.6,height:3});
 const LOT_SIZE=Object.freeze({width:20,depth:18,height:.3});
 const point=(x,y,z)=>Object.freeze({x,y,z});
 const area=(minX,maxX,minZ,maxZ)=>Object.freeze({minX,maxX,minZ,maxZ});
@@ -59,18 +61,21 @@ function expansionBlock(d,index,properties) {
  const {x,z,bounds}=blockSite(d,index),id='expansion-'+d.tier+'-block-'+index;
  const lots=properties.map((property,j)=>{
    const row=Math.floor(j/COLUMNS),col=j%COLUMNS;
-   const lx=x+(col-(COLUMNS-1)/2)*DX,lz=z+(row-(ROWS-1)/2)*DZ;
-   return Object.freeze({...rect('estate-lot-'+property.id,'property-lot',point(lx,.15,lz),LOT_SIZE,'lot-boundary'),
-     blockId:id,propertyId:property.id,address:property.address,tier:property.tier,district:property.district,buildingFootprint:FOOTPRINTS[property.tier]});
+   const cedar=d.tier==='trailer'?cedarLotSite(bounds,x,j):null;
+   const lx=cedar?.x??x+(col-(COLUMNS-1)/2)*DX,lz=cedar?.z??z+(row-(ROWS-1)/2)*DZ;
+   const dimensions=cedar?{width:cedar.width,depth:cedar.depth,height:LOT_SIZE.height}:LOT_SIZE;
+   return Object.freeze({...rect('estate-lot-'+property.id,'property-lot',point(lx,.15,lz),dimensions,'lot-boundary'),
+     blockId:id,propertyId:property.id,address:property.address,tier:property.tier,district:property.district,buildingFootprint:cedar?CEDAR_HOME:FOOTPRINTS[property.tier]});
  });
- const roads=[
+ const cedar=d.tier==='trailer'?cedarStreetPlan({bounds,x,lots}):null;
+ const roads=cedar?[]:[
   road(id+'-main',x,z,5,H),
   road(id+'-west',bounds.minX+2,z,4,H),
   road(id+'-east',bounds.maxX-2,z,4,H),
   ...Array.from({length:ROWS+1},(_,i)=>road(id+'-street-'+i,x,z+(i-ROWS/2)*DZ,W,3.6)),
  ];
  const terrain=rect(id+'-ground','expansion-ground',point(x,-.11,z),{width:W,depth:H,height:.22},'grass');
- return Object.freeze({id,index,tier:d.tier,district:d.id,bounds,lots:Object.freeze(lots),terrain,roads:Object.freeze(roads)});
+ return Object.freeze({id,index,tier:d.tier,district:d.id,bounds,lots:Object.freeze(lots),terrain,roads:Object.freeze(roads),...(cedar&&{cedar})});
 }
 
 /** Released counts are totals, not additions. Missing tiers add no lots. */

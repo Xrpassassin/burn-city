@@ -1,3 +1,4 @@
+import {renderCedarStreets} from './estates-expansion-cedar-render.mjs';
 import {renderEstateHouses,setEstateHouseNight} from './estates-house-design.mjs';
 import {disposeEstateSurfaceMaterial} from './estates-material-fidelity.mjs';
 import {ESTATE_BLOCK_CAP} from './estates-expansion-layout.mjs';
@@ -50,8 +51,11 @@ export function createEstatesExpansionRenderer({THREE,scene,expansion,preview=fa
  function mount(block){
    const group=new THREE.Group();group.name=block.id;root.add(group);
    settle(THREE,group,[block.terrain],0x607650,'district-grass');
-   settle(THREE,group,block.roads,0x44474a,'district-streets');
-   settle(THREE,group,borders(block),COLORS[block.tier]??0xd9ae63,'district-lot-markers');
+   if(block.cedar)renderCedarStreets(THREE,group,block.cedar);
+   else{
+     settle(THREE,group,block.roads,0x44474a,'district-streets');
+     settle(THREE,group,borders(block),COLORS[block.tier]??0xd9ae63,'district-lot-markers');
+   }
    renderEstateHouses(THREE,group,block.lots);
    if(night)setEstateHouseNight(group,true);
    active.set(block.id,{group,block});

@@ -1,5 +1,6 @@
 import {previewEstateExpansion} from './estates-expansion-layout.mjs';
 const SCENARIOS=Object.freeze({
+ cedar:Object.freeze({trailer:160}),
  mixed:Object.freeze({trailer:1000,apartment:43,starter:90,family:46,mansion:44}),
  trailers:Object.freeze({trailer:1000}),
  homes:Object.freeze({starter:400,family:320,mansion:180})

@@ -33,3 +33,15 @@ From the checked-out draft branch, run `python3 -m http.server 8080 --directory 
 `http://127.0.0.1:8080/estates-expansion-preview.html?preview=1`. Switch scenarios, districts or blocks,
 then use the **Estates bulk cart preview** to review a simulated estimate. It does not contact an account,
 reserve anything, create a signing request or change live stock.
+
+### Cedar neighborhood layout preview
+
+For a 150-new-lot map rehearsal the planner uses a released total of 160
+trailers: 10 legacy lots plus 150 new Cedar lots across four adjacent blocks.
+Low-speed streets run off a continuous feeder and sweep into paved turnarounds.
+Each Cedar lot has a driveway that meets the curved road and a longer, narrower
+trailer footprint. Road, curb, driveway and marking geometry is batched per
+streamed block. Legacy lots and other districts are unchanged. This confirms
+the layout, not a reservation for a connected 150-lot park; a production preset
+must pin and settle the exact contiguous inventory. Existing preview lot IDs
+are preserved; Cedar preview coordinates are updated before first release.

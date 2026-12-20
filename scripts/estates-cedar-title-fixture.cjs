@@ -1,9 +1,12 @@
 'use strict';
 // Local fixture schema for reviewing a one-to-many purchase receipt. Does
 // not touch estate_property_ownership or authorize any production transaction.
+const {MAX_LOTS}=require('../server/estate-bulk-preparation');
 function finalizeCedarFixture(db,{batchId,buyer,expectedIds,now=Date.now()}){
- const n=150,valid=ids=>Array.isArray(ids)&&ids.length===n&&new Set(ids).size===n;
- if(!valid(expectedIds)||!Number.isSafeInteger(now)||now<1)throw Error('invalid_fixture_plan');
+ if(!Array.isArray(expectedIds)||expectedIds.length<2||expectedIds.length>MAX_LOTS||
+    expectedIds.some(id=>typeof id!=='string'||!/^trailer-\d{2,4}$/.test(id))||
+    new Set(expectedIds).size!==expectedIds.length||!Number.isSafeInteger(now)||now<1)throw Error('invalid_fixture_plan');
+ const n=expectedIds.length;
  const wanted=[...expectedIds].sort();
  db.exec(`CREATE TABLE IF NOT EXISTS cedar_fixture_title (
    property_id TEXT PRIMARY KEY, owner TEXT NOT NULL, batch_id TEXT NOT NULL,

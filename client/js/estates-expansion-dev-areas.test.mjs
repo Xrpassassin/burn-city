@@ -96,3 +96,24 @@ test('an exhausted boundary can extend into new surveyed stock without moving ex
  const positions=new Map(expanded.blocks.flatMap(block=>block.lots.map(lot=>[lot.propertyId,lot.position])));
  for(const block of original.blocks)for(const lot of block.lots)assert.deepEqual(positions.get(lot.propertyId),lot.position);
 });
+
+test('revalidates every proposed extension parcel before accepting the exact set',()=>{
+ const availableIds=[id(12),id(13),id(14),id(15),id(16),id(17)];
+ const options={expansion,areas:[left,right],areaId:left.id,actor:left.sponsor,verifiedSponsor:true,availableIds,quantity:3};
+ const proposal=planCedarExtension(options);
+ assert.deepEqual(proposal.additionalPropertyIds,[id(12),id(15),id(16)]);
+ const request={requestedIds:proposal.additionalPropertyIds};
+
+ // A competing reservation made one of the proposed lots unavailable.
+ const refreshedIds=availableIds.filter(parcel=>parcel!==id(15));
+ assert.deepEqual(review({...request,availableIds:refreshedIds}),{ok:false,error:'parcel_unavailable'});
+ const replacement=planCedarExtension({...options,availableIds:refreshedIds});
+ assert.deepEqual(replacement.additionalPropertyIds,[id(12),id(16),id(17)]);
+ assert.deepEqual(review({availableIds:refreshedIds,requestedIds:replacement.additionalPropertyIds}),replacement);
+
+ // Even an old stock snapshot cannot override new exclusive area membership.
+ const third={id:'third',sponsor:'third-fixture',propertyIds:[id(15)]};
+ assert.deepEqual(review({...request,areas:[left,right,third],availableIds}),{ok:false,error:'area_already_claimed'});
+ assert.deepEqual(left.propertyIds,[id(11)]);
+ assert.deepEqual(proposal.additionalPropertyIds,[id(12),id(15),id(16)]);
+});

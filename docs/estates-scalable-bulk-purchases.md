@@ -100,3 +100,7 @@ writes 150 individual titles into an isolated fixture database based on that
 one receipt. Replay must assign no further titles. This is not production
 settlement or a full gift/resale test; the live ownership schema and shared
 checkout/gift locks still require reconciliation and rollout review.
+
+### Cedar extension proposals
+
+The offline `planCedarExtension` helper suggests 1–150 available parcels nearest a verified sponsor's existing connected area. It never uses another project's parcel as a bridge, even if a stale availability list marks that parcel free. If the existing survey cannot fit the full request, it returns no partial plan. A fresh, expanded survey can supply new adjoining parcels without moving any existing building. This is a proposal only: it does not assign membership, reserve stock, purchase lots, or change the live map.

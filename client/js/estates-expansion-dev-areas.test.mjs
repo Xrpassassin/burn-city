@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {buildEstateExpansion} from './estates-expansion-layout.mjs';
-import {planCedarFootprint,rehearseCedarExtension} from './estates-expansion-dev-areas.mjs';
+import {planCedarExtension,planCedarFootprint,rehearseCedarExtension} from './estates-expansion-dev-areas.mjs';
 const expansion=buildEstateExpansion({released:{trailer:160}});
 const id=n=>'trailer-'+String(n).padStart(4,'0');
 const left={id:'left',sponsor:'first-fixture',propertyIds:[id(11)]};
@@ -71,4 +71,28 @@ test('a refreshed snapshot cannot reuse a parcel from a stale proposal',()=>{
  assert.deepEqual(planCedarFootprint({...options,excludedIds:[id(11)]}).propertyIds,[id(12),id(13)]);
  assert.deepEqual(planCedarFootprint({...options,excludedIds:[id(12)]}),{ok:false,error:'insufficient_connected_parcels'});
  assert.deepEqual(availableIds,[id(11),id(12),id(13)]);
+});
+
+test('suggests exact nearest parcels and respects other projects even with stale availability',()=>{
+ const availableIds=[id(11),id(12),id(13),id(14),id(15),id(16),id(17)];
+ const options={expansion,areas:[left,right],areaId:left.id,actor:left.sponsor,verifiedSponsor:true,availableIds,quantity:3};
+ const plan=planCedarExtension(options);
+ assert.deepEqual(plan.additionalPropertyIds,[id(12),id(15),id(16)]);
+ assert.deepEqual(plan,planCedarExtension({...options,availableIds:[...availableIds].reverse()}));
+ assert.deepEqual(plan,review({availableIds,requestedIds:plan.additionalPropertyIds}));
+ assert.equal(planCedarExtension({...options,availableIds:[id(12),id(13),id(14)]}).error,'insufficient_adjacent_parcels');
+ assert.equal(planCedarExtension({...options,actor:right.sponsor}).error,'verified_sponsor_required');
+ assert.equal(planCedarExtension({...options,quantity:151}).error,'invalid_extension');
+});
+
+test('an exhausted boundary can extend into new surveyed stock without moving existing lots',()=>{
+ const original=buildEstateExpansion({released:{trailer:50}});
+ const expanded=buildEstateExpansion({released:{trailer:90}});
+ const area={...left,propertyIds:[id(14)]};
+ const options={areas:[area],areaId:area.id,actor:area.sponsor,verifiedSponsor:true,availableIds:[id(51),id(52)],quantity:2};
+ assert.equal(planCedarExtension({...options,expansion:original}).error,'insufficient_adjacent_parcels');
+ const plan=planCedarExtension({...options,expansion:expanded});
+ assert.deepEqual(plan.additionalPropertyIds,[id(51),id(52)]);
+ const positions=new Map(expanded.blocks.flatMap(block=>block.lots.map(lot=>[lot.propertyId,lot.position])));
+ for(const block of original.blocks)for(const lot of block.lots)assert.deepEqual(positions.get(lot.propertyId),lot.position);
 });

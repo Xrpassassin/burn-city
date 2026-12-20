@@ -30,10 +30,8 @@ function connected(ids,neighbors){
  return seen.size===ids.size;
 }
 
-export function rehearseCedarExtension({expansion,areas,areaId,actor,verifiedSponsor=false,availableIds,requestedIds}={}){
- if(!Array.isArray(expansion?.blocks)||!Array.isArray(areas)||!Array.isArray(availableIds)||
-    !Array.isArray(requestedIds)||!requestedIds.length||requestedIds.length>MAX_BATCH||
-    new Set(requestedIds).size!==requestedIds.length)return fail('invalid_extension');
+function extensionSnapshot({expansion,areas,areaId,actor,verifiedSponsor,availableIds}){
+ if(!Array.isArray(expansion?.blocks)||!Array.isArray(areas)||!Array.isArray(availableIds))return fail('invalid_extension');
  const graph=cedarCells(expansion);
  if(!graph)return fail('invalid_catalog');
  const claimed=new Set(),index=new Map();
@@ -49,15 +47,46 @@ export function rehearseCedarExtension({expansion,areas,areaId,actor,verifiedSpo
  const own=index.get(areaId);
  if(!own||!actor||own.sponsor!==actor||verifiedSponsor!==true)return fail('verified_sponsor_required');
  if(!connected(new Set(own.propertyIds),graph.neighbors))return fail('invalid_area');
- const available=new Set(availableIds);
+ return {ok:true,graph,own,claimed,available:new Set(availableIds)};
+}
+
+function extensionProposal(own,requestedIds){
+ return {ok:true,areaId:own.id,additionalPropertyIds:[...requestedIds].sort(),totalParcels:own.propertyIds.length+requestedIds.length,
+  previewOnly:true,purchaseRequired:true};
+}
+
+export function rehearseCedarExtension({requestedIds,...options}={}){
+ if(!Array.isArray(requestedIds)||!requestedIds.length||requestedIds.length>MAX_BATCH||
+    new Set(requestedIds).size!==requestedIds.length)return fail('invalid_extension');
+ const snapshot=extensionSnapshot(options);
+ if(!snapshot.ok)return snapshot;
+ const {graph,own,claimed,available}=snapshot;
  for(const id of requestedIds){
   if(!graph.location.has(id))return fail('unknown_parcel');
   if(claimed.has(id))return fail('area_already_claimed');
   if(!available.has(id))return fail('parcel_unavailable');
  }
  if(!connected(new Set([...own.propertyIds,...requestedIds]),graph.neighbors))return fail('extension_must_adjoin');
- return {ok:true,areaId,additionalPropertyIds:[...requestedIds].sort(),totalParcels:own.propertyIds.length+requestedIds.length,
-  previewOnly:true,purchaseRequired:true};
+ return extensionProposal(own,requestedIds);
+}
+
+// Suggest the closest available lots around a verified area's boundary. Never
+// walk through an unavailable or another project's lot, even if it appears free
+// in the availability feed. Call again on a freshly surveyed layout to grow.
+export function planCedarExtension({quantity,...options}={}){
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>MAX_BATCH)return fail('invalid_extension');
+ const snapshot=extensionSnapshot(options);
+ if(!snapshot.ok)return snapshot;
+ const {graph,own,claimed,available}=snapshot;
+ const frontier=[...own.propertyIds].sort(),seen=new Set(frontier),additions=[];
+ for(let i=0;i<frontier.length;i++){
+  for(const id of graph.neighbors(frontier[i])){
+   if(seen.has(id)||claimed.has(id)||!available.has(id))continue;
+   seen.add(id);frontier.push(id);additions.push(id);
+   if(additions.length===quantity)return extensionProposal(own,additions);
+  }
+ }
+ return fail('insufficient_adjacent_parcels');
 }
 
 // Choose one connected footprint from a snapshot of available parcels.

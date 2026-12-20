@@ -92,8 +92,8 @@ async function proveBatchUnpaid(client,row){
  throw Error('batch_history_incomplete');
 }
 function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,maxPerTier=MAX_PER_TIER,
-  properties=PROPERTY_BY_ID,tiers=TIER_BY_ID,clock=Date.now,rehearseDemandStock=false}={}){
- if(network!=='mainnet'||!ADDR.test(treasury||'')||!termsOk(requiredTerms)||!client||typeof client.request!=='function'||!Number.isSafeInteger(maxPerTier)||maxPerTier<1||maxPerTier>MAX_HOLDINGS_PER_TIER||typeof clock!=='function')
+  properties=PROPERTY_BY_ID,tiers=TIER_BY_ID,clock=Date.now,rehearseDemandStock=false,testnetRehearsal=false}={}){
+ if(!((network==='mainnet'&&!testnetRehearsal)||(network==='testnet'&&testnetRehearsal))||!ADDR.test(treasury||'')||!termsOk(requiredTerms)||!client||typeof client.request!=='function'||!Number.isSafeInteger(maxPerTier)||maxPerTier<1||maxPerTier>MAX_HOLDINGS_PER_TIER||typeof clock!=='function')
   throw TypeError('trusted_batch_config_required');
  // Initialize/recognize the existing hold and single-lane Xaman tables.
  createEstateSaleReservations(db);

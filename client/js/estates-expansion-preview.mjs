@@ -1,7 +1,8 @@
 import {issuedEstateLotVisibility,visibleEstateBlock} from './estates-expansion-visibility.mjs';
 import {describeCedarRequest,previewCedarRequest} from './estates-expansion-cedar-request.mjs';
 import {cedarYardFor} from './estates-expansion-cedar-yards.mjs';
-import {previewEstateExpansion} from './estates-expansion-layout.mjs';
+import {previewEstateExpansion, ESTATE_TIER_LIMIT} from './estates-expansion-layout.mjs';
+import {nextCedarSurvey} from './estates-expansion-frontier.mjs';
 const SCENARIOS=Object.freeze({
  cedar:Object.freeze({trailer:160}),
  mixed:Object.freeze({trailer:1000,apartment:43,starter:90,family:46,mansion:44}),
@@ -26,6 +27,8 @@ async function start(){
  const mode=$('estate-preview-visibility'),demoSettled=$('estate-preview-settled');
  const requestPanel=$('cedar-request'),requestQuantity=$('cedar-request-quantity'),requestResult=$('cedar-request-result');
  let issuedDemoIds=[];
+ let cedarTotal=SCENARIOS.cedar.trailer;
+ const surveyButton=$('estate-preview-survey'),surveyStatus=$('estate-preview-survey-status');
  function showCedarRequest(){
   if(!current||!requestPanel)return;
   const report=previewCedarRequest(current,issuedDemoIds,requestQuantity.valueAsNumber);
@@ -94,13 +97,25 @@ async function start(){
   stage.camera.position.set(x+71,74,z+100);stage.controls.target.set(x,0,z);
   stage.controls.update();stage.preview.update({x,z},{district:district.id});
  }
- function createPlan(){
-  current=previewEstateExpansion(catalog,SCENARIOS[scenario.value]??SCENARIOS.mixed);
-  districtIndex=0;blockIndex=0;
+ function createPlan(firstBlock=0,showSurvey=false){
+  const isCedar=scenario.value==='cedar';
+  current=previewEstateExpansion(catalog,isCedar?{trailer:cedarTotal}:(SCENARIOS[scenario.value]??SCENARIOS.mixed));
+  if(surveyButton){surveyButton.hidden=!isCedar;surveyButton.disabled=!isCedar||cedarTotal>=ESTATE_TIER_LIMIT;}
+  districtIndex=0;blockIndex=Math.min(firstBlock,Math.max(0,(current.districts[0]?.blocks.length??1)-1));
   picker.replaceChildren(...current.districts.map(d=>new Option(d.label+' · '+locale.format(d.total)+' total',d.id)));
-  chooseVisibility();planEvent(current);
+  chooseVisibility();
+  // Survey geometry is informational: do not add it to even the mock cart.
+  if(!showSurvey)planEvent(current);
  }
- scenario.addEventListener('change',createPlan);
+ scenario.addEventListener('change',()=>{cedarTotal=SCENARIOS.cedar.trailer;if(surveyStatus)surveyStatus.textContent='';createPlan();});
+ surveyButton?.addEventListener('click',()=>{
+  if(cedarTotal>=ESTATE_TIER_LIMIT)return;
+  const survey=nextCedarSurvey(cedarTotal,0,Math.min(150,ESTATE_TIER_LIMIT-cedarTotal));
+  if(!survey)return;
+  cedarTotal=survey.proposedTotal;
+  if(surveyStatus)surveyStatus.textContent=locale.format(survey.added)+' additional surveyed lots. Existing lots and streets stay put. Surveyed land is not held or for sale.';
+  createPlan(survey.firstBlockIndex,true);
+ });
  mode?.addEventListener('change',chooseVisibility);
  demoSettled?.addEventListener('change',chooseVisibility);
  picker.addEventListener('change',()=>{districtIndex=picker.selectedIndex;blockIndex=0;jump();});

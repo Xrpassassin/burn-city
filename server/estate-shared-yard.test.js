@@ -86,3 +86,16 @@ test('one-time preview migration imports only the layout visible to the current 
     assert.equal(read().state('trailer-02','former').revision,0,'a dormant archive cannot appear after restarting');
   }finally{db.close();}
 });
+
+test('rollout defaults to the production game only and retains an explicit off switch',()=>{
+  const {sharedEstateYardsEnabled:enabled}=require('./estate-shared-yard-release');
+  const prod={env:{FLY_APP_NAME:'burn-city-game'},network:'mainnet',dryRun:false};
+  assert.equal(enabled(prod),true);
+  assert.equal(enabled({...prod,env:{}}),false);
+  assert.equal(enabled({...prod,env:{FLY_APP_NAME:'burn-city-preview'}}),false);
+  assert.equal(enabled({...prod,network:'testnet'}),false);
+  assert.equal(enabled({...prod,dryRun:true}),false);
+  assert.equal(enabled({...prod,env:{...prod.env,ESTATES_SHARED_YARDS_ENABLED:'0'}}),false);
+  assert.equal(enabled({...prod,env:{...prod.env,ESTATES_SHARED_YARDS_ENABLED:'yes'}}),false);
+  assert.equal(enabled({env:{ESTATES_SHARED_YARDS_ENABLED:'1'},network:'testnet',dryRun:true}),true);
+});

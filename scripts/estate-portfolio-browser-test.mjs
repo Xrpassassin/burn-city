@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import {chromium} from 'playwright';
+import {giftDemoRows} from '../client/js/estate-gift-holders.mjs';
 const root=path.resolve('client'),catalog=JSON.parse(fs.readFileSync(path.join(root,'data/estate-catalog.json'))),tiers=new Map(catalog.tiers.map(t=>[t.id,t]));
 const calls=[];let paused=false,unavailable=false,unverified=false;
 const live=()=>({capitalAllocationPolicy:{version:3,imgRlusdBps:9900,operatingReserveBps:100},monthlyPlan:{enabled:true,policyV4:{enabled:true,startedMs:1794801218121,splitBps:{imgPlx:9000,imgXrp:500,imgRlusd:500},polluxPayoutsEnabled:true,polluxXrp:{payoutAsset:'img'}}},imgRlusdFundingEnabled:false,imgRlusdStatus:'awaiting_pool_activation',liquidityPositions:[],salesEnabled:!paused,salesStatus:paused?'treasury_paused':'open',distributionsEnabled:!paused,imgXrpProfitDistributionsEnabled:!paused});
@@ -30,8 +31,33 @@ const server=http.createServer((req,res)=>{
  res.setHeader('content-type',/\.m?js$/.test(file)?'text/javascript':file.endsWith('.html')?'text/html':file.endsWith('.json')?'application/json':'text/plain');res.end(fs.readFileSync(file));
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
-const browser=await chromium.launch({headless:true});
-try{for(const viewport of [{width:1280,height:800},{width:390,height:844},{width:667,height:375}]){
+const browser=await chromium.launch({headless:true,executablePath:process.env.ESTATE_TEST_CHROMIUM});
+
+try{
+ for(const viewport of [{width:390,height:844},{width:667,height:375}]){
+  calls.length=0;
+  const page=await browser.newPage({viewport,isMobile:true,hasTouch:true});
+  const [sender,recipient,pool,exchange,unknown]=giftDemoRows;
+  await page.addInitScript(acct=>{localStorage.setItem('bcToken','wallet-a');localStorage.setItem('bcAcct',acct);},sender.address);
+  await page.goto(url+'/estate-properties.html?estateGiftPreview=1',{waitUntil:'domcontentloaded'});
+  await page.getByRole('tab',{name:'My properties',exact:true}).click();
+  await page.getByText('Send Estate · preview',{exact:true}).tap();
+  await page.getByText('Pick a token holder · sample data',{exact:true}).tap();
+  await page.getByRole('button',{name:'Show sample holders'}).tap();
+  for(const row of [sender,pool,exchange,unknown])
+   assert.equal(await page.getByRole('button',{name:new RegExp(row.address)}).count(),0);
+  await page.getByRole('button',{name:new RegExp(recipient.address)}).tap();
+  await page.getByRole('button',{name:'Review gift'}).tap();
+  await page.getByText('To: '+recipient.address,{exact:true}).waitFor();
+  await page.getByText('Review one Estate',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Finish rehearsal'}).tap();
+  await page.getByText('Rehearsal complete.',{exact:false}).waitFor();
+  assert.equal(calls.some(c=>c.method==='POST'),false,'gift rehearsal must never write');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'gift preview fits the phone');
+  await page.close();
+ }
+ console.log('Gift rehearse: portrait and landscape select, review, and finish without writes or payments');
+ if(process.env.ESTATE_GIFT_ONLY!=='1')for(const viewport of [{width:1280,height:800},{width:390,height:844},{width:667,height:375}]){
  calls.length=0;paused=false;unavailable=false;unverified=false;
  const page=await browser.newPage({viewport,isMobile:viewport.width<700,hasTouch:viewport.width<700}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>localStorage.setItem('bcToken','wallet-a'));

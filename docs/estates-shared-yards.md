@@ -11,8 +11,10 @@ Set `ESTATES_SHARED_YARDS_ENABLED=1` on a local or isolated preview server.
 Inspect a catalog home from its street-side Edit prompt and choose **Edit yard**.
 An owning wallet can choose, place, move, rotate, remove, and save items; other
 players see the last saved arrangement without connecting a wallet. The 64-piece
-limit keeps the whole save within the existing request limit. This preview
-does not turn the feature on in production.
+limit keeps the whole save within the existing request limit. The canonical Burn City Fly app on mainnet defaults yards on. Set
+`ESTATES_SHARED_YARDS_ENABLED=0` to disable only shared yards. Preview and
+local servers remain off by default. If storage cannot initialize, the game
+continues and serves yards as unavailable.
 
 The versioned v1 zones are shared by server and editor. They keep roads,
 landmarks, door approaches, vegetation, curb dressing and reserved exterior
@@ -27,9 +29,8 @@ identity or pending edits. Models load from the existing credited kit; the
 client renders nearby saved yards only.
 
 This slice does not move existing upgrade fixtures, stack blocks, sculpt
-terrain, host custom graphics, or implement art cubes. Before a public rollout,
-playtest approaches on awarded lots with all exterior upgrades, on desktop and
-phone. No price, payout, or ownership mutation occurs on this path.
+terrain, host custom graphics, or implement art cubes. Release checks cover model integrity, all 33 lot boundaries, and owner / visitor
+access on mobile. No price, payout, or ownership mutation occurs on this path.
 
 ```sh
 node scripts/build-estates-yard-zones.mjs --check

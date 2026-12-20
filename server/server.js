@@ -46,9 +46,12 @@ const estatePrestige = require('./estate-prestige-runtime').createEstatePrestige
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
 const estateTycoon = createEstateTycoonRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 const EstateAccess = require('./estate-access');
-const estateYard = process.env.ESTATES_SHARED_YARDS_ENABLED==='1'
-  ? require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level})
-  : null;
+const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
+const estateYard=(()=>{
+  if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
+  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level});}
+  catch(error){console.error('[estate-yards] disabled: could not initialize shared yard storage',error.message);return null;}
+})();
 const estateHome = require('./estate-home-interior').createEstateHomeInteriorStore({db:Pay.sdb,accessFor:EstateAccess.accessFor,tycoonStore:estateTycoon.store});
 const estateFreeStyles = require('./estate-free-style').createEstateFreeStyleStore({db:Pay.sdb});
 const estateHangar = require('./estate-hangar-logbook').createEstateHangarLogbook({db:Pay.sdb,tycoonStore:estateTycoon.store,accessFor:EstateAccess.accessFor});

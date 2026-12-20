@@ -210,9 +210,9 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
    route='Eligible XRP rewards are configured for XRP delivery.';
   }
   const label=make('label','PLX/IMG payout preference (proposed)');
-  const example=make('select');example.disabled=true;
-  const option=make('option','Not available to change');example.append(option);label.append(example);
-  preview.append(make('h3','PLX/IMG · Pollux (local preview)'),label,make('p',route),
+  const example=make('select');example.id='pollux-payout-preference-preview';example.disabled=true;label.htmlFor=example.id;
+  const option=make('option','Not available to change');example.append(option);
+  preview.append(make('h3','PLX/IMG · Pollux (local preview)'),label,example,make('p',route),
    make('p','This does not affect your saved IMG/RLUSD preference. No changes can be saved here, and no reward is guaranteed.','muted'));
   details.querySelector('#estate-reward-preference-preview')?.remove();
   details.append(preview);

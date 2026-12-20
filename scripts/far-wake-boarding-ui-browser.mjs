@@ -4,9 +4,11 @@ import { chromium } from 'playwright';
 const origin = process.argv[2] || 'http://127.0.0.1:8080';
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
 try {
-  for (const mode of ['warm','cold','slow']) {
+  for (const mode of ['warm','cold','landscape','slow']) {
     const mobile=mode!=='warm';
-    const ctx = await browser.newContext({ viewport:mobile?{width:390,height:844}:{width:1280,height:800}, hasTouch:mobile,isMobile:mobile });
+    const landscape=mode==='landscape';
+    const viewport=landscape?{width:568,height:320}:mobile?{width:390,height:844}:{width:1280,height:800};
+    const ctx = await browser.newContext({ viewport, hasTouch:mobile,isMobile:mobile });
     try {
       const page=await ctx.newPage();
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -79,7 +81,7 @@ requestAnimationFrame(frame);
       assert.ok(brief.active&&brief.tops&&brief.centered&&brief.clear,'arrival brief is visible and stays clear of vitals and reticle');
       assert.equal(brief.objective,'Destroy the shield generator emitters');
       assert.equal(brief.surface,'bcCapIn','arrival brief does not intercept the boarding surface');
-      if (mode==='cold') {
+      if (mode==='cold'||landscape) {
         const cdp=await ctx.newCDPSession(page);
         const yaw=await page.evaluate(()=>window.__capInterior.world().player.yaw);
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:brief.x,y:brief.y,id:3}]});
@@ -101,12 +103,35 @@ requestAnimationFrame(frame);
       if (mobile) await page.locator('#bcCapIn button.reload').tap(); else await page.keyboard.press('r');
       await page.waitForFunction(()=>window.__capInterior.weaponPose().load>.6);
       await page.waitForFunction(()=>window.__capInterior.weaponPose().load<.01 && !window.__capInterior.world().player.aim.reload);
+      if (landscape) {
+        await page.evaluate(async()=>{
+          const {SHIP_AT}=await import('/space/capital-interior-core.mjs');
+          window.__capInterior.tp(SHIP_AT.x,SHIP_AT.z,0);
+        });
+      }
       await page.evaluate(()=>{
         const w=window.__capInterior.world();
         // Put a pickup inside interaction range. The regular E/use dispatch performs the swap.
         w.drops.push({id:999, x:w.player.x, z:w.player.z, weapon:'pistol', t:w.t});
       });
       await page.locator('#bcCapIn button.use').waitFor();
+      if (landscape) {
+        const leave=page.locator('#bcCapIn button.leave');
+        await leave.waitFor();
+        const checks=await page.evaluate(()=>{
+          const rect=s=>document.querySelector('#bcCapIn '+s).getBoundingClientRect();
+          const overlaps=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+          const hit=(b)=>document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+          return ['.use','.leave','.nade','.melee','.fire','.reload','.ads'].map(s=>{
+            const b=rect(s);
+            return {button:s,reachable:hit(b)?.closest('button')?.matches(s)===true,
+              inBounds:b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight,
+              clear:b.top>innerHeight*.5+14||b.left>innerWidth*.5+14||b.right<innerWidth*.5-14,
+              overlapsStick:overlaps(b,rect('.stick')),overlapsHint:overlaps(b,rect('.hint'))};
+          });
+        });
+        for (const c of checks) assert.ok(c.reachable&&c.inBounds&&c.clear&&!c.overlapsStick&&!c.overlapsHint,JSON.stringify(c));
+      }
       if (mobile) await page.locator('#bcCapIn button.use').tap(); else await page.keyboard.press('e');
       await page.waitForFunction(()=>{const p=window.__capInterior.weaponPose(); return p.model==='plasma-pistol' && p.raise>0;});
       await page.waitForFunction(()=>window.__capInterior.weaponPose().raise===0);
@@ -209,7 +234,21 @@ requestAnimationFrame(frame);
         await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,releasedFire.t);
         assert.equal((await after()).ammo,releasedFire.ammo,'mobile fire release remains independent and responsive');
         assert.equal(await page.evaluate(()=>document.pointerLockElement),null,'touch never requests mouse lock');
-        console.log('390×844 touch: fire hold and release');
+        console.log(`${viewport.width}×${viewport.height} touch: fire hold and release`);
+      }
+      if (landscape) {
+        await page.waitForFunction(()=>document.querySelector('#bcFps .arrival').hidden);
+        assert.equal(await page.locator('#bcFps .obj').textContent(),'Destroy the shield generator emitters');
+        await page.evaluate(async()=>{
+          const {SHIP_AT}=await import('/space/capital-interior-core.mjs');
+          window.__capInterior.tp(SHIP_AT.x,SHIP_AT.z,0);
+        });
+        await page.locator('#bcCapIn button.leave').tap();
+        await page.locator('#bcFps').waitFor({state:'hidden'});
+        assert.equal(await page.evaluate(()=>window.crewMounted()),false,'take-off removes boarded crew');
+        assert.deepEqual(errors,[]);
+        console.log('568×320 touch: contextual controls clear reticle and stick, drag-to-look, reload, swap, movement, optics, fire, and take off');
+        continue;
       }
       // Check the actual WebGL pixels of a full distant body and hull occlusion, not
       // just whether instances made it into the scene. Pin the foe in an idle pose.

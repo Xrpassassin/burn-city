@@ -100,6 +100,13 @@ const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-s
 #bcCapIn .ctx button{border-radius:12px;min-width:120px;min-height:48px;padding:0 14px;background:#10301ad0;border-color:#7dff9a;font-size:14px}#bcCapIn .ctx button[hidden]{display:none}
 #bcCapIn .marks{position:absolute;inset:0;pointer-events:none}#bcCapIn .marks b{position:absolute;left:0;top:0;font:800 11px system-ui;color:#7dff9a;white-space:nowrap;text-shadow:0 1px 3px #000;transform:translate(var(--x),var(--y))}
 #bcCapIn .marks b.obj{color:#ffd27a;font-size:12px}#bcCapIn .marks b[hidden]{display:none}
+/* On short touch displays the portrait context row straddles the reticle.
+   Dock it between the thumbstick and action grid instead. */
+@media (pointer:coarse) and (orientation:landscape) and (min-width:540px) and (max-height:410px){
+ #bcCapIn .ctx{left:clamp(calc(max(12px,env(safe-area-inset-left)) + 178px),42%,calc(100% - max(12px,env(safe-area-inset-right)) - 264px));bottom:max(14px,env(safe-area-inset-bottom));display:grid;gap:6px}
+ #bcCapIn .ctx button{width:112px;min-width:0;min-height:44px;padding:0 5px;font-size:12px}
+ #bcCapIn .hint{bottom:calc(max(16px,env(safe-area-inset-bottom)) + 151px);max-width:145px}
+}
 @media (pointer:fine){#bcCapIn .stick{display:none!important}}`;
 
 export function createCapitalInterior({ city, cap, power, say, onGen, onCore, onExit, phase, boomIn }) {

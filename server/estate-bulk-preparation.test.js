@@ -254,3 +254,32 @@ test('connected Cedar rollback restores survey and holds; the same request can t
  assert.deepEqual(f.api.reserveConnectedCedar(request),retry);
  assert.throws(()=>f.api.reserveDemand(request),/idempotency_conflict/);
 });
+
+test('a maxed Cedar survey rejects fragmented stock until the bridging hold expires',t=>{
+ const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
+ f.db.prepare("INSERT INTO estate_bulk_stock(tier,released_total) VALUES('trailer',1000)").run();
+ const put=f.db.prepare('INSERT INTO estate_property_ownership VALUES (?,?,?,?,?,?)');
+ const bridge='trailer-0013', head=['trailer-0011','trailer-0012'],tail='trailer-0014';
+ // Leave four contiguous surveyed parcels; a rival hold splits them 2 + 1.
+ for(let n=15;n<=1000;n++){
+  const id='trailer-'+String(n).padStart(4,'0');
+  put.run(id,other,'closed-survey-'+id,3000000,1,now);
+ }
+ const competing=f.api.reserve({buyer:other,key:'competing-cedar-bridge',lotIds:[bridge],terms,now,ttlMs:60000});
+ const request={buyer,key,terms,demand:{trailer:3}};
+ const tables=['estate_bulk_batches','estate_bulk_items','estate_bulk_demand','estate_sale_reservations','estate_bulk_stock','estate_property_ownership'];
+ const snapshot=()=>tables.map(name=>f.db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all());
+ const before=snapshot();
+ assert.throws(()=>f.api2.reserveConnectedCedar({...request,now:competing.expiresAt-1}),/estate_district_capacity/);
+ assert.deepEqual(snapshot(),before,'no partial holds, survey changes or draft cart survive rejection');
+
+ const cart=f.api2.reserveConnectedCedar({...request,now:competing.expiresAt});
+ assert.deepEqual(cart.lots.map(lot=>lot.id),[...head,bridge]);
+ assert.equal(cart.totalDrops,9000000);
+ assert.equal(f.db.prepare("SELECT status FROM estate_sale_reservations WHERE property_id=? AND expires_at=?").get(bridge,competing.expiresAt).status,'expired');
+ assert.deepEqual(f.db.prepare("SELECT property_id FROM estate_sale_reservations WHERE status='reserved' ORDER BY property_id").all().map(r=>r.property_id),[...head,bridge]);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM estate_property_ownership WHERE property_id IN (?,?,?,?)').get(...head,bridge,tail).n,0);
+ assert.equal(f.db.prepare("SELECT released_total FROM estate_bulk_stock WHERE tier='trailer'").get().released_total,1000);
+ assert.deepEqual(f.api.reserveConnectedCedar({...request,now:competing.expiresAt}),cart);
+ assert.deepEqual(f.calls,[],'reservation-only rehearsal never contacts a ledger');
+});

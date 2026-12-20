@@ -17,7 +17,7 @@ function demandEntries(demand,max){
  if(!entries.length||!entries.every(([tier,n])=>Object.hasOwn(LEGACY,tier)&&Number.isSafeInteger(n)&&n>0&&n<=TOTAL_PER_TIER))
   throw Error('invalid_batch_demand');
  const total=entries.reduce((s,[,n])=>s+n,0);
- if(total<2||total>max)throw Error('invalid_batch_demand');
+ if(total<1||total>max)throw Error('invalid_batch_demand');
  return entries;
 }
 function createEstateBulkStock(db,legacy){

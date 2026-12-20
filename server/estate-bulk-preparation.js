@@ -173,7 +173,7 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
  function reserveIntent({buyer,key,lotIds,terms,now=Date.now(),ttlMs=600000},entries=null){
   window(now);checkTerms(terms);
   if(!ADDR.test(buyer||'')||buyer===treasury||!KEY.test(key||'')||(!entries&&(!Array.isArray(lotIds)||
-    lotIds.length<2||lotIds.length>MAX_LOTS||!lotIds.every(id=>typeof id==='string'&&id.length>0&&id.length<=100)||
+    lotIds.length<1||lotIds.length>MAX_LOTS||!lotIds.every(id=>typeof id==='string'&&id.length>0&&id.length<=100)||
     new Set(lotIds).size!==lotIds.length))||!Number.isSafeInteger(ttlMs)||ttlMs<60000||ttlMs>900000)
    throw Error('invalid_batch_request');
   const request=entries&&JSON.stringify(entries);
@@ -219,7 +219,7 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
  }
  function allHolds(row,now){
   const lots=items.all(row.id);
-  if(lots.length<2||lots.length!==count.get(row.id).n||lots.some(r=>!bound(r,row)||r.expires_at<=now||occupied.get(r.property_id))||
+  if(lots.length<1||lots.length!==count.get(row.id).n||lots.some(r=>!bound(r,row)||r.expires_at<=now||occupied.get(r.property_id))||
      lots.reduce((n,r)=>n+r.lot_price,0)!==row.total_drops)throw Error('batch_hold_changed');
   return lots;
  }

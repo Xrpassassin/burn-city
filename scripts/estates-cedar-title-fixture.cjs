@@ -3,7 +3,7 @@
 // not touch estate_property_ownership or authorize any production transaction.
 const {MAX_LOTS}=require('../server/estate-bulk-preparation');
 function finalizeCedarFixture(db,{batchId,buyer,expectedIds,now=Date.now()}){
- if(!Array.isArray(expectedIds)||expectedIds.length<2||expectedIds.length>MAX_LOTS||
+ if(!Array.isArray(expectedIds)||expectedIds.length<1||expectedIds.length>MAX_LOTS||
     expectedIds.some(id=>typeof id!=='string'||!/^trailer-\d{2,4}$/.test(id))||
     new Set(expectedIds).size!==expectedIds.length||!Number.isSafeInteger(now)||now<1)throw Error('invalid_fixture_plan');
  const n=expectedIds.length;

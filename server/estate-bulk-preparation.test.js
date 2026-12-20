@@ -204,3 +204,29 @@ test('demand restock and holds roll back together, and demand is off by default'
  assert.equal(new Set([...a.lots,...b.lots].map(x=>x.id)).size,40);
  assert.throws(()=>f.api.reserve({...request,lotIds:a.lots.map(x=>x.id)}),/idempotency_conflict/);
 });
+
+test('one expansion trailer follows one reservation and receipt to one fixture title', async t=>{
+ const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
+ for(const [index,propertyId] of [...PROPERTY_BY_ID.values()].filter(p=>p.tier==='trailer').map(p=>p.id).entries()){
+  f.db.prepare('INSERT INTO estate_property_ownership VALUES (?,?,?,?,?,?)')
+   .run(propertyId,other,'legacy-fixture-'+index,3000000,1,now);
+ }
+ const request={buyer,key,terms,now,demand:{trailer:1}};
+ const cart=f.api.reserveDemand(request);
+ const [lot]=cart.lots;
+ assert.equal(cart.lots.length,1);
+ assert.equal(lot.id,'trailer-0011');
+ assert.deepEqual(f.api2.reserveDemand(request),cart);
+ const {txjson}=await f.api.prepare({id:cart.batchId,buyer,now});
+ assert.equal(txjson.Amount,'3000000');
+ f.tx(receipt(txjson));
+ await f.api.recordVerifiedReceipt({id:cart.batchId,buyer,hash:txn,now});
+ const {finalizeCedarFixture}=require('../scripts/estates-cedar-title-fixture.cjs');
+ const plan={batchId:cart.batchId,buyer,expectedIds:[lot.id],now};
+ const first=finalizeCedarFixture(f.db,plan);
+ assert.equal(first.titleCount,1);
+ assert.equal(first.titles[0].property_id,lot.id);
+ assert.equal(first.titles[0].owner,buyer);
+ assert.equal(finalizeCedarFixture(f.second,plan).created,false);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_property_ownership WHERE property_id=?').get(lot.id).n,0);
+});

@@ -188,9 +188,34 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
   }
   $('history-through').textContent=report.dataThroughMs?'IMG ledger coverage through '+new Date(report.dataThroughMs).toLocaleString()+(report.scannerCurrent?'':'. Coverage is delayed; recent allocations may be missing.'):'Verified ledger coverage is not available yet.';
   $('wallet-controls').hidden=false;$('payout-currency').value=s.payoutPreference?.currency||'';
+  renderRewardPreferencePreview(s);
   trustlineDispose?.();const auth=token();trustlineDispose=mountEstateImgTrustline($('wallet-controls'),$('payout-currency'),{doc,alwaysVisible:true,request:async(path,body)=>{if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');const r=await request(path,auth,body);if(token()!==auth)throw Error('Your wallet changed. Refresh the portfolio.');return r;}});
 
   renderHistory(s);renderCatalog();
+ }
+ // Local review only. No request, form submission, or preference persistence.
+ function renderRewardPreferencePreview(s){
+  if(!/^(localhost|127\.0\.0\.1)$/.test(doc.location?.hostname??'')||
+     new URLSearchParams(doc.location.search).get('estateRewardPreferencesPreview')!=='1')return;
+  const details=$('payout-currency')?.closest('details');
+  if(!details)return;
+  const preview=make('section');preview.id='estate-reward-preference-preview';
+  const v4=s.monthlyPlan?.policyV4;
+  const delivery=v4?.enabled===true&&v4.polluxPayoutsEnabled===true?v4.polluxXrp:null;
+  let route='The current delivery setting could not be confirmed.';
+  if(delivery?.payoutAsset==='img'){
+   route='Eligible XRP rewards are normally converted to IMG.';
+   if(delivery.noTrustlineXrp===true)route+=' XRP can be used instead when the IMG trustline cannot accept the payment; an unavailable trustline check can delay delivery.';
+  }else if(delivery?.payoutAsset==='xrp'){
+   route='Eligible XRP rewards are configured for XRP delivery.';
+  }
+  const label=make('label','PLX/IMG payout preference (proposed)');
+  const example=make('select');example.disabled=true;
+  const option=make('option','Not available to change');example.append(option);label.append(example);
+  preview.append(make('h3','PLX/IMG · Pollux (local preview)'),label,make('p',route),
+   make('p','This does not affect your saved IMG/RLUSD preference. No changes can be saved here, and no reward is guaranteed.','muted'));
+  details.querySelector('#estate-reward-preference-preview')?.remove();
+  details.append(preview);
  }
  async function refresh(){
   const seq=++generation,auth=token();lastToken=auth;

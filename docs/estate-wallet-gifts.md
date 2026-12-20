@@ -108,3 +108,20 @@ the preview uses a mapping solely to exercise existing math. Bulk checkout
 still needs real receipt-to-title settlement and signed testnet reconciliation
 in [#844](https://github.com/Xrpassassin/burn-city/pull/844). Never enable a
 production switch from passing synthetic tests alone.
+
+## Recipient acceptance: SQLite rehearsal
+
+Run `node --test scripts/estate-gift-acceptance-rehearsal.test.cjs` on Node 22+.
+The isolated fixture store tests expiry, cancel/decline, stale titles, operation
+locks, recipient capacity, replay, and rollback when the transfer history
+cannot be written. Independent SQLite workers compete for the last slot in
+one recipient wallet: exactly one transfer can commit. Title, offer status,
+and audit entry commit together; the DEV sponsor and upgrade weight stay
+with the lot. Expiring an offer never changes ownership.
+
+This is not a wallet integration. The test injects actor identity, lock state,
+and clock, and does not touch the production schema, real inventory, or funds.
+Live integration still needs authenticated action-specific wallet approvals,
+shared production purchase/resale/upgrade locks and limits, and a reviewed
+reconciliation design. A fixture acceptance timestamp is not evidence of
+when any reward was earned.

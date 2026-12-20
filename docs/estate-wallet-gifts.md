@@ -140,6 +140,31 @@ the full group in this draft.
 This does not load real holder data, create offers, open a wallet, or transfer
 any titles. A live version must use a verified snapshot and current inventory,
 apply recipient eligibility and capacity rules, revalidate the reviewed mapping
-before opening offers, and require each recipient to accept. Ranking is by
+before assigning titles under the DEV-specific rule below. Ranking is by
 balance, not odds or a lottery; ties use the address as a stable tie-breaker.
 The source must classify pools, custody, and uncertain accounts before planning.
+
+## DEV batch gifts: automatic title assignment
+
+For the approved DEV batch design, this replaces the recipient-acceptance
+step described in the earlier rehearsal above. A fresh verified sender approves
+the exact lot-to-eligible-wallet mapping at a specific snapshot. The exact
+approved batch settles in one transaction or not at all. Recipients do not claim
+or sign for a property. Recipients can see it when they later sign in. Sponsors
+retain no rights to modify a gifted lot. Existing eligible upgrades and the
+physical yard stay with the parcel. This decision does not turn on public
+gifting, change personal gifts, affect real balances or bypass wallet rules.
+
+The cutoff for a DEV gift would be the finalized assignment, not a sign-in or
+a payout time. Previously accrued rewards stay with the prior owner. A new
+owner is eligible for future payouts only under a separately reviewed policy;
+token delivery additionally requires a compatible trustline and receiving
+account. No payout is implied or guaranteed merely by assigning title.
+
+`node --test scripts/estate-auto-assignment-rehearsal.test.cjs` uses only an
+isolated fixture. It exercises a full top-150 plan, exact prior approval,
+one-time commit, capacity, stale title and eligibility conflicts, and rollback
+even if a later audit write fails. Production still needs verified sender
+authorization, a real snapshot and custody classification, shared
+purchase/resale/upgrade locks, a documented eligibility or opt-out policy,
+and review of ownership and payout semantics before activation.

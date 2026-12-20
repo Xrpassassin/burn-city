@@ -15,6 +15,7 @@ on:
       - 'server/estate-portfolio*'
       - 'server/server.js'
       - 'scripts/estate-portfolio-browser-test.mjs'
+      - 'client/js/estate-gift-*.mjs'
       - 'client/js/estates-directory*'
       - 'client/js/estate-purchase-ui.mjs'
       - 'scripts/estate-purchase-browser-test.mjs'
@@ -44,6 +45,6 @@ jobs:
       - name: Browser directory, walking guidance and nearby inspection
         run: node scripts/estates-directory-browser-test.mjs
       - name: Portfolio accounting and hypothetical allocation tests
-        run: node server/estate-portfolio.test.js && node server/estate-capital-allocation.test.js && node --test client/js/estate-funding-route.test.mjs && node client/js/estate-reward-scenario.test.mjs
+        run: node server/estate-portfolio.test.js && node server/estate-capital-allocation.test.js && node --test client/js/estate-funding-route.test.mjs client/js/estate-gift-preview.test.mjs && node client/js/estate-reward-scenario.test.mjs
       - name: Browser owned properties, wallet isolation, scenarios and live status
         run: node scripts/estate-portfolio-browser-test.mjs

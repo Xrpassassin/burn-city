@@ -1,3 +1,4 @@
+import {mountEstateGiftPreview} from './estate-gift-preview.mjs';
 import {estateFundingRoute,estatePayoutRoute} from './estate-funding-route.mjs';
 import {mountEstatePurchase,mountEstateImgTrustline} from './estate-purchase-ui.mjs';
 import {mountEstateTycoon} from './estate-tycoon-ui.mjs';
@@ -174,6 +175,14 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
      openHangar.setAttribute('aria-expanded','true');
     });
     openHangar.setAttribute('aria-expanded','false');card.append(openHangar,hangarPanel);
+   }
+   // Explicit localhost-only UX rehearsal; no transfer endpoint or state changes.
+   if(/^(localhost|127\.0\.0\.1)$/.test(doc.location?.hostname??'')&&
+      new URLSearchParams(doc.location.search).get('estateGiftPreview')==='1'){
+    const wallet=()=>{try{return storage.getItem('bcAcct')||'';}catch{return '';}};
+    const owner=wallet(),auth=token();
+    if(auth&&auth===lastToken)mountEstateGiftPreview(card,{propertyId:p.propertyId,
+      address:p.property?.address||p.propertyId,owner,onCurrentWallet:()=>token()===auth?wallet():null});
    }
    $('owned-properties').append(card);
   }

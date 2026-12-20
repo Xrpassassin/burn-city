@@ -73,7 +73,7 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
  }
  function clearPrivate(message){
   trustlineDispose?.();trustlineDispose=null;current=null;$('payout-currency').value='';$('preference-status').textContent='';$('history-through').textContent='';$('owned-properties').replaceChildren(make('p',message));$('portfolio-summary').textContent='';
-  $('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-pending').replaceChildren();$('wallet-received').textContent='';$('wallet-reward-route').textContent='';$('wallet-controls').hidden=true;
+  $('estate-reward-preference-preview')?.remove();$('pollux-credits')?.replaceChildren();$('wallet-history').replaceChildren();$('wallet-pending').replaceChildren();$('wallet-received').textContent='';$('wallet-reward-route').textContent='';$('wallet-controls').hidden=true;
   renderCatalog();
  }
  function renderHistory(s){
@@ -197,25 +197,32 @@ export function mountEstatePortfolio({doc=document,fetcher=fetch,storage=localSt
  function renderRewardPreferencePreview(s){
   if(!/^(localhost|127\.0\.0\.1)$/.test(doc.location?.hostname??'')||
      new URLSearchParams(doc.location.search).get('estateRewardPreferencesPreview')!=='1')return;
-  const details=$('payout-currency')?.closest('details');
-  if(!details)return;
-  const preview=make('section');preview.id='estate-reward-preference-preview';
-  const v4=s.monthlyPlan?.policyV4;
-  const delivery=v4?.enabled===true&&v4.polluxPayoutsEnabled===true?v4.polluxXrp:null;
-  let route='The current delivery setting could not be confirmed.';
-  if(delivery?.payoutAsset==='img'){
-   route='Eligible XRP rewards are normally converted to IMG.';
-   if(delivery.noTrustlineXrp===true)route+=' XRP can be used instead when the IMG trustline cannot accept the payment; an unavailable trustline check can delay delivery.';
-  }else if(delivery?.payoutAsset==='xrp'){
-   route='Eligible XRP rewards are configured for XRP delivery.';
+  const legacy=$('payout-currency')?.closest('details');
+  if(!legacy)return;
+  legacy.hidden=true;
+  const preview=make('details');preview.id='estate-reward-preference-preview';
+  const previous=$('estate-reward-preference-preview');
+  preview.open=previous?.open??false;
+  preview.append(make('summary','Payout preferences · preview'));
+  function slot(id,title,assets){
+   const label=make('label',title), select=make('select');select.id=id;label.htmlFor=id;
+   const blank=make('option','Choose payout currency');blank.value='';select.append(blank);
+   for(const asset of assets){const option=make('option',asset);option.value=asset;select.append(option);}
+   label.append(select);return label;
   }
-  const label=make('label','PLX/IMG payout preference (proposed)');
-  const example=make('select');example.id='pollux-payout-preference-preview';example.disabled=true;label.htmlFor=example.id;
-  const option=make('option','Not available to change');example.append(option);
-  preview.append(make('h3','PLX/IMG · Pollux (local preview)'),label,example,make('p',route),
-   make('p','This does not affect your saved IMG/RLUSD preference. No changes can be saved here, and no reward is guaranteed.','muted'));
-  details.querySelector('#estate-reward-preference-preview')?.remove();
-  details.append(preview);
+  preview.append(make('p','The base choice covers allocated payouts from IMG/RLUSD, IMG/XRP, and IMG/PLX.'),
+   slot('base-pools-payout-preview','Combined pools',['IMG','XRP']));
+  // Review fixtures may provide one verified project route. Do not infer it from a wallet balance or an issuer alone.
+  const project=s.rewardPreferencePreview?.project;
+  const owned=Array.isArray(s.owned)&&s.owned.some(lot=>lot.propertyId===project?.propertyId);
+  if(owned&&project.connected===true&&typeof project.name==='string'&&project.name.trim()&&
+     typeof project.asset==='string'&&project.asset.trim()&&project.asset.trim().toUpperCase()!=='XRP'){
+   preview.append(make('p','Separate allocation from '+project.name.trim()+'.'),
+    slot('project-pools-payout-preview','Connected project',[project.asset.trim(),'XRP']));
+  }
+  preview.append(make('p','Preview only. Choices aren’t saved and do not change payout routing. Rewards are not guaranteed.','muted'));
+  previous?.remove();
+  legacy.after(preview);
  }
  async function refresh(){
   const seq=++generation,auth=token();lastToken=auth;

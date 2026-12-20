@@ -8,7 +8,8 @@ const root=path.resolve('client'),catalog=JSON.parse(fs.readFileSync(path.join(r
 const calls=[];let paused=false,unavailable=false,unverified=false;
 const live=()=>({capitalAllocationPolicy:{version:3,imgRlusdBps:9900,operatingReserveBps:100},monthlyPlan:{enabled:true,policyV4:{enabled:true,startedMs:1794801218121,splitBps:{imgPlx:9000,imgXrp:500,imgRlusd:500},polluxPayoutsEnabled:true,polluxXrp:{payoutAsset:'img',noTrustlineXrp:true}}},imgRlusdFundingEnabled:false,imgRlusdStatus:'awaiting_pool_activation',liquidityPositions:[],salesEnabled:!paused,salesStatus:paused?'treasury_paused':'open',distributionsEnabled:!paused,imgXrpProfitDistributionsEnabled:!paused});
 function portfolio(wallet){const id=wallet==='wallet-b'?'apartment-01':'trailer-01',property=catalog.properties.find(p=>p.id===id),tier=tiers.get(property.tier),share=tier.shareUnits;
- return {...live(),owned:[{propertyId:id,property,tier,shareUnits:share}],capitalAllocations:[{property_id:id,fundingState:'pending',pool:'IMG/PLX',fundingLegs:[{pair:'IMG/PLX',drops:'2970000'}]}],payoutPreference:{currency:'IMG'},xrpProfitCreditDrops:'0',
+ const project=wallet==='wallet-a'?{connected:true,propertyId:id,name:'Cedar Sample',asset:'SAMPLE'}:{connected:true,propertyId:'trailer-01',name:'Cedar Sample',asset:'SAMPLE'};
+ return {...live(),rewardPreferencePreview:{project},owned:[{propertyId:id,property,tier,shareUnits:share}],capitalAllocations:[{property_id:id,fundingState:'pending',pool:'IMG/PLX',fundingLegs:[{pair:'IMG/PLX',drops:'2970000'}]}],payoutPreference:{currency:'IMG'},xrpProfitCreditDrops:'0',
  portfolio:{properties:[{propertyId:id,imgAllocated24hUnits:'864000000',imgAverageHourlyUnits:'36000000',xrpAllocated24hDrops:'2400000',xrpAverageHourlyDrops:'100000'}],portfolioShareUnits:share,totalShareUnits:6,imgHistoryAvailable:true,xrpHistoryAvailable:true,dataThroughMs:Date.now()-1000,scannerCurrent:true,walletReceived:{complete:!unverified,imgUnits:'1234567',imgAmount:'2.234567',xrpDrops:'51200',rlusdAmount:'0.0123'},monthlyPayments:[{period:'2026-11-15',currency:'RLUSD',amount:'0.0123',state:'paid',hash:'D'.repeat(64)}]},
  polluxRewards:{imgCreditUnits:'20000',imgPayments:[{epoch_start_ms:Date.now(),amount_units:'2000000',state:'paid',tx_hash:'B'.repeat(64)}],
  xrp:{pendingDrops:'45',minPayoutDrops:'1000',payments:[{created_ms:Date.now(),amount_drops:988,state:'paid',tx_hash:'C'.repeat(64)}]}},
@@ -41,15 +42,28 @@ try{
   await page.addInitScript(acct=>{localStorage.setItem('bcToken','wallet-a');localStorage.setItem('bcAcct',acct);},sender.address);
   await page.goto(url+'/estate-properties.html?estateGiftPreview=1&estateRewardPreferencesPreview=1',{waitUntil:'domcontentloaded'});
   await page.getByRole('tab',{name:'My properties',exact:true}).click();
-  await page.getByText('Other reward preferences',{exact:true}).tap();
-  const proposed=page.getByLabel('PLX/IMG payout preference (proposed)',{exact:true});
-  await proposed.waitFor();
-  assert.equal(await proposed.isDisabled(),true);
+  const preview=page.locator('#estate-reward-preference-preview');
+  await preview.getByText('Payout preferences · preview',{exact:true}).tap();
+  const base=preview.getByLabel('Combined pools');
+  const project=preview.getByLabel('Connected project');
+  await base.waitFor();
+  assert.deepEqual(await base.locator('option').evaluateAll(options=>options.map(option=>option.value)),['','IMG','XRP']);
+  assert.deepEqual(await project.locator('option').evaluateAll(options=>options.map(option=>option.value)),['','SAMPLE','XRP']);
+  assert.equal(await preview.locator('select').count(),2);
+  assert.equal(await page.locator('#payout-currency').isVisible(),false,'legacy controls are not part of the preview');
   assert.equal(await page.locator('#payout-currency').inputValue(),'IMG','original wallet preference remains loaded');
-  await page.getByText('XRP can be used instead when the IMG trustline cannot accept the payment',{exact:false}).waitFor();
-  assert.equal(calls.some(c=>c.method==='POST'),false,'opening the local reward preview must never write');
+  await base.selectOption('XRP');await project.selectOption('SAMPLE');
+  await base.selectOption('IMG');assert.equal(await project.inputValue(),'SAMPLE','base choice cannot change project choice');
+  await preview.getByText('IMG/RLUSD, IMG/XRP, and IMG/PLX',{exact:false}).waitFor();
+  assert.equal(calls.some(c=>c.method==='POST'),false,'interaction with both preview choices must never write');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'reward preview fits the phone');
-  await page.getByText('Other reward preferences',{exact:true}).tap();
+  await page.evaluate(()=>{localStorage.setItem('bcToken','wallet-b');dispatchEvent(new StorageEvent('storage',{key:'bcToken'}));});
+  await page.locator('[data-owned-property="apartment-01"]').waitFor();
+  assert.equal(await project.count(),0,'project choice stays hidden when the wallet does not own a connected lot');
+  assert.equal(await preview.locator('select').count(),1);
+  await page.evaluate(()=>{localStorage.setItem('bcToken','wallet-a');dispatchEvent(new StorageEvent('storage',{key:'bcToken'}));});
+  await page.locator('[data-owned-property="trailer-01"]').waitFor();
+  assert.equal(await project.inputValue(),'','sample preference was not saved');
   await page.getByText('Send Estate · preview',{exact:true}).tap();
   await page.getByText('Pick a token holder · sample data',{exact:true}).tap();
   await page.getByRole('button',{name:'Show sample holders'}).tap();

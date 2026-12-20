@@ -59,3 +59,31 @@ export function rehearseCedarExtension({expansion,areas,areaId,actor,verifiedSpo
  return {ok:true,areaId,additionalPropertyIds:[...requestedIds].sort(),totalParcels:own.propertyIds.length+requestedIds.length,
   previewOnly:true,purchaseRequired:true};
 }
+
+// Choose one connected footprint from a snapshot of available parcels.
+// These IDs are a proposal, not a hold. A caller cannot use this result as
+// evidence of availability after the snapshot changes.
+export function planCedarFootprint({expansion,availableIds,excludedIds=[],quantity}={}){
+ if(!Array.isArray(expansion?.blocks)||!Array.isArray(availableIds)||!Array.isArray(excludedIds)||
+    !Number.isSafeInteger(quantity)||quantity<1||quantity>MAX_BATCH)return fail('invalid_footprint');
+ const graph=cedarCells(expansion);
+ if(!graph)return fail('invalid_catalog');
+ const excluded=new Set(excludedIds);
+ const free=new Set(availableIds.filter(id=>graph.location.has(id)&&!excluded.has(id)));
+ const seen=new Set();
+ for(const id of [...free].sort()){
+  if(seen.has(id))continue;
+  const footprint=[id];
+  seen.add(id);
+  for(let i=0;i<footprint.length&&footprint.length<quantity;i++){
+   for(const adjacent of graph.neighbors(footprint[i])){
+    if(!free.has(adjacent)||seen.has(adjacent))continue;
+    seen.add(adjacent);
+    footprint.push(adjacent);
+    if(footprint.length===quantity)break;
+   }
+  }
+  if(footprint.length===quantity)return {ok:true,propertyIds:footprint.sort(),previewOnly:true};
+ }
+ return fail('insufficient_connected_parcels');
+}

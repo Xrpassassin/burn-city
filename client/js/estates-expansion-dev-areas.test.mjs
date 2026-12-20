@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {buildEstateExpansion} from './estates-expansion-layout.mjs';
-import {rehearseCedarExtension} from './estates-expansion-dev-areas.mjs';
+import {planCedarFootprint,rehearseCedarExtension} from './estates-expansion-dev-areas.mjs';
 const expansion=buildEstateExpansion({released:{trailer:160}});
 const id=n=>'trailer-'+String(n).padStart(4,'0');
 const left={id:'left',sponsor:'first-fixture',propertyIds:[id(11)]};
@@ -26,4 +26,49 @@ test('the sponsor can extend across a block edge, never around the checkout limi
  assert.equal(review({requestedIds:[id(12),id(12)]}).error,'invalid_extension');
  assert.equal(review({requestedIds:Array.from({length:151},(_,i)=>id(i+12))}).error,'invalid_extension');
  assert.equal(review({requestedIds:['public-road']}).error,'unknown_parcel');
+});
+
+test('proposes exact, disjoint connected 150 and 17 footprints around unavailable parcels',()=>{
+ const larger=buildEstateExpansion({released:{trailer:250}});
+ const availableIds=larger.properties.map(property=>property.id);
+ const excludedIds=[id(11),id(12),id(53),id(65),id(177)];
+ const first=planCedarFootprint({expansion:larger,availableIds,excludedIds,quantity:150});
+ assert.equal(first.ok,true);
+ assert.equal(first.previewOnly,true);
+ assert.equal(first.propertyIds.length,150);
+ assert.deepEqual(first,planCedarFootprint({expansion:larger,availableIds:[...availableIds].reverse(),excludedIds,quantity:150}));
+ const occupied=[...excludedIds,...first.propertyIds];
+ const second=planCedarFootprint({expansion:larger,availableIds,excludedIds:occupied,quantity:17});
+ assert.equal(second.ok,true);
+ assert.equal(second.propertyIds.length,17);
+ for(const parcel of first.propertyIds)assert.ok(!excludedIds.includes(parcel));
+ for(const parcel of second.propertyIds)assert.ok(!occupied.includes(parcel));
+ for(const footprint of [first,second]){
+  const [anchor,...requestedIds]=footprint.propertyIds;
+  assert.equal(review({expansion:larger,areas:[{...left,propertyIds:[anchor]}],availableIds,requestedIds}).ok,true);
+ }
+ const positions=new Map(larger.blocks.flatMap(block=>block.lots.map(lot=>[lot.propertyId,lot.position])));
+ for(const block of expansion.blocks)for(const lot of block.lots)assert.deepEqual(positions.get(lot.propertyId),lot.position);
+});
+
+test('never bridges a gap, a diagonal block boundary, or a legacy parcel',()=>{
+ const larger=buildEstateExpansion({released:{trailer:180}});
+ const plan=(availableIds,quantity)=>planCedarFootprint({expansion:larger,availableIds,quantity});
+ const unavailable={ok:false,error:'insufficient_connected_parcels'};
+ assert.deepEqual(plan([id(11),id(13),id(14)],3),unavailable);
+ assert.deepEqual(plan([id(170),id(171)],2),unavailable);
+ assert.deepEqual(plan([id(10),id(11)],2),unavailable);
+ assert.deepEqual(plan([id(13),id(14)],2),{ok:true,propertyIds:[id(13),id(14)],previewOnly:true});
+ assert.deepEqual(plan([id(11)],1),{ok:true,propertyIds:[id(11)],previewOnly:true});
+ assert.equal(plan([id(11)],151).error,'invalid_footprint');
+});
+
+test('a refreshed snapshot cannot reuse a parcel from a stale proposal',()=>{
+ const availableIds=[id(11),id(12),id(13)];
+ const options={expansion,availableIds,quantity:2};
+ const initial=planCedarFootprint(options);
+ assert.deepEqual(initial.propertyIds,[id(11),id(12)]);
+ assert.deepEqual(planCedarFootprint({...options,excludedIds:[id(11)]}).propertyIds,[id(12),id(13)]);
+ assert.deepEqual(planCedarFootprint({...options,excludedIds:[id(12)]}),{ok:false,error:'insufficient_connected_parcels'});
+ assert.deepEqual(availableIds,[id(11),id(12),id(13)]);
 });

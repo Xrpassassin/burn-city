@@ -230,3 +230,27 @@ test('one expansion trailer follows one reservation and receipt to one fixture t
  assert.equal(finalizeCedarFixture(f.second,plan).created,false);
  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_property_ownership WHERE property_id=?').get(lot.id).n,0);
 });
+
+test('connected Cedar rollback restores survey and holds; the same request can then succeed',t=>{
+ const request={buyer,key,terms,now,demand:{trailer:17}};
+ const normal=rig(t);
+ assert.throws(()=>normal.api.reserveConnectedCedar(request),/offline_only/);
+ const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
+ f.db.prepare("INSERT INTO estate_bulk_stock(tier,released_total) VALUES('trailer',11)").run();
+ f.db.prepare('INSERT INTO estate_property_ownership VALUES (?,?,?,?,?,?)')
+  .run('trailer-0011',other,'cedar-existing-title',3000000,1,now);
+ const before=f.db.prepare('SELECT * FROM estate_property_ownership').all();
+ f.db.exec(`CREATE TRIGGER cedar_test_abort BEFORE INSERT ON estate_sale_reservations
+ WHEN (SELECT COUNT(*) FROM estate_sale_reservations)=3 BEGIN SELECT RAISE(ABORT,'cedar_test_abort'); END;`);
+ assert.throws(()=>f.api.reserveConnectedCedar(request),/cedar_test_abort/);
+ assert.equal(f.db.prepare("SELECT released_total FROM estate_bulk_stock WHERE tier='trailer'").get().released_total,11);
+ for(const name of ['estate_sale_reservations','estate_bulk_batches','estate_bulk_items','estate_bulk_demand'])
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM '+name).get().n,0);
+ assert.deepEqual(f.db.prepare('SELECT * FROM estate_property_ownership').all(),before);
+ f.db.exec('DROP TRIGGER cedar_test_abort');
+ const retry=f.api2.reserveConnectedCedar(request);
+ assert.equal(retry.lots.length,17);
+ assert.ok(retry.lots.every(lot=>lot.id!=='trailer-0011'));
+ assert.deepEqual(f.api.reserveConnectedCedar(request),retry);
+ assert.throws(()=>f.api.reserveDemand(request),/idempotency_conflict/);
+});

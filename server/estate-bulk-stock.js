@@ -56,6 +56,22 @@ function createEstateBulkStock(db,legacy){
    if(ids.length<n)throw Error('estate_district_capacity');
    return ids.slice(0,n);
   });},
+  selectConnectedCedar(quantity,now){
+   // Offline only. Re-read availability inside the caller's BEGIN IMMEDIATE.
+   const {buildEstateExpansion,ESTATE_LOTS_PER_BLOCK}=require('../client/js/estates-expansion-layout.mjs');
+   const {planCedarFootprint}=require('../client/js/estates-expansion-dev-areas.mjs');
+   const excludedIds=[...blocked(now)],before=count('trailer');
+   for(let total=Math.max(before,LEGACY.trailer+quantity);;total=Math.min(TOTAL_PER_TIER,total+ESTATE_LOTS_PER_BLOCK)){
+    const expansion=buildEstateExpansion({released:{trailer:total}});
+    const plan=planCedarFootprint({expansion,quantity,excludedIds,availableIds:expansion.properties.map(p=>p.id)});
+    if(plan.ok){
+     const last=Number(plan.propertyIds.at(-1).slice(-4));
+     if(last>before)grow.run('trailer',last);
+     return plan.propertyIds;
+    }
+    if(total===TOTAL_PER_TIER)throw Error('estate_district_capacity');
+   }
+  },
   find(id){
    const m=/^(trailer|apartment|starter|family|mansion)-(\d{4})$/.exec(id);
    if(!m)return null;const ordinal=+m[2],tier=m[1];

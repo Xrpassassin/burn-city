@@ -168,15 +168,21 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
  function reserveDemand(input={}){
   if(!stock)throw Error('demand_stock_offline_only');
   const entries=demandEntries(input.demand,MAX_LOTS);
-  return reserveIntent(input,entries);
+  return reserveIntent(input,entries,false);
  }
- function reserveIntent({buyer,key,lotIds,terms,now=Date.now(),ttlMs=600000},entries=null){
+ function reserveConnectedCedar(input={}){
+  if(!stock)throw Error('demand_stock_offline_only');
+  const entries=demandEntries(input.demand,MAX_LOTS);
+  if(entries.length!==1||entries[0][0]!=='trailer')throw Error('invalid_cedar_demand');
+  return reserveIntent(input,entries,true);
+ }
+ function reserveIntent({buyer,key,lotIds,terms,now=Date.now(),ttlMs=600000},entries=null,connected=false){
   window(now);checkTerms(terms);
   if(!ADDR.test(buyer||'')||buyer===treasury||!KEY.test(key||'')||(!entries&&(!Array.isArray(lotIds)||
     lotIds.length<1||lotIds.length>MAX_LOTS||!lotIds.every(id=>typeof id==='string'&&id.length>0&&id.length<=100)||
     new Set(lotIds).size!==lotIds.length))||!Number.isSafeInteger(ttlMs)||ttlMs<60000||ttlMs>900000)
    throw Error('invalid_batch_request');
-  const request=entries&&JSON.stringify(entries);
+  const request=entries&&JSON.stringify(connected?{connectedCedar:entries}:entries);
   return transaction(()=>{
    const prior=idem.get(buyer,key);
    if(prior){const p=display(prior,now),old=readDemand?.get(prior.id)?.request??null;
@@ -186,7 +192,7 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
       throw Error('batch_idempotency_conflict');
     return p;
    }
-   const ids=(entries?stock.select(entries,now):[...lotIds]).sort();
+   const ids=(connected?stock.selectConnectedCedar(entries[0][1],now):entries?stock.select(entries,now):[...lotIds]).sort();
    expire.run(now);
    const used=new Map();
    for(const id of new Set([...owned.all(buyer),...singleHolds.all(buyer,now),...bulkHolds.all(buyer,now)].map(r=>r.property_id))){
@@ -284,7 +290,7 @@ function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,
    return display(lookup(id,buyer),now);
   });
  }
- return {reserve,reserveDemand,maintainStock:(now=Date.now())=>{
+ return {reserve,reserveDemand,reserveConnectedCedar,maintainStock:(now=Date.now())=>{
   if(!stock)throw Error('demand_stock_offline_only');window(now);return transaction(()=>stock.ensureStock(now));
  },prepare,recordVerifiedReceipt,release,
   readPreparedIntent:(id,buyer)=>{const r=lookup(id,buyer);if(r.phase!=='pending')throw Error('batch_not_pending');return payload(r);},

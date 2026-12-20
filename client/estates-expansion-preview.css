@@ -20,3 +20,5 @@ header p{max-width:64ch;margin:.2rem 0;color:#ced8cf}.eyebrow{font-size:.72rem;l
 #estate-bulk-preview select,#estate-bulk-preview input,#estate-bulk-preview button{min-height:44px;padding:.42rem .65rem;border:1px solid #648270;border-radius:6px;background:#222e27;color:#f4f6f0;max-width:100%;font:inherit}
 #estate-bulk-preview input{width:8ch}
 @media(max-width:580px){#estate-bulk-preview form>label{flex:1 1 100%}}
+
+.cedar-yard{margin-top:1rem}.cedar-yard h2{margin:0}.cedar-yard output{display:block}.cedar-yard svg{display:block;width:min(100%,22rem);height:auto;background:#1b2722;border-radius:8px}

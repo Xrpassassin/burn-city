@@ -23,6 +23,8 @@ test('Cedar: the exact 150 receipt-backed lots can be rehearsed through one DEV 
  const {previewEstateExpansion}=await import('../client/js/estates-expansion-layout.mjs');
  const {makeHolderDistribution}=await import('../client/js/estate-holder-distribution.mjs');
  const cedar=previewEstateExpansion(catalog,{trailer:160});
+ const {cedarYardFor}=await import('../client/js/estates-expansion-cedar-yards.mjs');
+ const yards=new Map(cedar.blocks.flatMap(b=>b.lots.map(p=>[p.propertyId,cedarYardFor(b,p.propertyId,cedar.connectorRoads)])));
  const props=new Map(cedar.properties.map(p=>[p.id,p]));
  const ids=[...props.keys()];
  assert.equal(ids.length,150);
@@ -74,6 +76,7 @@ test('Cedar: the exact 150 receipt-backed lots can be rehearsed through one DEV 
   assert.equal(s.title(lot).owner,recipient);
   assert.equal(s.title(lot).sponsor,buyer);
   assert.equal(s.title(lot).revision,1);
+  assert.equal(yards.get(lot)?.propertyId,lot,'the assigned title retains its own parcel grid');
  }
  assert.deepEqual(s.execute({id:approval,actor:buyer}),gifted);
  assert.equal(finalizeCedarFixture(db,issuance).created,false);

@@ -1,3 +1,4 @@
+import {cedarYardFor} from './estates-expansion-cedar-yards.mjs';
 import {previewEstateExpansion} from './estates-expansion-layout.mjs';
 const SCENARIOS=Object.freeze({
  cedar:Object.freeze({trailer:160}),
@@ -20,11 +21,45 @@ async function start(){
  }catch{gate.textContent='The planning catalog could not be loaded. Existing Estates are unaffected.';return;}
  const scenario=$('estate-preview-scenario'),picker=$('estate-preview-district'),summary=$('estate-preview-summary'),blockStatus=$('estate-preview-block');
  const prev=$('estate-preview-prev'),next=$('estate-preview-next'),viewport=$('estate-preview-viewport'),fallback=$('estate-preview-fallback');
- let districtIndex=0,blockIndex=0,frame=0,stage=null;
+ let districtIndex=0,blockIndex=0,frame=0,stage=null,shownBlock=null;
+ const yardPanel=$('cedar-yard'),yardLot=$('cedar-yard-lot'),yardLevel=$('cedar-yard-level'),yardMap=$('cedar-yard-map');
+ function showYard(){
+  if(!shownBlock?.cedar||!yardMap)return;
+  const lot=shownBlock.lots.find(p=>p.propertyId===yardLot.value);if(!lot)return;
+  const g=cedarYardFor(shownBlock,lot.propertyId,current.connectorRoads),[, ,cells]=g.row;
+  const {width:w,depth:d}=lot.dimensions,home=lot.buildingFootprint,v=shownBlock.cedar.driveways.find(v=>v.propertyId===lot.propertyId);
+  const rect=(x,y,width,height,fill,cls)=>{
+   const n=document.createElementNS('http://www.w3.org/2000/svg','rect');
+   for(const [k,val] of Object.entries({x,y,width,height,fill,...(cls&&{class:cls})}))n.setAttribute(k,String(val));
+   return n;
+  };
+  const until=Number(yardLevel.value),nodes=[rect(-w/2,-d/2,w,d,'#263730')];
+  let count=0;
+  for(let i=0;i<cells.length;i+=3){
+   if(cells[i+2]>until)continue;
+   count++;nodes.push(rect(cells[i]-.48,cells[i+1]-.48,.96,.96,'#76c094','buildable-cell'));
+  }
+  const ox=lot.position.x,left=Math.max(-w/2,Math.min(v.x1,v.x2)-ox),right=Math.min(w/2,Math.max(v.x1,v.x2)-ox);
+  nodes.push(rect(left,-v.width/2,right-left,v.width,'#7e8994'),rect(-home.width/2,-home.depth/2,home.width,home.depth,'#e3bb84'));
+  yardMap.replaceChildren(...nodes);
+  $('cedar-yard-count').textContent=lot.propertyId+' · '+count+' buildable cells';
+ }
+ yardLot?.addEventListener('change',showYard);
+ yardLevel?.addEventListener('change',showYard);
  function jump(){
   const district=current?.districts[districtIndex],block=district?.blocks[blockIndex];if(!block)return;
   blockStatus.textContent=district.label+' · block '+(blockIndex+1)+' of '+district.blocks.length+' · '+block.lots.length+' planned plots';
   prev.disabled=blockIndex===0;next.disabled=blockIndex>=district.blocks.length-1;
+  shownBlock=block;
+  if(yardPanel){
+   yardPanel.hidden=!block.cedar;
+   if(block.cedar){
+    const last=yardLot.value;
+    yardLot.replaceChildren(...block.lots.map(p=>new Option(p.address,p.propertyId)));
+    if(block.lots.some(p=>p.propertyId===last))yardLot.value=last;
+    showYard();
+   }
+  }
   if(!stage)return;
   const {x,z}=block.terrain.position;
   stage.camera.position.set(x+71,74,z+100);stage.controls.target.set(x,0,z);

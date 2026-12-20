@@ -33,6 +33,20 @@
   <p class="caption" id="estate-preview-block" aria-live="polite"></p>
   <p class="caption">Drag to orbit and pinch or scroll to zoom. Use the buttons to jump between blocks.</p>
  </section>
+ <section class="planner cedar-yard" id="cedar-yard" aria-label="Cedar buildable yard preview" hidden>
+  <h2>Preview a Cedar yard</h2>
+  <p class="caption">See the buildable space at each upgrade level. The trailer, driveway, and neighbors stay put. Preview only; nothing can be saved here.</p>
+  <div class="controls">
+   <label>Cedar lot <select id="cedar-yard-lot"></select></label>
+   <label>Yard upgrade level <select id="cedar-yard-level">
+    <option value="0">Starter yard</option><option value="1">Level 1</option><option value="2">Level 2</option>
+    <option value="3">Level 3</option><option value="4">Level 4</option><option value="5">Level 5</option>
+   </select></label>
+  </div>
+  <output class="caption" id="cedar-yard-count" aria-live="polite"></output>
+  <svg id="cedar-yard-map" role="img" aria-label="Overhead lot with trailer, driveway, and buildable yard" viewBox="-10 -9 20 18"></svg>
+  <p class="caption">Green: buildable · tan: trailer · slate: driveway</p>
+ </section>
  <section id="estate-bulk-preview" aria-label="Bulk reservation demo"></section>
 </div>
 </main>

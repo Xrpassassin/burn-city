@@ -44,3 +44,18 @@ test('moving an upgrade piece preserves its original id; cancel and undo restore
  assert.ok(e.redo());
  assert.deepEqual(e.snapshot().draft.moves,[{id:seed.id,x:1,z:1,rotation:90}]);
 });
+
+test('Clear Lot removes only player placements and one Undo restores the entire build',()=>{
+ const e=make();
+ for(const x of [1,2]){
+  assert.ok(e.choose('block'));e.tap(x,0);assert.ok(e.confirm());
+ }
+ const full=e.snapshot().props;
+ assert.ok(e.clearPlaced());
+ assert.deepEqual(e.snapshot().props,[seed]);
+ assert.equal(e.clearPlaced(),false);
+ assert.ok(e.undo());
+ assert.deepEqual(e.snapshot().props,full);
+ assert.ok(e.redo());
+ assert.deepEqual(e.snapshot().props,[seed]);
+});

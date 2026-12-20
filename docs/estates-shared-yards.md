@@ -18,9 +18,11 @@ The versioned v1 zones are shared by server and editor. They keep roads,
 landmarks, door approaches, vegetation, curb dressing and reserved exterior
 upgrade fixtures clear. Existing verified prestige levels (not local upgrade
 previews) unlock more of the reserved grid. The owner and expected revision
-are checked in the same SQLite transaction as the write. Saves belong to the
-owner and lot, not the browser. A new property owner cannot see or overwrite
-the old wallet’s save. Public reads return only visible placements, not wallet
+are checked in the same SQLite transaction as the write. The saved build belongs to the lot, not the owner wallet. A new verified owner
+inherits the same public arrangement and its revision; the former owner can
+no longer edit. Clear Lot removes player-placed pieces only, not the house or
+upgrades. It requires confirmation, and the Undo arrow restores the entire
+build in one step. Clearing is private until saved. Public reads return only visible placements, not wallet
 identity or pending edits. Models load from the existing credited kit; the
 client renders nearby saved yards only.
 

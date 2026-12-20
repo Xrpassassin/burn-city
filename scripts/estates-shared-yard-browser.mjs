@@ -117,6 +117,12 @@ try{
   await tapCell(page,second);
   await dlg.getByRole('button',{name:'Confirm move'}).tap();
   assert.equal((await fetch(base+'/api/estates/yards').then(r=>r.json())).yards.length,0,'no save while previewing');
+  await dlg.getByRole('button',{name:'Clear lot',exact:true}).tap();
+  assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
+  await dlg.getByRole('button',{name:'Confirm clear',exact:true}).tap();
+  assert.match(await dlg.locator('[data-yard="info"]').textContent(),/0 \/ 64/);
+  await dlg.getByRole('button',{name:'Undo',exact:true}).tap();
+  assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
   await dlg.getByRole('button',{name:'Save yard'}).tap();
   await dlg.getByText('Yard saved. Visitors can see it.').waitFor();
   await dlg.getByRole('button',{name:'Close',exact:true}).tap();

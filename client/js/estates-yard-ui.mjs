@@ -16,6 +16,8 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
     .bc-estate-yard button,.bc-estate-yard select{box-sizing:border-box;min-height:44px;padding:6px 10px;color:inherit;
       background:#303a34;border:1px solid #786a53;border-radius:7px;font:inherit}
     .bc-estate-yard button:disabled{opacity:.45}
+    .bc-estate-yard button[data-yard="clear"]{min-width:114px}
+    .bc-estate-yard button[data-yard="undo"],.bc-estate-yard button[data-yard="redo"]{min-width:44px;font-size:20px}
     .bc-estate-yard button[data-yard="save"]{background:#714c22}
     .bc-estate-yard select{max-width:100%;min-width:0}
     .bc-estate-yard section{display:grid;gap:7px}
@@ -34,12 +36,13 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
   <button type="button" data-yard="south" aria-label="Move cursor down">↓</button><button type="button" data-yard="east" aria-label="Move cursor right">→</button><button type="button" data-yard="select">Select square</button></nav>
   <footer><button type="button" data-yard="move">Move</button><button type="button" data-yard="rotate">Rotate</button>
   <button type="button" data-yard="confirm">Place</button><button type="button" data-yard="remove">Remove</button>
-  <button type="button" data-yard="cancel">Cancel preview</button><button type="button" data-yard="undo">Undo</button>
-  <button type="button" data-yard="redo">Redo</button><button type="button" data-yard="discard" hidden>Discard edits</button>
+  <button type="button" data-yard="cancel">Cancel preview</button><button type="button" data-yard="undo" aria-label="Undo" title="Undo">↶</button>
+  <button type="button" data-yard="redo" aria-label="Redo" title="Redo">↷</button>
+  <button type="button" data-yard="clear">Clear lot</button><button type="button" data-yard="discard" hidden>Discard edits</button>
   <button type="button" data-yard="save">Save yard</button></footer></div></section>`;
   const get=id=>dialog.querySelector('[data-yard="'+id+'"]');
   const level=initial.level,editor=createEstateYardEditor({yard,level,placed:initial.props});
-  let revision=initial.revision,lastSaved=JSON.stringify(initial.props),busy=false,closed=false,notice='',confirmClose=false;
+  let revision=initial.revision,lastSaved=JSON.stringify(initial.props),busy=false,closed=false,notice='',confirmClose=false,confirmClear=false;
   const cells=[...yard.cells.values()],first=cells.find(c=>c.level<=level);
   let cursor={x:first.x,z:first.z},listKey=null;
   const x0=Math.min(...cells.map(c=>c.x)),z0=Math.min(...cells.map(c=>c.z));
@@ -73,12 +76,26 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
       discard:confirmClose,save:dirty&&!g};
     for(const [id,allow] of Object.entries(actions))get(id).disabled=busy||!allow;
     get('discard').hidden=!confirmClose;
+    get('clear').disabled=busy||!!g||!s.draft.placed.length;
+    get('clear').textContent=confirmClear?'Confirm clear':'Clear lot';
     get('info').textContent=s.props.length+' / '+SHARED_YARD_LIMIT+' pieces · Yard level '+level;
     get('notice').textContent=notice||(g?(g.x===null?'Tap a square to preview.':g.valid?'This piece fits.':"This piece doesn’t fit here."):
       s.selection?'Item selected. Move it or remove it.':'Choose a piece or tap a placed item. Saved yards are visible to visitors.');
     onPreview(g,s.props);
   }
-  const redraw=()=>{notice='';confirmClose=false;paint();};
+  const redraw=()=>{notice='';confirmClose=false;confirmClear=false;paint();};
+  get('clear').onclick=()=>{
+    if(busy)return;
+    if(!confirmClear){
+      confirmClear=true;confirmClose=false;
+      notice='Clear all placed yard items? Your house and upgrades stay. Tap Confirm clear to continue.';
+      paint();return;
+    }
+    if(!editor.clearPlaced())return;
+    confirmClear=false;
+    notice='Yard cleared in this draft. Tap Undo ↶ to put everything back, or Save yard to publish.';
+    paint();
+  };
   function tap(x,z){if(busy)return;cursor={x,z};editor.tap(x,z);redraw();}
   function step(dx,dz){
     if(busy)return;const x=Math.max(x0,Math.min(x0+width-1,cursor.x+dx)),z=Math.max(z0,Math.min(z0+depth-1,cursor.z+dz));
@@ -101,13 +118,14 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
   const close=()=>{if(closed)return;closed=true;dialog.close();dialog.remove();onClose();};
   const requestClose=()=>{
     if(busy)return;
+    confirmClear=false;
     if(lastSaved===JSON.stringify(editor.snapshot().draft.placed))close();
     else{confirmClose=true;notice='Save your yard or discard the unsaved edits.';paint();}
   };
   get('close').onclick=requestClose;get('discard').onclick=close;
   dialog.oncancel=e=>{e.preventDefault();requestClose();};
   get('save').onclick=async()=>{
-    const props=editor.snapshot().draft.placed;busy=true;notice='Saving yard…';paint();
+    const props=editor.snapshot().draft.placed;confirmClear=false;busy=true;notice='Saving yard…';paint();
     try{const result=await save({version:initial.version,revision,props});
       if(closed)return;revision=result.revision;lastSaved=JSON.stringify(result.props);confirmClose=false;notice='Yard saved. Visitors can see it.';
     }catch(e){if(!closed)notice=e.message||'Could not save. Try again.';}

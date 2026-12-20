@@ -73,6 +73,14 @@ export function createEstateYardEditor({yard,level,defaults=[],moves=[],placed=[
       clear();
       return true;
     },
+    clearPlaced(){
+      if(ghost||!state.placed.length)return false;
+      const next=clone(state);
+      next.placed=[];
+      if(!commit(next))return false;
+      clear();
+      return true;
+    },
     cancel(){ghost=null;},
     undo(){
       if(ghost||!past.length)return false;

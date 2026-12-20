@@ -59,10 +59,30 @@ test('owner-only save, overlaps and locked cells rejected, durable reload, upgra
     assert.deepEqual(store.state(propertyId,'owner').props,[first]);
     assert.equal(store.save({...save,revision:1,props:[first,second]}).revision,2);
     db.exec("UPDATE estate_property_ownership SET acct='new-owner'");
-    assert.deepEqual(store.world().yards,[]);
+    assert.deepEqual(store.world().yards,[{propertyId,revision:2,props:[first,second]}]);
     assert.equal(store.save({...save,revision:2}).error,'property_owner_required');
-    assert.deepEqual(store.state(propertyId,'new-owner').props,[]);
+    assert.deepEqual(store.state(propertyId,'new-owner').props,[first,second]);
+    assert.equal(store.save({...save,acct:'new-owner',revision:1,props:[]}).error,'yard_revision_conflict');
+    assert.equal(store.save({...save,acct:'new-owner',revision:2,props:[]}).revision,3);
+    assert.deepEqual(store.world().yards,[{propertyId,revision:3,props:[]}]);
     db.exec("UPDATE estate_property_ownership SET acct='owner'");
-    assert.deepEqual(store.state(propertyId,'owner').props,[first,second]);
+    assert.deepEqual(store.state(propertyId,'owner').props,[],'an old layout must not reappear');
   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('one-time preview migration imports only the layout visible to the current owner',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec(`CREATE TABLE estate_property_ownership(property_id TEXT PRIMARY KEY,acct TEXT NOT NULL);
+      INSERT INTO estate_property_ownership VALUES('trailer-01','current'),('trailer-02','current');
+      CREATE TABLE estate_shared_yards(property_id TEXT,owner TEXT,revision INTEGER,grid_version INTEGER,props_json TEXT,
+        PRIMARY KEY(property_id,owner));
+      INSERT INTO estate_shared_yards VALUES('trailer-01','former',8,1,'[]'),('trailer-01','current',2,1,'[]'),('trailer-02','former',7,1,'[]');`);
+    const read=()=>createEstateYardStore({db,levelFor:()=>0});
+    assert.equal(read().state('trailer-01','current').revision,2);
+    assert.equal(read().save({propertyId:'trailer-01',acct:'current',version:1,revision:2,props:[]}).revision,3);
+    db.exec("UPDATE estate_property_ownership SET acct='former'");
+    assert.equal(read().state('trailer-01','former').revision,3,'no archived draft replaces the lot');
+    assert.equal(read().state('trailer-02','former').revision,0,'a dormant archive cannot appear after restarting');
+  }finally{db.close();}
 });

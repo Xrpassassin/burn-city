@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'client/js/estate-ownership*'
+      - 'client/js/estate-resale*'
+      - 'server/estate-resale-market*'
       - 'client/js/estates-island-renderer*'
       - 'client/js/movement-games-menu.js'
       - 'client/js/app.js'
@@ -48,6 +50,8 @@ jobs:
         run: node scripts/estates-directory-browser-test.mjs
       - name: Portfolio accounting and hypothetical allocation tests
         run: node server/estate-portfolio.test.js && node server/estate-capital-allocation.test.js && node --test client/js/estate-funding-route.test.mjs client/js/estate-gift-preview.test.mjs && node client/js/estate-reward-scenario.test.mjs
+      - name: Verify owner resale fact sheet
+        run: node --test server/estate-resale-market.test.js client/js/estate-resale-ui.test.mjs
       - name: Rehearse project park gift and upgrade accounting
         run: node --test scripts/estate-project-park-rehearsal.test.cjs scripts/estate-gift-acceptance-rehearsal.test.cjs
       - name: Browser owned properties, wallet isolation, scenarios and live status

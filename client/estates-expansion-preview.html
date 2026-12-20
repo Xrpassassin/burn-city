@@ -19,6 +19,11 @@
      <option value="homes">House demand only</option>
     </select>
    </label>
+   <label>Map view <select id="estate-preview-visibility">
+     <option value="public">Public · settled lots only</option>
+     <option value="planning">Planning · all surveyed lots</option>
+   </select></label>
+   <label>Demo settled lot count <input type="number" id="estate-preview-settled" min="0" step="1" value="0" inputmode="numeric"></label>
    <label>District <select id="estate-preview-district" aria-label="District"></select></label>
    <div class="block-controls">
     <button type="button" id="estate-preview-prev">Previous block</button>
@@ -31,6 +36,7 @@
    <span class="model-label" aria-hidden="true">PREVIEW · NOT FOR SALE</span>
   </div>
   <p class="caption" id="estate-preview-block" aria-live="polite"></p>
+  <p class="caption">The count is a simulation, not a purchase. Unissued houses, driveways, and yard grids stay hidden in Public view.</p>
   <p class="caption">Drag to orbit and pinch or scroll to zoom. Use the buttons to jump between blocks.</p>
  </section>
  <section class="planner cedar-yard" id="cedar-yard" aria-label="Cedar buildable yard preview" hidden>

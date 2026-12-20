@@ -2,6 +2,7 @@ import {renderCedarStreets} from './estates-expansion-cedar-render.mjs';
 import {renderEstateHouses,setEstateHouseNight} from './estates-house-design.mjs';
 import {disposeEstateSurfaceMaterial} from './estates-material-fidelity.mjs';
 import {ESTATE_BLOCK_CAP} from './estates-expansion-layout.mjs';
+import {visibleEstateBlock} from './estates-expansion-visibility.mjs';
 const COLORS=Object.freeze({trailer:0xcf8459,apartment:0x73c5c5,starter:0x86b77d,family:0x7b9fc2,mansion:0xd1b368});
 const settle=(T,parent,list,color,name)=>{
  if(!list.length)return;
@@ -40,15 +41,16 @@ function borders(block){
  * Render only the four nearest blocks (or a tighter phone budget).
  * This is deliberately a read-only expansion renderer, not the sales UI.
  */
-export function createEstatesExpansionRenderer({THREE,scene,expansion,preview=false,maxBlocks=ESTATE_BLOCK_CAP}={}){
+export function createEstatesExpansionRenderer({THREE,scene,expansion,preview=false,maxBlocks=ESTATE_BLOCK_CAP,isLotVisible=()=>true}={}){
  if(preview!==true)throw new Error('Expansion renderer requires explicit read-only preview mode');
- if(!scene?.add||!THREE?.InstancedMesh||!THREE.Object3D||!expansion?.nearbyBlocks||
+ if(typeof isLotVisible!=='function'||!scene?.add||!THREE?.InstancedMesh||!THREE.Object3D||!expansion?.nearbyBlocks||
     !Number.isSafeInteger(maxBlocks)||maxBlocks<1||maxBlocks>ESTATE_BLOCK_CAP)throw new TypeError('Invalid Estates expansion renderer options');
  const root=new THREE.Group();root.name='estates-expansion-preview-no-sales';scene.add(root);
  const connector=new THREE.Group();connector.name='estates-expansion-preview-connector';root.add(connector);
  settle(THREE,connector,expansion.connectorRoads,0x4f504f,'north-causeway-and-access-road');
  const active=new Map();let disposed=false,night=false,last=null,changed=false;
- function mount(block){
+ function mount(plannedBlock){
+   const block=visibleEstateBlock(plannedBlock,isLotVisible);
    const group=new THREE.Group();group.name=block.id;root.add(group);
    settle(THREE,group,[block.terrain],0x607650,'district-grass');
    if(block.cedar)renderCedarStreets(THREE,group,block.cedar);

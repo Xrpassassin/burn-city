@@ -1,3 +1,4 @@
+import {issuedEstateLotVisibility,visibleEstateBlock} from './estates-expansion-visibility.mjs';
 import {cedarYardFor} from './estates-expansion-cedar-yards.mjs';
 import {previewEstateExpansion} from './estates-expansion-layout.mjs';
 const SCENARIOS=Object.freeze({
@@ -21,7 +22,20 @@ async function start(){
  }catch{gate.textContent='The planning catalog could not be loaded. Existing Estates are unaffected.';return;}
  const scenario=$('estate-preview-scenario'),picker=$('estate-preview-district'),summary=$('estate-preview-summary'),blockStatus=$('estate-preview-block');
  const prev=$('estate-preview-prev'),next=$('estate-preview-next'),viewport=$('estate-preview-viewport'),fallback=$('estate-preview-fallback');
- let districtIndex=0,blockIndex=0,frame=0,stage=null,shownBlock=null;
+ const mode=$('estate-preview-visibility'),demoSettled=$('estate-preview-settled');
+ let districtIndex=0,blockIndex=0,frame=0,stage=null,shownBlock=null,visible=()=>false;
+ function chooseVisibility(){
+  const max=current.properties.length,input=Number(demoSettled?.value??0);
+  const count=Number.isSafeInteger(input)?Math.max(0,Math.min(max,input)):0;
+  if(demoSettled){demoSettled.max=String(max);demoSettled.value=String(count);demoSettled.disabled=mode?.value==='planning';}
+  // Scenario count illustrates arbitrary batch sizes only; a real public map
+  // must use the exact IDs of fully issued titles from the game server.
+  visible=mode?.value==='planning'?()=>true:issuedEstateLotVisibility(current.properties.slice(0,count).map(p=>p.id));
+  summary.textContent=locale.format(catalog.properties.length)+' existing homes unchanged · '+
+    locale.format(mode?.value==='planning'?max:count)+(mode?.value==='planning'?' surveyed parcels':' settled demo parcels visible');
+  if(stage){stage.preview.dispose();stage.preview=stage.makePreview({expansion:current});}
+  jump();
+ }
  const yardPanel=$('cedar-yard'),yardLot=$('cedar-yard-lot'),yardLevel=$('cedar-yard-level'),yardMap=$('cedar-yard-map');
  function showYard(){
   if(!shownBlock?.cedar||!yardMap)return;
@@ -47,17 +61,20 @@ async function start(){
  yardLot?.addEventListener('change',showYard);
  yardLevel?.addEventListener('change',showYard);
  function jump(){
-  const district=current?.districts[districtIndex],block=district?.blocks[blockIndex];if(!block)return;
-  blockStatus.textContent=district.label+' · block '+(blockIndex+1)+' of '+district.blocks.length+' · '+block.lots.length+' planned plots';
+  const district=current?.districts[districtIndex],planned=district?.blocks[blockIndex];if(!planned)return;
+  const block=visibleEstateBlock(planned,visible);
+  blockStatus.textContent=district.label+' · block '+(blockIndex+1)+' of '+district.blocks.length+' · '+block.lots.length+' visible lots';
   prev.disabled=blockIndex===0;next.disabled=blockIndex>=district.blocks.length-1;
-  shownBlock=block;
+  shownBlock=planned;
   if(yardPanel){
-   yardPanel.hidden=!block.cedar;
-   if(block.cedar){
+   yardPanel.hidden=!block.cedar||block.lots.length===0;
+   if(!yardPanel.hidden){
     const last=yardLot.value;
     yardLot.replaceChildren(...block.lots.map(p=>new Option(p.address,p.propertyId)));
     if(block.lots.some(p=>p.propertyId===last))yardLot.value=last;
     showYard();
+   }else{
+    yardLot.replaceChildren();yardMap.replaceChildren();$('cedar-yard-count').textContent='';
    }
   }
   if(!stage)return;
@@ -69,13 +86,11 @@ async function start(){
   current=previewEstateExpansion(catalog,SCENARIOS[scenario.value]??SCENARIOS.mixed);
   districtIndex=0;blockIndex=0;
   picker.replaceChildren(...current.districts.map(d=>new Option(d.label+' · '+locale.format(d.total)+' total',d.id)));
-  summary.textContent=locale.format(catalog.properties.length)+' existing homes unchanged · '+locale.format(current.properties.length)+' new planned parcels · '+locale.format(current.catalog.properties.length)+' total capacity in this scenario';
-  if(stage){
-   stage.preview.dispose();stage.preview=stage.makePreview({expansion:current});
-  }
-  jump();planEvent(current);
+  chooseVisibility();planEvent(current);
  }
  scenario.addEventListener('change',createPlan);
+ mode?.addEventListener('change',chooseVisibility);
+ demoSettled?.addEventListener('change',chooseVisibility);
  picker.addEventListener('change',()=>{districtIndex=picker.selectedIndex;blockIndex=0;jump();});
  prev.onclick=()=>{if(blockIndex>0){blockIndex--;jump();}};
  next.onclick=()=>{if(blockIndex<current.districts[districtIndex].blocks.length-1){blockIndex++;jump();}};
@@ -96,7 +111,7 @@ async function start(){
   const camera=new T.PerspectiveCamera(51,1,.2,850);
   const controls=new OrbitControls(camera,renderer.domElement);
   controls.enableDamping=true;controls.minDistance=20;controls.maxDistance=205;controls.maxPolarAngle=Math.PI*.47;
-  const makePreview=({expansion})=>createEstatesExpansionRenderer({THREE:T,scene,expansion,preview:true,maxBlocks:innerWidth<600?2:4});
+  const makePreview=({expansion})=>createEstatesExpansionRenderer({THREE:T,scene,expansion,preview:true,maxBlocks:innerWidth<600?2:4,isLotVisible:visible});
   stage={renderer,scene,camera,controls,makePreview,preview:makePreview({expansion:current})};
   const resize=()=>{
    const w=viewport.clientWidth,h=viewport.clientHeight;if(!w||!h)return;

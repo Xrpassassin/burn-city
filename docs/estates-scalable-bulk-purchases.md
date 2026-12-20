@@ -48,12 +48,19 @@ are preserved; Cedar preview coordinates are updated before first release.
 
 ### Optional project funding / DEV marker (not live)
 
-Start with XRP by default. Propose a DEV sponsor marker for an approved project
-with at least 25 properties in one finalized batch, not on a quote, unsigned
-request or token issuer lookup. Sponsor status does not let the developer
-control gifts after recipients accept. A project can ask for a separate
-funding review using exact XRPL issuer and currency; it need not change its
-payment route or give custody or payout rights to the issuer.
+Start with XRP by default. Propose DEV eligibility at 75 XRP cumulative in
+verified settled primary purchases, including purchases before the feature.
+One 75 XRP primary property qualifies, just like 25 at 3 XRP. Count each real
+payment receipt once, even when it covered several lots. In this draft,
+gifts, upgrades, resales and current appraisal do not count. No role is
+granted from a quote or unsigned request. Sponsor status does not let the
+developer control gifts after recipients accept.
+
+Separately, let eligible existing owners request a payout-token preference
+without repurchasing; the preview rehearses it with sample purchase history.
+Treat payment-token funding and payout preference as distinct reviews. A
+preference never makes the holder eligible for additional rewards, is not a
+promise of payment, and does not bypass token allowlists, trustlines or review.
 
 The browser rehearsal displays reserve, issuer, liquidity and price risks and
 requires acknowledgment to review the proposal. It does not validate ownership

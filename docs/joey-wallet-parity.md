@@ -36,3 +36,14 @@ Android Chrome return from Joey, desktop QR to mobile Joey, and Xaman
 regression. Exercise cancel, disconnect, wrong network, different account,
 expired/used sign-in proof, and callback after reload. Add only capability-
 specific UI once verified; absent Joey must not block Xaman or guests.
+
+## Local desktop connection rehearsal
+
+From `scripts/joey-connection-preview`, serve the directory with
+`python3 -m http.server 8765 --bind 127.0.0.1` and open
+`http://127.0.0.1:8765/` in desktop Chrome with the Joey extension. Proceed
+only if the prompt requests a connection, not a signature. The preview should
+show the selected public address, or report cancel, wrong network, or no wallet.
+Run the mocked contract with
+`node --test scripts/joey-connection-preview/connection.test.mjs` from the repo
+root. The local page never issues an account session or submits a transaction.

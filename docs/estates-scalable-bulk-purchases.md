@@ -84,3 +84,19 @@ Before checkout, production must verify the sponsor and atomically reserve
 both the available property IDs and their exclusive area assignment. Persist
 new membership only on validated settlement; a race either reserves the full
 request or nothing. No checkout or authority is created by the preview.
+
+### Testnet-only one-receipt title run
+
+`node scripts/estates-cedar-testnet.cjs --send-testnet` is explicit and not
+run by CI. It uses fixed XRPL Testnet endpoints, verifies network ID 1, and
+generates fresh throwaway wallets. It uses faucet test XRP only and aborts
+before payment if the faucet cannot fund the exact 450 test XRP purchase plus
+reserve and fee allowance. No production keys, app wallet, mainnet host,
+Xaman request, payout, or issuer/trustline changes are involved.
+
+The run reserves the 150 new Cedar IDs (0011–0160, excluding legacy lots),
+verifies one signed transaction through the batch receipt verifier, then
+writes 150 individual titles into an isolated fixture database based on that
+one receipt. Replay must assign no further titles. This is not production
+settlement or a full gift/resale test; the live ownership schema and shared
+checkout/gift locks still require reconciliation and rollout review.

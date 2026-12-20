@@ -69,3 +69,42 @@ Estate, show the whole mapping before approval, and require a separate
 acceptance for each. Never silently pick a property or send a batch after a
 snapshot refresh. List holders without making any claim about an individual's
 identity or malicious intent. No holder receives an estate without accepting.
+
+## Payout-bearing project park: offline review case
+
+Selected design for review, not a release approval: a project buys a contiguous
+set of trailers in one checkout. Keep the project name and DEV sponsor marker
+on the park, not on individual ownership permissions. Give each trailer a
+permanent property ID; an NFT is not needed for internal records. Only the
+verified current owner can authorize a gift, and the named wallet must accept.
+The recipient then holds the normal upgrade rights. Successfully settled
+upgrades increase that trailer's future allocation weight under the existing
+rules; allocations are variable and may be zero.
+
+Run the isolated rehearsal from the repo root:
+
+```sh
+node scripts/estate-project-park-rehearsal.cjs
+node --test scripts/estate-project-park-rehearsal.test.cjs
+```
+
+The example has two equal-weight trailers. A 4,000-unit receipt earned before
+the acceptance still goes to the sender when processed late. The next receipt
+splits 2,000 / 2,000. A settled 6 XRP synthetic upgrade adds two weight units
+under the existing rule, so the last identical receipt splits 1,000 / 3,000.
+These are test input units, not a forecast or a payment. The rehearsal uses
+the existing pure hourly allocator on distinct catalog trailer templates; it
+does not make the new IDs eligible in production or model pool funding, other
+routes, fee execution or NFT settlement.
+
+Before any release: counsel must review the purchase, gift and payout-linked
+upgrade together. Agree on the authoritative cutoff for each reward source
+(including how to handle uncertain ordering or earning periods that cross the
+cutoff). Preserve immutable receipt-time owners and weights, reconcile prior
+accruals and pending plans, and do not infer historical rights from the current
+property owner. A late receipt and a late payout from an already frozen plan
+are separate cases. New catalog IDs need an explicit accounting migration;
+the preview uses a mapping solely to exercise existing math. Bulk checkout
+still needs real receipt-to-title settlement and signed testnet reconciliation
+in [#844](https://github.com/Xrpassassin/burn-city/pull/844). Never enable a
+production switch from passing synthetic tests alone.

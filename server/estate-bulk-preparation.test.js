@@ -3,7 +3,7 @@ const test=require('node:test'), assert=require('node:assert/strict');
 const {DatabaseSync}=require('node:sqlite');
 const {mkdtempSync,rmSync}=require('node:fs');
 const {tmpdir}=require('node:os'),{join}=require('node:path');
-const {createEstateBatchPreparation,MEMO,LEDGER_WINDOW}=require('./estate-bulk-preparation');
+const {createEstateBatchPreparation,MAX_LOTS,MEMO,LEDGER_WINDOW}=require('./estate-bulk-preparation');
 const {createEstateSaleReservations}=require('./estate-sale-reservations');
 const {createEstateSaleSessionRecovery}=require('./estate-sale-session-recovery');
 const {PROPERTY_BY_ID,TIER_BY_ID}=require('./estate-economy');
@@ -39,6 +39,11 @@ function rig(t,config={}){
  return {db,second,api,api2,single,calls,head:n=>{head=n;},coverage:s=>{coverage=s;},history:rows=>{history=rows;},tx:o=>{tx=o;},
   reserve:(properties=known.slice(0,2),over={})=>api.reserve({buyer,key,lotIds:properties,terms,now,...over})};
 }
+test('browser and server agree on the 150-property checkout cap',async()=>{
+ const {BULK_MAX}=await import('../client/js/estates-bulk-cart.mjs');
+ assert.equal(MAX_LOTS,150);
+ assert.equal(BULK_MAX,MAX_LOTS);
+});
 function receipt(p,{amount=p.Amount,delivered=amount,ledger_index=start+20,consensus=true,memo=p.Memos,flags,...body}={}){
  return {hash:txn,ledger_index,validated:consensus,tx_json:{...p,Amount:amount,Memos:memo,
   date:now/1000-946684800,hash:txn,...(flags===undefined?{}:{Flags:flags}),...body},
@@ -113,19 +118,20 @@ test('pending hold expires only after complete validated ledger proof excludes a
  for(const [i,propertyId] of known.slice(0,2).entries())assert.equal(f.single.reserve({reservationId:'single-after-release-'+i,propertyId,buyer:other,now:now+3600000}).status,'reserved');
 });
 
-test('draft expiration is visible to singles; a 1000-trailer batch uses one quote and one pending payment intent',async t=>{
+test('draft expiration is visible to singles; a 150-trailer batch uses one quote and one pending payment intent',async t=>{
  const props=new Map(PROPERTY_BY_ID);
- const added=Array.from({length:1000},(_,i)=>'fixture-trailer-'+i);
+ const added=Array.from({length:151},(_,i)=>'fixture-trailer-'+i);
  for(const id of added)props.set(id,{id,tier:'trailer'});
  const f=rig(t,{properties:props,tiers:TIER_BY_ID,maxPerTier:1000});
  const small=f.reserve();
  assert.equal(f.single.reserve({reservationId:'expired-draft-reclaim',propertyId:known[0],buyer:other,now:now+600001}).status,'reserved');
  await assert.rejects(()=>f.api.prepare({id:small.batchId,buyer,now:now+600001}),/batch_not_active/);
- const a=f.reserve(added,{buyer,key:'large-trailer-batch',now:now+600002});
- assert.equal(a.lots.length,1000);assert.equal(a.totalDrops,3000000000);
+ assert.throws(()=>f.reserve(added,{buyer,key:'oversized-direct-batch',now:now+600002}),/invalid_batch_request/);
+ const a=f.reserve(added.slice(0,150),{buyer,key:'large-trailer-batch',now:now+600002});
+ assert.equal(a.lots.length,150);assert.equal(a.totalDrops,450000000);
  const p=await f.api.prepare({id:a.batchId,buyer,now:now+600002});
- assert.equal(p.txjson.Amount,'3000000000');assert.equal(p.txjson.Memos.length,1);
- assert.equal(f.db.prepare("SELECT COUNT(*) n FROM estate_sale_reservations WHERE buyer=? AND status='reserved'").get('bulk-lock:'+a.batchId).n,1000);
+ assert.equal(p.txjson.Amount,'450000000');assert.equal(p.txjson.Memos.length,1);
+ assert.equal(f.db.prepare("SELECT COUNT(*) n FROM estate_sale_reservations WHERE buyer=? AND status='reserved'").get('bulk-lock:'+a.batchId).n,150);
  assert.equal(f.calls.filter(c=>c.command==='account_info').length,1);
 });
 
@@ -156,24 +162,24 @@ test('replayed receipt cannot be attached to a different batch, and one buyer ca
  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM estate_bulk_receipts').get().n,1);
 });
 
-test('low stock opens stable district lots and one intent covers 1000 trailers exactly',async t=>{
+test('low stock opens stable district lots and one intent covers 150 trailers exactly',async t=>{
  const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
  const first=f.api.maintainStock(now);
  assert.deepEqual(first.apartment,{released:12,available:12});
  assert.deepEqual(f.api2.maintainStock(now),first);
- const request={buyer,key,terms,now,demand:{trailer:1000}};
+ const request={buyer,key,terms,now,demand:{trailer:150}};
+ assert.throws(()=>f.api.reserveDemand({...request,demand:{trailer:151}}),/invalid_batch_demand/);
+ assert.throws(()=>f.api.reserveDemand({...request,demand:{trailer:150,apartment:1}}),/invalid_batch_demand/);
  const reservation=f.api.reserveDemand(request);
- assert.equal(reservation.lots.length,1000);
- assert.equal(reservation.totalDrops,3000000000);
- assert.equal(reservation.lots.filter(x=>/^trailer-\d{4}$/.test(x.id)).length,990);
- assert.equal(new Set(reservation.lots.map(x=>x.id)).size,1000);
+ assert.equal(reservation.lots.length,150);
+ assert.equal(reservation.totalDrops,450000000);
+ assert.equal(reservation.lots.filter(x=>/^trailer-\d{4}$/.test(x.id)).length,140);
+ assert.equal(new Set(reservation.lots.map(x=>x.id)).size,150);
  assert.deepEqual(f.api2.reserveDemand(request),reservation);
- assert.throws(()=>f.api.reserveDemand({...request,demand:{trailer:999}}),/idempotency_conflict/);
- assert.throws(()=>f.api.reserveDemand({...request,key:'another-buyer-12345',buyer:other,demand:{trailer:2}}),/district_capacity/);
- assert.equal(f.api2.maintainStock(now).trailer.released,1000);
- assert.equal(f.api2.maintainStock(now).trailer.available,0);
+ assert.throws(()=>f.api.reserveDemand({...request,demand:{trailer:149}}),/idempotency_conflict/);
+ assert.deepEqual(f.api2.maintainStock(now).trailer,{released:162,available:12});
  const intent=await f.api.prepare({id:reservation.batchId,buyer,now});
- assert.equal(intent.txjson.Amount,'3000000000');
+ assert.equal(intent.txjson.Amount,'450000000');
  f.tx(receipt(intent.txjson));
  const paid=await f.api.recordVerifiedReceipt({id:reservation.batchId,buyer,hash:txn,now});
  assert.equal(paid.phase,'paid_review');

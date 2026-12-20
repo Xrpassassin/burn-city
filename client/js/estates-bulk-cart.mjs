@@ -5,7 +5,7 @@ const TIERS=['trailer','apartment','starter','family','mansion'];
 const TIER=new Set(TIERS), HOMES=new Set(['starter','family','mansion']);
 const DROPS=1000000n;
 const parcelTier=id=>id.startsWith('cabin-')?'starter':id.split('-')[0];
-export const BULK_MAX=1000;
+export const BULK_MAX=150;
 export function selectEstateLots(lots,{mode='quantity',tier=null,district=null,quantity=1}={},unavailable=[]){
  if(!['quantity','all-homes','all-district'].includes(mode)||
   (mode==='quantity'&&(!TIER.has(tier)||!Number.isSafeInteger(quantity)||quantity<1||quantity>BULK_MAX))||

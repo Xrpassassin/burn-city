@@ -19,7 +19,7 @@ export function mountEstateBulkPreview(host,{lots=[],tiers=[],unavailable=[]}={}
  quantity.type='number';quantity.min='1';quantity.max=String(BULK_MAX);quantity.step='1';quantity.value='1';
  const modeLabel=field('Selection',mode),tierLabel=field('Property type',tier),districtLabel=field('District',district),quantityLabel=field('Quantity',quantity);
  const button=node('button','Review estimate');button.type='submit';
- const hint=node('p','The selection is checked again at checkout. A conflict will require a fresh review.');
+ const hint=node('p','Up to '+BULK_MAX+' properties per checkout. A conflict will require a fresh review.');
  form.append(modeLabel,tierLabel,districtLabel,quantityLabel,button,hint);
  function sync(){
   const isQuantity=mode.value==='quantity';

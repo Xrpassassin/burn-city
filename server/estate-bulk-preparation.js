@@ -8,7 +8,7 @@ const {createEstateSaleReservations}=require('./estate-sale-reservations');
 const {verifyEstateSalePayment}=require('./estate-sale-payment-verifier');
 const {createEstateBulkStock,demandEntries}=require('./estate-bulk-stock');
 
-const MAX_LOTS=2000, HOLD_UNTIL_RECONCILED=253402300799000, LEDGER_WINDOW=80;
+const MAX_LOTS=150, MAX_HOLDINGS_PER_TIER=2000, HOLD_UNTIL_RECONCILED=253402300799000, LEDGER_WINDOW=80;
 const MEMO='burncity/estate-batch';
 const ADDR=/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/,HASH=/^[a-f0-9]{64}$/i, ID=/^eb_[a-f0-9]{32}$/, KEY=/^[A-Za-z0-9_-]{16,100}$/;
 const isUint=n=>Number.isSafeInteger(n)&&n>=1&&n<=0xffffffff;
@@ -93,7 +93,7 @@ async function proveBatchUnpaid(client,row){
 }
 function createEstateBatchPreparation(db,{network,treasury,requiredTerms,client,maxPerTier=MAX_PER_TIER,
   properties=PROPERTY_BY_ID,tiers=TIER_BY_ID,clock=Date.now,rehearseDemandStock=false}={}){
- if(network!=='mainnet'||!ADDR.test(treasury||'')||!termsOk(requiredTerms)||!client||typeof client.request!=='function'||!Number.isSafeInteger(maxPerTier)||maxPerTier<1||maxPerTier>MAX_LOTS||typeof clock!=='function')
+ if(network!=='mainnet'||!ADDR.test(treasury||'')||!termsOk(requiredTerms)||!client||typeof client.request!=='function'||!Number.isSafeInteger(maxPerTier)||maxPerTier<1||maxPerTier>MAX_HOLDINGS_PER_TIER||typeof clock!=='function')
   throw TypeError('trusted_batch_config_required');
  // Initialize/recognize the existing hold and single-lane Xaman tables.
  createEstateSaleReservations(db);

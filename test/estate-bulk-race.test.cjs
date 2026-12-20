@@ -16,7 +16,7 @@ if(!isMainThread){
  Atomics.wait(gate,0,0,6000);
  try{
   const val=kind==='single'?single.reserve({reservationId:'test-single-race-0001',propertyId:'trailer-01',buyer:rival,now}):
-   kind==='demand'?batch.reserveDemand({buyer:index?rival:buyer,key:'test-demand-at-once-'+index,demand:{trailer:600},terms,now}):
+   kind==='demand'?batch.reserveDemand({buyer:index?rival:buyer,key:'test-demand-at-once-'+index,demand:{trailer:150},terms,now}):
    batch.reserve({key:'test-batch-at-once-'+index,buyer:index?rival:buyer,
     lotIds:index?['trailer-01','trailer-03']:['trailer-01','trailer-02'],terms,now});
   parentPort.postMessage({won:true,count:val.lots?.length??1});
@@ -29,7 +29,15 @@ if(!isMainThread){
   db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE estate_property_ownership(
    property_id TEXT PRIMARY KEY, acct TEXT NOT NULL, purchase_tx TEXT NOT NULL UNIQUE,
    purchase_amount_drops INTEGER NOT NULL, share_units INTEGER NOT NULL, purchased_at INTEGER NOT NULL);`);
-  createEstateBatchPreparation(db,kinds.includes('demand')?{...options,maxPerTier:1000,rehearseDemandStock:true}:options);
+  const demandRace=kinds.includes('demand');
+  createEstateBatchPreparation(db,demandRace?{...options,maxPerTier:1000,rehearseDemandStock:true}:options);
+  if(demandRace){
+   db.prepare("INSERT INTO estate_bulk_stock(tier,released_total) VALUES('trailer',1000)").run();
+   const insert=db.prepare('INSERT INTO estate_property_ownership VALUES(?,?,?,?,?,?)');
+   db.exec('BEGIN');
+   for(let n=201;n<=1000;n++)insert.run('trailer-'+String(n).padStart(4,'0'),rival,'existing-'+n,3000000,1,now);
+   db.exec('COMMIT');
+  }
   const barrier=new SharedArrayBuffer(4),gate=new Int32Array(barrier);
   const workers=kinds.map((kind,index)=>{
    const worker=new Worker(__filename,{workerData:{file,barrier,kind,index}});
@@ -47,9 +55,9 @@ if(!isMainThread){
   const holds=db.prepare("SELECT property_id FROM estate_sale_reservations WHERE status='reserved' ORDER BY property_id").all().map(x=>x.property_id);
   assert.equal(holds.filter(x=>x==='trailer-01').length,1);
   assert.equal(holds.length,winner.count,'loser did not leave any partial holds');
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM estate_property_ownership').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM estate_property_ownership').get().n,demandRace?800:0);
  }
  test('simultaneous single and bulk sessions cannot both hold the same trailer',{timeout:10000},t=>challenge(t,['batch','single']));
- test('two 600-lot requests cannot oversell one 1,000-lot district',{timeout:10000},t=>challenge(t,['demand','demand']));
+ test('two 150-lot requests cannot oversell the 200 remaining district lots',{timeout:10000},t=>challenge(t,['demand','demand']));
  test('simultaneous overlapping bulk sessions cannot both reserve or leave partial carts',{timeout:10000},t=>challenge(t,['batch','batch']));
 }

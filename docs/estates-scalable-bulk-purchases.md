@@ -68,3 +68,19 @@ of the issuer, create a trustline, generate a token quote, approve a pool, or
 move funds. Production would need a reviewed issuer allowlist and reliable
 valuation, custody and rate limits; preserve the XRP option. The illustrated
 net split is not an investment return or live configuration.
+
+### Non-overlapping DEV areas and later extensions
+
+A project area is a set of exclusive Cedar parcel IDs, not a rectangle that
+includes roads or other owners' lots. Projects can border one another and share
+public roads. A verified area sponsor can review buying up to 150 additional
+available lots that adjoin the original area or a connected extension. Never
+allow a disconnected parcel, overlap another DEV area, use a neighboring area
+as a bridge, or move existing boundaries. Gifts do not move a lot out of the
+area, and area sponsorship never grants control over an accepted gift.
+
+The local Cedar rehearsal validates the map and exact additional lots only.
+Before checkout, production must verify the sponsor and atomically reserve
+both the available property IDs and their exclusive area assignment. Persist
+new membership only on validated settlement; a race either reserves the full
+request or nothing. No checkout or authority is created by the preview.

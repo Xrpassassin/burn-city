@@ -16,6 +16,9 @@ on:
       - 'server/server.js'
       - 'scripts/estate-portfolio-browser-test.mjs'
       - 'client/js/estate-gift-*.mjs'
+      - 'client/js/estate-holder-distribution*.mjs'
+      - 'client/estate-holder-distribution-preview.*'
+      - 'scripts/estate-holder-distribution-browser.mjs'
       - 'scripts/estate-project-park-rehearsal*.cjs'
       - 'scripts/estate-gift-acceptance-rehearsal*.cjs'
       - 'client/js/estates-directory*'
@@ -48,6 +51,8 @@ jobs:
         run: node scripts/estates-directory-browser-test.mjs
       - name: Portfolio accounting and hypothetical allocation tests
         run: node server/estate-portfolio.test.js && node server/estate-capital-allocation.test.js && node --test client/js/estate-funding-route.test.mjs client/js/estate-gift-preview.test.mjs && node client/js/estate-reward-scenario.test.mjs
+      - name: Rehearse ranked and manual holder distribution
+        run: node --test client/js/estate-holder-distribution.test.mjs && node scripts/estate-holder-distribution-browser.mjs
       - name: Rehearse project park gift and upgrade accounting
         run: node --test scripts/estate-project-park-rehearsal.test.cjs scripts/estate-gift-acceptance-rehearsal.test.cjs
       - name: Browser owned properties, wallet isolation, scenarios and live status

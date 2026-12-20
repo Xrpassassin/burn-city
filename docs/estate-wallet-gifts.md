@@ -125,3 +125,21 @@ Live integration still needs authenticated action-specific wallet approvals,
 shared production purchase/resale/upgrade locks and limits, and a reviewed
 reconciliation design. A fixture acceptance timestamp is not evidence of
 when any reward was earned.
+
+## Distribution planner rehearsal
+
+Run `python3 -m http.server 8080 --directory client` and open
+`http://127.0.0.1:8080/estate-holder-distribution-preview.html`. Pick sample
+wallets manually or select the top 10, 25, 50, 100 or 150 eligible holders
+by exact balance. Set one or more lots per recipient. Preview shows the exact
+lot-to-wallet mapping and unassigned lots. Over-cap and under-stock plans fail
+whole rather than silently dropping recipients. The planning core also supports
+an explicit count override for a selected wallet. Browser UI uses one count for
+the full group in this draft.
+
+This does not load real holder data, create offers, open a wallet, or transfer
+any titles. A live version must use a verified snapshot and current inventory,
+apply recipient eligibility and capacity rules, revalidate the reviewed mapping
+before opening offers, and require each recipient to accept. Ranking is by
+balance, not odds or a lottery; ties use the address as a stable tie-breaker.
+The source must classify pools, custody, and uncertain accounts before planning.

@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 import {giftDemoRows} from '../client/js/estate-gift-holders.mjs';
 const root=path.resolve('client'),catalog=JSON.parse(fs.readFileSync(path.join(root,'data/estate-catalog.json'))),tiers=new Map(catalog.tiers.map(t=>[t.id,t]));
 const calls=[];let paused=false,unavailable=false,unverified=false;
-const live=()=>({capitalAllocationPolicy:{version:3,imgRlusdBps:9900,operatingReserveBps:100},monthlyPlan:{enabled:true,policyV4:{enabled:true,startedMs:1794801218121,splitBps:{imgPlx:9000,imgXrp:500,imgRlusd:500},polluxPayoutsEnabled:true,polluxXrp:{payoutAsset:'img'}}},imgRlusdFundingEnabled:false,imgRlusdStatus:'awaiting_pool_activation',liquidityPositions:[],salesEnabled:!paused,salesStatus:paused?'treasury_paused':'open',distributionsEnabled:!paused,imgXrpProfitDistributionsEnabled:!paused});
+const live=()=>({capitalAllocationPolicy:{version:3,imgRlusdBps:9900,operatingReserveBps:100},monthlyPlan:{enabled:true,policyV4:{enabled:true,startedMs:1794801218121,splitBps:{imgPlx:9000,imgXrp:500,imgRlusd:500},polluxPayoutsEnabled:true,polluxXrp:{payoutAsset:'img',noTrustlineXrp:true}}},imgRlusdFundingEnabled:false,imgRlusdStatus:'awaiting_pool_activation',liquidityPositions:[],salesEnabled:!paused,salesStatus:paused?'treasury_paused':'open',distributionsEnabled:!paused,imgXrpProfitDistributionsEnabled:!paused});
 function portfolio(wallet){const id=wallet==='wallet-b'?'apartment-01':'trailer-01',property=catalog.properties.find(p=>p.id===id),tier=tiers.get(property.tier),share=tier.shareUnits;
  return {...live(),owned:[{propertyId:id,property,tier,shareUnits:share}],capitalAllocations:[{property_id:id,fundingState:'pending',pool:'IMG/PLX',fundingLegs:[{pair:'IMG/PLX',drops:'2970000'}]}],payoutPreference:{currency:'IMG'},xrpProfitCreditDrops:'0',
  portfolio:{properties:[{propertyId:id,imgAllocated24hUnits:'864000000',imgAverageHourlyUnits:'36000000',xrpAllocated24hDrops:'2400000',xrpAverageHourlyDrops:'100000'}],portfolioShareUnits:share,totalShareUnits:6,imgHistoryAvailable:true,xrpHistoryAvailable:true,dataThroughMs:Date.now()-1000,scannerCurrent:true,walletReceived:{complete:!unverified,imgUnits:'1234567',imgAmount:'2.234567',xrpDrops:'51200',rlusdAmount:'0.0123'},monthlyPayments:[{period:'2026-11-15',currency:'RLUSD',amount:'0.0123',state:'paid',hash:'D'.repeat(64)}]},
@@ -39,8 +39,17 @@ try{
   const page=await browser.newPage({viewport,isMobile:true,hasTouch:true});
   const [sender,recipient,pool,exchange,unknown]=giftDemoRows;
   await page.addInitScript(acct=>{localStorage.setItem('bcToken','wallet-a');localStorage.setItem('bcAcct',acct);},sender.address);
-  await page.goto(url+'/estate-properties.html?estateGiftPreview=1',{waitUntil:'domcontentloaded'});
+  await page.goto(url+'/estate-properties.html?estateGiftPreview=1&estateRewardPreferencesPreview=1',{waitUntil:'domcontentloaded'});
   await page.getByRole('tab',{name:'My properties',exact:true}).click();
+  await page.getByText('Other reward preferences',{exact:true}).tap();
+  const proposed=page.getByLabel('PLX/IMG payout preference (proposed)',{exact:true});
+  await proposed.waitFor();
+  assert.equal(await proposed.isDisabled(),true);
+  assert.equal(await page.locator('#payout-currency').inputValue(),'IMG','original wallet preference remains loaded');
+  await page.getByText('XRP can be used instead when the IMG trustline cannot accept the payment',{exact:false}).waitFor();
+  assert.equal(calls.some(c=>c.method==='POST'),false,'opening the local reward preview must never write');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'reward preview fits the phone');
+  await page.getByText('Other reward preferences',{exact:true}).tap();
   await page.getByText('Send Estate · preview',{exact:true}).tap();
   await page.getByText('Pick a token holder · sample data',{exact:true}).tap();
   await page.getByRole('button',{name:'Show sample holders'}).tap();
@@ -80,6 +89,7 @@ try{
  await page.locator('[data-owned-property="trailer-01"]').waitFor();
  await page.locator('#wallet-received').filter({hasText:'2.234567 IMG · 0.051200 XRP · 0.0123 RLUSD'}).waitFor();
  await page.locator('[data-owned-property="trailer-01"]').getByText('Funding route: 2.970000 XRP set aside for IMG/PLX',{exact:true}).waitFor();
+ assert.equal(await page.locator('#estate-reward-preference-preview').count(),0,'normal portfolio has no proposed preference');
  await page.locator('#wallet-history').getByText('0.0123 RLUSD · Payment confirmed',{exact:false}).waitFor();
  assert.equal(await page.locator('#wallet-history').getByText('2.500000 XRP equivalent allocated',{exact:false}).count(),0);
  await page.getByText('Not received yet',{exact:true}).click();

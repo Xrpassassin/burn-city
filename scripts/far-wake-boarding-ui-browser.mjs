@@ -64,6 +64,30 @@ requestAnimationFrame(frame);
       // Call the same action dispatcher as the orbit prompt with the available prompt.
       await page.evaluate(()=>window.battle.act(window.battle.prompts().find(x=>x.action==='gof-cap-board')));
       await page.waitForFunction(()=>window.__capInterior?.stats().active,null,{timeout:35000});
+      const brief = await page.evaluate(()=>{
+        const b=document.querySelector('#bcFps .brief').getBoundingClientRect();
+        const x=Math.floor(innerWidth*.5), y=Math.floor(b.top+b.height*.5);
+        const vit=document.querySelector('#bcFps .vit').getBoundingClientRect();
+        return {x,y, tops:b.top>=vit.bottom, centered:b.left>0&&b.right<innerWidth,
+          clear:b.bottom<innerHeight*.5-20,
+          surface:document.elementFromPoint(x,y)?.closest('#bcCapIn')?.id,
+          title:document.querySelector('#bcFps .arrival').textContent,
+          active:!document.querySelector('#bcFps .arrival').hidden,
+          objective:document.querySelector('#bcFps .obj').textContent};
+      });
+      assert.match(brief.title,/^Aboard the .+/);
+      assert.ok(brief.active&&brief.tops&&brief.centered&&brief.clear,'arrival brief is visible and stays clear of vitals and reticle');
+      assert.equal(brief.objective,'Destroy the shield generator emitters');
+      assert.equal(brief.surface,'bcCapIn','arrival brief does not intercept the boarding surface');
+      if (mode==='cold') {
+        const cdp=await ctx.newCDPSession(page);
+        const yaw=await page.evaluate(()=>window.__capInterior.world().player.yaw);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:brief.x,y:brief.y,id:3}]});
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:brief.x+40,y:brief.y,id:3}]});
+        await page.waitForFunction(y=>Math.abs(window.__capInterior.world().player.yaw-y)>.05,yaw);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await cdp.detach();
+      }
       if (mode==='slow') {
         assert.equal(await page.evaluate(()=>window.__capInterior.crewVisual().textured),false,'slow asset must not block entry');
         assert.deepEqual(errors,[]);
@@ -199,12 +223,15 @@ requestAnimationFrame(frame);
       });
       await page.waitForFunction(()=>window.__capInterior.crewVisual()?.count===1);
       assert.deepEqual(await page.evaluate(()=>window.__capInterior.crewVisual()),{textured:true,map:true,depthTest:true,triangles:1483,count:1,capacity:15,layer:true,fog:false});
+      await page.waitForFunction(()=>document.querySelector('#bcFps .arrival').hidden);
+      assert.equal(await page.locator('#bcFps .obj').textContent(),'Destroy the shield generator emitters','objective outlives arrival');
       const exposed=await page.evaluate(()=>window.crewImageDifference());
       assert.ok(exposed.pixels>=15&&exposed.height>=12&&exposed.maxDifference>=20,'43m full-body contrast '+JSON.stringify(exposed));
       await page.evaluate(()=>{const b=window.__capInterior; b.world().foes[0].z=-130;b.tp(0,-110,0);});
       await page.waitForFunction(()=>window.cam.position.z < -108);
       assert.equal((await page.evaluate(()=>window.crewImageDifference())).pixels,0,'blast door hides crew completely');
       await page.evaluate(()=>window.__capInterior.exit('ship'));
+      assert.equal(await page.locator('#bcFps').isVisible(),false,'brief leaves with the boarding HUD');
       assert.equal(await page.evaluate(()=>window.crewMounted()),false,'crew batch leaves the scene on exit');
       assert.deepEqual(errors,[]);
       console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding recharge, pickup raise, movement, release, lost exterior view, red dot, 4×, 8× and zoom reset; 43m textured crew visible ('+JSON.stringify(exposed)+'), hull occlusion and mounted cleanup');

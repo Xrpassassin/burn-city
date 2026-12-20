@@ -266,7 +266,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     bob = walkPh = motion = motionPhase = recharging.load = recharging.settle = 0; shotAt = meleeAt = -Infinity; raiseAt = w.t;
     active = true; entering = false; window.__capInterior = api;
     (window.__preRender = window.__preRender || []).push(preRender);
-    hud.show(true); hud.caption(`Aboard the ${cap.name}`, 2.2);
+    hud.board(cap.name, I.objective(w).text); hud.show(true);
     hint.textContent = matchMedia('(pointer:fine)').matches ? 'WASD move · Shift run · click to look with the mouse · LMB fire · Q / Z aim · F melee · G grenade · R reload · E use' : 'Left: move (push far to run) · Right: look';
     setTimeout(() => fade.classList.add('off'), 120);
   }

@@ -3,7 +3,7 @@
 // treasury, production config, persisted seeds, webhooks, payouts or gift sends.
 const assert=require('node:assert/strict');
 const {DatabaseSync}=require('node:sqlite');
-const {Client,Wallet}=require('xrpl');
+const {Client,Wallet,xrpToDrops}=require('xrpl');
 const {createEstateBatchPreparation}=require('../server/estate-bulk-preparation');
 const {finalizeCedarFixture}=require('./estates-cedar-title-fixture.cjs');
 const ENDPOINT=process.argv.includes('--use-honeycluster')?'wss://testnet.honeycluster.io/':'wss://s.altnet.rippletest.net:51233/';
@@ -25,14 +25,15 @@ async function run(){
   const info=(await client.request({command:'server_info'})).result.info;
   assert.equal(info.network_id,1,'Wrong network or missing Testnet network identity; abort');
   assert(Number.isSafeInteger(info.validated_ledger?.seq),'Missing a validated Testnet ledger');
+  return info.validated_ledger;
  };
  try{
   await client.connect();await checkTestnet();
   const sender=Wallet.generate(),receiving=Wallet.generate();
-  await client.fundWallet(sender);
+  await client.fundWallet(sender,{amount:'500',faucetHost:'faucet.altnet.rippletest.net',faucetPath:'/accounts'});
   const account=(await client.request({command:'account_info',account:sender.address,ledger_index:'validated'})).result;
   assert(account.validated===true&&account.account_data.Account===sender.address);
-  if(BigInt(account.account_data.Balance)<451000000n)throw Error('Faucet provided less than 451 test XRP; abort (no payment submitted)');
+  assert.equal(account.account_data.OwnerCount,0,'Fresh Testnet wallet must not own ledger objects');
   db.exec(`PRAGMA foreign_keys=ON;
    CREATE TABLE estate_property_ownership(property_id TEXT PRIMARY KEY,acct TEXT NOT NULL,
     purchase_tx TEXT UNIQUE,purchase_amount_drops INTEGER,share_units INTEGER,purchased_at INTEGER);`);
@@ -41,9 +42,14 @@ async function run(){
   const cart=api.reserve({buyer:sender.address,key:'cedar-testnet-cart-001',lotIds,terms:TERM});
   const intent=(await api.prepare({id:cart.batchId,buyer:sender.address})).txjson;
   assert.equal(intent.Amount,'450000000');assert.equal(intent.Account,sender.address);assert.equal(intent.Destination,receiving.address);
-  await checkTestnet();
+  const ledger=await checkTestnet();
   const fee=(await client.request({command:'fee'})).result.drops.open_ledger_fee;
   assert(typeof fee==='string'&&/^\d+$/.test(fee)&&BigInt(fee)>0n&&BigInt(fee)<=1000n,'Testnet fee exceeds fixture ceiling');
+  assert.equal(typeof ledger.reserve_base_xrp,'number','Missing validated Testnet base reserve');
+  const reserve=BigInt(xrpToDrops(String(ledger.reserve_base_xrp)));
+  assert(reserve>0n,'Invalid validated Testnet base reserve');
+  const required=BigInt(intent.Amount)+reserve+BigInt(fee);
+  assert(BigInt(account.account_data.Balance)>=required,'Faucet balance does not cover amount, reserve, and fee; no payment submitted');
   const signed=sender.sign({...intent,Fee:fee});
   const hash=signed.hash.toUpperCase();
   // Record only the public Testnet hash before any possible ambiguous response.

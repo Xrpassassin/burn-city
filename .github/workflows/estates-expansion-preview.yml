@@ -24,5 +24,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: node --test client/js/estates-bulk-cart.test.mjs client/js/estates-expansion-layout.test.mjs client/js/estates-island-scene.test.mjs client/js/estates-island-navigation.test.mjs
+      - run: node --test client/js/estates-bulk-cart.test.mjs client/js/estates-bulk-project-funding.test.mjs client/js/estates-expansion-layout.test.mjs client/js/estates-island-scene.test.mjs client/js/estates-island-navigation.test.mjs
       - run: node --test test/estate-bulk-race.test.cjs server/estate-bulk-preparation.test.js server/estate-sale-reservations.test.js server/estate-sale-finalization.test.js

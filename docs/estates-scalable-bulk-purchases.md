@@ -45,3 +45,19 @@ streamed block. Legacy lots and other districts are unchanged. This confirms
 the layout, not a reservation for a connected 150-lot park; a production preset
 must pin and settle the exact contiguous inventory. Existing preview lot IDs
 are preserved; Cedar preview coordinates are updated before first release.
+
+### Optional project funding / DEV marker (not live)
+
+Start with XRP by default. Propose a DEV sponsor marker for an approved project
+with at least 25 properties in one finalized batch, not on a quote, unsigned
+request or token issuer lookup. Sponsor status does not let the developer
+control gifts after recipients accept. A project can ask for a separate
+funding review using exact XRPL issuer and currency; it need not change its
+payment route or give custody or payout rights to the issuer.
+
+The browser rehearsal displays reserve, issuer, liquidity and price risks and
+requires acknowledgment to review the proposal. It does not validate ownership
+of the issuer, create a trustline, generate a token quote, approve a pool, or
+move funds. Production would need a reviewed issuer allowlist and reliable
+valuation, custody and rate limits; preserve the XRP option. The illustrated
+net split is not an investment return or live configuration.

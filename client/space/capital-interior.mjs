@@ -99,6 +99,7 @@ const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-s
 #bcCapIn button.on{background:#7fd4ff55;border-color:#7fd4ff}#bcCapIn button:disabled{opacity:.35}
 #bcCapIn .ctx{position:absolute;left:50%;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 120px);transform:translateX(-50%);display:flex;gap:8px}
 #bcCapIn .ctx button{border-radius:12px;min-width:120px;min-height:48px;padding:0 14px;background:#10301ad0;border-color:#7dff9a;font-size:14px}#bcCapIn .ctx button[hidden]{display:none}
+#bcCapIn .ctx button:focus-visible{outline:2px solid #ffe6b0;outline-offset:3px}
 #bcCapIn .marks{position:absolute;inset:0;pointer-events:none}#bcCapIn .marks b{position:absolute;left:0;top:0;font:800 11px system-ui;color:#7dff9a;white-space:nowrap;text-shadow:0 1px 3px #000;transform:translate(var(--x),var(--y))}
 #bcCapIn .marks b.obj{color:#ffd27a;font-size:12px}#bcCapIn .marks b[hidden]{display:none}
 /* On short touch displays the portrait context row straddles the reticle.
@@ -241,9 +242,20 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (e.pointerId === firePointer) clearHeldFire();
   });
   const tap = (btn, key) => btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; });
-  tap($('.melee'), 'melee'); tap(nadeBtn, 'nade'); tap($('.reload'), 'reload'); tap(useBtn, 'use');
+  tap($('.melee'), 'melee'); tap(nadeBtn, 'nade'); tap($('.reload'), 'reload');
   adsBtn.addEventListener('click', e => { e.stopPropagation(); if (!active) return; adsToggle = !adsToggle; setAim(); });
-  leaveBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); exit('ship'); });
+  // Pointer actions keep their immediate response. A native keyboard or
+  // assistive click has no pointer click count and must also reach the action.
+  function contextAction(btn, action) {
+    const activate = e => {
+      if (!active || btn.hidden || btn.disabled) return;
+      e.preventDefault(); e.stopPropagation(); action();
+    };
+    btn.addEventListener('pointerdown', activate);
+    btn.addEventListener('click', e => { if (e.detail === 0) activate(e); });
+  }
+  contextAction(useBtn, () => { input.use = true; });
+  contextAction(leaveBtn, () => exit('ship'));
   const handled = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space', 'KeyF', 'KeyV', 'KeyG', 'KeyR', 'KeyE', 'KeyQ', 'KeyZ']);
   const kd = e => {
     if (!active || !handled.has(e.code) || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable=true]') ||

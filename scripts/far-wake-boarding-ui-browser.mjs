@@ -149,7 +149,7 @@ requestAnimationFrame(frame);
       }
       await page.evaluate(()=>{
         const w=window.__capInterior.world();
-        // Put a pickup inside interaction range. The regular E/use dispatch performs the swap.
+        // Put a pickup inside interaction range; keyboard Space and touch use the same action.
         w.drops.push({id:999, x:w.player.x, z:w.player.z, weapon:'pistol', t:w.t});
       });
       await page.locator('#bcCapIn button.use').waitFor();
@@ -170,7 +170,13 @@ requestAnimationFrame(frame);
         });
         for (const c of checks) assert.ok(c.reachable&&c.inBounds&&c.clear&&!c.overlapsStick&&!c.overlapsHint,JSON.stringify(c));
       }
-      if (mobile) await page.locator('#bcCapIn button.use').tap(); else await page.keyboard.press('e');
+      const swapButton=page.locator('#bcCapIn button.use');
+      if (mobile) await swapButton.tap();
+      else {
+        await swapButton.focus();
+        assert.equal(await swapButton.evaluate(btn=>btn.matches(':focus-visible')&&getComputedStyle(btn).outlineWidth==='2px'),true,'keyboard focus remains obvious on Swap');
+        await page.keyboard.press('Space');
+      }
       await page.waitForFunction(()=>{const p=window.__capInterior.weaponPose(); return p.model==='plasma-pistol' && p.raise>0;});
       await page.waitForFunction(()=>window.__capInterior.weaponPose().raise===0);
       await page.evaluate(async()=>{const A=await import('/space/boarding-gunplay.mjs');window.__capInterior.world().player.aim=A.newAim('rifle');});
@@ -381,7 +387,25 @@ requestAnimationFrame(frame);
       assert.equal(await page.locator('#bcCapIn button.ads').getAttribute('aria-pressed'),'false','aim is not carried over');
       await toggle();
       await checkOptic('dot',50.1);
-      await page.evaluate(()=>window.__capInterior.exit('ship'));
+      if (mobile) await page.evaluate(()=>window.__capInterior.exit('ship'));
+      else {
+        // Both context actions are visible. The E shortcut prefers the pickup,
+        // but keyboard focus must still let players choose Take off.
+        await page.evaluate(async()=>{
+          const {SHIP_AT}=await import('/space/capital-interior-core.mjs');
+          const b=window.__capInterior;
+          b.tp(SHIP_AT.x,SHIP_AT.z,0);
+          const w=b.world();
+          w.drops.push({id:1000,x:w.player.x,z:w.player.z,weapon:'pistol',t:w.t});
+        });
+        await page.locator('#bcCapIn button.use').waitFor();
+        const takeOff=page.locator('#bcCapIn button.leave');
+        await takeOff.waitFor();
+        await takeOff.focus();
+        assert.equal(await takeOff.evaluate(btn=>btn.matches(':focus-visible')),true,'Take off receives keyboard focus');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>window.__capInterior===null);
+      }
       assert.equal(await page.locator('#bcCapIn,#bcFps').count(),0,'second exit does not leak controls');
       assert.equal(await page.evaluate(()=>window.boardingInputSignals.at(-1).aborted),true,'second exit ends input lifetime');
       await retired.dispose();

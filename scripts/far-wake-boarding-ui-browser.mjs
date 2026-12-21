@@ -241,23 +241,33 @@ requestAnimationFrame(frame);
         await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,releasedFire.t);
         assert.equal((await after()).ammo,releasedFire.ammo,'mobile fire release remains independent and responsive');
         const fireButton=page.locator('#bcCapIn button.fire');
-        await fireButton.evaluate(btn=>btn.addEventListener('pointerdown',e=>{btn.dataset.fixturePointer=e.pointerId;},{once:true}));
+        await fireButton.evaluate(btn=>{
+          btn.addEventListener('pointerdown',e=>{btn.dataset.fixturePointer=e.pointerId;},{once:true});
+          btn.addEventListener('gotpointercapture',e=>{if(e.isTrusted)btn.dataset.fixtureGot=e.pointerId;},{once:true});
+          btn.addEventListener('lostpointercapture',e=>{if(e.isTrusted)btn.dataset.fixtureLost=e.pointerId;},{once:true});
+        });
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:4}]});
         await page.waitForFunction(ammo=>window.__capInterior.stats().ammo<ammo,releasedFire.ammo);
-        await fireButton.evaluate(btn=>{
-          const pointer=Number(btn.dataset.fixturePointer);
-          if (!btn.hasPointerCapture(pointer)) throw Error('expected native touch capture on Fire');
-          btn.addEventListener('lostpointercapture',e=>{btn.dataset.fixtureLost=e.pointerId;},{once:true});
-          btn.releasePointerCapture(pointer);
-        });
-        // Move beyond Chromium's touch slop but remain over the 84px Fire button.
+        // Implicit capture is only pending after pointerdown. Deliver a real move
+        // without leaving Fire, and require gotpointercapture before releasing it.
         const inside=await page.evaluate(({x,y})=>!!document.elementFromPoint(x,y)?.closest('#bcCapIn button.fire'),{x:x+24,y});
         assert.equal(inside,true,'touch remains over Fire after moving beyond touch slop');
         await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+24,y,id:4}]});
         await page.waitForFunction(()=>{
           const btn=document.querySelector('#bcCapIn button.fire');
-          return btn.dataset.fixtureLost===btn.dataset.fixturePointer&&!btn.classList.contains('on');
+          return btn.dataset.fixtureGot&&btn.dataset.fixtureGot===btn.dataset.fixturePointer;
+        },null,{timeout:5000});
+        await fireButton.evaluate(btn=>{
+          const pointer=Number(btn.dataset.fixturePointer);
+          if (!btn.hasPointerCapture(pointer)||!btn.classList.contains('on')) throw Error('expected active capture and Fire hold');
+          btn.releasePointerCapture(pointer);
         });
+        // A second real move processes the pending release before lifting.
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y,id:4}]});
+        await page.waitForFunction(()=>{
+          const btn=document.querySelector('#bcCapIn button.fire');
+          return btn.dataset.fixtureLost&&btn.dataset.fixtureLost===btn.dataset.fixturePointer&&!btn.classList.contains('on');
+        },null,{timeout:5000});
         const interrupted=await after();
         await page.waitForFunction(t=>window.__capInterior.world().t>t+.45,interrupted.t);
         assert.equal((await after()).ammo,interrupted.ammo,'lost capture stops firing before the finger lifts');

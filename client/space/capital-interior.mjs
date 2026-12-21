@@ -87,6 +87,7 @@ const TINT = { league: [1.7, 1.6, 1.45], corsairs: [1.9, 1.25, 1.05], covenant: 
 const CSS = `#bcCapIn{position:fixed;inset:0;z-index:69;touch-action:none;user-select:none;-webkit-user-select:none}#bcCapIn[hidden]{display:none}
 #bcCapIn .fade{position:absolute;inset:0;background:#000;opacity:1;transition:opacity .45s;pointer-events:none;display:flex;align-items:center;justify-content:center;font:700 15px system-ui;color:#ffd9a0;letter-spacing:.1em}
 #bcCapIn .fade.off{opacity:0}
+@media (prefers-reduced-motion:reduce){#bcCapIn .fade{transition:none}}
 #bcCapIn .stick{position:absolute;width:118px;height:118px;margin:-59px 0 0 -59px;border-radius:50%;border:2px solid #ffffff55;background:#0006;display:none;pointer-events:none}
 #bcCapIn .stick.rest{left:calc(max(12px,env(safe-area-inset-left)) + 59px);top:auto;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 25px);margin-bottom:0;opacity:.65}
 @media (pointer:coarse){#bcCapIn .stick{display:block}}

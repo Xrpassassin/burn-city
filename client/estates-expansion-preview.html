@@ -39,6 +39,14 @@
   <p class="caption">The count is a simulation, not a purchase. Unissued houses, driveways, and yard grids stay hidden in Public view.</p>
   <p class="caption">Drag to orbit and pinch or scroll to zoom. Use the buttons to jump between blocks.</p>
  </section>
+ <section class="planner cedar-yard" id="cedar-request" aria-labelledby="cedar-request-title" hidden>
+  <h2 id="cedar-request-title">Try a connected Cedar request</h2>
+  <p class="caption" id="cedar-request-note">This simulation excludes the demo settled lots in either map view. It cannot check live stock, hold lots, or take payment.</p>
+  <div class="controls">
+   <label>Requested trailer lots <input type="number" id="cedar-request-quantity" min="1" max="150" step="1" value="150" inputmode="numeric" aria-describedby="cedar-request-note"></label>
+  </div>
+  <output class="caption" id="cedar-request-result" aria-live="polite"></output>
+ </section>
  <section class="planner cedar-yard" id="cedar-yard" aria-label="Cedar buildable yard preview" hidden>
   <h2>Preview a Cedar yard</h2>
   <p class="caption">See the buildable space at each upgrade level. The trailer, driveway, and neighbors stay put. Preview only; nothing can be saved here.</p>

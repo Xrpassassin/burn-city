@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {buildEstateExpansion} from './estates-expansion-layout.mjs';
 import {planCedarExtension,planCedarFootprint,rehearseCedarExtension} from './estates-expansion-dev-areas.mjs';
+import {describeCedarRequest,previewCedarRequest} from './estates-expansion-cedar-request.mjs';
 const expansion=buildEstateExpansion({released:{trailer:160}});
 const id=n=>'trailer-'+String(n).padStart(4,'0');
 const left={id:'left',sponsor:'first-fixture',propertyIds:[id(11)]};
@@ -116,4 +117,24 @@ test('revalidates every proposed extension parcel before accepting the exact set
  assert.deepEqual(review({...request,areas:[left,right,third],availableIds}),{ok:false,error:'area_already_claimed'});
  assert.deepEqual(left.propertyIds,[id(11)]);
  assert.deepEqual(proposal.additionalPropertyIds,[id(12),id(15),id(16)]);
+});
+
+
+test('Cedar preview distinguishes requested, surveyed, and unissued counts',()=>{
+ const full=previewCedarRequest(expansion,[],150);
+ assert.deepEqual(full,{surveyed:150,unissued:150,requested:150,status:'fits'});
+ assert.equal(describeCedarRequest(full),'150 requested. 150 surveyed · 150 unissued in this demo. One connected footprint fits.');
+ const issued=[id(11),id(11),'starter-0001','trailer-01'];
+ assert.deepEqual(previewCedarRequest(expansion,issued,150),{surveyed:150,unissued:149,requested:150,status:'unavailable'});
+ assert.equal(describeCedarRequest(previewCedarRequest(expansion,issued,151)),'150 surveyed · 149 unissued in this demo. Enter a whole number from 1 to 150.');
+ assert.equal(previewCedarRequest(expansion,issued,NaN).status,'invalid');
+});
+
+test('Cedar preview explains why enough unissued parcels can still fail to fit',()=>{
+ const unissued=new Set([id(11),id(12),id(14),id(18)]);
+ const issued=expansion.properties.map(p=>p.id).filter(id=>!unissued.has(id));
+ const report=previewCedarRequest(expansion,issued,3);
+ assert.deepEqual(report,{surveyed:150,unissued:4,requested:3,status:'unavailable'});
+ assert.match(describeCedarRequest(report),/no partial plan/i);
+ assert.equal(previewCedarRequest(expansion,issued,2).status,'fits');
 });

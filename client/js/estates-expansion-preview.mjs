@@ -1,4 +1,5 @@
 import {issuedEstateLotVisibility,visibleEstateBlock} from './estates-expansion-visibility.mjs';
+import {describeCedarRequest,previewCedarRequest} from './estates-expansion-cedar-request.mjs';
 import {cedarYardFor} from './estates-expansion-cedar-yards.mjs';
 import {previewEstateExpansion} from './estates-expansion-layout.mjs';
 const SCENARIOS=Object.freeze({
@@ -23,6 +24,15 @@ async function start(){
  const scenario=$('estate-preview-scenario'),picker=$('estate-preview-district'),summary=$('estate-preview-summary'),blockStatus=$('estate-preview-block');
  const prev=$('estate-preview-prev'),next=$('estate-preview-next'),viewport=$('estate-preview-viewport'),fallback=$('estate-preview-fallback');
  const mode=$('estate-preview-visibility'),demoSettled=$('estate-preview-settled');
+ const requestPanel=$('cedar-request'),requestQuantity=$('cedar-request-quantity'),requestResult=$('cedar-request-result');
+ let issuedDemoIds=[];
+ function showCedarRequest(){
+  if(!current||!requestPanel)return;
+  const report=previewCedarRequest(current,issuedDemoIds,requestQuantity.valueAsNumber);
+  requestPanel.hidden=!report.surveyed;
+  requestResult.textContent=report.surveyed?describeCedarRequest(report,locale):'';
+ }
+ requestQuantity?.addEventListener('input',showCedarRequest);
  let districtIndex=0,blockIndex=0,frame=0,stage=null,shownBlock=null,visible=()=>false;
  function chooseVisibility(){
   const max=current.properties.length,input=Number(demoSettled?.value??0);
@@ -30,7 +40,9 @@ async function start(){
   if(demoSettled){demoSettled.max=String(max);demoSettled.value=String(count);demoSettled.disabled=mode?.value==='planning';}
   // Scenario count illustrates arbitrary batch sizes only; a real public map
   // must use the exact IDs of fully issued titles from the game server.
-  visible=mode?.value==='planning'?()=>true:issuedEstateLotVisibility(current.properties.slice(0,count).map(p=>p.id));
+  issuedDemoIds=current.properties.slice(0,count).map(p=>p.id);
+  visible=mode?.value==='planning'?()=>true:issuedEstateLotVisibility(issuedDemoIds);
+  showCedarRequest();
   summary.textContent=locale.format(catalog.properties.length)+' existing homes unchanged · '+
     locale.format(mode?.value==='planning'?max:count)+(mode?.value==='planning'?' surveyed parcels':' settled demo parcels visible');
   if(stage){stage.preview.dispose();stage.preview=stage.makePreview({expansion:current});}

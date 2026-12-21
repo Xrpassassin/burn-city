@@ -255,20 +255,25 @@ test('connected Cedar rollback restores survey and holds; the same request can t
  assert.throws(()=>f.api.reserveDemand(request),/idempotency_conflict/);
 });
 
-test('a maxed Cedar survey rejects fragmented stock until the bridging hold expires',t=>{
+function cedarAtCapacity(t){
  const f=rig(t,{rehearseDemandStock:true,maxPerTier:1000});
  f.db.prepare("INSERT INTO estate_bulk_stock(tier,released_total) VALUES('trailer',1000)").run();
  const put=f.db.prepare('INSERT INTO estate_property_ownership VALUES (?,?,?,?,?,?)');
- const bridge='trailer-0013', head=['trailer-0011','trailer-0012'],tail='trailer-0014';
+ const bridge='trailer-0013',head=['trailer-0011','trailer-0012'],tail='trailer-0014';
  // Leave four contiguous surveyed parcels; a rival hold splits them 2 + 1.
  for(let n=15;n<=1000;n++){
   const id='trailer-'+String(n).padStart(4,'0');
   put.run(id,other,'closed-survey-'+id,3000000,1,now);
  }
- const competing=f.api.reserve({buyer:other,key:'competing-cedar-bridge',lotIds:[bridge],terms,now,ttlMs:60000});
- const request={buyer,key,terms,demand:{trailer:3}};
  const tables=['estate_bulk_batches','estate_bulk_items','estate_bulk_demand','estate_sale_reservations','estate_bulk_stock','estate_property_ownership'];
  const snapshot=()=>tables.map(name=>f.db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all());
+ return {f,bridge,head,tail,snapshot};
+}
+
+test('a maxed Cedar survey rejects fragmented stock until the bridging hold expires',t=>{
+ const {f,bridge,head,tail,snapshot}=cedarAtCapacity(t);
+ const competing=f.api.reserve({buyer:other,key:'competing-cedar-bridge',lotIds:[bridge],terms,now,ttlMs:60000});
+ const request={buyer,key,terms,demand:{trailer:3}};
  const before=snapshot();
  assert.throws(()=>f.api2.reserveConnectedCedar({...request,now:competing.expiresAt-1}),/estate_district_capacity/);
  assert.deepEqual(snapshot(),before,'no partial holds, survey changes or draft cart survive rejection');
@@ -282,4 +287,52 @@ test('a maxed Cedar survey rejects fragmented stock until the bridging hold expi
  assert.equal(f.db.prepare("SELECT released_total FROM estate_bulk_stock WHERE tier='trailer'").get().released_total,1000);
  assert.deepEqual(f.api.reserveConnectedCedar({...request,now:competing.expiresAt}),cart);
  assert.deepEqual(f.calls,[],'reservation-only rehearsal never contacts a ledger');
+});
+
+
+test('Cedar cannot reuse a payment-bound bridge without full validated absence proof',async t=>{
+ const {f,bridge,head,tail,snapshot}=cedarAtCapacity(t);
+ const competing=f.api.reserve({buyer:other,key:'payment-bound-cedar-bridge',lotIds:[bridge],terms,now,ttlMs:60000});
+ await f.api.prepare({id:competing.batchId,buyer:other,now});
+ const after=competing.expiresAt+3600000;
+ const request={buyer,key,terms,now:after,demand:{trailer:3}};
+ const release=()=>f.api.release({id:competing.batchId,buyer:other,now:after});
+ const before=snapshot();
+ const assertStillHeld=()=>{
+  const calls=f.calls.length;
+  assert.throws(()=>f.api2.reserveConnectedCedar(request),/estate_district_capacity/);
+  assert.equal(f.calls.length,calls,'availability does not request or infer ledger evidence');
+  assert.deepEqual(snapshot(),before,'no survey changes, partial holds, or retry records');
+ };
+
+ assertStillHeld(); // Ordinary expiration is insufficient.
+ await assert.rejects(release,/batch_still_payable/);
+ f.head(update);
+ f.coverage('1-'+start);
+ await assert.rejects(release,/batch_history_incomplete/);
+ assertStillHeld();
+ // The same empty ledger history is now fully covered; no evidence is removed.
+ f.coverage('1-'+update);
+ assert.equal((await release()).phase,'released');
+ const {released_after_ledger}=f.db.prepare('SELECT released_after_ledger FROM estate_bulk_batches WHERE id=?').get(competing.batchId);
+ assert.equal(released_after_ledger,update);
+ const cart=f.api2.reserveConnectedCedar(request);
+ assert.deepEqual(cart.lots.map(lot=>lot.id),[...head,bridge]);
+ assert.deepEqual(f.db.prepare("SELECT property_id FROM estate_sale_reservations WHERE status='reserved' ORDER BY property_id").all().map(r=>r.property_id),[...head,bridge]);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM estate_property_ownership WHERE property_id IN (?,?,?,?)').get(...head,bridge,tail).n,0);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM estate_bulk_receipts').get().n,0);
+});
+
+
+test('Cedar keeps a payment-bound bridge blocked when history shows a matching payment',async t=>{
+ const {f,bridge,snapshot}=cedarAtCapacity(t);
+ const competing=f.api.reserve({buyer:other,key:'matching-payment-cedar-bridge',lotIds:[bridge],terms,now,ttlMs:60000});
+ const p=await f.api.prepare({id:competing.batchId,buyer:other,now});
+ const after=competing.expiresAt+3600000;
+ const before=snapshot();
+ f.head(update);
+ f.history([receipt(p.txjson)]);
+ await assert.rejects(()=>f.api.release({id:competing.batchId,buyer:other,now:after}),/batch_payment_requires_reconciliation/);
+ assert.throws(()=>f.api2.reserveConnectedCedar({buyer,key,terms,now:after,demand:{trailer:3}}),/estate_district_capacity/);
+ assert.deepEqual(snapshot(),before,'matching payment remains reserved for reconciliation');
 });

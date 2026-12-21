@@ -153,9 +153,9 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
 <button type="button" class="reload" aria-label="Reload">⟳</button><button type="button" class="ads" aria-label="Aim down sights" aria-pressed="false">ADS</button></div><div class="fade">DISEMBARKING…</div>`;
   document.body.append(ui);
   const $ = s => ui.querySelector(s), fade = $('.fade'), stickEl = $('.stick'), marksEl = $('.marks'), hint = $('.hint'), useBtn = $('.use'), leaveBtn = $('.leave'), adsBtn = $('.ads'), nadeBtn = $('.nade');
-  const hud = createFpsHud();
+  const hud = createFpsHud(), fireBtn = $('.fire');
   const input = { mx: 0, mz: 0, run: false, fire: false, ads: false, melee: false, nade: false, use: false, reload: false };
-  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false, mouseFire = false;
+  let yaw = 0, pitch = 0, adsToggle = false, mouseAds = false, mouseFire = false, firePointer = null;
   const keys = new Set();
   // touch: left half = move stick (push past ~90 % to run), right half = look; buttons on the right
   const touches = new Map();
@@ -172,10 +172,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     stickEl.classList.add('rest'); stickEl.style.left = stickEl.style.top = '';
     stickEl.firstChild.style.setProperty('--sx', '0px'); stickEl.firstChild.style.setProperty('--sy', '0px');
   }
+  function clearHeldFire() {
+    firePointer = null; input.fire = false; fireBtn.classList.remove('on');
+  }
   function resetInput() {
-    touches.clear(); keys.clear(); resetStick();
-    input.fire = input.melee = input.nade = input.use = input.reload = false;
-    $('.fire').classList.remove('on');
+    touches.clear(); keys.clear(); resetStick(); clearHeldFire();
+    input.melee = input.nade = input.use = input.reload = false;
     adsToggle = false; clearMouse();
   }
   // Each boarding creates a new interior. Retire its global handlers with its UI
@@ -226,8 +228,17 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   };
   ui.addEventListener('pointerup', up); ui.addEventListener('pointercancel', up); ui.addEventListener('lostpointercapture', up); ui.addEventListener('contextmenu', e => e.preventDefault());
   function look(dx, dy, k) { const slow = onTarget ? .55 : 1, z = C.fov / 72; /* look friction over a target (like Conquest's touch assist) and slower while zoomed */ yaw += dx * k * slow * z; pitch = Math.max(-1.2, Math.min(1.2, pitch - dy * k * slow * z)); }
-  const hold = (btn, key) => { btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; btn.classList.add('on'); }); const off = e => { e.stopPropagation(); input[key] = false; btn.classList.remove('on'); }; btn.addEventListener('pointerup', off); btn.addEventListener('pointercancel', off); btn.addEventListener('pointerleave', off); };
-  hold($('.fire'), 'fire');
+  fireBtn.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    if (!active || firePointer !== null) return;
+    firePointer = e.pointerId; input.fire = true; fireBtn.classList.add('on');
+  });
+  // An interrupted touch may lose its implicit capture without a pointerup here.
+  // Only the pointer that started the hold may release it.
+  for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) fireBtn.addEventListener(event, e => {
+    e.stopPropagation();
+    if (e.pointerId === firePointer) clearHeldFire();
+  });
   const tap = (btn, key) => btn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); input[key] = true; });
   tap($('.melee'), 'melee'); tap(nadeBtn, 'nade'); tap($('.reload'), 'reload'); tap(useBtn, 'use');
   adsBtn.addEventListener('click', e => { e.stopPropagation(); if (!active) return; adsToggle = !adsToggle; setAim(); });

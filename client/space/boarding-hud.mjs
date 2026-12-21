@@ -39,7 +39,11 @@ const CSS = `#bcFps{position:fixed;inset:0;z-index:70;pointer-events:none;font:7
 #bcFps .ammo{position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 2px);text-align:right;max-width:calc(50vw - min(23vw,110px) - 20px)}
 #bcFps .ammo b{font-size:20px}#bcFps .ammo span{display:block;font-weight:600;opacity:.85;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bcFps .cap{position:absolute;left:0;right:0;top:31%;text-align:center;font:800 clamp(15px,4.4vw,24px)/1.15 system-ui;letter-spacing:.04em;color:#ffd9a0;opacity:0;transition:opacity .4s;padding:0 18px}
-#bcFps .cap.show{opacity:1}`;
+#bcFps .cap.show{opacity:1}
+@media (prefers-reduced-motion:reduce){
+ #bcFps .vit.low .s{animation:none}
+ #bcFps .hm,#bcFps .dmg,#bcFps .cap{transition:none}
+}`;
 
 export function createFpsHud() {
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);

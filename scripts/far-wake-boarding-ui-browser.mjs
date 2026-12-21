@@ -8,7 +8,7 @@ try {
     const mobile=mode!=='warm';
     const landscape=mode==='landscape';
     const viewport=landscape?{width:568,height:320}:mobile?{width:390,height:844}:{width:1280,height:800};
-    const ctx = await browser.newContext({ viewport, hasTouch:mobile,isMobile:mobile });
+    const ctx = await browser.newContext({ viewport, hasTouch:mobile,isMobile:mobile, reducedMotion:landscape?'reduce':'no-preference' });
     try {
       const page=await ctx.newPage();
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -96,6 +96,37 @@ requestAnimationFrame(frame);
         await page.waitForFunction(y=>Math.abs(window.__capInterior.world().player.yaw-y)>.05,yaw);
         await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         await cdp.detach();
+      }
+      if (mode==='warm'||landscape) {
+        const original=await page.evaluate(()=>{
+          const w=window.__capInterior.world(), p=w.player;
+          const original={shield:p.shield,lastHit:p.lastHit};
+          p.shield=0; p.lastHit=w.t;
+          return original;
+        });
+        await page.waitForFunction(()=>document.querySelector('#bcFps .vit').classList.contains('low'));
+        const hudMotion=()=>page.evaluate(()=>{
+          const warning=document.querySelector('#bcFps .vit.low .s');
+          const css=getComputedStyle(warning);
+          return {animation:css.animationName,border:css.borderTopColor,visible:warning.getBoundingClientRect().height>0&&css.visibility==='visible',
+            fades:['#bcCapIn .fade','#bcFps .hm','#bcFps .dmg','#bcFps .cap'].map(s=>getComputedStyle(document.querySelector(s)).transitionDuration)};
+        });
+        const low=await hudMotion();
+        assert.equal(low.visible,true,'low shield warning stays visible');
+        if (landscape) {
+          assert.equal(low.animation,'none');
+          assert.equal(low.border,'rgb(255, 90, 74)','steady low shield border remains orange');
+          assert.deepEqual(low.fades,['0s','0s','0s','0s']);
+          const t=await page.evaluate(()=>window.__capInterior.world().t);
+          await page.waitForFunction(t=>window.__capInterior.world().t>t+1.05,t);
+          assert.deepEqual(await hudMotion(),low,'warning stays steady through a former pulse cycle');
+          assert.equal(await page.locator('#bcFps .arrival').isVisible(),true,'reduced motion preserves the arrival cue');
+          assert.equal(await page.locator('#bcFps .obj').textContent(),'Destroy the shield generator emitters');
+        } else {
+          assert.equal(low.animation,'bcFpsBlink');
+          assert.deepEqual(low.fades,['0.45s','0.18s','0.5s','0.4s']);
+        }
+        await page.evaluate(original=>Object.assign(window.__capInterior.world().player,original),original);
       }
       if (mode==='slow') {
         assert.equal(await page.evaluate(()=>window.__capInterior.crewVisual().textured),false,'slow asset must not block entry');

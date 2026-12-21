@@ -178,9 +178,12 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     $('.fire').classList.remove('on');
     adsToggle = false; clearMouse();
   }
-  addEventListener('blur', resetInput);
-  addEventListener('pagehide', resetInput);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
+  // Each boarding creates a new interior. Retire its global handlers with its UI
+  // so repeated boarding doesn't accumulate inactive controls or duplicate IDs.
+  const inputLifetime = new AbortController(), { signal } = inputLifetime;
+  addEventListener('blur', resetInput, { signal });
+  addEventListener('pagehide', resetInput, { signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); }, { signal });
   // A mouse pointer emits pointerdown on its first button and pointerup on its
   // last. Use the individual button transitions so aim and fire can overlap.
   ui.addEventListener('mousedown', e => {
@@ -195,10 +198,10 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (!active || e.sourceCapabilities?.firesTouchEvents) return;
     if (e.button === 0) mouseFire = false;
     if (e.button === 2) { mouseAds = false; setAim(); }
-  }, true);
+  }, { capture: true, signal });
   document.addEventListener('pointerlockchange', () => {
     if (active && document.pointerLockElement !== ui) clearMouse();
-  });
+  }, { signal });
   ui.addEventListener('pointerdown', e => {
     if (!active || e.pointerType === 'mouse' || e.target.closest('button')) return;
     e.preventDefault(); // touch look/movement must not synthesize a mouse shot
@@ -243,7 +246,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
     if (e.code === 'KeyQ' || e.code === 'KeyZ') { adsToggle = !adsToggle; setAim(); }
   };
   const ku = e => keys.delete(e.code);
-  addEventListener('keydown', kd, true); addEventListener('keyup', ku, true);
+  addEventListener('keydown', kd, { capture: true, signal }); addEventListener('keyup', ku, { capture: true, signal });
 
   // ---- world
   let w = I.createWorld(power, (Date.now() / 1000) | 0), active = false, saved = null, onTarget = false, entering = false, ejecting = 0, bob = 0, walkPh = 0;
@@ -251,7 +254,7 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
   const viewPose = {}, recharging = { load: 0, settle: 0 }, viewPoseInput = { recharge: recharging };
   const glowStatic = staticGlows(cap);
   async function enter() {
-    if (active || entering) return; entering = true;
+    if (active || entering || signal.aborted) return; entering = true;
     ui.hidden = false; fade.classList.remove('off'); fade.textContent = 'DISEMBARKING…';
     S.add(root); root.visible = true;
     // The model and existing viewmodel assets warm in parallel. Only an actual asset
@@ -288,7 +291,10 @@ export function createCapitalInterior({ city, cap, power, say, onGen, onCore, on
       if (!crew.textured) { crew.im.dispose(); crew.im.geometry.dispose(); crew.im.material.dispose(); }
       crew = null;
     }
-    root.visible = false; root.removeFromParent(); hud.show(false); ui.hidden = true; if (document.pointerLockElement === ui) document.exitPointerLock?.();
+    root.visible = false; root.removeFromParent();
+    inputLifetime.abort();
+    if (document.pointerLockElement === ui) document.exitPointerLock?.();
+    hud.dispose(); ui.remove(); st.remove();
     if (window.__capInterior === api) window.__capInterior = null;
     onExit?.(why);
   }

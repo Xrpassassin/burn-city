@@ -51,6 +51,13 @@ R.setSize(innerWidth,innerHeight);document.body.append(R.domElement);S.add(paren
 S.add(new T.HemisphereLight(0xffffff,0xaabbee,3));S.children.at(-1).layers.enable(5);
 let f={...capitalPose('burn-drift'),speed:0,yaw:0,pitch:0}, t=performance.now();
 const battle=createCapitalBattle({city:{R,S,C,MOBILE:${mobile},TIER:'low'},war:{ev:{despawn(){}}},layer:5,parent,roam:{root:parent},system:()=> 'burn',say(){},op:async()=>({}),setFlight:x=>{f=x},getFlight:()=>f,fwar:()=>null,gofView:()=>({faction:'corsairs'})});
+// Observe the lifetime of the boarding keyboard listener without replacing it.
+const originalListen=window.addEventListener;
+window.boardingInputSignals=[];
+window.addEventListener=function(type,listener,options){
+  if(type==='keydown'&&options?.signal) window.boardingInputSignals.push(options.signal);
+  return originalListen.call(this,type,listener,options);
+};
 battle.jump('board',{sector:'burn-drift'});
 window.battle=battle;window.cam=C; window.fixture=true;
 const frame=n=>{requestAnimationFrame(frame);const dt=Math.min(.05,(n-t)/1000);t=n;battle.frame(dt,f);
@@ -244,7 +251,8 @@ requestAnimationFrame(frame);
           window.__capInterior.tp(SHIP_AT.x,SHIP_AT.z,0);
         });
         await page.locator('#bcCapIn button.leave').tap();
-        await page.locator('#bcFps').waitFor({state:'hidden'});
+        await page.locator('#bcFps').waitFor({state:'detached'});
+        assert.equal(await page.locator('#bcCapIn').count(),0,'landscape controls are removed on take-off');
         assert.equal(await page.evaluate(()=>window.crewMounted()),false,'take-off removes boarded crew');
         assert.deepEqual(errors,[]);
         console.log('568×320 touch: contextual controls clear reticle and stick, drag-to-look, reload, swap, movement, optics, fire, and take off');
@@ -269,9 +277,48 @@ requestAnimationFrame(frame);
       await page.evaluate(()=>{const b=window.__capInterior; b.world().foes[0].z=-130;b.tp(0,-110,0);});
       await page.waitForFunction(()=>window.cam.position.z < -108);
       assert.equal((await page.evaluate(()=>window.crewImageDifference())).pixels,0,'blast door hides crew completely');
-      await page.evaluate(()=>window.__capInterior.exit('ship'));
-      assert.equal(await page.locator('#bcFps').isVisible(),false,'brief leaves with the boarding HUD');
+      await toggle();
+      await page.waitForFunction(()=>document.querySelector('#bcCapIn button.ads').getAttribute('aria-pressed')==='true');
+      const retired=await page.evaluateHandle(()=>document.querySelector('#bcCapIn'));
+      const firstSignal=await page.evaluateHandle(()=>window.boardingInputSignals.at(-1));
+      assert.equal(await firstSignal.evaluate(s=>s.aborted),false,'input listener is active while boarded');
+      await page.evaluate(async()=>{
+        const {SHIP_AT}=await import('/space/capital-interior-core.mjs');
+        window.__capInterior.tp(SHIP_AT.x,SHIP_AT.z,0);
+      });
+      await page.locator('#bcCapIn button.leave').waitFor();
+      if (mobile) await page.locator('#bcCapIn button.leave').tap();
+      else await page.keyboard.press('e');
+      await page.waitForFunction(()=>window.__capInterior===null);
+      assert.equal(await retired.evaluate(el=>el.isConnected),false,'controls are removed on take-off');
+      assert.equal(await firstSignal.evaluate(s=>s.aborted),true,'global input listener lifetime ends on take-off');
+      assert.equal(await page.locator('#bcFps').count(),0,'boarding HUD is removed on take-off');
       assert.equal(await page.evaluate(()=>window.crewMounted()),false,'crew batch leaves the scene on exit');
+
+      // Re-board using the same flight prompt dispatch, without reloading the page.
+      await page.evaluate(()=>{
+        window.battle.jump('board',{sector:'burn-drift'});
+        window.battle.tp('burn-drift','hangar');
+      });
+      await page.waitForFunction(()=>window.battle.prompts().some(x=>x.action==='gof-cap-board'),null,{timeout:35000});
+      await page.evaluate(()=>window.battle.act(window.battle.prompts().find(x=>x.action==='gof-cap-board')));
+      await page.waitForFunction(()=>window.__capInterior?.stats().active,null,{timeout:35000});
+      assert.equal(await page.locator('#bcCapIn').count(),1,'only the new controls are present');
+      assert.equal(await page.locator('#bcFps').count(),1,'only the new HUD is present');
+      assert.equal(await page.evaluate(first=>{
+        const current=window.boardingInputSignals.at(-1);
+        return current!==first&&!current.aborted;
+      },firstSignal),true,'re-boarding starts a fresh input lifetime');
+      assert.match(await page.locator('#bcFps .arrival').textContent(),/^Aboard the .+/);
+      assert.equal(await page.locator('#bcFps .arrival').isVisible(),true,'fresh arrival cue');
+      assert.equal(await page.locator('#bcCapIn button.ads').getAttribute('aria-pressed'),'false','aim is not carried over');
+      await toggle();
+      await checkOptic('dot',50.1);
+      await page.evaluate(()=>window.__capInterior.exit('ship'));
+      assert.equal(await page.locator('#bcCapIn,#bcFps').count(),0,'second exit does not leak controls');
+      assert.equal(await page.evaluate(()=>window.boardingInputSignals.at(-1).aborted),true,'second exit ends input lifetime');
+      await retired.dispose();
+      await firstSignal.dispose();
       assert.deepEqual(errors,[]);
       console.log((mobile?'390×844 touch':'1280×800 keyboard')+': boarding recharge, pickup raise, movement, release, lost exterior view, red dot, 4×, 8× and zoom reset; 43m textured crew visible ('+JSON.stringify(exposed)+'), hull occlusion and mounted cleanup');
     } finally { await ctx.close(); }

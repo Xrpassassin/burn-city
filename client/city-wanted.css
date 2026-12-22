@@ -134,3 +134,14 @@
 
 .bc-wanted-panel .bc-wanted-ammo{font:700 .82rem system-ui;font-variant-numeric:tabular-nums;align-self:center;color:#ffdfa5}
 .bc-wanted-panel .bc-wanted-ammo[hidden]{display:none}
+
+/* City HUD typography uses the bundled faces already loaded by the city shell.
+   Keep the active state legible even after a transient patrol notice expires. */
+.bc-wanted-panel,.bc-wanted-panel button,.bc-gear-wheel,.bc-gear-wheel button,
+.bc-wanted-panel .bc-wanted-heat{font-family:"Barlow",system-ui,sans-serif;font-weight:600}
+.bc-wanted-panel .bc-infamous-title,.bc-wanted-panel[data-active="true"] .bc-wanted-strike,
+.bc-wanted-panel .bc-wanted-ammo,.bc-wanted-badge{font-family:"Barlow Condensed",system-ui,sans-serif;font-weight:800}
+@media (max-width:600px), (pointer:coarse){
+  .bc-wanted-panel[data-active="true"] .bc-wanted-status:not(.bc-wanted-feedback){display:block}
+  .bc-wanted-panel .bc-wanted-status{font-size:.7rem;line-height:1.16}
+}

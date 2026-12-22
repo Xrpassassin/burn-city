@@ -116,6 +116,13 @@ try{
   await dlg.getByRole('button',{name:'Move',exact:true}).tap();
   await tapCell(page,second);
   await dlg.getByRole('button',{name:'Confirm move'}).tap();
+  await dlg.getByRole('button',{name:'Copy',exact:true}).tap();
+  await tapCell(page,first);
+  await dlg.getByRole('button',{name:'Place',exact:true}).tap();
+  assert.match(await dlg.locator('[data-yard="info"]').textContent(),/2 \/ 64/);
+  await dlg.getByRole('button',{name:'Undo',exact:true}).tap();
+  assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
+
   assert.equal((await fetch(base+'/api/estates/yards').then(r=>r.json())).yards.length,0,'no save while previewing');
   await dlg.getByRole('button',{name:'Clear lot',exact:true}).tap();
   assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);

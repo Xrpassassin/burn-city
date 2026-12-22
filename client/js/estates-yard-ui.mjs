@@ -17,6 +17,7 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
       background:#303a34;border:1px solid #786a53;border-radius:7px;font:inherit}
     .bc-estate-yard button:disabled{opacity:.45}
     .bc-estate-yard button[data-yard="clear"]{min-width:114px}
+    .bc-estate-yard button[data-yard="duplicate"]{min-width:44px}
     .bc-estate-yard button[data-yard="undo"],.bc-estate-yard button[data-yard="redo"]{min-width:44px;font-size:20px}
     .bc-estate-yard button[data-yard="save"]{background:#714c22}
     .bc-estate-yard select{max-width:100%;min-width:0}
@@ -34,7 +35,7 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
   <p role="status" aria-live="polite" data-yard="notice"></p>
   <nav><button type="button" data-yard="west" aria-label="Move cursor left">←</button><button type="button" data-yard="north" aria-label="Move cursor up">↑</button>
   <button type="button" data-yard="south" aria-label="Move cursor down">↓</button><button type="button" data-yard="east" aria-label="Move cursor right">→</button><button type="button" data-yard="select">Select square</button></nav>
-  <footer><button type="button" data-yard="move">Move</button><button type="button" data-yard="rotate">Rotate</button>
+  <footer><button type="button" data-yard="move">Move</button><button type="button" data-yard="duplicate">Copy</button><button type="button" data-yard="rotate">Rotate</button>
   <button type="button" data-yard="confirm">Place</button><button type="button" data-yard="remove">Remove</button>
   <button type="button" data-yard="cancel">Cancel preview</button><button type="button" data-yard="undo" aria-label="Undo" title="Undo">↶</button>
   <button type="button" data-yard="redo" aria-label="Redo" title="Redo">↷</button>
@@ -72,15 +73,17 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
     get('piece').value=g&&!g.editing?g.kind:'';get('piece').disabled=busy||s.props.length>=SHARED_YARD_LIMIT;
     for(const id of ['west','north','south','east','select','close'])get(id).disabled=busy;
     get('confirm').textContent=g?.editing?'Confirm move':'Place';
-    const actions={move:!!s.selection&&!g,rotate:!!g,confirm:!!g?.valid,remove:s.canRemove,cancel:!!g,undo:s.canUndo,redo:s.canRedo,
+    const actions={move:!!s.selection&&!g,duplicate:s.canDuplicate&&s.props.length<SHARED_YARD_LIMIT,rotate:!!g,confirm:!!g?.valid,remove:s.canRemove,cancel:!!g,undo:s.canUndo,redo:s.canRedo,
       discard:confirmClose,save:dirty&&!g};
     for(const [id,allow] of Object.entries(actions))get(id).disabled=busy||!allow;
     get('discard').hidden=!confirmClose;
     get('clear').disabled=busy||!!g||!s.draft.placed.length;
     get('clear').textContent=confirmClear?'Confirm clear':'Clear lot';
     get('info').textContent=s.props.length+' / '+SHARED_YARD_LIMIT+' pieces · Yard level '+level;
+    const selectionHint=s.canDuplicate?(s.props.length<SHARED_YARD_LIMIT?'Item selected. Move, copy, or remove it.':
+      'Yard is full. Move or remove this item; remove a piece before copying.'):'Item selected. Move it.';
     get('notice').textContent=notice||(g?(g.x===null?'Tap a square to preview.':g.valid?'This piece fits.':"This piece doesn’t fit here."):
-      s.selection?'Item selected. Move it or remove it.':'Choose a piece or tap a placed item. Saved yards are visible to visitors.');
+      s.selection?selectionHint:'Choose a piece or tap a placed item. Saved yards are visible to visitors.');
     onPreview(g,s.props);
   }
   const redraw=()=>{notice='';confirmClose=false;confirmClear=false;paint();};
@@ -111,6 +114,13 @@ export function mountEstateYardUI({yard,initial,save,onPreview,onClose}){
   };
   get('piece').onchange=e=>{if(e.target.value)editor.choose(e.target.value);else editor.cancel();redraw();};
   get('items').onchange=e=>{editor.select(e.target.value);redraw();};
+  get('duplicate').onclick=()=>{
+    const s=editor.snapshot();
+    if(busy||s.props.length>=SHARED_YARD_LIMIT||!editor.duplicate())return;
+    cursor={x:s.selection.x,z:s.selection.z};
+    confirmClose=false;confirmClear=false;notice='Tap a square to preview your copy. Rotate if needed, then Place.';
+    paint();
+  };
   for(const id of ['move','rotate','confirm','remove','cancel','undo','redo'])get(id).onclick=()=>{
     if(id==='move'){const p=editor.snapshot().selection;if(p)cursor={x:p.x,z:p.z};}
     editor[id]();redraw();

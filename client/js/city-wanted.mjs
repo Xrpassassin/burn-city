@@ -242,7 +242,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const showFeedback=now<eventUntil&&!!eventText;
     status.classList.toggle('bc-wanted-feedback',showFeedback);
-    const text=showFeedback?eventText:local?(citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const driving=!!window.__traffic?.loaners?.active;
+    const text=showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){

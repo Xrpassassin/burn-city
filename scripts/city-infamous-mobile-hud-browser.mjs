@@ -63,11 +63,32 @@ async function measure(page){
       }
       if(getComputedStyle(panel).pointerEvents!=='none') through.push('panel pointer-events is '+getComputedStyle(panel).pointerEvents);
     }
+    // A visible button box is insufficient: the actual text must paint.
+    const illegible=[];
+    const readable=e=>{
+      if(!e||!visible(e))return false;
+      const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+      let node;while((node=walker.nextNode())){
+        if(!node.textContent.trim())continue;
+        const range=document.createRange();range.selectNodeContents(node);
+        const r=range.getBoundingClientRect();
+        if(r.width<1||r.height<1)return false;
+      }
+      return !!e.textContent.trim();
+    };
+    if(panelShown&&panel.dataset.active==='true'){
+      for(const e of panel.querySelectorAll('.bc-infamous-title,.bc-wanted-gauges label,.bc-wanted-status,button,.bc-wanted-ammo')){
+        if(e.matches('button,.bc-wanted-ammo')&&!visible(e))continue;
+        if(!readable(e))illegible.push(name(e)+': '+e.textContent.trim());
+      }
+    }
+    const status=panel?.querySelector('.bc-wanted-status');
+    const statusText=status?.textContent||'';
     const buttons=panelShown?[...panel.querySelectorAll('button')].filter(b=>!b.hidden&&visible(b)).map(b=>b.textContent.trim()):[];
     const use=document.querySelector('#tUse');
     const useBox=use?.getBoundingClientRect();
     const useTarget=useBox&&document.elementFromPoint(useBox.x+useBox.width/2,useBox.y+useBox.height/2);
-    return {useHot:use?.classList.contains('hot'),useTappable:!!use&&visible(use)&&use.contains(useTarget),panelShown,active:panel?.dataset.active,overlaps,covered,through,buttons,controls:controls.map(c=>c.name)};
+    return {useHot:use?.classList.contains('hot'),useTappable:!!use&&visible(use)&&use.contains(useTarget),panelShown,active:panel?.dataset.active,overlaps,covered,through,illegible,statusText,buttons,controls:controls.map(c=>c.name)};
   });
 }
 
@@ -92,6 +113,13 @@ try{
       await page.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
       await press(page.getByRole('button',{name:'Become INFAMOUS',exact:true}));
       await page.waitForFunction(()=>window.__cityWanted.active,null,{timeout:15000});
+      // The first patrol event can arrive after the local active flag. Wait for
+      // the actual steady-state line instead of assuming a wall-clock delay.
+      await page.waitForFunction(()=>document.querySelector('.bc-wanted-status')?.textContent==='Wanted · patrol pursuing',null,{timeout:15000});
+      const initial=await measure(page);
+      assert.ok(initial.buttons.includes('Attack'),'default Attack is visible');
+      assert.deepEqual(initial.illegible,[],'default HUD must render its text');
+      assert.match(initial.statusText,/patrol pursuing/i);
       await press(page.getByRole('button',{name:'Gear',exact:true}));
       await press(page.getByRole('button',{name:'Pulse sidearm',exact:true}));
       await page.getByRole('button',{name:'Reload',exact:true}).waitFor();
@@ -113,6 +141,7 @@ try{
       await page.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'));
       await press(page.locator('#tUse'));
       await page.waitForFunction(()=>window.__traffic?.loaners?.label?.startsWith('Exit '));
+      await page.waitForTimeout(3000);
       states.push(['driving',await measure(page)]);
       await press(page.getByRole('button',{name:'Stand down',exact:true}));
       await page.waitForFunction(()=>!window.__cityWanted.active&&!window.__traffic?.loaners?.active);
@@ -122,8 +151,10 @@ try{
         if(!m.buttons.includes('Stand down')||!m.buttons.includes('Reload')||(state==='driving'?m.buttons.includes('Fire'):!m.buttons.includes('Fire'))) problems.push(state+': unexpected fight buttons '+JSON.stringify(m.buttons));
         if(!m.useHot||!m.useTappable) problems.push(state+': contextual USE not tappable');
         for(const id of ['#joy','#tJump','#tRun']) if(!m.controls.some(c=>c.startsWith('div'+id)||c.startsWith('button'+id))) problems.push(state+': missing '+id);
-        for(const k of ['overlaps','covered','through']) for(const p of m[k]) problems.push(state+': '+p);
+        for(const k of ['overlaps','covered','through','illegible']) for(const p of m[k]) problems.push(state+': '+p);
       }
+      if(!/driving/i.test(states[2][1].statusText))problems.push('driving: no vehicle status: '+states[2][1].statusText);
+      for(const error of errors)problems.push('page error: '+error);
       if(problems.length){failures++;console.log('FAIL '+label+'\n  '+problems.join('\n  '));}
       else console.log('ok   '+label+' · buttons '+JSON.stringify(states[0][1].buttons)+' · controls checked '+states[0][1].controls.length);
     }catch(e){failures++;console.log('FAIL '+label+': '+e.message+(errors.length?' | '+errors.join(' | '):''));}

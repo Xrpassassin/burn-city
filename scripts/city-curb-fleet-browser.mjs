@@ -7,6 +7,33 @@ const base=process.env.CITY_URL||'http://127.0.0.1:8382';
 const qs='?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city=xrpl&traffic=1&traffictest&debug=1';
 const b=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 
+// The test often runs under a slow software renderer. Record the actual wire
+// ordering, not additional polling/assertions, and print only on failure.
+const boot=performance.now(), timeline=[], transitions=[], pages=[];
+let phase='observer connect';
+const at=()=>Math.round(performance.now()-boot);
+const record=(source,event,detail={})=>{
+ const row={ms:at(),phase,source,event,...detail};
+ timeline.push(row);
+ if(timeline.length>180)timeline.shift();
+ if(event!=='pose'&&event!=='snapshot'){transitions.push(row);if(transitions.length>64)transitions.shift();}
+};
+const lastRoster=new Map(), lastPose=new Map();
+const wire=(source,m)=>{
+ if(m.t==='p'){
+  const pose={x:m.x,y:m.y,z:m.z,md:m.md,cv:m.cv,b:m.b,j:m.j,ship:!!m.sh,layoutV:m.layoutV};
+  lastPose.set(source,{ms:at(),...pose});record(source,'pose',pose);
+ }
+ if(m.t==='w')record(source,'welcome',{id:m.id,room:m.room,layoutV:m.fightLayout?.v});
+ if(m.t==='cv'||m.t==='wanted')record(source,m.t,{op:m.op,id:m.id,active:m.active,why:m.why,pose:m.pose??m.pos,
+  priorPose:lastPose.get(source.split(':')[0]+':client')});
+ if(m.t==='s'){
+  const roster={room:m.room,n:m.n,cv:m.cv?.map(r=>[r[0],r[1]]),wanted:m.wanted?.map(r=>r[0])};
+  const signature=JSON.stringify(roster);
+  if(lastRoster.get(source)!==signature){lastRoster.set(source,signature);record(source,'roster-transition',roster);}
+  record(source,'snapshot',{room:m.room,n:m.n,p:m.p?.map(r=>[r[0],r[3],r[4],r[5],r[9]]),cv:m.cv,wanted:m.wanted});
+ }
+};
 async function enter(touch){
  const ctx=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
  await ctx.route('**/*',async r=>{
@@ -17,9 +44,25 @@ async function enter(touch){
   return r.continue();
  });
  const p=await ctx.newPage(), messages=[];
+ const name=touch?'phone':'desktop';pages.push([name,p]);
+ await p.addInitScript(()=>{
+  const events=[],start=performance.now();
+  const add=(event,detail)=>{events.push({ms:Math.round(performance.now()-start),event,...detail});if(events.length>64)events.shift();};
+  window.__curbTestEvents=events;
+  for(const type of ['keydown','keyup','pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click']){
+   window.addEventListener(type,e=>add(type,{key:e.key,pointer:e.pointerType,target:e.target?.id||e.target?.tagName,
+    trusted:e.isTrusted,x:e.clientX,y:e.clientY}),{capture:true,passive:true});
+  }
+  document.addEventListener('visibilitychange',()=>add('visibility',{hidden:document.hidden}));
+  window.addEventListener('blur',()=>add('blur',{}));
+  window.addEventListener('focus',()=>add('focus',{}));
+ });
+
  p.on('websocket',s=>{
+  record(name,'socket-open',{url:s.url()});
+  s.on('close',()=>record(name,'socket-close'));
   for(const [direction,event] of [['client','framesent'],['server','framereceived']]) s.on(event,({payload})=>{
-   try{const m=JSON.parse(payload);if(m.t==='cv'||m.t==='wanted')messages.push([direction,m]);if(messages.length>16)messages.shift();}catch{}
+   try{const m=JSON.parse(payload);wire(name+':'+direction,m);if(m.t==='cv'||m.t==='wanted')messages.push([direction,m]);if(messages.length>16)messages.shift();}catch{}
   });
  });
  p.curbMessages=messages;
@@ -34,11 +77,14 @@ async function approach(p,id){
   const c=window.__city,q=window.__traffic.loaners.cars.find(c=>c.publicId===id);
   c.P.pos.set(q.x+Math.cos(q.yaw)*2.15,0,q.z-Math.sin(q.yaw)*2.15);
   c.P.onGround=true;c.P.vel.set(0,0,0);c.P.spawned=1;
-  window.__carFrames=[];
+  window.__carFrames=[];window.__carFrameTiming=null;
   window.__preRender.push(()=>{
    const pose=c.S.getObjectByName('NPC vehicle handoff');
-   if(pose?.visible&&window.__carFrames.length<320)
+   if(pose?.visible&&window.__carFrames.length<320){
+    const now=performance.now(),timing=window.__carFrameTiming??={first:now,last:now,maxGap:0};
+    timing.maxGap=Math.max(timing.maxGap,now-timing.last);timing.last=now;
     window.__carFrames.push([pose.children[1].rotation.y,pose.children[0].position.x]);
+   }
   });
   return [q.x,q.z];
  },id);
@@ -51,6 +97,7 @@ async function eventually(f,msg) {
 }
 let observer, snapshot, watching;
 async function confirmedApproach(p,id){
+ phase='confirm walking approach '+id;
  const self=await p.evaluate(()=>window.__cityCurbCars.self);
  const bay=CITY_CURB_FLEET.find(b=>b.id===id);
  try{
@@ -59,41 +106,45 @@ async function confirmedApproach(p,id){
  }catch(e){console.error({id,self,room:snapshot?.room,pose:snapshot?.p?.find(r=>r[0]===self)});throw e;}
 }
 async function seat(p,id,touch){
+ phase='seat '+id;
  try{
   await use(p,touch);
   await p.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
  }catch(e){
-  const state=await p.evaluate(id=>({prompt:document.getElementById('prompt').textContent,
-    status:document.getElementById('city-loaner-status')?.textContent,
-    pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active,
-    car:window.__cityCurbCars?.rows.find(r=>r[0]===id)}),id);
-  console.error({id,touch,state,wire:p.curbMessages});throw e;
+  console.error({id,touch,wire:p.curbMessages});throw e;
  }
 }
 try{
  observer=new WebSocket(base.replace(/^http/,'ws')+'/?mode=city');
+ observer.on('close',()=>record('observer','socket-close'));
  observer.on('message',e=>{
-  const m=JSON.parse(e.toString());if(m.t==='s')snapshot=m;if(m.t==='w')watching=m.id;
+  const m=JSON.parse(e.toString());wire('observer',m);if(m.t==='s')snapshot=m;if(m.t==='w')watching=m.id;
  });
  await eventually(()=>watching,'passive observer did not connect');
+ phase='desktop loading';
  const desk=await enter(false);
  const id='curb-21', start=await approach(desk,id);
  await desk.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
  await confirmedApproach(desk,id);
+ phase='desktop initial confirmation';
  await use(desk,false);
  await desk.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  A.equal(await desk.evaluate(()=>window.__cityWanted.active),false,'confirmation does not silently start mode');
  await seat(desk,id,false);
+ phase='desktop handoff frames';
  const poses=await desk.evaluate(()=>window.__carFrames);
  A.ok(poses.some(([angle,x])=>Math.abs(angle)>.7&&x>1.8),'the driver visibly exits through an open door');
+ phase='desktop passive lease';
  await eventually(()=>snapshot?.cv?.some(r=>r[0]===id&&r[1]!==0),'passive observer did not see the lease');
  A.ok(!snapshot.wanted.some(r=>r[0]===watching),'passive observer must remain outside combat');
+ phase='desktop driving';
  await desk.keyboard.down('w');
  try{
   await eventually(()=>snapshot?.cv?.some(r=>r[0]===id&&Math.hypot(r[2]-start[0],r[3]-start[1])>.5),'observer did not see the same car move');
  }finally{await desk.keyboard.up('w');}
  await desk.context().close();
  console.log('Desktop animated seat and real passive-observer sync passed');
+ phase='phone animation loading';
  const phone=await enter(true);
  await approach(phone,'curb-27');
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Driver animation loading'),null,waitOptions);
@@ -118,9 +169,26 @@ try{
    return transmit.call(this,data);
   };
  });
+ phase='phone stale pose and confirmation';
  await new Promise(resolve=>setTimeout(resolve,1950));
  await use(phone,true);
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  await seat(phone,'curb-27',true);
  console.log('Phone touch confirmation and separate outer district seat passed');
+}catch(error){
+ const readState=(p)=>new Promise(resolve=>{
+  const limit=setTimeout(()=>resolve({error:'diagnostic evaluation exceeded 3s'}),3000);
+  p.evaluate(()=>({pageMs:Math.round(performance.now()),hidden:document.hidden,
+   events:window.__curbTestEvents,self:window.__cityCurbCars?.self,room:window.__cityRoom,
+   pose:window.__city?.P?.pos?.toArray(),active:window.__cityWanted?.active,
+   loanerActive:window.__traffic?.loaners?.active,label:window.__traffic?.loaners?.label,
+   prompt:document.getElementById('prompt')?.textContent,status:document.getElementById('city-loaner-status')?.textContent,
+   rows:window.__cityCurbCars?.rows,frames:window.__carFrames?.length,frameTiming:window.__carFrameTiming,
+   socket:window.__cityNet?.ws?.readyState})).then(value=>{clearTimeout(limit);resolve(value);},e=>{clearTimeout(limit);resolve({error:String(e)});});
+ });
+ const state=await Promise.all(pages.filter(([,p])=>!p.isClosed()).map(async([name,p])=>{
+  return {name,...await readState(p)};
+ }));
+ console.error('CURB_FLEET_DIAGNOSTIC '+JSON.stringify({phase,ms:at(),watching,state,transitions,timeline}));
+ throw error;
 }finally{observer?.close();await b.close();}

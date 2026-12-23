@@ -125,3 +125,18 @@ Live integration still needs authenticated action-specific wallet approvals,
 shared production purchase/resale/upgrade locks and limits, and a reviewed
 reconciliation design. A fixture acceptance timestamp is not evidence of
 when any reward was earned.
+
+## Owner resale fact sheet
+
+Keep the seller's asking price separate from the property facts and from
+historical or potential payouts. A gifted property can be listed by its new
+owner only after acceptance; the sponsor does not retain listing authority.
+The existing resale limits and launch gate remain unchanged. Show installed
+upgrades, exterior tier, and current reward weight (base plus currently
+eligible upgrade units) to buyers and the listing owner. Omit pending upgrades.
+These facts are current at listing fetch, not promised yield, a valuation,
+or a buyer's future entitlement. The buyer cannot start checkout from a card
+whose facts are unavailable. Before activation, bind an up-to-date disclosure
+to the buyer's confirmation, reconcile accrued rewards at transfer, and make
+gift and resale operations share the same per-lot locks. This view does none
+of those settlement changes.

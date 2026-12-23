@@ -6,6 +6,9 @@
 // Every money-moving step is behind isEnabled() (off by default) so activation stays a separate, reviewed decision.
 const crypto=require('crypto');
 const {PROPERTY_BY_ID}=require('./estate-economy');
+const {orderItems}=require('./estate-tycoon');
+const {prestigeFor}=require('./estate-prestige');
+const {upgradeUnitsAt}=require('./estate-upgrade-payouts');
 const {verifyEstateSalePayment}=require('./estate-sale-payment-verifier');
 const WALLET=/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 const HASH=/^[A-Fa-f0-9]{64}$/;
@@ -42,7 +45,12 @@ function authorizationDigest({listingId,propertyId,seller,askDrops,version}){
 function recordPrimaryPurchase(db,row){
  if(!db||typeof db.prepare!=='function'||!row||typeof row.purchase_tx!=='string'||!row.purchase_tx)return false;
  ensureSchema(db);
- if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=?').get(row.purchase_tx))return false;
+ // After the receipt migration one purchase_tx may cover several properties, so the
+ // idempotency check is per (tx_hash, property_id). Before it, tx_hash is UNIQUE and
+ // this behaves exactly as the previous tx_hash-only check.
+ if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=? AND property_id=?').get(row.purchase_tx,row.property_id))return false;
+ if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=?').get(row.purchase_tx)
+   && !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='estate_ownership_receipt_migration'").get())return false;
  db.prepare('INSERT INTO estate_ownership_history(property_id,from_acct,to_acct,kind,price_drops,tx_hash,listing_id,at) VALUES(?,?,?,?,?,?,?,?)')
   .run(row.property_id,null,row.acct,'primary',row.purchase_amount_drops,row.purchase_tx,null,row.purchased_at);
  return true;
@@ -209,7 +217,34 @@ function createEstateResaleMarket(db,{isEnabled=()=>false,now:clock=Date.now,xrp
   return settle({reservationId,verification});
  }
  function view(l){return l&&{listingId:l.listing_id,propertyId:l.property_id,seller:l.seller,askDrops:String(l.ask_drops),version:l.version,status:l.status,createdAt:l.created_at,updatedAt:l.updated_at};}
- function listings(){expireStaleSafe();return q.active.all().map(l=>({...l,askDrops:String(l.askDrops)}));}
+ function listings(){
+  expireStaleSafe();
+  const rows=q.active.all();
+  if(!rows.length)return [];
+  const asOfMs=clock(), exists=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const paidUpgrades=exists('estate_tycoon_orders')?db.prepare("SELECT item_id FROM estate_tycoon_orders WHERE property_id=? AND status='settled' AND payment_tx IS NOT NULL AND settled_at<=?"):null;
+  const cosmeticSpend=exists('estate_cosmetic_upgrades')?db.prepare("SELECT COALESCE(SUM(price_drops),0) AS n FROM estate_cosmetic_upgrades WHERE property_id=? AND status='settled' AND payment_tx IS NOT NULL"):null;
+  const eligible=upgradeUnitsAt(db,asOfMs);
+  return rows.map(l=>{
+   const prop=PROPERTY_BY_ID.get(l.propertyId), owner=q.owner.get(l.propertyId);
+   const listing={...l,askDrops:String(l.askDrops),propertyFacts:null};
+   if(!prop||owner?.acct!==l.seller||!Number.isSafeInteger(owner.share_units)||owner.share_units<1)return listing;
+   try{
+    const items=new Map();
+    for(const row of paidUpgrades?.all(l.propertyId,asOfMs)??[])
+     for(const item of orderItems(row.item_id))items.set(item.id,item.name);
+    const appearance=prestigeFor(owner.purchase_amount_drops+(cosmeticSpend?.get(l.propertyId)?.n??0));
+    const upgradeUnits=eligible.get(l.propertyId)||0;
+    const total=owner.share_units+upgradeUnits;
+    if(!Number.isSafeInteger(total))return listing;
+    listing.propertyFacts={asOfMs,address:prop.address||l.propertyId,tier:prop.tier,
+     installedUpgrades:[...items].sort(([a],[b])=>a.localeCompare(b)).map(([id,name])=>({id,name})),
+     appearance:{label:appearance.label,features:appearance.features},
+     baseUnits:owner.share_units,eligibleUpgradeUnits:upgradeUnits,currentRewardUnits:total};
+   }catch{/* An unrecognized upgrade record is not evidence that nothing is installed. */}
+   return listing;
+  });
+ }
  function expireStaleSafe(){try{tx(()=>{expireStale(clock());return {ok:true};});}catch{}}
  function history(propertyId){try{tx(()=>{backfillPrimary();return {ok:true};});}catch{}return q.hist.all(String(propertyId||'')).map(h=>({...h,priceDrops:String(h.priceDrops)}));}
  function status(){return {resaleEnabled:isEnabled()===true,marketplaceFeeDrops:'0',feeDisclosure:'No marketplace fee. XRPL network fees apply.',settlement:'buyer_pays_seller_directly'};}

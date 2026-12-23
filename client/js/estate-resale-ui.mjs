@@ -12,6 +12,19 @@ export function cardVisible(view,status,forSale=false){
 export function sectionVisible(view,id){return (SECTIONS[view]||[]).includes(id);}
 export function formatDrops(d){try{const v=BigInt(String(d));const w=v/1000000n,f=(v%1000000n).toString().padStart(6,'0').replace(/0+$/,'');return w.toString()+(f?'.'+f:'')+' XRP';}catch{return '—';}}
 export function xrpToDrops(x){const m=/^\s*(\d{1,9})(?:\.(\d{1,6}))?\s*$/.exec(String(x));if(!m)return null;return String(BigInt(m[1])*1000000n+BigInt((m[2]||'').padEnd(6,'0')||'0'));}
+export function listingFactLines(facts){
+ if(!facts||!Number.isSafeInteger(facts.currentRewardUnits)||!Number.isSafeInteger(facts.baseUnits)||
+    !Number.isSafeInteger(facts.eligibleUpgradeUnits)||facts.baseUnits<1||facts.eligibleUpgradeUnits<0||
+    facts.currentRewardUnits!==facts.baseUnits+facts.eligibleUpgradeUnits||!Array.isArray(facts.installedUpgrades)||
+    !facts.installedUpgrades.every(x=>typeof x?.name==='string'&&x.name.trim()))return null;
+ const installed=facts.installedUpgrades.map(x=>x.name);
+ const appearance=facts.appearance?.label;
+ return [
+  ...(typeof appearance==='string'?[['Exterior tier',appearance]]:[]),
+  ['Installed upgrades',installed.length?installed.join(', '):'None recorded'],
+  ['Current reward weight',facts.currentRewardUnits+' units ('+facts.baseUnits+' base + '+facts.eligibleUpgradeUnits+' eligible upgrade)']
+ ];
+}
 export function shortWallet(a){return typeof a==='string'&&a.length>12?a.slice(0,6)+'…'+a.slice(-4):String(a||'');}
 const RESALE_ERRORS={estate_resale_disabled:'Owner resales are not activated yet. Listings and purchases open after the final safety review.',not_property_owner:'Only the current owner can list this property.',already_listed:'This property is already listed.',listing_reserved:'Another buyer is completing this purchase. Try again shortly.',listing_closed:'This listing is no longer available.',cannot_buy_own_listing:'You already own this property.',invalid_ask:'Enter an asking price of at least 1 XRP.',seller_transfer_authorization_required:'Tick the box to approve the transfer at this price.',listing_void_owner_changed:'Ownership changed, so this listing was closed.',sign_in_with_xaman:'Sign in with Xaman in BURN City first.'};
 export const resaleMessage=e=>RESALE_ERRORS[e]||'That did not go through. Please refresh and try again.';
@@ -42,6 +55,16 @@ export function mountEstateResale({doc=document,fetcher=fetch,storage=localStora
    for(const h of data.history||[])ol.append(make('li',new Date(h.at).toLocaleDateString()+' · '+(h.kind==='primary'?'Purchased':'Resold')+' to '+shortWallet(h.toAcct)+' · '+formatDrops(h.priceDrops)));
    box.replaceChildren(ol.childElementCount?ol:make('p','No recorded transfers yet.','muted'));});
   const w=make('div');w.append(b,box);return w;
+ }
+ function factSheet(facts){
+  const block=make('section');block.setAttribute('aria-label','Property fact sheet');
+  block.append(make('h4','Property fact sheet'));
+  const lines=listingFactLines(facts);
+  if(!lines){block.append(make('p','Upgrade and reward facts are unavailable. Refresh before buying.','muted'));return block;}
+  const dl=make('dl');
+  for(const [label,value] of lines)dl.append(make('dt',label),make('dd',value));
+  block.append(dl,make('p','Reward weight is not market value or a payout estimate. Rewards can be zero.','muted'));
+  return block;
  }
  function listForm(propertyId,existing){
   const f=make('form',undefined,'resale-form');
@@ -75,10 +98,11 @@ export function mountEstateResale({doc=document,fetcher=fetch,storage=localStora
   $('resale-status').textContent=(market.resaleEnabled?'Owner resales are open. ':'Owner resales are not activated yet; listings are view-only. ')+market.listings.length+' listed.';
   for(const l of market.listings){
    const a=make('article');a.dataset.listingId=l.listingId;a.dataset.forSale='true';
-   a.append(make('h3',l.propertyId),make('p','Asking '+formatDrops(l.askDrops)),make('p','Owner '+shortWallet(l.seller),'owner-line'),make('p',l.status==='reserved'?'A buyer is completing payment':'Listed','muted'));
+   a.append(make('h3',l.propertyFacts?.address||l.propertyId),make('p','Asking '+formatDrops(l.askDrops)),make('p','Owner '+shortWallet(l.seller),'owner-line'),make('p',l.status==='reserved'?'A buyer is completing payment':'Listed','muted'));
+   a.append(factSheet(l.propertyFacts));
    const out=make('div');out.setAttribute('role','status');
    if(l.seller===me)a.append(listForm(l.propertyId,l));
-   else{const b=make('button','Buy for '+formatDrops(l.askDrops));b.type='button';b.disabled=!market.resaleEnabled||l.status!=='active';b.addEventListener('click',()=>buy(l,out));a.append(b);}
+   else{const b=make('button','Buy for '+formatDrops(l.askDrops));b.type='button';b.disabled=!market.resaleEnabled||l.status!=='active'||!listingFactLines(l.propertyFacts);b.addEventListener('click',()=>buy(l,out));a.append(b);}
    a.append(historyButton(l.propertyId),out);box.append(a);
   }
   if(!market.listings.length)box.append(make('p','No properties are listed by owners right now.','muted'));
@@ -93,7 +117,7 @@ export function mountEstateResale({doc=document,fetcher=fetch,storage=localStora
   for(const c of doc.querySelectorAll('#owned-properties article[data-owned-property]')){
    if(c.dataset.resaleDecorated)continue;c.dataset.resaleDecorated='1';const id=c.dataset.ownedProperty,l=listingFor(id);
    me=ownerOf(id)||me;const b=make('button',l?'Manage listing':'Sell this property');b.type='button';const slot=make('div');
-   b.addEventListener('click',()=>{slot.childElementCount?slot.replaceChildren():slot.replaceChildren(listForm(id,l));});c.append(b,slot,historyButton(id));
+   b.addEventListener('click',()=>{slot.childElementCount?slot.replaceChildren():slot.replaceChildren(...(l?[factSheet(l.propertyFacts)]:[]),listForm(id,l));});c.append(b,slot,historyButton(id));
   }
   applyView();
  }

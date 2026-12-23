@@ -10,8 +10,37 @@ export function createEstateYardWorld({THREE,parent}){
   const ghostMat=new THREE.MeshBasicMaterial({transparent:true,opacity:.55,depthWrite:false});
   const unit=new THREE.BoxGeometry(1,1,1),ghost=new THREE.Mesh(unit,ghostMat);
   ghost.visible=false;ghost.name='estate-yard-placement-preview';parent.add(ghost);
+  // Crisp 1m lot placement grid: completely hidden during normal viewing, shown only while editing.
+  let gridOverlay=null,gridOverlayKey='';
   let zones=null,disposed=false,enabled=false,preview=null;
   function unmount(id){mounted.get(id)?.root.removeFromParent();mounted.delete(id);}
+  function clearGridOverlay(){
+    if(!gridOverlay)return;
+    gridOverlay.traverse?.(o=>{o.geometry?.dispose?.();o.material?.dispose?.();});
+    gridOverlay.removeFromParent();
+    gridOverlay=null;gridOverlayKey='';
+  }
+  function ensureGridOverlay(id,yard,level){
+    const key=id+'@'+level;
+    if(gridOverlay&&gridOverlayKey===key){gridOverlay.visible=true;return;}
+    clearGridOverlay();
+    if(!yard||!THREE.LineSegments||!THREE.BufferGeometry||!THREE.Float32BufferAttribute||!THREE.LineBasicMaterial)return;
+    const verts=[];
+    const maxLevel=Number.isInteger(level)?level:0;
+    for(const c of yard.cells.values()){
+      if(c.level>maxLevel)continue;
+      const x0=yard.origin.x+c.x,z0=yard.origin.z+c.z,y=.045;
+      verts.push(x0,y,z0, x0+1,y,z0, x0+1,y,z0, x0+1,y,z0+1, x0+1,y,z0+1, x0,y,z0+1, x0,y,z0+1, x0,y,z0);
+    }
+    if(!verts.length)return;
+    const group=new THREE.Group();group.name='estate-yard-grid-overlay';
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+    const mat=new THREE.LineBasicMaterial({color:0x81ffc1,transparent:true,opacity:.32,depthWrite:false});
+    group.add(new THREE.LineSegments(geo,mat));
+    parent.add(group);
+    gridOverlay=group;gridOverlayKey=key;
+  }
   function place(root,prop,yard){
     const spec=yardPiece(prop.kind),pose=yardPiecePose(prop,yard.origin);
     if(!spec||!pose)return;
@@ -40,12 +69,21 @@ export function createEstateYardWorld({THREE,parent}){
     for(const row of result.yards){
       if(!Object.hasOwn(zones.plots,row.propertyId)||!Array.isArray(row.props))continue;
       next.add(row.propertyId);
-      if(rows.get(row.propertyId)?.revision!==row.revision||
-         JSON.stringify(rows.get(row.propertyId)?.props)!==JSON.stringify(row.props)){
+      const prev=rows.get(row.propertyId);
+      if(prev?.revision!==row.revision||
+         JSON.stringify(prev?.props)!==JSON.stringify(row.props)||
+         JSON.stringify(prev?.upgradeMoves||[])!==JSON.stringify(row.upgradeMoves||[])){
         rows.set(row.propertyId,row);unmount(row.propertyId);
       }
     }
     for(const id of rows.keys())if(!next.has(id)){rows.delete(id);unmount(id);}
+  }
+  function upgradeMovesMap(){
+    const out=new Map();
+    for(const [id,row] of rows){
+      if(Array.isArray(row.upgradeMoves)&&row.upgradeMoves.length)out.set(id,row.upgradeMoves);
+    }
+    return out;
   }
   function tick(x,z){
     if(!zones||disposed)return;
@@ -65,14 +103,29 @@ export function createEstateYardWorld({THREE,parent}){
       }
     }
   }
-  function setPreview(id,prop,props){
+  function setPreview(id,prop,props,options){
     preview?.removeFromParent();preview=null;
     for(const [key,value] of mounted)value.root.visible=key!==id;
-    const yard=id&&yardFor(id),pose=prop&&yardPiecePose(prop,yard?.origin);
+    const yard=id&&yardFor(id);
+    if(yard&&options?.showGrid){
+      ensureGridOverlay(id,yard,options.level??0);
+    }else{
+      clearGridOverlay();
+    }
     if(yard&&Array.isArray(props)){
       preview=new THREE.Group();parent.add(preview);
       for(const item of props)place(preview,item,yard);
     }
+    if(prop?.isUpgrade&&yard&&Number.isSafeInteger(prop.x)&&Number.isSafeInteger(prop.z)){
+      const [rw,rd]=prop.rotation%180===0?[prop.w||1,prop.d||1]:[prop.d||1,prop.w||1];
+      ghost.visible=true;
+      ghost.position.set(yard.origin.x+prop.x+rw/2,.65,yard.origin.z+prop.z+rd/2);
+      ghost.rotation.y=(prop.rotation||0)*Math.PI/180;
+      ghost.scale.set(prop.w||1,1.2,prop.d||1);
+      ghostMat.color.set(prop.valid?0x81ffc1:0xff8a76);
+      return;
+    }
+    const pose=prop&&yardPiecePose(prop,yard?.origin);
     ghost.visible=!!pose;
     if(pose){
       const spec=yardPiece(prop.kind);
@@ -80,7 +133,7 @@ export function createEstateYardWorld({THREE,parent}){
       ghost.scale.set(spec.w,spec.h,spec.d);ghostMat.color.set(prop.valid?0x81ffc1:0xff8a76);
     }
   }
-  return {get enabled(){return enabled;},setZones:v=>{zones=v;},yardFor,setWorld,tick,setPreview,
+  return {get enabled(){return enabled;},get zones(){return zones;},setZones:v=>{zones=v;},yardFor,setWorld,upgradeMovesMap,tick,setPreview,
     blocks(x,z){
       for(const {boxes} of mounted.values())for(const [cx,cz,w,d] of boxes){
         const dx=Math.max(0,Math.abs(x-cx)-w),dz=Math.max(0,Math.abs(z-cz)-d);
@@ -88,6 +141,6 @@ export function createEstateYardWorld({THREE,parent}){
       }
       return false;
     },
-    dispose(){disposed=true;setPreview();ghost.removeFromParent();ghostMat.dispose();unit.dispose();for(const m of fallbacks.values())m.dispose();for(const id of mounted.keys())unmount(id);cache.dispose();}
+    dispose(){disposed=true;setPreview();clearGridOverlay();ghost.removeFromParent();ghostMat.dispose();unit.dispose();for(const m of fallbacks.values())m.dispose();for(const id of mounted.keys())unmount(id);cache.dispose();}
   };
 }

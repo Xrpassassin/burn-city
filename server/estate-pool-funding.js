@@ -57,6 +57,41 @@ const STAGED_BASE_POOL_CONFIG = Object.freeze({
 });
 const BASE_POOLS = Object.freeze(STAGED_BASE_POOL_CONFIG.pools.map(p => p.id));
 
+// Phase 5C: owner's staged DEV purchase allocation (t604u). Informational metadata only:
+// never written into estate_capital_allocations and never executed by any deposit / payout path.
+const DEV_PURCHASE_ALLOCATION = Object.freeze({
+  version: 1,
+  stage: 'staged_phase5_dev_purchase_split',
+  active: false,
+  appliesTo: 'dev_estate_purchases_with_approved_token_plx_pool',
+  imgPlxBps: 4500,
+  devTokenPlxBps: 4500,
+  baseRemainderBps: 1000,
+  baseRemainderSplitBps: Object.freeze({ imgXrpBps: 500, imgRlusdBps: 500 }),
+  legs: Object.freeze([
+    Object.freeze({ pool: 'IMG/PLX', bps: 4500 }),
+    Object.freeze({ pool: '<token>/PLX', bps: 4500 }),
+    Object.freeze({ pool: 'IMG/XRP', bps: 500 }),
+    Object.freeze({ pool: 'IMG/RLUSD', bps: 500 })
+  ]),
+  totalBps: 10000,
+  requiresExplicitConfirmation: true,
+  fundsMoved: false,
+  note: 'Staged: ~45% IMG/PLX, ~45% <token>/PLX, ~10% remainder split evenly between IMG/XRP and IMG/RLUSD. Does not change the live allocation policy or move any funds.'
+});
+
+// If Burn City is the first to create the <token>/PLX pool, ~0.2 XRP worth of LP tokens goes to the PLX engine.
+// Recorded as a pending requirement only; any send needs separate explicit confirmation.
+const FIRST_POOL_CREATION_LP_SEED = Object.freeze({
+  targetXrpEquivalent: 0.2,
+  destination: 'r9DW7jqMXqa32TaTujSxdxcpwnPgJayG8V',
+  label: 'PLX engine',
+  condition: 'when_first_to_create_token_plx_pool',
+  requiresExplicitConfirmation: true,
+  executed: false,
+  fundsMoved: false
+});
+
 // Read-only view of the live allocation policy (never mutated).
 function livePolicySummary(env = process.env) {
   const v4Enabled = env.ESTATE_POLICY_V4_ENABLED === '1';
@@ -82,6 +117,8 @@ function poolFundingComparison(env = process.env) {
       const key = { 'IMG/RLUSD': 'imgRlusdBps', 'IMG/XRP': 'imgXrpBps', 'IMG/PLX': 'imgPlxBps' }[id];
       return Object.freeze({ pool: id, livePolicyV3Bps: live[key], stagedInPhase5: true });
     })),
+    devPurchaseAllocation: DEV_PURCHASE_ALLOCATION,
+    firstPoolCreationLpSeed: FIRST_POOL_CREATION_LP_SEED,
     liveAllocationChanged: false,
     payoutsEnabled: payoutsEnabled(env),
     fundsMoved: false
@@ -311,7 +348,7 @@ function createEstatePoolFunding({
     db.prepare(`INSERT INTO ${PROPOSALS}(proposal_id,proposer,issuer,currency,note,status,checks_json,dev_spend_drops,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
       .run(id, account, token.issuer, token.currency, note, status, JSON.stringify(checks), spend.totalDrops || 0, t, t);
     const row = db.prepare(`SELECT * FROM ${PROPOSALS} WHERE proposal_id=?`).get(id);
-    return { ok: status === 'pending_admin_review', payoutsEnabled: payoutsEnabled(env), proposal: rowOut(row), fundsMoved: false };
+    return { ok: status === 'pending_admin_review', payoutsEnabled: payoutsEnabled(env), proposal: rowOut(row), devPurchaseAllocation: DEV_PURCHASE_ALLOCATION, firstPoolCreationLpSeed: FIRST_POOL_CREATION_LP_SEED, fundsMoved: false };
   }
 
   function listPublic() {
@@ -324,6 +361,8 @@ function createEstatePoolFunding({
       livePolicySummary: livePolicySummary(env),
       comparison: poolFundingComparison(env).comparison,
       optionalDevPool: STAGED_BASE_POOL_CONFIG.optionalDevPool,
+      devPurchaseAllocation: DEV_PURCHASE_ALLOCATION,
+      firstPoolCreationLpSeed: FIRST_POOL_CREATION_LP_SEED,
       approvedDevPools: rows.filter(r => r.status === 'approved').map(r => rowOut(r, { publicView: true })),
       proposals: rows.map(r => rowOut(r, { publicView: true })),
       liveAllocationChanged: false,
@@ -425,6 +464,6 @@ async function handlePoolFundingRequest({ service, req, url, ip, account, adminT
 
 module.exports = {
   STAGED_BASE_POOL_CONFIG, BASE_POOLS, PLX_ISSUER, PLX_CURRENCY, STATUSES, PoolFundingError,
-  payoutsEnabled, livePolicySummary, poolFundingComparison, normalizeCurrency, currencyLabel, validateProjectToken,
+  DEV_PURCHASE_ALLOCATION, FIRST_POOL_CREATION_LP_SEED, payoutsEnabled, livePolicySummary, poolFundingComparison, normalizeCurrency, currencyLabel, validateProjectToken,
   createLivePlxPoolVerifier, createEstatePoolFunding, isPoolFundingRoute, handlePoolFundingRequest
 };

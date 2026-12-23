@@ -2,6 +2,7 @@
 // Estates Phase 5A: two independent payout-preference slots per owner account.
 //   slot1: 'IMG' | 'XRP'                                   (default 'IMG')
 //   slot2: 'XRP' | approved DEV project token {issuer,currency} (default 'XRP')
+// Phase 5C: slot2 also accepts the Phase 5B UI shape { slot2: 'DEV', slot2Issuer, slot2Currency }.
 // A DEV project token is selectable only when its PLX/project-token pool proposal
 // (server/estate-pool-funding.js, estate_dev_pool_proposals) has status 'approved'.
 //
@@ -72,20 +73,29 @@ function createEstatePayoutPreferences({ db, now = () => Date.now(), env = proce
     };
   }
 
-  function parseSlot2(v) {
+  function parseDevToken(issuer, currency) {
+    if (typeof issuer !== 'string' || !isValidClassicAddress(issuer)) fail(400, 'invalid_slot2_token');
+    const cur = normalizeCurrency(currency);
+    if (!cur || cur === 'XRP') fail(400, 'invalid_slot2_token');
+    const match = approved().find(t => t.issuer === issuer && t.currency === cur);
+    if (!match) fail(400, 'dev_token_not_approved', { issuer, currency: cur });
+    return { kind: 'DEV_TOKEN', issuer, currency: cur };
+  }
+
+  // Phase 5C: also accepts the Phase 5B UI shape { slot2: 'DEV', slot2Issuer, slot2Currency }.
+  function parseSlot2(v, body = {}) {
     if (v === undefined || v === null) return null; // keep existing
     if (typeof v === 'string') {
       if (v.toUpperCase() === 'XRP') return { kind: 'XRP' };
+      if (v.toUpperCase() === 'DEV') {
+        const issuer = body.slot2Issuer ?? body.slot2_issuer;
+        const currency = body.slot2Currency ?? body.slot2_currency;
+        if (issuer === undefined || currency === undefined) fail(400, 'invalid_slot2_token');
+        return parseDevToken(issuer, currency);
+      }
       fail(400, 'invalid_slot2');
     }
-    if (typeof v === 'object' && !Array.isArray(v)) {
-      if (typeof v.issuer !== 'string' || !isValidClassicAddress(v.issuer)) fail(400, 'invalid_slot2_token');
-      const cur = normalizeCurrency(v.currency);
-      if (!cur || cur === 'XRP') fail(400, 'invalid_slot2_token');
-      const match = approved().find(t => t.issuer === v.issuer && t.currency === cur);
-      if (!match) fail(400, 'dev_token_not_approved', { issuer: v.issuer, currency: cur });
-      return { kind: 'DEV_TOKEN', issuer: v.issuer, currency: cur };
-    }
+    if (typeof v === 'object' && !Array.isArray(v)) return parseDevToken(v.issuer, v.currency);
     fail(400, 'invalid_slot2');
   }
 
@@ -102,7 +112,7 @@ function createEstatePayoutPreferences({ db, now = () => Date.now(), env = proce
       if (typeof body.slot1 !== 'string' || !SLOT1.includes(body.slot1.toUpperCase())) fail(400, 'invalid_slot1');
       slot1 = body.slot1.toUpperCase();
     }
-    const slot2 = parseSlot2(body.slot2);
+    const slot2 = parseSlot2(body.slot2, body);
     if (slot1 === undefined && slot2 === null) fail(400, 'nothing_to_update');
     ensureSchema();
     const t = now();

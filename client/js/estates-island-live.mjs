@@ -130,6 +130,14 @@ export async function installEstatesIslandLive({
   const renderer = createEstatesIslandRenderer({ THREE, scene, manifest });
   const root = renderer.root;
   const yardWorld=createEstateYardWorld({THREE,parent:root});
+  // Fallout-style settlement builder (client/js/estates-settlement-builder.mjs): live in-world Build Mode for owned
+  // estate yards + home interiors, synced to everyone over the Estates presence WebSocket. Lazy-loaded.
+  let settlement=null;
+  import('./estates-settlement-builder.mjs').then(({installEstateSettlementBuilder})=>{
+    if(disposed)return;
+    settlement=installEstateSettlementBuilder({THREE,islandRoot:root,interiorRoot:secretInterior.root,interiorOrigin:secretInterior.origin,apiBase,domElement:domElement||renderer.domElement||document.querySelector('canvas'),camera,
+      getState:()=>({active,x:player.pos.x-OFFSET_X,z:player.pos.z,token:currentWalletToken(),interior:secretSession?{propertyId:secretSession.propertyId,roomId:secretSession.roomId}:null,presenceOpen:!!presenceSocket&&presenceSocket.readyState===1})});
+  }).catch(e=>console.warn('[Estates] settlement builder unavailable',e));
   const secretInterior=createEstatesSecretInteriorRenderer({THREE,scene});
   // Walk-in interiors are first person (t448u): eye-height camera, body hidden via player.fp,
   // centre reticle aims at doors / stairs / the design tablet. The previous view is restored on exit.
@@ -1199,6 +1207,7 @@ export async function installEstatesIslandLive({
         presenceTimer=setInterval(()=>{if(socket.readyState===WebSocket.OPEN&&active)socket.send(JSON.stringify({t:'p',x:player.pos.x-OFFSET_X,y:player.pos.y,z:player.pos.z,r:avatar.rotation.y}));},125);
       };
       socket.onmessage=event=>{let msg;try{msg=JSON.parse(event.data);}catch{return;}
+        if(msg.type==='estate_settlement_update'){settlement?.applyLive(msg);return;}   // live settlement edits from any owner
         if(msg.t==='w'&&msg.instanceId===instanceId&&Array.isArray(msg.peers)){clearPeers();for(const peer of msg.peers)updatePeer(peer.id,peer);}
         else if(msg.t==='j'||msg.t==='p')updatePeer(msg.id,msg);
         else if(msg.t==='k')setPeerLook(msg.id,msg.lk);   // a peer switched body (Settings > Player) or NFT
@@ -1360,6 +1369,7 @@ export async function installEstatesIslandLive({
     void refreshYards();
     void refreshExpansion();
     yardWorld.tick(player.pos.x-OFFSET_X,player.pos.z);
+    settlement?.tick();
     if(expansionPlan.lots.length>0)expansionRenderer?.update({x:player.pos.x-OFFSET_X,z:player.pos.z},{radius:expansionIsPhone?140:220});
     if(yardTray)return true;
     renderer.tickUpgrades?.(dt);
@@ -1473,7 +1483,7 @@ export async function installEstatesIslandLive({
       if(disposed)return false;
       if(secretSession)leaveSecretInterior(false);
       if(flightSession)endHelicopterFlight(true,false);
-      disposed=true; yardTray?.close();yardWorld.dispose();expansionRenderer?.dispose();firstPerson.exit(); islandControls(false);releaseLease(); restoreCityScene(); window.__estatesCityPresencePaused=false;window.__cityNet?.setPaused(false); hidePanel(); worldPrompt.dispose(); interiorHud.dispose(); exitButton.remove(); directoryButton.remove(); controllerRef.dispose(); renderer.dispose();secretInterior.dispose();fade.remove();helicopters.dispose();flightHud.remove();window.removeEventListener('keydown',pilotKeyDown);window.removeEventListener('keyup',pilotKeyUp);window.removeEventListener('blur',releasePilotInput);document.removeEventListener('visibilitychange',onPilotVisibility);
+      disposed=true; settlement?.dispose(); yardTray?.close();yardWorld.dispose();expansionRenderer?.dispose();firstPerson.exit(); islandControls(false);releaseLease(); restoreCityScene(); window.__estatesCityPresencePaused=false;window.__cityNet?.setPaused(false); hidePanel(); worldPrompt.dispose(); interiorHud.dispose(); exitButton.remove(); directoryButton.remove(); controllerRef.dispose(); renderer.dispose();secretInterior.dispose();fade.remove();helicopters.dispose();flightHud.remove();window.removeEventListener('keydown',pilotKeyDown);window.removeEventListener('keyup',pilotKeyUp);window.removeEventListener('blur',releasePilotInput);document.removeEventListener('visibilitychange',onPilotVisibility);
       for(const mat of root.userData.estatesBridgeMaterials??[])mat.dispose?.();
       root.userData.propertyDeepLinkHint?.remove(); guidanceHud?.remove();
       if(selectedLotBeacon){selectedLotBeacon.group.removeFromParent();for(const g of selectedLotBeacon.geometries)g.dispose();for(const m of selectedLotBeacon.materials)m.dispose();}

@@ -10,11 +10,13 @@ on:
       - 'client/js/airport-forecourt.mjs'
       - 'scripts/city-street-links-browser.mjs'
       - 'scripts/city-road-network-browser.mjs'
+      - 'scripts/city-explore-zoom-browser.mjs'
+      - 'client/js/movement-games-menu.js'
       - '.github/workflows/city-street-links.yml'
 jobs:
   city-street-links:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,3 +31,4 @@ jobs:
           node scripts/city-street-links-browser.mjs
           node scripts/city-road-network-browser.mjs
           node scripts/city-ember-vista-browser.mjs
+          node scripts/city-explore-zoom-browser.mjs http://127.0.0.1:8383

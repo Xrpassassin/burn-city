@@ -106,7 +106,7 @@ panel.innerHTML = `
    <h3 class="bc-mg-section-title" id="bcMgMovementTitle">⌁ Movement &amp; View</h3>
    <div class="bc-mg-list">
     <button class="bc-mg-entry" type="button" data-move="orbit"><span class="bc-mg-icon">◎</span><span><strong>Orbit</strong><small>Rotate around the city overview</small></span></button>
-    <button class="bc-mg-entry" type="button" data-move="explore"><span class="bc-mg-icon">🚶</span><span><strong>Explore on foot</strong><small>Walk, run, jump, and interact</small></span></button>
+    <button class="bc-mg-entry" type="button" data-move="explore"><span class="bc-mg-icon">🚶</span><span><strong>Explore on foot</strong><small>Walk, run, jump · scroll or pinch to zoom</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="tour"><span class="bc-mg-icon">▶</span><span><strong>Guided tour</strong><small>Let the city tour guide the camera</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="fly"><span class="bc-mg-icon">✈️</span><span><strong>Flight</strong><small class="bc-mg-flyhint">Free-fly above the city · WASD, Space up, C down</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="boat"><span class="bc-mg-icon">⛵</span><span><strong>Lake boat</strong><small class="bc-mg-boathint">Takes you to the boat dock · board with E</small></span></button>

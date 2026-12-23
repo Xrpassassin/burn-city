@@ -76,5 +76,17 @@ const acc = [1, 2, 3, 4, 5, 6, 7, 8].map(A);
   const pools = [{ amm: acc[0], a: 'A', b: 'XRP' }, { amm: acc[1], a: 'C', b: 'B' }, { amm: acc[1], a: 'C', b: 'B' }, { amm: acc[2], a: 'Q', b: 'Z' }];
   assert.deepEqual(core.poolsForBuildings(pools, ['C']), [acc[1]]);
   assert.deepEqual(core.poolsForBuildings(pools, ['A', 'B']), [acc[0], acc[1]]);
+  const dense = Array.from({length:40}, (_,i) => ({
+    amm:'r'+'AB'[Math.floor(i/20)]+'ABCDEFGHJKLMNPQRSTUV'[i%20]+'A'.repeat(32), a:i<20?'far':'near', b:'XRP'
+  }));
+  const bounded=core.poolsForBuildings([...dense,{amm:'invalid',a:'near',b:'XRP'},dense[20]],['near','far']);
+  assert.equal(bounded.length,13);
+  assert.deepEqual(bounded,dense.slice(20,33).map(p=>p.amm));
+  assert.ok(Buffer.byteLength(JSON.stringify({t:'ammn',a:bounded}))<=512);
+  assert.ok(Buffer.byteLength(JSON.stringify({t:'ammn',a:[...bounded,dense[33].amm]}))>512);
+  assert.deepEqual(core.nearbyPoolInterest(pools,['C']),[acc[1]]);
+  assert.deepEqual(core.poolsForBuildings(dense,new Set(['near','far'])),bounded);
+  assert.deepEqual(core.poolsForBuildings(dense,null),[]);
+  assert.deepEqual(core.nearbyPoolInterest(dense,['near','far']),bounded);
   console.log('amm-nearby-watch: ok');
 })().catch(e => { console.error(e); process.exit(1); });

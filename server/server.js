@@ -67,6 +67,8 @@ const estatePoolFunding = PoolFunding.createEstatePoolFunding({ db: Pay.sdb, adm
 const estatePayoutPrefs = PayoutPrefs.createEstatePayoutPreferences({ db: Pay.sdb, approvedDevTokens: () => estatePoolFunding.approvedDevTokens() });
 const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
 const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
+const EstateSettlement = require('./estate-settlement-builder');   // Fallout-style settlement builder for estate yards + interiors (live WebSocket sync)
+const estateSettlement = EstateSettlement.createEstateSettlementBuilder({ db: Pay.sdb, onBroadcast: msg => EstatesPresence.broadcastAll(msg) });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
@@ -392,6 +394,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.ok ? 200 : 400, result);
     }
     // Chain cities 50/50 burn/LP split: read-only switch status (all OFF by default); ?cityburntest=1 adds a synthetic dry run.
+    // INFAMOUS economy Gate 2: gameplay-only stores + free jobs with simulated receipts (/api/infamous-economy). Off unless INFAMOUS_ECONOMY=1; own SQLite file, no Estates, no wallet.
+    if (url.pathname === '/api/infamous-economy' || url.pathname.startsWith('/api/infamous-economy/')) { if (await require('./infamous-economy').handle(req, res, url, { json, gate, ip, body })) return; }
     if (url.pathname === '/api/city-burn-split/status' && req.method === 'GET') {
       if (gate('cbs-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
       const CBS = require('./city-burn-split'); let out;
@@ -481,7 +485,10 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.allowed ? 200 : (result.reason === 'unknown_property' ? 404 : result.reason === 'sign_in_required' ? 401 : 403), result);
     }
     if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
-      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      const ymAccount = who()?.acct || null;
+      const moderatedItem = url.pathname === '/api/estates/yard-media/moderate' && req.method === 'POST';
+      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: ymAccount, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      if (moderatedItem && out.status === 200 && out.body?.propertyId) { try { estateSettlement.refreshMedia(out.body.propertyId); } catch {} }   // live billboard fallback after admin hide/remove/unhide
       if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
       return json(res, out.status, out.body);
     }
@@ -495,6 +502,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (EstateBlocks.isBlocksRoute(url.pathname)) {   // Estate voxel blocks (server/estate-yard-blocks.js): public reads; owner checks inside
       const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
+    if (EstateSettlement.isSettlementRoute(url.pathname)) {   // Estate settlement builder (server/estate-settlement-builder.js): public reads; owner checks inside
+      const stAcct = who()?.acct || null;
+      const stAdmin = url.pathname === '/api/estates/settlement/moderate-upload' ? (adminOk(req, ip) && !!stAcct && estateReviewAdminAccounts instanceof Set && estateReviewAdminAccounts.has(stAcct)) : false;
+      const out = await EstateSettlement.handleSettlementRequest({ service: estateSettlement, req, url, ip, account: stAcct, gate, adminOk: stAdmin });
       return json(res, out.status, out.body);
     }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled
@@ -848,6 +861,10 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/', 'http://x');
   if (url.searchParams.get('mode') === 'estates') { const u = url, acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;
     return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
+  if (url.searchParams.get('mode') === 'estates-settlement') {   // read-only settlement live-sync listener (used inside estate interiors where presence pauses)
+    EstatesPresence.addSettlementListener(ws);
+    ws.on('message', () => {}); return;
+  }
   if (url.searchParams.get('mode') === 'city') return City.attach(ws, url, Pay.checkToken(url.searchParams.get('token')), wip, universe.routes);
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);

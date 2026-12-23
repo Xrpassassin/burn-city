@@ -126,24 +126,48 @@ async function reconnectResident(player,observer){
     await dev.send('Runtime.enable');await dev.send('Network.enable');
     proto=(await dev.send('Runtime.evaluate',{expression:'WebSocket.prototype'})).result.objectId;
     objects=(await dev.send('Runtime.queryObjects',{prototypeObjectId:proto})).objects.objectId;
+    await p.evaluate(()=>{window.__residentTestOfflineAt=null;addEventListener('offline',()=>{window.__residentTestOfflineAt=performance.now()},{once:true});});
     await dev.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0,connectionType:'none'});offline=true;
-    const closed=await dev.send('Runtime.callFunctionOn',{
-      objectId:objects,arguments:[{value:origin.replace(/^http/,'ws')}],returnByValue:true,
-      functionDeclaration:"function(origin){const w=this.find(s=>s.readyState===WebSocket.OPEN&&new URL(s.url).origin===origin&&new URL(s.url).searchParams.get('mode')==='city');if(!w)return false;w.close(1000,'local reconnect check');return true;}"
-    });
-    assert.equal(closed.result.value,true,'closed the native city socket, not a test stub');
-    await p.waitForFunction(()=>{
+    const absent=()=>p.waitForFunction(()=>{
       const a=window.__residentTestOriginal;
       return window.__citySharedResidentEnabled===true&&window.__citySharedResidents===null&&a?.hidden&&a.sharedResidentMissing&&!a.authorityBound&&a.sharedResidentRevision===undefined&&!a.slot?.root.visible&&window.__city.P.near?.label!=='Talk to Mr. Calloway';
     },null,{timeout:30000});
+    // Real browser offline must hide the resident BEFORE we deliberately
+    // close the socket (Chromium can leave it OPEN despite network loss).
+    await p.waitForFunction(()=>window.__residentTestOfflineAt!==null&&!navigator.onLine,null,{timeout:10000});
+    await absent();
+    await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    const beforeClose=await p.evaluate(()=>{const a=window.__residentTestOriginal;return {at:performance.now(),offlineAt:window.__residentTestOfflineAt,online:navigator.onLine,socketState:window.__cityNet?.ws?.readyState??null,row:window.__citySharedResidents,hidden:a.hidden,visible:!!a.slot?.root.visible,authority:a.authorityBound,revision:a.sharedResidentRevision??null,label:window.__city.P.near?.label??null}});
+    assert.equal(beforeClose.online,false);assert.equal(beforeClose.row,null);assert.equal(beforeClose.hidden,true);assert.equal(beforeClose.visible,false);assert.equal(beforeClose.authority,false);assert.equal(beforeClose.revision,null);assert.notEqual(beforeClose.label,'Talk to Mr. Calloway');
+    console.log('native offline hidden before forced close',JSON.stringify(beforeClose));
     const pending=await p.evaluate(()=>({state:document.visibilityState,online:navigator.onLine,enabled:window.__citySharedResidentEnabled,row:window.__citySharedResidents,hidden:window.__residentTestOriginal.hidden,label:window.__city.P.near?.label||null,visible:!!window.__residentTestOriginal.slot?.root.visible,revision:window.__residentTestOriginal.sharedResidentRevision??null,count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length,original:window.__cityCitizens.agents.includes(window.__residentTestOriginal),visibility:window.__residentVisibility}));
     assert.equal(pending.count,1);assert.equal(pending.original,true);assert.equal(pending.visible,false);assert.equal(pending.online,false);
     assert.equal((await read(p)).active,false);
+    // Chromium can retain a CLOSING socket while forced offline and delay its
+    // handshake past the real test's 15-second gate. The rendered offline
+    // absence was already verified independently above. Restore connectivity
+    // and observe an actual close + fresh native socket rather than force a
+    // second artificial offline race. Inspect the row in the real close
+    // event, after the game's previously installed onclose handler ran.
+    if(!old.closed){
+      await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});offline=false;
+      await p.waitForFunction(()=>navigator.onLine,null,{timeout:10000});
+      const closed=await dev.send('Runtime.callFunctionOn',{
+        objectId:objects,arguments:[{value:origin.replace(/^http/,'ws')}],returnByValue:true,
+        functionDeclaration:"function(origin){const w=this.find(s=>s.readyState===WebSocket.OPEN&&new URL(s.url).origin===origin&&new URL(s.url).searchParams.get('mode')==='city');if(!w)return false;w.addEventListener('close',()=>{window.__residentTestClose={at:performance.now(),row:window.__citySharedResidents,enabled:window.__citySharedResidentEnabled};},{once:true});w.close(1000,'local reconnect check');return true;}"
+      });
+      assert.ok(closed.result.value===true||old.closed,'closed the native city socket, or the browser had already disconnected it');
+      if(closed.result.value===true){
+        const cleared=await p.waitForFunction(()=>window.__residentTestClose||false,null,{timeout:15000}).then(h=>h.jsonValue());
+        assert.equal(cleared.row,null,'old socket close clears its row');assert.equal(cleared.enabled,true,'old socket close retains confirmed authority');
+        console.log('native close event clears row',JSON.stringify(cleared));
+      }
+    }
     const deadline=Date.now()+15000;
     while(Date.now()<deadline&&(!old.closed||!Array.from(other.rows.keys()).some(k=>k>before.revision)))await new Promise(r=>setTimeout(r,100));
     assert.ok(old.closed,'real browser WebSocket disconnect observed');
     assert.ok(!other.closed&&Array.from(other.rows.keys()).some(k=>k>before.revision),'passive observer keeps same server room moving while phone is disconnected');
-    console.log('pending authoritative resident',JSON.stringify({before:before.revision,oldEpoch:old.epoch,observerRevision:Math.max(...other.rows.keys()),...pending}));
+    console.log('pending authoritative resident',JSON.stringify({before:before.revision,oldEpoch:old.epoch,closed:old.closed,observerRevision:Math.max(...other.rows.keys()),...pending}));
   }finally{
     if(offline)await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});
     if(objects)await dev.send('Runtime.releaseObject',{objectId:objects}).catch(()=>{});
@@ -154,7 +178,7 @@ async function reconnectResident(player,observer){
   const deadline=Date.now()+5000;
   while(Date.now()<deadline&&(!connections.at(-1)?.welcome||!connections.at(-1)?.rows.has(after.revision)))await new Promise(r=>setTimeout(r,50));
   const fresh=connections.at(-1);
-  assert.ok(fresh.epoch>old.epoch&&fresh.welcome?.room==='xrpl'&&fresh.rows.has(after.revision),'fresh server welcome and current rendered row on new socket');
+  assert.ok(fresh.epoch>old.epoch&&fresh.welcome?.room==='xrpl'&&fresh.welcome.at>=old.closed&&fresh.rows.has(after.revision),'fresh server welcome after old socket close and current rendered row on new socket');
   assert.deepEqual(fresh.rows.get(after.revision),after.row);
   assert.ok(after.revision>before.revision,'same shared room advanced while phone absent');
   assert.equal(await p.evaluate(()=>window.__cityCitizens.agents.find(a=>a.named?.id==='calloway')===window.__residentTestOriginal),true,'reconnect restores the original actor, never duplicates it');

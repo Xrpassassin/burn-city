@@ -82,6 +82,14 @@ export const BUDGET = {   // near (rigged) slots / near radius m / far cull radi
 };
 export const budgetFor = (tier, mobile) => mobile && tier === 'high' ? BUDGET.phoneHigh : (BUDGET[tier] || BUDGET.medium);
 
+// Keep the capability of the confirmed room even while its rows are absent.
+// A browser offline event can arrive well before its native WebSocket closes;
+// queued rows must not make the resident interactable during that gap.
+export function sharedResidentReceipt(enabled, rows, welcome, online) {
+  const hasRows=Array.isArray(rows);
+  return {enabled:welcome?hasRows:hasRows?true:enabled, rows:online!==false&&hasRows?rows:null};
+}
+
 // A previously server-owned resident remains authoritative while its room
 // connection is absent; a local fallback must never become interactive.
 // Only a confirmed welcome without the capability returns it to local life.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, sharedResidentReceipt } from './citizens-core.mjs';
 const root = new URL('../', import.meta.url);
 const models = JSON.parse(readFileSync(new URL('assets/citizens/models.json', root)));
 const ids = models.models.map(m => m.id);
@@ -98,4 +98,16 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentChatAvailable(id,actor,[normal],true),true);
   assert.equal(sharedResidentChatAvailable(id,actor,[[...normal.slice(0,7),'startled']],true),false);
   assert.equal(sharedResidentChatAvailable(id,actor,null,false),true,'confirmed capability off allows ordinary city again');
+}
+
+// The browser may deliver a room snapshot after emitting offline, before its
+// WebSocket has closed. It is not a fresh playable presence receipt.
+{
+  const rows=[['calloway',-7,0,54,0,1,19,'normal']];
+  assert.deepEqual(sharedResidentReceipt(undefined,rows,true,true),{enabled:true,rows});
+  assert.deepEqual(sharedResidentReceipt(true,rows,false,false),{enabled:true,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,undefined,false,false),{enabled:true,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,rows,false,true),{enabled:true,rows});
+  assert.deepEqual(sharedResidentReceipt(false,undefined,true,false),{enabled:false,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,undefined,true,true),{enabled:false,rows:null});
 }

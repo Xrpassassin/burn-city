@@ -17,7 +17,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const pulseVisual=cityPulseVisual();
-  let kit=null, leaveUntil=0;
+  let kit=null, leaveUntil=0, leaveRetry=false;
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
     const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e;
@@ -135,6 +135,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function requestLeave(){
     const now=performance.now();
     if(!own||now<leaveUntil)return;
+    leaveRetry=false;
     leaveUntil=now+LEAVE_CONFIRM_MS;
     paintLeaveButton(panel.parts.drop,true);
     leave();
@@ -270,13 +271,16 @@ export function makeCityWanted({ world, peers, send, self }) {
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const standDownPending=!!local&&leaveUntil>now;
     if(local&&leaveUntil&&!standDownPending){
-      leaveUntil=0; feedback('Still Wanted · tap Stand down to retry.');
+      // An unanswered request is an outstanding user action, not a passing
+      // patrol alert. Keep its retry affordance until the player retries or
+      // the room confirms that they are no longer Wanted.
+      leaveUntil=0; leaveRetry=true;
     }
     paintLeaveButton(drop,standDownPending);
     const showFeedback=now<eventUntil&&!!eventText;
-    status.classList.toggle('bc-wanted-feedback',standDownPending||showFeedback);
+    status.classList.toggle('bc-wanted-feedback',standDownPending||leaveRetry||showFeedback);
     const driving=!!window.__traffic?.loaners?.active;
-    const text=standDownPending?'Standing down… awaiting patrol':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -319,7 +323,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;leaveUntil=0;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;leaveUntil=0;leaveRetry=false;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -331,7 +335,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
-      leaveUntil=0;
+      leaveUntil=0;leaveRetry=false;
       if (own&&!citywide)applyPose(pos||predicted);
       equipped=null;kit=null; predicted=null;
     }else{

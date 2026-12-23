@@ -55,6 +55,9 @@ const estatePrestige = require('./estate-prestige-runtime').createEstatePrestige
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
 const estateTycoon = createEstateTycoonRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 const EstateAccess = require('./estate-access');
+const YardMedia = require('./estate-yard-media');
+// Phase 3B yard media admins: reuse the estate review allowlist (ESTATE_REVIEW_ADMIN_ACCOUNTS) + x-admin-token.
+const estateYardMedia = YardMedia.createEstateYardMedia({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
@@ -462,6 +465,11 @@ const server = http.createServer(async (req, res) => {
       if (gate('estates-tour-ip:' + ip, 60, 60e3)) return json(res, 429, { error: 'slow_down' });
       const u = who(), result = EstateAccess.accessFor(u ? u.acct : '', String(url.searchParams.get('propertyId') || ''));
       return json(res, result.allowed ? 200 : (result.reason === 'unknown_property' ? 404 : result.reason === 'sign_in_required' ? 401 : 403), result);
+    }
+    if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
+      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
+      return json(res, out.status, out.body);
     }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });

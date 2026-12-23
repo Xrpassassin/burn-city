@@ -8,7 +8,7 @@ const requestAudit = require('./request-audit').createRequestAudit({
   enabled: process.env.FLY_APP_NAME === 'burn-city-game' && process.env.REQUEST_AUDIT !== '0',
 });
 const walletCity = require('./wallet-city').createWalletCity({ dir: C.DATA_DIR, verifyToken: Pay.checkToken, isClassicAddress: require('xrpl').isValidClassicAddress });
-const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet');
+const AegisClips = require('./aegis-clips'), Cams = require('./cams'), Estates = require('./estates'), EstateWallet = require('./estate-wallet'), Joey = require('./joey-wallet');
 const { inspectEstateTokenLines } = require('./estate-token-lines');
 const { preparePlxTrustlineRequest } = require('./estate-plx-xaman');
 const EstateRights = require('./estates-rights');
@@ -675,6 +675,23 @@ const server = http.createServer(async (req, res) => {
         const result = estateSales.recover({ reservationId: String(url.searchParams.get('reservationId') || ''), buyer: u.acct });
         return json(res, result.ok ? 200 : 404, result);
       }
+      // Joey Wallet Estate payment intents (read-only verification evidence; never assigns ownership or enables sales).
+      if (url.pathname === '/api/estates/joey/payment/intent' && req.method === 'POST') {
+        if (gate('joey-intent:' + u.acct, 6, 60e3) || gate('joey-intent-ip:' + ip, 12, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = await body();
+        const result = Joey.createPaymentIntent({ reservationId: String(b?.reservationId || ''), buyer: u.acct });
+        return json(res, result.ok ? 200 : result.error === 'reservation_not_found' ? 404 : 409, result);
+      }
+      if (url.pathname === '/api/estates/joey/payment/status' && req.method === 'GET') {
+        const result = Joey.intentStatus({ intentId: String(url.searchParams.get('intentId') || ''), buyer: u.acct });
+        return json(res, result.ok ? 200 : 404, result);
+      }
+      if (url.pathname === '/api/estates/joey/payment/verify' && req.method === 'POST') {
+        if (gate('joey-verify:' + u.acct, 12, 60e3) || gate('joey-verify-ip:' + ip, 24, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = await body();
+        const result = await Joey.verifyPayment({ intentId: String(b?.intentId || ''), buyer: u.acct, txHash: typeof b?.txHash === 'string' ? b.txHash : '' });
+        return json(res, result.ok ? 200 : result.pending ? 202 : result.reason === 'intent_not_found' ? 404 : 400, result);
+      }
       if (url.pathname === '/api/estates/purchase/quote' && req.method === 'GET') {
         if (gate('estate-quote:' + u.acct, 12, 60e3)) return json(res, 429, { error: 'slow_down' });
         const result = estateSales.quote({ propertyId: String(url.searchParams.get('propertyId') || ''), buyer: u.acct });
@@ -727,6 +744,20 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/streak' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); return json(res, 200, { ...Retain.streak(u.acct), hunt: Retain.huntGot(u.acct), week: LB.week() }); }
     if (url.pathname === '/api/hunt' && req.method === 'POST') { const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' }); if (gate('hunt:' + u.acct, 12, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); return json(res, 200, Retain.hunt(u.acct, String(b.week || ''), +b.coin, +b.secs)); }
     if (url.pathname === '/api/leaderboard') return json(res, 200, { week: LB.week(), top: LB.top().map(({ flags, ...e }) => e) });
+    // Joey Wallet alongside Xaman (server/joey-wallet.js): public config + challenge sign-in. Additive; Xaman routes unchanged.
+    if (url.pathname === '/api/joey/config' && req.method === 'GET') return json(res, 200, Joey.config());
+    if (url.pathname === '/api/joey/signin/start' && req.method === 'POST') {
+      if (gate('joey-signin:' + ip, 10, 10 * 60e3)) return json(res, 429, { error: 'slow_down' });
+      const b = await body();
+      const result = Joey.startSignIn({ origin: req.headers.origin || b.origin, expectedAccount: b.expectedAccount == null ? null : String(b.expectedAccount) });
+      return json(res, result.ok ? 200 : 400, result);
+    }
+    if (url.pathname === '/api/joey/signin/finish' && req.method === 'POST') {
+      if (gate('joey-signin-finish:' + ip, 30, 10 * 60e3)) return json(res, 429, { error: 'slow_down' });
+      const b = await body();
+      const result = Joey.finishSignIn({ challengeId: b.challengeId, proof: b.proof, ua: req.headers['user-agent'] });
+      return json(res, result.ok ? 200 : 400, result);
+    }
     if (url.pathname === '/api/signin' && req.method === 'POST') { if (!C.XUMM_KEY) return json(res, 200, { xaman: null, error: 'signin_coming_soon' }); return json(res, 200, await Pay.startSignIn()); }
     if (url.pathname === '/api/signin/finish' && req.method === 'POST') return json(res, 200, await Pay.finishSignIn((await body()).sid, { session: true, ua: req.headers['user-agent'] }));
     if ((url.pathname === '/api/buy' || url.pathname === '/api/wardrobe/buy') && req.method === 'POST') {

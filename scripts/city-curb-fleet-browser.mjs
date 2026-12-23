@@ -1,4 +1,5 @@
 import A from 'node:assert/strict';
+import {checkVehicleHud} from './traffic-art/vehicle-hud-check.mjs';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { CITY_CURB_FLEET, nearCityVehicle } from '../client/js/city-curb-fleet.mjs';
@@ -132,6 +133,7 @@ try{
  await desk.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  A.equal(await desk.evaluate(()=>window.__cityWanted.active),false,'confirmation does not silently start mode');
  await seat(desk,id,false);
+ console.log('Public desktop HUD',await checkVehicleHud(desk));
  phase='desktop handoff frames';
  const poses=await desk.evaluate(()=>window.__carFrames);
  A.ok(poses.some(([angle,x])=>Math.abs(angle)>.7&&x>1.8),'the driver visibly exits through an open door');
@@ -175,6 +177,7 @@ try{
  await use(phone,true);
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  await seat(phone,'curb-27',true);
+ console.log('Public phone HUD',await checkVehicleHud(phone));
  console.log('Phone touch confirmation and separate outer district seat passed');
 }catch(error){
  const readState=(p)=>new Promise(resolve=>{

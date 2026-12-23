@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'client/js/app.js'
+      - 'client/js/tower-shape-core.test.mjs'
+      - 'client/js/tower-shape-core.mjs'
+      - 'client/js/ember-vista*'
       - 'client/js/amm-lock.js'
       - 'client/js/amm-gold-vein-profile.mjs'
       - 'test/amm-gold-vein-profile.test.mjs'
@@ -27,6 +30,7 @@ jobs:
           node --check scripts/amm-gold-vein-browser-preview.mjs
       - name: LP versus token-burn integrity and helix profile
         run: |
+          node client/js/tower-shape-core.test.mjs
           node test/amm-gold-vein-profile.test.mjs
           node test/goldlock-sim.js
           node test/amm-lock-sim.js

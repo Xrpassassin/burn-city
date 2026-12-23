@@ -328,6 +328,104 @@ test('multi-lot share accounting: original + bulk trailers + DEV-gifted lots, ze
   db.close();
 });
 
+
+test('Phase 5C: Phase 5B UI slot2 shape { slot2: "DEV", slot2Issuer, slot2Currency } accepted only for approved DEV tokens', async () => {
+  const s = setup();
+  pools.set(TOKEN_ISSUER + ':COO', goodPool);
+  pools.set(TOKEN_ISSUER2 + ':PEN', goodPool);
+  const approvedId = (await s.funding.propose(DEV, { issuer: TOKEN_ISSUER, currency: 'COO' })).proposal.proposalId;
+  await s.funding.propose(DEV, { issuer: TOKEN_ISSUER2, currency: 'PEN' }); // stays pending
+  s.funding.review({ account: ADMIN, adminTokenValid: true }, { proposalId: approvedId, decision: 'approve' });
+  const h = await startServer(s);
+  try {
+    let r = await call(h.port, 'POST', '/api/estates/payout-preferences', { token: HOLDER, body: { slot1: 'XRP', slot2: 'DEV', slot2TokenId: TOKEN_ISSUER + ':COO', slot2Issuer: TOKEN_ISSUER, slot2Currency: 'COO' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.slot1, 'XRP');
+    assert.equal(r.body.slot2.issuer, TOKEN_ISSUER);
+    assert.equal(r.body.slot2.currency, 'COO');
+    assert.equal(r.body.payoutExecutionEnabled, false);
+    r = await call(h.port, 'GET', '/api/estates/payout-preferences', { token: HOLDER });
+    assert.equal(r.body.slot2.currency, 'COO', 'UI shape persists');
+
+    r = await call(h.port, 'POST', '/api/estates/payout-preferences', { token: HOLDER, body: { slot1: 'IMG', slot2: 'dev', slot2Issuer: TOKEN_ISSUER, slot2Currency: 'COO' } });
+    assert.equal(r.status, 200, 'lowercase dev accepted');
+    assert.equal(r.body.slot2.currency, 'COO');
+
+    for (const [body, err] of [
+      [{ slot2: 'DEV', slot2Issuer: TOKEN_ISSUER2, slot2Currency: 'PEN' }, 'dev_token_not_approved'],
+      [{ slot2: 'DEV', slot2Issuer: W(), slot2Currency: 'NOP' }, 'dev_token_not_approved'],
+      [{ slot2: 'DEV' }, 'invalid_slot2_token'],
+      [{ slot2: 'DEV', slot2Issuer: TOKEN_ISSUER }, 'invalid_slot2_token'],
+      [{ slot2: 'DEV', slot2Issuer: 'not-an-address', slot2Currency: 'COO' }, 'invalid_slot2_token'],
+      [{ slot2: 'DEV', slot2Issuer: TOKEN_ISSUER, slot2Currency: 'XRP' }, 'invalid_slot2_token']
+    ]) {
+      r = await call(h.port, 'POST', '/api/estates/payout-preferences', { token: HOLDER, body: { slot1: 'XRP', ...body } });
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.equal(r.body.error, err, JSON.stringify(body));
+    }
+    r = await call(h.port, 'GET', '/api/estates/payout-preferences', { token: HOLDER });
+    assert.equal(r.body.slot1, 'IMG'); assert.equal(r.body.slot2.currency, 'COO', 'rejected UI-shape saves are atomic');
+
+    // Original object shape still works alongside the UI shape.
+    r = await call(h.port, 'POST', '/api/estates/payout-preferences', { token: HOLDER, body: { slot2: { issuer: TOKEN_ISSUER, currency: 'COO' } } });
+    assert.equal(r.status, 200);
+    r = await call(h.port, 'POST', '/api/estates/payout-preferences', { token: HOLDER, body: { slot2: 'XRP' } });
+    assert.equal(r.status, 200); assert.equal(r.body.slot2, 'XRP');
+    r = await call(h.port, 'POST', '/api/estates/payout-preferences', { body: { slot2: 'DEV', slot2Issuer: TOKEN_ISSUER, slot2Currency: 'COO' } });
+    assert.equal(r.status, 401);
+  } finally { h.server.close(); s.db.close(); }
+});
+
+test('Phase 5C: staged 45/45/10 DEV purchase split + 0.2 XRP PLX engine LP seed exposed read-only', async () => {
+  const s = setup();
+  const { server, port } = await startServer(s);
+  const checkSplit = (a, where) => {
+    assert.ok(a, where + ' devPurchaseAllocation');
+    assert.equal(a.imgPlxBps, 4500, where);
+    assert.equal(a.devTokenPlxBps, 4500, where);
+    assert.equal(a.baseRemainderBps, 1000, where);
+    assert.deepEqual(a.baseRemainderSplitBps, { imgXrpBps: 500, imgRlusdBps: 500 }, where);
+    assert.equal(a.imgPlxBps + a.devTokenPlxBps + a.baseRemainderBps, 10000, where);
+    assert.equal(a.baseRemainderSplitBps.imgXrpBps + a.baseRemainderSplitBps.imgRlusdBps, a.baseRemainderBps, where);
+    assert.equal(a.legs.reduce((n, l) => n + l.bps, 0), 10000, where);
+    assert.equal(a.active, false, where);
+    assert.equal(a.fundsMoved, false, where);
+  };
+  const checkSeed = (x, where) => {
+    assert.ok(x, where + ' firstPoolCreationLpSeed');
+    assert.equal(x.targetXrpEquivalent, 0.2, where);
+    assert.equal(x.destination, 'r9DW7jqMXqa32TaTujSxdxcpwnPgJayG8V', where);
+    assert.equal(x.label, 'PLX engine', where);
+    assert.equal(x.condition, 'when_first_to_create_token_plx_pool', where);
+    assert.equal(x.requiresExplicitConfirmation, true, where);
+    assert.equal(x.fundsMoved, false, where);
+  };
+  try {
+    for (const p of ['/api/estates/pool-funding', '/api/estates/dev-pools']) {
+      const r = await call(port, 'GET', p);
+      assert.equal(r.status, 200);
+      checkSplit(r.body.devPurchaseAllocation, p);
+      checkSeed(r.body.firstPoolCreationLpSeed, p);
+      assert.equal(r.body.liveAllocationChanged, false);
+      assert.equal(r.body.payoutsEnabled, false);
+    }
+    assert.equal(PF.STAGED_BASE_POOL_CONFIG.active, false);
+    assert.equal(s.db.prepare("SELECT 1 FROM sqlite_master WHERE name='estate_dev_pool_proposals'").get(), undefined, 'reads never create tables');
+
+    pools.set(TOKEN_ISSUER + ':COO', goodPool);
+    const MISSING = W();
+    let r = await call(port, 'POST', '/api/estates/dev-pools/propose', { token: DEV, body: { issuer: TOKEN_ISSUER, currency: 'COO' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    checkSplit(r.body.devPurchaseAllocation, 'propose');
+    checkSeed(r.body.firstPoolCreationLpSeed, 'propose');
+    assert.equal(r.body.fundsMoved, false);
+    r = await call(port, 'POST', '/api/estates/dev-pools/propose', { token: DEV, body: { issuer: MISSING, currency: 'NON' } });
+    assert.equal(r.body.proposal.status, 'checks_failed', 'pool not yet created (first-creator case)');
+    checkSeed(r.body.firstPoolCreationLpSeed, 'propose checks_failed');
+    assert.equal(r.body.fundsMoved, false);
+  } finally { server.close(); s.db.close(); }
+});
+
 test('server.js wires Phase 5A routes ahead of the auth-gated estates block', () => {
   const src = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
   const wire = src.indexOf('PoolFunding.isPoolFundingRoute(url.pathname)');

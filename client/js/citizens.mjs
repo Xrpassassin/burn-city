@@ -10,8 +10,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor } from './citizens-core.mjs';
-import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
+import { activeNpcChatAgent } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
@@ -211,6 +212,7 @@ async function init() {
 
   }
   const lifeLayer = makeLifeLayer(THREE);
+  const chatPoses = new Set();
   function tick() {
     requestAnimationFrame(tick); if (window.__cityPaused) return;
     const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; if (dt <= 0) return;
@@ -260,6 +262,12 @@ async function init() {
       a.walkWeight += (ww * ww * (3 - 2 * ww) - a.walkWeight) * (1 - Math.exp(-12 * dt));
       a.still = a.v < .08 ? (a.still || 0) + dt : 0;
     }
+    // Only the selected actor and actors finishing a previous turn receive this visual overlay.
+    const chatAgent = P ? activeNpcChatAgent() : null;
+    if (chatAgent?.crowdSample?.actor === chatAgent) chatPoses.add(chatAgent);
+    for (const a of chatPoses) {
+      if (!stepCitizenChatPose(a, a === chatAgent ? P : null, dt, FAR[a.model].stride)) chatPoses.delete(a);
+    }
     if (lives) lives.perceive(agents, now);
     if ((pickT -= dt) <= 0) {
       pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis, true));
@@ -268,11 +276,12 @@ async function init() {
       nearSet = slots.filter(s => s.agent).length;
     }
     for (const s of slots) if (s.agent) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x, a.yaw, a.lean + _sw.z);
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) continue;
-      s.walk.time = a.ph * s.walk.getClip().duration;
-      lifeLayer.restore(s); s.walk.setEffectiveWeight(a.walkWeight); s.idle.setEffectiveWeight(1 - a.walkWeight); s.mixer.update(dt);
+      s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
+      const weight = Math.max(a.walkWeight, a.chatPivotWeight || 0);
+      lifeLayer.restore(s); s.walk.setEffectiveWeight(weight); s.idle.setEffectiveWeight(1 - weight); s.mixer.update(dt);
       lifeLayer(s, a, dt, now, P);
     }
     for (const id in FAR) FAR[id].mesh.count = 0;
@@ -282,8 +291,8 @@ async function init() {
       if (a.hidden || a.slot) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x, a.yaw, a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
-      F.anim.array[n * 2] = a.ph; F.anim.array[n * 2 + 1] = a.walkWeight; drawn++;
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      F.anim.array[n * 2] = (a.ph + (a.chatPhase || 0)) % 1; F.anim.array[n * 2 + 1] = Math.max(a.walkWeight, a.chatPivotWeight || 0); drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }
     // named-citizen tags & dialogue

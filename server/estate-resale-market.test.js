@@ -91,3 +91,34 @@ console.log('estate resale market tests passed');
  assert.equal(db.prepare('SELECT acct FROM estate_property_ownership').get().acct,B);
  console.log('estate resale xaman flow tests passed');
 })().catch(e=>{console.error(e);process.exit(1)});
+
+{
+ const {db,m}=setup();
+ const ty=require('./estate-tycoon');
+ const payouts=require('./estate-upgrade-payouts');
+ ty.createEstateTycoonStore(db);
+ const asOf=1700000000000,lot='trailer-01';
+ const put=db.prepare('INSERT INTO estate_tycoon_orders(order_id,property_id,buyer,item_id,price_drops,share_delta,before_upgrade_drops,created_at,expires_at,status,payment_tx,settled_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+ put.run('settled',lot,A,ty.cartKey(['porch-lights','flower-garden']),6000000,2,0,asOf-5000,asOf+1000,'settled',H('d'),asOf-4000);
+ put.run('pending',lot,A,'privacy-fence',6000000,2,6000000,asOf-3000,asOf+1000,'reserved',null,null);
+ payouts.start(db,asOf-2000);
+ const p=process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED;
+ try{
+  process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED='0';
+  const l=m.list({seller:A,propertyId:lot,askDrops:27000000,approved:true});assert.equal(l.ok,true);
+  let v=m.listings()[0];assert.equal(v.askDrops,'27000000');
+  assert.equal(v.propertyFacts.asOfMs,asOf);
+  assert.deepEqual(v.propertyFacts.installedUpgrades.map(x=>x.id),['flower-garden','porch-lights']);
+  assert.equal(v.propertyFacts.appearance.label,'Homestead');
+  assert.equal(v.propertyFacts.currentRewardUnits,1);
+  process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED='1';
+  v=m.listings()[0];assert.equal(v.propertyFacts.currentRewardUnits,3);
+  assert.equal(v.propertyFacts.eligibleUpgradeUnits,2);
+  assert.equal(JSON.stringify(v.propertyFacts).includes(H('d')),false);
+  db.prepare('UPDATE estate_property_ownership SET acct=? WHERE property_id=?').run(B,lot);
+  assert.equal(m.listings()[0].propertyFacts,null);
+ }finally{
+  if(p===undefined)delete process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED;else process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED=p;
+  db.close();
+ }
+}

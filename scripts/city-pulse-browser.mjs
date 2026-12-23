@@ -27,7 +27,7 @@ async function stableLayout() {
   for (let i = 0; i < 40; i++) {
     try {
       const body = await fetch(origin + '/api/eco').then(r => r.json());
-      if (body?.warm?.validated) break;
+      if (body?.warm?.validated || (body?.ok && body.fixture === 'committed-city-snapshot')) break;
     } catch { /* the room is still opening */ }
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -90,18 +90,98 @@ console.log('pulse lane v=' + lane.v + ' player=' + lane.player.x + ',' + lane.p
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const mobile = process.env.PULSE_DESKTOP !== '1';
 const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 960, height: 700 }, hasTouch: mobile, isMobile: mobile, serviceWorkers: 'block' });
+await ctx.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
 await ctx.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
 const page = await ctx.newPage();
 const received = [];
-page.on('websocket', ws => ws.on('framereceived', ({ payload }) => {
-  try {
-    const m = JSON.parse(payload);
-    if (m.t === 'wanted' || m.t === 'wanted-kit' || m.t === 'w') received.push(m);
-  } catch { /* ignore non-json frames */ }
-}));
+let rivalId, layoutV, ownId, phase = 'connect';
+const traffic = [], rosters = [], poses = [];
+const recent = (list, value, max) => {
+  list.push(value);
+  if (list.length > max) list.shift();
+};
+const record = (side, m) => {
+  const { t, op, id, target, why, active, health, shield, event, rounds, reserve,
+    reloading, pos, origin, layoutV, fightLayout } = m;
+  recent(traffic, { at: Date.now(), side, t, op, id, target, why, active, health, shield, event,
+    rounds, reserve, reloading, pos, origin, layoutV: layoutV ?? fightLayout?.v }, 60);
+};
+// Keep compact in-memory observations; print only in the failure path. No extra
+// page actions, deliberate delays, clicks or retries in the gameplay assertions.
+page.on('websocket', ws => {
+  ws.on('framesent', ({ payload }) => {
+    try {
+      const m = JSON.parse(payload);
+      if (m.t === 'wanted') record('page sent', m);
+      if (m.t === 'p') recent(poses, { at: Date.now(), side: 'page', x: m.x, y: m.y, z: m.z, md: m.md, layoutV: m.layoutV }, 70);
+    } catch { /* ignore non-json frames */ }
+  });
+  ws.on('framereceived', ({ payload }) => {
+    try {
+      const m = JSON.parse(payload);
+      if (m.t === 'w') ownId = m.id;
+      if (m.t === 'wanted' || m.t === 'wanted-kit' || m.t === 'w') received.push(m);
+      if (['wanted', 'wanted-kit', 'wanted-correct', 'wanted-dialog', 'w'].includes(m.t)) record('page received', m);
+      if (m.t === 's') {
+        const selected = id => id != null && (id === ownId || id === rivalId);
+        const snapshot = {
+          players: (m.p || []).filter(row => selected(row[0])).map(row => [row[0], row[3], row[4], row[5], row[9]]),
+          wanted: (m.wanted || []).filter(row => selected(row[0])),
+        };
+        // Coalesce identical roster heartbeats while retaining both timestamps.
+        const last = rosters.at(-1);
+        const at = Date.now();
+        if (last && JSON.stringify(last.snapshot) === JSON.stringify(snapshot)) { last.lastAt = at; last.count++; }
+        else recent(rosters, { at, lastAt: at, count: 1, snapshot }, 40);
+      }
+    } catch { /* ignore non-json frames */ }
+  });
+  ws.on('close', () => record('page socket closed', { t: 'close' }));
+});
+await page.addInitScript(() => {
+  const events = [];
+  const describe = el => el instanceof Element
+    ? { tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 160) }
+    : null;
+  const state = () => {
+    const b = document.querySelector('.bc-wanted-strike');
+    const r = b?.getBoundingClientRect();
+    const w = window.__cityWanted, city = window.__city, p = city?.P?.pos;
+    return {
+      active: w?.active, layoutV: w?.layoutV, mode: city?.getMode?.(),
+      pos: p && [p.x, p.y, p.z], streetPose: w?.streetPose,
+      disabled: b?.disabled, hidden: b?.hidden, label: b?.textContent,
+      rect: r && [r.x, r.y, r.width, r.height],
+      centerHit: r && describe(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
+      panelHidden: document.querySelector('.bc-wanted-panel')?.hidden,
+      status: document.querySelector('.bc-wanted-status')?.textContent,
+      ammo: document.querySelector('.bc-wanted-ammo')?.textContent,
+      dialogs: [...document.querySelectorAll('dialog[open]')].map(describe),
+      chat: !!window.__npcChatOpen, use: describe(document.querySelector('#tUse')),
+      ws: window.__cityNet?.ws?.readyState,
+      peers: [...(window.__peers || [])].slice(0, 12).map(([id,q]) => [id,q.tx,q.ty,q.tz,q.md]),
+    };
+  };
+  window.__pulseBrowserDiagnostic = () => ({ events, current: state() });
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'click']) {
+    document.addEventListener(type, e => {
+      // Keep the actual hit target (including overlays) and state at native
+      // input time; an end-of-test screenshot alone cannot prove dispatch.
+      if (!document.querySelector('.bc-wanted-strike')) return;
+      const point = e.changedTouches?.[0] || e;
+      events.push({ at: Date.now(), type, trusted: e.isTrusted, target: describe(e.target),
+        xy: [point.clientX, point.clientY], cancelled: e.defaultPrevented, state: state() });
+      if (events.length > 40) events.shift();
+    }, { capture: true, passive: true });
+  }
+});
 const peer = new WebSocket(origin.replace(/^http/, 'ws') + '/?mode=city');
-let rivalId, layoutV;
-const send = o => peer.readyState === 1 && peer.send(JSON.stringify(o));
+const send = o => {
+  if (peer.readyState !== 1) return;
+  if (o.t === 'wanted') record('rival sent', o);
+  if (o.t === 'p') recent(poses, { at: Date.now(), side: 'rival', x: o.x, y: o.y, z: o.z, md: o.md, layoutV: o.layoutV }, 70);
+  peer.send(JSON.stringify(o));
+};
 const pose = () => send({
   t: 'p', x: lane.rival.x, y: 0, z: lane.rival.z, r: 0, md: 'w',
   ...(Number.isInteger(layoutV) ? { layoutV } : {}),
@@ -109,9 +189,11 @@ const pose = () => send({
 peer.on('message', data => {
   const m = JSON.parse(data);
   if (m.t === 'w') { rivalId = m.id; layoutV = m.fightLayout?.v; pose(); }
+  if (['wanted', 'wanted-kit', 'wanted-correct', 'wanted-dialog', 'w'].includes(m.t)) record('rival received', m);
 });
 const heartbeat = setInterval(pose, 650);
 const act = async name => {
+  phase = 'native ' + name;
   const b = page.getByRole('button', { name, exact: true });
   if (mobile) await b.tap(); else await b.click();
 };
@@ -165,6 +247,7 @@ try {
   send({ t: 'wanted', op: 'street-start', origin: lane.rival, layoutV });
   await until(() => received.some(m => m.id === rivalId && m.why === 'street-start'));
   await act('Fire');
+  phase = 'await Fire confirmation';
   await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'fired' && m.rounds === 5) && received.some(m => m.id === rivalId && m.why === 'strike' && m.shield === 38));
   await act('Reload');
   await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'reloading'));
@@ -172,4 +255,21 @@ try {
   await act('Stand down');
   await page.waitForFunction(() => !window.__cityWanted.active && !window.__city.S.getObjectByName('infamous-pulse-view')?.visible);
   console.log((mobile ? 'Mobile touch' : 'Desktop') + ': equipped existing Pulse model, denied passive target, accepted rival strike, reload resolved on server, weapon hidden on Stand down.');
+} catch (error) {
+  // Best-effort diagnostics must not hide the original assertion or leave a
+  // stuck renderer blocking CI. No additional gameplay input is sent.
+  const bounded = (promise, ms, fallback) => new Promise(resolve => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(value => { clearTimeout(timer); resolve(value); },
+      reason => { clearTimeout(timer); resolve(String(reason)); });
+  });
+  const [pageState, roomLayoutV] = await Promise.all([
+    bounded(page.evaluate(() => window.__pulseBrowserDiagnostic?.()), 2500, 'page unavailable'),
+    bounded(serverLayout().then(layout => layout.v), 2000, 'room layout unavailable'),
+  ]);
+  console.error('PULSE_FAILURE_DIAGNOSTIC ' + JSON.stringify({
+    at: Date.now(), phase, mobile, ownId, rivalId, layoutV, lane, roomLayoutV,
+    page: pageState, traffic, rosters, poses,
+  }));
+  throw error;
 } finally { clearInterval(heartbeat); peer.close(); await browser.close(); }

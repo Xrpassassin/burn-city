@@ -1,3 +1,4 @@
+import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
@@ -163,6 +164,10 @@ const requestedPlanet=Q.get('city');
 const openPlanet=chainCity(requestedPlanet)&&enabledPlanet(requestedPlanet,await getUniverseRoutes());
 const planetary=openPlanet?await loadPlanetCity(Q):null;
 const planet=planetary?.graph?planetary.profile:null;
+const EMBER_RAIL=emberRailEnabled(Q,planet);
+const EMBER_ARCHITECTURE=emberArchitectureEnabled(Q,planet);
+const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
+const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{})});
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
@@ -196,7 +201,9 @@ if(!Q.has('noenv'))try{const es=new THREE.Scene(),pm=new THREE.PMREMGenerator(R)
 const C=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,0.3,4000);C.position.set(210,140,260);
 const hemi=new THREE.HemisphereLight(0x4466ff,0x180a22,.55);S.add(hemi);const amb=new THREE.AmbientLight(0x223355,.35);S.add(amb);
 const moonL=new THREE.DirectionalLight(0x9db8ff,.35);moonL.position.set(-300,400,-500);S.add(moonL);
-const U={t:{value:0},day:{value:0},wet:{value:0},flash:{value:0},storm:{value:0},sunD:{value:new THREE.Vector3(.55,.3,-.78).normalize()}};   // no AEGIS sky tint: the AEGIS feed never touches weather or sky
+// Reuse the original lights; no added shadow maps, textures or draw calls.
+const vistaColors=EMBER_VISTA?{sky:new THREE.Color(0x9cb9d7),sky0:hemi.color.clone(),ground:new THREE.Color(0x66503c),ground0:hemi.groundColor.clone(),ambient:new THREE.Color(0x667c99),ambient0:amb.color.clone(),sun:new THREE.Color(0xffb365),moon0:moonL.color.clone()}:null;
+const U={t:{value:0},day:{value:0},wet:{value:0},flash:{value:0},storm:{value:0},emberVista:{value:0},sunD:{value:new THREE.Vector3(.55,.3,-.78).normalize()}};   // no AEGIS sky tint: the AEGIS feed never touches weather or sky
 const GT=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'#fff');g.addColorStop(.25,'rgba(255,255,255,.65)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)})();
 const glowMat=(color,size,opts={})=>new THREE.PointsMaterial({size,map:GT,color,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,sizeAttenuation:true,...opts});
 const NOISE=`float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -253,9 +260,9 @@ window.__towerShapes=()=>E.nodes.filter(n=>n.name!=='XRP').map(n=>({name:n.name,
 
 await stage(0.12,'Sky & terrain');
 // ---------- sky, moon, stars, aurora, mountains ----------
-const sky=new THREE.Mesh(new THREE.SphereGeometry(3000,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:U,defines:TIER==='low'?{LOWQ:''}:{},
+const sky=new THREE.Mesh(new THREE.SphereGeometry(3000,48,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:U,defines:vistaDefines(),
 vertexShader:`varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-fragmentShader:`uniform float t,day,flash,storm;uniform vec3 sunD;varying vec3 d;${NOISE}
+fragmentShader:`uniform float t,day,flash,storm,emberVista;uniform vec3 sunD;varying vec3 d;${NOISE}
 void main(){float y=max(d.y,0.);vec3 night=mix(vec3(.02,.03,.09),vec3(.004,.006,.02),pow(max(0.,y),.5));
 vec2 p=d.xz/(d.y+.25);float neb=fbm(p*1.2+vec2(t*.003,0.));vec3 nebc=mix(vec3(.25,.05,.4),vec3(.02,.2,.45),fbm(p*.7+3.))*smoothstep(.45,.9,neb)*.55*(1.-storm);
 float aur=smoothstep(.02,.3,y)*(1.-smoothstep(.22,.65,y))*smoothstep(-.2,.6,-d.z);float band=sin(d.x*9.+fbm(vec2(d.x*3.,t*.05))*6.+t*.2)*.5+.5;
@@ -276,6 +283,15 @@ c=mix(c,dayc,day);
 float se=smoothstep(-.05,.03,sd.y)*(1.-storm*.9);vec3 sc=mix(vec3(1.,.42,.12),vec3(1.,.95,.82),smoothstep(.15,.6,day));
 c+=sc*(smoothstep(.9993,.9996,sdt)*1.6*(1.-cmk*.6)+pow(sdt,400.)*.45+pow(sdt,30.)*.06)*se*(1.-day*.5);c+=vec3(1.,.48,.22)*pow(1.-y,5.)*gh*.5*(1.-storm);
 float cl=fbm(p*.9+vec2(t*.02,t*.01));c=mix(c,mix(vec3(.04,.045,.06),vec3(.45,.47,.5),day)*(.6+cl*.6),storm*smoothstep(.3,.7,cl+.2));
+#ifdef EMBER_VISTA
+// Use the existing low sun and cloud field; no extra noise samples, sky layers or pass.
+float hor=1.-y,hor2=hor*hor,sun2=sdt*sdt;
+float glow=hor2*hor2*(.32+.68*sun2*sdt);
+vec3 dusk=c*vec3(.57,.56,.62)+vec3(.43,.155,.035)*glow;
+// Higher sky stays in the cool blue hour; the brighter clouds catch the low sun.
+dusk+=vec3(.12,.047,.015)*cmk*sun2;
+c=mix(c,dusk,emberVista);
+#endif
 c+=vec3(.6,.65,1.)*flash*(.4+cl);c+=vec3(.25,.1,.05)*pow(max(0.,1.-y),8.)*(1.-day);gl_FragColor=vec4(c,1.);}`}));sky.userData.estatesKeep=true;S.add(sky);
 const moonTexOld=0&&(()=>{const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');const g=x.createRadialGradient(128,128,40,128,128,128);g.addColorStop(0,'rgba(220,230,255,1)');g.addColorStop(.42,'rgba(200,215,255,.95)');g.addColorStop(.47,'rgba(150,170,255,.25)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,256,256);
  x.globalAlpha=.12;x.fillStyle='#4a5a8a';for(let i=0;i<14;i++){x.beginPath();x.arc(90+rnd()*80,90+rnd()*80,4+rnd()*14,0,7);x.fill()}return new THREE.CanvasTexture(c)})();
@@ -347,10 +363,10 @@ const river=new THREE.Mesh(new THREE.RingGeometry(75,87,160,1),new THREE.ShaderM
 river.rotation.x=-Math.PI/2;river.position.y=.12;S.add(river);
 
 // ---------- building material: shader windows, fake AO, top-edge glow (instanced + non-instanced) ----------
-function bMat(color=0xffffff,dens=1,lit=0){return new THREE.ShaderMaterial({fog:true,defines:TIER==='low'?{LOWQ:''}:{},uniforms:{...fogU(),c:{value:new THREE.Color(color)},d:{value:dens},uLit:{value:lit},t:U.t,day:U.day,flash:U.flash},   // lit: extra lit-window share (grand towers), a uniform so every facade keeps ONE program
+function bMat(color=0xffffff,dens=1,lit=0,emberCore=0){return new THREE.ShaderMaterial({fog:true,defines:vistaDefines(),uniforms:{...fogU(),c:{value:new THREE.Color(color)},d:{value:dens},uLit:{value:lit},t:U.t,day:U.day,flash:U.flash,emberVista:U.emberVista,uEmberCore:{value:emberCore}},   // lit: extra lit-window share (grand towers), a uniform so every facade keeps ONE program
  vertexShader:`varying vec3 wp,wn,vC,vN,vV;varying float ly;\n${FOGV}\nvoid main(){mat4 M=modelMatrix;\n#ifdef USE_INSTANCING\nM=modelMatrix*instanceMatrix;\n#endif\n
  vec4 w=M*vec4(position,1.);wp=w.xyz;wn=normalize(transpose(inverse(mat3(M)))*normal);ly=position.y;\n#ifdef USE_INSTANCING_COLOR\nvC=instanceColor;\n#else\nvC=vec3(1.);\n#endif\nvec4 mvPosition=viewMatrix*w;vV=-mvPosition.xyz;vN=normalize((viewMatrix*vec4(wn,0.)).xyz);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
- fragmentShader:`uniform vec3 c;uniform float d,t,day,flash,uLit;varying vec3 wp,wn,vC,vN,vV;varying float ly;\n#include <fog_pars_fragment>\n${NOISE}
+ fragmentShader:`uniform vec3 c;uniform float d,t,day,flash,uLit,emberVista,uEmberCore;varying vec3 wp,wn,vC,vN,vV;varying float ly;\n#include <fog_pars_fragment>\n${NOISE}
  // procedural facade: glass curtain wall w/ mullions + floor bands, gradient-sky reflection, random lit windows (more at night), distance LOD, base AO. NaN-safe (clamped pow/normalize).
  void main(){vec3 col=c*vC;vec3 o=mix(vec3(.016,.02,.038),vec3(.12,.135,.16),day);vec3 N=normalize(wn+vec3(0.,1e-5,0.)),vw=normalize(cameraPosition-wp+vec3(1e-4));
  float ndv=clamp(abs(dot(N,vw)),0.,1.),fr=pow(1.-ndv,3.);
@@ -369,8 +385,37 @@ function bMat(color=0xffffff,dens=1,lit=0){return new THREE.ShaderMaterial({fog:
   vec3 far=env*(.15+.5*fr)+wc*.42*(1.-day*.5);
   o+=mix(far,det,lod);
  #endif
-  o+=col*smoothstep(.47,.5,ly)*1.2;o+=col*step(.975,fract(wp.y*.07))*.35*(1.-day*.5);
-  o+=vec3(1.,.4,.1)*(1.-smoothstep(.0,.06,abs(fract(wp.y*.045+.5)-.5)*22.2-.04))*mix(.9,.12,day)*step(8.,wp.y);}
+#ifdef EMBER_VISTA
+  // Dark glass and brushed steel between the original colored panes. Sparse vertical
+  // amber window stacks on the two fire landmarks only, drawn inside the same shader.
+  vec3 steel=o*vec3(.68,.76,.88)+vec3(.018,.024,.034)*fr;
+  vec3 duskGlass=steel+vec3(.30,.125,.036)*win*lit*warm*.55;
+  if(uEmberCore>.5){float warmStack=smoothstep(.70,.9,h21(vec2(cell.x,11.7)))*win;
+   #ifndef LOWQ
+   warmStack*=lod;
+   #endif
+   #ifdef EMBER_ARCHITECTURE
+    // Focal skyscrapers: graphite pilasters, bronze slab seams and cool glass.
+    // Repeat every fifth window column; the amber windows remain sparse and
+    // run uninterrupted up the shaft. No additional raymarch, mesh or texture.
+    float g=fract(uv.x*.2),pier=1.-smoothstep(.035,.09,min(g,1.-g));
+    float slab=1.-smoothstep(.018,.055,min(f.y,1.-f.y));
+    vec3 glass=steel*.82+vec3(.025,.038,.057)*(.30+.70*fr);
+    vec3 frame=vec3(.035,.040,.046)+vec3(.055,.060,.065)*fr;
+    duskGlass=mix(glass,frame,max(pier,slab*.75));
+    duskGlass+=vec3(.75,.26,.052)*warmStack*(1.-pier)*mix(.28,.78,lit);
+   #else
+    duskGlass+=vec3(.78,.29,.055)*warmStack*mix(.52,1.,lit);
+   #endif
+  }
+  o=mix(o,duskGlass,emberVista);
+#endif
+  float trimGain=1.;
+ #ifdef EMBER_ARCHITECTURE
+  if(uEmberCore>.5)trimGain=mix(1.,.22,emberVista);
+ #endif
+  o+=col*smoothstep(.47,.5,ly)*1.2*trimGain;o+=col*step(.975,fract(wp.y*.07))*.35*(1.-day*.5)*trimGain;
+  o+=vec3(1.,.4,.1)*(1.-smoothstep(.0,.06,abs(fract(wp.y*.045+.5)-.5)*22.2-.04))*mix(.9,.12,day)*step(8.,wp.y)*trimGain;}
  else o+=col*.05;
  float shop=0.;if(abs(N.y)<.6&&wp.y<3.65&&wp.y>.02){float u=(abs(N.x)>abs(N.z)?wp.z:wp.x)/3.4;float fu=fract(u),cid=floor(u)+floor(wp.x*.013)*17.+floor(wp.z*.013)*31.;
   float pane=step(.07,fu)*step(fu,.93)*step(.22,wp.y)*step(wp.y,2.75);float on=step(.22,h21(vec2(cid,7.3)));
@@ -389,7 +434,7 @@ const pick=[],colliders=[],anim=[],labelEls=[];
 const segGeo=new THREE.CylinderGeometry(.82,1,1,4,1);segGeo.rotateY(Math.PI/4);
 const LOCKT=[[0,'Under construction'],[.15,'Framed'],[.4,'Standard'],[.7,'Premium'],[.92,'Flagship']];
 const lockTier=L=>{let t=0;LOCKT.forEach(([th],i)=>{if(L>=th)t=i});return t};
-const TDENS=[.6,.85,1.15,1.35,1.55];const tierMat=(c,t)=>matCache[c+'|'+t]||(matCache[c+'|'+t]=bMat(c,TDENS[t]));const grandMat=(c,t)=>matCache[c+'|'+t+'|g']||(matCache[c+'|'+t+'|g']=bMat(c,TDENS[t],.2));   // grand: same program, more lit windows
+const TDENS=[.6,.85,1.15,1.35,1.55];const tierMat=(c,t,key=0)=>{const id=c+'|'+t+(key?'|ember':'');return matCache[id]||(matCache[id]=bMat(c,TDENS[t],0,key))};const grandMat=(c,t,key=0)=>{const id=c+'|'+t+'|g'+(key?'|ember':'');return matCache[id]||(matCache[id]=bMat(c,TDENS[t],.2,key))};   // grand: same program, more lit windows
 // shared tier part materials (keeps batching keys identical across towers)
 const PM={scaf:new THREE.LineBasicMaterial({color:0xffb000,transparent:true,opacity:.5}),warn:new THREE.SpriteMaterial({map:GT,color:0xffa000,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true}),
  glass:new THREE.MeshStandardMaterial({color:0x9fd8ff,metalness:.95,roughness:.08,transparent:true,opacity:.22,depthWrite:false}),chrome:new THREE.MeshStandardMaterial({color:0xdfe8ff,metalness:1,roughness:.18}),
@@ -411,7 +456,8 @@ function tierParts(n,g,si,y,spH,cw,sides){const T=n.tier,col=n.col;if(n.grade===
    const pad=new THREE.Mesh(new THREE.CylinderGeometry(cw*1.5,cw*1.5,.25,24),PM.padM);pad.position.y=si[si.length-1].y+si[si.length-1].sh+.6;pad.position.x=0;
    const ring=new THREE.Mesh(new THREE.RingGeometry(cw*1.25,cw*1.45,24),new THREE.MeshBasicMaterial({color:0x3cf3ff,side:2}));ring.rotation.x=-Math.PI/2;ring.position.y=pad.position.y+.14;g.add(pad);g.add(ring)}}}
 // signature crowns for the flagships (+ $BCHAMP landmark); cheap shared-material meshes, opaque, no transparency
-function signatureTop(n,g,y,spH,cw){const k=n.name,em=neonStd(n.th.c,2.2);
+const emberLandmark=n=>EMBER_ARCHITECTURE&&emberVistaCore(n.name);
+function signatureTop(n,g,y,spH,cw){const k=n.name,em=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.crown:2.2);
  if(k==='BURN'){for(let i=0;i<5;i++){const a=i/5*6.283;const f=new THREE.Mesh(new THREE.ConeGeometry(cw*.32,spH*(.55+.25*(i%2)),5),em);f.position.set(Math.cos(a)*cw*.55,y+spH*.3,Math.sin(a)*cw*.55);f.rotation.set(Math.sin(a)*.25,0,-Math.cos(a)*.25);g.add(f)}}
  else if(k==='IMM'){const c=new THREE.Mesh(new THREE.OctahedronGeometry(cw*.75,0),em);c.scale.y=1.8;c.position.y=y+spH*.62;c.userData.noBatch=1;g.add(c);anim.push((t,dt)=>c.rotation.y+=dt*.4)}
  else if(k==='IMG'){const r=new THREE.Mesh(new THREE.TorusGeometry(cw*.95,cw*.12,6,32),em);r.position.y=y+spH*.55;r.userData.noBatch=1;g.add(r);anim.push((t,dt)=>r.rotation.y+=dt*.5)}
@@ -426,15 +472,15 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  // crown parts share the spire material, batchStatic merges them); plain / pencil = slim and plain (no fins, edges, glass or crowns)
  const GR=n.name==='XRP'?null:n.grade,grand=GR==='grand',plain=GR==='plain',pen=!!n.pencil;
  const SIL=n.name==='XRP'?2:grand?1:pen?2:Math.min(3,T),sides=n.name==='XRP'?12:grand?(n.minor?6:8):SIL===0?4:SIL===1?(n.minor?4:6):n.minor?6:8;
- let y=0,cw=n.w;const segs=n.minor?2:n.name==='XRP'?5:4;const mat=grand?grandMat(n.th.c,T):tierMat(n.th.c,T);const segInfo=[];
+ let y=0,cw=n.w;const segs=n.minor?2:n.name==='XRP'?5:4;const key=EMBER_VISTA&&emberVistaCore(n.name)?1:0;const mat=grand?grandMat(n.th.c,T,key):tierMat(n.th.c,T,key);const segInfo=[];
  for(let s=0;s<segs;s++){const sh=n.h*(s===0?.42:.58/(segs-1)),top=pen?cw*.96:cw*(SIL===0?.97:SIL===1?1:s===segs-1?.62:.84);const geo=new THREE.CylinderGeometry(top,cw,sh,sides,1),ug=new THREE.CylinderGeometry(top/cw,1,1,sides,1);
   if(sides===4){ug.rotateY(Math.PI/4);geo.rotateY(Math.PI/4)}const m=new THREE.Mesh(ug,mat);m.scale.set(cw,sh,cw);m.position.y=y+sh/2;if(SIL===3&&!n.minor){m.rotation.y=s*.32;}g.add(m);segInfo.push({y,sh,cw,top});
-  if(!n.minor&&T>=2&&!plain){const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:.45}));e.position.copy(m.position);g.add(e)}
-  const ledge=new THREE.Mesh(new THREE.CylinderGeometry(top*1.14,top*1.18,.6,sides),neonStd(n.th.c,.9));ledge.position.y=y+sh;g.add(ledge);
-  if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const fin=new THREE.Mesh(new THREE.BoxGeometry(.35,sh*.9,cw*.28),neonStd(n.th.c,.35));
+  if(!n.minor&&T>=2&&!plain){const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:emberLandmark(n)?EMBER_LANDMARK_TRIM.edge:.45}));e.position.copy(m.position);g.add(e)}
+  const ledge=new THREE.Mesh(new THREE.CylinderGeometry(top*1.14,top*1.18,.6,sides),neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.ledge:.9));ledge.position.y=y+sh;g.add(ledge);
+  if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const fin=new THREE.Mesh(new THREE.BoxGeometry(.35,sh*.9,cw*.28),neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
    fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
- const spM=neonStd(n.th.c,1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spire=new THREE.Mesh(new THREE.ConeGeometry(cw*(pen?.98:.55),spH,sides),spM);spire.position.y=y+spH/2;g.add(spire);
+ const spM=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spire=new THREE.Mesh(new THREE.ConeGeometry(cw*(pen?.98:.55),spH,sides),spM);spire.position.y=y+spH/2;g.add(spire);
  if(grand&&!(T>=4&&!n.minor)){// grand crown: corner pinnacles + a crown band, all on the spire material (merged into the spire's draw)
   const pk=sides>=8?4:3;for(let k=0;k<pk;k++){const a=k/pk*6.283+Math.PI/sides,p=new THREE.Mesh(new THREE.ConeGeometry(cw*.13,spH*.42,4),spM);p.position.set(Math.cos(a)*cw*.86,y+spH*.21,Math.sin(a)*cw*.86);g.add(p)}
   const band=new THREE.Mesh(new THREE.CylinderGeometry(cw*1.02,cw*1.08,Math.max(.5,n.h*.012),sides,1,true),spM);band.position.y=y-Math.max(.5,n.h*.012)*.5-.4;g.add(band)}
@@ -724,6 +770,27 @@ E.nodes.forEach(n=>{if(n.th.fire)fireFX(n);if(n.th.ice)iceFX(n)});
 
 await stage(0.55,'Building pool bridges');
 // ---------- bridges (AMM pools): locked = solid cyan light-road, unlocked = thin flickering scaffold rails ----------
+// Keep the original hit geometry and bridge data; the art variant changes
+// only its rendered material. The gold core retains its own later draw.
+function emberRailMaterial(curve,color,opacity){
+ const m=new THREE.ShaderMaterial({fog:true,transparent:true,depthWrite:false,blending:THREE.NormalBlending,
+  uniforms:{...fogU(),c:{value:color},op:{value:opacity},sections:{value:Math.max(1,Math.round(curve.getLength()/7))}},
+  vertexShader:`varying vec2 vU;varying vec3 vN;
+#include <fog_pars_vertex>
+void main(){vU=uv;vN=mat3(modelMatrix)*normal;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;
+#include <fog_vertex>
+}`,
+  fragmentShader:`uniform vec3 c;uniform float op,sections;varying vec2 vU;varying vec3 vN;
+#include <fog_pars_fragment>
+${EMBER_RAIL_SURFACE_GLSL}
+void main(){gl_FragColor=emberRail(c,op,vN,vU.x,sections);
+${TAIL}
+}`});
+ m.color=m.uniforms.c.value;
+ // Bridge activity, replay and pulse writes continue to use the same property.
+ Object.defineProperty(m,'opacity',{configurable:true,get:()=>m.uniforms.op.value,set:v=>{m.uniforms.op.value=v}});
+ return m;
+}
 const maxT=Math.max(...pools.filter(p=>!p.promoted).map(p=>p.tvl_xrp));const bridges=[];const rankT=[...pools.filter(p=>!p.promoted)].sort((a,b)=>b.tvl_xrp-a.tvl_xrp);
 // garage decks: on a tower with many bridges, neighbouring bridges land on alternating levels so each gets a full-size hangar bay
 const DECK={};E.nodes.forEach(n=>{if(!n.seg0)return;const ends=[];pools.forEach(p=>{if(p.promoted&&!n.promoted)return;const o=p.a===n.name?N[p.b]:p.b===n.name?N[p.a]:null;if(o)ends.push({p,a:Math.atan2(o.pos.z-n.pos.z,o.pos.x-n.pos.x)})});if(!ends.length)return;
@@ -773,7 +840,7 @@ const railSync=(c0,hx)=>{if(!hx[0]&&!hx[1])return c0;const P0=hx[0]?hx[0].q.clon
 pools.forEach((p,i)=>{const A=N[p.a],B=N[p.b];const a=topAt(A,B,p),b=topAt(B,A,p);
  const mid=arcMid(a,b,A,B,i,.18+2.1*Math.sqrt(Math.min(1,p.tvl_xrp/maxT)));
  const curve0=new THREE.QuadraticBezierCurve3(a,mid,b);const share=Math.sqrt(Math.min(1,p.tvl_xrp/maxT)),r=.18+2.1*share,L=p.locked_pct/100,minor=p.tvl_xrp<100;const hx=RAILSYNC?[helixAt(curve0,0,A),helixAt(curve0,1,B)]:null,curve=hx?railSync(curve0,hx):curve0;const g=new THREE.Group();S.add(g);const b0={rail:1,pulse:0};const lite=!!p.promoted||TIER==='low'&&rankT.indexOf(p)>=12;   // promoted rails: no kiosk / side rails (their tubes draw in one merged batch)
- const solid=new THREE.Mesh(new THREE.TubeGeometry(curve,64,r,8),new THREE.MeshBasicMaterial({color:new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),transparent:true,opacity:minor?.25:.18+.75*L,depthWrite:false,blending:THREE.AdditiveBlending}));
+ const solid=new THREE.Mesh(new THREE.TubeGeometry(curve,64,r,8),(EMBER_RAIL?emberRailMaterial(curve,new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),minor?.25:.18+.75*L):new THREE.MeshBasicMaterial({color:new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),transparent:true,opacity:minor?.25:.18+.75*L,depthWrite:false,blending:THREE.AdditiveBlending})));
  solid.userData={kind:'bridge',pool:p};g.add(solid);pick.push(solid);
  const core=new THREE.Mesh(new THREE.TubeGeometry(curve,64,Math.max(.06,r*.28),5),new THREE.MeshBasicMaterial({color:0xe8ffff,transparent:true,opacity:minor?.3:.35+.65*L}));g.add(core);b0.solid=solid;b0.core=core;
  if(L<.999&&!lite){const colU=L<.3?0xff3b2f:0xffb000,pts=curve.getPoints(48),side=new THREE.Vector3(),rail=[[],[]],ties=[],flk=[];
@@ -814,10 +881,10 @@ let swirlRecolor=null;
 // Phone-light: one shared shader program for the flow, ONE instanced draw for every seal ring/chain link, DOM labels via the existing declutter.
 {const GLB=globalThis.BCGold,FV='varying vec2 vU;varying vec3 vN;void main(){vU=uv;vN=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   FF='uniform float t,op,sp;uniform vec3 c;varying vec2 vU;varying vec3 vN;void main(){float s=fract(vU.x*9.-t*sp);float streak=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);'+
-  'vec3 col=c*(.55+1.1*streak);gl_FragColor=vec4(col,op*(.55+.45*streak));}';
+  'vec3 col=c*(.55+1.1*streak);gl_FragColor=vec4(col,op*(.55+.45*streak)*'+(EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0')+');}';
  const LOCKC=new THREE.Color(0xffb020),EMBC=new THREE.Color(0xff5a1a);
  bridges.forEach(b=>{if(!b.core)return;const o=b.core.material,L=b.L;b.core.material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,
-   uniforms:{t:U.t,op:{value:o.opacity},sp:{value:.25+.9*Math.min(1,b.share*2)},c:{value:new THREE.Color(0xbff8ff)}},vertexShader:FV,fragmentShader:FF});const nm=b.core.material,dim=Math.min(1,6/Math.max(RT(b.p)[b.p.a]||1,RT(b.p)[b.p.b]||1))**.5;nm.color=nm.uniforms.c.value;Object.defineProperty(nm,'opacity',{get:()=>nm.uniforms.op.value,set:v=>{nm.uniforms.op.value=v*dim}});{const sm=b.solid.material;let so=sm.opacity;Object.defineProperty(sm,'opacity',{get:()=>so,set:v=>{so=v*dim}});sm.opacity=so}o.dispose()});
+   uniforms:{t:U.t,op:{value:o.opacity},sp:{value:.25+.9*Math.min(1,b.share*2)},c:{value:new THREE.Color(0xbff8ff)}},vertexShader:FV,fragmentShader:FF});const nm=b.core.material,dim=Math.min(1,6/Math.max(RT(b.p)[b.p.a]||1,RT(b.p)[b.p.b]||1))**.5;nm.color=nm.uniforms.c.value;Object.defineProperty(nm,'opacity',{get:()=>nm.uniforms.op.value,set:v=>{nm.uniforms.op.value=v*dim}});{const sm=b.solid.material;let so=sm.opacity;Object.defineProperty(sm,'opacity',{get:()=>so,set:v=>{so=v*dim;if(EMBER_RAIL)sm.uniforms.op.value=so}});sm.opacity=so}o.dispose()});
  // Remove the old endpoint torus/seal rings. Text labels remain available
  // for pool details and strict forever certification.
  const lk=bridges.filter(b=>(b.forever||b.L>=.01)&&!b.minor);
@@ -889,7 +956,7 @@ bridges.forEach(b=>{if(!b.curve||!b.core)return;
    // Both glow sheaths and main cores follow the exact activity-colour
    // palette and flow phase of the bridge. Gold is a separate physical bar.
    vertexShader:'attribute vec4 sc;attribute vec4 fl;varying vec4 vF;varying vec4 vC;void main(){vF=fl;vC=sc;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-   fragmentShader:'uniform float t;varying vec4 vF;varying vec4 vC;void main(){float s=fract(vF.x-t*vF.y);float st=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);gl_FragColor=vec4(vC.rgb*(.55+1.1*st),vC.a*(.55+.45*st));}'
+   fragmentShader:'uniform float t;varying vec4 vF;varying vec4 vC;void main(){float s=fract(vF.x-t*vF.y);float st=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);gl_FragColor=vec4(vC.rgb*(.55+1.1*st),vC.a*(.55+.45*st)*'+(EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0')+');}'
    });
   const merged=mergeGeometries(geos),mesh=new THREE.Mesh(merged,m);mesh.frustumCulled=false;mesh.name='AMM swirls';S.add(mesh);let recolor=null;
   // sparks: light, one Points draw on the exact swirl path, moving with the flow; phones ≤150, desktop ≤360 TOTAL (incl. gold dispersal), Low = off
@@ -916,7 +983,7 @@ bridges.forEach(b=>{if(!b.curve||!b.core)return;
      const gradient=towerJunctionGradient(i/R.segments);
      // Preserve each pool's activity hue: the inner core matches the
      // bridge's 55% white mix at the seam, then gently grows warmer/brighter.
-     tc.copy(ac).lerp(WHITE_C,R.core?.55-.10*gradient:.06*gradient);
+     tc.copy(ac).lerp(WHITE_C,R.core?(EMBER_RAIL?EMBER_RAIL_CORE_WHITE-.04*gradient:.55-.10*gradient):.06*gradient);
      for(let j=0;j<R.sides;j++){const v=R.start+i*R.sides+j;sca[v*4]=tc.r;sca[v*4+1]=tc.g;sca[v*4+2]=tc.b;}
     }}
    scA.needsUpdate=true;if(recolor)recolor()};
@@ -1419,7 +1486,7 @@ function descAd(a){const e=t=>String(t||'').replace(/[<&"]/g,'');return `<button
   const pc=100*(+l.balance)/n.circ,b=pc<.5?0:pc<1?1:pc<2?2:pc<5?3:pc<10?4:5;const sb=n.holderB.find(x=>!x.holder.role&&x.holder.b===b);if(!sb||(b===0&&pc<.05))return;
   const m=new THREE.Mesh(new THREE.BoxGeometry(sb.w*1.5,sb.h*1.15,sb.w*1.5),gm);m.position.set(sb.x,sb.h*.55,sb.z);S.add(m);n.myHold=pc;anim.push(t=>m.material.opacity=.3+.2*Math.sin(t*2.5))})})();
 window.__holderNick=null; // hook: opt-in nickname for your own holder building (later)
-const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:[LPD.c],colliders,streetMat:STREETML,STRIP});window.__estate=ESTATE;
+const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:[LPD.c],colliders,streetMat:STREETML,STRIP,cityGround:ground});window.__estate=ESTATE;
 // ---------- ledger veins: faint light trails in the ground under every AMM bridge; a pulse runs along on each live trade ----------
 {const NV=Math.min(TIER==='low'?8:(TIER==='medium'||MOBILE)?14:40,bridges.length),P=[],UV=[],IX=[],BI=[],act=new Float32Array(40),pt=new Float32Array(40).fill(-99);
  bridges.slice(0,NV).forEach((b,i)=>{if(!b.curve)return;const pts=[];for(let k=0;k<=32;k++){const q=b.curve.getPoint(k/32);pts.push(new THREE.Vector3(q.x,.07,q.z))}const n0=P.length/3;STRIP(pts,false,1.3,P,UV,IX);for(let k=n0;k<P.length/3;k++)BI.push(i)});
@@ -1804,7 +1871,7 @@ if(window.__city)window.__city.jumpWalletDistrict=target=>{
     window.__boat?.active||window.__fleetShip?.()||window.__wildsTravelLocked?.())return false;
  const skate=window.__skate;
  const dest=districtArrival(target,{colliders,wet,limit:window.__exploreLim||900,
-   ground:(x,z)=>groundAt(x,z,0),clearance:mode==='fly'?12:skate?.active?1.35:.85,preferRoad:onRoad});
+   ground:(x,z)=>groundAt(x,z,0),clearance:mode==='fly'?12:skate?.active?1.35:.85,preferRoad:onRoad,ceiling:JETPACK.ceiling});
  return moveWithinCity(mode,dest,{camera:C,orbit,player:P,avatar,skate,jet:JET,
    clearTransient:()=>{moonwalk.stop();if(WEB.a)webDrop();WEB.mom.set(0,0,0);}});
 };
@@ -1960,9 +2027,9 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
   const VS=`attribute float bi;varying float vB;varying vec2 vU;\n#include <fog_pars_vertex>\nvoid main(){vB=bi;vU=uv;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`;
   const at=row=>`texture2D(tex,vec2((floor(vB+.5)+.5)/${W}.,${(row+.5)/3}))`;
   const solidM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:true,uniforms:{...fogU(),tex:{value:tex}},vertexShader:VS,
-   fragmentShader:`uniform sampler2D tex;varying float vB;varying vec2 vU;\n#include <fog_pars_fragment>\nvoid main(){vec4 s=${at(0)};if(s.a<.004)discard;gl_FragColor=vec4(s.rgb,s.a);\n${TAIL}\n}`});
+   fragmentShader:`uniform sampler2D tex;varying float vB;varying vec2 vU;\n#include <fog_pars_fragment>\nvoid main(){vec4 s=${at(0)};if(s.a<.004)discard;gl_FragColor=vec4(s.rgb,s.a*${EMBER_RAIL?'.42':'1.0'});\n${TAIL}\n}`});
   const coreM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,uniforms:{t:U.t,tex:{value:tex}},vertexShader:VS.replace(/\n#include <fog_pars_vertex>\n/,'\n').replace(/\n#include <fog_vertex>\n/,'\n'),
-   fragmentShader:`uniform sampler2D tex;uniform float t;varying float vB;varying vec2 vU;void main(){vec4 c=${at(1)};if(c.a<.004)discard;float sp=${at(2)}.r*2.;float s=fract(vU.x*9.-t*sp);float streak=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);gl_FragColor=vec4(c.rgb*(.55+1.1*streak),c.a*(.55+.45*streak));}`});
+   fragmentShader:`uniform sampler2D tex;uniform float t;varying float vB;varying vec2 vU;void main(){vec4 c=${at(1)};if(c.a<.004)discard;float sp=${at(2)}.r*2.;float s=fract(vU.x*9.-t*sp);float streak=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);gl_FragColor=vec4(c.rgb*(.55+1.1*streak),c.a*(.55+.45*streak)*${EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0'});}`});
   const mS=new THREE.Mesh(merged('solid'),solidM),mC=new THREE.Mesh(merged('core'),coreM);mS.userData.noBatch=mC.userData.noBatch=1;mS.name='promoted-rails';mC.name='promoted-rail-cores';S.add(mS,mC);ST.draws+=2;
   PB.forEach(b=>{b.solid.visible=false;b.core.visible=false});   // still picked (raycasts ignore .visible), still animated, just not drawn one by one
   const B=v=>Math.max(0,Math.min(255,Math.round(v*255)));
@@ -1982,7 +2049,7 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
 
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }
 try { if(!Q.has('nobirds')) window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim}); } catch(e) {console.warn('city birds optional pass',e)}
-{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,.55);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
+{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
 
 function updFX(t,dt){
  FXP.balls.forEach(b=>{if(b.t<0)return;b.t+=dt;const k=b.t/1.5;
@@ -2082,7 +2149,7 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
- if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
+ if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
  const s=u.toString();const ok=()=>toast(`🔗 Link copied<br><span class="dim">${s.length>70?s.slice(0,70)+'…':s}</span>`,'#9ffcff');
  (navigator.clipboard?navigator.clipboard.writeText(s).then(ok,()=>prompt('Copy this link',s)):prompt('Copy this link',s))};
 {const renderSrc=()=>{if(planet){$('src').textContent='CoinGecko / GeckoTerminal · Observed pools and global market caps · '+(E.partial?'Partial coverage · ':'')+new Date(E.ts).toLocaleString();return}const d=new Date(E.ts.replace(' ','T')+(E.ts.endsWith('Z')?'':'Z'));const ds=isNaN(d)?E.ts:d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
@@ -2123,8 +2190,16 @@ function frame(){requestAnimationFrame(frame);
  if($('todCycle').checked)$('tod').value=(.5-.5*Math.cos(t*.02)).toFixed(3);const day=+$('tod').value;U.day.value=day;
  if(wMode==='cycle'){const seq=['clear','fog','rain','storm'];wTarget=W[seq[Math.floor(t/30)%4]]}
  for(const k in wCur)wCur[k]+=(wTarget[k]-wCur[k])*Math.min(1,dt*wRate);SKY(dt,t,wCur,+$('tod').value);
- S.fog.density=wCur.fog*.8*(1-day*.6)*Math.min(1,480/Math.max(1,C.position.length()));{const dk=1-.6*wCur.storm;S.fog.color.setRGB((.032+day*.33)*dk,(.034+day*.40)*dk,(.075+day*.52)*dk)}U.wet.value=wCur.wet;U.storm.value=wCur.storm;rain.uniforms.amt.value=Math.min(1,wCur.rain);rain.uniforms.cam.value.copy(C.position);banks(wCur.banks,t);
- hemi.intensity=(.55+day*1.4)*(1-.45*wCur.storm);amb.intensity=.35+day*.6;R.toneMappingExposure=1.05+day*.05;stars.material.__op.value=Math.pow(Math.max(0,1-day/.45),1.5)*(1-wCur.storm*.9)*(1-wCur.fog*.5);placeSky(day,wCur.storm);bloom.strength=(.7-day*.35+wCur.wet*.08)*bloomStrengthScale;
+ S.fog.density=wCur.fog*.8*(1-day*.6)*Math.min(1,480/Math.max(1,C.position.length()));{const dk=1-.6*wCur.storm;S.fog.color.setRGB((.032+day*.33)*dk,(.034+day*.40)*dk,(.075+day*.52)*dk)}U.wet.value=wCur.wet;U.storm.value=wCur.storm;U.emberVista.value=EMBER_VISTA?emberVistaStrength(day,wCur.storm):0;rain.uniforms.amt.value=Math.min(1,wCur.rain);rain.uniforms.cam.value.copy(C.position);banks(wCur.banks,t);
+ hemi.intensity=(.55+day*1.4)*(1-.45*wCur.storm);amb.intensity=.35+day*.6;R.toneMappingExposure=1.05+day*.05;stars.material.__op.value=Math.pow(Math.max(0,1-day/.45),1.5)*(1-wCur.storm*.9)*(1-wCur.fog*.5);placeSky(day,wCur.storm);
+ if(vistaColors){const k=U.emberVista.value;const pal=vistaColors;
+  // Warm distant haze and a low warm key over cool blue shadows. Existing fog density stays authoritative.
+  const dk=1-.6*wCur.storm;S.fog.color.setRGB((.032+day*.33+.055*k)*dk,(.034+day*.40-.02*k)*dk,(.075+day*.52-.075*k)*dk);
+  hemi.color.copy(pal.sky0).lerp(pal.sky,k*.72);hemi.groundColor.copy(pal.ground0).lerp(pal.ground,k*.72);
+  amb.color.copy(pal.ambient0).lerp(pal.ambient,k*.7);
+  moonL.color.copy(pal.moon0).lerp(pal.sun,k);moonL.intensity=.35+.7*k;
+  moonL.position.multiplyScalar(1-k).addScaledVector(U.sunD.value,500*k);
+ }bloom.strength=(.7-day*.35+wCur.wet*.08)*bloomStrengthScale;
  if(wCur.storm>.5){nextBolt-=dt;if(nextBolt<0){lightning();nextBolt=3+Math.random()*7}}
  if(boltT>0){boltT-=dt;U.flash.value=Math.max(0,boltT*3.3)*(Math.random()<.7?1:.3);flashL.intensity=U.flash.value*3;bolt.material.opacity=Math.min(1,boltT*5)}else{bolt.visible=false;U.flash.value=0;flashL.intensity=0}
  if(aud.rg)aud.rg.gain.value=Math.min(1,wCur.rain)*.35;

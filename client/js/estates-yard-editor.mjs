@@ -57,6 +57,12 @@ export function createEstateYardEditor({yard,level,defaults=[],moves=[],placed=[
       ghost={...p,editing:true};
       return true;
     },
+    duplicate(){
+      const p=state.placed.find(p=>p.id===selected);
+      if(!p||ghost)return false;
+      ghost={id:allocate(),kind:p.kind,x:null,z:null,rotation:p.rotation,editing:false};
+      return true;
+    },
     rotate(){if(ghost)ghost={...ghost,rotation:(ghost.rotation+90)%360};},
     confirm(){
       const next=proposed();
@@ -94,6 +100,7 @@ export function createEstateYardEditor({yard,level,defaults=[],moves=[],placed=[
       const next=proposed();
       return {draft:clone(state),props:compose(state),selection:lookup(selected)??null,
         ghost:ghost?{...ghost,valid:!!next&&!!compose(next)}:null,
+        canDuplicate:!ghost&&state.placed.some(p=>p.id===selected),
         canRemove:!ghost&&state.placed.some(p=>p.id===selected),
         canUndo:!ghost&&past.length>0,canRedo:!ghost&&future.length>0};
     }

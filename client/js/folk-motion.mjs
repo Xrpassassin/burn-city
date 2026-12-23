@@ -1,13 +1,7 @@
 import { moonwalkPose } from './emote-core.mjs';
 import { Quaternion, Vector3 } from 'three';
 
-export function folkClip(state, speed, seated) {
-  if (seated || state === 'Sit') return ['2H_Melee_Idle', 0];
-  if (state === 'Climb') return ['Walking_A', 3];
-  if (!['Walk', 'Run', 'Sprint'].includes(state) || (Number.isFinite(speed) && speed < .18)) return ['Idle', 0];
-  if (state === 'Walk' || (Number.isFinite(speed) && speed < 2.5)) return ['Walking_A', 2.6];
-  return state === 'Sprint' || speed >= 7 ? ['Sprint_Loop', 7] : ['Running_A', 4.4];
-}
+export { folkClip } from './folk-gait.mjs';
 
 // The RPG library has no jump or swinging clip. Layer a braced pose over its idle
 // animation and steer the actual skinned arm with the same IK used by the RPG.

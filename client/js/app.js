@@ -1607,8 +1607,9 @@ const orbit=new OrbitControls(C,R.domElement);orbit.enableDamping=true;orbit.max
 let mode='orbit',tour=null;const keys={},yp={yaw:0,pitch:0};let exploreCamDistance=6.5;const EXPLORE_CAM_MIN=2.5,EXPLORE_CAM_MAX=14;
 const P={pos:new THREE.Vector3(0,0,55),vel:new THREE.Vector3(),onGround:true,fp:false,spawned:0,district:'',walk:0,near:null};
 const me=new PlayerState();
-const avatar=(()=>{const g=buildPlayerWalker({suit:0x2c4468,accent:0x7ee0ff,skin:1,model:getPlayerModel()});const suit=new THREE.MeshStandardMaterial({color:0x1b2338,metalness:.6,roughness:.35,emissive:0x050a18}),glow=new THREE.MeshBasicMaterial({color:0x7ee0ff});
- const bp=new THREE.Mesh(new THREE.BoxGeometry(.32,.46,.16),suit);bp.position.set(0,1.3,.22);g.add(bp);const thr=new THREE.Mesh(new THREE.BoxGeometry(.24,.05,.04),glow);thr.position.set(0,1.1,.31);g.add(thr);g.userData.pack=[bp,thr];bp.userData.hideFor=thr.userData.hideFor='hover-mage';
+// The city avatar keeps the selected model's own clothing. No permanent fake backpack;
+// the actual equipped jetpack is its own group created below, gated by jetStep.
+const avatar=(()=>{const g=buildPlayerWalker({suit:0x2c4468,accent:0x7ee0ff,skin:1,model:getPlayerModel()});
  const ring=new THREE.Mesh(new THREE.RingGeometry(.45,.55,32),new THREE.MeshBasicMaterial({color:0x7ee0ff,transparent:true,opacity:.3,side:2}));ring.rotation.x=-Math.PI/2;ring.position.y=.035;g.add(ring);
  const pl=new THREE.PointLight(0x7ee0ff,0,6,2);S.add(pl);g.userData.pl=pl;g.visible=false;S.add(g);return g})();
 // avatar glow stays in the scene at 0 intensity while hidden: toggling a light's visibility changes the light count and recompiles every lit shader (hitch on entering Explore)
@@ -1636,7 +1637,7 @@ function setMode(m){if(m!=='explore'&&window.__cityWanted?.active&&!(m==='orbit'
  if((m==='explore'||m==='fly')&&document.pointerLockElement){window.__lockSwap=1;document.exitPointerLock()}
  if(m==='orbit'){if(document.pointerLockElement)document.exitPointerLock();orbit.target.copy(C.position).add(C.getWorldDirection(new THREE.Vector3()).multiplyScalar(80));orbit.target.y=Math.max(5,orbit.target.y)}
  $('prompt').style.display='none';
- $('help').textContent=m==='orbit'?'Drag orbit · scroll/pinch zoom · click a tower, road, billboard or terminal for live stats':m==='fly'?(MOBILE?'Left stick fly · drag to look · ▲ up · ▼ down · tap things to inspect':'WASD move · right-click drag to look · left-click objects to inspect · Space up · C down · Shift fast'):MOBILE?'Left stick walk · drag to look · tap things to inspect · USE talks to what\'s next to you':'WASD walk · Shift run · Space jump · hold right-click to look · left-click to select · E interact · V 1st/3rd person'+(NET?' · Enter chat':'')}
+ $('help').textContent=m==='orbit'?'Drag orbit · scroll/pinch zoom · click a tower, road, billboard or terminal for live stats':m==='fly'?(MOBILE?'Left stick fly · drag to look · ▲ up · ▼ down · tap things to inspect':'WASD move · right-click drag to look · left-click objects to inspect · Space up · C down · Shift fast'):MOBILE?'Left stick walk · drag to look · pinch camera zoom · tap to inspect · USE to interact':'WASD walk · Shift run · Space jump · right-drag look · scroll zoom · click select · E interact · V 1st/3rd person'+(NET?' · Enter chat':'')}
 window.__setBurnMode=setMode;window.__burnMode=()=>mode;
 window.__estateCan=(action)=>{const a=window.__estateAccess;return !!(a&&a.propertyId===window.__estateInteriorId&&a.permissions.includes(action))};   // gate any interior ownership action (furniture edits, invites, rights); the server re-checks
 window.__estateManageAccess=async(propertyId)=>{
@@ -1709,8 +1710,9 @@ addEventListener('pointerup',e=>{if(e.button===2&&RLOOK){RLOOK=false;R.domElemen
 const joy={x:0,y:0,id:null},look={id:null,x:0,y:0},tb={jump:0,run:0,up:0,down:0};let pinchDist=0;const jEl=$('joy'),kEl=$('knob');
 jEl.addEventListener('touchstart',e=>{joy.id=e.changedTouches[0].identifier;e.preventDefault()},{passive:false});
 const camTouches=e=>[...e.touches].filter(t=>t.identifier!==joy.id&&t.target===R.domElement);
-addEventListener('touchmove',e=>{const ct=mode==='explore'&&!P.fp&&pinchDist?camTouches(e):null;if(ct&&ct.length>=2){const a=ct[0],b=ct[1],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinchDist)exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+(pinchDist-d)*.025,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX);pinchDist=d;return}for(const t of e.changedTouches){if(t.identifier===joy.id){const r=jEl.getBoundingClientRect(),j=cityStick(t.clientX-r.left-CITY_WALK.stickSize/2,t.clientY-r.top-CITY_WALK.stickSize/2);joy.x=j.x;joy.y=j.y;kEl.style.left=35+j.x*CITY_WALK.knobTravel+'px';kEl.style.top=35+j.y*CITY_WALK.knobTravel+'px'}
- else if(t.identifier===look.id&&mode!=='orbit'){const d=cityLook(t.clientX-look.x,t.clientY-look.y,'touch');yp.yaw+=d.yaw;yp.pitch=clampPitch(yp.pitch+d.pitch);look.x=t.clientX;look.y=t.clientY}}},{passive:true});
+// A pinch only takes ownership of the canvas contacts, never the thumb on the movement stick.
+addEventListener('touchmove',e=>{const ct=mode==='explore'&&!P.fp&&pinchDist?camTouches(e):null;const pinching=ct&&ct.length>=2;if(pinching){const a=ct[0],b=ct[1],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+(pinchDist-d)*.025,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX);pinchDist=d}for(const t of e.changedTouches){if(t.identifier===joy.id){const r=jEl.getBoundingClientRect(),j=cityStick(t.clientX-r.left-CITY_WALK.stickSize/2,t.clientY-r.top-CITY_WALK.stickSize/2);joy.x=j.x;joy.y=j.y;kEl.style.left=35+j.x*CITY_WALK.knobTravel+'px';kEl.style.top=35+j.y*CITY_WALK.knobTravel+'px'}
+ else if(!pinching&&t.identifier===look.id&&mode!=='orbit'){const d=cityLook(t.clientX-look.x,t.clientY-look.y,'touch');yp.yaw+=d.yaw;yp.pitch=clampPitch(yp.pitch+d.pitch);look.x=t.clientX;look.y=t.clientY}}},{passive:true});
 R.domElement.addEventListener('touchstart',e=>{const ct=mode==='explore'&&!P.fp?camTouches(e):[];if(ct.length>=2){const a=ct[0],b=ct[1];pinchDist=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);look.id=null;return}const t=e.changedTouches[0];if(mode!=='orbit'){look.id=t.identifier;look.x=t.clientX;look.y=t.clientY}},{passive:true});
 // Native interruptions must release the same tracked fingers as a normal lift.
 const endCityTouch=e=>{for(const t of e.changedTouches){if(t.identifier===joy.id){joy.id=null;joy.x=joy.y=0;kEl.style.left=kEl.style.top='35px'}if(t.identifier===look.id)look.id=null}if(camTouches(e).length<2)pinchDist=0};
@@ -1754,9 +1756,9 @@ if(MOBILE){const st=document.createElement('style');st.textContent=`#gearBar{pos
  const webOn=()=>webBtn.classList.toggle('on',WEB.on);webBtn.addEventListener('click',webOn);webOn();
  setInterval(()=>{const on=mode==='explore'&&!(window.__boat&&window.__boat.active)&&!window.__burnTowerOpen;gb.classList.toggle('on',on);sk.classList.toggle('on',!!(window.__skate&&window.__skate.active));webOn()},250)}
 jetBtn.onclick=e=>{if(e)e.stopPropagation();JET.on=!JET.on;if(JET.on&&WEB.on)webSet(false);if(JET.on&&window.__skate&&window.__skate.active)window.__skate.toggle(false);jetBtn.style.background=JET.on?'#7a2a08e0':'#0b1220e0';jetBtn.setAttribute('aria-pressed',JET.on);jetBtn.classList.toggle('on',JET.on)};jetBtn.title='Jetpack: Space up · C/Ctrl down · WASD steer';
-const pack=new THREE.Group();{const m=new THREE.MeshStandardMaterial({color:0x8a93a6,metalness:.8,roughness:.35});for(const s of[-1,1]){const t=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.42,8),m);t.position.set(s*.11,1.25,.24);pack.add(t)}
+const pack=new THREE.Group(),jetFlames=[];pack.name='city-jetpack';{const m=new THREE.MeshStandardMaterial({color:0x8a93a6,metalness:.8,roughness:.35});for(const s of[-1,1]){const t=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.42,8),m);t.position.set(s*.11,1.25,.24);pack.add(t)}
  const fl=new THREE.Mesh(new THREE.ConeGeometry(.09,.55,8).translate(0,-.27,0).rotateX(Math.PI),new THREE.MeshBasicMaterial({color:0xff8a2a,transparent:true,opacity:.9,blending:THREE.AdditiveBlending,depthWrite:false}));fl.rotation.x=Math.PI;
- for(const s of[-1,1]){const f=fl.clone();f.position.set(s*.11,1.02,.24);f.visible=false;pack.add(f)}}pack.visible=false;avatar.add(pack);
+ for(const s of[-1,1]){const f=fl.clone();f.position.set(s*.11,1.02,.24);f.visible=false;pack.add(f);jetFlames.push(f)}}pack.visible=false;avatar.add(pack);
 const SMN=40,smG=new THREE.BufferGeometry(),smP=new Float32Array(SMN*3),smV=new Float32Array(SMN*4);smG.setAttribute('position',new THREE.BufferAttribute(smP,3));const smoke=new THREE.Points(smG,new THREE.PointsMaterial({color:0xb0a8a0,size:.45,transparent:true,opacity:.55,depthWrite:false}));smoke.frustumCulled=false;smoke.userData.estatesKeep=true;S.add(smoke);let smI=0;
 function jetStep(dt,mv){const ok=!!window.__jetOK&&mode==='explore'&&!(window.__boat&&window.__boat.active);jetBtn.style.display=ok?'':'none';jetBar.style.display='none';pack.visible=ok&&JET.on;
   if(!ok)JET.on=false;JET.f=1;   // infinite fuel: no drain, no fuel bar
@@ -1770,7 +1772,9 @@ function jetStep(dt,mv){const ok=!!window.__jetOK&&mode==='explore'&&!(window.__
    // vertical: hover by default, ascend / descend while held (gravity is cancelled here, it is applied after this call)
    P.vel.y=jetVertical(P.vel.y,dt,up,dn)+MOTION.gravity*dt;if(P.pos.y>JETPACK.ceiling&&P.vel.y>0)P.vel.y=Math.min(P.vel.y,MOTION.gravity*dt);P.onGround=false;
   }else JET.v.multiplyScalar(Math.pow(.02,dt));
-  pack.children.forEach((c,i)=>{if(i>1){c.visible=JET.thr;c.scale.y=(up?.9:.55)+Math.random()*.5}});
+  // Static batching may merge the two nozzle cylinders and move their child
+  // index. Animate only actual flame meshes, never a reordered nozzle.
+  jetFlames.forEach(f=>{f.visible=JET.thr;f.scale.y=(up?.9:.55)+Math.random()*.5});
   if(JET.thr){
    for(let k=0;k<2;k++){const i=smI++%SMN;smP[i*3]=P.pos.x+(Math.random()-.5)*.3;smP[i*3+1]=P.pos.y+.9;smP[i*3+2]=P.pos.z+(Math.random()-.5)*.3;smV[i*4]=(Math.random()-.5);smV[i*4+1]=-2-Math.random()*2;smV[i*4+2]=(Math.random()-.5);smV[i*4+3]=1}}
   for(let i=0;i<SMN;i++){if(smV[i*4+3]<=0)continue;smV[i*4+3]-=dt;smP[i*3]+=smV[i*4]*dt;smP[i*3+1]+=smV[i*4+1]*dt;smP[i*3+2]+=smV[i*4+2]*dt;smV[i*4+1]*=.94;if(smV[i*4+3]<=0)smP[i*3+1]=-999}smG.attributes.position.needsUpdate=true;
@@ -1945,9 +1949,18 @@ const ray=new THREE.Raycaster(),mv2=new THREE.Vector2();
 const hit=e=>{if(window.__estatesIslandLive?.active)return null;mv2.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv2,C);return ray.intersectObjects(pick.filter(o=>o.parent.visible!==false),false)[0]};
 R.domElement.addEventListener('pointermove',e=>{if((mode!=='orbit'&&mode!=='explore'&&mode!=='fly')||e.pointerType==='touch'||RLOOK||document.pointerLockElement)return;const h=hit(e),tip=$('tip');if(h){const u=h.object.userData;tip.style.display='block';tip.style.left=e.clientX+14+'px';tip.style.top=e.clientY+14+'px';
  tip.textContent=u.kind==='ammlock'?(window.__ammLock?window.__ammLock.tip(u):'Black hole'):u.kind==='aegis'?(u.cam?`AEGIS City Watch · ${u.cam.name} · tap for the live feed`:u.label||'AEGIS City Watch'):u.kind==='tackle'?'Tackle & Bait · tap to open':u.kind==='estate'?'Burn City Estates · Coming soon':u.kind==='arena'?`Arena gate · ${u.label} · tap to play (free)`:u.kind==='experience'?`${u.label} · tap to travel`:(u.kind==='ad'||u.ad)?`Sponsored · $${u.ad.ticker}`:u.lot?`Launchpad · ${u.lot.ticker} · ${u.lot.bond_pct!=null?u.lot.bond_pct.toFixed(0)+'% bonded':'bonding'}`:u.node?`${u.kind==='billboard'?'Billboard · ':''}${u.node.name} · ${fmt(u.node.tvl)} XRP TVL`:`${u.kind==='terminal'?'Terminal · ':''}${u.pool.a}⇄${u.pool.b} · ${fmt(u.pool.tvl_xrp)} XRP · ${window.__ammLock?window.__ammLock.lpText(u.pool):u.pool.locked_pct+'% locked'}${u.pool.insider_pct>=50?' ⚑':''}`}else tip.style.display='none'});
-let downXY=null;R.domElement.addEventListener('pointerdown',e=>downXY=[e.clientX,e.clientY]);
-R.domElement.addEventListener('pointerup',e=>{if(e.button===2||window.__burnTowerOpen)return;if((mode!=='orbit'&&!(e.pointerType==='touch'&&(mode==='explore'||mode==='fly'))&&!((mode==='explore'||mode==='fly')&&e.pointerType==='mouse'&&!MOBILE))||!downXY||Math.hypot(e.clientX-downXY[0],e.clientY-downXY[1])>6)return;for(const f of window.__tapHooks||[])if(f(e))return;   // optional modules claim a tap first (Wallet City wallets/routes)
- if(window.__npcChatPick&&window.__npcChatPick(e))return;{const si=pickShip(e.clientX,e.clientY,e.pointerType==='touch');if(si>=0){showTrade(si);return}}const h=hit(e);tapRing(e,!!h);if(h&&h.object.userData.kind==='arena'){try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='arena/?mode='+h.object.userData.arena;return}if(h)showInfo(h.object.userData);else{$('info').style.display='none';if(e.pointerType==='touch'&&mode==='explore'&&(window.__missT=(window.__missT||0)+1)<=3)tipToast('Tap a tower, ship, sign or shop to inspect it')}});
+// Mark both world contacts of an exploration pinch until each lifts/cancels.
+// The last finger may not have moved at all; it still belongs to the pinch,
+// not the tap-to-inspect picker.
+let downXY=null;const exploreTouchPointers=new Set(),pinchPickPointers=new Set();
+R.domElement.addEventListener('pointerdown',e=>{
+ downXY=[e.clientX,e.clientY];
+ if(e.pointerType==='touch'&&mode==='explore'&&!P.fp){exploreTouchPointers.add(e.pointerId);if(exploreTouchPointers.size>1)for(const id of exploreTouchPointers)pinchPickPointers.add(id)}
+});
+function releaseExplorePick(e){exploreTouchPointers.delete(e.pointerId);return pinchPickPointers.delete(e.pointerId)}
+R.domElement.addEventListener('pointercancel',releaseExplorePick);
+R.domElement.addEventListener('pointerup',e=>{if(releaseExplorePick(e)||e.button===2||window.__burnTowerOpen)return;if((mode!=='orbit'&&!(e.pointerType==='touch'&&(mode==='explore'||mode==='fly'))&&!((mode==='explore'||mode==='fly')&&e.pointerType==='mouse'&&!MOBILE))||!downXY||Math.hypot(e.clientX-downXY[0],e.clientY-downXY[1])>6)return;for(const f of window.__tapHooks||[])if(f(e))return;   // optional modules claim a tap first (Wallet City wallets/routes)
+ if(window.__npcChatPick&&window.__npcChatPick(e))return;{const si=pickShip(e.clientX,e.clientY,e.pointerType==='touch');if(si>=0){showTrade(si);return}}const h=hit(e);tapRing(e,!!h);if(h&&h.object.userData.kind==='arena'){try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='arena/?mode='+h.object.userData.arena;return}if(h)showInfo(h.object.userData);else{$('info').style.display='none';if(e.pointerType==='touch'&&mode==='explore'&&(window.__missT=(window.__missT||0)+1)<=3)tipToast('Tap a tower, ship, sign or shop to inspect it · pinch to zoom')}});
 const _p=new THREE.Vector3();
 const cityLabelLayer=$('labels');
 function updLabels(){
@@ -2165,12 +2178,10 @@ if(Q.get('replay')==='1')setTimeout(()=>$('tlOpen').click(),1500);
 function updTL(dt){if(RP)RP.update(dt)}
 
 // ---------- graphics setting + shareable links + data-source labels ----------
-// the Hover Mage has no jetpack pack on its back (the pack box would float behind the robe)
-function packFor(){const m=avatar.userData.avatarSkin?.model;for(const o of avatar.userData.pack||[])o.visible=o.userData.hideFor!==m&&!avatar.userData.nftCharacter}   // an NFT look hides the avatar's own attachments
 // A new wallet or equipment selection is reflected in the live avatar and its presence.
 $('playerModel').onclick=()=>void import('./wardrobe-dialog.mjs').then(({openWardrobe})=>openWardrobe()).catch(()=>window.__bcToast?.('Wardrobe unavailable'));
-addEventListener('bc-player-model',()=>{setWalkerModel(avatar,getPlayerModel());packFor()});
-const syncWardrobe=()=>{setWalkerModel(avatar,getPlayerModel());packFor();if(login().token)void refreshWardrobe().catch(()=>{})};
+addEventListener('bc-player-model',()=>{setWalkerModel(avatar,getPlayerModel())});
+const syncWardrobe=()=>{setWalkerModel(avatar,getPlayerModel());if(login().token)void refreshWardrobe().catch(()=>{})};
 addEventListener('bc:wallet-changed',syncWardrobe);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&login().token)void refreshWardrobe().catch(()=>{})});
 addEventListener('storage',e=>{if(['bcAcct','bcToken','bc-equipped-character'].includes(e.key))syncWardrobe()});
@@ -2474,4 +2485,4 @@ function tipToast(t){notifyLane({text:t,color:'#7ee0ff',key:'taptip',kind:'hint'
 {const pr=$('prompt');if(pr){pr.style.pointerEvents='auto';pr.style.cursor='pointer';pr.addEventListener('click',e=>{e.stopPropagation();if(mode==='explore')interact()});pr.addEventListener('touchstart',e=>{e.stopPropagation();e.preventDefault();if(mode==='explore')interact()},{passive:false})}
  const st=document.createElement('style');st.textContent='#tUse{font-size:13px!important;font-weight:800}#tUse.hot{background:#7ee0ff!important;color:#0b1220!important;box-shadow:0 0 0 0 #7ee0ffaa;animation:usePulse 1.2s infinite}@keyframes usePulse{0%{box-shadow:0 0 0 0 #7ee0ffaa}70%{box-shadow:0 0 0 14px #7ee0ff00}100%{box-shadow:0 0 0 0 #7ee0ff00}}';document.head.appendChild(st);
  const tu=$('tUse');if(tu){tu.textContent='USE';tu.setAttribute('aria-label','Use / inspect')}
- if(MOBILE){let shown=localStorage.bcTapHint==='1';setInterval(()=>{if(!shown&&mode==='explore'){shown=true;localStorage.bcTapHint='1';tipToast('Tap towers, ships, signs and shops to inspect them · USE talks to what\'s next to you')}},1000)}}
+ if(MOBILE){let shown=localStorage.bcTapHint==='1';setInterval(()=>{if(!shown&&mode==='explore'){shown=true;localStorage.bcTapHint='1';tipToast('Pinch to zoom · drag to look · tap to inspect · USE to interact')}},1000)}}

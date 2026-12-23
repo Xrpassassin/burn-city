@@ -7,6 +7,8 @@ on:
       - 'client/js/folk-motion.mjs'
       - 'client/js/folk-gait*.mjs'
       - 'scripts/city-folk-gait-browser.mjs'
+      - 'scripts/city-wardrobe-preview-browser.mjs'
+      - 'scripts/city-avatar-backpack-browser.mjs'
       - 'client/js/player-look*'
       - 'client/wardrobe.css'
       - 'server/avatar-wardrobe.js'
@@ -20,7 +22,7 @@ permissions:
 jobs:
   wardrobe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,3 +42,5 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-folk-gait-browser.mjs http://127.0.0.1:8382
+          node scripts/city-wardrobe-preview-browser.mjs http://127.0.0.1:8382
+          node scripts/city-avatar-backpack-browser.mjs http://127.0.0.1:8382

@@ -7,6 +7,7 @@ import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearConte
 import { shopsOcclude } from './city-fight-block.mjs';
 import { isMapped, indexBoxes, segmentBlocked } from './city-layout-core.mjs';
 
+const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
 const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE]);
 
@@ -15,7 +16,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const pulseVisual=cityPulseVisual();
-  let kit=null;
+  let kit=null, leaveUntil=0;
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
     const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e;
@@ -111,6 +112,20 @@ export function makeCityWanted({ world, peers, send, self }) {
     tell(op,{...data,origin:{x,y,z}});
   }
   function leave(){tell('leave');}
+  function paintLeaveButton(button,pending){
+    if(button.disabled!==pending)button.disabled=pending;
+    const text=pending?'Waiting…':'Stand down';
+    if(button.textContent!==text)button.textContent=text;
+    if(pending){if(!button.hasAttribute('aria-busy'))button.setAttribute('aria-busy','true');}
+    else if(button.hasAttribute('aria-busy'))button.removeAttribute('aria-busy');
+  }
+  function requestLeave(){
+    const now=performance.now();
+    if(!own||now<leaveUntil)return;
+    leaveUntil=now+LEAVE_CONFIRM_MS;
+    paintLeaveButton(panel.parts.drop,true);
+    leave();
+  }
   function applyPose(pos){
     const w=world();if(!w?.P?.pos||!pos)return;
     w.P.pos.set(pos.x,pos.y,pos.z);w.P.vel?.set(0,0,0);w.P.onGround=true;
@@ -156,7 +171,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const reload=make('button','Reload','bc-wanted-action');reload.type='button';reload.hidden=true;
     reload.onclick=()=>{if(own&&safe()&&equipped===PULSE.id&&kit&&!kit.reloading)tell('pulse-reload');};
     const gear=make('button','Gear','bc-wanted-action'); gear.title='Open gear wheel (hold G)';
-    const drop=make('button','Stand down','bc-wanted-action');
+    const drop=make('button','Stand down','bc-wanted-action');drop.setAttribute('aria-label','Stand down');
     for(const b of [start,strike,drop,gear])b.type='button';
     start.onclick=()=>{
       const p=world()?.P?.pos;
@@ -172,7 +187,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(equipped===PULSE.id&&kit?.rounds>0&&!kit.reloading)tell('pulse-fire',{target});
       else if(equipped===LOANER)tell('strike',{target});
     };
-    drop.onclick=leave;
+    drop.onclick=requestLeave;
     panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,ammo,reload,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
       equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear});
@@ -240,10 +255,15 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
+    const standDownPending=!!local&&leaveUntil>now;
+    if(local&&leaveUntil&&!standDownPending){
+      leaveUntil=0; feedback('Still Wanted · tap Stand down to retry.');
+    }
+    paintLeaveButton(drop,standDownPending);
     const showFeedback=now<eventUntil&&!!eventText;
-    status.classList.toggle('bc-wanted-feedback',showFeedback);
+    status.classList.toggle('bc-wanted-feedback',standDownPending||showFeedback);
     const driving=!!window.__traffic?.loaners?.active;
-    const text=showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const text=standDownPending?'Standing down… awaiting patrol':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -286,7 +306,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;leaveUntil=0;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -298,6 +318,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
+      leaveUntil=0;
       if (own&&!citywide)applyPose(pos||predicted);
       equipped=null;kit=null; predicted=null;
     }else{

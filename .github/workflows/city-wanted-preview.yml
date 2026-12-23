@@ -49,7 +49,9 @@ permissions:
 jobs:
   wanted-preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    # Native desktop/phone citywide gates have grown beyond the old 18-minute
+    # whole-job budget. Keep all cases and per-action timeouts intact.
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -236,6 +236,34 @@ async function init() {
     }
     for (const a of agents) {
       let tx, tz, tyaw;
+      // Server-shared preview replaces the existing actor's route, not their identity/model.
+      const shared = a.named?.id==='calloway' && Array.isArray(window.__citySharedResidents);
+      if (shared) {
+        const row=window.__citySharedResidents.find(r=>r[0]===a.named.id);
+        if(!row){a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';a.sharedResidentMissing=true;continue;}
+        delete a.sharedResidentMissing;
+        a.hidden=false;a.scuffling=false;
+        const [,x,y,z,yaw,moving,revision]=row;
+        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
+        const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
+        const ease=1-Math.exp(-12*dt);
+        a.x+=(x-a.x)*ease;a.z+=(z-a.z)*ease;a.yaw=wrap(a.yaw+wrap(yaw-a.yaw)*ease);
+        a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
+        a.sharedResidentRevision=revision;a.sharedLifeActivity=moving?'Walking downtown':'Taking a moment';
+        a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
+        a.yawRate=wrap(a.yaw-prevYaw)/dt;
+        const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
+        const pivot=a.v<.35?Math.abs(wrap(a.yaw-prevYaw))*.22:0;
+        a.ph=(a.ph+(step+pivot)/FAR[a.model].stride)%1;
+        const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
+        a.walkWeight+=(ww*ww*(3-2*ww)-a.walkWeight)*ease;
+        a.still=a.v<.08?(a.still||0)+dt:0;
+        continue;
+      }
+      if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
+        a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
+        delete a.sharedResidentRevision;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+      }
       if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else if (lives && a.mind) { lives.tick(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else {
@@ -307,7 +335,7 @@ async function init() {
     for (const a of agents) if (a.named || a.mind) {
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && d < (a.named ? 28 : 9) && (a.named || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
-      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.entry?.activity || a.lifeState ? ' · ' + (a.entry?.activity || a.lifeState) : '');
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }

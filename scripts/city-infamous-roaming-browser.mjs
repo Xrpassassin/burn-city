@@ -122,15 +122,21 @@ try {
   assert.equal(await page.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})),true);
   phase='intercept';
   await page.waitForFunction(()=>window.__cityWanted.active && document.querySelector('#bcSpStatus')?.textContent.includes('Intercepted'),null,{timeout:18000});
-  phase='return parked';
-  await page.waitForFunction(()=>window.__cityWanted.active && window.__citySpace.state().stage==='parked',null,{timeout:18000});
-  const grounded = await page.evaluate(()=>window.__city.P.pos.toArray());
+  phase='return parked with actionable stand down';
+  // Capture a real, enabled, top-hit control in the same rendered frame as
+  // the parked pose, then use native pointer input without an extra stability
+  // wait. The exact authority leave and position assertions below still apply.
+  const parked=await page.waitForFunction(()=>{
+    const w=window.__city, button=document.querySelector('.bc-wanted-panel button[aria-label="Stand down"]');
+    if(!w||!window.__cityWanted.active||window.__citySpace.state().stage!=='parked'||!button||button.hidden||button.disabled)return false;
+    const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+    if(!r.width||!r.height||!button.contains(document.elementFromPoint(x,y)))return false;
+    return {grounded:w.P.pos.toArray(),x,y};
+  },null,{timeout:18000});
+  const {grounded,x,y}=await parked.jsonValue();
   assert.ok(Math.hypot(last[0]-grounded[0],last[2]-grounded[2])<.5,'remains INFAMOUS back at origin');
-  const stand=page.getByRole('button',{name:'Stand down',exact:true});
-  phase='stand down visible';
-  await stand.waitFor({state:'visible',timeout:20000});
   phase='stand down click';
-  await stand.click();
+  await page.mouse.click(x,y);
   phase='stand down confirmation';
   await page.waitForFunction(()=>!window.__cityWanted.active);
   assert.ok(stoodDown,'server confirmed the player chose Stand down rather than expiring or disconnecting');

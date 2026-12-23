@@ -8,22 +8,23 @@ const shots=process.env.HARBOR_SHOTS||'';if(shots)mkdirSync(shots,{recursive:tru
 const median=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];
 try{
 for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390,844,true]]){
- let prior;
- for(const enabled of [false,true]){
+ let prior, timber;
+ for(const phase of ['base','timber','rails']){
+  const enabled=phase!=='base',rails=phase==='rails';
   const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:1,serviceWorkers:'block'});
   try{
    await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
    await ctx.routeWebSocket('**/*',ws=>ws.close());
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;}});
    const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
-   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&emberfurniture=1&emberharbor='+(enabled?1:0),{waitUntil:'domcontentloaded'});
+   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&emberfurniture=1&emberharbor='+(enabled?1:0)+'&emberpierrails='+(rails?1:0),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__fishWorld&&window.__boatWorld&&window.__cityProps?.ready&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    const state=await page.evaluate(touch=>{
     const c=window.__city,d=window.__fishWorld.dock;
     const point=p=>[p.x,p.y??0,p.z].map(v=>+v.toFixed(6));
     const meshes=['city-fishing-pier','city-motorboat-pier'].map(name=>{
       const mesh=c.S.getObjectByName(name),g=mesh.geometry,attrs=g.attributes;
-      return {name,pos:point(mesh.position),rotation:mesh.rotation.y,position:[...attrs.position.array],normal:[...attrs.normal.array],uv:[...attrs.uv.array],index:[...g.index.array],hasColor:!!attrs.color,material:mesh.material.color.getHex(),colors:attrs.color?[...new Set(attrs.color.array)].length:0,bytes:attrs.color?.array.byteLength||0,vertexColors:mesh.material.vertexColors,triangles:g.index.count/3};
+      return {name,pos:point(mesh.position),rotation:mesh.rotation.y,position:[...attrs.position.array],normal:[...attrs.normal.array],uv:[...attrs.uv.array],index:[...g.index.array],vertexColor:attrs.color?[...attrs.color.array]:null,hasColor:!!attrs.color,material:mesh.material.color.getHex(),colors:attrs.color?[...new Set(attrs.color.array)].length:0,bytes:attrs.color?.array.byteLength||0,vertexColors:mesh.material.vertexColors,triangles:g.index.count/3};
     });
     // The lazy dock/barge builders may register in either order; support is
     // the highest reachable floor, so compare every deck in canonical order.
@@ -35,14 +36,35 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    },touch);
    assert.ok(state.meshes.every(m=>m.hasColor===enabled&&m.vertexColors===enabled));
    if(enabled)assert.ok(state.meshes.every(m=>m.colors>10&&m.material===0xffffff&&m.bytes<20000));
-   const signature={...state,meshes:state.meshes.map(({hasColor,colors,material,vertexColors,bytes,...m})=>m)};
-   if(prior)assert.deepEqual(signature,prior,'identical pier geometry, transforms and deck support');prior=signature;
+   const signature={...state,meshes:state.meshes.map(({vertexColor,hasColor,colors,material,vertexColors,bytes,...m})=>m)};
+   if(phase==='base')prior=signature;
+   if(phase==='timber'){
+    assert.deepEqual(signature,prior,'identical pier geometry, transforms and deck support');timber=state;
+   }
+   if(rails){
+    const {meshes,...world}=state,{meshes:oldMeshes,...oldWorld}=timber;
+    assert.deepEqual(world,oldWorld,'unchanged camera, docks, deck support and reachable area');
+    assert.deepEqual(meshes[1],oldMeshes[1],'motorboat pier including boarding edge is entirely unchanged');
+    const a=meshes[0],b=oldMeshes[0];assert.deepEqual([a.name,a.pos,a.rotation,a.material,a.vertexColors],[b.name,b.pos,b.rotation,b.material,b.vertexColors]);
+    // The exact original planks/supports are a prefix. Only replace the final
+    // two edge boxes with geometry inside their previous occupied envelopes.
+    for(const [attr,tail] of [['position',2*24*3],['normal',2*24*3],['uv',2*24*2],['index',2*36],['vertexColor',2*24*3]]){
+     const count=b[attr].length-tail;assert.deepEqual(a[attr].slice(0,count),b[attr].slice(0,count),'unchanged existing deck structure '+attr);
+    }
+    assert.equal(a.triangles-b.triangles,264,'bounded additional rail geometry in existing mesh');
+    assert.ok(a.bytes-b.bytes<=6400,'bounded rail vertex colors');
+    const tail=a.position.slice(b.position.length-2*24*3);
+    assert.ok(tail.length>0);
+    for(let i=0;i<tail.length;i+=3){const x=tail[i],y=tail[i+1],z=tail[i+2],cx=Math.sign(x)*2.05,eps=1e-5;
+     assert.ok(x>=cx-.075-eps&&x<=cx+.075+eps&&y>=1.15-eps&&y<=2.05+eps&&z>=-1-eps&&z<=21+eps,'no new occupied space outside former rails');
+    }
+   }
    const stats=await page.evaluate(()=>new Promise(resolve=>{const hook=window.__preRender||(window.__preRender=[]),ms=[];let prev=performance.now();
       const sample=()=>{const n=performance.now();ms.push(n-prev);prev=n;if(ms.length===16){hook.splice(hook.indexOf(sample),1);resolve({ms:ms.slice(5),render:{...window.__info},memory:{...window.__city.R.info.memory}})}};
       hook.push(sample);
    }));
-   if(shots)await page.screenshot({path:shots+'/'+label+'-'+(enabled?'after':'before')+'.png'});
-   console.log(JSON.stringify({label,enabled,meshes:state.meshes.map(({name,colors,bytes,triangles})=>({name,colors,bytes,triangles})),deckSamples:state.samples.length,frameMedianMs:median(stats.ms),render:stats.render,memory:stats.memory}));
+   if(shots)await page.screenshot({path:shots+'/'+label+'-'+(rails?'rail-after':enabled?'after':'before')+'.png'});
+   console.log(JSON.stringify({label,phase,enabled,rails,meshes:state.meshes.map(({name,colors,bytes,triangles})=>({name,colors,bytes,triangles})),deckSamples:state.samples.length,frameMedianMs:median(stats.ms),render:stats.render,memory:stats.memory}));
    if(enabled){
     // Native dock walking, Cast interaction and boat boarding/exit. Test-only positioning at the existing access point.
     await page.evaluate(()=>{const {base,dir}=window.__fishWorld.dock;let p=base.clone().addScaledVector(dir,8);if(!window.__walkTo(p.x,p.z,{x:p.x+dir.x*10,z:p.z+dir.z*10}))throw Error('dock start failed')});
@@ -57,14 +79,24 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
     }else{await page.keyboard.down('KeyW');try{await page.waitForFunction(p=>Math.hypot(window.__city.P.pos.x-p[0],window.__city.P.pos.z-p[2])>1.1,start,{timeout:30000});}finally{await page.keyboard.up('KeyW')}}
     await page.waitForFunction(()=>window.__city.P.pos.y>1.05&&window.__city.P.pos.y<1.35);
     await page.evaluate(()=>{const {tip,dir}=window.__fishWorld.dock;if(!window.__walkTo(tip.x,tip.z,{x:tip.x+dir.x*20,z:tip.z+dir.z*20}))throw Error('dock tip spawn failed')});
-    const fish=page.locator('#fCast');await fish.waitFor({timeout:15000});if(touch)await fish.tap();else await fish.click();
-    const aim=page.locator('#fGo');await aim.waitFor({timeout:12000});if(touch)await aim.tap();else await aim.click();
-    const hook=page.getByRole('button',{name:'Hook it!'});await hook.waitFor({timeout:14000});if(touch)await hook.tap();else await hook.click();
+    const fish=page.locator('#fCast');await fish.waitFor({timeout:15000});
+    const aim=page.locator('#fGo');
+    if(touch){await fish.tap();await aim.waitFor({timeout:12000});await aim.tap();}
+    else{await fish.focus();await page.keyboard.press('Enter');await aim.waitFor({timeout:12000});assert.equal(await page.evaluate(()=>document.activeElement.id),'fGo');await page.keyboard.press('Enter');}
+    const hook=page.getByRole('button',{name:'Hook it!'});await hook.waitFor({timeout:14000});
+    // The real bite window is only 2.4 seconds; stable-locator clicks can
+    // consume it waiting on frames in software GL. Use the actual keyboard
+    // focus transition or a hit-tested native touchscreen tap immediately.
+    if(touch){
+     const point=await page.evaluate(()=>{const b=document.getElementById('fHook'),meter=document.getElementById('fBiteMeter');if(b?.textContent!=='Hook it!'||!meter)return null;const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return document.elementFromPoint(x,y)?.closest('#fHook')===b?{x,y}:null;});
+     assert.ok(point,'visible bite button is a real unobstructed touch target');await page.touchscreen.tap(point.x,point.y);
+    }else{assert.equal(await page.evaluate(()=>document.activeElement.id),'fHook');await page.keyboard.press('Enter');}
+    await page.locator('#fReel').waitFor({timeout:8000});
     const cancel=page.getByRole('button',{name:'Stop fishing'});await cancel.waitFor({timeout:12000});if(touch)await cancel.tap();else await cancel.click();await cancel.waitFor({state:'hidden'});
     await page.evaluate(()=>{const {base,dir}=window.__boatWorld.privateDock,p=base.clone().addScaledVector(dir,6.5);if(!window.__walkTo(p.x,p.z,{x:p.x+dir.x*10,z:p.z+dir.z*10}))throw Error('boat access failed')});
     const board=page.getByRole('button',{name:/Board boat/});await board.waitFor({timeout:15000});if(touch)await board.tap();else await board.click();
     await page.waitForFunction(()=>window.__boat.active===true);const exit=page.getByRole('button',{name:/Exit boat/});await exit.waitFor();if(touch)await exit.tap();else await exit.click();
-    await page.waitForFunction(()=>!window.__boat.active);console.log('native deck, Cast, boat board and exit',label);
+    await page.waitForFunction(()=>!window.__boat.active);console.log('native deck, Cast, boat board and exit',label,phase);
    }
    assert.deepEqual(errors,[]);
   }finally{await ctx.close()}

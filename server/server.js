@@ -65,6 +65,8 @@ const PayoutPrefs = require('./estate-payout-preferences');
 const estatePoolFunding = PoolFunding.createEstatePoolFunding({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN,
   treasury: C.ESTATE_TREASURY, verifyPool: PoolFunding.createLivePlxPoolVerifier({ getClient: () => Pay.ledger(), plxIssuer: C.PLX_ISSUER || PoolFunding.PLX_ISSUER }) });
 const estatePayoutPrefs = PayoutPrefs.createEstatePayoutPreferences({ db: Pay.sdb, approvedDevTokens: () => estatePoolFunding.approvedDevTokens() });
+const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
+const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
@@ -489,6 +491,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (PayoutPrefs.isPayoutPreferencesRoute(url.pathname)) {   // Estates Phase 5A 2-slot payout preferences (Bearer auth, preference storage only)
       const out = await PayoutPrefs.handlePayoutPreferencesRequest({ service: estatePayoutPrefs, req, url, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
+    if (EstateBlocks.isBlocksRoute(url.pathname)) {   // Estate voxel blocks (server/estate-yard-blocks.js): public reads; owner checks inside
+      const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
       return json(res, out.status, out.body);
     }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled

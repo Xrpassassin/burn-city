@@ -58,7 +58,7 @@ const EstateAccess = require('./estate-access');
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
-  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level});}
+  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level,upgradesFor:id=>estateTycoon.store.state(id).unlockedItemIds});}
   catch(error){console.error('[estate-yards] disabled: could not initialize shared yard storage',error.message);return null;}
 })();
 const estateHome = require('./estate-home-interior').createEstateHomeInteriorStore({db:Pay.sdb,accessFor:EstateAccess.accessFor,tycoonStore:estateTycoon.store});
@@ -478,7 +478,7 @@ const server = http.createServer(async (req, res) => {
         if(!reading&&gate('estate-yard-edit:'+u.acct,18,60000))return json(res,429,{ok:false,error:'slow_down'});
         const input=reading?null:await body();
         const result=reading?estateYard.state(url.searchParams.get('propertyId'),u.acct):
-          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props});
+          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props,...(Object.hasOwn(input,'upgradeMoves')?{upgradeMoves:input.upgradeMoves}:{})});
         const code=result.ok?200:result.error==='unknown_property'?404:result.error==='property_owner_required'?403:
           ['yard_revision_conflict','yard_grid_changed'].includes(result.error)?409:400;
         return json(res,code,result);

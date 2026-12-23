@@ -1,3 +1,4 @@
+import {clampShipScale,nearestBuildings,poolsForBuildings} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
@@ -820,6 +821,39 @@ ${TAIL}
  Object.defineProperty(m,'opacity',{configurable:true,get:()=>m.uniforms.op.value,set:v=>{m.uniforms.op.value=v}});
  return m;
 }
+// ---------- pneumatic glass AMM tubes: translucent glass shell + subtle glowing ribs/rim (Futurama-style), ships fly inside ----------
+// One ShaderMaterial per rail replaces the old additive tube material (same draw count). Activity colour/opacity keep flowing in through
+// .color / .opacity, so bridgeLook, activity ranking and the promoted merged batch are unchanged. ?tubes=0 restores the old rails.
+const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
+const GLASS_RIBS=TIER==='low'?0.55:1.0;   // softer ribs on Low quality
+function glassTubeMaterial(curve,color,opacity){
+ const m=new THREE.ShaderMaterial({fog:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.NormalBlending,
+  uniforms:{...fogU(),c:{value:color},op:{value:opacity},ribs:{value:GLASS_RIBS},sections:{value:Math.max(2,Math.round(curve.getLength()/6))}},
+  vertexShader:`varying vec2 vU;varying vec3 vN;varying vec3 vV;
+#include <fog_pars_vertex>
+void main(){vU=uv;vN=normalize(normalMatrix*normal);vec4 mvPosition=modelViewMatrix*vec4(position,1.);vV=normalize(-mvPosition.xyz);gl_Position=projectionMatrix*mvPosition;
+#include <fog_vertex>
+}`,
+  fragmentShader:`uniform vec3 c;uniform float op,ribs,sections;varying vec2 vU;varying vec3 vN;varying vec3 vV;
+#include <fog_pars_fragment>
+${GLASS_GLSL}
+void main(){gl_FragColor=glassTube(c,op,vN,vV,vU.x,sections,ribs,gl_FrontFacing);
+${TAIL}
+}`});
+ m.color=m.uniforms.c.value;
+ Object.defineProperty(m,'opacity',{configurable:true,get:()=>m.uniforms.op.value,set:v=>{m.uniforms.op.value=v}});
+ return m;
+}
+const GLASS_GLSL=`
+vec4 glassTube(vec3 activity,float opacity,vec3 n,vec3 v,float u,float sections,float ribs,bool front){
+ float ndv=abs(dot(normalize(n),normalize(v)));
+ float rim=pow(1.-ndv,.9);                                   // glass edges catch the light (Fresnel-like rim)
+ float f=fract(u*sections),rib=(1.-smoothstep(.025,.08,min(f,1.-f)))*ribs;   // glowing ribs every ~6 m
+ vec3 glass=mix(activity,vec3(.78,.93,1.),.55);               // activity hue through clear glass
+ vec3 col=glass*(.16+.55*rim)+vec3(.7,.95,1.)*rib*(.3+.2*rim)+activity*rib*.35;
+ float a=opacity*(front?(.07+.34*rim):(.03+.12*rim))+rib*opacity*(front?.42:.16);   // visible glass body, brighter rim + ribs, still see-through
+ return vec4(col,clamp(a,0.,.5));
+}`;
 const maxT=Math.max(...pools.filter(p=>!p.promoted).map(p=>p.tvl_xrp));const bridges=[];const rankT=[...pools.filter(p=>!p.promoted)].sort((a,b)=>b.tvl_xrp-a.tvl_xrp);
 // garage decks: on a tower with many bridges, neighbouring bridges land on alternating levels so each gets a full-size hangar bay
 const DECK={};E.nodes.forEach(n=>{if(!n.seg0)return;const ends=[];pools.forEach(p=>{if(p.promoted&&!n.promoted)return;const o=p.a===n.name?N[p.b]:p.b===n.name?N[p.a]:null;if(o)ends.push({p,a:Math.atan2(o.pos.z-n.pos.z,o.pos.x-n.pos.x)})});if(!ends.length)return;
@@ -869,8 +903,8 @@ const railSync=(c0,hx)=>{if(!hx[0]&&!hx[1])return c0;const P0=hx[0]?hx[0].q.clon
 pools.forEach((p,i)=>{const A=N[p.a],B=N[p.b];const a=topAt(A,B,p),b=topAt(B,A,p);
  const mid=arcMid(a,b,A,B,i,.18+2.1*Math.sqrt(Math.min(1,p.tvl_xrp/maxT)));
  const curve0=new THREE.QuadraticBezierCurve3(a,mid,b);const share=Math.sqrt(Math.min(1,p.tvl_xrp/maxT)),r=.18+2.1*share,L=p.locked_pct/100,minor=p.tvl_xrp<100;const hx=RAILSYNC?[helixAt(curve0,0,A),helixAt(curve0,1,B)]:null,curve=hx?railSync(curve0,hx):curve0;const g=new THREE.Group();S.add(g);const b0={rail:1,pulse:0};const lite=!!p.promoted||TIER==='low'&&rankT.indexOf(p)>=12;   // promoted rails: no kiosk / side rails (their tubes draw in one merged batch)
- const solid=new THREE.Mesh(new THREE.TubeGeometry(curve,64,r,8),(EMBER_RAIL?emberRailMaterial(curve,new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),minor?.25:.18+.75*L):new THREE.MeshBasicMaterial({color:new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),transparent:true,opacity:minor?.25:.18+.75*L,depthWrite:false,blending:THREE.AdditiveBlending})));
- solid.userData={kind:'bridge',pool:p};g.add(solid);pick.push(solid);
+ const solid=new THREE.Mesh(new THREE.TubeGeometry(curve,64,r,8),(GLASS_TUBES?glassTubeMaterial(curve,new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),minor?.25:.18+.75*L):EMBER_RAIL?emberRailMaterial(curve,new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),minor?.25:.18+.75*L):new THREE.MeshBasicMaterial({color:new THREE.Color(0x3cf3ff).multiplyScalar(.15+.95*L),transparent:true,opacity:minor?.25:.18+.75*L,depthWrite:false,blending:THREE.AdditiveBlending})));
+ solid.userData={kind:'bridge',pool:p};if(GLASS_TUBES)solid.renderOrder=3;g.add(solid);pick.push(solid);
  const core=new THREE.Mesh(new THREE.TubeGeometry(curve,64,Math.max(.06,r*.28),5),new THREE.MeshBasicMaterial({color:0xe8ffff,transparent:true,opacity:minor?.3:.35+.65*L}));g.add(core);b0.solid=solid;b0.core=core;
  if(L<.999&&!lite){const colU=L<.3?0xff3b2f:0xffb000,pts=curve.getPoints(48),side=new THREE.Vector3(),rail=[[],[]],ties=[],flk=[];
   pts.forEach((q,k)=>{side.crossVectors(curve.getTangent(k/48),UPV).normalize().multiplyScalar(r+.9);const l=q.clone().add(side),rr=q.clone().sub(side);l.y-=r*.6;rr.y-=r*.6;rail[0].push(l);rail[1].push(rr);if(k%2===0)ties.push(l,rr)});
@@ -1101,18 +1135,20 @@ window.__doors=()=>DOOR.list.length;
 // ---------- pool traffic = real XRPL swaps: one ship per validated transaction through an AMM pool ----------
 // sails from the asset paid in toward the asset taken out · size ∝ log(XRP value) · gold = arbitrage loop · violet = multi-pool route · orange = big trade
 const SHIPN=Math.min(LV.cars,240),ships=new Array(SHIPN).fill(null);let shipI=0,shipLive=0;
-const cars=new THREE.InstancedMesh(hoverGeo,new THREE.MeshStandardMaterial({vertexColors:true,color:0xffffff,metalness:.85,roughness:.3,emissive:0x0a1430}),SHIPN);cars.frustumCulled=false;cars.name='AMM pool ships';S.add(cars);
+const cars=new THREE.InstancedMesh(hoverGeo,new THREE.MeshStandardMaterial({vertexColors:true,color:0xffffff,metalness:.85,roughness:.3,emissive:0x0a1430}),SHIPN);cars.frustumCulled=false;cars.name='AMM pool ships';if(GLASS_TUBES){cars.material.transparent=true;cars.renderOrder=5}S.add(cars);   // drawn after the glass shell + gold core so ships inside stay crisp
 const _hid=new THREE.Matrix4().makeScale(0,0,0),SHIPC={swap:new THREE.Color(0x9fe8ff),big:new THREE.Color(0xff8a2a),route:new THREE.Color(0xc77dff),arb:new THREE.Color(0xffc64a),whale:new THREE.Color(0xfff6c8)};const SHIPW=Array.from({length:SHIPN},()=>new THREE.Vector3());
 const isWhale=e=>!!(e&&e.pool&&e.xrp>=Math.max(500,(e.pool.tvl_xrp||0)*.03));
 for(let i=0;i<SHIPN;i++){cars.setMatrixAt(i,_hid);cars.setColorAt(i,SHIPC.swap)}
 const carLG=new THREE.BufferGeometry();carLG.setAttribute('position',new THREE.BufferAttribute(new Float32Array(SHIPN*6).fill(-9999),3));const carC=new Float32Array(SHIPN*6);for(let i=0;i<SHIPN;i++)carC.set([1,.95,.85,1,.12,.1],i*6);carLG.setAttribute('color',new THREE.BufferAttribute(carC,3));
-const carL=new THREE.Points(carLG,glowMat(0xffffff,1.6,{vertexColors:true}));carL.frustumCulled=false;carL.name='AMM pool ship lights';S.add(carL);const _q2=new THREE.Quaternion().setFromAxisAngle(UPV,Math.PI/2),_sv=new THREE.Vector3(),_sd=new THREE.Vector3();
+const carL=new THREE.Points(carLG,glowMat(0xffffff,1.6,{vertexColors:true}));carL.frustumCulled=false;carL.name='AMM pool ship lights';if(GLASS_TUBES)carL.renderOrder=6;S.add(carL);const _q2=new THREE.Quaternion().setFromAxisAngle(UPV,Math.PI/2),_sv=new THREE.Vector3(),_sd=new THREE.Vector3();
 function spawnShip(e){const b=bridges.find(x=>(e.pool&&e.pool.amm&&x.p.amm===e.pool.amm)||x.p===e.pool);if(!b||!(e.xrp>0))return;
  const fwd=e.from?e.from===b.p.a:e.to?e.to===b.p.b:Math.random()<.5,sc=Math.min(4,Math.max(.45,.45+.55*Math.log10(1+e.xrp)));
  const wh=isWhale(e),kind=wh?'whale':e.arb?'arb':e.hops>1?'route':e.xrp>=TRADE_MIN?'big':'swap',i=shipI;shipI=(shipI+1)%SHIPN;if(!ships[i])shipLive++;
  const D0=b.doors&&b.doors[fwd?0:1],D1=b.doors&&b.doors[fwd?1:0];
- ships[i]={e,wh,b,fwd,t:0,dur:(5+b.curve.getLength()/40)*(.85+.08*sc)*(wh?1.6:1),sc:wh?Math.min(5,sc*1.4):sc,side:(fwd?1:-1)*(b.r+1.1+sc*.55),alt:1.4+sc*.55+(i%3)*.7,D0,D1,docked:0};DOOR.flash(D0);cars.setColorAt(i,SHIPC[kind]);cars.instanceColor.needsUpdate=true;if(wh&&!e.replay)whaleToast(e,i);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind)}
-window.__ships=()=>ships.filter(Boolean).length;
+ const sc0=wh?Math.min(5,sc*1.4):sc;   // pneumatic tubes: fly down the centreline INSIDE the glass tube, scaled to fit inside b.r
+ ships[i]={e,wh,b,fwd,t:0,dur:(5+b.curve.getLength()/40)*(.85+.08*sc)*(wh?1.6:1),sc:GLASS_TUBES?clampShipScale(sc0,b.r):sc0,sc0,side:GLASS_TUBES?0:(fwd?1:-1)*(b.r+1.1+sc*.55),alt:GLASS_TUBES?0:1.4+sc*.55+(i%3)*.7,D0,D1,docked:0};DOOR.flash(D0);cars.setColorAt(i,SHIPC[kind]);cars.instanceColor.needsUpdate=true;if(wh&&!e.replay)whaleToast(e,i);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind)}
+window.__ships=()=>ships.filter(Boolean).length;window.__spawnShip=e=>spawnShip(e);
+window.__shipState=()=>ships.map((s,i)=>s&&{i,amm:s.b.p.amm,r:s.b.r,sc:s.sc,side:s.side,alt:s.alt,t:s.t,dur:s.dur,p:SHIPW[i].toArray(),c:s.b.curve.getPoint(Math.min(1,Math.max(0,s.t/s.dur))).toArray()}).filter(Boolean);window.__bridges=()=>bridges.map(b=>({amm:b.p.amm,a:b.p.a,b:b.p.b,r:b.r,promoted:!!b.p.promoted,glass:!!(b.solid&&b.solid.material&&b.solid.material.uniforms&&b.solid.material.uniforms.ribs)}));
 function updCars(dt){if(!shipLive)return;const P=carLG.attributes.position;
  for(let i=0;i<SHIPN;i++){const s=ships[i];if(!s)continue;s.t+=dt;
   if(s.t>=s.dur){ships[i]=null;shipLive--;cars.setMatrixAt(i,_hid);P.setXYZ(i*2,0,-9999,0);P.setXYZ(i*2+1,0,-9999,0);continue}
@@ -1121,7 +1157,7 @@ function updCars(dt){if(!shipLive)return;const P=carLG.attributes.position;
   const a0=D0?D0.uIn:s.fwd?0:1,a1=D1?D1.uIn:s.fwd?1:0,uu=a0+(a1-a0)*e;c.getPoint(uu,_v);c.getTangent(uu,_t);if(!s.fwd)_t.negate();_sd.crossVectors(_t,UPV).normalize();
   const len=s.b.len||(s.b.len=c.getLength()),dA=D0?Math.abs(uu-D0.uF)*len*Math.sign((uu-D0.uF)*(a1-a0)):99,dB=D1?Math.abs(D1.uF-uu)*len*Math.sign((D1.uF-uu)*(a1-a0)):99;
   const near=Math.min(dA,dB),D=dA<dB?D0:D1,f=D?Math.min(1,Math.max(0,near/14)):1,ff=f*f*(3-2*f);
-  const sideD=D?Math.sign(s.side)*D.wn*.2:s.side,altD=D?.12*D.h:s.alt;_v.addScaledVector(_sd,sideD+(s.side-sideD)*ff);_v.y+=altD+(s.alt-altD)*ff;
+  const sideD=GLASS_TUBES?0:D?Math.sign(s.side)*D.wn*.2:s.side,altD=GLASS_TUBES?0:D?.12*D.h:s.alt;_v.addScaledVector(_sd,sideD+(s.side-sideD)*ff);_v.y+=altD+(s.alt-altD)*ff;
   if(D1&&!s.docked&&dB<=0){s.docked=1;DOOR.flash(D1)}
   const fit=D?Math.min(s.sc,D.wn*.5):s.sc,k=(fit+(s.sc-fit)*ff)*Math.min(1,s.t/.35,(s.dur-s.t)/.35);_m.lookAt(_t,ORIGIN,UPV);_q.setFromRotationMatrix(_m).multiply(_q2);_m.compose(_v,_q,_sv.setScalar(k));cars.setMatrixAt(i,_m);SHIPW[i].copy(_v);
   P.setXYZ(i*2,_v.x+_t.x*.95*k,_v.y+_t.y*.95*k,_v.z+_t.z*.95*k);P.setXYZ(i*2+1,_v.x-_t.x*.95*k,_v.y-_t.y*.95*k,_v.z-_t.z*.95*k)}
@@ -2057,15 +2093,15 @@ try{if(!planet)initAmmLock({THREE,S,bridges,N,U,anim,TIER,MOBILE,pick,onVerified
 {const PB=bridges.filter(b=>b.p.promoted&&b.solid&&b.core),PT=E.nodes.filter(n=>n.promoted&&n.group),ST={bridges:PB.length,towers:PT.length,near:0,draws:0};window.__promoteStats=()=>({...ST,lod:LODD});
  const LODD=Q.get('promotelod')?+Q.get('promotelod'):TIER==='low'?420:TIER==='medium'?650:950;
  if(PB.length){const W=PB.length,data=new Uint8Array(W*3*4),tex=new THREE.DataTexture(data,W,3,THREE.RGBAFormat);tex.magFilter=tex.minFilter=THREE.NearestFilter;tex.needsUpdate=true;
-  const SEG=TIER==='low'?28:MOBILE?36:48,merged=key=>{const gs=PB.map((b,i)=>{const g=key==='solid'?new THREE.TubeGeometry(b.curve,SEG,b.r,TIER==='low'?5:7):new THREE.TubeGeometry(b.curve,SEG,Math.max(.06,b.r*.28),4);for(const k of Object.keys(g.attributes))if(k!=='position'&&k!=='uv')g.deleteAttribute(k);   // lighter tubes than the per-bridge 64x8 (these rails are long and far from downtown)
+  const SEG=TIER==='low'?28:MOBILE?36:48,merged=key=>{const gs=PB.map((b,i)=>{const g=key==='solid'?new THREE.TubeGeometry(b.curve,SEG,b.r,TIER==='low'?5:7):new THREE.TubeGeometry(b.curve,SEG,Math.max(.06,b.r*.28),4);for(const k of Object.keys(g.attributes))if(k!=='position'&&k!=='uv'&&!(GLASS_TUBES&&key==='solid'&&k==='normal'))g.deleteAttribute(k);   // lighter tubes than the per-bridge 64x8 (these rails are long and far from downtown)
 g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(i),1));return g});const m=mergeGeometries(gs,false);gs.forEach(g=>g.dispose());return m};
   const VS=`attribute float bi;varying float vB;varying vec2 vU;\n#include <fog_pars_vertex>\nvoid main(){vB=bi;vU=uv;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`;
   const at=row=>`texture2D(tex,vec2((floor(vB+.5)+.5)/${W}.,${(row+.5)/3}))`;
-  const solidM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:true,uniforms:{...fogU(),tex:{value:tex}},vertexShader:VS,
-   fragmentShader:`uniform sampler2D tex;varying float vB;varying vec2 vU;\n#include <fog_pars_fragment>\nvoid main(){vec4 s=${at(0)};if(s.a<.004)discard;gl_FragColor=vec4(s.rgb,s.a*${EMBER_RAIL?'.42':'1.0'});\n${TAIL}\n}`});
+  const solidM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:GLASS_TUBES?THREE.DoubleSide:THREE.FrontSide,blending:GLASS_TUBES?THREE.NormalBlending:THREE.AdditiveBlending,fog:true,uniforms:{...fogU(),tex:{value:tex},ribs:{value:GLASS_RIBS}},vertexShader:GLASS_TUBES?VS.replace('varying vec2 vU;','varying vec2 vU;varying vec3 vN;varying vec3 vV;varying vec3 vW;').replace('vU=uv;','vU=uv;vN=normalize(normalMatrix*normal);vW=(modelMatrix*vec4(position,1.)).xyz;{vec4 mv=modelViewMatrix*vec4(position,1.);vV=normalize(-mv.xyz);}'):VS,
+   fragmentShader:GLASS_TUBES?`uniform sampler2D tex;uniform float ribs;varying float vB;varying vec2 vU;varying vec3 vN;varying vec3 vV;varying vec3 vW;\n#include <fog_pars_fragment>\n${GLASS_GLSL}\nvoid main(){vec4 s=${at(0)};if(s.a<.004)discard;vec4 g=glassTube(s.rgb,s.a,vN,vV,vU.x,max(2.,length(vW)/6.),ribs,gl_FrontFacing);gl_FragColor=vec4(g.rgb,g.a);\n${TAIL}\n}`:`uniform sampler2D tex;varying float vB;varying vec2 vU;\n#include <fog_pars_fragment>\nvoid main(){vec4 s=${at(0)};if(s.a<.004)discard;gl_FragColor=vec4(s.rgb,s.a*${EMBER_RAIL?'.42':'1.0'});\n${TAIL}\n}`});
   const coreM=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,uniforms:{t:U.t,tex:{value:tex}},vertexShader:VS.replace(/\n#include <fog_pars_vertex>\n/,'\n').replace(/\n#include <fog_vertex>\n/,'\n'),
    fragmentShader:`uniform sampler2D tex;uniform float t;varying float vB;varying vec2 vU;void main(){vec4 c=${at(1)};if(c.a<.004)discard;float sp=${at(2)}.r*2.;float s=fract(vU.x*9.-t*sp);float streak=smoothstep(0.,.18,s)*smoothstep(.55,.2,s);gl_FragColor=vec4(c.rgb*(.55+1.1*streak),c.a*(.55+.45*streak)*${EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0'});}`});
-  const mS=new THREE.Mesh(merged('solid'),solidM),mC=new THREE.Mesh(merged('core'),coreM);mS.userData.noBatch=mC.userData.noBatch=1;mS.name='promoted-rails';mC.name='promoted-rail-cores';S.add(mS,mC);ST.draws+=2;
+  const mS=new THREE.Mesh(merged('solid'),solidM),mC=new THREE.Mesh(merged('core'),coreM);if(GLASS_TUBES)mS.renderOrder=3;mS.userData.noBatch=mC.userData.noBatch=1;mS.name='promoted-rails';mC.name='promoted-rail-cores';S.add(mS,mC);ST.draws+=2;
   PB.forEach(b=>{b.solid.visible=false;b.core.visible=false});   // still picked (raycasts ignore .visible), still animated, just not drawn one by one
   const B=v=>Math.max(0,Math.min(255,Math.round(v*255)));
   anim.push(()=>{for(let i=0;i<W;i++){const b=PB[i],v=b.group.visible,sm=b.solid.material,cm=b.core.material,o0=i*4,o1=(W+i)*4,o2=(2*W+i)*4;
@@ -2153,6 +2189,21 @@ if(!Q.has('nowilds'))import('./wilds-gate.js').catch(e=>console.warn('wilds',e))
 if(!Q.has('nounder'))import('./underground-gate.js').catch(e=>console.warn('undercroft',e));
 if(!planet&&Q.get('live')!=='0'&&!Q.has('shot')){import('./live.js').then(({LiveFeed})=>{feed=new LiveFeed(E,{onEvent:pushEvent,onStatus:setStatus,burnTokens:['BURN','IMM','IMG','XRPyro','Budzy','$BTCK','BCHAMP']}).start();window.__feed=feed}).catch(()=>setStatus('offline',{}))}
 else setStatus(DEMO?'demo':'offline',{});
+// Nearby buildings: every few seconds (or after moving ~25 m) tell the city server which AMM tubes connect to the ~20 token/AMM
+// buildings closest to this player; the server unions these across players and relays validated swaps for them ({t:'ammx'}).
+// Ships spawn through the same deduped pushEvent path, so a swap seen by both the direct XRPL feed and the relay flies once.
+if(GLASS_TUBES&&!planet&&Q.get('live')!=='0'){
+ let lastNear='',lastNearAt=0,lastNearPos=null,nearOff=false;
+ const meXZ=()=>{if(mode==='explore')return [P.pos.x,P.pos.z];if(mode==='fly'){return [C.position.x,C.position.z]}return [orbit.target.x,orbit.target.z]};
+ const reportNear=()=>{if(nearOff||document.hidden||typeof window.__citySend!=='function')return;const [x,z]=meXZ(),now=performance.now();
+  if(now-lastNearAt<4000)return;if(lastNearPos&&Math.hypot(x-lastNearPos[0],z-lastNearPos[1])<25&&now-lastNearAt<20000)return;
+  const near=nearestBuildings(E.nodes.filter(n=>N[n.name]&&N[n.name].pos).map(n=>({name:n.name,pos:N[n.name].pos})),x,z,20);
+  const a=poolsForBuildings(E.pools,near.map(n=>n.name)).slice(0,40),key=a.slice().sort().join(',');
+  lastNearAt=now;lastNearPos=[x,z];lastNear=key;window.__citySend({t:'ammn',a});window.__ammNear={buildings:near.map(n=>n.name),amms:a,at:Date.now()}};
+ setInterval(reportNear,2000);
+ addEventListener('bc-amm-trades',ev=>{const m=ev.detail;if(!m||!Array.isArray(m.x))return;for(const r of m.x){const b=bridges.find(x=>x.p.amm===r.amm);if(!b||!(r.xrp>0))continue;
+   pushEvent({type:'trade',pool:b.p,hash:r.hash,account:r.acct,when:r.t,kind:r.kind,xrp:r.xrp,from:r.from,to:r.to,arb:r.arb,hops:r.hops,relay:1})}});
+}
 updCounter();
 
 // ---------- Replay: real day-by-day city history (js/replay.js lazily loads history.js) ----------

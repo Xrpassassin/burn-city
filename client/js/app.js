@@ -1,4 +1,4 @@
-import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex} from './ember-vista.mjs';
+import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex,emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
@@ -170,6 +170,7 @@ const EMBER_FIRE=emberFireEnabled(Q,planet);
 const EMBER_WATER=emberWaterEnabled(Q,planet);
 const EMBER_STREET=emberStreetEnabled(Q,planet);
 const EMBER_HUB=emberHubEnabled(Q,planet);
+const EMBER_CROWN=emberCrownEnabled(Q,planet);
 const EMBER_LANDSCAPE=emberLandscapeEnabled(Q,planet);
 const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
 const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{}),...(EMBER_STREET?{EMBER_STREET:''}:{})});
@@ -481,8 +482,17 @@ function tierParts(n,g,si,y,spH,cw,sides){const T=n.tier,col=n.col;if(n.grade===
    const ring=new THREE.Mesh(new THREE.RingGeometry(cw*1.25,cw*1.45,24),new THREE.MeshBasicMaterial({color:0x3cf3ff,side:2}));ring.rotation.x=-Math.PI/2;ring.position.y=pad.position.y+.14;g.add(pad);g.add(ring)}}}
 // signature crowns for the flagships (+ $BCHAMP landmark); cheap shared-material meshes, opaque, no transparency
 const emberLandmark=n=>EMBER_ARCHITECTURE&&emberVistaCore(n.name);
-function signatureTop(n,g,y,spH,cw){const k=n.name,em=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.crown:2.2);
- if(k==='BURN'){for(let i=0;i<5;i++){const a=i/5*6.283;const f=new THREE.Mesh(new THREE.ConeGeometry(cw*.32,spH*(.55+.25*(i%2)),5),em);f.position.set(Math.cos(a)*cw*.55,y+spH*.3,Math.sin(a)*cw*.55);f.rotation.set(Math.sin(a)*.25,0,-Math.cos(a)*.25);g.add(f)}}
+function civicCrownGeometry(radius,height,sides){
+ // A single bounded mesh per existing cone; the profile uses the same origin
+ // as ConeGeometry and is faceted at its engineered setback shoulders.
+ const points=emberCrownProfile(radius,height).map(([r,h])=>new THREE.Vector2(r,h));
+ const indexed=new THREE.LatheGeometry(points,sides);const geo=indexed.toNonIndexed();indexed.dispose();geo.computeVertexNormals();
+ // LatheGeometry inserts uv before normal; our static batching requires the
+ // same attribute insertion order as the existing Cone/Box/Cylinder meshes.
+ const uv=geo.getAttribute('uv');geo.deleteAttribute('uv');geo.setAttribute('uv',uv);return geo;
+}
+function signatureTop(n,g,y,spH,cw,civicCrown=false){const k=n.name,em=civicCrown?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.crown:2.2);
+ if(k==='BURN'){for(let i=0;i<5;i++){const a=i/5*6.283;const h=spH*(.55+.25*(i%2)),geo=civicCrown?civicCrownGeometry(cw*.32,h,5):new THREE.ConeGeometry(cw*.32,h,5);const f=new THREE.Mesh(geo,em);f.position.set(Math.cos(a)*cw*.55,y+spH*.3,Math.sin(a)*cw*.55);f.rotation.set(Math.sin(a)*.25,0,-Math.cos(a)*.25);g.add(f)}}
  else if(k==='IMM'){const c=new THREE.Mesh(new THREE.OctahedronGeometry(cw*.75,0),em);c.scale.y=1.8;c.position.y=y+spH*.62;c.userData.noBatch=1;g.add(c);anim.push((t,dt)=>c.rotation.y+=dt*.4)}
  else if(k==='IMG'){const r=new THREE.Mesh(new THREE.TorusGeometry(cw*.95,cw*.12,6,32),em);r.position.y=y+spH*.55;r.userData.noBatch=1;g.add(r);anim.push((t,dt)=>r.rotation.y+=dt*.5)}
  else if(k==='XRPyro'){for(let i=0;i<3;i++){const a=i/3*6.283;const p=new THREE.Mesh(new THREE.CylinderGeometry(.12,cw*.22,spH*1.1,5),em);p.position.set(Math.cos(a)*cw*.6,y+spH*.55,Math.sin(a)*cw*.6);p.rotation.set(Math.sin(a)*.18,0,-Math.cos(a)*.18);g.add(p)}}
@@ -509,7 +519,10 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
    const fin=new THREE.Mesh(rib,hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
    if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
- const spM=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spire=new THREE.Mesh(new THREE.ConeGeometry(cw*(pen?.98:.55),spH,sides),spM);spire.position.y=y+spH/2;g.add(spire);
+ const civicCrown=EMBER_CROWN&&emberCrownEligible(n.name,T,plain,pen,n.minor);
+ // Keep amber ledges and crown-band accents as before; only the stepped
+ // main shaft and signature pinnacles become dark shared structural metal.
+ const spM=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spR=cw*(pen?.98:.55),spire=new THREE.Mesh(civicCrown?civicCrownGeometry(spR,spH,sides):new THREE.ConeGeometry(spR,spH,sides),civicCrown?PM.padM:spM);spire.position.y=y+spH/2;g.add(spire);
  if(grand&&!(T>=4&&!n.minor)){// grand crown: corner pinnacles + a crown band, all on the spire material (merged into the spire's draw)
   const pk=sides>=8?4:3;for(let k=0;k<pk;k++){const a=k/pk*6.283+Math.PI/sides,p=new THREE.Mesh(new THREE.ConeGeometry(cw*.13,spH*.42,4),spM);p.position.set(Math.cos(a)*cw*.86,y+spH*.21,Math.sin(a)*cw*.86);g.add(p)}
   const band=new THREE.Mesh(new THREE.CylinderGeometry(cw*1.02,cw*1.08,Math.max(.5,n.h*.012),sides,1,true),spM);band.position.y=y-Math.max(.5,n.h*.012)*.5-.4;g.add(band)}
@@ -518,7 +531,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  const red=new THREE.Sprite(new THREE.SpriteMaterial({map:GT,color:0xff2222,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true}));red.scale.setScalar(2.5);red.position.y=y+spH*.6;g.add(red);
  anim.push(t=>{beacon.material.opacity=.65+.35*Math.sin(t*2+n.pos.x);red.material.opacity=.35+.65*Math.pow(.5+.5*Math.sin(t*1.6+n.pos.z),3)});
  n.top=y+spH+antH;n.roofY=y;n.roofCw=cw;n.spH=spH;n.seg0=Object.assign({sides},segInfo[0]);
- signatureTop(n,g,y,spH,cw);
+ signatureTop(n,g,y,spH,cw,civicCrown);
  if(!rb&&!n.minor&&TIER!=='low'){const k=T>=3?4:T>=1?3:2;for(let q=0;q<k;q++){const an=q/k*6.283+.4,r=cw*.78;ROOF.push([n.pos.x+Math.cos(an)*r,y,n.pos.z+Math.sin(an)*r,cw*(.22+.08*(q%2)),.9+.5*(q%3),an])}
   if(T>=2&&T<4)ROOF.push([n.pos.x,y,n.pos.z,-cw*.5,0,0]);}
  tierParts(n,g,segInfo,y,spH,cw,sides);
@@ -2184,7 +2197,7 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
- if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
+ if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');if(EMBER_CROWN)u.searchParams.set('embercrown','1');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
  const s=u.toString();const ok=()=>toast(`🔗 Link copied<br><span class="dim">${s.length>70?s.slice(0,70)+'…':s}</span>`,'#9ffcff');
  (navigator.clipboard?navigator.clipboard.writeText(s).then(ok,()=>prompt('Copy this link',s)):prompt('Copy this link',s))};
 {const renderSrc=()=>{if(planet){$('src').textContent='CoinGecko / GeckoTerminal · Observed pools and global market caps · '+(E.partial?'Partial coverage · ':'')+new Date(E.ts).toLocaleString();return}const d=new Date(E.ts.replace(' ','T')+(E.ts.endsWith('Z')?'':'Z'));const ds=isNaN(d)?E.ts:d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});

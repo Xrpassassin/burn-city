@@ -84,3 +84,22 @@ test('civic tower ribs are opt-in and contained inside the unchanged ground coll
  }
  assert.ok(emberHubRibVertex(.5,-.5,.5,11,52.5)[0]>emberHubRibVertex(.5,.5,.5,11,52.5)[0]);
 });
+
+import {emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
+test('metallurgical roof cores remain explicit opt-in and built-out fire landmarks only',()=>{
+ for(const q of ['','embercrown=1','embervista=1','embervista=1&embercrown=0','embervista=1&emberarchitecture=0&embercrown=1'])assert.equal(emberCrownEnabled(new URLSearchParams(q),null),false);
+ const q=new URLSearchParams('embervista=1&embercrown=1');
+ assert.equal(emberCrownEnabled(q,null),true);assert.equal(emberCrownEnabled(q,{id:'solana'}),false);
+ for(const k of ['BURN','XRPyro'])for(let tier=0;tier<=4;tier++)assert.equal(emberCrownEligible(k,tier,false,false,false),tier>=2);
+ for(const k of ['IMM','XRP','IMG','BCHAMP'])assert.equal(emberCrownEligible(k,4,false,false,false),false);
+ for(const [plain,pencil,minor] of [[true,false,false],[false,true,false],[false,false,true]])assert.equal(emberCrownEligible('BURN',4,plain,pencil,minor),false);
+});
+test('stepped spire profile stays within unchanged maximum radius and exact height',()=>{
+ for(const r of [0.3,1.6,2.5])for(const h of [4,19,40]){
+  const p=emberCrownProfile(r,h);
+  assert.deepEqual(p[0],[0,-h/2]);assert.deepEqual(p.at(-1),[0,h/2]);
+  assert.equal(Math.max(...p.map(([x])=>x)),r);
+  assert.ok(p.every(([x,y],i)=>x>=0&&x<=r&&y>=-h/2&&y<=h/2&&(i===0||y>=p[i-1][1])));
+  assert.ok(p.slice(2).some(([x,y],i)=>x===p[i+1][0]&&y>p[i+1][1]),'a real vertical shaft, not just a smoother cone');
+ }
+});

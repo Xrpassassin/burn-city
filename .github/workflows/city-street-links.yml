@@ -31,4 +31,4 @@ jobs:
           node scripts/city-street-links-browser.mjs
           node scripts/city-road-network-browser.mjs
           node scripts/city-ember-vista-browser.mjs
-          node scripts/city-explore-zoom-browser.mjs
+          node scripts/city-explore-zoom-browser.mjs http://127.0.0.1:8383

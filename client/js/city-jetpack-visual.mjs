@@ -1,0 +1,67 @@
+// Fictional city equipment art only. No simulation, power or ownership rules.
+export function createCityJetpackVisual(THREE) {
+ const pack=new THREE.Group();pack.name='city-jetpack';pack.visible=false;
+ const shell=new THREE.Group();shell.name='city-jetpack-shell';pack.add(shell);
+ const graphite=new THREE.MeshStandardMaterial({color:0x262f39,metalness:.6,roughness:.48});
+ const alloy=new THREE.MeshStandardMaterial({color:0x9daab4,metalness:.72,roughness:.38});
+ const bronze=new THREE.MeshStandardMaterial({color:0x9b6340,metalness:.48,roughness:.43});
+ const cavity=new THREE.MeshStandardMaterial({color:0x141c25,metalness:.25,roughness:.84});
+ function part(geo,mat,x,y,z){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);shell.add(m);return m}
+ part(new THREE.BoxGeometry(.27,.35,.065),graphite,0,1.29,.23);
+ const jetFlames=[];
+ // A small tapered surface uses axial UV for soft luminous falloff.
+ function plumeGeometry(r,length) {
+  const rings=[.67,1,.89,.67,.39,.16,.001],n=10,p=[],uv=[],idx=[];
+  for(let j=0;j<rings.length;j++) for(let i=0;i<=n;i++){
+   const a=i/n*Math.PI*2,t=j/(rings.length-1),rad=r*rings[j];
+   p.push(Math.cos(a)*rad,-t*length,Math.sin(a)*rad);uv.push(i/n,t);
+   if(j<rings.length-1&&i<n){const k=j*(n+1)+i;idx.push(k,k+n+1,k+1,k+1,k+n+1,k+n+2)}
+  }
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeBoundingSphere();return g;
+ }
+ function plumeMaterial(core) {return new THREE.ShaderMaterial({
+  uniforms:{clock:{value:0},phase:{value:core?0:1.1},core:{value:core?1:0}},
+  vertexShader:`varying vec2 vUV;void main(){vUV=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform float clock;uniform float phase;uniform float core;varying vec2 vUV;
+  void main(){
+   float t=vUV.y;
+   float pulse=.85+.15*sin(t*17.0-clock*24.0+phase);
+   float fade=(1.0-smoothstep(.10,1.0,t))*pulse;
+   vec3 blue=mix(vec3(.22,.64,1.),vec3(.83,.97,1.),core);
+   vec3 amber=mix(vec3(1.,.27,.055),vec3(1.,.76,.32),core);
+   vec3 tint=mix(blue,amber,smoothstep(.12,.76,t));
+   gl_FragColor=vec4(tint,fade*mix(.42,.93,core));
+  }`,side:THREE.DoubleSide,forceSinglePass:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false
+ })}
+ const outerGeo=plumeGeometry(.075,.70),coreGeo=plumeGeometry(.040,.47);
+ const outerMat=plumeMaterial(false),coreMat=plumeMaterial(true);
+ for(const s of [-1,1]){
+  const x=s*.125,z=.31;
+  part(new THREE.CylinderGeometry(.083,.083,.36,10),graphite,x,1.28,z);
+  part(new THREE.CylinderGeometry(.075,.086,.08,10),alloy,x,1.49,z);
+  part(new THREE.CylinderGeometry(.087,.075,.065,10),alloy,x,1.115,z);
+  part(new THREE.CylinderGeometry(.074,.085,.065,10),bronze,x,1.05,z);
+  part(new THREE.CylinderGeometry(.064,.064,.018,10),cavity,x,1.01,z);
+  const f=new THREE.Group();f.name='city-jetpack-plume';f.position.set(x,.999,z);f.visible=false;
+  for(const [name,geo,mat] of [['jet-envelope',outerGeo,outerMat],['jet-core',coreGeo,coreMat]]){const m=new THREE.Mesh(geo,mat);m.name=name;f.add(m)}
+  pack.add(f);jetFlames.push(f)
+ }
+ let clock=0;
+ function update(active,ascending,dt=0){
+  clock=(clock+Math.max(0,Math.min(.1,dt)))%4096;
+  outerMat.uniforms.clock.value=coreMat.uniforms.clock.value=clock;
+  jetFlames.forEach((f,i)=>{f.visible=!!active;f.scale.y=active?(ascending?1.24:.88)+.095*Math.sin(clock*26+i*2.1):1});
+ }
+ return {pack,jetFlames,update};
+}
+
+// Reuse the existing 40-point exhaust pool; remove hard square sprite edges.
+export function createJetSmokeMaterial(THREE){
+ const size=16,pixels=new Uint8Array(size*size*4);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const r=Math.hypot((x+.5)/size*2-1,(y+.5)/size*2-1),a=Math.round(255*Math.max(0,1-r)**2),i=(y*size+x)*4;
+  pixels[i]=pixels[i+1]=pixels[i+2]=255;pixels[i+3]=a;
+ }
+ const map=new THREE.DataTexture(pixels,size,size);map.minFilter=map.magFilter=THREE.LinearFilter;map.needsUpdate=true;
+ return new THREE.PointsMaterial({color:0xb0a8a0,map,size:.29,transparent:true,opacity:.32,depthWrite:false});
+}

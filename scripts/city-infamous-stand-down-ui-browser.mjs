@@ -8,7 +8,11 @@ try{
  for(const [width,height,touch] of [[960,640,false],[375,667,true],[568,320,true]]){
   const viewport={width,height};
   const context=await browser.newContext({viewport,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
-  let tries=0,server,self,first,ack,positions=0;
+  let tries=0,server,self,first,ack,positions=0,pulses=0;
+  // Keep a bounded trace of actual input and room state for intermittent CI
+  // renderer or WebSocket stalls. This is diagnostic only, not a fake ack.
+  const wire=[];
+  const traceWire=(dir,m)=>{wire.push({at:Date.now(),dir,m});if(wire.length>180)wire.shift()};
   await context.routeWebSocket(/.*/,sock=>{
    const url=new URL(sock.url());
    if(url.origin!==dest)return sock.close();
@@ -17,7 +21,8 @@ try{
    server=upstream;
    sock.onMessage(raw=>{
     const m=JSON.parse(String(raw));
-    if(m.t==='p')positions++;
+    if(m.t==='p'){positions++;traceWire('pose',{x:m.x,y:m.y,z:m.z,md:m.md,b:m.b,j:m.j,ship:!!m.sh});}
+    if(m.t==='wanted')traceWire('send',m);
     if(m.t==='wanted'&&m.op==='leave'){
      tries++;
      if(tries===1){first=raw;return;}
@@ -27,6 +32,8 @@ try{
    upstream.onMessage(raw=>{
     const m=JSON.parse(String(raw));
     if(m.t==='w')self=m.id;
+    if(m.t==='wanted'&&m.id===self){traceWire('recv',m);if(m.active&&m.why==='pulse')pulses++;}
+    if(m.t==='s'&&self!=null)traceWire('snapshot',{own:(m.wanted||[]).find(row=>row[0]===self)||null});
     if(m.t==='wanted'&&m.id===self&&!m.active&&m.why==='leave')ack=m;
     sock.send(raw);
    });
@@ -67,6 +74,18 @@ try{
    await click(page.getByRole('button',{name:'Speak to Marshal Vale'}));
    await click(page.getByRole('button',{name:'Defy the marshal · opt into PvP'}));
    await page.getByRole('progressbar',{name:'Shield'}).waitFor();
+   await page.evaluate(()=>{
+    const status=document.querySelector('.bc-wanted-status'),trace=window.__standTrace=[];
+    const record=why=>{
+      trace.push({why,at:Date.now(),t:performance.now(),status:status.textContent,
+        active:window.__cityWanted.active,mode:window.__burnMode(),pos:window.__city.P.pos.toArray()});
+      if(trace.length>140)trace.shift();
+    };
+    new MutationObserver(()=>record('status')).observe(status,{subtree:true,childList:true,characterData:true});
+    let last=performance.now();
+    const frame=now=>{if(now-last>900)record('frame gap '+Math.round(now-last)+'ms');last=now;requestAnimationFrame(frame)};
+    requestAnimationFrame(frame);record('initial');
+   });
    if(touch){
     await click(page.getByRole('button',{name:'Gear',exact:true}));
     await click(page.getByRole('button',{name:'Pulse sidearm',exact:true}));
@@ -87,12 +106,36 @@ try{
    const x=b.x+b.width/2,y=b.y+b.height/2;
    if(touch)await page.touchscreen.tap(x,y);else {await page.mouse.click(x,y);await page.keyboard.press('Enter');}
    assert.equal(tries,1,'second natural press sends no duplicate leave');
-   await status.getByText('Still Wanted · tap Stand down to retry.',{exact:true}).waitFor();
+   try{await status.getByText('Still Wanted · tap Stand down to retry.',{exact:true}).waitFor();}
+   catch(error){
+     console.error('Stand-down retry status not observed',
+       JSON.stringify({width,height,tries,positions,wire,errors,
+         state:await page.evaluate(()=>({trace:window.__standTrace,
+           active:window.__cityWanted.active,status:document.querySelector('.bc-wanted-status').textContent,at:Date.now()})).catch(()=>null)}));
+     throw error;
+   }
    assert.ok(await drop.isEnabled(),'unanswered request permits explicit retry');
    assert.equal(await drop.getAttribute('aria-busy'),null);
    assert.equal(await page.evaluate(()=>window.__cityWanted.active),true);
    assert.equal(tries,1,'no automatic resend when the retry affordance appears');
    await layout('retry');
+   // The retry instruction must survive real patrol traffic, not just flash
+   // on screen before a pulse overwrites it. Keep the first leave withheld.
+   const priorPulses=pulses;
+   const gaugeTotal=()=>document.querySelector('progress[aria-label="Health"]').value+
+      document.querySelector('progress[aria-label="Shield"]').value;
+   const priorTotal=await page.evaluate(gaugeTotal);
+   const deadline=Date.now()+20000;
+   while(pulses===priorPulses&&Date.now()<deadline)await page.waitForTimeout(100);
+   assert.ok(pulses>priorPulses,'real patrol pulse arrived after retry was visible');
+   // Verify the real pulse reached the rendered HUD, not merely the socket.
+   await page.waitForFunction(total=>document.querySelector('progress[aria-label="Health"]').value+
+      document.querySelector('progress[aria-label="Shield"]').value<total,priorTotal,{timeout:15000});
+   assert.equal(await status.textContent(),'Still Wanted · tap Stand down to retry.');
+   assert.ok(await drop.isEnabled(),'retry remains enabled after patrol pulse');
+   assert.equal(await page.evaluate(()=>window.__cityWanted.active),true,'pulse did not clear Wanted');
+   assert.equal(tries,1,'patrol traffic never resends a leave');
+   console.log(width+'×'+height+' persistent retry survived real patrol pulse');
    if(touch)await click(drop);else server.send(first);
    await page.waitForFunction(()=>!window.__cityWanted.active);
    assert.equal(tries,touch?2:1);

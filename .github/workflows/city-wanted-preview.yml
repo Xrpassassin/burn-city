@@ -9,6 +9,8 @@ on:
       - 'server/city-pulse*'
       - 'client/js/city-pulse*'
       - 'scripts/city-pulse-browser.mjs'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-preview-map.mjs'
       - 'client/js/city-building-placement*'
       - 'client/js/walk-in-shop-core*'
       - 'client/js/citylife.js'
@@ -69,10 +71,11 @@ jobs:
           node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 off
 
       - run: |
-          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-citywide.log 2>&1 &
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
           node scripts/city-infamous-street-start-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-infamous-walls-browser.mjs
@@ -81,3 +84,4 @@ jobs:
           node scripts/city-curb-fleet-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382

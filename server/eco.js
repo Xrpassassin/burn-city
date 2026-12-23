@@ -165,12 +165,16 @@ function trades(t, when) {
     if (n.LedgerEntryType === 'RippleState' && pf.Balance && f.Balance) { const hi = f.HighLimit && f.HighLimit.issuer, lo = f.LowLimit && f.LowLimit.issuer, amm = byAmm[hi] ? hi : byAmm[lo] ? lo : null; if (!amm) continue;
       const p = byAmm[amm], other = amm === lo ? hi : lo, tk = tokOf(p, other, f.Balance.currency); if (!tk) continue; const o = touched.get(p) || {}; o[tk.name] = (amm === lo ? 1 : -1) * (+f.Balance.value - (+pf.Balance.value)); touched.set(p, o); } }
   const arb = tx.TransactionType === 'Payment' && tx.Account === tx.Destination, hops = touched.size, hash = t.hash || tx.hash;
+  const fresh = [];
   for (const [p, d] of touched) { const ks = Object.keys(d).filter(k => d[k]), from = ks.find(k => d[k] > 0) || null, to = ks.find(k => d[k] < 0) || null;
     let xrp = d.XRP ? Math.abs(d.XRP) : 0; if (!xrp) for (const k of ks) { const n = eco.nodes.find(x => x.name === k); const pr = n && (n.price_amm || n.price_xrp); if (pr) xrp = Math.max(xrp, Math.abs(d[k]) * pr); }
-    const key = hash + ':' + p.amm; if (xrp > 0 && !recentSeen.has(key)) { recentSeen.add(key); recent.push({ hash, amm: p.amm, acct: tx.Account, xrp: +xrp.toFixed(4), from, to, arb, hops, kind: tx.TransactionType, t: when || Date.now() }); } }
+    const key = hash + ':' + p.amm; if (xrp > 0 && !recentSeen.has(key)) { recentSeen.add(key); fresh.push({ hash, amm: p.amm, acct: tx.Account, xrp: +xrp.toFixed(4), from, to, arb, hops, kind: tx.TransactionType, t: when || Date.now() }); recent.push({ hash, amm: p.amm, acct: tx.Account, xrp: +xrp.toFixed(4), from, to, arb, hops, kind: tx.TransactionType, t: when || Date.now() }); } }
   recent.sort((x, y) => x.t - y.t); const cut = Date.now() - 30 * 60e3; while (recent.length && (recent[0].t < cut || recent.length > 200)) { const r = recent.shift(); recentSeen.delete(r.hash + ':' + r.amm); }
   status.trades15m = recent.length;
+  if (fresh.length && Date.now() - (fresh[0].t || 0) < 120e3) for (const fn of tradeListeners) { try { fn(fresh); } catch {} }
 }
+// listeners for newly recorded validated swaps (server/amm-nearby-watch.js relays them to nearby players)
+const tradeListeners = [];
 async function connect() {
   if (process.env.ECO_NO_WS === '1') return;   // tests
   const url = WSS[wsi++ % WSS.length]; status.stream = 'connecting';
@@ -399,6 +403,7 @@ function send(req, res_, o, type) {
 }
 module.exports = {
   start, applyPromoted, _boot: boot, _warmUp: warmUp, _warm: () => ({ ...warm, snap: warm.snap && { ...warm.snap } }), _goodFile: GOOD_FILE, _publish: () => publish(), _connectPromoted: connectPromoted, status: () => ({ ...status, warm: { validated: warm.validated, at: warm.at || null, why: warm.why, reserves: warm.reservesOk + '/' + warm.reservesTotal, marketDone: warm.marketDone, heldPublishes: warm.held, snapshot: warm.snap ? { ts: warm.snap.ts, hit: warm.snap.hit, of: warm.snap.of } : null, savedTs: warm.savedTs }, keyed: XrplTo.keyed(), xrplto: XrplTo.stats(), xrplmeta: XM.stats(), promoted: { ...Promote.status(), ...pstat, streams: status.promotedStream || [], nodes: eco ? eco.nodes.filter(n => n.promoted).map(n => n.name) : [] } }), _promoteRun: () => promoteRun, _xrpltoPass: xrpltoPass, data: () => eco, rpc: (m, p) => rpc(m, p), _load: () => { eco = loadBase(); }, _readPool: async p => { await readPool(p, true); recompute(); return p; }, _bhCache: bhCache, _trades: trades, _recent: () => recent, _sweep: sweep, _market: market, _discover: discover, _curName: curName, _safeNodeName: safeNodeName,
+  onTrades: fn => { if (typeof fn === 'function') tradeListeners.push(fn); },
   serve: (req, r) => out ? send(req, r, out, 'application/javascript; charset=utf-8') : false,
   serveLive: (req, r) => live ? send(req, r, live, 'application/json') : false,
 };

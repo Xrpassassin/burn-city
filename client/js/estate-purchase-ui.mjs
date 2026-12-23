@@ -46,6 +46,21 @@ export function mountEstatePurchase(container,propertyId,{api='https://burn-city
    }});
   }catch(error){if(error?.code!=='sign_in_cancelled')throw error;}
  }
+ async function signInWithJoey(){
+  try{
+   const {openEstateJoeySignIn}=await import('./estates-joey-wallet.mjs');
+   const signed=await openEstateJoeySignIn({api,storage,opener:document.activeElement,onAuthenticated:()=>{
+    if(section.isConnected){
+     const next=section.nextSibling;
+     section.remove();
+     const fresh=mountEstatePurchase(container,propertyId,{api,fetcher,storage,onSettled,onAuthenticated});
+     if(next?.parentNode===container)container.insertBefore(fresh,next);
+    }
+    onAuthenticated();
+   }});
+   return signed;
+  }catch(error){if(error?.code!=='sign_in_cancelled')throw error;}
+ }
  const routeReady=fetcher(api+'/api/estates/status',{method:'GET',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(8000)})
   .then(async r=>estateFundingRoute(r.ok?await r.json():null)).catch(()=>estateFundingRoute(null))
   .then(text=>{funding.textContent='Funding route: '+text;});
@@ -53,10 +68,12 @@ export function mountEstatePurchase(container,propertyId,{api='https://burn-city
   if(!storage.getItem('bcToken')){
    note.textContent='Connect your Xaman wallet to view the server-verified price and purchase availability. Signing in does not reserve a home or authorize a payment.';
    button('Sign in to purchase property',signInToBuy);
+   button('Sign in with Joey Wallet',signInWithJoey);
    return;
   }
   const state=await request('');distributionsActive=state.distributionsEnabled===true;xrpProfitActive=state.imgXrpProfitDistributionsEnabled===true;extraIncome.textContent='Virtual property is for gameplay access only; there is no financial claim on treasury funds or AMM liquidity. Any separate bonus processing is discretionary and never guaranteed.';
-  if(reservationId){const state=await request('/purchase/session?reservationId='+encodeURIComponent(reservationId));if(state.ok){if(state.status==='settled'){receipt(state);return;}if(state.status==='expired'){note.textContent='This reservation expired. If you paid before the deadline, your payment is verified and settled automatically; do not pay again.';const lateCheck=async()=>{try{const r=await check();if(r.ok)return;}catch(e){if(!['reservation_not_active','payment_payload_not_found'].includes(e.code))throw e;}const result=await request('/purchase/payment/review',{reservationId});note.textContent=result.status==='already_settled'?'Payment already settled.':result.status==='needs_review'?'Payment verified and held for review. No second payment is needed.':result.status;};button('Check expired payment',lateCheck);if(!busy){busy=true;lateCheck().catch(e=>{note.textContent=e.message;}).finally(()=>{busy=false;});}return;}if(state.status==='reserved'){note.textContent='You have a reserved property. Continue your existing payment; do not create a second one.';button('Continue in Xaman',start);button('Check signed payment',check);startPolling();return;}}}
+  const joeyPay=()=>button('Pay with Joey Wallet',async()=>{const {openEstateJoeyPayment}=await import('./estates-joey-wallet.mjs');await openEstateJoeyPayment({api,reservationId,storage});});
+  if(reservationId){const state=await request('/purchase/session?reservationId='+encodeURIComponent(reservationId));if(state.ok){if(state.status==='settled'){receipt(state);return;}if(state.status==='expired'){note.textContent='This reservation expired. If you paid before the deadline, your payment is verified and settled automatically; do not pay again.';const lateCheck=async()=>{try{const r=await check();if(r.ok)return;}catch(e){if(!['reservation_not_active','payment_payload_not_found'].includes(e.code))throw e;}const result=await request('/purchase/payment/review',{reservationId});note.textContent=result.status==='already_settled'?'Payment already settled.':result.status==='needs_review'?'Payment verified and held for review. No second payment is needed.':result.status;};button('Check expired payment',lateCheck);if(!busy){busy=true;lateCheck().catch(e=>{note.textContent=e.message;}).finally(()=>{busy=false;});}return;}if(state.status==='reserved'){note.textContent='You have a reserved property. Continue your existing payment; do not create a second one.';button('Continue in Xaman',start);joeyPay();button('Check signed payment',check);startPolling();return;}}}
   if(state.owned?.some(p=>p.propertyId===propertyId)){receipt({});return;}
   const quote=await request('/purchase/quote?propertyId='+encodeURIComponent(propertyId));
   if(!quote.ok){note.textContent=quote.error==='estate_treasury_cannot_purchase'?'Choose a purchasing wallet different from the Estates treasury.':quote.error;return;}
@@ -89,6 +106,7 @@ export function mountEstatePurchase(container,propertyId,{api='https://burn-city
   if(e.code==='sign_in_with_xaman'){
    actions.replaceChildren();
    button('Reconnect Xaman wallet',signInToBuy);
+   button('Sign in with Joey Wallet',signInWithJoey);
   }
  });return section;
 }

@@ -18,9 +18,11 @@ jobs:
     timeout-minutes: 12
     strategy:
       matrix:
-        viewport: [desktop,mobile]
+        viewport: [desktop,mobile,landscape]
     env:
       FAR_INTERACT_VIEW: ${{ matrix.viewport }}
+      FAR_INTERACT_AUDIO: ${{ matrix.viewport == 'landscape' && 'blocked' || 'enabled' }}
+      FAR_INTERACT_REPEAT: ${{ matrix.viewport == 'desktop' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

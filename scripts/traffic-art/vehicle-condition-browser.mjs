@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import {checkVehicleHud} from './vehicle-hud-check.mjs';
 import {trafficDiagnostic,isolateStaticTrafficContext} from './traffic-browser-diagnostics.mjs';
 import { chromium } from 'playwright';
 const base=process.argv[2]||'http://127.0.0.1:8059';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const shot=process.env.CONDITION_SHOTS;
 try{
- for(const [w,h,touch] of [[960,640,false],[390,844,true]]){
+ for(const [w,h,touch] of [[960,640,false],[390,844,true],[375,667,true],[568,320,true]]){
   const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
   let diagnose;
   try{
@@ -32,6 +33,7 @@ try{
     return {body:q.body,max:q.spec.body,speed:q.speed,zones:q.damageZones??[],hud:document.getElementById('city-loaner-status').textContent,count:m?.geometry.drawRange.count??0,visible:m?.visible??false,particles:Array.from(m?.geometry.attributes.position.array.slice(0,24)??[]),alphas:Array.from(m?.geometry.attributes.color.array.slice(0,32).filter((_,i)=>i%4===3)??[]),camDist:Math.hypot(window.__city.C.position.x-q.x,window.__city.C.position.z-q.z)};
    });
    await p.waitForFunction(()=>{const q=window.__traffic.loaners.cars[0],c=window.__city.C.position;return Math.hypot(c.x-q.x,c.z-q.z)>6;},null,{timeout:20000});
+   console.log('HUD',w,h,await checkVehicleHud(p));
    const intact=await state();assert.equal(intact.count,0);assert.equal(intact.visible,false);
    if(shot)await p.screenshot({path:shot+'/'+w+'-intact.png'});
    // Existing city collision path: seed a hard-impact speed and one ordinary circle collider.
@@ -63,6 +65,7 @@ try{
    let damaged=await state();
    console.log(w+'×'+h,JSON.stringify({intact,scuffed,damaged,faults}));
    damaged=await checkCue(damaged);
+   console.log('Critical HUD',w,h,await checkVehicleHud(p,{critical:true}));
    await p.evaluate(()=>{
     const m=window.__traffic.grp.getObjectByName('traffic-condition-vapour');
     window.__conditionDraws=0;m.onAfterRender=()=>window.__conditionDraws++;

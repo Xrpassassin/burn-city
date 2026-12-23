@@ -8,6 +8,9 @@ const Q = new URLSearchParams(location.search);
 let creditsPreview;
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
+// Ordinary conversation is passive-only. Keep the prompt/picker and opener in
+// agreement so a disabled conversation cannot claim the city's USE interaction.
+const conversationAvailable = () => !OFF && !window.__cityWanted?.active;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
 let sheet = null, current = null, busy = false, histories = new Map();
 let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
@@ -167,7 +170,7 @@ function resetConfrontation(text='') {
   confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
-  if (OFF || !npc?.id || window.__cityWanted?.active) return false;
+  if (!conversationAvailable() || !npc?.id) return false;
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
@@ -237,8 +240,8 @@ export function startNpcChat({ server = '', token } = {}) {
   };
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
   // app.js pointerup calls this before tower/sign picking; true = handled.
-  window.__npcChatPick = e => { if (state.open && e.target !== window.__city?.R?.domElement) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
+  window.__npcChatPick = e => { if (!conversationAvailable() || (state.open && e.target !== window.__city?.R?.domElement)) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
   // Walking right up to someone offers "Talk to …" on the E / Tap-here prompt.
-  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
+  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open || !conversationAvailable()) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
   if (Q.get('npcchattest') === '1' || Q.get('debug') === '1') window.__npcChat = { open: openNpcChat, close: closeNpcChat, pick: pickNpcAt, candidates, send: t => send(t), state };
 }

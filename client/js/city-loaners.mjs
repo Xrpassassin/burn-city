@@ -1,3 +1,4 @@
+import {instrumentHud} from './city-loaner-hud.mjs';
 import {vehicleWearLabel} from './city-vehicle-wear.mjs';
 import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from './city-loaner-core.mjs';
 import {distToStreet, lanePoint} from './traffic-core.mjs';
@@ -7,11 +8,11 @@ import {citySeatScene} from './city-seat-scene.mjs';
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
 export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,curb=false}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
- let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='', lastStatus='';
+ let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='';
  const hud=document.createElement('div');
  hud.id='city-loaner-status';hud.role='status';hud.setAttribute('aria-live','off');hud.hidden=true;
- Object.assign(hud.style,{position:'fixed',zIndex:35,top:'max(calc(env(safe-area-inset-top) + 70px), 82px)',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100vw - 36px)',padding:'8px 12px',border:'1px solid #8597a0',borderRadius:'8px',background:'#15212aee',color:'#f2e9dd',font:'600 13px system-ui',textAlign:'center',pointerEvents:'none'});
  document.body.append(hud);
+ const instruments=instrumentHud(hud);
  const getSim=sim;
  const PUBLIC=curb?CITY_CURB_FLEET.map(b=>{
   const spec=LOANERS.find(q=>q.type===b.type);
@@ -21,7 +22,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
  // are appended only while the server advertises the XRPL fleet.
  let curbMounted=false;
  let pending=null,arm=null,seatScene=null;
- const feedback=text=>{hud.textContent=text;hud.hidden=false;hitLabel=1.8;};
+ const feedback=text=>{instruments.feedback(text);hitLabel=1.8;};
  const send=(op,id)=>window.__citySend?.({t:'cv',op,id});
  const publicOn=()=>curb&&window.__cityCurbCars?.enabled===true;
  const isPublic=q=>q?.publicId!==undefined;
@@ -177,20 +178,32 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   active=q;pending=null;c.P.near=null;
   cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);
  };
- function cancelPublic(notify=true) {
+ // Seat choreography is local presentation until the first driving pose.
+ function restoreCurb(entry,serverPose) {
+  const back=serverPose&&[serverPose.x,serverPose.y,serverPose.z].every(Number.isFinite)?serverPose:entry.origin;
+  cPos.set(back.x,back.y,back.z);c.P.vel.set(0,0,0);c.P.onGround=true;c.P.near=null;
+  c.avatar.position.copy(cPos);c.avatar.rotation.y=entry.yaw;c.avatar.visible=c.getMode()==='explore'&&!c.P.fp;
+ }
+ function cancelPublic(notify=true,serverPose) {
   const q=pending?.car??active;
   if(!isPublic(q))return;
-  if(notify)send('release',q.publicId);
+  if(notify&&!pending?.leaving)send('release',q.publicId);
   // Pending visuals may have moved the player toward the car, but until
   // seating succeeds the authoritative walking origin is still the curb.
-  if(pending?.granted){
-   cPos.copy(pending.origin);c.P.vel.set(0,0,0);c.avatar.position.copy(cPos);c.avatar.visible=!c.P.fp;
-  }
+  if(pending)restoreCurb(pending,serverPose);
   seatScene?.reset();
   pending=null;active=null;entry=null;cooldown=.55;
   hud.hidden=true;
  }
  return {
+  // Stop only the visual handoff while Stand down is in flight. The
+  // server remains the sole authority for wanted state and vehicle ownership.
+  noteLeaveIntent(){
+   if(!pending||pending.leaving)return;
+   pending.leaving=true;seatScene?.reset();restoreCurb(pending);
+  },
+  cancelWantedHandoff(pos){if(pending)cancelPublic(false,pos);},
+  get pendingOrigin(){return pending?.origin.toArray()??null;},
   acceptsPublic:()=>isPublic(active)||isPublic(getNear())||!!pending,
   get publicDrive(){return isPublic(active)?[active.x,active.z,active.yaw]:null;},
   reply(m){
@@ -198,9 +211,10 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
     const [x,z,yaw]=m.pose;Object.assign(active,{x,z,yaw,speed:0});return;
    }
    if(!pending||m.id!==pending.car.publicId)return;
-   if(m.op!=='granted'){pending=null;seatScene?.reset();feedback('That driver’s seat is no longer available.');return;}
+   if(m.op==='denied'){cancelPublic(false);feedback('That driver’s seat is no longer available.');return;}
+   if(m.op!=='granted')return;
    const q=pending.car;
-   const canAnimate=q.bay.occupied&&!q.vacated&&seatScene?.begin(q);
+   const canAnimate=!pending.leaving&&q.bay.occupied&&!q.vacated&&seatScene?.begin(q);
    q.driver=window.__cityCurbCars?.self;
    pending.granted=performance.now();
    pending.snapAtGrant=window.__cityCurbCars;
@@ -232,7 +246,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
     if(arm?.id!==q.publicId||arm.until<performance.now()){
       arm={id:q.publicId,until:performance.now()+3900};return true;
     }
-    arm=null;pending={car:q,submitted:performance.now(),origin:cPos.clone()};send('claim',q.publicId);return true;
+    arm=null;pending={car:q,submitted:performance.now(),origin:cPos.clone(),yaw:c.avatar.rotation.y};send('claim',q.publicId);return true;
    }
    entry=cPos.clone();active=q;selected=q;c.P.near=null;
    recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
@@ -253,6 +267,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
     }
     if(pending.granted&&!window.__cityWanted?.active){cancelPublic(false);return false;}
     if(!accessible()||document.hidden||performance.now()-pending.submitted>(pending.granted?20000:3100)){cancelPublic();return false;}
+    if(pending.leaving)return true;
     if(pending.granted){
      const done=pending.animate?seatScene.step():performance.now()-pending.granted>1350;
      if(done){const q=pending.car;seatScene?.reset();takePublic(q);return true;}
@@ -284,8 +299,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
    c.C.lookAt(q.x+sx*4,1.04,q.z+sz*4);
    const hp=Math.ceil(q.body/q.spec.body*100);
    const state=hp===0?'Disabled':hp<=35?'Critical':hp<=72?'Damaged':hp<100?'Scuffed':'Intact';
-   const label=q.spec.name+' · '+Math.round(Math.abs(q.speed)*3.6)+' km/h · Condition '+hp+'% · '+state+vehicleWearLabel(q.wear)+(hitLabel>0?' · '+msg:'');
-   if(label!==lastStatus){hud.textContent=label;lastStatus=label;}hud.hidden=false;
+   instruments.drive({label:q.spec.name,kmh:Math.round(Math.abs(q.speed)*3.6),hp,state,wear:vehicleWearLabel(q.wear),message:hitLabel>0?msg:''});
    return true;
   }
  };

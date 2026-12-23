@@ -131,7 +131,11 @@ function build() {
   document.body.append(sheet);
   const input = sheet.querySelector('input'), form = sheet.querySelector('form');
   // Keys typed here never reach the game (WASD/E/Q/H/V shortcuts); Esc closes.
-  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => { if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); } e.stopPropagation(); });
+  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => {
+    if (!state.open) return;
+    if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); }
+    e.stopPropagation();
+  });
   for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'wheel']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   sheet.querySelector('.npcc-x').addEventListener('click', () => closeNpcChat());
   form.addEventListener('submit', e => { e.preventDefault(); send(input.value); });
@@ -185,12 +189,21 @@ export function openNpcChat(npc) {
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
   const input = sheet.querySelector('input'); input.value = '';
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
-  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => input.focus({ preventScroll: true }), 30);
+  const opened = current;
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
+    if (state.open && current === opened) input.focus({ preventScroll: true });
+  }, 30);
   return true;
 }
 export function closeNpcChat() {
   if (!sheet || sheet.hidden) return;
-  sheet.hidden = true; state.open = false; window.__npcChatOpen = false; sheet.querySelector('input').blur(); current = null;
+  state.open = false; window.__npcChatOpen = false; current = null;
+  // A clicked close/back-off button can retain focus until the next paint.
+  // Release any dialogue control synchronously so the very next native key
+  // reaches the city rather than disappearing into a hidden chat sheet.
+  const focused = document.activeElement;
+  if (sheet.contains(focused)) focused.blur();
+  sheet.hidden = true;
 }
 async function send(raw) {
   const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current) return;

@@ -106,6 +106,14 @@ try {
       await page.locator('#npcChat').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#npcChat .npcc-m.me').count(), 2, 'history kept per NPC');
       assert.equal(await page.locator('.npcc-cinder').count(), 0, 'ordinary city chat has no catalog');
+      // A pointer close can focus the button itself. Real movement keys must
+      // return to the game immediately, not disappear into the hidden sheet.
+      const close = page.getByRole('button', {name: 'Close chat'});
+      const prior = await page.evaluate(() => window.__gameKeys);
+      if (touch) await close.tap(); else await close.click();
+      await page.keyboard.press('KeyA');
+      assert.equal(await page.evaluate(() => window.__gameKeys), prior + 1, 'immediate movement key reaches game after close');
+      assert.equal(await page.evaluate(() => document.querySelector('#npcChat').contains(document.activeElement)), false, 'closed sheet releases focus');
       await page.goto(ORIGIN + '/__npcchat.html?cinder-market=1');
       await page.waitForFunction(() => window.__ready);
       const [nx, ny] = await page.evaluate(() => window.__npcAt());

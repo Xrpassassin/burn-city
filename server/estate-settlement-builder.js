@@ -15,6 +15,8 @@
 //   POST /api/estates/settlement/move            owner only { propertyId, zone, id, x, y, z, ry, label?, color? }
 //   POST /api/estates/settlement/delete          owner only { propertyId, zone, id }
 //   POST /api/estates/settlement/clear | undo | redo   owner only
+//   POST /api/estates/settlement/graphic         owner only { propertyId, zone, id, mediaId | mediaRef | mediaUrl | null }  (billboard graphic)
+//   GET  /api/estates/settlement/graphics        owner only ?propertyId=...  (lot uploads available for billboards)
 // Every successful write calls onBroadcast({ type:'estate_settlement_update', propertyId, zone, revision, action, items }).
 
 const crypto = require('crypto');
@@ -42,6 +44,14 @@ const LIMITS = Object.freeze({
 const PROPERTY_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ITEM_ID_RE = /^si_[a-f0-9]{16}$/;
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+// Billboard graphics reuse the Estates YardMedia upload store (estate_yard_media_uploads): the only accepted references are
+// an upload id "yu_<20 hex>", the yard-media ref "upload:yu_...", or the same-origin served path
+// "/api/estates/yard-media/image?id=yu_...". External URLs, data:, javascript:, traversal and markup are all rejected.
+const MEDIA_ID_RE = /^yu_[a-f0-9]{20}$/;
+const MEDIA_REF_RE = /^upload:(yu_[a-f0-9]{20})$/;
+const MEDIA_PATH_RE = /^\/api\/estates\/yard-media\/image\?id=(yu_[a-f0-9]{20})$/;
+const mediaPath = id => '/api/estates/yard-media/image?id=' + id;
+const BILLBOARD_PIECES = new Set(CATALOG.pieces.filter(p => p.billboard === true).map(p => p.id));
 
 class SettlementError extends Error {
   constructor(status, code, extra) { super(code); this.status = status; this.code = code; this.extra = extra || null; }
@@ -73,6 +83,24 @@ function cleanLabel(v) {
   if (s.length > LIMITS.maxLabelLength) fail(400, 'label_too_long', { maxLabelLength: LIMITS.maxLabelLength });
   return s || null;
 }
+// Returns the upload id, or null when the caller asked to clear the graphic.
+function parseMediaRef(body) {
+  const keys = ['mediaId', 'mediaRef', 'mediaUrl', 'graphic'].filter(k => Object.hasOwn(body, k));
+  if (!keys.length) fail(400, 'missing_media_ref');
+  const vals = keys.map(k => body[k]);
+  if (vals.every(v => v === null || v === '')) return null;
+  let id = null;
+  for (const v of vals) {
+    if (typeof v !== 'string') fail(400, 'invalid_media_ref');
+    const m = MEDIA_ID_RE.test(v) ? [v] : (MEDIA_REF_RE.exec(v) || MEDIA_PATH_RE.exec(v));
+    if (!m) fail(400, 'invalid_media_ref');
+    const got = m[0].startsWith('yu_') ? m[0] : m[1];
+    if (id && id !== got) fail(400, 'invalid_media_ref');
+    id = got;
+  }
+  return id;
+}
+
 function cleanColor(v) {
   if (v == null || v === '') return null;
   if (typeof v !== 'string' || !COLOR_RE.test(v)) fail(400, 'invalid_color');
@@ -195,6 +223,9 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS estate_settlement_items_lot ON estate_settlement_items(property_id, zone)',
   "CREATE TABLE IF NOT EXISTS estate_settlement_history (seq INTEGER PRIMARY KEY AUTOINCREMENT, property_id TEXT NOT NULL, zone TEXT NOT NULL, stack TEXT NOT NULL CHECK(stack IN ('undo','redo')), action TEXT NOT NULL, snapshot_json TEXT NOT NULL, created_at INTEGER NOT NULL)",
   'CREATE INDEX IF NOT EXISTS estate_settlement_history_idx ON estate_settlement_history(property_id, zone, stack, seq)',
+  // Billboard graphics live in their own table so the item table and its history stay untouched; keyed by item id.
+  'CREATE TABLE IF NOT EXISTS estate_settlement_billboards (item_id TEXT PRIMARY KEY, property_id TEXT NOT NULL, zone TEXT NOT NULL, media_id TEXT NOT NULL, updated_at INTEGER NOT NULL) WITHOUT ROWID',
+  'CREATE INDEX IF NOT EXISTS estate_settlement_billboards_lot ON estate_settlement_billboards(property_id, zone)',
   'CREATE TABLE IF NOT EXISTS estate_settlement_meta (property_id TEXT NOT NULL, zone TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (property_id, zone)) WITHOUT ROWID'
 ];
 
@@ -202,7 +233,16 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
   if (!db) throw new TypeError('db is required');
   let schemaReady = false;
   const hasTable = name => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-  function ensureSchema() { if (schemaReady) return; for (const sql of SCHEMA) db.exec(sql); schemaReady = true; }
+  function ensureSchema() {
+    if (schemaReady) return;
+    for (const sql of SCHEMA) db.exec(sql);
+    // Per-upload takedown flag (admin moderation of billboard graphics). Additive column on the existing YardMedia upload table.
+    if (hasTable('estate_yard_media_uploads')) {
+      const cols = db.prepare('PRAGMA table_info(estate_yard_media_uploads)').all().map(c => c.name);
+      if (!cols.includes('settlement_moderated')) db.exec('ALTER TABLE estate_yard_media_uploads ADD COLUMN settlement_moderated INTEGER NOT NULL DEFAULT 0');
+    }
+    schemaReady = true;
+  }
   function tx(fn) {
     db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
@@ -222,8 +262,30 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
     return owner;
   }
 
+  // ---- billboard graphics
+  function billboardMap(propertyId, zone) {
+    if (!hasTable('estate_settlement_billboards')) return new Map();
+    return new Map(db.prepare('SELECT item_id, media_id FROM estate_settlement_billboards WHERE property_id=? AND zone=?').all(propertyId, zone).map(r => [r.item_id, r.media_id]));
+  }
+  function uploadState(propertyId, mediaId) {
+    // 'ok' | 'missing' | 'moderated' (upload taken down, or every yard-media item showing it is hidden / removed by moderation)
+    if (!MEDIA_ID_RE.test(mediaId) || !hasTable('estate_yard_media_uploads')) return 'missing';
+    const cols = db.prepare('PRAGMA table_info(estate_yard_media_uploads)').all().map(c => c.name);
+    const up = db.prepare('SELECT property_id' + (cols.includes('settlement_moderated') ? ', settlement_moderated' : '') + ' FROM estate_yard_media_uploads WHERE id=?').get(mediaId);
+    if (!up || up.property_id !== propertyId) return 'missing';
+    if (up.settlement_moderated) return 'moderated';
+    if (hasTable('estate_yard_media')) {
+      const ref = 'upload:' + mediaId;
+      const rows = db.prepare('SELECT image_url, faces_json, status, moderation_state FROM estate_yard_media WHERE property_id=?').all(propertyId)
+        .filter(r => r.image_url === ref || (typeof r.faces_json === 'string' && r.faces_json.includes('"' + ref + '"')));
+      if (rows.length && rows.every(r => r.status === 'hidden' || r.moderation_state === 'hidden' || r.moderation_state === 'removed')) return 'moderated';
+    }
+    return 'ok';
+  }
+
   function loadItems(propertyId, zone) {
     if (!hasTable('estate_settlement_items')) return [];
+    const boards = billboardMap(propertyId, zone);
     return db.prepare('SELECT id, piece_id, x, y, z, ry, label, color, prefab_id, created_at FROM estate_settlement_items WHERE property_id=? AND zone=? ORDER BY created_at, rowid').all(propertyId, zone)
       .filter(r => PIECES.has(r.piece_id))
       .map(r => {
@@ -232,6 +294,13 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
         if (r.color && COLOR_RE.test(r.color)) o.color = r.color;
         if (r.prefab_id) o.prefabId = r.prefab_id;
         o.createdAt = r.created_at;
+        const mid = BILLBOARD_PIECES.has(r.piece_id) ? boards.get(r.id) : null;
+        if (mid && MEDIA_ID_RE.test(mid)) {
+          o.mediaId = mid;
+          const st = uploadState(propertyId, mid);
+          if (st === 'ok') o.mediaUrl = mediaPath(mid);
+          else { o.mediaUrl = null; o.mediaHidden = true; o.mediaState = st; }
+        }
         return o;
       });
   }
@@ -241,7 +310,7 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
   const stackDepth = (propertyId, zone, stack) => hasTable('estate_settlement_history')
     ? db.prepare('SELECT COUNT(*) AS n FROM estate_settlement_history WHERE property_id=? AND zone=? AND stack=?').get(propertyId, zone, stack).n : 0;
 
-  const snapshotOf = items => JSON.stringify(items.map(i => [i.id, i.pieceId, i.x, i.y, i.z, i.ry, i.label || null, i.color || null, i.prefabId || null, i.createdAt]));
+  const snapshotOf = items => JSON.stringify(items.map(i => [i.id, i.pieceId, i.x, i.y, i.z, i.ry, i.label || null, i.color || null, i.prefabId || null, i.createdAt, i.mediaId || null]));
   function parseSnapshot(json) {
     let arr = []; try { arr = JSON.parse(json); } catch { arr = []; }
     const out = [];
@@ -251,6 +320,7 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
       if (c[6]) o.label = c[6];
       if (c[7]) o.color = c[7];
       if (c[8]) o.prefabId = c[8];
+      if (typeof c[10] === 'string' && MEDIA_ID_RE.test(c[10]) && BILLBOARD_PIECES.has(c[1])) o.mediaId = c[10];
       o.createdAt = Number.isFinite(c[9]) ? c[9] : now();
       out.push(o);
     }
@@ -268,6 +338,12 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
     db.prepare('DELETE FROM estate_settlement_items WHERE property_id=? AND zone=?').run(propertyId, zone);
     const ins = db.prepare('INSERT INTO estate_settlement_items (id, property_id, zone, piece_id, x, y, z, ry, label, color, prefab_id, created_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
     for (const i of items) ins.run(i.id, propertyId, zone, i.pieceId, i.x, i.y, i.z, i.ry, i.label || null, i.color || null, i.prefabId || null, i.createdAt, account);
+    if (hasTable('estate_settlement_billboards')) {
+      db.prepare('DELETE FROM estate_settlement_billboards WHERE property_id=? AND zone=?').run(propertyId, zone);
+      const insB = db.prepare('INSERT INTO estate_settlement_billboards (item_id, property_id, zone, media_id, updated_at) VALUES (?,?,?,?,?)');
+      const t = now();
+      for (const i of items) if (i.mediaId && BILLBOARD_PIECES.has(i.pieceId)) insB.run(i.id, propertyId, zone, i.mediaId, t);
+    }
     bumpRevision(propertyId, zone);
   }
 
@@ -491,7 +567,75 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
     return res;
   }
 
+  function setGraphic(account, body) {
+    const { propertyId, zone } = prepare(account, body);
+    const mediaId = parseMediaRef(body);
+    ensureSchema();
+    let changed = false;
+    const res = tx(() => {
+      checkRevision(body, propertyId, zone);
+      const before = loadItems(propertyId, zone);
+      const idx = findItem(before, body);
+      const cur = before[idx];
+      if (!BILLBOARD_PIECES.has(cur.pieceId)) fail(400, 'not_a_billboard', { pieceId: cur.pieceId });
+      if (mediaId) {
+        const st = uploadState(propertyId, mediaId);
+        if (st === 'missing') fail(400, 'unknown_upload');
+        if (st === 'moderated') fail(409, 'graphic_moderated');
+      }
+      if ((cur.mediaId || null) === mediaId) return { ...view(propertyId, zone), action: 'no_change', changed: false };
+      const next = { ...cur };
+      if (mediaId) next.mediaId = mediaId; else delete next.mediaId;
+      const after = before.slice(); after[idx] = next;
+      changed = true;
+      return { ...commit(propertyId, zone, before, after, account, mediaId ? 'graphic_set' : 'graphic_cleared', { graphic: { id: cur.id, mediaId } }), changed: true };
+    });
+    if (changed) emit(propertyId, zone, mediaId ? 'graphic_set' : 'graphic_cleared');
+    return res;
+  }
+
+  function listGraphics(account, query) {
+    const propertyId = query.get('propertyId');
+    requireOwner(propertyId, account);
+    const graphics = [];
+    if (hasTable('estate_yard_media_uploads')) {
+      for (const u of db.prepare('SELECT id, mime, width, height, size, created_at FROM estate_yard_media_uploads WHERE property_id=? ORDER BY created_at, id').all(propertyId)) {
+        const st = uploadState(propertyId, u.id);
+        graphics.push({ mediaId: u.id, url: st === 'ok' ? mediaPath(u.id) : null, mime: u.mime, width: u.width, height: u.height, moderated: st !== 'ok' });
+      }
+    }
+    return { ok: true, propertyId, graphics, billboardPieces: [...BILLBOARD_PIECES] };
+  }
+
+  // Called after YardMedia admin moderation: re-broadcast every zone of the lot that has billboard graphics, without bumping
+  // the revision (clients accept equal revisions and re-render).
+  function refreshMedia(propertyId) {
+    if (!propertyId || !validPropertyId(propertyId) || !hasTable('estate_settlement_billboards')) return 0;
+    let n = 0;
+    for (const zone of ZONES) {
+      if (db.prepare('SELECT 1 FROM estate_settlement_billboards WHERE property_id=? AND zone=? LIMIT 1').get(propertyId, zone)) { emit(propertyId, zone, 'media_moderated'); n++; }
+    }
+    return n;
+  }
+  function moderateUpload(mediaId, hidden) {
+    if (typeof mediaId !== 'string' || !MEDIA_ID_RE.test(mediaId)) fail(400, 'invalid_media_ref');
+    ensureSchema();
+    if (!hasTable('estate_yard_media_uploads')) fail(404, 'upload_not_found');
+    const cols = db.prepare('PRAGMA table_info(estate_yard_media_uploads)').all().map(c => c.name);
+    if (!cols.includes('settlement_moderated')) db.exec('ALTER TABLE estate_yard_media_uploads ADD COLUMN settlement_moderated INTEGER NOT NULL DEFAULT 0');
+    const up = db.prepare('SELECT property_id FROM estate_yard_media_uploads WHERE id=?').get(mediaId);
+    if (!up) fail(404, 'upload_not_found');
+    db.prepare('UPDATE estate_yard_media_uploads SET settlement_moderated=? WHERE id=?').run(hidden ? 1 : 0, mediaId);
+    refreshMedia(up.property_id);
+    return { ok: true, mediaId, propertyId: up.property_id, moderated: !!hidden };
+  }
+  function propertyOfYardMediaItem(itemId) {
+    if (typeof itemId !== 'string' || !hasTable('estate_yard_media')) return null;
+    return db.prepare('SELECT property_id FROM estate_yard_media WHERE id=?').get(itemId)?.property_id || null;
+  }
+
   return {
+    setGraphic, listGraphics, refreshMedia, moderateUpload, propertyOfYardMediaItem,
     publicGet, world, catalog, place, placePrefab, move, delete: remove, clear,
     undo: (a, b) => step(a, b, 'undo'), redo: (a, b) => step(a, b, 'redo'),
     _zoneLayout: zoneLayout, _placementProblem: placementProblem
@@ -503,7 +647,8 @@ function createEstateSettlementBuilder({ db, now = () => Date.now(), onBroadcast
 const ROUTES = new Set([
   '/api/estates/settlement', '/api/estates/settlement/world', '/api/estates/settlement/catalog',
   '/api/estates/settlement/place', '/api/estates/settlement/place-prefab', '/api/estates/settlement/move',
-  '/api/estates/settlement/delete', '/api/estates/settlement/clear', '/api/estates/settlement/undo', '/api/estates/settlement/redo'
+  '/api/estates/settlement/delete', '/api/estates/settlement/clear', '/api/estates/settlement/undo', '/api/estates/settlement/redo',
+  '/api/estates/settlement/graphic', '/api/estates/settlement/graphics', '/api/estates/settlement/moderate-upload'
 ]);
 const isSettlementRoute = pathname => ROUTES.has(pathname);
 
@@ -519,7 +664,7 @@ async function readJson(req) {
   return o;
 }
 
-async function handleSettlementRequest({ service, req, url, ip, account, gate }) {
+async function handleSettlementRequest({ service, req, url, ip, account, gate, adminOk = false }) {
   const p = url.pathname, m = req.method;
   try {
     if (p === '/api/estates/settlement' || p === '/api/estates/settlement/world' || p === '/api/estates/settlement/catalog') {
@@ -528,6 +673,20 @@ async function handleSettlementRequest({ service, req, url, ip, account, gate })
       if (p.endsWith('/world')) return { status: 200, body: service.world() };
       if (p.endsWith('/catalog')) return { status: 200, body: service.catalog() };
       return { status: 200, body: service.publicGet(url.searchParams) };
+    }
+    if (p === '/api/estates/settlement/graphics') {
+      if (m !== 'GET') fail(405, 'method_not_allowed');
+      if (!account) fail(401, 'sign_in_required');
+      if (gate && gate('estate-settlement-read:' + ip, 240, 60e3)) fail(429, 'slow_down');
+      return { status: 200, body: service.listGraphics(account, url.searchParams) };
+    }
+    if (p === '/api/estates/settlement/moderate-upload') {
+      // admin: signed-in allowlisted wallet + x-admin-token (verified by the caller), same gate as YardMedia moderation
+      if (m !== 'POST') fail(405, 'method_not_allowed');
+      if (!adminOk) fail(403, 'admin_required');
+      const body = await readJson(req);
+      if (body.action !== 'hide' && body.action !== 'unhide') fail(400, 'invalid_action');
+      return { status: 200, body: service.moderateUpload(body.mediaId ?? body.id, body.action === 'hide') };
     }
     if (m !== 'POST') fail(405, 'method_not_allowed');
     if (!account) fail(401, 'sign_in_required');
@@ -538,6 +697,7 @@ async function handleSettlementRequest({ service, req, url, ip, account, gate })
     if (p.endsWith('/move')) return { status: 200, body: service.move(account, body) };
     if (p.endsWith('/delete')) return { status: 200, body: service.delete(account, body) };
     if (p.endsWith('/clear')) return { status: 200, body: service.clear(account, body) };
+    if (p.endsWith('/graphic')) return { status: 200, body: service.setGraphic(account, body) };
     if (p.endsWith('/undo')) return { status: 200, body: service.undo(account, body) };
     if (p.endsWith('/redo')) return { status: 200, body: service.redo(account, body) };
     fail(404, 'not_found');
@@ -548,4 +708,4 @@ async function handleSettlementRequest({ service, req, url, ip, account, gate })
   }
 }
 
-module.exports = { createEstateSettlementBuilder, handleSettlementRequest, isSettlementRoute, LIMITS, ZONES, SettlementError, PIECES, PREFABS };
+module.exports = { createEstateSettlementBuilder, handleSettlementRequest, isSettlementRoute, LIMITS, ZONES, SettlementError, PIECES, PREFABS, BILLBOARD_PIECES };

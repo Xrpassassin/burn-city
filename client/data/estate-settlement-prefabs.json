@@ -258,7 +258,7 @@
       "deck": true
     },
     {
-      "id": "neon_billboard_frame",
+      "id": "neon_billboard_frame", "billboard": true,
       "label": "Neon Billboard Frame",
       "category": "billboards",
       "zones": [
@@ -275,7 +275,7 @@
       "snap": "ground"
     },
     {
-      "id": "roadside_sign_frame",
+      "id": "roadside_sign_frame", "billboard": true,
       "label": "Roadside Sign Frame",
       "category": "billboards",
       "zones": [

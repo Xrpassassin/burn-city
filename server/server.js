@@ -483,7 +483,10 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.allowed ? 200 : (result.reason === 'unknown_property' ? 404 : result.reason === 'sign_in_required' ? 401 : 403), result);
     }
     if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
-      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      const ymAccount = who()?.acct || null;
+      const moderatedItem = url.pathname === '/api/estates/yard-media/moderate' && req.method === 'POST';
+      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: ymAccount, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      if (moderatedItem && out.status === 200 && out.body?.propertyId) { try { estateSettlement.refreshMedia(out.body.propertyId); } catch {} }   // live billboard fallback after admin hide/remove/unhide
       if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
       return json(res, out.status, out.body);
     }
@@ -500,7 +503,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, out.status, out.body);
     }
     if (EstateSettlement.isSettlementRoute(url.pathname)) {   // Estate settlement builder (server/estate-settlement-builder.js): public reads; owner checks inside
-      const out = await EstateSettlement.handleSettlementRequest({ service: estateSettlement, req, url, ip, account: who()?.acct || null, gate });
+      const stAcct = who()?.acct || null;
+      const stAdmin = url.pathname === '/api/estates/settlement/moderate-upload' ? (adminOk(req, ip) && !!stAcct && estateReviewAdminAccounts instanceof Set && estateReviewAdminAccounts.has(stAcct)) : false;
+      const out = await EstateSettlement.handleSettlementRequest({ service: estateSettlement, req, url, ip, account: stAcct, gate, adminOk: stAdmin });
       return json(res, out.status, out.body);
     }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled

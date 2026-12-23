@@ -125,18 +125,17 @@ let wall = wallLane(view);
 let cross = crossLane(view);
 if (!mapped(wall.observer)) wall.observer = { x: wall.west.x, y: 0, z: round1(wall.west.z - 3.4) };
 assert.equal(mapped(wall.observer), true);
-const car = CITY_CURB_FLEET.find(item => {
-  const pose = {
-    x: round1(item.x + 2.15 * Math.cos(item.yaw)), y: 0,
-    z: round1(item.z - 2.15 * Math.sin(item.yaw)),
-  };
-  return nearCityVehicle(pose, item) && mapped(pose);
-});
-assert.ok(car, 'a contested curb is on a mapped street');
-const curb = {
-  x: round1(car.x + 2.15 * Math.cos(car.yaw)), y: 0,
-  z: round1(car.z - 2.15 * Math.sin(car.yaw)),
-};
+function curbFixture(live) {
+  for (const car of CITY_CURB_FLEET) {
+    const curb = {
+      x: round1(car.x + 2.15 * Math.cos(car.yaw)), y: 0,
+      z: round1(car.z - 2.15 * Math.sin(car.yaw)),
+    };
+    if (nearCityVehicle(curb, car) && isMapped(live, curb)) return { car, curb };
+  }
+  assert.fail('a contested curb is on a mapped street');
+}
+let { car, curb } = curbFixture(view);
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 async function session(mobile, x, z) {
@@ -327,6 +326,14 @@ try {
 
   const driver = await session(true, curb.x, curb.z);
   const other = await session(false, curb.x, curb.z);
+  await adopt([
+    { actor: driver, x: () => curb.x, z: () => curb.z },
+    { actor: other, x: () => curb.x, z: () => curb.z },
+  ], live => {
+    if (isMapped(live, curb)) return false;
+    ({ car, curb } = curbFixture(live));
+    return true;
+  });
   await optIn(driver);
   await optIn(other);
   const driverId = driver.received.find(m => m.t === 'w').id;

@@ -1683,7 +1683,10 @@ const camTouches=e=>[...e.touches].filter(t=>t.identifier!==joy.id&&t.target===R
 addEventListener('touchmove',e=>{const ct=mode==='explore'&&!P.fp&&pinchDist?camTouches(e):null;if(ct&&ct.length>=2){const a=ct[0],b=ct[1],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);if(pinchDist)exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+(pinchDist-d)*.025,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX);pinchDist=d;return}for(const t of e.changedTouches){if(t.identifier===joy.id){const r=jEl.getBoundingClientRect(),j=cityStick(t.clientX-r.left-CITY_WALK.stickSize/2,t.clientY-r.top-CITY_WALK.stickSize/2);joy.x=j.x;joy.y=j.y;kEl.style.left=35+j.x*CITY_WALK.knobTravel+'px';kEl.style.top=35+j.y*CITY_WALK.knobTravel+'px'}
  else if(t.identifier===look.id&&mode!=='orbit'){const d=cityLook(t.clientX-look.x,t.clientY-look.y,'touch');yp.yaw+=d.yaw;yp.pitch=clampPitch(yp.pitch+d.pitch);look.x=t.clientX;look.y=t.clientY}}},{passive:true});
 R.domElement.addEventListener('touchstart',e=>{const ct=mode==='explore'&&!P.fp?camTouches(e):[];if(ct.length>=2){const a=ct[0],b=ct[1];pinchDist=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);look.id=null;return}const t=e.changedTouches[0];if(mode!=='orbit'){look.id=t.identifier;look.x=t.clientX;look.y=t.clientY}},{passive:true});
-addEventListener('touchend',e=>{for(const t of e.changedTouches){if(t.identifier===joy.id){joy.id=null;joy.x=joy.y=0;kEl.style.left=kEl.style.top='35px'}if(t.identifier===look.id)look.id=null}if(camTouches(e).length<2)pinchDist=0});
+// Native interruptions must release the same tracked fingers as a normal lift.
+const endCityTouch=e=>{for(const t of e.changedTouches){if(t.identifier===joy.id){joy.id=null;joy.x=joy.y=0;kEl.style.left=kEl.style.top='35px'}if(t.identifier===look.id)look.id=null}if(camTouches(e).length<2)pinchDist=0};
+addEventListener('touchend',endCityTouch);
+addEventListener('touchcancel',endCityTouch);
 const hold=(id,k)=>{const el=$(id);el.addEventListener('touchstart',e=>{tb[k]=1;e.preventDefault()},{passive:false});el.addEventListener('touchend',()=>tb[k]=0);el.addEventListener('touchcancel',()=>tb[k]=0)};['tJump:jump','tRun:run','tUp:up','tDown:down'].forEach(s=>hold(...s.split(':')));
 $('tUse').addEventListener('touchstart',e=>{interact();e.preventDefault()},{passive:false});
 

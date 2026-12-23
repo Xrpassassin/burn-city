@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as TS from './tower-shape-core.mjs';
+import * as THREE from '../vendor/three/build/three.module.min.js';
 
 const near = (a, b, e = .02) => Math.abs(a - b) <= e;
 
@@ -84,7 +85,45 @@ assert.equal(TS.shapeMode('?shape=classic'), 'classic'); assert.equal(TS.shapeMo
 // ---- wiring (app.js + memes-circle): shaped districts keep their classic plot radius; quarter uses the same ruler; no xrpl.to
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8'), mcs = readFileSync(new URL('./memes-circle.mjs', import.meta.url), 'utf8'), mcc = readFileSync(new URL('./memes-circle-core.mjs', import.meta.url), 'utf8');
 assert.match(app, /from '\.\/tower-shape-core\.mjs'/); assert.match(app, /n\.w=towerWClassic\(n\);\s*\n\s*n\.distR=/, 'district radius from the classic width (positions never move)');
-assert.match(app, /n\.wMax=\+plotMaxW\(n\.distR,n\.minor\)/); assert.match(app, /uniform float d,t,day,flash,uLit;/, 'grand facade = a uniform, one program');
+assert.match(app, /n\.wMax=\+plotMaxW\(n\.distR,n\.minor\)/);
+// The facade contract concerns program identity, not the order/number of
+// uniforms in a GLSL declaration. Exercise the actual material factories
+// with the bundled Three.js, without importing app.js (which starts the city).
+function sourceRange(start,end){
+  const a=app.indexOf(start), b=app.indexOf(end,a);
+  assert.ok(a>=0&&b>a, 'facade source boundaries must exist');
+  return app.slice(a,b);
+}
+const vistaSource=sourceRange('const vistaDefines=', 'const E=');
+const sharedShaderSource=sourceRange('const NOISE=', '// ---------- layout');
+const materialSource=sourceRange('function bMat(', 'const stdCache=');
+const factorySource=sourceRange('const TDENS=', '// shared tier part materials');
+const makeFacadeFactories=new Function('THREE','TIER','EMBER_VISTA','EMBER_ARCHITECTURE','U',
+  vistaSource+sharedShaderSource+materialSource+factorySource+'return {tierMat,grandMat};');
+for(const tier of ['low','high'])for(const [vista,architecture] of [[false,false],[true,false],[true,true]]){
+  const U={t:{value:0},day:{value:0},flash:{value:0},emberVista:{value:0}};
+  const {tierMat,grandMat}=makeFacadeFactories(THREE,tier,vista,architecture,U);
+  const standard=tierMat(0xff5a1a,2,0), grand=grandMat(0xff5a1a,2,0);
+  const coreStandard=tierMat(0xff5a1a,2,1), coreGrand=grandMat(0xff5a1a,2,1);
+  // These are separate material instances, but the same shader program
+  // inputs per quality/preview. No per-tower source/define variant.
+  const signature=m=>({type:m.type,vertex:m.vertexShader,fragment:m.fragmentShader,defines:m.defines,
+    fog:m.fog,lights:m.lights,glslVersion:m.glslVersion,customKey:m.customProgramCacheKey()});
+  for(const m of [grand,coreStandard,coreGrand]){
+    assert.notEqual(m,standard);
+    assert.deepEqual(signature(m),signature(standard),'grand/landmark facade uses the same program inputs');
+  }
+  const declaredFloats=[...standard.fragmentShader.matchAll(/uniform\s+float\s+([^;]+);/g)]
+    .flatMap(m=>m[1].split(',').map(v=>v.trim()));
+  for(const name of ['d','t','day','flash','uLit','emberVista','uEmberCore'])
+    assert.equal(declaredFloats.filter(v=>v===name).length,1,'declared float uniform '+name);
+  assert.match(standard.fragmentShader,/mix\(\.42,\.78,day\)-uLit/,'uLit controls lit-window threshold in the shader');
+  assert.deepEqual([standard,grand,coreStandard,coreGrand].map(m=>m.uniforms.uLit.value),[0,.2,0,.2]);
+  assert.deepEqual([standard,grand,coreStandard,coreGrand].map(m=>m.uniforms.uEmberCore.value),[0,0,1,1]);
+  assert.equal(tierMat(0xff5a1a,2,0),standard,'the regular facade material is cached');
+  assert.equal(grandMat(0xff5a1a,2,1),coreGrand,'the landmark grand material is cached');
+  for(const m of [standard,grand,coreStandard,coreGrand])m.dispose();
+}
 assert.match(mcs, /shapeMode\(location\.search\)/); assert.match(mcc, /shapeW\(t\.tvl\)/);
 assert.ok(!/xrpl\.to/.test(readFileSync(new URL('./tower-shape-core.mjs', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '')), 'no data calls in the shape core');
 assert.match(readFileSync(new URL('../sw.js', import.meta.url), 'utf8'), /'js\/tower-shape-core\.mjs'/, 'precached');

@@ -43,13 +43,38 @@ try{
    await p.locator('#city-loaner-showroom summary').click();
    assert.match(await p.locator('#city-loaner-showroom').textContent(),/Free local test drives/);
    await p.locator('#city-loaner-showroom summary').click();
-   await p.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Drive Comet'));
+   // Hidden prompts retain their last text; wait for the actual actionable target.
+   await p.waitForFunction(()=>{
+    const prompt=document.getElementById('prompt'),target=window.__city?.P?.near;
+    if(!prompt||!target?.label?.startsWith('Drive Comet')||typeof target.act!=='function')return false;
+    const {display,visibility}=getComputedStyle(prompt);
+    return display!=='none'&&visibility==='visible'&&prompt.textContent.endsWith(target.label);
+   });
+   await p.evaluate(mobile=>{
+    addEventListener(mobile?'touchstart':'keydown',e=>{
+     if(!mobile&&e.code!=='KeyE')return;
+     const prompt=document.getElementById('prompt');
+     const traffic=window.__traffic,comet=traffic.loaners.cars[0];
+     const nearbyCars=traffic.sim?.()?.cars?.filter(car=>car.on&&Math.hypot(car.x-comet.x,car.z-comet.z)<6)
+      .map(car=>[car.x,car.z,car.yaw,car.v]);
+     window.__loanerInputAtEntry={trusted:e.isTrusted,target:e.target?.id||e.target?.tagName,nearbyCars,
+      nearby:window.__city.P.near?.label,prompt:prompt.textContent,shown:getComputedStyle(prompt).display!=='none'};
+    },{capture:true,once:true});
+   },mobile);
    if(mobile){
     const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
     assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
     await p.locator('#tUse').tap();
    }else await p.keyboard.press('e');
-   await p.waitForFunction(()=>window.__traffic.loaners.active);
+   try{
+    await p.waitForFunction(()=>window.__traffic.loaners.active);
+   }catch(error){
+    console.error('Loaner entry did not activate',await p.evaluate(()=>({
+     input:window.__loanerInputAtEntry??null,position:window.__city.P.pos.toArray(),grounded:window.__city.P.onGround,
+     nearby:window.__city.P.near?.label,loaner:window.__traffic.loaners.label,focus:document.activeElement?.id
+    })).catch(error=>error.message));
+    throw error;
+   }
    await p.locator('#city-loaner-status').waitFor();
    assert.match(await p.locator('#city-loaner-status').textContent(),/Condition 100%/);
    if(mobile){

@@ -41,6 +41,11 @@ const estateResaleEnabled=()=>process.env.ESTATE_RESALE_ENABLED==='1'&&!require(
 const estateResale=require('./estate-resale-market').createEstateResaleMarket(Pay.sdb,{isEnabled:estateResaleEnabled,
   xrplClient:{request:async q=>(await Pay.ledger()).request(q)},
   xamanSdk:{payload:{create:(...a)=>Pay.sdk().payload.create(...a),get:(...a)=>Pay.sdk().payload.get(...a)}}});
+// Phase 1.4A bulk checkout, DEV distribution, multi-select transfer & gift return: strictly OFF by default.
+const estateBulkEnabled=()=>process.env.ESTATES_BULK_CHECKOUT==='1';
+const estateBulk=require('./estate-bulk-checkout').createEstateBulkCheckout(Pay.sdb,{isEnabled:estateBulkEnabled,treasury:C.ESTATE_TREASURY,
+  getXrplClient:()=>Pay.ledger()});
+const {handleEstateBulkRequest,isBulkRoute}=require('./estate-bulk-http');
 const {estateTreasuryMonitor}=require('./estate-treasury-monitor');
 const estatePrestige = require('./estate-prestige-runtime').createEstatePrestigeRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused});
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
@@ -422,6 +427,11 @@ const server = http.createServer(async (req, res) => {
       if (gate('estates-appearance-ip:' + ip, 60, 60e3)) return json(res, 429, {error:'slow_down'});
       return json(res, 200, estatePrestige.publicState());
     }
+    if (url.pathname === '/api/estates/bulk/catalog' && req.method === 'GET') {
+      if (gate('estate-bulk-catalog-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: null, account: null });
+      return json(res, out.status, out.body);
+    }
     if (url.pathname === '/api/estates/yards' && req.method === 'GET') {
       if(gate('estate-yards-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,estateYard?.world()??{enabled:false});
@@ -620,6 +630,12 @@ const server = http.createServer(async (req, res) => {
         else if (op === 'payment/confirm') result = await estateResale.confirm({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else return json(res, 404, { error: 'not_found' });
         return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 409 : 400, result);
+      }
+      if (isBulkRoute(url.pathname)) {
+        if (gate('estate-bulk:' + u.acct, 20, 60e3) || gate('estate-bulk-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = req.method === 'POST' ? await body() : null;
+        const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: b, account: u.acct });
+        return json(res, out.status, out.body);
       }
       if (url.pathname === '/api/estates/admin/treasury-monitor' && req.method === 'GET') {   // read-only; allowlisted wallet AND admin token
         if (!estateReviewAdminAccounts.has(u.acct)) return json(res, 403, { error: 'forbidden' });

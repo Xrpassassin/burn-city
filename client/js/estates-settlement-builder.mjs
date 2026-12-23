@@ -10,6 +10,17 @@ export const BLUEPRINT_FORMAT = 'burn-city-estate-settlement-blueprint';
 const ROTATIONS = [0, 45, 90, 135, 180, 225, 270, 315];
 const OFFSET_X = 650; // island root offset used by estates-island-live.mjs
 
+// ---------------------------------------------------------------- billboard graphics (YardMedia uploads only)
+// Only the same-origin sandboxed YardMedia image path is ever loaded as a texture; anything else falls back to the blank frame.
+export const BILLBOARD_MEDIA_PATH_RE = /^\/api\/estates\/yard-media\/image\?id=yu_[a-f0-9]{20}$/;
+export function safeBillboardMediaUrl(url) { return typeof url === 'string' && BILLBOARD_MEDIA_PATH_RE.test(url) ? url : null; }
+export const isBillboardPiece = piece => !!piece && (piece.billboard === true || piece.id === 'neon_billboard_frame' || piece.id === 'roadside_sign_frame');
+// Display surface of each billboard piece, in piece-local metres: [width, height, centerY, frontZ].
+export const BILLBOARD_SURFACES = Object.freeze({
+  neon_billboard_frame: { w: 3.2 - 0.22, h: 3.4 * 0.42 - 0.22, y: 3.4 * 0.79, z: 0.132 },
+  roadside_sign_frame: { w: 1.6 - 0.18, h: 2.4 * 0.42 - 0.18, y: 2.4 * 0.78, z: 0.066 }
+});
+
 // ---------------------------------------------------------------- blueprint export / import (shareable JSON)
 
 export function exportBlueprint(items, { zone = 'yard', name = 'My settlement' } = {}) {
@@ -225,8 +236,8 @@ function makeMeshFactory(THREE) {
         add(g, box(0.06, fh, 0.05), neon, -(w - 0.16) / 2, fy, 0.1);
         add(g, box(0.06, fh, 0.05), neon, (w - 0.16) / 2, fy, 0.1);
         const mag = mat('emissive', '#ff3fd1');
-        add(g, box(w * 0.5, 0.08, 0.05), mag, 0, fy + 0.1, 0.1);
-        add(g, box(w * 0.3, 0.08, 0.05), mag, -w * 0.1, fy - 0.15, 0.1);
+        add(g, box(w * 0.5, 0.08, 0.05), mag, 0, fy + 0.1, 0.1).userData.billboardDecor = true;
+        add(g, box(w * 0.3, 0.08, 0.05), mag, -w * 0.1, fy - 0.15, 0.1).userData.billboardDecor = true;
         break;
       }
       case 'roadside_sign_frame': {
@@ -352,7 +363,14 @@ const CSS = [
   '.esb-dialog>div{width:min(520px,calc(100vw - 24px));box-sizing:border-box;background:#0f170c;border:2px solid #9dff6a;border-radius:12px;padding:12px;color:#e6ffd6;font:600 13px system-ui}',
   '.esb-dialog textarea{width:100%;box-sizing:border-box;height:180px;background:#06100a;color:#d8ffc0;border:1px solid #9dff6a88;border-radius:8px;font:12px ui-monospace,monospace}',
   '.esb-dialog button{min-width:64px;min-height:44px;margin:6px 6px 0 0;border-radius:8px;border:1px solid #9dff6a88;background:#1d2c16;color:#e6ffd6;font:700 13px system-ui}',
-  '@media (max-width:600px){.esb-toggle{top:auto;bottom:236px;right:10px}.esb-panel{bottom:4px;max-height:46vh}}'
+  '.esb-graphics{display:flex;gap:6px;overflow-x:auto;padding:4px 0;max-width:100%}',
+  '.esb-graphics button{flex:0 0 auto;min-width:56px;min-height:56px;padding:3px;display:flex;align-items:center;justify-content:center}',
+  '.esb-graphics button img{width:50px;height:50px;object-fit:cover;border-radius:5px;display:block;pointer-events:none}',
+  '.esb-graphics button[aria-pressed="true"]{outline:3px solid #c8ff9e}',
+  '.esb-file{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}',
+  '.esb-panel label.esb-upload{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid #9dff6a88;background:#1d2c16;color:#e6ffd6;font:700 13px system-ui;cursor:pointer;touch-action:manipulation;box-sizing:border-box}',
+  '.esb-panel label.esb-upload:focus-within{outline:3px solid #c8ff9e}',
+  '@media (max-width:600px){.esb-toggle{top:auto;bottom:236px;right:10px}.esb-panel{bottom:calc(env(safe-area-inset-bottom, 0px) + 150px);max-height:44vh}}'
 ].join('\n');
 
 function tokenAccount(token) {
@@ -378,12 +396,79 @@ export function installEstateSettlementBuilder(host) {
   const key = (p, z) => p + '|' + z;
   const pieceById = id => catalog?.pieces.find(p => p.id === id) || null;
 
+  // ---- billboard graphic textures: one shared texture per URL (refcounted), disposed when no billboard uses it any more.
+  const texCache = new Map();   // url -> { tex, refs, state: 'loading'|'ok'|'error', waiters: [] }
+  const loader = new THREE.TextureLoader();
+  if (typeof loader.setCrossOrigin === 'function') loader.setCrossOrigin('anonymous');
+  let graphicStats = { applied: 0, fallback: 0, loaded: 0, failed: 0 };
+  function acquireTexture(url, onReady) {
+    let e = texCache.get(url);
+    if (!e) {
+      e = { tex: null, refs: 0, state: 'loading', waiters: [] };
+      texCache.set(url, e);
+      try {
+        e.tex = loader.load(apiBase + url, t => {
+          if ('colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+          e.state = 'ok'; graphicStats.loaded++;
+          const ws = e.waiters; e.waiters = []; for (const w of ws) w(true);
+        }, undefined, () => {
+          e.state = 'error'; graphicStats.failed++;
+          const ws = e.waiters; e.waiters = []; for (const w of ws) w(false);
+        });
+      } catch { e.state = 'error'; }
+    }
+    e.refs++;
+    if (e.state === 'loading') e.waiters.push(onReady); else onReady(e.state === 'ok');
+    return e;
+  }
+  function releaseTexture(url) {
+    const e = texCache.get(url); if (!e) return;
+    if (--e.refs <= 0) { try { e.tex?.dispose?.(); } catch {} texCache.delete(url); }
+  }
+  function disposeBillboardGraphics(group) {
+    if (!group) return;
+    group.traverse(o => {
+      const gd = o.userData && o.userData.billboardGraphic;
+      if (!gd) return;
+      gd.dead = true;
+      if (gd.url) releaseTexture(gd.url);
+      o.geometry?.dispose?.();
+      o.material?.dispose?.();
+    });
+  }
+  // Attach a graphic plane to a billboard piece group. state: 'image' | 'moderated'.
+  function applyBillboardGraphic(group, piece, item) {
+    const surf = BILLBOARD_SURFACES[piece.id];
+    if (!surf) return;
+    const url = item.mediaHidden ? null : safeBillboardMediaUrl(item.mediaUrl);
+    const moderated = !!item.mediaHidden;
+    if (!url && !moderated) return;
+    for (const c of group.children) if (c.userData.billboardDecor) c.visible = false;
+    const geo = new THREE.PlaneGeometry(surf.w, surf.h);
+    const mat = new THREE.MeshBasicMaterial({ color: moderated ? 0x3a3f44 : 0x11161a, toneMapped: false });
+    const plane = new THREE.Mesh(geo, mat);
+    plane.name = 'settlement-billboard-graphic';
+    plane.position.set(0, surf.y, surf.z);
+    const gd = { url: null, dead: false, state: moderated ? 'moderated' : 'loading' };
+    plane.userData.billboardGraphic = gd;
+    group.add(plane);
+    if (moderated) { graphicStats.fallback++; return; }
+    gd.url = url;
+    acquireTexture(url, ok => {
+      if (gd.dead) return;
+      const e = texCache.get(url);
+      if (ok && e && e.tex) { mat.map = e.tex; mat.color.set(0xffffff); gd.state = 'image'; graphicStats.applied++; }
+      else { mat.map = null; mat.color.set(0x1b2226); gd.state = 'error'; graphicStats.fallback++; }   // load error -> blank frame
+      mat.needsUpdate = true;
+    });
+  }
+
   function parentFor(zone) { return zone === 'interior' ? interiorRoot : islandRoot; }
   function renderZone(propertyId, zone) {
     const k = key(propertyId, zone);
     const d = data.get(k);
     let g = groups.get(k);
-    if (g) { factory.disposeGroup(g); groups.delete(k); }
+    if (g) { disposeBillboardGraphics(g); factory.disposeGroup(g); groups.delete(k); }
     if (!d || !d.items.length || !catalog) return;
     const lay = layouts.get(k);
     g = new THREE.Group();
@@ -400,6 +485,7 @@ export function installEstateSettlementBuilder(host) {
       m.position.set(it.x, it.y || 0, it.z);
       m.rotation.y = -(it.ry || 0) * Math.PI / 180;
       m.userData.itemId = it.id;
+      if (isBillboardPiece(piece) && (it.mediaId || it.mediaUrl)) applyBillboardGraphic(m, piece, it);
       g.add(m);
     }
     parentFor(zone).add(g);
@@ -465,7 +551,7 @@ export function installEstateSettlementBuilder(host) {
     const changed = setData(msg.propertyId, zone, msg.items, msg.revision);
     const cur = build.ctx;
     if (changed && build.on && cur && cur.propertyId === msg.propertyId && cur.zone === zone) {
-      void loadZone(msg.propertyId, zone).then(v => { if (v) syncHistoryButtons(v); updateGhost(true); });
+      void loadZone(msg.propertyId, zone).then(v => { if (v) syncHistoryButtons(v); updateGhost(true); renderGraphicUi(); });
     }
     updateDebug();
     return true;
@@ -545,8 +631,11 @@ export function installEstateSettlementBuilder(host) {
   const rowPieces = el('div', null, { class: 'esb-pieces' });
   const rowTools = el('div', null, { class: 'esb-row' });
   const rowActions = el('div', null, { class: 'esb-row' });
+  const rowGraphic = el('div', null, { class: 'esb-row', 'data-esb': 'graphic-row' });
+  const rowGraphicList = el('div', null, { class: 'esb-graphics', 'data-esb': 'graphic-list', 'aria-label': 'Uploaded lot graphics' });
+  rowGraphic.hidden = true; rowGraphicList.hidden = true;
   const status = el('span', 'Pick a piece, aim the green ghost, then tap Place.', { class: 'esb-status', 'aria-live': 'polite', 'data-esb': 'status' });
-  panel.append(rowCats, rowPieces, rowTools, rowActions);
+  panel.append(rowCats, rowPieces, rowTools, rowGraphic, rowGraphicList, rowActions);
 
   const btn = (parent, label, name, run) => { const b = el('button', label, { type: 'button', 'data-esb': name }); b.addEventListener('click', run); parent.appendChild(b); return b; };
   const catButtons = {};
@@ -558,6 +647,7 @@ export function installEstateSettlementBuilder(host) {
   tools.move = btn(rowTools, 'Move', 'tool-move', () => setTool('move'));
   tools.scrap = btn(rowTools, 'Scrap', 'tool-scrap', () => setTool('scrap'));
   tools.rotate = btn(rowTools, 'Rotate 45°', 'rotate', () => rotate());
+  tools.graphic = btn(rowTools, 'Graphic', 'tool-graphic', () => setTool('graphic'));
   tools.snap = btn(rowTools, 'Snap ON', 'snap', () => { build.snap = !build.snap; tools.snap.textContent = build.snap ? 'Snap ON' : 'Snap OFF'; tools.snap.setAttribute('aria-pressed', String(build.snap)); if (build.cursor) build.snapped = snapPoint(build.ctx, build.cursor.x, build.cursor.z); updateGhost(true); });
   tools.snap.setAttribute('aria-pressed', 'true');
   tools.step = btn(rowTools, 'Step 45°', 'rot-step', () => { build.rotStep = build.rotStep === 45 ? 90 : 45; tools.step.textContent = 'Step ' + build.rotStep + '°'; tools.rotate.textContent = 'Rotate ' + build.rotStep + '°'; });
@@ -572,13 +662,88 @@ export function installEstateSettlementBuilder(host) {
   btn(rowActions, 'Done', 'done', () => { void setBuildMode(false); });
 
   const say = msg => { status.textContent = msg; };
+
+  // ---- billboard graphic controls (owner only; visible in the Graphic tool)
+  const uploadLabel = el('label', 'Upload graphic', { class: 'esb-upload', 'data-esb': 'graphic-upload-label' });
+  const fileInput = el('input', null, { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'esb-file', 'data-esb': 'graphic-file', 'aria-label': 'Upload billboard graphic (PNG, JPG or WebP, max 512 KB)' });
+  uploadLabel.appendChild(fileInput);
+  rowGraphic.appendChild(uploadLabel);
+  const clearGraphicBtn = btn(rowGraphic, 'Clear graphic', 'graphic-clear', () => { void setGraphic(null); });
+  const graphicHint = el('span', '', { class: 'esb-status', 'data-esb': 'graphic-hint' });
+  rowGraphic.appendChild(graphicHint);
+  let lotGraphics = [];
+
+  const currentItems = () => { const cur = build.ctx; return cur ? (data.get(key(cur.propertyId, cur.zone))?.items || []) : []; };
+  const selectedBillboard = () => { const it = currentItems().find(i => i.id === build.graphicId); return it && isBillboardPiece(pieceById(it.pieceId)) ? it : null; };
+
+  async function loadLotGraphics() {
+    const cur = build.ctx; if (!cur) return;
+    try {
+      const r = await fetchJson('/api/estates/settlement/graphics?propertyId=' + encodeURIComponent(cur.propertyId), { headers: { authorization: 'Bearer ' + cur.token } });
+      lotGraphics = r.ok && Array.isArray(r.body.graphics) ? r.body.graphics : [];
+    } catch { lotGraphics = []; }
+    renderGraphicList();
+  }
+  function renderGraphicUi() {
+    const on = build.on && build.tool === 'graphic';
+    rowGraphic.hidden = !on; rowGraphicList.hidden = !on;
+    if (!on) return;
+    const it = selectedBillboard();
+    clearGraphicBtn.disabled = !it || !it.mediaId;
+    graphicHint.textContent = it ? (it.mediaHidden ? 'This graphic was moderated. Pick another or clear it.' : it.mediaId ? 'Graphic attached. Pick another or clear it.' : 'Upload a PNG/JPG/WebP or pick a lot graphic.') : 'Tap one of your billboards or signs.';
+    renderGraphicList();
+  }
+  function renderGraphicList() {
+    if (rowGraphicList.hidden) return;
+    rowGraphicList.replaceChildren();
+    const it = selectedBillboard();
+    const usable = lotGraphics.filter(g => !g.moderated && safeBillboardMediaUrl(g.url));
+    if (!usable.length) { rowGraphicList.appendChild(el('span', 'No uploaded lot graphics yet.', { class: 'esb-status' })); return; }
+    usable.forEach((g, i) => {
+      const b = el('button', null, { type: 'button', 'data-esb-graphic': g.mediaId, title: 'Use lot graphic ' + (i + 1), 'aria-label': 'Use lot graphic ' + (i + 1) });
+      b.setAttribute('aria-pressed', String(!!it && it.mediaId === g.mediaId));
+      const img = el('img', null, { alt: '', loading: 'lazy', src: apiBase + g.url });
+      b.appendChild(img);
+      b.addEventListener('click', () => { void setGraphic(g.mediaId); });
+      rowGraphicList.appendChild(b);
+    });
+  }
+  async function setGraphic(mediaId) {
+    const it = selectedBillboard();
+    if (!it) { say('Tap one of your billboards or signs first.'); return null; }
+    const r = await write('graphic', { id: it.id, mediaId });
+    if (r) say(mediaId ? 'Billboard graphic updated. Everyone nearby sees it live.' : 'Billboard graphic cleared.');
+    renderGraphicUi();
+    return r;
+  }
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    const cur = build.ctx;
+    if (!file || !cur) return;
+    if (!selectedBillboard()) { say('Tap one of your billboards or signs first.'); return; }
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { say('Use a PNG, JPG or WebP image.'); return; }
+    if (file.size > 512 * 1024) { say('Image is too large (max 512 KB).'); return; }
+    say('Uploading graphic...');
+    try {
+      const res = await fetch(apiBase + '/api/estates/yard-media/upload?propertyId=' + encodeURIComponent(cur.propertyId), { method: 'POST', headers: { 'content-type': 'application/octet-stream', authorization: 'Bearer ' + cur.token }, body: file, signal: AbortSignal.timeout(20000) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || typeof body.uploadId !== 'string') { say(body.error === 'lot_upload_limit_reached' ? 'This lot reached its upload limit.' : 'Upload failed (' + (body.error || res.status) + ').'); return; }
+      await setGraphic(body.uploadId);
+      void loadLotGraphics();
+    } catch { say('Upload failed. Try again.'); }
+  });
   const prefabActive = () => build.category === 'prefabs' && !!(build.prefabId || build.blueprint);
 
   function setTool(t) {
     build.tool = t; build.movingId = null; build.selectedId = null; build.ry = 0;
-    for (const k of ['build', 'move', 'scrap']) tools[k].setAttribute('aria-pressed', String(k === t));
+    if (t !== 'graphic') build.graphicId = null;
+    for (const k of ['build', 'move', 'scrap', 'graphic']) tools[k].setAttribute('aria-pressed', String(k === t));
+    placeBtn.hidden = t === 'graphic';
     placeBtn.textContent = t === 'build' ? 'Place' : t === 'move' ? 'Move here' : 'Scrap';
-    say(t === 'build' ? 'Build: aim the ghost, then tap Place.' : t === 'move' ? 'Move: tap one of your pieces, aim, then tap Move here.' : 'Scrap: tap a piece, then tap Scrap.');
+    say(t === 'build' ? 'Build: aim the ghost, then tap Place.' : t === 'move' ? 'Move: tap one of your pieces, aim, then tap Move here.' : t === 'graphic' ? 'Graphic: tap one of your billboards or signs, then upload, pick or clear its graphic.' : 'Scrap: tap a piece, then tap Scrap.');
+    if (t === 'graphic') void loadLotGraphics();
+    renderGraphicUi();
     updateGhost(true);
   }
 
@@ -743,6 +908,14 @@ export function installEstateSettlementBuilder(host) {
     const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
     downAt = null;
     if (moved > 12) return;
+    if (build.tool === 'graphic') {
+      const id = pickItem(ev);
+      const it = id && currentItems().find(i => i.id === id);
+      if (!it || !isBillboardPiece(pieceById(it.pieceId))) { say('That is not a billboard. Tap a Neon Billboard Frame or Roadside Sign Frame.'); return; }
+      build.graphicId = id; highlight(id); renderGraphicUi();
+      say('Billboard selected. Upload a graphic, pick a lot graphic, or clear it.');
+      return;
+    }
     if (build.tool === 'scrap' || (build.tool === 'move' && !build.movingId)) {
       const id = pickItem(ev);
       if (!id) { say('No piece there. Tap directly on one of your pieces.'); return; }
@@ -771,13 +944,15 @@ export function installEstateSettlementBuilder(host) {
       setData(cur.propertyId, cur.zone, r.body.items, r.body.revision);
       lastView.set(key(cur.propertyId, cur.zone), r.body);
       syncHistoryButtons(r.body);
+      renderGraphicUi();
       return r.body;
     } catch { say('Network error. Try again.'); return null; }
     finally { build.busy = false; updateGhost(true); }
   }
   const errorText = code => ({
     outside_yard: 'That spot is outside your yard or on the house footprint.', outside_interior: 'That spot is outside the room.',
-    blocks_doorway: 'Keep the doorway and entry spawn clear.', height_out_of_bounds: 'Too high for this zone.', not_owner: 'Only the current owner can build here.',
+    blocks_doorway: 'Keep the doorway and entry spawn clear.', height_out_of_bounds: 'Too high for this zone.', not_owner: 'Only the current owner can build here.', not_a_billboard: 'Graphics can only go on billboards and signs.',
+    unknown_upload: 'That graphic is not one of this lot\'s uploads.', invalid_media_ref: 'That graphic reference is not allowed.', graphic_moderated: 'That graphic was moderated and cannot be used.',
     sign_in_required: 'Sign in with the owning wallet to build.', settlement_limit_reached: 'This zone is full (250 pieces).', piece_not_allowed_in_zone: 'That piece cannot go here.',
     prefab_not_allowed_in_zone: 'That prefab cannot go here.', nothing_to_undo: 'Nothing to undo.', nothing_to_redo: 'Nothing to redo.', settlement_revision_conflict: 'The build changed. Try again.'
   })[code] || ('Could not do that (' + (code || 'error') + ').');
@@ -888,7 +1063,9 @@ export function installEstateSettlementBuilder(host) {
       ctx: build.ctx ? { propertyId: build.ctx.propertyId, zone: build.ctx.zone, isOwner: build.ctx.isOwner } : null,
       here: (() => { const c = current(); return c ? { propertyId: c.propertyId, zone: c.zone, isOwner: c.isOwner } : null; })(),
       counts: Object.fromEntries([...data.entries()].map(([k, v]) => [k, v.items.length])), ghostVisible: !!build.ghost?.visible, ghostValid: build.valid,
-      cursor: build.snapped || build.cursor, toggleVisible: !toggle.hidden, listenerOpen: !!listener && listener.readyState === 1 };
+      cursor: build.snapped || build.cursor, toggleVisible: !toggle.hidden, listenerOpen: !!listener && listener.readyState === 1,
+      graphics: (() => { const out = []; for (const [k, g] of groups) g.traverse(o => { const gd = o.userData?.billboardGraphic; if (gd) { let p = o; while (p && !p.userData.itemId) p = p.parent; out.push({ zone: k, itemId: p?.userData.itemId, state: gd.state, url: gd.url }); } }); return out; })(),
+      textureCacheSize: texCache.size, graphicStats: { ...graphicStats }, graphicItemId: build.graphicId || null };
   }
   function tick() {
     if (disposed) return;
@@ -924,7 +1101,7 @@ export function installEstateSettlementBuilder(host) {
       disposed = true; ensureListener(false);
       domElement?.removeEventListener('pointerdown', onPointerDown); domElement?.removeEventListener('pointermove', onPointerMove); domElement?.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKey);
-      for (const g of groups.values()) factory.disposeGroup(g);
+      for (const g of groups.values()) { disposeBillboardGraphics(g); factory.disposeGroup(g); }
       if (build.ghost) factory.disposeGroup(build.ghost);
       factory.dispose(); toggle.remove(); panel.remove(); style.remove();
     }

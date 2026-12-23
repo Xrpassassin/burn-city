@@ -1,0 +1,751 @@
+{
+  "format": "burn-city-estate-settlement-prefabs",
+  "version": 1,
+  "license": "MIT",
+  "units": "meters; ry in degrees (45-degree steps); +x east, +z south, piece front faces +z at ry=0",
+  "categories": [
+    {
+      "id": "walls",
+      "label": "Walls & Fences"
+    },
+    {
+      "id": "decks",
+      "label": "Decks, Stairs & Roofs"
+    },
+    {
+      "id": "billboards",
+      "label": "Billboards & Lights"
+    },
+    {
+      "id": "interior",
+      "label": "Props & Interior"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "corrugated_metal_wall",
+      "label": "Corrugated Metal Wall",
+      "category": "walls",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2,
+        2.4,
+        0.12
+      ],
+      "material": "metal",
+      "color": "#8d9499",
+      "snap": "edge"
+    },
+    {
+      "id": "timber_wall",
+      "label": "Timber Wall",
+      "category": "walls",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2,
+        2.4,
+        0.16
+      ],
+      "material": "wood",
+      "color": "#8a6239",
+      "snap": "edge"
+    },
+    {
+      "id": "concrete_barrier",
+      "label": "Concrete Barrier",
+      "category": "walls",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        2,
+        1.1,
+        0.5
+      ],
+      "material": "concrete",
+      "color": "#a3a19b",
+      "snap": "edge"
+    },
+    {
+      "id": "half_wall",
+      "label": "Half Wall",
+      "category": "walls",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2,
+        1.1,
+        0.16
+      ],
+      "material": "wood",
+      "color": "#7d5a36",
+      "snap": "edge"
+    },
+    {
+      "id": "corner_post",
+      "label": "Corner Post",
+      "category": "walls",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        0.24,
+        2.6,
+        0.24
+      ],
+      "material": "wood",
+      "color": "#5e4327",
+      "snap": "corner"
+    },
+    {
+      "id": "chain_link_fence",
+      "label": "Chain-Link Fence",
+      "category": "walls",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        2,
+        1.7,
+        0.08
+      ],
+      "material": "metal",
+      "color": "#9aa3a8",
+      "snap": "edge"
+    },
+    {
+      "id": "wooden_fence",
+      "label": "Wooden Fence",
+      "category": "walls",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        2,
+        1.2,
+        0.1
+      ],
+      "material": "wood",
+      "color": "#9b7650",
+      "snap": "edge"
+    },
+    {
+      "id": "double_gate",
+      "label": "Double Gate",
+      "category": "walls",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        3,
+        1.8,
+        0.14
+      ],
+      "material": "metal",
+      "color": "#6f7672",
+      "snap": "edge"
+    },
+    {
+      "id": "wooden_porch_deck",
+      "label": "Wooden Porch Deck",
+      "category": "decks",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        3,
+        0.3,
+        3
+      ],
+      "material": "wood",
+      "color": "#a47a4b",
+      "snap": "ground",
+      "deck": true
+    },
+    {
+      "id": "stairs",
+      "label": "Stairs",
+      "category": "decks",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.4,
+        1.2,
+        2.2
+      ],
+      "material": "wood",
+      "color": "#8f6a42",
+      "snap": "edge"
+    },
+    {
+      "id": "ramp",
+      "label": "Ramp",
+      "category": "decks",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.4,
+        0.9,
+        2.6
+      ],
+      "material": "metal",
+      "color": "#7c8286",
+      "snap": "edge"
+    },
+    {
+      "id": "balcony_railing",
+      "label": "Balcony Railing",
+      "category": "decks",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2,
+        1,
+        0.1
+      ],
+      "material": "metal",
+      "color": "#5d6468",
+      "snap": "edge"
+    },
+    {
+      "id": "corrugated_roof_panel",
+      "label": "Corrugated Roof Panel",
+      "category": "decks",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        3,
+        0.14,
+        2.2
+      ],
+      "material": "metal",
+      "color": "#7a6a5c",
+      "snap": "top"
+    },
+    {
+      "id": "watchtower_platform",
+      "label": "Watchtower Platform",
+      "category": "decks",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        2.4,
+        3.2,
+        2.4
+      ],
+      "material": "wood",
+      "color": "#7a5a38",
+      "snap": "ground",
+      "deck": true
+    },
+    {
+      "id": "neon_billboard_frame",
+      "label": "Neon Billboard Frame",
+      "category": "billboards",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        3.2,
+        3.4,
+        0.3
+      ],
+      "material": "emissive",
+      "color": "#22e0ff",
+      "snap": "ground"
+    },
+    {
+      "id": "roadside_sign_frame",
+      "label": "Roadside Sign Frame",
+      "category": "billboards",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        1.6,
+        2.4,
+        0.18
+      ],
+      "material": "metal",
+      "color": "#b5432f",
+      "snap": "ground"
+    },
+    {
+      "id": "streetlamp_post",
+      "label": "Streetlamp Post",
+      "category": "billboards",
+      "zones": [
+        "yard"
+      ],
+      "size": [
+        0.4,
+        3.8,
+        0.4
+      ],
+      "material": "emissive",
+      "color": "#ffd27a",
+      "snap": "ground"
+    },
+    {
+      "id": "string_light_pole",
+      "label": "String-Light Pole",
+      "category": "billboards",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        0.2,
+        2.8,
+        0.2
+      ],
+      "material": "emissive",
+      "color": "#ffe6a8",
+      "snap": "ground"
+    },
+    {
+      "id": "spotlight",
+      "label": "Spotlight",
+      "category": "billboards",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        0.4,
+        0.6,
+        0.5
+      ],
+      "material": "emissive",
+      "color": "#fff4c2",
+      "snap": "top"
+    },
+    {
+      "id": "bench",
+      "label": "Bench",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.6,
+        0.85,
+        0.55
+      ],
+      "material": "wood",
+      "color": "#8b6640",
+      "snap": "ground"
+    },
+    {
+      "id": "workbench",
+      "label": "Workbench",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.8,
+        1.1,
+        0.7
+      ],
+      "material": "wood",
+      "color": "#7a5836",
+      "snap": "ground"
+    },
+    {
+      "id": "crate_stack",
+      "label": "Crate Stack",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.1,
+        1.2,
+        1.1
+      ],
+      "material": "wood",
+      "color": "#a5814f",
+      "snap": "ground"
+    },
+    {
+      "id": "planter_box",
+      "label": "Planter Box",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.4,
+        0.55,
+        0.6
+      ],
+      "material": "wood",
+      "color": "#6e4e2e",
+      "snap": "ground"
+    },
+    {
+      "id": "interior_lounge_sofa",
+      "label": "Lounge Sofa",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2.1,
+        0.85,
+        0.9
+      ],
+      "material": "fabric",
+      "color": "#7a4b3a",
+      "snap": "ground"
+    },
+    {
+      "id": "coffee_table",
+      "label": "Coffee Table",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.1,
+        0.42,
+        0.6
+      ],
+      "material": "wood",
+      "color": "#5d4128",
+      "snap": "ground"
+    },
+    {
+      "id": "display_shelf",
+      "label": "Display Shelf",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.4,
+        1.8,
+        0.4
+      ],
+      "material": "wood",
+      "color": "#6b4b2d",
+      "snap": "ground"
+    },
+    {
+      "id": "rug",
+      "label": "Rug",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        2.2,
+        0.03,
+        1.6
+      ],
+      "material": "fabric",
+      "color": "#8e3b34",
+      "snap": "ground"
+    },
+    {
+      "id": "accent_wall_panel",
+      "label": "Accent Wall Panel",
+      "category": "interior",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "size": [
+        1.8,
+        2.2,
+        0.08
+      ],
+      "material": "wood",
+      "color": "#3f6b5a",
+      "snap": "edge"
+    }
+  ],
+  "prefabs": [
+    {
+      "id": "prefab_wall_run",
+      "label": "Wall Run",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "description": "Three corrugated panels in a row with corner posts at both ends.",
+      "pieces": [
+        {
+          "pieceId": "corner_post",
+          "x": -3.1,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "corrugated_metal_wall",
+          "x": -2,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "corrugated_metal_wall",
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "corrugated_metal_wall",
+          "x": 2,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "corner_post",
+          "x": 3.1,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        }
+      ]
+    },
+    {
+      "id": "prefab_billboard_tower",
+      "label": "Billboard Tower",
+      "zones": [
+        "yard"
+      ],
+      "description": "Watchtower platform carrying a neon billboard frame, flanked by spotlights.",
+      "pieces": [
+        {
+          "pieceId": "watchtower_platform",
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "neon_billboard_frame",
+          "x": 0,
+          "y": 3.2,
+          "z": -0.6,
+          "ry": 0
+        },
+        {
+          "pieceId": "spotlight",
+          "x": -1,
+          "y": 3.2,
+          "z": 0.8,
+          "ry": 0
+        },
+        {
+          "pieceId": "spotlight",
+          "x": 1,
+          "y": 3.2,
+          "z": 0.8,
+          "ry": 0
+        }
+      ]
+    },
+    {
+      "id": "prefab_porch_deck",
+      "label": "Porch Deck",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "description": "Porch deck with front stairs and balcony railings on both sides.",
+      "pieces": [
+        {
+          "pieceId": "wooden_porch_deck",
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "stairs",
+          "x": 0,
+          "y": 0,
+          "z": 2.6,
+          "ry": 180
+        },
+        {
+          "pieceId": "balcony_railing",
+          "x": -1.45,
+          "y": 0.3,
+          "z": 0,
+          "ry": 90
+        },
+        {
+          "pieceId": "balcony_railing",
+          "x": 1.45,
+          "y": 0.3,
+          "z": 0,
+          "ry": 90
+        }
+      ]
+    },
+    {
+      "id": "prefab_perimeter_gate",
+      "label": "Perimeter Gate",
+      "zones": [
+        "yard"
+      ],
+      "description": "Double gate between two wooden fence panels with a streetlamp beside it.",
+      "pieces": [
+        {
+          "pieceId": "wooden_fence",
+          "x": -2.5,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "double_gate",
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "wooden_fence",
+          "x": 2.5,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "streetlamp_post",
+          "x": 3.9,
+          "y": 0,
+          "z": 0.6,
+          "ry": 0
+        }
+      ]
+    },
+    {
+      "id": "prefab_gazebo",
+      "label": "Gazebo",
+      "zones": [
+        "yard"
+      ],
+      "description": "Deck with four corner posts and a corrugated roof.",
+      "pieces": [
+        {
+          "pieceId": "wooden_porch_deck",
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "ry": 0
+        },
+        {
+          "pieceId": "corner_post",
+          "x": -1.35,
+          "y": 0.3,
+          "z": -1.35,
+          "ry": 0
+        },
+        {
+          "pieceId": "corner_post",
+          "x": 1.35,
+          "y": 0.3,
+          "z": -1.35,
+          "ry": 0
+        },
+        {
+          "pieceId": "corner_post",
+          "x": -1.35,
+          "y": 0.3,
+          "z": 1.35,
+          "ry": 0
+        },
+        {
+          "pieceId": "corner_post",
+          "x": 1.35,
+          "y": 0.3,
+          "z": 1.35,
+          "ry": 0
+        },
+        {
+          "pieceId": "corrugated_roof_panel",
+          "x": 0,
+          "y": 2.9,
+          "z": 0,
+          "ry": 0
+        }
+      ]
+    },
+    {
+      "id": "prefab_lounge_corner",
+      "label": "Lounge Corner",
+      "zones": [
+        "yard",
+        "interior"
+      ],
+      "description": "Sofa, coffee table, display shelf and rug arranged as a lounge.",
+      "pieces": [
+        {
+          "pieceId": "rug",
+          "x": 0,
+          "y": 0,
+          "z": 0.2,
+          "ry": 0
+        },
+        {
+          "pieceId": "interior_lounge_sofa",
+          "x": 0,
+          "y": 0,
+          "z": -0.9,
+          "ry": 0
+        },
+        {
+          "pieceId": "coffee_table",
+          "x": 0,
+          "y": 0,
+          "z": 0.4,
+          "ry": 0
+        },
+        {
+          "pieceId": "display_shelf",
+          "x": 0,
+          "y": 0,
+          "z": 1.5,
+          "ry": 180
+        }
+      ]
+    }
+  ]
+}

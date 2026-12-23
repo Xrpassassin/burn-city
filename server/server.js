@@ -58,6 +58,8 @@ const EstateAccess = require('./estate-access');
 const YardMedia = require('./estate-yard-media');
 // Phase 3B yard media admins: reuse the estate review allowlist (ESTATE_REVIEW_ADMIN_ACCOUNTS) + x-admin-token.
 const estateYardMedia = YardMedia.createEstateYardMedia({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN });
+const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
+const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
@@ -474,6 +476,10 @@ const server = http.createServer(async (req, res) => {
     if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
       const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
       if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
+      return json(res, out.status, out.body);
+    }
+    if (EstateBlocks.isBlocksRoute(url.pathname)) {   // Estate voxel blocks (server/estate-yard-blocks.js): public reads; owner checks inside
+      const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
       return json(res, out.status, out.body);
     }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled

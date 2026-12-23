@@ -28,7 +28,9 @@ export function createEstatesIslandController({
   lookHeight=1.25,
   cameraSmoothing=12,
   interactionRadius=8,
-  yardBlocks
+  yardBlocks,
+  expansionWalkable=null,
+  expansionCollisionLots=null
 }={}) {
   if(!actor||!actor.position) throw new TypeError('actor with a position is required');
   if(!camera||!camera.position) throw new TypeError('camera with a position is required');
@@ -38,7 +40,7 @@ export function createEstatesIslandController({
   if(!finite(cameraHeight)||cameraHeight<0||!finite(lookHeight)||lookHeight<0) throw new TypeError('camera heights must be non-negative');
   if(!finite(cameraSmoothing)||cameraSmoothing<=0) throw new TypeError('cameraSmoothing must be positive');
 
-  const navigation=createEstatesIslandNavigation({manifest,yardBlocks});
+  const navigation=createEstatesIslandNavigation({manifest,yardBlocks,expansionWalkable,expansionCollisionLots});
   let active=true,lastPropertyKey=null,lastGate=false,elapsed=0;
   const cameraTarget={x:0,y:0,z:0};
   function actorPosition(){return {x:actor.position.x,y:actor.position.y,z:actor.position.z};}

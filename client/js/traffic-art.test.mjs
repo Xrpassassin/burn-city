@@ -39,3 +39,28 @@ test('new art is the default only in BURN City and existing links and escape hat
   assert.equal(streetFleetEnabled('1',other),true);
  }
 });
+
+test('condition cue uses the HUD percentage thresholds, including rounded boundaries',async()=>{
+ const {conditionVapourTier}=await import('./traffic-art.mjs');
+ const car={spec:{body:78},body:78};
+ assert.equal(conditionVapourTier(car),0);
+ for(const [body,tier] of [[56.16,1],[56.17,0],[27.3,2],[27.31,1],[0,3]]) {
+  assert.equal(conditionVapourTier({...car,body}),tier);
+ }
+ assert.equal(conditionVapourTier({v:9}),0);
+ assert.equal(conditionVapourTier({...car,body:NaN}),0);
+});
+test('bounded rising condition puffs do not change any vehicle state',async()=>{
+ const {writeConditionVapour}=await import('./traffic-art.mjs');
+ const car={x:3,z:7,yaw:0,type:1,speed:2,body:20,spec:{body:78,len:3.7}};
+ const before=structuredClone(car),p=new Float32Array(24),c=new Float32Array(32);
+ assert.equal(writeConditionVapour(p,c,0,car,1,0),6);
+ assert.deepEqual(car,before);
+ assert.ok(p[2]>car.z&&p[4]>1);
+ const first=p.slice();assert.equal(writeConditionVapour(p,c,0,car,1.3,.6),6);
+ assert.notDeepEqual(p,first);
+ assert.ok(c.every(v=>Number.isFinite(v)&&v>=0&&v<=.72));
+ assert.equal(writeConditionVapour(p,c,6,{...car,body:0},2,1),2);
+ assert.equal(writeConditionVapour(p,c,8,car,2,1),0);
+ assert.equal(writeConditionVapour(p,c,0,{...car,body:77},2,1),0);
+});

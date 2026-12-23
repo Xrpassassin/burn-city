@@ -30,7 +30,7 @@ async function waitForEco() {
   for (let i = 0; i < 40; i++) {
     try {
       const body = await fetch(origin + '/api/eco').then(r => r.json());
-      if (body?.warm?.validated) return;
+      if (body?.warm?.validated || (body?.ok && body.fixture === 'committed-city-snapshot')) return;
     } catch { /* the room is still opening */ }
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -145,6 +145,7 @@ async function session(mobile, x, z) {
     viewport: mobile ? { width: 390, height: 660 } : { width: 900, height: 700 },
     isMobile: mobile, hasTouch: mobile,
   });
+  await ctx.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
   await ctx.route('**/*', r => {
     const u = new URL(r.request().url());
     if (u.origin !== origin) return r.abort();

@@ -97,6 +97,7 @@ try{
     const [width,height]=orient==='portrait'?[w,h]:[h,w];
     const label=dev+' '+orient+' '+width+'x'+height;
     const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width,height},hasTouch:true,isMobile:true,deviceScaleFactor:2});
+    await ctx.routeWebSocket(url => url.origin !== base.replace(/^http/, 'ws'), socket => socket.close());
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
     const page=await ctx.newPage();
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));

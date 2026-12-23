@@ -10,8 +10,11 @@ import assert from 'node:assert/strict';
 const ROOT = process.env.BC_CLIENT || join(dirname(fileURLToPath(import.meta.url)), '..', 'client');
 const OUT = process.argv[2] || '/tmp/npc-chat-smoke'; mkdirSync(OUT, { recursive: true });
 const ORIGIN = 'http://bc.test';
-const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+const TYPES = { '.woff2':'font/woff2', '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const HARNESS = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preload" href="/fonts/barlow/Barlow-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/burn-ui-tokens.css">
+<style>body{font:600 14px Barlow,system-ui,sans-serif}</style>
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js"}}</script>
 <style>html,body{margin:0;height:100%;background:#111;overflow:hidden}canvas{display:block;width:100vw;height:100vh;touch-action:none}</style></head><body>
 <canvas id="c"></canvas>
@@ -76,6 +79,11 @@ try {
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + .5 && box.y + box.height <= vp.height + .5, 'sheet fits the viewport ' + JSON.stringify(box));
       assert.ok(box.height <= vp.height * .6, 'sheet stays compact');
       const fs = await page.locator('#npcChat input').evaluate(e => parseFloat(getComputedStyle(e).fontSize)); assert.ok(fs >= 16, 'input >=16px (no iOS zoom)');
+      await page.evaluate(()=>document.fonts.ready);
+      for(const selector of ['.npcc-who b','.npcc-who small','.npcc-log .npcc-m','button[type=submit]']){
+        const g=await page.locator('#npcChat '+selector).first().evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);const b=r.getBoundingClientRect();return [b.width,b.height]});
+        assert.ok(g[0]>4&&g[1]>4,'chat text must render: '+selector);
+      }
       await page.locator('#npcChat input').click();
       const before = await page.evaluate(() => window.__gameKeys);
       await page.keyboard.type('Where can I get coffee? wasd');

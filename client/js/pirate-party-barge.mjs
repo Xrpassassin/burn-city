@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bakeDeckCrewPose, moveDeckCrew } from './pirate-deck-crew.mjs';
 import { createChickenArena } from './chicken-arena.mjs';
+import { emberDeckBarEnabled, BAR_FINISH, deckCounterParts, BARREL_PROFILE, BARREL_BANDS } from './pirate-deck-finish.mjs';
 import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat, emberGangwayEnabled, gangwayTimberBands, GANGWAY_EDGE_COLOR, gangwayLanternParts } from './pirate-party-barge-layout.mjs';
 
 const assets = new URL('../assets/bar/', import.meta.url);
@@ -185,15 +186,33 @@ function buildPier(group, berth, preview) {
 }
 
 // Deck furniture in the ship's local frame (z forward, x toward the lake side when shoreSign = 1).
-function buildDeck(root, berth, shoreSign, Y) {
+function buildDeck(root, berth, shoreSign, Y, preview) {
   const S = berth.scale, rail = SHIP_MODEL.deckHalf * S, boardZ = SHIP_MODEL.boardF * S;
   const pieces = batches(root);
   const block = (mat, ...d) => pieces.add(mat, geometry(...d));
   const barX = shoreSign * (rail - 5), barZ = boardZ - 2;
-  block(wood, 1.35, 1.05, 10, barX, Y + .525, barZ);
-  block(gold, 1.6, .13, 10.2, barX, Y + 1.1, barZ);
+  // Keep two existing bar material batches. In the preview those batches
+  // become warm timber panels plus restrained dark metal trim and barrel rings.
+  const barWood = preview ? material(BAR_FINISH.wood) : wood;
+  const barTrim = preview ? material(BAR_FINISH.trim) : gold;
+  if(preview){
+    for(const [w,h,d,x,y,z,role] of deckCounterParts())
+      block(role==='wood'?barWood:barTrim,w,h,d,barX+x,Y+y,barZ+z);
+  }else{
+    block(wood, 1.35, 1.05, 10, barX, Y + .525, barZ);
+    block(gold, 1.6, .13, 10.2, barX, Y + 1.1, barZ);
+  }
   for (let i = 0; i < 4; i++) {
-    pieces.add(wood, new THREE.CylinderGeometry(.58, .5, .94, 10).translate(barX - shoreSign * 2.4, Y + .47, barZ - 3.6 + i * 2.4));
+    const x=barX-shoreSign*2.4,z=barZ-3.6+i*2.4;
+    if(!preview){
+      pieces.add(wood, new THREE.CylinderGeometry(.58, .5, .94, 10).translate(x, Y + .47, z));
+      continue;
+    }
+    pieces.add(barWood,new THREE.LatheGeometry(BARREL_PROFILE.map(p=>new THREE.Vector2(...p)),10)
+      .translate(x,Y,z));
+    for(const [yy,r] of BARREL_BANDS)
+      pieces.add(barTrim,new THREE.CylinderGeometry(r,r,.055,10,1,true).translate(x,Y+yy,z));
+    pieces.add(barWood,new THREE.CylinderGeometry(.5,.5,.06,10).translate(x,Y+.91,z));
   }
   // Dance floor: glowing tiles around the gangway landing's centreline.
   for (let ix = -3; ix <= 3; ix++) for (let iz = -3; iz <= 3; iz++) {
@@ -258,7 +277,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
   }
 
   buildPier(group, berth, emberGangwayEnabled(new URLSearchParams(location.search), window.__cityScene));
-  const deck = buildDeck(root, berth, shoreSign, Y);
+  const deck = buildDeck(root, berth, shoreSign, Y, emberDeckBarEnabled(new URLSearchParams(location.search), window.__cityScene));
   const boardZ = SHIP_MODEL.boardF * S;
   // The clear strip between the main hatch and the forecastle stairs.
   const ringX = shoreSign * S * .67, ringZ = S * 1.245, ringScale = Math.min(1,S / 12);

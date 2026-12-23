@@ -46,6 +46,9 @@ const estateBulkEnabled=()=>process.env.ESTATES_BULK_CHECKOUT==='1';
 const estateBulk=require('./estate-bulk-checkout').createEstateBulkCheckout(Pay.sdb,{isEnabled:estateBulkEnabled,treasury:C.ESTATE_TREASURY,
   getXrplClient:()=>Pay.ledger()});
 const {handleEstateBulkRequest,isBulkRoute}=require('./estate-bulk-http');
+// Phase 2B DEV neighborhood customization: same ESTATES_BULK_CHECKOUT flag, OFF by default.
+const estateDevNeighborhoods=require('./estate-dev-neighborhood').createEstateDevNeighborhoods(Pay.sdb,{isEnabled:estateBulkEnabled});
+const {handleEstateDevNeighborhoodPublic,handleEstateDevNeighborhoodAuthed,isDevNeighborhoodRoute}=require('./estate-dev-neighborhood');
 const {estateTreasuryMonitor}=require('./estate-treasury-monitor');
 const estatePrestige = require('./estate-prestige-runtime').createEstatePrestigeRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused});
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
@@ -432,6 +435,12 @@ const server = http.createServer(async (req, res) => {
       const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: null, account: null });
       return json(res, out.status, out.body);
     }
+    // Phase 2B public visitor reads of DEV neighborhood profiles (404 while ESTATES_BULK_CHECKOUT is off).
+    if (req.method === 'GET' && isDevNeighborhoodRoute(url.pathname) && url.pathname !== '/api/estates/dev/neighborhood/me') {
+      if (gate('estate-dev-neighborhood-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      const out = await handleEstateDevNeighborhoodPublic({ service: estateDevNeighborhoods, method: req.method, pathname: url.pathname, query: url.searchParams });
+      return json(res, out.status, out.body);
+    }
     if (url.pathname === '/api/estates/yards' && req.method === 'GET') {
       if(gate('estate-yards-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,estateYard?.world()??{enabled:false});
@@ -635,6 +644,13 @@ const server = http.createServer(async (req, res) => {
         if (gate('estate-bulk:' + u.acct, 20, 60e3) || gate('estate-bulk-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });
         const b = req.method === 'POST' ? await body() : null;
         const out = await handleEstateBulkRequest({ service: estateBulk, method: req.method, pathname: url.pathname, query: url.searchParams, body: b, account: u.acct });
+        return json(res, out.status, out.body);
+      }
+      // Phase 2B DEV neighborhood: GET own profile/summary, POST save (flag + session + verified DEV >= 75 XRP).
+      if (url.pathname === '/api/estates/dev/neighborhood' || url.pathname === '/api/estates/dev/neighborhood/me') {
+        if (gate('estate-dev-neighborhood:' + u.acct, 20, 60e3) || gate('estate-dev-neighborhood-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });
+        const b = req.method === 'POST' ? await body() : null;
+        const out = await handleEstateDevNeighborhoodAuthed({ service: estateDevNeighborhoods, method: req.method, pathname: url.pathname, body: b, account: u.acct });
         return json(res, out.status, out.body);
       }
       if (url.pathname === '/api/estates/admin/treasury-monitor' && req.method === 'GET') {   // read-only; allowlisted wallet AND admin token

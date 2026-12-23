@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/city-street-fleet.yml'
       - 'client/js/traffic*.mjs'
+      - 'client/js/city-loaner-hud.mjs'
       - 'client/assets/traffic/**'
       - 'scripts/traffic-art/**'
 permissions:

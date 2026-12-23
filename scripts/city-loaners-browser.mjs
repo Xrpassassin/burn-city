@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {trafficDiagnostic} from './traffic-art/traffic-browser-diagnostics.mjs';
+import {trafficDiagnostic,isolateStaticTrafficContext} from './traffic-art/traffic-browser-diagnostics.mjs';
 import { createRequire } from 'node:module';
 const {chromium}=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/')('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8054';
@@ -10,6 +10,7 @@ try{
   const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:960,height:640},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
   let diagnose;
   try{
+   await isolateStaticTrafficContext(ctx);
    await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==base)return r.abort();

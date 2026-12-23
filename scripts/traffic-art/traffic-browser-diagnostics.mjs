@@ -1,3 +1,11 @@
+// Static traffic fixtures serve assets over HTTP and intentionally do not run a
+// city authority. HTTP request routing does not cover WebSocket upgrades:
+// without this fence the client defaults to the live city and its welcome
+// frame can mount room-owned curb cars inside a private-garage test.
+export async function isolateStaticTrafficContext(context){
+ await context.routeWebSocket('**/*',socket=>socket.close());
+}
+
 // Preserve assertion failures while exposing the distinction between traffic boot,
 // fleet asset loading, incomplete garage bays and a rejected native seat input.
 // Bounded test-only log; no simulation mutations and no output on success.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {trafficDiagnostic} from './traffic-browser-diagnostics.mjs';
+import {trafficDiagnostic,isolateStaticTrafficContext} from './traffic-browser-diagnostics.mjs';
 import { chromium } from 'playwright';
 const base=process.argv[2]||'http://127.0.0.1:8080';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -9,6 +9,7 @@ try{
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
   let diagnose;
   try{
+   await isolateStaticTrafficContext(ctx);
    const p=await ctx.newPage(), faults=[];let assets=0;
    diagnose=await trafficDiagnostic(p);
    p.on('pageerror',e=>faults.push(e.message));

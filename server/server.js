@@ -46,6 +46,7 @@ const estateBulkEnabled=()=>process.env.ESTATES_BULK_CHECKOUT==='1';
 const estateBulk=require('./estate-bulk-checkout').createEstateBulkCheckout(Pay.sdb,{isEnabled:estateBulkEnabled,treasury:C.ESTATE_TREASURY,
   getXrplClient:()=>Pay.ledger()});
 const {handleEstateBulkRequest,isBulkRoute}=require('./estate-bulk-http');
+const {readExpansionState}=require('./estate-expansion');
 const {estateTreasuryMonitor}=require('./estate-treasury-monitor');
 const estatePrestige = require('./estate-prestige-runtime').createEstatePrestigeRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused});
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
@@ -396,6 +397,10 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/xc/quote' && req.method === 'POST') { if (gate('xc-quote-ip:' + ip, 10, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.quote({ chain: String(b.chain || ''), propertyId: String(b.propertyId || '') }); return json(res, r.ok ? 200 : 400, r); }
       if (url.pathname === '/api/xc/confirm' && req.method === 'POST') { if (gate('xc-confirm-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' }); const b = await body(); const r = await xcEstates.confirm({ quoteId: String(b.quoteId || ''), txid: String(b.txid || '') }); return json(res, r.ok ? 200 : 400, r); }
       return json(res, 404, { error: 'not_found' });
+    }
+    if (url.pathname === '/api/estates/expansion' && req.method === 'GET') {
+      if (gate('estates-expansion-ip:' + ip, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+      return json(res, 200, readExpansionState(Pay.sdb));
     }
     if (url.pathname === '/api/estates/ownership' && req.method === 'GET') {
       if(gate('estates-ownership-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});

@@ -6,7 +6,10 @@ on:
       - 'client/js/folk-avatar.mjs'
       - 'client/js/folk-motion.mjs'
       - 'client/js/folk-gait*.mjs'
+      - 'client/js/city-jetpack-visual*.mjs'
       - 'scripts/city-folk-gait-browser.mjs'
+      - 'scripts/city-wardrobe-preview-browser.mjs'
+      - 'scripts/city-avatar-backpack-browser.mjs'
       - 'client/js/player-look*'
       - 'client/wardrobe.css'
       - 'server/avatar-wardrobe.js'
@@ -20,7 +23,7 @@ permissions:
 jobs:
   wardrobe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,7 +33,7 @@ jobs:
       - run: npm run test:shared-avatar
       - run: node test/wardrobe-sim.js
       - run: node test/player-model-presence-sim.js
-      - run: node --test client/js/folk-gait.test.mjs
+      - run: node --test client/js/folk-gait.test.mjs client/js/city-jetpack-visual.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Verify human gait with native city keyboard and touch
@@ -40,3 +43,5 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-folk-gait-browser.mjs http://127.0.0.1:8382
+          node scripts/city-wardrobe-preview-browser.mjs http://127.0.0.1:8382
+          node scripts/city-avatar-backpack-browser.mjs http://127.0.0.1:8382

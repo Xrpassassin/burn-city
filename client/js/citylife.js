@@ -478,6 +478,11 @@ function build() {
 (function wait() {
   const c = window.__city;
   if (new URLSearchParams(location.search).has('nolife')) { L.ready = true; return; }
-  if (window.__ready && c && c.streets && c.streets.length && c.colliders.length) { try { build(); } catch (e) { console.warn('citylife', e); L.ready = true; } }
+  // The tavern's lot finder and civic station/board placement both consume the
+  // same collider registry. Give the tavern its normal first claim even when
+  // its independent boot poll is delayed (slow phones, cached or slow assets).
+  const bar = window.__emberBarBuilding;
+  const barSettled = new URLSearchParams(location.search).get('emberbar') === '0' || !bar || bar.ready || bar.error;
+  if (window.__ready && c && c.streets && c.streets.length && c.colliders.length && barSettled) { try { build(); } catch (e) { console.warn('citylife', e); L.ready = true; } }
   else setTimeout(wait, 300);
 })();

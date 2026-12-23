@@ -5,7 +5,10 @@ import WebSocket from 'ws';
 import { CITY_CURB_FLEET, nearCityVehicle } from '../client/js/city-curb-fleet.mjs';
 
 const base=process.env.CITY_URL||'http://127.0.0.1:8382';
-const qs='?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city=xrpl&traffic=1&traffictest&debug=1';
+// traffictest provides the vehicle fixtures. Global debug also forces synchronous
+// shader-status queries on the software renderer during the moving lease.
+// Exercise the production renderer at the original viewports and real inputs.
+const qs='?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city=xrpl&traffic=1&traffictest';
 const b=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 
 // The test often runs under a slow software renderer. Record the actual wire

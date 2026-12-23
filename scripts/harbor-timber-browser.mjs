@@ -6,6 +6,45 @@ const base=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const shots=process.env.HARBOR_SHOTS||'';if(shots)mkdirSync(shots,{recursive:true});
 const median=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)];
+// Arm before casting: report the first visibly hit-testable timed bite to
+// the test runner, which sends native touchscreen input immediately. Waiting
+// for action stability over multiple rAFs can miss the real 2.4s bite window
+// on slow software-rendered CI. Never call a DOM click or force the action.
+async function armNativeHook(page){
+ let finish;
+ const tapped=new Promise(resolve=>finish=resolve);
+ await page.exposeBinding('__harborTestHookHit',async({page:origin,frame},hit)=>{
+  try{
+   assert.equal(origin,page);assert.equal(frame,page.mainFrame());
+   assert.ok(Number.isFinite(hit.x)&&Number.isFinite(hit.y));
+   await page.touchscreen.tap(hit.x,hit.y);
+   finish(null);
+  }catch(error){finish(error);}
+ });
+ await page.evaluate(()=>{
+  const inspect=()=>{
+   const b=document.getElementById('fHook');if(!b||b.textContent!=='Hook it!'||b.disabled)return;
+   const r=b.getBoundingClientRect(),style=getComputedStyle(b),x=r.left+r.width/2,y=r.top+r.height/2;
+   if(!r.width||!r.height||style.visibility!=='visible'||style.display==='none'||Number(style.opacity)===0||x<0||x>=innerWidth||y<0||y>=innerHeight)return;
+   if(document.elementFromPoint(x,y)!==b)return;
+   observer.disconnect();
+   window.__harborTestHookHit({x,y});
+  };
+  const observer=new MutationObserver(inspect);
+  observer.observe(document.getElementById('fUI'),{subtree:true,childList:true,attributes:true,attributeFilter:['style','hidden','class']});
+  inspect();
+ });
+ return {
+  async wait(){
+   let timer;
+   try{
+    const error=await Promise.race([tapped,new Promise(resolve=>{timer=setTimeout(()=>resolve(new Error('No visible, hit-testable Hook it! received a native touch within 14000 ms')),14000)})]);
+    if(error)throw error;
+   }finally{clearTimeout(timer);}
+  }
+ };
+}
+
 try{
 for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390,844,true]]){
  let prior, timber;
@@ -81,17 +120,16 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
     await page.evaluate(()=>{const {tip,dir}=window.__fishWorld.dock;if(!window.__walkTo(tip.x,tip.z,{x:tip.x+dir.x*20,z:tip.z+dir.z*20}))throw Error('dock tip spawn failed')});
     const fish=page.locator('#fCast');await fish.waitFor({timeout:15000});
     const aim=page.locator('#fGo');
-    if(touch){await fish.tap();await aim.waitFor({timeout:12000});await aim.tap();}
-    else{await fish.focus();await page.keyboard.press('Enter');await aim.waitFor({timeout:12000});assert.equal(await page.evaluate(()=>document.activeElement.id),'fGo');await page.keyboard.press('Enter');}
-    const hook=page.getByRole('button',{name:'Hook it!'});await hook.waitFor({timeout:14000});
-    // The real bite window is only 2.4 seconds; stable-locator clicks can
-    // consume it waiting on frames in software GL. Use the actual keyboard
-    // focus transition or a hit-tested native touchscreen tap immediately.
     if(touch){
-     const point=await page.evaluate(()=>{const b=document.getElementById('fHook'),meter=document.getElementById('fBiteMeter');if(b?.textContent!=='Hook it!'||!meter)return null;const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return document.elementFromPoint(x,y)?.closest('#fHook')===b?{x,y}:null;});
-     assert.ok(point,'visible bite button is a real unobstructed touch target');await page.touchscreen.tap(point.x,point.y);
-    }else{assert.equal(await page.evaluate(()=>document.activeElement.id),'fHook');await page.keyboard.press('Enter');}
-    await page.locator('#fReel').waitFor({timeout:8000});
+     await fish.tap();const touchHook=await armNativeHook(page);
+     await aim.waitFor({timeout:12000});await aim.tap();
+     await touchHook.wait();
+    }else{
+     await fish.focus();await page.keyboard.press('Enter');await aim.waitFor({timeout:12000});assert.equal(await page.evaluate(()=>document.activeElement.id),'fGo');await page.keyboard.press('Enter');
+     const hook=page.getByRole('button',{name:'Hook it!'});await hook.waitFor({timeout:14000});
+     assert.equal(await page.evaluate(()=>document.activeElement.id),'fHook');await page.keyboard.press('Enter');
+    }
+    await page.locator('#fReel').waitFor({state:'visible',timeout:8000});
     const cancel=page.getByRole('button',{name:'Stop fishing'});await cancel.waitFor({timeout:12000});if(touch)await cancel.tap();else await cancel.click();await cancel.waitFor({state:'hidden'});
     await page.evaluate(()=>{const {base,dir}=window.__boatWorld.privateDock,p=base.clone().addScaledVector(dir,6.5);if(!window.__walkTo(p.x,p.z,{x:p.x+dir.x*10,z:p.z+dir.z*10}))throw Error('boat access failed')});
     const board=page.getByRole('button',{name:/Board boat/});await board.waitFor({timeout:15000});if(touch)await board.tap();else await board.click();

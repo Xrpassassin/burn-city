@@ -60,12 +60,21 @@ const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,
 const timeout=60000;
 async function open(context,acct=null){
   // The preview exercises the real Estates API, auth, assets and browser
-  // controls; unrelated city feeds must not exhaust the local API limit.
+  // controls; unrelated city feeds and financial-information panels must
+  // not exhaust the real shared API limit before this yard save. Financial
+  // reads are covered by their own tests; leave their UI unavailable rather
+  // than inventing a successful response. Ownership, admission, appearances,
+  // expansions, settlement/world and every yard request still hit the server.
+  const unrelatedEstateReads=new Set([
+    '/api/estates','/api/estates/status','/api/estates/portfolio',
+    '/api/estates/payout-preference','/api/estates/upgrade/quote'
+  ]);
   await context.route('**/*',route=>{
     const url=new URL(route.request().url());
     if((url.pathname.startsWith('/assets/')&&!url.pathname.startsWith('/assets/estates-kit/'))||
       ['image','media','font'].includes(route.request().resourceType())&&!url.pathname.startsWith('/assets/estates-kit/'))return route.abort();
     if(url.origin!==base||url.pathname.startsWith('/api/')&&!/^\/api\/(estates(?:\/|$)|sessions(?:\/|$))/.test(url.pathname))return route.abort();
+    if(route.request().method()==='GET'&&unrelatedEstateReads.has(url.pathname))return route.abort();
     return route.continue();
   });
   if(acct)await context.addInitScript(({token,acct})=>{localStorage.setItem('bcToken',token);localStorage.setItem('bcAcct',acct);},{token:tokens[acct],acct});
@@ -123,7 +132,9 @@ try{
   await dlg.getByRole('button',{name:'Undo',exact:true}).tap();
   assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
 
-  assert.equal((await fetch(base+'/api/estates/yards').then(r=>r.json())).yards.length,0,'no save while previewing');
+  const preSave=await fetch(base+'/api/estates/yards');
+  assert.ok(preSave.ok,'pre-save yard listing must succeed, status '+preSave.status);
+  assert.equal((await preSave.json()).yards.length,0,'no save while previewing');
   await dlg.getByRole('button',{name:'Clear lot',exact:true}).tap();
   assert.match(await dlg.locator('[data-yard="info"]').textContent(),/1 \/ 64/);
   await dlg.getByRole('button',{name:'Confirm clear',exact:true}).tap();
@@ -143,7 +154,9 @@ try{
     return {x:root.children[0].position.x,z:root.children[0].position.z,yaw:root.children[0].rotation.y};
   },propertyId);
   assert.deepEqual(visible,{x:manifest.plots[propertyId][0]+second.x+.5,z:manifest.plots[propertyId][1]+second.z+.5,yaw:Math.PI/2});
-  const layout=(await fetch(base+'/api/estates/yards').then(r=>r.json())).yards[0];
+  const postSave=await fetch(base+'/api/estates/yards');
+  assert.ok(postSave.ok,'persisted yard listing must succeed, status '+postSave.status);
+  const layout=(await postSave.json()).yards[0];
   assert.deepEqual(Object.keys(layout).sort(),['propertyId','props','revision']);
   for(const [token,status] of [[null,401],[tokens[guest],403]]){
     const denied=await fetch(base+'/api/estates/yard',{method:'POST',headers:{'content-type':'application/json',

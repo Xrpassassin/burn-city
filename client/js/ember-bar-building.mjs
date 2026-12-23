@@ -193,4 +193,5 @@ if (Q.get('emberbar') !== '0') (function wait(n = 0) {
   const c = window.__city;
   if (c && c.S && c.C && c.N && c.streets && c.colliders && window.__setBurnMode) { try { init(); } catch (e) { EB.error = String(e && e.stack || e).slice(0, 300); console.warn('ember bar building disabled', e); } }
   else if (n < 240) setTimeout(() => wait(n + 1), 500);
+  else EB.error = 'city not ready';
 })();

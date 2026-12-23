@@ -1,6 +1,12 @@
 // Paired actual city renderer and native walk; static offline fixtures only.
 import assert from 'node:assert/strict';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+const sha256=body=>createHash('sha256').update(body).digest('hex');
+// The HTTP server overrides these JS URLs with independently refreshed XRPL
+// and Launchpad snapshots. Match the exact committed inputs on both pages,
+// not merely the random seed; all other city renderer and native inputs are real.
+const snapshots=new Map(['/data.js','/launchpad.js'].map(path=>[path,readFileSync(new URL('../client'+path,import.meta.url))]));
 import {chromium} from 'playwright';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const shots=process.env.FURNITURE_SHOTS||'';if(shots)mkdirSync(shots,{recursive:true});
@@ -12,12 +18,20 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
  for(const enabled of [false,true]){
   const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:1,serviceWorkers:'block'});
   try{
-   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
+   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
    await ctx.routeWebSocket('**/*',ws=>ws.close());
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;}});
    const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
+   const loadedSnapshots=[...snapshots].map(async ([path,body])=>{
+     const response=await page.waitForResponse(r=>new URL(r.url()).origin===base&&new URL(r.url()).pathname===path);
+     assert.equal(response.status(),200);
+     const actual=sha256(await response.body()),expected=sha256(body);
+     assert.equal(actual,expected,'exact committed snapshot '+path);
+     return [path,actual];
+   });
    await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.42&embervista=1&emberharbor=1&emberfurniture='+(enabled?1:0),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
+   console.log('committed world snapshots',label,enabled,JSON.stringify(await Promise.all(loadedSnapshots)));
    const state=await page.evaluate(async touch=>{
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');
     const point=p=>[p.x,p.y??0,p.z].map(v=>+v.toFixed(6));

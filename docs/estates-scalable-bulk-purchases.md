@@ -104,3 +104,31 @@ checkout/gift locks still require reconciliation and rollout review.
 ### Cedar extension proposals
 
 The offline `planCedarExtension` helper suggests 1–150 available parcels nearest a verified sponsor's existing connected area. It never uses another project's parcel as a bridge, even if a stale availability list marks that parcel free. If the existing survey cannot fit the full request, it returns no partial plan. A fresh, expanded survey can supply new adjoining parcels without moving any existing building. This is a proposal only: it does not assign membership, reserve stock, purchase lots, or change the live map.
+
+### DEV bulk checkout with automatic holder distribution (draft)
+
+`server/estate-bulk-dev-checkout.js` joins the offline batch core (#844), the holder
+distribution planner and direct-assignment rehearsal (#989), and the connected Cedar
+footprint/outward survey (#990):
+
+- A qualified or new buyer reserves 1–150 connected Cedar lots in one checkout. Lots are
+  chosen and held inside one `BEGIN IMMEDIATE` on the shared SQLite lot lock, so
+  simultaneous DEV checkouts get disjoint permanent property IDs.
+- Distributing to selected wallets or the top 10/25/50/100/150 holders requires 75 XRP of
+  verified settled primary purchases. Only `kind: 'wallet'` rows count; AMM and exchange
+  rows are skipped. The plan is pinned to the checkout before payment.
+- Titles are written only after the trusted verifier accepts the validated ledger receipt.
+  Each lot gets one `estate_bulk_titles` row (permanent ID, owner, sponsoring DEV, shared
+  receipt hash) and one exclusive `estate_bulk_dev_areas` row. Gifted lots go straight to
+  the recipient; the rest stay with the DEV.
+- Replaying the same receipt returns the saved result without new titles; reusing a receipt
+  on another checkout is refused. `recover()` finishes a settlement interrupted between the
+  receipt journal and title writes, exactly once.
+- `estate_property_ownership` (UNIQUE `purchase_tx`) is not written. Moving bulk titles into
+  live ownership and payout readers remains a separate reviewed migration.
+
+Local phone preview (simulated ledger, localhost only):
+`node scripts/estates-bulk-checkout-preview-server.cjs` then open
+`http://127.0.0.1:8097/estates-bulk-checkout-preview.html?preview=1`.
+
+Signed Testnet proof (explicit, not in CI): `node scripts/estates-bulk-dev-testnet.cjs --send-testnet`.

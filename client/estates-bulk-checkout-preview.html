@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Estates DEV bulk checkout preview · BURN City</title>
+<link rel="stylesheet" href="./estates-expansion-preview.css">
+<style>
+#bulk-dev-checkout form{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));align-items:end}
+#bulk-dev-checkout label{display:grid;gap:.24rem;font-size:.86rem;color:#b9c9bf}
+#bulk-dev-checkout select,#bulk-dev-checkout input,#bulk-dev-checkout button{min-height:44px;padding:.42rem .7rem;border:1px solid #648270;border-radius:6px;background:#222e27;color:#f4f6f0;font:inherit;max-width:100%;width:100%}
+#bulk-dev-checkout button{background:#2f5a3d;font-weight:650}
+#bulk-dev-checkout button:disabled{opacity:.45}
+#bulk-selected{min-height:9rem}
+#bulk-result{margin-top:.8rem}
+#bulk-result table{width:100%;border-collapse:collapse;font-size:.84rem}
+#bulk-result td,#bulk-result th{border-bottom:1px solid #314039;padding:.3rem .35rem;text-align:left;word-break:break-all}
+.bulk-status{min-height:1.5em}
+#bulk-dev-checkout [hidden]{display:none!important}
+.bulk-error{color:#ffb4a2}
+</style></head><body>
+<header class="shell"><p class="eyebrow">BURN CITY · ESTATES DRAFT</p><h1>DEV bulk checkout</h1>
+<p>Draft preview: buy 1–150 connected Cedar lots in one checkout and hand them to selected wallets or the top holders. Uses a simulated ledger on this computer only. No payment, ownership or payout changes.</p></header>
+<main class="shell">
+<section class="planner" id="bulk-dev-checkout" aria-labelledby="bulk-title">
+ <h2 id="bulk-title">1 · Choose lots and recipients</h2>
+ <form id="bulk-form">
+  <label>Buyer<select id="bulk-dev"><option value="qualified">Qualified DEV (75 XRP settled)</option><option value="new">New buyer (not yet a DEV)</option></select></label>
+  <label>Lots (1–150)<input id="bulk-quantity" type="number" min="1" max="150" step="1" value="25" inputmode="numeric"></label>
+  <label>Distribute to<select id="bulk-mode"><option value="none">Keep all lots myself</option><option value="top">Top holders</option><option value="selected">Selected wallets</option></select></label>
+  <label id="bulk-top-label" hidden>Top holders<select id="bulk-top"><option>10</option><option>25</option><option>50</option><option>100</option><option>150</option></select></label>
+  <label id="bulk-selected-label" hidden>Selected wallets (Ctrl/Cmd-click for several)<select id="bulk-selected" multiple></select></label>
+  <button type="submit" id="bulk-review">Review checkout</button>
+ </form>
+ <p class="caption bulk-status" id="bulk-status" role="status"></p>
+ <div id="bulk-result" aria-live="polite"></div>
+</section>
+</main>
+<script type="module" src="./js/estates-bulk-checkout-preview.mjs"></script>
+</body></html>

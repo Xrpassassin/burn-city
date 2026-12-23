@@ -42,7 +42,12 @@ function authorizationDigest({listingId,propertyId,seller,askDrops,version}){
 function recordPrimaryPurchase(db,row){
  if(!db||typeof db.prepare!=='function'||!row||typeof row.purchase_tx!=='string'||!row.purchase_tx)return false;
  ensureSchema(db);
- if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=?').get(row.purchase_tx))return false;
+ // After the receipt migration one purchase_tx may cover several properties, so the
+ // idempotency check is per (tx_hash, property_id). Before it, tx_hash is UNIQUE and
+ // this behaves exactly as the previous tx_hash-only check.
+ if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=? AND property_id=?').get(row.purchase_tx,row.property_id))return false;
+ if(db.prepare('SELECT 1 FROM estate_ownership_history WHERE tx_hash=?').get(row.purchase_tx)
+   && !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='estate_ownership_receipt_migration'").get())return false;
  db.prepare('INSERT INTO estate_ownership_history(property_id,from_acct,to_acct,kind,price_drops,tx_hash,listing_id,at) VALUES(?,?,?,?,?,?,?,?)')
   .run(row.property_id,null,row.acct,'primary',row.purchase_amount_drops,row.purchase_tx,null,row.purchased_at);
  return true;

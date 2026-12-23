@@ -97,8 +97,12 @@ export function streetShopInterior(id,fixtures,{box,cyl}) {
   return b;
 }
 
+// Keep the timber surface just above the existing .18m shoreline sand plane.
+// This is finish geometry, not a new walking height or collision surface.
+export const TACKLE_FLOOR_ELEVATION=.188;
+
 export function tackleStock({box,cyl}) {
-  const parts=[...shopFloor(box,{w:8.3,d:6.64,z:0,tile:0x9c8770,secondary:0x886e53,planks:true})];
+  const parts=[...shopFloor(box,{w:8.3,d:6.64,z:0,tile:0x9c8770,secondary:0x886e53,planks:true,elevation:TACKLE_FLOOR_ELEVATION})];
   const b=(...a)=>parts.push(box(...a)), c=(...a)=>parts.push(cyl(...a));
   // Shallow side cubbies and stocked tackle trays stay inside the existing rack footprint.
   for(const side of [-1,1]){
@@ -112,6 +116,27 @@ export function tackleStock({box,cyl}) {
     }
   }
   b(4.1,.97,.76,0,.49,-2.2,0x624734);
+  // Recessed counter panels read as joinery without exceeding its collision hull.
+  for(const x of [-1.29,0,1.29])b(1.05,.56,.025,x,.55,-1.829,0x886342);
+  // Tapered blanks, grips and spool silhouettes hang behind the counter,
+  // within the inaccessible back-wall gap. All share the existing stock batch.
+  b(3.58,.07,.055,0,1.67,-3.13,0x574334);
+  b(3.58,.07,.055,0,3.06,-3.13,0x574334);
+  for(let i=0;i<6;i++){
+    const x=-1.30+i*.52, z=-3.09;
+    c(.028,.034,.31,x,1.90,z,0x674c35,6);
+    c(.008,.018,1.11,x,2.61,z,i%2?0x526d69:0x384e4c,6);
+    c(.047,.047,.047,x+.06,2.03,z+.015,0xb9a27d,6);
+  }
+  // Two vertical marine siding fields and a low rail, flush to the existing
+  // front walls either side of the 2.42m clear doorway. No fake window/door.
+  for(const side of [-1,1]){
+    const x=side*2.70;
+    b(2.72,2.69,.028,x,1.63,3.514,0x293e3a);
+    for(let i=0;i<6;i++)b(.414,2.39,.018,x-1.075+i*.43,1.62,3.537,[0x526762,0x4a5f5b,0x5a6d65][i%3]);
+    for(const y of [.39,2.87])b(2.72,.11,.031,x,y,3.548,0x8b7051);
+    for(const dx of [-1.32,1.32])b(.075,2.50,.025,x+dx,1.63,3.55,0x6f5b45);
+  }
   for(let i=-2;i<=2;i++){
     const x=i*.62;
     c(.084,.091,.15,x,1.20,-2.28,0x956c4c,8);

@@ -6,6 +6,11 @@ import { indexBoxes, isMapped, segmentBlocked } from '../client/js/city-layout-c
 
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const round1=n=>Math.round(n*10)/10;
+// Both the native pose packet and the server snapshot round to tenths of a
+// metre. Walk a quarter metre beyond the old boundary so the exact same
+// strict remote assertion cannot be stranded at -8.0 by pose quantization.
+const plazaBoundary=-8;
+const walkTarget=plazaBoundary-.25;
 function readLayout(){
   return new Promise((resolve,reject)=>{
     const sock=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
@@ -31,9 +36,9 @@ function walkStart(view){
       const next={x:round1(start.x-step*0.5),y:0,z:start.z};
       if(!clear(next)||segmentBlocked(layout.index,prev,next)){blocked=true;break;}
       prev=next;
-      if(prev.x<-8)break;
+      if(prev.x<walkTarget)break;
     }
-    if(!blocked&&prev.x<-8)found.push(start);
+    if(!blocked&&prev.x<walkTarget)found.push(start);
   }
   found.sort((a,b)=>Math.abs(a.z-POST.z)-Math.abs(b.z-POST.z)||Math.abs(a.x+2)-Math.abs(b.x+2));
   if(found.length)return found[0];
@@ -96,7 +101,7 @@ try {
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyA');
   try {
-    await page.waitForFunction(()=>window.__cityWanted.active&&window.__city.P.pos.x< -8,null,{timeout:25000});
+    await page.waitForFunction(target=>window.__cityWanted.active&&window.__city.P.pos.x<target,walkTarget,{timeout:25000});
   } finally {
     await page.keyboard.up('KeyA');
     await page.keyboard.up('ShiftLeft');
@@ -106,7 +111,7 @@ try {
   for(let tries=0;tries<160;tries++){
     const participant=observed?.wanted?.find(r=>r[0]===id);
     const player=observed?.p?.find(r=>r[0]===id);
-    if(participant?.[5]?.x< -8&&player?.[3]< -8){peerPose=participant[5];break;}
+    if(participant?.[5]?.x<plazaBoundary&&player?.[3]<plazaBoundary){peerPose=participant[5];break;}
     await new Promise(r=>setTimeout(r,70));
   }
   assert.ok(peerPose,'passive client observes Wanted player across the old Plaza boundary');
@@ -147,6 +152,7 @@ try {
     }),new Promise(resolve=>setTimeout(()=>resolve({unavailable:'renderer unresponsive'}),2000))]);
   }catch(e){ui={unavailable:String(e)};}
   console.error('INFAMOUS roaming failure diagnostic '+JSON.stringify({phase,ms:Date.now()-started,id,wire,
-    largestPoseGapMs:largestPoseGap,lastSentPose:lastSentPose&&{...lastSentPose,ageMs:Date.now()-lastSentPose.at},ui}));
+    largestPoseGapMs:largestPoseGap,lastSentPose:lastSentPose&&{...lastSentPose,ageMs:Date.now()-lastSentPose.at},
+    peerWanted:observed?.wanted?.find(r=>r[0]===id),peerPlayer:observed?.p?.find(r=>r[0]===id),ui}));
   throw err;
 } finally { ws.close();await browser.close(); }

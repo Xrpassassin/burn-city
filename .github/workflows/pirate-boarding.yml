@@ -9,19 +9,20 @@ on:
       - 'client/js/underground-gate.js'
       - 'scripts/pirate-boarding-browser.mjs'
       - 'scripts/pirate-gangway-visual-browser.mjs'
+      - 'scripts/pirate-deck-visual-browser.mjs'
       - '.github/workflows/pirate-boarding.yml'
 permissions:
   contents: read
 jobs:
   boarding:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/js/pirate-party-barge-layout.test.mjs client/js/light-slots.test.mjs
+      - run: node --test client/js/pirate-party-barge-layout.test.mjs client/js/pirate-deck-finish.test.mjs client/js/light-slots.test.mjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
@@ -30,3 +31,4 @@ jobs:
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/pirate-boarding-browser.mjs http://127.0.0.1:8080
           node scripts/pirate-gangway-visual-browser.mjs http://127.0.0.1:8080
+          node scripts/pirate-deck-visual-browser.mjs http://127.0.0.1:8080

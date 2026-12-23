@@ -48,7 +48,7 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});

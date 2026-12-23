@@ -34,6 +34,17 @@ export function makeLifeLayer(THREE) {
       const dx = attention.x - a.x, dz = attention.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - yaw);
       if (d < 7 * a.curious + 1.5 && Math.abs(rel) < 1.9) look = Math.max(-1.05, Math.min(1.05, rel));
     }
+    const recoil=Math.max(0,Math.min(1,a.sharedReactionW||0));
+    if(recoil>.01){
+      // Shared event poses blend in and out over the authored idle rig. Keep
+      // feet on the authoritative route and never move the citizen for effect.
+      s.root.updateMatrixWorld(true);
+      right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
+      turn(B.neck,right,.16*recoil);turn(B.head,right,.1*recoil);
+      if(s.protectedArm!=='L'){turn(B.upperarmL,right,.65*recoil);turn(B.forearmL,right,.95*recoil);}
+      if(s.protectedArm!=='R'){turn(B.upperarmR,right,.65*recoil);turn(B.forearmR,right,.95*recoil);}
+      return;
+    }
     if (a.scuffling) {
       s.root.updateMatrixWorld(true);
       right.set(-Math.cos(yaw), 0, Math.sin(yaw));

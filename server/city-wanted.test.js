@@ -286,3 +286,30 @@ test('street start is intentional, in-place in outer districts, and citywide-gat
   assert.equal(system.position(a),undefined);
   assert.deepEqual([a.x,a.y,a.z],[origin.x,origin.y,origin.z]);
 });
+
+test('shared resident action needs active citywide player, a fresh accepted layout pose, and server reaction; passive players unaffected',()=>{
+  const {layout}=require('./city-blockers'), layoutV=layout().v;
+  const a={id:1,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const b={id:2,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const events=[],calls=[];let driving=false,accept=false;
+  const system=makeWanted(new Map([[1,a],[2,b]]),e=>events.push(e),()=>{}, {citywide:true,canDrive:()=>driving,confrontResident:(id,pos,now)=>{calls.push([id,{...pos},now]);return accept;}});
+  const action={op:'resident-confront',npc:'calloway',layoutV,origin:{x:100,y:10,z:100}};
+  const pose={x:a.x,y:a.y,z:a.z,md:'w',layoutV};
+  system.handle(b,action,1100);assert.equal(calls.length,0);
+  system.handle(a,{op:'street-start',layoutV},1100);assert.equal(system.roster()[0][4],1);
+  system.handle(a,action,1700);assert.equal(calls.length,0,'activation alone is not accepted roaming pose');
+  assert.equal(system.roam(a,{...pose,layoutV:layoutV+1},1800),true);
+  system.handle(a,action,2300);assert.equal(calls.length,0,'packet cannot overwrite accepted pose layout');
+  assert.equal(system.roam(a,pose,2400),true);
+  driving=true;system.handle(a,action,2900);assert.equal(calls.length,0);
+  assert.equal(system.roam(a,pose,3000),true);driving=false;
+  system.handle(a,action,3500);assert.equal(calls.length,0,'a released driving pose cannot confront before a fresh foot pose');
+  assert.equal(system.roam(a,pose,3600),true);
+  system.handle(a,action,4100);assert.equal(calls.length,1);assert.equal(system.roster()[0][4],1);
+  accept=true;assert.equal(system.roam(a,pose,4200),true);
+  system.handle(a,action,4700);assert.deepEqual(calls.at(-1),['calloway',{x:-7.5,y:0,z:55.2},4700]);
+  assert.equal(events.at(-1).why,'resident-confront');assert.equal(system.roster()[0][4],2);
+  assert.equal(system.roster().length,1);assert.equal(system.position(b),undefined);
+  assert.deepEqual(system.position(a),{x:-7.5,y:0,z:55.2});
+  system.handle(a,action,11000);assert.equal(calls.length,2,'stale accepted pose rejects');
+});

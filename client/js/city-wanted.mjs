@@ -107,6 +107,18 @@ export function makeCityWanted({ world, peers, send, self }) {
     return !!(fightLayout?.index)&&!segmentBlocked(fightLayout.index,a,b)&&!shopsOcclude(a,b,fightLayout.shops);
   };
   const tell=(op, data={}) => send({t:'wanted',op,...data,...(Number.isInteger(fightLayout?.v)?{layoutV:fightLayout.v}:{})});
+  // Same actor and native contextual interaction as the ordinary city. This is
+  // a server-confirmed fictional confrontation, not a client-side hit or reward.
+  function residentCandidate(p,bd){
+    if(!enabled||!citywide||!own||!safe()||!world()?.P?.onGround||!fightSpot(p)||window.__exploreLock?.())return null;
+    const r=window.__citySharedResidents?.find(row=>row[0]==='calloway'&&row[7]==='normal');
+    const a=window.__cityCitizens?.agents?.find(actor=>actor.named?.id==='calloway');
+    if(!r||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)return null;
+    const pos={x:r[1],y:r[2],z:r[3]};
+    if(Math.hypot(p.x-pos.x,p.z-pos.z)>=Math.min(2.2,bd)||!shotOpen(p,pos)||Math.hypot(p.x-a.x,p.z-a.z)>=2.2)return null;
+    return {label:'Confront Mr. Calloway',act:()=>{if(residentCandidate(world()?.P?.pos,Infinity))tell('resident-confront',{npc:'calloway'});}};
+  }
+  (window.__nearHooks=window.__nearHooks||[]).push(residentCandidate);
   function enter(op,data){
     const {x,y,z}=world().P.pos;
     tell(op,{...data,origin:{x,y,z}});
@@ -369,7 +381,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

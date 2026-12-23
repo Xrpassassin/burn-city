@@ -32,7 +32,7 @@ const roleLabel = r => ({ gang: 'Cinder Crew', officer: 'Officer', cop: 'Police'
 function candidates() {
   const out = [], agents = window.__cityCitizens?.agents || [];
   for (const a of agents) {
-    if (a.hidden || !Number.isFinite(a.x)) continue;
+    if (a.hidden || a.sharedResidentState==='startled' || !Number.isFinite(a.x)) continue;
     const id = a.mind?.profile?.id || a.named?.id; if (!id) continue;
     out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
   }
@@ -170,7 +170,7 @@ function resetConfrontation(text='') {
   confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
-  if (!conversationAvailable() || !npc?.id) return false;
+  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled') return false;
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;

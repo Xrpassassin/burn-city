@@ -20,3 +20,20 @@ test('blocked or unmapped corridor fails closed',()=>{
   assert.equal(checkedRoute({map:()=>false,blocked:()=>false}),false);
   assert.equal(checkedRoute({map:()=>true,blocked:()=>true}),false);
 });
+test('shared confrontation validates the actual current resident, freezes only its route, then recovers continuously',()=>{
+  let v=1,valid=true,wall=false;
+  const a=makeResidents(()=>{}, {now:1000,view:()=>({v}),map:()=>valid,blocked:()=>wall});
+  a.tick(2875);const before=a.snapshot()[0];assert.equal(before[1],-7.5);
+  const near={x:-7.5,y:0,z:55.2};
+  assert.equal(a.confront('fake',near,2875),false);
+  assert.equal(a.confront('calloway',{x:90,y:0,z:55.2},2875),false);
+  assert.equal(a.confront('calloway',{...near,y:2},2875),false);
+  wall=true;assert.equal(a.confront('calloway',near,2875),false);wall=false;
+  assert.equal(a.confront('calloway',near,2875),true);
+  const hit=a.snapshot()[0];assert.equal(hit[7],'startled');assert.equal(hit[1],before[1]);assert.equal(hit[5],0);assert.equal(hit[4],0);assert.ok(hit[6]>before[6]);
+  assert.equal(a.confront('calloway',near,3200),false);
+  a.tick(6374);assert.deepEqual(a.snapshot()[0],hit);
+  a.tick(6375);const recovery=a.snapshot()[0];assert.equal(recovery[7],'normal');assert.equal(recovery[1],before[1]);assert.equal(recovery[5],1);
+  a.tick(6875);assert.ok(a.snapshot()[0][1]>recovery[1]);assert.ok(a.snapshot()[0][1]-recovery[1]<.5);
+  valid=false;v++;assert.equal(a.confront('calloway',near,7000),false);assert.deepEqual(a.snapshot(),[]);
+});

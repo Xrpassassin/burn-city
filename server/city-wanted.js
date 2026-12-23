@@ -21,7 +21,7 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false }={}) {
+function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, confrontResident=()=>false }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -93,6 +93,8 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }
     s.inputAt=now;
     s.position=next;
+    // New shared resident actions require a fresh, accepted ground pose on this layout.
+    s.residentPoseLayoutV=!driving&&noted(m)?m.layoutV:undefined;
     return true;
   }
   function kit(c,s,event){
@@ -160,6 +162,11 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
         }
         attempt(c,now,'provocation',m.origin,m.npc,m.layoutV);
       }
+    } else if(s&&m.op==='resident-confront'&&citywide&&now<s.until&&now-s.inputAt<6500&&s.residentPoseLayoutV===fightLayout().v&&fightReady(s)&&!canDrive(c)&&typeof m.npc==='string'&&confrontResident(m.npc,s.position,now)) {
+      s.strikes=Math.min(3,s.strikes+1);
+      const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
+      if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);}
+      publish(c,s,'resident-confront');
     } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
       const p=s.pulse;

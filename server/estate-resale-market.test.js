@@ -116,7 +116,9 @@ console.log('estate resale market tests passed');
   assert.equal(v.propertyFacts.eligibleUpgradeUnits,2);
   assert.equal(JSON.stringify(v.propertyFacts).includes(H('d')),false);
   db.prepare('UPDATE estate_property_ownership SET acct=? WHERE property_id=?').run(B,lot);
-  assert.equal(m.listings()[0].propertyFacts,null);
+  // Phase 4A: a listing whose owner changed is voided automatically instead of lingering with null facts.
+  assert.equal(m.listings().length,0);
+  assert.equal(db.prepare('SELECT status FROM estate_resale_listings WHERE property_id=?').get(lot).status,'void');
  }finally{
   if(p===undefined)delete process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED;else process.env.ESTATE_UPGRADE_PAYOUTS_ENABLED=p;
   db.close();

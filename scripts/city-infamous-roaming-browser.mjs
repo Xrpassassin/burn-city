@@ -130,7 +130,11 @@ try {
   phase='stand down visible';
   await stand.waitFor({state:'visible',timeout:20000});
   phase='stand down click';
-  await stand.click();
+  // Use the visible control's native keyboard activation. Pointer clicks wait
+  // for two stable render frames; software WebGL can stall those during ship
+  // parking long enough for the authoritative presence timeout to clear Wanted.
+  await stand.focus();
+  await page.keyboard.press('Enter');
   phase='stand down confirmation';
   await page.waitForFunction(()=>!window.__cityWanted.active);
   assert.ok(stoodDown,'server confirmed the player chose Stand down rather than expiring or disconnecting');

@@ -294,6 +294,7 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
       yardLevelMap=new Map((Array.isArray(properties)?properties:[]).filter(p=>typeof p?.propertyId==='string').map(p=>[p.propertyId,p.level]));
       return lotDressing.setPresentation({levels:yardLevelMap});
     },
+    setYardUpgradeMoves:tycoonDecor.setYardUpgradeMoves,
     previewUpgrade:tycoonDecor.previewUpgrade,
     clearUpgradePreview:tycoonDecor.clearUpgradePreview,
     tickUpgrades:dt=>tycoonDecor.tick?.(dt),

@@ -550,6 +550,7 @@ export async function installEstatesIslandLive({
       }
       if(active&&!disposed&&generation===yardGeneration){
         yardWorld.setWorld(world);
+        renderer.setYardUpgradeMoves?.(yardWorld.upgradeMovesMap(),yardWorld.zones);
         const yardButton=panel.querySelector('[data-estate-yard]');
         if(yardButton)yardButton.hidden=!yardWorld.enabled;
       }
@@ -583,14 +584,14 @@ export async function installEstatesIslandLive({
       if(!active||disposed||generation!==yardGeneration||secretSession||flightSession)return;
       if(document.pointerLockElement)document.exitPointerLock?.();
       hidePanel();worldPrompt.hide();
-      yardTray=mountEstateYardUI({yard,initial,onPreview:(ghost,props)=>yardWorld.setPreview(id,ghost,props),
+      yardTray=mountEstateYardUI({yard,initial,onPreview:(ghost,props,opts)=>{yardWorld.setPreview(id,ghost,props,opts);if(opts?.upgradeMoves){const m=yardWorld.upgradeMovesMap();if(opts.upgradeMoves.length)m.set(id,opts.upgradeMoves);else m.delete(id);renderer.setYardUpgradeMoves?.(m,yardWorld.zones);}},
         save:async payload=>{
           if(!active||token!==currentWalletToken())throw Error('Reconnect your owning wallet and reopen the editor.');
           const updated=await yardRequest(id,token,payload);
           yardGeneration++;yardRefreshAt=0;void refreshYards();
           return updated;
         },
-        onClose:()=>{yardTray=null;yardWorld.setPreview();}
+        onClose:()=>{yardTray=null;yardWorld.setPreview();renderer.setYardUpgradeMoves?.(yardWorld.upgradeMovesMap(),yardWorld.zones);}
       });
     }catch(e){if(active&&!disposed&&generation===yardGeneration)showPanel('EDIT YARD',e.message,[{label:'Back',run:()=>showLotInspection(property)}]);}
     finally{yardOpening=false;}

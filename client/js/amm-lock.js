@@ -1,3 +1,4 @@
+import { emberBlackHoleEnabled } from './ember-vista.mjs';
 import { blackHoleAltitude } from './blackhole-altitude.mjs';
 import { blackHoleRadius } from './blackhole-radius.mjs';
 import { verifiedBurnFraction } from './verified-burn-visual.mjs';
@@ -60,6 +61,8 @@ export function burnIssuerMarker(key, issuerVerified, fresh) {
 export function initAmmLock(c) {
   const { THREE, S, bridges, N, U, anim, TIER, MOBILE, pick } = c, Q = new URLSearchParams(location.search), TEST = Q.has('locktest'), DBG = /[?&]debug=1/.test(location.search);
   const LOW = TIER === 'low', RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // initAmmLock is called only for the XRPL city. Keep the usual materials unless the preview is explicit.
+  const vistaDefines = emberBlackHoleEnabled(Q,null) ? { EMBER_BLACK_HOLE: 1 } : {};
   const st = { data: null, err: null, fetched: null, draws: 0 }, tokNames = Object.keys(N).filter(k => N[k].key && N[k].key.includes('-'));
   const lockT = { value: 0 };   // own clock: frozen with reduced motion
   anim.push((t) => { if (!RM) lockT.value = t; });
@@ -82,9 +85,9 @@ export function initAmmLock(c) {
   // ---- 2) singularities: one instanced draw (+ invisible pick spheres, 0 draws) ----
   const NT = Math.max(1, tokNames.length), sph = new THREE.SphereGeometry(1, LOW ? 12 : 20, LOW ? 8 : 14);
   const sA = new Float32Array(NT * 4); sph.setAttribute('bp', new THREE.InstancedBufferAttribute(sA, 4));
-  const sm = new THREE.ShaderMaterial({ toneMapped: false, fog: true, uniforms: { t: lockT, ...fogU },
+  const sm = new THREE.ShaderMaterial({ toneMapped: false, fog: true, defines: vistaDefines, uniforms: { t: lockT, ...fogU },
     vertexShader: 'attribute vec4 bp;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_vertex>\nvoid main(){vB=bp.x;vTint=bp.yzw;vN=normalize(normalMatrix*mat3(instanceMatrix)*normal);vP=position;vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}',
-    fragmentShader: 'uniform float t;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_fragment>\nvoid main(){float f=pow(1.-abs(normalize(vN).z),4.);float sw=.5+.5*sin(atan(vP.z,vP.x)*3.+vP.y*4.-t*.6);vec3 col=vec3(.001,.0,.003)+vTint*f*(.7+.3*vB)+vTint*f*sw*.35;gl_FragColor=vec4(col,1.);\n#include <fog_fragment>\n}' });
+    fragmentShader: 'uniform float t;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_fragment>\nvoid main(){float f=pow(1.-abs(normalize(vN).z),4.);float sw=.5+.5*sin(atan(vP.z,vP.x)*3.+vP.y*4.-t*.6);vec3 col=vec3(.001,.0,.003)+vTint*f*(.7+.3*vB)+vTint*f*sw*.35;\n#ifdef EMBER_BLACK_HOLE\n  float rim=f*f;\n  col=vec3(.001,.0,.003)+vTint*(f*.18+rim*(.85+.20*vB+sw*.22));\n#endif\n  gl_FragColor=vec4(col,1.);\n#include <fog_fragment>\n}' });
   const sing = new THREE.InstancedMesh(sph, sm, NT); sing.frustumCulled = false; S.add(sing);
   const pickMat = new THREE.MeshBasicMaterial({ visible: false }), pickGeo = new THREE.SphereGeometry(1, 8, 6), pickers = {};
   // city centre for the outward offset (singularities sit on the far side of each tower from the hub, at street level: apart from every rail)
@@ -95,7 +98,7 @@ export function initAmmLock(c) {
   // ---- 3) accretion disks: one instanced draw, no lights/textures/post passes ----
   const diskGeo = new THREE.RingGeometry(1.06, 2.2, LOW ? 32 : 64);
   const diskMat = new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,
-    blending:THREE.AdditiveBlending,toneMapped:false,fog:true,uniforms:{t:lockT,...THREE.UniformsUtils.merge([THREE.UniformsLib.fog])},
+    blending:THREE.AdditiveBlending,toneMapped:false,fog:true,defines:vistaDefines,uniforms:{t:lockT,...THREE.UniformsUtils.merge([THREE.UniformsLib.fog])},
     vertexShader:`varying vec2 p;
 #include <fog_pars_vertex>
     void main(){p=position.xy;vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;
@@ -106,6 +109,16 @@ export function initAmmLock(c) {
     void main(){float r=length(p);float a=atan(p.y,p.x);float edge=smoothstep(1.06,1.16,r)*(1.-smoothstep(1.5,2.2,r));
     float bands=.55+.45*sin(r*18.-a*2.+t*.7);float hot=pow(max(0.,1.-abs(r-1.16)*8.),2.);
     vec3 col=mix(vec3(.38,.13,.8),vec3(1.,.56,.17),hot);float alpha=edge*(.16+.34*bands)+hot*.6;
+#ifdef EMBER_BLACK_HOLE
+    // A concentrated hot inner rim, blue-violet falloff and an uneven painted
+    // highlight along the same tilted disk. No geometry or additional pass.
+    float rim=smoothstep(1.06,1.10,r)*(1.-smoothstep(1.17,1.29,r));
+    float side=.73+.27*cos(a-.7);
+    float outer=edge*(.10+.26*bands);
+    col=mix(vec3(.30,.18,.76),vec3(1.,.57,.20),rim);
+    col=mix(col,vec3(1.,.86,.61),rim*rim*.46*side);
+    alpha=(outer*(1.-rim*.55)+rim*.93)*side;
+#endif
     gl_FragColor=vec4(col,alpha);
 #include <fog_fragment>
 }`});

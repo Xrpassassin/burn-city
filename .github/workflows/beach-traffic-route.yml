@@ -6,6 +6,7 @@ on:
       - 'client/js/app.js'
       - 'client/js/citylife.js'
       - 'client/js/streetprops.js'
+      - 'client/js/street-prop-art*'
       - 'client/js/beach-traffic-route.mjs'
       - 'client/js/beach-traffic-route.test.mjs'
       - 'client/js/beach-visit-cycle*'
@@ -21,3 +22,4 @@ jobs:
       - run: node --check client/js/estate.js
       - run: node client/js/beach-traffic-route.test.mjs
       - run: node client/js/beach-visit-cycle.test.mjs
+      - run: node --test client/js/street-prop-art.test.mjs

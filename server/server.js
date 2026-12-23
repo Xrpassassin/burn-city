@@ -436,6 +436,11 @@ const server = http.createServer(async (req, res) => {
       if(gate('estates-history-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,{propertyId:String(url.searchParams.get('propertyId')||''),history:estateResale.history(url.searchParams.get('propertyId'))});
     }
+    if (url.pathname === '/api/estates/market/fact-sheet' && req.method === 'GET') {   // Phase 4A: public verified fact sheet + title version for any owned property (original, bulk, gifted)
+      if(gate('estates-market-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
+      const sheet=estateResale.factSheet(String(url.searchParams.get('propertyId')||''));
+      return json(res,sheet.ok?200:404,{...estateResale.status(),...sheet});
+    }
     if (url.pathname === '/api/estates/appearance' && req.method === 'GET') {
       if (gate('estates-appearance-ip:' + ip, 60, 60e3)) return json(res, 429, {error:'slow_down'});
       return json(res, 200, estatePrestige.publicState());
@@ -653,11 +658,11 @@ const server = http.createServer(async (req, res) => {
         if (op === 'list') result = estateResale.list({ seller: u.acct, propertyId: String(b?.propertyId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'reprice') result = estateResale.reprice({ seller: u.acct, listingId: String(b?.listingId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'cancel') result = estateResale.cancel({ seller: u.acct, listingId: String(b?.listingId || '') });
-        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || '') });
+        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || ''), titleVersion: b?.titleVersion });
         else if (op === 'payment/start') result = await estateResale.startPayment({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else if (op === 'payment/confirm') result = await estateResale.confirm({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else return json(res, 404, { error: 'not_found' });
-        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 409 : 400, result);
+        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 403 : ['listing_reserved','stale_title_version','listing_void_title_changed','listing_void_owner_changed','listing_changed','already_listed'].includes(result.error) ? 409 : 400, result);
       }
       if (isBulkRoute(url.pathname)) {
         if (gate('estate-bulk:' + u.acct, 20, 60e3) || gate('estate-bulk-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });

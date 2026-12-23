@@ -19,13 +19,14 @@ globalThis.document = { createElement() { return { getContext() { return new Pro
   get(target, key) { return target[key] ?? (() => {}); }
 }); } }; } };
 
-for (const low of [true, false]) {
+const baseSignatures = new Map();
+for (const low of [true, false]) for(const emberWater of [false,true]) {
   globalThis.window = { __lakePref: low ? .35 : 1.4 };
   const S = new THREE.Scene(), pick = [];
   const cityGround=new THREE.Mesh(new THREE.CircleGeometry(1420,96),new THREE.MeshBasicMaterial());
   cityGround.rotation.x=-Math.PI/2;cityGround.position.y=.02;S.add(cityGround);
-  const estate = buildEstate({ S, U: { t: {value:0}, day: {value:1}, wet: {value:0} },
-    pick, anim: [], nodes: [], low, cityGround });
+  const U={ t: {value:0}, day: {value:1}, wet: {value:0}, emberVista:{value:0}, sunD:{value:new THREE.Vector3(.55,.3,-.78).normalize()} };
+  const estate = buildEstate({ S, U, pick, anim: [], nodes: [], low, cityGround, emberWater });
   S.updateMatrixWorld(true);
   const water = S.getObjectByName('estates-city-lake-water');
   const sand = S.getObjectByName('estates-city-lake-sand');
@@ -54,6 +55,20 @@ for (const low of [true, false]) {
   assert(pick.some(target => target.userData.kind === 'estate'), 'city-side gateway remains selectable');
   assert.equal(estate.inLake(estate.lakeC.x, estate.lakeC.z), false);
   assert.equal(estate.cityIsland.mayEnterProxy(), false);
+  assert.equal(Object.hasOwn(water.material.defines,'EMBER_WATER'),emberWater,'only the explicit preview uses the grade');
+  assert.equal(water.material.uniforms.emberGrade,U.emberVista,'water uses the existing twilight grade');
+  assert.equal(water.material.uniforms.sunD,U.sunD,'water follows the sky sun instead of inventing a source');
+  assert.equal(water.material.defines.NT,low?0:10,'same reflection budget');
+  const signature={ lake:estate.lakeC.toArray(),bridge:estate.bridgeStart.toArray(),bridgeLength:estate.bridgeLength,
+    points:[water,sand,bank].map(o=>Array.from(o.geometry.attributes.position.array)),
+    indices:[water,sand,bank].map(o=>o.geometry.index?Array.from(o.geometry.index.array):null),
+    samples:Array.from({length:9},(_,i)=>Array.from({length:9},(_,j)=>{
+      const pos=estate.lakeC.clone().addScaledVector(estate.dir,estate.D*(i-4)/3).addScaledVector(estate.side,estate.Wd*(j-4)/3);
+      return [estate.inLake(pos.x,pos.z),estate.inCityIsland(pos.x,pos.z)];
+    }))
+  };
+  if(emberWater)assert.deepEqual(signature,baseSignatures.get(low),'art preview must preserve shoreline and bridge geometry and access');
+  else baseSignatures.set(low,signature);
 }
 hooks.deregister();
 console.log('City-side Estates: opaque bank closes the water seam, sign faces the city, and travel stays unchanged');

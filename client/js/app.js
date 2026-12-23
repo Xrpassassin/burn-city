@@ -1,4 +1,4 @@
-import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM} from './ember-vista.mjs';
+import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
@@ -166,8 +166,13 @@ const planetary=openPlanet?await loadPlanetCity(Q):null;
 const planet=planetary?.graph?planetary.profile:null;
 const EMBER_RAIL=emberRailEnabled(Q,planet);
 const EMBER_ARCHITECTURE=emberArchitectureEnabled(Q,planet);
+const EMBER_FIRE=emberFireEnabled(Q,planet);
+const EMBER_WATER=emberWaterEnabled(Q,planet);
+const EMBER_STREET=emberStreetEnabled(Q,planet);
+const EMBER_HUB=emberHubEnabled(Q,planet);
+const EMBER_LANDSCAPE=emberLandscapeEnabled(Q,planet);
 const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
-const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{})});
+const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{}),...(EMBER_STREET?{EMBER_STREET:''}:{})});
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
@@ -423,6 +428,25 @@ function bMat(color=0xffffff,dens=1,lit=0,emberCore=0){return new THREE.ShaderMa
   vec3 sf=mix(vec3(.035,.035,.045),vec3(.24,.24,.26),day)*(1.-pane)+pane*(wi*on*(.95-.55*day)*(.55+.45*smoothstep(.22,2.5,wp.y))+skyR);
   float sg=step(2.95,wp.y)*step(wp.y,3.45)*step(.45,h21(vec2(cid,5.)));sf=mix(sf,col*(1.5-day*.7)+vec3(.05),sg);
   float awn=step(2.78,wp.y)*step(wp.y,2.95);sf=mix(sf,mix(vec3(.5,.12,.08),vec3(.1,.3,.5),step(.5,h21(vec2(cid,9.))))*(.5+.5*day),awn*step(.4,h21(vec2(cid,3.))));
+#ifdef EMBER_STREET
+  // Street-level scale: graphite window recesses, masonry pilasters and
+  // a narrow shaded cornice. All details stay inside the existing surface.
+  float bay=fract(u),post=1.-smoothstep(.055,.095,min(bay,1.-bay));
+  float glassPane=smoothstep(.12,.15,bay)*(1.-smoothstep(.85,.88,bay))*smoothstep(.4,.48,wp.y)*(1.-smoothstep(2.63,2.7,wp.y));
+  float mullion=1.-smoothstep(.012,.025,abs(bay-.5));
+  float joints=1.-smoothstep(.015,.04,abs(fract(wp.y/.42)-.5));
+  vec3 masonry=mix(vec3(.055,.050,.047),vec3(.25,.225,.19),day)*(.87+.13*h21(vec2(cid,floor(wp.y/.42))));
+  masonry*=1.-joints*.18;
+  vec3 recess=vec3(.009,.014,.021)+skyR*.38+vec3(.33,.17,.068)*on*(1.-day*.72)*smoothstep(.45,1.45,wp.y);
+  recess=mix(recess,vec3(.028,.033,.04),mullion*.92);
+  vec3 grounded=mix(masonry,recess,glassPane*(1.-post));
+  float cornice=smoothstep(2.74,2.79,wp.y)*(1.-smoothstep(2.97,3.05,wp.y));
+  grounded=mix(grounded,vec3(.032,.035,.04),cornice);
+  float signBand=smoothstep(3.1,3.15,wp.y)*(1.-smoothstep(3.37,3.42,wp.y));
+  grounded+=col*.16*signBand*sg;
+  float nearStreet=1.-smoothstep(45.,105.,length(cameraPosition-wp));
+  sf=mix(sf,grounded,emberVista*nearStreet);
+#endif
   o=sf;shop=1.;}
  o*=mix((.3+.7*smoothstep(0.,6.,wp.y))*(.6+.4*smoothstep(0.,22.,wp.y)),1.,shop);o+=col*fr*.3;o+=vec3(.6,.65,1.)*flash*.25;o=clamp(o,0.,16.);gl_FragColor=vec4(o,1.);\n${TAIL}\n}`})}
 const matCache={};const towerMat=c=>matCache[c]||(matCache[c]=bMat(c,1.15));
@@ -477,8 +501,13 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
   if(sides===4){ug.rotateY(Math.PI/4);geo.rotateY(Math.PI/4)}const m=new THREE.Mesh(ug,mat);m.scale.set(cw,sh,cw);m.position.y=y+sh/2;if(SIL===3&&!n.minor){m.rotation.y=s*.32;}g.add(m);segInfo.push({y,sh,cw,top});
   if(!n.minor&&T>=2&&!plain){const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:emberLandmark(n)?EMBER_LANDMARK_TRIM.edge:.45}));e.position.copy(m.position);g.add(e)}
   const ledge=new THREE.Mesh(new THREE.CylinderGeometry(top*1.14,top*1.18,.6,sides),neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.ledge:.9));ledge.position.y=y+sh;g.add(ledge);
-  if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const fin=new THREE.Mesh(new THREE.BoxGeometry(.35,sh*.9,cw*.28),neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
-   fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
+  if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const hub=EMBER_HUB&&n.name==='XRP';
+   // The civic tower alone has a fixed, non-data-scaled footprint. Replace its
+   // existing ribs rather than add ground props, traversable geometry or lights.
+   const rib=hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
+   if(hub){const p=rib.attributes.position;for(let i=0;i<p.count;i++)p.setXYZ(i,...emberHubRibVertex(p.getX(i),p.getY(i),p.getZ(i),cw,sh));rib.computeVertexNormals();}
+   const fin=new THREE.Mesh(rib,hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
+   if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
  const spM=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spire=new THREE.Mesh(new THREE.ConeGeometry(cw*(pen?.98:.55),spH,sides),spM);spire.position.y=y+spH/2;g.add(spire);
  if(grand&&!(T>=4&&!n.minor)){// grand crown: corner pinnacles + a crown band, all on the spire material (merged into the spire's draw)
@@ -749,17 +778,17 @@ poolSegs=poolSegsAll;E.nodes.filter(n=>n.promoted).forEach(satsFor);   // promot
 
 await stage(0.45,'Igniting districts');
 // ---------- fire / inferno / ice ----------
-function fireFX(n){const lvl=n.th.fire,cnt=Math.round((lvl===2?2400:900)*(LV.fx)),geo=new THREE.BufferGeometry(),life=new Float32Array(cnt).map(()=>Math.random()),seed=new Float32Array(cnt).map(()=>Math.random());
- geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(cnt*3),3));const fp=new THREE.Points(geo,glowMat(lvl===2?0xff3a0a:0xff7a20,lvl===2?2.8:2));fp.frustumCulled=false;n.group.add(fp);
- const ec=lvl===2?500:260,eg=new THREE.BufferGeometry(),el=new Float32Array(ec).map(()=>Math.random());eg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(ec*3),3));const emb=new THREE.Points(eg,glowMat(0xffb040,1.1));emb.frustumCulled=false;n.group.add(emb);
- const fl=new THREE.PointLight(0xff4400,lvl===2?1100:450,110,1.5);fl.position.y=n.h+4;n.group.add(fl);
- if(lvl===2){const sh=new THREE.Mesh(new THREE.ConeGeometry(n.w*2.4,n.h*1.4,32,10,true),new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:2,uniforms:{t:U.t},
+function fireFX(n){const optical=emberFireStyle(EMBER_FIRE,n.name),lvl=n.th.fire,cnt=Math.round((lvl===2?2400:900)*(LV.fx)),geo=new THREE.BufferGeometry(),life=new Float32Array(cnt).map(()=>Math.random()),seed=new Float32Array(cnt).map(()=>Math.random());
+ geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(cnt*3),3));const fp=new THREE.Points(geo,glowMat(lvl===2?0xff3a0a:0xff7a20,lvl===2?2.8:2,{opacity:optical.plume}));fp.name='District fire plume';fp.frustumCulled=false;n.group.add(fp);
+ const ec=lvl===2?500:260,eg=new THREE.BufferGeometry(),el=new Float32Array(ec).map(()=>Math.random());eg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(ec*3),3));const emb=new THREE.Points(eg,glowMat(0xffb040,1.1,{opacity:optical.embers}));emb.name='District fire embers';emb.frustumCulled=false;n.group.add(emb);
+ const fl=new THREE.PointLight(0xff4400,(lvl===2?1100:450)*optical.light,110,1.5);fl.name='District fire light';fl.position.y=n.h+4;n.group.add(fl);
+ if(lvl===2){const sh=new THREE.Mesh(new THREE.ConeGeometry(n.w*2.4,n.h*1.4,32,10,true),new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:2,uniforms:{t:U.t,fireOpacity:{value:optical.sheath}},
   vertexShader:`uniform float t;varying vec2 vu;void main(){vu=uv;vec3 p=position;p.x+=sin(p.y*.4+t*9.)*.6;p.z+=cos(p.y*.5+t*7.)*.6;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-  fragmentShader:`uniform float t;varying vec2 vu;void main(){float a=(1.-vu.y)*.16*(.6+.4*sin(vu.x*40.+t*12.+vu.y*20.));gl_FragColor=vec4(1.,.35,.08,a);}`}));sh.position.y=n.h*.85;n.group.add(sh)}
+  fragmentShader:`uniform float t,fireOpacity;varying vec2 vu;void main(){float a=(1.-vu.y)*.16*(.6+.4*sin(vu.x*40.+t*12.+vu.y*20.));gl_FragColor=vec4(1.,.35,.08,a*fireOpacity);}`}));sh.name='District fire sheath';sh.position.y=n.h*.85;n.group.add(sh)}
  const H=n.h,Wd=n.w;anim.push((t,dt)=>{const a=geo.attributes.position;for(let i=0;i<cnt;i++){life[i]+=dt*(lvl===2?.95:.65)*(.6+seed[i]*.8);if(life[i]>1)life[i]-=1;const l=life[i];
    const r=Wd*(lvl===2?1.35:.95)*(1.15-l*.95)*(.25+seed[i]*.75),an=seed[i]*40+t*(lvl===2?3.2:1.6)+l*3;a.setXYZ(i,Math.cos(an)*r,H*.93+l*(lvl===2?34:20)+Math.sin(t*9+i)*.4,Math.sin(an)*r)}a.needsUpdate=true;
   const b=eg.attributes.position;for(let i=0;i<ec;i++){el[i]+=dt*.12*(lvl===2?1.6:1);if(el[i]>1)el[i]-=1;const l=el[i],an=i*2.4+l*4,rr=Wd*1.2+l*25+Math.sin(i)*6;b.setXYZ(i,Math.cos(an)*rr,H*.6+l*(lvl===2?120:80),Math.sin(an)*rr)}b.needsUpdate=true;
-  fl.intensity=(lvl===2?1100:450)*(.7+.5*Math.random())})}
+  fl.intensity=(lvl===2?1100:450)*optical.light*(.7+.5*Math.random())})}
 function iceFX(n){const sh=new THREE.Mesh(new THREE.IcosahedronGeometry(n.w*2,1),new THREE.MeshBasicMaterial({color:0x6ab8ff,wireframe:true,transparent:true,opacity:.28}));sh.position.y=n.h*.55;n.group.add(sh);
  const cr=new THREE.Mesh(new THREE.OctahedronGeometry(n.w*.9,0),new THREE.MeshBasicMaterial({color:0xbfe8ff,transparent:true,opacity:.85}));cr.position.y=n.top+n.w;n.group.add(cr);
  const bolts=[...Array(4)].map(()=>{const l=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xbfeaff,transparent:true}));l.frustumCulled=false;n.group.add(l);return l});
@@ -1262,10 +1291,10 @@ const P=gtG.attributes.position;gT.forEach((g,i)=>{const s=g.s;
  const trees=[];parks.forEach(pk=>{for(let i=0;i<LV.trees/parks.length;i++){const a=rnd()*6.283,r=Math.sqrt(rnd())*20;const x=pk.x+Math.cos(a)*r,z=pk.z+Math.sin(a)*r;
   if(Math.abs(Math.hypot(x,z)-81)<8)continue;if(onRoad(x,z,.8))continue;if(colliders.some(c=>Math.hypot(c.x-x,c.z-z)<c.r+1))continue;trees.push({x,z,h:2+rnd()*4})}});
  const PAL=[0x00ffc8,0xff3df2,0x7dff3a,0x38b6ff,0xb06bff];
- const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.08,.16,1,5),new THREE.MeshStandardMaterial({color:0x1a1030,emissive:0x100820}),trees.length);
- const can=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.75}),trees.length);
- trees.forEach((t,i)=>{_m.compose(_v.set(t.x,t.h/2,t.z),_q.identity(),_s.set(1,t.h,1));trunk.setMatrixAt(i,_m);const s=.45+rnd()*.5;_m.compose(_v.set(t.x,t.h+s*.8,t.z),_q.identity(),_s.set(s,s*1.7,s));can.setMatrixAt(i,_m);can.setColorAt(i,new THREE.Color(PAL[i%PAL.length]).multiplyScalar(.2+rnd()*.3));colliders.push({x:t.x,z:t.z,r:.4,h:t.h})});
- S.add(trunk,can);
+ const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.08,.16,1,5),new THREE.MeshStandardMaterial(EMBER_LANDSCAPE?{color:0x514332,roughness:1}:{color:0x1a1030,emissive:0x100820}),trees.length);
+ const can=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),EMBER_LANDSCAPE?new THREE.MeshLambertMaterial({color:0xffffff}):new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.75}),trees.length);
+ trees.forEach((t,i)=>{_m.compose(_v.set(t.x,t.h/2,t.z),_q.identity(),_s.set(1,t.h,1));trunk.setMatrixAt(i,_m);const s=.45+rnd()*.5;_m.compose(_v.set(t.x,t.h+s*.8,t.z),_q.identity(),_s.set(s,s*1.7,s));can.setMatrixAt(i,_m);const tint=rnd();can.setColorAt(i,EMBER_LANDSCAPE?new THREE.Color(EMBER_FOLIAGE[i%EMBER_FOLIAGE.length]):new THREE.Color(PAL[i%PAL.length]).multiplyScalar(.2+tint*.3));colliders.push({x:t.x,z:t.z,r:.4,h:t.h})});
+ trunk.name='district-park-trunks';can.name='district-park-canopies';S.add(trunk,can);
  const fc=Math.round(500*Math.max(.25,LV.fx)),ff=new THREE.BufferGeometry(),fo=[];for(let i=0;i<fc;i++){const pk=parks[i%parks.length];fo.push([pk.x+(rnd()-.5)*40,1+rnd()*6,pk.z+(rnd()-.5)*40,rnd()*6])}
  ff.setAttribute('position',new THREE.BufferAttribute(new Float32Array(fc*3),3));const ffm=glowMat(0xc8ff6a,.9);const ffp=new THREE.Points(ff,ffm);ffp.frustumCulled=false;S.add(ffp);
  anim.push(t=>{const a=ff.attributes.position;fo.forEach((o,i)=>a.setXYZ(i,o[0]+Math.sin(t*.5+o[3])*2,o[1]+Math.sin(t*.9+o[3]*2)*.8,o[2]+Math.cos(t*.4+o[3])*2));a.needsUpdate=true;ffm.opacity=.6+.4*Math.sin(t*1.3)})}
@@ -1486,7 +1515,7 @@ function descAd(a){const e=t=>String(t||'').replace(/[<&"]/g,'');return `<button
   const pc=100*(+l.balance)/n.circ,b=pc<.5?0:pc<1?1:pc<2?2:pc<5?3:pc<10?4:5;const sb=n.holderB.find(x=>!x.holder.role&&x.holder.b===b);if(!sb||(b===0&&pc<.05))return;
   const m=new THREE.Mesh(new THREE.BoxGeometry(sb.w*1.5,sb.h*1.15,sb.w*1.5),gm);m.position.set(sb.x,sb.h*.55,sb.z);S.add(m);n.myHold=pc;anim.push(t=>m.material.opacity=.3+.2*Math.sin(t*2.5))})})();
 window.__holderNick=null; // hook: opt-in nickname for your own holder building (later)
-const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:[LPD.c],colliders,streetMat:STREETML,STRIP,cityGround:ground});window.__estate=ESTATE;
+const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:[LPD.c],colliders,streetMat:STREETML,STRIP,cityGround:ground,emberWater:EMBER_WATER});window.__estate=ESTATE;
 // ---------- ledger veins: faint light trails in the ground under every AMM bridge; a pulse runs along on each live trade ----------
 {const NV=Math.min(TIER==='low'?8:(TIER==='medium'||MOBILE)?14:40,bridges.length),P=[],UV=[],IX=[],BI=[],act=new Float32Array(40),pt=new Float32Array(40).fill(-99);
  bridges.slice(0,NV).forEach((b,i)=>{if(!b.curve)return;const pts=[];for(let k=0;k<=32;k++){const q=b.curve.getPoint(k/32);pts.push(new THREE.Vector3(q.x,.07,q.z))}const n0=P.length/3;STRIP(pts,false,1.3,P,UV,IX);for(let k=n0;k<P.length/3;k++)BI.push(i)});
@@ -1506,15 +1535,15 @@ const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:
  for(let i=0;i<(lowT?12:24);i++){const a=i/(lowT?12:24)*6.2832,r=48+(i%2)*6,x=Math.cos(a)*r,z=Math.sin(a)*r;if(Math.hypot(x,z-52)<6)continue;/* keep the explore spawn (0,52) clear */if(free(x,z,2))spots.push([x,z,'plaza',i,0])}
  spots.forEach(([x,z,kind,u,off],j)=>{if(kind==='shore'){if(off===9)grass.push(x,z,4+(j%3));if(off===15&&j%2===0)trees.push(x,z);if(off===3&&j%3===0)benches.push(x,z,Math.atan2(e.dir.x,e.dir.z));if(off===3&&j%3===1)lamps.push(x,z)}
   else{if(u%2===0){grass.push(x,z,3.2);trees.push(x+1.5,z)}else{benches.push(x,z,Math.atan2(-x,-z));lamps.push(x*1.04,z*1.04)}}});
- const g0=new THREE.CircleGeometry(1,10).rotateX(-Math.PI/2),gm=new THREE.InstancedMesh(g0,new THREE.MeshLambertMaterial({color:0x2f7a3a,emissive:0x0c3016}),grass.length/3);
- for(let i=0;i<grass.length/3;i++){_m.compose(_v.set(grass[i*3],.06,grass[i*3+1]),_q.identity(),_s.set(grass[i*3+2],1,grass[i*3+2]*.8));gm.setMatrixAt(i,_m)}
- const tN=trees.length/2,tr=new THREE.InstancedMesh(new THREE.CylinderGeometry(.12,.18,1.6,5).translate(0,.8,0),new THREE.MeshLambertMaterial({color:0x3a2a1c}),tN),cr=new THREE.InstancedMesh(new THREE.ConeGeometry(1.2,3.2,6).translate(0,3,0),new THREE.MeshLambertMaterial({color:0x2f6e3a,emissive:0x061a0c}),tN);
- for(let i=0;i<tN;i++){const s2=.8+((i*37)%10)/20;_m.compose(_v.set(trees[i*2],0,trees[i*2+1]),_q.identity(),_s.set(s2,s2,s2));tr.setMatrixAt(i,_m);cr.setMatrixAt(i,_m);colliders.push({x:trees[i*2],z:trees[i*2+1],r:.4,h:4})}
+ const g0=new THREE.CircleGeometry(1,10).rotateX(-Math.PI/2),gm=new THREE.InstancedMesh(g0,new THREE.MeshLambertMaterial(EMBER_LANDSCAPE?{color:0xffffff}:{color:0x2f7a3a,emissive:0x0c3016}),grass.length/3);
+ for(let i=0;i<grass.length/3;i++){_m.compose(_v.set(grass[i*3],.06,grass[i*3+1]),_q.identity(),_s.set(grass[i*3+2],1,grass[i*3+2]*.8));gm.setMatrixAt(i,_m);if(EMBER_LANDSCAPE)gm.setColorAt(i,new THREE.Color(EMBER_FOLIAGE[(i+1)%EMBER_FOLIAGE.length]))}
+ const tN=trees.length/2,tr=new THREE.InstancedMesh(new THREE.CylinderGeometry(.12,.18,1.6,5).translate(0,.8,0),new THREE.MeshLambertMaterial({color:0x3a2a1c}),tN),cr=new THREE.InstancedMesh(EMBER_LANDSCAPE?new THREE.IcosahedronGeometry(1,1).scale(1.2,1.45,1.2).translate(0,3,0):new THREE.ConeGeometry(1.2,3.2,6).translate(0,3,0),new THREE.MeshLambertMaterial(EMBER_LANDSCAPE?{color:0xffffff}:{color:0x2f6e3a,emissive:0x061a0c}),tN);
+ for(let i=0;i<tN;i++){const s2=.8+((i*37)%10)/20;_m.compose(_v.set(trees[i*2],0,trees[i*2+1]),_q.identity(),_s.set(s2,s2,s2));tr.setMatrixAt(i,_m);cr.setMatrixAt(i,_m);if(EMBER_LANDSCAPE)cr.setColorAt(i,new THREE.Color(EMBER_FOLIAGE[i%EMBER_FOLIAGE.length]));colliders.push({x:trees[i*2],z:trees[i*2+1],r:.4,h:4})}
  const bN=benches.length/3,bg=mergeGeometries([new THREE.BoxGeometry(1.8,.1,.5).translate(0,.45,0),new THREE.BoxGeometry(1.8,.5,.08).translate(0,.75,-.22),new THREE.BoxGeometry(.08,.45,.45).translate(-.8,.22,0),new THREE.BoxGeometry(.08,.45,.45).translate(.8,.22,0)]),bm=new THREE.InstancedMesh(bg,new THREE.MeshLambertMaterial({color:0x6a4a2e}),bN);
  for(let i=0;i<bN;i++){_m.compose(_v.set(benches[i*3],0,benches[i*3+1]),_q.setFromEuler(new THREE.Euler(0,benches[i*3+2],0)),_s.set(1,1,1));bm.setMatrixAt(i,_m)}
  const lN=lamps.length/2,lpm=new THREE.InstancedMesh(new THREE.CylinderGeometry(.05,.07,3.4,5).translate(0,1.7,0),new THREE.MeshStandardMaterial({color:0x2a3040,metalness:.7}),lN),lg=[];
  for(let i=0;i<lN;i++){_m.makeTranslation(lamps[i*2],0,lamps[i*2+1]);lpm.setMatrixAt(i,_m);lg.push(lamps[i*2],3.5,lamps[i*2+1])}
- const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));S.add(gm,tr,cr,bm,lpm,new THREE.Points(lgg,glowMat(0xffd9a0,1.8)));
+ const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));gm.name='shore-park-grass';tr.name='shore-park-trunks';cr.name='shore-park-canopies';S.add(gm,tr,cr,bm,lpm,new THREE.Points(lgg,glowMat(0xffd9a0,1.8)));
  window.__parks={grass:grass.length/3,trees:tN,benches:bN,lamps:lN};
  const items=[];for(let i=0;i<bN;i++)items.push([benches[i*3],benches[i*3+1],1]);for(let i=0;i<lN;i++)items.push([lamps[i*2],lamps[i*2+1],.2]);for(let i=0;i<grass.length/3;i++)items.push([grass[i*3],grass[i*3+1],0]);window.__props={items,lights:SLp.map(v=>[v.x,v.z])};
  // load-time audit: count anything solid standing on a street/sidewalk or the highway (should be 0)
@@ -2155,7 +2184,7 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
- if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
+ if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
  const s=u.toString();const ok=()=>toast(`🔗 Link copied<br><span class="dim">${s.length>70?s.slice(0,70)+'…':s}</span>`,'#9ffcff');
  (navigator.clipboard?navigator.clipboard.writeText(s).then(ok,()=>prompt('Copy this link',s)):prompt('Copy this link',s))};
 {const renderSrc=()=>{if(planet){$('src').textContent='CoinGecko / GeckoTerminal · Observed pools and global market caps · '+(E.partial?'Partial coverage · ':'')+new Date(E.ts).toLocaleString();return}const d=new Date(E.ts.replace(' ','T')+(E.ts.endsWith('Z')?'':'Z'));const ds=isNaN(d)?E.ts:d.toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});

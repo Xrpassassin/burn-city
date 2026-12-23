@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bakeDeckCrewPose, moveDeckCrew } from './pirate-deck-crew.mjs';
 import { createChickenArena } from './chicken-arena.mjs';
-import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat } from './pirate-party-barge-layout.mjs';
+import { SHIP_MODEL, PIER_START, shipDeckY, findPartyBargeBerth, partyBargeBlocksBoat, emberGangwayEnabled, gangwayTimberBands, GANGWAY_EDGE_COLOR, gangwayLanternParts } from './pirate-party-barge-layout.mjs';
 
 const assets = new URL('../assets/bar/', import.meta.url);
 const shipAssets = new URL('../assets/ship/', import.meta.url);
@@ -109,7 +109,33 @@ function glowPool(color, radius, x, y, z) {
   return mesh;
 }
 
-function buildPier(group, berth) {
+// Re-use the original box sides and replace only its top with tightly fitted,
+// vertex-colored timber strips. The original ramp surface and bounds survive.
+function colorGeometry(geo, hex) {
+  const color = new THREE.Color(hex), values = new Float32Array(geo.attributes.position.count * 3);
+  for (let i = 0; i < values.length; i += 3) color.toArray(values, i);
+  geo.setAttribute('color', new THREE.BufferAttribute(values, 3));
+  return geo;
+}
+function weatheredGangwaySection(span, i, startEdge, endEdge) {
+  const body = colorGeometry(new THREE.BoxGeometry(4, .24, span).translate(0, -.12, 0), GANGWAY_EDGE_COLOR);
+  // BoxGeometry assigns its +Y face material group 2. Remove just that face.
+  const top = body.groups.find(g => g.materialIndex === 2);
+  const indices = [...body.index.array];
+  indices.splice(top.start, top.count);
+  body.setIndex(indices);
+  body.clearGroups();
+  const parts = [body];
+  for (const [start, end, shade] of gangwayTimberBands(span - .05, i, startEdge, endEdge)) {
+    parts.push(colorGeometry(new THREE.PlaneGeometry(4, end - start).rotateX(-Math.PI / 2)
+      .translate(0, 0, (start + end) / 2), shade));
+  }
+  const merged = mergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+function buildPier(group, berth, preview) {
   const pier = new THREE.Group();
   pier.name = 'Blacktide gangway';
   pier.position.set(berth.shore.x, 0, berth.shore.z);
@@ -117,29 +143,43 @@ function buildPier(group, berth) {
   group.add(pier);
   const pieces = batches(pier);
   const h = berth.pierHeight;
+  // All four materials replace existing batches rather than adding draw calls.
+  const deckMat = preview ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: .87 }) : oak;
+  const postMat = preview ? material(0x4d4b46) : wood;
+  const railMat = preview ? material(0x817266) : gold;
+  const glassMat = preview ? new THREE.MeshStandardMaterial({ color: 0xe6b777, roughness: .55,
+    emissive: 0xffad65, emissiveIntensity: .38 }) : lamp;
+  const lantern = (w, h, d, x, y, z) => {
+    if (!preview) { pieces.add(lamp, geometry(w, h, d, x, y, z)); return; }
+    for (const [pw, ph, pd, px, py, pz, role] of gangwayLanternParts(w,h,d))
+      pieces.add(role === 'light' ? glassMat : postMat, geometry(pw, ph, pd, x + px, y + py, z + pz));
+  };
   // Plank the walkway in 2 m tilted segments so it follows pierHeight exactly.
   for (let z = PIER_START; z < berth.pierEnd; z += 2) {
     const z1 = Math.min(berth.pierEnd, z + 2), y0 = h(z), y1 = h(z1), run = z1 - z;
-    pieces.add(oak, new THREE.BoxGeometry(4, .24, Math.hypot(run, y1 - y0) + .05)
-      .translate(0, -.12, 0).rotateX(-Math.atan2(y1 - y0, run)).translate(0, (y0 + y1) / 2, (z + z1) / 2));
+    const span = Math.hypot(run, y1 - y0) + .05;
+    const board = preview ? weatheredGangwaySection(span, (z - PIER_START) / 2, z === PIER_START, z1 === berth.pierEnd) :
+      new THREE.BoxGeometry(4, .24, span).translate(0, -.12, 0);
+    pieces.add(deckMat, board.rotateX(-Math.atan2(y1 - y0, run)).translate(0, (y0 + y1) / 2, (z + z1) / 2));
   }
   for (let z = PIER_START + 1; z < berth.pierEnd; z += 6) {
     const y = h(z);
     for (const x of [-2, 2]) {
-      pieces.add(wood, geometry(.34, y + 1.2, .34, x, (y + 1.2) / 2 - .4, z));
-      pieces.add(lamp, geometry(.38, .4, .38, x, y + 1.05, z));
+      pieces.add(postMat, geometry(.34, y + 1.2, .34, x, (y + 1.2) / 2 - .4, z));
+      lantern(.38, .4, .38, x, y + 1.05, z);
     }
   }
   for (const x of [-2.05, 2.05]) {
     for (let z = PIER_START; z < berth.pierEnd; z += 2) {
       const z1 = Math.min(berth.pierEnd, z + 2), y0 = h(z) + .95, y1 = h(z1) + .95;
-      pieces.add(gold, new THREE.BoxGeometry(.14, .14, Math.hypot(z1 - z, y1 - y0) + .05)
+      pieces.add(railMat, new THREE.BoxGeometry(.14, .14, Math.hypot(z1 - z, y1 - y0) + .05)
         .rotateX(-Math.atan2(y1 - y0, z1 - z)).translate(x, (y0 + y1) / 2, (z + z1) / 2));
     }
-    pieces.add(wood, geometry(.3, 4.6, .3, x * 1.15, 2.3, PIER_START + .5));
-    pieces.add(lamp, geometry(.4, .45, .4, x * 1.15, 4.7, PIER_START + .5));
+    pieces.add(postMat, geometry(.3, 4.6, .3, x * 1.15, 2.3, PIER_START + .5));
+    lantern(.4, .45, .4, x * 1.15, 4.7, PIER_START + .5);
   }
-  pieces.add(oak, geometry(5.4, .2, .24, 0, 3.4, PIER_START + .5));
+  const header = geometry(5.4, .2, .24, 0, 3.4, PIER_START + .5);
+  pieces.add(deckMat, preview ? colorGeometry(header, GANGWAY_EDGE_COLOR) : header);
   pieces.build();
   sign(pier, 'BLACKTIDE PARTY SHIP', 0, 3.9, PIER_START + .36, Math.PI, 5.6);
 }
@@ -217,7 +257,7 @@ export function createPiratePartyBarge({ scene, lake, shoreAt, decks, colliders,
     ship.add(skull);
   }
 
-  buildPier(group, berth);
+  buildPier(group, berth, emberGangwayEnabled(new URLSearchParams(location.search), window.__cityScene));
   const deck = buildDeck(root, berth, shoreSign, Y);
   const boardZ = SHIP_MODEL.boardF * S;
   // The clear strip between the main hatch and the forecastle stairs.

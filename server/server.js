@@ -67,6 +67,8 @@ const estatePoolFunding = PoolFunding.createEstatePoolFunding({ db: Pay.sdb, adm
 const estatePayoutPrefs = PayoutPrefs.createEstatePayoutPreferences({ db: Pay.sdb, approvedDevTokens: () => estatePoolFunding.approvedDevTokens() });
 const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
 const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
+const EstateSettlement = require('./estate-settlement-builder');   // Fallout-style settlement builder for estate yards + interiors (live WebSocket sync)
+const estateSettlement = EstateSettlement.createEstateSettlementBuilder({ db: Pay.sdb, onBroadcast: msg => EstatesPresence.broadcastAll(msg) });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
@@ -497,6 +499,10 @@ const server = http.createServer(async (req, res) => {
       const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
       return json(res, out.status, out.body);
     }
+    if (EstateSettlement.isSettlementRoute(url.pathname)) {   // Estate settlement builder (server/estate-settlement-builder.js): public reads; owner checks inside
+      const out = await EstateSettlement.handleSettlementRequest({ service: estateSettlement, req, url, ip, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
       if (gate('estates:' + u.acct, 60, 60e3) || gate('estates-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });
@@ -848,6 +854,10 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/', 'http://x');
   if (url.searchParams.get('mode') === 'estates') { const u = url, acct = Pay.checkToken(u.searchParams.get('token'))?.acct || null;
     return EstatesPresence.attach(ws, u, estatesInstance, { look: PlayerLook.publicLook({ pm: u.searchParams.get('pm'), acct }), relook: pm => PlayerLook.publicLook({ pm, acct }) }); }
+  if (url.searchParams.get('mode') === 'estates-settlement') {   // read-only settlement live-sync listener (used inside estate interiors where presence pauses)
+    EstatesPresence.addSettlementListener(ws);
+    ws.on('message', () => {}); return;
+  }
   if (url.searchParams.get('mode') === 'city') return City.attach(ws, url, Pay.checkToken(url.searchParams.get('token')), wip, universe.routes);
   if (url.searchParams.get('mode') === 'flight') return FlightLobby.attach(ws, url);
   if (url.searchParams.get('mode') === 'ithren') return Ithren.attach(ws, url);

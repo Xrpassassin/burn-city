@@ -6,6 +6,11 @@ import { indexBoxes, isMapped, segmentBlocked } from '../client/js/city-layout-c
 
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const round1=n=>Math.round(n*10)/10;
+// Both the native pose packet and the server snapshot round to tenths of a
+// metre. Walk a quarter metre beyond the old boundary so the exact same
+// strict remote assertion cannot be stranded at -8.0 by pose quantization.
+const plazaBoundary=-8;
+const walkTarget=plazaBoundary-.25;
 function readLayout(){
   return new Promise((resolve,reject)=>{
     const sock=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city');
@@ -31,9 +36,9 @@ function walkStart(view){
       const next={x:round1(start.x-step*0.5),y:0,z:start.z};
       if(!clear(next)||segmentBlocked(layout.index,prev,next)){blocked=true;break;}
       prev=next;
-      if(prev.x<-8)break;
+      if(prev.x<walkTarget)break;
     }
-    if(!blocked&&prev.x<-8)found.push(start);
+    if(!blocked&&prev.x<walkTarget)found.push(start);
   }
   found.sort((a,b)=>Math.abs(a.z-POST.z)-Math.abs(b.z-POST.z)||Math.abs(a.x+2)-Math.abs(b.x+2));
   if(found.length)return found[0];
@@ -96,7 +101,7 @@ try {
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyA');
   try {
-    await page.waitForFunction(()=>window.__cityWanted.active&&window.__city.P.pos.x< -8,null,{timeout:25000});
+    await page.waitForFunction(target=>window.__cityWanted.active&&window.__city.P.pos.x<target,walkTarget,{timeout:25000});
   } finally {
     await page.keyboard.up('KeyA');
     await page.keyboard.up('ShiftLeft');
@@ -106,7 +111,7 @@ try {
   for(let tries=0;tries<160;tries++){
     const participant=observed?.wanted?.find(r=>r[0]===id);
     const player=observed?.p?.find(r=>r[0]===id);
-    if(participant?.[5]?.x< -8&&player?.[3]< -8){peerPose=participant[5];break;}
+    if(participant?.[5]?.x<plazaBoundary&&player?.[3]<plazaBoundary){peerPose=participant[5];break;}
     await new Promise(r=>setTimeout(r,70));
   }
   assert.ok(peerPose,'passive client observes Wanted player across the old Plaza boundary');
@@ -117,15 +122,21 @@ try {
   assert.equal(await page.evaluate(()=>window.__citySpace.launch({destination:'free-flight'})),true);
   phase='intercept';
   await page.waitForFunction(()=>window.__cityWanted.active && document.querySelector('#bcSpStatus')?.textContent.includes('Intercepted'),null,{timeout:18000});
-  phase='return parked';
-  await page.waitForFunction(()=>window.__cityWanted.active && window.__citySpace.state().stage==='parked',null,{timeout:18000});
-  const grounded = await page.evaluate(()=>window.__city.P.pos.toArray());
+  phase='return parked with actionable stand down';
+  // Capture a real, enabled, top-hit control in the same rendered frame as
+  // the parked pose, then use native pointer input without an extra stability
+  // wait. The exact authority leave and position assertions below still apply.
+  const parked=await page.waitForFunction(()=>{
+    const w=window.__city, button=document.querySelector('.bc-wanted-panel button[aria-label="Stand down"]');
+    if(!w||!window.__cityWanted.active||window.__citySpace.state().stage!=='parked'||!button||button.hidden||button.disabled)return false;
+    const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+    if(!r.width||!r.height||!button.contains(document.elementFromPoint(x,y)))return false;
+    return {grounded:w.P.pos.toArray(),x,y};
+  },null,{timeout:18000});
+  const {grounded,x,y}=await parked.jsonValue();
   assert.ok(Math.hypot(last[0]-grounded[0],last[2]-grounded[2])<.5,'remains INFAMOUS back at origin');
-  const stand=page.getByRole('button',{name:'Stand down',exact:true});
-  phase='stand down visible';
-  await stand.waitFor({state:'visible',timeout:20000});
   phase='stand down click';
-  await stand.click();
+  await page.mouse.click(x,y);
   phase='stand down confirmation';
   await page.waitForFunction(()=>!window.__cityWanted.active);
   assert.ok(stoodDown,'server confirmed the player chose Stand down rather than expiring or disconnecting');
@@ -147,6 +158,7 @@ try {
     }),new Promise(resolve=>setTimeout(()=>resolve({unavailable:'renderer unresponsive'}),2000))]);
   }catch(e){ui={unavailable:String(e)};}
   console.error('INFAMOUS roaming failure diagnostic '+JSON.stringify({phase,ms:Date.now()-started,id,wire,
-    largestPoseGapMs:largestPoseGap,lastSentPose:lastSentPose&&{...lastSentPose,ageMs:Date.now()-lastSentPose.at},ui}));
+    largestPoseGapMs:largestPoseGap,lastSentPose:lastSentPose&&{...lastSentPose,ageMs:Date.now()-lastSentPose.at},
+    peerWanted:observed?.wanted?.find(r=>r[0]===id),peerPlayer:observed?.p?.find(r=>r[0]===id),ui}));
   throw err;
 } finally { ws.close();await browser.close(); }

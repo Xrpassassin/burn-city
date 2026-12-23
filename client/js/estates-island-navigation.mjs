@@ -19,7 +19,7 @@ function circleRectOverlap(x, z, radius, rect) {
   return dx*dx+dz*dz < radius*radius;
 }
 
-export function createEstatesIslandNavigation({manifest, playerRadius=0.65, collisionPadding=0.15,yardBlocks=()=>false}={}) {
+export function createEstatesIslandNavigation({manifest, playerRadius=0.65, collisionPadding=0.15,yardBlocks=()=>false,expansionWalkable=null,expansionCollisionLots=null}={}) {
   if (!manifest || !Array.isArray(manifest.lots) || !Array.isArray(manifest.vegetation) || !manifest.bounds) {
     throw new TypeError('Estates Island scene manifest is required');
   }
@@ -73,11 +73,22 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
     const service=Math.abs(x+91)<=3.9 && z>=91 && z<=135;
     // Public cross-city bridge joins the island's north approach to the city-side gate.
     const cityBridge=x>=-220 && x<=0 && z>=183 && z<=193;
-    return primary || service || cityBridge;
+    if (primary || service || cityBridge) return true;
+    return typeof expansionWalkable === 'function' ? Boolean(expansionWalkable(x, z, radius)) : false;
   }
   function collides(x,z) {
     for (const b of buildings) {
       if (Math.abs(x-b.x)<b.halfW && Math.abs(z-b.z)<b.halfD) return true;
+    }
+    if (typeof expansionCollisionLots === 'function') {
+      const extra = expansionCollisionLots(x, z, 12);
+      if (Array.isArray(extra)) {
+        for (const l of extra) {
+          const f = l && l.buildingFootprint;
+          if (!f) continue;
+          if (Math.abs(x - l.position.x) < f.width/2 + radius && Math.abs(z - l.position.z) < f.depth/2 + radius) return true;
+        }
+      }
     }
     for (const blocker of landmarkBlockers) {
       if(circleRectOverlap(x,z,radius,blocker)) return true;

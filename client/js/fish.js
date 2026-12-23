@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { resolveFightTap, journalAchievements, challengeBoard, xpForCatch, anglerProgress, rodUnlockLevel, BOATS, boatById, feedingSpotBonus, SPECIES, SHOP, gearTier as tier, roll, fishRequirements } from './fishing-rules.mjs';
 import { BITE_MS, biteRemaining, lineFeedback } from './fishing-feedback.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { emberHarborEnabled, paintDockTimber } from './dock-timber.mjs';
 const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'], RC = ['#c8d0dc', '#5aff9a', '#4aa8ff', '#c06bff', '#ffb020'];
 import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist (sends the bearer token)
 const Q = new URLSearchParams(location.search), SRV = trustedServer(Q.get('citysrv')), LS = localStorage;
@@ -177,9 +178,16 @@ const ROD_IDX = ['basic', 'carbon', 'pro', 'legend'];
 function build() {
   const c = W(), e = window.__estate; if (!e) return; const { lakeC, dir, side } = e;
   const shoreAt = u => { const p = lakeC.clone().addScaledVector(side, u).addScaledVector(dir, -e.D * 2); for (let k = 0; k < 300; k++) { if (e.inLake(p.x, p.z)) return p; p.addScaledVector(dir, 1) } return p };
-  const base = shoreAt(-55), yaw = Math.atan2(dir.x, dir.z), g = [], P = (w, h, d, x, y, z) => g.push(new THREE.BoxGeometry(w, h, d).translate(x, y, z));
-  for (let z = -2; z < 22; z += 1.1) P(4.2, 0.18, 0.9, 0, 1.1, z); for (const x of [-1.9, 1.9]) for (let z = 0; z < 22; z += 5) P(0.35, 2.2, 0.35, x, 0.3, z); P(0.15, 0.9, 22, -2.05, 1.6, 10); P(0.15, 0.9, 22, 2.05, 1.6, 10);
-  const dm = new THREE.Mesh(mergeGeometries(g), new THREE.MeshLambertMaterial({ color: 0x8a6440 })); dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
+  const base = shoreAt(-55), yaw = Math.atan2(dir.x, dir.z), g = [];
+  const harborArt=emberHarborEnabled(Q,window.__cityScene);
+  const P=(w,h,d,x,y,z,role,index=0)=>{
+    const geo=new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+    g.push(harborArt?paintDockTimber(THREE,geo,role,index):geo);
+  };
+  for(let z=-2,i=0;z<22;z+=1.1,i++)P(4.2,.18,.9,0,1.1,z,'plank',i);
+  for(const x of [-1.9,1.9])for(let z=0;z<22;z+=5)P(.35,2.2,.35,x,.3,z,'pile');
+  P(.15,.9,22,-2.05,1.6,10,'edge');P(.15,.9,22,2.05,1.6,10,'edge');
+  const dm = new THREE.Mesh(mergeGeometries(g), new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x8a6440})); dm.name='city-fishing-pier';dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
   dock = { base, tip: base.clone().addScaledVector(dir, 20).setY(1.2), yaw, dir, side };
   // Moving feeding schools reward anglers who explore the lake rather than casting from one spot.
   feedingSpots = [];

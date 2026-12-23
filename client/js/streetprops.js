@@ -5,24 +5,30 @@
 // skateable without looking like a skatepark. Placement is deterministic (same layout for every player).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial } from './street-prop-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
-const COL = { metal: 0x3a3f48, steel: 0xb9c0c8, conc: 0xcfc6bb, wood: 0xa8633a, leaf: 0x3fae7a, leaf2: 0x6fd08c, trunk: 0x5a3a28, glass: 0x9fd8ff, red: 0xe0442a, cyan: 0x5fe6ff, orange: 0xff8a2a, dark: 0x22252b, white: 0xeef2f6 };
+// Read the scene once it is ready, rather than during early module evaluation.
+let FURNITURE_ART=false, COL=furniturePalette(false);
 
-function colored(g, hex) {
+function colored(g, hex, foliage = false) {
   g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+  const p=g.attributes.position, normal=g.attributes.normal;
+  for(let i=0;i<n;i++){
+    const shade=foliage&&FURNITURE_ART?foliageShade(true,p.getX(i),p.getY(i),p.getZ(i),normal.getY(i)):1;
+    a[i*3]=c.r*shade;a[i*3+1]=c.g*shade;a[i*3+2]=c.b*shade;
+  }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g;
 }
 const box = (w, h, d, x, y, z, col) => colored(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col);
 const cyl = (rt, rb, h, x, y, z, col, seg = 10) => colored(new THREE.CylinderGeometry(rt, rb, h, seg).translate(x, y, z), col);
-const ball = (r, x, y, z, col, det = 1) => colored(new THREE.IcosahedronGeometry(r, det).translate(x, y, z), col);
+const ball = (r, x, y, z, col, det = 1) => colored(new THREE.IcosahedronGeometry(r, det).translate(x, y, z), col, col===COL.leaf||col===COL.leaf2);
 const merge = parts => mergeGeometries(parts, false);
 
 // ---- prop models (local: x = along the street, z = away from the road, y up)
 const MODELS = {
   bench: () => merge([box(1.8, .08, .5, 0, .45, 0, COL.wood), box(1.8, .5, .07, 0, .72, .24, COL.wood), box(.08, .45, .45, -.8, .225, 0, COL.metal), box(.08, .45, .45, .8, .225, 0, COL.metal), box(1.82, .02, .03, 0, .49, -.25, COL.cyan)]),
-  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, COL.trunk), cyl(.09, .12, 1.6, 0, 1.3, 0, COL.trunk, 7), ball(.95, 0, 2.45, 0, COL.leaf, 1), ball(.6, .45, 2.05, .25, COL.leaf2, 1), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
+  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), cyl(.09, .12, 1.6, 0, 1.3, 0, COL.trunk, 7), ball(.95, 0, 2.45, 0, COL.leaf, 1), ball(.6, .45, 2.05, .25, COL.leaf2, 1), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
   hydrant: () => merge([cyl(.16, .2, .62, 0, .31, 0, COL.red, 10), ball(.17, 0, .65, 0, COL.red, 1), colored(new THREE.CylinderGeometry(.07, .07, .42, 8).rotateZ(Math.PI / 2).translate(0, .42, 0), COL.steel), cyl(.21, .21, .05, 0, .05, 0, COL.dark, 10)]),
   rack: () => merge([...[-.7, -.23, .23, .7].map(x => colored(new THREE.TorusGeometry(.3, .03, 6, 12, Math.PI).translate(x, .08, 0), COL.steel)), box(1.7, .04, .04, 0, .38, 0, COL.steel)]),
@@ -59,6 +65,8 @@ function distToStreet(st, x, z, skip) {
 }
 
 function build() {
+  FURNITURE_ART=emberFurnitureEnabled(new URLSearchParams(location.search),window.__cityScene);
+  COL=furniturePalette(FURNITURE_ART);
   const c = window.__city, S = c.S, st = c.streets, SK = window.__skate;
   const tier = (c.TIER || 'medium'); const spacing = tier === 'high' ? 16 : tier === 'low' ? 30 : 21;
   const lists = {}; Object.keys(MODELS).forEach(k => lists[k] = []); const flames = [];
@@ -108,18 +116,21 @@ function build() {
   }
   // instanced meshes
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35, envMapIntensity: 1 });
+  const naturalMat=FURNITURE_ART?new THREE.MeshStandardMaterial({vertexColors:true,...NATURAL_FURNITURE_MATERIAL}):mat;
   const glassMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .1, metalness: .2, transparent: true, opacity: .45 });
   const grp = new THREE.Group(); grp.name = 'streetprops'; S.add(grp);
   const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
   const counts = {};
   for (const k in lists) {
     const L = lists[k]; counts[k] = L.length; if (!L.length) continue;
-    const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : mat, L.length);
+    const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : useNaturalFurnitureMaterial(FURNITURE_ART,k)?naturalMat:mat, L.length);
+    im.name='streetprop-'+k;
     L.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); im.setMatrixAt(i, m4); });
     im.computeBoundingSphere(); im.castShadow = tier === 'high' && (k === 'planter' || k === 'lamp'); im.receiveShadow = false; grp.add(im);
   }
   if (flames.length) {
     const fm = new THREE.InstancedMesh(flameGeo(), flameMat(c.U), flames.length);
+    fm.name='streetprop-flames';
     flames.forEach((f, i) => { m4.makeTranslation(f.x, f.y, f.z); fm.setMatrixAt(i, m4); }); fm.computeBoundingSphere(); fm.frustumCulled = false; grp.add(fm);
     // a glowing ember disc under each flame bowl reads at distance with bloom (no real lights: too costly)
   }

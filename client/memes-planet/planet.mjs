@@ -20,6 +20,7 @@ let filter = '', selected = '', layout = [], map;
 
 const airportReturn = '../?mode=explore&pos=205,-603,0';
 if (query.get('arrival') === 'cb1') $('returnCity').href = airportReturn;
+if (query.get('arrival') === 'starline') $('returnCity').href = '../?from=starline';
 
 function createMap() {
   const scene = new THREE.Scene();
@@ -354,7 +355,7 @@ try {
   map = createMap();
   $('mapControls').hidden = false;
   setFlightStatus('');
-  if (query.get('arrival') === 'cb1') void map.land();
+  if (query.get('arrival') === 'cb1' || query.get('arrival') === 'starline') void map.land();
 } catch {
   setFlightStatus('3D view unavailable. You can still use the district directory.');
 }

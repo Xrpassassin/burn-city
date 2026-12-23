@@ -122,7 +122,7 @@ try {
       await click(page, '#bcMenuGear'); await page.waitForTimeout(600);
       if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'gear did not open the menu');
       if (!await page.evaluate(() => !!window.__cityPaused)) fail(v, 'world not paused behind the menu');
-      for (const t of ['game', 'graphics', 'audio', 'controls', 'account', 'help']) {
+      for (const t of ['game', 'graphics', 'audio', 'controls', 'space', 'account', 'help']) {
         const shown = await page.evaluate(t => { const b = document.getElementById('gmTab-' + t); if (!b || b.hidden) return false; b.click(); return true; }, t);
         if (!shown) { if (t !== 'audio' && t !== 'account') fail(v, `tab ${t} missing`); continue; }
         await page.waitForTimeout(250);

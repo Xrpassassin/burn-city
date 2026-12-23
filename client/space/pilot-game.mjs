@@ -1,3 +1,4 @@
+import { FRONTIER_SAVE, readFrontierSave, markFlown, preserveFlown, chooseShip, savedChoice } from '../js/space-last-ship.mjs';
 import * as THREE from 'three';
 import { ITEMS, STATIONS, createMarketState, getStationQuote, tradeAtStation, fitItem, getShipStats } from './pilot-market.mjs';
 import { CREW_ROSTER, CREW_SKILLS, CREW_ORDERS, createWing, hirePilot, setWingOrder, awardWingXp, unlockPilotSkill,
@@ -7,8 +8,11 @@ import { drillAligned, startDrill, stepDrill, settleDrill, stowableOre } from '.
 import { createDrillHud } from './pilot-drill.mjs';
 import { createStationWalk } from './pilot-station.mjs';
 import { edgeMarker, spaceDirection } from '../js/space-roam-core.mjs';
+import { applyNose, HULL_MODEL, NOSE_OFFSET, SHIP_FACING_ON, poseShip, noseDir } from './space-ship-models.mjs';
+import { GOF_HANGAR_ON, storedBonus } from './gof-hangar-core.mjs';
+import { createShipFx } from './gof-hangar-fx.mjs';
 
-const SAVE = 'burn-city.orbital-frontier.v1', V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const fnum = x => Math.round(x).toLocaleString('en-US');
 const cap = (s, n) => Math.max(0, Math.min(s, n));
 const palette = { station: 0x79e9e8, ore: 0xffb673, hostile: 0xff6c72 };
@@ -16,9 +20,6 @@ function node(tag, text, cls) {
   const el = document.createElement(tag); if (text) el.textContent = text; if (cls) el.className = cls; return el;
 }
 function button(label, click) { const el = node('button', label); el.type = 'button'; el.addEventListener('click', click); return el; }
-function getSaved() {
-  try { return JSON.parse(localStorage.getItem(SAVE) || '{}') || {}; } catch { return {}; }
-}
 function mesh(geo, col, glow = 0) {
   const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col, emissive: glow, emissiveIntensity: .9, metalness: .28, roughness: .75 }));
   return m;
@@ -95,7 +96,7 @@ const css = `
 `;
 
 export function createPilotGame({ root, scene, camera, layer, walkPorts = true }) {
-  const saved = getSaved();
+  const saved = readFrontierSave(localStorage);
   let market = createMarketState(saved.market), wing = createWing(saved.wing);
   let stats = getShipStats(market), shield = stats.shield, hull = stats.hull;
   let active = false, f = null, throttle = null, aim = SITES[0], auto = false, brake = false, station = null, tab = 'Exchange';
@@ -109,7 +110,8 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   let task = null, drill = null, drillSeed = 0, notice = 'Select a destination or let the flight assist fly the approach.', elapsed = 0, updateIn = 0, lastMenuFocus = null;
   const remaining = Object.fromEntries(SITES.filter(s => s.kind === 'ore').map(s => [s.id, { units: s.units, back: 0 }]));
   const enemies = Object.fromEntries(SITES.filter(s => s.kind === 'hostile').map(s => [s.id, { hull: s.hull, back: 0 }]));
-  const store = () => { try { localStorage.setItem(SAVE, JSON.stringify({ market, wing })); } catch {} };
+  const store = () => { try { localStorage.setItem(FRONTIER_SAVE, JSON.stringify(preserveFlown(readFrontierSave(localStorage),market,wing))); } catch {} };
+  let loggedHull = null;
   const setMarket = result => {
     if (!result.ok) { notice = result.reason || 'Station declined this transaction.'; return false; }
     market = result.state; stats = getShipStats(market); store(); return true;
@@ -126,6 +128,32 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
   const wingTarget = V();
   const fx = [line(0xffbd78), line(0xef6672), ...wings.map(() => line(0x7bedb7))]; group.add(...fx);
   group.traverse(o => o.layers.set(layer));
+  // outfitting-bay visuals (gof-hangar-fx.mjs): engine glow by booster, shield shimmer, drones. Hidden until warmed.
+  let shipFx = null, fxReady = false, fxKey = '';
+  if (GOF_HANGAR_ON) {
+    shipFx = createShipFx({ THREE, layer, lowTier: !!(globalThis.__city?.MOBILE || globalThis.__city?.TIER === 'low') });
+    shipFx.group.visible = false; group.add(shipFx.group);
+    const R = globalThis.__city?.R;
+    const warm = () => { fxReady = true; fxKey = ''; };
+    // compile walks the object regardless of visibility; a camera on the space layer only = the light set used in flight;
+    // against the composer's read buffer (the target the City renders into), like city-space/burn-station warm-ups
+    if (R?.compileAsync) { shipFx.warmAll(); const cam = camera.clone(); cam.layers.set(layer);
+      const comp = globalThis.__city?.comp, rt0 = R.getRenderTarget();
+      let p; try { if (comp?.readBuffer) R.setRenderTarget(comp.readBuffer); p = R.compileAsync(shipFx.group, cam, scene); } catch (e) { p = Promise.reject(e); } finally { R.setRenderTarget(rt0); }
+      p.catch(() => {}).finally(() => { shipFx.group.visible = false; warm(); }); }
+    else warm();
+  }
+  const hullLen = id => { const m = hullModels.get(id); const g = m?.geometry; if (!m || !g?.attributes?.position || !m.isInstancedMesh) return id === 'cb1' ? 14 : 16;
+    if (!g.boundingBox) g.computeBoundingBox(); return (g.boundingBox.max.z - g.boundingBox.min.z) * m.scale.z; };
+  function poseFx(dt) {
+    if (!shipFx) return;
+    shipFx.group.visible = fxReady && !!f && !station;
+    if (!shipFx.group.visible) return;
+    const b = storedBonus(market.ship), key = [market.ship, market.fitted.boost, market.fitted.shield, b?.shieldTier, b?.drones, hullModels.get(market.ship)?.isInstancedMesh].join();
+    if (key !== fxKey) { fxKey = key; shipFx.set({ boost: market.fitted.boost, shieldItem: market.fitted.shield, shieldTier: b?.shieldTier || 0, drones: b?.drones || 0, length: hullLen(market.ship) }); }
+    poseShip(shipFx.group, HULL_MODEL[market.ship] || market.ship, f.x, f.y, f.z, f.yaw, f.pitch, f.roll || 0);
+    shipFx.frame(dt, (f.speed || 0) / 760, shield);
+  }
 
   const style = node('style'); style.textContent = css; document.head.append(style);
   const hud = node('div'); hud.id = 'bcOrbital'; hud.hidden = true; document.body.append(hud);
@@ -235,7 +263,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         if (!goods && owned > 0 && !equipped && q?.sell) trade.push(action(`Sell · ${q.sell} CR`, () => sell(1)));
         if (!goods && owned > 0 && !equipped) trade.push(action('Fit / fly', () => {
           if (it.group === 'Hulls' && it.wingSlots < wing.pilots.length) { notice = 'Dismiss a pilot before switching to this hull.'; return; }
-          if (setMarket(fitItem(market, id))) { shield = stats.shield; hull = stats.hull; notice = 'Loadout updated.'; }
+          if (setMarket(fitItem(market, id))) { shield = stats.shield; hull = stats.hull; notice = 'Loadout updated.'; if (it.group === 'Hulls') chooseShip(localStorage, id); }
         }));
         if (goods || q?.buy || owned) row(it.name, goods ? `${held} in hold · ${it.volume} cargo/unit`
           : it.hull ? `${it.hull} hull · ${it.cargoLimit} cargo · ${it.wingSlots} wing slots${equipped ? ' · active hull' : ''}`
@@ -304,7 +332,9 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       task='mine'; controls.hidden=true;brief.hidden=true;blip.hidden=true;
       notice='';drillHud.open(aim.name);drillHud.render(drill,0);
     } else if (aim.kind === 'hostile' && war) {
-      notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : 'Patrol already engaged.';
+      // shared patrols (server/space-patrol.js) spawn on approach; you join by locking one and firing, no engage step
+      if (war.sharedOnline?.()) { war.engageSite(aim); notice = `${aim.name}: lock a pirate (TGT) and fire to join the fight.`; }
+      else notice = war.engageSite(aim) ? `${aim.name}: patrol inbound. Weapons free.` : war.waitingForPatrol?.() ? 'Connecting to the shared patrol. Try again shortly.' : 'Patrol already engaged or regrouping.';
     } else if (aim.kind === 'hostile' && enemies[aim.id].hull > 0) {
       task = 'fight'; notice = 'Weapons hot. Point your nose at the target for full damage. Thrust to evade.';
     }
@@ -318,7 +348,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const facingOre=aim.kind!=='ore'||!!f&&f.speed<=21&&drillAligned(f,aim);
     const can=within&&facingOre&&(!brake||aim.kind==='hostile'||f.speed<=18);
     const text=task ? 'Cease action' : locked ? 'Recovering' : !can ? (within&&!facingOre?'Slow & face the rock':'Approach')
-      : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: 'Engage pirate' })[aim.kind];
+      : ({ station: physical ? 'Dock & disembark' : 'Dock & trade', ore: 'Anchor drill', hostile: war?.sharedOnline?.() ? 'Lock on & fire' : 'Engage pirate' })[aim.kind];
     if (engage.textContent !== text) engage.textContent = text;
     engage.disabled = !task && (!can || locked);
     order.hidden = !wing.pilots.length || !!war; order.value = wing.order;
@@ -331,9 +361,17 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     const t = station ? '' : [progress + distanceText, notice].filter(Boolean).join(' / ');
     if (note.textContent !== t) note.textContent = t;
   }
-  return {
-    enter() { if (active) return; active = true; group.visible = true; hud.hidden = false; brake = false; refresh(); },
-    exit() { if (!active) return; active = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
+  const api = {
+    enter(departureHull) {
+      if (active) return;
+      if (departureHull && market.ship !== departureHull) {
+        // A restored hull still has to be owned and fit the current cargo.
+        const r = fitItem(market,departureHull);
+        if (r.ok) { market = r.state; stats = getShipStats(market); store(); }
+      }
+      active = true; loggedHull = null; group.visible = true; hud.hidden = false; brake = false; refresh();
+    },
+    exit() { if (!active) return; active = false; if (shipFx) shipFx.group.visible = false; throttle = null; if(drill){drill=null;drillHud.close();} closePort(); task = null; auto = false; brake = false; f = null; group.visible = false; hud.hidden = true; wings.forEach(o => { o.userData.flying = false; }); fx.forEach(o => { o.visible = false; }); },
     get docked() { return !!station; },
     // ---- Space War hooks (space-combat.mjs / space-fleet-ui.mjs)
     attachWar(w) { war = w; },
@@ -361,7 +399,15 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     sites: SITES,
     get walkingPort() { return !!physical?.active; },
     get drilling() { return !!drill; },
+    get shipFx() { return shipFx ? { ready: fxReady, visible: shipFx.group.visible, ...shipFx.stats() } : null; },
     get customHull() { return active && market.ship !== 'cb1'; },
+    // ?shipfacingtest=1: the hull you fly vs the flight direction (dot ≈ 1 = nose first)
+    facing() {
+      const model = hullModels.get(market.ship); if (!active || !f || !model) return { id: market.ship, active, shown: false };
+      model.updateWorldMatrix(true, false); const q = new THREE.Quaternion(); model.getWorldQuaternion(q);
+      const n = noseDir(HULL_MODEL[market.ship] || market.ship, q), d = spaceDirection(f.yaw, f.pitch);
+      return { id: market.ship, active, shown: model.visible, model: model.isInstancedMesh ? 'glb' : 'craft', nose: n.toArray().map(x => +x.toFixed(4)), fwd: [d.x, d.y, d.z].map(x => +x.toFixed(4)), dot: +(n.x * d.x + n.y * d.y + n.z * d.z).toFixed(4) };
+    },
     get flightLabel() { return active ? ITEMS[market.ship].name + ' · Orbital Frontier' : null; },
     controls(input, flight) {
       if (!active) return input;
@@ -376,14 +422,21 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
       if (auto) {
         const approach = assistFlight(flight, aim);
         if (approach.arrived) { auto = false; brake = true; notice = 'Holding position.'; }
-        return { ...approach.controls, boostScale: Math.max(.8, stats.boost / 1.22) };
+        return { ...approach.controls, boostScale: Math.max(.8, stats.boost / 1.22), turnScale: stats.handling ?? 1 };
       }
-      return { ...input, brake: brake || input.brake, boostScale: Math.max(.8, stats.boost / 1.22) };
+      return { ...input, brake: brake || input.brake, boostScale: Math.max(.8, stats.boost / 1.22), turnScale: stats.handling ?? 1 };
     },
     frame(dt, flight) {
       if (!active) return;
       dt = Math.max(0, Math.min(.075, dt)); elapsed += dt; f = flight;
       if (physical?.active) { physical.frame(dt); return; }
+      if (!station && flight.speed > 5 && loggedHull !== market.ship) {
+        loggedHull = market.ship;
+        // Keep equipment and currency in the normal save path. A merely fitted
+        // (but never flown) ship must not replace the one waiting at the airport.
+        if (!readFrontierSave(localStorage).market) store();
+        markFlown(localStorage, market.ship);
+      }
       if (task==='fight' && !inActionRange(f,aim,current())) { task=null;notice='Lost lock. Move closer.'; }
       let hit=false,mining=false;
       if (drill) {
@@ -404,8 +457,9 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
           hull = Math.min(stats.hull, 12); market = { ...market, credits: Math.max(0, market.credits - 40) }; store();
         } else if (foe.hull <= 0) {
           foe.back = elapsed + 75; task = null;
-          wing = awardWingXp(wing, aim.xp, 'combat'); market = { ...market, credits: market.credits + aim.bounty };
-          notice = `Bounty paid: ${aim.bounty} CR. Wing earned sortie XP.`; store();
+          const pay = Math.round(aim.bounty * (1 + (stats.scan || 0)));   // outfitting-bay scanner bonus
+          wing = awardWingXp(wing, aim.xp, 'combat'); market = { ...market, credits: market.credits + pay };
+          notice = `Bounty paid: ${pay} CR. Wing earned sortie XP.`; store();
         }
       } else {
         shield = Math.min(stats.shield, shield + dt * 2.5);
@@ -415,10 +469,14 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         model.visible = market.ship === id;
         if (model.visible) {
           model.position.set(f.x, f.y, f.z);
-          const d = spaceDirection(f.yaw, f.pitch); model.lookAt(f.x + d.x, f.y + d.y, f.z + d.z);
-          model.rotateY(Math.PI); model.rotateZ(-f.roll);
+          // f is LOCAL to the space root (60 km up): Object3D.lookAt takes a WORLD target, so the old lookAt aimed every
+          // custom hull's nose at the ground in free flight (Dec 9 fix). poseShip builds the rotation from yaw/pitch/roll.
+          if (SHIP_FACING_ON) poseShip(model, HULL_MODEL[id] || id, f.x, f.y, f.z, f.yaw, f.pitch, f.roll || 0);
+          else { const d = spaceDirection(f.yaw, f.pitch); model.lookAt(f.x + d.x, f.y + d.y, f.z + d.z);
+            model.rotateY(Math.PI); model.rotateZ(-f.roll); applyNose(HULL_MODEL[id] || id, model.quaternion); }   // ?shipfacing=0: old path
         }
       }
+      poseFx(dt);
       for (const s of SITES) {
         const o = sights.get(s.id), ore = remaining[s.id], foe = enemies[s.id];
         if (ore && ore.back && elapsed > ore.back) { ore.back = 0; ore.units = s.units; }
@@ -426,7 +484,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
         o.visible = (!ore || ore.units > 0) && (!foe || foe.hull > 0) && !(war && foe);
         if (s.kind === 'hostile') {
           const p = hostilePosition(s, elapsed, f, s === aim && hit);
-          o.position.set(p.x, p.y, p.z); o.lookAt(f.x, f.y, f.z); o.rotateY(Math.PI);
+          o.position.set(p.x, p.y, p.z); if (SHIP_FACING_ON) o.lookAt(f.x + root.position.x, f.y + root.position.y, f.z + root.position.z); else o.lookAt(f.x, f.y, f.z); o.rotateY(Math.PI);   // world target
         } else o.rotation.y += dt * (s.kind === 'ore' ? .13 : .07);
       }
       fx.forEach(o => { o.visible = false; });
@@ -466,4 +524,7 @@ export function createPilotGame({ root, scene, camera, layer, walkPorts = true }
     stats: () => ({ credits: market.credits, cargo: { ...market.cargo }, hull, shield, stations: SITES.length,
       wing: wing.pilots.map(x => ({ ...x })), docked: station?.id || null, drill:drill?{...drill}:null, interior: physical?.stats()||null, destination: aim.id, action: task, flying: active })
   };
+  try { const q = new URLSearchParams(location.search); if (q.get('shipfacingtest') === '1' || q.get('debug') === '1')
+    window.__shipFacing = { on: SHIP_FACING_ON, offsets: NOSE_OFFSET, hull: () => api.facing(), saved: () => savedChoice(localStorage) }; } catch {}
+  return api;
 }

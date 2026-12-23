@@ -1,0 +1,30 @@
+name: Space hangar loadouts
+on:
+  pull_request:
+    paths:
+      - 'client/space/gof*.mjs'
+      - 'client/space/hangar-loadout.test.mjs'
+      - 'client/space/wreck-tractor*.mjs'
+      - 'client/space/space-combat.mjs'
+      - 'server/space-gof*.mjs'
+      - 'scripts/space-hangar-browser.mjs'
+      - '.github/workflows/space-hangar-loadouts.yml'
+permissions:
+  contents: read
+jobs:
+  hangar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test client/space/hangar-loadout.test.mjs client/space/wreck-tractor.test.mjs client/space/gof-core.test.mjs server/space-gof.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/hangar-http.log 2>&1 &
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          node scripts/space-hangar-browser.mjs http://127.0.0.1:8080

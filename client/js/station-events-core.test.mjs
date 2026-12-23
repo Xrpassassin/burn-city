@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EVENTS, EVENT_KINDS, EVENT_LIMITS, CONVOY_SPOTS, CACHE_SPOTS, buildEvent, validateEvent, decideEvent, createJournal, addEvent, expire, complete, bountyKill, pinned, hash32 } from './station-events-core.mjs';
 import { createHeld, createHoldSet } from './flight-input-core.mjs';
+import { DEFAULT_SPACE_SETTINGS } from './space-control-settings.mjs';
 import { BODIES, BOUNDS } from './space-roam-core.mjs';
 import { STATION_CREW, createNav, walkState, stepWalk, SPAWN } from './burn-station-core.mjs';
 
@@ -78,8 +79,10 @@ assert.equal(decideEvent({ npcId: 'bst-engineer', text: 'my engine is busted, ca
   assert.match(space, /pagehide', clearControls/); assert.match(space, /__flightRelease\?\.\(\); pilot\.show\(true\)/, 'undock releases held input');
   assert.match(chat, /__flightRelease\?\.\(\)/, 'opening the chat sheet releases held input'); assert.match(se, /releaseHeld\(\)/, 'opening the log releases held input');
   assert.match(inside, /if \(chatting\) clearInput\(\)/, 'a sheet open inside the station clears the stick');
-  assert.match(pilot, /fire: !!\(war && \(on\('Space'\) \|\| mouse\)\)/, 'Space / left mouse fire in Space War');
-  assert.match(pilot, /brake: !!\(on\('KeyX'\)/, 'X brakes (Space keeps braking outside Space War)');
+  assert.match(pilot, /fire: !!\(war && \(on\(s,'fire'\) \|\| mouse\)\)/, 'remappable key / left mouse fire in Space War');
+  assert.ok(DEFAULT_SPACE_SETTINGS.bindings.fire.includes('Space'),'Space is still a default fire key');
+  assert.match(pilot, /brake: !!\(on\(s,'brake'\)/, 'brake uses the Space bindings');
+  assert.deepEqual(DEFAULT_SPACE_SETTINGS.bindings.brake,['KeyX']);
   assert.match(pilot, /autoOn/, 'auto-thrust toggle'); assert.match(war, /createHoldSet\(\)/, 'FIRE tracks pointer ids');
   assert.match(war, /click', e => e\.preventDefault\(\)/, 'no ghost click after a touch on the weapon buttons');
   assert.match(se, /npcevents'\) === '0'/); assert.match(chat, /events: false/);

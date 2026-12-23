@@ -51,8 +51,9 @@ try{
   if(calls.filter(c=>c.endsWith('/tycoon/start')).length!==1)fail(name+': start not called exactly once');
   if(page.url()!==startUrl)fail(name+': page navigated away (travel) during upgrade');
   if(shots)await page.screenshot({path:shots+'/'+name+'-owned-upgrade-xaman.png'});
-  await shop.getByRole('button',{name:'Check payment'}).click();await page.waitForTimeout(200);
-  if(!(await shop.textContent()).includes('No upgrade was credited'))fail(name+': unvalidated payment not explained');
+  await shop.getByRole('button',{name:'Check payment'}).click();
+  await shop.getByText(/No upgrade was credited/).waitFor({state:'visible',timeout:10000})
+   .catch(()=>fail(name+': unvalidated payment not explained'));
   if((await card.locator('[data-installed-upgrades]').textContent()).includes('Porch'))fail(name+': credited before validation');
   validated=true;
   await shop.getByRole('button',{name:'Check payment again'}).click();

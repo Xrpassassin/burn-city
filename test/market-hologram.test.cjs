@@ -32,3 +32,37 @@ test('quotes allow only public city issues, coalesce fetches, refresh on schedul
  assert.equal((await read(W(1),'DEM'))[0],503);
  now+=86400000;assert.equal((await read(issuer,currency))[0],503);
 });
+
+const {createNativeMarketHologram,normalizeNativeCandles}=require('../server/native-market-hologram');
+test('native USD windows preserve missing candles and normalize provider order',()=>{
+ const at=Date.UTC(2026,11,9,20,10),t=at/1000;
+ const window=normalizeNativeCandles([[t,2,4,3,4,1],[t-600,2,4,4,3,2]],300,12,at);
+ assert.equal(window.bars.length,12);
+ assert.deepEqual(window.bars.slice(-3),[[at-600000,4,4,2,3,2],null,[at,3,4,2,4,1]]);
+ assert.throws(()=>normalizeNativeCandles([[t,2,4,3,4,1],[t,2,4,3,4,1]],300,12,at),/duplicate/);
+ assert.throws(()=>normalizeNativeCandles([[t,4,4,3,4,1]],300,12,at),/chart_bar/);
+});
+test('native chart only requests allowed products, coalesces requests and falls back to stale data',async()=>{
+ let at=Date.UTC(2026,11,9,20,10), down=false;
+ const urls=[];
+ const read=createNativeMarketHologram({env:{},now:()=>at,fetcher:async href=>{
+  const u=new URL(href);urls.push(u);
+  assert.equal(u.origin,'https://api.exchange.coinbase.com');
+  if(down)return new Response('',{status:429});
+  const step=Number(u.searchParams.get('granularity')), t=Math.floor(at/1000/step)*step;
+  assert.ok(u.searchParams.get('start'));assert.ok(u.searchParams.get('end'));
+  return Response.json([[t,2,4,3,4,1]]);
+ }});
+ assert.equal((await read('constructor'))[0],404);
+ const checks=await Promise.all(Array.from({length:100},()=>read('solana')));
+ assert.equal(urls.length,3);
+ assert.ok(checks.every(([s,b])=>s===200&&b.quote==='USD'&&b.city==='solana'&&b.name==='SOL'&&b.series.week.bars.length===7));
+ assert.ok(urls.every(u=>u.pathname==='/products/SOL-USD/candles'));
+ assert.equal((await read('sui'))[1].name,'SUI');
+ assert.equal((await read('xrpl'))[1].name,'XRP');
+ down=true;at+=660000;
+ const [status,stale]=await read('solana');
+ assert.equal(status,200);assert.equal(stale.stale,true);assert.equal(stale.last_close,4);
+ const off=createNativeMarketHologram({env:{MARKET_HOLOGRAM:'0'},fetcher:()=>assert.fail('disabled chart fetched')});
+ assert.equal((await off('sui'))[0],404);
+});

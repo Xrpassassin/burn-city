@@ -57,9 +57,10 @@ test('endpoint is behind the same invite gate; a Firekeeper-only wallet cannot t
  const env={FLY_APP_NAME:'burn-city-game',WALLET_CITY_ALLOWED_ACCOUNTS:A+','+B,WALLET_CITY_AUTO_REFRESH:'0'};
  const handle=createWalletCity({env,dir:'/unused/pnl',verifyToken:t=>({acct:t.startsWith('invite.')?A:X}),checkFirekeeper:async()=>true,
   holders:{markets:()=>[],read:()=>[503,{}]},pnl:async key=>{requested++;return [200,{wallet:key}];}});
- const send=token=>new Promise(resolve=>handle({method:'GET',headers:token?{authorization:'Bearer '+token+'.'+'Z'.repeat(43)}:{}},null,
-  new URL('https://localhost/api/wallet-city/pnl?wallet='+W),(_res,s,d)=>resolve([s,d])));
- assert.equal((await send())[0],401);assert.equal((await send('nft'))[0],403);assert.equal(requested,0);
+ const send=(token,chain='')=>new Promise(resolve=>handle({method:'GET',headers:token?{authorization:'Bearer '+token+'.'+'Z'.repeat(43)}:{}},null,
+  new URL('https://localhost/api/wallet-city/pnl?wallet='+W+chain),(_res,s,d)=>resolve([s,d])));
+ assert.equal((await send())[0],401);assert.equal((await send('nft'))[0],403);
+ assert.equal((await send(null,'&chain_market=COI'))[0],401);assert.equal((await send('nft','&chain_market=COI'))[0],403);assert.equal(requested,0);
  assert.deepEqual(await send('invite'),[200,{wallet:W}]);assert.equal(requested,1);
 });
 test('history lookups reject invalid addresses and limit concurrent work and retry pressure',async()=>{
@@ -106,4 +107,86 @@ test('historical verified exit gets a separate current XRP quote at the pinned l
  assert.equal(data.tokens[0].exit.ghost_xrp,'15');
  assert.equal(data.tokens[0].exit.xrp,'4.99999');
  assert.equal(data.tokens[0].exit.ledger,1001);
+});
+
+test('newest-first ledger pages keep oldest-first FIFO despite repeated boundary records',async()=>{
+ const txs=[row(1,A,0,100,{x:-20000010}),row(2,A,100,130,{type:'Payment',from:B}),row(3,A,130,60,{x:20999990}),row(4,A,60,0,{x:17999990})];
+ const hash='F'.repeat(64),index=1020,asked=[];
+ const query=async(method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:hash,close_time:820000020}};
+  if(method==='account_lines')return {account:W,validated:true,ledger_hash:hash,ledger_index:index,lines:[]};
+  if(method==='account_tx'){
+   asked.push(p.marker?.page??null);
+   return {account:W,validated:true,ledger_index_min:300,ledger_index_max:index,
+    ...(p.marker?{transactions:[txs[2],txs[1],txs[0]]}:{transactions:[txs[3],txs[2]],marker:{page:2}})};
+  }
+  throw Error('no quote');
+ };
+ const p=await buildWalletPnl(W,{query});
+ assert.deepEqual(asked,[null,2]);
+ assert.equal(p.transactions,4);
+ assert.equal(p.complete_history,false);
+ assert.equal(p.tokens[0].realized_xrp,'9.999975');
+ assert.equal(p.tokens[0].exit.hash,txs[3].hash);
+});
+test('checked issuer returns render separately from sales and deduplicate paginated proof',async()=>{
+ const base=row(1,A,10,2,{type:'Payment',x:-10});
+ base.tx_json.Destination=A;base.meta.delivered_amount={...asset(A),value:'8'};
+ const update=row(2,A,2,1,{type:'Payment',x:-10});
+ update.tx_json.Destination=B;update.meta.delivered_amount={...asset(A),value:'1'};
+ const tip={index:1020,hash:'F'.repeat(64),time:820000020};
+ const query=async(m,p)=>m==='account_tx'?{account:W,validated:true,ledger_index_min:1,ledger_index_max:tip.index,transactions:[base,base,update]}:
+  {account:W,validated:true,ledger_index:tip.index,ledger_hash:tip.hash,lines:[{account:A,currency,balance:'1'}]};
+ const opts={query,pinned:{tip,host:'fixture'},focusIssue:asset(A)};
+ const checked=await buildWalletPnl(W,{...opts,verifyBurns:true});
+ assert.equal(checked.burn.amount,'8');assert.equal(checked.burn.count,1);assert.equal(checked.burn.receipt,base.hash.toUpperCase());
+ assert.equal(checked.tokens[0].sold_xrp,'0');assert.equal(checked.tokens[0].realized_xrp,null);
+ assert.equal((await buildWalletPnl(W,opts)).burn,undefined);
+});
+
+test('activation-chain P&L uses one pinned ledger, exact issue and conservative subtotals',async()=>{
+ const {lineage}=require('../server/wallet-city-lineage');
+ const exchange=Object.keys(require('../server/wallet-city-trails').EXCHANGES)[0],Z=wallet(39),Y=wallet(40);
+ const edge=(source,destination,h,kind='Activation')=>({source,destination,kind,unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64)});
+ const report={ledger_index:1000,markets:{COIN:{issuer:A,currency,leaders:[{role:'Pool',key:X}]}},edges:[
+  edge(B,W,'A'),edge(B,W,'A'),edge(W,M,'B'),edge(M,Z,'C'),edge(B,Y,'D'),edge(exchange,B,'E'),edge(W,X,'F'),edge(W,Y,'3','XRP transfer')]};
+ const scope=lineage(report,W,A,currency);
+ assert.deepEqual(scope.members.map(m=>[m.wallet,m.relation,m.depth]),[[W,'selected',0],[B,'ancestor',1],[M,'descendant',1],[Z,'descendant',2]]);
+ assert.equal(lineage(report,exchange,A,currency),null);
+ const ledger=1200,calls=[];
+ const pnl=createWalletPnl({env:{FLY_APP_NAME:'burn-city-game'},hosts:['fixture'],query:async method=>{
+  assert.equal(method,'ledger');return {validated:true,ledger_index:ledger,ledger:{ledger_hash:'F'.repeat(64),close_time:820000020}};
+ },build:async (address,opts)=>{
+  calls.push(address);assert.equal(opts.pinned.tip.index,ledger);assert.equal(opts.maxPages,3);assert.deepEqual(opts.focusIssue,{issuer:A,currency});
+  if(address===Z)throw Error('unavailable');
+  return {wallet:address,ledger:address===M?ledger-1:ledger,history_clean:true,complete_history:address===W,balances_verified:true,tokens:[
+   {issuer:A,currency,reconciled:true,status:'held',realized_xrp:address===W?'2.000001':'-0.000002',unrealized_xrp:'1.5',unmatched_sale_units:'0',unknown_held_units:address===W?'0':'3'},
+   {issuer:B,currency,reconciled:true,realized_xrp:'99.99'}]};
+ }});
+ assert.equal((await pnl(W,A,{market:'missing',report}))[0],400);
+ const [status,data]=await pnl(W,A,{market:'COIN',report});
+ assert.equal(status,200);assert.deepEqual(calls,[W,B,M,Z]);
+ assert.equal(data.realized_xrp,'1.999999');assert.equal(data.unrealized_xrp,'3');
+ assert.equal(data.scanned,2);assert.equal(data.limited,3);assert.equal(data.members[1].receipt,report.edges[0].receipt);
+ assert.equal((await pnl(W,A,{market:'COIN',report}))[0],200);assert.equal(calls.length,4);
+});
+
+test('an inspected historical sale keeps burn proof only for a verified black-holed issuer',async()=>{
+ const index=1050,h='B'.repeat(64), burn=row(1,A,35,10,{type:'Payment'}),sale=row(2,A,10,0,{x:4999990});
+ burn.tx_json.Destination=A;burn.meta.delivered_amount={...asset(A),value:'25'};
+ const query=locked=>async (method,p)=>{
+  if(method==='ledger')return {validated:true,ledger_index:index,ledger:{ledger_hash:h,close_time:820000020}};
+  if(method==='account_tx')return {account:W,validated:true,ledger_index_min:300,ledger_index_max:index,transactions:[sale,burn]};
+  if(method==='account_lines')return {account:W,validated:true,ledger_hash:h,ledger_index:index,lines:[]};
+  if(method==='account_info'){
+   assert.equal(p.account,A);assert.equal(p.ledger_index,index);
+   return {validated:true,ledger_index:index,account_data:{Account:A,Flags:locked?0x00100000:0}};
+  }
+  return {validated:true,ledger_index:index,amm:{amount:'30000000',amount2:{...asset(A),value:'20'}}};
+ };
+ const verified=await buildWalletPnl(W,{query:query(true),maxPages:1});
+ const open=await buildWalletPnl(W,{query:query(false),maxPages:1});
+ assert.equal(verified.tokens[0].exit.verified_burn.amount,'25');
+ assert.equal(verified.tokens[0].exit.verified_burn.receipt,burn.hash.toUpperCase());
+ assert.equal(open.tokens[0].exit.verified_burn,undefined);
 });

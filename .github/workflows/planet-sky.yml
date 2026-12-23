@@ -1,0 +1,29 @@
+name: Planets only from space
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-space.mjs'
+      - 'client/js/planet-sky-policy*.mjs'
+      - 'client/js/memes-planet-globe.mjs'
+      - 'client/js/space-roam*.mjs'
+      - 'scripts/planet-sky-browser.mjs'
+      - '.github/workflows/planet-sky.yml'
+permissions:
+  contents: read
+jobs:
+  city:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node client/js/planet-sky-policy.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/planet-sky-http.log 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          node scripts/planet-sky-browser.mjs http://127.0.0.1:8080

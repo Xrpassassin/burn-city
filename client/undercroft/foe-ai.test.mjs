@@ -102,7 +102,7 @@ fx.update(1); assert.deepEqual(fx.active(), []); assert.ok(!ring.visible && !con
 const act = read('./actors.js'), game = read('./game.js');
 assert.match(act, /import \* as FA from '\.\/foe-ai\.mjs'/); assert.match(act, /if \(FA\.FOEAI && G\.realm === 'world' && G\.vale && FA\.tick\(this, dt, d\)\) return;/);
 assert.ok(act.indexOf('FA.tick(this, dt, d)') > act.indexOf('this.mm.tick(this, dt, d)'), 'after the Dawnmere 2 leash/evade');
-assert.match(act, /FA\.steerDir\(this\.x, this\.z, tx, tz,/); assert.match(act, /n: 'pounce', leap: true/); assert.match(act, /this\.pounceAtk = ATK\.thornmother\[1\]/);
+assert.match(act, /FA\.steerDir\(this\.x, this\.z, tx, tz,/); assert.ok((await import('./ithren-foe-attacks.mjs')).ATK.thornmother.some(a=>a.n==='pounce'&&a.leap)); assert.match(act, /this\.pounceAtk = ATK\.thornmother\[1\]/);
 assert.match(act, /never inside a building/); assert.match(game, /G\.foeFx\.telegraph\(e, e\.atk, t\)/); assert.match(game, /G\.foeSay = /); assert.match(game, /G\.foeFx\.dispose\(\)/);
 for (const src of [act, game]) for (const line of src.split('\n')) if (/FA\.|foeFx/.test(line)) { const code = line.replace(/\/\/[^'"`]*$/, ''); assert.doesNotMatch(code, /\/\/ .*\b(this|G)\./, 'no mid-line // swallowing code: ' + line.slice(0, 80)); }
 

@@ -19,7 +19,7 @@ function circleRectOverlap(x, z, radius, rect) {
   return dx*dx+dz*dz < radius*radius;
 }
 
-export function createEstatesIslandNavigation({manifest, playerRadius=0.65, collisionPadding=0.15}={}) {
+export function createEstatesIslandNavigation({manifest, playerRadius=0.65, collisionPadding=0.15,yardBlocks=()=>false}={}) {
   if (!manifest || !Array.isArray(manifest.lots) || !Array.isArray(manifest.vegetation) || !manifest.bounds) {
     throw new TypeError('Estates Island scene manifest is required');
   }
@@ -104,7 +104,7 @@ export function createEstatesIslandNavigation({manifest, playerRadius=0.65, coll
     }
     return false;
   }
-  function isBlocked(x,z) { return !onWalkableLand(x,z) || collides(x,z); }
+  function isBlocked(x,z) { return !onWalkableLand(x,z) || collides(x,z) || yardBlocks(x,z); }
   // Keep public destinations discoverable without promising that arbitrary straight lines
   // are traversable. A destination's accessible perimeter is sampled deterministically.
   function accessibleApproach({x,z},clearance=3) {

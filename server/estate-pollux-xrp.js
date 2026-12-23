@@ -224,7 +224,14 @@ function createPolluxXrpRewards({ db, client, treasury, pool, source, send, look
         if (!holdings.length) continue;
         const before = burn/10000n;
         burn += BigInt(drops)*BigInt(burnBps);
-        const net = drops - Number(burn/10000n - before);
+        let net = drops - Number(burn/10000n - before);
+        // Cross-chain estates (#xc): carve the cross-chain LP share of the post-burn amount. No-op (0) unless
+        // cross-chain capital holds IMG/PLX LP, so XRPL owners' allocations are unchanged when it is unused.
+        if (typeof options.carve === 'function') {
+          const carved = options.carve(hash, received, net);
+          if (!Number.isSafeInteger(carved) || carved < 0 || carved > net) throw Error('xc_carve_invalid');
+          net -= carved;
+        }
         for (const allocation of allocateOwnerProfit(net,holdings)) {
           if (allocation.amountDrops && allocation.acct !== treasury) {
             db.prepare('INSERT INTO estate_pollux_xrp_allocations VALUES(?,?,?)').run(hash,allocation.acct,allocation.amountDrops);

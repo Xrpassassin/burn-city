@@ -51,11 +51,15 @@ export const CONVOYS = Object.freeze([
 export const RAID = Object.freeze({ perDay: 4, lootRep: -8, destroyRep: -15, witnessRep: -6, rivalRep: 4, lootUnits: 4, destroyUnits: 8, minFightMs: 12000, priceShock: .18, shockMs: 3600e3, nearM: 2200 });
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+function routeHeading(a, b) {
+  const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z;
+  return { yaw: Math.atan2(x, -z), pitch: Math.atan2(y, Math.hypot(x, z)) };
+}
 function loopAt(route, speed, t, phase = 0) {
   const seg = route.map((p, i) => dist(p, route[(i + 1) % route.length])), total = seg.reduce((a, b) => a + b, 0);
   let s = ((t * speed + phase * total) % total + total) % total;
-  for (let i = 0; i < route.length; i++) { if (s <= seg[i]) { const a = route[i], b = route[(i + 1) % route.length], k = s / seg[i]; return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: Math.atan2(b.x - a.x, -(b.z - a.z)) }; } s -= seg[i]; }
-  return { ...route[0], yaw: 0 };
+  for (let i = 0; i < route.length; i++) { if (s <= seg[i]) { const a = route[i], b = route[(i + 1) % route.length], k = s / seg[i]; return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, ...routeHeading(a, b) }; } s -= seg[i]; }
+  return { ...route[0], yaw: 0, pitch: 0 };
 }
 export function fleetAt(f, tSec) { return { ...loopAt(f.route, f.speed, tSec, (hash32(f.id) % 1000) / 1000), system: f.system }; }
 export function convoyLegs(cv) { return cv.stops.map(([sys, from, to]) => { const a = place(sys, from), b = place(sys, to); return { sys, a, b, len: dist(a, b), to }; }); }
@@ -66,10 +70,10 @@ export function convoyAt(cv, tSec) {
   let s = ((tt % T) + T) % T;
   for (let i = 0; i < legs.length; i++) {
     const L = legs[i], run = L.len / cv.speed, stay = String(L.to).startsWith('gate:') ? 0 : cv.dwell;
-    if (s <= run) { const k = s / run; return { system: L.sys, x: L.a.x + (L.b.x - L.a.x) * k, y: L.a.y + (L.b.y - L.a.y) * k, z: L.a.z + (L.b.z - L.a.z) * k, yaw: Math.atan2(L.b.x - L.a.x, -(L.b.z - L.a.z)), leg: i, cycle, docked: false }; }
-    s -= run; if (s <= stay) return { system: L.sys, ...L.b, yaw: 0, leg: i, cycle, docked: true }; s -= stay;
+    if (s <= run) { const k = s / run; return { system: L.sys, x: L.a.x + (L.b.x - L.a.x) * k, y: L.a.y + (L.b.y - L.a.y) * k, z: L.a.z + (L.b.z - L.a.z) * k, ...routeHeading(L.a, L.b), leg: i, cycle, docked: false }; }
+    s -= run; if (s <= stay) return { system: L.sys, ...L.b, yaw: 0, leg: i, cycle, pitch: 0, docked: true }; s -= stay;
   }
-  return { system: legs[0].sys, ...legs[0].a, yaw: 0, leg: 0, cycle, docked: true };
+  return { system: legs[0].sys, ...legs[0].a, yaw: 0, leg: 0, cycle, pitch: 0, docked: true };
 }
 // the station a convoy is delivering to on its current leg (prices there move when it is raided)
 export function convoyDest(cv, leg) { for (let i = 0; i < cv.stops.length; i++) { const to = cv.stops[(leg + i) % cv.stops.length][2]; if (typeof to === 'string' && STATIONS[to]) return to; } return null; }

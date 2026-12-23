@@ -16,16 +16,29 @@ export const PIER_START = -6;
 const PIER_FLAT = 4;                        // level boardwalk on the beach before the climb
 const MIN_RUN_PER_RISE = 2.8;               // gangway no steeper than ~20 degrees
 
-// Deck height (model y) along the ship: quarterdeck, stairs, main deck, stairs, forecastle.
-export function shipDeckModelY(f) {
-  const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
-  if (f < -3.25) return 1.9;
-  if (f < -2.5) return lerp(1.9, 1.0, (f + 3.25) / .75);
-  if (f < 1.5) return 1.0;
-  if (f < 2.25) return lerp(1.0, 1.5, (f - 1.5) / .75);
+// Walk surfaces measured from the bundled Ship_Large mesh in model units.
+// The aft cabin face is blocked except at its two side staircases.
+const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
+export function shipDeckModelY(f, u = 0) {
+  const across = Math.abs(u);
+  if (f <= -3.38) return 1.91;
+  if (f < -2.03 && across >= .61) return lerp(1.91, 1.01, (f + 3.38) / 1.35);
+  if (f < 1.52) return 1.0;
+  if (f < 2.24) return lerp(1.0, 1.51, (f - 1.52) / .72);
   return 1.5;
 }
-export const shipDeckY = (f, scale) => (shipDeckModelY(f) - SHIP_MODEL.waterY) * scale;
+export function supportedShipDeck(f, u) {
+  const across = Math.abs(u);
+  if (f < -5.42 || f > 6.23) return false;
+  let half = 1.73;
+  if (f < -4.9) half = lerp(1.04, 1.53, (f + 5.42) / .52);
+  else if (f < -3.38) half = 1.53;
+  else if (f > 4.45) half = lerp(1.63, .54, (f - 4.45) / 1.78);
+  if (across >= half) return false;
+  if (f > -3.38 && f < -3.17 && across < .61) return false;
+  return true;
+}
+export const shipDeckY = (f, scale, u = 0) => (shipDeckModelY(f, u) - SHIP_MODEL.waterY) * scale;
 export const mainDeckY = scale => shipDeckY(SHIP_MODEL.boardF, scale);
 
 export function findPartyBargeBerth({ shoreAt, inLake, dir, side, decks, colliders }) {
@@ -72,10 +85,11 @@ export function findPartyBargeBerth({ shoreAt, inLake, dir, side, decks, collide
           scale, deckY, site, shore, origin, fwd, offset, pierEnd, pierHeight,
           yaw: Math.atan2(dir.x, dir.z), shipYaw: Math.atan2(fwd.x, fwd.z),
           decks: [
-            { base: shore, dir, side, v0: PIER_START, v1: pierEnd, hw: 2.2, heightAt: pierHeight },
-            { ...deckAt, v0: -5.5 * scale, v1: 4.5 * scale, hw: SHIP_MODEL.deckHalf * scale,
-              heightAt: v => shipDeckY(v / scale, scale) },
-            { ...deckAt, v0: 4.5 * scale, v1: 6.3 * scale, hw: 1.05 * scale, heightAt: v => shipDeckY(v / scale, scale) },
+            // Match the 4 m planks. Half-size allows the capsule to stay inside the visible rails.
+            { base: shore, dir, side, v0: PIER_START, v1: pierEnd, hw: 1.78, heightAt: pierHeight },
+            { ...deckAt, v0: -5.42 * scale, v1: 6.23 * scale, hw: SHIP_MODEL.deckHalf * scale,
+              containsAt: (v, u) => supportedShipDeck(v / scale, u / scale),
+              heightAt: (v, u = 0) => shipDeckY(v / scale, scale, u / scale) },
           ],
         };
       }

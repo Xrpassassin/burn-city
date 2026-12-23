@@ -90,3 +90,31 @@ ok('kills: Vorr/Lattice kills move race rep + rivals; freighter kills leave rep 
   r = G.kill(s, 'traders', T0); assert.deepEqual(r.state.rep, s.rep);
 });
 console.log('races-core: all ok');
+
+const { Vector3, Euler } = await import('three');
+const { setFlightEuler, fleetFormationOffset } = await import('./ship-facing.mjs');
+const { spaceDirection } = await import('../js/space-roam-core.mjs');
+ok('fleet and convoy nose matrices point along travel in 3D, and escorts trail rather than lead', () => {
+  function check(a, b) {
+    const delta = new Vector3(b.x-a.x,b.y-a.y,b.z-a.z).normalize();
+    const nose = new Vector3(0,0,-1).applyEuler(setFlightEuler(new Euler(),a.yaw,a.pitch));
+    assert.ok(nose.dot(delta) > .999999, 'nose tracks actual trajectory');
+    const front = spaceDirection(a.yaw,a.pitch);
+    assert.ok(nose.distanceTo(new Vector3(front.x,front.y,front.z)) < 1e-8, 'matches player and peer heading convention');
+    for (const i of [1,2,3,4]) {
+      const flank = fleetFormationOffset(i,a.yaw,a.pitch,70);
+      assert.ok(new Vector3(flank.x,flank.y,flank.z).dot(nose) < -80, 'escort remains behind');
+    }
+  }
+  const sample = (at, usable) => {
+    let n = 0;
+    for (let t = sec; t < sec + 1200; t += 11) {
+      const a = at(t), b = at(t+.001);
+      if (!usable(a,b) || Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)<.01) continue;
+      check(a,b); n++;
+    }
+    assert.ok(n > 5);
+  };
+  for (const f of RC.FLEETS) sample(t=>RC.fleetAt(f,t), (a,b)=>a.yaw===b.yaw);
+  for (const c of RC.CONVOYS) sample(t=>RC.convoyAt(c,t), (a,b)=>!a.docked&&!b.docked&&a.leg===b.leg&&a.cycle===b.cycle);
+});

@@ -7,7 +7,7 @@
 // #minor, #dof, #shakeOpt, fx2's #f_* toggles, aegis' #aegisToggle, #playerModel, #tlOpen, #npcSuggestionsOpen):
 // the same elements, ids, handlers and localStorage keys move into the menu rows. Rows that other modules
 // append to #secSettings later (and do not know about) are adopted whole into Game > More.
-// Toolbar functions (sound, music, guide, wallet, rewards, games hub) are proxied: the row clicks the real button.
+// Toolbar functions (sound, music, guide, wallet and rewards) are proxied: the row clicks the real button.
 //
 // Open: the HUD "Settings" summary, ⋯ > Settings (#hzSettings), the weather chip, Esc in Orbit when nothing
 // else is open, "⚙ Settings" in the Explore/Fly pause menu, gamepad Start.
@@ -15,15 +15,20 @@
 // Gamepad: d-pad / left stick, A activate, B back, LB/RB tabs, Start close.
 // Kill switch: ?menu=classic (old in-HUD <details> Settings untouched). Test hook: window.__bcMenu.
 
+import { SPACE_ACTIONS, SPACE_SETTINGS_EVENT, spaceSettings, resetSpaceSettings, changeSpaceSettings, bindSpaceKey, keyNames } from './space-control-settings.mjs';
+
+if (typeof document !== 'undefined') import('./bc-session.js').catch(() => {});   // wallet sign-in sessions on every game page: legacy-token sign-out notice, "Trust this browser?", closed-browser sign-out
 const Q = new URLSearchParams(globalThis.location?.search || '');
 const CLASSIC = Q.get('menu') === 'classic';
 const $ = id => document.getElementById(id);
 
 export const TABS = [
+  ['destinations', 'Destinations', 'M12 22a10 10 0 100-20 10 10 0 000 20zM16 8l-2 6-6 2 2-6z'],
   ['game', 'Game', 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z'],
   ['graphics', 'Graphics', 'M3 5h18v12H3zM8 21h8M12 17v4'],
   ['audio', 'Audio', 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12'],
   ['controls', 'Controls', 'M6 11h4M8 9v4M15 12h.01M18 10h.01M7 6h10a5 5 0 015 5v2a5 5 0 01-5 5H7a5 5 0 01-5-5v-2a5 5 0 015-5z'],
+  ['space', 'Space', 'M12 3c4 0 6 4 6 8l-2 3v5l-4-2-4 2v-5l-2-3c0-4 2-8 6-8zM12 8v3M10 20l2 2 2-2'],
   ['account', 'Account', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0'],
   ['help', 'Help', 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01'],
 ];
@@ -46,12 +51,11 @@ export const SPEC = [
   { id: 'shakeOpt', tab: 'graphics', group: 'Camera', title: 'Burn shake', desc: 'Shake the camera when a big burn lands.', kind: 'toggle' },
   { id: 'audio', tab: 'audio', group: 'Sound', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
   { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Open the player: our own tracks, streamed only when you press play.', kind: 'proxy', label: 'Open' },
-  { id: 'bcMoveGamesOpen', tab: 'controls', group: 'Play', title: 'Movement & games', desc: 'Board, web, jetpack, races and mini-games in one hub.', kind: 'proxy', label: 'Open' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
   { id: 'f_bag', tab: 'account', group: 'Wallet', title: 'Highlight my holdings', desc: 'Glow the towers of tokens your wallet holds.', kind: 'toggle', def: true },
+  { id: 'bcDevicesOpen', tab: 'account', group: 'Wallet', title: 'Signed-in devices', desc: 'Where your wallet is signed in; trust or sign out any device.', kind: 'action', label: 'Manage' },
   { id: 'bcWalletChip', tab: 'account', group: 'Wallet', title: 'Wallet', desc: 'Connect or view your XRPL wallet (read-only in the city).', kind: 'proxy', label: 'Open' },
   { id: 'rChip', tab: 'account', group: 'Rewards', title: 'Streak & rewards', desc: 'Visit streak, daily challenge and hidden coins.', kind: 'proxy', label: 'Open' },
-  { id: 'estatesPreviewLink', tab: 'account', group: 'Rewards', title: 'Estates', desc: 'Browse properties, owned homes and wallet rewards.', kind: 'proxy', label: 'Open' },
   { id: 'guideBtn', tab: 'help', group: 'Guide', title: 'How to read the city', desc: 'Towers, bridges, fire and weather explained in six cards.', kind: 'proxy', label: 'Open' },
   { id: 'copyLink', tab: 'help', group: 'Share', title: 'Copy link to this view', desc: 'Share exactly where you are looking.', kind: 'proxy', label: 'Copy' },
   { id: 'npcSuggestionsOpen', tab: 'help', group: 'Feedback', title: 'NPC ideas · coding feedback', desc: 'Read what the citizens want built next.', kind: 'action', label: 'Open' },
@@ -64,7 +68,12 @@ const KEYS = [
 const byId = Object.fromEntries(SPEC.map(s => [s.id, s]));
 
 const CSS = `
-#bcGameMenu{position:fixed;inset:0;z-index:150;display:none;align-items:center;justify-content:center;
+#bcGameMenu{
+ --gm-accent:var(--bc-ember,#ff8b39);--gm-hot:var(--bc-ember-hot,#ff5b14);
+ --gm-light:color-mix(in srgb,var(--gm-accent) 44%,white);
+ --gm-edge:color-mix(in srgb,var(--gm-accent) 53%,transparent);
+ --gm-glow:color-mix(in srgb,var(--gm-hot) 23%,transparent);
+ --gm-soft:color-mix(in srgb,var(--gm-accent) 13%,transparent);position:fixed;inset:0;z-index:150;display:none;align-items:center;justify-content:center;
  padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
  background:radial-gradient(ellipse at center,rgba(8,6,4,.55) 0%,rgba(3,2,1,.86) 70%,rgba(0,0,0,.94) 100%);
  color:var(--bc-text,#f7f4f0);font:500 15px/1.3 var(--bc-font-ui,system-ui,sans-serif);opacity:0;transition:opacity .22s ease;overscroll-behavior:contain;touch-action:none}
@@ -74,16 +83,16 @@ const CSS = `
 #bcGameMenu .gm-frame{position:relative;display:grid;grid-template-columns:212px 1fr;grid-template-rows:auto 1fr auto;grid-template-areas:'head head' 'tabs body' 'foot foot';
  width:min(1000px,100%);height:min(660px,100%);min-height:0;overflow:hidden;border-radius:6px;
  background:linear-gradient(135deg,var(--bc-ember,#ff8b39) 0 10px,transparent 10.5px) top left/22px 22px no-repeat,linear-gradient(315deg,var(--bc-ember,#ff8b39) 0 10px,transparent 10.5px) bottom right/22px 22px no-repeat,
-  linear-gradient(180deg,rgba(28,22,18,.93),rgba(10,9,8,.95));
- box-shadow:0 0 0 1px rgba(255,139,57,.42),0 0 0 3px rgba(0,0,0,.7),0 0 60px rgba(255,107,26,.18),inset 0 0 80px rgba(0,0,0,.55);
+  linear-gradient(180deg,color-mix(in srgb,var(--gm-accent) 7%,#18151a),#0a090d);
+ box-shadow:0 0 0 1px rgba(255,139,57,.42),0 0 0 3px rgba(0,0,0,.7),0 0 60px var(--gm-glow),inset 0 0 80px rgba(0,0,0,.55);
  transform:translateY(10px) scale(.985);transition:transform .26s cubic-bezier(.2,.8,.2,1)}
 #bcGameMenu.vis .gm-frame{transform:none}
 #bcGameMenu .gm-frame::before{content:'';position:absolute;inset:0;pointer-events:none;z-index:3;
  background:repeating-linear-gradient(180deg,rgba(255,170,90,.035) 0 1px,transparent 1px 3px);mix-blend-mode:screen}
 #bcGameMenu .gm-frame::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:3;box-shadow:inset 0 0 120px rgba(0,0,0,.6)}
-#bcGameMenu .gm-head{grid-area:head;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 18px;border-bottom:1px solid rgba(255,139,57,.28);
- background:linear-gradient(90deg,rgba(255,139,57,.14),transparent 60%)}
-#bcGameMenu .gm-title{flex:1;min-width:0;font:800 24px/1 var(--bc-font-display,sans-serif);letter-spacing:.14em;text-transform:uppercase;color:#ffd7a8;text-shadow:0 0 14px rgba(255,120,40,.55);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bcGameMenu .gm-head{grid-area:head;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 18px;border-bottom:1px solid var(--gm-edge);
+ background:linear-gradient(90deg,var(--gm-soft),transparent 60%)}
+#bcGameMenu .gm-title{flex:1;min-width:0;font:800 24px/1 var(--bc-font-display,sans-serif);letter-spacing:.14em;text-transform:uppercase;color:var(--gm-light);text-shadow:0 0 14px var(--gm-glow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #bcGameMenu .gm-title small{font:700 11px var(--bc-font-display,sans-serif);letter-spacing:.2em;color:var(--bc-ember,#ff8b39);margin-left:10px;opacity:.85}
 #bcGameMenu button{font:inherit;color:inherit;cursor:pointer}
 #bcGameMenu .gm-hbtn{min-width:44px;min-height:44px;padding:0 14px;border-radius:4px;border:1px solid rgba(255,139,57,.45);background:rgba(30,20,14,.85);
@@ -92,22 +101,25 @@ const CSS = `
 #bcGameMenu .gm-hbtn[hidden]{display:none}
 #bcGameMenu .gm-reset.arm{background:#ff5b14;color:#fff;border-color:#ffc54d}
 #bcGameMenu .gm-x{padding:0;font-size:22px}
-#bcGameMenu .gm-tabs{grid-area:tabs;display:flex;flex-direction:column;gap:4px;padding:12px 8px 12px 10px;overflow:auto;border-right:1px solid rgba(255,139,57,.2);min-height:0}
+#bcGameMenu .gm-tabs{grid-area:tabs;display:flex;flex-direction:column;gap:4px;padding:12px 8px 12px 10px;overflow:auto;border-right:1px solid var(--gm-edge);min-height:0}
 #bcGameMenu .gm-tab{position:relative;display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border:0;border-radius:3px;background:transparent;text-align:left;
- font:800 17px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:rgba(255,215,168,.62);flex:none}
+ font:800 17px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:color-mix(in srgb,var(--gm-light) 82%,#77707d);flex:none}
 #bcGameMenu .gm-tab,#bcGameMenu .gm-tab *{transition:none!important}
 #bcGameMenu .gm-tab svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-#bcGameMenu .gm-tab:hover{color:#ffd7a8;background:rgba(255,139,57,.08)}
-#bcGameMenu .gm-tab[aria-selected=true]{color:#1a0d05;background:linear-gradient(90deg,#ffc54d,#ff8b39 70%,rgba(255,91,20,.85));box-shadow:0 0 18px rgba(255,120,40,.35)}
+#bcGameMenu .gm-tab:hover{color:var(--gm-light);background:var(--gm-soft)}
+#bcGameMenu .gm-tab[aria-selected=true]{color:#101017;background:linear-gradient(90deg,var(--gm-light),color-mix(in srgb,var(--gm-accent) 72%,white) 80%);box-shadow:0 0 18px var(--gm-glow)}
 #bcGameMenu .gm-tab:focus-visible{outline:2px solid #ffc54d;outline-offset:1px}
-#bcGameMenu .gm-body{grid-area:body;overflow-y:auto;overflow-x:hidden;min-height:0;padding:8px 14px 18px;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#ff8b39 transparent}
-#bcGameMenu .gm-pane[hidden]{display:none}
+#bcGameMenu .gm-body{grid-area:body;overflow-y:auto;overflow-x:hidden;min-height:0;padding:8px 14px 18px;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:var(--gm-accent) transparent}
+#bcGameMenu .gm-pane[hidden],#bcGameMenu .gm-tab[hidden]{display:none}
+#bcGameMenu .gm-space-status{color:#ffd79a;min-height:22px;margin:4px 0 0;font-size:12px}
+#bcGameMenu .gm-space-status:empty{display:none}
+#bcGameMenu button[data-space-bind][aria-pressed=true]{outline:2px solid #ffc54d;outline-offset:-2px}
 #bcGameMenu .gm-grp{margin:14px 4px 6px;font:800 12px var(--bc-font-display,sans-serif);letter-spacing:.24em;text-transform:uppercase;color:var(--bc-ember,#ff8b39);display:flex;align-items:center;gap:10px}
 #bcGameMenu .gm-grp::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(255,139,57,.45),transparent)}
 #bcGameMenu .gm-row{position:relative;display:flex;align-items:center;gap:14px;min-height:60px;padding:8px 12px 8px 22px;margin:2px 0;border-radius:3px;
  border:1px solid transparent;background:rgba(255,255,255,.015);cursor:pointer;transition:background .12s,border-color .12s;-webkit-tap-highlight-color:transparent;outline:none}
-#bcGameMenu .gm-row::before{content:'';position:absolute;left:8px;top:50%;width:0;height:0;border:6px solid transparent;border-left:7px solid #ffc54d;transform:translateY(-50%) scaleX(0);transition:transform .14s}
-#bcGameMenu .gm-row.sel{background:linear-gradient(90deg,rgba(255,139,57,.22),rgba(255,139,57,.05) 70%,transparent);border-color:rgba(255,170,90,.5);box-shadow:inset 3px 0 0 #ffc54d}
+#bcGameMenu .gm-row::before{content:'';position:absolute;left:8px;top:50%;width:0;height:0;border:6px solid transparent;border-left:7px solid var(--gm-light);transform:translateY(-50%) scaleX(0);transition:transform .14s}
+#bcGameMenu .gm-row.sel{background:linear-gradient(90deg,var(--gm-soft),transparent);border-color:var(--gm-edge);box-shadow:inset 3px 0 0 var(--gm-light)}
 #bcGameMenu .gm-row.sel::before{transform:translateY(-50%) scaleX(1)}
 #bcGameMenu .gm-row:focus,#bcGameMenu .gm-row:focus-visible{outline:none!important}
 #bcGameMenu .gm-row.info{cursor:default;min-height:44px}
@@ -122,15 +134,15 @@ const CSS = `
  background:#16110d;border:1px solid rgba(255,139,57,.45);box-shadow:inset 0 2px 6px rgba(0,0,0,.6)}
 #bcGameMenu input[type=checkbox]::before{content:'OFF';position:absolute;right:7px;top:50%;transform:translateY(-50%);font:800 11px var(--bc-font-display,sans-serif);letter-spacing:.12em;color:rgba(255,215,168,.5)}
 #bcGameMenu input[type=checkbox]::after{content:'';position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:1px;background:linear-gradient(180deg,#5b4a3d,#3a2e25);transition:left .16s,background .16s}
-#bcGameMenu input[type=checkbox]:checked{background:linear-gradient(180deg,#ff9a44,#ff5b14);border-color:#ffc54d;box-shadow:0 0 12px rgba(255,107,26,.45)}
+#bcGameMenu input[type=checkbox]:checked{background:linear-gradient(180deg,var(--gm-light),var(--gm-accent));border-color:var(--gm-light);box-shadow:0 0 12px var(--gm-glow)}
 #bcGameMenu input[type=checkbox]:checked::before{content:'ON';left:9px;right:auto;color:#2a1104}
 #bcGameMenu input[type=checkbox]:checked::after{left:35px;background:linear-gradient(180deg,#fff2dc,#ffc54d)}
 #bcGameMenu input[type=checkbox]:focus-visible{outline:2px solid #7ce2ff;outline-offset:2px}
 /* slider */
 #bcGameMenu input[type=range]{appearance:none;-webkit-appearance:none;width:200px;max-width:100%;height:44px;background:transparent;margin:0;cursor:pointer;--p:0%}
-#bcGameMenu input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:1px;background:linear-gradient(90deg,#ff8b39 0 var(--p),#2a211b var(--p));border:1px solid rgba(255,139,57,.45)}
+#bcGameMenu input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:1px;background:linear-gradient(90deg,var(--gm-accent) 0 var(--p),#2a211b var(--p));border:1px solid rgba(255,139,57,.45)}
 #bcGameMenu input[type=range]::-moz-range-track{height:8px;background:#2a211b;border:1px solid rgba(255,139,57,.45)}
-#bcGameMenu input[type=range]::-moz-range-progress{height:8px;background:#ff8b39}
+#bcGameMenu input[type=range]::-moz-range-progress{height:8px;background:var(--gm-accent)}
 #bcGameMenu input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:26px;margin-top:-10px;border-radius:2px;background:linear-gradient(180deg,#fff2dc,#ffc54d);border:2px solid #2a1104;box-shadow:0 0 10px rgba(255,140,40,.7)}
 #bcGameMenu input[type=range]::-moz-range-thumb{width:18px;height:24px;border-radius:2px;background:#ffc54d;border:2px solid #2a1104}
 #bcGameMenu .gm-val{min-width:46px;text-align:right;font:700 15px var(--bc-font-data,sans-serif);font-variant-numeric:tabular-nums;color:#ffc54d}
@@ -151,7 +163,7 @@ const CSS = `
 #bcGameMenu .gm-legend i.dash{background:none;border-top:2px dashed}#bcGameMenu .gm-legend .actLeg{display:flex;align-items:center;gap:6px}
 #bcGameMenu .gm-legend .actLeg i{flex:1;height:6px;background:linear-gradient(90deg,#2f7bff,#9a4bff,#ff8a2a,#ff3d14)}
 #bcGameMenu .gm-legend a{color:#ffc54d}
-#bcGameMenu .gm-foot{grid-area:foot;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid rgba(255,139,57,.28);
+#bcGameMenu .gm-foot{grid-area:foot;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 18px;border-top:1px solid var(--gm-edge);
  font:700 12px var(--bc-font-display,sans-serif);letter-spacing:.12em;text-transform:uppercase;color:rgba(255,215,168,.6)}
 #bcGameMenu .gm-foot kbd{font:700 11px var(--bc-font-mono,monospace);color:#2a1104;background:#ffc54d;border-radius:2px;padding:2px 6px;margin-right:5px}
 /* phones / narrow: top tab strip, stacked rows */
@@ -159,7 +171,7 @@ const CSS = `
  #bcGameMenu{padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
  #bcGameMenu .gm-frame{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;grid-template-areas:'head' 'tabs' 'body';height:100%}
  #bcGameMenu .gm-head{padding:6px 6px 6px 12px;gap:6px}#bcGameMenu .gm-title{font-size:20px}#bcGameMenu .gm-title small{display:none}
- #bcGameMenu .gm-tabs{flex-direction:row;gap:4px;padding:6px;border-right:0;border-bottom:1px solid rgba(255,139,57,.2);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x}
+ #bcGameMenu .gm-tabs{flex-direction:row;gap:4px;padding:6px;border-right:0;border-bottom:1px solid var(--gm-edge);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x}
  #bcGameMenu .gm-tabs::-webkit-scrollbar{display:none}
  #bcGameMenu .gm-tab{min-height:44px;padding:0 12px;font-size:15px;gap:6px}
  #bcGameMenu .gm-foot{display:none}
@@ -175,7 +187,7 @@ const CSS = `
 @media (max-height:480px) and (min-width:560px){
  #bcGameMenu .gm-frame{grid-template-columns:64px 1fr;grid-template-rows:auto 1fr;grid-template-areas:'head head' 'tabs body';height:100%}
  #bcGameMenu .gm-head{padding:4px 6px 4px 14px}#bcGameMenu .gm-title{font-size:20px}
- #bcGameMenu .gm-tabs{flex-direction:column;padding:6px;border-right:1px solid rgba(255,139,57,.2);border-bottom:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y}
+ #bcGameMenu .gm-tabs{flex-direction:column;padding:6px;border-right:1px solid var(--gm-edge);border-bottom:0;overflow-y:auto;overflow-x:hidden;touch-action:pan-y}
  #bcGameMenu .gm-tab{justify-content:center;padding:0;min-height:44px}#bcGameMenu .gm-tab span{display:none}
  #bcGameMenu .gm-foot{display:none}
  #bcGameMenu .gm-row{flex-wrap:nowrap}#bcGameMenu .gm-row:has(select,input[type=range]) .gm-ctl{flex:none}
@@ -201,9 +213,9 @@ function boot() {
   const root = document.createElement('div'); root.id = 'bcGameMenu'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Settings'); root.hidden = false;
   root.innerHTML = `<div class="gm-frame"><div class="gm-head"><div class="gm-title" id="gmTitle">Settings<small>BURN CITY · TERMINAL</small></div>
 <button type="button" class="gm-hbtn gm-reset" id="gmReset" aria-label="Reset this tab to defaults">↺ <span>Reset</span></button><button type="button" class="gm-hbtn gm-x" id="gmClose" aria-label="Close settings">✕</button></div>
-<div class="gm-tabs" role="tablist" aria-label="Settings categories">${TABS.map(([k, n, d]) => `<button type="button" role="tab" class="gm-tab" id="gmTab-${k}" data-tab="${k}" aria-controls="gmPane-${k}" aria-selected="false" tabindex="-1">${svg(d)}<span>${n}</span></button>`).join('')}</div>
+<div class="gm-tabs" role="tablist" aria-label="Settings categories">${TABS.map(([k, n, d]) => `<button type="button" role="tab" class="gm-tab" id="gmTab-${k}" data-tab="${k}" aria-label="${n}" aria-controls="gmPane-${k}" aria-selected="false" tabindex="-1">${svg(d)}<span>${n}</span></button>`).join('')}</div>
 <div class="gm-body">${TABS.map(([k, n]) => `<section class="gm-pane" id="gmPane-${k}" role="tabpanel" aria-labelledby="gmTab-${k}" data-tab="${k}" hidden></section>`).join('')}</div>
-<div class="gm-foot"><span><kbd>↑↓</kbd>Select</span><span><kbd>←→</kbd>Change</span><span><kbd>Enter</kbd>Toggle</span><span><kbd>Q/E</kbd>Tab</span><span><kbd>Esc</kbd>Back</span></div></div>`;
+<div class="gm-foot"><span><kbd>↑↓</kbd>Select</span><span><kbd>←→</kbd>Change</span><span><kbd>Enter</kbd><span data-gm-activate>Toggle</span></span><span><kbd>Q/E</kbd>Tab</span><span><kbd>Esc</kbd>Back</span></div></div>`;
   // one host for menu + gear: modes that hide every direct child of <body> (the tower: visibility:hidden on body.in-tower>*) hide the host, the children opt back in
   const host = document.createElement('div'); host.id = 'bcMenuHost'; document.body.append(host); host.append(root);
   const pane = k => root.querySelector(`#gmPane-${k}`), groups = new Map();
@@ -228,7 +240,7 @@ function boot() {
     box.insertBefore(r, next || null); rowFor.set(s.id, r);
   };
   const statusOf = s => { const e = s.status && $(s.status); if (!e) return; e.classList.add('gm-st'); e.style.cssText = ''; rowFor.get(s.id)?.querySelector('.gm-txt small')?.append(e); };
-  const fill = r => { const i = r.querySelector('input[type=range]'); if (!i) return; const p = (i.value - i.min) / ((i.max - i.min) || 1) * 100; i.style.setProperty('--p', p + '%'); const v = r.querySelector('.gm-val'); if (v) v.textContent = i.id === 'tod' ? todLabel(+i.value) : Math.round(p) + '%'; };
+  const fill = r => { const i = r.querySelector('input[type=range]'); if (!i) return; const p = (i.value - i.min) / ((i.max - i.min) || 1) * 100; i.style.setProperty('--p', p + '%'); const v = r.querySelector('.gm-val'); if (v) v.textContent = i.id === 'tod' ? todLabel(+i.value) : (i.id==='spaceSensitivity'?i.value:Math.round(p)) + '%'; };
   const todLabel = v => { const h = 12 * v; return v <= 0.001 ? 'Night' : `${Math.floor(h) % 12 || 12}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}${h < 12 ? ' am' : ' pm'}`; };
 
   function adopt(s) {
@@ -292,6 +304,67 @@ function boot() {
     const cr = groupEl('help', 'About'), a = document.createElement('a'); a.href = new URL('../city-credits.html', import.meta.url).href; a.className = 'gm-act'; a.textContent = 'Credits'; a.style.cssText = 'display:inline-flex;align-items:center;text-decoration:none';
     cr.append(mkRow({ id: 'gmCredits', title: 'Credits & licences', desc: 'Models, music, icons and data sources.', kind: 'link' }, [a]));
   }
+  let captureSpace=null;
+  const spaceKeyButtons=new Map();
+  let spaceStatus=null, syncSpace=()=>{};
+  function clearSpaceCapture(note=''){
+    if(captureSpace)spaceKeyButtons.get(captureSpace)?.setAttribute('aria-pressed','false');
+    captureSpace=null;if(spaceStatus)spaceStatus.textContent=note;
+    syncSpace();
+  }
+  function handleSpaceCapture(e){
+    if(!captureSpace)return false;
+    if(e.key==='Tab'){clearSpaceCapture();return false;}
+    e.preventDefault();e.stopImmediatePropagation();
+    if(e.key==='Escape'||e.key==='Backspace'){clearSpaceCapture('Key change canceled.');return true;}
+    if(e.repeat)return true;
+    if(e.altKey||e.ctrlKey||e.metaKey){spaceStatus.textContent='Use a single key without Ctrl, Alt or Command.';return true;}
+    const action=captureSpace,r=bindSpaceKey(action,e.code);
+    if(!r.ok){spaceStatus.textContent=r.conflict?'That key is already used by '+SPACE_ACTIONS[r.conflict].label+'.':'That key is reserved. Try a letter, number, arrow, Shift or Space.';return true;}
+    clearSpaceCapture(SPACE_ACTIONS[action].label+' now uses '+keyNames(action)+'.');
+    return true;
+  }
+  if(!LITE){
+    const controls=groupEl('space','Flight controls'),binds=groupEl('space','Keyboard bindings');
+    const title=(id,label,help,kind)=>({id,title:label,desc:help,kind});
+    const toggle=(id,label,help,field)=>{
+      const e=document.createElement('input');e.id=id;e.type='checkbox';e.setAttribute('aria-label',label);
+      e.addEventListener('change',()=>changeSpaceSettings({[field]:e.checked}));
+      controls.append(mkRow(title(id,label,help,'toggle'),[e],true));return e;
+    };
+    const sense=document.createElement('input');sense.type='range';sense.id='spaceSensitivity';sense.min='50';sense.max='150';sense.step='5';
+    sense.setAttribute('aria-label','Space steering sensitivity');
+    const readout=document.createElement('span');readout.className='gm-val';
+    const senseRow=mkRow(title(sense.id,'Steering sensitivity','Changes mouse and touch-stick response. Keyboard steering is unchanged.','range'),[sense,readout]);
+    sense.addEventListener('input',()=>changeSpaceSettings({sensitivity:+sense.value}));controls.append(senseRow);
+    const invert=toggle('spaceInvert','Invert pitch','Reverse vertical mouse and touch-stick steering.','invert');
+    const assist=toggle('spaceAssist','Steering aim assist','Nudge your ship toward a target while holding fire.','assist');
+    spaceStatus=document.createElement('div');spaceStatus.className='gm-space-status';spaceStatus.setAttribute('role','status');spaceStatus.setAttribute('aria-live','polite');
+    binds.append(spaceStatus);
+    for(const [id,action] of Object.entries(SPACE_ACTIONS)){
+      const button=document.createElement('button');button.type='button';button.className='gm-act';button.dataset.spaceBind=id;button.setAttribute('aria-pressed','false');
+      button.addEventListener('click',()=>{
+        clearSpaceCapture();
+        captureSpace=id;button.setAttribute('aria-pressed','true');button.focus({preventScroll:true});
+        button.closest('.gm-row').querySelector('.gm-txt').append(spaceStatus);
+        spaceStatus.textContent='Press a key for '+action.label+'. Esc cancels.';syncSpace();
+      });
+      spaceKeyButtons.set(id,button);
+      const help=id==='approach'?'Docking only. May reuse a flight-combat key.':'Rebind; Reset restores the default keys.';
+      binds.append(mkRow(title('spaceBind-'+id,action.label,help,'action'),[button]));
+    }
+    syncSpace=()=>{
+      const s=spaceSettings();
+      sense.value=String(s.sensitivity);sense.setAttribute('aria-valuetext',s.sensitivity+'%');fill(senseRow);
+      invert.checked=s.invert;assist.checked=s.assist;
+      for(const [id,b] of spaceKeyButtons){
+        const k=keyNames(id,s);
+        b.textContent=captureSpace===id?'Press a key…':k;
+        b.setAttribute('aria-label','Change '+SPACE_ACTIONS[id].label+' ('+k+')');
+      }
+    };
+    syncSpace();addEventListener(SPACE_SETTINGS_EVENT,syncSpace);
+  }
   scan();
   if (!LITE) {
     new MutationObserver(() => scan()).observe(sec, { childList: true, subtree: false });
@@ -322,7 +395,7 @@ function boot() {
     const r = e.getBoundingClientRect(); return r.width * r.height > innerWidth * innerHeight * .5;   // full-screen layers (HUD roots, overlays' clear parts)
   };
   // HUD that may be pointer-events:none (invisible to elementsFromPoint) is checked by its box: the thumb stick, hint lanes, toasts…
-  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,[data-gm-avoid]';
+  const AVOID = '#joy,#tbtns,#touch>*,#minimap,#hud,#btns,#status,#gearBar,#gearBar>*,#aegisNews,#banner,#prompt,#vHint,#recap,#cityChat,#rChip,#moreBtn,#bcWalletChip,#keysBtn,#help,#bcNotifyLane .toast,#vExit,.bc-wanted-panel,.bc-wanted-panel button,#bcSw .vit,#bcSw .feed,[data-gm-avoid]';   // #bcSw is pointer-events:none, so elementsFromPoint never sees its hull/credits corner
   const boxHit = p => { for (const e of document.querySelectorAll(AVOID)) { if (e === gear || root.contains(e)) continue; const r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3 || r.width * r.height > innerWidth * innerHeight * .5) continue;
     if (r.right > p.x - 2 && r.left < p.x + 46 && r.bottom > p.y - 2 && r.top < p.y + 46) { const cs = getComputedStyle(e); if (cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > .05) return e; } } return null; };
   // what an element actually draws: its box if it paints one (background, border, shadow, control, image), else only its text
@@ -338,8 +411,12 @@ function boot() {
   };
   let gearAt = null, sweepWait = 0;
   const put = (sp, p, tag) => { gearAt = sp; gear.style.transform = `translate(${p.x}px,${p.y}px)`; gear.dataset.spot = tag; gear.classList.remove('gm-tucked'); };
+  // a full-screen modal (the datapad, a terminal) is open: tuck the gear rather than sit on its map/canvas, which
+  // elementsFromPoint treats as free space (canvases are ignorable)
+  const modalOpen = () => { for (const e of document.querySelectorAll('[role=dialog]')) { if (root.contains(e) || e.hidden) continue; const r = e.getBoundingClientRect(); if (r.width * r.height > innerWidth * innerHeight * .5 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') return true; } return false; };
   function placeGear(force) {
     if (gear.hidden) return;
+    if (modalOpen()) { gear.classList.add('gm-tucked'); gear.dataset.spot = 'tucked'; return; }
     const cur = gearAt && rectFor(gearAt);
     if (!force && cur && !blocked(cur)) { gear.style.transform = `translate(${cur.x}px,${cur.y}px)`; gear.classList.remove('gm-tucked'); return; }
     for (const sp of SPOTS) { const p = rectFor(sp); if (!blocked(p)) { put(sp, p, sp.join('')); return; } }
@@ -358,14 +435,19 @@ function boot() {
   // ---- state + navigation
   let tab = 'game', sel = 0, isOpen = false, opener = null, paused = false, hideT = 0;
   const tabs = [...root.querySelectorAll('.gm-tab')];
-  const rows = () => [...pane(tab).querySelectorAll('.gm-row')].filter(r => !r.closest('[hidden]'));
+  const rows = () => [...pane(tab).querySelectorAll('.gm-row')].filter(r => !r.closest('[hidden]') && (tab !== 'destinations' || r.getClientRects().length));
   const setTab = (k, focusTab) => {
+    if(!tabs.some(t=>t.dataset.tab===k&&!t.hidden))return false;
+    clearSpaceCapture();
     tab = k; sel = 0;
+    root.querySelector('[data-gm-activate]').textContent = k === 'destinations' ? 'Open' : 'Toggle';
     for (const t of tabs) { const on = t.dataset.tab === k; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
     for (const p of root.querySelectorAll('.gm-pane')) p.hidden = p.dataset.tab !== k;
     root.querySelector('.gm-body').scrollTop = 0; disarm();
-    resetBtn.hidden = !SPEC.some(s => s.tab === k && rowFor.has(s.id) && /^(toggle|range|select|proxyToggle)$/.test(s.kind));
+    resetBtn.hidden = k!=='space' && !SPEC.some(s => s.tab === k && rowFor.has(s.id) && /^(toggle|range|select|proxyToggle)$/.test(s.kind));
     const tb = tabs.find(t => t.dataset.tab === k); tb?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (isOpen && k === 'destinations') pane(k).dispatchEvent(new Event('bc:destinations-visible'));
+    else document.dispatchEvent(new Event('bc:destinations-hidden'));
     if (focusTab) tb?.focus({ preventScroll: true }); else mark(true);
   };
   const mark = (focus) => {
@@ -374,7 +456,7 @@ function boot() {
     const r = rs[sel]; if (!r) return; r.classList.add('sel');
     if (focus) { r.focus({ preventScroll: true }); r.scrollIntoView({ block: 'nearest' }); }
   };
-  const ctrl = r => r && (r.querySelector('select,input,button,a'));
+  const ctrl = r => r && (r.matches('button,a') ? r : r.querySelector('select,input,button,a'));
   function step(s, d) {
     const el = $(s.id); if (!el) return; const n = el.options.length; if (!n) return;
     el.selectedIndex = (el.selectedIndex + d + n) % n;
@@ -405,6 +487,9 @@ function boot() {
     return el.defaultValue;
   }
   function resetTab(k) {
+    if(k==='space'&&!LITE){
+      resetSpaceSettings();clearSpaceCapture('Space controls reset to defaults.');return [...Object.keys(SPACE_ACTIONS),'spaceSensitivity','spaceInvert','spaceAssist'];
+    }
     const list = SPEC.filter(s => s.tab === k && (s.kind === 'toggle' || s.kind === 'range' || s.kind === 'select' || s.kind === 'proxyToggle'));
     list.sort((a, b) => (a.commit ? 1 : 0) - (b.commit ? 1 : 0));   // a reloading select (quality) goes last
     const changed = [];
@@ -430,7 +515,11 @@ function boot() {
   function open(opts = {}) {
     if (CLASSIC) return false;
     scan();
+    const branding = root.querySelector('#gmTitle small');
+    branding.textContent = (window.__chainCity?.label || 'BURN CITY').toUpperCase() + ' · TERMINAL';
+    const spaced=!LITE&&/^(?:space|pilot|dock)$/.test(window.__citySpace?.state?.()?.stage||'');
     if (!isOpen) {
+      window.__flightRelease?.();
       opener = document.activeElement; isOpen = true; clearTimeout(hideT);
       for (const s of SPEC) if (s.commit) { const el = $(s.id); if (el) { s.applied = el.value; rowFor.get(s.id)?.classList.remove('pending'); } }
       for (const s of SPEC) if (s.kind === 'proxyToggle') { const cb = $('gm_' + s.id); if (cb) cb.checked = s.state(); }
@@ -438,14 +527,17 @@ function boot() {
       if (document.pointerLockElement) document.exitPointerLock?.();
       paused = !LITE && !window.__cityPaused; if (paused) { window.__cityPaused = true; holdPause(true); }
       document.body.classList.add('gm-open'); gear.hidden = true;
-      root.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));
+      root.classList.add('on');
+      dispatchEvent(new CustomEvent('bc:navigation-open', { detail: { id: 'settings' } }));
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));
     }
-    setTab(opts.tab || tab);
+    setTab(opts.tab || (spaced?'space':tab));
     if (opts.focus) { const i = rows().findIndex(r => r.dataset.id === opts.focus); if (i >= 0) { sel = i; mark(true); } }
     return true;
   }
   function close(opts = {}) {
-    if (!isOpen) return false; isOpen = false; disarm();
+    if (!isOpen) return false; isOpen = false; disarm();clearSpaceCapture();
+    document.dispatchEvent(new Event('bc:destinations-hidden'));
     const sq = SPEC.find(s => s.commit && rowFor.get(s.id)?.classList.contains('pending'));
     if (sq) { const el = $(sq.id); if (el && sq.applied != null) el.value = sq.applied; rowFor.get(sq.id)?.classList.remove('pending'); }   // un-applied quality pick is dropped
     holdPause(false); if (paused && window.__cityPaused) window.__cityPaused = false; paused = false;
@@ -459,6 +551,12 @@ function boot() {
   root.addEventListener('pointerdown', e => { if (e.target === root) close(); });
   for (const t of tabs) t.addEventListener('click', () => setTab(t.dataset.tab));
   root.addEventListener('pointermove', e => { const r = e.target.closest?.('.gm-row'); if (!r || r.classList.contains('sel') || e.pointerType !== 'mouse') return; const i = rows().indexOf(r); if (i >= 0) { sel = i; mark(false); } });
+  root.addEventListener('focusin', e => {
+    const row=e.target.closest?.('[data-kind=destination]');
+    if (!row) return;
+    const i=rows().indexOf(row);
+    if (i>=0 && i!==sel) { sel=i; mark(false); }
+  });
   root.addEventListener('click', e => { const r = e.target.closest?.('.gm-row'); if (!r) return; const i = rows().indexOf(r); if (i >= 0) { sel = i; mark(false); }
     if (r.dataset.kind === 'action' || r.dataset.kind === 'proxy') { if (!e.target.closest('button,a')) ctrl(r)?.click(); } });
   // wheel/touch scroll stays inside the panel
@@ -480,6 +578,7 @@ function boot() {
       if (e.key === 'Escape' && !typing()) escOk = LITE ? !document.pointerLockElement && liteClear() : window.__city?.getMode?.() === 'orbit' && nothingCovering();
       return;
     }
+    if(handleSpaceCapture(e))return;
     if (e.key === 'Tab') { // keep focus inside the dialog
       const f = [...root.querySelectorAll('button,select,input,a,[tabindex="0"]')].filter(x => x.offsetParent); if (!f.length) return;
       const i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0 || !e.shiftKey && i === f.length - 1 || i < 0) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
@@ -501,7 +600,7 @@ function boot() {
     if (isOpen || e.key !== 'Escape' || !escOk) return; escOk = false;
     if (e.defaultPrevented || !LITE && window.__city?.getMode?.() !== 'orbit') return; open();
   });
-  const cycleTab = (d, focusTab) => { const i = TABS.findIndex(t => t[0] === tab); setTab(TABS[(i + d + TABS.length) % TABS.length][0], focusTab); };
+  const cycleTab = (d, focusTab) => { const shown=tabs.filter(t=>!t.hidden),i=shown.findIndex(t=>t.dataset.tab===tab); if(shown.length)setTab(shown[(i+d+shown.length)%shown.length].dataset.tab,focusTab); };
 
   // ---- entry points: HUD summary, ⋯ > Settings, weather chip (capture, so their old handlers don't open the HUD drawer)
   document.addEventListener('click', e => {
@@ -541,7 +640,15 @@ function boot() {
   addEventListener('gamepadconnected', () => { if (!padRaf) padRaf = requestAnimationFrame(poll); });
   if ([...(navigator.getGamepads?.() || [])].some(Boolean)) padRaf = requestAnimationFrame(poll);
 
-  window.__bcMenu = { open, close, isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
+  function mountDestinations(directory) {
+    if (LITE || !directory) return false;
+    const dest = pane('destinations');
+    if (dest.childElementCount) return false;
+    dest.append(directory);
+    hideEmptyTabs();
+    return true;
+  }
+  window.__bcMenu = { open, close, mountDestinations, isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
 }
 
 if (!CLASSIC && typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot(); }

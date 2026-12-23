@@ -23,8 +23,13 @@ async function run(){
   const [imgIss,rlIss,maker,maker2,treasury,holderA,holderB,trader]=ws;
   console.log('wallets funded',{treasury:treasury.classicAddress,imgIssuer:imgIss.classicAddress,rlusdIssuer:rlIss.classicAddress});
   const IMG={currency:'IMG',issuer:imgIss.classicAddress},RL={currency:RLHEX,issuer:rlIss.classicAddress};
-  await Promise.all([imgIss,rlIss].map(w=>send(w,{TransactionType:'AccountSet',SetFlag:xrpl.AccountSetAsfFlags.asfDefaultRipple})));
-  await Promise.all([maker,maker2,treasury,holderA,trader].map(async w=>{for(const i of [IMG,RL])await send(w,{TransactionType:'TrustSet',LimitAmount:{...i,value:'100000000'}});}));
+  // Since the Dec 9, 2026 testnet reset a third-party bot snipes every new AMM (2-XRP IOC trades
+  // right after AMMCreate), moving the reference pools between our steps. RequireAuth on the
+  // throwaway issuers keeps outsiders from holding the test IOUs, so only this run trades its pools.
+  await Promise.all([imgIss,rlIss].map(async w=>{for(const f of ['asfRequireAuth','asfDefaultRipple'])await send(w,{TransactionType:'AccountSet',SetFlag:xrpl.AccountSetAsfFlags[f]});}));
+  const holders=[maker,maker2,treasury,holderA,trader];
+  await Promise.all(holders.map(async w=>{for(const i of [IMG,RL])await send(w,{TransactionType:'TrustSet',LimitAmount:{...i,value:'100000000'}});}));
+  await Promise.all([[imgIss,'IMG'],[rlIss,RLHEX]].map(async([iss,cur])=>{for(const w of holders)await send(iss,{TransactionType:'TrustSet',LimitAmount:{currency:cur,issuer:w.classicAddress,value:'0'},Flags:xrpl.TrustSetFlags.tfSetfAuth});}));
   for(const [w,img,rl] of [[maker,'60000','200'],[maker2,'60000','60'],[trader,'20000','40']]){await send(imgIss,{TransactionType:'Payment',Destination:w.classicAddress,Amount:{...IMG,value:img}});await send(rlIss,{TransactionType:'Payment',Destination:w.classicAddress,Amount:{...RL,value:rl}});}
   // Pools priced consistently: 2.5 RLUSD/XRP, 0.002 RLUSD/IMG => 1250 IMG/XRP. Target pool is tiny like mainnet (~$80).
   await send(maker,{TransactionType:'AMMCreate',Amount:{...IMG,value:'20000'},Amount2:{...RL,value:'40'},TradingFee:1000});

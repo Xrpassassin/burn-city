@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { BITE_MS, biteRemaining, lineFeedback } from './fishing-feedback.mjs';
+assert.equal(biteRemaining(900, 1000), 1);
+assert.equal(biteRemaining(1000 + BITE_MS / 2, 1000), .5);
+assert.equal(biteRemaining(1000 + BITE_MS, 1000), 0);
+const calm = lineFeedback({ distance: 20 });
+const bite = lineFeedback({ bite: true, distance: 20 });
+const run = lineFeedback({ reeling: true, running: true, tension: .4, distance: 20 });
+assert.ok(calm.sag > bite.sag && bite.sag > run.sag);
+assert.ok(calm.shiver < bite.shiver && bite.shiver < run.shiver);
+assert.deepEqual([calm.cue, bite.cue, run.cue], ['slack', 'tight', 'strain']);
+assert.equal(lineFeedback({ reeling:true, running:true, tension:9 }).pull, 1);

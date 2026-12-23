@@ -1,9 +1,11 @@
 // Burn City "city" presence + chat channel (WebSocket ?mode=city). Separate from the game rooms.
-// Presence: clients send {t:'p',x,y,z,r,…,pm} (<=5/s accepted; pm = player model, 'g' Gas Mask Guy | 'm' Hover Mage); server broadcasts one compact snapshot at 3 Hz, only when something changed.
+// Presence: clients send {t:'p',x,y,z,r,…,pm,sh} (sh = CB1 ship state while flying in City airspace, snapshot index 15) (<=5/s accepted; pm = player model, 'g' Gas Mask Guy | 'm' Hover Mage); server broadcasts one compact snapshot at 3 Hz, only when something changed.
 // Chat: signed-in (XAMAN) accounts only, stored in the social SQLite (channel 'CITY'), same clean()/profanity mask,
 // same rate limit as social chat (8 / 30 s), bans + admin hide honoured (admin hide/ban go through /admin/social/*).
 const { MOONWALK } = require('../client/js/emote-core.mjs');
+const { starlineEvent } = require('../client/js/starline-pods-core.mjs');
 const PlayerLook = require('./player-look');   // shared body allow-list ('m' reaper default)
+const Fleet = require('./space-fleet');   // ship-state field + airport pad uniqueness + docking ports (SPACE_FLEET=0 = off)
 const Fish = require('./fish'), Pay = require('./payments'), { db, clean } = require('./social'), Nft = require('./nft'), Scam = require('./scam'), Hate = require('./hate'), Flair = require('./flair'), Eco = require('./eco');
 Flair.init({ rpc: Eco.rpc, pools: () => (Eco.data() || {}).pools || [] });
 const MAX = 60, CH = 'CITY', OWNER = process.env.OWNER_ACCT || Buffer.from('ck5iUjRHdzlkOUpSTGRrYjRyQWhrV0RjSnlLUmszOUZvQQ==', 'base64').toString();
@@ -20,48 +22,113 @@ const st = {
   ins: q('INSERT INTO chat(channel,acct,body,created) VALUES(?,?,?,?)'),
   recent: q(`SELECT c.id,c.acct,c.body,c.created,pr.name FROM chat c JOIN profiles pr ON pr.acct=c.acct WHERE c.channel=? AND c.hidden=0 AND pr.banned=0 ORDER BY c.id DESC LIMIT 30`),
 };
-const clients = new Map(); let seq = 1, dirty = false;
+const rooms = new Map();
+let nextCityId = 1;
 const buckets = new Map();
 function rate(key, n, ms) { const t = Date.now(), a = (buckets.get(key) || []).filter(x => t - x < ms); if (a.length >= n) return true; a.push(t); buckets.set(key, a); return false; }
 setInterval(() => { const t = Date.now(); for (const [k, a] of buckets) if (!a.some(x => t - x < 600e3)) buckets.delete(k); }, 600e3).unref();
 const ADJ = ['Ember', 'Neon', 'Ash', 'Blaze', 'Cinder', 'Volt', 'Frost', 'Nova', 'Pyro', 'Spark'], NOUN = ['Fox', 'Runner', 'Owl', 'Wolf', 'Drifter', 'Moth', 'Hawk', 'Lynx'];
 const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.min(2000, Math.round(v * 10) / 10)) : 0;
-const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 64e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
-const bcast = o => { const s = JSON.stringify(o); for (const c of clients.values()) send(c.ws, s); };
+// The fight layout rides on the welcome frame. A 64KB cap dropped the next
+// wanted or curb message while that frame was still buffered.
+const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
+const { roomKey } = require('./city-room');
+const { makeWanted, infamousEnabled } = require('./city-wanted');
+const { useEco } = require('./city-blockers');
+useEco(() => { try { return Eco.data(); } catch { return null; } });
+const { makeCityVehicles } = require('./city-vehicle-claim');
+const { canonicalNpcProfile } = require('./npc-world.mjs');
+function roomOf(key) {
+  let room = rooms.get(key);
+  if (!room) {
+    room = { key, clients: new Map(), dirty: false, channel: key === 'xrpl' ? CH : CH + ':' + key };
+    if (infamousEnabled(key)) {
+      room.wanted = makeWanted(room.clients, o => {
+        if (!o.active) room.vehicles?.release(o.id,Date.now());
+        const payload = JSON.stringify(o);
+        for (const c of room.clients.values()) send(c.ws, payload);
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
+    }
+    if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
+      room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});
+    }
+    rooms.set(key, room);
+  }
+  return room;
+}
 
-function attach(ws, url, pass, ip) {
+function attach(ws, url, pass, ip, routes) {
+  const room = roomOf(roomKey(url, routes));
+  const clients = room.clients;
+  const bcast = o => { const s = JSON.stringify(o); for (const c of clients.values()) send(c.ws, s); };
+  const mark = () => { room.dirty = true; };
   if (clients.size >= MAX || [...clients.values()].filter(c => c.ip === ip).length >= 6) { send(ws, { t: 'e', e: 'city_full' }); return ws.close(); }
-  const id = seq++; let acct = null, name, og = false;
+  const id = nextCityId++; let acct = null, name, og = false;
   if (pass && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(pass.acct)) {
     const t = Date.now(); st.insP.run(pass.acct, 'burner-' + pass.acct.slice(1, 6), t, t); st.seen.run(t, pass.acct);
     const p = st.getP.get(pass.acct); if (!p.banned) { acct = pass.acct; name = p.name; og = Flair.isOg(p.created); }
   }
   if (!acct) name = ADJ[(Math.random() * ADJ.length) | 0] + NOUN[(Math.random() * NOUN.length) | 0] + '-' + (100 + ((Math.random() * 900) | 0));
   const c = { id, ws, ip, acct, name, og, fl: 0, guest: !acct, x: 0, y: 0, z: 0, r: 0, seen: false, win: Date.now(), msgs: 0 };
-  clients.set(id, c); dirty = true;
-  if (acct) c.fl = Flair.tier(acct, v => { c.fl = v; dirty = true; });
+  clients.set(id, c); mark();
+  if (acct) c.fl = Flair.tier(acct, v => { c.fl = v; mark(); });
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
-  send(ws, { t: 'w', id, name, guest: c.guest, canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(CH).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true } : {}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
-    if (m.t === 'p') { c.x = num(m.x); c.y = num(m.y); c.z = num(m.z); c.r = Math.round((+m.r || 0) * 100) / 100; c.b = m.b ? 1 : 0; c.bt = Fish.BOATS.some(v => v.id === m.bt) ? m.bt : 'skiff'; if (c.acct && c.bt !== 'skiff') { if (!c.btOk || c.btOk.id !== c.bt || n - c.btOk.t > 30e3) { let own = false; try { own = Fish.get(c.acct).boats.includes(c.bt); } catch (e) { } c.btOk = { id: c.bt, t: n, ok: own }; } if (!c.btOk.ok) c.bt = 'skiff'; }   /* signed-in: only show a boat class the server says this wallet owns */ c.md = ['w', 'f', 'b'].includes(m.md) ? m.md : 'f'; c.j = (hasJet(acct) && m.j) ? 1 : 0; if (m.k && c.k === undefined) { try { c.k = !!(c.acct && Pay.owned(c.acct).includes('drone_burncoin')); } catch (e) { c.k = false; } } else if (!m.k) c.k = undefined; c.pm = PlayerLook.authorizedPm(m.pm, c.acct);
+    if (m.t === 'cv') {
+      if (!room.vehicles || typeof m.id!=='string' || rate('curb:'+c.id, 6, 6000)) return;
+      if (m.op==='release' && room.vehicles.driver(id)?.bay.id===m.id) room.vehicles.release(id,n);
+      if (m.op==='claim') {
+        const granted=room.vehicles.claim(c,m.id,n,room.wanted.position(c)||c);
+        send(ws,{t:'cv',op:granted?'granted':'denied',id:m.id});
+      }
+      return;
+    }
+    if (m.t==='p' && Number.isInteger(m.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF) c.layoutV = m.layoutV;
+    let cvChecked=false;
+    if(m.t==='p' && room.vehicles?.driver(id)){
+      // The door/step-out animation moves the local avatar only. Until the first
+      // accepted drive pose, Stand down must use the original curb position.
+      if(m.cv===undefined || m.sh || m.b || m.j || m.md!=='w')return;
+      const v=room.vehicles.move(c,m.cv,n,({x,z})=>
+        room.wanted.roam(c,{...m,x,y:0,z,md:'w'},n)!==false);
+      if(!v){
+        const q=room.vehicles.driver(id);
+        // Only reconcile a connected driver's own predicted visual; never an observer.
+        if(n>=q.claimedAt+1300)send(ws,{t:'cv',op:'correct',id:q.bay.id,pose:[q.x,q.z,q.yaw]});
+        return;
+      }
+      m.x=v.x;m.y=0;m.z=v.z;
+      cvChecked=true;
+    }
+    if (m.t === 'wanted') { if(!(room.vehicles&&m.op==='take-parked-car'))room.wanted?.handle(c, m, n); return; }
+    if (m.t === 'p' && room.wanted?.input(c,m.wd,n)) return;
+    if (m.t==='p' && !cvChecked && room.wanted?.roam(c,m,n)===false) return;
+    if (room.wanted?.position(c) && !(room.wanted.citywide && m.t==='p')) return; // no state-mutating city actions during contest
+    if (m.t === 'dock' || m.t === 'undock') { Fleet.dock(c, m, clients, o => send(ws, o)); return; }   // multi-ship docking ports (server/space-fleet.js)
+    if (m.t === 'p') { c.x = num(m.x); c.y = num(m.y); c.z = num(m.z); c.r = Math.round((+m.r || 0) * 100) / 100; c.b = m.b ? 1 : 0; c.bt = Fish.BOATS.some(v => v.id === m.bt) ? m.bt : 'skiff'; if (c.acct && c.bt !== 'skiff') { if (!c.btOk || c.btOk.id !== c.bt || n - c.btOk.t > 30e3) { let own = false; try { own = Fish.get(c.acct).boats.includes(c.bt); } catch (e) { } c.btOk = { id: c.bt, t: n, ok: own }; } if (!c.btOk.ok) c.bt = 'skiff'; }   /* signed-in: only show a boat class the server says this wallet owns */ c.md = ['w', 'f', 'b'].includes(m.md) ? m.md : 'f'; c.j = (hasJet(acct) && m.j) ? 1 : 0; if (m.k && c.k === undefined) { try { c.k = !!(c.acct && Pay.owned(c.acct).includes('drone_burncoin')); } catch (e) { c.k = false; } } else if (!m.k) c.k = undefined; c.pm = PlayerLook.authorizedPm(m.pm, c.acct); c.sh = Fleet.shipState(m.sh, c, clients);   /* flying CB1 in City airspace: [x,y,z,yaw,pitch,pad] (server/space-fleet.js) */
       if(m.em===MOONWALK.id&&c.md==='w'&&!c.b&&!c.j&&c.acct&&Pay.hasItem(c.acct,MOONWALK.item)){
         if(!c.emHeld)c.emUntil=n+MOONWALK.duration*1000;
         c.emHeld=true;
-      }else{c.emHeld=false;c.emUntil=0} c.seen = true; dirty = true; }
+      }else{c.emHeld=false;c.emUntil=0} c.seen = true; c.posAt = n; mark(); }
     else if (m.t === 'fs') {   // fishing pose others can see: 0 off | 1 waiting | 2 bite | 3 reeling, bobber spot, rod look
-      if (rate('fs:' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; dirty = true; }
+      if (rate('fs:' + room.key + ':' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; mark(); }
     else if (m.t === 'fc') {   // a catch: signed-in players show the server-landed fish; guests a generic one
-      if (rate('fc:' + c.id, 1, 4e3)) return; let f = null;
+      if (rate('fc:' + room.key + ':' + c.id, 1, 4e3)) return; let f = null;
       if (c.acct) { const L = Fish.lastLanded(c.acct); if (!L || Date.now() - L.t > 15e3 || L.shown) return; L.shown = 1; f = { sp: L.id, kg: L.kg, r: L.r }; }
       else f = { sp: 'minnow', kg: 0.2, r: 0 };
       const s = JSON.stringify({ t: 'fc', pid: id, ...f }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
+    else if (m.t === 'sl') {   // personal Starline pod: cosmetic depart/arrive so nearby clients can play the same bay animation
+      const ev = starlineEvent(m); if (!ev || rate('sl:' + c.id, 4, 10e3)) return;
+      const s = JSON.stringify({ t: 'sl', pid: id, op: ev.op, bay: ev.bay, dest: ev.dest });
+      for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
     else if (m.t === 'ab') {   // AEGIS Response Ops relay: a beacon hold heartbeat (h) or stabilization (s); cosmetic only, no rewards server-side
-      if (rate('ab:' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
+      if (rate('ab:' + room.key + ':' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
       const s = JSON.stringify({ t: 'ab', pid: id, name: c.name, k: m.k, h: m.h ? 1 : 0, s: m.s ? 1 : 0 }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
-    else if (m.t === 'nft') { if (!c.acct || rate('nft:' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
+    else if (m.t === 'nft') { if (!c.acct || rate('nft:' + room.key + ':' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
     else if (m.t === 'c') {
       if (!c.acct) return send(ws, { t: 'e', e: 'sign_in_with_xaman' });
       const p = st.getP.get(c.acct); if (!p || p.banned) return send(ws, { t: 'e', e: 'banned' });
@@ -73,20 +140,31 @@ function attach(ws, url, pass, ip) {
       const sc = Scam.scrub(clean(m.b, 280).replace(/\n/g, ' ')); if (sc.reasons.length) { Scam.strike(c.acct); Scam.strike('ip:' + c.ip); }
       if (sc.blocked) return send(ws, { t: 'e', e: 'blocked_scam' });
       const text = clean(sc.text, 280); if (!text) return;
-      const mid = Number(st.ins.run(CH, c.acct, text, n).lastInsertRowid);
+      const mid = Number(st.ins.run(room.channel, c.acct, text, n).lastInsertRowid);
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { clients.delete(id); dirty = true; });
+  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
 }
 setInterval(() => {
-  for(const c of clients.values())if(c.emUntil&&c.emUntil<=Date.now()){c.emUntil=0;dirty=true}
-  if (!dirty) return; dirty = false;
-  const p = [...clients.values()].filter(c => c.seen).map(c => [c.id, c.name, c.guest ? 1 : 0, c.x, c.y, c.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM]);
-  const emotes = {};
-  for(const c of clients.values())if(c.emUntil>Date.now())emotes[c.id]=MOONWALK.id;
-  bcast({ t: 's', n: clients.size, p, emotes });
+  for (const room of rooms.values()) {
+    const clients = room.clients;
+    for (const c of clients.values()) if (c.emUntil && c.emUntil <= Date.now()) { c.emUntil = 0; room.dirty = true; }
+    const now=Date.now();
+    room.wanted?.tick(now);
+    if(room.vehicles){
+      room.vehicles.tick(now);
+      for(const c of clients.values())if(room.vehicles.driver(c.id)&&!room.wanted.position(c))room.vehicles.release(c.id,now);
+    }
+    if (!room.dirty) continue;
+    room.dirty = false;
+    const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });
+    const emotes = {};
+    for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster() } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}) });
+    for (const c of clients.values()) send(c.ws, snap);
+  }
 }, 333).unref();
-setInterval(() => { for (const c of clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; dirty = true; }); if (v !== c.fl) { c.fl = v; dirty = true; } } }, 120e3).unref();   // holder flair re-check (cache 10 min)
-setInterval(() => { const m = {}; let any = false; for (const c of clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) bcast({ t: 'n', m }); }, 60e3).unref();   // drop transferred characters live
-module.exports = { attach, count: () => clients.size };
+setInterval(() => { for (const room of rooms.values()) for (const c of room.clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; room.dirty = true; }); if (v !== c.fl) { c.fl = v; room.dirty = true; } } }, 120e3).unref();
+setInterval(() => { for (const room of rooms.values()) { const m = {}; let any = false; for (const c of room.clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) { const s = JSON.stringify({ t: 'n', m }); for (const c of room.clients.values()) send(c.ws, s); } } }, 60e3).unref();
+module.exports = { attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };

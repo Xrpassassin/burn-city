@@ -2,8 +2,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import {chromium} from 'playwright';
-const source=fs.readFileSync(new URL('../client/js/estate-purchase-ui.mjs',import.meta.url));
-const server=http.createServer((req,res)=>{res.setHeader('content-type',req.url==='/ui.mjs'?'text/javascript':'text/html');res.end(req.url==='/ui.mjs'?source:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#17100d;color:#ffe0b1;font:14px system-ui;margin:16px"><main></main>');});
+const modules=new Map([
+ ['/js/estate-purchase-ui.mjs','estate-purchase-ui.mjs'],
+ ['/js/estate-funding-route.mjs','estate-funding-route.mjs']
+].map(([path,file])=>[path,fs.readFileSync(new URL('../client/js/'+file,import.meta.url))]));
+const server=http.createServer((req,res)=>{
+ if(modules.has(req.url)){res.setHeader('content-type','text/javascript');res.end(modules.get(req.url));return;}
+ if(req.url!=='/'){res.writeHead(404);res.end();return;}
+ res.setHeader('content-type','text/html');
+ res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#17100d;color:#ffe0b1;font:14px system-ui;margin:16px"><main></main>');
+});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true});
 try{
@@ -11,13 +19,14 @@ try{
  page.setDefaultTimeout(10000);
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.evaluate(async()=>{
-  const {mountEstatePurchase}=await import('/ui.mjs');
+  const {mountEstatePurchase}=await import('/js/estate-purchase-ui.mjs');
   localStorage.clear();localStorage.setItem('bcToken',btoa(JSON.stringify({acct:'test-wallet'}))+'.test');
   window.calls=[];let confirmed=0;
   window.mount=(enabled=true)=>mountEstatePurchase(document.querySelector('main'),'trailer-01',{fetcher:async(url,options)=>{
    const path=new URL(url).pathname.replace('/api/estates','');window.calls.push({path,body:options.body?JSON.parse(options.body):null});
    let data={};
    if(path==='')data={owned:[]};
+   if(path==='/status')data={capitalAllocationPolicy:{version:3,imgRlusdBps:9900,operatingReserveBps:100},monthlyPlan:{policyV4:{enabled:true,startedMs:1794801218121,splitBps:{imgPlx:9000,imgXrp:500,imgRlusd:500}}}};
    if(path==='/purchase/quote')data={ok:true,priceDrops:3000000,shareUnits:1,salesEnabled:enabled,purchaseTerms:{version:'v1.0',digest:'A'.repeat(64),url:'https://example.com/estate-terms'}};
    if(path==='/purchase/reserve')data={ok:true,reservationId:'test-reservation'};
    if(path==='/purchase/payment/start')data={ok:true,deeplink:'https://example.com/sign'};
@@ -35,6 +44,7 @@ try{
  await page.getByText('Purchases are currently disabled; no Xaman payment request can be created.',{exact:false}).waitFor();
  assert.equal(await page.getByRole('button').count(),0);
  await page.evaluate(()=>{document.querySelector('main').replaceChildren();window.mount(true);});
+ await page.getByText(/Funding route:.*90% IMG\/PLX, 5% IMG\/XRP, and 5% IMG\/RLUSD/).waitFor();
  assert.equal(await page.getByRole('button',{name:'Reserve and review in Xaman'}).isDisabled(),true);
  assert.equal(await page.getByRole('link',{name:'virtual property purchase terms (v1.0)'}).getAttribute('href'),'https://example.com/estate-terms');
  await page.getByRole('checkbox').check();

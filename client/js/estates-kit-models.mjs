@@ -11,9 +11,11 @@ export const ESTATE_KIT_YARD=Object.freeze([
  'bush','bush-small','bush-detailed','flower-red','flower-yellow','flower-purple','pot','rock','rock-flat',
  'path-tile','path-straight','grass'
 ]);
+export const ESTATE_KIT_BUILD=Object.freeze(['block-grass','brick','platform-ramp','crate','hedge']);
+const BUILD=new URL('../assets/estates-kit/building/',import.meta.url);
 const FURNITURE=new URL('../assets/estates-kit/furniture/',import.meta.url);
 const YARD=new URL('../assets/estates-kit/yard/',import.meta.url);
-function folder(id){return ESTATE_KIT_YARD.includes(id)?YARD:FURNITURE;}
+function folder(id){return ESTATE_KIT_BUILD.includes(id)?BUILD:ESTATE_KIT_YARD.includes(id)?YARD:FURNITURE;}
 function bboxFrom(geometry){
  const a=geometry?.attributes?.position?.array;if(!a||a.length<3)return {min:[0,0,0],max:[0,0,0],size:[1,1,1],center:[0,0,0]};
  let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
@@ -36,7 +38,7 @@ export function createEstateKitCache(THREE,{loader=null}={}){
   return gl;
  }
  async function load(ids){
-  const want=[...new Set(ids)].filter(id=>ESTATE_KIT_FURNITURE.includes(id)||ESTATE_KIT_YARD.includes(id)),gen=generation;
+  const want=[...new Set(ids)].filter(id=>ESTATE_KIT_FURNITURE.includes(id)||ESTATE_KIT_YARD.includes(id)||ESTATE_KIT_BUILD.includes(id)),gen=generation;
   const l=await getLoader();
   if(l)await Promise.all(want.map(id=>{
    if(loaded.has(id))return null;

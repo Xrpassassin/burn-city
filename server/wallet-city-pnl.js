@@ -1,6 +1,10 @@
 'use strict';
 const {isValidClassicAddress: address}=require('xrpl');
+const {burnReceipts}=require('./wallet-city-burns');
+const {readCache}=require('./read-cache');
+const {lineage,summarize}=require('./wallet-city-lineage');
 const {asUnits,textUnits}=require('./wallet-city-expansion');
+const {isBlackholedInfo}=require('../client/js/goldlock.js');
 const {MARKET_ASSETS,HOSTS,rpc,safeTip}=require('./wallet-city-refresh');
 
 const SHA=/^[a-f0-9]{64}$/i, EPOCH=946684800, MAX_TOKENS=160;
@@ -24,7 +28,7 @@ function currencyName(c){
 function validCurrency(c){return typeof c==='string'&&/^(?:[A-Za-z0-9?$@%]{3}|[A-F0-9]{40})$/.test(c)&&c!=='XRP'&&!/^0+$/.test(c);}
 function normalizedRow(row,wallet){
  const t=row?.tx_json||row?.tx,m=row?.meta,hash=(row?.hash||t?.hash||'').toUpperCase(),ledger=row?.ledger_index??t?.ledger_index;
- if(row?.validated!==true||!SHA.test(hash)||!Number.isSafeInteger(ledger)||ledger<1||
+ if(!t||row?.validated!==true||!SHA.test(hash)||!Number.isSafeInteger(ledger)||ledger<1||
     !Number.isSafeInteger(m?.TransactionIndex)||m.TransactionIndex<0||!Array.isArray(m.AffectedNodes))return null;
  const moves=new Map(),makerOffers=[];let x=0n,birth=false;
  for(const w of m.AffectedNodes){
@@ -64,11 +68,13 @@ function normalizedRow(row,wallet){
  }
  return {hash,ledger,index:m.TransactionIndex,date:date(t.date),moves,trade,birth};
 }
-function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=false}={}){
+function calculate(wallet, rows, positives, options){
+ return calculateNormalized(rows.map(raw=>normalizedRow(raw,wallet)),positives,options);
+}
+function calculateNormalized(rows, positives, {catalog=MARKET_ASSETS, birthProven=false,focusIssue=null}={}){
  const records=new Map(), labels=new Map(Object.entries(catalog).map(([name,[i,c]])=>[key(i,c),name]));
  const all=new Set(), sorted=[];
- for(const raw of rows){
-  const row=normalizedRow(raw,wallet);
+ for(const row of rows){
   if(!row)continue;
   const order=row.ledger+':'+row.index;
   if(all.has(order))continue;
@@ -92,6 +98,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
   r.units-=q;return {cost,known};
  };
  for(const row of sorted)for(const [id,m] of row.moves){
+  if(focusIssue&&!asset(m,focusIssue))continue;
   const r=get(id,m);
   if(r.units!==m.before){if(r.seen||birthProven)r.gap=true;unknown(r,m.before);}
   r.seen=true;r.last_exit=null;
@@ -107,7 +114,7 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
    }
   }
  }
- if(positives)for(const [id,m] of positives)get(id,m);
+ if(positives)for(const [id,m] of positives)if(!focusIssue||asset(m,focusIssue))get(id,m);
  const output=[];
  for(const r of records.values()){
   const held=positives?(positives.get(r.id)?.units||0n):null;
@@ -128,34 +135,46 @@ function calculate(wallet, rows, positives, {catalog=MARKET_ASSETS, birthProven=
  return {tokens:output.slice(0,MAX_TOKENS),total:output.length,transactions:sorted.length,first:sorted[0]?.date||null};
 }
 
-async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(22500),maxPages=12,quotes=8}={}){
- let tip,host;
- for(const candidate of hosts){
+async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.timeout(22500),maxPages=12,quotes=8,pinned=null,focusIssue=null,verifyBurns=false}={}){
+ let tip=pinned?.tip,host=pinned?.host;
+ if(!tip)for(const candidate of hosts){
   try{tip=safeTip(await query('ledger',{ledger_index:'validated'},candidate,signal));host=candidate;break;}catch{}
  }
  if(!tip)throw Error('pnl_no_ledger');
  const h={account:wallet,ledger_index_min:-1,ledger_index_max:tip.index,limit:180,forward:false};
  const l={account:wallet,ledger_hash:tip.hash,limit:400};
  const history=async()=>{
-  const seen=new Set(),rows=[];let complete=false,birthProven=false;
+  const seen=new Set(),rows=[],burns=new Map(),exitBurns=new Map();let complete=false,birth=false,invalid=false,moves=0;
   for(let i=0;i<maxPages&&!signal.aborted;i++){
    let r;try{r=await query('account_tx',h,host,signal);}catch{break;}
    if(r.account!==wallet||r.validated!==true||!Array.isArray(r.transactions)||r.transactions.length>180||
     !Number.isSafeInteger(r.ledger_index_min)||!Number.isSafeInteger(r.ledger_index_max)||r.ledger_index_max!==tip.index)break;
-   rows.push(...r.transactions);
+   if(verifyBurns&&focusIssue)for(const b of burnReceipts(r.transactions,[focusIssue.issuer,focusIssue.currency],1,tip.index)){
+    if(b.wallet===wallet)burns.set(b.receipt,b);
+   }
+   // Store only the accounting moves; raw metadata stays local to one RPC page.
+   for(const raw of r.transactions){
+    const row=normalizedRow(raw,wallet);
+    if(!row||row.ledger>tip.index){invalid=true;continue;}
+    // Keep only compact direct-return evidence from this raw page, not raw metadata.
+    if(!focusIssue){
+     const d=raw.meta?.delivered_amount??raw.meta?.DeliveredAmount;
+     if(address(d?.issuer||'')&&validCurrency(d?.currency))
+      for(const b of burnReceipts([raw],[d.issuer,d.currency],1,tip.index))if(b.wallet===wallet){
+       const id=key(d.issuer,d.currency);
+       if(!exitBurns.has(id))exitBurns.set(id,new Map());
+       exitBurns.get(id).set(b.receipt,b);
+      }
+    }
+    moves+=row.moves.size;
+    if(moves>25000)throw Error('pnl_move_budget');
+    if(row.birth)birth=true;
+    rows.push(row);
+   }
    if(r.marker==null){complete=true;break;}
    const marker=JSON.stringify(r.marker);if(!marker||marker.length>1024||seen.has(marker))break;seen.add(marker);h.marker=r.marker;
   }
-  if(complete){
-   let invalid=false;
-   for(const raw of rows){
-    const row=normalizedRow(raw,wallet);
-    if(!row||row.ledger>tip.index)invalid=true;
-    else if(row.birth)birthProven=true;
-   }
-   if(invalid)birthProven=false;
-  }
-  return {rows,birthProven,complete};
+  return {rows,birthProven:complete&&birth&&!invalid,complete,cleanTail:!invalid,burns,exitBurns};
  };
  const balances=async()=>{
   const out=new Map(),seen=new Set();
@@ -176,18 +195,25 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
  };
  const [scanned,held]=await Promise.all([history(),balances()]);
  if(!scanned.complete&&!scanned.rows.length&&!held)throw Error('pnl_no_history');
- const cleanTail=scanned.rows.every(raw=>{
-  const row=normalizedRow(raw,wallet);return row&&row.ledger<=tip.index;
- });
- const result=calculate(wallet,scanned.rows,held,{birthProven:scanned.birthProven});
- if(!cleanTail)for(const r of result.tokens)r._exit=null;
+ const result=calculateNormalized(scanned.rows,held,{birthProven:scanned.birthProven,focusIssue});
+ if(!scanned.cleanTail)for(const r of result.tokens)r._exit=null;
  const tracked=new Set(Object.values(MARKET_ASSETS).map(([i,c])=>key(i,c)));
  const exits=result.tokens.filter(r=>r._exit).sort((a,b)=>Number(tracked.has(key(b.issuer,b.currency)))-Number(tracked.has(key(a.issuer,a.currency))));
  const heldQuotes=result.tokens.filter(r=>r._known>0n&&r.reconciled);
- const marked=[...exits.slice(0,Math.ceil(quotes/2)),...heldQuotes,...exits.slice(Math.ceil(quotes/2))].slice(0,quotes);
+ const marked=focusIssue?heldQuotes.slice(0,quotes):[...exits.slice(0,Math.ceil(quotes/2)),...heldQuotes,...exits.slice(Math.ceil(quotes/2))].slice(0,quotes);
  await Promise.all(marked.map(async r=>{
   if(signal.aborted)return;
   const issue={issuer:r.issuer,currency:r.currency};
+  if(r._exit){
+   const returns=[...(scanned.exitBurns.get(key(r.issuer,r.currency))?.values()||[])];
+   if(returns.length)try{
+    const ledger=await query('account_info',{account:r.issuer,signer_lists:true,ledger_index:tip.index},host,signal);
+    if(ledger?.validated===true&&ledger.ledger_index===tip.index&&ledger.account_data?.Account===r.issuer&&!ledger.account_data.AMMID&&isBlackholedInfo(ledger)){
+     const q=returns.reduce((sum,b)=>sum+asUnits(b.amount),0n);
+     r._exit.verified_burn={amount:textUnits(q),count:returns.length,receipt:returns[0].receipt};
+    }
+   }catch{}
+  }
   try{
    const v=await query('amm_info',{asset:{currency:'XRP'},asset2:issue,ledger_index:tip.index},host,signal);
    if(v.validated!==true||v.ledger_index!==tip.index||v.amm?.asset_frozen||v.amm?.asset2_frozen)return;
@@ -198,29 +224,53 @@ async function buildWalletPnl(wallet,{query=rpc,hosts=HOSTS,signal=AbortSignal.t
    if(r._exit)r.ghost_xrp=xrp(BigInt(coin)*r._exit._units/reserve);
   }catch{}
  }));
+ const receipts=[...scanned.burns.values()].sort((a,b)=>b.ledger-a.ledger||(b.index??0)-(a.index??0));
+ const burn=receipts.length?{amount:textUnits(receipts.reduce((n,b)=>n+asUnits(b.amount),0n)),count:receipts.length,
+   receipt:receipts[0].receipt,last:tip.index,source:'wallet_scan'}:null;
  return {wallet,ledger:tip.index,as_of:date(tip.time),complete_history:scanned.birthProven,balances_verified:held!==null,
   transactions:result.transactions,history_from:result.first,total_tokens:result.total,
+  ...(focusIssue&&{history_clean:scanned.cleanTail}),...(burn&&{burn}),
   tokens:result.tokens.map(({_held,_known,_cost,_exit,...r})=>{
     const {_units,...exit}=_exit||{}, {ghost_xrp,...token}=r;
     return {...token,unrealized_xrp:r.unrealized_xrp??null,exit:_exit?{...exit,ghost_xrp:ghost_xrp??null}:null};
   })};
 }
 
-function createWalletPnl({env=process.env,build=buildWalletPnl,now=Date.now}={}){
- const active=new Map(),bySession=new Map(),cache=new Map();
- return async (wallet,session)=>{
+function createWalletPnl({env=process.env,build=buildWalletPnl,query=rpc,hosts=HOSTS,now=Date.now}={}){
+ const active=new Map(),bySession=new Map(),cache=readCache(8,768*1024);
+ return async (wallet,session,request)=>{
   if(env.FLY_APP_NAME!=='burn-city-game'||env.WALLET_CITY_PNL==='0')return [404,{error:'not_found'}];
   if(!address(wallet||''))return [400,{error:'invalid_wallet'}];
-  const old=cache.get(wallet),at=now();
+  const {report,market}=request||{};
+  const issue=request&&report?.markets&&Object.hasOwn(report.markets,market)?report.markets[market]:null;
+  if(request&&(!address(issue?.issuer||'')||!validCurrency(issue?.currency)))return [400,{error:'invalid_chain_market'}];
+  const scope=request?lineage(report,wallet,issue.issuer,issue.currency):null;
+  if(request&&!scope)return [400,{error:'invalid_chain_wallet'}];
+  const cacheKey=scope?JSON.stringify([wallet,market,scope,report.ledger_index]):wallet;
+  const old=cache.get(cacheKey),at=now();
   if(old&&at-old.at<90000)return [200,old.value];
-  if(active.has(wallet))return active.get(wallet);
+  if(active.has(cacheKey))return active.get(cacheKey);
   if(active.size>=2||((bySession.get(session)??-Infinity)+18000>at))return [429,{error:'pnl_busy'}];
   bySession.delete(session);bySession.set(session,at);if(bySession.size>24)bySession.delete(bySession.keys().next().value);
-  const current=Promise.resolve().then(()=>build(wallet)).then(value=>{
-   cache.delete(wallet);cache.set(wallet,{at:now(),value});if(cache.size>8)cache.delete(cache.keys().next().value);
+  const current=Promise.resolve().then(async()=>{
+   if(!scope)return build(wallet);
+   const signal=AbortSignal.timeout(21500);
+   let pinned;
+   for(const host of hosts){try{pinned={tip:safeTip(await query('ledger',{ledger_index:'validated'},host,signal)),host};break;}catch{}}
+   if(!pinned)throw Error('chain_pnl_no_ledger');
+   const readings=[];
+   for(const m of scope.members.slice(0,scope.scanLimit)){
+    if(signal.aborted)break;
+    try{readings.push(await build(m.wallet,{query,hosts,signal,pinned,focusIssue:scope.issue,maxPages:3,quotes:1}));}
+    catch{readings.push(null);}
+   }
+   if(!readings.some(d=>d?.ledger===pinned.tip.index))throw Error('chain_pnl_no_history');
+   return {wallet,market,...scope.issue,ledger:pinned.tip.index,activation_snapshot_ledger:report.ledger_index??null,...summarize(scope,readings,pinned.tip.index)};
+  }).then(value=>{
+   cache.set(cacheKey,{at:now(),value});
    return [200,value];
-  }).catch(()=>[503,{error:'pnl_unavailable'}]).finally(()=>active.delete(wallet));
-  active.set(wallet,current);return current;
+  }).catch(()=>[503,{error:'pnl_unavailable'}]).finally(()=>active.delete(cacheKey));
+  active.set(cacheKey,current);return current;
  };
 }
 module.exports={calculate,buildWalletPnl,createWalletPnl,normalizedRow};

@@ -1,0 +1,36 @@
+name: Far Wake sector isolation
+on:
+  pull_request:
+    paths:
+      - 'client/space/gof*.mjs'
+      - 'client/space/space-mmo.mjs'
+      - 'client/js/city-space.mjs'
+      - 'server/space-*.mjs'
+      - 'server/space-mmo.js'
+      - 'scripts/far-wake-sector-browser.mjs'
+      - '.github/workflows/far-wake-sectors.yml'
+permissions:
+  contents: read
+jobs:
+  sector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        viewport: [mobile, desktop]
+    env:
+      FAR_VIEW: ${{ matrix.viewport }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test client/space/gof-core.test.mjs client/space/races-core.test.mjs server/space-gof.test.mjs test/room-cleanup.test.cjs
+      - run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8091 --bind 127.0.0.1 --directory client >/tmp/far-wake.log 2>&1 &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8091/ >/dev/null && break; sleep 1; done
+          node scripts/far-wake-sector-browser.mjs http://127.0.0.1:8091

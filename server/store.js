@@ -12,6 +12,15 @@ function load(n, d) {
   console.error('[store] UNRECOVERABLE', n, '- payouts paused');
   return d;
 }
-function save(n, v) { const p = f(n), t = p + '.tmp'; fs.writeFileSync(t, JSON.stringify(v)); try { fs.copyFileSync(p, p + '.bak'); } catch {} fs.renameSync(t, p); }
+// Atomic + durable: write a temp file, fsync it, rename over the target, then fsync the directory so the rename itself
+// survives a crash/power loss. A reader (or a crash) never sees a half-written file; the previous good copy stays in .bak.
+function save(n, v) {
+  const p = f(n), t = p + '.tmp', data = JSON.stringify(v);
+  const fd = fs.openSync(t, 'w');
+  try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try { fs.copyFileSync(p, p + '.bak'); } catch {}
+  fs.renameSync(t, p);
+  try { const dfd = fs.openSync(path.dirname(p), 'r'); try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); } } catch {}   // directory fsync is best-effort (not supported on every FS)
+}
 function append(n, line) { fs.appendFileSync(f(n), JSON.stringify(line) + '\n'); }
 module.exports = { load, save, append, file: f };

@@ -14,14 +14,14 @@ const sale=row('A',position,1,{TransactionType:'OfferCreate'},[
 const burn=row('B',position-2,1,{TransactionType:'Payment',Destination:issuer},[line(wallet,'129','5')],{issuer,currency,value:'124'});
 const payment=row('C',position,2,{TransactionType:'Payment',Destination:next},[xrp(wallet,'8999988','7999976')],'1000000');
 const refill=row('D',position,3,{TransactionType:'Payment'},[line(wallet,'0','5')]);
-function fixture({balance='0',after=[],limit=false,unlocked=false}={}){
+function fixture({balance='0',after=[],limit=false,unlocked=false,others=[]}={}){
  return async(method,p)=>{
   if(method==='ledger')return {validated:true,ledger_index:p.ledger_index==='validated'?tip:p.ledger_index,ledger:{close_time:at,ledger_hash:'E'.repeat(64)}};
   if(method==='amm_info')return {validated:true,ledger_index:tip,amm:{account:pool,amount:'2000000',amount2:{issuer,currency,value:'1'}}};
   if(method==='account_info')return {validated:true,ledger_index:tip,account_data:{Account:issuer,Flags:unlocked?0:0x00100000}};
   if(method==='account_lines')return {account:p.account,validated:true,ledger_index:tip,lines:[{account:issuer,currency,balance}]};
   if(method==='account_tx')return {account:p.account,validated:true,ledger_index_min:p.ledger_index_min,ledger_index_max:tip,
-   transactions:p.account===wallet?[sale,payment,...after]:p.account===pool?[sale]:[burn],
+   transactions:p.account===wallet?[sale,payment,...after]:p.account===pool?[sale]:[burn,...others],
    ...(limit&&p.account===wallet&&{marker:p.marker?'repeated':'first'})};
   throw Error(method);
  };
@@ -43,4 +43,22 @@ test('history rejects incomplete ledger bounds and zero-balance rejects malforme
  await assert.rejects(()=>scan(async()=>({account:wallet,validated:true,ledger_index_min:5,ledger_index_max:7,transactions:[]}),wallet,1,10));
  assert.equal(await zeroBalance(async()=>({account:wallet,validated:true,ledger_index:1,lines:[]}),wallet,[issuer,currency],2),false);
  assert.equal(await zeroBalance(async()=>({account:wallet,validated:true,ledger_index:2,lines:[{account:issuer,currency,balance:'garbage'}]}),wallet,[issuer,currency],2),false);
+});
+
+test('the fifteenth burner keeps verified monument evidence without expanding the leaderboard',async()=>{
+ const others=Array.from({length:14},(_,i)=>{
+  const who=W(20+i),hash=(i+40).toString(16).padStart(64,'0');
+  return {...burn,hash,tx_json:{...burn.tx_json,Account:who},meta:{...burn.meta,
+   delivered_amount:{issuer,currency,value:'200'},AffectedNodes:[line(who,'210','10')]}};
+ });
+ const data=await fetchLifecycle({issuer,currency},{get:fixture({others})});
+ assert.equal(data.burn_scope.burners.length,14);
+ assert.ok(!data.burn_scope.burners.some(b=>b.wallet===wallet));
+ assert.equal(data.graveyard.wallets[0].verified_burn.amount,'124');
+ assert.equal(data.graveyard.wallets[0].verified_burn.receipt,burn.hash);
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const graph=cityGraph({ledger_index:tip,markets:{TST:{issuer,currency,leaders:[],burn_scope:data.burn_scope,
+  graveyard:{...data.graveyard,as_of:new Date().toISOString()}}},edges:[],exchanges:{}},{focus:'TST'});
+ const site=graph.sites.find(s=>s.key===wallet);
+ assert.ok(site.soldOut);assert.equal(site.sinkhole,false);assert.equal(site.burnTier,3);assert.ok(site.ghostHeight>0);
 });

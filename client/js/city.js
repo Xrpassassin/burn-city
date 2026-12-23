@@ -1,3 +1,6 @@
+import { makeCityWanted } from './city-wanted.mjs';
+import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
+import { chainCity } from './chain-city.mjs';
 // Burn City: interactive city layer.
 // 1) Recent burns on the tower card (read-only ledger query, on demand, cached).
 // 2) Online players as light markers with name tags (game server ?mode=city presence channel).
@@ -14,7 +17,10 @@ import { trustedServer } from './trusted-server.mjs';   // ?citysrv= only via th
 import { pingCityVisit } from './visit-stats.mjs';
 const Q=new URLSearchParams(location.search);
 const SRV=trustedServer(Q.get('citysrv'));
-const WS=SRV.replace(/^http/,'ws')+'/?mode=city';
+const requestedCity=Q.get('city');
+const cityRoom=chainCity(requestedCity)&&enabledPlanet(requestedCity,await universeRoutes())?requestedCity:'xrpl';
+window.__cityRoom=cityRoom;
+const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));
 const $=id=>document.getElementById(id);
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
 const ago=ms=>{const s=Math.max(1,(Date.now()-ms)/1e3|0);return s<60?s+'s':s<3600?(s/60|0)+'m':s<86400?(s/3600|0)+'h':(s/86400|0)+'d'};
@@ -43,9 +49,15 @@ const MOB=matchMedia('(pointer:coarse)').matches||/Mobi|Android|iPhone|iPad/.tes
 const token=()=>{try{return localStorage.bcToken||''}catch(e){return ''}};
 const PAL=[0x3cf3ff,0xff8a2a,0xb06bff,0x4dff9a,0xffd23c,0xff5ab4,0x5aa0ff,0xff4d4d];
 const colOf=s=>{let h=0;for(const ch of String(s))h=(h*31+ch.charCodeAt(0))|0;return PAL[Math.abs(h)%PAL.length]};
-window.__citySend=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
+window.__citySend=o=>{
+  if(!ws||ws.readyState!==1)return;
+  // A touch event can arrive after a long frame. Refresh the walking pose
+  // before the claim on this same socket; the server still validates the lease.
+  if(o.t==='cv'&&o.op==='claim')sendPos(performance.now(),true);
+  ws.send(JSON.stringify(o));
+};
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
-const peers=new Map();window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
+const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
 let geo=null;const mats=new Map();
 const CAP=MOB?24:120;let IB=null;
 function inst(){if(IB)return IB;const C=W(),g=droneGeo();const mk=(geo,mat)=>{const m=new THREE.InstancedMesh(geo,mat,CAP);m.userData.peer=1;m.count=0;m.frustumCulled=false;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);C.S.add(m);return m};
@@ -57,7 +69,9 @@ function inst(){if(IB)return IB;const C=W(),g=droneGeo();const mk=(geo,mat)=>{co
 // dt-based exponential smoothing (~0.1 s), so it reads the same at 20 or 120 fps.
 function peerSpeed(p,now){const x=p.g.position.x,z=p.g.position.z,q=p.sq;if(q&&q.t===now)return p.gs||0;p.sq={x,z,t:now};if(!q||now-q.t<=0)return p.gs||0;
  const dt=(now-q.t)/1000,raw=Math.hypot(x-q.x,z-q.z)/dt;if(raw<40)p.gs=(p.gs||0)+(raw-(p.gs||0))*(1-Math.exp(-dt/.1));return p.gs||0;}
-function walkLook(p){const walk=p.md==='w'||p.md==='b';if(p.nc&&p.nc.userData.avatarSkin?.model!==playerModelOr(p.pm))setNft(p);   // NFT look rides on their chosen body (mage by default)
+function walkLook(p){
+  if(p.cv){if(p.nc)p.nc.visible=false;if(p.wk)p.wk.visible=false;p.mv=false;return;}
+  const walk=p.md==='w'||p.md==='b';if(p.nc&&p.nc.userData.avatarSkin?.model!==playerModelOr(p.pm))setNft(p);   // NFT look rides on their chosen body (mage by default)
   if(walk&&!p.nc&&NFT_PLAYER_AVATARS_ENABLED&&nfts.has(p.id)&&W().C.position.distanceToSquared(p.g.position)<85*85)setNft(p);if(p.nc&&(!walk||W().C.position.distanceToSquared(p.g.position)>120*120))setNft(p);if(walk&&!p.nc&&!p.wk){const c=p.g.userData.color,k=(p.name||p.id||'').toString().split('').reduce((a,ch)=>a+ch.charCodeAt(0),0),g=buildPlayerWalker({suit:new THREE.Color(0x1a2030).lerp(c,.35).getHex(),accent:c.getHex(),skin:k%5,lite:!!(W()&&(W().MOBILE||W().TIER==='low')),model:p.pm});p.g.add(g);p.wk=g;p.wph=Math.random()*6}
   if(p.wk&&p.pm&&p.wk.userData.avatarSkin?.model!==p.pm)setWalkerModel(p.wk,p.pm);   // their Settings > Player choice (presence pm)
   if(p.wk){p.wk.visible=walk&&!p.nc;if(p.wk.visible){const dx=p.tx-p.g.position.x,dz=p.tz-p.g.position.z,mv=Math.abs(dx)+Math.abs(dz)>.05;p.mv=mv;if(p.em==='moonwalk')p.wk.rotation.y=p.r;else if(mv)p.wk.rotation.y=Math.atan2(-dx,-dz);const now=performance.now();p.wph+=mv?(now-(p.wl||now))/1000*9:0;p.wl=now;p.wk.userData.defaultAvatar?.setLod?.(W().C.position.distanceToSquared(p.g.position)>40*40);const sp=peerSpeed(p,now);poseWalker(p.wk,p.wph,mv?.8:0,now/1000,p.md==='w'&&sp>7.5,sp,!!p.j,p.em==='moonwalk'?'Moonwalk':null);p.wk.position.y=p.md==='b'?.3:0}}
@@ -70,7 +84,7 @@ const FLC=[null,new THREE.Color(0xff7a1a),new THREE.Color(0xff3d6e),new THREE.Co
 let FI=null;function flInst(){if(FI)return FI;FI=new THREE.InstancedMesh(new THREE.RingGeometry(.35,1.15,20).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.55,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}),CAP);FI.count=0;FI.userData.peer=1;FI.frustumCulled=false;FI.instanceMatrix.setUsage(THREE.DynamicDrawUsage);W().S.add(FI);return FI}
 function setFlair(p,f){f=f|0;if(p.flt===f)return;p.flt=f;let b=p.tag.querySelector('.pfl');const t=f&3,og=f&4;if(!t&&!og){if(b)b.remove();return}if(!b){b=el('span','pfl');p.tag.querySelector('.pn').prepend(b)}b.textContent=(og?'OG ':'')+FLB[t];b.title=[og?'Long-time player':'',FLN[t]].filter(Boolean).join(' · ');b.dataset.t=t}
 const _fs=new THREE.Vector3();function drawInst(t){const I=inst();let n=0;const cam=W().C.position,list=[...peers.values()];if(list.length>CAP)list.sort((a,b)=>a.g.position.distanceToSquared(cam)-b.g.position.distanceToSquared(cam));
-  const RM=window.__peerRealm;for(const p of list){if(n>=CAP)break;if(p.md==='w'||p.md==='b'||(RM&&!RM(p.tx,p.tz))){continue}const P=p.g.position;_q4.setFromAxisAngle(_y4,p.r||0);_m4.compose(_v.set(P.x,P.y+2.4+Math.sin(t*2+p.id)*.25,P.z),_q4,_s4);
+  const RM=window.__peerRealm;for(const p of list){if(n>=CAP)break;if(p.md==='w'||p.md==='b'||p.sh||(RM&&!RM(p.tx,p.tz))){continue}const P=p.g.position;_q4.setFromAxisAngle(_y4,p.r||0);_m4.compose(_v.set(P.x,P.y+2.4+Math.sin(t*2+p.id)*.25,P.z),_q4,_s4);
     I.body.setMatrixAt(n,_m4);I.body.setColorAt(n,_dk.clone().lerp(p.g.userData.color,.35));{const ft=(p.flt&3)&&!flLow()?p.flt&3:0;if(ft){_m4.compose(_v,_q4,_fs.setScalar(1+ft*.18+Math.sin(t*3+p.id)*.06))}I.glow.setMatrixAt(n,_m4);I.glow.setColorAt(n,ft?FLC[ft]:p.k?GOLD:p.g.userData.color);if(ft)_m4.compose(_v,_q4,_s4)}
     _q4.setFromAxisAngle(_y4,(p.r||0)+t*25);_m4.compose(_v,_q4,_s4);I.rot.setMatrixAt(n,_m4);n++}
   if(!flLow()){const F=flInst();let m=0;for(const p of list){if(m>=CAP)break;const ft=p.flt&3;if(!ft||!(p.md==='w'||p.md==='b')||!p.mv)continue;const P=p.g.position,sc=.8+ft*.15+Math.sin(t*6+p.id)*.08;_q4.setFromAxisAngle(_y4,t*1.5);_m4.compose(_v.set(P.x,P.y+.06,P.z),_q4,_fs.setScalar(sc));F.setMatrixAt(m,_m4);F.setColorAt(m,FLC[ft]);m++}F.count=m;F.instanceMatrix.needsUpdate=true;if(F.instanceColor)F.instanceColor.needsUpdate=true}else if(FI)FI.count=0;
@@ -78,7 +92,7 @@ const _fs=new THREE.Vector3();function drawInst(t){const I=inst();let n=0;const 
 function upsert(id,name,guest,x,y,z,r){if(id===myId||!W()||!W().S)return;let p=peers.get(id);
   if(!p){const color=colOf(name);const tag=el('div','ptag');tag.style.setProperty('--c','#'+color.toString(16).padStart(6,'0'));const nm=el('span','pn',guest?'visitor':'✓ '+(/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(name)?name.slice(0,5)+'…'+name.slice(-4):name.length>14?name.slice(0,13)+'…':name));tag.append(nm);layer.append(tag);
     p={id,name,g:mkMarker(color),tag,bub:null,bubT:0,tx:x,ty:y,tz:z};p.g.position.set(x,y,z);peers.set(id,p);setNft(p)}
-  if(Math.hypot(x-p.tx,z-p.tz)>60)p.g.position.set(x,y,z);   // teleport (The Wilds deep gate): snap instead of gliding across the map
+  if(Math.hypot(x-p.tx,z-p.tz)>(p.sh?400:60))p.g.position.set(x,y,z);   // teleport (The Wilds deep gate): snap instead of gliding across the map
   p.tx=x;p.ty=y;p.tz=z;p.r=r;p.seen=Date.now()}
 const nfts=new Map();   // peer id -> verified NFT character look (server only sends it for the wallet that owns it)
 let activeNftModels=0;const nftModelCap=()=>W()&&(W().MOBILE||W().TIER==='low')?4:8;
@@ -117,24 +131,35 @@ renderFoot();
 function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
-    if(m.t==='w'){myId=m.id;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
-    else if(m.t==='s'){online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id)}
+    if(m.t==='w'){myId=m.id;window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:[]};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
+    else if(m.t==='s'){if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[]};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);cityWanted.snapshot(m.wanted)}
+    else if(m.t==='cv'){window.__traffic?.loaners?.reply(m)}
+    else if(m.t==='wanted'){cityWanted.event(m)}
+    else if(m.t==='wanted-kit'){cityWanted.kitEvent(m)}
+    else if(m.t==='wanted-correct'){cityWanted.correct(m)}
+    else if(m.t==='wanted-dialog'){cityWanted.dialog(m)}
     else if(m.t==='c'){addMsg(m,true);bubble(m.pid,m.b)}
+    else if(m.t==='dock'){window.__cityDock?.(m)}   // Space Fleet docking-port replies (server/space-fleet.js)
     else if(m.t==='fc'){dispatchEvent(new CustomEvent('bc-peer-catch',{detail:m}))}
     else if(m.t==='ab'){dispatchEvent(new CustomEvent('bc-aegis',{detail:m}))}   // AEGIS Response Ops: a peer holding / stabilizing a beacon (aegis.js)
+    else if(m.t==='sl'){window.__starlineSeen?.(m)}   // another player's personal Starline pod leaving or arriving
     else if(m.t==='n'){for(const k in m.m){if(m.m[k])nfts.set(+k,m.m[k]);else nfts.delete(+k);const p=peers.get(+k);if(p)setNft(p)}}
     else if(m.t==='e'){if(m.e==='city_full')retry=5;}if(m.t==='e')toast(m.e==='message_removed'?'Message removed (violates chat rules).':m.e==='muted'?'You are muted for a while.':m.e==='slow_down'?'Slow down a little.':m.e==='banned'?'This account can\'t chat.':m.e==='city_full'?'City is full right now.':'Sign in with XAMAN to chat.')};
-  ws.onclose=()=>{ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
+  ws.onclose=()=>{window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
 function later(){if(document.hidden)return;setTimeout(connect,Math.min(30e3,2e3*2**Math.min(retry++,4)))}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
+addEventListener('pagehide',()=>{try{if(ws){ws.onclose=null;ws.close();ws=null}}catch(e){}});
 
 // my position (few updates on phones)
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
 function myPos(){const c=W(),m=c.getMode();if(m==='explore')return [c.P.pos.x,c.P.pos.y,c.P.pos.z];if(m==='fly'){const d=c.drone&&c.drone();const q=d&&d.visible?d.position:c.C.position;return [q.x,q.y-2.4,q.z]}return [c.C.position.x,Math.max(0,c.C.position.y-2.4),c.C.position.z]}
-function sendPos(now){if(!ws||ws.readyState!==1||now-lastSend<250)return;const p=myPos().map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=bt?'b':c.getMode()==='explore'?'w':'f',jt=window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em;
-  if(k===lastPos&&now-lastSend<5000)return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{})}))}
+window.__cityWanted=cityWanted;
+function sendPos(now,urgent=false){const cv=window.__traffic?.loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&now-lastSend<250))return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
+  // Keep the existing presence heartbeat comfortably inside Wanted’s 6.5s idle limit.
+  const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
+  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}
 
-let fr=0,lastLoop=0;function loop(now){requestAnimationFrame(loop);const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
+let fr=0,lastLoop=0;function loop(now){requestAnimationFrame(loop);const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);cityWanted.update(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
   if(selfBub&&c.P&&c.P.pos){if(selfT&&Date.now()>selfT){selfBub.classList.add('out');selfT=0;setTimeout(()=>{if(!selfT)selfBub.style.display='none'},450)}if(selfBub.style.display!=='none'){_v.set(c.P.pos.x,c.P.pos.y+(c.getMode&&c.getMode()==='walk'?3.2:5),c.P.pos.z);_v.project(c.C);selfBub.style.transform=`translate3d(${((_v.x+1)/2*innerWidth).toFixed(1)}px,${((1-_v.y)/2*innerHeight).toFixed(1)}px,0) translate(-50%,-100%)`;selfBub.style.visibility=_v.z<1?'':'hidden'}}
   // Peer position smoothing per second, not per frame (same feel as the old .12/.18 at 60 fps).
   const k=1-Math.exp(-ldt*(MOB?7.7:11.9)),w=innerWidth,h=innerHeight,doTags=!MOB||fr%2===0,t=now/1000;
@@ -149,7 +174,7 @@ if(/[?&]debug=1/.test(location.search))window.__cityChat={bubble,upsert,peers,me
 (function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop)},MOB?1500:400)})();
 window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
   window.__estatesCityPresencePaused=Boolean(paused);
-  if(paused){if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}
+  if(paused){window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}
   else {lastPos='';lastSend=0;connect();}
 }};
 // ---------- NFT characters (RACC / Firekeepers / 589 Protocol holders) ----------

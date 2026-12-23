@@ -92,6 +92,7 @@ async function init() {
   }
   const arcade = coffee && L.shops.find(shop => shop.id === 'arcade');
   const district = coffee ? makeDistrict(aionStorage, !!arcade) : null;
+  const cinderMarket = window.__cityScene === 'xrpl' && Q.get('cinder-market') === '1';
   const man = await fetch(new URL('models.json', ASSETS)).then(r => r.json());
   const ids = man.models.map(m => m.id);
   const crowdIds = man.models.filter(m => !m.namedOnly).map(m => m.id);
@@ -183,7 +184,7 @@ async function init() {
   agents.forEach((a,i)=>{a.crowdSlot=i;a.crowdSample={actor:a,x:a.x,z:a.z};});
   const vis = a => fr.intersectsSphere(sph.set(v.set(a.x, 1, a.z), 1.2));
   function stepNamed(a, dt, now) {
-    const e = district?.assignment(a.named.id) ?? activeEntry(a.named.schedule, nowMin());
+    const e = district?.assignment(a.named.id, cinderMarket ? nowMin() : null) ?? activeEntry(a.named.schedule, nowMin());
     if (a.entry !== e) {
       a.entry = e;
       a.pending = e.say;

@@ -144,3 +144,22 @@ test('verified burn monuments remain solid even when the same wallet also has a 
  assert.equal(site(3).sinkhole,true);
  assert.ok(site(2).h>site(1).h&&site(1).h>site(3).h);
 });
+
+test('exchange receipts are exact, independent of drawn arrows, and exclude conflicting or inferred movements',async()=>{
+ const {exchangeReceipts}=await import('../client/js/wallet-city-core.mjs');
+ const key=W(7),ex={[key]:'Exchange'};
+ const movement=(h,source,destination,amount,more={})=>({market:'BURN',source,destination,amount,kind:'XRP transfer',
+  unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64),...more});
+ const incoming=movement('a',W(1),key,'0.100001',{detail:'Validated 2026-12-08T00:00:00Z · destination tag 0'});
+ const index=exchangeReceipts([incoming,{...incoming,market:'IMM',receipt:incoming.receipt.slice(0,-64)+'A'.repeat(64)},
+  movement('b',W(2),key,'0.2'),movement('c',key,W(3),'1.000001'),
+  movement('d',W(3),key,'90',{kind:'Proceeds traced'}),
+  movement('e',W(3),key,'9'),movement('E',W(3),key,'8'),
+  movement('f',W(4),key,'1',{receipt:'https://other.test/tx/f'}),
+  movement('1',W(4),key,'2',{unit:'IMM'})],ex);
+ const group=index.groups.get(key);
+ assert.equal(index.conflicts,1);assert.equal(group.into,'0.300001');assert.equal(group.out,'1.000001');
+ assert.deepEqual(group.inbound.map(r=>r.hash),['A'.repeat(64),'B'.repeat(64)]);
+ assert.deepEqual([...group.inbound[0].markets],['BURN','IMM']);assert.equal(group.inbound[0].tag,0);
+ assert.equal(group.outbound[0].to,W(3));
+});

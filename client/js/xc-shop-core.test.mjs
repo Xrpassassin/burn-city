@@ -1,0 +1,11 @@
+import assert from 'node:assert';
+import * as K from './xc-shop-core.mjs';
+assert.strictEqual(K.chainForCity('solana'), 'solana'); assert.strictEqual(K.chainForCity('xrpl'), null); assert.strictEqual(K.chainForCity('sui'), 'sui');
+assert.strictEqual(K.fmtUnits('13540000'), '0.01354'); assert.strictEqual(K.fmtUnits('1000000000'), '1'); assert.strictEqual(K.fmtUnits('1234567891'), '1.234567…');
+assert.strictEqual(K.exactUnits('13541234'), '0.013541234'); assert.strictEqual(K.fmtNative('500000000', 'sui'), '0.5 SUI'); assert.strictEqual(K.fmtUnits('x'), '—');
+assert.strictEqual(K.countdown(61000), '1:01'); assert.strictEqual(K.countdown(0), 'expired');
+assert.strictEqual(K.payLink('solana', 'Addr', '13541234', 'XQ1'), 'solana:Addr?amount=0.013541234&memo=XQ1'); assert.strictEqual(K.payLink('sui', 'a', '1'), null);
+assert(K.txidLooksValid('solana', '5'.repeat(88))); assert(!K.txidLooksValid('solana', 'abc')); assert(K.txidLooksValid('sui', 'A'.repeat(44)));
+assert.deepStrictEqual(K.groupProducts([{ group: 'jetpack' }, { group: 'skin' }]).map(g => g[0]), ['skin', 'jetpack']);
+assert.strictEqual(K.burnLabel({ bps: 3220, asset: 'BURN' }), '32.2% burned as BURN'); assert.strictEqual(K.burnLabel({ bps: 322, asset: 'IMG' }), '3.22% burned as IMG');
+console.log('xc-shop-core tests passed');

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { registerWalkInShop, localShopPoint,worldShopPoint,insideShop,atShopCounter,stopAtShopWalls,guardShopCamera } from './walk-in-shop-core.mjs';
+const shop=registerWalkInShop('test',{x:22,y:0,z:17},1.1);
+const W=(x,y,z)=>worldShopPoint(shop,x,y,z);
+const L=p=>localShopPoint(shop,p);
+const walk=(from,to)=>{stopAtShopWalls(to,from,{x:2,y:0,z:1});return L(to);};
+assert.ok(insideShop(shop,W(0,0,0)));
+assert.ok(atShopCounter(shop,W(0,0,-1)));
+assert.ok(!atShopCounter(shop,W(0,0,5)));
+assert.ok(Math.abs(walk(W(0,0,6),W(0,0,0)).z)<.001,'enter via open doorway');
+assert.ok(walk(W(-6,0,0),W(0,0,0)).x<-4.45,'wall cannot tunnel even in a large frame');
+assert.ok(walk(W(2.5,0,6),W(2.5,0,0)).z>3.45,'front wall remains solid next to doorway');
+assert.ok(walk(W(0,0,0),W(0,0,-3)).z>-1.8,'counter remains solid');
+assert.ok(walk(W(0,0,0),W(0,4,0)).y<2.6,'roof blocks upward movement');
+assert.ok(L(guardShopCamera(W(0,0,0),W(-9,1.75,0))).x>-4.2,'camera stays on player side of wall');
+assert.ok(L(guardShopCamera(W(0,0,0),W(0,2,7))).z>6.9,'camera can see through doorway');
+console.log('Walk-in shop doorway, walls/ceiling, fixtures, camera and counter bounds passed on rotated lot.');

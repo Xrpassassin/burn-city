@@ -11,6 +11,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildPlayerWalker, poseWalker, setWalkerBodyHidden } from './walker.js';
 import { getPlayerModel } from './player-model-choice.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
+import { createCityStick, rightYawLook, stationControlsMode } from './walk-controls.mjs';   // the City's stick + look (Dec 9, 2026; ?stationcontrols=classic = old)
 import { INTERIOR_ORIGIN, VOLUMES, SPAWN, CUPOLA_VIEW, EARTH_PITCH, PROPS, floatState, stepFloat, look, lookDir, cameraFor, promptAt, moduleAt,
   propsState, stepProps, combineInput } from './iss-interior-core.mjs';
 
@@ -108,6 +109,7 @@ function css() {
 #bcIss .ud{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:calc(env(safe-area-inset-bottom) + 22px);display:grid;gap:10px}
 #bcIss .ud button{width:58px;height:52px;font-size:20px}
 #bcIss.desk .stick,#bcIss.desk .ud{display:none}
+#bcIss.desk .bc-wstick{display:none!important}
 #bcIssPrompt{position:fixed;left:0;top:0;z-index:48;pointer-events:auto;min-height:40px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation}
 #bcIssFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcIssFade.on{opacity:1}`;
   document.head.append(s);
@@ -303,12 +305,16 @@ export function createIssInterior({ city, onExit, test = false }) {
 
   // input: stick, up/down buttons, drag-to-look, keys (captured only while inside)
   const keys = new Set(), stick = [0, 0], held = new Map(); let stickId = null, lookId = null, lastX = 0, lastY = 0, dYaw = 0, dPitch = 0, earthMode = false, lastInputAt = 0;
-  const stickEl = $('#bcIssStick');
+  const CITYC = stationControlsMode(location.search) === 'city';   // City stick/look (default); zero-g float physics unchanged
+  let stickEl = $('#bcIssStick'), cs = null;
+  if (CITYC) { stickEl.remove(); cs = createCityStick(hud, { label: 'Float', id: 'bcIssStick', className: 'stick', run: false }); cs.onInput = () => { lastInputAt = performance.now(); }; stickEl = cs.el; }
   const setStick = (x, y) => { stick[0] = x; stick[1] = y; stickEl.style.setProperty('--sx', `${x * 34}%`); stickEl.style.setProperty('--sy', `${-y * 34}%`); };
   const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); setStick(nx / l, ny / l); lastInputAt = performance.now(); };
+  if (!CITYC) {
   stickEl.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (stickId !== null) return; stickId = e.pointerId; try { stickEl.setPointerCapture(stickId); } catch {} moveStick(e); });
   stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(n, e => { if (e.pointerId === stickId) { stickId = null; setStick(0, 0); } });
+  }
   for (const [sel, dir] of [['#bcIssUp', 1], ['#bcIssDown', -1]]) {
     const b = $(sel);
     b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { b.setPointerCapture(e.pointerId); } catch {} held.set(e.pointerId, dir); lastInputAt = performance.now(); });
@@ -316,11 +322,14 @@ export function createIssInterior({ city, onExit, test = false }) {
   }
   const lookEl = $('.look');
   lookEl.addEventListener('pointerdown', e => { if (lookId !== null) return; lookId = e.pointerId; lastX = e.clientX; lastY = e.clientY; try { lookEl.setPointerCapture(lookId); } catch {} });
-  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; lastX = e.clientX; lastY = e.clientY; earthMode = false; });
+  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return;
+    if (CITYC) { const d = rightYawLook(e.clientX - lastX, e.clientY - lastY, e.pointerType === 'mouse' ? 'mouse' : 'touch'); dYaw += d.yaw; dPitch += d.pitch; }   // City rate + direction
+    else { const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; }
+    lastX = e.clientX; lastY = e.clientY; earthMode = false; });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) lookEl.addEventListener(n, e => { if (e.pointerId === lookId) lookId = null; });
   addEventListener('keydown', e => { if (!active || !KEYS.has(e.code) || e.altKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return; keys.add(e.code); lastInputAt = performance.now(); e.preventDefault(); e.stopImmediatePropagation(); }, true);
   addEventListener('keyup', e => { keys.delete(e.code); }, true);
-  const clearInput = () => { keys.clear(); held.clear(); stickId = lookId = null; setStick(0, 0); };
+  const clearInput = () => { keys.clear(); held.clear(); stickId = lookId = null; setStick(0, 0); cs?.reset(); };
   addEventListener('blur', clearInput);
   $('#bcIssLeave').addEventListener('click', e => { e.stopPropagation(); if (active) onExit?.('leave'); });
   chip.addEventListener('pointerdown', e => e.stopPropagation());
@@ -400,7 +409,7 @@ export function createIssInterior({ city, onExit, test = false }) {
     // look + float
     if (dYaw || dPitch) { st = look(st, dYaw, dPitch); dYaw = dPitch = 0; }
     const upHeld = [...held.values()].filter(v => v > 0).length ? 1 : 0, downHeld = [...held.values()].filter(v => v < 0).length ? 1 : 0;
-    const input = combineInput({ keys, stick, upHeld, downHeld });
+    const input = combineInput({ keys, stick: cs ? [cs.x, cs.forward] : stick, upHeld, downHeld });
     if (earthMode && (Math.abs(input.x) + Math.abs(input.y) + Math.abs(input.up) > .2)) earthMode = false;
     if (earthMode) {   // ease the view down through the windows and drift to the middle of the Cupola
       st = { ...st, pitch: st.pitch + (EARTH_PITCH - st.pitch) * (1 - Math.exp(-dt * 2.5)) };
@@ -445,7 +454,7 @@ export function createIssInterior({ city, onExit, test = false }) {
   const api = {
     root, ready, enter, exit, act, layer: ISS_LAYER, error: null,
     get active() { return active; },
-    state: () => ({ active, p: st.p.map(x => +x.toFixed(2)), v: st.v.map(x => +x.toFixed(2)), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2), roll: +st.roll.toFixed(3),
+    state: () => ({ active, controls: cs ? 'city' : 'classic', p: st.p.map(x => +x.toFixed(2)), v: st.v.map(x => +x.toFixed(2)), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2), roll: +st.roll.toFixed(3),
       module: moduleAt(st.p).id, prompt: wanted(), earthMode, camDist: +camDist.toFixed(2), bodyHidden, pushes: st.pushes, bumps: st.bumps,
       propHits: props.reduce((a, o) => a + o.hits, 0), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error }),
     // test hooks (city-space only passes these through behind ?isstest=1 / ?debug=1)

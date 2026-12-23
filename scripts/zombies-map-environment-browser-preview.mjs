@@ -55,10 +55,26 @@ try{
     document.body.appendChild(renderer.domElement);
     const camera=new THREE.PerspectiveCamera(64,innerWidth/innerHeight,.1,250);
     const world=createCodWorld(scene,layout,{low:mobile});
+    if(name==='cosmodrome' && layout.moonRelay) {
+      const {console,pad}=layout.moonRelay, base = [255,0,0,1,[0,0,0,0,0],0];
+      const at=(point,m)=>world.prompt({...point,y:0,lv:0},m,900,['flamer'],0);
+      if(at(console,base)?.t!=='Relay 04: listen') throw Error('Telemetry relay prompt does not match the server layout');
+      if(at(pad,base)?.t?.includes('signal')) throw Error('Pad hint appeared before the relay clue');
+      base[5]=1;
+      if(at(pad,base)?.t!=='Launch Pad: hear the return signal') throw Error('Shared relay state did not reveal the pad interaction');
+    }
+
     world.applyEnv();
     // Visual QA uses a finished/unlocked match so dark-zone floor tint does
     // not conceal the art. Does not change any live map or networking state.
-    world.update(.016,[(1<<Math.min(24,layout.zones.length))-1,0,0,1]);
+    const openBits=(1<<Math.min(24,layout.zones.length))-1;
+    for(let i=0;i<60;i++)world.update(.016,[openBits,0,0,0]);
+    const off=world.zombieIncidentAtmosphere();
+    for(let i=0;i<60;i++)world.update(.016,[openBits,0,0,1]);
+    const on=world.zombieIncidentAtmosphere();
+    const concrete=scene.getObjectByName('zombies-structural-walls');
+    if(!concrete?.material?.map||!off.sites||off.sites>(mobile?8:14)||on.drawCalls!==2||off.power>=.04||on.power<=.96)
+      throw Error('Expected concrete walls, bounded incident set and visible power transition on '+name);
     const sites=planZombiesRoomDressing(layout,{low:mobile});
     const containmentSites=planZombiesBioContainment(layout,{low:mobile});
     const preferred=containmentSites[0]||
@@ -87,7 +103,7 @@ try{
     window.__zombieRoomPreview={renderer,scene,world,camera,preferred};
     return {name,map:layout.name,kind:layout.kind,theme:preferred.theme,
      drawCalls:renderer.info.render.calls,sites:info.sites,instances:info.instances,
-     batches:info.drawCalls,ruins,containment,
+     batches:info.drawCalls,ruins,containment,incident:{off,on},
      cc0ScanUrl:slab.material.map.image?.src||null,
      rendererBytes:renderer.domElement.width*renderer.domElement.height*4};
    },{name,layout,mobile:view.mobile});

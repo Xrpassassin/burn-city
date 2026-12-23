@@ -1,6 +1,6 @@
 import { MOONWALK } from './emote-core.mjs';
-import { WARDROBE, OWNER_LOOK, wardrobeItem } from './wardrobe-catalog.mjs';
-import { login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
+import { WARDROBE, OWNER_LOOK, FREE_HUMAN_LOOKS, HUMAN_BODIES, HUMAN_SKIN_TONES, freeHumanLook, wardrobeItem } from './wardrobe-catalog.mjs';
+import { equipGuestHuman, getWardrobeModel, login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
 
 function walletLink(raw) {
@@ -25,27 +25,68 @@ export async function openWardrobe() {
   title.id = 'wardrobeTitle';
   dialog.setAttribute('aria-labelledby', title.id);
   status.setAttribute('role', 'status');
-  const list = el('div'), checkout = el('div');
+  const list = el('div'), checkout = el('div'), basics = el('fieldset');
+  basics.className = 'wardrobe-basics';
+  const select = (label, choices) => {
+    const wrapper = el('label', label), input = el('select');
+    for (const [value, text] of choices) {
+      const option = el('option', text);
+      option.value = value;
+      input.append(option);
+    }
+    wrapper.append(input);
+    basics.append(wrapper);
+    return input;
+  };
+  basics.append(el('legend', 'Free human appearance'));
+  const body = select('Body style', Object.entries(HUMAN_BODIES));
+  const tone = select('Skin tone', HUMAN_SKIN_TONES.map((name, i) => [String(i), name]));
+  let edited = false;
+  const loadBasicSelection = () => {
+    const look = freeHumanLook(getWardrobeModel());
+    if (look) { body.value = look.sex; tone.value = String(look.skin); }
+  };
+  loadBasicSelection();
+  const chosenHuman = () => FREE_HUMAN_LOOKS.find(look => look.sex === body.value && look.skin === Number(tone.value));
+  const apply = button('Equip free look', () => {
+    const look = chosenHuman();
+    if (!look) return;
+    if (state?.signedIn) void choose(look, true);
+    else if (equipGuestHuman(look.id)) { say(look.label + ' equipped.'); renderBasics(); }
+  });
+  basics.append(apply);
+  const changed = () => { edited = true; renderBasics(); };
+  body.addEventListener('change', changed);
+  tone.addEventListener('change', changed);
   list.className = 'wardrobe-list';
   checkout.className = 'wardrobe-checkout';
   header.append(title, button('Close', () => dialog.close()));
-  dialog.append(header, status, list, checkout);
+  dialog.append(header, status, basics, list, checkout);
   document.body.append(dialog);
   dialog.showModal();
   let state, busy = false, run = 0;
   const say = message => { status.textContent = message; };
   dialog.addEventListener('close', () => { ++run; dialog.remove(); });
   const valid = (job, auth) => dialog.open && job === run && auth.token === login().token;
+  function renderBasics() {
+    const auth = login();
+    const active = chosenHuman()?.id === getWardrobeModel();
+    apply.textContent = active ? 'Equipped' : 'Equip free look';
+    apply.disabled = busy || active || Boolean(auth.token && auth.account && !state?.signedIn);
+    body.disabled = tone.disabled = busy;
+  }
   function render() {
+    renderBasics();
     list.replaceChildren();
     if (!state.signedIn) {
-      list.append(button('Sign in with Xaman', async () => {
+      list.append(button('Sign in with Xaman for premium items', async () => {
         dialog.close();
         const signed = await openEstateXamanSignIn({ purpose: 'open your BURN City wardrobe' }).catch(() => null);
         if (signed) void openWardrobe();
       }));
     }
     for (const look of state.owned.includes(OWNER_LOOK.id) ? [...WARDROBE, OWNER_LOOK] : WARDROBE) {
+      if (freeHumanLook(look.id)) continue;
       const row = el('div'), owned = state.owned.includes(look.id);
       const active = look.id === state.selected;
       const action = active ? 'Equipped' : owned ? 'Equip' : 'Unlock · 2 XRP';
@@ -118,11 +159,13 @@ export async function openWardrobe() {
       if (valid(job, auth)) { busy = false; render(); }
     }
   }
-  say('Loading your wardrobe…');
+  renderBasics();
+  say('Loading premium items…');
   try {
     state = await refreshWardrobe();
     if (!dialog.open) return;
-    say(state.exempt ? 'All skins unlocked through your free City jetpack.' : 'Character skins for BURN City.');
+    if (!edited) loadBasicSelection();
+    say(state.exempt ? 'Premium skins unlocked through your free City jetpack.' : 'Basic looks are free. Premium skins and emotes are separate.');
     render();
-  } catch { if (dialog.open) say('Could not load the wardrobe. Close it and try again.'); }
+  } catch { if (dialog.open) say('Could not load account items. Close and reopen to retry.'); }
 }

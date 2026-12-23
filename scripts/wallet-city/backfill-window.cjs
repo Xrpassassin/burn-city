@@ -17,8 +17,8 @@ async function capture(token,first,last,{get=(method,params)=>rpc(method,params,
   get('amm_info',{asset:{currency:'XRP'},asset2:{issuer,currency},ledger_index:last}).catch(()=>null),
  ]);
  const quote=poolQuote(amm,tip,asset),pool=quote?.pool||null;
- const blackholed=info?.validated===true&&info.ledger_index===last&&info.account_data?.Account===issuer&&
-  !info.account_data.AMMID&&isBlackholedInfo(info);
+ const knownIssuer=info?.validated===true&&info.ledger_index===last&&info.account_data?.Account===issuer&&!info.account_data.AMMID;
+ const blackholed=knownIssuer&&isBlackholedInfo(info);
  const empty=()=>({rows:[],complete:false});
  const [issuerHistory,poolHistory]=await Promise.all([
   blackholed?scan(get,issuer,first,last,10).catch(empty):empty(),
@@ -27,7 +27,7 @@ async function capture(token,first,last,{get=(method,params)=>rpc(method,params,
  const burnResult=burnReceipts(issuerHistory.rows,asset,first,last);
  const swaps=pool?discoverPool(poolHistory.rows,pool,asset,0,tip.time,undefined,true).clean_swaps:[];
  return {token,issuer,currency,first,last,ledger_hash:tip.hash,pool,
-  issuer_blackholed_at_end:!!blackholed,issuer_history_complete:issuerHistory.complete,pool_history_complete:poolHistory.complete,
+  issuer_blackholed_at_end:!!blackholed,issuer_status:knownIssuer?(blackholed?'blackholed':'not_blackholed'):'unavailable',issuer_history_complete:issuerHistory.complete,pool_history_complete:poolHistory.complete,
   burns:burnResult,swaps};
 }
 async function run(){

@@ -276,7 +276,7 @@ export function createMMO(ctx) {
     for (const g of S.guards) { const d = Math.hypot(g.g.x - P.x, g.g.z - P.z); g.a.root.visible = d < far; if (d < far) g.a.update(dt); }
     if (S.t > 0) return; S.t = .5;
     if (!S.loading && (S.retry = (S.retry || 0) - .5) <= 0 && NEAR.some(p => Math.hypot(p.x - P.x, p.z - P.z) < LOAD_R)) ensureLoaded();
-    updateSites(performance.now() / 1000);
+    if(!G.ithren?.sharedFoes)updateSites(performance.now() / 1000);
     for (const L of S.npcs) { if (L.town) continue; const m = S.town ? S.town.marker(L.N.id) : MQ.marker(G.save, L.N.id); L.sp.visible = !!m && Math.hypot(L.x - P.x, L.z - P.z) < 80; if (m) L.sp.material = MK[m]; }
     for (const B of MM.BOARDS) if (B.sp) { const any = MQ.IDS.some(id => MQ.QUESTS[id].town === B.town && MQ.available(G.save, id)); B.sp.visible = any && Math.hypot(B.x - P.x, B.z - P.z) < 80; }
   }

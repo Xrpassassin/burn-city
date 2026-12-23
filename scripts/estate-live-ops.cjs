@@ -36,9 +36,11 @@ async function status(){
   bootstrap:exists('estate_img_scan_bootstrap')?openDb().prepare('SELECT start_ledger_index,start_ledger_hash FROM estate_img_scan_bootstrap WHERE id=1').get()||null:null,
   checkpoint:exists('estate_img_scan_watermarks')?openDb().prepare('SELECT ledger_index,scanned_through_ms FROM estate_img_scan_watermarks WHERE id=1').get()||null:null};
  if(process.env.TOKEN_SECRET){
-  const crypto=require('node:crypto'),payload=Buffer.from(JSON.stringify({acct:treasury,exp:Date.now()+30000})).toString('base64url');
+  // production only accepts tokens bound to a device session (server/auth-sessions.js): mint a 30 s one and end it right after
+  const Ses=req('./server/auth-sessions'),ses=Ses.create(treasury,{ua:'estate-live-ops'});
+  const crypto=require('node:crypto'),payload=Buffer.from(JSON.stringify({acct:treasury,exp:Date.now()+30000,sid:ses.sid,tr:0})).toString('base64url');
   const token=payload+'.'+crypto.createHmac('sha256',process.env.TOKEN_SECRET).update(payload).digest('base64url');
-  const result=await fetch('http://127.0.0.1:'+C.PORT+'/api/estates/payouts',{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(5000)});
+  let result;try{result=await fetch('http://127.0.0.1:'+C.PORT+'/api/estates/payouts',{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(5000)});}finally{Ses.revoke(treasury,'this',ses.sid);}
   if(!result.ok)throw Error('live_status_http_'+result.status);
   const s=await result.json();report.liveStatus={distributionStatus:s.distributionStatus,distributionsEnabled:s.distributionsEnabled,capitalFundingEnabled:s.capitalFundingEnabled,imgXrpProfitDistributionsEnabled:s.imgXrpProfitDistributionsEnabled,liquidityStatus:s.liquidityStatus};
  }

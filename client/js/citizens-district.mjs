@@ -1,4 +1,6 @@
 // Project AION's first district. Its clock and decisions depend on the NPCs in the City scene.
+import { cinderShift } from './npc-cinder-enterprise.mjs';
+
 const districtPlace = id => 'district:' + id;
 
 export const DISTRICT_CAST = [
@@ -14,12 +16,12 @@ export const DISTRICT_CAST = [
   },
   {
     id: 'jax', name: 'Jax Vale', modelId: 'inked-warrior', faction: 'Cinder Crew',
-    personality: 'A proud Cinder Crew member who holds grudges and hates backing down in public.',
+    personality: 'Runs Cinder salvage intake behind Pixel Arcade. Knows how to bring broken gear back to life and hates backing down in public.',
     dialogue: ["I've been on this block my whole life. Roe still talks like I'm passing through."]
   },
   {
     id: 'nia', name: 'Nia Moss', modelId: 'gothic-elegance', faction: 'Cinder Crew',
-    personality: 'The crew member who knows how to get Jax to walk away. She grew up with Skye.',
+    personality: 'Keeps the Cinder exchange ledger and refuses to move anything that belongs to a neighbor. She grew up with Skye and knows how to get Jax to walk away.',
     dialogue: ["Skye and I used to feed quarters into the same cabinet. Things were easier then."]
   }
 ].map(profile => ({
@@ -179,13 +181,18 @@ export function makeDistrict(storage = null, hasArcade = true) {
     get phase() { return phase; },
     get outcome() { return outcome; },
     get coffeeClosed() { return phase === 'aftermath' && mayaSawClash; },
-    assignment(id) {
+    assignment(id, enterpriseMinute = null) {
       if (phase === 'aborted') return assignments.routine[id];
       if (phase === 'aftermath' && !mayaSawClash) {
         if (id === 'maya') return assignments.routine.maya;
         if (id === 'ines') return streetPatrol;
       }
       if (phase === 'settled') {
+        // Existing community scenes win; only change open hours after the truce.
+        if (outcome === 'truce' && hasArcade && Math.floor(elapsed / 20) % 2) {
+          const enterprise = cinderShift(id, enterpriseMinute);
+          if (enterprise) return enterprise;
+        }
         if (outcome === 'truce' && hasArcade) {
           return Math.floor(elapsed / 20) % 2 ? openShift[id] : assignments.community[id];
         }

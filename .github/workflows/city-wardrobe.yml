@@ -1,0 +1,42 @@
+name: City wardrobe checks
+on:
+  pull_request:
+    paths:
+      - 'client/js/wardrobe-*.mjs'
+      - 'client/js/folk-avatar.mjs'
+      - 'client/js/folk-motion.mjs'
+      - 'client/js/folk-gait*.mjs'
+      - 'scripts/city-folk-gait-browser.mjs'
+      - 'client/js/player-look*'
+      - 'client/wardrobe.css'
+      - 'server/avatar-wardrobe.js'
+      - 'server/player-look.js'
+      - 'server/shop.js'
+      - 'test/wardrobe-sim.js'
+      - 'test/player-model-presence-sim.js'
+      - '.github/workflows/city-wardrobe.yml'
+permissions:
+  contents: read
+jobs:
+  wardrobe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run test:shared-avatar
+      - run: node test/wardrobe-sim.js
+      - run: node test/player-model-presence-sim.js
+      - run: node --test client/js/folk-gait.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify human gait with native city keyboard and touch
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/folk-gait.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-folk-gait-browser.mjs http://127.0.0.1:8382

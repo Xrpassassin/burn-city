@@ -49,6 +49,8 @@ export const IthrenNet = {
   retry: 0,
   closed: false,
   ctx: null,
+  sharedFoes: false,
+  combatReady: false,
 
   connect(ctx) {
     this.disconnect();
@@ -64,15 +66,15 @@ export const IthrenNet = {
   },
 
   _open(resume) {
-    if (this.closed) return;
+    if (this.closed||this.ws) return;
     let ws;
     try { ws = new WebSocket(this._url = wsUrl(resume)); }
     catch (e) { this._schedule(); return; }
     this.ws = ws;
-    ws.addEventListener('open', () => { this.retry = 0; this.sendAt = 0; this._send(true); });
-    ws.addEventListener('message', ev => { try { this._onMsg(JSON.parse(ev.data)); } catch (e) { /* ignore */ } });
+    ws.addEventListener('open', () => { if(this.ws!==ws)return; this.retry = 0; this.sendAt = 0; this._send(true); });
+    ws.addEventListener('message', ev => { try { if(this.ws===ws)this._onMsg(JSON.parse(ev.data)); } catch (e) { /* ignore */ } });
     ws.addEventListener('close', ev => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return; this.ws = null; this.combatReady=false;
       if (this.closed) return;
       if (ev && ev.code === 4003) return;   // ranked refused — never retry
       this._schedule();
@@ -89,14 +91,22 @@ export const IthrenNet = {
   _onMsg(m) {
     if (!m || m.t !== 'ithren') return;
     if (m.e === 'init') {
+      const G=this.ctx?.G;
+      if(this.room!==m.room||this.me!==m.me||this.rk!==m.rk)G?.sharedEnemies?.clear();
       this.me = m.me; this.rk = m.rk; this.room = m.room;
+      this.combatReady=m.combat===1&&G?.worldCoopEnabled===true&&!/[?&]sharedfoes=0(&|$)/.test(location.search);   // ?sharedfoes=0 = local foes only
+      if(this.combatReady&&!this.sharedFoes){this.sharedFoes=true;G.beginSharedEnemies();}
+      this._send(true);
       if (m.rk) sessionStorage.setItem(RK, m.rk);
       return;
     }
     if (m.e === 'snap') {
       this.n = m.n || 1;
       this._syncPeers(m.peers || []);
-    }
+      if(this.combatReady&&Array.isArray(m.foes))this.ctx.G.sharedEnemies?.sync(m.foes);
+    }else if(this.combatReady&&m.e==='foe_kill')this.ctx.G.sharedEnemies?.award(m);
+    else if(this.combatReady&&m.e==='foe_hit')this.ctx.G.sharedEnemyHit?.(m);
+    else if(this.combatReady&&m.e==='foe_strike')this.ctx.G.sharedEnemyStrike?.(m);
   },
 
   _send(force) {
@@ -112,9 +122,16 @@ export const IthrenNet = {
       a: (P.actor && P.actor.curName) || (P.state === 'run' || P.moving ? 'Walk' : 'Idle'),
       n: (G.save && G.save.hero && G.save.hero.name) || '',
       look: lookOf(G),
-      g: gearOf(G, ctx.R)
+      g: gearOf(G, ctx.R),
+      ...(this.combatReady&&!G.deep?.inside&&G.realm==='world'&&{coop:1,alive:P.alive===true})
     };
     try { ws.send(JSON.stringify(msg)); } catch (e) { /* drop */ }
+  },
+
+  hitFoe(e, h) {
+    if(!this.combatReady||this.ctx?.G?.deep?.inside||this.ws?.readyState!==1)return false;
+    const kind=h.netKind||h.kind;
+    try {this.ws.send(JSON.stringify({t:'foe_hit',id:e.netId,gen:e.netGen,kind,damage:h.amt}));return true;} catch{return false;}
   },
 
   say(text) {
@@ -244,7 +261,8 @@ export const IthrenNet = {
   },
 
   disconnect() {
-    this.closed = true;
+    this.closed = true;this.sharedFoes=false;this.combatReady=false;
+    this.ctx?.G?.sharedEnemies?.clear();
     try { if (this.ws) this.ws.close(); } catch (e) { /* */ }
     this.ws = null;
     const ctx = this.ctx;

@@ -16,6 +16,7 @@
 //   GET /api/launchpad          -> same object as JSON; ?status=1 -> fetch health
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const {isValidClassicAddress}=require('xrpl');
 
 const API = 'https://api.xrpl.fun/v1/crucible';
 const enabled = () => process.env.LAUNCHPAD_LIVE !== '0';
@@ -57,7 +58,16 @@ function build(tokens, prev, { curves = {}, now = Date.now() } = {}) {
   for (const x of graduated) if (!bonded[x] && wasLot.has(x)) bonded[x] = new Date(now).toISOString();
   const keys = {}; for (const t of gradToks) keys[t.ticker] = t.issuer + '-' + curHex(t.ticker);
   const photos = {}; for (const t of list) { const u = safeUrl(t.photoUrl); if (u) photos[t.issuer + '-' + curHex(t.ticker)] = u; }
-  return { ts: new Date(now).toISOString(), source: 'api.xrpl.fun crucible (live)', live: true, lots, graduated, bonded, keys, photos };
+  // Independent of the small visual lot list: keep exact identities, not ticker keys.
+  const launchAssets=[],seen=new Set();
+  for(const t of list){
+    if(launchAssets.length>=256)break;
+    if(!['CURVE','GRADUATED','LAUNCHED'].includes(t.status)||!isValidClassicAddress(t.issuer))continue;
+    const currency=curHex(t.ticker), id=t.issuer+'_'+currency;
+    if(currency==='XRP'||seen.has(id))continue;
+    seen.add(id);launchAssets.push({id,issuer:t.issuer,currency,ticker:t.ticker,status:t.status});
+  }
+  return { launchAssets, ts: new Date(now).toISOString(), source: 'api.xrpl.fun crucible (live)', live: true, lots, graduated, bonded, keys, photos };
 }
 // what the page gets (photos stay server-side: the logo pipeline uses them)
 const publicView = j => ({ ts: j.ts, source: j.source, live: !!j.live, lots: j.lots || [], graduated: j.graduated || [], bonded: j.bonded || {}, keys: j.keys || {} });
@@ -119,5 +129,7 @@ function handle(req, res, url, { json }) {   // /api/launchpad
   res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache', etag: out.etag, 'x-content-type-options': 'nosniff' }); res.end(out.json); return true;
 }
 
-module.exports = { start, refresh, serve, handle, enabled, graduatedKeys, photoFor, recentBonds, status: () => ({ ...status, enabled: enabled() }),
+const walletRankLaunches=()=>enabled()&&Array.isArray(cur?.launchAssets)?cur.launchAssets:[];
+
+module.exports = { walletRankLaunches, start, refresh, serve, handle, enabled, graduatedKeys, photoFor, recentBonds, status: () => ({ ...status, enabled: enabled() }),
   _build: build, _boot: boot, _curHex: curHex, _setFetch: f => { fetchImpl = f; }, _good: GOOD, _data: () => cur, _stop: () => { if (timer) clearTimeout(timer); timer = null; } };

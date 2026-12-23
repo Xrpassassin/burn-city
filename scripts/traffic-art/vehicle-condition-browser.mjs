@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {trafficDiagnostic} from './traffic-browser-diagnostics.mjs';
 import { chromium } from 'playwright';
 const base=process.argv[2]||'http://127.0.0.1:8059';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -6,9 +7,11 @@ const shot=process.env.CONDITION_SHOTS;
 try{
  for(const [w,h,touch] of [[960,640,false],[390,844,true]]){
   const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
+  let diagnose;
   try{
    await ctx.route('**/*',r=>{const u=new URL(r.request().url());return u.origin!==base?r.abort():u.pathname.startsWith('/api/')?r.fulfill({status:404,json:{}}):r.continue();});
    const p=await ctx.newPage(),faults=[];
+   diagnose=await trafficDiagnostic(p);
    p.on('pageerror',e=>faults.push(e.message));
    p.on('console',e=>{if(/Shader Error|VALIDATE_STATUS/.test(e.text()))faults.push(e.text());});
    await p.goto(base+'/?q=low&mode=explore&pos=4,54,2.4&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&traffic=32&traffictest&street-links=1&city=xrpl&garage=preview',{waitUntil:'domcontentloaded'});
@@ -89,6 +92,6 @@ try{
    await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);
    assert.equal((await state()).body,damaged.body,'render-only condition must persist through exit');
    assert.deepEqual(faults,[]);
-  }finally{await ctx.close();}
+  }catch(e){await diagnose?.(e,w+'×'+h+' condition');throw e;}finally{await ctx.close();}
  }
 }finally{await browser.close();}

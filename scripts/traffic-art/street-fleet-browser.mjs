@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {trafficDiagnostic} from './traffic-browser-diagnostics.mjs';
 import { chromium } from 'playwright';
 const base=process.argv[2]||'http://127.0.0.1:8080';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -6,8 +7,10 @@ const path='/?q=low&mode=explore&pos=4,54,2.4&noenv=1&synccompile=1&live=0&noaeg
 try{
  for(const [width,height,touch,blocked] of [[1000,720,false,false],[390,844,true,false],[568,320,true,true]]){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+  let diagnose;
   try{
    const p=await ctx.newPage(), faults=[];let assets=0;
+   diagnose=await trafficDiagnostic(p);
    p.on('pageerror',e=>faults.push(e.message));
    p.on('console',e=>{if(/Shader Error|VALIDATE_STATUS/.test(e.text()))faults.push(e.text());});
    await ctx.route('**/*',r=>{
@@ -49,6 +52,6 @@ try{
    }else assert.equal(await p.evaluate(()=>window.__traffic.grp.getObjectByName('traffic-vehicles').visible),true);
    assert.equal(assets,1);assert.deepEqual(faults,[]);
    console.log(width+'×'+height+': '+(blocked?'asset failure returned to existing visible traffic':'replacement bodies render in traffic; existing garage controls work'));
-  }finally{await ctx.close();}
+  }catch(e){await diagnose?.(e,width+'×'+height+' fleet');throw e;}finally{await ctx.close();}
  }
 }finally{await browser.close();}

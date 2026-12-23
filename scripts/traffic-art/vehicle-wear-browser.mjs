@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import {trafficDiagnostic} from './traffic-browser-diagnostics.mjs';
 import {chromium} from 'playwright';
 const base=process.argv[2]||'http://127.0.0.1:8080';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try{
  for(const [w,h,touch,fleet] of [[1000,720,false,true],[390,844,true,true],[568,320,true,false]]){
   const ctx=await browser.newContext({viewport:{width:w,height:h},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+  let diagnose;
   try{
    await ctx.route('**/*',r=>{const u=new URL(r.request().url());return u.origin!==base?r.abort():u.pathname.startsWith('/api/')?r.fulfill({status:404,json:{}}):r.continue();});
    const p=await ctx.newPage(),faults=[];
+   diagnose=await trafficDiagnostic(p);
    p.on('pageerror',e=>faults.push(e.message));
    p.on('console',e=>{if(/Shader Error|VALIDATE_STATUS/.test(e.text()))faults.push(e.text());});
    const suffix=fleet?'1':'0';
@@ -40,6 +43,6 @@ try{
    await p.waitForFunction(()=>/Glass broken.*1 flat tire/.test(document.getElementById('city-loaner-status').textContent));
    assert.deepEqual(faults,[]);
    console.log(w+'×'+h+' '+(fleet?'new fleet':'legacy art')+': broken glass and one flat corner passed same-frame model and HUD checks');
-  }finally{await ctx.close();}
+  }catch(e){await diagnose?.(e,w+'×'+h+' wear');throw e;}finally{await ctx.close();}
  }
 }finally{await browser.close();}

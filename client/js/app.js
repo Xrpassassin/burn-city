@@ -1,4 +1,4 @@
-import {clampShipScale,nearestBuildings,poolsForBuildings} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
+import {clampShipScale,nearestBuildings,nearbyPoolInterest} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
@@ -2209,7 +2209,7 @@ if(GLASS_TUBES&&!planet&&Q.get('live')!=='0'){
  const reportNear=()=>{if(nearOff||document.hidden||typeof window.__citySend!=='function')return;const [x,z]=meXZ(),now=performance.now();
   if(now-lastNearAt<4000)return;if(lastNearPos&&Math.hypot(x-lastNearPos[0],z-lastNearPos[1])<25&&now-lastNearAt<20000)return;
   const near=nearestBuildings(E.nodes.filter(n=>N[n.name]&&N[n.name].pos).map(n=>({name:n.name,pos:N[n.name].pos})),x,z,20);
-  const a=poolsForBuildings(E.pools,near.map(n=>n.name)).slice(0,40),key=a.slice().sort().join(',');
+  const a=nearbyPoolInterest(E.pools,near.map(n=>n.name)),key=a.slice().sort().join(',');
   lastNearAt=now;lastNearPos=[x,z];lastNear=key;window.__citySend({t:'ammn',a});window.__ammNear={buildings:near.map(n=>n.name),amms:a,at:Date.now()}};
  setInterval(reportNear,2000);
  addEventListener('bc-amm-trades',ev=>{const m=ev.detail;if(!m||!Array.isArray(m.x))return;for(const r of m.x){const b=bridges.find(x=>x.p.amm===r.amm);if(!b||!(r.xrp>0))continue;

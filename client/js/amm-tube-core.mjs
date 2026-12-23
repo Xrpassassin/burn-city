@@ -36,3 +36,23 @@ export function poolsForBuildings(pools, names) {
   }
   return out;
 }
+
+
+// City presence WebSocket maxPayload is 512 bytes. Interests replace the
+// existing set, so batching cannot preserve it. Prefer pools connected to
+// the nearest buildings and keep the entire serialized packet within budget.
+export function nearbyPoolInterest(pools, orderedNames) {
+  const rank = new Map(orderedNames.map((name, i) => [name, i]));
+  const candidate = (pools || []).filter(p => p && (rank.has(p.a) || rank.has(p.b)))
+    .sort((a,b) => Math.min(rank.get(a.a) ?? Infinity, rank.get(a.b) ?? Infinity) -
+                   Math.min(rank.get(b.a) ?? Infinity, rank.get(b.b) ?? Infinity));
+  const a = [], seen = new Set(), encoder = new TextEncoder();
+  for (const p of candidate) {
+    if (typeof p.amm !== 'string' || !/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(p.amm) || seen.has(p.amm)) continue;
+    const next = [...a, p.amm];
+    if (encoder.encode(JSON.stringify({t:'ammn', a:next})).length > 512) continue;
+    seen.add(p.amm);
+    a.push(p.amm);
+  }
+  return a;
+}

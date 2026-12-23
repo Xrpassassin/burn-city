@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, wrap, MOTION } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, wrap, MOTION, stepCitizenChatPose } from './citizens-motion.mjs';
 const dt = 1 / 60;
 // eases in from standing: no instant full speed, reaches walking pace within ~1.5 s, feet distance = path length
 {
@@ -67,4 +67,42 @@ console.log('citizens-motion: ok');
   g.clear();g.add({actor:b,x:a.x,z:a.z});
   const before={...a};assert.equal(separateCitizen(a,g,dt,()=>false),0);
   assert.deepEqual(a,before,'separation must not push people through geometry');
+}
+
+// Conversation yaw is presentation-only; even a turn through the wrap seam advances
+// continuously and never writes the path, world position, base gait, or speed.
+{
+  const a = { x: 1, z: 2, yaw: 3, v: 0, ph: .4, walkWeight: 0 };
+  const base = { ...a };
+  const attention = { x: 0, z: .2 };
+  let previous = a.yaw, peakPivot = 0;
+  for (let i = 0; i < 120; i++) {
+    assert.equal(stepCitizenChatPose(a, attention, dt, 1.5), true);
+    assert.ok(Math.abs(wrap(a.chatYaw - previous)) <= MOTION.turnPivot * dt + 1e-9);
+    previous = a.chatYaw;
+    peakPivot = Math.max(peakPivot, a.chatPivotWeight);
+  }
+  assert.ok(Math.abs(wrap(a.chatYaw - Math.atan2(-1, -1.8))) < .01);
+  assert.ok(a.chatW > .99 && peakPivot > .1 && a.chatPhase > 0);
+  assert.ok(a.chatPivotWeight < .005);
+  assert.deepEqual(Object.fromEntries(Object.keys(base).map(k => [k, a[k]])), base);
+  for (let i = 0; i < 120; i++) stepCitizenChatPose(a, null, dt, 1.5);
+  assert.equal(a.chatYaw, undefined);
+  assert.equal(a.chatW, 0);
+  assert.equal(a.chatPivotWeight, 0);
+  assert.deepEqual(Object.fromEntries(Object.keys(base).map(k => [k, a[k]])), base);
+}
+// Never face sideways during a moving conversation; remote, hidden or scuffling actors
+// are not actively engaged. Only explicit selected actor receives attention in caller.
+{
+  const a = { x: 0, z: 0, yaw: 0, v: 1 };
+  assert.equal(stepCitizenChatPose(a, { x: 2, z: 0 }, dt, 1.5), true);
+  assert.equal(a.chatYaw, 0);
+  assert.equal(a.chatPivotWeight, 0);
+  for (const flags of [{ hidden: true }, { scuffling: true }, {}]) {
+    const b = { x: 0, z: 0, yaw: 0, v: 0, ...flags };
+    const p = Object.keys(flags).length ? { x: 1, z: 1 } : { x: 5, z: 0 };
+    assert.equal(stepCitizenChatPose(b, p, dt, 1.5), false);
+    assert.equal(b.chatYaw, undefined);
+  }
 }

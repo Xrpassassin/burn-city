@@ -45,12 +45,14 @@ export function citySeatScene(c) {
  return {
   get failed(){return failed;}, get ready(){return !!model;}, get active(){return !!active;},
   approach(car,visible){if(active)return;if(!visible){group.visible=false;return;}void prepare();if(model)frame(car);},
-  begin(car){if(!model||active)return false;active={car,from:c.P.pos.clone(),previous:0,seconds:0,last:performance.now()};return true;},
+  begin(car){if(!model||active)return false;active={car,from:c.P.pos.clone(),previous:0,seconds:0,began:performance.now()};return true;},
   step(){
    if(!active)return false;
    const now=performance.now();
-   active.seconds=advanceCitySeat(active.seconds,(now-active.last)/1000);
-   active.last=now;
+   // Real elapsed time avoids stretching the visual handoff past the
+   // room lease on low frame rates. A mandatory visual beat may cost one
+   // frame; the remaining elapsed time is not discarded.
+   active.seconds=advanceCitySeat(active.seconds,(now-active.began)/1000-active.seconds);
    return frame(active.car,active.seconds);
   },
   reset(){active=null;group.visible=false;},

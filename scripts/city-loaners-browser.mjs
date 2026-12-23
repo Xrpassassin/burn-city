@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {trafficDiagnostic,isolateStaticTrafficContext} from './traffic-art/traffic-browser-diagnostics.mjs';
 import { createRequire } from 'node:module';
 const {chromium}=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/')('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8054';
@@ -7,7 +8,9 @@ const browser=await chromium.launch({args});
 try{
  for(const [cityId,mobile] of [['xrpl',false],['xrpl',true],['solana',true],['sui',true]].filter(([id])=>!process.env.GARAGE_CITY||id===process.env.GARAGE_CITY)){
   const ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:960,height:640},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+  let diagnose;
   try{
+   await isolateStaticTrafficContext(ctx);
    await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==base)return r.abort();
@@ -16,6 +19,7 @@ try{
     return r.continue();
    });
    const p=await ctx.newPage(),faults=[];
+   diagnose=await trafficDiagnostic(p);
    p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text());});
    p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Vehicle preview unavailable/.test(m.text()))console.error(m.text());});
    const q='/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&traffictest&street-links=1&city='+cityId;
@@ -116,6 +120,6 @@ try{
    assert.deepEqual(after.slice(1),before.slice(1),'other loaners never move');
    assert.ok(!faults.length,faults.join('\n'));
    console.log(mobile?'Phone: preview hidden by default, USE boards/exits, stick accelerates and release brakes, recall only the last-driven car':'Desktop: E boards, W impacts/loses condition, E exits safely, blocked and successful recall');
-  }finally{await ctx.close();}
+  }catch(e){await diagnose?.(e,cityId+' '+(mobile?'phone':'desktop'));throw e;}finally{await ctx.close();}
  }
 }finally{await browser.close();}

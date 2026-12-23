@@ -8,6 +8,7 @@ on:
       - 'client/js/app.js'
       - 'client/js/underground-gate.js'
       - 'scripts/pirate-boarding-browser.mjs'
+      - 'scripts/pirate-gangway-visual-browser.mjs'
       - '.github/workflows/pirate-boarding.yml'
 permissions:
   contents: read
@@ -28,3 +29,4 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/pirate-boarding-http.log 2>&1 &
           for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/pirate-boarding-browser.mjs http://127.0.0.1:8080
+          node scripts/pirate-gangway-visual-browser.mjs http://127.0.0.1:8080

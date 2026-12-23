@@ -16,6 +16,47 @@ export const PIER_START = -6;
 const PIER_FLAT = 4;                        // level boardwalk on the beach before the climb
 const MIN_RUN_PER_RISE = 2.8;               // gangway no steeper than ~20 degrees
 
+// Staged visual treatment only. It intentionally cannot alter berth selection,
+// deck height/support, the boat blocking predicate or any other chain.
+export function emberGangwayEnabled(query, city) {
+  return city === 'xrpl' && query.get('embervista') === '1' &&
+    query.get('emberharbor') === '1' && query.get('embergangway') === '1';
+}
+const GANGWAY_TIMBER = [0xa58b69, 0xaf9776, 0x987e5e, 0xb09a7a, 0x9c8568, 0xa99270];
+export const GANGWAY_EDGE_COLOR = 0x887054;
+// Narrow crosswise weathered planks, with a painted seam, lie on the exact
+// existing ramp face. Bands tile the whole original section (no gaps).
+export function gangwayTimberBands(span, sectionIndex, startEdge = false, endEdge = false) {
+  // The original box sides overlap by 5cm, but the visible top boards butt
+  // together at section boundaries to avoid coplanar contrasting paint.
+  const lo = -span / 2 - (startEdge ? .025 : 0), hi = span / 2 + (endEdge ? .025 : 0);
+  const count = Math.max(1, Math.round(span / .34));
+  const width = (hi - lo) / count, seam = Math.min(.018, width * .08);
+  const bands = [];
+  for (let i = 0; i < count; i++) {
+    const start = lo + i * width;
+    const end = i === count - 1 ? hi : start + width;
+    const shade = GANGWAY_TIMBER[(sectionIndex * 3 + i * 5) % GANGWAY_TIMBER.length];
+    bands.push([start, i === count - 1 ? end : end - seam, shade]);
+    if (i !== count - 1) bands.push([end - seam, end, 0x64513e]);
+  }
+  return bands;
+}
+// Marine lantern panes and slim housing components fit within the former
+// glowing block. Radiance remains a material cue; no extra real-time lights.
+export function gangwayLanternParts(w, h, d) {
+  const rim = Math.min(.06, h * .18), rib = Math.min(.035, w * .12, d * .12);
+  const parts = [
+    [w - rib * 2, h - rim * 2, d - rib * 2, 0, 0, 0, 'light'],
+    [w, rim, d, 0, (h - rim) / 2, 0, 'frame'],
+    [w, rim, d, 0, -(h - rim) / 2, 0, 'frame'],
+  ];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    parts.push([rib, h - rim * 2, rib, sx * (w - rib) / 2, 0, sz * (d - rib) / 2, 'frame']);
+  return parts;
+}
+
+
 // Walk surfaces measured from the bundled Ship_Large mesh in model units.
 // The aft cabin face is blocked except at its two side staircases.
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));

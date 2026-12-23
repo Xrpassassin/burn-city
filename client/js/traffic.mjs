@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
-import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
+import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
@@ -165,10 +165,9 @@ function build() {
   const veh = new THREE.InstancedMesh(geo, vehicleMaterial(VEHICLE_DAMAGE), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
   let fleet=null, fleetFailed=false;
-  if(STREET_FLEET)void fetch(new URL('../assets/traffic/street-fleet.bin',import.meta.url))
-    .then(r=>{if(!r.ok)throw Error('Street fleet unavailable');return r.arrayBuffer();})
-    .then(data=>{
-      const decoded=decodeStreetFleet(data), shared=vehicleMaterial(VEHICLE_DAMAGE,true);
+  if(STREET_FLEET)void loadStreetFleetData()
+    .then(decoded=>{
+      const shared=vehicleMaterial(VEHICLE_DAMAGE,true);
       fleet=decoded.map((part,type)=>{
         const g=new THREE.BufferGeometry();
         g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));

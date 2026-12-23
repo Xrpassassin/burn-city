@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createEstatesCityLakeGeometry, CITY_LAKE_DIMENSIONS } from './estates-city-lake-geometry.mjs';
 import {buildBeachAccessRoute,followBeachRoute,beachTrafficAdvance} from './beach-traffic-route.mjs';
 import {beachVisitState} from './beach-visit-cycle.mjs';
+import {loadStreetFleetData} from './traffic-art.mjs';
+import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
 // lake frame: depends only on the district nodes (+ avoid points), so the city layout can test it before the Estates are built
 function lakeFrame(nodes, avoid = []) {
@@ -74,7 +76,9 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   }
   beachPark.position.copy(parkOrigin);beachPark.rotation.y=yaw;
   G.add(beachPark);
-  const asphalt=new THREE.MeshLambertMaterial({color:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
+  const beachFleetArt=emberBeachFleetEnabled(new URLSearchParams(globalThis.location?.search||''),window.__cityScene);
+  // Muted tarmac and painted lane ends instead of glowing lines in this preview.
+  const asphalt=new THREE.MeshLambertMaterial({color:beachFleetArt?0x4c5052:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:beachFleetArt?0x949187:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
   const walkway=new THREE.MeshLambertMaterial({color:0xafa287,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),carPaint=[0x36546b,0x9b4638,0xb9b9ad,0x526656].map(color=>new THREE.MeshLambertMaterial({color}));
   const visitorMat=new THREE.MeshLambertMaterial({color:0x426577});
   // Follow the same route that the animated arrival car uses. A broad tapered
@@ -152,14 +156,17 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     object.geometry.dispose();
   });
   beachPark.clear();
+  const parkedBlocks=[];
   for(const [material,parts] of beachBatches){
-    beachPark.add(new THREE.Mesh(mergeGeometries(parts),material));
+    const mesh=new THREE.Mesh(mergeGeometries(parts),material);beachPark.add(mesh);
+    if(carPaint.includes(material))parkedBlocks.push(mesh);
     parts.forEach(geometry=>geometry.dispose());
   }
+  let arrivingCar=null;
   // A lightweight visitor vehicle follows the road-to-parking route instead of teleporting.
   // Decorative traffic only: does not interact with city traffic authority.
   if(!low&&beachArrivalRoute.length&&Array.isArray(anim)){
-    const arrivingCar=new THREE.Group();
+    arrivingCar=new THREE.Group();
     const body=new THREE.Mesh(new THREE.BoxGeometry(2.2,.65,4),carPaint[0]);body.position.y=.48;arrivingCar.add(body);
     const roof=new THREE.Mesh(new THREE.BoxGeometry(1.9,.55,2),carPaint[0]);roof.position.set(0,1,-.2);arrivingCar.add(roof);
     G.add(arrivingCar);
@@ -168,6 +175,22 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
       if(p){arrivingCar.position.set(p.x,.17,p.z);arrivingCar.rotation.y=p.yaw+(state.stage==='depart'?Math.PI:0);}
     });
   }
+  // Keep the old authored display cars as fallback until every mesh is built.
+  // Reuse the exact existing fleet asset request, paint palette and coordinates.
+  // These are scenery/visitor cars, not player-selectable street vehicles.
+  if(beachFleetArt&&beachPlacementFound)void loadStreetFleetData().then(parts=>{
+    const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.53,metalness:.31});
+    const painted=beachFleetSlots().map(slot=>buildBeachFleetGeometry(THREE,parts[slot.type],carPaint[slot.paintIndex].color)
+      .translate(slot.x,.085,slot.z));
+    const merged=mergeGeometries(painted);painted.forEach(g=>g.dispose());
+    if(!merged)throw Error('Beach fleet geometry unavailable');
+    const fleet=new THREE.Mesh(merged,material);fleet.name='beach-fleet-preview';
+    const arriving=arrivingCar?new THREE.Mesh(buildBeachFleetGeometry(THREE,parts[0],carPaint[0].color,{maxWidth:2.2,maxHeight:1.275,maxDepth:4}),material):null;
+    // New geometry is complete before disposal of any fallback, no simulation/route changes.
+    beachPark.add(fleet);
+    parkedBlocks.forEach(mesh=>{beachPark.remove(mesh);mesh.geometry.dispose();});
+    if(arriving){arriving.name='beach-arrival-preview';for(const mesh of arrivingCar.children.slice()){arrivingCar.remove(mesh);mesh.geometry.dispose();}arrivingCar.add(arriving);}
+  }).catch(()=>{}); // fallback remains on missing or malformed assets
   // Cosmetic visitors travel between parked cars and the beach; no collision or transactions.
   if(!low && Array.isArray(anim)){
     const visitors=Array.from({length:3},(_,i)=>{

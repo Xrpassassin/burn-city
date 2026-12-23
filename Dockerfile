@@ -8,7 +8,13 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server ./server
 COPY client ./client
+# Only the authenticated image-release workflow should set this build argument.
+ARG BURN_BUILD_SHA
+RUN if [ -n "$BURN_BUILD_SHA" ]; then \
+      printf '%s\n' "$BURN_BUILD_SHA" | grep -Eq '^[0-9a-f]{40}$' && \
+      printf '%s\n' "$BURN_BUILD_SHA" > /app/.burn-image-commit; \
+    fi
 ENV PORT=8080
 EXPOSE 8080
 # Boot via /data/boot.sh (pulls GitHub main) when the volume has it; otherwise run the baked-in code.
-CMD ["sh","-c","if [ -f /data/boot.sh ]; then exec sh /data/boot.sh; else exec node --disable-warning=ExperimentalWarning server/server.js; fi"]
+CMD ["sh","-c","if [ \"$BURN_IMAGE_RELEASE\" = 1 ]; then test -s /app/.burn-image-commit || exit 78; exec node --disable-warning=ExperimentalWarning server/server.js; elif [ -f /data/boot.sh ]; then exec sh /data/boot.sh; else exec node --disable-warning=ExperimentalWarning server/server.js; fi"]

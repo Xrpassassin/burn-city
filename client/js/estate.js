@@ -29,7 +29,7 @@ function lakeFrame(nodes, avoid = []) {
   return { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV };
 }
 export function estateLake(nodes, avoid = []) { const f = lakeFrame(nodes, avoid); return (x, z, pad = 0) => f.inside(x, z, f.lakeC, pad); }
-export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null, cityGround = null }) {
+export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null, cityGround = null, emberWater = false }) {
   const { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV } = lakeFrame(nodes, avoid);
   // The small city-view island is a visual proxy. The playable community is reached
   // only through the separate Estates entry; its footprint is excluded from water.
@@ -184,14 +184,14 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   // tower reflections: the NT towers that matter most from the lake, as vertical glowing columns the reflected ray can hit (no reflection render pass)
   const NT = low ? 0 : 10, NR = 8, NF = 6, V4 = () => new THREE.Vector4(0, 0, -99, 0);
   const TW = Array.from({ length: Math.max(1, NT) }, V4), TC = Array.from({ length: Math.max(1, NT) }, () => new THREE.Color(0, 0, 0)), RP = Array.from({ length: NR }, () => new THREE.Vector4(0, 0, -99, 0)), FS = Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 0));
-  const water = new THREE.ShaderMaterial({ fog: true, transparent: true, depthWrite: false, defines: { NT, NR, NF }, uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), t: U.t, day: U.day, wet: U.wet, storm: U.storm || { value: 0 }, cdir: { value: new THREE.Vector2(-dir.x, -dir.z) }, lc: { value: new THREE.Vector2(lakeC.x, lakeC.z) }, ls: { value: new THREE.Vector2(side.x, side.z) }, ld: { value: new THREE.Vector2(dir.x, dir.z) },
+  const water = new THREE.ShaderMaterial({ fog: true, transparent: true, depthWrite: false, defines: { NT, NR, NF, ...(emberWater ? { EMBER_WATER: '' } : {}) }, uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), t: U.t, day: U.day, wet: U.wet, storm: U.storm || { value: 0 }, emberGrade: U.emberVista || { value: 0 }, sunD: U.sunD || { value: new THREE.Vector3(.55,.3,-.78).normalize() }, cdir: { value: new THREE.Vector2(-dir.x, -dir.z) }, lc: { value: new THREE.Vector2(lakeC.x, lakeC.z) }, ls: { value: new THREE.Vector2(side.x, side.z) }, ld: { value: new THREE.Vector2(dir.x, dir.z) },
       tw: { value: TW }, tcl: { value: TC }, rp: { value: RP }, fs: { value: FS }, mdir: { value: new THREE.Vector3(-300, 400, -500).normalize() } },
     vertexShader: `varying vec3 vW;
 #include <fog_pars_vertex>
 void main(){ vec4 mvPosition=modelViewMatrix*vec4(position,1.); vW=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*mvPosition;
 #include <fog_vertex>
 }`,
-    fragmentShader: `uniform float t,day,wet,storm; uniform vec2 cdir,lc,ls,ld; uniform vec3 mdir; uniform vec4 rp[NR]; uniform vec4 fs[NF];
+    fragmentShader: `uniform float t,day,wet,storm,emberGrade; uniform vec2 cdir,lc,ls,ld; uniform vec3 mdir,sunD; uniform vec4 rp[NR]; uniform vec4 fs[NF];
 #if NT>0
 uniform vec4 tw[NT]; uniform vec3 tcl[NT];
 #endif
@@ -216,13 +216,27 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   if(wet>.02){ vec2 gg=P*.45, ci=floor(gg), cf=fract(gg)-.5-(vec2(h(ci+3.1),h(ci+7.7))-.5)*.5; float ph=fract(t*1.1+h(ci)), d=length(cf); g+=cf/max(d,.01)*sin((d-ph*.45)*45.)*exp(-ph*4.)*(1.-smoothstep(0.,.12,abs(d-ph*.45)))*wet*.5*detail; }
   vec3 N=normalize(vec3(-g.x,1.,-g.y)), V=normalize(vW-cameraPosition), R=reflect(V,N); R.y=abs(R.y)+.02;
   float fr=.03+.97*pow(1.-max(dot(-V,N),0.),5.);
-  vec3 deep=mix(vec3(.04,.2,.36),vec3(.1,.4,.6),day), col=(deep+vec3(.04,.12,.16)*w)*mix(.42,.72,day);
+  vec3 deep=mix(vec3(.04,.2,.36),vec3(.1,.4,.6),day);
+  #ifdef EMBER_WATER
+  // Dark blue water body at twilight, vivid enough to distinguish it from
+  // the pavement. Same waves, fish masks, reflection rays and shoreline.
+  deep=mix(deep,vec3(.045,.145,.245),emberGrade);
+  #endif
+  vec3 col=(deep+vec3(.04,.12,.16)*w)*mix(.42,.72,day);
   // fish shadows under the surface (driven by the fishing game)
   for(int i=0;i<NF;i++){ if(fs[i].w<=0.) continue; vec2 d=P-fs[i].xy; float c=cos(fs[i].z),s=sin(fs[i].z); vec2 l=vec2(c*d.x+s*d.y,-s*d.x+c*d.y)/fs[i].w; float b=length(vec2(l.x*1.,l.y*2.6)); col*=1.-.55*(1.-smoothstep(.35,1.,b))*(1.-fr); }
   float across=dot(vW.xz,vec2(-cdir.y,cdir.x));
   vec3 lights=vec3(1.,.55,.2)*pow(max(0.,sin(across*.35+w*3.)),18.)*smoothstep(.2,1.,w)*.4 + vec3(.3,.6,1.)*pow(max(0.,sin(across*.21+1.7+w*2.)),24.)*.25;
   // reflected sky (fog colour is the horizon), moon glint, and the city's towers
   vec3 sky=mix(fogColor*1.35+vec3(.01,.02,.05),fogColor*.5+vec3(.0,.01,.03)*(1.-day),clamp(R.y*1.8,0.,1.));
+  #ifdef EMBER_WATER
+  // The established Fresnel term does the viewing-angle work: cool sky above
+  // and a restrained amber horizon facing the existing sun direction.
+  float horizon=1.-clamp(R.y*1.8,0.,1.);
+  float sunSide=max(dot(R.xz,sunD.xz),0.);
+  sky=mix(sky,sky*vec3(.63,.78,1.)+vec3(.17,.09,.036)*horizon*sunSide*sunSide,emberGrade);
+  lights*=mix(1.,.55,emberGrade);
+  #endif
   vec3 refl=sky+vec3(.75,.85,1.)*(pow(max(dot(R,mdir),0.),400.)*1.4+pow(max(dot(R,mdir),0.),40.)*.035)*(1.-day*.8)*(1.-storm*.7);
 #if NT>0
   vec2 Rx=R.xz; float rl=max(dot(Rx,Rx),1e-4);
@@ -231,8 +245,13 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
 #endif
   refl=min(refl,vec3(.95));
   col=mix(col,refl,clamp(fr*1.2+.12,0.,.9))+lights*.6*(1.-day*.7)*(1.-fr*.5)*broad;
-  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25*detail;col=min(col,vec3(1.1));
-  col=mix(col,vec3(.12,.45,.55),smoothstep(.92,1.,r)*.5);
+  float sparkleGain=1.;vec3 shoreTint=vec3(.12,.45,.55);
+  #ifdef EMBER_WATER
+  sparkleGain=mix(1.,.5,emberGrade);
+  shoreTint=mix(shoreTint,vec3(.16,.29,.33),emberGrade);
+  #endif
+  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25*detail*sparkleGain;col=min(col,vec3(1.1));
+  col=mix(col,shoreTint,smoothstep(.92,1.,r)*.5);
   // Keep the surf tint on the water itself rather than depth-testing a second
   // surface a few centimeters higher. Fade the narrow lip before it aliases.
   col=mix(col,vec3(.27,.39,.39),smoothstep(.982,.998,r)*.22*broad);

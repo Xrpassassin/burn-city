@@ -55,10 +55,22 @@ const estatePrestige = require('./estate-prestige-runtime').createEstatePrestige
 const {createEstateTycoonRuntime,parseItemIds}=require('./estate-tycoon-runtime');
 const estateTycoon = createEstateTycoonRuntime({db:Pay.sdb,pay:Pay,config:C,paused:require('./guard').paused,onSettled:()=>estateMonthly.kick()});
 const EstateAccess = require('./estate-access');
+const YardMedia = require('./estate-yard-media');
+// Phase 3B yard media admins: reuse the estate review allowlist (ESTATE_REVIEW_ADMIN_ACCOUNTS) + x-admin-token.
+const estateYardMedia = YardMedia.createEstateYardMedia({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN });
+// Estates Phase 5A: staged 3-pool funding config + DEV PLX/project-token pool proposals + 2-slot payout preferences.
+// Record/review only; ESTATES_PAYOUTS_ENABLED stays off by default and nothing here moves funds.
+const PoolFunding = require('./estate-pool-funding');
+const PayoutPrefs = require('./estate-payout-preferences');
+const estatePoolFunding = PoolFunding.createEstatePoolFunding({ db: Pay.sdb, adminAccounts: estateReviewAdminAccounts, adminTokenConfigured: () => !!C.ADMIN_TOKEN,
+  treasury: C.ESTATE_TREASURY, verifyPool: PoolFunding.createLivePlxPoolVerifier({ getClient: () => Pay.ledger(), plxIssuer: C.PLX_ISSUER || PoolFunding.PLX_ISSUER }) });
+const estatePayoutPrefs = PayoutPrefs.createEstatePayoutPreferences({ db: Pay.sdb, approvedDevTokens: () => estatePoolFunding.approvedDevTokens() });
+const EstateBlocks = require('./estate-yard-blocks');   // Minecraft-style voxel blocks for estate yards + interiors
+const estateYardBlocks = EstateBlocks.createEstateYardBlocks({ db: Pay.sdb });
 const {sharedEstateYardsEnabled}=require('./estate-shared-yard-release');
 const estateYard=(()=>{
   if(!sharedEstateYardsEnabled({env:process.env,network:C.NETWORK,dryRun:C.DRY_RUN}))return null;
-  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level});}
+  try{return require('./estate-shared-yard').createEstateYardStore({db:Pay.sdb,levelFor:id=>estatePrestige.quote({propertyId:id}).level,upgradesFor:id=>estateTycoon.store.state(id).unlockedItemIds});}
   catch(error){console.error('[estate-yards] disabled: could not initialize shared yard storage',error.message);return null;}
 })();
 const estateHome = require('./estate-home-interior').createEstateHomeInteriorStore({db:Pay.sdb,accessFor:EstateAccess.accessFor,tycoonStore:estateTycoon.store});
@@ -431,6 +443,11 @@ const server = http.createServer(async (req, res) => {
       if(gate('estates-history-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
       return json(res,200,{propertyId:String(url.searchParams.get('propertyId')||''),history:estateResale.history(url.searchParams.get('propertyId'))});
     }
+    if (url.pathname === '/api/estates/market/fact-sheet' && req.method === 'GET') {   // Phase 4A: public verified fact sheet + title version for any owned property (original, bulk, gifted)
+      if(gate('estates-market-ip:'+ip,60,60000))return json(res,429,{error:'slow_down'});
+      const sheet=estateResale.factSheet(String(url.searchParams.get('propertyId')||''));
+      return json(res,sheet.ok?200:404,{...estateResale.status(),...sheet});
+    }
     if (url.pathname === '/api/estates/appearance' && req.method === 'GET') {
       if (gate('estates-appearance-ip:' + ip, 60, 60e3)) return json(res, 429, {error:'slow_down'});
       return json(res, 200, estatePrestige.publicState());
@@ -463,6 +480,23 @@ const server = http.createServer(async (req, res) => {
       const u = who(), result = EstateAccess.accessFor(u ? u.acct : '', String(url.searchParams.get('propertyId') || ''));
       return json(res, result.allowed ? 200 : (result.reason === 'unknown_property' ? 404 : result.reason === 'sign_in_required' ? 401 : 403), result);
     }
+    if (YardMedia.isYardMediaRoute(url.pathname)) {   // Estates Phase 3B yard media (server/estate-yard-media.js): public reads/reports; owner/admin checks inside
+      const out = await YardMedia.handleYardMediaRequest({ service: estateYardMedia, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname.startsWith('/api/estates/yard-media/moderat') ? adminOk(req, ip) : false, gate });
+      if (out.image) { res.writeHead(200, { ...SEC, 'content-type': out.image.mime, 'content-length': out.image.bytes.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=3600' }); return res.end(out.image.bytes); }
+      return json(res, out.status, out.body);
+    }
+    if (PoolFunding.isPoolFundingRoute(url.pathname)) {   // Estates Phase 5A pool funding (public reads; DEV propose needs Bearer; review needs admin allowlist + x-admin-token)
+      const out = await PoolFunding.handlePoolFundingRequest({ service: estatePoolFunding, req, url, ip, account: who()?.acct || null, adminTokenValid: url.pathname === '/api/estates/dev-pools/review' ? adminOk(req, ip) : false, gate });
+      return json(res, out.status, out.body);
+    }
+    if (PayoutPrefs.isPayoutPreferencesRoute(url.pathname)) {   // Estates Phase 5A 2-slot payout preferences (Bearer auth, preference storage only)
+      const out = await PayoutPrefs.handlePayoutPreferencesRequest({ service: estatePayoutPrefs, req, url, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
+    if (EstateBlocks.isBlocksRoute(url.pathname)) {   // Estate voxel blocks (server/estate-yard-blocks.js): public reads; owner checks inside
+      const out = await EstateBlocks.handleBlocksRequest({ service: estateYardBlocks, req, url, ip, account: who()?.acct || null, gate });
+      return json(res, out.status, out.body);
+    }
     if (url.pathname === '/api/estates' || url.pathname.startsWith('/api/estates/')) {   // Estates (server/estates.js): bearer auth first; sales/distributions stay disabled
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
       if (gate('estates:' + u.acct, 60, 60e3) || gate('estates-ip:' + ip, 120, 60e3)) return json(res, 429, { error: 'slow_down' });
@@ -478,7 +512,7 @@ const server = http.createServer(async (req, res) => {
         if(!reading&&gate('estate-yard-edit:'+u.acct,18,60000))return json(res,429,{ok:false,error:'slow_down'});
         const input=reading?null:await body();
         const result=reading?estateYard.state(url.searchParams.get('propertyId'),u.acct):
-          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props});
+          estateYard.save({propertyId:input.propertyId,acct:u.acct,version:input.version,revision:input.revision,props:input.props,...(Object.hasOwn(input,'upgradeMoves')?{upgradeMoves:input.upgradeMoves}:{})});
         const code=result.ok?200:result.error==='unknown_property'?404:result.error==='property_owner_required'?403:
           ['yard_revision_conflict','yard_grid_changed'].includes(result.error)?409:400;
         return json(res,code,result);
@@ -639,11 +673,11 @@ const server = http.createServer(async (req, res) => {
         if (op === 'list') result = estateResale.list({ seller: u.acct, propertyId: String(b?.propertyId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'reprice') result = estateResale.reprice({ seller: u.acct, listingId: String(b?.listingId || ''), askDrops, approved: b?.approveTransfer === true });
         else if (op === 'cancel') result = estateResale.cancel({ seller: u.acct, listingId: String(b?.listingId || '') });
-        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || '') });
+        else if (op === 'reserve') result = estateResale.reserve({ buyer: u.acct, listingId: String(b?.listingId || ''), titleVersion: b?.titleVersion });
         else if (op === 'payment/start') result = await estateResale.startPayment({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else if (op === 'payment/confirm') result = await estateResale.confirm({ buyer: u.acct, reservationId: String(b?.reservationId || '') });
         else return json(res, 404, { error: 'not_found' });
-        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 409 : 400, result);
+        return json(res, result.ok ? 200 : result.pending ? 202 : result.error === 'estate_resale_disabled' ? 403 : ['listing_reserved','stale_title_version','listing_void_title_changed','listing_void_owner_changed','listing_changed','already_listed'].includes(result.error) ? 409 : 400, result);
       }
       if (isBulkRoute(url.pathname)) {
         if (gate('estate-bulk:' + u.acct, 20, 60e3) || gate('estate-bulk-ip:' + ip, 40, 60e3)) return json(res, 429, { error: 'slow_down' });

@@ -34,3 +34,34 @@ export const EMBER_RAIL_CORE_GAIN=.64;
 // comparison flag lets reviewers isolate the landmark treatment from rails.
 export function emberArchitectureEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberarchitecture')!=='0';}
 export const EMBER_LANDMARK_TRIM=Object.freeze({ledge:.22,fin:.10,spire:.24,crown:.38,edge:.16});
+
+// Optical polish only: retain the existing fire grades, geometry, particle
+// population, spread, sizes, hues and timing. Reduce additive saturation so
+// the crown and mullions remain visible through the hot plumes.
+export function emberFireEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberfire')!=='0';}
+const EMBER_FIRE_LEGACY=Object.freeze({plume:1,embers:1,light:1,sheath:1});
+const EMBER_FIRE_VISTA=Object.freeze({plume:.60,embers:.52,light:.68,sheath:.36});
+export function emberFireStyle(enabled,name){return enabled&&emberVistaCore(name)?EMBER_FIRE_VISTA:EMBER_FIRE_LEGACY;}
+
+// Waterfront palette only. Share the existing twilight grade; no new reflection pass.
+export function emberWaterEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberwater')!=='0';}
+
+// A material-only treatment for the existing XRPL singularities: the radius,
+// altitude, orientation, count and picking remain governed by amm-lock data.
+export function emberBlackHoleEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberblackhole')!=='0';}
+
+// Landscape preview uses existing placement, instance counts, tint-independent
+// RNG consumption and colliders. A separate switch supports exact A/B tests.
+export function emberLandscapeEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberlandscape')!=='0';}
+export const EMBER_FOLIAGE=Object.freeze([0x527447,0x63834d,0x456546,0x71874e,0x3e684e]);
+
+// Existing street-facing procedural facade only: no layout or collision changes.
+export function emberStreetEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberstreet')!=='0';}
+
+// The XRP civic tower gets load-bearing-looking tapered ribs in place of its
+// existing floating-looking neon fins, safely inside the same cylinder collider.
+export function emberHubEnabled(query,planet){return emberVistaEnabled(query,planet)&&query.get('emberhub')!=='0';}
+export function emberHubRibVertex(x,y,z,w,height){
+ const t=y+.5; // unit BoxGeometry coordinates
+ return [w*(x>0?1.035-.13*t:.80-.11*t),.5+t*(height*.90-.5),z*w*.10];
+}

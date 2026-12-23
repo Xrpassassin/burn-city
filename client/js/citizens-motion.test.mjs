@@ -138,3 +138,46 @@ console.log('citizens-motion: ok');
  for(let i=0;i<120;i++)stepCitizenChatPose(b,null,dt,1.5);
  assert.equal(b.chatNod,undefined);
 }
+
+// Route pivots must not perpetuate a completed conversation overlay. A fresh
+// conversation should acknowledge again even if the base actor kept turning.
+{
+ const a={x:0,z:0,yaw:0,v:0,ph:.4,walkWeight:0};
+ const target={x:1.5,z:0};
+ for(let i=0;i<180;i++)stepCitizenChatPose(a,target,dt,1.5);
+ assert.equal(a.chatNodTime,.9);
+ a.yaw=wrap(a.yaw+1.4*dt);
+ stepCitizenChatPose(a,null,dt,1.5);
+ assert.equal(a.chatNodTime,undefined,'closing resets acknowledgment independent of heading');
+ for(let i=0;i<120;i++){
+   a.yaw=wrap(a.yaw+1.4*dt);
+   if(!stepCitizenChatPose(a,null,dt,1.5))break;
+ }
+ assert.equal(a.chatYaw,undefined,'aligned overlay no longer replays base route pivots');
+ assert.equal(a.chatPivotWeight,0);
+ assert.equal(a.chatW,0);
+ assert.equal(a.ph,.4,'base gait unchanged');
+ assert.equal(a.walkWeight,0);
+ let peak=0;
+ for(let i=0;i<240;i++){
+   stepCitizenChatPose(a,target,dt,1.5);
+   peak=Math.max(peak,a.chatNod||0);
+ }
+ assert.ok(peak>.15,'a new conversation visibly nods');
+ const distant={x:10,z:10};
+ let keep=false;
+ for(let i=0;i<180;i++)keep=stepCitizenChatPose(a,distant,dt,1.5);
+ assert.equal(keep,true,'completed timer stays tracked until actual chat close');
+ assert.equal(a.chatNodTime,.9);
+ assert.ok((a.chatNod||0)<.001);
+ let again=0;
+ for(let i=0;i<180;i++){
+   stepCitizenChatPose(a,target,dt,1.5);
+   again=Math.max(again,a.chatNod||0);
+ }
+ assert.ok(again<.001,'approaching again in the same conversation cannot replay the nod');
+ for(let i=0;i<180;i++)keep=stepCitizenChatPose(a,distant,dt,1.5);
+ assert.equal(keep,true);
+ assert.equal(stepCitizenChatPose(a,null,dt,1.5),false,'closing a distant chat clears its timer');
+ assert.equal(a.chatNodTime,undefined);
+}

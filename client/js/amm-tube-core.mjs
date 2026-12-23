@@ -27,12 +27,28 @@ export function nearestBuildings(nodes, x, z, n = NEARBY_BUILDINGS) {
   out.sort((a, b) => a.d2 - b.d2);
   return out.slice(0, Math.max(0, n | 0));
 }
-// AMM accounts of every pool touching one of the named buildings (the tubes connected to them), deduplicated.
+// AMM accounts of nearby buildings, deduplicated and bounded to one city
+// presence packet. Accept arrays or Sets, preserving their nearest-first order.
 export function poolsForBuildings(pools, names) {
-  const want = names instanceof Set ? names : new Set(names || []), seen = new Set(), out = [];
-  for (const p of pools || []) {
-    if (!p || typeof p.amm !== 'string' || !p.amm) continue;
-    if ((want.has(p.a) || want.has(p.b)) && !seen.has(p.amm)) { seen.add(p.amm); out.push(p.amm); }
+  return nearbyPoolInterest(pools, names);
+}
+
+// City presence WebSocket maxPayload is 512 bytes. Interests replace the
+// existing set, so batching cannot preserve it. Prefer pools connected to
+// the nearest buildings and keep the entire serialized packet within budget.
+export function nearbyPoolInterest(pools, orderedNames) {
+  const names = [...new Set(orderedNames || [])];
+  const rank = new Map(names.map((name, i) => [name, i]));
+  const candidate = (pools || []).filter(p => p && (rank.has(p.a) || rank.has(p.b)))
+    .sort((a,b) => Math.min(rank.get(a.a) ?? Infinity, rank.get(a.b) ?? Infinity) -
+                   Math.min(rank.get(b.a) ?? Infinity, rank.get(b.b) ?? Infinity));
+  const a = [], seen = new Set(), encoder = new TextEncoder();
+  for (const p of candidate) {
+    if (typeof p.amm !== 'string' || !/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(p.amm) || seen.has(p.amm)) continue;
+    const next = [...a, p.amm];
+    if (encoder.encode(JSON.stringify({t:'ammn', a:next})).length > 512) continue;
+    seen.add(p.amm);
+    a.push(p.amm);
   }
-  return out;
+  return a;
 }

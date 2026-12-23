@@ -41,3 +41,36 @@ export function streetFleetStyle(car){
  if(car.type===4&&car.i%3===1)return 9;
  return car.type;
 }
+
+// Render-only condition cue shared with the existing HUD's percent thresholds. Eight
+// or fewer puffs per visible non-ambient vehicle; no persistent particles or timers.
+export function conditionVapourTier(car){
+ if(!car.spec||!Number.isFinite(car.body)||!(car.spec.body>0))return 0;
+ const hp=Math.ceil(100*car.body/car.spec.body);
+ return hp<=0?3:hp<=35?2:hp<=72?1:0;
+}
+export function writeConditionVapour(positions,colors,start,car,t,night){
+ const tier=conditionVapourTier(car);
+ const count=tier===3?8:tier===2?6:tier===1?4:0;
+ const n=Math.min(count,positions.length/3-start,colors.length/4-start);
+ if(n<=0)return 0;
+ const fx=Math.sin(car.yaw),fz=Math.cos(car.yaw);
+ const sourceZ=car.spec.len*(car.type===7?-.32:.30);
+ const sourceY=car.type>=6?1.45:.83;
+ const gray=.065+.17*night;
+ const opacity=tier===3?.72:tier===2?.58:.36;
+ for(let j=0;j<n;j++){
+  const shift=t*.56+j/count+(car.x+car.z)*.013;
+  const age=shift-Math.floor(shift);
+  const drift=Math.sin(j*2.4+age*2.7)*(.07+age*.24);
+  const z=sourceZ-(Math.max(-.9,Math.min(.9,(car.speed||0)*.07))+.12)*age;
+  const k=(start+j)*3,c=(start+j)*4;
+  positions[k]=car.x+fx*z-fz*drift;
+  positions[k+1]=sourceY+.25+age*(tier===1?1.25:1.85);
+  positions[k+2]=car.z+fz*z+fx*drift;
+  colors[c]=gray;colors[c+1]=gray;colors[c+2]=gray*.97;
+  // Smooth in/out at the recycled phase, with no persistent trail or smoke jump.
+  colors[c+3]=opacity*Math.min(1,age*7,(1-age)*4);
+ }
+ return n;
+}

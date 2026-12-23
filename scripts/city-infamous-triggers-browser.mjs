@@ -3,6 +3,9 @@ import { chromium } from 'playwright';
 
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const markup=`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preload" href="/fonts/barlow/Barlow-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/burn-ui-tokens.css">
+<style>body{font:600 14px Barlow,system-ui,sans-serif}</style>
 <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 <button id="talk">Talk to Maya</button>
 <script type="module">
@@ -22,6 +25,7 @@ drive();
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
   const page=await browser.newPage({viewport:{width:390,height:660},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  await page.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
   await page.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==origin)return r.abort();
@@ -46,9 +50,34 @@ try {
   await page.getByRole('button',{name:'Send',exact:true}).tap();
   await page.getByText('That was rude.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
+  const sheet=page.getByRole('dialog',{name:'Chat with a citizen'});
+  const hint=sheet.getByText('Chat stays passive. Only confirming INFAMOUS opts into PvP.',{exact:true});
+  const glyphs=async locator=>{
+    await locator.waitFor({state:'visible'});
+    await page.evaluate(()=>document.fonts.ready);
+    const g=await locator.evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);const b=r.getBoundingClientRect();return [b.width,b.height]});
+    assert.ok(g[0]>4&&g[1]>4,'actual text glyphs must render: '+JSON.stringify(g));
+  };
+  await glyphs(hint);
+  await glyphs(sheet.locator('.npcc-who b'));
   await page.getByRole('button',{name:'Provoke this citizen'}).tap();
-  await page.getByText('Maya: “Back off, or I’m calling the patrol.”',{exact:true}).waitFor();
+  const warning=sheet.getByText('Maya: “Back off, or I’m calling the patrol.”',{exact:true});
+  await glyphs(warning);
   assert.equal(await page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
+  const backoff=sheet.getByRole('button',{name:'Back off · stay passive',exact:true});
+  const decision=sheet.getByRole('button',{name:'Push your luck · opt into PvP',exact:true});
+  await glyphs(backoff);await glyphs(decision);
+  for(const action of [backoff,decision]){
+    const box=await action.boundingBox();assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.y>=0&&box.x+box.width<=390&&box.y+box.height<=660);
+    assert.ok(await action.evaluate(e=>{const b=e.getBoundingClientRect();return e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}));
+  }
+  await backoff.tap();await sheet.waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('progressbar',{name:'Shield'}).isVisible(),false);
+  await page.getByRole('button',{name:'Talk to Maya'}).tap();
+  assert.equal(await decision.isVisible(),false);
+  await page.waitForTimeout(550); // existing per-player request cooldown
+  await page.getByRole('button',{name:'Provoke this citizen'}).tap();
+  await warning.waitFor();
   await page.getByRole('button',{name:'Close chat'}).tap();
   await page.getByRole('button',{name:'Talk to Maya'}).tap();
   assert.equal(await page.getByRole('button',{name:'Push your luck · opt into PvP'}).isVisible(),false);

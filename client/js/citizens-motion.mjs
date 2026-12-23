@@ -25,6 +25,27 @@ export const MOTION = {
   lean: .06, maxLean: .11,
 };
 
+// A local conversation is a visual acknowledgement, not a navigation command.
+export function stepCitizenChatPose(a, attention, dt, stride) {
+  const d = attention ? Math.hypot(attention.x - a.x, attention.z - a.z) : Infinity;
+  const active = !a.hidden && !a.scuffling && d > .01 && d <= 3.2;
+  const standing = a.v < .25;
+  const goal = active && standing ? Math.atan2(attention.x - a.x, attention.z - a.z) : a.yaw;
+  const yaw = a.chatYaw ?? a.yaw;
+  const rate = standing ? MOTION.turnPivot : 5;
+  const turn = clamp(wrap(goal - yaw), -rate * dt, rate * dt);
+  a.chatYaw = wrap(yaw + turn);
+  a.chatW = (a.chatW || 0) + ((active ? 1 : 0) - (a.chatW || 0)) * (1 - Math.exp(-7 * dt));
+  const pivot = standing ? Math.min(.6, Math.abs(turn) / Math.max(dt, .001) * .4) : 0;
+  a.chatPivotWeight = (a.chatPivotWeight || 0) + (pivot - (a.chatPivotWeight || 0)) * (1 - Math.exp(-12 * dt));
+  if (standing && stride > 0) a.chatPhase = ((a.chatPhase || 0) + Math.abs(turn) * .22 / stride) % 1;
+  if (!active && a.chatW < .005 && a.chatPivotWeight < .005 && Math.abs(wrap(a.chatYaw - a.yaw)) < .005) {
+    delete a.chatYaw; a.chatW = a.chatPivotWeight = 0;
+    return false;
+  }
+  return true;
+}
+
 // Per-person variety: pace multiplier for the crowd target, starting phase, idle habit, curiosity.
 export function initMotion(a, r1, r2, r3) {
   a.v = 0; a.lean = 0; a.yawRate = 0; a.pace = .92 + r1 * .16; a.ph = r2; a.habit = (r3 * 4) | 0; a.curious = .3 + r3 * .7;

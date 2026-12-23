@@ -10,8 +10,11 @@ const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
 let sheet = null, current = null, busy = false, histories = new Map();
-let confrontation, confrontationButton, confrontationStatus, warned=false;
+let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
+
+// Visual attention follows the exact actor selected by the open dialog.
+export function activeNpcChatAgent() { return state.open ? current?.agent ?? null : null; }
 
 function guestId() {
   try {
@@ -55,12 +58,13 @@ function nearestNpc(p, max = 2.2) {
 }
 
 // ---------- UI ----------
-const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:14px/1.35 system-ui,sans-serif;overscroll-behavior:contain;touch-action:manipulation}
+// Use the city’s bundled Barlow 600 face for all chat text, not system-only typography.
+const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:600 14px/1.35 "Barlow",system-ui,sans-serif;overflow-y:auto;overscroll-behavior:contain;touch-action:manipulation}
 #npcChat[hidden]{display:none}
 #npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
-#npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-size:14px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;overflow-wrap:anywhere}
-#npcChat .npcc-x{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
+#npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-weight:600;font-size:15px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npcChat .npcc-who small{display:block;font-size:12px;color:#d9d4cf;overflow-wrap:anywhere}
+#npcChat .npcc-x{flex:none;width:44px;height:44px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
 #npcChat .npcc-cinder{background:#24160e;border:1px solid #a8673d;border-radius:9px;margin:1px 0 6px;padding:0 9px;color:#ffe0c0}
 #npcChat .npcc-cinder summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
 #npcChat .npcc-cinder p{font-size:12px;margin:0 0 6px}
@@ -77,20 +81,25 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
 #npcChat .npcc-m.me{align-self:flex-end;background:#ff7a1a33;border:1px solid #ff7a1a66}
 #npcChat .npcc-m.npc{align-self:flex-start;background:#ffffff12;border:1px solid #ffffff22}
-#npcChat .npcc-ev{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;font:700 10px/16px system-ui;color:#1a0d00;background:#ffd24a;vertical-align:1px;white-space:nowrap}
-#npcChat .npcc-m.sys{align-self:center;font-size:11px;color:#ffffff90;background:none;border:0;padding:2px}
+#npcChat .npcc-ev{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;font:600 11px/16px "Barlow",system-ui,sans-serif;color:#1a0d00;background:#ffd24a;vertical-align:1px;white-space:nowrap}
+#npcChat .npcc-m.sys{align-self:center;font-size:12px;color:#d9d4cf;background:none;border:0;padding:2px}
 #npcChat .npcc-typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#ffe2b8;opacity:.3;animation:npcc-dot 1s infinite}
 #npcChat .npcc-typing span:nth-child(2){animation-delay:.15s}#npcChat .npcc-typing span:nth-child(3){animation-delay:.3s}
 @keyframes npcc-dot{50%{opacity:1;transform:translateY(-2px)}}
-#npcChat .npcc-confront{padding:4px 8px;border-top:1px solid #ffffff1a}
-#npcChat .npcc-confront button{min-height:44px;color:#ffe0c0;background:#281811;border:1px solid #a8673d;border-radius:8px;padding:4px 9px}
+#npcChat .npcc-confront{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid #ffffff1a}
+#npcChat .npcc-confront[hidden],#npcChat .npcc-confront button[hidden]{display:none}
+#npcChat .npcc-confront-hint,#npcChat .npcc-confront [role=status]{flex:1 0 100%;font-size:12px;color:#e5e0d8}
+#npcChat .npcc-confront [role=status]{color:#ffd196}
+#npcChat .npcc-confront .npcc-backoff{border-color:#ffffff50;color:#f0e6d8;background:#ffffff0a}
+#npcChat .npcc-confront button:focus-visible{outline:2px solid #ffbd73;outline-offset:1px}
+#npcChat .npcc-confront button{min-height:44px;max-width:100%;font:600 13px/1.2 "Barlow",system-ui,sans-serif;color:#ffe0c0;background:#281811;border:1px solid #a8673d;border-radius:8px;padding:4px 9px}
 #npcChat .npcc-confront [role=status]:empty{display:none}
 #npcChat form{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff1a}
-#npcChat input{flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font-size:16px}
-#npcChat button[type=submit]{flex:none;height:38px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font-weight:700;cursor:pointer}
+#npcChat input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font:600 16px/1.25 "Barlow",system-ui,sans-serif}
+#npcChat button[type=submit]{flex:none;height:44px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font:600 14px/1.25 "Barlow",system-ui,sans-serif;cursor:pointer}
 #npcChat button[disabled]{opacity:.5}
-#npcChat .npcc-foot{font-size:10px;color:#ffffff70;text-align:center;padding:0 8px 6px}
-@media (max-height:600px){#npcChat{max-height:min(58vh,300px)}#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
+#npcChat .npcc-foot{font-size:11px;color:#d1c8c0;text-align:center;padding:0 8px 6px}
+@media (max-height:600px){#npcChat{max-height:min(70dvh,340px)}#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
 #npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
 #npcChat .npcc-credits button{display:block;width:100%;min-height:44px;margin:4px 0;border:1px solid var(--bc-ember,#ab7954);border-radius:7px;background:#252234;color:inherit;text-align:left;padding:5px 9px;cursor:pointer}
 #npcChat .npcc-credits button[hidden]{display:none}
@@ -104,9 +113,14 @@ function build() {
   sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
   sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
   confrontation=document.createElement('div');confrontation.className='npcc-confront';confrontation.hidden=true;
+  const confrontationHint=document.createElement('div');confrontationHint.className='npcc-confront-hint';
+  confrontationHint.textContent='Chat stays passive. Only confirming INFAMOUS opts into PvP.';
   confrontationStatus=document.createElement('div');confrontationStatus.setAttribute('role','status');
   confrontationButton=document.createElement('button');confrontationButton.type='button';
-  confrontation.append(confrontationStatus,confrontationButton);
+  confrontationBackOff=document.createElement('button');confrontationBackOff.type='button';confrontationBackOff.className='npcc-backoff';
+  confrontationBackOff.textContent='Back off · stay passive';confrontationBackOff.hidden=true;
+  confrontationBackOff.onclick=closeNpcChat;
+  confrontation.append(confrontationHint,confrontationStatus,confrontationButton,confrontationBackOff);
   const formNode=sheet.querySelector('form');sheet.insertBefore(confrontation,formNode);
   confrontationButton.onclick=()=>{
     if(!window.__cityWanted?.provoke(current,warned)) resetConfrontation('Move closer to this citizen to continue.');
@@ -150,6 +164,7 @@ function resetConfrontation(text='') {
   warned=false;
   confrontationButton.textContent='Provoke this citizen';
   confrontationStatus.textContent=text;
+  confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
   if (OFF || !npc?.id || window.__cityWanted?.active) return false;
@@ -215,6 +230,7 @@ export function startNpcChat({ server = '', token } = {}) {
       warned=true;
       confrontationStatus.textContent=current.name+': “Back off, or I’m calling the patrol.”';
       confrontationButton.textContent='Push your luck · opt into PvP';
+      confrontationBackOff.hidden=false;
     }else if(m.kind==='outside')resetConfrontation('INFAMOUS is only available on the open streets.');
     else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
     else if(m.kind==='full')resetConfrontation('Every patrol slot is full. Try again when one opens.');

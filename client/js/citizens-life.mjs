@@ -27,21 +27,22 @@ export function makeLifeLayer(THREE) {
     saved = s.saved || (s.saved = new Map());
     const B = s.bones, t = now / 1000 + a.pace * 37;
     a.idleW = ease(a.idleW, a.still > 1 ? 1 : 0, 2.5, dt);
+    const yaw = a.chatYaw ?? a.yaw;
     let look = 0, pitch = 0;
     const attention = P || (a.socialFocus && now < a.socialUntil ? a.socialFocus : null);
     if (attention) {
-      const dx = attention.x - a.x, dz = attention.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - a.yaw);
+      const dx = attention.x - a.x, dz = attention.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - yaw);
       if (d < 7 * a.curious + 1.5 && Math.abs(rel) < 1.9) look = Math.max(-1.05, Math.min(1.05, rel));
     }
     if (a.scuffling) {
       s.root.updateMatrixWorld(true);
-      right.set(-Math.cos(a.yaw), 0, Math.sin(a.yaw));
+      right.set(-Math.cos(yaw), 0, Math.sin(yaw));
       const sway = Math.sin(t * 7) * .22;
       if (s.protectedArm !== 'L') { turn(B.upperarmL, right, .65 + sway); turn(B.forearmL, right, .7); }
       if (s.protectedArm !== 'R') { turn(B.upperarmR, right, .65 - sway); turn(B.forearmR, right, .7); }
       return;
     }
-    const w = a.idleW, h = a.habit;
+    const w = a.idleW * (1 - (a.chatW || 0)), h = a.habit;
     const glance = h === 2 ? w * Math.max(0, Math.min(1, (Math.sin(t * .6) - .45) * 6)) : 0;
     if (!look && w > .01) {
       if (h === 0) look = .6 * Math.sin(t * .45) * Math.min(1, Math.max(0, Math.sin(t * .17) * 1.6)) * w;   // looking around
@@ -50,7 +51,7 @@ export function makeLifeLayer(THREE) {
     }
     a.look = ease(a.look, look, 3, dt); a.pitch = ease(a.pitch, pitch, 3, dt);
     s.root.updateMatrixWorld(true);
-    right.set(-Math.cos(a.yaw), 0, Math.sin(a.yaw)); fwd.set(Math.sin(a.yaw), 0, Math.cos(a.yaw));
+    right.set(-Math.cos(yaw), 0, Math.sin(yaw)); fwd.set(Math.sin(yaw), 0, Math.cos(yaw));
     turn(B.neck, Y, a.look * .4); turn(B.head, Y, a.look * .6);
     // about the right-hand axis: a negative angle tips the head down, a positive one swings a hanging arm forward
     if (a.pitch > 1e-3) { turn(B.neck, right, -a.pitch * .4); turn(B.head, right, -a.pitch * .6); }

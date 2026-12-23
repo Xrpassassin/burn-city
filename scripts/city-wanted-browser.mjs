@@ -23,6 +23,7 @@ const FULL=mobile=>process.env.WANTED_FULL_CITY===(mobile?'phone':'desktop')||pr
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 async function session(mobile,x) {
   const ctx=await browser.newContext({serviceWorkers:'block',viewport:mobile?{width:390,height:660}:{width:820,height:490},isMobile:mobile,hasTouch:mobile});
+  await ctx.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
   await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==origin)return r.abort();

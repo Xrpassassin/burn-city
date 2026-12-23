@@ -20,3 +20,18 @@ test('a stalled render still shows at least one door-open step-out frame',()=>{
  assert.ok(visible);
  assert.ok(pose(t).done);
 });
+
+test('slow render frames preserve the visible handoff beat without discarding elapsed time',()=>{
+ let t=0;
+ // Two late frames model a blocked render (real observed gap ~3s).
+ const elapsed=[2.9,2.95];
+ t=advanceCitySeat(t,elapsed[0]-t);
+ assert.ok(pose(t).door>.7 && pose(t).exit>.6 && !pose(t).done);
+ t=advanceCitySeat(t,elapsed[1]-t);
+ assert.equal(t,end);
+ assert.ok(pose(t).done);
+ // At normal frame rates the original nominal handoff duration is preserved.
+ t=0;
+ for(let i=1;i<=82;i++)t=advanceCitySeat(t,i/60-t);
+ assert.equal(t,end);
+});

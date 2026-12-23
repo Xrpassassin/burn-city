@@ -39,6 +39,16 @@ useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
 const { makeResidents } = require('./city-residents');
 const { canonicalNpcProfile } = require('./npc-world.mjs');
+// Nearby AMM tube traffic (server/amm-nearby-watch.js): players report the pools around them ({t:'ammn',a:[amm...]}),
+// and validated swaps eco.js already streams for those pools are relayed back ({t:'ammx',x:[...]}) so nearby buildings get live ships.
+const { createNearbyWatch } = require('./amm-nearby-watch');
+const ecoPools = () => { try { return (Eco.data() || {}).pools || []; } catch { return []; } };
+const Nearby = process.env.AMM_NEARBY === '0' ? null : createNearbyWatch({
+  known: () => new Set(ecoPools().filter(p => p.amm).map(p => p.amm)),
+  covered: () => ecoPools().filter(p => p.amm).map(p => p.amm),   // eco.js subscribes every city pool (core + promoted shards)
+  recent: () => { try { return Eco._recent() || []; } catch { return []; } },
+});
+if (Nearby && typeof Eco.onTrades === 'function') Eco.onTrades(list => { for (const rec of list) Nearby.onTrade(rec, (c, o) => { if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(o)); }); });
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
@@ -130,6 +140,7 @@ function attach(ws, url, pass, ip, routes) {
     else if (m.t === 'ab') {   // AEGIS Response Ops relay: a beacon hold heartbeat (h) or stabilization (s); cosmetic only, no rewards server-side
       if (rate('ab:' + room.key + ':' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
       const s = JSON.stringify({ t: 'ab', pid: id, name: c.name, k: m.k, h: m.h ? 1 : 0, s: m.s ? 1 : 0 }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
+    else if (m.t === 'ammn') { if (!Nearby || room.key !== 'xrpl') return; if (c.ammnAt && n - c.ammnAt < 1500) return; c.ammnAt = n; const acc = Nearby.setInterest(c, Array.isArray(m.a) ? m.a.slice(0, 40) : []); const rec = Nearby.recentFor(c); send(ws, { t: 'ammx', a: acc.length, ...(rec.length ? { x: rec } : {}) }); }
     else if (m.t === 'nft') { if (!c.acct || rate('nft:' + room.key + ':' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
     else if (m.t === 'c') {
       if (!c.acct) return send(ws, { t: 'e', e: 'sign_in_with_xaman' });
@@ -146,7 +157,7 @@ function attach(ws, url, pass, ip, routes) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
+  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {
@@ -170,4 +181,4 @@ setInterval(() => {
 }, 333).unref();
 setInterval(() => { for (const room of rooms.values()) for (const c of room.clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; room.dirty = true; }); if (v !== c.fl) { c.fl = v; room.dirty = true; } } }, 120e3).unref();
 setInterval(() => { for (const room of rooms.values()) { const m = {}; let any = false; for (const c of room.clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) { const s = JSON.stringify({ t: 'n', m }); for (const c of room.clients.values()) send(c.ws, s); } } }, 60e3).unref();
-module.exports = { attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };
+module.exports = { Nearby, attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };

@@ -81,3 +81,20 @@ export const BUDGET = {   // near (rigged) slots / near radius m / far cull radi
   phoneHigh: { near: 8, nearR: 20, farR: 300 }
 };
 export const budgetFor = (tier, mobile) => mobile && tier === 'high' ? BUDGET.phoneHigh : (BUDGET[tier] || BUDGET.medium);
+
+// A previously server-owned resident remains authoritative while its room
+// connection is absent; a local fallback must never become interactive.
+// Only a confirmed welcome without the capability returns it to local life.
+export function sharedResidentRequired(id, rows, enabled) {
+  return id==='calloway' && (enabled===true || Array.isArray(rows));
+}
+export function sharedResidentRow(rows, id) {
+  if(!Array.isArray(rows))return null;
+  return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||r[7]==='startled'))||null;
+}
+export function sharedResidentChatAvailable(id, actor, rows, enabled) {
+  if(!sharedResidentRequired(id,rows,enabled))return true;
+  const row=sharedResidentRow(rows,id);
+  return !!(actor?.authorityBound&&!actor.hidden&&row?.[7]==='normal'&&actor.sharedResidentState!=='startled');
+}

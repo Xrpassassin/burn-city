@@ -9,10 +9,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
-import { activeNpcChatAgent } from './npc-chat.mjs';
+import { activeNpcChatAgent, closeNpcChat } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
@@ -237,10 +237,18 @@ async function init() {
     for (const a of agents) {
       let tx, tz, tyaw;
       // Server-shared preview replaces the existing actor's route, not their identity/model.
-      const shared = a.named?.id==='calloway' && Array.isArray(window.__citySharedResidents);
+      const shared = sharedResidentRequired(a.named?.id,window.__citySharedResidents,window.__citySharedResidentEnabled);
       if (shared) {
-        const row=window.__citySharedResidents.find(r=>r[0]===a.named.id);
-        if(!row){a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';delete a.sharedReactionW;delete a.sharedResidentState;a.sharedResidentMissing=true;continue;}
+        const row=sharedResidentRow(window.__citySharedResidents,a.named.id);
+        if(!row){
+          // Keep the same actor hidden while awaiting a server receipt. Do
+          // not swap in a cosmetic local resident on visibility/reconnect.
+          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
+          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;
+          a.sharedResidentMissing=true;
+          if(activeNpcChatAgent()===a)closeNpcChat();
+          continue;
+        }
         delete a.sharedResidentMissing;
         a.hidden=false;a.scuffling=false;
         const [,x,y,z,yaw,moving,revision,state]=row;

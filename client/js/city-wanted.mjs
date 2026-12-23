@@ -1,3 +1,4 @@
+import { sharedResidentRow } from './citizens-core.mjs';
 import * as THREE from 'three';
 import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
@@ -111,9 +112,9 @@ export function makeCityWanted({ world, peers, send, self }) {
   // a server-confirmed fictional confrontation, not a client-side hit or reward.
   function residentCandidate(p,bd){
     if(!enabled||!citywide||!own||!safe()||!world()?.P?.onGround||!fightSpot(p)||window.__exploreLock?.())return null;
-    const r=window.__citySharedResidents?.find(row=>row[0]==='calloway'&&row[7]==='normal');
+    const r=sharedResidentRow(window.__citySharedResidents,'calloway');
     const a=window.__cityCitizens?.agents?.find(actor=>actor.named?.id==='calloway');
-    if(!r||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)return null;
+    if(r?.[7]!=='normal'||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)return null;
     const pos={x:r[1],y:r[2],z:r[3]};
     if(Math.hypot(p.x-pos.x,p.z-pos.z)>=Math.min(2.2,bd)||!shotOpen(p,pos)||Math.hypot(p.x-a.x,p.z-a.z)>=2.2)return null;
     return {label:'Confront Mr. Calloway',act:()=>{if(residentCandidate(world()?.P?.pos,Infinity))tell('resident-confront',{npc:'calloway'});}};

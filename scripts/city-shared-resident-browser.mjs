@@ -10,6 +10,8 @@ async function open(touch){
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   await c.addInitScript(()=>{
     window.__residentNativeKeys=[];
+    window.__residentVisibility=[{at:performance.now(),state:document.visibilityState}];
+    document.addEventListener('visibilitychange',()=>window.__residentVisibility.push({at:performance.now(),state:document.visibilityState,hadRow:Array.isArray(window.__citySharedResidents)}));
     for(const type of ['keydown','keyup','focus','blur'])addEventListener(type,e=>{
       if(type.startsWith('key')&&!['KeyA','KeyE'].includes(e.code))return;
       const rec={type,code:e.code,trusted:e.isTrusted,target:e.target?.tagName,id:e.target?.id,active:document.activeElement?.tagName,activeId:document.activeElement?.id,at:performance.now()};
@@ -17,16 +19,31 @@ async function open(touch){
       setTimeout(()=>Object.assign(rec,{prevented:e.defaultPrevented,keys:window.__city?.input?.keys?.[e.code],menu:window.__bcMenu?.isOpen?.(),chat:window.__npcChatOpen,shown:!document.hidden}),0);
     },true);
   });
-  const p=await c.newPage(), frames=new Map(), errors=[], events=[], requests=[], poses=[];
+  const p=await c.newPage(), frames=new Map(), errors=[], events=[], requests=[], poses=[], connections=[], failed=[];
   p.on('pageerror',err=>errors.push(err.message));
+  p.on('requestfailed',r=>{if(new URL(r.url()).origin===origin&&failed.length<20)failed.push({url:r.url(),error:r.failure()?.errorText});});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
-    ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload),r=m.residents?.find(r=>r[0]==='calloway');if(r)frames.set(r[6],r);if(m.t==='w')events.push(m);if(m.t==='wanted')events.push(m);}catch{}});
+    const conn={epoch:connections.length+1,opened:Date.now(),closed:null,welcome:null,rows:new Map()};
+    connections.push(conn);ws.on('close',()=>{conn.closed=Date.now();});
+    ws.on('framereceived',({payload})=>{try{
+      const m=JSON.parse(payload),r=m.residents?.find(r=>r[0]==='calloway');
+      if(r&&Number.isInteger(r[6])){frames.set(r[6],r);conn.rows.set(r[6],r);}
+      if(m.t==='w'){events.push(m);conn.welcome={id:m.id,room:m.room,revision:r?.[6],at:Date.now()};}
+      if(m.t==='wanted')events.push(m);
+    }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({at:Date.now(),x:m.x,y:m.y,z:m.z,md:m.md,layoutV:m.layoutV});if(poses.length>10)poses.shift();}}catch{}});
   });
-  players.push({c,p,touch,frames,errors,events,requests,poses});
-  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:'-7.5,55.2,0',q:'low',noguide:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});
-  await p.waitForFunction(()=>window.__cityCitizens?.ready&&Array.isArray(window.__citySharedResidents)&&window.__citySharedResidents.length===1&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
+  players.push({c,p,touch,frames,errors,events,requests,poses,connections});
+  try{await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:'-7.5,55.2,0',q:'low',noguide:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});}
+  catch(e){console.log('native navigation diagnostic',JSON.stringify({touch,url:p.url(),errors,failed,connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome}))}));throw e;}
+  const boot=()=>p.evaluate(()=>({visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false,citizens:window.__cityCitizens?.ready||false,citizenCount:window.__cityCitizens?.agents?.length,loader:document.querySelector('#loader')?getComputedStyle(document.querySelector('#loader')).visibility:null,row:window.__citySharedResidents??null,enabled:window.__citySharedResidentEnabled??null,room:window.__cityRoom??null,visibilityTrace:window.__residentVisibility}));
+  const initial=await boot();console.log('city boot',JSON.stringify({touch,...initial}));
+  // Activating the game tab is an actual user action. A hidden page
+  // deliberately refuses to establish its presence connection.
+  if(initial.visibility!=='visible')await p.bringToFront();
+  try{await p.waitForFunction(()=>window.__cityCitizens?.ready&&Array.isArray(window.__citySharedResidents)&&window.__citySharedResidents.length===1&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});}
+  catch(e){console.log('city boot diagnostic',JSON.stringify({touch,...await boot(),connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome})),errors,failed}));throw e;}
 }
 async function read(p){
   return p.evaluate(()=>{
@@ -56,6 +73,7 @@ async function confront(player,observer){
   await press(confirm);
   try{await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000});}catch(e){console.log('entry diagnostic',JSON.stringify({touch,player:await read(p),events:events.slice(-8),requests:requests.slice(-6),poses:player.poses,focus:await p.evaluate(()=>({ground:window.__city.P.onGround,lock:window.__exploreLock?.(),online:!document.hidden,focus:document.hasFocus()}))}));throw e;}
   assert.ok(distance(start,(await read(p)).player)<.25,'enters here');
+  const self=events.findLast(m=>m.t==='w')?.id;assert.ok(self,'server welcome on current session');
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront Mr. Calloway',null,{timeout:60000});
   const prev=(await read(p)).row[6], sentBefore=requests.filter(m=>m.op==='resident-confront').length;
   const startled=page=>page.waitForFunction(prev=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway'),r=window.__citySharedResidents?.[0];if(a?.slot?.root.visible&&a.sharedResidentState==='startled'&&a.sharedReactionW>.25&&r?.[6]>prev&&r?.[7]==='startled'){const s=a.slot,armDelta=Math.max(0,...[s.bones?.upperarmR,s.bones?.upperarmL].filter(arm=>arm&&s.saved?.has(arm)).map(arm=>arm.quaternion.angleTo(s.saved.get(arm))));const label=window.__city.P.near?.label;if(armDelta<.15||a.bub?.classList.contains('on')||label==='Talk to Mr. Calloway')return false;return {revision:r[6],row:r,pitch:s.root.rotation.x,armDelta,weight:a.sharedReactionW,active:window.__cityWanted.active,label};}return false},prev,{timeout:25000}).then(h=>h.jsonValue());
@@ -66,7 +84,7 @@ async function confront(player,observer){
   assert.equal(a.revision,b.revision);assert.deepEqual(a.row,b.row);assert.equal(a.active,true);assert.equal(b.active,false);assert.notEqual(b.label,'Talk to Mr. Calloway','startled resident no longer offers ordinary chat');
   assert.ok(a.pitch<-.035&&b.pitch<-.035,'the actual rendered model recoils on both devices');
   assert.equal(requests.filter(m=>m.op==='resident-confront').length,sentBefore+1);
-  const ack=events.findLast(m=>m.why==='resident-confront'&&m.id===events[0].id);assert.equal(ack?.heat,2);
+  const ack=events.findLast(m=>m.why==='resident-confront'&&m.id===self);assert.equal(ack?.heat,2);
   if(process.env.RESIDENT_SHOTS)await Promise.all([p.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-actor.png'}),other.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-observer.png'})]);
   await Promise.all([p,other].map(page=>page.waitForFunction(prev=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway'),r=window.__citySharedResidents?.[0];return r?.[6]>prev&&r?.[7]==='normal'&&a?.sharedResidentState==='normal'&&a.sharedReactionW<.1;},a.revision,{timeout:30000})));
   assert.ok(distance(start,(await read(p)).player)<.25,'confrontation does not teleport player');
@@ -75,23 +93,83 @@ async function confront(player,observer){
   await press(p.getByRole('button',{name:'Stand down',exact:true}));
   await p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:30000});
   assert.ok(distance(start,(await read(p)).player)<.25,'stands down here');
-  assert.ok(events.some(e=>e.why==='leave'&&e.id===events[0].id));
+  assert.ok(events.some(e=>e.why==='leave'&&e.id===self));
   console.log(JSON.stringify({confrontedBy:touch?'phone':'desktop',sameRevision:a.revision,attackerPitch:a.pitch,observerPitch:b.pitch,attackerArm:a.armDelta,observerArm:b.armDelta,heat:ack.heat,passiveUnaffected:true}));
+}
+async function sampleResident(p){
+  const sample=await p.waitForFunction(()=>{
+    const a=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway'),r=window.__citySharedResidents?.[0];
+    // Visibility/transport changes intentionally clear both revision and
+    // snapshot. Two undefined revisions are not a matching server row.
+    if(!Array.isArray(r)||r[0]!=='calloway'||!Number.isInteger(r[6])||![r[1],r[2],r[3]].every(Number.isFinite))return false;
+    if(!a?.slot?.root.visible||a.hidden||!a.authorityBound||a.sharedResidentRevision!==r[6]||![a.x,a.y,a.z].every(Number.isFinite)||Math.hypot(a.x-r[1],a.z-r[3])>=.5)return false;
+    return {row:r,revision:a.sharedResidentRevision,xyz:[a.x,a.y,a.z],root:a.slot.root.position.toArray(),count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length};
+  },null,{timeout:60000});
+  const s=await sample.jsonValue();assert.equal(s.count,1);
+  assert.equal(s.revision,s.row[6]);assert.ok(Math.hypot(s.xyz[0]-s.row[1],s.xyz[2]-s.row[3])<.5);
+  assert.ok(Math.hypot(s.root[0]-s.xyz[0],s.root[2]-s.xyz[2])<.15);
+  return s;
+}
+async function reconnectResident(player,observer){
+  const {p,c,connections}=player;
+  await p.bringToFront();
+  const before=await sampleResident(p), start=(await read(p)).player;
+  const old=connections.at(-1), other=observer.connections.at(-1);
+  assert.ok(old?.welcome?.room==='xrpl'&&!old.closed&&other?.welcome?.room==='xrpl'&&!other.closed,'two current real room sockets before reconnect');
+  // Retain only a read-only identity reference for the no-duplicate proof.
+  await p.evaluate(()=>{window.__residentTestOriginal=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway');});
+  // Use native Chromium network loss only after both direct WebSocket
+  // reactions. Do not proxy initial traffic or invent a game message.
+  const dev=await c.newCDPSession(p);
+  let proto,objects,offline=false;
+  try{
+    await dev.send('Runtime.enable');await dev.send('Network.enable');
+    proto=(await dev.send('Runtime.evaluate',{expression:'WebSocket.prototype'})).result.objectId;
+    objects=(await dev.send('Runtime.queryObjects',{prototypeObjectId:proto})).objects.objectId;
+    await dev.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0,connectionType:'none'});offline=true;
+    const closed=await dev.send('Runtime.callFunctionOn',{
+      objectId:objects,arguments:[{value:origin.replace(/^http/,'ws')}],returnByValue:true,
+      functionDeclaration:"function(origin){const w=this.find(s=>s.readyState===WebSocket.OPEN&&new URL(s.url).origin===origin&&new URL(s.url).searchParams.get('mode')==='city');if(!w)return false;w.close(1000,'local reconnect check');return true;}"
+    });
+    assert.equal(closed.result.value,true,'closed the native city socket, not a test stub');
+    await p.waitForFunction(()=>{
+      const a=window.__residentTestOriginal;
+      return window.__citySharedResidentEnabled===true&&window.__citySharedResidents===null&&a?.hidden&&a.sharedResidentMissing&&!a.authorityBound&&a.sharedResidentRevision===undefined&&!a.slot?.root.visible&&window.__city.P.near?.label!=='Talk to Mr. Calloway';
+    },null,{timeout:30000});
+    const pending=await p.evaluate(()=>({state:document.visibilityState,online:navigator.onLine,enabled:window.__citySharedResidentEnabled,row:window.__citySharedResidents,hidden:window.__residentTestOriginal.hidden,label:window.__city.P.near?.label||null,visible:!!window.__residentTestOriginal.slot?.root.visible,revision:window.__residentTestOriginal.sharedResidentRevision??null,count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length,original:window.__cityCitizens.agents.includes(window.__residentTestOriginal),visibility:window.__residentVisibility}));
+    assert.equal(pending.count,1);assert.equal(pending.original,true);assert.equal(pending.visible,false);assert.equal(pending.online,false);
+    assert.equal((await read(p)).active,false);
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline&&(!old.closed||!Array.from(other.rows.keys()).some(k=>k>before.revision)))await new Promise(r=>setTimeout(r,100));
+    assert.ok(old.closed,'real browser WebSocket disconnect observed');
+    assert.ok(!other.closed&&Array.from(other.rows.keys()).some(k=>k>before.revision),'passive observer keeps same server room moving while phone is disconnected');
+    console.log('pending authoritative resident',JSON.stringify({before:before.revision,oldEpoch:old.epoch,observerRevision:Math.max(...other.rows.keys()),...pending}));
+  }finally{
+    if(offline)await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});
+    if(objects)await dev.send('Runtime.releaseObject',{objectId:objects}).catch(()=>{});
+    if(proto)await dev.send('Runtime.releaseObject',{objectId:proto}).catch(()=>{});
+    await dev.detach();
+  }
+  const after=await sampleResident(p);
+  const deadline=Date.now()+5000;
+  while(Date.now()<deadline&&(!connections.at(-1)?.welcome||!connections.at(-1)?.rows.has(after.revision)))await new Promise(r=>setTimeout(r,50));
+  const fresh=connections.at(-1);
+  assert.ok(fresh.epoch>old.epoch&&fresh.welcome?.room==='xrpl'&&fresh.rows.has(after.revision),'fresh server welcome and current rendered row on new socket');
+  assert.deepEqual(fresh.rows.get(after.revision),after.row);
+  assert.ok(after.revision>before.revision,'same shared room advanced while phone absent');
+  assert.equal(await p.evaluate(()=>window.__cityCitizens.agents.find(a=>a.named?.id==='calloway')===window.__residentTestOriginal),true,'reconnect restores the original actor, never duplicates it');
+  assert.ok(distance(start,(await read(p)).player)<.25,'reconnect does not teleport player');
+  assert.equal((await read(p)).active,false);
+  console.log('rejoined authoritative resident',JSON.stringify({before:before.revision,after:after.revision,oldEpoch:old.epoch,newEpoch:fresh.epoch,welcome:fresh.welcome,original:true,count:after.count,visibility:await p.evaluate(()=>window.__residentVisibility)}));
 }
 try{
   await open(false);await open(true);
   await confront(players[0],players[1]);
   await confront(players[1],players[0]);
+  await reconnectResident(players[1],players[0]);
   for(const {p,c,touch} of players){
     await p.bringToFront();
-    const sample=await p.waitForFunction(()=>{
-      const a=window.__cityCitizens.agents.find(a=>a.named?.id==='calloway'),r=window.__citySharedResidents?.[0];
-      if(!a?.slot||!a.slot.root.visible||a.hidden||a.sharedResidentRevision!==r?.[6]||Math.hypot(a.x-r[1],a.z-r[3])>=.5)return false;
-      return {row:r,revision:a.sharedResidentRevision,xyz:[a.x,a.y,a.z],root:a.slot.root.position.toArray(),count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length};
-    },null,{timeout:60000});
-    const s=await sample.jsonValue();assert.equal(s.count,1);
-    assert.equal(s.revision,s.row[6]);assert.ok(Math.hypot(s.xyz[0]-s.row[1],s.xyz[2]-s.row[3])<.5);
-    assert.ok(Math.hypot(s.root[0]-s.xyz[0],s.root[2]-s.xyz[2])<.15);
+    const s=await sampleResident(p);
     console.log(JSON.stringify({touch,...s}));
     await p.waitForFunction(()=>window.__city.P.near?.label==='Talk to Mr. Calloway',null,{timeout:60000});
     const before=(await read(p)).player;
@@ -118,6 +196,6 @@ try{
   assert.ok(common.length>2,'two actual browsers received overlapping shared revisions');
   for(const k of common)assert.deepEqual(players[0].frames.get(k),players[1].frames.get(k));
   assert.ok(new Set(common.map(k=>players[0].frames.get(k)[1])).size>1,'shared route actually moves');
-  for(const p of players)assert.deepEqual(p.errors,[]);
+  for(const p of players){assert.deepEqual(p.errors,[]);console.log('native visibility',JSON.stringify({touch:p.touch,transitions:await p.p.evaluate(()=>window.__residentVisibility),connections:p.connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome}))}));}
   console.log('Same existing Calloway, matching server room revisions: '+common.length+'; desktop and phone real dialogue, movement recovered, no duplicate or teleport.');
 }finally{await browser.close();}

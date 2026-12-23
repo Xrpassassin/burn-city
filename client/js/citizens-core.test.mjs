@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable } from './citizens-core.mjs';
 const root = new URL('../', import.meta.url);
 const models = JSON.parse(readFileSync(new URL('assets/citizens/models.json', root)));
 const ids = models.models.map(m => m.id);
@@ -74,4 +74,28 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
   people[0].hidden=true;
   assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
+}
+
+// A temporarily missing row is not a signal to turn a server-authoritative
+// resident back into locally controlled scenery. Other NPCs and confirmed
+// flag-off rooms retain the normal interaction path.
+{
+  const id='calloway', actor={authorityBound:true,hidden:false,sharedResidentState:'normal'};
+  const normal=[id,-7,0,54,0,1,8,'normal'];
+  assert.equal(sharedResidentRequired(id,null,undefined),false);
+  assert.equal(sharedResidentRequired(id,null,false),false);
+  assert.equal(sharedResidentChatAvailable(id,{},null,false),true);
+  assert.equal(sharedResidentRequired(id,null,true),true);
+  assert.equal(sharedResidentRequired('dex',null,true),false);
+  assert.equal(sharedResidentChatAvailable('dex',{},null,true),true);
+  for(const pending of [null,[],[null],[[id,-7,0,54,0,1,undefined,'normal']]]) {
+    assert.equal(sharedResidentRow(pending,id),null);
+    assert.equal(sharedResidentChatAvailable(id,actor,pending,true),false);
+  }
+  assert.equal(sharedResidentRow([normal],id),normal);
+  assert.equal(sharedResidentChatAvailable(id,{...actor,authorityBound:false},[normal],true),false);
+  assert.equal(sharedResidentChatAvailable(id,{...actor,hidden:true},[normal],true),false);
+  assert.equal(sharedResidentChatAvailable(id,actor,[normal],true),true);
+  assert.equal(sharedResidentChatAvailable(id,actor,[[...normal.slice(0,7),'startled']],true),false);
+  assert.equal(sharedResidentChatAvailable(id,actor,null,false),true,'confirmed capability off allows ordinary city again');
 }

@@ -1,6 +1,7 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+import { sharedResidentChatAvailable } from './citizens-core.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 
@@ -33,10 +34,10 @@ function candidates() {
   const out = [], agents = window.__cityCitizens?.agents || [];
   for (const a of agents) {
     if (a.hidden || a.sharedResidentState==='startled' || !Number.isFinite(a.x)) continue;
-    const id = a.mind?.profile?.id || a.named?.id; if (!id) continue;
+    const id = a.mind?.profile?.id || a.named?.id; if (!id || !sharedResidentChatAvailable(id,a,window.__citySharedResidents,window.__citySharedResidentEnabled)) continue;
     out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
   }
-  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x)) out.push(c); } catch { /* optional module */ } }
+  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x) && sharedResidentChatAvailable(c.id,c.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) out.push(c); } catch { /* optional module */ } }
   return out;
 }
 // Screen-space pick: nearest NPC under the pointer, within a radius scaled by its on-screen height.
@@ -174,7 +175,7 @@ function resetConfrontation(text='') {
   confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
-  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled') return false;
+  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) return false;
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;

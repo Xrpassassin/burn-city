@@ -394,6 +394,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, result.ok ? 200 : 400, result);
     }
     // Chain cities 50/50 burn/LP split: read-only switch status (all OFF by default); ?cityburntest=1 adds a synthetic dry run.
+    // INFAMOUS economy Gate 2: gameplay-only stores + free jobs with simulated receipts (/api/infamous-economy). Off unless INFAMOUS_ECONOMY=1; own SQLite file, no Estates, no wallet.
+    if (url.pathname === '/api/infamous-economy' || url.pathname.startsWith('/api/infamous-economy/')) { if (await require('./infamous-economy').handle(req, res, url, { json, gate, ip, body })) return; }
     if (url.pathname === '/api/city-burn-split/status' && req.method === 'GET') {
       if (gate('cbs-ip:' + ip, 20, 60e3)) return json(res, 429, { error: 'slow_down' });
       const CBS = require('./city-burn-split'); let out;

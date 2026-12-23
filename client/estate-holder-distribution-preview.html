@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Estate holder distribution rehearsal</title>
+<link rel="stylesheet" href="./estate-holder-distribution-preview.css">
+<main><h1>Distribute Estates</h1>
+<p>Offline rehearsal. All wallets and lots are sample data. No gifts, approvals, payments, or ownership changes.</p>
+<p>Proposed DEV flow: after the sender approves the exact batch, eligible holders get the listed property directly. No recipient claim or signature is required.</p>
+<form hidden>
+<label>Recipients<select id="group"><option value="selected">Select wallets</option></select></label>
+<label>Lots per holder<input id="quantity" type="number" min="1" max="150" step="1" value="1" required></label>
+<fieldset id="manual"><legend>Sample wallets</legend>
+<label>Filter by holder number or wallet<input id="wallet-filter" type="search" autocomplete="off"></label>
+<p id="selected-count" aria-live="polite"></p><div id="wallet-list"></div>
+</fieldset><button type="submit">Review assignments</button>
+</form>
+<p id="summary" role="status">Open from localhost to run the sample planner.</p>
+<section id="result" aria-label="Property-to-wallet assignments" hidden><ol id="assignments"></ol></section>
+</main><script type="module" src="./js/estate-holder-distribution-preview.mjs"></script></html>

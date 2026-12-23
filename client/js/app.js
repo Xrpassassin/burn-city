@@ -947,7 +947,7 @@ let swirlRecolor=null;
   'vec3 col=c*(.55+1.1*streak);gl_FragColor=vec4(col,op*(.55+.45*streak)*'+(EMBER_RAIL?EMBER_RAIL_CORE_GAIN:'1.0')+');}';
  const LOCKC=new THREE.Color(0xffb020),EMBC=new THREE.Color(0xff5a1a);
  bridges.forEach(b=>{if(!b.core)return;const o=b.core.material,L=b.L;b.core.material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,
-   uniforms:{t:U.t,op:{value:o.opacity},sp:{value:.25+.9*Math.min(1,b.share*2)},c:{value:new THREE.Color(0xbff8ff)}},vertexShader:FV,fragmentShader:FF});const nm=b.core.material,dim=Math.min(1,6/Math.max(RT(b.p)[b.p.a]||1,RT(b.p)[b.p.b]||1))**.5;nm.color=nm.uniforms.c.value;Object.defineProperty(nm,'opacity',{get:()=>nm.uniforms.op.value,set:v=>{nm.uniforms.op.value=v*dim}});{const sm=b.solid.material;let so=sm.opacity;Object.defineProperty(sm,'opacity',{get:()=>so,set:v=>{so=v*dim;if(EMBER_RAIL)sm.uniforms.op.value=so}});sm.opacity=so}o.dispose()});
+   uniforms:{t:U.t,op:{value:o.opacity},sp:{value:.25+.9*Math.min(1,b.share*2)},c:{value:new THREE.Color(0xbff8ff)}},vertexShader:FV,fragmentShader:FF});const nm=b.core.material,dim=Math.min(1,6/Math.max(RT(b.p)[b.p.a]||1,RT(b.p)[b.p.b]||1))**.5;nm.color=nm.uniforms.c.value;Object.defineProperty(nm,'opacity',{get:()=>nm.uniforms.op.value,set:v=>{nm.uniforms.op.value=v*dim}});{const sm=b.solid.material;let so=sm.opacity;Object.defineProperty(sm,'opacity',{get:()=>so,set:v=>{so=v*dim;if((EMBER_RAIL||GLASS_TUBES)&&sm.uniforms?.op)sm.uniforms.op.value=so}});sm.opacity=so}o.dispose()});
  // Remove the old endpoint torus/seal rings. Text labels remain available
  // for pool details and strict forever certification.
  const lk=bridges.filter(b=>(b.forever||b.L>=.01)&&!b.minor);

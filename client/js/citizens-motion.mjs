@@ -39,8 +39,21 @@ export function stepCitizenChatPose(a, attention, dt, stride) {
   const pivot = standing ? Math.min(.6, Math.abs(turn) / Math.max(dt, .001) * .4) : 0;
   a.chatPivotWeight = (a.chatPivotWeight || 0) + (pivot - (a.chatPivotWeight || 0)) * (1 - Math.exp(-12 * dt));
   if (standing && stride > 0) a.chatPhase = ((a.chatPhase || 0) + Math.abs(turn) * .22 / stride) % 1;
-  if (!active && a.chatW < .005 && a.chatPivotWeight < .005 && Math.abs(wrap(a.chatYaw - a.yaw)) < .005) {
-    delete a.chatYaw; a.chatW = a.chatPivotWeight = 0;
+  // One restrained acknowledgement after turning to the nearby speaker.
+  // Timing is local to the visual overlay; routes, gait and chat authority are untouched.
+  const canNod = active && standing && Math.abs(wrap(goal - a.chatYaw)) < .4;
+  if (active && a.chatNodTime === undefined) a.chatNodTime = 0;
+  let nod = 0;
+  if (active && (canNod || a.chatNodTime > 0)) {
+    a.chatNodTime = Math.min(.9, a.chatNodTime + dt);
+    const beat = clamp((a.chatNodTime - .08) / .82, 0, 1);
+    if (canNod) nod = .19 * Math.sin(Math.PI * beat) ** 2;
+  }
+  // If the citizen resumes their route or conversation closes early, ease
+  // out rather than snapping the head; a later nearby conversation may nod again.
+  if (active || a.chatNod) a.chatNod = (a.chatNod || 0) + (nod - (a.chatNod || 0)) * (1 - Math.exp(-14 * dt));
+  if (!active && a.chatW < .005 && a.chatPivotWeight < .005 && Math.abs(wrap(a.chatYaw - a.yaw)) < .005 && (a.chatNod || 0) < .001) {
+    delete a.chatYaw; delete a.chatNod; delete a.chatNodTime; a.chatW = a.chatPivotWeight = 0;
     return false;
   }
   return true;

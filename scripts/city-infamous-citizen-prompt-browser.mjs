@@ -43,8 +43,38 @@ try{
    await page.waitForFunction(()=>window.__npcLife?.shared?.().mode==='shared'&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:90000});
    assert.ok(await nearCitizen(),'real nearby resident at spawn');
    const start=await actor();assert.match(await prompt.textContent(),/Talk to /);
+   // Observe the actual selected near-LOD skeleton and its restored clip
+   // quaternions. The native conversation action, not a test hook, starts the nod.
+   await page.evaluate(async()=>{
+    const {activeNpcChatAgent}=await import('/js/npc-chat.mjs');
+    window.__nodTrace=[];
+    function sample(){
+      requestAnimationFrame(sample);
+      const a=activeNpcChatAgent();if(!a)return;
+      window.__nodActor=a;
+      const s=a.slot,h=s?.bones?.head,n=s?.bones?.neck;
+      const head=h&&s.saved?.get(h),neck=n&&s.saved?.get(n);
+      if(window.__nodTrace.length<500)window.__nodTrace.push({
+        selected:a.named?.id||a.mind?.profile?.id,v:a.v,visible:s?.root?.visible||false,
+        nod:a.chatNod||0,headDelta:head?h.quaternion.angleTo(head):0,neckDelta:neck?n.quaternion.angleTo(neck):0,
+        otherNods:window.__cityCitizens.agents.filter(b=>b!==a&&(b.chatNod||0)>.01).length,
+      });
+    }requestAnimationFrame(sample);
+   });
    await use();await sheet.waitFor({state:'visible'});await screenshot('passive-chat');
+   await page.waitForFunction(()=>window.__nodTrace.some(r=>r.visible&&r.nod>.13&&r.headDelta>.065&&r.neckDelta>.04),null,{timeout:30000});
+   await screenshot('nod');
+   await page.waitForFunction(()=>window.__nodActor?.chatNodTime>=.9&&window.__nodActor?.chatNod<.01,null,{timeout:30000});
+   const trace=await page.evaluate(()=>window.__nodTrace);
+   assert.equal(new Set(trace.map(r=>r.selected)).size,1,'same selected actor throughout conversation');
+   assert.ok(trace.every(r=>r.otherNods===0),'no other resident nods');
+   assert.ok(trace.every(r=>r.nod<=.2),'nod stays within a small natural tilt');
+   assert.equal(trace.filter((r,i)=>r.nod>.025&&(trace[i-1]?.nod??0)<=.025).length,1,'acknowledges once');
+   console.log(JSON.stringify({touch,citizen:trace[0]?.selected,peakNod:Math.max(...trace.map(r=>r.nod)),peakHead:Math.max(...trace.map(r=>r.headDelta)),peakNeck:Math.max(...trace.map(r=>r.neckDelta)),samples:trace.length}));
+   const afterNod=await actor();
+   assert.ok(Math.hypot(afterNod[0]-start[0],afterNod[2]-start[2])<.25,'gesture never relocates player');
    await press(sheet.getByRole('button',{name:'Close chat'}));await sheet.waitFor({state:'hidden'});
+   await page.waitForFunction(()=>window.__nodActor?.chatNodTime===undefined,null,{timeout:20000});
    await press(page.getByRole('button',{name:'Speak to Marshal Vale'}));
    await press(page.getByRole('button',{name:'Defy the marshal · opt into PvP'}));
    await page.getByRole('progressbar',{name:'Shield'}).waitFor();

@@ -106,3 +106,35 @@ console.log('citizens-motion: ok');
     assert.equal(b.chatYaw, undefined);
   }
 }
+
+// The selected stationary citizen acknowledges once, after turning; repeated
+// frames, incidental pedestrians and a distant chat do not replay the nod.
+{
+ const a = {x:0,z:0,yaw:Math.PI,v:0,ph:.4,walkWeight:0};
+ const target = {x:0,z:1.5}, trace=[];
+ for(let i=0;i<240;i++){
+   stepCitizenChatPose(a,target,dt,1.5);
+   trace.push(a.chatNod||0);
+   if(Math.abs(wrap(a.chatYaw))>=.4)assert.ok(a.chatNod<.001,'face speaker first');
+ }
+ assert.ok(Math.max(...trace)>.15&&Math.max(...trace)<.2,'subtle visible head tilt');
+ const starts=trace.filter((v,i)=>v>.025&&(trace[i-1]??0)<=.025);
+ assert.equal(starts.length,1,'one nod per nearby conversation');
+ assert.ok(trace.at(-1)<.001,'returns to neutral while chat stays open');
+ for(let i=0;i<120;i++)stepCitizenChatPose(a,null,dt,1.5);
+ assert.equal(a.chatNod,undefined);assert.equal(a.chatNodTime,undefined);
+ const repeat=[];
+ for(let i=0;i<240;i++){stepCitizenChatPose(a,target,dt,1.5);repeat.push(a.chatNod||0);}
+ assert.ok(Math.max(...repeat)>.15&&repeat.at(-1)<.001,'subsequent conversation nods and settles independently');
+ assert.equal(repeat.filter((v,i)=>v>.025&&(repeat[i-1]??0)<=.025).length,1);
+ const b={x:0,z:0,yaw:0,v:1};
+ for(let i=0;i<120;i++)stepCitizenChatPose(b,target,dt,1.5);
+ assert.ok((b.chatNod||0)<.001,'no nod while walking');
+ b.v=0;for(let i=0;i<20;i++)stepCitizenChatPose(b,target,dt,1.5);
+ assert.ok(b.chatNod>.01,'react only after stopping');
+ const before=b.chatNod;
+ stepCitizenChatPose(b,null,dt,1.5);
+ assert.ok(b.chatNod>0&&b.chatNod<before,'closing chat eases out');
+ for(let i=0;i<120;i++)stepCitizenChatPose(b,null,dt,1.5);
+ assert.equal(b.chatNod,undefined);
+}

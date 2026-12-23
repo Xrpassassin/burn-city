@@ -14,9 +14,9 @@ export function mountWalkInShop({ scene, id, position, yaw, label, pick }) {
     const m=new THREE.Mesh(merged,new THREE.MeshLambertMaterial({color,emissive}));
     m.name=name; group.add(m); return m;
   };
-  solids('shop-walls',0x795437,SHOP_WALLS.slice(0,-1),0x221507);
+  solids('shop-walls',0x938467,SHOP_WALLS.slice(0,-1),0x30281c);
   solids('shop-roof',0x344943,[SHOP_WALLS.at(-1),[9.65,.25,7.65,0,4.77,0]],0x050c09);
-  solids('shop-threshold',0x685442,[[2.35,.12,.6,0,-.03,3.5]],0x160f07);
+  solids('shop-threshold',0x685442,[[2.35,.075,.6,0,.1725,3.5]],0x160f07);
   // Stock and timber share one vertex-coloured draw call.
   const painted=(geo,color)=>{
     const p=geo.attributes.position,c=new THREE.Color(color),rgb=new Float32Array(p.count*3);
@@ -30,12 +30,13 @@ export function mountWalkInShop({ scene, id, position, yaw, label, pick }) {
   const display=new THREE.Mesh(mergeGeometries(decor),new THREE.MeshLambertMaterial({vertexColors:true,emissive:0x130c08}));
   for(const p of decor)p.dispose();
   display.name='shop-stock-and-floor';group.add(display);
-  solids('shop-trim',0xb5844f,[[.16,3.12,.16,-1.19,1.55,3.53],[.16,3.12,.16,1.19,1.55,3.53],[2.5,.17,.22,0,3.05,3.52],[4.35,.11,.91,0,1.1,-2.2]],0x37230c);
+  solids('shop-trim',0xb5844f,[[.16,3.12,.16,-1.19,1.55,3.53],[.16,3.12,.16,1.19,1.55,3.53],[2.5,.17,.22,0,3.05,3.52],[4.35,.11,.91,0,1.1,-2.2],[8.70,.12,.055,0,4.42,3.53]],0x37230c);
   solids('shop-lanterns',0xffd28c,[[.22,.37,.21,-1.45,2.27,3.58],[.22,.37,.21,1.45,2.27,3.58],[1.48,.10,.46,0,3.99,-1.3]],0xaa6317);
   const cv=document.createElement('canvas'); cv.width=512; cv.height=104;
   const ctx=cv.getContext('2d');
-  ctx.fillStyle='#10241c';ctx.fillRect(0,0,512,104);ctx.strokeStyle='#a8d9b0';ctx.lineWidth=5;ctx.strokeRect(4,4,504,96);
-  ctx.fillStyle='#dfefc7';ctx.font='800 50px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText(label,256,68,488);
+  ctx.fillStyle='#172e2a';ctx.fillRect(0,0,512,104);ctx.strokeStyle='#887755';ctx.lineWidth=3;ctx.strokeRect(4,4,504,96);
+  ctx.fillStyle='#b6ab84';ctx.font='600 19px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('LAKESIDE OUTFITTERS',256,29,480);
+  ctx.fillStyle='#d4d5b8';ctx.font='800 44px system-ui,sans-serif';ctx.fillText(label,256,77,488);
   const map=new THREE.CanvasTexture(cv); map.colorSpace=THREE.SRGBColorSpace;
   const sign=new THREE.Mesh(new THREE.PlaneGeometry(5.7,1.16),new THREE.MeshBasicMaterial({map,toneMapped:false}));
   sign.position.set(0,3.77,3.525); group.add(sign);

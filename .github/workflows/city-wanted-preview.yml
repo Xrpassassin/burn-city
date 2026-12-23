@@ -18,8 +18,10 @@ on:
       - 'client/js/city-curb-fleet.mjs'
       - 'client/js/city-seat-*'
       - 'client/js/city-loaners.mjs'
+      - 'client/js/city-loaner-hud.mjs'
       - 'scripts/city-curb-fleet-browser.mjs'
       - 'scripts/city-curb-stand-down.mjs'
+      - 'scripts/city-curb-cancel-browser.mjs'
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
       - 'client/js/city-wanted*'
@@ -27,6 +29,8 @@ on:
       - 'scripts/city-wanted-browser.mjs'
       - 'scripts/city-infamous-roaming-browser.mjs'
       - 'scripts/city-infamous-street-start-browser.mjs'
+      - 'scripts/city-infamous-citizen-prompt-browser.mjs'
+      - 'scripts/city-infamous-stand-down-ui-browser.mjs'
       - 'client/js/movement-games-menu.js'
       - 'scripts/city-infamous-rooms.mjs'
       - 'client/js/app.js'
@@ -77,10 +81,13 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
           node scripts/city-infamous-street-start-browser.mjs
+          node scripts/city-infamous-citizen-prompt-browser.mjs
+          node scripts/city-infamous-stand-down-ui-browser.mjs
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-infamous-walls-browser.mjs
           node scripts/city-infamous-mobile-hud-browser.mjs
           node scripts/city-curb-stand-down.mjs
+          node scripts/city-curb-cancel-browser.mjs
           node scripts/city-curb-fleet-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382

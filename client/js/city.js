@@ -54,6 +54,7 @@ window.__citySend=o=>{
   // A touch event can arrive after a long frame. Refresh the walking pose
   // before the claim on this same socket; the server still validates the lease.
   if(o.t==='cv'&&o.op==='claim')sendPos(performance.now(),true);
+  if(o.t==='wanted'&&o.op==='leave')window.__traffic?.loaners?.noteLeaveIntent?.();
   ws.send(JSON.stringify(o));
 };
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
@@ -128,13 +129,23 @@ function renderFoot(){foot.replaceChildren();
   else{const a=el('a','csign','Sign in with XAMAN to chat');a.href='social/';foot.append(a,el('div','dim cnote','Guests can watch. Be kind: messages are moderated.'))}}
 renderFoot();
 
+function applyWantedSnapshot(m){
+  if(cityWanted.citywide&&cityWanted.active&&Array.isArray(m.wanted)&&!m.wanted.some(r=>r[0]===myId)){
+    const me=m.p.find(r=>r[0]===myId);
+    if(me)window.__traffic?.loaners?.cancelWantedHandoff?.({x:me[3],y:me[4],z:me[5]});
+  }
+  cityWanted.snapshot(m.wanted);
+}
 function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
     if(m.t==='w'){myId=m.id;window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:[]};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
-    else if(m.t==='s'){if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[]};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);cityWanted.snapshot(m.wanted)}
+    else if(m.t==='s'){if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[]};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
     else if(m.t==='cv'){window.__traffic?.loaners?.reply(m)}
-    else if(m.t==='wanted'){cityWanted.event(m)}
+    else if(m.t==='wanted'){
+      if(m.id===myId&&m.active===false&&cityWanted.citywide)window.__traffic?.loaners?.cancelWantedHandoff?.(m.pos);
+      cityWanted.event(m);
+    }
     else if(m.t==='wanted-kit'){cityWanted.kitEvent(m)}
     else if(m.t==='wanted-correct'){cityWanted.correct(m)}
     else if(m.t==='wanted-dialog'){cityWanted.dialog(m)}
@@ -154,7 +165,7 @@ addEventListener('pagehide',()=>{try{if(ws){ws.onclose=null;ws.close();ws=null}}
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
 function myPos(){const c=W(),m=c.getMode();if(m==='explore')return [c.P.pos.x,c.P.pos.y,c.P.pos.z];if(m==='fly'){const d=c.drone&&c.drone();const q=d&&d.visible?d.position:c.C.position;return [q.x,q.y-2.4,q.z]}return [c.C.position.x,Math.max(0,c.C.position.y-2.4),c.C.position.z]}
 window.__cityWanted=cityWanted;
-function sendPos(now,urgent=false){const cv=window.__traffic?.loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&now-lastSend<250))return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
+function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&now-lastSend<250))return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):loaners?.pendingOrigin??myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
   // Keep the existing presence heartbeat comfortably inside Wanted’s 6.5s idle limit.
   const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
   if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}

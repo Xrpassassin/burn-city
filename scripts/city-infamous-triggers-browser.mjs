@@ -25,6 +25,7 @@ drive();
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
   const page=await browser.newPage({viewport:{width:390,height:660},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+  await page.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
   await page.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==origin)return r.abort();

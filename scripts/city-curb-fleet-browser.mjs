@@ -36,6 +36,7 @@ const wire=(source,m)=>{
 };
 async function enter(touch){
  const ctx=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+ await ctx.routeWebSocket(url => url.origin !== base.replace(/^http/, 'ws'), socket => socket.close());
  await ctx.route('**/*',async r=>{
   const u=new URL(r.request().url());
   if(u.origin!==base)return r.abort();

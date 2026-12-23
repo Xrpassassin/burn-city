@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
-import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled} from './traffic-art.mjs';
+import {decodeStreetFleet,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
@@ -194,6 +194,18 @@ function build() {
   lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3).setUsage(THREE.DynamicDrawUsage)); lg.setDrawRange(0, 0);
   const lights = new THREE.Points(lg, new THREE.PointsMaterial({ size: 1.1, map: spriteTex(), vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: true, toneMapped: false }));
   lights.frustumCulled = false; lights.name = 'traffic-lights'; grp.add(lights);
+  // One small, non-additive, near-car batch. Healthy traffic gets no extra draw.
+  // Same sprite texture as lamp glows; alpha and colour are render-only.
+  const vapour=VEHICLE_DAMAGE?new THREE.BufferGeometry():null;
+  let vapourMesh=null;
+  if(vapour){
+    vapour.setAttribute('position',new THREE.BufferAttribute(new Float32Array(32*3),3).setUsage(THREE.DynamicDrawUsage));
+    vapour.setAttribute('color',new THREE.BufferAttribute(new Float32Array(32*4),4).setUsage(THREE.DynamicDrawUsage));
+    vapour.setDrawRange(0,0);
+    const material=new THREE.PointsMaterial({size:1.35,map:lights.material.map,vertexColors:true,transparent:true,depthWrite:false,sizeAttenuation:true});
+    vapourMesh=new THREE.Points(vapour,material);
+    vapourMesh.frustumCulled=false;vapourMesh.visible=false;vapourMesh.name='traffic-condition-vapour';grp.add(vapourMesh);
+  }
 
   // turn arrows + STOP legends painted in the approach lanes (one instanced draw, atlas cells by instance attribute)
   const arrowMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, uniforms: { map: { value: arrowAtlas() }, day: c.U.day },
@@ -418,7 +430,7 @@ function build() {
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
-    const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
+    const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0, vapourCount=0;
     if(fleet){
       for(const part of fleet)part.count=0;
       lights.material.size=.61;
@@ -435,6 +447,8 @@ function build() {
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
       mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
       const zones=car.damageZones;
+      if(vapour&&vapourCount<32&&car.spec&&dx*dx+dz*dz<40*40)
+        vapourCount+=writeConditionVapour(vapour.attributes.position.array,vapour.attributes.color.array,vapourCount,car,tSig,night);
       const worn=art?art.wear:legacyWear;
       if(worn){
         const flats=car.wear?.flats;
@@ -464,6 +478,10 @@ function build() {
       k++;
     }
     visN=k;
+    if(vapourMesh){
+      vapourMesh.visible=vapourCount>0;vapour.setDrawRange(0,vapourCount);
+      if(vapourCount){vapour.attributes.position.needsUpdate=true;vapour.attributes.color.needsUpdate=true;}
+    }
     if(fleet){
       for(const a of fleet){
         a.mesh.count=a.count;if(!a.count)continue;

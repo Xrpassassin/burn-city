@@ -27,7 +27,7 @@ async function stableLayout() {
   for (let i = 0; i < 40; i++) {
     try {
       const body = await fetch(origin + '/api/eco').then(r => r.json());
-      if (body?.warm?.validated) break;
+      if (body?.warm?.validated || (body?.ok && body.fixture === 'committed-city-snapshot')) break;
     } catch { /* the room is still opening */ }
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -90,6 +90,7 @@ console.log('pulse lane v=' + lane.v + ' player=' + lane.player.x + ',' + lane.p
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const mobile = process.env.PULSE_DESKTOP !== '1';
 const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 960, height: 700 }, hasTouch: mobile, isMobile: mobile, serviceWorkers: 'block' });
+await ctx.routeWebSocket(url => url.origin !== origin.replace(/^http/, 'ws'), socket => socket.close());
 await ctx.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
 const page = await ctx.newPage();
 const received = [];

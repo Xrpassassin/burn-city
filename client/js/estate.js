@@ -9,6 +9,7 @@ import {createBeachVisitorWorld} from './beach-visitor-life.mjs';
 import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
+import {beachPaversEnabled,makeBeachPaverMap,projectBeachPaverUV} from './beach-paver-art.mjs';
 import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
 // lake frame: depends only on the district nodes (+ avoid points), so the city layout can test it before the Estates are built
@@ -146,6 +147,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     stopBar.position.set(x,.106,1.25);beachPark.add(stopBar);
   }
   const parkingSlab=new THREE.Mesh(new THREE.BoxGeometry(42,.12,21),asphalt);parkingSlab.position.set(0,.02,0);beachPark.add(parkingSlab);
+  let paverMaterial=null;
   if(parkingPreview){
     const plan=beachParkingPlan(localBeach(beachRoadJunction).x,walkEnd);
     const materials={
@@ -155,11 +157,16 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
       walk:new THREE.MeshBasicMaterial({color:0x6e7373,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
       curb:new THREE.MeshBasicMaterial({color:0x7e8181,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
     };
+    if(beachPaversEnabled(beachQuery,window.__cityScene,parkingPreview)){
+      paverMaterial=materials.walk;paverMaterial.map=makeBeachPaverMap(THREE);
+    }
     // Keep all new shapes in the existing stationary mesh batching pass.
     for(const m of plan.marks){
       const solid=m.kind==='walk'||m.kind==='curb';
       const h=solid?.07:.012,y=solid?.115:.138;
-      const mesh=new THREE.Mesh(box(m.w,h,m.d,m.x,y,m.z,m.rotation),materials[m.kind]);
+      const geometry=box(m.w,h,m.d,m.x,y,m.z,m.rotation);
+      if(paverMaterial&&m.kind==='walk')projectBeachPaverUV(geometry);
+      const mesh=new THREE.Mesh(geometry,materials[m.kind]);
       beachPark.add(mesh);
     }
   }else{
@@ -188,6 +195,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   const parkedBlocks=[];
   for(const [material,parts] of beachBatches){
     const mesh=new THREE.Mesh(mergeGeometries(parts),material);beachPark.add(mesh);
+    if(material===paverMaterial)mesh.name='beach-pavers-preview';
     if(carPaint.includes(material))parkedBlocks.push(mesh);
     parts.forEach(geometry=>geometry.dispose());
   }

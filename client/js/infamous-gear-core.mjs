@@ -14,7 +14,7 @@ export const AMMO = Object.freeze({ sku: 'cells', label: 'Energy-cell pack', pac
 export const GEAR_SKUS = Object.freeze([
   Object.freeze({ sku: ARMOR.sku, store: 'shield', label: 'Body armor · 50 plates', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.05' }),
   Object.freeze({ sku: AMMO.sku, store: 'ammo', label: 'Energy-cell pack', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.02' }),
-  Object.freeze({ sku: GRENADES.sku, store: 'weapon', label: 'Frag grenades × 2', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.05' }),
+  Object.freeze({ sku: GRENADES.sku, store: 'weapon', label: 'Frag grenades × 2', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.03' }),
 ]);
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

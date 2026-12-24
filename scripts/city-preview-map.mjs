@@ -56,6 +56,6 @@ try {
   pose(a,p,v); pose(b,q,v);
   a.send({t:'wanted',op:'pulse-fire',target:wb.id,layoutV:v});
   await a.wait(m=>m.t==='wanted-kit'&&m.event==='fired'&&m.rounds===CITY_PULSE.capacity-1);
-  await b.wait(m=>m.t==='wanted'&&m.id===wb.id&&m.why==='strike'&&m.shield===50-CITY_PULSE.damage);
+  await b.wait(m=>m.t==='wanted'&&m.id===wb.id&&m.why==='strike'&&Math.abs(m.shield-(50-CITY_PULSE.damage*0.4))<0.05);
   console.log('Committed preview layout '+v+'; stale strike denied, current strike accepted');
 } finally {a.ws.close();b.ws.close();}

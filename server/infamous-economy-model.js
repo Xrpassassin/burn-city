@@ -32,6 +32,17 @@ const SKUS = Object.freeze({
   ember:   Object.freeze({ id: 'ember',   store: 'vehicle', label: 'Ember sedan',       kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 2_500_000n }),
   mesa:    Object.freeze({ id: 'mesa',    store: 'vehicle', label: 'Mesa SUV',          kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 3_500_000n }),
   forge:   Object.freeze({ id: 'forge',   store: 'vehicle', label: 'Forge pickup',      kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 5_000_000n }),
+  // Gate 4 catalog update (t623u): cheaper everyday combat consumables/gear, expensive special items,
+  // more vehicle tiers and top-end prestige vehicles priced clearly above standard vehicles.
+  grenades: Object.freeze({ id: 'grenades', store: 'grenade', label: 'Frag grenade pack',  kind: 'consumable', capacity: 12,  units: 3,  targetDrops: 30_000n,    tier: 'everyday' }),
+  armor:    Object.freeze({ id: 'armor',    store: 'armor',   label: 'Body armor vest',    kind: 'consumable', capacity: 3,   units: 1,  targetDrops: 50_000n,    tier: 'everyday' }),
+  bike:     Object.freeze({ id: 'bike',     store: 'vehicle', label: 'Ranger bike',        kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 1_000_000n,  tier: 'vehicle' }),
+  hauler:   Object.freeze({ id: 'hauler',   store: 'vehicle', label: 'Titan hauler',       kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 7_500_000n,  tier: 'vehicle' }),
+  overdrive: Object.freeze({ id: 'overdrive', store: 'special', label: 'Overdrive core',   kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 8_000_000n,  tier: 'special' }),
+  cloak:    Object.freeze({ id: 'cloak',    store: 'special', label: 'Phantom cloak',      kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 10_000_000n, tier: 'special' }),
+  tank:     Object.freeze({ id: 'tank',     store: 'vehicle', label: 'Nova sci-fi tank',   kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 15_000_000n, tier: 'prestige' }),
+  heavymech: Object.freeze({ id: 'heavymech', store: 'vehicle', label: 'Heavy mech',       kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 25_000_000n, tier: 'prestige' }),
+  assaultmech: Object.freeze({ id: 'assaultmech', store: 'vehicle', label: 'Assault mech', kind: 'permanent',  capacity: 1,   units: 1,  targetDrops: 40_000_000n, tier: 'prestige' }),
 });
 
 // Synthetic reward placeholders (NOT a declared BURN payout rate).

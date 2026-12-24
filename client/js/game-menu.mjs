@@ -22,6 +22,21 @@ const Q = new URLSearchParams(globalThis.location?.search || '');
 const CLASSIC = Q.get('menu') === 'classic';
 const $ = id => document.getElementById(id);
 
+// Pointerup is not the end of a touch activation: the browser can deliver
+// touchend and its compatible click later. Keep placement latched until then.
+export function createGearPressLatch(){
+  let token=null,phase='idle';
+  const matches=id=>phase!=='idle'&&token===id;
+  return {
+    begin(id){if(id==null||phase!=='idle')return false;token=id;phase='pressed';return true},
+    up(id){if(!matches(id)||phase!=='pressed')return false;phase='awaiting';return true},
+    matches,
+    get active(){return phase!=='idle'},
+    get awaiting(){return phase==='awaiting'},
+    release(){if(phase==='idle')return false;token=null;phase='idle';return true}
+  };
+}
+
 export const TABS = [
   ['destinations', 'Destinations', 'M12 22a10 10 0 100-20 10 10 0 000 20zM16 8l-2 6-6 2 2-6z'],
   ['game', 'Game', 'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z'],
@@ -486,8 +501,50 @@ function boot() {
   // ---- the global entry: one small gear that stays on screen in every mode and slides to a free edge spot
   const gear = document.createElement('button'); gear.type = 'button'; gear.id = 'bcMenuGear'; gear.setAttribute('aria-label', 'Settings'); gear.title = 'Settings (Esc · Start)';
   gear.innerHTML = svg('M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z');
-  gear.addEventListener('click', e => { e.stopPropagation(); open(); });
+  gear.addEventListener('click', e => { e.stopPropagation(); try{open()}finally{finishGearPress(!gear.hidden)} });
   for (const ev of ['pointerdown', 'touchstart', 'mousedown']) gear.addEventListener(ev, e => e.stopPropagation(), { passive: true });   // never steer the camera / fire
+  const gearPress=createGearPressLatch();let pressTimer=0,pressTransition='';
+  function beginGearPress(id){
+    if(gear.hidden||gear.classList.contains('gm-tucked')||!gearPress.begin(id))return;
+    // The 150ms CSS slide may already have a pending destination. Freeze
+    // the actual computed transform, not gearAt's intended future spot.
+    const painted=getComputedStyle(gear).transform;
+    pressTransition=gear.style.transition;gear.style.transition='none';gear.style.transform=painted;
+    void gear.offsetWidth;
+    // Recover from a lost release event, without an indefinitely pinned HUD.
+    clearTimeout(pressTimer);pressTimer=setTimeout(()=>finishGearPress(true),10000);
+  }
+  function endGearPress(id){
+    if(!gearPress.up(id))return;
+    clearTimeout(pressTimer);
+    // Touch browsers can deliver click after pointerup/touchend/capture loss.
+    // No-click drag/long press must eventually allow normal placement again.
+    pressTimer=setTimeout(()=>finishGearPress(true),650);
+  }
+  function finishGearPress(reposition=true){
+    if(!gearPress.release())return;
+    clearTimeout(pressTimer);pressTimer=0;
+    if(reposition&&!gear.hidden)placeGear(true);
+    // Commit the safe position while transitions are still disabled so a
+    // newly appearing action control is not crossed after cancellation.
+    void gear.offsetWidth;gear.style.transition=pressTransition;pressTransition='';
+  }
+  gear.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.isPrimary!==false&&e.button===0)beginGearPress(e.pointerId)},{passive:true});
+  addEventListener('pointerup',e=>{if(e.isTrusted)endGearPress(e.pointerId)},{capture:true,passive:true});
+  addEventListener('pointercancel',e=>{if(e.isTrusted&&gearPress.matches(e.pointerId))finishGearPress(true)},{capture:true,passive:true});
+  gear.addEventListener('lostpointercapture',e=>{if(gearPress.matches(e.pointerId)&&!gearPress.awaiting)finishGearPress(true)},{passive:true});
+  if(!('PointerEvent' in window)){
+    gear.addEventListener('touchstart',e=>{if(e.isTrusted&&e.touches.length===1)beginGearPress('touch:'+e.changedTouches[0].identifier)},{passive:true});
+    addEventListener('touchend',e=>{for(const t of e.changedTouches)endGearPress('touch:'+t.identifier)},{capture:true,passive:true});
+    addEventListener('touchcancel',e=>{for(const t of e.changedTouches)if(gearPress.matches('touch:'+t.identifier))finishGearPress(true)},{capture:true,passive:true});
+    gear.addEventListener('mousedown',e=>{if(e.isTrusted&&e.button===0)beginGearPress('mouse')},{passive:true});
+    addEventListener('mouseup',e=>{if(e.isTrusted)endGearPress('mouse')},{capture:true,passive:true});
+  }
+  // A cancelled native gesture may produce a click outside the gear. Let
+  // that event target remain untouched, then release the placement latch.
+  addEventListener('click',e=>{if(e.isTrusted&&gearPress.awaiting&&!gear.contains(e.target)&&(gearPress.matches(e.pointerId)||!('PointerEvent' in window)))finishGearPress(true)},{capture:true,passive:true});
+  for(const name of ['blur','pagehide'])addEventListener(name,()=>finishGearPress(true));
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)finishGearPress(true)});
   host.append(gear);
   const sa = document.createElement('div'); sa.style.cssText = 'position:fixed;inset:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);pointer-events:none;visibility:hidden;z-index:-1'; document.body.append(sa);
   // candidate spots: the left/right edges between the corner HUD and the thumb controls, then the top/bottom middles
@@ -525,13 +582,13 @@ function boot() {
   // elementsFromPoint treats as free space (canvases are ignorable)
   const modalOpen = () => { for (const e of document.querySelectorAll('[role=dialog]')) { if (root.contains(e) || e.hidden) continue; const r = e.getBoundingClientRect(); if (r.width * r.height > innerWidth * innerHeight * .5 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') return true; } return false; };
   function placeGear(force) {
-    if (gear.hidden) return;
+    if (gear.hidden||gearPress.active) return;
     if (modalOpen()) { gear.classList.add('gm-tucked'); gear.dataset.spot = 'tucked'; return; }
     const cur = gearAt && rectFor(gearAt);
     if (!force && cur && !blocked(cur)) { gear.style.transform = `translate(${cur.x}px,${cur.y}px)`; gear.classList.remove('gm-tucked'); return; }
     for (const sp of SPOTS) { const p = rectFor(sp); if (!blocked(p)) { put(sp, p, sp.join('')); return; } }
     // crowded screen (landscape phones in Explore): sweep both edges, then the top and bottom bands, in 6 px steps
-    if (performance.now() < sweepWait) return; sweepWait = performance.now() + 3000;   // a fruitless sweep waits 3 s before the next
+    if (!force&&performance.now() < sweepWait) return; sweepWait = performance.now() + 3000;   // a fruitless sweep waits 3 s before the next
     const H = innerHeight, Wd = innerWidth;
     for (const side of ['l', 'r']) for (let y = 8; y < H - 52; y += 6) { const sp = [side, (y + 22) / H], p = rectFor(sp); if (!blocked(p)) { put(sp, p, 'sweep-' + side); return; } }
     for (const sp of [['xy', 0, 0], ['xy', -1, 0], ['xy', 0, 1], ['xy', -1, 1]]) { const p = rectFor(sp); if (!blocked(p)) { put(sp, p, 'corner'); return; } }   // lobby pages: content fills the edges, corners stay free
@@ -642,7 +699,7 @@ function boot() {
       root.querySelectorAll('.gm-row').forEach(r => r.querySelector('input[type=range]') && fill(r));
       if (document.pointerLockElement) document.exitPointerLock?.();
       paused = !LITE && !window.__cityPaused; if (paused) { window.__cityPaused = true; holdPause(true); }
-      document.body.classList.add('gm-open'); gear.hidden = true;
+      document.body.classList.add('gm-open'); gear.hidden = true; finishGearPress(false);
       root.classList.add('on');
       dispatchEvent(new CustomEvent('bc:navigation-open', { detail: { id: 'settings' } }));
       requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('vis')));

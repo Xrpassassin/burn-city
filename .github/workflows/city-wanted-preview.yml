@@ -30,6 +30,7 @@ on:
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
       - 'scripts/city-gear-radial-browser.mjs'
+      - 'scripts/city-settings-gear-hold.mjs'
       - 'client/js/city-wanted*'
       - 'client/city-wanted.css'
       - 'scripts/city-wanted-browser.mjs'

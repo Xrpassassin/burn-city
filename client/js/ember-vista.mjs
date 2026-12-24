@@ -65,3 +65,18 @@ export function emberHubRibVertex(x,y,z,w,height){
  const t=y+.5; // unit BoxGeometry coordinates
  return [w*(x>0?1.035-.13*t:.80-.11*t),.5+t*(height*.90-.5),z*w*.10];
 }
+
+// Experimental roof massing, isolated from the released civic preview. Keep
+// the old base radius and maximum height, and only treat built-out fire
+// landmarks: plain / pencil or under-construction silhouettes are untouched.
+export function emberCrownEnabled(query,planet){return emberArchitectureEnabled(query,planet)&&query.get('embercrown')==='1';}
+export function emberCrownEligible(name,tier,plain,pencil,minor){
+ return emberVistaCore(name)&&tier>=2&&!plain&&!pencil&&!minor;
+}
+// Radius and elevation fractions for a faceted roof service core. Tall walls,
+// chamfered shoulders and a small antenna transition replace the giant cone.
+// No radial profile exceeds the original base or extends beyond the spire top.
+const CROWN_PROFILE=Object.freeze([[0,0],[1,0],[1,.08],[.88,.13],[.88,.40],[.68,.45],[.68,.64],[.45,.70],[.45,.85],[.24,.90],[.10,.98],[0,1]].map(Object.freeze));
+export function emberCrownProfile(radius,height){
+ return CROWN_PROFILE.map(([r,y])=>[radius*r,height*(y-.5)]);
+}

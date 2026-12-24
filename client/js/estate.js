@@ -8,6 +8,7 @@ import {beachVisitState} from './beach-visit-cycle.mjs';
 import {createBeachVisitorWorld} from './beach-visitor-life.mjs';
 import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
+import {emberShoreEnabled,colorShoreBand} from './beach-shore-art.mjs';
 import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
 import {beachPaversEnabled,makeBeachPaverMap,projectBeachPaverUV} from './beach-paver-art.mjs';
 import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
@@ -349,15 +350,23 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   // Thin sand transition outside the water boundary, without changing swimming/fishing geometry.
   // Graded concentric beach shelves: water-adjacent wet sand transitions into dry sand,
   // then muted ground. Geometry is decorative; the authoritative water boundary stays unchanged.
+  const shoreArt=emberShoreEnabled(beachQuery,window.__cityScene);
   for(const [inner,outer,color,y] of [
     [0,4,0xb8b1a0,.19],
     [4,11,0xd0c1a0,.187],
     [11,20,0xc1b08b,.184],
     [20,25,0x938d70,.178]
   ]){
-    const bandShape=new THREE.Shape(ring(outer));
-    bandShape.holes.push(new THREE.Path(ring(inner)));
-    const band=new THREE.Mesh(toWorld(new THREE.ShapeGeometry(bandShape)),new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
+    const outerPoints=ring(outer),innerPoints=ring(inner);
+    const bandShape=new THREE.Shape(outerPoints);
+    bandShape.holes.push(new THREE.Path(innerPoints));
+    const geometry=new THREE.ShapeGeometry(bandShape);
+    const colored=shoreArt&&colorShoreBand(THREE,geometry,inner,outer,innerPoints,outerPoints,Wd,D);
+    const band=new THREE.Mesh(toWorld(geometry),new THREE.MeshBasicMaterial({color:colored?0xffffff:color,vertexColors:colored,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
+    band.name='estates-city-shore-band-'+inner+'-'+outer;
+    // Equivalent white vertex-colour materials otherwise coalesce at boot.
+    // Keep the original four separately sorted transparent band draws.
+    if(colored)band.userData.noBatch=1;
     band.position.y=y;band.renderOrder=1;G.add(band);
   }
   lake.material.side = THREE.DoubleSide;

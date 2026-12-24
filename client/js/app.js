@@ -64,6 +64,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
+import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
@@ -174,6 +175,7 @@ const EMBER_STREET=emberStreetEnabled(Q,planet);
 const EMBER_HUB=emberHubEnabled(Q,planet);
 const EMBER_CROWN=emberCrownEnabled(Q,planet);
 const EMBER_LANDSCAPE=emberLandscapeEnabled(Q,planet);
+const CITY_CLARITY=cityBloomClarityEnabled(Q,planet);
 const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
 const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{}),...(EMBER_STREET?{EMBER_STREET:''}:{})});
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
@@ -1543,8 +1545,15 @@ const sanitize=new ShaderPass({uniforms:{tDiffuse:{value:null}},vertexShader:`va
 
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth*LV.bloomScale,innerHeight*LV.bloomScale),.7,.4,.5);comp.addPass(bloom);
 let bloomPresetName='balanced',bloomStrengthScale=1;
+// Only the public city's existing bright-pass cutoff changes. Private scene
+// swaps, Estates, space transit and graphicslab retain their original profile.
+const applyCityClarity=(day=U.day.value)=>{
+ if(!CITY_CLARITY)return;
+ const publicCity=comp.passes[0].scene===S&&!window.__estatesIslandLive?.active&&!window.__cityPaused&&!window.__burnTowerOpen&&!window.__universeRailActive?.();
+ bloom.threshold=cityBloomThreshold(day,publicCity);
+};
 if(Q.has('graphicslab'))window.__graphicsTest={
- setBloomPreset(name){if(!isBloomComparisonPreset(name))return {ok:false,reason:'unknown-preset',preset:bloomPresetName};const p=getBloomComparisonPreset(name);bloomPresetName=name;bloomStrengthScale=p.strength;bloom.radius=p.radius;bloom.highPassUniforms.luminosityThreshold.value=p.threshold;return {ok:true,preset:name,profile:p}},
+ setBloomPreset(name){if(!isBloomComparisonPreset(name))return {ok:false,reason:'unknown-preset',preset:bloomPresetName};const p=getBloomComparisonPreset(name);bloomPresetName=name;bloomStrengthScale=p.strength;bloom.radius=p.radius;bloom.threshold=p.threshold;bloom.highPassUniforms.luminosityThreshold.value=p.threshold;return {ok:true,preset:name,profile:p}},
  getBloomPreset(){return {preset:bloomPresetName,profile:getBloomComparisonPreset(bloomPresetName)}}
 };
 if(RT_BYTE){const fix=rt=>{if(rt&&rt.texture&&rt.texture.type!==THREE.UnsignedByteType){rt.texture.type=THREE.UnsignedByteType;rt.dispose()}};[...bloom.renderTargetsHorizontal,...bloom.renderTargetsVertical,bloom.renderTargetBright].forEach(fix)}
@@ -2298,6 +2307,7 @@ $('quality').value=TIERS[qPref]?qPref:'auto';$('qInfo').textContent=qPref==='aut
 $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('loader').classList.remove('done');window.__load(.05,'Applying graphics: '+e.target.value);setTimeout(()=>{const u=new URL(location.href);u.searchParams.delete('q');location.replace(u)},250)};
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
+ if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
  if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');if(EMBER_CROWN)u.searchParams.set('embercrown','1');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);
@@ -2336,7 +2346,7 @@ function frame(){requestAnimationFrame(frame);
  }
  if(privateCityLayer.active){
    const elapsed=Math.min(.05,clk.getDelta());
-   if(privateCityLayer.tick(elapsed,clk.elapsedTime)){R.info.reset();comp.render();return;}
+   if(privateCityLayer.tick(elapsed,clk.elapsedTime)){R.info.reset();applyCityClarity();comp.render();return;}
  }if(perfPendingInputAt){perfInputSamples.push(Math.max(0,performance.now()-perfPendingInputAt));if(perfInputSamples.length>240)perfInputSamples.shift();perfPendingInputAt=0}R.info.reset();const _rd=clk.getDelta();clk.__raw=Math.min(_rd,.25);const TW=window.__timeWarp>1?Math.min(8,window.__timeWarp):1;if(TW>1)clk.__tw=(clk.__tw||0)+Math.min(_rd,.05)*(TW-1);const dt=Math.min(_rd,.05),t=clk.elapsedTime+(clk.__tw||0);   // TW: black-hole time dilation (blackhole-dive.mjs) runs the outside world's clock faster; the player's own dt stays realU.t.value=t;fr++;
  if($('todCycle').checked)$('tod').value=(.5-.5*Math.cos(t*.02)).toFixed(3);const day=+$('tod').value;U.day.value=day;
  if(wMode==='cycle'){const seq=['clear','fog','rain','storm'];wTarget=W[seq[Math.floor(t/30)%4]]}
@@ -2365,7 +2375,7 @@ function frame(){requestAnimationFrame(frame);
  let _sh=null;if(SHAKE.a>.01){SHAKE.a*=Math.exp(-dt*3);_sh=V3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).multiplyScalar(SHAKE.a);C.position.add(_sh)}
  if(bokeh.enabled)bokeh.uniforms.focus.value=mode==='explore'?6.5:C.position.distanceTo(orbit.target);
  if(window.__preRender)for(const f of window.__preRender)f(dt,t);   // late per-frame hooks (fog/camera tweaks) right before the frame is drawn
- comp.render();if(_sh)C.position.sub(_sh);if(PERF)PERF(_rd);   // while PYRETHEUM is open its scene/camera are swapped into this same composer (one renderer, one loop)
+ applyCityClarity(day);comp.render();if(_sh)C.position.sub(_sh);if(PERF)PERF(_rd);   // while PYRETHEUM is open its scene/camera are swapped into this same composer (one renderer, one loop)
 if(!_cp){updLabels();if(t-lastHud>.25){updMinimap();lastHud=t}}
  {const now=performance.now();fpsN++;if(now-fpsT0>=1000){fpsA=fpsN*1000/(now-fpsT0);fpsN=0;fpsT0=now;window.__info={calls:R.info.render.calls,tris:R.info.render.triangles,geo:R.info.memory.geometries,tex:R.info.memory.textures,progs:R.info.programs.length}}}if(fr%15===0)$('fps').textContent=Math.round(fpsA)+' fps'+(MOBILE?' · mobile':'')+(AQ.on&&PR<AQ.max-.01?' · res '+Math.round(PR/AQ.max*100)+'%':'')+(AQ.bloomOff?' · glow off':'');window.__fps=fpsA;
  adapt(dt,t)}
@@ -2470,7 +2480,7 @@ const LOGO_CB=!logosOff(location.search)&&TIER!=='low'?crownBadges(THREE,{fogUni
 await stage(.92,'Compiling shaders');fxObjs.forEach(o=>o.visible=true);
 // compile every material off the main thread where the GPU allows it (KHR_parallel_shader_compile): the loader keeps animating and drivers compile in parallel
 // compile against the composer's render target: the scene is drawn into it (linear, no tone mapping), so warming against the canvas built the wrong shader variants
-{const rt0=R.getRenderTarget();R.setRenderTarget(comp.readBuffer);try{if(R.compileAsync&&!Q.has('synccompile'))await R.compileAsync(S,C);else R.compile(S,C)}catch(e){R.compile(S,C)}R.setRenderTarget(rt0)}window.__compiledMs=performance.now();comp.render();fxObjs.forEach(o=>o.visible=false);
+{const rt0=R.getRenderTarget();R.setRenderTarget(comp.readBuffer);try{if(R.compileAsync&&!Q.has('synccompile'))await R.compileAsync(S,C);else R.compile(S,C)}catch(e){R.compile(S,C)}R.setRenderTarget(rt0)}window.__compiledMs=performance.now();applyCityClarity(+$('tod').value);comp.render();fxObjs.forEach(o=>o.visible=false);
 await stage(.98,'Starting');
 frame();window.__ready=true;window.__readyMs=performance.now();
 // The flight controller and share links use the same lazy-loaded surface.

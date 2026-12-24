@@ -286,3 +286,57 @@ test('street start is intentional, in-place in outer districts, and citywide-gat
   assert.equal(system.position(a),undefined);
   assert.deepEqual([a.x,a.y,a.z],[origin.x,origin.y,origin.z]);
 });
+
+test('shared resident action needs active citywide player, a fresh accepted layout pose, and server reaction; passive players unaffected',()=>{
+  const {layout}=require('./city-blockers'), layoutV=layout().v;
+  const a={id:1,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const b={id:2,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const events=[],calls=[];let driving=false,accept=false;
+  const system=makeWanted(new Map([[1,a],[2,b]]),e=>events.push(e),()=>{}, {citywide:true,canDrive:()=>driving,confrontResident:(id,pos,now)=>{calls.push([id,{...pos},now]);return accept;}});
+  const action={op:'resident-confront',npc:'calloway',layoutV,origin:{x:100,y:10,z:100}};
+  const pose={x:a.x,y:a.y,z:a.z,md:'w',layoutV};
+  system.handle(b,action,1100);assert.equal(calls.length,0);
+  system.handle(a,{op:'street-start',layoutV},1100);assert.equal(system.roster()[0][4],1);
+  system.handle(a,action,1700);assert.equal(calls.length,0,'activation alone is not accepted roaming pose');
+  assert.equal(system.roam(a,{...pose,layoutV:layoutV+1},1800),true);
+  system.handle(a,action,2300);assert.equal(calls.length,0,'packet cannot overwrite accepted pose layout');
+  assert.equal(system.roam(a,pose,2400),true);
+  driving=true;system.handle(a,action,2900);assert.equal(calls.length,0);
+  assert.equal(system.roam(a,pose,3000),true);driving=false;
+  system.handle(a,action,3500);assert.equal(calls.length,0,'a released driving pose cannot confront before a fresh foot pose');
+  assert.equal(system.roam(a,pose,3600),true);
+  system.handle(a,action,4100);assert.equal(calls.length,1);assert.equal(system.roster()[0][4],1);
+  accept=true;assert.equal(system.roam(a,pose,4200),true);
+  system.handle(a,action,4700);assert.deepEqual(calls.at(-1),['calloway',{x:-7.5,y:0,z:55.2},4700]);
+  assert.equal(events.at(-1).why,'resident-confront');assert.equal(system.roster()[0][4],2);
+  assert.equal(system.roster().length,1);assert.equal(system.position(b),undefined);
+  assert.deepEqual(system.position(a),{x:-7.5,y:0,z:55.2});
+  system.handle(a,action,11000);assert.equal(calls.length,2,'stale accepted pose rejects');
+});
+
+test('shared-only existing snapshot readiness waits for accepted fresh foot pose and unchanged action cooldown',()=>{
+  const {layout}=require('./city-blockers'),layoutV=layout().v;
+  const a={id:1,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const clients=new Map([[1,a]]);let driving=false,preview=true;
+  const events=[],calls=[];
+  const system=makeWanted(clients,e=>events.push(e),()=>{},{citywide:true,canDrive:()=>driving,residentPreview:()=>preview,confrontResident:(id,pos,now)=>{calls.push(now);return true;}});
+  const pose={x:a.x,y:a.y,z:a.z,md:'w',layoutV},action={op:'resident-confront',npc:'calloway',layoutV};
+  const ready=now=>system.roster(now)[0]?.[6];
+  system.handle(a,{op:'street-start',layoutV},1100);
+  assert.equal(ready(1100),null,'entry does not certify a subsequent active pose');
+  assert.equal(ready(1800),null,'elapsed cooldown alone is insufficient');
+  assert.equal(system.roam(a,pose,2000),true);
+  assert.equal(ready(2000),layoutV,'valid active foot position confirms readiness without extra message');
+  system.handle(a,action,2100);assert.equal(calls.length,1);
+  assert.equal(ready(2100),null,'same action cooldown remains enforced');
+  system.handle(a,action,2200);assert.equal(calls.length,1,'early action still ignored');
+  assert.equal(ready(2600),layoutV);
+  assert.equal(system.roam(a,{...pose,layoutV:layoutV+1},2700),true);assert.equal(ready(2700),null,'stale accepted layout invalidates readiness');
+  assert.equal(system.roam(a,pose,2800),true);assert.equal(ready(2800),layoutV);
+  driving=true;system.invalidateResidentPose(a);assert.equal(ready(2900),null,'claim invalidates foot authority before any drive heartbeat');
+  driving=false;assert.equal(ready(3000),null,'release cannot revive the pre-claim foot pose');
+  assert.equal(system.roam(a,pose,3100),true);assert.equal(ready(3100),layoutV);
+  assert.equal(ready(9600),null,'stale foot heartbeat expires');
+  preview=false;assert.equal(system.roster(3200)[0].length,6,'flag-off preserves the exact roster wire shape');
+  preview=true;system.handle(a,{op:'leave'},3300);assert.deepEqual(system.roster(3300),[]);
+});

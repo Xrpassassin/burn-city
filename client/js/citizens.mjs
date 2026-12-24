@@ -9,10 +9,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
-import { activeNpcChatAgent } from './npc-chat.mjs';
+import { activeNpcChatAgent, closeNpcChat } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
@@ -249,6 +249,44 @@ async function init() {
     }
     for (const a of agents) {
       let tx, tz, tyaw;
+      // Server-shared preview replaces the existing actor's route, not their identity/model.
+      const shared = sharedResidentRequired(a.named?.id,window.__citySharedResidents,window.__citySharedResidentEnabled);
+      if (shared) {
+        const row=sharedResidentRow(window.__citySharedResidents,a.named.id);
+        if(!row){
+          // Keep the same actor hidden while awaiting a server receipt. Do
+          // not swap in a cosmetic local resident on visibility/reconnect.
+          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
+          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;
+          a.sharedResidentMissing=true;
+          if(activeNpcChatAgent()===a)closeNpcChat();
+          continue;
+        }
+        delete a.sharedResidentMissing;
+        a.hidden=false;a.scuffling=false;
+        const [,x,y,z,yaw,moving,revision,state]=row;
+        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
+        const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
+        const ease=1-Math.exp(-12*dt);
+        a.x+=(x-a.x)*ease;a.z+=(z-a.z)*ease;a.yaw=wrap(a.yaw+wrap(yaw-a.yaw)*ease);
+        a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
+        a.sharedResidentRevision=revision;a.sharedResidentState=state==='startled'?'startled':'normal';
+        a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
+        a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':moving?'Walking downtown':'Taking a moment';
+        a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
+        a.yawRate=wrap(a.yaw-prevYaw)/dt;
+        const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
+        const pivot=a.v<.35?Math.abs(wrap(a.yaw-prevYaw))*.22:0;
+        a.ph=(a.ph+(step+pivot)/FAR[a.model].stride)%1;
+        const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
+        a.walkWeight+=(ww*ww*(3-2*ww)-a.walkWeight)*ease;
+        a.still=a.v<.08?(a.still||0)+dt:0;
+        continue;
+      }
+      if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
+        a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
+        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+      }
       if(a.beach){
         if(!updateBeachVisitor(a,beachWorld,beachWorld.clock(),activeNpcChatAgent()===a,npcObserve))continue;
         tx=a.n.x;tz=a.n.z;tyaw=a.n.yaw;
@@ -293,7 +331,7 @@ async function init() {
       nearSet = slots.filter(s => s.agent).length;
     }
     for (const s of slots) if (s.agent) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z);
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) continue;
       s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
@@ -308,7 +346,7 @@ async function init() {
       if (a.hidden || a.slot) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
       F.anim.array[n * 2] = (a.ph + (a.chatPhase || 0)) % 1; F.anim.array[n * 2 + 1] = Math.max(a.walkWeight, a.chatPivotWeight || 0); drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }
@@ -324,8 +362,9 @@ async function init() {
     for (const a of agents) if (a.named || a.mind) {
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && d < (a.named ? 28 : 9) && (a.named || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
-      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.entry?.activity || a.lifeState ? ' · ' + (a.entry?.activity || a.lifeState) : '');
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
+      if(a.sharedResidentState==='startled'){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }

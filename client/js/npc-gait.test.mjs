@@ -33,7 +33,9 @@ assert.match(cz, /const GAIT_ON = Q\.get\('gait'\) !== 'classic'/);
 // Both render LODs must retain idle sway and route lean. The selected-only visual
 // conversation heading takes precedence, including a valid zero yaw; all other
 // actors (and the selected actor after release) fall back to their route yaw.
-assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x, a\.chatYaw \?\? a\.yaw, a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
-assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x, a\.chatYaw \?\? a\.yaw, a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
+// A server-confirmed startle overrides the local gaze with the shared heading,
+// and its bounded visual recoil is identical in both LOD rotation formulas.
+assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), a\.sharedResidentState===\x27startled\x27\?a\.yaw:\(a\.chatYaw \?\? a\.yaw\), a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
+assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), a\.sharedResidentState===\x27startled\x27\?a\.yaw:\(a\.chatYaw \?\? a\.yaw\), a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
 assert.doesNotMatch(cz, /customProgramCacheKey = \(\) => 'vat-(?!shared)/, 'still ONE shared citizens program');
 console.log('npc-gait: eased starts/stops, rate-limited turns, distance-driven cadence, no lockstep, idle sway, kill switch wired');

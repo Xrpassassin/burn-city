@@ -166,6 +166,35 @@ try {
         M.open(); return out;
       });
       for (const r of res) fail(v, r);
+      // Audio is still the original toolbar action. Hold its native resume
+      // promise, never actually resume sound in this mock, then reject. A
+      // rejected start must not display/persist On or leak an error.
+      const audioState = await page.evaluate(async () => {
+        const M=window.__bcMenu,A=window.AudioContext||window.webkitAudioContext, wait=ms=>new Promise(r=>setTimeout(r,ms));
+        if(!A||!document.getElementById('gm_audio'))return null;
+        const native=A.prototype.resume;let reject;
+        try{
+          A.prototype.resume=()=>new Promise((_,r)=>reject=r);
+          M.setTab('audio');const cb=document.getElementById('gm_audio'),row=cb.closest('.gm-row'),real=document.getElementById('audio');
+          const read=()=>({checked:cb.checked,on:!!window.__city.audio().on,pressed:real.getAttribute('aria-pressed'),status:row.dataset.audioState,stored:localStorage.getItem('bc_sound')});
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          const starting=read();if(!reject)return {starting,error:'resume not called'};
+          reject(new DOMException('Controlled audio rejection','NotAllowedError'));
+          for(let i=0;i<20&&row.dataset.audioState!=='unavailable';i++)await wait(50);
+          const rejected=read();
+          // Reset a second pending start; its eventual rejection must not
+          // overwrite the explicitly reset Off state or leave a stale On.
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          document.getElementById('gmReset').click();document.getElementById('gmReset').click();
+          for(let i=0;i<20&&row.dataset.audioState!=='off';i++)await wait(50);
+          const reset=read();if(reject)reject(new DOMException('Late audio rejection','NotAllowedError'));await wait(80);
+          return {starting,rejected,reset,late:read()};
+        }finally{A.prototype.resume=native;}
+      });
+      if(audioState){
+        const muted=s=>s&&!s.checked&&!s.on&&s.pressed==='false'&&s.stored!=='1';
+        if(audioState.error||audioState.starting?.status!=='starting'||!muted(audioState.starting)||audioState.rejected?.status!=='unavailable'||!muted(audioState.rejected)||audioState.reset?.status!=='off'||!muted(audioState.reset)||audioState.late?.status!=='off'||!muted(audioState.late))fail(v,'Audio rejected/pending-reset state '+JSON.stringify(audioState));
+      }
       // keyboard: arrows, Enter, Q/E, Esc
       await page.evaluate(() => window.__bcMenu.setTab('graphics'));
       const k0 = await page.evaluate(() => window.__bcMenu.sel());

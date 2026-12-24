@@ -49,8 +49,8 @@ export const SPEC = [
   { id: 'minor', tab: 'graphics', group: 'World detail', title: 'Minor pools', desc: 'Draw the small AMM bridges too. Off is faster.', kind: 'toggle', def: () => window.__city?.TIER !== 'low' },
   { id: 'dof', tab: 'graphics', group: 'Camera comfort', title: 'Depth of field', desc: 'Soft focus on the distance, cinematic but heavier.', kind: 'toggle' },
   { id: 'shakeOpt', tab: 'graphics', group: 'Camera comfort', title: 'Burn shake', desc: 'Shake the camera when a big burn lands.', kind: 'toggle' },
-  { id: 'audio', tab: 'audio', group: 'Sound', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
-  { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Open the player: our own tracks, streamed only when you press play.', kind: 'proxy', label: 'Open' },
+  { id: 'audio', tab: 'audio', group: 'City ambience', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
+  { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Independent playback, streamed only when you press play.', kind: 'proxy', label: 'Open player' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
   { id: 'f_bag', tab: 'account', group: 'Wallet', title: 'Highlight my holdings', desc: 'Glow the towers of tokens your wallet holds.', kind: 'toggle', def: true },
   { id: 'bcDevicesOpen', tab: 'account', group: 'Wallet', title: 'Signed-in devices', desc: 'Where your wallet is signed in; trust or sign out any device.', kind: 'action', label: 'Manage' },
@@ -221,6 +221,40 @@ const CSS = `
  #bcGameMenu #gmPane-graphics .gm-quality-meta{margin-top:4px}
 }
 
+
+/* Audio is a two-channel console, not a fake volume meter. The original
+   city sound and music-player controls remain the only actions. */
+#bcGameMenu #gmPane-audio .gm-grp{margin:15px 0 6px;color:var(--gm-light);letter-spacing:.14em}
+#bcGameMenu #gmPane-audio .gm-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:13px;border:1px solid var(--gm-edge);border-radius:8px;background:linear-gradient(145deg,var(--gm-soft),transparent 70%),#17151b;min-height:164px;align-content:start}
+#bcGameMenu #gmPane-audio .gm-row::before{display:none}
+#bcGameMenu #gmPane-audio .gm-row.sel{box-shadow:inset 3px 0 0 var(--gm-light),0 4px 14px #0005}
+#bcGameMenu #gmPane-audio .gm-txt b{display:flex;align-items:center;gap:8px;font-size:21px;letter-spacing:.04em}
+#bcGameMenu #gmPane-audio .gm-txt b svg{width:22px;height:22px;flex:none;fill:none;stroke:var(--gm-light);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#bcGameMenu #gmPane-audio .gm-audio-state{display:inline-block;margin-top:9px;padding:3px 8px;border:1px solid var(--gm-edge);border-radius:4px;background:#101017;color:var(--gm-light);font-size:13px;font-weight:800}
+#bcGameMenu #gmPane-audio .gm-audio-note{display:block;margin-top:4px;color:#c9bfbe;font-size:12px;line-height:1.25;min-height:15px}
+#bcGameMenu #gmPane-audio .gm-row[data-audio-state=unavailable] .gm-audio-note{color:var(--gm-light)}
+#bcGameMenu #gmPane-audio .gm-ctl{width:100%;max-width:none;justify-content:flex-end}
+#bcGameMenu #gmPane-audio input[type=checkbox]{height:44px;width:76px;border-radius:5px;border-color:var(--gm-edge)}
+#bcGameMenu #gmPane-audio input[type=checkbox]::after{height:34px;width:32px;top:4px;left:4px;border-radius:3px}
+#bcGameMenu #gmPane-audio input[type=checkbox]:checked::after{left:39px;background:#fff0dd}
+#bcGameMenu #gmPane-audio input[type=checkbox]:checked::before{left:10px}
+#bcGameMenu #gmPane-audio [data-audio-state=starting] input::before{content:'…';right:10px}
+#bcGameMenu #gmPane-audio [data-proxy=musicBtn]{width:100%;min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:4px;color:#141217;background:var(--gm-light);border-color:var(--gm-light);box-shadow:none;letter-spacing:.06em}
+@media(min-width:701px), (min-width:560px) and (max-height:480px){
+ #bcGameMenu #gmPane-audio:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;align-content:start}
+ #bcGameMenu #gmPane-audio> :nth-child(1){grid-area:1/1}
+ #bcGameMenu #gmPane-audio> :nth-child(2){grid-area:2/1}
+ #bcGameMenu #gmPane-audio> :nth-child(3){grid-area:1/2}
+ #bcGameMenu #gmPane-audio> :nth-child(4){grid-area:2/2}
+ #bcGameMenu #gmPane-audio .gm-row{height:100%}
+}
+@media(min-width:560px) and (max-height:480px){
+ #bcGameMenu #gmPane-audio .gm-grp{margin-top:7px}
+ #bcGameMenu #gmPane-audio .gm-row{padding:9px;gap:7px;min-height:172px}
+ #bcGameMenu #gmPane-audio .gm-txt b{font-size:18px}
+ #bcGameMenu #gmPane-audio .gm-audio-state{margin-top:5px}
+}
+
 @media (prefers-reduced-motion:reduce){#bcGameMenu,#bcGameMenu .gm-frame{transition:none}}
 #secSettings.gm-adopted>:not(summary){display:none!important}
 #bcMenuGear{position:fixed;z-index:90;left:0;top:0;width:44px;height:44px;padding:0;margin:0;border-radius:50%;display:flex;align-items:center;justify-content:center;
@@ -311,17 +345,42 @@ function boot() {
     } else if (s.kind === 'action') { if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', el.textContent.trim()); if (s.label) el.textContent = s.label; place(s, mkRow(s, [el])); el.addEventListener('click', () => close({ instant: true, keepWorld: false }), true); }
     statusOf(s);
   }
+  // Audio status is a view of the existing controls, never a second mixer.
+  function paintAudio(s) {
+    const real=$(s.id),r=rowFor.get(s.id); if(!real||!r)return;
+    const state=r.querySelector('.gm-audio-state'),note=r.querySelector('.gm-audio-note');if(!state||!note)return;
+    if(s.id==='audio'){
+      const on=s.state(),status=real.dataset.soundStatus||(on?'on':'off'),cb=$('gm_audio');
+      r.dataset.audioState=status; if(cb){cb.checked=on;cb.setAttribute('aria-busy',String(status==='starting'))}
+      state.textContent=status==='starting'?'Starting…':on?'On':'Off · muted';
+      note.textContent=status==='unavailable'?'Could not start. Tap to try again.':status==='starting'?'Tap again to cancel.':status==='awaiting'?'Saved on · awaiting interaction.':on?'City ambience enabled.':'City ambience is silent.';
+    }else{
+      const player=window.__cityMusic,on=typeof player?.playing==='function'?!!player.playing():real.classList.contains('on');r.dataset.audioState=on?'on':'off';
+      state.textContent=on?'Playing':'Not playing';note.textContent='Music has its own playback controls.';
+    }
+  }
+  function decorateAudio(s,r,control) {
+    if(s.tab!=='audio')return;
+    const icon=s.id==='audio'?'M4 9v6h4l5 4V5L8 9zM17 8a6 6 0 010 8':'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0M20 16a3 3 0 11-6 0 3 3 0 016 0';
+    r.querySelector('.gm-txt b').insertAdjacentHTML('afterbegin',svg(icon));
+    const status=document.createElement('span');status.className='gm-audio-state';status.id='gmAudioState-'+s.id;status.setAttribute('role','status');
+    const note=document.createElement('small');note.className='gm-audio-note';note.id='gmAudioNote-'+s.id;
+    r.querySelector('.gm-txt').append(status,note);
+    control.setAttribute('aria-describedby',status.id+' '+note.id);
+    const real=$(s.id);if(real)new MutationObserver(()=>paintAudio(s)).observe(real,{attributes:true,attributeFilter:['aria-pressed','data-sound-status','class']});
+    paintAudio(s);
+  }
   // proxies: the real button stays where it is; this row clicks it
   function proxy(s) {
     if (rowFor.has(s.id)) return;
     const b = document.createElement('button'); b.type = 'button'; b.className = 'gm-act'; b.tabIndex = -1; b.dataset.proxy = s.id;
     if (s.kind === 'proxyToggle') {
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'gm_' + s.id; cb.setAttribute('aria-label', s.title); cb.checked = s.state();
-      cb.onchange = () => { if (s.state() !== cb.checked) $(s.id)?.click(); setTimeout(() => cb.checked = s.state(), 50); };
-      place(s, mkRow(s, [cb], true)); return;
+      cb.onchange = () => { if (s.state() !== cb.checked) $(s.id)?.click(); setTimeout(() => { cb.checked = s.state(); if(s.tab==='audio')paintAudio(s); }, 50); };
+      const r=mkRow(s,[cb],true);place(s,r);decorateAudio(s,r,cb);return;
     }
     b.textContent = s.label || 'Open'; b.onclick = () => { const t = $(s.id); if (!t) return; close({ instant: true }); setTimeout(() => t.click(), 30); };
-    place(s, mkRow(s, [b]));
+    const r=mkRow(s,[b]);place(s,r);decorateAudio(s,r,b);
   }
   // unknown rows other modules add to #secSettings: adopt the whole row into Game > More
   function adoptRaw(row) {
@@ -519,7 +578,10 @@ function boot() {
     const k = r.dataset.kind, c = ctrl(r); if (!c) return;
     if (k === 'select') step(byId[r.dataset.id], d);
     else if (k === 'range') { const st = (+c.max - +c.min) / 20; c.value = Math.max(+c.min, Math.min(+c.max, +c.value + d * st)); c.dispatchEvent(new Event('input', { bubbles: true })); c.dispatchEvent(new Event('change', { bubbles: true })); fill(r); }
-    else if (k === 'toggle' || k === 'proxyToggle') { const want = d > 0; if (c.checked !== want) c.click(); }
+    else if (k === 'toggle' || k === 'proxyToggle') {
+      if(r.dataset.id==='audio'&&$('audio')?.dataset.soundStatus==='starting'){if(d<0)$('audio').click();return;}
+      const want = d > 0; if (c.checked !== want) c.click();
+    }
   }
   function activate(r) {
     const k = r.dataset.kind, c = ctrl(r); if (!c) return;
@@ -544,7 +606,7 @@ function boot() {
     list.sort((a, b) => (a.commit ? 1 : 0) - (b.commit ? 1 : 0));   // a reloading select (quality) goes last
     const changed = [];
     for (const s of list) {
-      if (s.kind === 'proxyToggle') { const want = s.def; if (s.state() !== want) { $(s.id)?.click(); changed.push(s.id); const cb = $('gm_' + s.id); if (cb) setTimeout(() => cb.checked = s.state(), 50); } continue; }
+      if (s.kind === 'proxyToggle') { const want = s.def; if (s.state() !== want || (s.id==='audio'&&$('audio')?.dataset.soundStatus==='starting')) { $(s.id)?.click(); changed.push(s.id); const cb = $('gm_' + s.id); if (cb) setTimeout(() => {cb.checked = s.state();if(s.tab==='audio')paintAudio(s);}, 50); } continue; }
       const el = $(s.id); if (!el) continue; const d = defaultOf(s, el);
       if (el.type === 'checkbox') { if (el.checked !== !!d) { el.checked = !!d; el.dispatchEvent(new Event('change', { bubbles: true })); changed.push(s.id); } }
       else if (s.commit) {
@@ -576,7 +638,7 @@ function boot() {
       window.__flightRelease?.();
       opener = document.activeElement; isOpen = true; clearTimeout(hideT);
       for (const s of SPEC) if (s.commit) { const el = $(s.id); if (el) { s.applied = el.value; paintQuality(s); } }
-      for (const s of SPEC) if (s.kind === 'proxyToggle') { const cb = $('gm_' + s.id); if (cb) cb.checked = s.state(); }
+      for (const s of SPEC) {if (s.kind === 'proxyToggle') { const cb = $('gm_' + s.id); if (cb) cb.checked = s.state(); }if(s.tab==='audio')paintAudio(s);}
       root.querySelectorAll('.gm-row').forEach(r => r.querySelector('input[type=range]') && fill(r));
       if (document.pointerLockElement) document.exitPointerLock?.();
       paused = !LITE && !window.__cityPaused; if (paused) { window.__cityPaused = true; holdPause(true); }

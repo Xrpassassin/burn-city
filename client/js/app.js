@@ -1469,17 +1469,59 @@ function lightning(){const tg=tallest[Math.floor(Math.random()*tallest.length)];
  for(let y=520;y>tg.top;y-=18){p.push(new THREE.Vector3(x,y,z));x+=(Math.random()-.5)*16+(tg.pos.x-x)*.08;z+=(Math.random()-.5)*16+(tg.pos.z-z)*.08}p.push(new THREE.Vector3(tg.pos.x,tg.top,tg.pos.z));bolt.geometry.setFromPoints(p);bolt.visible=true;boltT=.3;thunder()}
 
 // ---------- procedural ambient audio (default muted) ----------
-let AC=null,aud={};
+let AC=null,aud={},soundWanted=false,soundEpoch=0,soundUnlock=null;
 function initAudio(){AC=new (window.AudioContext||window.webkitAudioContext)();const master=AC.createGain();master.gain.value=0;aud.on=false;master.connect(AC.destination);
  const nb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),d=nb.getChannelData(0);let last=0;for(let i=0;i<d.length;i++){last=(last+.02*(Math.random()*2-1))/1.02;d[i]=last*3.5}
  const rs=AC.createBufferSource();rs.buffer=nb;rs.loop=true;const rf=AC.createBiquadFilter();rf.type='highpass';rf.frequency.value=700;const rg=AC.createGain();rg.gain.value=0;rs.connect(rf).connect(rg).connect(master);rs.start();
  const lp=AC.createBiquadFilter();lp.type='lowpass';lp.frequency.value=380;const dg=AC.createGain();dg.gain.value=.05;[55,55.4,82.4].forEach(f=>{const o=AC.createOscillator();o.type='sawtooth';o.frequency.value=f;o.connect(lp);o.start()});lp.connect(dg).connect(master);aud={master,rg,nb,on:false}}
 function thunder(){if(!AC||!aud.on)return;const s=AC.createBufferSource();s.buffer=aud.nb;const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=160;const g=AC.createGain();const t0=AC.currentTime+.3+Math.random();
  g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(1.4,t0+.08);g.gain.exponentialRampToValueAtTime(.001,t0+3.5);s.connect(f).connect(g).connect(aud.master);s.start(t0);s.stop(t0+4)}
-function setSound(on){if(!AC)initAudio();AC.resume();aud.master.gain.setTargetAtTime(on?.6:0,AC.currentTime,.2);$('audio').textContent=on?'🔊':'🔇';$('audio').setAttribute('aria-pressed',on);aud.on=on;try{localStorage.setItem('bc_sound',on?'1':'0')}catch{}}
-$('audio').onclick=()=>setSound(!aud.on);
+function showSoundState(on,status,remember=true){
+ const b=$('audio');aud.on=on;b.textContent=on?'🔊':'🔇';b.setAttribute('aria-pressed',on);b.dataset.soundStatus=status;
+ if(remember)try{localStorage.setItem('bc_sound',on?'1':'0')}catch{}
+}
+function muteCitySound(status='off'){
+ soundWanted=false;if(AC&&aud.master)try{aud.master.gain.setTargetAtTime(0,AC.currentTime,.2)}catch{}
+ showSoundState(false,status);
+}
+function clearSoundUnlock(){
+ if(!soundUnlock)return;removeEventListener('pointerdown',soundUnlock,true);removeEventListener('keydown',soundUnlock,true);soundUnlock=null;
+}
+function setSound(on){
+ clearSoundUnlock();const request=++soundEpoch;soundWanted=!!on;
+ if(!on){muteCitySound();return}
+ const failed=()=>{if(request===soundEpoch&&soundWanted)muteCitySound('unavailable')};
+ try{
+  if(!AC){
+   initAudio();const ctx=AC;
+   ctx.addEventListener('statechange',()=>{if(AC===ctx&&aud.on&&ctx.state!=='running'){++soundEpoch;muteCitySound('unavailable')}});
+  }
+  showSoundState(false,'starting',false);
+  // Gain remains muted until the actual context is running. A later mute
+  // or retry supersedes this attempt even if the browser resolves it late.
+  Promise.resolve(AC.resume()).then(()=>{
+   if(request!==soundEpoch||!soundWanted)return;
+   if(AC.state!=='running'){failed();return}
+   aud.master.gain.setTargetAtTime(.6,AC.currentTime,.2);showSoundState(true,'on');
+  }).catch(failed);
+ }catch{
+  if(AC&&!aud.master){try{Promise.resolve(AC.close()).catch(()=>{})}catch{}AC=null}
+  failed();
+ }
+}
+$('audio').onclick=()=>setSound(!soundWanted);
 // remembered "on": browsers require a gesture before audio, so resume on the first tap/click
-if(localStorage.getItem('bc_sound')==='1'){$('audio').textContent='🔊';const g=()=>{removeEventListener('pointerdown',g,true);removeEventListener('keydown',g,true);if(localStorage.getItem('bc_sound')==='1')setSound(true)};addEventListener('pointerdown',g,true);addEventListener('keydown',g,true)}
+if(localStorage.getItem('bc_sound')==='1'){
+ // The saved preference is not an active audio context. The real sound
+ // control must consume its own first activation rather than have the
+ // capture listener enable sound just before that control toggles it.
+ showSoundState(false,'awaiting',false);
+ soundUnlock=e=>{
+  if(e.target?.closest?.('#audio,#gm_audio,[data-id="audio"]'))return;
+  clearSoundUnlock();if(localStorage.getItem('bc_sound')==='1')setSound(true);
+ };
+ addEventListener('pointerdown',soundUnlock,true);addEventListener('keydown',soundUnlock,true);
+}
 function crackle(k=1){if(!AC||!aud.on)return;const t0=AC.currentTime;for(let i=0;i<14;i++){const s=AC.createBufferSource();s.buffer=aud.nb;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=1500+Math.random()*2500;f.Q.value=2;const g=AC.createGain();const t=t0+Math.random()*1.4;
  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.5*k,t+.005);g.gain.exponentialRampToValueAtTime(.001,t+.06+Math.random()*.08);s.connect(f).connect(g).connect(aud.master);s.start(t,Math.random());s.stop(t+.2)}
  const s=AC.createBufferSource();s.buffer=aud.nb;const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=600;const g=AC.createGain();g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(.5,t0+.15);g.gain.exponentialRampToValueAtTime(.001,t0+1.8);s.connect(f).connect(g).connect(aud.master);s.start(t0);s.stop(t0+2)}

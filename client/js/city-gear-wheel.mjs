@@ -26,6 +26,18 @@ export function gearSlotPosition(i,count,radius=35,offset=0){
   const a=(i+offset)*2*Math.PI/count;
   return {x:50+Math.sin(a)*radius,y:50-Math.cos(a)*radius};
 }
+export function gearKitSlotPosition(i,slots,count){
+  const n=Math.max(slots,count);
+  const index=count<=slots?Math.floor(i*slots/count):i;
+  return gearSlotPosition(index,n,40,.5);
+}
+export function visiblePreviewVehicles(catalog){
+  const seen=new Set();
+  return (Array.isArray(catalog)?catalog:[]).filter(item=>{
+    if(!item||typeof item.id!=='string'||typeof item.label!=='string'||seen.has(item.id))return false;
+    seen.add(item.id);return true;
+  }).slice(0,SLOT_LIMIT);
+}
 export function gearSectorPath(i,count){
   const a=i*2*Math.PI/count,half=Math.PI/count-.045;
   const point=(r,b)=>[50+Math.sin(b)*r,50-Math.cos(b)*r].map(v=>v.toFixed(3)).join(' ');
@@ -41,6 +53,8 @@ const glyphs=Object.freeze({
   armor:'M16 4 26 8v8c0 6-5 10-10 12-5-2-10-6-10-12V8z M16 9v14 M11 15h10',
   ammo:'M7 25V12l4-5 4 5v13z M17 25V12l4-5 4 5v13z M7 20h8 M17 20h8',
   vehicle:'M5 18l3-7h16l3 7v7h-3l-1-3H9l-1 3H5z M9 18h14 M9 20h2 M21 20h2',
+  tank:'M5 19h22v6H5z M9 19v-5h14v5 M12 14v-4h8v4 M9 22h3 M20 22h3',
+  mech:'M12 4h8v6h-8z M9 11h14v9H9z M5 12h4v9H5z M23 12h4v9h-4z M11 20v7h-3 M21 20v7h3 M13 14h6',
   remove:'M8 10h16l3 7v7H5v-7z M3 5l26 24',
   gear:'M16 5v5 M16 22v5 M5 16h5 M22 16h5 M8 8l4 4 M20 20l4 4 M8 24l4-4 M20 12l4-4 M16 11a5 5 0 1 0 0 10 5 5 0 0 0 0-10',
   cancel:'M8 8l16 16 M24 8 8 24'
@@ -54,10 +68,10 @@ function makeGlyph(kind='gear'){
   path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);
   return svg;
 }
-const place=(button,i,count,radius,offset=0)=>{
-  const {x,y}=gearSlotPosition(i,count,radius,offset);
+function placePoint(button,{x,y}){
   button.style.setProperty('--gear-x',x+'%');button.style.setProperty('--gear-y',y+'%');
-};
+}
+const place=(button,i,count,radius,offset=0)=>placePoint(button,gearSlotPosition(i,count,radius,offset));
 function slotContent(button,item,compact=false){
   button.setAttribute('aria-label',item.label);
   button.append(makeGlyph(item.icon||'gear'));
@@ -99,7 +113,7 @@ function tapAction(button,act){
   });
 }
 
-export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null, describe = () => '' }) {
+export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null, describe = () => '', vehicles = null }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'bc-gear-wheel bc-gear-picker';
   dialog.setAttribute('aria-labelledby','bcGearTitle');
@@ -108,39 +122,76 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   ring.append(frame);
   const center=document.createElement('div');center.className='bc-gear-center';
   const title = document.createElement('h2'); title.id = 'bcGearTitle'; title.textContent = 'Wanted gear';
-  const note=document.createElement('p');note.id='bcGearNote';note.className='bc-gear-sr';note.textContent='Practice loaner only. No purchases or permanent inventory. Hold Gear, slide toward a weapon, and release; slide back to cancel. Tap the outer kit actions separately.';
+  const note=document.createElement('p');note.id='bcGearNote';note.className='bc-gear-sr';note.textContent='Practice loaner only. No purchases or permanent inventory. Hold Gear, slide toward a weapon, and release; slide back to cancel. Tap the outer kit actions separately. Vehicles are local previews; selecting a vehicle does not spawn it.';
   dialog.setAttribute('aria-describedby','bcGearNote');
   const centerIcon=document.createElement('div');centerIcon.className='bc-gear-center-icon';
   const centerName=document.createElement('div');centerName.className='bc-gear-center-name';centerName.setAttribute('role','status');
   const centerDetail=document.createElement('div');centerDetail.className='bc-gear-center-detail';
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';close.className='bc-gear-close';
+  const close=document.createElement('button');close.type='button';close.textContent='Close';close.className='bc-gear-close';
   tapAction(close,()=>dialog.close());
-  center.append(title,centerIcon,centerName,centerDetail,close);
+  const tablist=document.createElement('div');tablist.className='bc-gear-tabs';tablist.setAttribute('role','tablist');tablist.setAttribute('aria-label','Gear categories');
+  const tabButtons=['Weapons','Vehicles'].map((label,i)=>{
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.id='bcGearTab'+i;
+    b.setAttribute('role','tab');b.setAttribute('aria-controls','bcGearPanel');
+    tapAction(b,()=>switchMode(i===0?'weapons':'vehicles',true));
+    tablist.append(b);return b;
+  });
+  const previewActions=document.createElement('div');previewActions.className='bc-gear-preview-actions';previewActions.hidden=true;
+  const previewButton=document.createElement('button');previewButton.type='button';previewButton.textContent='Preview';
+  const removeButton=document.createElement('button');removeButton.type='button';removeButton.textContent='Remove';removeButton.setAttribute('aria-label','Remove preview vehicle');
+  tapAction(previewButton,()=>{
+    if(mode!=='vehicles'||!isActive()||!vehicles?.available()||previewButton.disabled)return;
+    const item=selectedItem();
+    if(item&&vehicles.preview(item.id)!==false)dialog.close();
+  });
+  tapAction(removeButton,()=>{
+    if(mode!=='vehicles'||!isActive()||!vehicles?.available()||removeButton.hidden)return;
+    if(vehicles.remove()!==false)dialog.close();
+  });
+  previewActions.append(previewButton,removeButton);
+  center.append(title,centerIcon,centerName,centerDetail,previewActions);
   // Kit extras occupy the smaller interstitial arc. They remain tap/click
   // actions; the directional weapon selection never invokes an item action.
   const extrasBox=document.createElement('div');extrasBox.className='bc-gear-extras';extrasBox.hidden=true;
-  dialog.append(note,ring,extrasBox,center);
+  const stage=document.createElement('div');stage.className='bc-gear-stage';stage.id='bcGearPanel';stage.setAttribute('role','tabpanel');
+  stage.append(ring,extrasBox,center);
+  dialog.append(note,tablist,close,stage);
   document.body.append(dialog);
 
   let timer = null, drag = null, slots = [], buttons = [], sectors=[],extraButtons=[],suppressClickUntil = 0, suppressedPointer = null;
-  let currentPick=null,neutral=false,lastPaint='';
+  let currentPick=null,neutral=false,lastPaint='',mode='weapons';
   function paint(item, cancel=false){
     currentPick=item;neutral=cancel;
-    const kind=cancel?'cancel':item?.icon||'empty';
-    const name=cancel?(drag?.moved?'Release to cancel':'Hold & slide'):item?.label||'Empty hands';
-    const detail=cancel?(drag?.moved?'Center / outside':'Tap to open'):item?.isExtra?(item.detail||'Tap to use'):(describe(item?.id??null)||'Session loaner');
+    // Vehicle hover/focus highlights its option, but the center and Preview
+    // action always refer to the explicitly selected model, not a fleeting hover.
+    const shown=mode==='vehicles'?selectedItem():item;
+    const kind=cancel?'cancel':shown?.icon||'empty';
+    const name=cancel?(drag?.moved?'Release to cancel':'Hold & slide'):shown?.label||'Empty hands';
+    const detail=cancel?(drag?.moved?'Center / outside':'Tap to open'):mode==='vehicles'?(shown?.detail||'Local preview only'):shown?.isExtra?(shown.detail||'Tap to use'):(describe(shown?.id??null)||'Session loaner');
     const key=[kind,name,detail].join('|');
     if(key!==lastPaint){centerIcon.replaceChildren(makeGlyph(kind));centerName.textContent=name;centerDetail.textContent=detail;lastPaint=key;}
     for(let j=0;j<slots.length;j++){
-      const selected=selection()===slots[j].id;
+      const selected=selectedId()===slots[j].id;
       sectors[j]?.toggleAttribute('data-equipped',selected);
       sectors[j]?.toggleAttribute('data-highlight',!cancel&&item===slots[j]);
       buttons[j]?.setAttribute('aria-pressed',String(selected));
       buttons[j]?.toggleAttribute('data-highlight',!cancel&&item===slots[j]);
     }
     for(const [extra,b] of extraButtons)b.toggleAttribute('data-highlight',!cancel&&item===extra);
+    if(mode==='vehicles'){
+      const state=vehicles?.state()||{};
+      previewButton.disabled=!!state.busy||!vehicles?.available()||!shown;
+      previewButton.textContent=state.busy?'Loading…':'Preview';
+      previewButton.setAttribute('aria-label',shown?'Preview selected vehicle: '+shown.label:'Preview selected vehicle');
+      removeButton.hidden=!state.spawned;
+      removeButton.disabled=!vehicles?.available();
+    }
   }
-  function selectedItem(){return slots.find(item=>item.id===selection())||slots.at(-1);}
+  function selectedId(){return mode==='vehicles'?vehicles?.selection():selection();}
+  function selectedItem(){return slots.find(item=>item.id===selectedId())||(mode==='vehicles'?slots[0]:slots.at(-1));}
+  function vehicleItems(){
+    return visiblePreviewVehicles(vehicles?.catalog());
+  }
   function endDrag() {
     if (!drag) return;
     const {id} = drag;
@@ -167,22 +218,29 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     equip(id);
     dialog.close();
   }
-  function open(previewOnly=false) {
-    if (!isActive() || dialog.open || document.querySelector('dialog[open]') ||
-        document.body.classList.contains('gm-open')) return;
+  function renderMode(next){
+    mode=next;
+    dialog.dataset.gearTab=mode;
+    const activeTab=mode==='vehicles'?1:0;
+    tabButtons.forEach((b,i)=>{
+      b.setAttribute('aria-selected',String(i===activeTab));b.tabIndex=i===activeTab?0:-1;
+    });
+    tabButtons[1].disabled=!vehicles?.available()||!vehicleItems().length;
+    stage.setAttribute('aria-labelledby',tabButtons[activeTab].id);
+    previewActions.hidden=mode!=='vehicles';
     ring.replaceChildren(frame);frame.replaceChildren();
-    slots = [...visibleGear(catalog,owned()), {id:null,label:'Empty hands',icon:'empty'}];
+    slots=mode==='vehicles'?vehicleItems():[...visibleGear(catalog,owned()),{id:null,label:'Empty hands',icon:'empty'}];
     ring.dataset.slots=String(slots.length);
     sectors=slots.map((item,i)=>{
       const path=document.createElementNS(SVG_NS,'path');path.setAttribute('d',gearSectorPath(i,slots.length));
       path.classList.add('bc-gear-sector');frame.append(path);return path;
     });
-    const items=(extras?extras()||[]:[]).map(item=>({...item,isExtra:true}));
+    const items=(mode==='weapons'&&extras?extras()||[]:[]).map(item=>({...item,isExtra:true}));
     extrasBox.hidden=!items.length;
     extraButtons=items.map((item,i)=>{
       const b=document.createElement('button');b.type='button';b.className='bc-gear-kit-slot';
       slotContent(b,item,true);
-      place(b,i,Math.max(slots.length,items.length),40,.5);
+      placePoint(b,gearKitSlotPosition(i,slots.length,items.length));
       b.title=item.title?item.label+' · '+item.title:item.label;
       if(item.disabled)b.disabled=true;
       if(item.pressed!==undefined)b.setAttribute('aria-pressed',String(!!item.pressed));
@@ -194,15 +252,30 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     extrasBox.replaceChildren(...extraButtons.map(([,b])=>b));
     buttons=slots.map((item,i)=>{
       const b=document.createElement('button');b.type='button';b.className='bc-gear-weapon-slot';
-      slotContent(b,item);
+      slotContent(b,item,mode==='vehicles');
       place(b,i,slots.length,35);
       b.addEventListener('focus',()=>paint(item));
       b.addEventListener('pointerenter',()=>{if(!drag)paint(item);});
-      tapAction(b,()=>choose(item.id));
+      tapAction(b,()=>{
+        if(mode==='weapons'){choose(item.id);return;}
+        if(isActive()&&vehicles?.available()&&vehicleItems().some(v=>v.id===item.id)){
+          vehicles.select(item.id);paint(item);
+        }
+      });
       ring.append(b);
       return b;
     });
     paint(selectedItem());
+  }
+  function switchMode(next,focusTab=false){
+    if(!isActive()||drag||!dialog.open||next===mode||next==='vehicles'&&(!vehicles?.available()||!vehicleItems().length))return;
+    renderMode(next);
+    if(focusTab)tabButtons[mode==='vehicles'?1:0].focus({preventScroll:true});
+  }
+  function open(previewOnly=false) {
+    if (!isActive() || dialog.open || document.querySelector('dialog[open]') ||
+        document.body.classList.contains('gm-open')) return;
+    renderMode('weapons');
     if(previewOnly){
       dialog.classList.add('bc-gear-drag-preview');
       dialog.setAttribute('open',''); // visual only: do not move focus or make the captured opener inert
@@ -216,7 +289,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     }
     dialog.showModal();
     paint(selectedItem());
-    (buttons.find(b=>b.getAttribute('aria-pressed')==='true') || buttons[0]).focus({preventScroll:true});
+    (buttons.find(b=>b.getAttribute('aria-pressed')==='true') || buttons[0])?.focus({preventScroll:true});
   }
   function dismiss(){
     if(dialog.classList.contains('bc-gear-drag-preview')){
@@ -230,7 +303,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   opener.addEventListener('pointerdown',e => {
     if(e.pointerType!=='touch' || !e.isPrimary || drag || !open(true)) return;
     e.preventDefault();
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1,maxRadius:dialog.getBoundingClientRect().width/2};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1,maxRadius:stage.getBoundingClientRect().width/2};
     paint(null,true);
     opener.setPointerCapture?.(e.pointerId);
   });
@@ -269,6 +342,12 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   dialog.addEventListener('keydown',e => {
     e.stopPropagation();
     if (!['ArrowRight','ArrowLeft','ArrowDown','ArrowUp'].includes(e.key)) return;
+    const tabIndex=tabButtons.indexOf(document.activeElement);
+    if(tabIndex>=0){
+      e.preventDefault();
+      switchMode(tabIndex===0?'vehicles':'weapons',true);
+      return;
+    }
     const i = buttons.indexOf(document.activeElement);
     if (i < 0) return;
     const next = ['ArrowRight','ArrowDown'].includes(e.key) ? 1 : -1;
@@ -293,7 +372,10 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
       stopHold();
       if(dialog.open)dismiss();
     }else if(dialog.open){
-      paint(currentPick||selectedItem(),neutral);
+      tabButtons[1].disabled=!vehicles?.available()||!vehicleItems().length;
+      if(mode==='vehicles'&&(!vehicles?.available()||!vehicleItems().length)){
+        renderMode('weapons');tabButtons[0].focus({preventScroll:true});
+      }else paint(currentPick||selectedItem(),neutral);
     }
   }};
 }

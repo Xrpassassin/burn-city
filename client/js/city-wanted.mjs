@@ -25,7 +25,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   const wanted=new Map();
   const combat=makeInfamousCombat();
   const gearFx=makeInfamousGearFx();
-  let gear=null, spawnedVehicle=null, vehicleIndex=0, armorFlashUntil=0;
+  let gear=null,spawnedVehicle=null,selectedVehicleSku=INFAMOUS_VEHICLES[0]?.sku,previewPending=false,previewGeneration=0,armorFlashUntil=0;
   let aimBtn, sightBtn, pressedAt=-Infinity;
   const pulseVisual=cityPulseVisual();
   let kit=null, leaveUntil=0, leaveRetry=false, residentReadyAt=-Infinity, wantedActionAt=-Infinity;
@@ -127,16 +127,51 @@ export function makeCityWanted({ world, peers, send, self }) {
     combat.melee(performance.now(),false);
     tell('grenade',{yaw:throwYaw()});
   }
-  async function spawnNextVehicle(){
-    const w=world(), p=w?.P?.pos; if(!w?.S||!p||!gearReady())return;
-    const spec=INFAMOUS_VEHICLES[vehicleIndex%INFAMOUS_VEHICLES.length]; vehicleIndex++;
-    if(spawnedVehicle){w.S.remove(spawnedVehicle);spawnedVehicle=null;}
-    const yaw=throwYaw(), d=spec.collider.length/2+3;
+  // The catalog is the same eligible local preview lineup. Selection never
+  // adds a model, charges funds, claims a room vehicle or changes ownership.
+  function vehicleChoices(){
+    if(!gearReady())return [];
+    return INFAMOUS_VEHICLES.map(spec=>({
+      id:spec.sku,label:spec.label,icon:spec.cls==='mech'?'mech':spec.cls==='tank'?'tank':'vehicle',
+      shortLabel:spec.sku==='cinder-gt'?'Cinder GT':spec.label.split(' ')[0],
+      detail:spec.tier+' · '+Math.round(spec.topSpeed*3.6)+' km/h · local preview'
+    }));
+  }
+  function selectVehicle(sku){
+    if(!gearReady()||!INFAMOUS_VEHICLES.some(spec=>spec.sku===sku))return false;
+    selectedVehicleSku=sku;return true;
+  }
+  function clearVehiclePreview(){
+    previewGeneration++;previewPending=false;
+    if(spawnedVehicle){spawnedVehicle.parent?.remove(spawnedVehicle);spawnedVehicle=null;}
+  }
+  function previewSelectedVehicle(sku){
+    const w=world(),p=w?.P?.pos;
+    const spec=INFAMOUS_VEHICLES.find(item=>item.sku===sku&&item.sku===selectedVehicleSku);
+    if(!w?.S||!p||!spec||!gearReady()||previewPending)return false;
+    clearVehiclePreview();
+    const generation=previewGeneration;previewPending=true;
+    const pursuit=own?.[3];
+    const yaw=throwYaw(),d=spec.collider.length/2+3;
     const at={x:p.x+Math.sin(yaw)*d,y:p.y,z:p.z+Math.cos(yaw)*d};
     at.y=w.groundAt?.(at.x,at.z)??p.y;
-    const g=await spawnInfamousVehicle(spec.sku,{scene:w.S,position:at,yaw:yaw+Math.PI});
-    spawnedVehicle=g;
-    feedback(spec.label+' · '+spec.tier+' tier · ~'+spec.xrpEquivalent+' XRP (preview, purchases off)'+(g?.userData.loaded?'':' · model unavailable'));
+    // Load detached. A stand down, disconnect, removal or superseding session
+    // must not add an asynchronous preview after its authority was revoked.
+    void spawnInfamousVehicle(spec.sku,{position:at,yaw:yaw+Math.PI}).then(g=>{
+      if(generation!==previewGeneration)return;
+      previewPending=false;
+      if(!g||!gearReady()||world()!==w||own?.[3]!==pursuit){gearWheel?.update();return;}
+      w.S.add(g);spawnedVehicle=g;
+      feedback(spec.label+' · '+spec.tier+' tier (preview, purchases off)'+(g.userData.loaded?'':' · model unavailable'));
+      gearWheel?.update();
+    }).catch(()=>{
+      if(generation===previewGeneration){previewPending=false;feedback('Vehicle preview unavailable');gearWheel?.update();}
+    });
+    return true;
+  }
+  function removeVehiclePreview(){
+    if(!gearReady()||!spawnedVehicle)return false;
+    clearVehiclePreview();feedback('Vehicle preview removed');gearWheel?.update();return true;
   }
   function gearDescription(id){
     return id===PULSE.id?(kit?.reloading?'Reloading…':kit?kit.rounds+' / '+kit.reserve+' charges · loaner':'Session loaner'):
@@ -148,9 +183,6 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(a.armor<=0&&a.armorSpare>0)items.push({label:'Fit armor plate ('+a.armorSpare+')',icon:'armor',shortLabel:'Fit plate',detail:a.armorSpare+' spare · session only',title:'Fit a spare body armor plate',act:()=>tell('gear-armor')});
     else items.push({label:a.armorWorn?'Stow body armor':'Wear body armor',icon:'armor',shortLabel:a.armorWorn?'Stow armor':'Wear armor',detail:Math.round(a.armor)+' armor · session only',title:'Body armor absorbs '+Math.round(ARMOR.absorb*100)+'% of incoming damage while plates last',disabled:!(a.armor>0),pressed:a.armorWorn,act:()=>tell('gear-armor-toggle')});
     if(kit)items.push({label:'Ammo pack ('+a.packs+')',icon:'ammo',shortLabel:'Ammo ×'+a.packs,detail:'+'+AMMO.packSize+' reserve charges',title:'Add '+AMMO.packSize+' reserve Pulse charges',disabled:!(a.packs>0)||kit.reserve>=AMMO.reserveMax,act:()=>tell('gear-resupply')});
-    const next=INFAMOUS_VEHICLES[vehicleIndex%INFAMOUS_VEHICLES.length];
-    items.push({label:'Spawn vehicle: '+next.label,icon:'vehicle',shortLabel:'Spawn '+next.label.split(' ')[0],detail:'Local preview only',title:'Preview the INFAMOUS vehicle lineup (local, purchases off)',act:()=>{void spawnNextVehicle();}});
-    if(spawnedVehicle)items.push({label:'Remove preview vehicle',icon:'remove',shortLabel:'Remove',detail:'Local preview only',act:()=>{world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}});
     return items;
   }
   document.addEventListener('keydown',e=>{
@@ -305,7 +337,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,aimBtn,sightBtn,ammo,reload,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(gear?(kit?[LOANER,PULSE.id,GRENADE]:[LOANER,GRENADE]):kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
       equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras,
-      describe:gearDescription});
+      describe:gearDescription,vehicles:{available:gearReady,catalog:vehicleChoices,selection:()=>selectedVehicleSku,select:selectVehicle,
+        preview:previewSelectedVehicle,remove:removeVehiclePreview,state:()=>({spawned:spawnedVehicle?.userData?.sku??null,busy:previewPending})}});
     panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
     document.body.append(panel);
   }
@@ -452,7 +485,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;gear=null;gearFx.clear();if(spawnedVehicle){world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}pulseVisual.frame(null,false,performance.now());combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -467,7 +500,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       residentReadyAt=-Infinity;
       leaveUntil=0;leaveRetry=false;
       if (own&&!citywide)applyPose(pos||predicted);
-      equipped=null;kit=null;gear=null; predicted=null;gearFx.clear();if(spawnedVehicle){world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}
+      equipped=null;kit=null;gear=null; predicted=null;gearFx.clear();clearVehiclePreview();
     }else{
       if(!own){
         equipped=LOANER;intentAt=0;
@@ -502,7 +535,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.event==='reloading')pulseVisual.recharge(performance.now());
     },
     nadeEvent(m){if(enabled)gearFx.event(world(),m);},
-    gearState(){return {gear,equipped,spawned:spawnedVehicle?.userData?.sku??null,fx:gearFx.state()};},
+    gearState(){return {gear,equipped,selectedVehicle:selectedVehicleSku,previewPending,spawned:spawnedVehicle?.userData?.sku??null,fx:gearFx.state()};},
     correct(m){if(citywide&&own){residentReadyAt=-Infinity;applyPose(m.pos);}},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;

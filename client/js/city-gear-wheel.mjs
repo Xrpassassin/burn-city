@@ -14,31 +14,133 @@ export function visibleGear(catalog, ownedIds) {
 }
 
 export const DRAG_DEAD_ZONE = 20;
-export function gearSlotAt(dx, dy, count) {
+export function gearSlotAt(dx, dy, count, maxRadius=Infinity) {
+  const radius=Math.hypot(dx,dy);
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isInteger(count) || count < 1 ||
-      Math.hypot(dx, dy) < DRAG_DEAD_ZONE) return -1;
+      radius < DRAG_DEAD_ZONE || !(radius<=maxRadius)) return -1;
   return (Math.round(Math.atan2(dx, -dy) * count / (2 * Math.PI)) + count) % count;
 }
-export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null }) {
+
+const SVG_NS='http://www.w3.org/2000/svg';
+export function gearSlotPosition(i,count,radius=35,offset=0){
+  const a=(i+offset)*2*Math.PI/count;
+  return {x:50+Math.sin(a)*radius,y:50-Math.cos(a)*radius};
+}
+export function gearSectorPath(i,count){
+  const a=i*2*Math.PI/count,half=Math.PI/count-.045;
+  const point=(r,b)=>[50+Math.sin(b)*r,50-Math.cos(b)*r].map(v=>v.toFixed(3)).join(' ');
+  const outer=48,inner=24,large=half*2>Math.PI?1:0;
+  return 'M '+point(outer,a-half)+' A '+outer+' '+outer+' 0 '+large+' 1 '+point(outer,a+half)+
+    ' L '+point(inner,a+half)+' A '+inner+' '+inner+' 0 '+large+' 0 '+point(inner,a-half)+' Z';
+}
+const glyphs=Object.freeze({
+  baton:'M7 25 25 7 M9 22 12 25 M22 9 25 12 M5 25 7 27 10 24',
+  pulse:'M4 11h20l3 3-3 4h-9l-2 9H8l2-9H4z M18 11V8h5v3 M5 14h12',
+  grenade:'M12 8h8v5l4 5-2 8H10l-2-8 4-5z M15 8V5h6l4 3 M11 18h10 M14 14v10 M18 14v10',
+  empty:'M8 15v-3a2 2 0 0 1 4 0v2-7a2 2 0 0 1 4 0v6-5a2 2 0 0 1 4 0v6-4a2 2 0 0 1 4 0v9l-4 7h-8l-6-7a2 2 0 0 1 2-4l4 3',
+  armor:'M16 4 26 8v8c0 6-5 10-10 12-5-2-10-6-10-12V8z M16 9v14 M11 15h10',
+  ammo:'M7 25V12l4-5 4 5v13z M17 25V12l4-5 4 5v13z M7 20h8 M17 20h8',
+  vehicle:'M5 18l3-7h16l3 7v7h-3l-1-3H9l-1 3H5z M9 18h14 M9 20h2 M21 20h2',
+  remove:'M8 10h16l3 7v7H5v-7z M3 5l26 24',
+  gear:'M16 5v5 M16 22v5 M5 16h5 M22 16h5 M8 8l4 4 M20 20l4 4 M8 24l4-4 M20 12l4-4 M16 11a5 5 0 1 0 0 10 5 5 0 0 0 0-10',
+  cancel:'M8 8l16 16 M24 8 8 24'
+});
+function makeGlyph(kind='gear'){
+  const svg=document.createElementNS(SVG_NS,'svg');
+  svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('aria-hidden','true');svg.classList.add('bc-gear-glyph');
+  const path=document.createElementNS(SVG_NS,'path');
+  path.setAttribute('d',glyphs[kind]||glyphs.gear);
+  path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','2.1');
+  path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);
+  return svg;
+}
+const place=(button,i,count,radius,offset=0)=>{
+  const {x,y}=gearSlotPosition(i,count,radius,offset);
+  button.style.setProperty('--gear-x',x+'%');button.style.setProperty('--gear-y',y+'%');
+};
+function slotContent(button,item,compact=false){
+  button.setAttribute('aria-label',item.label);
+  button.append(makeGlyph(item.icon||'gear'));
+  if(compact){
+    // Exact action name remains accessible and searchable; compact label fits
+    // the secondary arc even on short-landscape phones.
+    const full=document.createElement('span');full.className='bc-gear-sr';full.textContent=item.label;
+    button.prepend(full);
+  }
+  const label=document.createElement('span');label.className='bc-gear-slot-label';
+  label.textContent=compact?(item.shortLabel||item.label):item.label;
+  if(compact)label.setAttribute('aria-hidden','true');
+  button.append(label);
+}
+
+
+// A tap-only choice accepts a clean same-target press/release. In particular
+// implicit touch capture must not turn a sweep across the ring into a kit use.
+// Keyboard activation (detail 0) retains the native accessible button behavior.
+function tapAction(button,act){
+  let down=null,accepted=false;
+  button.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button>0)return;
+    accepted=false;down={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
+  });
+  button.addEventListener('pointermove',e=>{
+    if(down?.id===e.pointerId&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>12)down.moved=true;
+  });
+  button.addEventListener('pointerup',e=>{
+    if(down?.id!==e.pointerId)return;
+    const target=document.elementFromPoint(e.clientX,e.clientY);
+    accepted=!down.moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<=12&&!!target&&button.contains(target);
+    down=null;
+  });
+  button.addEventListener('pointercancel',()=>{down=null;accepted=false;});
+  button.addEventListener('click',e=>{
+    if((e.detail!==0||e.pointerType)&&!accepted){e.preventDefault();return;}
+    accepted=false;act();
+  });
+}
+
+export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null, describe = () => '' }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'bc-gear-wheel bc-gear-picker';
   dialog.setAttribute('aria-labelledby','bcGearTitle');
-  const header = document.createElement('header');
-  const title = document.createElement('h2'); title.id = 'bcGearTitle'; title.textContent = 'Wanted gear';
-  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
-  close.addEventListener('click', () => dialog.close());
-  header.append(title, close);
-  const note = document.createElement('p'); note.className = 'bc-gear-note'; note.textContent = 'Practice loaner only. No purchases or permanent inventory.';
   const ring = document.createElement('div'); ring.className = 'bc-gear-ring';
-  const hint = document.createElement('p'); hint.className = 'bc-gear-hint';
-  hint.textContent = 'Hold Gear, slide toward a slot, and release. Slide back to cancel.';
-  dialog.append(header, note, ring, hint);
-  // Optional INFAMOUS gear actions (armor plate, ammo pack, vehicles). Supplied by the caller; absent = unchanged wheel.
-  const extrasBox = document.createElement('div'); extrasBox.className = 'bc-gear-extras'; extrasBox.hidden = true;
-  if (extras) dialog.append(extrasBox);
+  const frame=document.createElementNS(SVG_NS,'svg');frame.setAttribute('viewBox','0 0 100 100');frame.setAttribute('aria-hidden','true');frame.classList.add('bc-gear-sectors');
+  ring.append(frame);
+  const center=document.createElement('div');center.className='bc-gear-center';
+  const title = document.createElement('h2'); title.id = 'bcGearTitle'; title.textContent = 'Wanted gear';
+  const note=document.createElement('p');note.id='bcGearNote';note.className='bc-gear-sr';note.textContent='Practice loaner only. No purchases or permanent inventory. Hold Gear, slide toward a weapon, and release; slide back to cancel. Tap the outer kit actions separately.';
+  dialog.setAttribute('aria-describedby','bcGearNote');
+  const centerIcon=document.createElement('div');centerIcon.className='bc-gear-center-icon';
+  const centerName=document.createElement('div');centerName.className='bc-gear-center-name';centerName.setAttribute('role','status');
+  const centerDetail=document.createElement('div');centerDetail.className='bc-gear-center-detail';
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';close.className='bc-gear-close';
+  tapAction(close,()=>dialog.close());
+  center.append(title,centerIcon,centerName,centerDetail,close);
+  // Kit extras occupy the smaller interstitial arc. They remain tap/click
+  // actions; the directional weapon selection never invokes an item action.
+  const extrasBox=document.createElement('div');extrasBox.className='bc-gear-extras';extrasBox.hidden=true;
+  dialog.append(note,ring,extrasBox,center);
   document.body.append(dialog);
 
-  let timer = null, drag = null, slots = [], buttons = [], suppressClickUntil = 0, suppressedPointer = null;
+  let timer = null, drag = null, slots = [], buttons = [], sectors=[],extraButtons=[],suppressClickUntil = 0, suppressedPointer = null;
+  let currentPick=null,neutral=false,lastPaint='';
+  function paint(item, cancel=false){
+    currentPick=item;neutral=cancel;
+    const kind=cancel?'cancel':item?.icon||'empty';
+    const name=cancel?(drag?.moved?'Release to cancel':'Hold & slide'):item?.label||'Empty hands';
+    const detail=cancel?(drag?.moved?'Center / outside':'Tap to open'):item?.isExtra?(item.detail||'Tap to use'):(describe(item?.id??null)||'Session loaner');
+    const key=[kind,name,detail].join('|');
+    if(key!==lastPaint){centerIcon.replaceChildren(makeGlyph(kind));centerName.textContent=name;centerDetail.textContent=detail;lastPaint=key;}
+    for(let j=0;j<slots.length;j++){
+      const selected=selection()===slots[j].id;
+      sectors[j]?.toggleAttribute('data-equipped',selected);
+      sectors[j]?.toggleAttribute('data-highlight',!cancel&&item===slots[j]);
+      buttons[j]?.setAttribute('aria-pressed',String(selected));
+      buttons[j]?.toggleAttribute('data-highlight',!cancel&&item===slots[j]);
+    }
+    for(const [extra,b] of extraButtons)b.toggleAttribute('data-highlight',!cancel&&item===extra);
+  }
+  function selectedItem(){return slots.find(item=>item.id===selection())||slots.at(-1);}
   function endDrag() {
     if (!drag) return;
     const {id} = drag;
@@ -47,10 +149,12 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     if (opener.hasPointerCapture?.(id)) opener.releasePointerCapture(id);
   }
   function preview(e) {
-    const i = gearSlotAt(e.clientX - drag.x, e.clientY - drag.y, slots.length);
-    if (i >= 0) drag.moved = true;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    const i=gearSlotAt(dx,dy,slots.length,drag.maxRadius);
+    if(Math.hypot(dx,dy)>=DRAG_DEAD_ZONE)drag.moved=true;
     drag.slot = i;
     buttons.forEach((b, j) => b.toggleAttribute('data-drag-target', i === j));
+    paint(i>=0?slots[i]:null,i<0);
     return i;
   }
   const stopHold = () => { if(timer !== null) { clearTimeout(timer); timer = null; } };
@@ -66,31 +170,39 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   function open(previewOnly=false) {
     if (!isActive() || dialog.open || document.querySelector('dialog[open]') ||
         document.body.classList.contains('gm-open')) return;
-    ring.replaceChildren();
-    slots = [...visibleGear(catalog,owned()), {id:null,label:'Empty hands'}];
+    ring.replaceChildren(frame);frame.replaceChildren();
+    slots = [...visibleGear(catalog,owned()), {id:null,label:'Empty hands',icon:'empty'}];
     ring.dataset.slots=String(slots.length);
-    if (extras) {
-      const items = extras() || [];
-      extrasBox.hidden = !items.length;
-      extrasBox.replaceChildren(...items.map(item => {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = item.label;
-        if (item.title) b.title = item.title;
-        if (item.disabled) b.disabled = true;
-        if (item.pressed !== undefined) b.setAttribute('aria-pressed', String(!!item.pressed));
-        b.addEventListener('click', () => { item.act?.(); dialog.close(); });
-        return b;
-      }));
-    }
-    buttons = slots.map((item,i) => {
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = item.label;
-      const a = i * 2 * Math.PI / slots.length;
-      b.style.setProperty('--gear-x', (50 + Math.sin(a)*31)+'%');
-      b.style.setProperty('--gear-y', (50 - Math.cos(a)*28)+'%');
-      b.setAttribute('aria-pressed', String(selection() === item.id));
-      b.addEventListener('click', () => choose(item.id));
+    sectors=slots.map((item,i)=>{
+      const path=document.createElementNS(SVG_NS,'path');path.setAttribute('d',gearSectorPath(i,slots.length));
+      path.classList.add('bc-gear-sector');frame.append(path);return path;
+    });
+    const items=(extras?extras()||[]:[]).map(item=>({...item,isExtra:true}));
+    extrasBox.hidden=!items.length;
+    extraButtons=items.map((item,i)=>{
+      const b=document.createElement('button');b.type='button';b.className='bc-gear-kit-slot';
+      slotContent(b,item,true);
+      place(b,i,Math.max(slots.length,items.length),40,.5);
+      b.title=item.title?item.label+' · '+item.title:item.label;
+      if(item.disabled)b.disabled=true;
+      if(item.pressed!==undefined)b.setAttribute('aria-pressed',String(!!item.pressed));
+      b.addEventListener('focus',()=>paint(item));
+      b.addEventListener('pointerenter',()=>{if(!drag)paint(item);});
+      tapAction(b,()=>{if(isActive())item.act?.();dialog.close();});
+      return [item,b];
+    });
+    extrasBox.replaceChildren(...extraButtons.map(([,b])=>b));
+    buttons=slots.map((item,i)=>{
+      const b=document.createElement('button');b.type='button';b.className='bc-gear-weapon-slot';
+      slotContent(b,item);
+      place(b,i,slots.length,35);
+      b.addEventListener('focus',()=>paint(item));
+      b.addEventListener('pointerenter',()=>{if(!drag)paint(item);});
+      tapAction(b,()=>choose(item.id));
       ring.append(b);
       return b;
     });
+    paint(selectedItem());
     if(previewOnly){
       dialog.classList.add('bc-gear-drag-preview');
       dialog.setAttribute('open',''); // visual only: do not move focus or make the captured opener inert
@@ -103,6 +215,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
       dialog.removeAttribute('open');dialog.classList.remove('bc-gear-drag-preview');
     }
     dialog.showModal();
+    paint(selectedItem());
     (buttons.find(b=>b.getAttribute('aria-pressed')==='true') || buttons[0]).focus({preventScroll:true});
   }
   function dismiss(){
@@ -117,7 +230,8 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   opener.addEventListener('pointerdown',e => {
     if(e.pointerType!=='touch' || !e.isPrimary || drag || !open(true)) return;
     e.preventDefault();
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1};
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,slot:-1,maxRadius:dialog.getBoundingClientRect().width/2};
+    paint(null,true);
     opener.setPointerCapture?.(e.pointerId);
   });
   // Listen in capture phase so dragging across the modal/backdrop stays one gesture.
@@ -126,6 +240,7 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   },{capture:true,passive:false});
   document.addEventListener('pointerup',e=>{
     if(drag?.id!==e.pointerId)return;
+    preview(e);
     const {slot:i,moved}=drag;
     endDrag();
     suppressedPointer=e.pointerId;
@@ -177,6 +292,8 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     if(!isActive()) {
       stopHold();
       if(dialog.open)dismiss();
+    }else if(dialog.open){
+      paint(currentPick||selectedItem(),neutral);
     }
   }};
 }

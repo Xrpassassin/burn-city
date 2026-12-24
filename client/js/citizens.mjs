@@ -17,7 +17,8 @@ import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
-import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation } from './npc-life.mjs';
+import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife, npcObserve } from './npc-life.mjs';
+import { updateBeachVisitor } from './beach-visitor-life.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -116,7 +117,9 @@ async function init() {
     }
   }
   const models = man.models.filter(m => !m.namedOnly || named.some(profile => profile.modelId === m.id));
-  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length;
+  const beachWorld=window.__estate?.beach?.visitorWorld;
+  const beachProfiles=(beachWorld?.profiles||[]).filter(p=>crowdIds.includes(p.modelId));
+  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length;
   const FAR = {}; await Promise.all(models.map(async m => { FAR[m.id] = await loadFar(m, Math.max(1, cap)); }));
   // agents: crowd copies read their source instance; named ones run their own schedule
   const agents = [], rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -134,9 +137,19 @@ async function init() {
     const p = targetFor(district?.assignment(s.id)?.place ?? activeEntry(s.schedule, nowMin()).place) || { x: 0, z: 52 };
     agents.push(initMotion({ named: s, memory: aionEnabled ? makeCitizenMemory(s.id, aionStorage) : null, model: s.modelId, tint: new THREE.Color(1.8, 1.8, 1.8), x: p.x + 3, z: p.z + 3, yaw: 0, n: { x: p.x + 3, z: p.z + 3, yaw: 0 }, walkWeight: 0, hidden: false, place: null, tgt: null, stuck: 0, last: 0 }, rnd(named.indexOf(s), 7), rnd(named.indexOf(s), 2), rnd(named.indexOf(s), 9)));
   }
+  // Share the exact same FAR/near model pool, crowd spacing and chat candidates
+  // as city citizens. No legacy beach silhouette or extra near rig budget.
+  for(const p of beachProfiles){
+    const start=beachWorld.point(p.lane,2.8),idx=k++;
+    const agent=initMotion({beach:p,named:p,model:p.modelId,tint:new THREE.Color(1.8,1.8,1.8),x:start.x,z:start.z,y:beachWorld.height,yaw:beachWorld.yaw,n:{...start,yaw:beachWorld.yaw},walkWeight:0,hidden:true},rnd(idx,7),rnd(idx,2),rnd(idx,9));
+    agent.mind=aionEnabled?npcLife(p.id,p):null;
+    if(agent.mind){agent.habit=agent.mind.profile.habit;agent.curious=agent.mind.profile.curiosity;}
+    agent.beachMotion={...MOTION,snap:Infinity,maxSpeed:p.speed};
+    agents.push(agent);
+  }
   const lives = aionEnabled ? createCitizenLives(c, L) : null;
   CC.agents = agents;   // read-only list for npc-chat.mjs tap picking (x/z/hidden/mind)
-  for (const a of agents) if (lives) {
+  for (const a of agents) if (lives && !a.beach) {
     const id = a.named?.id || (a.src === shop ? 'shopper-' : 'resident-') + a.i;
     const role = a.named?.faction === 'Precinct 1' || id === 'airport-officer' ? 'officer' : a.named?.faction === 'Cinder Crew' ? 'gang' : a.src === shop ? 'shopper' : 'resident';
     lives.attach(a, id, { name: a.named?.name, personality: a.named?.personality, role });
@@ -274,7 +287,10 @@ async function init() {
         a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
         delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
       }
-      if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
+      if(a.beach){
+        if(!updateBeachVisitor(a,beachWorld,beachWorld.clock(),activeNpcChatAgent()===a,npcObserve))continue;
+        tx=a.n.x;tz=a.n.z;tyaw=a.n.yaw;
+      }else if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else if (lives && a.mind) { lives.tick(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else {
         const e = a.src.instanceMatrix.array, o = a.i * 16;
@@ -286,13 +302,14 @@ async function init() {
       const push = (close || lives) ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
       const prevYaw = a.yaw;
       const oldX = a.x, oldZ = a.z;
-      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.mind ? liveMotion : MOTION);
-      if (collisionFree && !collisionFree({ x: oldX, z: oldZ }, a)) {
+      const canStep=a.beach?(from,to)=>beachWorld.segment(from,to)&&(!collisionFree||collisionFree(from,to)):collisionFree;
+      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.beachMotion|| (a.mind ? liveMotion : MOTION));
+      if (canStep && !canStep({ x: oldX, z: oldZ }, a)) {
         a.x = oldX; a.z = oldZ; a.v = 0; step = 0;
         if (a.navigation) { a.navigation.x = oldX; a.navigation.z = oldZ; a.navigation.status = 'blocked'; a.navigation.retry = now + 1500; }
       }
-      if (a.mind && !a.scuffling) step += separateCitizen(a, grid, dt, collisionFree, a.spaceStep || (a.spaceStep={x:0,z:0}));
-      a.y = a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
+      if ((a.mind||a.beach) && !a.scuffling) step += separateCitizen(a, grid, dt, canStep, a.spaceStep || (a.spaceStep={x:0,z:0}));
+      a.y = a.beach ? beachWorld.height : a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
       // feet step while pivoting on the spot, so turns are not a slide
       const pivot = a.v < .35 ? Math.abs(wrap(a.yaw - prevYaw)) * .22 : 0;
       a.ph = (a.ph + (step + pivot) / FAR[a.model].stride) % 1;

@@ -19,7 +19,7 @@ export function gearSlotAt(dx, dy, count) {
       Math.hypot(dx, dy) < DRAG_DEAD_ZONE) return -1;
   return (Math.round(Math.atan2(dx, -dy) * count / (2 * Math.PI)) + count) % count;
 }
-export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener }) {
+export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'bc-gear-wheel';
   dialog.setAttribute('aria-labelledby','bcGearTitle');
@@ -33,6 +33,9 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
   const hint = document.createElement('p'); hint.className = 'bc-gear-hint';
   hint.textContent = 'Hold Gear, slide toward a slot, and release. Slide back to cancel.';
   dialog.append(header, note, ring, hint);
+  // Optional INFAMOUS gear actions (armor plate, ammo pack, vehicles). Supplied by the caller; absent = unchanged wheel.
+  const extrasBox = document.createElement('div'); extrasBox.className = 'bc-gear-extras'; extrasBox.hidden = true;
+  if (extras) dialog.append(extrasBox);
   document.body.append(dialog);
 
   let timer = null, drag = null, slots = [], buttons = [], suppressClickUntil = 0, suppressedPointer = null;
@@ -66,6 +69,18 @@ export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, 
     ring.replaceChildren();
     slots = [...visibleGear(catalog,owned()), {id:null,label:'Empty hands'}];
     ring.dataset.slots=String(slots.length);
+    if (extras) {
+      const items = extras() || [];
+      extrasBox.hidden = !items.length;
+      extrasBox.replaceChildren(...items.map(item => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = item.label;
+        if (item.title) b.title = item.title;
+        if (item.disabled) b.disabled = true;
+        if (item.pressed !== undefined) b.setAttribute('aria-pressed', String(!!item.pressed));
+        b.addEventListener('click', () => { item.act?.(); dialog.close(); });
+        return b;
+      }));
+    }
     buttons = slots.map((item,i) => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = item.label;
       const a = i * 2 * Math.PI / slots.length;

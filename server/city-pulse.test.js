@@ -27,7 +27,8 @@ test('Pulse ammo and reload are server-owned; passive targets and spoofed damage
   assert.equal(events.filter(x=>x.why==='strike').length,0);
   w.handle(a,{op:'pulse-fire',target:b.id,damage:1000,rounds:999,layoutV:V(),boxes:[]},2200);
   assert.equal(ammo().rounds,5);
-  assert.equal(w.roster().find(r=>r[0]===b.id)[2],50-P.damage);
+  // Body armor (worn by default with the Pulse kit) absorbs 60% first: shield loses 40% of 12 = 4.8.
+  assert.equal(w.roster().find(r=>r[0]===b.id)[2],50-P.damage*0.4);
   w.handle(a,{op:'pulse-reload',reserve:999},2800);
   assert.equal(ammo().reloading,true);
   w.handle(a,{op:'pulse-fire',target:b.id},3600);

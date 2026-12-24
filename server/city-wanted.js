@@ -3,16 +3,16 @@ const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INT
 const { layout: fightLayout, mapped, cityBlocked } = require('./city-blockers');
 const { CITY_PULSE:PULSE } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
+const GEAR = require('../client/js/infamous-gear-core.mjs');
 const ROAM_DURATION = 5 * 60 * 1000;
 const ROAM_LIMIT = 1200;
 const roamPose = (p) => Boolean(p && [p.x,p.y,p.z].every(Number.isFinite) && Math.abs(p.x)<=ROAM_LIMIT && Math.abs(p.z)<=ROAM_LIMIT && p.y>=-5 && p.y<=200);
 const inRadius = (a, b, r) => Math.abs(a.y - b.y) < 3 && (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= r * r;
 const walking = (c, now, citywide) => Boolean(c.seen && now - c.posAt <= 6500 && c.md === 'w' && !c.b && !c.j && !c.sh && (citywide ? roamPose(c) : Math.abs(c.y) < 4));
-const hit = (state, points) => {
-  const absorbed = Math.min(state.shield, points);
-  state.shield -= absorbed;
-  state.health = Math.max(0, state.health - points + absorbed);
-};
+// Body armor plates absorb a share first (while worn), then the energy shield, then health.
+const hit = (state, points) => GEAR.applyDamage(state, points);
+const gearView = s => s.gear ? { armor: Math.round(s.gear.armor.plates * 10) / 10, armorMax: s.gear.armor.max, armorWorn: s.gear.armor.worn,
+  armorSpare: s.gear.armor.spare, nades: s.gear.nades.count, packs: s.gear.packs } : {};
 
 // Match the existing Fly public-pilot convention: only the production web app
 // defaults on; staging and dry-run remain opt-in. Scope is never switchable by query.
@@ -39,14 +39,17 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
   const wait = Symbol('wanted request time');
   const warnWait=Symbol('wanted warning request time');
   const reloadWait=Symbol('wanted reload request time');
+  const nades = [];
+  let nadeSeq = 0;
   const noted = m => Number.isInteger(m?.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF;
   function remember(s, m) { if (s && noted(m)) s.layoutV = m.layoutV; }
   // Anywhere in the city that is not inside a building. A stale layout can watch and cannot fight.
   const fightReady = s => !citywide || (!!s && s.layoutV === fightLayout().v && mapped(s.position));
   const residentFootReady = (c,s,now) => !!(c&&s&&citywide&&now<s.until&&now-s.inputAt<6500&&s.residentPoseLayoutV===fightLayout().v&&fightReady(s)&&!canDrive(c));
   const obstructed = (a, b) => citywide ? cityBlocked(a, b) : !clearContestLine(a, b);
-  function publish(c, state, why, returnTo) {
-    emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
+  function publish(c, state, why, returnTo, hitInfo) {
+    emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why,
+      ...(state?.gear?{armor:Math.round(state.gear.armor.plates*10)/10}:{}), ...(hitInfo?{armorHit:Math.round((hitInfo.armor||0)*10)/10,armorBroke:!!hitInfo.broke}:{})});
     dirty();
   }
   function start(c, now, why, reported, layoutV) {
@@ -59,6 +62,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     if(states.size>=CONTEST_CAPACITY)return 'full';
     const s = { health:HEALTH, shield:SHIELD, until:now+(citywide?ROAM_DURATION:DURATION), heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
     if(pulse&&citywide)s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};
+    if(pulse&&citywide)s.gear=GEAR.newGear();
     if(noted({layoutV}))s.layoutV=layoutV;
     states.set(c.id,s);
     warning.delete(c);
@@ -109,15 +113,51 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     s.residentPoseLayoutV=!driving&&noted(m)?m.layoutV:undefined;
     return true;
   }
-  function kit(c,s,event){
-    if(s.pulse)reply(c,{t:'wanted-kit',event,rounds:s.pulse.rounds,reserve:s.pulse.reserve,reloading:!!s.pulse.reloadAt});
+  function kit(c,s,event,extra){
+    if(s.pulse||s.gear)reply(c,{t:'wanted-kit',event,rounds:s.pulse?.rounds ?? 0,reserve:s.pulse?.reserve ?? 0,reloading:!!s.pulse?.reloadAt,...gearView(s),...extra});
   }
+  // Room-wide cosmetic event (arc, fuse blink, blast). Damage itself is applied here on the server tick.
+  function broadcast(o){ emit(o); }
   function completeReload(c,s,now){
     const p=s.pulse;
     if(!p?.reloadAt||now<p.reloadAt)return;
-    const add=Math.min(PULSE.capacity-p.rounds,p.reserve);
-    p.rounds+=add;p.reserve-=add;p.reloadAt=0;
+    GEAR.reloadMagazine(p);
+    p.reloadAt=0;
     kit(c,s,'loaded');
+  }
+  // Throwable frag grenade: server owns the arc, wall bounces, fuse and blast. The client only sends a heading.
+  function throwNade(c,s,m,now){
+    if(!citywide||!fightReady(s)||canDrive(c)||!GEAR.validYaw(m.yaw)||!GEAR.canThrow(s.gear,now))return;
+    if(nades.length>=24)return;
+    s.gear.nades.count--; s.gear.nades.lastThrow=now;
+    const n=GEAR.launchGrenade(s.position,m.yaw);
+    const g={id:++nadeSeq,by:c.id,n,born:now};
+    nades.push(g);
+    broadcast({t:'wanted-nade',phase:'throw',id:g.id,by:c.id,x:n.x,y:n.y,z:n.z,yaw:m.yaw,fuse:GEAR.GRENADES.fuseMs});
+    kit(c,s,'nade-thrown');
+  }
+  function detonate(g,now){
+    const at={x:g.n.x,y:g.n.y,z:g.n.z}, hits=[];
+    for(const [id,v] of states){
+      if(now>=v.until)continue;
+      const other=clients.get(id);
+      if(!other||(citywide&&(canDrive(other)||!fightReady(v))))continue;
+      // Blast through walls is blocked, like shots. Passive players are never in `states`, so they take nothing.
+      const points=GEAR.blastDamage(at,v.position);
+      if(!points||obstructed(at,{x:v.position.x,y:v.position.y+1,z:v.position.z}))continue;
+      const res=hit(v,points);
+      hits.push({id,points,armor:Math.round(res.armor*10)/10,broke:res.broke});
+      if(id!==g.by){const thrower=states.get(g.by);if(thrower){thrower.strikes=Math.min(3,thrower.strikes+1);}}
+      if(!v.health)end(other,'caught',now);else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
+    }
+    broadcast({t:'wanted-nade',phase:'blast',id:g.id,by:g.by,x:at.x,y:at.y,z:at.z,radius:GEAR.GRENADES.radius,hits});
+  }
+  function tickNades(now,dt){
+    for(let i=nades.length-1;i>=0;i--){
+      const g=nades[i];
+      const burst=GEAR.stepGrenade(g.n,dt,(a,b)=>cityBlocked(a,b));
+      if(burst){nades.splice(i,1);detonate(g,now);}
+    }
   }
   function attack(c,s,m,now){
     const fired=m.op==='pulse-fire', p=s.pulse;
@@ -139,8 +179,9 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);publish(c,s,'heat');
     }
     victim.lastDamage=now;
-    hit(victim,fired?PULSE.damage:18);
-    if(!victim.health)end(other,'caught',now);else publish(other,victim,'strike');
+    const res=hit(victim,fired?PULSE.damage:18);
+    if(!victim.health)end(other,'caught',now);else publish(other,victim,'strike',undefined,res);
+    if(victim.gear)kit(other,victim,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit');
   }
   function handle(c, m, now) {
     if (m.op === 'leave') { warning.delete(c); end(c,'leave'); return; }
@@ -183,9 +224,23 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       completeReload(c,s,now);
       const p=s.pulse;
       if(!p.reloadAt&&p.rounds<PULSE.capacity&&p.reserve>0){p.reloadAt=now+PULSE.reloadMs;kit(c,s,'reloading');}
+    } else if(s&&s.gear&&now<s.until&&m.op==='gear-armor'&&fightReady(s)&&!canDrive(c)) {
+      const r=GEAR.fitArmor(s.gear);
+      kit(c,s,'armor-'+r);
+    } else if(s&&s.gear&&now<s.until&&m.op==='gear-armor-toggle'&&fightReady(s)) {
+      const worn=GEAR.toggleArmor(s.gear);
+      kit(c,s,worn===null?'armor-none':worn?'armor-worn':'armor-stowed');
+    } else if(s&&s.gear&&s.pulse&&now<s.until&&m.op==='gear-resupply'&&fightReady(s)&&!canDrive(c)) {
+      completeReload(c,s,now);
+      kit(c,s,'resupply-'+GEAR.resupply(s.pulse,s.gear));
+    } else if(s&&s.gear&&now<s.until&&m.op==='grenade') {
+      throwNade(c,s,m,now);
     } else if(s&&(m.op==='strike'||m.op==='pulse-fire'))attack(c,s,m,now);
   }
+  let nadeAt = null;
   function tick(now) {
+    if (nades.length) { const dt=nadeAt===null?0:Math.min(.5,Math.max(0,(now-nadeAt)/1000)); tickNades(now,dt); }
+    nadeAt = now;
     for (const [id,s] of states) {
       const c=clients.get(id);
       if (!c) { states.delete(id); continue; }
@@ -201,8 +256,8 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       if (now < s.guardAt || citywide && !fightReady(s)) continue;
       s.guardAt = now+HEAT_INTERVAL[s.heat];
       // Fictional city patrol pulse, not a projectile simulation. Shield is consumed first.
-      hit(s,14);
-      if (!s.health) end(c,'caught',now); else publish(c,s,'pulse');
+      const res=hit(s,14);
+      if (!s.health) end(c,'caught',now); else { publish(c,s,'pulse',undefined,res); if(s.gear)kit(c,s,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit'); }
     }
   }
   return { handle, tick, input, roam, citywide, layout:fightLayout, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),

@@ -158,6 +158,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
       cityWanted.event(m);
     }
     else if(m.t==='wanted-kit'){cityWanted.kitEvent(m)}
+    else if(m.t==='wanted-nade'){cityWanted.nadeEvent(m)}
     else if(m.t==='wanted-correct'){cityWanted.correct(m)}
     else if(m.t==='wanted-dialog'){cityWanted.dialog(m)}
     else if(m.t==='c'){addMsg(m,true);bubble(m.pid,m.b)}

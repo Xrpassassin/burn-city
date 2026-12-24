@@ -6,6 +6,8 @@ on:
       - 'client/js/tower-shape-core.test.mjs'
       - 'client/js/tower-shape-core.mjs'
       - 'client/js/ember-vista*'
+      - 'client/js/event-time.mjs'
+      - 'client/js/event-time.test.mjs'
       - 'client/js/amm-lock.js'
       - 'client/js/amm-gold-vein-profile.mjs'
       - 'test/amm-gold-vein-profile.test.mjs'
@@ -26,11 +28,13 @@ jobs:
         run: |
           node --check client/js/app.js
           node --check client/js/amm-lock.js
+          node --check client/js/event-time.mjs
           node --check client/js/amm-gold-vein-profile.mjs
           node --check scripts/amm-gold-vein-browser-preview.mjs
       - name: LP versus token-burn integrity and helix profile
         run: |
           node client/js/tower-shape-core.test.mjs
+          node client/js/event-time.test.mjs
           node test/amm-gold-vein-profile.test.mjs
           node test/goldlock-sim.js
           node test/amm-lock-sim.js

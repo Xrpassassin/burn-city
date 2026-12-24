@@ -109,6 +109,7 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-move="explore"><span class="bc-mg-icon">🚶</span><span><strong>Explore on foot</strong><small>Walk, run, jump · scroll or pinch to zoom</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="tour"><span class="bc-mg-icon">▶</span><span><strong>Guided tour</strong><small>Let the city tour guide the camera</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="fly"><span class="bc-mg-icon">✈️</span><span><strong>Flight</strong><small class="bc-mg-flyhint">Free-fly above the city · WASD, Space up, C down</small></span></button>
+    <button class="bc-mg-entry" type="button" data-city-action="universe" id="bcMgUniverse" hidden><span class="bc-mg-icon" aria-hidden="true">🪐</span><span><strong>BURN Universe</strong><small>Visit other chain cities and set your home</small></span></button>
     <button class="bc-mg-entry" type="button" data-move="boat"><span class="bc-mg-icon">⛵</span><span><strong>Lake boat</strong><small class="bc-mg-boathint">Takes you to the boat dock · board with E</small></span></button>
    </div>
   </section>
@@ -153,6 +154,17 @@ function syncInfamousEntry(){
  cityActions.style.display=visible?'':'none';
 }
 addEventListener('bc:wanted-availability',syncInfamousEntry);
+// The Universe shortcut lives in this menu instead of floating over the touch/combat HUD.
+const universeEntry=panel.querySelector('#bcMgUniverse');
+function syncUniverseEntry(){
+ const toggle=document.getElementById('universe-toggle');
+ universeEntry.hidden=!toggle;
+ universeEntry.style.display=toggle?'':'none';
+}
+if(universeEntry){
+ syncUniverseEntry();
+ new MutationObserver(syncUniverseEntry).observe(document.body,{childList:true});
+}
 syncInfamousEntry();
 let settingsDirectory=false;
 function loadCovers(){
@@ -261,6 +273,7 @@ panel.addEventListener('click',e=>{
  if(key==='chicken-academy'){import('./chicken-academy.mjs').then(m=>m.openChickenAcademy()).catch(()=>say('Chicken Academy could not load. Try again.',true));return}
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
+ if(key==='universe'){document.getElementById('universe-toggle')?.click();return}
  if(key==='infamous'){
   if(!window.__cityWanted?.openStreetEntry?.())say(window.__cityWanted?.active?'You are already INFAMOUS. Use Stand down to end the pursuit.':'Stand on foot in BURN City to start INFAMOUS.',true);
   return;

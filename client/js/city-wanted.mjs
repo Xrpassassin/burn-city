@@ -7,6 +7,7 @@ import { makeCityGearWheel } from './city-gear-wheel.mjs';
 import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearContestLine, moveContest } from './city-wanted-rules.mjs';
 import { shopsOcclude } from './city-fight-block.mjs';
 import { isMapped, indexBoxes, segmentBlocked } from './city-layout-core.mjs';
+import { makeInfamousCombat } from './infamous-combat.mjs';
 
 const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
@@ -16,6 +17,8 @@ export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
+  const combat=makeInfamousCombat();
+  let aimBtn, sightBtn, pressedAt=-Infinity;
   const pulseVisual=cityPulseVisual();
   let kit=null, leaveUntil=0, leaveRetry=false, residentReadyAt=-Infinity, wantedActionAt=-Infinity;
   const point=new THREE.Vector3();
@@ -204,15 +207,30 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter INFAMOUS right here. Stand down to turn PvP off.”');return;}
       armed=false; enter('challenge',{npc:POST.id});
     };
-    strike.onclick=()=>{
-      if(!safe()||!own)return;
+    // pointerdown fires the attack on the press itself (touch taps, and clicks whose release lands off the
+    // button); the click that follows the same press is ignored. Keyboard activation still arrives as click.
+    const doAttack=()=>{
+      if(!safe()||!own||strike.disabled)return;
+      const now=performance.now();
       const target=closest();
-      if(target===null)return;
-      if(equipped===PULSE.id&&kit?.rounds>0&&!kit.reloading)tell('pulse-fire',{target});
+      const charged=equipped===PULSE.id;
+      if(charged)combat.shot(now,target!==null); else combat.melee(now,target!==null);
+      strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');
+      if(target===null){feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;}
+      if(charged){if(kit?.rounds>0&&!kit.reloading)tell('pulse-fire',{target});else feedback(kit?.reloading?'Reloading…':'Empty · reload the Pulse sidearm');}
       else if(equipped===LOANER)tell('strike',{target});
+      else feedback('Equip the practice baton or Pulse sidearm in Gear to hit a rival.');
     };
+    strike.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button>0)return;pressedAt=performance.now();doAttack();});
+    strike.onclick=e=>{if(e.detail>0&&performance.now()-pressedAt<800)return;doAttack();};
+    aimBtn=make('button','Aim','bc-wanted-action bc-wanted-aim');aimBtn.type='button';aimBtn.hidden=true;
+    aimBtn.setAttribute('aria-pressed','false');aimBtn.title='Aim down sights (ADS zoom) with the Pulse sidearm';
+    aimBtn.onclick=()=>{combat.setAds(!combat.ads);aimBtn.setAttribute('aria-pressed',String(combat.ads));aimBtn.classList.toggle('on',combat.ads);};
+    sightBtn=make('button','Iron','bc-wanted-action bc-wanted-sight');sightBtn.type='button';sightBtn.hidden=true;
+    sightBtn.title='Cycle sights: iron, red dot, ACOG 4x, scope 8x (ground-battle optics)';
+    sightBtn.onclick=()=>{combat.cycleSight();};
     drop.onclick=requestLeave;
-    panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,ammo,reload,drop);
+    panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,aimBtn,sightBtn,ammo,reload,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
       equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear});
     panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload};
@@ -256,6 +274,11 @@ export function makeCityWanted({ world, peers, send, self }) {
     const local=own&&(citywide?(w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.())||backOnStreet:safe());
     const onStreet=citywide&&onFoot()&&fightSpot(p);
     pulseVisual.frame(w,!!local&&safe()&&equipped===PULSE.id,now);
+    const armedPulse=!!local&&safe()&&equipped===PULSE.id;
+    if(!armedPulse&&combat.ads){combat.setAds(false);aimBtn?.setAttribute('aria-pressed','false');aimBtn?.classList.remove('on');}
+    combat.frameCamera(w,armedPulse,now);
+    if(!local&&combat.attacking)combat.reset(w);
+    w.poseAttack=()=>combat.poseBody(w);
     if(!nearPost)armed=false;
     if(!panel&&(nearby||local||onStreet))mount();
     if(patrol||nearby||wanted.size)loadProps();
@@ -279,6 +302,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
+    const aimB=aimBtn,sightB=sightBtn;
     const standDownPending=!!local&&leaveUntil>now;
     if(local&&leaveUntil&&!standDownPending){
       // An unanswered request is an outstanding user action, not a passing
@@ -303,6 +327,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     gauges.hidden=!local; start.hidden=!!local||!nearPost; car.hidden=!!local||!nearCar||!parkedCar||window.__cityCurbCars?.enabled===true; strike.hidden=!local||citywide&&(!fightSpot(p)||!!window.__traffic?.loaners?.active); drop.hidden=!local; gear.hidden=!local;
     const charged=!!local&&!!kit&&equipped===PULSE.id;
     ammo.hidden=reload.hidden=!charged;
+    aimB.hidden=sightB.hidden=!charged;
+    if(charged){const sl=combat.sight==='iron'?'Iron':combat.sight==='dot'?'Dot':combat.sight==='acog'?'4×':'8×';if(sightB.textContent!==sl){sightB.textContent=sl;sightB.setAttribute('aria-label','Sight: '+sl+' · tap to change');}}
     if(charged){
       const label=kit.reloading?'Reloading…':kit.rounds+' / '+kit.reserve;
       if(ammo.textContent!==label)ammo.textContent=label;
@@ -315,7 +341,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     }
     if(local){
       hp.value=own[1];shield.value=own[2];
-      strike.disabled=!safe()||(charged?kit.reloading||!kit.rounds:equipped!==LOANER)||closest()===null;
+      strike.disabled=!safe()||(charged&&!!kit&&(kit.reloading||!kit.rounds));
+      const ready=!strike.disabled&&closest()!==null&&(charged||equipped===LOANER);
+      if(strike.dataset.ready!==String(ready))strike.dataset.ready=String(ready);
     }
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
     if(car.textContent!==carLabel)car.textContent=carLabel;
@@ -334,7 +362,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;pulseVisual.frame(null,false,performance.now());combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -366,7 +394,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
-    drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    combat, drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
          !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>PULSE.reserve)return;

@@ -145,3 +145,29 @@
   .bc-wanted-panel[data-active="true"] .bc-wanted-status:not(.bc-wanted-feedback){display:block}
   .bc-wanted-panel .bc-wanted-status{font-size:.7rem;line-height:1.16}
 }
+
+/* INFAMOUS attack responsiveness: Attack stays pressable (swing/fire feedback) even with no rival in range;
+   data-ready marks whether a hit can land. Aim/sight buttons reuse the ground-battle optics. */
+.bc-wanted-panel .bc-wanted-strike[data-ready="false"]:not(:disabled){opacity:.8}
+.bc-wanted-panel .bc-wanted-strike{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.bc-wanted-panel .bc-wanted-strike.bc-wanted-swing{animation:bcWantedSwing .18s ease-out}
+@keyframes bcWantedSwing{0%{transform:scale(1)}40%{transform:scale(.9)}100%{transform:scale(1)}}
+.bc-wanted-panel .bc-wanted-aim[aria-pressed="true"]{background:#ffb46d;color:#2b1407}
+@media (pointer:coarse){
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-aim{
+    position:fixed;box-sizing:border-box;right:calc(env(safe-area-inset-right,0px) + 22px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 250px);width:52px;height:46px;min-height:44px;border-radius:23px;
+  }
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-sight{
+    position:fixed;box-sizing:border-box;right:calc(env(safe-area-inset-right,0px) + 80px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 250px);width:52px;height:46px;min-height:44px;border-radius:23px;
+  }
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-aim{
+    right:calc(env(safe-area-inset-right,0px) + 104px);bottom:calc(env(safe-area-inset-bottom,0px) + 160px);
+  }
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-sight{
+    right:calc(env(safe-area-inset-right,0px) + 162px);bottom:calc(env(safe-area-inset-bottom,0px) + 160px);
+  }
+}

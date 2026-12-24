@@ -1664,7 +1664,8 @@ function poseMe(dt,amp,run,air=false,state=null){const L=avatar.userData,t=perfo
  L.airT=air?(L.airT||0)+dt:0;const up=air&&(L.airT>.12||P.vel.y>2),sp=L.groundSpeed;
  const motion={verticalSpeed:P.vel.y};
  poseWalker(avatar,P.walk,amp,t,run,sp,up,state,motion);
- if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,false,run,L.groundSpeed,up,false,state,motion);}
+ if(L.nftCharacter&&L.nftCharacter.userData.anim)L.nftCharacter.userData.anim(t,amp>.05,false,run,L.groundSpeed,up,false,state,motion);
+ window.__city?.poseAttack?.();}
 function setMode(m){if(m!=='explore'&&window.__cityWanted?.active&&!(m==='orbit'&&window.__citySpace?.isInfamousIntercept?.())){if(!window.__cityWanted.citywide)window.__cityWanted.leave();return}if((tlOn()||window.__estatesIslandLive?.active)&&m!=='explore')return;const prev=mode;if(m!=='explore')window.__traffic?.loaners?.cancel();mode=m;tour=null;window.__modeReset&&window.__modeReset();$('tourCap')&&$('tourCap').classList.remove('show');document.querySelectorAll('#btns [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));orbit.enabled=m==='orbit';avatar.visible=m==='explore'&&!P.fp;
  $('touch').classList.toggle('on',MOBILE&&(m==='explore'||m==='fly'));['tUp','tDown'].forEach(i=>$(i).style.display=m==='fly'?'':'none');['tJump','tRun','tUse'].forEach(i=>$(i).style.display=m==='explore'?'':'none');
  if(m!=='orbit'&&prev!==m){const d=C.getWorldDirection(new THREE.Vector3());yp.yaw=Math.atan2(-d.x,-d.z);yp.pitch=Math.asin(Math.max(-1,Math.min(1,d.y)))}

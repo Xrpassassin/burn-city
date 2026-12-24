@@ -241,7 +241,7 @@ try {
   await act('Gear'); await act('Pulse sidearm');
   const fire = page.getByRole('button', { name: 'Fire', exact: true });
   await fire.waitFor();
-  assert.equal(await fire.isDisabled(), true, 'passive peer is not an eligible opponent');
+  assert.equal(await fire.getAttribute('data-ready'), 'false', 'passive peer is not an eligible opponent');
   await page.waitForFunction(() => window.__city.S.getObjectByName('infamous-pulse-view')?.visible, null, { timeout: 18000 });
   assert.equal(layoutV, lane.v, 'rival layout matches the open lane');
   send({ t: 'wanted', op: 'street-start', origin: lane.rival, layoutV });

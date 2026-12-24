@@ -133,6 +133,7 @@ export function makeUniversePreview({scene,camera,canvas,colliders,streetMateria
    @media (max-height:420px){body.touch:is(.mExplore,.mFly) #universe-preview{top:54px;bottom:auto;max-height:calc(100dvh - 94px)}}
    #universe-preview input{box-sizing:border-box;width:100%;background:#101625;color:#f5f6ff;padding:7px}
    #universe-preview select{width:100%;max-height:200px;margin-top:6px;background:#101625;color:#f5f6ff;padding:7px;font:inherit}
+   #universe-toggle{display:none!important}
    #universe-preview[hidden],.bc-space #universe-preview,.bc-space #universe-toggle,.bc-starline-ride #universe-preview,.bc-starline-ride #universe-toggle{display:none}`;
   document.head.append(style);
   panel=document.createElement('section');panel.id='universe-preview';panel.setAttribute('aria-label','BURN Universe pilot');

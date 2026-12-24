@@ -64,8 +64,8 @@
   .bc-wanted-panel .bc-wanted-heat{margin:0 0 0 auto;gap:2px}
   .bc-wanted-panel .bc-heat-count{display:none}
   .bc-wanted-panel .bc-wanted-gauges{
-    flex:1 0 100%;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);
-    gap:0 3px;margin:0;font-size:.65rem;
+    flex:1 0 100%;grid-template-columns:repeat(3,auto minmax(0,1fr));
+    gap:0 2px;margin:0;font-size:.62rem;
   }
   .bc-wanted-panel .bc-wanted-gauges progress{height:5px}
   .bc-wanted-panel .bc-wanted-action{flex:1 1 auto}

@@ -12,7 +12,7 @@ export const GRENADES = Object.freeze({
 });
 export const AMMO = Object.freeze({ sku: 'cells', label: 'Energy-cell pack', packs: 2, packSize: CITY_PULSE.reserve, reserveMax: CITY_PULSE.reserve * 3 });
 export const GEAR_SKUS = Object.freeze([
-  Object.freeze({ sku: ARMOR.sku, store: 'shield', label: 'Body armor · 50 plates', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.12' }),
+  Object.freeze({ sku: ARMOR.sku, store: 'shield', label: 'Body armor · 50 plates', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.05' }),
   Object.freeze({ sku: AMMO.sku, store: 'ammo', label: 'Energy-cell pack', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.02' }),
   Object.freeze({ sku: GRENADES.sku, store: 'weapon', label: 'Frag grenades × 2', kind: 'consumable', tier: 'standard', xrpEquivalent: '0.05' }),
 ]);

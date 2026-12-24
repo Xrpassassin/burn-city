@@ -65,6 +65,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
+import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
@@ -176,6 +177,7 @@ const EMBER_HUB=emberHubEnabled(Q,planet);
 const EMBER_CROWN=emberCrownEnabled(Q,planet);
 const EMBER_LANDSCAPE=emberLandscapeEnabled(Q,planet);
 const CITY_CLARITY=cityBloomClarityEnabled(Q,planet);
+const CIVIC_GROUND=civicGroundEnabled(Q,planet);
 const EMBER_VISTA=emberVistaEnabled(Q,planet); // staged, default-off art preview; neither weather nor city data changes
 const vistaDefines=()=>({...((TIER==='low')?{LOWQ:''}:{}),...(EMBER_VISTA?{EMBER_VISTA:''}:{}),...(EMBER_ARCHITECTURE?{EMBER_ARCHITECTURE:''}:{}),...(EMBER_STREET?{EMBER_STREET:''}:{})});
 const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
@@ -340,7 +342,7 @@ const shoot={line:new THREE.Line(new THREE.BufferGeometry().setFromPoints([new T
 const GROUND=1420;
 if(LV.reflect){const ref=new Reflector(new THREE.CircleGeometry(560,64),{textureWidth:1024,textureHeight:1024,color:0x0a0e1a});ref.rotation.x=-Math.PI/2;ref.position.y=-.5;S.add(ref)}
 const zoneU=BASE_NODES.map(n=>new THREE.Vector4(n.pos.x,n.pos.z,n.distR,n.th.fire?n.th.fire:n.th.ice?-1:0));
-const groundMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:true,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,uniforms:{...fogU(),zones:{value:zoneU},refl:{value:LV.reflect?1:0},t:U.t,day:U.day,wet:U.wet,flash:U.flash},
+const groundMat=new THREE.ShaderMaterial({defines:CIVIC_GROUND?{CIVIC_GROUND:''}:{},transparent:true,depthWrite:false,fog:true,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,uniforms:{...fogU(),zones:{value:zoneU},refl:{value:LV.reflect?1:0},t:U.t,day:U.day,wet:U.wet,flash:U.flash},
  vertexShader:`varying vec2 v;\n${FOGV}\nvoid main(){v=vec2(position.x,-position.y);vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
  fragmentShader:`uniform float t,day,wet,flash,refl;uniform vec4 zones[${zoneU.length}];varying vec2 v;\n#include <fog_pars_fragment>\n${NOISE}
  void main(){vec2 p=v;float d=length(p);vec3 base=mix(vec3(.014,.018,.032),vec3(.105,.11,.122),day);float a=refl>.5?mix(.84,1.,smoothstep(420.,555.,d)):1.;
@@ -348,14 +350,30 @@ const groundMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,fog:
  vec2 blk=floor(p/42.);float bt=h21(blk);vec2 tl=abs(fract(p/2.8)-.5);float seam=smoothstep(.47,.5,max(tl.x,tl.y));
  vec3 pave=base*(.93+.14*bt)*(1.-.22*seam)*(.9+.2*vn(p*.7));pave=mix(pave,pave*vec3(1.06,1.,.92),day*bt);
  vec3 c=mix(pave,base,smoothstep(380.,700.,d))+vec3(.5,.2,.06)*grid*.22*exp(-d*.004)*(.5+.5*sin(d*.04-t*1.2))*(1.-day*.8);
+ ${CIVIC_GROUND_GLSL}
  c+=vec3(.0,.02,.04)*fbm(p*.08);
  for(int i=0;i<${zoneU.length};i++){vec4 z=zones[i];float zd=length(p-z.xy);float inside=1.-smoothstep(z.z*.7,z.z,zd);
+#ifdef CIVIC_GROUND
+  civicCourt=max(civicCourt,inside*.72);
+  groundTransmission*=1.-inside*.2;
+#endif
   float ring1=(1.-smoothstep(.0,.9,abs(zd-z.z*.62)))+(1.-smoothstep(0.,.9,abs(zd-z.z*.98)));c+=vec3(.5,.7,1.)*ring1*.2*inside*(1.-day*.6);
   c=mix(c,c*.6+vec3(.02,.025,.04),inside*.5);
   if(z.w>.5){float s=z.w;float burn=smoothstep(z.z*(1.+.35*s)+10.,0.,zd);float n=fbm(p*.18+vec2(t*.05,0.));float e=smoothstep(.62,.8,fbm(p*.6-t*.15))*burn;
+ #ifdef CIVIC_GROUND
+   groundTransmission*=1.-burn*.8;
+ #endif
    c=mix(c,vec3(.05,.015,.005),burn*.8);c+=vec3(1.,.3,.05)*e*(1.2+s*.6)*(.6+.4*sin(t*3.+n*20.))+vec3(.4,.08,.0)*burn*n*.4*s;}
   if(z.w<-.5){float fr=1.-smoothstep(0.,z.z*1.4+8.,zd);float cr=(1.-smoothstep(.0,.04,abs(fbm(p*.25)-.5)))+(1.-smoothstep(0.,.03,abs(vn(p*.9)-.5)))*.6;
+ #ifdef CIVIC_GROUND
+   groundTransmission*=1.-fr*.55;
+ #endif
    c=mix(c,vec3(.12,.2,.32),fr*.55);c+=vec3(.4,.75,1.)*cr*fr*.5;}}
+#ifdef CIVIC_GROUND
+ // Apply the forecourt tint through the original blend transmission, so no
+ // later district can paint over a preceding district's fire/frost effects.
+ c+=(courtStone-serviceStone)*civicCourt*civicMix*groundTransmission;
+#endif
  float pud=smoothstep(.55,.7,fbm(p*.05))*wet;a*=1.-pud*.45*refl;c=mix(c,c*.6+vec3(.03,.05,.1),pud);
  vec2 cell=floor(p/3.);vec2 f=fract(p/3.)-.5;float ph=fract(t*.9+h21(cell));float rip=(1.-smoothstep(.0,.05,abs(length(f)-ph*.5)))*(1.-ph)*wet*step(.5,h21(cell+7.));c+=vec3(.5,.7,1.)*rip*.6;
  c+=vec3(.5,.55,.8)*flash*.15;gl_FragColor=vec4(c,a);if(any(isnan(gl_FragColor))||any(isinf(gl_FragColor)))gl_FragColor=vec4(0.);\n${TAIL}\n}`});
@@ -2308,6 +2326,7 @@ $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('l
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
+ if(CIVIC_GROUND)u.searchParams.set('civicground','1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
  if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');if(EMBER_CROWN)u.searchParams.set('embercrown','1');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);

@@ -52,9 +52,10 @@ const PAL=[0x3cf3ff,0xff8a2a,0xb06bff,0x4dff9a,0xffd23c,0xff5ab4,0x5aa0ff,0xff4d
 const colOf=s=>{let h=0;for(const ch of String(s))h=(h*31+ch.charCodeAt(0))|0;return PAL[Math.abs(h)%PAL.length]};
 window.__citySend=o=>{
   if(!ws||ws.readyState!==1)return;
-  // A touch event can arrive after a long frame. Refresh the walking pose
-  // before the claim on this same socket; the server still validates the lease.
-  if(o.t==='cv'&&o.op==='claim')sendPos(performance.now(),true);
+  // A touch event can arrive after a long frame. Refresh the truthful
+  // presence before explicit street consent or a curb claim on this same
+  // socket; the server still validates walking freshness and the lease.
+  if((o.t==='cv'&&o.op==='claim')||(o.t==='wanted'&&o.op==='street-start'))sendPos(performance.now(),true);
   if(o.t==='wanted'&&o.op==='leave')window.__traffic?.loaners?.noteLeaveIntent?.();
   ws.send(JSON.stringify(o));
 };

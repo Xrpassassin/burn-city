@@ -27,6 +27,23 @@ async function open(touch){
         }}catch{}
         return original.apply(this,arguments);
       };
+    }else{
+      // Native phone stress case: routine ground presence may stall while
+      // the confirmation is displayed. Release on the trusted tap only;
+      // the actual game's send path must refresh before explicit consent.
+      const original=WebSocket.prototype.send,stress=window.__residentEntryStress={block:false,released:false,lastPose:0,drops:0,wire:[]};
+      WebSocket.prototype.send=function(payload){
+        try{if(new URL(this.url).searchParams.get('mode')==='city'){
+          const m=JSON.parse(payload),at=Date.now();
+          if(m.t==='p'){
+            if(stress.block&&!stress.released){stress.drops++;return;}
+            stress.lastPose=at;stress.wire.push({at,m});
+          }else if(m.t==='wanted'&&m.op==='street-start')stress.wire.push({at,m});
+          if(stress.wire.length>20)stress.wire.shift();
+        }}catch{}
+        return original.apply(this,arguments);
+      };
+      addEventListener('click',e=>{if(e.isTrusted&&e.target?.closest('button')?.textContent==='Become INFAMOUS'){stress.released=true;stress.confirm=Date.now();}},true);
     }
     window.__residentVisibility=[{at:performance.now(),state:document.visibilityState}];
     document.addEventListener('visibilitychange',()=>window.__residentVisibility.push({at:performance.now(),state:document.visibilityState,hadRow:Array.isArray(window.__citySharedResidents)}));
@@ -89,9 +106,25 @@ async function confront(player,observer){
   const deadline=Date.now()+15000;
   while(Date.now()<deadline&&(!player.poses.length||Date.now()-player.poses.at(-1).at>1200||player.poses.at(-1).md!=='w'))await new Promise(r=>setTimeout(r,100));
   assert.ok(player.poses.at(-1)?.md==='w'&&Date.now()-player.poses.at(-1).at<=1200,'fresh native ground presence before entry');
+  let stalePoseAt;
+  if(touch){
+    stalePoseAt=await p.evaluate(()=>{const stress=window.__residentEntryStress;stress.block=true;return stress.lastPose;});
+    assert.ok(stalePoseAt>0);
+    await new Promise(r=>setTimeout(r,Math.max(7500,stalePoseAt+8000-Date.now())));
+  }
   await press(confirm);
   try{await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000});}catch(e){console.log('entry diagnostic',JSON.stringify({touch,player:await read(p),events:events.slice(-8),requests:requests.slice(-6),poses:player.poses,focus:await p.evaluate(()=>({ground:window.__city.P.onGround,lock:window.__exploreLock?.(),online:!document.hidden,focus:document.hasFocus()}))}));throw e;}
   assert.ok(distance(start,(await read(p)).player)<.25,'enters here');
+  if(touch){
+    const stress=await p.evaluate(()=>window.__residentEntryStress);
+    const i=stress.wire.findIndex(x=>x.m.op==='street-start'),entry=stress.wire[i],pose=stress.wire[i-1];
+    assert.ok(stress.released&&stress.confirm-stalePoseAt>6500,'trusted consent after stale prior presence');
+    assert.equal(stress.wire.filter(x=>x.m.op==='street-start').length,1,'one explicit consent, no retry');
+    assert.equal(pose?.m?.t,'p');assert.equal(pose.m.md,'w');
+    assert.equal(pose.m.layoutV,entry.m.layoutV);
+    assert.ok(entry.at-pose.at<1000&&Math.hypot(pose.m.x-entry.m.origin.x,pose.m.z-entry.m.origin.z)<.15,'fresh truthful same-socket ground pose immediately precedes consent');
+    console.log('native stale phone entry refreshed ground presence',JSON.stringify({age:stress.confirm-stalePoseAt,drops:stress.drops,poseToConsent:entry.at-pose.at}));
+  }
   if(!touch){
     await p.waitForFunction(()=>window.__residentPoseStress.drops>0&&window.__cityWanted.active,null,{timeout:6000});
     const blocked=await p.evaluate(()=>({stress:{...window.__residentPoseStress},label:window.__city.P.near?.label,age:Date.now()-window.__residentPoseStress.start}));

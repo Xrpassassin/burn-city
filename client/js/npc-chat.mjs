@@ -232,7 +232,18 @@ async function send(raw) {
   for (const f of window.__npcChatOnReply || []) { try { const t = f({ npc, data, text }); if (t) ev = t; } catch { /* optional module */ } }
   if (current?.id === npc.id) line('npc', reply, ev);
   h.push({ role: 'npc', text: reply, ...(ev ? { ev } : {}) }); state.lastReply = reply; state.lastAi = ai; state.lastEvent = ev; state.lastTone = data?.tone || null;
-  if (npc.agent?.bub) { npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply; npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000; npc.agent.next = performance.now() + 12000; }
+  if (npc.agent?.bub) {
+    // A reply already delivered to the open sheet should not reappear as a
+    // truncated ambient recap on close. Keep the normal speech delay and
+    // the existing late-reply behavior when that conversation has closed.
+    if (state.open && current?.id === npc.id) {
+      npc.agent.bub.classList.remove('on'); npc.agent.hideAt = 0;
+    } else {
+      npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply;
+      npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000;
+    }
+    npc.agent.next = performance.now() + 12000;
+  }
   if (current?.id === npc.id && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
 }
 

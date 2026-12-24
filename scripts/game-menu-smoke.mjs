@@ -158,6 +158,11 @@ try {
         M.setTab('graphics'); const q = document.getElementById('quality'), q0 = q.value; q.closest('.gm-row').querySelectorAll('.gm-step')[1].click(); await wait(80);
         if (!q.closest('.gm-row').classList.contains('pending')) out.push('quality › did not ask for Apply');
         M.close({ instant: true }); await wait(50); if (q.value !== q0) out.push('quality pick not dropped on close');
+        // A native select change must use the same pending/Apply path as ›.
+        M.open(); M.setTab('graphics'); const saved = localStorage.getItem('bc_quality');
+        q.selectedIndex = (q.selectedIndex + 1) % q.options.length; q.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!q.closest('.gm-row').classList.contains('pending') || localStorage.getItem('bc_quality') !== saved) out.push('direct quality pick bypassed Apply');
+        M.close({ instant: true }); if (q.value !== q0) out.push('direct quality pick not dropped on close');
         M.open(); return out;
       });
       for (const r of res) fail(v, r);

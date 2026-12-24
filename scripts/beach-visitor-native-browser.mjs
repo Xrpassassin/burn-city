@@ -96,15 +96,45 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
  assert.ok(entry.distance>=.8&&entry.separation>entry.distance,'nearby test entry is safe and target-specific');
  try{await page.waitForFunction(()=>window.__city.P.onGround&&window.__city.P.near?.label==='Talk to Lyra Vale',null,{timeout:15000});}
  catch(e){console.log(name,'visitor target diagnosis',JSON.stringify({entry,state:await actors(),player:await page.evaluate(()=>({local:window.__estate.beach.visitorWorld.local(window.__city.P.pos),ground:window.__city.P.onGround,near:window.__city.P.near?.label}))}));if(out)await page.screenshot({path:out+'/'+name+'-target-timeout.png'});throw e;}
+ // Observe real actor overlay DOM, not test-injected labels. The display
+ // remains eligible while the visible conversation suppresses its painting.
+ const overlays=()=>page.evaluate(()=>{
+   const visible=e=>!!e&&getComputedStyle(e).display!=='none'&&getComputedStyle(e).visibility==='visible';
+   const onscreen=e=>{const r=e.getBoundingClientRect();return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight};
+   const rows=window.__cityCitizens.agents.filter(a=>a.tag&&a.bub&&!a.hidden).map(a=>({id:a.beach?.id||a.named?.id||a.mind?.profile?.name,beach:!!a.beach,eligible:getComputedStyle(a.tag).display!=='none'&&onscreen(a.tag),tagCss:getComputedStyle(a.tag).visibility,tagVisible:visible(a.tag),bubbleVisible:visible(a.bub)&&a.bub.classList.contains('on'),bubble:a.bub.classList.contains('on')?a.bub.textContent:''}));
+   return {rows,actualCount:[...document.querySelectorAll('.czAmbient')].length,painted:[...document.querySelectorAll('.czAmbient')].filter(e=>visible(e)&&(e.classList.contains('czTag')||e.classList.contains('on'))).length};
+ });
+ const beforeTalk=await overlays();
+ // An approached actor's name can be outside the narrow phone camera at
+ // entry. Verify the ordinary CSS state on the real actor, then the
+ // on-screen pair during conversation and the actually restored names.
+ assert.ok(beforeTalk.rows.some(a=>a.id==='beach-lyra'&&a.tagCss==='visible'),'ordinary name styling active outside chat');
+ console.log(name,'ordinary overlays',JSON.stringify({eligible:beforeTalk.rows.filter(a=>a.eligible).map(a=>a.id),painted:beforeTalk.painted,nodes:beforeTalk.actualCount}));
  const use=mobile?page.locator('#tUse').tap():page.keyboard.press('KeyE');await use;
  const sheet=page.getByRole('dialog',{name:'Chat with a citizen'});await sheet.waitFor({state:'visible',timeout:10000});assert.equal(await sheet.locator('.npcc-who b').textContent(),'Lyra Vale');assert.match(await sheet.locator('.npcc-who small').textContent(),/photograph/i);
  await sheet.locator('input').fill('Where is the beach path?');if(mobile)await sheet.locator('button[type=submit]').tap();else await sheet.locator('input').press('Enter');
  await sheet.locator('.npcc-m.npc',{hasText:'public beach path'}).waitFor({timeout:18000});
  assert.ok(chatResponses.some(r=>r.http===200&&r.npc?.id==='beach-lyra'&&r.ai===false&&/public beach path/.test(r.reply)));
  console.log(name,'real deterministic chat',JSON.stringify(chatResponses.at(-1)));
+ await page.waitForFunction(()=>window.__cityCitizens.agents.filter(a=>{
+   if(!a.beach||a.hidden||!a.tag||getComputedStyle(a.tag).display==='none')return false;
+   const r=a.tag.getBoundingClientRect();return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight;
+ }).length>=2,null,{timeout:20000});
+ const focused=await overlays();
+ assert.ok(focused.rows.filter(a=>a.beach&&a.eligible).length>=2,'at least two actual on-screen beach names would paint outside chat');
+ assert.equal(focused.painted,0,'conversation must not paint ambient names or speech');
+ assert.equal(focused.actualCount,beforeTalk.actualCount,'actor labels are not recreated');
+ assert.ok(!focused.rows.find(a=>a.id==='beach-lyra')?.bubble.includes('public beach path'),'explicit chat reply not duplicated in ambient speech');
+ console.log(name,'focused overlays',JSON.stringify({eligible:focused.rows.filter(a=>a.eligible).map(a=>a.id),painted:focused.painted,nodes:focused.actualCount}));
  if(out)await page.screenshot({path:out+'/'+name+'-chat.png'});
  if(mobile)await sheet.getByRole('button',{name:'Close chat'}).tap();else await sheet.getByRole('button',{name:'Close chat'}).click();
  await sheet.waitFor({state:'hidden'});
+ await page.waitForFunction(()=>window.__cityCitizens.agents.some(a=>a.beach&&!a.hidden&&a.tag&&getComputedStyle(a.tag).display!=='none'&&getComputedStyle(a.tag).visibility==='visible'),null,{timeout:10000});
+ const restored=await overlays();
+ assert.equal(restored.actualCount,beforeTalk.actualCount);assert.ok(restored.painted>0,'ordinary overlays resume without duplication');
+ assert.ok(!restored.rows.find(a=>a.id==='beach-lyra')?.bubble.includes('public beach path'),'no stale chat recap after close');
+ if(out)await page.screenshot({path:out+'/'+name+'-chat-closed.png'});
+ console.log(name,'restored overlays',JSON.stringify({painted:restored.painted,nodes:restored.actualCount}));
  // Native movement along beach corridor after closing conversation, plus real fishing HUD flow.
  const start=await page.evaluate(()=>window.__estate.beach.visitorWorld.local(window.__city.P.pos));
  await page.evaluate(parking=>{const c=window.__city,W=window.__estate.beach.visitorWorld,p=W.point(0,parking?2:6),f=W.point(0,16);if(!window.__walkTo(p.x,p.z,f))throw Error('native path entry');c.input.yp.yaw=Math.atan2(p.x-f.x,p.z-f.z);},parking);

@@ -21,14 +21,14 @@ export function gearSlotAt(dx, dy, count) {
 }
 export function makeCityGearWheel({ catalog, owned, selection, equip, isActive, opener, extras = null }) {
   const dialog = document.createElement('dialog');
-  dialog.className = 'bc-gear-wheel';
+  dialog.className = 'bc-gear-wheel bc-gear-picker';
   dialog.setAttribute('aria-labelledby','bcGearTitle');
   const header = document.createElement('header');
   const title = document.createElement('h2'); title.id = 'bcGearTitle'; title.textContent = 'Wanted gear';
   const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
   close.addEventListener('click', () => dialog.close());
   header.append(title, close);
-  const note = document.createElement('p'); note.textContent = 'Practice loaner only. No purchases or permanent inventory.';
+  const note = document.createElement('p'); note.className = 'bc-gear-note'; note.textContent = 'Practice loaner only. No purchases or permanent inventory.';
   const ring = document.createElement('div'); ring.className = 'bc-gear-ring';
   const hint = document.createElement('p'); hint.className = 'bc-gear-hint';
   hint.textContent = 'Hold Gear, slide toward a slot, and release. Slide back to cancel.';

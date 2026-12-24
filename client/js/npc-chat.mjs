@@ -1,7 +1,7 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
-import { sharedResidentChatAvailable } from './citizens-core.mjs';
+import { sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 
@@ -14,11 +14,12 @@ const TEXT_MAX = 280, HISTORY_MAX = 6;
 const conversationAvailable = () => !OFF && !window.__cityWanted?.active;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
 let sheet = null, current = null, busy = false, histories = new Map();
+let sharedPaused=false, sharedPauseStatus; const interruptedDrafts=new Map();
 let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
 
 // Visual attention follows the exact actor selected by the open dialog.
-export function activeNpcChatAgent() { return state.open ? current?.agent ?? null : null; }
+export function activeNpcChatAgent() { return state.open && !sharedPaused ? current?.agent ?? null : null; }
 
 function guestId() {
   try {
@@ -102,6 +103,9 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font:600 16px/1.25 "Barlow",system-ui,sans-serif}
 #npcChat button[type=submit]{flex:none;height:44px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font:600 14px/1.25 "Barlow",system-ui,sans-serif;cursor:pointer}
 #npcChat button[disabled]{opacity:.5}
+#npcChat .npcc-shared-pause{margin:4px 10px 0;padding:6px 9px;border:1px solid #a8673d;border-radius:8px;background:#2b1c17;color:#ffe2b8;font-size:12px;line-height:1.3}
+#npcChat .npcc-shared-pause[hidden]{display:none}
+#npcChat[data-shared-paused="true"] .npcc-form input:disabled,#npcChat[data-shared-paused="true"] .npcc-form button:disabled{opacity:.75}
 #npcChat .npcc-foot{font-size:11px;color:#d1c8c0;text-align:center;padding:0 8px 6px}
 @media (max-height:600px){#npcChat{max-height:min(70dvh,340px)}#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
 #npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
@@ -126,7 +130,10 @@ function build() {
   confrontationBackOff.onclick=closeNpcChat;
   confrontation.append(confrontationHint,confrontationStatus,confrontationButton,confrontationBackOff);
   const formNode=sheet.querySelector('form');sheet.insertBefore(confrontation,formNode);
+  sharedPauseStatus=document.createElement('div');sharedPauseStatus.className='npcc-shared-pause';
+  sharedPauseStatus.setAttribute('role','status');sharedPauseStatus.hidden=true;sheet.insertBefore(sharedPauseStatus,formNode);
   confrontationButton.onclick=()=>{
+    if(!current||!currentSharedChatReady())return;
     if(!window.__cityWanted?.provoke(current,warned)) resetConfrontation('Move closer to this citizen to continue.');
   };
   document.body.append(sheet);
@@ -176,7 +183,12 @@ function resetConfrontation(text='') {
 }
 export function openNpcChat(npc) {
   if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) return false;
-  build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
+  build();
+  if(state.open&&sharedPaused&&current){
+    const draft=sheet.querySelector('input').value;
+    if(draft)interruptedDrafts.set(current.id,draft);
+  }
+  current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
   const profile = current.agent?.mind?.profile;
@@ -188,16 +200,24 @@ export function openNpcChat(npc) {
   resetConfrontation();
   confrontation.hidden=!window.__cityWanted?.canProvoke(current);
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
-  const input = sheet.querySelector('input'); input.value = '';
+  const input = sheet.querySelector('input');
+  sharedPaused=false;sheet.dataset.sharedPaused='false';sharedPauseStatus.hidden=true;sharedPauseStatus.textContent='';
+  input.disabled=false;sheet.querySelector('button[type=submit]').disabled=busy;
+  input.value=interruptedDrafts.get(current.id)||'';interruptedDrafts.delete(current.id);
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
   const opened = current;
   if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
-    if (state.open && current === opened) input.focus({ preventScroll: true });
+    if (state.open && current === opened && !sharedPaused) input.focus({ preventScroll: true });
   }, 30);
   return true;
 }
-export function closeNpcChat() {
+export function closeNpcChat({preserveDraft=false}={}) {
   if (!sheet || sheet.hidden) return;
+  if(current&&(preserveDraft||sharedPaused)){
+    const draft=sheet.querySelector('input').value;
+    if(draft)interruptedDrafts.set(current.id,draft);
+  }
+  sharedPaused=false;
   state.open = false; window.__npcChatOpen = false; current = null;
   // A clicked close/back-off button can retain focus until the next paint.
   // Release any dialogue control synchronously so the very next native key
@@ -206,8 +226,36 @@ export function closeNpcChat() {
   if (sheet.contains(focused)) focused.blur();
   sheet.hidden = true;
 }
+// Only the exact resident with an existing shared room row can interrupt this
+// conversation. Keep the already-entered text, stop the local gaze overlay,
+// and never accept another chat/provoke action until the normal row returns.
+export function syncSharedNpcChat(agent,row) {
+  if(!state.open||!current||current.agent!==agent)return;
+  if(!row){closeNpcChat({preserveDraft:true});return;}
+  const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled);
+  const pause=!available;
+  if(sharedPaused===pause)return;
+  sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
+  const input=sheet.querySelector('input');
+  input.disabled=pause;sheet.querySelector('button[type=submit]').disabled=pause||busy;
+  sharedPauseStatus.textContent=pause?current.name+' was startled. Conversation paused · your draft is kept.':'';
+  sharedPauseStatus.hidden=!pause;
+  resetConfrontation();
+  confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();
+}
+// The room packet can arrive before the next citizen animation frame. Check
+// the same validated availability again at native submit/provoke time.
+function currentSharedChatReady(){
+  if(!current)return false;
+  if(!sharedResidentChatAvailable(current.id,current.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)){
+    syncSharedNpcChat(current.agent,sharedResidentRow(window.__citySharedResidents,current.id));
+    return false;
+  }
+  return !sharedPaused;
+}
 async function send(raw) {
-  const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current) return;
+  const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current || !currentSharedChatReady()) return;
   const npc = current, input = sheet.querySelector('input'), btn = sheet.querySelector('button[type=submit]');
   const h = histories.get(npc.id) || []; histories.set(npc.id, h);
   const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
@@ -225,7 +273,7 @@ async function send(raw) {
     if (r.ok && j && typeof j.reply === 'string') { reply = j.reply.slice(0, 500); ai = !!j.ai; data = j; }
     else if (j?.error === 'npc_chat_disabled') reply = `${npc.name} nods, but isn't up for talking right now.`;
   } catch { /* offline / timeout */ }
-  typing.remove(); busy = false; btn.disabled = false;
+  typing.remove(); busy = false; btn.disabled = sharedPaused;
   if (!reply) reply = `${npc.name} seems distracted. Try again in a moment.`;
   // conversation-driven events (client/js/station-events.mjs validates + logs them): the line gets a visible tag
   let ev = null;
@@ -236,7 +284,7 @@ async function send(raw) {
     // A reply already delivered to the open sheet should not reappear as a
     // truncated ambient recap on close. Keep the normal speech delay and
     // the existing late-reply behavior when that conversation has closed.
-    if (state.open && current?.id === npc.id) {
+    if ((state.open && current?.id === npc.id)||!sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) {
       npc.agent.bub.classList.remove('on'); npc.agent.hideAt = 0;
     } else {
       npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply;
@@ -244,7 +292,7 @@ async function send(raw) {
     }
     npc.agent.next = performance.now() + 12000;
   }
-  if (current?.id === npc.id && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
+  if (current?.id === npc.id && !sharedPaused && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
 }
 
 // ---------- hooks into app.js ----------

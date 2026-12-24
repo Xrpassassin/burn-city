@@ -54,8 +54,9 @@ async function open(touch){
       setTimeout(()=>Object.assign(rec,{prevented:e.defaultPrevented,keys:window.__city?.input?.keys?.[e.code],menu:window.__bcMenu?.isOpen?.(),chat:window.__npcChatOpen,shown:!document.hidden}),0);
     },true);
   },{withhold:!touch,target});
-  const p=await c.newPage(), frames=new Map(), otherFrames=new Map(), errors=[], events=[], requests=[], poses=[], connections=[], failed=[];
+  const p=await c.newPage(), frames=new Map(), otherFrames=new Map(), errors=[], events=[], requests=[], poses=[], connections=[], failed=[], chatRequests=[];
   p.on('pageerror',err=>errors.push(err.message));
+  p.on('request',r=>{if(new URL(r.url()).pathname==='/api/npcs/chat')chatRequests.push(r.method());});
   p.on('requestfailed',r=>{if(new URL(r.url()).origin===origin&&failed.length<20)failed.push({url:r.url(),error:r.failure()?.errorText});});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
@@ -70,7 +71,7 @@ async function open(touch){
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({at:Date.now(),x:m.x,y:m.y,z:m.z,md:m.md,layoutV:m.layoutV});if(poses.length>10)poses.shift();}}catch{}});
   });
-  players.push({c,p,touch,frames,otherFrames,errors,events,requests,poses,connections});
+  players.push({c,p,touch,frames,otherFrames,errors,events,requests,poses,connections,chatRequests});
   try{await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:target.pos,q:'low',noguide:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});}
   catch(e){console.log('native navigation diagnostic',JSON.stringify({touch,url:p.url(),errors,failed,connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome}))}));throw e;}
   const boot=()=>p.evaluate(()=>({visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false,citizens:window.__cityCitizens?.ready||false,citizenCount:window.__cityCitizens?.agents?.length,loader:document.querySelector('#loader')?getComputedStyle(document.querySelector('#loader')).visibility:null,row:window.__citySharedResidents??null,enabled:window.__citySharedResidentEnabled??null,room:window.__cityRoom??null,visibilityTrace:window.__residentVisibility}));
@@ -139,21 +140,63 @@ async function confront(player,observer){
   const self=events.findLast(m=>m.t==='w')?.id;assert.ok(self,'server welcome on current session');
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront '+window.__residentTestTarget.name,null,{timeout:60000});
   const reactionReconnect=id==='dex'&&!touch?await prepareReconnect(observer):null;
+  // A passive visitor who was already chatting must see the same reaction,
+  // not continue speaking to an unavailable citizen. Exercise real controls
+  // and keep an unsent draft; the existing reconnect scenario remains separate.
+  const pauseChat=!reactionReconnect, draft='Are you all right?';
+  const observerSheet=other.getByRole('dialog',{name:'Chat with a citizen'});
+  if(pauseChat){
+    await other.bringToFront();
+    await other.waitForFunction(label=>window.__city.P.near?.label===label,talk,{timeout:60000});
+    if(observer.touch)await other.locator('#tUse').tap();else await other.keyboard.press('KeyE');
+    await observerSheet.waitFor();
+    assert.equal(await observerSheet.locator('.npcc-who b').textContent(),target.name);
+    await observerSheet.getByRole('textbox',{name:'Message'}).fill(draft);
+    assert.equal(await observerSheet.getByRole('textbox',{name:'Message'}).inputValue(),draft);
+    await p.bringToFront();
+  }
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront '+window.__residentTestTarget.name,null,{timeout:60000});
   const prev=(await read(p)).row[6], sentBefore=requests.filter(m=>m.op==='resident-confront').length;
-  const startled=page=>page.waitForFunction(prev=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id===window.__residentTestTarget.id),r=window.__citySharedResidents?.find(r=>r[0]===window.__residentTestTarget.id);if(a?.slot?.root.visible&&a.sharedResidentState==='startled'&&a.sharedReactionW>.25&&r?.[6]>prev&&r?.[7]==='startled'){const s=a.slot,armDelta=Math.max(0,...[s.bones?.upperarmR,s.bones?.upperarmL].filter(arm=>arm&&s.saved?.has(arm)).map(arm=>arm.quaternion.angleTo(s.saved.get(arm))));const label=window.__city.P.near?.label;if(armDelta<.15||a.bub?.classList.contains('on')||label==='Talk to '+window.__residentTestTarget.name)return false;return {revision:r[6],row:r,pitch:s.root.rotation.x,armDelta,weight:a.sharedReactionW,active:window.__cityWanted.active,label};}return false},prev,{timeout:25000}).then(h=>h.jsonValue());
-  const renders=Promise.all([startled(p),startled(other)]);
+  const startled=(page,expectChat=false)=>page.waitForFunction(({prev,expectChat,draft})=>{
+    const a=window.__cityCitizens.agents.find(a=>a.named?.id===window.__residentTestTarget.id),r=window.__citySharedResidents?.find(r=>r[0]===window.__residentTestTarget.id);
+    if(a?.slot?.root.visible&&a.sharedResidentState==='startled'&&a.sharedReactionW>.25&&r?.[6]>prev&&r?.[7]==='startled'){
+      const s=a.slot,armDelta=Math.max(0,...[s.bones?.upperarmR,s.bones?.upperarmL].filter(arm=>arm&&s.saved?.has(arm)).map(arm=>arm.quaternion.angleTo(s.saved.get(arm))));
+      const label=window.__city.P.near?.label,q=document.querySelector('#npcChat'),input=q?.querySelector('input'),notice=q?.querySelector('.npcc-shared-pause');
+      const chat={open:window.__npcChatOpen===true,paused:q?.dataset.sharedPaused==='true',inputDisabled:input?.disabled,sendDisabled:q?.querySelector('button[type=submit]')?.disabled,draft:input?.value,notice:notice?.textContent,noticeVisible:!!notice&&!notice.hidden,provokeHidden:q?.querySelector('.npcc-confront')?.hidden};
+      if(armDelta<.15||a.bub?.classList.contains('on')||label==='Talk to '+window.__residentTestTarget.name||!a.tag.classList.contains('czSharedStartled'))return false;
+      if(expectChat&&(!chat.open||!chat.paused||!chat.inputDisabled||!chat.sendDisabled||chat.draft!==draft||!chat.noticeVisible||!chat.provokeHidden||getComputedStyle(a.tag).visibility==='hidden'))return false;
+      return {revision:r[6],row:r,pitch:s.root.rotation.x,armDelta,weight:a.sharedReactionW,active:window.__cityWanted.active,label,chat};
+    }return false;
+  },{prev,expectChat,draft},{timeout:25000}).then(h=>h.jsonValue());
+  const renders=Promise.all([startled(p),startled(other,pauseChat)]);
   // Issue the actual native input. Both observers independently sample their rendered pose.
   if(touch)await p.locator('#tUse').tap();else await p.keyboard.press('KeyE');
   let a,b;try{[a,b]=await renders;}catch(err){console.log('reaction diagnostic', JSON.stringify({attacker:await read(p),observer:await read(other),events:events.slice(-6),requests:requests.slice(-6)}));throw err;}
   assert.equal(a.revision,b.revision);assert.deepEqual(a.row,b.row);assert.equal(a.active,true);assert.equal(b.active,false);assert.notEqual(b.label,talk,'startled resident no longer offers ordinary chat');
   assert.ok(a.pitch<-.035&&b.pitch<-.035,'the actual rendered model recoils on both devices');
+  if(pauseChat){
+    assert.ok(b.chat.open&&b.chat.paused&&b.chat.inputDisabled&&b.chat.sendDisabled&&b.chat.provokeHidden,'passive open chat is actually paused for the exact shared reaction');
+    assert.equal(b.chat.draft,draft);
+    assert.match(b.chat.notice,/Conversation paused/);
+    assert.equal(observer.chatRequests.length,0,'no new NPC chat request while interrupted');
+    console.log('passive chat paused on actual shared revision',JSON.stringify({observer:observer.touch?'phone':'desktop',revision:b.revision,chat:b.chat}));
+  }
   assert.equal(requests.filter(m=>m.op==='resident-confront').length,sentBefore+1);
   assert.equal(requests.findLast(m=>m.op==='resident-confront')?.npc,id,'native contextual action selected exact resident');
   const ack=events.findLast(m=>m.why==='resident-confront'&&m.id===self);assert.equal(ack?.heat,2);
   if(reactionReconnect)await reconnectResident(observer,player,{prepared:reactionReconnect,before:{revision:b.revision,row:b.row},start:bystander});
   if(process.env.RESIDENT_SHOTS&&!reactionReconnect)await Promise.all([p.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-actor.png'}),other.screenshot({path:process.env.RESIDENT_SHOTS+'/reaction-'+(touch?'touch':'desktop')+'-observer.png'})]);
   await Promise.all([p,other].map(page=>page.waitForFunction(prev=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id===window.__residentTestTarget.id),r=window.__citySharedResidents?.find(r=>r[0]===window.__residentTestTarget.id);return r?.[6]>prev&&r?.[7]==='normal'&&a?.sharedResidentState==='normal'&&a.sharedReactionW<.1;},a.revision,{timeout:30000})));
+  if(pauseChat){
+    await other.waitForFunction(draft=>{
+      const q=document.querySelector('#npcChat'),i=q?.querySelector('input');
+      return !!q&&!q.hidden&&q.dataset.sharedPaused==='false'&&i?.value===draft&&!i.disabled&&!q.querySelector('button[type=submit]')?.disabled&&q.querySelector('.npcc-shared-pause')?.hidden;
+    },draft,{timeout:10000});
+    assert.equal(observer.chatRequests.length,0,'resume does not send unsent draft');
+    if(observer.touch)await observerSheet.getByRole('button',{name:'Close chat'}).tap();else await observerSheet.getByRole('button',{name:'Close chat'}).click();
+    await observerSheet.waitFor({state:'hidden'});
+    console.log('passive chat resumed with exact preserved draft, no request');
+  }
   assert.ok(distance(start,(await read(p)).player)<.25,'confrontation does not teleport player');
   assert.ok(distance(bystander,(await read(other)).player)<.25,'bystander stays put');
   assert.equal((await read(other)).active,false);assert.notEqual((await read(other)).label,confrontLabel);

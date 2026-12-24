@@ -34,3 +34,15 @@ assert.match(src,/mountDestinations\(directory\)/,'settings mounts a single exis
 // the gear never sits on the Space War hull/credits corner (pointer-events:none) or on a full-screen dialog (datapad map)
 assert.ok(src.includes('#bcSw .vit') && /modalOpen\(\)\) \{ gear\.classList\.add\('gm-tucked'\)/.test(src), 'gear avoids Space War vitals and tucks behind modals');
 console.log(`game-menu: ${M.SPEC.length} settings across ${M.TABS.length} tabs, classic switch, ${5} game pages wired`);
+
+// A touch's implicit capture loss arrives between pointerup and click. The
+// latch must remain held until actual click/cancel cleanup, never a second finger.
+const press=M.createGearPressLatch();
+assert.equal(press.active,false);assert.equal(press.begin(1),true);assert.equal(press.begin(2),false);
+assert.equal(press.up(2),false);assert.equal(press.active,true);assert.equal(press.awaiting,false);
+assert.equal(press.up(1),true);assert.equal(press.active,true);assert.equal(press.awaiting,true);
+assert.equal(press.up(1),false);assert.equal(press.begin(2),false);assert.equal(press.matches(1),true);
+assert.equal(press.release(),true);assert.equal(press.active,false);assert.equal(press.release(),false);
+assert.equal(press.begin(3),true);assert.equal(press.release(),true);assert.equal(press.matches(3),false);
+assert.match(src,/gear\.hidden\|\|gearPress\.active/,'all placement paths respect active press');
+assert.match(src,/getComputedStyle\(gear\)\.transform/,'freeze actual painted position, not intended destination');

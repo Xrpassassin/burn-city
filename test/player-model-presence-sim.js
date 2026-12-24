@@ -2,6 +2,9 @@
 const fs = require('fs'), path = require('path'), os = require('os'), xrpl = require('xrpl');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bcpm-'));
 Object.assign(process.env, { DATA_DIR: DIR, PORT: '0', TOKEN_SECRET: 'pmsecret', XRPL_WSS: 'ws://127.0.0.1:1', TREASURY_ADDRESS: xrpl.Wallet.generate().classicAddress, DRY_RUN: 'true', BURN_JOB_IN_SERVER: 'false' });
+const BURN_WALLET = 'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST';
+const GN = 'rDtUEMFVDi3K7TUQAQLi6xxa1WCer84dcA';
+process.env.JETPACK_FREE_CITY = BURN_WALLET + ',' + GN; // simulate stale deployed allowlist
 const Pay = require('../server/payments');
 const Wardrobe = require('../server/avatar-wardrobe');
 const Jetpack = require('../server/jetpack');
@@ -42,6 +45,22 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   const welcome = await until(() => ownerSocket.msgs.find(m => m.t === 'w'));
   sendP(ownerSocket, 'm');
   ok(!!await until(() => conns[3].msgs.find(m => m.t === 's' && pm(m, welcome?.id) === 'm')), 'players see the authenticated owner as Hover Mage');
+  ok(welcome?.jet === true, 'owner retains free city jetpack');
+  const burnToken = Pay.sign({acct:BURN_WALLET, exp:Date.now()+60000});
+  let burnSocket = open('ws://127.0.0.1:' + port + '/?mode=city&token=' + encodeURIComponent(burnToken), '10.9.0.6');
+  let bw = await until(() => burnSocket.msgs.find(m=>m.t==='w'));
+  ok(bw?.jet === false, 'BURN welcome denies free jetpack despite stale configured list');
+  const jetRow = id => [...conns[3].msgs].reverse().find(m=>m.t==='s'&&m.p.some(r=>r[0]===id))?.p.find(r=>r[0]===id);
+  burnSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'f',j:1}));
+  ok(!!await until(()=>jetRow(bw?.id)?.[10]===0), 'server does not broadcast unowned jetpack');
+  burnSocket.close();
+  Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(BURN_WALLET,'city','paid','A'.repeat(64),Date.now());
+  burnSocket = open('ws://127.0.0.1:' + port + '/?mode=city&token=' + encodeURIComponent(burnToken), '10.9.0.7');
+  bw = await until(()=>burnSocket.msgs.find(m=>m.t==='w'));
+  ok(bw?.jet === true, 'previously paid City jetpack is still allowed');
+  burnSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'f',j:1}));
+  ok(!!await until(()=>jetRow(bw?.id)?.[10]===1),'paid jetpack broadcasts normally');
+  burnSocket.close();
   const PayEmote = require('../server/payments');
   sendP(conns[0], 'h');
   conns[0].send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'h',em:'moonwalk'}));

@@ -9,10 +9,10 @@ const save = Pay.sdb.prepare('INSERT INTO equipped_character VALUES(?,?) ON CONF
 const grant = Pay.sdb.prepare('INSERT OR IGNORE INTO owned VALUES(?,?,?,?)');
 const premium = WARDROBE.filter(look => !freeHumanLook(look.id));
 
-// Match the City free jetpack rule, including the deployment's OWNER_ACCT override.
+// Preserve independent legacy wardrobe access, including the deployment's OWNER_ACCT override.
 // Paid jetpack grants are deliberately outside this exemption.
 function freeWardrobe(acct) {
-  return Boolean(acct && (acct === process.env.OWNER_ACCT || Jetpack.isFreeCity(acct)));
+  return Boolean(acct && (acct === process.env.OWNER_ACCT || Jetpack.isFreeWardrobe(acct)));
 }
 function unlockExempt(acct) {
   if (!freeWardrobe(acct)) return false;
@@ -30,7 +30,8 @@ function equipped(acct) {
   return canEquip(acct, model) ? model : BASIC_MODEL;
 }
 function state(acct) {
-  const exempt = unlockExempt(acct);
+  const wardrobeExempt = unlockExempt(acct);
+  const exempt = wardrobeExempt && Jetpack.allowsFreeCity(acct); // UI message refers specifically to a free jetpack.
   return { signedIn: Boolean(acct), exempt, selected: equipped(acct), emotes: acct && Pay.hasItem(acct, MOONWALK.item) ? [MOONWALK.id] : [],
     owned: [...WARDROBE, OWNER_LOOK].filter(({ id }) => canEquip(acct, id)).map(({ id }) => id) };
 }

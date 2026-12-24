@@ -37,6 +37,12 @@ export function layoutShops(shops) {
   return { doors, vending, arcade };
 }
 
+// The shop-front prop footprint is a layout reservation, independent of when
+// its model arrives. Only the renderer installs its actual collision body.
+export function shopPropFootprints(layout) {
+  return [...layout.vending, ...layout.arcade].map(p => ({ x: p.x, z: p.z, r: .5, h: 2 }));
+}
+
 // Sliding door: open while anyone is within `radius`, ease toward the target.
 export const DOOR_RADIUS = 4.5;
 export function doorStep(open, nearest, dt, radius = DOOR_RADIUS) {

@@ -56,7 +56,7 @@ window.__citySend=o=>{
   // A touch event can arrive after a long frame. Refresh the truthful
   // presence before explicit street consent or a curb claim on this same
   // socket; the server still validates walking freshness and the lease.
-  if((o.t==='cv'&&o.op==='claim')||(o.t==='wanted'&&o.op==='street-start'))sendPos(performance.now(),true);
+  if((o.t==='cv'&&(o.op==='claim'||o.op==='claim-active'))||(o.t==='wanted'&&o.op==='street-start'))sendPos(performance.now(),true);
   if(o.t==='wanted'&&o.op==='leave')window.__traffic?.loaners?.noteLeaveIntent?.();
   ws.send(JSON.stringify(o));
 };

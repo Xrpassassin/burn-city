@@ -36,6 +36,10 @@ try{
  assert.ok(parked.p.some(r=>r[0]===me.id&&r[3]===x&&r[5]===z));
  // Reconnect-equivalent passive status after revocation: a stale active-only claim
  // must be denied rather than reactivating the freshly stood-down driver.
+ // The same real socket has already sent five messages. Respect the
+ // existing six-per-second room message cap before the fresh pose + claim;
+ // otherwise the last request can be dropped rather than explicitly denied.
+ await delay(1100);
  const rejectedAt=Date.now();
  send(driver,{t:'p',x,y:0,z,r:0,md:'w'});
  let deniedAfterLeave=false;

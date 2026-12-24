@@ -17,16 +17,19 @@ async function until(predicate,message) {
 }
 try{
  await until(()=>observerId,'passive observer did not connect');
- for(const [touch,id,width,height] of [[false,'curb-21',960,640],[true,'curb-27',390,844],[true,'curb-28',568,320]]){
+ const cases=[[false,'curb-21',960,640],[true,'curb-27',390,844],[true,'curb-28',568,320]].filter(([,id])=>!process.env.CURB_ACTIVE_CASE||id===process.env.CURB_ACTIVE_CASE);
+ A.ok(cases.length,'unknown active curb case');
+ for(const [touch,id,width,height] of cases){
   const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
   try{
    await context.routeWebSocket(url=>url.origin!==wsBase,s=>s.close());
    await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
-   const page=await context.newPage(),claims=[],replies=[],wanted=[],faults=[];
+   const page=await context.newPage(),claims=[],replies=[],wanted=[],faults=[],wire=[];
+   const note=(direction,m)=>{if(m.t==='p'||m.t==='cv'){wire.push({direction,at:performance.now(),...m});if(wire.length>60)wire.shift();}};
    page.on('pageerror',e=>faults.push(e.message));
    page.on('websocket',s=>{
-    s.on('framesent',({payload})=>{const m=JSON.parse(payload); if(m.t==='cv')claims.push(m);});
-    s.on('framereceived',({payload})=>{const m=JSON.parse(payload);if(m.t==='cv')replies.push(m);if(m.t==='wanted')wanted.push(m);});
+    s.on('framesent',({payload})=>{const m=JSON.parse(payload); note('client',m);if(m.t==='cv')claims.push(m);});
+    s.on('framereceived',({payload})=>{const m=JSON.parse(payload);note('server',m);if(m.t==='cv')replies.push(m);if(m.t==='wanted')wanted.push(m);});
    });
    await page.goto(base+'/'+qs+'&citysrv='+encodeURIComponent(base),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__cityWanted?.citywide&&window.__cityCurbCars?.enabled&&window.__traffic?.loaners?.cars.some(c=>c.publicId&&c.on),null,{timeout:90000});
@@ -82,9 +85,42 @@ try{
      window.__curbNativeInput={trusted:e.isTrusted,label:window.__city.P.near?.label};
     },{capture:true,once:true});
    },touch);
+   // On short landscape reproduce a real stale walking heartbeat while the
+   // player is already opted in. Only the actual native claim handler may
+   // transmit its immediate truthful pose; no synthetic position or claim.
+   if(width===568){
+    await page.evaluate(()=>{
+     const socket=window.__cityNet.ws,transmit=socket.send,send=window.__citySend;
+     let claiming=false;
+     window.__citySend=function(message){
+      claiming=message.t==='cv'&&message.op==='claim-active';
+      try{return send(message);}finally{
+       if(claiming){socket.send=transmit;window.__citySend=send;}
+       claiming=false;
+      }
+     };
+     socket.send=function(data){if(!claiming&&JSON.parse(data).t==='p')return;return transmit.call(this,data);};
+    });
+    await new Promise(resolve=>setTimeout(resolve,1950));
+   }
    // Exactly one native E/USE, never a confirmation during an existing chase.
    await use();
-   await page.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
+   try{
+    await page.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
+   }catch(error){
+    const state=await page.evaluate(()=>({pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active,label:window.__traffic.loaners.label,prompt:document.getElementById('prompt').textContent,input:window.__curbNativeInput,status:document.getElementById('city-loaner-status')?.textContent,rows:window.__cityCurbCars?.rows}));
+    console.error('ACTIVE_CURB_DIAGNOSTIC '+JSON.stringify({id,width,height,state,claims,replies,wire,observerPose:snapshot?.p?.find(r=>r[0]===self),observerLease:snapshot?.cv?.find(r=>r[0]===id)}));
+    throw error;
+   }
+   const claimAt=wire.findIndex(m=>m.direction==='client'&&m.t==='cv'&&m.op==='claim-active');
+   const prior=wire[claimAt-1];
+   A.ok(prior?.direction==='client'&&prior.t==='p'&&prior.md==='w'&&!prior.cv&&wire[claimAt].at-prior.at<500,
+    'actual immediate same-socket on-foot presence immediately before one-action claim');
+   A.ok(nearCityVehicle({x:prior.x,y:prior.y,z:prior.z},bay),'fresh ordinary walking pose matches exact curb');
+   const previous=wire.slice(0,claimAt-1).reverse().find(m=>m.direction==='client'&&m.t==='p');
+   const refreshedAge=wire[claimAt].at-prior.at,ordinaryAge=previous?wire[claimAt].at-previous.at:null;
+   if(width===568)A.ok(ordinaryAge>=1800,'ordinary heartbeat was stale before the actual claim refresh');
+   console.log('Active claim presence timing',JSON.stringify({id,width,height,refreshedAge,ordinaryAge,prior:[prior.x,prior.y,prior.z]}));
    const input=await page.evaluate(()=>window.__curbNativeInput);
    A.ok(input?.trusted&&input.label.startsWith('Take '),JSON.stringify(input));
    A.deepEqual(claims,[{t:'cv',op:'claim-active',id}],'one native action sends exactly one active-only claim');

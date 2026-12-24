@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'), assert=require('node:assert/strict');
-const {makeResidents,checkedRoute}=require('./city-residents');
-test('actual preview corridor and footprint are clear',()=>assert.equal(checkedRoute(),true));
+const {makeResidents,checkedRoute,ROUTES}=require('./city-residents');
+test('both actual preview corridors and footprints are clear',()=>{for(const route of ROUTES)assert.equal(checkedRoute({route}),true,route.id);});
 test('room shared revisions, bounded route, idle and no duplicate dirty snapshots',()=>{
   let marked=0,v=1,valid=true;
   const a=makeResidents(()=>marked++,{now:1000,view:()=>({v}),map:()=>valid,blocked:()=>false});
@@ -9,7 +9,9 @@ test('room shared revisions, bounded route, idle and no duplicate dirty snapshot
   a.tick(1000);assert.equal(marked,1);
   a.tick(2875);assert.equal(a.snapshot()[0][1],-7.5);assert.ok(a.snapshot()[0][6]>start[6]);
   a.tick(4750);assert.equal(a.snapshot()[0][1],-6);assert.equal(a.snapshot()[0][5],0);
-  const n=marked;a.tick(5000);assert.equal(marked,n);
+  const calloway=a.snapshot()[0],dex=a.snapshot()[1],n=marked;
+  a.tick(5000);assert.deepEqual(a.snapshot()[0],calloway);assert.ok(a.snapshot()[1][6]>dex[6]);assert.equal(marked,n+1,'one shared dirty notification even when one actor changes');
+  a.tick(5350);const rested=marked;a.tick(5500);assert.equal(marked,rested,'both resting produces no duplicate dirty snapshot');
   a.tick(8000);assert.ok(a.snapshot()[0][1]<-6);assert.equal(a.snapshot()[0][5],1);
   const copy=a.snapshot();copy[0][1]=999;assert.notEqual(a.snapshot()[0][1],999);
   valid=false;v++;a.tick(8100);assert.deepEqual(a.snapshot(),[]);
@@ -36,4 +38,30 @@ test('shared confrontation validates the actual current resident, freezes only i
   a.tick(6375);const recovery=a.snapshot()[0];assert.equal(recovery[7],'normal');assert.equal(recovery[1],before[1]);assert.equal(recovery[5],1);
   a.tick(6875);assert.ok(a.snapshot()[0][1]>recovery[1]);assert.ok(a.snapshot()[0][1]-recovery[1]<.5);
   valid=false;v++;assert.equal(a.confront('calloway',near,7000),false);assert.deepEqual(a.snapshot(),[]);
+});
+
+test('Dex uses separate mapped trail and reaction state, unknown IDs never act',()=>{
+  let v=1,hideDex=false;
+  const a=makeResidents(()=>{}, {now:1000,view:()=>({v}),map:pos=>!hideDex||pos.x<0,blocked:()=>false});
+  const row=id=>a.snapshot().find(r=>r[0]===id);
+  assert.deepEqual(a.snapshot().map(r=>r[0]),['calloway','dex']);
+  assert.deepEqual(row('dex').slice(0,4),['dex',4,0,54]);
+  a.tick(3100);const beforeDex=row('dex'),beforeCall=row('calloway');
+  assert.equal(beforeDex[1],4);assert.equal(beforeDex[3],55.8);
+  const near={x:2.8,y:0,z:55.8};
+  assert.equal(a.confront('unknown',near,3100),false);
+  assert.equal(a.confront('calloway',near,3100),false);
+  assert.equal(a.confront('dex',{...near,y:3},3100),false);
+  assert.equal(a.confront('dex',near,3100),true);
+  const startled=row('dex');
+  assert.equal(startled[7],'startled');assert.equal(startled[5],0);
+  assert.deepEqual(startled.slice(1,4),beforeDex.slice(1,4));
+  assert.deepEqual(row('calloway'),beforeCall,'other named resident does not react');
+  a.tick(3600);assert.deepEqual(row('dex'),startled);assert.ok(row('calloway')[6]>beforeCall[6]);
+  a.tick(6600);assert.equal(row('dex')[7],'normal');assert.equal(row('dex')[3],beforeDex[3]);
+  a.tick(7100);assert.ok(row('dex')[3]>beforeDex[3]);assert.ok(row('dex')[3]-beforeDex[3]<.5);
+  hideDex=true;v++;a.tick(7200);assert.ok(row('calloway'));assert.equal(row('dex'),undefined);
+  assert.equal(a.confront('dex',near,7210),false);
+  hideDex=false;v++;a.tick(7300);assert.ok(row('dex'));
+  assert.equal(a.snapshot().length,2);
 });

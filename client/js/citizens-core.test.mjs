@@ -86,8 +86,16 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentRequired(id,null,false),false);
   assert.equal(sharedResidentChatAvailable(id,{},null,false),true);
   assert.equal(sharedResidentRequired(id,null,true),true);
-  assert.equal(sharedResidentRequired('dex',null,true),false);
-  assert.equal(sharedResidentChatAvailable('dex',{},null,true),true);
+  assert.equal(sharedResidentRequired('dex',null,true),true);
+  assert.equal(sharedResidentChatAvailable('dex',{},null,true),false);
+  assert.equal(sharedResidentRequired('maya',null,true),false);
+  assert.equal(sharedResidentChatAvailable('maya',{},null,true),true);
+  const dex=['dex',4,0,55.8,0,1,9,'normal'];
+  assert.equal(sharedResidentRow([normal,dex],'dex'),dex);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal],true),false);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal,dex],true),true);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal,[...dex.slice(0,7),'startled']],true),false);
+  assert.equal(sharedResidentChatAvailable('dex',{},null,false),true);
   for(const pending of [null,[],[null],[[id,-7,0,54,0,1,undefined,'normal']]]) {
     assert.equal(sharedResidentRow(pending,id),null);
     assert.equal(sharedResidentChatAvailable(id,actor,pending,true),false);

@@ -276,7 +276,7 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
         a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
         a.sharedResidentRevision=revision;a.sharedResidentState=state==='startled'?'startled':'normal';
         a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
-        a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':moving?'Walking downtown':'Taking a moment';
+        a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':a.named.id==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
         a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
         a.yawRate=wrap(a.yaw-prevYaw)/dt;
         const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));

@@ -1,0 +1,57 @@
+// Bounded moving-traffic preview: one dedicated sedan, not an ambient,
+// curb, or privately owned car. Wire pose is authoritative; no drive/claim.
+import { LANE, VEHICLES } from './traffic-core.mjs';
+export const SHARED_TRAFFIC=Object.freeze({id:'xrp-courier-1',type:0,color:0xb65f39,streetRadius:40,radius:40-LANE,speed:5,len:VEHICLES[0].len,width:VEHICLES[0].w});
+const TAU=Math.PI*2,wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+export function sharedTrafficRing(streets){
+  return (streets||[]).findIndex(s=>s.type==='ring'&&Math.abs(s.r-SHARED_TRAFFIC.streetRadius)<.01&&Math.hypot(s.c.x,s.c.z)<.01);
+}
+// Only an isolated one-lane-in-this-direction loop may be reserved. A
+// different/connected road preview must not display the fixed-route car.
+export function sharedTrafficLane(graph){
+  const i=sharedTrafficRing(graph?.streets);
+  if(i<0)return null;
+  return graph.road?.find(l=>l.street===i&&l.dir===1&&l.li===0&&l.loop&&l.sib?.length===1&&l.outs?.length===1&&l.outs[0]===l)||null;
+}
+export function sharedTrafficPose(angle){
+  const a=angle%TAU,r=SHARED_TRAFFIC.radius;
+  return {x:Math.cos(a)*r,z:Math.sin(a)*r,yaw:wrap(-a)};
+}
+export function sharedTrafficWire(distance,revision){
+  const p=sharedTrafficPose(distance/SHARED_TRAFFIC.radius);
+  return [SHARED_TRAFFIC.id,Math.round(p.x*10)/10,Math.round(p.z*10)/10,Math.round(p.yaw*1000)/1000,revision];
+}
+export function sharedTrafficRow(rows){
+  if(!Array.isArray(rows)||rows.length!==1)return null;
+  const r=rows[0];
+  if(!Array.isArray(r)||r.length!==5||r[0]!==SHARED_TRAFFIC.id||!r.slice(1,4).every(Number.isFinite)||!Number.isSafeInteger(r[4])||r[4]<1)return null;
+  const [,x,z,yaw]=r;
+  if(Math.abs(Math.hypot(x,z)-SHARED_TRAFFIC.radius)>.15||Math.abs(yaw)>Math.PI+.001||Math.abs(wrap(yaw+Math.atan2(z,x)))>.015)return null;
+  return r;
+}
+// The old socket cannot publish after a new welcome; the city connection
+// owns that gate. Within the same connection reject older/conflicting rows.
+export function sharedTrafficReceipt(enabled,previous,rows,welcome,online){
+  const capability=Array.isArray(rows);
+  const nextEnabled=welcome?capability:enabled;
+  const row=nextEnabled&&online!==false?sharedTrafficRow(rows):null;
+  if(row&&!welcome&&previous&&(row[4]<previous[4]||(row[4]===previous[4]&&row.some((v,i)=>v!==previous[i]))))
+    return {enabled:nextEnabled,row:null};
+  return {enabled:nextEnabled,row};
+}
+// Interpolate only within the authored lane, not across chords or beyond a
+// server receipt. Never invent progression while disconnected.
+export function sharedTrafficVisual(previous,row,dt){
+  const r=row&&sharedTrafficRow([row]);
+  if(!r)return null;
+  const target=Math.atan2(r[2],r[1]),from=previous?.angle;
+  const angle=Number.isFinite(from)&&r[4]>=previous.revision&&dt<.5?from+wrap(target-from)*(1-Math.exp(-12*Math.max(0,dt))):target;
+  return {...sharedTrafficPose(angle),angle,revision:r[4]};
+}
+// A folded ground footprint for static route verification. Corners, midpoints
+// and center correspond across angle samples, with .10m chassis margin.
+export function sharedTrafficFootprint(angle){
+  const p=sharedTrafficPose(angle),fx=Math.sin(p.yaw),fz=Math.cos(p.yaw),rx=-fz,rz=fx;
+  return [-SHARED_TRAFFIC.len/2-.1,0,SHARED_TRAFFIC.len/2+.1].flatMap(a=>
+    [-SHARED_TRAFFIC.width/2-.1,0,SHARED_TRAFFIC.width/2+.1].map(s=>({x:p.x+fx*a+rx*s,y:0,z:p.z+fz*a+rz*s})));
+}

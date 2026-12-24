@@ -1,0 +1,45 @@
+name: City shared moving traffic preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-shared-traffic-preview.yml'
+      - 'server/city.js'
+      - 'server/city-shared-traffic*'
+      - 'server/city-blockers.js'
+      - 'client/js/city.js'
+      - 'client/js/city-shared-traffic*'
+      - 'client/js/city-layout-core.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/city-loaner-core.mjs'
+      - 'client/js/city-curb-fleet.mjs'
+      - 'scripts/city-shared-traffic-*.mjs'
+permissions:
+  contents: read
+jobs:
+  shared-moving-traffic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test client/js/city-shared-traffic-core.test.mjs server/city-shared-traffic.test.js client/js/traffic-core.test.mjs server/city-blockers.test.js
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Flag-off rooms and existing residents
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-traffic-off.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 off
+      - name: Actual city moving identity and reconnect in isolated preview
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-traffic-on.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 on
+          node scripts/city-shared-traffic-browser.mjs http://127.0.0.1:8382

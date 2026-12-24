@@ -247,6 +247,7 @@ function norm(x, z) { const l = Math.hypot(x, z) || 1; return [x / l, z / l]; }
  */
 export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .2 }) {
   const G = buildGraph(streets, junctions), R = rng(seed), cars = [];
+  let reservedPreviewLoop=null;
   const W = VEHICLES.reduce((a, v) => a + v.w8, 0);
   const pickType = () => { let x = R() * W; for (let i = 0; i < VEHICLES.length; i++) { x -= VEHICLES[i].w8; if (x <= 0) return i; } return 0; };
   for (let i = 0; i < cap; i++) {
@@ -275,7 +276,7 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
   function spawn(force) {
     const car = cars.find(c => !c.on); if (!car) return false;
     for (let tries = 0; tries < (LONG(car) ? 16 : 6); tries++) {
-      const lane = pickRoad(); if (lane.L < car.len + 4 || fill(lane) > .3) continue; const s = car.len / 2 + R() * (lane.L - car.len - 1);
+      const lane = pickRoad(); if (lane===reservedPreviewLoop||lane.L < car.len + 4 || fill(lane) > .3) continue; const s = car.len / 2 + R() * (lane.L - car.len - 1);
       if (lane.cars.some(o => Math.abs(o.s - s) < (o.len + car.len) / 2 + 7) || lane.ghosts.some(o => Math.abs(o.s * lane.L / o.lc.from.L - s) < (o.len + car.len) / 2 + 7)) continue;
       if (!force && env0.cam) { const p = lanePoint(lane, s, { i: 0 }); if (Math.hypot(p.x - env0.cam.x, p.z - env0.cam.z) < 70) continue; }
       car.on = true; car.v = lane.limit * .5 * car.drv; car.lat = 0; car.wait = 0; car.stopT = 0; car.lc = null; car.lcT = 0; car.lcCool = 3; place(car, lane, s); st.active++; st.spawned++; return true;
@@ -453,7 +454,13 @@ export function createSim({ streets, junctions, cap = 120, seed = 7, minFill = .
     }
     st.init = 1;
   }
-  return { G, cars, st, step, spawn, remove, adopt, lanePoint };
+  function reservePreviewLoop(lane) {
+    const next=lane&&G.road.includes(lane)&&lane.loop&&lane.sib?.length===1&&lane.outs?.length===1&&lane.outs[0]===lane?lane:null;
+    if(next===reservedPreviewLoop)return;
+    reservedPreviewLoop=next;
+    if(next)for(const car of [...next.cars])remove(car);
+  }
+  return { G, cars, st, step, spawn, remove, adopt, lanePoint, reservePreviewLoop };
 }
 
 // ---------------------------------------------------------------- pedestrians at crosswalks

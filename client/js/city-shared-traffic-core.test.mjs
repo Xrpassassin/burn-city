@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {SHARED_TRAFFIC,sharedTrafficRing,sharedTrafficLane,sharedTrafficWire,sharedTrafficRow,sharedTrafficReceipt,sharedTrafficVisual,sharedTrafficFootprint} from './city-shared-traffic-core.mjs';
+import {createSim,findJunctions} from './traffic-core.mjs';
+const streets=[{type:'ring',c:{x:0,z:0},r:40}];
+test('shared traffic accepts only one fixed identity, compact finite ring pose and sequence',()=>{
+ const a=sharedTrafficWire(0,1),b=sharedTrafficWire(1.665,2);assert.equal(sharedTrafficRow([a]),a);assert.equal(sharedTrafficRow([b]),b);
+ for(const r of [[],[a,b],[['other',...a.slice(1)]],[[...a.slice(0,1),0,0,...a.slice(3)]],[[...a.slice(0,3),1,...a.slice(4)]],[[...a.slice(0,4),0]]])assert.equal(sharedTrafficRow(r),null);
+ assert.equal(sharedTrafficRing(streets),0);
+ const fresh=sharedTrafficReceipt(false,null,[a],true,true);assert.deepEqual(fresh,{enabled:true,row:a});
+ assert.deepEqual(sharedTrafficReceipt(true,a,[b],false,true),{enabled:true,row:b});
+ assert.deepEqual(sharedTrafficReceipt(true,b,[a],false,true),{enabled:true,row:null});
+ assert.deepEqual(sharedTrafficReceipt(true,b,[b],false,false),{enabled:true,row:null});
+ assert.deepEqual(sharedTrafficReceipt(true,b,[],false,true),{enabled:true,row:null});
+ assert.deepEqual(sharedTrafficReceipt(true,b,undefined,true,true),{enabled:false,row:null});
+ assert.deepEqual(sharedTrafficReceipt(true,b,[a],true,true),{enabled:true,row:a},'new welcome can start a new room sequence');
+ const v=sharedTrafficVisual(null,a,.1),next=sharedTrafficVisual(v,b,.1);
+ assert.ok(next.z>v.z&&next.z<b[2]);assert.ok(Math.abs(Math.hypot(next.x,next.z)-SHARED_TRAFFIC.radius)<.001);
+ const stalled=sharedTrafficWire(35,21),caught=sharedTrafficVisual(next,stalled,6);
+ assert.ok(Math.hypot(caught.x-stalled[1],caught.z-stalled[2])<.08,'wall-time frame stall catches current server pose, not capped game physics time');
+ assert.equal(caught.revision,21);
+ assert.equal(next.revision,2);assert.equal(sharedTrafficVisual(next,null,.1),null);assert.equal(sharedTrafficVisual(null,a,.1).revision,1);
+ for(let i=0;i<64;i++)for(const p of sharedTrafficFootprint(i*Math.PI/32))assert.ok(Math.abs(Math.hypot(p.x,p.z)-40)<2.4);
+});
+test('only isolated same-direction loop reserved, local ambient cars are removed rather than invisible colliders',()=>{
+ const sim=createSim({streets,junctions:[],cap:36,seed:7}),lane=sharedTrafficLane(sim.G);assert.ok(lane);
+ for(let i=0;i<36;i++)sim.spawn(true);
+ assert.ok(lane.cars.length>0);
+ sim.reservePreviewLoop(lane);assert.equal(lane.cars.length,0);
+ assert.ok(!sim.cars.some(c=>c.on&&c.lane===lane));assert.equal(sim.st.active,sim.cars.filter(c=>c.on).length);
+ for(let i=0;i<60;i++)sim.spawn(true);assert.equal(lane.cars.length,0);
+ sim.reservePreviewLoop(null);
+ for(let i=0;i<36;i++)sim.spawn(true);assert.ok(lane.cars.length>0,'flag-off restores ambient lane');
+ const linked=[...streets,{type:'line',a:{x:0,z:0},b:{x:0,z:70}}];
+ const changed=createSim({streets:linked,junctions:findJunctions(linked),cap:4});assert.equal(sharedTrafficLane(changed.G),null,'connected road variant is not the isolated route');
+});

@@ -7,6 +7,7 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import { SHARED_TRAFFIC, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint } from './city-shared-traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
@@ -150,7 +151,7 @@ function build() {
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length + 1 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
   const impact = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
   const footprint = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
   if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
@@ -417,6 +418,26 @@ function build() {
   }
   openVehicles();
   if(CURB_FLEET)addEventListener('bc-curb-vehicles',openVehicles);
+  // Dedicated read-only renderer actor, never part of sim.cars/loaners.
+  const sharedCar={id:SHARED_TRAFFIC.id,sharedTraffic:true,type:SHARED_TRAFFIC.type,len:SHARED_TRAFFIC.len,w:SHARED_TRAFFIC.width,col:SHARED_TRAFFIC.color,on:false,brake:0,blink:0,v:SHARED_TRAFFIC.speed};
+  let sharedVisual=null,sharedRow=null,sharedDraw=null,sharedRouteOK,sharedGraph=null,sharedVisualAt=0;
+  function localSharedLane(){
+    if(!CURB_FLEET||!fleet||window.__cityMovingTrafficEnabled!==true)return null;
+    const lane=sharedTrafficLane(sim.G);
+    if(!lane)return null;
+    if(sharedGraph!==sim.G){
+      sharedGraph=sim.G;sharedRouteOK=true;
+      // Static render-scene check only, once on opt-in, not a physics rule.
+      for(let i=0;i<128&&sharedRouteOK;i++)for(const p of sharedTrafficFootprint(i*Math.PI*2/128)){
+        if(c.groundAt?.(p.x,p.z,0)>.05||c.isCitySurfaceWet?.(p.x,p.z)||c.colliders.some(o=>o.r>0&&o.h>.05&&Math.hypot(p.x-o.x,p.z-o.z)<o.r)){sharedRouteOK=false;break;}
+      }
+    }
+    return sharedRouteOK?lane:null;
+  }
+  if(TEST){
+    TR.sharedMovingActor=sharedCar;
+    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
+  }
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
@@ -425,6 +446,17 @@ function build() {
     for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);
     npcBuckets.clear();for(const p of npcWalkers.values()){const k=npcCell(p.x,p.z);if(!npcBuckets.has(k))npcBuckets.set(k,[]);npcBuckets.get(k).push(p);}
     const EV = window.__cityEvents, units = EV && EV.units ? EV.units() : null;
+    const reserved=localSharedLane();
+    // Reserve only the isolated authored lane from local scenery simulation,
+    // not any player/curb car; no overlapping or invisible ambient collider.
+    sim.reservePreviewLoop(reserved);
+    // The game physics dt is capped at 50ms, even when a frame took seconds.
+    // Use elapsed wall time for this server pose only, never for local physics.
+    const elapsed=sharedVisualAt?tSig-sharedVisualAt:0;sharedVisualAt=tSig;
+    sharedRow=reserved?window.__cityMovingTraffic:null;
+    sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
+    sharedCar.on=!!sharedVisual;sharedDraw=null;
+    if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
@@ -434,8 +466,9 @@ function build() {
       for(const part of fleet)part.count=0;
       lights.material.size=.61;
     }
-    for (const car of TR.loaners ? sim.cars.concat(TR.loaners.cars) : sim.cars) {
-      if (!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
+    const drawCars=TR.loaners?sim.cars.concat(TR.loaners.cars):sim.cars;
+    for (const car of sharedCar.on?drawCars.concat(sharedCar):drawCars) {
+      if (!car.sharedTraffic&&!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
       if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
       if (!car.on) continue; const dx = car.x - cam.x, dz = car.z - cam.z; if (dx * dx + dz * dz > LOD * LOD) continue;
       sph.center.set(car.x, 1, car.z); sph.radius = (car.spec?.len??car.len) * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
@@ -443,6 +476,7 @@ function build() {
       qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
       const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
       mesh.setMatrixAt(slot,m4);
+      if(car.sharedTraffic)sharedDraw={mesh,slot};
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
       mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
       const zones=car.damageZones;

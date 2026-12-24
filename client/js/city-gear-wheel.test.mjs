@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { visibleGear, gearSlotAt, gearSlotPosition, gearSectorPath } from './city-gear-wheel.mjs';
+import { visibleGear, gearSlotAt, gearSlotPosition, gearSectorPath, gearKitSlotPosition, visiblePreviewVehicles } from './city-gear-wheel.mjs';
 const gear = Array.from({length:10},(_,i)=>({id:'gear-'+i,label:'Gear '+i}));
 
 test('the wheel cannot display unowned gear, inherited keys, duplicates or malformed data',()=>{
@@ -41,4 +41,15 @@ test('interstitial tap-only kit actions do not replace clockwise weapon targets'
   const extras=Array.from({length:4},(_,i)=>gearSlotPosition(i,4,40,.5));
   assert.ok(extras.every(p=>main.every(q=>Math.hypot(p.x-q.x,p.y-q.y)>25)));
   assert.ok(extras.every(p=>Math.hypot(p.x-50,p.y-50)>39));
+});
+
+
+test('two secondary weapon kit actions balance opposite interstitial arcs',()=>{
+  const a=gearKitSlotPosition(0,4,2),b=gearKitSlotPosition(1,4,2);
+  assert.ok(Math.abs(a.x+b.x-100)<1e-9&&Math.abs(a.y+b.y-100)<1e-9);
+});
+test('vehicle preview choices are only the caller catalog, stable and nonduplicated',()=>{
+  const a={id:'vesper',label:'Vesper'},b={id:'vigil',label:'Vigil'};
+  assert.deepEqual(visiblePreviewVehicles([a,b,a,{id:'bad',label:3},null]),[a,b]);
+  assert.deepEqual(visiblePreviewVehicles(null),[]);
 });

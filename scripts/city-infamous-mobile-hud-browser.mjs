@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { CITY_CURB_FLEET } from '../client/js/city-curb-fleet.mjs';
+import { INFAMOUS_VEHICLES } from '../client/js/infamous-vehicle-catalog.mjs';
 
 const base=process.argv[2]||process.env.CITY_URL||'http://127.0.0.1:8382';
 const shots=process.env.SHOTS||'';
@@ -125,7 +126,7 @@ try{
       await press(page.getByRole('button',{name:'Gear',exact:true}));
       const picker=page.getByRole('dialog',{name:'Wanted gear'});
       await picker.waitFor();
-      const gearLayout=await picker.evaluate(d=>{
+      const readGearLayout=()=>picker.evaluate(d=>{
         const bounds=d.getBoundingClientRect(),problems=[];
         const all=[...d.querySelectorAll('button')].filter(b=>!b.closest('[hidden]'));
         if(d.scrollHeight>d.clientHeight+2)problems.push('gear requires vertical scrolling');
@@ -139,11 +140,23 @@ try{
           const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();
           if(x.left<y.right-.5&&y.left<x.right-.5&&x.top<y.bottom-.5&&y.top<x.bottom-.5)problems.push(a.textContent+' overlaps '+b.textContent);
         }
-        const names=all.map(b=>b.textContent.trim());
+        const names=all.map(b=>b.getAttribute('aria-label')||b.textContent.trim());
         return {problems,names};
       });
-      assert.ok(gearLayout.names.some(n=>n.startsWith('Spawn vehicle:')),'actual complete citywide gear action list shown');
-      assert.deepEqual(gearLayout.problems,[],label+' full gear layout fits and is tappable');
+      const gearLayout=await readGearLayout();
+      assert.ok(gearLayout.names.includes('Weapons')&&gearLayout.names.includes('Vehicles'),'separate explicit gear tabs');
+      assert.ok(gearLayout.names.some(n=>n.startsWith('Ammo pack'))&&gearLayout.names.some(n=>n.includes('body armor')),'all weapon kit actions shown');
+      assert.deepEqual(gearLayout.problems,[],label+' full weapon layout fits and is tappable');
+      const beforeVehicle=await page.evaluate(()=>window.__cityWanted.gearState());
+      await press(picker.getByRole('tab',{name:'Vehicles',exact:true}));
+      const vehicleLayout=await readGearLayout();
+      assert.deepEqual(vehicleLayout.problems,[],label+' full vehicle layout fits and is tappable');
+      assert.ok(INFAMOUS_VEHICLES.every(spec=>vehicleLayout.names.includes(spec.label)),'all existing preview choices stay visible');
+      const selected=INFAMOUS_VEHICLES[1];
+      await press(picker.getByRole('button',{name:selected.label,exact:true}));
+      assert.equal(await page.evaluate(()=>window.__cityWanted.gearState().selectedVehicle),selected.sku,'native tab selection picks exact model');
+      assert.equal(await page.evaluate(()=>window.__cityWanted.gearState().spawned),beforeVehicle.spawned,'selection alone cannot spawn');
+      await press(picker.getByRole('tab',{name:'Weapons',exact:true}));
       if(shots&&dev==='iPhone SE') await page.screenshot({path:shots+'/infamous-gear-'+orient+'.png'});
       if(dev==='iPhone SE'&&orient==='landscape'){
         await press(picker.getByRole('button',{name:'Empty hands',exact:true}));

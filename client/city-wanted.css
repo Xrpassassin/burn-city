@@ -182,15 +182,27 @@
 /* True circular INFAMOUS wheel. Keep the shared start dialog unchanged.
    The scene stays visible between sectors and through the thin glass. */
 .bc-gear-picker[open]{
-  --wheel-size:min(350px,calc(100vw - 18px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 18px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+  --wheel-size:min(350px,calc(100vw - 18px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 66px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
   position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;
-  width:var(--wheel-size);height:var(--wheel-size);max-width:none;max-height:none;
-  overflow:visible;padding:0;background:transparent;border:0;border-radius:50%;
+  width:var(--wheel-size);height:calc(var(--wheel-size) + 48px);max-width:none;max-height:none;
+  overflow:visible;padding:0;background:transparent;border:0;border-radius:0;
   color:#fff0dd;box-shadow:none;text-align:center;
 }
+/* Small category tabs and Close stay within the same translucent overlay. */
+.bc-gear-stage{position:absolute;top:48px;left:0;width:var(--wheel-size);height:var(--wheel-size);}
+.bc-gear-tabs{position:absolute;top:0;left:0;width:calc(100% - 50px);height:44px;display:flex;gap:6px;justify-content:center;}
+.bc-gear-picker .bc-gear-tabs button{
+  min-height:44px;min-width:44px;height:44px;flex:1 1 0;max-width:140px;padding:3px 6px;
+  border:1px solid #a0b1bd8c;border-radius:22px;background:rgba(12,21,31,.78);
+  color:#d6e6ec;font:700 13px "Barlow Condensed",system-ui,sans-serif;white-space:nowrap;
+}
+.bc-gear-picker .bc-gear-tabs button[aria-selected="true"]{border-color:#ffc67d;background:rgba(92,49,25,.85);color:#ffe1ab}
+.bc-gear-picker .bc-gear-tabs button:disabled{opacity:.45}
+.bc-gear-picker .bc-gear-tabs button:focus-visible{outline:2px solid #ffd397;outline-offset:0}
 .bc-gear-picker::backdrop{background:rgba(9,13,22,.16)}
 /* The live HUD stays in place but recedes underneath the temporary wheel. */
 html:has(.bc-gear-picker[open]) .bc-wanted-panel{opacity:.18;}
+html:has(.bc-gear-picker[open]) :is(#btns,#touch,#bcMenuGear,#bcWalletChip){opacity:.35;}
 .bc-gear-picker .bc-gear-ring{
   position:absolute;inset:0;width:100%;height:100%;min-height:0!important;
   margin:0;background:none;border-radius:50%;
@@ -246,11 +258,32 @@ html:has(.bc-gear-picker[open]) .bc-wanted-panel{opacity:.18;}
 .bc-gear-center-name{font:800 clamp(11px,3vw,15px)/1.02 "Barlow Condensed",system-ui,sans-serif;max-width:90%;overflow-wrap:anywhere}
 .bc-gear-center-detail{font:600 clamp(9px,2.1vw,11px)/1.04 "Barlow",system-ui,sans-serif;color:#d5e1e6;max-width:92%;font-variant-numeric:tabular-nums}
 .bc-gear-picker .bc-gear-close{
+  position:absolute;top:0;right:0;
   min-width:44px;min-height:44px;width:44px;height:44px;padding:0;border-radius:50%;
   color:#e9e5dd;background:rgba(30,39,48,.55);border:1px solid #a2aab16e;
   font:700 11px "Barlow",system-ui,sans-serif;box-shadow:none;
 }
 .bc-gear-picker .bc-gear-close:focus-visible{outline:2px solid #ffcb8b;outline-offset:0}
+.bc-gear-picker[data-gear-tab="vehicles"] .bc-gear-center{width:48%;height:48%}
+.bc-gear-picker[data-gear-tab="vehicles"] .bc-gear-ring .bc-gear-weapon-slot{width:19%;height:16%;font-size:clamp(10px,2.4vw,12px)}
+.bc-gear-picker .bc-gear-preview-actions{display:flex;gap:3px;justify-content:center;align-items:center;}
+.bc-gear-picker .bc-gear-preview-actions[hidden],.bc-gear-picker .bc-gear-preview-actions button[hidden]{display:none!important}
+.bc-gear-picker .bc-gear-preview-actions button{
+  min-width:44px;min-height:44px;padding:3px 5px;border:1px solid #c6a16c;border-radius:18px;
+  color:#ffebce;background:rgba(66,45,29,.9);font:700 11px "Barlow",system-ui,sans-serif;
+}
+.bc-gear-picker .bc-gear-preview-actions button+button{background:rgba(26,44,53,.86);border-color:#8fafb8;color:#d4f0f0}
+.bc-gear-picker .bc-gear-preview-actions button:disabled{opacity:.5}
+@media(orientation:landscape) and (max-height:420px){
+  .bc-gear-picker[open]{
+    --wheel-size:min(350px,calc(100vw - 158px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 18px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+    width:calc(var(--wheel-size) + 140px);height:var(--wheel-size);
+  }
+  .bc-gear-stage{top:0;left:70px}
+  .bc-gear-tabs{top:50%;left:0;transform:translateY(-50%);width:66px;height:auto;display:grid;gap:5px;}
+  .bc-gear-picker .bc-gear-tabs button{width:66px;max-width:none;font-size:12px}
+  .bc-gear-picker .bc-gear-close{top:50%;right:12px;transform:translateY(-50%)}
+}
 .bc-gear-picker.bc-gear-drag-preview,.bc-gear-picker.bc-gear-drag-preview *{pointer-events:none!important}
 .bc-gear-sr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 @media(prefers-reduced-motion:reduce){.bc-gear-picker *{transition:none!important}}

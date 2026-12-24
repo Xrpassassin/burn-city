@@ -26,14 +26,20 @@ async function open(touch){
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);}catch{}});
   });
   players.push({c,p,touch,errors,frames,connections,events,requests});
-  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:'0,42,0',q:'low',noguide:'1',traffictest:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});
-  const initial=await p.evaluate(()=>({visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false}));
+  // Same supported cold-boot fixture as the shared-resident and Wanted
+  // native suites. These two software WebGL contexts need the real street
+  // scene, fleet meshes, controls and room, not optional PMREM/external feeds.
+  // Keep normal loader fade and the original 120s real readiness gate.
+  const started=Date.now(),bootFlags={mode:'explore',pos:'0,42,0',q:'low',noguide:'1',traffictest:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin};
+  await p.goto(origin+'/?'+new URLSearchParams(bootFlags),{waitUntil:'domcontentloaded'});
+  const boot=()=>p.evaluate(()=>{const l=document.querySelector('#loader'),c=window.__city,t=window.__traffic;return {visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false,loader:l?getComputedStyle(l).visibility:null,loaderDone:l?.classList.contains('done')??null,loaderText:document.getElementById('ltxt')?.textContent,elapsedMs:Math.round(performance.now()),compiledMs:Math.round(window.__compiledMs||0),readyMs:Math.round(window.__readyMs||0),tier:c?.TIER,environment:!!c?.S.environment,fleet:t?.stats?.()?.streetFleet,sharedOn:t?.sharedMoving?.()?.on??null,draw:t?.sharedMoving?.()?.draw??null};});
+  const initial=await boot();
   console.log('traffic boot',JSON.stringify({touch,...initial}));
   if(initial.visibility!=='visible')await p.bringToFront();
   try{
     await p.waitForFunction(()=>window.__traffic?.ready&&window.__traffic.stats().streetFleet==='ready'&&window.__cityMovingTrafficEnabled===true&&window.__cityMovingTraffic?.length===6&&window.__traffic.sharedMoving?.().on&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000,polling:100});
   }catch(e){
-    console.log('traffic boot wire',JSON.stringify({touch,connections:connections.map(({rows,...r})=>({...r,rows:rows.size})),errors}));
+    console.log('traffic boot wire',JSON.stringify({touch,wallMs:Date.now()-started,...await boot(),connections:connections.map(({rows,...r})=>({...r,rows:rows.size})),errors}));
     console.log('traffic boot diagnostic',JSON.stringify(await p.evaluate(async()=>{
       const c=window.__city,t=window.__traffic,core=await import('/js/city-shared-traffic-core.mjs'),lane=core.sharedTrafficLane(t?.sim?.()?.G),bad=[];
       if(c)for(let i=0;i<128;i++)for(const p of core.sharedTrafficFootprint(i*Math.PI*2/128)){
@@ -43,6 +49,13 @@ async function open(touch){
       return {online:navigator.onLine,visibility:document.visibilityState,socket:window.__cityNet?.ws?.readyState,awaitWelcome:window.__cityMovingTrafficAwaitWelcome,residents:window.__citySharedResidents,ready:window.__ready,traffic:t?.stats?.(),shared:t?.sharedMoving?.(),lane:lane?.id,capability:window.__cityMovingTrafficEnabled,row:window.__cityMovingTraffic,bad,room:window.__cityRoom,player:c?.P?.pos?.toArray()};
     })));throw e;
   }
+  const accepted=await boot();
+  assert.equal(accepted.tier,'low','real low-quality tier remains selected');
+  assert.equal(accepted.environment,false,'only the optional PMREM map was skipped');
+  assert.equal(accepted.loader,'hidden','normal loader hidden before native actions');
+  assert.equal(accepted.loaderDone,true);
+  assert.ok(accepted.compiledMs>0&&accepted.readyMs>=accepted.compiledMs,'actual shader and first frame stage completed');
+  console.log('traffic boot ready',JSON.stringify({touch,wallMs:Date.now()-started,...accepted,connections:connections.map(({rows,...r})=>({...r,rows:rows.size}))}));
   await p.evaluate(()=>{window.__sharedMovingOriginal=window.__traffic.sharedMovingActor;});
   console.log('city traffic ready',JSON.stringify({touch,states:await p.evaluate(()=>({moving:window.__traffic.sharedMoving(),player:window.__city.P.pos.toArray(),room:window.__cityRoom,residents:window.__citySharedResidents?.map(r=>r[0]),ambient:window.__traffic.stats().active}))}));
 }

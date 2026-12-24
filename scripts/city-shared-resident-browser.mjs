@@ -56,6 +56,7 @@ async function open(touch){
   },{withhold:!touch,target});
   const p=await c.newPage(), frames=new Map(), otherFrames=new Map(), errors=[], events=[], requests=[], poses=[], connections=[], failed=[], chatRequests=[];
   p.on('pageerror',err=>errors.push(err.message));
+  p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text());});
   p.on('request',r=>{if(new URL(r.url()).pathname==='/api/npcs/chat')chatRequests.push(r.method());});
   p.on('requestfailed',r=>{if(new URL(r.url()).origin===origin&&failed.length<20)failed.push({url:r.url(),error:r.failure()?.errorText});});
   p.on('websocket',ws=>{
@@ -72,15 +73,28 @@ async function open(touch){
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({at:Date.now(),x:m.x,y:m.y,z:m.z,md:m.md,layoutV:m.layoutV});if(poses.length>10)poses.shift();}}catch{}});
   });
   players.push({c,p,touch,frames,otherFrames,errors,events,requests,poses,connections,chatRequests});
-  try{await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:target.pos,q:'low',noguide:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});}
+  // This is a two-context SwiftShader gameplay test, not an environment-
+  // lighting or external-feed test. Use the same supported boot flags as the
+  // other Wanted native suites: skip the optional offscreen PMREM map and
+  // external feeds, warm actual scene shaders synchronously. Keep the real
+  // loader fade, resident rigs, scene, room socket and native input unchanged.
+  const started=Date.now(),bootFlags={mode:'explore',pos:target.pos,q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin};
+  try{await p.goto(origin+'/?'+new URLSearchParams(bootFlags),{waitUntil:'domcontentloaded'});}
   catch(e){console.log('native navigation diagnostic',JSON.stringify({touch,url:p.url(),errors,failed,connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome}))}));throw e;}
-  const boot=()=>p.evaluate(()=>({visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false,citizens:window.__cityCitizens?.ready||false,citizenCount:window.__cityCitizens?.agents?.length,loader:document.querySelector('#loader')?getComputedStyle(document.querySelector('#loader')).visibility:null,row:window.__citySharedResidents??null,enabled:window.__citySharedResidentEnabled??null,room:window.__cityRoom??null,visibilityTrace:window.__residentVisibility}));
+  const boot=()=>p.evaluate(()=>{const l=document.querySelector('#loader'),city=window.__city;return {visibility:document.visibilityState,focus:document.hasFocus(),ready:window.__ready||false,citizens:window.__cityCitizens?.ready||false,citizenCount:window.__cityCitizens?.agents?.length,loader:l?getComputedStyle(l).visibility:null,loaderDone:l?.classList.contains('done')??null,loaderText:document.getElementById('ltxt')?.textContent,elapsedMs:Math.round(performance.now()),compiledMs:Math.round(window.__compiledMs||0),readyMs:Math.round(window.__readyMs||0),tier:city?.TIER,environment:!!city?.S.environment,row:window.__citySharedResidents??null,enabled:window.__citySharedResidentEnabled??null,room:window.__cityRoom??null,visibilityTrace:window.__residentVisibility};});
   const initial=await boot();console.log('city boot',JSON.stringify({touch,...initial}));
   // Activating the game tab is an actual user action. A hidden page
   // deliberately refuses to establish its presence connection.
   if(initial.visibility!=='visible')await p.bringToFront();
   try{await p.waitForFunction(()=>window.__cityCitizens?.ready&&Array.isArray(window.__citySharedResidents)&&window.__citySharedResidents.length===2&&window.__citySharedResidents.some(r=>r[0]==='calloway')&&window.__citySharedResidents.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});}
-  catch(e){console.log('city boot diagnostic',JSON.stringify({touch,...await boot(),connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome})),errors,failed}));throw e;}
+  catch(e){console.log('city boot diagnostic',JSON.stringify({touch,wallMs:Date.now()-started,...await boot(),connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome})),errors,failed}));throw e;}
+  const accepted=await boot();
+  assert.equal(accepted.tier,'low','real low-quality tier remains selected');
+  assert.equal(accepted.environment,false,'optional environment map skipped, not the real city');
+  assert.equal(accepted.loader,'hidden','normal loader is fully hidden before native use');
+  assert.equal(accepted.loaderDone,true);
+  assert.ok(accepted.compiledMs>0&&accepted.readyMs>=accepted.compiledMs,'actual scene shader and frame stage completed');
+  console.log('city boot ready',JSON.stringify({touch,wallMs:Date.now()-started,...accepted,connections:connections.map(({epoch,opened,closed,welcome})=>({epoch,opened,closed,welcome}))}));
 }
 async function read(p){
   return p.evaluate(()=>{

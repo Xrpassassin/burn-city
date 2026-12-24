@@ -2,6 +2,7 @@
 import A from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {mkdirSync} from 'node:fs';
+import {INFAMOUS_VEHICLES} from '../client/js/infamous-vehicle-catalog.mjs';
 const base=process.env.CITY_URL||'http://127.0.0.1:8382';
 const shots=process.env.SHOTS||'';
 if(shots)mkdirSync(shots,{recursive:true});
@@ -14,14 +15,56 @@ try{
    await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    const page=await context.newPage(),errors=[],ops=[];
    page.on('pageerror',e=>errors.push(e.message));
+   await page.addInitScript(()=>{
+    window.__gearEntryTrace=[];
+    window.__gearEntryState=()=>{
+     const g=document.getElementById('bcMenuGear'),r=g?.getBoundingClientRect(),menu=window.__bcMenu,l=document.getElementById('loader');
+     return {ready:!!window.__ready,loader:l&&getComputedStyle(l).visibility,gear:r&&{x:r.x,y:r.y,w:r.width,h:r.height,spot:g.dataset.spot,hidden:g.hidden,tucked:g.classList.contains('gm-tucked'),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')?.id},open:menu?.isOpen?.(),body:document.body?.classList.contains('gm-open')};
+    };
+    for(const type of ['pointerdown','pointerup','pointercancel','click','touchstart','touchend','touchcancel'])addEventListener(type,e=>{
+     if(window.__gearEntryTrace.length>=32)return;
+     window.__gearEntryTrace.push({type,at:performance.now(),trusted:e.isTrusted,target:e.target?.closest?.('button')?.id||e.target?.id||e.target?.tagName,...window.__gearEntryState()});
+    },{capture:true,passive:true});
+   });
    page.on('websocket',ws=>ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')ops.push(m.op);}catch{}}));
    const query=new URLSearchParams({q:'low',noenv:'1',synccompile:'1',live:'0',noaegis:'1',noguide:'1',planetary:'1',skybox:'0',space:'0',mode:'explore',city:'xrpl',pos:'104,5,0',citysrv:base});
    await page.goto(base+'/?'+query,{waitUntil:'domcontentloaded'});
-   await page.waitForFunction(()=>window.__cityWanted?.citywide&&window.__city?.P?.onGround,null,{timeout:90000});
    const press=l=>touch?l.tap():l.click();
-   const settings=page.getByRole('button',{name:'Settings',exact:true});
-   if(await settings.isVisible()){await press(settings);await press(page.getByRole('tab',{name:'Destinations',exact:true}));}
-   else await press(page.getByRole('button',{name:'Movement and games',exact:true}));
+   let beforeEntry,entry;
+   try{
+    // The city can report onGround while its loader still paints. The
+    // floating Settings gear picks a new edge location every 400ms and
+    // transitions for 150ms; don't tap during startup relocation.
+    entry=await page.waitForFunction(()=>{
+     const state=window.__gearEntryState(),gear=document.getElementById('bcMenuGear');
+     if(!state.ready||state.loader!=='hidden'||!window.__cityWanted?.citywide||!window.__city?.P?.onGround)return false;
+     const button=gear&&!gear.hidden&&!gear.classList.contains('gm-tucked')?gear:document.getElementById('bcMoveGamesOpen');
+     const r=button?.getBoundingClientRect();
+     if(!r||r.width<44||r.height<44||!button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))||
+       button.getAnimations().some(a=>a.playState==='running')){window.__gearEntryStable=null;return false;}
+     const key=[button.id,r.x,r.y,r.width,r.height,gear?.dataset.spot].join(),now=performance.now(),old=window.__gearEntryStable;
+     if(!old||old.key!==key){window.__gearEntryStable={key,at:now};return false;}
+     // Require observed stable hit area across a complete placement cycle.
+     if(now-old.at<400)return false;
+     return button.id;
+    },null,{timeout:90000}).then(h=>h.jsonValue());
+    beforeEntry=await page.evaluate(()=>window.__gearEntryState());
+    if(entry==='bcMenuGear'){
+     await press(page.getByRole('button',{name:'Settings',exact:true}));
+     await page.waitForFunction(()=>window.__bcMenu?.isOpen()&&document.body.classList.contains('gm-open')&&document.getElementById('bcGameMenu')?.classList.contains('vis'));
+     const tab=page.getByRole('tab',{name:'Destinations',exact:true});
+     await press(tab);
+     await page.waitForFunction(()=>window.__bcMenu?.tab()==='destinations'&&document.getElementById('gmTab-destinations')?.getAttribute('aria-selected')==='true');
+    }else{
+     A.equal(entry,'bcMoveGamesOpen');
+     await press(page.getByRole('button',{name:'Movement and games',exact:true}));
+     await page.waitForFunction(()=>document.getElementById('bcMoveGamesOpen')?.getAttribute('aria-expanded')==='true');
+    }
+    const trace=await page.evaluate(()=>window.__gearEntryTrace);
+    A.equal(trace.filter(e=>e.target===entry&&e.type==='click'&&e.trusted).length,1,'one actual trusted entry click');
+    if(entry==='bcMenuGear')A.equal(trace.filter(e=>e.target==='gmTab-destinations'&&e.type==='click'&&e.trusted).length,1,'one actual trusted Destinations click');
+   }catch(e){console.error('GEAR_ENTRY_DIAGNOSTIC',JSON.stringify({width,height,touch,entry,before:beforeEntry,...await page.evaluate(()=>({state:window.__gearEntryState(),events:window.__gearEntryTrace}))}));throw e;}
+   console.log('gear entry',JSON.stringify({width,height,touch,entry,before:beforeEntry,...await page.evaluate(()=>({state:window.__gearEntryState(),events:window.__gearEntryTrace}))}));
    await press(page.locator('[data-city-action="infamous"]'));
    await page.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
    await press(page.getByRole('button',{name:'Become INFAMOUS',exact:true}));
@@ -65,13 +108,65 @@ try{
    });
    const initial=await measure();
    A.deepEqual(initial.problems,[],JSON.stringify(initial));
-   A.ok(initial.buttons.some(s=>s.startsWith('Spawn vehicle:')),'vehicle action included on outer arc');
+   A.ok(!initial.buttons.some(s=>s.startsWith('Spawn vehicle:')),'vehicle preview is not an incidental weapon choice');
+   A.ok(initial.buttons.includes('Weapons')&&initial.buttons.includes('Vehicles'),'explicit gear tabs');
    A.ok(initial.buttons.some(s=>s.includes('body armor')),'armor action included on outer arc');
    A.ok(initial.buttons.some(s=>s.startsWith('Ammo pack')),'ammo action included on outer arc');
    const center=()=>picker.locator('.bc-gear-center-name').textContent();
    const info=()=>picker.locator('.bc-gear-center-detail').textContent();
    const chosen=name=>picker.getByRole('button',{name,exact:true}).getAttribute('aria-pressed');
    const waitCenter=name=>picker.locator('.bc-gear-center-name').filter({hasText:name}).waitFor();
+   const state=()=>page.evaluate(()=>window.__cityWanted.gearState());
+   const weaponsTab=picker.getByRole('tab',{name:'Weapons',exact:true});
+   const vehiclesTab=picker.getByRole('tab',{name:'Vehicles',exact:true});
+   const selectedModel=INFAMOUS_VEHICLES[2];
+   async function vehiclesCheck(doPreview){
+    const before=await state(),count=ops.length;
+    A.equal(await weaponsTab.getAttribute('aria-selected'),'true','opening Gear always starts on Weapons');
+    if(!touch){
+     await weaponsTab.focus();await page.keyboard.press('ArrowRight');
+    }else await press(vehiclesTab);
+    A.equal(await vehiclesTab.getAttribute('aria-selected'),'true','actual separate Vehicles tab selected');
+    const layout=await measure();A.deepEqual(layout.problems,[],JSON.stringify(layout));
+    A.equal(layout.slots,INFAMOUS_VEHICLES.length,'all existing local preview catalog choices');
+    for(const spec of INFAMOUS_VEHICLES)A.ok(layout.buttons.includes(spec.label),'vehicle catalog option '+spec.sku);
+    const target=picker.getByRole('button',{name:selectedModel.label,exact:true});
+    if(!touch){await target.focus();await page.keyboard.press('Enter');}
+    else await press(target);
+    await waitCenter(selectedModel.label);
+    if(shots)await page.screenshot({path:shots+'/vehicles-'+width+'x'+height+'.png'});
+    A.equal(await target.getAttribute('aria-pressed'),'true');
+    A.match(await info(),/local preview/);
+    A.equal((await state()).selectedVehicle,selectedModel.sku);
+    A.equal((await state()).spawned,before.spawned,'tab/model selection does not spawn anything');
+    A.equal((await state()).equipped,before.equipped,'vehicle selection does not equip a weapon');
+    A.equal(ops.length,count,'tab and model choices send no Wanted action');
+    if(!touch){
+      await picker.getByRole('button',{name:INFAMOUS_VEHICLES[1].label,exact:true}).hover();
+      A.equal(await center(),selectedModel.label,'hover cannot retarget explicit Preview');
+    }
+    await press(weaponsTab);A.equal(await weaponsTab.getAttribute('aria-selected'),'true');
+    A.equal((await state()).selectedVehicle,selectedModel.sku,'vehicle choice survives tab changes');
+    await press(vehiclesTab);await waitCenter(selectedModel.label);
+    A.equal((await state()).spawned,before.spawned,'switching back never spawns');
+    if(doPreview){
+      await press(picker.getByRole('button',{name:'Preview selected vehicle: '+selectedModel.label,exact:true}));
+      await picker.waitFor({state:'hidden'});
+      await page.waitForFunction(sku=>window.__cityWanted.gearState().spawned===sku&&!window.__cityWanted.gearState().previewPending&&
+        !!window.__city.S.getObjectByName('infamous-vehicle-'+sku),selectedModel.sku,{timeout:30000});
+      await open();A.equal(await weaponsTab.getAttribute('aria-selected'),'true');
+      await press(vehiclesTab);await waitCenter(selectedModel.label);
+      const withVehicle=await measure();A.deepEqual(withVehicle.problems,[],JSON.stringify(withVehicle));
+      A.ok(withVehicle.buttons.includes('Remove preview vehicle'),'explicit Remove remains available');
+      await press(picker.getByRole('button',{name:'Remove preview vehicle',exact:true}));
+      await picker.waitFor({state:'hidden'});
+      A.equal((await state()).spawned,null,'explicit removal only');
+      A.equal(await page.evaluate(sku=>!!window.__city.S.getObjectByName('infamous-vehicle-'+sku),selectedModel.sku),false);
+      await open();
+    }else await press(weaponsTab);
+    A.equal(await weaponsTab.getAttribute('aria-selected'),'true');
+    A.equal((await state()).equipped,before.equipped,'weapon choice remains unchanged');
+   }
    if(!touch){
     // Existing desktop G hold and arrow/Enter mapping still select the actual gear.
     const labels=await picker.locator('.bc-gear-weapon-slot').evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-label')));
@@ -94,15 +189,7 @@ try{
     await picker.waitFor({state:'hidden'});
     await page.waitForFunction(()=>document.querySelector('.bc-wanted-ammo')?.textContent.includes('6 / 24'),null,{timeout:15000});
     await open();await waitCenter('Pulse sidearm');A.match(await info(),/6 \/ 24 charges/,'center updates from real resupply');
-    await press(picker.getByRole('button',{name:/^Spawn vehicle:/}));
-    await picker.waitFor({state:'hidden'});
-    await page.waitForFunction(()=>document.querySelector('.bc-wanted-status')?.textContent.includes('preview, purchases off'),null,{timeout:30000});
-    await open();
-    const withVehicle=await measure();A.deepEqual(withVehicle.problems,[],JSON.stringify(withVehicle));
-    A.ok(withVehicle.buttons.includes('Remove preview vehicle'),'fourth outer action remains visible and tappable');
-    await press(picker.getByRole('button',{name:'Remove preview vehicle',exact:true}));
-    await picker.waitFor({state:'hidden'});await open();
-    A.equal(await picker.getByRole('button',{name:'Remove preview vehicle',exact:true}).count(),0);
+    await vehiclesCheck(true);
     await press(picker.getByRole('button',{name:'Close',exact:true}));await picker.waitFor({state:'hidden'});
    }else{
     await press(picker.getByRole('button',{name:'Empty hands',exact:true}));await picker.waitFor({state:'hidden'});
@@ -156,11 +243,44 @@ try{
     await press(picker.getByRole('button',{name:'Pulse sidearm',exact:true}));await picker.waitFor({state:'hidden'});
     await page.getByRole('button',{name:'Fire',exact:true}).waitFor();
     await open();await waitCenter('Pulse sidearm');A.match(await info(),/6 \/ 12 charges/);
+    await vehiclesCheck(width===568);
     await press(picker.getByRole('button',{name:'Close',exact:true}));await picker.waitFor({state:'hidden'});
    }
    A.ok(await page.evaluate(()=>window.__cityWanted.active),'closing wheel does not stand down');
+   let cancelledPreview=false;
+   if(width===568){
+    // Use a real, not-yet-loaded local GLB and hold its network response until
+    // an actual stand down is confirmed. No late detached model may appear.
+    const delayed=INFAMOUS_VEHICLES[3];
+    let requestSeen,releaseAsset;
+    const requested=new Promise(resolve=>{requestSeen=resolve;});
+    const gate=new Promise(resolve=>{releaseAsset=resolve;});
+    const matchesAsset=url=>url.endsWith('/'+delayed.model.file);
+    await page.route('**/'+delayed.model.file,async r=>{requestSeen();await gate;await r.continue();});
+    try{
+     await open();await press(vehiclesTab);
+     await press(picker.getByRole('button',{name:delayed.label,exact:true}));
+     A.equal((await state()).spawned,null);
+     await press(picker.getByRole('button',{name:'Preview selected vehicle: '+delayed.label,exact:true}));
+     await picker.waitFor({state:'hidden'});
+     let timeout;
+     try{await Promise.race([requested,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('preview GLB not requested')),15000);})]);}
+     finally{clearTimeout(timeout);}
+     A.equal((await state()).previewPending,true,'actual selected preview loading');
+     A.equal((await state()).spawned,null,'detached until asset ready');
+     await press(page.getByRole('button',{name:'Stand down',exact:true}));
+     await page.waitForFunction(()=>!window.__cityWanted.active&&!window.__cityWanted.gearState().previewPending,null,{timeout:15000});
+     const response=page.waitForEvent('requestfinished',{predicate:r=>matchesAsset(r.url()),timeout:30000});
+     releaseAsset();await response;
+     await page.waitForFunction(()=>!window.__cityWanted.active&&window.__cityWanted.gearState().spawned===null);
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+     await page.waitForTimeout(1200);
+     A.equal(await page.evaluate(sku=>!!window.__city.S.getObjectByName('infamous-vehicle-'+sku),delayed.sku),false,'late preview never enters passive city');
+     cancelledPreview=true;
+    }finally{releaseAsset();}
+   }
    A.ok(!errors.length,errors.join('\n'));
-   console.log(JSON.stringify({width,height,touch,initial,active:true}));
+   console.log(JSON.stringify({width,height,touch,initial,closedWhileActive:true,cancelledPreview}));
   }finally{await context.close();}
  }
 }finally{await browser.close();}

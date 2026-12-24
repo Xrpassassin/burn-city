@@ -16,6 +16,11 @@ const b=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=ang
 // ordering, not additional polling/assertions, and print only on failure.
 const boot=performance.now(), timeline=[], transitions=[], pages=[];
 let phase='observer connect';
+// Hold the phone's actual driver GLTF until its loading prompt is observed.
+// A fixed request delay can expire during the variable boot/approach rendering,
+// skipping the transient UI this test is specifically intended to exercise.
+let releasePhoneDriver,phoneDriverHeld=0;
+const phoneDriverGate=new Promise(resolve=>{releasePhoneDriver=resolve;});
 const at=()=>Math.round(performance.now()-boot);
 const record=(source,event,detail={})=>{
  const row={ms:at(),phase,source,event,...detail};
@@ -45,8 +50,12 @@ async function enter(touch){
  await ctx.route('**/*',async r=>{
   const u=new URL(r.request().url());
   if(u.origin!==base)return r.abort();
-  if(touch&&u.pathname.endsWith('/casual-m-b.gltf')&&u.searchParams.get('gait')==='4')
-    await new Promise(resolve=>setTimeout(resolve,2600));
+  if(touch&&u.pathname.endsWith('/casual-m-b.gltf')&&u.searchParams.get('gait')==='4'){
+   phoneDriverHeld++;
+   record('phone','driver-asset-held',{path:u.pathname});
+   await phoneDriverGate;
+   record('phone','driver-asset-released',{path:u.pathname});
+  }
   return r.continue();
  });
  const p=await ctx.newPage(), messages=[];
@@ -191,7 +200,11 @@ try{
  await approach(phone,'curb-27');
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Driver animation loading'),null,waitOptions);
  A.equal(await phone.evaluate(()=>window.__cityWanted.active),false,'loading a driver does not make a player wanted');
+ A.ok(phoneDriverHeld>0,'the actual phone driver asset is held while loading prompt is visible');
+ record('phone','driver-loading-prompt-observed');
+ releasePhoneDriver();
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
+ console.log('Phone driver loading sequence',JSON.stringify(transitions.filter(r=>r.source==='phone'&&r.event.startsWith('driver-'))));
  const parkedPhone=await verifyParkedDriver(phone,'curb-27');
  await confirmedApproach(phone,'curb-27');
  // Reproduce a stale room pose without freezing Chromium or its touch input.
@@ -279,4 +292,4 @@ try{
  }));
  console.error('CURB_FLEET_DIAGNOSTIC '+JSON.stringify({phase,ms:at(),watching,state,transitions,timeline}));
  throw error;
-}finally{observer?.close();await b.close();}
+}finally{releasePhoneDriver();observer?.close();await b.close();}

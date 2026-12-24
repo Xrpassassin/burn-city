@@ -19,7 +19,13 @@ Gameplay simulation only. No wallet, signing, XRPL calls, real BURN/FUSE payment
 - The panel stays clear of the touch joystick and action buttons in portrait and landscape.
 - Real rewards stay unavailable: the reserve is shown as paused and unfunded.
 
-## Next: Gate 3
-A Testnet-only integration still has to prove issuer and pool allowlists, receipt finality, single-asset AMM deposits and the LP lock before any real activation review.
+## Gate 3: proven on XRPL Testnet
+The Testnet-only integration proved issuer and pool allowlists, receipt finality, single-asset AMM deposits and the LP lock (24/24 live checks). Production stays off.
+
+## Next: Gate 4
+Independent legal, accounting, security and operations review plus explicit activation approval, before anything real is enabled.
 
 Tests: `node --test server/infamous-economy-model.test.js server/infamous-economy.test.js`
+
+## Gate 3: XRPL Testnet proof
+See [infamous-economy-gate3-testnet-proof.md](infamous-economy-gate3-testnet-proof.md). Testnet mode needs `INFAMOUS_ECONOMY=1`, `INFAMOUS_ECONOMY_TESTNET=1` and an allowlisted Testnet `INFAMOUS_ECONOMY_XRPL_RPC`. Production stays off.

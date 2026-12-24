@@ -69,11 +69,15 @@ function createGame({ file, now = () => Date.now() } = {}) {
   function state(session) {
     const inventory = Object.fromEntries(db.prepare('SELECT sku, quantity FROM ie_game_inventory WHERE session=?').all(session).map(r => [r.sku, r.quantity]));
     const receipts = db.prepare('SELECT body FROM ie_game_receipts WHERE session=? ORDER BY created_ms DESC, rowid DESC LIMIT 20').all(session).map(r => JSON.parse(r.body));
-    const open = db.prepare("SELECT * FROM ie_game_quotes WHERE session=? AND state='open' AND expires_ms>? ORDER BY created_ms DESC LIMIT 1").get(session, now());
+    const t0 = now();
+    db.prepare("UPDATE ie_game_quotes SET state='expired' WHERE session=? AND state IN ('open','pending') AND expires_ms<=?").run(session, t0);
+    const open = db.prepare("SELECT * FROM ie_game_quotes WHERE session=? AND state IN ('open','pending') AND expires_ms>? ORDER BY created_ms DESC LIMIT 1").get(session, t0);
+    const last = db.prepare('SELECT * FROM ie_game_quotes WHERE session=? ORDER BY created_ms DESC, rowid DESC LIMIT 1').get(session);
     const runs = db.prepare("SELECT id, job, started_ms FROM ie_game_jobs WHERE session=? AND state='active'").all(session)
       .map(r => ({ run: r.id, job: r.job, readyInSeconds: Math.max(0, Math.ceil((r.started_ms + JOB_RULES[r.job].minSeconds * 1000 - now()) / 1000)) }));
     const done = db.prepare("SELECT job, COUNT(*) n FROM ie_game_jobs WHERE session=? AND day=? AND state='completed' GROUP BY job").all(session, day());
-    return { inventory, receipts, openQuote: open ? publicQuote(open) : null, activeRuns: runs,
+    const lastQuote = last && ['declined', 'expired', 'pending', 'simulated_granted', 'testnet_granted', 'quarantined'].includes(last.state) ? { ...publicQuote(last), state: last.state } : null;
+    return { inventory, receipts, openQuote: open ? publicQuote(open) : null, lastQuote, activeRuns: runs,
       jobsToday: Object.fromEntries(done.map(r => [r.job, r.n])), completedToday: done.reduce((a, r) => a + r.n, 0) };
   }
   const publicQuote = q => ({ id: q.id, sku: q.sku, label: M.SKUS[q.sku].label, currency: q.currency, issuer: q.issuer, receiver: SYNTHETIC_RECEIVER,
@@ -89,7 +93,7 @@ function createGame({ file, now = () => Date.now() } = {}) {
       rewards: { available: false, syntheticReserveQuanta: '0', status: 'paused_unfunded', paidHistory: [],
         note: 'Real token rewards are not available. A reward reserve is unfunded until a later, separately approved gate.' },
       creditsNote: 'Browser-local City Credits stay a valueless practice rehearsal and are never imported here.',
-      session: SESSION.test(session || '') ? state(session) : null };
+      session: SESSION.test(session || '') ? state(session) : null, testnet: testnetStatus() };
   }
 
   function quote(b) {
@@ -98,9 +102,9 @@ function createGame({ file, now = () => Date.now() } = {}) {
     const issuer = SYNTHETIC_ISSUERS[b.currency]; if (!issuer) return [400, { ok: false, error: 'unsupported_currency' }];
     return tx(() => {
       const t = now();
-      db.prepare("UPDATE ie_game_quotes SET state='expired' WHERE session=? AND state='open' AND expires_ms<=?").run(b.session, t);
+      db.prepare("UPDATE ie_game_quotes SET state='expired' WHERE session=? AND state IN ('open','pending') AND expires_ms<=?").run(b.session, t);
       const have = inv(b.session, spec.id);
-      const reserved = db.prepare("SELECT COUNT(*) n FROM ie_game_quotes WHERE session=? AND sku=? AND state='open'").get(b.session, spec.id).n * spec.units;
+      const reserved = db.prepare("SELECT COUNT(*) n FROM ie_game_quotes WHERE session=? AND sku=? AND state IN ('open','pending')").get(b.session, spec.id).n * spec.units;
       if (have + reserved + spec.units > spec.capacity) return [409, { ok: false, error: spec.kind === 'permanent' ? 'already_owned_or_reserved' : 'capacity_reached' }];
       const ex = M.exactQuoteQuanta(spec.targetDrops, SYNTHETIC_PRICE_XRP[b.currency]);
       const amount = ((ex.num + ex.den * 10n - 1n) / (ex.den * 10n)) * 10n;
@@ -115,7 +119,7 @@ function createGame({ file, now = () => Date.now() } = {}) {
     if (!SESSION.test(b.session || '')) return [400, { ok: false, error: 'bad_session' }];
     if (typeof b.quote !== 'string') return [400, { ok: false, error: 'bad_quote' }];
     const outcome = b.outcome ?? 'approve';
-    if (!['approve', 'decline'].includes(outcome)) return [400, { ok: false, error: 'bad_outcome' }];
+    if (!['approve', 'decline', 'pending'].includes(outcome)) return [400, { ok: false, error: 'bad_outcome' }];
     return tx(() => {
       const q = db.prepare('SELECT * FROM ie_game_quotes WHERE id=?').get(b.quote);
       if (!q || q.session !== b.session) return [404, { ok: false, error: 'unknown_quote' }];
@@ -123,9 +127,18 @@ function createGame({ file, now = () => Date.now() } = {}) {
         const r = db.prepare("SELECT body FROM ie_game_receipts WHERE ref=? AND kind='purchase'").get(q.id);
         return [200, { ok: true, repeated: true, receipt: JSON.parse(r.body), state: state(b.session) }];
       }
-      if (q.state !== 'open') return [409, { ok: false, error: 'quote_' + q.state }];
-      if (q.expires_ms <= now()) { db.prepare("UPDATE ie_game_quotes SET state='expired' WHERE id=?").run(q.id); return [409, { ok: false, error: 'quote_expired' }]; }
-      if (outcome === 'decline') { db.prepare("UPDATE ie_game_quotes SET state='declined' WHERE id=?").run(q.id); return [200, { ok: true, declined: true, state: state(b.session) }]; }
+      if (q.state === 'pending' && outcome === 'approve') { /* a pending receipt may still resolve; approval retry is allowed below */ }
+      else if (q.state !== 'open' && !(q.state === 'pending' && outcome === 'decline')) return [409, { ok: false, error: 'quote_' + q.state }];
+      if (q.expires_ms <= now()) { db.prepare("UPDATE ie_game_quotes SET state='expired' WHERE id=?").run(q.id); return [409, { ok: false, error: 'quote_expired', state: state(b.session) }]; }
+      if (outcome === 'decline') {
+        if (q.state === 'pending') return [409, { ok: false, error: 'quote_pending', state: state(b.session) }];
+        db.prepare("UPDATE ie_game_quotes SET state='declined' WHERE id=?").run(q.id); return [200, { ok: true, declined: true, state: state(b.session) }];
+      }
+      if (outcome === 'pending') {
+        // Simulated "submitted, awaiting validated ledger" state. Nothing is granted while pending.
+        db.prepare("UPDATE ie_game_quotes SET state='pending' WHERE id=?").run(q.id);
+        return [202, { ok: true, pending: true, quote: publicQuote(db.prepare('SELECT * FROM ie_game_quotes WHERE id=?').get(q.id)), state: state(b.session) }];
+      }
       const spec = M.SKUS[q.sku];
       if (inv(b.session, spec.id) + spec.units > spec.capacity) return [409, { ok: false, error: 'capacity_reached' }];
       db.prepare('INSERT INTO ie_game_inventory(session,sku,quantity) VALUES(?,?,?) ON CONFLICT(session,sku) DO UPDATE SET quantity=quantity+excluded.quantity').run(b.session, spec.id, spec.units);
@@ -186,8 +199,20 @@ function game() {
   return shared;
 }
 
+// Gate 3 hook: optional XRPL Testnet status. Read-only; loaded lazily and only reports configuration.
+// Testnet mode needs INFAMOUS_ECONOMY=1 + INFAMOUS_ECONOMY_TESTNET=1 + an allowlisted Testnet RPC. Otherwise simulated Gate 2.
+function testnetStatus(env = process.env) {
+  try { const c = require('./infamous-economy-xrpl').testnetConfig(env); return { enabled: c.enabled, mode: c.enabled ? 'xrpl_testnet' : 'simulated', reasons: c.reasons, allowlistConfigured: !!c.allowlist }; }
+  catch { return { enabled: false, mode: 'simulated', reasons: ['adapter_unavailable'], allowlistConfigured: false }; }
+}
+
 async function handle(req, res, url, { json, gate, ip, body }) {
   if (!enabled()) { json(res, 404, { ok: false, error: 'infamous_economy_disabled' }); return true; }
+  if (url.pathname === '/api/infamous-economy/testnet' && req.method === 'GET') {
+    const t = testnetStatus();
+    json(res, 200, { ok: true, gate: 3, testnet: t, realPayments: false, note: 'Testnet adapter status only. No signing, no submission, no mainnet.' });
+    return true;
+  }
   if (gate('ie-ip:' + ip, 90, 60e3)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
   const p = url.pathname, G = game();
   if (p === '/api/infamous-economy' && req.method === 'GET') { json(res, 200, G.overview(url.searchParams.get('session') || '')); return true; }
@@ -201,4 +226,4 @@ async function handle(req, res, url, { json, gate, ip, body }) {
   return true;
 }
 
-module.exports = { enabled, createGame, handle, STORES, JOB_RULES, SYNTHETIC_ISSUERS, QUOTE_TTL_MS };
+module.exports = { enabled, createGame, handle, testnetStatus, STORES, JOB_RULES, SYNTHETIC_ISSUERS, QUOTE_TTL_MS };

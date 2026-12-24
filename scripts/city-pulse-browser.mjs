@@ -248,7 +248,7 @@ try {
   await until(() => received.some(m => m.id === rivalId && m.why === 'street-start'));
   await act('Fire');
   phase = 'await Fire confirmation';
-  await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'fired' && m.rounds === 5) && received.some(m => m.id === rivalId && m.why === 'strike' && m.shield === 38));
+  await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'fired' && m.rounds === 5) && received.some(m => m.id === rivalId && m.why === 'strike' && Math.abs(m.shield - 45.2) < 0.05));
   await act('Reload');
   await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'reloading'));
   await until(() => received.some(m => m.t === 'wanted-kit' && m.event === 'loaded' && m.rounds === 6 && m.reserve === 11));

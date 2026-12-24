@@ -13,6 +13,8 @@ on:
       - 'client/js/player-look*'
       - 'client/wardrobe.css'
       - 'server/avatar-wardrobe.js'
+      - 'server/jetpack.js'
+      - 'test/jetpack-pay-sim.js'
       - 'server/player-look.js'
       - 'server/shop.js'
       - 'test/wardrobe-sim.js'
@@ -32,6 +34,7 @@ jobs:
       - run: npm ci
       - run: npm run test:shared-avatar
       - run: node test/wardrobe-sim.js
+      - run: node test/jetpack-pay-sim.js
       - run: node test/player-model-presence-sim.js
       - run: node --test client/js/folk-gait.test.mjs client/js/city-jetpack-visual.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1

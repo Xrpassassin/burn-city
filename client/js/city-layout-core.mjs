@@ -326,7 +326,7 @@ export function buildFightLayout(eco) {
   const bounds = { limit: CITY_LIMIT };
   return {
     v: layoutVersion(eco?.nodes, eco?.pools),
-    bounds, districts, boxes, shops: [], index, nodes,
+    bounds, districts, boxes, shops: [], index, nodes, streets,
   };
 }
 

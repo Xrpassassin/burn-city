@@ -12,10 +12,10 @@ test('flag: off unless INFAMOUS_ECONOMY=1', () => {
   assert.equal(E.enabled({ INFAMOUS_ECONOMY: '1' }), true);
 });
 
-test('catalog: four stores, server XRP-equivalent targets, synthetic inverse token amounts', () => {
+test('catalog: seven stores, server XRP-equivalent targets, synthetic inverse token amounts', () => {
   const g = E.createGame({});
   const o = g.overview(S1);
-  assert.deepEqual(o.stores.map(s => s.id), ['weapon', 'ammo', 'shield', 'vehicle']);
+  assert.deepEqual(o.stores.map(s => s.id), ['weapon', 'ammo', 'shield', 'armor', 'grenade', 'vehicle', 'special']);
   assert.equal(o.simulated, true); assert.equal(o.realPayments, false); assert.equal(o.realRewards, false);
   const by = Object.fromEntries(o.catalog.map(c => [c.id, c]));
   assert.equal(by.cells.xrpEquivalent, '0.02'); assert.equal(by.forge.xrpEquivalent, '5.00');
@@ -112,7 +112,7 @@ test('HTTP: disabled by default (404); enabled serves simulated flow only', asyn
   });
   await withServer({ INFAMOUS_ECONOMY: '1' }, async (port, dir) => {
     const o = await get(port, '/api/infamous-economy?session=' + S1);
-    assert.equal(o.status, 200); assert.equal(o.body.simulated, true); assert.equal(o.body.catalog.length, 8);
+    assert.equal(o.status, 200); assert.equal(o.body.simulated, true); assert.equal(o.body.catalog.length, 17);
     const q = await get(port, '/api/infamous-economy/quote', { session: S1, sku: 'comet', currency: 'FUSE' });
     assert.equal(q.status, 200); assert.equal(q.body.quote.amountTokens, '6');
     const s = await get(port, '/api/infamous-economy/simulate', { session: S1, quote: q.body.quote.id });

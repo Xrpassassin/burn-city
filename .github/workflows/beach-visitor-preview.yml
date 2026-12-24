@@ -1,0 +1,41 @@
+name: Beach citizen life preview
+on:
+  pull_request:
+    paths:
+      - 'client/js/beach-visitor-*'
+      - 'client/js/beach-parking-plan*'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/estate.js'
+      - 'client/js/npc-life*.mjs'
+      - 'server/npc-world.mjs'
+      - 'server/npc-chat.mjs'
+      - 'server/beach-visitor-world.test.mjs'
+      - 'scripts/beach-visitor-native-browser.mjs'
+      - '.github/workflows/beach-visitor-preview.yml'
+jobs:
+  beach-citizens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci
+      - run: node --test client/js/beach-visitor-life.test.mjs server/beach-visitor-world.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual city visitor preview and free local chat
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8490 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 NPC_CHAT_PROVIDER=off node scripts/city-preview-server.cjs >/tmp/beach-citizens.log 2>&1 &
+          for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:8490/ >/dev/null; then break; fi; sleep 2; done
+          BEACH_VISITOR_PARKING=1 BEACH_VISITOR_SHOTS=beach-citizens-output node scripts/beach-visitor-native-browser.mjs http://127.0.0.1:8490
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beach-citizens-preview
+          path: beach-citizens-output/
+          if-no-files-found: ignore
+      - if: failure()
+        run: cat /tmp/beach-citizens.log

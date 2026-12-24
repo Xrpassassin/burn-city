@@ -9,15 +9,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
-import { activeNpcChatAgent } from './npc-chat.mjs';
+import { activeNpcChatAgent, closeNpcChat } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
-import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation } from './npc-life.mjs';
+import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife, npcObserve } from './npc-life.mjs';
+import { updateBeachVisitor } from './beach-visitor-life.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -116,7 +117,9 @@ async function init() {
     }
   }
   const models = man.models.filter(m => !m.namedOnly || named.some(profile => profile.modelId === m.id));
-  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length;
+  const beachWorld=window.__estate?.beach?.visitorWorld;
+  const beachProfiles=(beachWorld?.profiles||[]).filter(p=>crowdIds.includes(p.modelId));
+  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length;
   const FAR = {}; await Promise.all(models.map(async m => { FAR[m.id] = await loadFar(m, Math.max(1, cap)); }));
   // agents: crowd copies read their source instance; named ones run their own schedule
   const agents = [], rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -134,9 +137,19 @@ async function init() {
     const p = targetFor(district?.assignment(s.id)?.place ?? activeEntry(s.schedule, nowMin()).place) || { x: 0, z: 52 };
     agents.push(initMotion({ named: s, memory: aionEnabled ? makeCitizenMemory(s.id, aionStorage) : null, model: s.modelId, tint: new THREE.Color(1.8, 1.8, 1.8), x: p.x + 3, z: p.z + 3, yaw: 0, n: { x: p.x + 3, z: p.z + 3, yaw: 0 }, walkWeight: 0, hidden: false, place: null, tgt: null, stuck: 0, last: 0 }, rnd(named.indexOf(s), 7), rnd(named.indexOf(s), 2), rnd(named.indexOf(s), 9)));
   }
+  // Share the exact same FAR/near model pool, crowd spacing and chat candidates
+  // as city citizens. No legacy beach silhouette or extra near rig budget.
+  for(const p of beachProfiles){
+    const start=beachWorld.point(p.lane,2.8),idx=k++;
+    const agent=initMotion({beach:p,named:p,model:p.modelId,tint:new THREE.Color(1.8,1.8,1.8),x:start.x,z:start.z,y:beachWorld.height,yaw:beachWorld.yaw,n:{...start,yaw:beachWorld.yaw},walkWeight:0,hidden:true},rnd(idx,7),rnd(idx,2),rnd(idx,9));
+    agent.mind=aionEnabled?npcLife(p.id,p):null;
+    if(agent.mind){agent.habit=agent.mind.profile.habit;agent.curious=agent.mind.profile.curiosity;}
+    agent.beachMotion={...MOTION,snap:Infinity,maxSpeed:p.speed};
+    agents.push(agent);
+  }
   const lives = aionEnabled ? createCitizenLives(c, L) : null;
   CC.agents = agents;   // read-only list for npc-chat.mjs tap picking (x/z/hidden/mind)
-  for (const a of agents) if (lives) {
+  for (const a of agents) if (lives && !a.beach) {
     const id = a.named?.id || (a.src === shop ? 'shopper-' : 'resident-') + a.i;
     const role = a.named?.faction === 'Precinct 1' || id === 'airport-officer' ? 'officer' : a.named?.faction === 'Cinder Crew' ? 'gang' : a.src === shop ? 'shopper' : 'resident';
     lives.attach(a, id, { name: a.named?.name, personality: a.named?.personality, role });
@@ -167,8 +180,12 @@ async function init() {
   // DOM name tags + dialogue for named citizens
   const css = document.createElement('style'); css.textContent = `.czTag{position:fixed;left:0;top:0;pointer-events:none;z-index:4;font:700 11px system-ui;color:#ffe2b8;text-shadow:0 0 4px #000;white-space:nowrap;transform:translate(-50%,-100%)}
 .czBub{position:fixed;left:0;top:0;pointer-events:none;z-index:4;max-width:220px;background:#16101ae6;border:1px solid #ff9b4a88;color:#fff;border-radius:10px;padding:6px 9px;font:12px/1.3 system-ui;opacity:0;transition:opacity .4s}.czBub.on{opacity:1}
+/* The chat sheet already names the speaker and shows the full reply. Keep
+   the world and its ambient timers running, but unpaint only actor overlays
+   for the duration of the real dialog (not unrelated world/location signs). */
+body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
 @media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czTag{font-size:9.5px}}`; document.head.append(css);
-  for (const a of agents) if (a.named || a.mind) { a.tag = document.createElement('div'); a.tag.className = 'czTag'; a.bub = document.createElement('div'); a.bub.className = 'czBub'; document.body.append(a.tag, a.bub); a.next = 0; }
+  for (const a of agents) if (a.named || a.mind) { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; }
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
   const closureSign = district ? document.createElement('div') : null;
   if (closureSign) {
@@ -236,7 +253,48 @@ async function init() {
     }
     for (const a of agents) {
       let tx, tz, tyaw;
-      if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
+      // Server-shared preview replaces the existing actor's route, not their identity/model.
+      const shared = sharedResidentRequired(a.named?.id,window.__citySharedResidents,window.__citySharedResidentEnabled);
+      if (shared) {
+        const row=sharedResidentRow(window.__citySharedResidents,a.named.id);
+        if(!row){
+          // Keep the same actor hidden while awaiting a server receipt. Do
+          // not swap in a cosmetic local resident on visibility/reconnect.
+          a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
+          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;
+          a.sharedResidentMissing=true;
+          if(activeNpcChatAgent()===a)closeNpcChat();
+          continue;
+        }
+        delete a.sharedResidentMissing;
+        a.hidden=false;a.scuffling=false;
+        const [,x,y,z,yaw,moving,revision,state]=row;
+        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
+        const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
+        const ease=1-Math.exp(-12*dt);
+        a.x+=(x-a.x)*ease;a.z+=(z-a.z)*ease;a.yaw=wrap(a.yaw+wrap(yaw-a.yaw)*ease);
+        a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
+        a.sharedResidentRevision=revision;a.sharedResidentState=state==='startled'?'startled':'normal';
+        a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
+        a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':moving?'Walking downtown':'Taking a moment';
+        a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
+        a.yawRate=wrap(a.yaw-prevYaw)/dt;
+        const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
+        const pivot=a.v<.35?Math.abs(wrap(a.yaw-prevYaw))*.22:0;
+        a.ph=(a.ph+(step+pivot)/FAR[a.model].stride)%1;
+        const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
+        a.walkWeight+=(ww*ww*(3-2*ww)-a.walkWeight)*ease;
+        a.still=a.v<.08?(a.still||0)+dt:0;
+        continue;
+      }
+      if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
+        a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
+        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+      }
+      if(a.beach){
+        if(!updateBeachVisitor(a,beachWorld,beachWorld.clock(),activeNpcChatAgent()===a,npcObserve))continue;
+        tx=a.n.x;tz=a.n.z;tyaw=a.n.yaw;
+      }else if (a.named) { stepNamed(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else if (lives && a.mind) { lives.tick(a, dt, now); tx = a.n.x; tz = a.n.z; tyaw = a.n.yaw; }
       else {
         const e = a.src.instanceMatrix.array, o = a.i * 16;
@@ -248,13 +306,14 @@ async function init() {
       const push = (close || lives) ? avoidPush(a, grid, P && Math.hypot(P.x - a.x, P.z - a.z) < 4 ? P : null, a.push || (a.push = { x: 0, z: 0 })) : null;
       const prevYaw = a.yaw;
       const oldX = a.x, oldZ = a.z;
-      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.mind ? liveMotion : MOTION);
-      if (collisionFree && !collisionFree({ x: oldX, z: oldZ }, a)) {
+      const canStep=a.beach?(from,to)=>beachWorld.segment(from,to)&&(!collisionFree||collisionFree(from,to)):collisionFree;
+      let step = stepMotion(a, tx, tz, tyaw, dt, push, a.beachMotion|| (a.mind ? liveMotion : MOTION));
+      if (canStep && !canStep({ x: oldX, z: oldZ }, a)) {
         a.x = oldX; a.z = oldZ; a.v = 0; step = 0;
         if (a.navigation) { a.navigation.x = oldX; a.navigation.z = oldZ; a.navigation.status = 'blocked'; a.navigation.retry = now + 1500; }
       }
-      if (a.mind && !a.scuffling) step += separateCitizen(a, grid, dt, collisionFree, a.spaceStep || (a.spaceStep={x:0,z:0}));
-      a.y = a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
+      if ((a.mind||a.beach) && !a.scuffling) step += separateCitizen(a, grid, dt, canStep, a.spaceStep || (a.spaceStep={x:0,z:0}));
+      a.y = a.beach ? beachWorld.height : a.place?.startsWith('airport:') ? (c.groundAt?.(a.x, a.z, 0) || 0) : 0;
       // feet step while pivoting on the spot, so turns are not a slide
       const pivot = a.v < .35 ? Math.abs(wrap(a.yaw - prevYaw)) * .22 : 0;
       a.ph = (a.ph + (step + pivot) / FAR[a.model].stride) % 1;
@@ -276,7 +335,7 @@ async function init() {
       nearSet = slots.filter(s => s.agent).length;
     }
     for (const s of slots) if (s.agent) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z);
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) continue;
       s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
@@ -291,7 +350,7 @@ async function init() {
       if (a.hidden || a.slot) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x, a.chatYaw ?? a.yaw, a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
       F.anim.array[n * 2] = (a.ph + (a.chatPhase || 0)) % 1; F.anim.array[n * 2 + 1] = Math.max(a.walkWeight, a.chatPivotWeight || 0); drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }
@@ -307,8 +366,9 @@ async function init() {
     for (const a of agents) if (a.named || a.mind) {
       const d = Math.hypot(a.x - cx, a.z - cz); v.set(a.x, a.y + 2.15, a.z).project(cam); const on = !a.hidden && d < (a.named ? 28 : 9) && (a.named || crowdTags++ < 4) && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
-      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.entry?.activity || a.lifeState ? ' · ' + (a.entry?.activity || a.lifeState) : '');
+      const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
+      if(a.sharedResidentState==='startled'){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }

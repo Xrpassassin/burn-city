@@ -45,10 +45,10 @@ export const SPEC = [
   { id: 'f_recap', tab: 'game', group: 'City life', title: 'Daily city recap', desc: 'A short card with what changed since your last visit.', kind: 'toggle', def: true },
   { id: 'aegisToggle', tab: 'game', group: 'City life', title: 'Live AEGIS feed', desc: 'City watch cams, command table, response ops and ticker.', kind: 'toggle', def: true, status: 'aegisStatus' },
   { id: 'tlOpen', tab: 'game', group: 'History', title: 'Replay city history', desc: 'Watch the city get built, day by day.', kind: 'action', label: 'Replay' },
-  { id: 'quality', tab: 'graphics', group: 'Display', title: 'Graphics quality', desc: 'Auto picks for your device. Applying reloads the city.', kind: 'select', commit: true, status: 'qInfo' },
-  { id: 'minor', tab: 'graphics', group: 'Display', title: 'Minor pools', desc: 'Draw the small AMM bridges too. Off is faster.', kind: 'toggle', def: () => window.__city?.TIER !== 'low' },
-  { id: 'dof', tab: 'graphics', group: 'Camera', title: 'Depth of field', desc: 'Soft focus on the distance, cinematic but heavier.', kind: 'toggle' },
-  { id: 'shakeOpt', tab: 'graphics', group: 'Camera', title: 'Burn shake', desc: 'Shake the camera when a big burn lands.', kind: 'toggle' },
+  { id: 'quality', tab: 'graphics', group: 'Display', title: 'Graphics quality', desc: 'Choose a preset for this device.', kind: 'select', commit: true, status: 'qInfo' },
+  { id: 'minor', tab: 'graphics', group: 'World detail', title: 'Minor pools', desc: 'Draw the small AMM bridges too. Off is faster.', kind: 'toggle', def: () => window.__city?.TIER !== 'low' },
+  { id: 'dof', tab: 'graphics', group: 'Camera comfort', title: 'Depth of field', desc: 'Soft focus on the distance, cinematic but heavier.', kind: 'toggle' },
+  { id: 'shakeOpt', tab: 'graphics', group: 'Camera comfort', title: 'Burn shake', desc: 'Shake the camera when a big burn lands.', kind: 'toggle' },
   { id: 'audio', tab: 'audio', group: 'Sound', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
   { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Open the player: our own tracks, streamed only when you press play.', kind: 'proxy', label: 'Open' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
@@ -192,6 +192,35 @@ const CSS = `
  #bcGameMenu .gm-foot{display:none}
  #bcGameMenu .gm-row{flex-wrap:nowrap}#bcGameMenu .gm-row:has(select,input[type=range]) .gm-ctl{flex:none}
 }
+
+/* Graphics: a dedicated display console. Keep the original controls and their
+   keyboard/gamepad row order; lower-priority visual extras stay discoverable. */
+#bcGameMenu #gmPane-graphics .gm-grp{margin:14px 0 7px;letter-spacing:.15em;color:var(--gm-light)}
+#bcGameMenu #gmPane-graphics .gm-grp:first-child{margin-top:5px}
+#bcGameMenu #gmPane-graphics [data-id=quality]{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:15px 16px 13px;border:1px solid var(--gm-edge);border-radius:8px;background:radial-gradient(ellipse at top right,var(--gm-soft),transparent 65%),linear-gradient(135deg,#252226,#141419);overflow:hidden}
+#bcGameMenu #gmPane-graphics [data-id=quality].sel{box-shadow:inset 3px 0 0 var(--gm-light),0 4px 14px #0005}
+#bcGameMenu #gmPane-graphics .gm-row::before{display:none}
+#bcGameMenu #gmPane-graphics [data-id=quality] .gm-txt b{font-size:23px;letter-spacing:.045em}
+#bcGameMenu #gmPane-graphics [data-id=quality] .gm-ctl{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;max-width:none;width:100%}
+#bcGameMenu #gmPane-graphics #quality{width:100%;min-width:0;max-width:none;min-height:48px;font-size:18px;border-radius:4px;border-color:var(--gm-edge);background:#100f15}
+#bcGameMenu #gmPane-graphics [data-id=quality] .gm-step{height:48px;border-radius:4px;border-color:var(--gm-edge)}
+#bcGameMenu #gmPane-graphics [data-id=quality] .gm-apply{grid-column:1/-1;min-height:44px;align-items:center;justify-content:center;border-radius:4px;background:var(--gm-light);border-color:var(--gm-light);color:#141217;box-shadow:none}
+#bcGameMenu #gmPane-graphics .gm-quality-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;margin-top:8px;color:#e1d9d5;font-size:13px;line-height:1.35}
+#bcGameMenu #gmPane-graphics .gm-quality-live{font-weight:700;letter-spacing:.03em;border:1px solid var(--gm-edge);border-radius:3px;padding:3px 8px;color:var(--gm-light);background:#111017}
+#bcGameMenu #gmPane-graphics .gm-quality-help{color:#c9bfbe;min-height:17px}
+#bcGameMenu #gmPane-graphics [data-id=quality].pending .gm-quality-help{color:var(--gm-light)}
+#bcGameMenu #gmPane-graphics .gm-row:not([data-id=quality]){min-height:64px;border-radius:6px;background:#ffffff06;padding:7px 10px 7px 16px}
+#bcGameMenu #gmPane-graphics .gm-row:not([data-id=quality]).sel{background:var(--gm-soft)}
+#bcGameMenu #gmPane-graphics input[type=checkbox]{height:44px;width:76px;border-radius:5px;border-color:var(--gm-edge)}
+#bcGameMenu #gmPane-graphics input[type=checkbox]::after{height:34px;width:32px;top:4px;left:4px;border-radius:3px}
+#bcGameMenu #gmPane-graphics input[type=checkbox]:checked::after{left:39px;background:#fff0dd}
+#bcGameMenu #gmPane-graphics input[type=checkbox]:checked::before{left:10px}
+@media(max-height:480px) and (min-width:560px){
+ #bcGameMenu #gmPane-graphics [data-id=quality]{padding:9px 12px;gap:6px}
+ #bcGameMenu #gmPane-graphics [data-id=quality] .gm-txt b{font-size:21px}
+ #bcGameMenu #gmPane-graphics .gm-quality-meta{margin-top:4px}
+}
+
 @media (prefers-reduced-motion:reduce){#bcGameMenu,#bcGameMenu .gm-frame{transition:none}}
 #secSettings.gm-adopted>:not(summary){display:none!important}
 #bcMenuGear{position:fixed;z-index:90;left:0;top:0;width:44px;height:44px;padding:0;margin:0;border-radius:50%;display:flex;align-items:center;justify-content:center;
@@ -228,6 +257,16 @@ function boot() {
   // fixed group order per tab, so rows adopted late land in the right place
   for (const s of SPEC) groupEl(s.tab, s.group);
   const rowFor = new Map();
+  const applying = new WeakSet();
+  const qualityHint = { auto: 'Automatic recommendation for this device.', low: 'Less visual detail for a lighter workload.', medium: 'Balanced visual detail and performance.', high: 'More detail; heavier on your device.' };
+  function paintQuality(s) {
+    const el = $(s.id), r = rowFor.get(s.id); if (!el || !r) return;
+    const applied = s.applied ?? el.value, pending = el.value !== applied;
+    r.classList.toggle('pending', pending);
+    const current = r.querySelector('.gm-quality-live'), help = r.querySelector('.gm-quality-help');
+    if (current) current.textContent = 'Current: ' + (Array.from(el.options).find(o => o.value === applied)?.textContent || applied);
+    if (help) help.textContent = (qualityHint[el.value] || '') + (pending ? ' Apply to reload the city.' : '');
+  }
   const mkRow = (s, ctlNodes, asLabel) => {
     const r = document.createElement(asLabel ? 'label' : 'div'); r.className = 'gm-row'; r.dataset.id = s.id; r.dataset.kind = s.kind; r.tabIndex = -1;
     const t = document.createElement('div'); t.className = 'gm-txt'; t.innerHTML = '<b></b><small></small>'; t.querySelector('b').textContent = s.title; t.querySelector('small').textContent = s.desc;
@@ -256,6 +295,18 @@ function boot() {
       const nodes = [a, el, b];
       if (s.commit) { const ap = document.createElement('button'); ap.type = 'button'; ap.className = 'gm-act gm-apply'; ap.textContent = 'Apply'; ap.onclick = e => { e.preventDefault(); commit(s); }; nodes.push(ap); }
       const r = mkRow(s, nodes); place(s, r);
+      if (s.commit) {
+        const meta = document.createElement('div'); meta.className = 'gm-quality-meta';
+        meta.innerHTML = '<span class="gm-quality-live"></span><span class="gm-quality-help" id="gmQualityHint" role="status"></span>';
+        r.querySelector('.gm-txt').append(meta); el.setAttribute('aria-describedby', 'gmQualityHint');
+        // The original native select is retained. Changing it is a draft until
+        // the same Apply path used by arrows/key/gamepad commits the change.
+        el.addEventListener('change', e => {
+          if (!isOpen || applying.has(el)) return;
+          e.stopImmediatePropagation(); paintQuality(s);
+        }, true);
+        paintQuality(s);
+      }
       a.onclick = e => { e.preventDefault(); step(s, -1); }; b.onclick = e => { e.preventDefault(); step(s, 1); };
     } else if (s.kind === 'action') { if (!el.getAttribute('aria-label')) el.setAttribute('aria-label', el.textContent.trim()); if (s.label) el.textContent = s.label; place(s, mkRow(s, [el])); el.addEventListener('click', () => close({ instant: true, keepWorld: false }), true); }
     statusOf(s);
@@ -460,11 +511,10 @@ function boot() {
   function step(s, d) {
     const el = $(s.id); if (!el) return; const n = el.options.length; if (!n) return;
     el.selectedIndex = (el.selectedIndex + d + n) % n;
-    if (s.commit) { rowFor.get(s.id)?.classList.toggle('pending', el.value !== (s.applied ?? (s.applied = initialOf(el)))); return; }
+    if (s.commit) { paintQuality(s); return; }
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  const initials = new WeakMap(), initialOf = el => initials.has(el) ? initials.get(el) : el.value;
-  function commit(s) { const el = $(s.id); if (!el) return; s.applied = el.value; rowFor.get(s.id)?.classList.remove('pending'); el.dispatchEvent(new Event('change', { bubbles: true })); }
+  function commit(s) { const el = $(s.id); if (!el) return; s.applied = el.value; paintQuality(s); applying.add(el); try { el.dispatchEvent(new Event('change', { bubbles: true })); } finally { applying.delete(el); } }
   function nudge(r, d) {
     const k = r.dataset.kind, c = ctrl(r); if (!c) return;
     if (k === 'select') step(byId[r.dataset.id], d);
@@ -497,9 +547,13 @@ function boot() {
       if (s.kind === 'proxyToggle') { const want = s.def; if (s.state() !== want) { $(s.id)?.click(); changed.push(s.id); const cb = $('gm_' + s.id); if (cb) setTimeout(() => cb.checked = s.state(), 50); } continue; }
       const el = $(s.id); if (!el) continue; const d = defaultOf(s, el);
       if (el.type === 'checkbox') { if (el.checked !== !!d) { el.checked = !!d; el.dispatchEvent(new Event('change', { bubbles: true })); changed.push(s.id); } }
+      else if (s.commit) {
+        const needCommit = String(s.applied ?? el.value) !== String(d);
+        el.value = d;
+        if (needCommit) { commit(s); changed.push(s.id); } else paintQuality(s);
+      }
       else if (String(el.value) !== String(d)) {
         el.value = d; if (el.type === 'range') { el.dispatchEvent(new Event('input', { bubbles: true })); fill(rowFor.get(s.id)); }
-        if (s.commit) { s.applied = d; rowFor.get(s.id)?.classList.remove('pending'); }
         el.dispatchEvent(new Event('change', { bubbles: true })); changed.push(s.id);
       }
     }
@@ -521,7 +575,7 @@ function boot() {
     if (!isOpen) {
       window.__flightRelease?.();
       opener = document.activeElement; isOpen = true; clearTimeout(hideT);
-      for (const s of SPEC) if (s.commit) { const el = $(s.id); if (el) { s.applied = el.value; rowFor.get(s.id)?.classList.remove('pending'); } }
+      for (const s of SPEC) if (s.commit) { const el = $(s.id); if (el) { s.applied = el.value; paintQuality(s); } }
       for (const s of SPEC) if (s.kind === 'proxyToggle') { const cb = $('gm_' + s.id); if (cb) cb.checked = s.state(); }
       root.querySelectorAll('.gm-row').forEach(r => r.querySelector('input[type=range]') && fill(r));
       if (document.pointerLockElement) document.exitPointerLock?.();
@@ -539,7 +593,7 @@ function boot() {
     if (!isOpen) return false; isOpen = false; disarm();clearSpaceCapture();
     document.dispatchEvent(new Event('bc:destinations-hidden'));
     const sq = SPEC.find(s => s.commit && rowFor.get(s.id)?.classList.contains('pending'));
-    if (sq) { const el = $(sq.id); if (el && sq.applied != null) el.value = sq.applied; rowFor.get(sq.id)?.classList.remove('pending'); }   // un-applied quality pick is dropped
+    if (sq) { const el = $(sq.id); if (el && sq.applied != null) el.value = sq.applied; paintQuality(sq); }   // un-applied quality pick is dropped
     holdPause(false); if (paused && window.__cityPaused) window.__cityPaused = false; paused = false;
     document.body.classList.remove('gm-open'); root.classList.remove('vis'); gear.hidden = false; placeGear(true);
     const done = () => { if (!isOpen) root.classList.remove('on'); };
@@ -552,7 +606,7 @@ function boot() {
   for (const t of tabs) t.addEventListener('click', () => setTab(t.dataset.tab));
   root.addEventListener('pointermove', e => { const r = e.target.closest?.('.gm-row'); if (!r || r.classList.contains('sel') || e.pointerType !== 'mouse') return; const i = rows().indexOf(r); if (i >= 0) { sel = i; mark(false); } });
   root.addEventListener('focusin', e => {
-    const row=e.target.closest?.('[data-kind=destination]');
+    const row=e.target.closest?.('[data-kind=destination],#gmPane-graphics .gm-row');
     if (!row) return;
     const i=rows().indexOf(row);
     if (i>=0 && i!==sel) { sel=i; mark(false); }

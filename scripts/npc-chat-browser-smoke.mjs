@@ -22,7 +22,7 @@ const HARNESS = `<!doctype html><html><head><meta name="viewport" content="width
 import * as THREE from 'three';
 const cv = document.getElementById('c');
 const C = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .1, 1000); C.position.set(0, 1.7, 7); C.lookAt(0, 1, 0); C.updateMatrixWorld(); C.updateProjectionMatrix();
-const bub = document.createElement('div'); bub.className = 'czBub'; document.body.append(bub);
+const bub = document.createElement('div'); bub.className = 'czBub on'; bub.textContent = 'Morning from the street.'; document.body.append(bub);
 const market = new URLSearchParams(location.search).has('cinder-market');
 window.__cityScene = 'xrpl';
 window.__city = { C, R: { domElement: cv } };
@@ -49,13 +49,17 @@ try {
     const ctx = await browser.newContext({ ...v.ctx, serviceWorkers: 'block' });
     const page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(String(e)));
     const sent = [];
+    const LATE_QUERY = 'One more question before I go?', LATE_REPLY = 'See you around the city!';
+    let releaseLate; const lateGate = new Promise(resolve => { releaseLate = resolve; });
     await ctx.route('**/*', async route => {
       const u = new URL(route.request().url());
       if (u.origin !== ORIGIN) return route.abort();
       if (u.pathname === '/api/npcs/chat') {
         const b = JSON.parse(route.request().postData() || '{}'); sent.push(b);
-        await new Promise(ok => setTimeout(ok, 500));   // long enough to see the typing indicator
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, npc: { id: b.npcId, name: 'Maya Brooks', role: 'resident' }, reply: 'Morning! Hot Beans has the best coffee on the block.', ai: false, reason: 'no_key' }) });
+        if (b.text === LATE_QUERY) await lateGate; // deterministic response after the real Close action
+        else await new Promise(ok => setTimeout(ok, 500));   // long enough to see the typing indicator
+        const reply = b.text === LATE_QUERY ? LATE_REPLY : 'Morning! Hot Beans has the best coffee on the block.';
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, npc: { id: b.npcId, name: 'Maya Brooks', role: 'resident' }, reply, ai: false, reason: 'no_key' }) });
       }
       if (u.pathname === '/__npcchat.html') return route.fulfill({ status: 200, contentType: 'text/html', body: HARNESS });
       const f = join(ROOT, decodeURIComponent(u.pathname));
@@ -93,7 +97,11 @@ try {
       await page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' }).waitFor({ timeout: 5000 });
       assert.equal(await page.locator('#npcChat .npcc-typing').count(), 0, 'typing indicator removed');
       assert.equal(sent.length, 1); assert.equal(sent[0].npcId, 'maya'); assert.equal(sent[0].text, 'Where can I get coffee? wasd'); assert.ok(Array.isArray(sent[0].history));
-      assert.match(await page.locator('.czBub').textContent(), /Hot Beans/, 'reply also shows as the NPC speech bubble');
+      const delivered = page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' });
+      assert.equal(await delivered.count(), 1, 'the delivered reply appears exactly once in the open chat log');
+      assert.equal(await delivered.isVisible(), true, 'the single chat reply is visibly rendered');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'active conversation clears the previous ambient speech bubble');
+      assert.doesNotMatch(await page.locator('.czBub').textContent(), /Hot Beans/, 'active chat reply is never copied into an ambient bubble');
       await page.screenshot({ path: join(OUT, v.name + '-open.png') });
       // second message carries the first exchange as history
       await page.locator('#npcChat input').fill('Thanks!'); await page.locator('#npcChat button[type=submit]').click();
@@ -101,11 +109,39 @@ try {
       assert.deepEqual(sent[1].history.map(h => h.role), ['user', 'npc']);
       if (touch) await page.locator('#npcChat .npcc-x').tap(); else await page.keyboard.press('Escape');
       assert.equal(await page.locator('#npcChat').isVisible(), false, (touch ? '✕' : 'Esc') + ' closes');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'closing a completed conversation does not re-light a stale ambient recap');
+      assert.doesNotMatch(await page.locator('.czBub').textContent(), /Hot Beans/, 'no old duplicate reply after close');
       // reopening keeps the conversation
       if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
       await page.locator('#npcChat').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#npcChat .npcc-m.me').count(), 2, 'history kept per NPC');
       assert.equal(await page.locator('.npcc-cinder').count(), 0, 'ordinary city chat has no catalog');
+      // A pointer close can focus the button itself. Real movement keys must
+      // return to the game immediately, not disappear into the hidden sheet.
+      const close = page.getByRole('button', {name: 'Close chat'});
+      const prior = await page.evaluate(() => window.__gameKeys);
+      if (touch) await close.tap(); else await close.click();
+      await page.keyboard.press('KeyA');
+      assert.equal(await page.evaluate(() => window.__gameKeys), prior + 1, 'immediate movement key reaches game after close');
+      assert.equal(await page.evaluate(() => document.querySelector('#npcChat').contains(document.activeElement)), false, 'closed sheet releases focus');
+      // A genuine late response still has an ambient destination when the
+      // player leaves before it arrives. The mock is explicitly held until
+      // after Close so no renderer or response-timing race can satisfy this.
+      if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      await page.locator('#npcChat').waitFor({ state: 'visible' });
+      await page.locator('#npcChat input').fill(LATE_QUERY);
+      if (touch) await page.locator('#npcChat button[type=submit]').tap(); else await page.locator('#npcChat button[type=submit]').click();
+      await page.locator('#npcChat .npcc-typing').waitFor({ state: 'visible', timeout: 2000 });
+      if (touch) await close.tap(); else await close.click();
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'late response conversation is closed before delivery');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'no ambient line is shown before the held reply arrives');
+      releaseLate();
+      const late = page.locator('.czBub.on', { hasText: LATE_REPLY });
+      await late.waitFor({ timeout: 5000 });
+      assert.equal(await late.count(), 1, 'one late reply uses the existing ambient bubble');
+      assert.equal(await late.textContent(), LATE_REPLY, 'the late ambient reply preserves the actual returned text');
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'late reply does not reopen chat');
+      assert.deepEqual(sent[2].history.map(h => h.role), ['user','npc','user','npc'], 'late reply request keeps prior conversation');
       await page.goto(ORIGIN + '/__npcchat.html?cinder-market=1');
       await page.waitForFunction(() => window.__ready);
       const [nx, ny] = await page.evaluate(() => window.__npcAt());
@@ -119,11 +155,11 @@ try {
       assert.equal(await page.locator('.npcc-cinder li:visible').count(), 8);
       const shelf = await page.locator('.npcc-cinder').boundingBox();
       assert.ok(shelf.width <= vp.width && shelf.x >= 0);
-      assert.equal(sent.length, 2, 'opening the catalog makes no API call');
+      assert.equal(sent.length, 3, 'opening the catalog makes no API call');
       assert.deepEqual(errors, []);
       console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
     } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }
-    await ctx.close();
+    releaseLate(); await ctx.close();
   }
 } finally { await browser.close(); }
 if (failures) { console.error(failures + ' view(s) failed'); process.exit(1); }

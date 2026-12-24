@@ -1,6 +1,7 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+import { sharedResidentChatAvailable } from './citizens-core.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 
@@ -32,11 +33,11 @@ const roleLabel = r => ({ gang: 'Cinder Crew', officer: 'Officer', cop: 'Police'
 function candidates() {
   const out = [], agents = window.__cityCitizens?.agents || [];
   for (const a of agents) {
-    if (a.hidden || !Number.isFinite(a.x)) continue;
-    const id = a.mind?.profile?.id || a.named?.id; if (!id) continue;
+    if (a.hidden || a.sharedResidentState==='startled' || !Number.isFinite(a.x)) continue;
+    const id = a.mind?.profile?.id || a.named?.id; if (!id || !sharedResidentChatAvailable(id,a,window.__citySharedResidents,window.__citySharedResidentEnabled)) continue;
     out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
   }
-  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x)) out.push(c); } catch { /* optional module */ } }
+  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x) && sharedResidentChatAvailable(c.id,c.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) out.push(c); } catch { /* optional module */ } }
   return out;
 }
 // Screen-space pick: nearest NPC under the pointer, within a radius scaled by its on-screen height.
@@ -131,7 +132,11 @@ function build() {
   document.body.append(sheet);
   const input = sheet.querySelector('input'), form = sheet.querySelector('form');
   // Keys typed here never reach the game (WASD/E/Q/H/V shortcuts); Esc closes.
-  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => { if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); } e.stopPropagation(); });
+  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => {
+    if (!state.open) return;
+    if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); }
+    e.stopPropagation();
+  });
   for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'wheel']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   sheet.querySelector('.npcc-x').addEventListener('click', () => closeNpcChat());
   form.addEventListener('submit', e => { e.preventDefault(); send(input.value); });
@@ -170,7 +175,7 @@ function resetConfrontation(text='') {
   confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
-  if (!conversationAvailable() || !npc?.id) return false;
+  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) return false;
   build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
@@ -185,12 +190,21 @@ export function openNpcChat(npc) {
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
   const input = sheet.querySelector('input'); input.value = '';
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
-  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => input.focus({ preventScroll: true }), 30);
+  const opened = current;
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
+    if (state.open && current === opened) input.focus({ preventScroll: true });
+  }, 30);
   return true;
 }
 export function closeNpcChat() {
   if (!sheet || sheet.hidden) return;
-  sheet.hidden = true; state.open = false; window.__npcChatOpen = false; sheet.querySelector('input').blur(); current = null;
+  state.open = false; window.__npcChatOpen = false; current = null;
+  // A clicked close/back-off button can retain focus until the next paint.
+  // Release any dialogue control synchronously so the very next native key
+  // reaches the city rather than disappearing into a hidden chat sheet.
+  const focused = document.activeElement;
+  if (sheet.contains(focused)) focused.blur();
+  sheet.hidden = true;
 }
 async function send(raw) {
   const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current) return;
@@ -218,7 +232,18 @@ async function send(raw) {
   for (const f of window.__npcChatOnReply || []) { try { const t = f({ npc, data, text }); if (t) ev = t; } catch { /* optional module */ } }
   if (current?.id === npc.id) line('npc', reply, ev);
   h.push({ role: 'npc', text: reply, ...(ev ? { ev } : {}) }); state.lastReply = reply; state.lastAi = ai; state.lastEvent = ev; state.lastTone = data?.tone || null;
-  if (npc.agent?.bub) { npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply; npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000; npc.agent.next = performance.now() + 12000; }
+  if (npc.agent?.bub) {
+    // A reply already delivered to the open sheet should not reappear as a
+    // truncated ambient recap on close. Keep the normal speech delay and
+    // the existing late-reply behavior when that conversation has closed.
+    if (state.open && current?.id === npc.id) {
+      npc.agent.bub.classList.remove('on'); npc.agent.hideAt = 0;
+    } else {
+      npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply;
+      npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000;
+    }
+    npc.agent.next = performance.now() + 12000;
+  }
   if (current?.id === npc.id && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
 }
 

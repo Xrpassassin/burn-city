@@ -21,6 +21,21 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
    await ctx.routeWebSocket('**/*',ws=>ws.close());
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;}});
+   // Force the previously failing startup order: on the art page, the
+   // tavern's existing 500 ms boot poll resumes after the base scene is ready.
+   // Do not replace any module or layout: production citylife must wait for
+   // this real tavern's collider claim before allocating civic lots.
+   if(enabled)await ctx.addInitScript(()=>{
+     const later=window.setTimeout.bind(window);window.__civicBarDelayed=false;
+     window.setTimeout=function(fn,ms,...args){
+       if(ms===500&&!window.__civicBarDelayed&&new Error().stack.includes('/js/ember-bar-building.mjs:')){
+         window.__civicBarDelayed=true;
+         const afterReady=()=>window.__ready?later(fn,750,...args):later(afterReady,100);
+         return later(afterReady,100);
+       }
+       return later(fn,ms,...args);
+     };
+   });
    const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
    const loadedSnapshots=[...snapshots].map(async ([path,body])=>{
      const response=await page.waitForResponse(r=>new URL(r.url()).origin===base&&new URL(r.url()).pathname===path);
@@ -32,6 +47,8 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.42&embervista=1&emberharbor=1&emberfurniture='+(enabled?1:0),{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    console.log('committed world snapshots',label,enabled,JSON.stringify(await Promise.all(loadedSnapshots)));
+   if(enabled)assert.equal(await page.evaluate(()=>window.__civicBarDelayed),true,'exercised deferred tavern boot');
+   assert.equal(await page.evaluate(()=>window.__emberBarBuilding?.ready),true,'real tavern constructed before civic placement');
    const state=await page.evaluate(async touch=>{
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');
     const point=p=>[p.x,p.y??0,p.z].map(v=>+v.toFixed(6));

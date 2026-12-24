@@ -3,6 +3,7 @@
 'use strict';
 
 const rooms = new Map();
+const settlementListeners = new Set();   // read-only ?mode=estates-settlement sockets (estate interiors)
 let nextPeerId = 1;
 const MAX_POSITION = 240;
 const MAX_Y = 185; // City jetpack ceiling is 180 m.
@@ -96,4 +97,24 @@ function attach(ws, url, instanceManager, opts = {}) {
   ws.on('error', remove);
 }
 
-module.exports = { attach, cleanPosition, isPlausibleStep };
+// Settlement builder live sync: relay a server-side event to every Estates presence socket in every instance.
+// Listeners are read-only; the payload is produced by server/estate-settlement-builder.js (never includes wallets).
+const sendBig = (ws, value) => {   // settlement snapshots can exceed the 32 KiB presence backpressure cap
+  if (ws.readyState === 1 && ws.bufferedAmount < 512 * 1024) { try { ws.send(JSON.stringify(value)); } catch {} }
+};
+function broadcastAll(value) {
+  let sent = 0;
+  for (const room of rooms.values()) for (const peer of room.values()) { sendBig(peer.ws, value); sent++; }
+  for (const ws of settlementListeners) { if (ws.readyState !== 1) { settlementListeners.delete(ws); continue; } sendBig(ws, value); sent++; }
+  return sent;
+}
+
+function addSettlementListener(ws) {
+  if (settlementListeners.size >= 400) { try { ws.close(1013, 'settlement_listeners_full'); } catch {} return; }
+  settlementListeners.add(ws);
+  send(ws, { type: 'estate_settlement_hello' });
+  const drop = () => settlementListeners.delete(ws);
+  ws.on('close', drop); ws.on('error', drop);
+}
+
+module.exports = { attach, cleanPosition, isPlausibleStep, broadcastAll, addSettlementListener };

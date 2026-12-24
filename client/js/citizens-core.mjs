@@ -81,3 +81,28 @@ export const BUDGET = {   // near (rigged) slots / near radius m / far cull radi
   phoneHigh: { near: 8, nearR: 20, farR: 300 }
 };
 export const budgetFor = (tier, mobile) => mobile && tier === 'high' ? BUDGET.phoneHigh : (BUDGET[tier] || BUDGET.medium);
+
+// Keep the capability of the confirmed room even while its rows are absent.
+// A browser offline event can arrive well before its native WebSocket closes;
+// queued rows must not make the resident interactable during that gap.
+export function sharedResidentReceipt(enabled, rows, welcome, online) {
+  const hasRows=Array.isArray(rows);
+  return {enabled:welcome?hasRows:hasRows?true:enabled, rows:online!==false&&hasRows?rows:null};
+}
+
+// A previously server-owned resident remains authoritative while its room
+// connection is absent; a local fallback must never become interactive.
+// Only a confirmed welcome without the capability returns it to local life.
+export function sharedResidentRequired(id, rows, enabled) {
+  return id==='calloway' && (enabled===true || Array.isArray(rows));
+}
+export function sharedResidentRow(rows, id) {
+  if(!Array.isArray(rows))return null;
+  return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||r[7]==='startled'))||null;
+}
+export function sharedResidentChatAvailable(id, actor, rows, enabled) {
+  if(!sharedResidentRequired(id,rows,enabled))return true;
+  const row=sharedResidentRow(rows,id);
+  return !!(actor?.authorityBound&&!actor.hidden&&row?.[7]==='normal'&&actor.sharedResidentState!=='startled');
+}

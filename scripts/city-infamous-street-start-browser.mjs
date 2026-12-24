@@ -9,6 +9,29 @@ try{
     await ctx.routeWebSocket(url => url.origin !== base.replace(/^http/, 'ws'), socket => socket.close());
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
     const page=await ctx.newPage();
+    // The same city presence socket carries nearby AMM interest. An oversized
+    // frame disconnects the player (and closes the opt-in dialog). Exercise
+    // the real frame and server acknowledgement in the short landscape case.
+    const monitorPoolWire=width===568;
+    const poolWire={welcomes:0,closes:0,sent:[],accepted:[]};
+    let ackResolve;
+    const poolAck=new Promise(resolve=>{ackResolve=resolve;});
+    if(monitorPoolWire)page.on('websocket',ws=>{
+      if(!ws.url().startsWith(base.replace(/^http/,'ws')+'/?mode=city'))return;
+      ws.on('close',()=>poolWire.closes++);
+      ws.on('framesent',({payload})=>{
+        const m=JSON.parse(payload);
+        if(m.t==='ammn')poolWire.sent.push({bytes:Buffer.byteLength(payload),count:m.a.length});
+      });
+      ws.on('framereceived',({payload})=>{
+        const m=JSON.parse(payload);
+        if(m.t==='w')poolWire.welcomes++;
+        if(m.t==='ammx'&&Number.isInteger(m.a)){
+          poolWire.accepted.push(m.a);
+          ackResolve();
+        }
+      });
+    });
     const query=new URLSearchParams({mode:'explore',pos,q:'low',noguide:'1',citysrv:base});
     await page.goto(base+'/?'+query,{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.__cityWanted?.citywide&&window.__city?.P?.onGround,null,{timeout:90000});
@@ -62,6 +85,24 @@ try{
         await send('touchEnd',[]);
         assert.deepEqual(await stick(),{x:0,y:0,id:null},'the next drag works and releases normally');
       }finally{await cdp.detach();}
+    }
+    if(monitorPoolWire){
+      // Interest refresh is periodic (~20 seconds when standing still).
+      // Wait only for an actual server ack if one hasn't been observed.
+      let ackTimeout;
+      try{
+        await Promise.race([poolAck,new Promise((_,reject)=>{
+          ackTimeout=setTimeout(()=>reject(new Error('No nearby pool acknowledgement: '+JSON.stringify(poolWire))),30000);
+        })]);
+      }finally{clearTimeout(ackTimeout);}
+      const diagnostic=JSON.stringify(poolWire);
+      assert.ok(poolWire.sent.length>0,'actual nearby pool interest frame: '+diagnostic);
+      assert.ok(poolWire.sent.every(p=>p.bytes<=512&&p.count>0),'interest packet fits the city WebSocket: '+diagnostic);
+      assert.ok(poolWire.accepted.some(n=>n>0&&n<=Math.max(...poolWire.sent.map(p=>p.count))),'real server accepts interest: '+diagnostic);
+      assert.equal(poolWire.welcomes,1,'same authoritative city session through opt-in, leave and nearby interest: '+diagnostic);
+      assert.equal(poolWire.closes,0,'nearby interest never disconnects city presence: '+diagnostic);
+      assert.equal(await page.evaluate(()=>window.__cityWanted.active),false,'remains passive after real stand down');
+      console.log('568×320: nearby interest fits 512-byte city socket and server acknowledges without disconnect',diagnostic);
     }
     console.log(`${width}×${height}: cancel stays passive, opted in and stood down in distant district without teleport`);
     await ctx.close();

@@ -34,6 +34,18 @@ export function decodeStreetFleet(buffer){
  if(batches.some(b=>!b.indices.length||b.lamps.some(v=>!Number.isFinite(v)||Math.abs(v)>10)))throw Error('Bad street fleet part');
  return batches;
 }
+// Share only the original 539 KB asset bytes, not mutable decoded arrays.
+// Separate consumers decode their own working copies. No extra network request
+// when the beach preview and street traffic need the same asset concurrently.
+// A fetch or decode failure clears the cached promise for a later retry.
+let fleetBytes;
+export function loadStreetFleetData(){
+ if(!fleetBytes)fleetBytes=fetch(new URL('../assets/traffic/street-fleet.bin',import.meta.url))
+  .then(r=>{if(!r.ok)throw Error('Street fleet unavailable');return r.arrayBuffer();});
+ const pending=fleetBytes;
+ return pending.then(decodeStreetFleet)
+  .catch(error=>{if(fleetBytes===pending)fleetBytes=undefined;throw error;});
+}
 // Quiet electric trims on a few ambient sedans and vans, never a different physics type.
 export function streetFleetStyle(car){
  if(car.spec||!Number.isInteger(car.i))return car.type;

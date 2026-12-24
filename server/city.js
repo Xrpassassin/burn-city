@@ -37,7 +37,18 @@ const { makeWanted, infamousEnabled } = require('./city-wanted');
 const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
+const { makeResidents } = require('./city-residents');
 const { canonicalNpcProfile } = require('./npc-world.mjs');
+// Nearby AMM tube traffic (server/amm-nearby-watch.js): players report the pools around them ({t:'ammn',a:[amm...]}),
+// and validated swaps eco.js already streams for those pools are relayed back ({t:'ammx',x:[...]}) so nearby buildings get live ships.
+const { createNearbyWatch } = require('./amm-nearby-watch');
+const ecoPools = () => { try { return (Eco.data() || {}).pools || []; } catch { return []; } };
+const Nearby = process.env.AMM_NEARBY === '0' ? null : createNearbyWatch({
+  known: () => new Set(ecoPools().filter(p => p.amm).map(p => p.amm)),
+  covered: () => ecoPools().filter(p => p.amm).map(p => p.amm),   // eco.js subscribes every city pool (core + promoted shards)
+  recent: () => { try { return Eco._recent() || []; } catch { return []; } },
+});
+if (Nearby && typeof Eco.onTrades === 'function') Eco.onTrades(list => { for (const rec of list) Nearby.onTrade(rec, (c, o) => { if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(o)); }); });
 function roomOf(key) {
   let room = rooms.get(key);
   if (!room) {
@@ -47,11 +58,12 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});
     }
+    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;});
     rooms.set(key, room);
   }
   return room;
@@ -74,7 +86,7 @@ function attach(ws, url, pass, ip, routes) {
   if (acct) c.fl = Flair.tier(acct, v => { c.fl = v; mark(); });
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true } : {}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true } : {}), ...(room.residents?{residents:room.residents.snapshot()}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -83,6 +95,7 @@ function attach(ws, url, pass, ip, routes) {
       if (m.op==='release' && room.vehicles.driver(id)?.bay.id===m.id) room.vehicles.release(id,n);
       if (m.op==='claim') {
         const granted=room.vehicles.claim(c,m.id,n,room.wanted.position(c)||c);
+        if(granted&&room.residents)room.wanted.invalidateResidentPose(c);
         send(ws,{t:'cv',op:granted?'granted':'denied',id:m.id});
       }
       return;
@@ -128,6 +141,7 @@ function attach(ws, url, pass, ip, routes) {
     else if (m.t === 'ab') {   // AEGIS Response Ops relay: a beacon hold heartbeat (h) or stabilization (s); cosmetic only, no rewards server-side
       if (rate('ab:' + room.key + ':' + c.id, 14, 10e3) || typeof m.k !== 'string' || !/^w\d{1,10}-[0-2]$/.test(m.k)) return;
       const s = JSON.stringify({ t: 'ab', pid: id, name: c.name, k: m.k, h: m.h ? 1 : 0, s: m.s ? 1 : 0 }); for (const o of clients.values()) if (o.id !== id) send(o.ws, s); }
+    else if (m.t === 'ammn') { if (!Nearby || room.key !== 'xrpl') return; if (c.ammnAt && n - c.ammnAt < 1500) return; c.ammnAt = n; const acc = Nearby.setInterest(c, Array.isArray(m.a) ? m.a.slice(0, 40) : []); const rec = Nearby.recentFor(c); send(ws, { t: 'ammx', a: acc.length, ...(rec.length ? { x: rec } : {}) }); }
     else if (m.t === 'nft') { if (!c.acct || rate('nft:' + room.key + ':' + c.id, 4, 60e3)) return; c.nft = Nft.charFor(c.acct); bcast({ t: 'n', m: { [id]: c.nft } }); }
     else if (m.t === 'c') {
       if (!c.acct) return send(ws, { t: 'e', e: 'sign_in_with_xaman' });
@@ -144,7 +158,7 @@ function attach(ws, url, pass, ip, routes) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
+  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {
@@ -152,6 +166,7 @@ setInterval(() => {
     for (const c of clients.values()) if (c.emUntil && c.emUntil <= Date.now()) { c.emUntil = 0; room.dirty = true; }
     const now=Date.now();
     room.wanted?.tick(now);
+    room.residents?.tick(now);
     if(room.vehicles){
       room.vehicles.tick(now);
       for(const c of clients.values())if(room.vehicles.driver(c.id)&&!room.wanted.position(c))room.vehicles.release(c.id,now);
@@ -161,10 +176,10 @@ setInterval(() => {
     const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });
     const emotes = {};
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster() } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot()}: {}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();
 setInterval(() => { for (const room of rooms.values()) for (const c of room.clients.values()) if (c.acct) { const v = Flair.tier(c.acct, t => { c.fl = t; room.dirty = true; }); if (v !== c.fl) { c.fl = v; room.dirty = true; } } }, 120e3).unref();
 setInterval(() => { for (const room of rooms.values()) { const m = {}; let any = false; for (const c of room.clients.values()) if (c.acct) { const n = Nft.charFor(c.acct); if ((n?.id || null) !== (c.nft?.id || null)) { c.nft = n; m[c.id] = n; any = true; } } if (any) { const s = JSON.stringify({ t: 'n', m }); for (const c of room.clients.values()) send(c.ws, s); } } }, 60e3).unref();
-module.exports = { attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };
+module.exports = { Nearby, attach, roomKey, roomCount: () => rooms.size, count: () => { let n = 0; for (const room of rooms.values()) n += room.clients.size; return n; } };

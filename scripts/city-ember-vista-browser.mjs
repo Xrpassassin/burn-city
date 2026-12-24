@@ -176,7 +176,7 @@ try {for(const [label,viewport,mobile,cam] of views.filter(v=>!process.env.EMBER
    assert.ok(art.landscape.every(x=>x.count>0));
    if(snapshotOnly)assert.deepEqual(art.gold.shares,[0],'offline snapshot must not invent any verified lock share');
    else assert.ok(art.gold.shares.some(x=>x>.8)&&art.gold.shares.includes(0),'existing synthetic verified/unverified LP cases must both remain');
-   assert.ok(art.rail.every(r=>r.picked&&r.colour===r.act&&r.kind===(enabled||priorArt?'ShaderMaterial':'MeshBasicMaterial')&&r.blend===(enabled||priorArt?1:2)&&(!(enabled||priorArt)||r.uniformOp===r.op)),'rail geometry remains pickable, exact activity hue and opacity data retained');
+   assert.ok(art.rail.every(r=>r.picked&&r.colour===r.act&&(r.kind==='ShaderMaterial'&&r.blend===1&&r.uniformOp===r.op||!(enabled||priorArt)&&r.kind==='MeshBasicMaterial'&&r.blend===2)),'rail geometry remains pickable, exact activity hue and opacity data retained (default rails may be the pneumatic glass ShaderMaterial)');
    const signature=await page.evaluate(worldSignature);
    const metrics=await page.evaluate(frameStats);
    if(previous){assert.deepEqual(signature,previous.signature,'art pass may not alter token metrics, district placement, AMM or road geometry');

@@ -28,7 +28,8 @@ try{
   await page.waitForFunction(()=>window.__ready===true&&window.__ammGold?.mesh?.geometry?.attributes?.gShare&&
     window.__swirl?.n>0&&window.__ammLock?.test&&
     document.getElementById('loader')?.classList.contains('done'),null,{timeout:90000});
-  await page.waitForFunction(()=>getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:12000});
+  // Poll the computed CSS state independently of the software-WebGL frame cadence.
+  await page.waitForFunction(()=>getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:12000,polling:100});
   // Browser QA may exercise Skip when the guide is explicitly opened. In
   // automated screenshots the supported noguide=1 flag makes it stay closed.
   const skip=page.getByRole('button',{name:'Skip',exact:true});

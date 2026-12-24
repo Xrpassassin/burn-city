@@ -1,3 +1,4 @@
+import { sharedResidentRow } from './citizens-core.mjs';
 import * as THREE from 'three';
 import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
@@ -16,7 +17,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const pulseVisual=cityPulseVisual();
-  let kit=null, leaveUntil=0;
+  let kit=null, leaveUntil=0, leaveRetry=false, residentReadyAt=-Infinity, wantedActionAt=-Infinity;
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
     const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e;
@@ -106,7 +107,29 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(!citywide)return clearContestLine(a,b);
     return !!(fightLayout?.index)&&!segmentBlocked(fightLayout.index,a,b)&&!shopsOcclude(a,b,fightLayout.shops);
   };
-  const tell=(op, data={}) => send({t:'wanted',op,...data,...(Number.isInteger(fightLayout?.v)?{layoutV:fightLayout.v}:{})});
+  const tell=(op, data={}) => {
+    if(!['warn-npc','pulse-reload','cross-npc'].includes(op)){
+      residentReadyAt=-Infinity;wantedActionAt=performance.now();
+    }
+    send({t:'wanted',op,...data,...(Number.isInteger(fightLayout?.v)?{layoutV:fightLayout.v}:{})});
+  };
+  const residentActionReady=now=>navigator.onLine&&!leaveUntil&&now-residentReadyAt<5000&&now-wantedActionAt>=500;
+  // Same actor and native contextual interaction as the ordinary city. This is
+  // a server-confirmed fictional confrontation, not a client-side hit or reward.
+  function residentNear(p,bd){
+    if(!enabled||!citywide||!own||!safe()||!world()?.P?.onGround||!fightSpot(p)||window.__exploreLock?.())return null;
+    const r=sharedResidentRow(window.__citySharedResidents,'calloway');
+    const a=window.__cityCitizens?.agents?.find(actor=>actor.named?.id==='calloway');
+    if(r?.[7]!=='normal'||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)return null;
+    const pos={x:r[1],y:r[2],z:r[3]};
+    if(Math.hypot(p.x-pos.x,p.z-pos.z)>=Math.min(2.2,bd)||!shotOpen(p,pos)||Math.hypot(p.x-a.x,p.z-a.z)>=2.2)return null;
+    return true;
+  }
+  function residentCandidate(p,bd){
+    if(!residentNear(p,bd)||!residentActionReady(performance.now()))return null;
+    return {label:'Confront Mr. Calloway',act:()=>{if(residentCandidate(world()?.P?.pos,Infinity))tell('resident-confront',{npc:'calloway'});}};
+  }
+  (window.__nearHooks=window.__nearHooks||[]).push(residentCandidate);
   function enter(op,data){
     const {x,y,z}=world().P.pos;
     tell(op,{...data,origin:{x,y,z}});
@@ -122,6 +145,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function requestLeave(){
     const now=performance.now();
     if(!own||now<leaveUntil)return;
+    leaveRetry=false;
     leaveUntil=now+LEAVE_CONFIRM_MS;
     paintLeaveButton(panel.parts.drop,true);
     leave();
@@ -257,13 +281,17 @@ export function makeCityWanted({ world, peers, send, self }) {
     const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const standDownPending=!!local&&leaveUntil>now;
     if(local&&leaveUntil&&!standDownPending){
-      leaveUntil=0; feedback('Still Wanted · tap Stand down to retry.');
+      // An unanswered request is an outstanding user action, not a passing
+      // patrol alert. Keep its retry affordance until the player retries or
+      // the room confirms that they are no longer Wanted.
+      leaveUntil=0; leaveRetry=true;
     }
     paintLeaveButton(drop,standDownPending);
     const showFeedback=now<eventUntil&&!!eventText;
-    status.classList.toggle('bc-wanted-feedback',standDownPending||showFeedback);
+    status.classList.toggle('bc-wanted-feedback',standDownPending||leaveRetry||showFeedback);
     const driving=!!window.__traffic?.loaners?.active;
-    const text=standDownPending?'Standing down… awaiting patrol':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const residentWaiting=local&&!driving&&residentNear(p,Infinity)&&!residentActionReady(now);
+    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):residentWaiting&&eventText==='Wanted · patrol dispatched'?'Wanted · confirming street position':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':residentWaiting?'Wanted · confirming street position':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){
@@ -306,7 +334,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;leaveUntil=0;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;pulseVisual.frame(null,false,performance.now()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -318,7 +346,8 @@ export function makeCityWanted({ world, peers, send, self }) {
   function syncOwn(pos){
     const next=wanted.get(self());
     if(!next){
-      leaveUntil=0;
+      residentReadyAt=-Infinity;
+      leaveUntil=0;leaveRetry=false;
       if (own&&!citywide)applyPose(pos||predicted);
       equipped=null;kit=null; predicted=null;
     }else{
@@ -345,7 +374,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(m.event==='fired')pulseVisual.fire(performance.now());
       if(m.event==='reloading')pulseVisual.recharge(performance.now());
     },
-    correct(m){if(citywide&&own)applyPose(m.pos);},
+    correct(m){if(citywide&&own){residentReadyAt=-Infinity;applyPose(m.pos);}},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;
       return enabled&&onFoot()&&!!p&&(citywide||inContestStreet(p))&&!!agent&&!agent.hidden&&near(p,{x:agent.x,y:agent.y||0,z:agent.z,range:3.2});
@@ -363,13 +392,14 @@ export function makeCityWanted({ world, peers, send, self }) {
       else window.__npcWantedReply?.(m);
     },
     welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;window.__fightIndex=fightLayout?.index||null;reset(next===true);}, close(){citywide=false;fightLayout=null;window.__fightIndex=null;reset(false);},
-    snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();repaint();},
+    snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();
+      residentReadyAt=own&&citywide&&navigator.onLine&&window.__citySharedResidentEnabled===true&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
     event(m){
       if(!enabled)return;
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

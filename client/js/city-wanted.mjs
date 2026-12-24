@@ -17,7 +17,7 @@ const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier s
 const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
 const GRENADE = GRENADES.id;
-const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE,{id:GRENADE,label:'Frag grenade'}]);
+const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton',icon:'baton'},{...PULSE,icon:'pulse'},{id:GRENADE,label:'Frag grenade',icon:'grenade'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
@@ -138,15 +138,19 @@ export function makeCityWanted({ world, peers, send, self }) {
     spawnedVehicle=g;
     feedback(spec.label+' · '+spec.tier+' tier · ~'+spec.xrpEquivalent+' XRP (preview, purchases off)'+(g?.userData.loaded?'':' · model unavailable'));
   }
+  function gearDescription(id){
+    return id===PULSE.id?(kit?.reloading?'Reloading…':kit?kit.rounds+' / '+kit.reserve+' charges · loaner':'Session loaner'):
+      id===GRENADE?(gear?.nades??0)+' left · loaner':id===LOANER?'Melee · session loaner':'No weapon · session only';
+  }
   function gearExtras(){
     if(!gearReady())return [];
     const items=[], a=gear;
-    if(a.armor<=0&&a.armorSpare>0)items.push({label:'Fit armor plate ('+a.armorSpare+')',title:'Fit a spare body armor plate',act:()=>tell('gear-armor')});
-    else items.push({label:a.armorWorn?'Stow body armor':'Wear body armor',title:'Body armor absorbs '+Math.round(ARMOR.absorb*100)+'% of incoming damage while plates last',disabled:!(a.armor>0),pressed:a.armorWorn,act:()=>tell('gear-armor-toggle')});
-    if(kit)items.push({label:'Ammo pack ('+a.packs+')',title:'Add '+AMMO.packSize+' reserve Pulse charges',disabled:!(a.packs>0)||kit.reserve>=AMMO.reserveMax,act:()=>tell('gear-resupply')});
+    if(a.armor<=0&&a.armorSpare>0)items.push({label:'Fit armor plate ('+a.armorSpare+')',icon:'armor',shortLabel:'Fit plate',detail:a.armorSpare+' spare · session only',title:'Fit a spare body armor plate',act:()=>tell('gear-armor')});
+    else items.push({label:a.armorWorn?'Stow body armor':'Wear body armor',icon:'armor',shortLabel:a.armorWorn?'Stow armor':'Wear armor',detail:Math.round(a.armor)+' armor · session only',title:'Body armor absorbs '+Math.round(ARMOR.absorb*100)+'% of incoming damage while plates last',disabled:!(a.armor>0),pressed:a.armorWorn,act:()=>tell('gear-armor-toggle')});
+    if(kit)items.push({label:'Ammo pack ('+a.packs+')',icon:'ammo',shortLabel:'Ammo ×'+a.packs,detail:'+'+AMMO.packSize+' reserve charges',title:'Add '+AMMO.packSize+' reserve Pulse charges',disabled:!(a.packs>0)||kit.reserve>=AMMO.reserveMax,act:()=>tell('gear-resupply')});
     const next=INFAMOUS_VEHICLES[vehicleIndex%INFAMOUS_VEHICLES.length];
-    items.push({label:'Spawn vehicle: '+next.label,title:'Preview the INFAMOUS vehicle lineup (local, purchases off)',act:()=>{void spawnNextVehicle();}});
-    if(spawnedVehicle)items.push({label:'Remove preview vehicle',act:()=>{world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}});
+    items.push({label:'Spawn vehicle: '+next.label,icon:'vehicle',shortLabel:'Spawn '+next.label.split(' ')[0],detail:'Local preview only',title:'Preview the INFAMOUS vehicle lineup (local, purchases off)',act:()=>{void spawnNextVehicle();}});
+    if(spawnedVehicle)items.push({label:'Remove preview vehicle',icon:'remove',shortLabel:'Remove',detail:'Local preview only',act:()=>{world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}});
     return items;
   }
   document.addEventListener('keydown',e=>{
@@ -300,7 +304,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     drop.onclick=requestLeave;
     panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,aimBtn,sightBtn,ammo,reload,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(gear?(kit?[LOANER,PULSE.id,GRENADE]:[LOANER,GRENADE]):kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
-      equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras});
+      equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras,
+      describe:gearDescription});
     panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
     document.body.append(panel);
   }

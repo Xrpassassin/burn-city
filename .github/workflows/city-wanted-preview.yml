@@ -29,6 +29,7 @@ on:
       - 'scripts/city-curb-cancel-browser.mjs'
       - 'client/js/city.js'
       - 'client/js/city-gear-wheel*.mjs'
+      - 'scripts/city-gear-radial-browser.mjs'
       - 'client/js/city-wanted*'
       - 'client/city-wanted.css'
       - 'scripts/city-wanted-browser.mjs'
@@ -93,6 +94,7 @@ jobs:
           node scripts/city-infamous-roaming-browser.mjs
           node scripts/city-infamous-walls-browser.mjs
           node scripts/city-infamous-mobile-hud-browser.mjs
+          node scripts/city-gear-radial-browser.mjs
           node scripts/city-curb-stand-down.mjs
           node scripts/city-curb-cancel-browser.mjs
           node scripts/city-curb-fleet-browser.mjs

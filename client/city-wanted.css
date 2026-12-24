@@ -179,24 +179,78 @@
 .bc-gear-extras[hidden]{display:none}
 .bc-gear-extras button{font-size:.82rem}
 
-/* Short phone landscape: quick-select ring and existing kit actions share one
-   view. The separate INFAMOUS start dialog does not use this layout. */
-.bc-gear-picker button[aria-pressed="true"],.bc-gear-picker button[data-drag-target]{color:#fff0dd}
-@media (pointer:coarse) and (orientation:landscape) and (max-height:420px){
-  .bc-gear-picker[open]{
-    box-sizing:border-box;width:min(35rem,calc(100vw - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
-    max-width:none;max-height:calc(100dvh - 12px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
-    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.78fr);
-    grid-template-areas:"header header" "note note" "ring extras" "hint hint";
-    gap:4px 10px;padding:8px 12px;align-items:center;
-  }
-  .bc-gear-picker header{grid-area:header}
-  .bc-gear-picker .bc-gear-note{grid-area:note;margin:0;font-size:.76rem}
-  .bc-gear-picker .bc-gear-ring{grid-area:ring;min-height:min(153px,47dvh);margin:0}
-  .bc-gear-picker .bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(153px,47dvh)}
-  .bc-gear-picker .bc-gear-extras{grid-area:extras;display:grid;gap:4px;margin:0;padding:0 0 0 9px;border-top:0;border-left:1px solid #bf755566}
-  .bc-gear-picker .bc-gear-extras[hidden]{display:none}
-  .bc-gear-picker .bc-gear-extras button{min-width:44px;overflow-wrap:anywhere}
-  .bc-gear-picker .bc-gear-hint{grid-area:hint;margin:0;font-size:.7rem}
-  .bc-gear-picker:has(.bc-gear-extras[hidden])[open]{grid-template-columns:minmax(0,1fr);grid-template-areas:"header" "note" "ring" "hint"}
+/* True circular INFAMOUS wheel. Keep the shared start dialog unchanged.
+   The scene stays visible between sectors and through the thin glass. */
+.bc-gear-picker[open]{
+  --wheel-size:min(350px,calc(100vw - 18px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 18px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+  position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;
+  width:var(--wheel-size);height:var(--wheel-size);max-width:none;max-height:none;
+  overflow:visible;padding:0;background:transparent;border:0;border-radius:50%;
+  color:#fff0dd;box-shadow:none;text-align:center;
 }
+.bc-gear-picker::backdrop{background:rgba(9,13,22,.16)}
+/* The live HUD stays in place but recedes underneath the temporary wheel. */
+html:has(.bc-gear-picker[open]) .bc-wanted-panel{opacity:.18;}
+.bc-gear-picker .bc-gear-ring{
+  position:absolute;inset:0;width:100%;height:100%;min-height:0!important;
+  margin:0;background:none;border-radius:50%;
+}
+.bc-gear-sectors{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;filter:drop-shadow(0 1px 3px #0007)}
+.bc-gear-sector{fill:rgba(13,20,29,.58);stroke:rgba(204,218,226,.5);stroke-width:.42;stroke-linejoin:round}
+.bc-gear-sector[data-equipped]{fill:rgba(102,56,29,.56);stroke:#d89b63;stroke-width:.7}
+.bc-gear-sector[data-highlight]{fill:rgba(111,61,28,.82);stroke:#ffc67d;stroke-width:1.05}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot,
+.bc-gear-picker .bc-gear-kit-slot{
+  position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);
+  box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:44px;min-height:44px;width:24%;max-width:85px;height:18%;padding:3px;
+  border:0;border-radius:50%;background:transparent;color:#f6e8d4;
+  font:700 clamp(10px,2.6vw,12px)/1.04 "Barlow",system-ui,sans-serif;
+  text-align:center;text-shadow:0 1px 3px #000,0 1px 5px #04070d;box-shadow:none;
+  touch-action:manipulation;white-space:normal;overflow-wrap:normal;
+}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[aria-pressed="true"],
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[data-highlight],
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[data-drag-target]{background:transparent;color:#ffe0a4;outline:none}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot:focus-visible{outline:2px solid #ffd397;outline-offset:0}
+.bc-gear-glyph{width:25px;height:25px;flex:none;display:block}
+.bc-gear-slot-label{display:block;max-width:100%;font-size:inherit;line-height:1.02}
+.bc-gear-picker .bc-gear-ring:is([data-slots="5"],[data-slots="6"],[data-slots="7"],[data-slots="8"],[data-slots="9"]) .bc-gear-weapon-slot{
+  width:17%;height:15%;max-width:64px;font-size:9px;
+}
+.bc-gear-picker .bc-gear-extras{
+  display:block;position:absolute;inset:0;margin:0;padding:0;border:0;pointer-events:none;
+}
+.bc-gear-picker .bc-gear-extras[hidden]{display:none}
+.bc-gear-picker .bc-gear-kit-slot{
+  width:21%;max-width:74px;height:15.5%;min-height:44px;min-width:44px;
+  border:1px solid #758997a0;background:rgba(21,35,44,.68);color:#c4e4ed;
+  font-size:clamp(9px,2.3vw,11px);pointer-events:auto;
+}
+.bc-gear-picker .bc-gear-kit-slot .bc-gear-glyph{width:20px;height:20px}
+.bc-gear-picker .bc-gear-kit-slot[aria-pressed="true"]{background:rgba(33,67,72,.74);border-color:#abd6d6}
+.bc-gear-picker .bc-gear-kit-slot[data-highlight],.bc-gear-picker .bc-gear-kit-slot:focus-visible{
+  background:rgba(24,64,81,.82);border-color:#9ee3f1;color:#efffff;outline:1px solid #9ee3f1;outline-offset:0;
+}
+.bc-gear-picker .bc-gear-kit-slot:disabled{opacity:.55}
+.bc-gear-center{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;
+  width:45%;height:45%;border-radius:50%;border:1px solid #c1b6a16e;
+  background:rgba(10,17,25,.64);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:2px;padding:3px;text-shadow:0 1px 4px #000;color:#fff0dd;
+}
+.bc-gear-picker .bc-gear-center h2{
+  font:800 clamp(9px,2.5vw,11px)/1 "Barlow Condensed",system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#e4c3a0;margin:0;
+}
+.bc-gear-center-icon,.bc-gear-center-icon .bc-gear-glyph{width:25px;height:25px;color:#ffd394}
+.bc-gear-center-name{font:800 clamp(11px,3vw,15px)/1.02 "Barlow Condensed",system-ui,sans-serif;max-width:90%;overflow-wrap:anywhere}
+.bc-gear-center-detail{font:600 clamp(9px,2.1vw,11px)/1.04 "Barlow",system-ui,sans-serif;color:#d5e1e6;max-width:92%;font-variant-numeric:tabular-nums}
+.bc-gear-picker .bc-gear-close{
+  min-width:44px;min-height:44px;width:44px;height:44px;padding:0;border-radius:50%;
+  color:#e9e5dd;background:rgba(30,39,48,.55);border:1px solid #a2aab16e;
+  font:700 11px "Barlow",system-ui,sans-serif;box-shadow:none;
+}
+.bc-gear-picker .bc-gear-close:focus-visible{outline:2px solid #ffcb8b;outline-offset:0}
+.bc-gear-picker.bc-gear-drag-preview,.bc-gear-picker.bc-gear-drag-preview *{pointer-events:none!important}
+.bc-gear-sr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+@media(prefers-reduced-motion:reduce){.bc-gear-picker *{transition:none!important}}

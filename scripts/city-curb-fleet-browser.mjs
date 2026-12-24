@@ -3,6 +3,7 @@ import {checkVehicleHud} from './traffic-art/vehicle-hud-check.mjs';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { CITY_CURB_FLEET, nearCityVehicle } from '../client/js/city-curb-fleet.mjs';
+import { seatDriverCabin } from '../client/js/city-seat-handoff.mjs';
 
 const base=process.env.CITY_URL||'http://127.0.0.1:8382';
 // traffictest provides the vehicle fixtures. Global debug also forces synchronous
@@ -78,17 +79,32 @@ async function enter(touch){
  return p;
 }
 async function approach(p,id){
- return p.evaluate(id=>{
+ return p.evaluate(async id=>{
+  const THREE=await import('three');
   const c=window.__city,q=window.__traffic.loaners.cars.find(c=>c.publicId===id);
   c.P.pos.set(q.x+Math.cos(q.yaw)*2.15,0,q.z-Math.sin(q.yaw)*2.15);
   c.P.onGround=true;c.P.vel.set(0,0,0);c.P.spawned=1;
-  window.__carFrames=[];window.__carFrameTiming=null;
+  window.__carFrames=[];window.__carFrameTiming=null;window.__carGeometry={idle:null,step:null};
   window.__preRender.push(()=>{
    const pose=c.S.getObjectByName('NPC vehicle handoff');
-   if(pose?.visible&&window.__carFrames.length<320){
+   if(pose?.visible&&Math.hypot(pose.position.x-q.x,pose.position.z-q.z)<.1&&window.__carFrames.length<320){
     const now=performance.now(),timing=window.__carFrameTiming??={first:now,last:now,maxGap:0};
     timing.maxGap=Math.max(timing.maxGap,now-timing.last);timing.last=now;
     window.__carFrames.push([pose.children[1].rotation.y,pose.children[0].position.x]);
+    // Sample the actual skinned mesh at idle and one existing open-door
+    // beat. No synthetic actor or per-frame CPU skin scan.
+    const [driver,door]=pose.children,g=window.__carGeometry;
+    const key=!door.visible&&driver.position.x<.6?'idle':door.visible&&Math.abs(door.rotation.y)>.7&&driver.position.x>2?'step':null;
+    if(key&&!g[key]){
+     const mesh=driver.getObjectByProperty('isSkinnedMesh',true);
+     if(mesh?.geometry.index){
+      pose.updateMatrixWorld(true);mesh.skeleton.update();
+      const box=new THREE.Box3().makeEmpty(),v=new THREE.Vector3(),p=mesh.geometry.attributes.position;
+      for(const i of new Set(mesh.geometry.index.array)){mesh.applyBoneTransform(i,v.fromBufferAttribute(p,i));mesh.localToWorld(v);pose.worldToLocal(v);box.expandByPoint(v);}
+      const rig={};mesh.skeleton.bones.filter(b=>/^(thigh|shin|foot|upperarm|forearm)[LR]$/.test(b.name)).forEach(b=>rig[b.name]=b.quaternion.toArray());
+      g[key]={bounds:[box.min.toArray(),box.max.toArray()],driver:driver.position.toArray(),door:door.visible,angle:door.rotation.y,walker:pose.worldToLocal(c.P.pos.clone()).toArray(),rig};
+     }
+    }
    }
   });
   return [q.x,q.z];
@@ -99,6 +115,24 @@ const waitOptions={timeout:30000};
 async function eventually(f,msg) {
  for(let i=0;i<180;i++){if(f())return;await new Promise(r=>setTimeout(r,100));}
  A.fail(msg);
+}
+
+async function verifyParkedDriver(p,id){
+ const type=CITY_CURB_FLEET.find(v=>v.id===id).type,[x,y,z,roof,side,floor]=seatDriverCabin(type);
+ const data=await p.waitForFunction(()=>window.__carGeometry?.idle||false,null,waitOptions).then(h=>h.jsonValue());
+ A.equal(data.door,false,'no decorative door while parked');
+ A.ok(data.bounds[1][1]<roof&&data.bounds[0][1]>=floor&&data.bounds[1][0]<=side,'actual seated mesh below roof and above cabin floor: '+JSON.stringify(data));
+ A.ok(data.driver.every((v,i)=>Math.abs(v-[x,y,z][i])<.001));
+ A.equal(Object.keys(data.rig).length,10,'actual sanitized limb names loaded');
+ return data;
+}
+async function verifyExitedDriver(p,id,idle){
+ const data=await p.evaluate(()=>window.__carGeometry.step);
+ A.ok(data?.door&&Math.abs(data.angle)>.7&&data.driver[0]>1.8,'actual open-door step');
+ A.ok(data.bounds[0][1]>=-.015,'no visible feet through roadway: '+JSON.stringify(data));
+ A.ok(Math.hypot(data.driver[0]-data.walker[0],data.driver[2]-data.walker[2])>.55,'driver visibly separates from approaching player');
+ A.ok(data.rig.thighL.some((v,i)=>Math.abs(v-idle.rig.thighL[i])>.05),'leg pose changes through actual step');
+ console.log('Actual seated and step-out skinned geometry '+id,JSON.stringify({idle,step:data}));
 }
 let observer, snapshot, watching;
 async function confirmedApproach(p,id){
@@ -130,6 +164,7 @@ try{
  const desk=await enter(false);
  const id='curb-21', start=await approach(desk,id);
  await desk.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
+ const parkedDesktop=await verifyParkedDriver(desk,id);
  await confirmedApproach(desk,id);
  phase='desktop initial confirmation';
  await use(desk,false);
@@ -140,6 +175,7 @@ try{
  phase='desktop handoff frames';
  const poses=await desk.evaluate(()=>window.__carFrames);
  A.ok(poses.some(([angle,x])=>Math.abs(angle)>.7&&x>1.8),'the driver visibly exits through an open door');
+ await verifyExitedDriver(desk,id,parkedDesktop);
  phase='desktop passive lease';
  await eventually(()=>snapshot?.cv?.some(r=>r[0]===id&&r[1]!==0),'passive observer did not see the lease');
  A.ok(!snapshot.wanted.some(r=>r[0]===watching),'passive observer must remain outside combat');
@@ -156,6 +192,7 @@ try{
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Driver animation loading'),null,waitOptions);
  A.equal(await phone.evaluate(()=>window.__cityWanted.active),false,'loading a driver does not make a player wanted');
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take '),null,waitOptions);
+ const parkedPhone=await verifyParkedDriver(phone,'curb-27');
  await confirmedApproach(phone,'curb-27');
  // Reproduce a stale room pose without freezing Chromium or its touch input.
  // Let the real tap/claim handler send normally, but pause the periodic pose
@@ -181,6 +218,7 @@ try{
  await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
  await seat(phone,'curb-27',true);
  console.log('Public phone HUD',await checkVehicleHud(phone));
+ await verifyExitedDriver(phone,'curb-27',parkedPhone);
  console.log('Phone touch confirmation and separate outer district seat passed');
 }catch(error){
  const readState=(p)=>new Promise(resolve=>{

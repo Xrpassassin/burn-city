@@ -14,3 +14,40 @@ export function citySeatPose(seconds) {
  return { door:S(t/.23)*(1-S((t-.77)/.23)), exit:S((t-.19)/.45),
    stumble: Math.sin(Math.PI*S((t-.3)/.41)), seat:S((t-.52)/.46), done:t>=1 };
 }
+
+// GLTFLoader strips punctuation from bone names (thigh.L becomes thighL).
+// Normalize both authored spelling and loaded names to the same stable key.
+export const seatBoneKey=name=>String(name).replace(/\./g,'');
+export const seatDriverScale=.86;
+export const seatDriverBends=Object.freeze({thigh:-2.25,shin:1.8,foot:-.5,upperarm:-.65,forearm:.35});
+export const seatDriverCompactBends=Object.freeze({...seatDriverBends,thigh:-2.7,shin:1.5});
+// Existing CC0 fleet cabin envelopes; taxi roof excludes its roof-mounted sign.
+// [driver x, root y, driver z, roof, torso side, floor, head back/front, compact].
+// The compact preset bends the knees and leans slightly toward the wheel in
+// low cars; the taller vehicles retain the more upright seating position.
+const CABINS=Object.freeze([
+ Object.freeze([.28,-.20,.10,1.30,.55,.35,-.55,.60,true]), // sedan
+ Object.freeze([.28,-.23,-.05,1.30,.58,.20,-1.20,.40,true]), // hatchback
+ Object.freeze([.31,.04,.32,1.64,.66,.38,-1.45,.70,false]), // SUV
+ Object.freeze([.31,.04,.43,1.64,.64,.44,-.40,1.00,false]), // pickup
+ Object.freeze([.33,.18,.91,1.88,.68,.30,-2.20,1.40,false]), // van
+ Object.freeze([.28,-.16,.10,1.33,.55,.41,-.55,.60,true]), // taxi
+]);
+export const seatDriverCabin=type=>CABINS[type]??null;
+export const seatDriverCompact=type=>seatDriverCabin(type)?.[8]===true;
+export const seatDriverSpine=Object.freeze({spine:.25,chest:.1375});
+export const seatDriverStepDirection=(type,along)=>along<(seatDriverCabin(type)?.[2]??0)?1:-1;
+export function seatDriverVisual(type,width,seconds,direction=-1){
+ const cabin=seatDriverCabin(type);if(!cabin||!(width>0))return null;
+ const [x,y,z]=cabin,p=citySeatPose(seconds),side=width*.5;
+ // Move laterally out while still seated; unfold and rise only after the
+ // torso has cleared the vehicle. Keep the original handoff beat and lease.
+ const rise=S((p.exit-.55)/.45),fold=1-rise;
+ // Once out of the doorway, take one small longitudinal step away from the
+ // approaching walker, rather than emerging into their occupied position.
+ const sidestep=.85*S((p.exit-.46)/.40)*(direction===1?1:-1);
+ return {...p,fold,rise,doorVisible:p.door>.02,
+  // The step-out raises the feet over the sill before they settle.
+  x:x+(side+1.55-x)*p.exit,y:y*fold+.12*Math.sin(Math.PI*rise)+.10*p.stumble*rise,z:z+sidestep,
+  pitch:-.1*p.stumble*rise,yaw:.56*rise,roll:-.20*p.stumble*rise};
+}

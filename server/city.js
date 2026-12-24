@@ -64,7 +64,7 @@ function roomOf(key) {
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
-    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;});
+    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1'});
     if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{interaction:process.env.CITY_SHARED_TRAFFIC_CONTACT==='1'});
     rooms.set(key, room);
   }

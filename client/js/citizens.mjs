@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -119,7 +119,7 @@ async function init() {
   const models = man.models.filter(m => !m.namedOnly || named.some(profile => profile.modelId === m.id));
   const beachWorld=window.__estate?.beach?.visitorWorld;
   const beachProfiles=(beachWorld?.profiles||[]).filter(p=>crowdIds.includes(p.modelId));
-  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length;
+  const cap = (peds ? peds.count : 0) + (shop ? shop.count : 0) + named.length + beachProfiles.length + 1; // one optional server-owned beat officer
   const FAR = {}; await Promise.all(models.map(async m => { FAR[m.id] = await loadFar(m, Math.max(1, cap)); }));
   // agents: crowd copies read their source instance; named ones run their own schedule
   const agents = [], rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -189,7 +189,8 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
 .czTag.czSharedStartled{color:#ffe2b8;background:#231711df;border:1px solid #a8673d;border-radius:5px;padding:2px 5px}
 body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedStartled{visibility:visible!important}
 @media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czTag{font-size:9.5px}}`; document.head.append(css);
-  for (const a of agents) if (a.named || a.mind) { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; }
+  const addTag = a => { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; };
+  for (const a of agents) if (a.named || a.mind) addTag(a);
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
   const closureSign = district ? document.createElement('div') : null;
   if (closureSign) {
@@ -204,6 +205,26 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
   const cityNav = lives ? cityNpcNavigation() : null;
   const collisionFree = cityNav?.segment;
   agents.forEach((a,i)=>{a.crowdSlot=i;a.crowdSample={actor:a,x:a.x,z:a.z};});
+  let officerAgent=null,officerLoad=null,officerFailed=false;
+  function ensureOfficer() {
+    const row=sharedResidentRow(window.__citySharedResidents,SHARED_OFFICER.id);
+    if(!row){officerFailed=false;return;}
+    if(officerAgent||officerLoad||officerFailed)return;
+    const model=man.models.find(m=>m.id===SHARED_OFFICER.modelId);
+    if(!model)return;
+    // Reuse Roe's existing FAR/near model pools. If that district is disabled,
+    // load the officer model lazily, only on an actual room receipt.
+    officerLoad=(FAR[model.id]?Promise.resolve(FAR[model.id]):loadFar(model,Math.max(1,cap))).then(pool=>{
+      if(!FAR[model.id]){FAR[model.id]=pool;c.S.add(pool.mesh);}
+      const current=sharedResidentRow(window.__citySharedResidents,SHARED_OFFICER.id);
+      if(!current)return; // never instantiate an actor from a stale receipt
+      const [,x,y,z,yaw]=current;
+      const a=initMotion({named:SHARED_OFFICER,model:model.id,tint:new THREE.Color(1.8,1.8,1.8),
+        x,y,z,yaw,n:{x,z,yaw},walkWeight:0,hidden:true},.43,.5,.22);
+      a.crowdSlot=agents.length;a.crowdSample={actor:a,x,z};
+      addTag(a);agents.push(a);officerAgent=a;
+    }).catch(e=>{CC.officerError=String(e);officerFailed=true;}).finally(()=>{officerLoad=null;});
+  }
   const vis = a => fr.intersectsSphere(sph.set(v.set(a.x, 1, a.z), 1.2));
   function stepNamed(a, dt, now) {
     const e = district?.assignment(a.named.id, cinderMarket ? nowMin() : null) ?? activeEntry(a.named.schedule, nowMin());
@@ -236,7 +257,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
   const chatPoses = new Set();
   function tick() {
     requestAnimationFrame(tick); if (window.__cityPaused) return;
-    const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now; if (dt <= 0) return;
+    const now = performance.now(), wallDt=Math.min(.8,(now-last)/1000),dt=Math.min(.1,wallDt); last = now; if (dt <= 0) return;
     if (lives) pumpNpcRoutes(now);
     hideCapsules();   // keep the legacy capsule crowd hidden; anything that re-shows it would overlay the 3D people
     const cam = c.C; cam.updateMatrixWorld(); pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fr.setFromProjectionMatrix(pm);
@@ -250,6 +271,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (district.coffeeClosed !== wasClosed) L.setShopClosed?.('coffee', district.coffeeClosed);
     }
     // GTA-style locomotion: the crowd sims say where people are headed; each body eases, turns, leans and sidesteps.
+    ensureOfficer();
     const P = c.getMode && c.getMode() === 'explore' && c.P && c.P.pos ? c.P.pos : null;
     grid.clear();
     for (const a of agents) if (!a.hidden && (lives || (Math.abs(a.x - cx) < 70 && Math.abs(a.z - cz) < 70))) {
@@ -265,7 +287,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           // Keep the same actor hidden while awaiting a server receipt. Do
           // not swap in a cosmetic local resident on visibility/reconnect.
           a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
-          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;
+          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedResidentState;
           a.sharedResidentMissing=true;
           a.tag?.classList.remove('czSharedStartled');
           syncSharedNpcChat(a,null);
@@ -276,14 +298,20 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         const [,x,y,z,yaw,moving,revision,state]=row;
         if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
-        const ease=1-Math.exp(-12*dt);
-        a.x+=(x-a.x)*ease;a.z+=(z-a.z)*ease;a.yaw=wrap(a.yaw+wrap(yaw-a.yaw)*ease);
+        const dutyOfficer=a.named.id===SHARED_OFFICER.id,receiptDt=dutyOfficer?wallDt:dt;
+        const ease=1-Math.exp(-12*receiptDt);
+        // This shared beat actor must catch up to its actual server row on a
+        // slow phone, but not jump across the plaza after a stalled frame.
+        const gap=Math.hypot(x-a.x,z-a.z),move=dutyOfficer&&gap>0?Math.min(ease,receiptDt*2.4/gap):ease;
+        const turn=wrap(yaw-a.yaw)*ease;
+        a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;a.yaw=wrap(a.yaw+(dutyOfficer?Math.max(-4*receiptDt,Math.min(4*receiptDt,turn)):turn));
         a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
-        a.sharedResidentRevision=revision;a.sharedResidentState=state==='startled'?'startled':'normal';
+        a.sharedResidentRevision=revision;a.sharedResidentState=state;
         a.tag?.classList.toggle('czSharedStartled',a.sharedResidentState==='startled');
         syncSharedNpcChat(a,row);
         a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
-        a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':a.named.id==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
+        a.sharedDutyW=(a.sharedDutyW||0)+((state==='acknowledging'?1:0)-(a.sharedDutyW||0))*(1-Math.exp(-8*receiptDt));
+        a.sharedLifeActivity=a.named.id===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':a.named.id==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
         a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
         a.yawRate=wrap(a.yaw-prevYaw)/dt;
         const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
@@ -297,7 +325,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
-        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
       }
       if(a.beach){
         if(!updateBeachVisitor(a,beachWorld,beachWorld.clock(),activeNpcChatAgent()===a,npcObserve))continue;
@@ -343,7 +371,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       nearSet = slots.filter(s => s.agent).length;
     }
     for (const s of slots) if (s.agent) {
-      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z);
+      const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'||a.named?.id===SHARED_OFFICER.id?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z);
       s.root.visible = !a.hidden;
       if (a.hidden) continue;
       s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
@@ -358,7 +386,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (a.hidden || a.slot) continue;
       const dx = a.x - cx, dz = a.z - cz; if (dx * dx + dz * dz > B.farR * B.farR || !vis(a)) continue;
       const F = FAR[a.model], n = F.mesh.count++;
-      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
+      idleSway(a, now, _sw); q.setFromEuler(eu.set(_sw.x - .18*(a.sharedReactionW||0), a.sharedResidentState==='startled'||a.named?.id===SHARED_OFFICER.id?a.yaw:(a.chatYaw ?? a.yaw), a.lean + _sw.z)); m4.compose(pv.set(a.x, a.y, a.z), q, one); F.mesh.setMatrixAt(n, m4); F.mesh.setColorAt(n, a.tint);
       F.anim.array[n * 2] = (a.ph + (a.chatPhase || 0)) % 1; F.anim.array[n * 2 + 1] = Math.max(a.walkWeight, a.chatPivotWeight || 0); drawn++;
     }
     for (const id in FAR) { const M = FAR[id].mesh; M.visible = M.count > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; FAR[id].anim.needsUpdate = true; }
@@ -376,7 +404,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
       const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.textContent = (a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
-      if(a.sharedResidentState==='startled'){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
+      if(a.sharedResidentState==='startled'||a.named?.id===SHARED_OFFICER.id){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }

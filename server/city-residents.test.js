@@ -65,3 +65,25 @@ test('Dex uses separate mapped trail and reaction state, unknown IDs never act',
   hideDex=false;v++;a.tick(7300);assert.ok(row('dex'));
   assert.equal(a.snapshot().length,2);
 });
+
+test('optional named municipal officer stays on own checked beat, only acknowledges accepted nearby shared resident event and resumes',()=>{
+  const {OFFICER_ROUTE}=require('./city-residents');
+  assert.equal(checkedRoute({route:OFFICER_ROUTE}),true);
+  assert.ok(ROUTES.every(r=>r.z0<OFFICER_ROUTE.z0&&r.z1<OFFICER_ROUTE.z0),'separate route, not overlapping shared residents');
+  let v=1,wall=false,valid=true;
+  const a=makeResidents(()=>{}, {now:1000,view:()=>({v}),map:()=>valid,blocked:(from,to)=>wall&&from.z===59&&to.z!==59,officer:true});
+  const row=id=>a.snapshot().find(r=>r[0]===id),id=OFFICER_ROUTE.id;
+  assert.equal(a.snapshot().length,3);assert.equal(makeResidents(()=>{}, {now:1000}).snapshot().length,2);
+  a.tick(2000); const before=row(id),call=row('calloway'),pos={x:call[1],y:0,z:55.2};
+  assert.equal(before[7],'normal');assert.equal(before[5],1);
+  assert.equal(a.confront(id,{x:before[1],y:0,z:59},2000),false,'officer is not a confrontation target');
+  assert.equal(a.confront('calloway',{...pos,x:100},2000),false);assert.deepEqual(row(id),before);
+  assert.equal(a.confront('calloway',pos,2000),true);
+  const ack=row(id);assert.equal(ack[7],'acknowledging');assert.equal(ack[5],0);assert.deepEqual(ack.slice(1,4),before.slice(1,4));assert.equal(ack[4],Math.atan2(call[1]-ack[1],call[3]-ack[3]));assert.ok(ack[6]>before[6]);
+  a.tick(3000);const dex=row('dex');assert.equal(a.confront('dex',{x:dex[1]-1,y:0,z:dex[3]},3000),true);assert.deepEqual(row(id),ack,'second incident does not retarget or extend duty');
+  a.tick(5499);assert.deepEqual(row(id),ack);
+  a.tick(5500);const resumed=row(id);assert.equal(resumed[7],'normal');assert.equal(resumed[5],1);assert.deepEqual(resumed.slice(1,4),ack.slice(1,4));
+  a.tick(6000);assert.ok(row(id)[1]>resumed[1]&&row(id)[1]-resumed[1]<=.5);
+  wall=true;const c=row('calloway');assert.equal(a.confront('calloway',{x:c[1],y:0,z:c[3]+1},6000),true);assert.equal(row(id)[7],'normal','blocked officer line is not acknowledged');
+  valid=false;v++;a.tick(6100);assert.deepEqual(a.snapshot(),[],'invalid layout hides all authoritative rows');
+});

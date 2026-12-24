@@ -1,8 +1,10 @@
 'use strict';
-// Preview only: two existing named residents, bounded shared room routes,
+// Preview only: two existing residents and an optional municipal beat officer, bounded shared room routes,
 // no damage/reward state. Re-use the authoritative city footprint.
 const { layout, mapped, cityBlocked } = require('./city-blockers');
 const REACTION_MS=3500;
+const { SHARED_OFFICER }=require('../client/js/citizens-core.mjs');
+const OFFICER_ROUTE=Object.freeze({id:SHARED_OFFICER.id,x0:-3,z0:59,x1:1,z1:59,leg:5000,rest:2000});
 const ROUTES=Object.freeze([
   Object.freeze({id:'calloway',x0:-9,z0:54,x1:-6,z1:54,leg:3750,rest:2300}),
   // Dex is a city trekker: north/south on the opposite side of the spawn
@@ -19,9 +21,9 @@ function checkedRoute({route=ROUTES[0],map=mapped,blocked=cityBlocked}={}) {
     if(!map(p(lerp(x0,x1,i/steps)+ox,lerp(z0,z1,i/steps)+oz)))return false;
   return ![-.35,0,.35].some(d=>blocked(p(x0-d*dz/len,z0+d*dx/len),p(x1-d*dz/len,z1+d*dx/len)));
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now()}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false}={}) {
   let version=null,revision=0,t=now;
-  const started=now,actors=ROUTES.map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
+  const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
   function tick(at) {
     t=Math.max(t,at);
     const v=view().v, changed=v!==version;version=v;
@@ -39,18 +41,25 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
       const next=JSON.stringify([row,!!a.reaction]);
-      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?'startled':'normal']:null;dirty=true;}
+      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal']:null;dirty=true;}
     }
     if(dirty)mark();
   }
   function confront(id,pos,at) {
     tick(at);
-    const a=actors.find(a=>a.route.id===id),r=a?.row;
+    const a=actors.find(a=>a.route.id===id && a.route!==OFFICER_ROUTE),r=a?.row;
     if(!r||a.reaction||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,{x:r[1],y:r[2],z:r[3]}))return false;
-    a.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(pos.x-r[1],pos.z-r[3])};
+    a.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(pos.x-r[1],pos.z-r[3]),state:'startled'};
+    // Civic acknowledgement of the accepted nearby event, never a pursuer,
+    // hit, target selection or wanted-state change. Preserve the officer's own
+    // route and ignore additional incidents while acknowledging.
+    const duty=actors.find(a=>a.route===OFFICER_ROUTE),o=duty?.row;
+    const citizen=p(r[1],r[3]),station=o&&p(o[1],o[3]);
+    if(o&&!duty.reaction&&Math.hypot(o[1]-r[1],o[3]-r[3])<=13&&!blocked(station,citizen))
+      duty.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(r[1]-o[1],r[3]-o[3]),state:'acknowledging'};
     tick(t);return true;
   }
   tick(now);
   return {tick,confront,snapshot:()=>actors.filter(a=>a.row).map(a=>a.row.slice())};
 }
-module.exports={makeResidents,checkedRoute,ROUTES};
+module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE};

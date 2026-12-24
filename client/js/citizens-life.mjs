@@ -34,6 +34,17 @@ export function makeLifeLayer(THREE) {
       const dx = attention.x - a.x, dz = attention.z - a.z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(dx, dz) - yaw);
       if (d < 7 * a.curious + 1.5 && Math.abs(rel) < 1.9) look = Math.max(-1.05, Math.min(1.05, rel));
     }
+    const duty=Math.max(0,Math.min(1,a.sharedDutyW||0));
+    if(duty>.01){
+      // A noncombat check-in: officer faces the citizen on the server's
+      // accepted row, hand to chest and a small concerned head dip. Existing
+      // scanned rig; no extra model, armature, audio or movement inference.
+      s.root.updateMatrixWorld(true);
+      right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
+      turn(B.neck,right,-.12*duty);turn(B.head,right,-.10*duty);
+      if(s.protectedArm!=='L'){turn(B.upperarmL,right,.55*duty);turn(B.forearmL,right,1.05*duty);}
+      return;
+    }
     const recoil=Math.max(0,Math.min(1,a.sharedReactionW||0));
     if(recoil>.01){
       // Shared event poses blend in and out over the authored idle rig. Keep

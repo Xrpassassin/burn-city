@@ -71,31 +71,60 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
  // Continuous real renderer samples while the citizens navigate; every visible actor stays on the dry walkway.
  const samples=await page.evaluate(()=>new Promise(resolve=>{const rows=[];let n=0;const sample=()=>{const W=window.__estate.beach.visitorWorld,cc=window.__cityCitizens;rows.push({t:performance.now(),actors:cc.agents.filter(a=>a.beach&&!a.hidden).map(a=>({id:a.beach.id,x:a.x,z:a.z,safe:W.safe(a),phase:a.ph}))});if(++n<18)requestAnimationFrame(sample);else resolve(rows);};requestAnimationFrame(sample);}));
  assert.ok(samples.every(s=>s.actors.every(a=>a.safe)));for(const s of samples){for(let i=0;i<s.actors.length;i++)for(let j=i+1;j<s.actors.length;j++)assert.ok(Math.hypot(s.actors[i].x-s.actors[j].x,s.actors[i].z-s.actors[j].z)>.6,'distinct visitors never overlap');}
- // Use a real local visitor rather than injecting a dummy actor. Test entry positions player on dry public path.
- // The visit may be going either way by the time software-rendered mobile
- // frames reach here. Start on Lyra's side of the path, a step ahead of her
- // real current direction and away from the other visitors, rather than
- // using a fixed trail offset which can miss a moving or departing target.
- const entry=await page.evaluate(()=>{
-   const W=window.__estate.beach.visitorWorld,all=window.__npcChat.candidates(),a=window.__cityCitizens.agents.find(a=>a.beach?.id==='beach-lyra'&&!a.hidden);
-   if(!a)throw Error('visitor missing');
+ // Stage a genuine, dry approach to the moving group. The nearest target
+ // must still be Lyra, but targeting her alone can aim a narrow portrait chase
+ // camera away from both trailing visitors. Score only real current positions
+ // against the ordinary Explore pose and leave margin for route motion during
+ // the real chat request. No visitor/overlay state is modified.
+ const entryHandle=await page.waitForFunction(()=>{
+   const c=window.__city,W=window.__estate.beach.visitorWorld,all=window.__npcChat.candidates();
+   const group=window.__cityCitizens.agents.filter(a=>a.beach&&!a.hidden);
+   const a=group.find(a=>a.beach.id==='beach-lyra');
+   if(!a||group.length!==3||group.some(v=>!W.safe(v)))return false;
    const local=W.local(a),sign=a.beachReturning?-1:1;
-   const candidates=[];
-   for(const dx of [-.6,-.45,-.3,0,.35])for(const dz of [.85,1,1.15,-.85]){
+   const candidates=[],cam=c.C.clone(),pitch=-.12,vec=()=>c.P.pos.clone();
+   for(const dx of [-.57,-.35,-.15,0,.2,.4])for(const dz of [.85,1,1.15,1.3,-.85,-1,-1.15]){
      const p=W.point(Math.max(-1.72,Math.min(1.72,local.x+dx)),Math.max(2.6,Math.min(24.8,local.z+sign*dz)));
      const distance=Math.hypot(a.x-p.x,a.z-p.z);
-     const separation=Math.min(...all.filter(c=>c.id!=='beach-lyra').map(c=>Math.hypot(c.x-p.x,c.z-p.z)));
-     if(W.safe(p)&&distance>=.8&&distance<=1.4&&separation-distance>=.2)candidates.push({p,distance,separation,forward:dz>0});
+     const separation=Math.min(...all.filter(v=>v.id!=='beach-lyra').map(v=>Math.hypot(v.x-p.x,v.z-p.z)));
+     if(!W.safe(p)||distance<.8||distance>1.4||separation-distance<.2)continue;
+     const y=c.groundAt(p.x,p.z,99);
+     // Face the actual group, not only the closest name; interaction remains
+     // distance/identity checked by the live native prompt.
+     const face={x:group.reduce((sum,v)=>sum+v.x,0)/3,z:group.reduce((sum,v)=>sum+v.z,0)/3};
+     const yaw=Math.atan2(p.x-face.x,p.z-face.z);
+     const dir=vec().set(-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+     const eye=vec().set(p.x,y+2.3,p.z).addScaledVector(dir,-6.5);
+     cam.position.copy(eye);cam.lookAt(vec().set(p.x,y+1.6,p.z).addScaledVector(dir,4));cam.updateMatrixWorld(true);
+     // Screen-space margin in the normal chase view for actual visitors, with
+     // +/-2m route offsets guarding against a few seconds of motion.
+     const margin=v=>{
+       const q=W.local(v),offsets=v===a?[0]:[-2,0,2];
+       return Math.max(...offsets.map(d=>{
+         const r=W.point(q.x,q.z+d),ndc=vec().set(r.x,v.y+2.15,r.z).project(cam);
+         return ndc.z<1&&ndc.z>=-1?Math.max(Math.abs(ndc.x),Math.abs(ndc.y)):Infinity;
+       }));
+     };
+     const target=margin(a),others=group.filter(v=>v!==a).map(margin).sort((x,z)=>x-z);
+     if(target<.78&&others[0]<.78)candidates.push({p,face,distance,separation,pitch,yaw,eye:eye.toArray(),margin:Math.max(target,others[0]),returning:!!a.beachReturning});
    }
-   candidates.sort((a,b)=>(b.forward-a.forward)||(b.separation-b.distance)-(a.separation-a.distance));
-   if(!candidates.length)throw Error('no dry separated visitor entry');
-   const {p,distance,separation}=candidates[0];
-   if(!window.__walkTo(p.x,p.z,{x:a.x,z:a.z}))throw Error('beach entry failed');
-   return {local:W.local(p),distance,separation,returning:a.beachReturning};
- });
- assert.ok(entry.distance>=.8&&entry.separation>entry.distance,'nearby test entry is safe and target-specific');
- try{await page.waitForFunction(()=>window.__city.P.onGround&&window.__city.P.near?.label==='Talk to Lyra Vale',null,{timeout:15000});}
- catch(e){console.log(name,'visitor target diagnosis',JSON.stringify({entry,state:await actors(),player:await page.evaluate(()=>({local:window.__estate.beach.visitorWorld.local(window.__city.P.pos),ground:window.__city.P.onGround,near:window.__city.P.near?.label}))}));if(out)await page.screenshot({path:out+'/'+name+'-target-timeout.png'});throw e;}
+   candidates.sort((a,b)=>a.margin-b.margin||(b.separation-b.distance)-(a.separation-a.distance));
+   const choice=candidates[0];if(!choice)return false;
+   if(!window.__walkTo(choice.p.x,choice.p.z,choice.face))throw Error('beach entry failed');
+   // Initialize the same chase pose that Explore normally interpolates toward;
+   // on subsequent frames the real renderer and camera control own the view.
+   c.input.yp.pitch=choice.pitch;c.C.position.fromArray(choice.eye);c.C.updateMatrixWorld(true);
+   return {...choice,local:W.local(choice.p)};
+ },null,{timeout:90000});
+ const entry=await entryHandle.jsonValue();await entryHandle.dispose();
+ assert.ok(entry.distance>=.8&&entry.separation>entry.distance&&entry.margin<.78,'dry separated entry with real projected pair margin');
+ const projectedPair=()=>window.__cityCitizens.agents.filter(a=>{
+   if(!a.beach||a.hidden||!a.tag||getComputedStyle(a.tag).display==='none')return false;
+   const r=a.tag.getBoundingClientRect();return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight;
+ }).length;
+ try{await page.waitForFunction(()=>window.__city.P.onGround&&window.__city.P.near?.label==='Talk to Lyra Vale'&&
+   window.__cityCitizens.agents.filter(a=>{if(!a.beach||a.hidden||!a.tag||getComputedStyle(a.tag).display==='none')return false;const r=a.tag.getBoundingClientRect();return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight;}).length>=2,null,{timeout:15000});}
+ catch(e){console.log(name,'visitor target diagnosis',JSON.stringify({entry,state:await actors(),eligible:await page.evaluate(projectedPair),player:await page.evaluate(()=>({local:window.__estate.beach.visitorWorld.local(window.__city.P.pos),ground:window.__city.P.onGround,near:window.__city.P.near?.label}))}));if(out)await page.screenshot({path:out+'/'+name+'-target-timeout.png'});throw e;}
  // Observe real actor overlay DOM, not test-injected labels. The display
  // remains eligible while the visible conversation suppresses its painting.
  const overlays=()=>page.evaluate(()=>{
@@ -105,10 +134,11 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
    return {rows,actualCount:[...document.querySelectorAll('.czAmbient')].length,painted:[...document.querySelectorAll('.czAmbient')].filter(e=>visible(e)&&(e.classList.contains('czTag')||e.classList.contains('on'))).length};
  });
  const beforeTalk=await overlays();
- // An approached actor's name can be outside the narrow phone camera at
- // entry. Verify the ordinary CSS state on the real actor, then the
- // on-screen pair during conversation and the actually restored names.
+ // Prove an actual visible pair before USE, rather than assuming a pair
+ // will happen to enter the view during the asynchronous reply.
  assert.ok(beforeTalk.rows.some(a=>a.id==='beach-lyra'&&a.tagCss==='visible'),'ordinary name styling active outside chat');
+ assert.ok(beforeTalk.rows.filter(a=>a.beach&&a.eligible&&a.tagVisible).length>=2,'two actual beach name tags paint before chat');
+ console.log(name,'settled cohort entry',JSON.stringify(entry));
  console.log(name,'ordinary overlays',JSON.stringify({eligible:beforeTalk.rows.filter(a=>a.eligible).map(a=>a.id),painted:beforeTalk.painted,nodes:beforeTalk.actualCount}));
  const use=mobile?page.locator('#tUse').tap():page.keyboard.press('KeyE');await use;
  const sheet=page.getByRole('dialog',{name:'Chat with a citizen'});await sheet.waitFor({state:'visible',timeout:10000});assert.equal(await sheet.locator('.npcc-who b').textContent(),'Lyra Vale');assert.match(await sheet.locator('.npcc-who small').textContent(),/photograph/i);

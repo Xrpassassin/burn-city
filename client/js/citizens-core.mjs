@@ -93,8 +93,9 @@ export function sharedResidentReceipt(enabled, rows, welcome, online) {
 // A previously server-owned resident remains authoritative while its room
 // connection is absent; a local fallback must never become interactive.
 // Only a confirmed welcome without the capability returns it to local life.
+export const SHARED_RESIDENT_IDS=Object.freeze(['calloway','dex']);
 export function sharedResidentRequired(id, rows, enabled) {
-  return id==='calloway' && (enabled===true || Array.isArray(rows));
+  return SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows));
 }
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;

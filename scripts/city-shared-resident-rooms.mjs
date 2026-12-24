@@ -13,7 +13,7 @@ for(const key of ['xrpl','solana','sui']){
           const m=JSON.parse(raw);
           if(m.t==='w'||m.t==='s'){
             assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'residents'),want);
-            if(want){assert.equal(m.residents.length,1);assert.equal(m.residents[0][0],'calloway');}
+            if(want){assert.deepEqual(m.residents.map(r=>r[0]),['calloway','dex']);assert.ok(m.residents.every(r=>r.length===8&&r[6]>0));}
           }
           if(m.t==='w') ws.send(JSON.stringify({t:'p',x:19,y:0,z:58,r:0,md:'w'}));
           if(m.t==='s'&&m.p.some(r=>r[3]===19&&r[5]===58)){clearTimeout(timer);resolve();}

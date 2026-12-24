@@ -50,7 +50,7 @@ on:
 permissions:
   contents: read
 jobs:
-  wanted-preview:
+  wanted-native:
     runs-on: ubuntu-24.04
     # Retain the character/current-main whole-job budget and all per-action gates.
     timeout-minutes: 28
@@ -98,7 +98,18 @@ jobs:
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
 
-      - name: Verify shared existing resident in isolated preview
+  shared-resident-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify both shared existing residents in isolated preview
         run: |
           DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-resident.log 2>&1 &
           pid=$!
@@ -106,3 +117,22 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 on
           node scripts/city-shared-resident-browser.mjs http://127.0.0.1:8382
+          RESIDENT_ID=dex node scripts/city-shared-resident-browser.mjs http://127.0.0.1:8382
+
+
+  # Keep the original required-check name: both independent suites must pass.
+  # They run in parallel; a failed, skipped, or cancelled suite is not green.
+  wanted-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [wanted-native, shared-resident-preview]
+    if: ${{ always() }}
+    steps:
+      - name: Require both Wanted preview suites
+        env:
+          WANTED_NATIVE_RESULT: ${{ needs.wanted-native.result }}
+          SHARED_RESIDENT_RESULT: ${{ needs.shared-resident-preview.result }}
+        run: |
+          printf 'Wanted native: %s; shared residents: %s\n' "$WANTED_NATIVE_RESULT" "$SHARED_RESIDENT_RESULT"
+          test "$WANTED_NATIVE_RESULT" = success
+          test "$SHARED_RESIDENT_RESULT" = success

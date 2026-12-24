@@ -23,17 +23,29 @@ import * as THREE from 'three';
 const cv = document.getElementById('c');
 const C = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .1, 1000); C.position.set(0, 1.7, 7); C.lookAt(0, 1, 0); C.updateMatrixWorld(); C.updateProjectionMatrix();
 const bub = document.createElement('div'); bub.className = 'czBub on'; bub.textContent = 'Morning from the street.'; document.body.append(bub);
-const market = new URLSearchParams(location.search).has('cinder-market');
+const params = new URLSearchParams(location.search), market = params.has('cinder-market'), shared = params.has('shared-chat');
 window.__cityScene = 'xrpl';
 window.__city = { C, R: { domElement: cv } };
 window.__cityCitizens = { agents: [
-  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: market ? 'nia' : 'maya', name: market ? 'Nia Moss' : 'Maya Brooks', role: market ? 'gang' : 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
+  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: shared ? 'calloway' : market ? 'nia' : 'maya', name: shared ? 'Mr. Calloway' : market ? 'Nia Moss' : 'Maya Brooks', role: market ? 'gang' : 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
   { x: 30, y: 0, z: -5, hidden: true, mind: { profile: { id: 'dex', name: 'Dex', role: 'resident' } } } ] };
 window.__gameKeys = 0; addEventListener('keydown', () => window.__gameKeys++);
 let down = null; cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 // Same guard order as app.js: drag threshold first, then the NPC pick, then the rest of the city's picking.
 cv.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; if (window.__npcChatPick && window.__npcChatPick(e)) return; window.__missed = (window.__missed || 0) + 1; });
 const m = await import('./js/npc-chat.mjs'); m.startNpcChat({ server: '' });
+if(shared){
+  const actor=window.__cityCitizens.agents[0];actor.authorityBound=true;actor.sharedResidentState='normal';
+  window.__citySharedResidentEnabled=true;let revision=0;
+  // Deterministic local mock, not a live room. Reproduce the tiny packet/UI
+  // race before the actual citizen animation frame invokes the sync hook.
+  window.__mockResidentRow=(state,sync=true)=>{
+    const row=state?['calloway',0,0,0,0,0,++revision,state]:null;
+    window.__citySharedResidents=row?[row]:null;
+    if(sync){actor.hidden=!row;actor.authorityBound=!!row;actor.sharedResidentState=state;m.syncSharedNpcChat(actor,row);}
+  };
+  window.__mockResidentRow('normal');
+}
 window.__npcAt = () => { const v = new THREE.Vector3(0, .95, 0).project(C); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
 window.__ready = true;
 </script></body></html>`;
@@ -156,6 +168,41 @@ try {
       const shelf = await page.locator('.npcc-cinder').boundingBox();
       assert.ok(shelf.width <= vp.width && shelf.x >= 0);
       assert.equal(sent.length, 3, 'opening the catalog makes no API call');
+      // An authoritative packet can arrive while an already-open chat UI is
+      // still enabled. Native submit must fail closed before the render hook.
+      await page.goto(ORIGIN+'/__npcchat.html?shared-chat=1');
+      await page.waitForFunction(()=>window.__ready);
+      const [rx,ry]=await page.evaluate(()=>window.__npcAt());
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      const sharedSheet=page.getByRole('dialog',{name:'Chat with a citizen'});
+      await sharedSheet.waitFor();
+      const input=sharedSheet.getByRole('textbox',{name:'Message'}),send=sharedSheet.getByRole('button',{name:'Send',exact:true});
+      const draft='Are you all right?';
+      await input.fill(draft);
+      await page.evaluate(()=>window.__mockResidentRow('startled',false));
+      assert.equal(await send.isEnabled(),true,'new packet preceded animation-frame pause');
+      if(touch)await send.tap();else await send.click();
+      await sharedSheet.locator('.npcc-shared-pause').waitFor();
+      assert.equal(await input.isDisabled(),true);assert.equal(await send.isDisabled(),true);
+      assert.equal(await input.inputValue(),draft);assert.equal(sent.length,3,'native stale submit generated no request');
+      await page.evaluate(()=>window.__mockResidentRow('normal'));
+      assert.equal(await input.isEnabled(),true);assert.equal(await send.isEnabled(),true);assert.equal(await input.inputValue(),draft);
+      if(touch)await send.tap();else await send.click();
+      await sharedSheet.locator('.npcc-m.npc',{hasText:'Hot Beans'}).waitFor();
+      assert.equal(sent.length,4,'only resumed explicit submit sends');
+      assert.equal(sent[3].npcId,'calloway');assert.equal(sent[3].text,draft);
+      // Missing authority closes the sheet, but a fresh normal row can
+      // reopen it with the unsent text still intact.
+      await input.fill('A second unsent draft');
+      await page.evaluate(()=>window.__mockResidentRow(null));
+      await sharedSheet.waitFor({state:'hidden'});
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      assert.equal(await sharedSheet.isVisible(),false,'missing shared actor remains unavailable');
+      await page.evaluate(()=>window.__mockResidentRow('normal'));
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      await sharedSheet.waitFor();
+      assert.equal(await input.inputValue(),'A second unsent draft');
+      assert.equal(sent.length,4,'reconnect draft is not automatically sent');
       assert.deepEqual(errors, []);
       console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
     } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }

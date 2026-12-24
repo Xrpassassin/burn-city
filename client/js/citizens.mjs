@@ -12,7 +12,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
-import { activeNpcChatAgent, closeNpcChat } from './npc-chat.mjs';
+import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall } from './npc-life-core.mjs';
@@ -184,6 +184,10 @@ async function init() {
    the world and its ambient timers running, but unpaint only actor overlays
    for the duration of the real dialog (not unrelated world/location signs). */
 body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
+/* Only a real shared reaction can reappear over a paused chat; unrelated
+   ambient dialogue stays suppressed. A normal chat remains unchanged. */
+.czTag.czSharedStartled{color:#ffe2b8;background:#231711df;border:1px solid #a8673d;border-radius:5px;padding:2px 5px}
+body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedStartled{visibility:visible!important}
 @media (max-width:600px){.czBub{max-width:160px;font-size:10.5px}.czTag{font-size:9.5px}}`; document.head.append(css);
   for (const a of agents) if (a.named || a.mind) { a.tag = document.createElement('div'); a.tag.className = 'czTag czAmbient'; a.bub = document.createElement('div'); a.bub.className = 'czBub czAmbient'; document.body.append(a.tag, a.bub); a.next = 0; }
   const districtAgents = district ? new Map(agents.filter(a => a.named).map(a => [a.named.id, a])) : null;
@@ -263,7 +267,8 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
           a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
           delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;
           a.sharedResidentMissing=true;
-          if(activeNpcChatAgent()===a)closeNpcChat();
+          a.tag?.classList.remove('czSharedStartled');
+          syncSharedNpcChat(a,null);
           continue;
         }
         delete a.sharedResidentMissing;
@@ -275,6 +280,8 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
         a.x+=(x-a.x)*ease;a.z+=(z-a.z)*ease;a.yaw=wrap(a.yaw+wrap(yaw-a.yaw)*ease);
         a.y=y;a.n.x=x;a.n.z=z;a.n.yaw=yaw;
         a.sharedResidentRevision=revision;a.sharedResidentState=state==='startled'?'startled':'normal';
+        a.tag?.classList.toggle('czSharedStartled',a.sharedResidentState==='startled');
+        syncSharedNpcChat(a,row);
         a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
         a.sharedLifeActivity=a.sharedResidentState==='startled'?'Startled':a.named.id==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
         a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
@@ -288,6 +295,7 @@ body:has(> #npcChat:not([hidden])) > .czAmbient{visibility:hidden!important}
         continue;
       }
       if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
+        syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
         delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
       }

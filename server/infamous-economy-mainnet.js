@@ -1006,5 +1006,5 @@ module.exports = {
   legacyWallets, validateCustody, inspectAsset, buildMainnetQuote, reconciliation, recordReceiptForReconciliation,
   mainnetStatus, createMainnetQuote, createPurchaseIntent, claimReward, handleMainnet,
   ASSET_POLICY, SHARED_TREASURY, TAG_MIN, TAG_MAX, validateCustodyShared: validateCustody, custodyMode, roleSeed, verifyIntentPayment, execQuote, execIntent, execVerify, execReward, execAwards, settleObligations, createRpcSubmitter,
-  createXamanPayload, signerStatus, playerAwards,
+  createXamanPayload, signerStatus, playerAwards, sharedStore,
 };

@@ -184,6 +184,8 @@ function createGame({ file, now = () => Date.now() } = {}) {
         job: rule.id, label: rule.label, syntheticRewardQuanta: rule.synthQuanta, rewardPaid: false, rewardStatus: 'reserve_paused_unfunded',
         note: 'Free city job completed. Synthetic reward units are recorded for review only; no tokens are paid in this gate.', at: now() };
       db.prepare('INSERT INTO ie_game_receipts(id,session,kind,ref,body,created_ms) VALUES(?,?,?,?,?,?)').run(receipt.id, b.session, 'job', r.id, JSON.stringify(receipt), now());
+      // Hourly skill leaderboard: server-verified job completion earns points (best effort; never affects the job result).
+      try { const LB = require('./infamous-hourly-leaderboard'); const ls = LB.gameplayStore(); if (ls) LB.recordJobCompleted(ls, { session: b.session, run: r.id, at: now() }); } catch {}
       return [200, { ok: true, receipt, state: state(b.session) }];
     });
   }
@@ -212,6 +214,11 @@ async function handle(req, res, url, { json, gate, ip, body }) {
   // Gate 4: read-only mainnet readiness / kill-switch / eligibility / reconciliation status.
   if (url.pathname === '/api/infamous-economy/mainnet') return require('./infamous-economy-mainnet').handleMainnet(req, res, url, { json });
   // Gate 4B: gated mainnet execution routes (quote / intent / verify / reward / awards). All OFF unless their opt-in flags are set.
+  // Hourly BURN skill leaderboard: read-only GET .../leaderboard; POST .../leaderboard/link binds a gameplay session to the signed-in wallet.
+  if (url.pathname === '/api/infamous-economy/mainnet/leaderboard' || url.pathname === '/api/infamous-economy/mainnet/leaderboard/link') {
+    if (req.method === 'POST' && gate('ie-mn-ip:' + ip, 30, 60e3)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
+    return require('./infamous-hourly-leaderboard').handleLeaderboard(req, res, url, { json, body });
+  }
   if (url.pathname.startsWith('/api/infamous-economy/mainnet/')) {
     if (req.method === 'POST' && gate('ie-mn-ip:' + ip, 30, 60e3)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
     return require('./infamous-economy-mainnet').handleMainnet(req, res, url, { json, body });

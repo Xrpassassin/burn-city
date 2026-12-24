@@ -50,6 +50,10 @@ async function init() {
 #iePanel .ie-state[data-ie-state=quarantined]{color:#ffb3a0;border-color:#ffb3a066}
 #iePanel .ie-actions{display:flex;flex-wrap:wrap;gap:6px}
 #iePanel ul{margin:4px 0;padding-left:18px}
+#iePanel .ie-lb{margin:6px 0;padding:8px;border-radius:10px;border:1px solid #ff8b3944;background:#1a100b}
+#iePanel .ie-lb h3{margin:0 0 4px;font-size:13px}
+#iePanel .ie-lb-badge{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid #ffe39a88;color:#ffe39a;font-size:12px}
+#iePanel .ie-lb ol{margin:4px 0;padding-left:20px}
 @media (orientation:portrait) and (max-width:600px){
   /* below the top HUD band (status, streak chip, buttons) so the launcher is never covered */
   #ieOpen{top:calc(var(--sa-t, env(safe-area-inset-top, 0px)) + 112px)}
@@ -86,6 +90,43 @@ async function init() {
     const head = m.killSwitch?.engaged ? 'Mainnet economy halted by kill switch.' : m.state === 'partially_enabled' ? 'Mainnet economy partially enabled.' : 'Mainnet economy paused: real BURN/FUSE purchases, burns, LP locks and rewards are off.';
     mainnetLine = { state: m.killSwitch?.engaged ? 'kill_switch' : m.state, text: head + (suspended.length ? ' Suspended: ' + suspended.join('; ') + '.' : '') };
   };
+  // Hourly BURN skill leaderboard (read-only). Lives inside this panel, so it never covers touch movement controls.
+  let lb = null, lbAt = 0, lbLinked = false;
+  const lbToken = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
+  const loadLb = async () => {
+    if (Date.now() - lbAt < 15000 && lb) return;
+    lbAt = Date.now();
+    const tok = lbToken();
+    if (tok && !lbLinked) {
+      try { const l = await fetch('/api/infamous-economy/mainnet/leaderboard/link', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, body: JSON.stringify({ session: sid }) }); lbLinked = l.ok; } catch {}
+    }
+    const d = await api('/api/infamous-economy/mainnet/leaderboard');
+    lb = d.ok ? d : null;
+  };
+  const fmtLeft = secs => { const m = Math.floor(secs / 60), s2 = secs % 60; return `${m}:${String(s2).padStart(2, '0')}`; };
+  function renderLeaderboard() {
+    const box = el('section', null, { class: 'ie-lb', 'data-ie-leaderboard': '', 'aria-label': 'Hourly BURN skill leaderboard' });
+    box.append(el('h3', '🏆 Hourly BURN skill leaderboard'));
+    if (!lb) { box.append(el('p', 'Leaderboard loading…', { class: 'ie-note' })); return box; }
+    if (lb.rewards?.paused) box.append(el('span', lb.rewards.badge || 'Rewards paused until funded', { class: 'ie-lb-badge', 'data-ie-lb-paused': '' }));
+    const left = Math.max(0, Math.round((Date.parse(lb.hour.endsUtc) - Date.now()) / 1000));
+    box.append(el('p', `Hour ends in ${fmtLeft(left)} · Hot Zone: ${lb.hotZone ? lb.hotZone.id + ' (+' + lb.hotZone.bonusPct + '%)' : '—'} · Hourly pot: ${lb.hourlyPotBurn} BURN`, { 'data-ie-lb-status': '' }));
+    const ol = el('ol', null, { 'data-ie-lb-top': '' });
+    const top3 = (lb.top || []).slice(0, 3);
+    if (!top3.length) ol.append(el('li', 'No scores yet this hour. Finish city jobs or survive the wanted heat to climb.'));
+    top3.forEach((e, i) => ol.append(el('li', `${e.player} · ${e.points} pts${lb.projectedSharesBurn ? ' · ' + ['60%', '25%', '15%'][i] : ''}${e.underReview ? ' · under review' : ''}`)));
+    box.append(ol);
+    if (!lbLinked) box.append(el('p', 'Sign in with your XRPL wallet (with a BURN trustline) to qualify for podium places.', { class: 'ie-note' }));
+    box.append(el('p', 'Skill-based: points from city jobs, wanted-heat survival, takedowns of unique opponents and the Hot Zone. Top 3 split 60/25/15; unclaimed slices stay in the reserve.', { class: 'ie-note' }));
+    const hist = (lb.history || []).slice(0, 3);
+    if (hist.length) {
+      box.append(el('p', 'Recent hourly podiums'));
+      const ul = el('ul', null, { 'data-ie-lb-history': '' });
+      for (const h of hist) ul.append(el('li', `${h.hourStartUtc.slice(5, 13).replace('T', ' ')} UTC · ` + (h.podium.length ? h.podium.map(p => `${p.place}. ${p.player} (${p.shareBurn} BURN)`).join(', ') : 'no qualified players · pot stayed in reserve')));
+      box.append(ul);
+    }
+    return box;
+  }
   let data = first, tab = 'weapon', currency = 'BURN', quote = first.session?.openQuote || null, msg = '';
   // Every state change bumps seq. A background refresh only applies if nothing newer happened meanwhile,
   // so a slow overview response can never wipe a quote or receipt that arrived after it was requested.
@@ -174,8 +215,8 @@ async function init() {
     // Gate 4: read-only mainnet status line (paused / kill switch / suspended assets). Adds nothing unless the status loaded.
     if (mainnetLine) panel.append(el('p', mainnetLine.text, { class: 'ie-note', 'data-ie-mainnet': mainnetLine.state, role: 'status' }));
     const tabs = el('div', null, { class: 'ie-tabs', role: 'tablist' });
-    for (const s of [...data.stores, { id: 'jobs', label: 'Free city jobs', icon: '📦' }, { id: 'inventory', label: 'Inventory & receipts', icon: '🎒' }])
-      tabs.append(button(`${s.icon} ${s.label}`, () => { tab = s.id; render(); }, { role: 'tab', 'aria-selected': String(tab === s.id) }));
+    for (const s of [...data.stores, { id: 'jobs', label: 'Free city jobs', icon: '📦' }, { id: 'inventory', label: 'Inventory & receipts', icon: '🎒' }, { id: 'leaderboard', label: 'Hourly leaderboard', icon: '🏆' }])
+      tabs.append(button(`${s.icon} ${s.label}`, () => { tab = s.id; render(); if (s.id === 'leaderboard') loadLb().then(() => { if (!panel.hidden) render(); }).catch(() => {}); }, { role: 'tab', 'aria-selected': String(tab === s.id) }));
     panel.append(tabs);
     const status = el('p', msg, { role: 'status' });
     const st = data.session || { inventory: {}, receipts: [], activeRuns: [], jobsToday: {} };
@@ -240,6 +281,9 @@ async function init() {
         box.append(info, acts); panel.append(box);
         if (scrollToQuote) { scrollToQuote = false; setTimeout(() => box.scrollIntoView({ block: 'nearest' }), 0); }
       }
+    } else if (tab === 'leaderboard') {
+      panel.append(renderLeaderboard());
+      if (!panel.hidden) setTimeout(() => { if (!panel.hidden && tab === 'leaderboard') loadLb().then(() => { if (!panel.hidden && tab === 'leaderboard') render(); }).catch(() => {}); }, 30000);
     } else if (tab === 'jobs') {
       panel.append(el('p', 'Free jobs. No entry fee. Completing a job never needs purchased gear. ' + data.rewards.note, { class: 'ie-note' }));
       for (const j of data.jobs) {

@@ -32,7 +32,7 @@ function infamousPulseEnabled(env=process.env) {
   if (env.CITY_INFAMOUS_PULSE !== undefined) return env.CITY_INFAMOUS_PULSE === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false }={}) {
+function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -41,6 +41,16 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
   const reloadWait=Symbol('wanted reload request time');
   const nades = [];
   let nadeSeq = 0;
+  // Hourly BURN skill leaderboard hooks (server-verified events only). Best effort: never throws into gameplay.
+  const SK = (() => { try { return require('./infamous-hourly-leaderboard'); } catch { return null; } })();
+  const skillStore = () => { if (!skill || !SK) return null; try { return SK.gameplayStore(); } catch { return null; } };
+  const subj = c => c && c.acct ? c.acct : null;
+  function sk(fn) { const st = skillStore(); if (!st) return; try { fn(SK, st); } catch {} }
+  function skTakedown(attackerId, victimId, now) {
+    sk((L, st) => { const a = clients.get(attackerId), v = clients.get(victimId); if (!a || !v || attackerId === victimId) return;
+      const vp = states.get(victimId)?.position || v;
+      L.recordTakedown(st, { attacker: subj(a) || 'guest:' + attackerId, victim: subj(v) || 'guest:' + victimId, attackerIp: a.ip, victimIp: v.ip, x: vp.x, z: vp.z, at: now }); });
+  }
   const noted = m => Number.isInteger(m?.layoutV) && m.layoutV >= 0 && m.layoutV <= 0xFFFFFFFF;
   function remember(s, m) { if (s && noted(m)) s.layoutV = m.layoutV; }
   // Anywhere in the city that is not inside a building. A stale layout can watch and cannot fight.
@@ -64,6 +74,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     if(pulse&&citywide)s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};
     if(pulse&&citywide)s.gear=GEAR.newGear();
     if(noted({layoutV}))s.layoutV=layoutV;
+    s.lbHeatAt = now;   // hourly leaderboard: heat-survival credit starts after a full minute
     states.set(c.id,s);
     warning.delete(c);
     publish(c,s,why);
@@ -109,6 +120,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }
     s.inputAt=now;
     s.position=next;
+    sk((L, st) => { const sj = subj(c); if (sj) { L.observeMotion(st, { subject: sj, x: next.x, z: next.z, driving, at: now }); L.observeInput(st, { subject: sj, at: now }); } });
     // New shared resident actions require a fresh, accepted ground pose on this layout.
     s.residentPoseLayoutV=!driving&&noted(m)?m.layoutV:undefined;
     return true;
@@ -148,7 +160,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       const res=hit(v,points);
       hits.push({id,points,armor:Math.round(res.armor*10)/10,broke:res.broke});
       if(id!==g.by){const thrower=states.get(g.by);if(thrower){thrower.strikes=Math.min(3,thrower.strikes+1);}}
-      if(!v.health)end(other,'caught',now);else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
+      if(!v.health){end(other,'caught',now);if(id!==g.by)skTakedown(g.by,id,now);}else{publish(other,v,'blast',undefined,res);if(v.gear)kit(other,v,res.broke?'armor-broke':res.armor>0?'armor-hit':'blast');}
     }
     broadcast({t:'wanted-nade',phase:'blast',id:g.id,by:g.by,x:at.x,y:at.y,z:at.z,radius:GEAR.GRENADES.radius,hits});
   }
@@ -172,6 +184,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       !inRadius(s.position,victim.position,fired?PULSE.range:5)||obstructed(s.position,victim.position)||
       (citywide&&(canDrive(c)||canDrive(other)||!fightReady(s)||!fightReady(victim))))return;
     s.lastAttack=now;
+    sk((L, st) => { const sj = subj(c); if (sj) L.observeInput(st, { subject: sj, at: now }); });
     if(fired){p.rounds--;kit(c,s,'fired');}
     s.strikes=Math.min(3,s.strikes+1);
     const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
@@ -180,7 +193,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }
     victim.lastDamage=now;
     const res=hit(victim,fired?PULSE.damage:18);
-    if(!victim.health)end(other,'caught',now);else publish(other,victim,'strike',undefined,res);
+    if(!victim.health){end(other,'caught',now);skTakedown(c.id,m.target,now);}else publish(other,victim,'strike',undefined,res);
     if(victim.gear)kit(other,victim,res.broke?'armor-broke':res.armor>0?'armor-hit':'hit');
   }
   function handle(c, m, now) {
@@ -249,6 +262,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
       if (now >= s.until || (!canDrive(c) && (s.inputAt??s.at)+6500<=now)) { end(c, 'clear'); continue; }
       completeReload(c,s,now);
       const t=Math.max(0,(now-s.at)/1000);s.at=now;
+      if (s.health > 0) sk((L, st) => { const sj = subj(c); if (sj && now - (s.lbHeatAt ?? -Infinity) >= 60000) { s.lbHeatAt = now; L.recordHeatSurvival(st, { subject: sj, heat: s.heat, x: s.position.x, z: s.position.z, ip: c.ip, at: now }); } });
       if(s.dir&&now-s.inputAt<=800&&(s.dir[0]||s.dir[1])){
         const p=moveContest(s.position,...s.dir,t);
         if(p.x!==s.position.x||p.z!==s.position.z){s.position=p;dirty();}

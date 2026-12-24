@@ -9,21 +9,52 @@ const base=new URL(process.argv[2]||'http://127.0.0.1:8383').origin,shots=proces
 if(shots)mkdirSync(shots,{recursive:true});
 const snapshots=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
-const devices=[['desktop-auto',960,640,false,'',false],['phone-low-byte',390,844,true,'low',true],['desktop-high',960,640,false,'high',false],['phone-auto-byte',390,844,true,'',true],['phone-high-byte',390,844,true,'high',true]];
-const configs=devices.filter(v=>!process.env.CLARITY_DEVICE||process.env.CLARITY_DEVICE.split(',').includes(v[0]));
+// Auto chooses the device's real reported capabilities at boot. Hosted CI's
+// phone emulator can report four CPU cores, legitimately selecting low. Pin
+// only the test navigator hardware profile on both cold auto comparisons;
+// leave the production auto selector and actual SwiftShader renderer running.
+const autoMedium=Object.freeze({cores:8,memory:8,tier:'medium'});
+const autoLow=Object.freeze({cores:4,memory:2,tier:'low'});
+const devices=[['desktop-auto',960,640,false,'',false,autoMedium],['phone-low-byte',390,844,true,'low',true],['desktop-high',960,640,false,'high',false],['phone-auto-byte',390,844,true,'',true,autoMedium],['phone-high-byte',390,844,true,'high',true]];
+const lowAutoDevice=['phone-auto-low-byte',390,844,true,'',true,autoLow];
+const selected=name=>!process.env.CLARITY_DEVICE||process.env.CLARITY_DEVICE.split(',').includes(name);
+const configs=devices.filter(v=>selected(v[0]));
 const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
 const near=(x,y,eps=1e-7)=>assert.ok(Math.abs(x-y)<eps,`${x} != ${y}`);
 async function boot(config,flags={}){
- const [name,w,h,mobile,q,byte]=config,ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+ const [name,w,h,mobile,q,byte,hardware]=config,ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
  await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
  await ctx.routeWebSocket('**/*',ws=>ws.close());
- await ctx.addInitScript(()=>{let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
+ await ctx.addInitScript(hardware=>{
+  let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};
+  if(hardware){
+   Object.defineProperty(navigator,'hardwareConcurrency',{configurable:true,get:()=>hardware.cores});
+   Object.defineProperty(navigator,'deviceMemory',{configurable:true,get:()=>hardware.memory});
+  }
+ },hardware||null);
  const p=await ctx.newPage(),faults=[];p.on('pageerror',e=>faults.push(e.message));p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
  const params=new URLSearchParams({synccompile:'1',live:'0',noaegis:'1',noguide:'1',shot:'1',debug:'1',weather:'clear',tod:'1',...flags});if(q)params.set('q',q);if(byte)params.set('rt','byte');
  const url=base+'/?'+params;
  const ready=()=>p.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
  await p.goto(url,{waitUntil:'domcontentloaded'});await ready();
  return {p,ctx,faults,ready,url};
+}
+async function assertQuality(p,config){
+ const [name,,,mobile,q,byte,hardware]=config;
+ const receipt=await p.evaluate(()=>{
+  const c=window.__city,g=c.R.getContext(),ext=g.getExtension('WEBGL_debug_renderer_info');
+  return {query:new URL(location.href).searchParams.get('q'),preference:document.getElementById('quality').value,info:document.getElementById('qInfo').textContent,tier:c.TIER,mobile:c.MOBILE,byte:c.RT_BYTE,cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,renderer:String(g.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:g.RENDERER))};
+ });
+ assert.equal(receipt.mobile,mobile);assert.equal(receipt.byte,byte);
+ assert.equal(receipt.query,q||null);assert.equal(receipt.preference,q||'auto');
+ assert.equal(receipt.tier,q||hardware.tier);
+ if(hardware){
+  assert.equal(receipt.cores,hardware.cores);assert.equal(receipt.memory,hardware.memory);
+  assert.equal(receipt.info,'auto → '+hardware.tier);
+  if(!mobile)assert.match(receipt.renderer,/swiftshader|llvmpipe|softpipe|software|basic render/i,'desktop actual software renderer selects auto medium');
+ }
+ console.log('actual quality',name,JSON.stringify(receipt));
+ return receipt.tier;
 }
 async function dayAt(p,d,expected){
  await p.evaluate(d=>document.getElementById('tod').value=d,d);
@@ -81,7 +112,8 @@ try{
    try{
     assert.equal(await p.evaluate(()=>new URL(location.href).searchParams.get('cityclarity')),enabled?null:'0');
     await dayAt(p,1,enabled?.60:.5);
-    const state=await p.evaluate(worldSig);assert.equal(state.byte,byte);assert.equal(state.tier,q||'medium');
+    const expectedTier=await assertQuality(p,config);
+    const state=await p.evaluate(worldSig);assert.equal(state.byte,byte);assert.equal(state.tier,expectedTier);
     assert.deepEqual(state.gold.verified,[0],'offline ordinary city cannot invent verified LP gold');
     // Moving cloud and fire timing can vary on cold reload; comparison of
     // geometry, palette and actual data is exact. Fog/exposure sampled in
@@ -118,6 +150,16 @@ try{
     assert.deepEqual(faults,[]);
    }finally{await ctx.close();}
   }
+ }
+ // Distinct low-capability phone exercises actual Auto -> low (no explicit
+ // q override), independent of the original explicit-low matched renders.
+ if(selected(lowAutoDevice[0])){
+  const {p,ctx,faults}=await boot(lowAutoDevice);
+  try{
+   await assertQuality(p,lowAutoDevice);
+   await dayAt(p,1,.60);await dayAt(p,.08,.5);
+   assert.deepEqual(faults,[]);
+  }finally{await ctx.close();}
  }
  // Existing explicit lab profiles are independent of the public default.
  if(configs.some(c=>c[0]==='phone-low-byte')){

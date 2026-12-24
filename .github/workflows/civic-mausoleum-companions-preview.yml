@@ -1,0 +1,25 @@
+name: BURN City IMM and XRPyro memorial previews
+on:
+  pull_request:
+    paths:
+      - 'client/js/app.js'
+      - 'client/js/civic-mausoleum*'
+      - 'client/assets/mausoleum/**'
+      - 'scripts/civic-mausoleum-companions-browser.mjs'
+      - '.github/workflows/civic-mausoleum-companions-preview.yml'
+jobs:
+  companion-memorials:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/civic-mausoleum.test.mjs client/js/civic-mausoleum-companions.test.mjs
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          node scripts/civic-mausoleum-companions-browser.mjs http://127.0.0.1:8383

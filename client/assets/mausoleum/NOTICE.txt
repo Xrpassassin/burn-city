@@ -1,0 +1,15 @@
+BURN City civic mausoleum art preview
+
+Source: ambientCG (Lennart Demes), CC0 1.0 Universal public-domain dedication
+License: https://docs.ambientcg.com/license/ ; https://creativecommons.org/publicdomain/zero/1.0/
+Marble003: https://ambientcg.com/a/Marble003
+  Source pack: Marble003_1K-JPG.zip (official https://ambientcg.com/get?file=Marble003_1K-JPG.zip)
+  Source color image: Marble003_1K-JPG_Color.jpg
+  Modified: resized to 512x512 and re-encoded WebP quality 83; albedo only.
+  Result: marble003-color.webp (SHA256 a2e4019a7fb6946f265073a6efbc5bb97cdc50d046902aeba760b69f858fc750)
+Marble006: https://ambientcg.com/a/Marble006
+  Source pack: Marble006_1K-JPG.zip (official https://ambientcg.com/get?file=Marble006_1K-JPG.zip)
+  Source color image: Marble006_1K-JPG_Color.jpg
+  Modified: resized to 512x512 and re-encoded WebP quality 83; albedo only.
+  Result: marble006-color.webp (SHA256 054be113dacfa7ecd8ba816407b9be753707148424fd42e3b79e3b89e4eaf7c5)
+No third-party column models imported. Classical column/plinth treatments and plaque are original in-engine geometry and canvas art.

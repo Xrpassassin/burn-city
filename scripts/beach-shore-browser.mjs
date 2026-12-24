@@ -7,24 +7,53 @@ const out=process.env.BEACH_SHORE_SHOTS;if(out)mkdirSync(out,{recursive:true});
 const snaps=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
 const browser=await chromium.launch({...(process.env.BEACH_CHROMIUM?{executablePath:process.env.BEACH_CHROMIUM}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const med=a=>[...a].sort((a,b)=>a-b)[Math.floor(a.length/2)];
+const shoreReady=enabled=>{
+ const c=window.__city,park=c?.S.getObjectByName('city-beach-parking');
+ return window.__ready&&window.__estate?.beach?.placementFound&&window.__fishWorld&&window.__cityScene==='xrpl'&&
+   window.__traffic?.ready&&c.S.getObjectByName('street-fleet-0')&&!!park?.getObjectByName('beach-fleet-preview')&&window.__estate.beach.parkingPreview&&[0,4,11,20].every((k,i)=>{const band=c.S.getObjectByName('estates-city-shore-band-'+k+'-'+[4,11,20,25][i]);return band&&band.material.vertexColors===enabled})&&
+   document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden';
+};
+// The decorative asset loader and motorboat dock finish independently of
+// the fishing dock and loading veil. Compare fully registered *real* decks,
+// not whichever asynchronous waterfront owners happened to finish first.
+const waterfrontReady=()=>{
+ const p=window.__cityProps,barge=p?.partyBarge,roost=p?.chickenWaterfront,decks=window.__decks||[];
+ const e=window.__estate,fish=window.__fishWorld,boat=window.__boatWorld;
+ return !!(e&&fish?.dock&&boat?.base&&typeof window.__deckAt==='function'&&p?.ready&&
+   decks.some(d=>d.base===e.bridgeStart)&&decks.some(d=>d.base===fish.dock.base)&&decks.some(d=>d.base===boat.base)&&
+   barge?.berth?.decks?.length===2&&barge.berth.decks.every(d=>decks.includes(d))&&roost?.place&&roost.root&&decks.length>=7);
+};
+const propAsset='/assets/props/fisher-boat.gltf';
 try{
 for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',390,844,true,'low']]){
  let original;
  for(const enabled of [false,true]){
  const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:1,serviceWorkers:'block'});
+ let releaseProps=()=>{};
  try{
  let requests=0;
- await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(u.pathname.endsWith('/assets/traffic/street-fleet.bin'))requests++;if(snaps.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snaps.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
+ // Reproduce the actual mobile CI race with a pending genuine GLTF response.
+ // No mocked deck, geometry, or world state: release the original request
+ // once the old shoreline gate is true, then await its real registrations.
+ const delayProps=mobile&&enabled;
+ let propHeld=false,notifyHeld=()=>{};
+ const propHoldReached=delayProps?new Promise(resolve=>{notifyHeld=resolve}):null;
+ const pendingProps=delayProps?new Promise(resolve=>{releaseProps=resolve}):null;
+ await ctx.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(u.pathname.endsWith('/assets/traffic/street-fleet.bin'))requests++;if(delayProps&&u.pathname===propAsset){propHeld=true;notifyHeld();await pendingProps;}if(snaps.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snaps.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
  await ctx.routeWebSocket('**/*',ws=>ws.close());
  await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296}});
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
+ const propRequest=delayProps?page.waitForRequest(r=>new URL(r.url()).origin===base&&new URL(r.url()).pathname===propAsset,{timeout:180000}):null;
  await page.goto(base+'/?q='+q+'&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.72&embervista=1&emberharbor=1&emberpierrails=1&emberbeachfleet=1&emberparking=1&embershore='+(enabled?1:0),{waitUntil:'domcontentloaded'});
- await page.waitForFunction(enabled=>{
-   const c=window.__city,park=c?.S.getObjectByName('city-beach-parking');
-   return window.__ready&&window.__estate?.beach?.placementFound&&window.__fishWorld&&window.__cityScene==='xrpl'&&
-      window.__traffic?.ready&&c.S.getObjectByName('street-fleet-0')&&!!park?.getObjectByName('beach-fleet-preview')&&window.__estate.beach.parkingPreview&&[0,4,11,20].every((k,i)=>{const band=c.S.getObjectByName('estates-city-shore-band-'+k+'-'+[4,11,20,25][i]);return band&&band.material.vertexColors===enabled})&&
-      document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden';
- },enabled,{timeout:180000});
+ await page.waitForFunction(shoreReady,enabled,{timeout:180000});
+ if(delayProps){
+   await propRequest;await propHoldReached;
+   assert.ok(propHeld,'genuine decorative prop asset is still pending');
+   assert.equal(await page.evaluate(waterfrontReady),false,'old shoreline-ready gate cannot yet compare real wet/deck state');
+   console.log(name,'original readiness reached while a real props asset was held; awaiting actual lake deck registrations');
+   releaseProps();
+ }
+ await page.waitForFunction(waterfrontReady,null,{timeout:180000});
  const state=await page.evaluate(async mobile=>{
    const c=window.__city,e=window.__estate,park=c.S.getObjectByName('city-beach-parking');
    const p3=p=>p.toArray().map(v=>+v.toFixed(6));
@@ -60,12 +89,38 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
        else seams.set(key,rgb);
      }
    }
+   const {lakeDeckHeightAt}=await import('/js/lake-deck-support.mjs');
+   const {STANDS,DECK_WORLD_Y,approachLength}=await import('/js/chicken-run-oval-layout.mjs');
+   const {SHIP_MODEL,PIER_START}=await import('/js/pirate-party-barge-layout.mjs');
+   const decks=window.__decks,fish=window.__fishWorld.dock,boat=window.__boatWorld,barge=window.__cityProps.partyBarge.berth,roost=window.__cityProps.chickenWaterfront.place;
+   const same=(a,b)=>Math.abs(a-b)<1e-6;
+   const sameXZ=(a,b)=>same(a.x,b.x)&&same(a.z,b.z);
+   const expected=[
+     ['gateway',e.bridgeStart,e.dir,e.side,-2,e.bridgeLength/2+5,3.8,.8],
+     ['fishing',fish.base,fish.dir,fish.side,-3,21.6,2.1,1.2],
+     ['motorboat',boat.base,fish.dir,fish.side,-3,15.6,1.8,1.2],
+     ['Blacktide gangway',barge.shore,e.dir,e.side,PIER_START,barge.pierEnd,1.78,null],
+     ['Blacktide ship',barge.origin,barge.fwd,e.dir,-5.42*barge.scale,6.23*barge.scale,SHIP_MODEL.deckHalf*barge.scale,null],
+     ['Chicken Run approach',roost.toWorld(-roost.offset-6,0),roost.cross,roost.axis,0,approachLength(roost.offset),2.07,null],
+     ['Chicken Run stands',roost.toWorld(STANDS.x,0),roost.axis,roost.cross,-STANDS.halfZ,STANDS.halfZ,STANDS.halfX,DECK_WORLD_Y],
+   ];
+   // Validate each existing owner and exact support bounds, not just a
+   // count. Record actual height evidence at the center of every deck.
+   const deckBounds=expected.map(([name,base,dir,side,v0,v1,hw,h])=>{
+     const d=decks.find(d=>sameXZ(d.base,base)&&sameXZ(d.dir,dir)&&sameXZ(d.side,side)&&same(d.v0,v0)&&same(d.v1,v1)&&same(d.hw,hw));
+     if(!d||(h===null?typeof d.heightAt!=='function':!same(d.h,h)))throw Error('missing or changed lake deck '+name);
+     const mid=(d.v0+d.v1)/2,x=d.base.x+d.dir.x*mid,z=d.base.z+d.dir.z*mid;
+     const support=lakeDeckHeightAt([d],x,z),live=window.__deckAt(x,z);
+     if(!Number.isFinite(support)||!Number.isFinite(live)||live+1e-6<support||c.isCitySurfaceWet(x,z))throw Error('invalid native dry deck support '+name);
+     return [name,d.base.x,d.base.z,d.dir.x,d.dir.z,d.side.x,d.side.z,d.v0,d.v1,d.hw,d.h??null,support,live];
+   });
+   const sampleDeckHeights=[];
    const samples=Array.from({length:64},(_,i)=>{
      const a=i/64*Math.PI*2,r=e.rho(a);
      const pt=f=>e.lakeC.clone().addScaledVector(e.dir,e.D*Math.sin(a)*r*f).addScaledVector(e.side,e.Wd*Math.cos(a)*r*f);
-     return [.97,1.02,1.13].map(f=>{const p=pt(f);return [e.inLake(p.x,p.z),e.inCityIsland(p.x,p.z),c.isCitySurfaceWet(p.x,p.z)]});
+     return [.97,1.02,1.13].map(f=>{const p=pt(f);const h=lakeDeckHeightAt(decks,p.x,p.z),live=window.__deckAt(p.x,p.z),wet=c.isCitySurfaceWet(p.x,p.z);if(h!==live)throw Error('inconsistent native shoreline deck query '+i+'/'+f);sampleDeckHeights.push(h);return [e.inLake(p.x,p.z),e.inCityIsland(p.x,p.z),wet]});
    });
-   return {shoreline,bandRender,matches,samples,sig:{park:p3(park.position),yaw:park.rotation.y,route,junction,roadO,routeStart,roadLen:e.roadLen,fleet:bounds},dry,obstacles,clearance,walkEnd:e.beach.walkEnd,meshes,q:c.TIER};
+   return {shoreline,bandRender,matches,samples,deckBounds,sampleDeckHeights,deckCount:decks.length,sig:{park:p3(park.position),yaw:park.rotation.y,route,junction,roadO,routeStart,roadLen:e.roadLen,fleet:bounds},dry,obstacles,clearance,walkEnd:e.beach.walkEnd,meshes,q:c.TIER};
  },mobile);
  assert.equal(requests,1,'single shared licensed asset request');
  assert.equal(state.obstacles.length,0,'no solid props introduced on path');
@@ -75,7 +130,17 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
  assert.equal(state.q,q);
  assert.ok(state.walkEnd>=26&&state.walkEnd<=34);
  assert.ok(state.clearance>=3.7,'existing road sweep stays clear of sidewalk and curb');
- if(enabled){assert.deepEqual(state.sig,original.sig,'exact parking coordinates, route/junction, road start and fleet unchanged');assert.deepEqual(state.dry,original.dry);assert.deepEqual(state.samples,original.samples);assert.deepEqual(state.shoreline,original.shoreline,'all shore/water/island vertices, indices, order and material depth behavior unchanged');assert.deepEqual(state.meshes,original.meshes);assert.equal(state.matches,3*(mobile?64:120));assert.ok(state.bandRender.every(m=>m.vertexColors&&m.colors===m.vertices));}
+ assert.equal(state.deckBounds.length,7,'all seven real shoreline deck owners have validated bounds');
+ assert.ok(state.deckCount>=state.deckBounds.length);
+ assert.equal(state.sampleDeckHeights.length,192);
+ // A real wet shoreline sample covered by any supported deck is dry for
+ // walkers. Keep all uncovered water samples wet and outside samples dry.
+ for(const [i,flags] of state.samples.flat().entries()){
+   const [lake,island,wet]=flags,deck=state.sampleDeckHeights[i];
+   assert.equal(wet,island||(lake&&deck==null),'live wet classification at all 192 exact sample positions');
+ }
+ assert.ok(state.samples.flat().some(([lake,island,wet],i)=>lake&&!island&&!wet&&state.sampleDeckHeights[i]!=null),'native sampled lake has supported dry deck');
+ if(enabled){assert.deepEqual(state.sig,original.sig,'exact parking coordinates, route/junction, road start and fleet unchanged');assert.deepEqual(state.dry,original.dry);assert.deepEqual(state.samples,original.samples);assert.deepEqual(state.deckBounds,original.deckBounds,'all seven real deck bounds and heights unchanged');assert.deepEqual(state.sampleDeckHeights,original.sampleDeckHeights,'all 192 actual support samples unchanged');assert.equal(state.deckCount,original.deckCount);assert.deepEqual(state.shoreline,original.shoreline,'all shore/water/island vertices, indices, order and material depth behavior unchanged');assert.deepEqual(state.meshes,original.meshes);assert.equal(state.matches,3*(mobile?64:120));assert.ok(state.bandRender.every(m=>m.vertexColors&&m.colors===m.vertices));}
  else {assert.ok(state.bandRender.every(m=>!m.vertexColors&&!m.colors));original=state;}
  for(const view of ['near','wide']){
   const points=await page.evaluate(({mobile,view})=>{
@@ -112,7 +177,7 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
  }
  const stat=out?await page.evaluate(()=>new Promise(resolve=>{const hooks=window.__preRender||(window.__preRender=[]),ms=[];let prev=performance.now();const sample=()=>{const n=performance.now();ms.push(n-prev);prev=n;if(ms.length===10){hooks.splice(hooks.indexOf(sample),1);resolve({ms:ms.slice(3),render:{...window.__info}})}};hooks.push(sample);})):null;
 
- console.log(name,enabled,JSON.stringify({requests,walkEnd:state.walkEnd,clearance:state.clearance,drySamples:state.dry.length,meshes:state.meshes,bandRender:state.bandRender,sharedSeams:state.matches,obstacles:state.obstacles.length,routeLength:state.sig.route.length,junction:state.sig.junction,roadO:state.sig.roadO,routeStart:state.sig.routeStart,frameMedianMs:stat?med(stat.ms):null,render:stat?.render}));
+ console.log(name,enabled,JSON.stringify({requests,walkEnd:state.walkEnd,clearance:state.clearance,drySamples:state.dry.length,meshes:state.meshes,bandRender:state.bandRender,sharedSeams:state.matches,obstacles:state.obstacles.length,routeLength:state.sig.route.length,junction:state.sig.junction,roadO:state.sig.roadO,routeStart:state.sig.routeStart,deckCount:state.deckCount,supportedShoreSamples:state.sampleDeckHeights.filter(h=>h!=null).length,frameMedianMs:stat?med(stat.ms):null,render:stat?.render}));
  if(enabled){
    await page.evaluate(()=>{
      const c=window.__city,park=c.S.getObjectByName('city-beach-parking');
@@ -140,7 +205,7 @@ for(const [name,w,h,mobile,q] of [['desktop',960,640,false,'medium'],['phone',39
    console.log(name,'native parking-to-path walk and real fishing cast/cancel passed');
  }
  assert.deepEqual(errors,[]);
- }finally{await ctx.close();}
+ }finally{releaseProps();await ctx.close();}
  }
 }
 }finally{await browser.close();}

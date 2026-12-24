@@ -119,3 +119,12 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.deepEqual(sharedResidentReceipt(false,undefined,true,false),{enabled:false,rows:null});
   assert.deepEqual(sharedResidentReceipt(true,undefined,true,true),{enabled:false,rows:null});
 }
+
+{
+  const id='rowan-hale',normal=[id,-3,0,59,0,1,3,'normal'],duty=[id,-3,0,59,-1,0,4,'acknowledging'];
+  assert.equal(sharedResidentRequired(id,null,false),true,'server-only officer never falls back locally');
+  assert.equal(sharedResidentRow([duty],id),duty);
+  assert.equal(sharedResidentRow([[...duty.slice(0,7),'startled']],id),null);
+  assert.equal(sharedResidentRow([['calloway',-9,0,54,0,0,2,'acknowledging']],'calloway'),null);
+  assert.equal(sharedResidentChatAvailable(id,{authorityBound:true,hidden:false},[normal],true),false,'duty-only preview does not invent NPC chat persona');
+}

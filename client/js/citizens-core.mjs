@@ -94,15 +94,19 @@ export function sharedResidentReceipt(enabled, rows, welcome, online) {
 // connection is absent; a local fallback must never become interactive.
 // Only a confirmed welcome without the capability returns it to local life.
 export const SHARED_RESIDENT_IDS=Object.freeze(['calloway','dex']);
+// This named municipal preview has no local fallback or conversation API.
+// It is instantiated only when its real, validated server row first arrives.
+export const SHARED_OFFICER=Object.freeze({id:'rowan-hale',name:'Officer Rowan Hale',modelId:'patrol-officer',faction:'Precinct 1'});
 export function sharedResidentRequired(id, rows, enabled) {
-  return SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows));
+  return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows));
 }
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||r[7]==='startled'))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
 }
 export function sharedResidentChatAvailable(id, actor, rows, enabled) {
+  if(id===SHARED_OFFICER.id)return false; // duty-only preview, no fabricated chat persona
   if(!sharedResidentRequired(id,rows,enabled))return true;
   const row=sharedResidentRow(rows,id);
   return !!(actor?.authorityBound&&!actor.hidden&&row?.[7]==='normal'&&actor.sharedResidentState!=='startled');

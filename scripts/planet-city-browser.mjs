@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 // Universe moved off the main HUD into the Movement & games menu (BURN Universe entry).
-async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());await page.locator('#bcMgMovementTab').evaluate(el=>el.click()).catch(()=>{});await page.locator('#bcMgUniverse').click();}
+async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());if(!(await page.locator('#bcMgUniverse').isVisible()))await page.locator('#bcMgMovementTab').evaluate(el=>el.click()).catch(()=>{});await page.locator('#bcMgUniverse').click();}
 const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';

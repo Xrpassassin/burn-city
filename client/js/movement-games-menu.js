@@ -321,6 +321,7 @@ function mountSettingsDirectory(){
  document.dispatchEvent(new Event('bc:destinations-mounted'));
  panel.parentElement.addEventListener('bc:destinations-visible',()=>{
   opener.setAttribute('aria-expanded','true');
+  gamesPanel.hidden=false;movementPanel.hidden=false;
   const fh=panel.querySelector('.bc-mg-flyhint');
   if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
   const bh=panel.querySelector('.bc-mg-boathint');

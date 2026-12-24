@@ -23,6 +23,7 @@ on:
       - 'client/js/city-loaners.mjs'
       - 'client/js/city-loaner-hud.mjs'
       - 'scripts/city-curb-fleet-browser.mjs'
+      - 'scripts/city-curb-active-browser.mjs'
       - 'scripts/city-curb-stand-down.mjs'
       - 'scripts/city-curb-cancel-browser.mjs'
       - 'client/js/city.js'
@@ -94,6 +95,7 @@ jobs:
           node scripts/city-curb-stand-down.mjs
           node scripts/city-curb-cancel-browser.mjs
           node scripts/city-curb-fleet-browser.mjs
+          node scripts/city-curb-active-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           node scripts/city-preview-map.mjs http://127.0.0.1:8382

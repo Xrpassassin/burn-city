@@ -293,9 +293,11 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     }),
     invalidateResidentPose(c){const s=states.get(c.id);if(s)s.residentPoseLayoutV=undefined;},
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
-    carStolen(c, now) {
+    carStolen(c, now, activeOnly = false) {
       if (clients.get(c.id)!==c) return false;
-      if(states.has(c.id)) return true;
+      const active=states.get(c.id);
+      if(activeOnly)return !!active&&now<active.until;
+      if(active) return true;
       return walking(c,now,citywide) && (citywide || inRadius(c,POST,POST.range)) && now >= (rejoin.get(c) ?? 0) && !start(c,now,'theft',undefined,c.layoutV);
     }
   };

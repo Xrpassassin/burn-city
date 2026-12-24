@@ -226,7 +226,8 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   get label(){
    if(pending)return pending.granted?'Taking the driver’s seat…':'Waiting for the driver’s seat…';
    const q=active||getNear();
-   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(!seatReady(q)?'Driver animation loading…':arm?.id===q.publicId&&arm.until>performance.now()?(window.__cityWanted?.active?'Confirm take':'Confirm take · enters INFAMOUS'):'Take '+q.spec.name):'Drive '+q.spec.name);
+   if(window.__cityWanted?.active)arm=null;
+   return q&&(active?'Exit '+q.spec.name:q.body<=0?null:isPublic(q)?(!seatReady(q)?'Driver animation loading…':window.__cityWanted?.active?(window.__cityWanted?.curbClaimReady?'Take '+q.spec.name:'Waiting for patrol…'):arm?.id===q.publicId&&arm.until>performance.now()?'Confirm take · enters INFAMOUS':'Take '+q.spec.name):'Drive '+q.spec.name);
   },
   use(){
    if(pending)return true;
@@ -243,10 +244,15 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
    const q=getNear();if(!q||q.body<=0||!poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)))return false;
    if(isPublic(q)){
     if(!seatReady(q))return true; // do not arm an unavailable action
-    if(arm?.id!==q.publicId||arm.until<performance.now()){
+    const alreadyWanted=window.__cityWanted?.active===true;
+    if(alreadyWanted&&!window.__cityWanted?.curbClaimReady)return true;
+    // The ordinary first theft still asks passive players to opt in. An
+    // existing pursuit needs only one action, but its server op must not
+    // start a new pursuit if the local Wanted snapshot expired or was revoked.
+    if(!alreadyWanted&&(arm?.id!==q.publicId||arm.until<performance.now())){
       arm={id:q.publicId,until:performance.now()+3900};return true;
     }
-    arm=null;pending={car:q,submitted:performance.now(),origin:cPos.clone(),yaw:c.avatar.rotation.y};send('claim',q.publicId);return true;
+    arm=null;pending={car:q,submitted:performance.now(),origin:cPos.clone(),yaw:c.avatar.rotation.y};send(alreadyWanted?'claim-active':'claim',q.publicId);return true;
    }
    entry=cPos.clone();active=q;selected=q;c.P.near=null;
    recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';

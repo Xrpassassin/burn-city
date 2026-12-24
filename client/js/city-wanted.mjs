@@ -479,7 +479,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
-    combat, drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
+    combat, drive, openStreetEntry, get active(){return !!own;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
          !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>(Number.isFinite(m.armor)?AMMO.reserveMax:PULSE.reserve))return;

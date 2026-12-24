@@ -100,7 +100,8 @@ try{
     await ctx.routeWebSocket(url => url.origin !== base.replace(/^http/, 'ws'), socket => socket.close());
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
     const page=await ctx.newPage();
-    const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+    const errors=[],curbClaims=[]; page.on('pageerror',e=>errors.push(e.message));
+    page.on('websocket',ws=>ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='cv'&&m.op.startsWith('claim'))curbClaims.push(m);}catch{}}));
     try{
       const bay=CITY_CURB_FLEET.find(b=>b.id==='curb-28');
       const curbX=bay.x+Math.cos(bay.yaw)*2.15,curbZ=bay.z-Math.sin(bay.yaw)*2.15;
@@ -175,10 +176,10 @@ try{
       await page.setViewportSize({width:rw,height:rh});
       await page.waitForTimeout(5000);
       states.push(['wanted after rotate',await measure(page)]);
-      await press(page.locator('#tUse'));
-      await page.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'));
+      // Already opted in: one USE must directly claim the exact same car.
       await press(page.locator('#tUse'));
       await page.waitForFunction(()=>window.__traffic?.loaners?.label?.startsWith('Exit '));
+      assert.deepEqual(curbClaims,[{t:'cv',op:'claim-active',id:bay.id}],label+' one action during the existing pursuit');
       await page.waitForTimeout(3000);
       states.push(['driving',await measure(page)]);
       await press(page.getByRole('button',{name:'Stand down',exact:true}));

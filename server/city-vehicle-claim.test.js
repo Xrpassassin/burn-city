@@ -60,3 +60,12 @@ test('parked fleet covers the central hub and all outer city sectors with severa
  A.equal(new Set(outer.map(b=>Math.round((4*Math.atan2(b.z,b.x)/Math.PI+8)%8)%8)).size,8);
  A.ok(new Set(CITY_CURB_FLEET.map(b=>b.type)).size>=6);
 });
+
+test('active-only curb claim forwards its guard before creating any lease',()=>{
+ const calls=[],b=CITY_CURB_FLEET[0],p=citizen(1,b);
+ const f=makeCityVehicles({mark:()=>{},startWanted:(c,n,activeOnly)=>{calls.push([c.id,n,activeOnly]);return !activeOnly;}});
+ A.equal(f.claim(p,b.id,now,p,true),false);
+ A.deepEqual(f.snapshot(),[]);
+ A.equal(f.claim(p,b.id,now,p),true);
+ A.deepEqual(calls,[[p.id,now,true],[p.id,now,false]]);
+});

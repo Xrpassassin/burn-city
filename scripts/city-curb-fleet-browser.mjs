@@ -144,10 +144,10 @@ async function confirmedApproach(p,id){
     'server did not receive the walking approach for '+id);
  }catch(e){console.error({id,self,room:snapshot?.room,pose:snapshot?.p?.find(r=>r[0]===self)});throw e;}
 }
-async function seat(p,id,touch){
+async function seat(p,id,touch,nativeUse=()=>use(p,touch)){
  phase='seat '+id;
  try{
-  await use(p,touch);
+  await nativeUse();
   await p.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
  }catch(e){
   console.error({id,touch,wire:p.curbMessages});throw e;
@@ -213,10 +213,53 @@ try{
   };
  });
  phase='phone stale pose and confirmation';
+ // Hosted failure proved two trusted taps 3959 ms apart, with renderer gaps
+ // up to 2278 ms. Reproduce the actual pre-paint stall after the first native
+ // handler, not a longer timeout or a synthetic confirm action.
+ let receiptResolve;
+ const visibleReceipt=new Promise(resolve=>{receiptResolve=resolve;});
+ await phone.exposeBinding('__curbVisibleReceipt',(_,receipt)=>receiptResolve(receipt));
+ await phone.evaluate(()=>{
+  const use=document.getElementById('tUse'),prompt=document.getElementById('prompt');
+  const probe=window.__curbConfirmTiming={first:null,shown:null,second:null};
+  const observe=new MutationObserver(()=>{
+   if(probe.first!==null&&probe.shown===null&&prompt.textContent.endsWith('Confirm take · enters INFAMOUS')&&
+     prompt.getClientRects().length&&getComputedStyle(prompt).visibility==='visible'){
+    probe.shown=performance.now();
+    void window.__curbVisibleReceipt({first:probe.first,shown:probe.shown});
+   }
+  });
+  observe.observe(prompt,{childList:true,subtree:true,characterData:true,attributes:true});
+  use.addEventListener('touchstart',e=>{
+   if(probe.first===null){
+    probe.first=performance.now();probe.firstTrusted=e.isTrusted;
+    const until=performance.now()+3400;
+    while(performance.now()<until){} // one finite pre-paint slow-render fixture
+   }else if(probe.second===null){probe.second=performance.now();probe.secondTrusted=e.isTrusted;observe.disconnect();}
+  },{passive:true});
+ });
  await new Promise(resolve=>setTimeout(resolve,1950));
- await use(phone,true);
- await phone.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Confirm take'),null,waitOptions);
- await seat(phone,'curb-27',true);
+ const tap=await phone.locator('#tUse').evaluate(el=>{
+  const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+  return {x,y,hit:!!document.elementFromPoint(x,y)?.closest('#tUse')};
+ });
+ A.ok(tap.hit,'the actual USE control is tappable');
+ await phone.touchscreen.tap(tap.x,tap.y);
+ let receipt, receiptTimeout;
+ try{
+  receipt=await Promise.race([visibleReceipt,new Promise((_,reject)=>{receiptTimeout=setTimeout(()=>reject(Error('No visibly committed confirmation prompt')),30000);})]);
+ }finally{clearTimeout(receiptTimeout);}
+ // Schedule the real second tap from the observed first visible prompt,
+ // without an extra rAF polling/actionability cycle that could itself consume
+ // the entire 3.9s window under the slow software renderer.
+ await new Promise(resolve=>setTimeout(resolve,Math.max(0,4050-(receipt.shown-receipt.first))));
+ await seat(phone,'curb-27',true,()=>phone.touchscreen.tap(tap.x,tap.y));
+ const timing=await phone.evaluate(()=>window.__curbConfirmTiming);
+ A.ok(timing.firstTrusted&&timing.secondTrusted,'both are native trusted touches');
+ A.ok(timing.shown-timing.first>=3300,'actual confirmation delayed by pre-paint render stall');
+ A.ok(timing.second-timing.first>3900,'old initial-press deadline would have expired');
+ A.ok(timing.second-timing.shown<3900,'second tap still within the same original visible window');
+ console.log('Phone visible confirmation timing',JSON.stringify(timing));
  console.log('Public phone HUD',await checkVehicleHud(phone));
  await verifyExitedDriver(phone,'curb-27',parkedPhone);
  console.log('Phone touch confirmation and separate outer district seat passed');
@@ -227,7 +270,7 @@ try{
    events:window.__curbTestEvents,self:window.__cityCurbCars?.self,room:window.__cityRoom,
    pose:window.__city?.P?.pos?.toArray(),active:window.__cityWanted?.active,
    loanerActive:window.__traffic?.loaners?.active,label:window.__traffic?.loaners?.label,
-   prompt:document.getElementById('prompt')?.textContent,status:document.getElementById('city-loaner-status')?.textContent,
+   confirmTiming:window.__curbConfirmTiming,prompt:document.getElementById('prompt')?.textContent,status:document.getElementById('city-loaner-status')?.textContent,
    rows:window.__cityCurbCars?.rows,frames:window.__carFrames?.length,frameTiming:window.__carFrameTiming,
    socket:window.__cityNet?.ws?.readyState})).then(value=>{clearTimeout(limit);resolve(value);},e=>{clearTimeout(limit);resolve({error:String(e)});});
  });

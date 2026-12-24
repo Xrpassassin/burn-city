@@ -19,11 +19,11 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
     mark();
     return true;
   };
-  function claim(c, id, now, origin) {
+  function claim(c, id, now, origin, activeOnly = false) {
     const v = typeof id === 'string' ? cars.get(id) : undefined;
     if (!v || v.driver || resolve(c) || !nearCityVehicle(origin, v)
         || c.b || c.j || c.sh || c.md!=='w' || !c.seen || now - c.posAt > 1800) return false;
-    if (!startWanted(c, now)) return false;
+    if (!startWanted(c, now, activeOnly)) return false;
     drivers.set(c.id, v);
     v.driver = c.id;
     v.claimedAt = v.last = now;

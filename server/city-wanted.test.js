@@ -371,3 +371,22 @@ test('courier flag-down requires explicit active fresh foot authority; two parti
  assert.equal(race.position(racers[2]),undefined);
  race.disconnect(1);raceCar.tick(6500);assert.equal(raceCar.snapshot()[0][5],'stopped');
 });
+
+test('one-action active-only curb claim cannot reactivate a released or expired pursuit',()=>{
+  const {a,b,system,events}=setup();
+  assert.equal(system.carStolen(a,1100,true),false);
+  assert.deepEqual(system.roster(),[]);
+  system.handle(a,{op:'challenge',npc:'plaza-patrol'},1200);
+  const before=system.roster();
+  assert.equal(system.carStolen({...a},1300,true),false,'the same session/client is required');
+  assert.equal(system.carStolen(b,1300,true),false,'passive bystander remains outside the contest');
+  assert.equal(system.carStolen(a,1300,true),true);
+  assert.deepEqual(system.roster(),before,'single action never resets the existing pursuit');
+  assert.equal(system.carStolen(a,61200,true),false,'expired state cannot claim even before room tick');
+  system.handle(a,{op:'leave'},1500);
+  a.posAt=1600;
+  assert.equal(system.carStolen(a,1600,true),false);
+  assert.equal(system.position(a),undefined);
+  assert.equal(events.filter(e=>e.active).length,1);
+  assert.equal(system.carStolen(a,1700),true,'explicit confirmed theft still opts in');
+});

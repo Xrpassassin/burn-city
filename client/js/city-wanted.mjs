@@ -183,7 +183,17 @@ export function makeCityWanted({ world, peers, send, self }) {
         tell('resident-confront',{npc:target.id});
     }};
   }
-  (window.__nearHooks=window.__nearHooks||[]).push(residentCandidate);
+  function courierCandidate(p,bd){
+    if(!enabled||!citywide||!own||!safe()||!world()?.P?.onGround||!fightSpot(p)||window.__exploreLock?.()||!residentActionReady(performance.now()))return null;
+    const target=window.__traffic?.sharedCourierNear?.(p,bd);
+    if(!target||!shotOpen(p,target.pos))return null;
+    return {label:'Flag down courier',act:()=>{
+      const at=world()?.P?.pos,live=window.__traffic?.sharedCourierNear?.(at,Infinity);
+      if(own&&safe()&&world()?.P?.onGround&&fightSpot(at)&&!window.__exploreLock?.()&&residentActionReady(performance.now())&&live?.id===target.id&&shotOpen(at,live.pos))
+        tell('courier-stop',{car:target.id});
+    }};
+  }
+  (window.__nearHooks=window.__nearHooks||[]).push(residentCandidate,courierCandidate);
   function enter(op,data){
     const {x,y,z}=world().P.pos;
     tell(op,{...data,origin:{x,y,z}});
@@ -496,17 +506,19 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(!enabled)return;
       if(m.kind==='outside'&&!m.npc)feedback(citywide?'Stand on a city street to become INFAMOUS.':'INFAMOUS is only available on the open streets.');
       else if(m.kind==='full'&&!m.npc)feedback(citywide?'All patrol slots are full. Try again shortly.':'Every patrol slot is full. Try again when one opens.');
+      else if(m.kind==='courier-busy')feedback('Courier already stopped · wait for it to leave.');
+      else if(m.kind==='courier-unavailable')feedback('Courier moved on · try again nearby.');
       else window.__npcWantedReply?.(m);
     },
     welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;window.__fightIndex=fightLayout?.index||null;reset(next===true);}, close(){citywide=false;fightLayout=null;window.__fightIndex=null;reset(false);},
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();
-      residentReadyAt=own&&citywide&&navigator.onLine&&window.__citySharedResidentEnabled===true&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
+      residentReadyAt=own&&citywide&&navigator.onLine&&(window.__citySharedResidentEnabled===true||window.__cityMovingTraffic?.length===6)&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
     event(m){
       if(!enabled)return;
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);
       syncOwn(m.active?undefined:m.id===self()?m.pos:undefined); repaint();
       if(m.id===self()&&m.why==='provocation')window.__npcWantedReply?.({kind:'joined'});
-      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
+      if(m.id===self())feedback(({'street-start':'Wanted · patrol dispatched',challenge:'Wanted · patrol dispatched',theft:'Wanted · vehicle reported stolen',provocation:'Wanted · citizen called the patrol','resident-confront':'Citizen reported confrontation · patrol alerted','courier-stop':'Courier stopping · roadside exchange only',strike:'A rival hit you',heat:'Heat rising · patrol closing in',boundary:'You left the contest area · PvP off',movement:'Position changed · PvP off',pulse:'Patrol pulse hit you',caught:'Patrol ended · you are passive',clear:'Patrol cleared · you are passive',leave:'You stood down · PvP off'})[m.why]||'');
     },
     update
   };

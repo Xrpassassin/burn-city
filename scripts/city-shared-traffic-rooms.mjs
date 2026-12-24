@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import {SHARED_TRAFFIC,sharedTrafficRow} from '../client/js/city-shared-traffic-core.mjs';
-const [origin,mode]=process.argv.slice(2);assert.ok(origin&&['on','off'].includes(mode));
+const [origin,mode]=process.argv.slice(2);assert.ok(origin&&['on','off','contact'].includes(mode));
 for(const key of ['xrpl','solana','sui']){
-  const want=key==='xrpl'&&mode==='on',ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city&city='+key);
+  const want=key==='xrpl'&&mode!=='off',ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city&city='+key);
   try{
     await new Promise((resolve,reject)=>{
       let first=null,denied=!want,snapshot=false;
@@ -16,7 +16,7 @@ for(const key of ['xrpl','solana','sui']){
           if(m.t==='w'||m.t==='s'){
             assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),want);
             if(want){
-              const row=sharedTrafficRow(m.movingTraffic);assert.ok(row);
+              const row=sharedTrafficRow(m.movingTraffic);assert.ok(row);assert.equal(row.length,mode==='contact'?6:5);if(mode==='contact')assert.equal(row[5],'rolling');
               assert.ok(Buffer.byteLength(JSON.stringify({movingTraffic:m.movingTraffic}))<100);
               if(!first)first=row;
               if(m.t==='s'&&row[4]>first[4]&&Math.hypot(row[1]-first[1],row[2]-first[2])>.25)snapshot=true;

@@ -117,6 +117,22 @@ async function contact(actor,observer){
  assert.ok(events.some(m=>m.id===epoch.welcome.id&&m.why==='courier-stop'));
  assert.ok(dist(a.player,start.player)<.25);assert.ok(dist(b.player,bystander.player)<.25);
  console.log('same actual stopped courier model',JSON.stringify({touch,a,b}));
+ const checkCue=async(client,active)=>{
+  const text=active?'Courier stopped · roadside only':'Courier stopped · passive safe';
+  const h=await client.p.waitForFunction(text=>{
+   const status=document.querySelector('.bc-wanted-status'),r=status?.getBoundingClientRect();
+   if(status?.textContent!==text||!r?.width||!r?.height||getComputedStyle(status).visibility!=='visible'||window.__traffic.sharedMoving()?.phase!=='stopped')return false;
+   const overlaps=[...document.querySelectorAll('#joy,#tUse,#tJump,#tRun,#tUp,#tDown,.bc-wanted-strike,.bc-wanted-panel button')].filter(e=>{
+     const b=e.getBoundingClientRect(),s=getComputedStyle(e);return b.width&&b.height&&s.visibility==='visible'&&s.display!=='none'&&b.right>r.left&&b.left<r.right&&b.bottom>r.top&&b.top<r.bottom;
+   }).map(e=>e.id||e.textContent);
+   return {text,r:{x:r.x,y:r.y,w:r.width,h:r.height},overlaps,revision:window.__traffic.sharedMoving().revision};
+  },text,{timeout:12000,polling:100});
+  const state=await h.jsonValue();assert.deepEqual(state.overlaps,[]);return state;
+ };
+ const [cueA,cueB]=await Promise.all([checkCue(actor,true),checkCue(observer,false)]);
+ assert.equal(cueA.revision,a.revision);assert.equal(cueB.revision,b.revision);
+ console.log('actual shared visible cue',JSON.stringify({touch,actor:cueA,observer:cueB}));
+ if(touch&&process.env.COURIER_SHOTS){await Promise.all([p.screenshot({path:process.env.COURIER_SHOTS+'/phone-stopped.png'}),other.screenshot({path:process.env.COURIER_SHOTS+'/desktop-observer-stopped.png'})]);}
  // Rejoin while the server-owned exchange is still visible. The observer's
  // old socket closes; fresh welcome must carry exactly one current actor.
  if(!touch){
@@ -138,6 +154,7 @@ async function contact(actor,observer){
   }finally{await dev.detach();}
  }
  await Promise.all([p,other].map(page=>page.waitForFunction(rev=>{const s=window.__traffic.sharedMoving();return s?.on&&s.revision>rev&&s.phase==='rolling'&&s.brake===0;},a.revision,{timeout:30000,polling:100})));
+ await Promise.all([p,other].map(page=>page.waitForFunction(()=>!/^Courier (braking|stopped|departing)/.test(document.querySelector('.bc-wanted-status')?.textContent||''),null,{timeout:10000,polling:100})));
  const recovered=await read(p);assert.ok(dist(recovered.player,start.player)<.25);assert.equal((await read(other)).active,false);assert.ok(dist((await read(other)).player,bystander.player)<.25);
  const stand=p.getByRole('button',{name:'Stand down',exact:true});if(touch)await stand.tap();else await stand.click();
  await p.waitForFunction(action=>!window.__cityWanted.active&&window.__city.P.near?.label!==action,action,{timeout:30000,polling:100});assert.ok(dist((await read(p)).player,start.player)<.25);

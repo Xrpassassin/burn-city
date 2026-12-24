@@ -13,6 +13,7 @@ import { makeInfamousGearFx } from './infamous-gear-fx.mjs';
 import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
 import { spawnInfamousVehicle } from './infamous-vehicles.mjs';
 
+const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier stopped',departing:'Courier departing'});
 const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
 const GRENADE = GRENADES.id;
@@ -380,11 +381,17 @@ export function makeCityWanted({ world, peers, send, self }) {
       leaveUntil=0; leaveRetry=true;
     }
     paintLeaveButton(drop,standDownPending);
-    const showFeedback=now<eventUntil&&!!eventText;
-    status.classList.toggle('bc-wanted-feedback',standDownPending||leaveRetry||showFeedback);
+    const showFeedback=now<eventUntil&&!!eventText&&eventText!=='Courier stopping · roadside exchange only';
     const driving=!!window.__traffic?.loaners?.active;
+    const courierPhase=!driving&&citywide&&safe()&&w.P?.onGround&&fightSpot(p)&&!window.__npcChatOpen?window.__traffic?.sharedCourierPhase?.(p):null;
+    const courierLabel=COURIER_LABELS[courierPhase];
+    const courierCue=courierLabel?courierLabel+(local?' · roadside only':' · passive safe'):'';
+    // Keep stand-down and important patrol/action notifications ahead of the
+    // nearby visual cue. Replace the transient stop receipt with live phase.
+    const showCourier=!!courierCue&&!showFeedback;
+    status.classList.toggle('bc-wanted-feedback',standDownPending||leaveRetry||showFeedback||showCourier);
     const residentWaiting=local&&!driving&&residentNear(p,Infinity)&&!residentActionReady(now);
-    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):residentWaiting&&eventText==='Wanted · patrol dispatched'?'Wanted · confirming street position':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':residentWaiting?'Wanted · confirming street position':'Wanted · patrol pursuing'):'City streets · passive players are safe';
+    const text=standDownPending?'Standing down… awaiting patrol':local&&leaveRetry?'Still Wanted · tap Stand down to retry.'+(driving?' · driving':''):showCourier?courierCue:residentWaiting&&eventText==='Wanted · patrol dispatched'?'Wanted · confirming street position':showFeedback?eventText+(local&&driving?' · driving':''):local?(driving?'Patrol pursuing · driving':citywide&&!fightSpot(p)?'Wanted · outside the city':residentWaiting?'Wanted · confirming street position':'Wanted · patrol pursuing'):'City streets · passive players are safe';
     if(status.textContent!==text)status.textContent=text;
     const heat=local?clampHeat(own[4]):0;
     if(mark.dataset.heat!==String(heat)){

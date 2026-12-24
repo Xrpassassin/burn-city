@@ -16,6 +16,10 @@ try{
   {name:'mobile',viewport:{width:390,height:844},mobile:true}
  ]){
   const context=await browser.newContext({viewport:v.viewport,isMobile:v.mobile,hasTouch:v.mobile,deviceScaleFactor:1});
+  // This acceptance is local synthetic ledger visualization, not a live feed
+  // test. The actual client relay event below exercises the same event queue.
+  // Suppress unrelated real socket relays so amounts/time are deterministic.
+  await context.routeWebSocket('**/*',route=>route.close());
   const page=await context.newPage();
   page.on('pageerror',e=>issues.push(v.name+': '+e.message));
   page.on('console',m=>{if(m.type()==='error'&&/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS|FRAGMENT|VERTEX_SHADER/i.test(m.text()))issues.push(v.name+': '+m.text());});
@@ -117,7 +121,54 @@ try{
   assert.equal(busy.actual,busy.expected);
   await page.waitForTimeout(400);
   await page.screenshot({path:output+'/'+process.env.AMM_BROWSER+'-'+v.name+'-crowded-tower.png',fullPage:false});
-  facts.push({viewport:v.name,...state,closeup:junction,busy});
+  // After all original geometry screenshots, exercise the actual nearby-AMM
+  // relay → pushEvent → runEvent → visible native notification pipeline.
+  // No XRPL transaction or wallet operation: synthetic values in this local page.
+  const fixtures=await page.evaluate(()=>{
+    const seen=new Set(),pools=[];
+    for(const b of [...window.__city.bridges].sort((a,b)=>(b.p.tvl_xrp||0)-(a.p.tvl_xrp||0))){
+      const key=b.p.a+'/'+b.p.b;if(!b.p.amm||seen.has(key))continue;seen.add(key);pools.push(b.p);if(pools.length===4)break;
+    }
+    const ms=Date.UTC(2024,10,5,18,46,30),time=new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const data=[{mode:'ms',expected:time},{mode:'date',expected:time},{mode:'missing',expected:'Time unknown'},{mode:'malformed',expected:'Time unknown'}];
+    const before=window.__onLive;window.__ammTimeQA={events:[],errors:[]};
+    addEventListener('error',e=>window.__ammTimeQA.errors.push(String(e.message)));
+    window.__onLive=e=>{if(String(e.hash).startsWith('demo-time-'))window.__ammTimeQA.events.push({hash:e.hash,amm:e.pool?.amm,xrp:e.xrp,when:e.when instanceof Date?e.when.getTime():e.when,kind:e.kind});if(typeof before==='function')before(e)};
+    return pools.map((p,i)=>({...data[i],hash:'demo-time-'+data[i].mode,amm:p.amm,xrp:501+i,from:p.a,to:p.b,ms}));
+  });
+  assert.equal(fixtures.length,4);
+  const relayTimes=[];
+  for(const f of fixtures){
+    await page.evaluate(f=>{
+      const row={hash:f.hash,amm:f.amm,xrp:f.xrp,from:f.from,to:f.to,kind:'OfferCreate',arb:false,hops:1};
+      if(f.mode==='ms')row.t=f.ms;else if(f.mode==='date')row.t=new Date(f.ms);else if(f.mode==='malformed')row.t='not-a-time';
+      dispatchEvent(new CustomEvent('bc-amm-trades',{detail:{t:'ammx',x:[row]}}));
+    },f);
+    const result=await page.waitForFunction(({hash,expected,xrp})=>{
+      const q=window.__ammTimeQA,event=q.events.find(e=>e.hash===hash);
+      if(q.errors.length)return {errors:q.errors,event};
+      if(!event)return false;
+      const toast=[...document.querySelectorAll('#bcNotifyLane.on>.toast.in')].find(n=>n.textContent.includes(xrp+' XRP')&&n.textContent.includes(expected)&&n.getBoundingClientRect().width>0&&getComputedStyle(n).visibility!=='hidden'&&!n.classList.contains('bc-note-out'));
+      return toast?{event,text:toast.textContent,errors:q.errors}:false;
+    },f,{timeout:30000}).then(h=>h.jsonValue()).catch(async error=>{
+      console.error('AMM_TIME_NATIVE_DIAGNOSTIC',JSON.stringify({fixture:f,state:await page.evaluate(()=>({qa:window.__ammTimeQA,queue:window.__bcNotify?.queue?.size,quiet:window.__bcNotify?.isQuiet(),lane:document.querySelector('#bcNotifyLane')?.className,toasts:[...document.querySelectorAll('#bcNotifyLane>.toast')].map(n=>({text:n.textContent,className:n.className,rect:n.getBoundingClientRect().toJSON()}))}))}));
+      throw error;
+    });
+    assert.deepEqual(result.errors,[],'relay time display must not throw: '+JSON.stringify(result));
+    assert.equal(result.event.amm,f.amm);assert.equal(result.event.xrp,f.xrp);assert.equal(result.event.kind,'OfferCreate');
+    if(f.mode==='ms'||f.mode==='date')assert.equal(result.event.when,f.ms);
+    else if(f.mode==='missing')assert.equal(result.event.when,undefined);
+    else assert.equal(result.event.when,'not-a-time');
+    assert(result.text.includes(f.expected),JSON.stringify(result));
+    relayTimes.push({mode:f.mode,time:f.expected,text:result.text});
+    console.log('AMM relay time',v.name,JSON.stringify(relayTimes.at(-1)));
+    // shot=1 intentionally keeps notifications until the user dismisses them.
+    // Use the genuine native dismissal instead of filling the 1/2-slot lane.
+    const message=page.locator('#bcNotifyLane>.toast.in').filter({hasText:f.xrp+' XRP'});
+    if(v.mobile)await message.tap();else await message.click();
+    await page.waitForFunction(xrp=>![...document.querySelectorAll('#bcNotifyLane>.toast.in')].some(n=>n.textContent.includes(xrp+' XRP')),f.xrp,{timeout:10000});
+  }
+  facts.push({viewport:v.name,...state,closeup:junction,busy,relayTimes});
   await context.close();
  }
  assert.equal(issues.length,0,'no WebGL shader compilation errors: '+issues.join(' | ').slice(0,6000));

@@ -21,6 +21,7 @@ import { npcLife, startSharedNpcLife, npcIdeasReport } from './npc-life.mjs';
 import { startNpcChat } from './npc-chat.mjs';   // tap/click a citizen to talk (POST /api/npcs/chat; ?npcchat=0 off)
 import {mountEstatePurchase} from './estate-purchase-ui.mjs';
 import {installNotifyLane} from './notify-lane.mjs';
+import {eventTimeLabel as tStr} from './event-time.mjs';
 import {trustedServer} from './trusted-server.mjs';   // ?citysrv= only via the shared allowlist
 import {openLots,newlyGraduated,bannersDue,readSeen,markSeen,parseLaunchpad} from './launchpad-core.mjs';   // Launchpad lots/graduations (live /launchpad.js)
 import {escapeHtml as escH,neutralizeEcoNames} from './safe-html.mjs';   // on-chain token names are attacker-chosen: escape before innerHTML   // one queue + one lane for every toast/banner (quiet while sheets, typing, touch-moving or loading)
@@ -2234,7 +2235,7 @@ function updFX(t,dt){
   if(b.pulse>0||b.tl!=null){b.pulse=Math.max(0,b.pulse-dt*.45);b.solid.material.opacity=Math.min(1,b.baseOp*(b.tl??1)+.55*b.pulse)}})}
 // ---- event queue: dedupe by tx hash, coalesce burns, rate-limit visuals ----
 window.__evq=[];const evQ=window.__evq,seenTx=new Set(),burned={},burnedDemo={};let nextBig=0,nextSmall=0,evCount=0;const sinceStr=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-const tStr=d=>(d||new Date()).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+
 const short=h=>h&&!/^(demo|recheck)/.test(h)?`<a href="https://livenet.xrpl.org/transactions/${h}" target="_blank" rel="noopener">tx ${h.slice(0,6)}…</a>`:'';
 function pushEvent(e){const key=e.hash&&(e.type==='trade'&&e.pool?e.hash+':'+(e.pool.amm||e.pool.a+e.pool.b):e.hash);if(key&&seenTx.has(key))return;if(key){seenTx.add(key);if(seenTx.size>2000)seenTx.delete(seenTx.values().next().value)}
  if(e.type==='trade'){spawnShip(e);if(e.xrp<TRADE_MIN&&!(e.arb&&e.xrp>=Math.min(50,TRADE_MIN)))return}

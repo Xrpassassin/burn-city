@@ -51,6 +51,14 @@ export function sharedTrafficVisual(previous,row,dt){
   const angle=Number.isFinite(from)&&r[4]>=previous.revision&&dt<.5?from+wrap(target-from)*(1-Math.exp(-12*Math.max(0,dt))):target;
   return {...sharedTrafficPose(angle),angle,revision:r[4],phase:r[5]||null};
 }
+// The existing city HUD can describe a nearby visible roadside exchange.
+// Match the last rendered phase to the current validated receipt: no stale,
+// inferred, or off-camera action cue. This is presentation-only.
+export function sharedCourierNearbyPhase(p,row,visual,visible){
+  if(!visible||!p||!Array.isArray(row)||row.length!==6||row[0]!==SHARED_TRAFFIC.id||!Number.isSafeInteger(row[4])||!visual||row[4]<visual.revision||row[5]!==visual.phase)return null;
+  if(!['braking','stopped','departing'].includes(visual.phase)||![p.x,p.y,p.z].every(Number.isFinite)||Math.abs(p.y)>.7)return null;
+  return Math.hypot(p.x-row[1],p.z-row[2])<=8&&Math.hypot(p.x-visual.x,p.z-visual.z)<=8?visual.phase:null;
+}
 // A folded ground footprint for static route verification. Corners, midpoints
 // and center correspond across angle samples, with .10m chassis margin.
 export function sharedTrafficFootprint(angle){

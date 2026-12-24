@@ -7,7 +7,7 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
-import { SHARED_TRAFFIC, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint } from './city-shared-traffic-core.mjs';
+import { SHARED_TRAFFIC, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase } from './city-shared-traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
@@ -434,6 +434,7 @@ function build() {
     }
     return sharedRouteOK?lane:null;
   }
+  TR.sharedCourierPhase=p=>sharedCourierNearbyPhase(p,window.__cityMovingTraffic,sharedVisual,!!(sharedCar.on&&sharedDraw));
   TR.sharedCourierNear=(p,bd)=>{
     const r=window.__cityMovingTraffic;
     if(!p||r?.[5]!=='rolling'||sharedVisual?.phase!=='rolling'||!sharedCar.on||!sharedDraw||Math.abs(p.y)>.7)return null;

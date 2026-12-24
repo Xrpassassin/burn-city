@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SHARED_TRAFFIC,sharedTrafficRing,sharedTrafficLane,sharedTrafficWire,sharedTrafficRow,sharedTrafficReceipt,sharedTrafficVisual,sharedTrafficFootprint} from './city-shared-traffic-core.mjs';
+import {SHARED_TRAFFIC,sharedTrafficRing,sharedTrafficLane,sharedTrafficWire,sharedTrafficRow,sharedTrafficReceipt,sharedTrafficVisual,sharedTrafficFootprint,sharedCourierNearbyPhase} from './city-shared-traffic-core.mjs';
 import {createSim,findJunctions} from './traffic-core.mjs';
 const streets=[{type:'ring',c:{x:0,z:0},r:40}];
 test('shared traffic accepts only one fixed identity, compact finite ring pose and sequence',()=>{
@@ -40,4 +40,21 @@ test('only bounded known courier phases accepted, stationary phase preserved on 
  assert.equal(sharedTrafficRow([[...a,'stopped',7]]),null);
  assert.equal(sharedTrafficVisual(null,b,.1).phase,'stopped');
  assert.equal(sharedTrafficVisual(null,a,.1).phase,null,'original flag-only visual traffic unchanged');
+});
+
+test('nearby roadside status describes only visible matching authoritative phase',()=>{
+ const p={x:SHARED_TRAFFIC.radius,y:0,z:3},r=[...sharedTrafficWire(0,5),'stopped'],v=sharedTrafficVisual(null,r,.1);
+ assert.equal(sharedCourierNearbyPhase(p,r,v,true),'stopped');
+ assert.equal(sharedCourierNearbyPhase(p,null,v,true),null,'disconnect clears cue');
+ assert.equal(sharedCourierNearbyPhase(p,r,v,false),null,'off-camera clears cue');
+ assert.equal(sharedCourierNearbyPhase({...p,z:20},r,v,true),null,'remote actors do not crowd HUD');
+ assert.equal(sharedCourierNearbyPhase({...p,y:2},r,v,true),null,'other floor excluded');
+ assert.equal(sharedCourierNearbyPhase(p,[...r.slice(0,4),4,'stopped'],v,true),null,'old receipt excluded');
+ assert.equal(sharedCourierNearbyPhase(p,[...r.slice(0,4),6,'departing'],v,true),null,'wait for render of new phase');
+ assert.equal(sharedCourierNearbyPhase(p,r.slice(0,5),v,true),null,'visual-only flag never shows contact cue');
+ assert.equal(sharedCourierNearbyPhase(p,[...r.slice(0,4),NaN,'stopped'],v,true),null,'invalid sequence cannot display');
+ for(const phase of ['braking','departing','rolling']){
+  const row=[...r.slice(0,4),6,phase];const next=sharedTrafficVisual(v,row,.1);
+  assert.equal(sharedCourierNearbyPhase(p,row,next,true),phase==='rolling'?null:phase);
+ }
 });

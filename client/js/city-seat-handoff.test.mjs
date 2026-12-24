@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {advanceCitySeat,citySeatPose as pose, SEAT_HANDOFF_SECONDS as end} from './city-seat-handoff.mjs';
+import {advanceCitySeat,citySeatPose as pose, SEAT_HANDOFF_SECONDS as end,seatBoneKey,seatDriverCabin,seatDriverVisual,seatDriverBends,seatDriverCompactBends,seatDriverCompact,seatDriverScale,seatDriverStepDirection} from './city-seat-handoff.mjs';
 test('door opens before the NPC clears the seat; player finishes after both moves',()=>{
  assert.deepEqual(pose(0),{door:0,exit:0,stumble:0,seat:0,done:false});
  assert.ok(pose(.25).door>.8 && pose(.25).exit===0);
@@ -34,4 +34,37 @@ test('slow render frames preserve the visible handoff beat without discarding el
  t=0;
  for(let i=1;i<=82;i++)t=advanceCitySeat(t,i/60-t);
  assert.equal(t,end);
+});
+
+test('actual sanitized limb names and all six known cabin profiles remain seated and clear the roof before standing',()=>{
+ assert.equal(seatBoneKey('thigh.L'),'thighL');
+ assert.equal(seatBoneKey('upperarmR'),'upperarmR');
+ assert.equal(seatBoneKey('forearm.R'),'forearmR');
+ assert.equal(seatDriverScale,.86);
+ assert.ok(seatDriverBends.thigh< -2&&seatDriverBends.shin>1.5);
+ assert.ok(seatDriverCompactBends.thigh<seatDriverBends.thigh);
+ assert.equal(seatDriverCabin(6),null);
+ assert.equal(seatDriverVisual(8,2,0),null);
+ for(const [type,width] of [[0,1.8],[1,1.72],[2,1.9],[3,1.95],[4,2.02],[5,1.83]]){
+  const cabin=seatDriverCabin(type),start=seatDriverVisual(type,width,0);
+  assert.deepEqual([start.x,start.y,start.z],cabin.slice(0,3));
+  assert.equal(start.fold,1);assert.equal(start.rise,0);assert.equal(start.doorVisible,false);
+  const compact=seatDriverCompact(type);
+  assert.ok(start.y+(compact?1.477:1.532)<cabin[3], 'head fits under actual cabin roof');
+  assert.ok(start.y+(compact?.583:.412)>cabin[5], 'feet clear actual cabin floor');
+  for(let i=0;i<=100;i++){
+   const p=seatDriverVisual(type,width,end*i/100);
+   if(p.rise>0)assert.ok(p.x>width/2+.35,'do not unfold until torso clears side');
+   assert.ok(p.fold>=0&&p.fold<=1);
+  }
+  const beat=seatDriverVisual(type,width,.75),finish=seatDriverVisual(type,width,end);
+  assert.ok(beat.doorVisible&&beat.x>width/2+1&&beat.rise>.8);
+  assert.equal(finish.doorVisible,false);assert.equal(finish.fold,0);
+  assert.ok(Math.abs(finish.y)<1e-8);assert.ok(Math.abs(finish.x-(width/2+1.55))<1e-8);
+  for(const along of [cabin[2]-.1,cabin[2]+.1]){
+   const direction=seatDriverStepDirection(type,along),step=seatDriverVisual(type,width,.75,direction);
+   assert.ok(Math.abs(step.z-along)>.8,'driver step avoids walker longitudinal position');
+   assert.equal(direction,along<cabin[2]?1:-1);
+  }
+ }
 });

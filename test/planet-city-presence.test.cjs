@@ -4,7 +4,7 @@ const Module=require('node:module'),{DatabaseSync}=require('node:sqlite'),{setTi
 const db=new DatabaseSync(':memory:');
 db.exec('CREATE TABLE profiles(acct TEXT PRIMARY KEY,name TEXT,last_seen INTEGER,created INTEGER,banned INTEGER DEFAULT 0); CREATE TABLE chat(id INTEGER PRIMARY KEY,channel TEXT,acct TEXT,body TEXT,created INTEGER,hidden INTEGER DEFAULT 0)');
 const stub={
- './fish':{BOATS:[]}, './payments':{}, './jetpack':{ownsCity:()=>false},
+ './fish':{BOATS:[]}, './payments':{}, './jetpack':{ownsCity:()=>false,allowsFreeCity:acct=>acct!=='rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST'},
  './social':{db,clean:(s,max)=>String(s||'').slice(0,max)},
  './nft':{charFor:()=>null}, './scam':{muted:()=>false,scrub:text=>({text,reasons:[]})}, './hate':{muted:()=>false,hit:()=>false},
  './flair':{init(){},isOg:()=>false,tier:()=>0}, './eco':{data:()=>null}

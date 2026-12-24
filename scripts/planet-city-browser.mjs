@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+// Universe moved off the main HUD into the Movement & games menu (BURN Universe entry).
+async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());if(!(await page.locator('#bcMgUniverse').isVisible()))await page.locator('#bcMgMovementTab').evaluate(el=>el.click()).catch(()=>{});await page.locator('#bcMgUniverse').click();}
 const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
@@ -47,7 +49,7 @@ try{
  };
  const starline=async(label,id)=>{
   const previous=await page.evaluate(()=>performance.timeOrigin);
-  await page.getByRole('button',{name:'Universe',exact:true}).click();
+  await openUniverseFromMenu(page);
   await page.getByRole('button',{name:'Walk to Starline',exact:true}).click();
   await page.getByRole('button',{name:'Board the Starline',exact:true}).click();
   await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();
@@ -83,7 +85,7 @@ try{
  };
  await verify('SOL');
  await starline('Sui City','sui');await verify('SUI');
- await page.getByRole('button',{name:'Universe',exact:true}).click();
+ await openUniverseFromMenu(page);
  await page.getByRole('button',{name:'Launch to orbit',exact:true}).click();
  await page.waitForFunction(()=>window.__citySpace?.roam?.toSpace(),{},{timeout:45000});
  await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:45000});

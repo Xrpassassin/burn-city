@@ -279,7 +279,7 @@ try {
   await walk(rival, wall.around);
   const before = strikes([...phone.received, ...rival.received]).length;
   const shield = () => rival.page.getByRole('progressbar', { name: 'Shield' }).evaluate(el => Number(el.value));
-  await phone.page.waitForFunction(() => [...document.querySelectorAll('.bc-wanted-strike')].some(b => b.textContent === 'Attack' && b.disabled));
+  await phone.page.waitForFunction(() => [...document.querySelectorAll('.bc-wanted-strike')].some(b => b.textContent === 'Attack' && b.dataset.ready === 'false'));
   const shieldBefore = await shield();
   await phone.page.evaluate(id => window.__citySend({ t: 'wanted', op: 'strike', target: id, layoutV: window.__cityWanted.layoutV, boxes: [] }), rivalId);
   await phone.page.waitForTimeout(400);
@@ -309,7 +309,7 @@ try {
   await walk(west, [cross.q]);
   let landed = false;
   for (let i = 0; i < 6 && !landed; i++) {
-    await east.page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Attack' && !b.disabled));
+    await east.page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent === 'Attack' && b.dataset.ready === 'true'));
     await press(east, 'Attack');
     const until = Date.now() + 1800;
     while (Date.now() < until) {

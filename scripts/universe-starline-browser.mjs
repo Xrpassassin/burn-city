@@ -33,7 +33,7 @@ try{
  await page.goto(url,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.__ready&&window.__universeRailActive&&document.querySelector('#loader.done'),{},{timeout:75000}).catch(async e=>{console.log(await page.evaluate(()=>({ready:window.__ready,rail:!!window.__universeRailActive,surface:!!window.__universePreview,loader:document.getElementById('loader')?.className,station:!!document.getElementById('universe-train')})));throw e;});
  const byName=name=>page.getByRole('button',{name,exact:true});
- await byName('Universe').click();await byName('Walk to Starline').click();
+ await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());await page.locator('#bcMgUniverse').click();await byName('Walk to Starline').click();
  const ride=async (label,id)=>{
   await byName('Board the Starline').click();
   await page.getByRole('dialog',{name:'Starline destinations'}).getByRole('button',{name:label,exact:true}).click();

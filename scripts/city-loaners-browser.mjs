@@ -63,7 +63,8 @@ try{
    },mobile);
    if(mobile){
     const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
-    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    assert.ok(use,'USE button missing');
+    assert.ok(!uni,'Universe shortcut must stay off the main HUD (it lives in the Movement & games menu)');
     await p.locator('#tUse').tap();
    }else await p.keyboard.press('e');
    try{
@@ -113,7 +114,8 @@ try{
    }
    if(mobile){
     const use=await p.locator('#tUse').boundingBox(), uni=await p.locator('#universe-toggle').boundingBox();
-    assert.ok(use&&uni&&uni.y+uni.height<=use.y,'Universe shortcut must not overlap the USE button');
+    assert.ok(use,'USE button missing');
+    assert.ok(!uni,'Universe shortcut must stay off the main HUD (it lives in the Movement & games menu)');
     await p.locator('#tUse').tap();
    }else await p.keyboard.press('e');
    await p.waitForFunction(()=>!window.__traffic.loaners.active&&window.__city.avatar.visible);

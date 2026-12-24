@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+// Universe moved off the main HUD into the Movement & games menu (BURN Universe entry).
+async function openUniverseFromMenu(page){await page.locator('#bcMoveGamesOpen').evaluate(el=>el.click());if(!(await page.locator('#bcMgUniverse').isVisible()))await page.locator('#bcMgMovementTab').evaluate(el=>el.click()).catch(()=>{});await page.locator('#bcMgUniverse').click();}
 const require=createRequire((process.env.PLAYWRIGHT_DIR||process.cwd())+'/node_modules/');
 const {chromium}=require('playwright');
 const base=process.argv[2]||'http://127.0.0.1:8080';
@@ -35,7 +37,7 @@ try {
   await page.goto(base+query,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__universePreview&&document.querySelector('#loader.done'),{},{timeout:120000});
   const panel=page.locator('#universe-preview');
-  await page.getByRole('button',{name:'Universe',exact:true}).click();
+  await openUniverseFromMenu(page);
   const measure=()=>page.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const g=window.__R.info.memory;
    return {gpuGeo:g.geometries,gpuTex:g.textures,jsMiB:performance.memory?+(performance.memory.usedJSHeapSize/1048576).toFixed(1):null,cityGroups:window.__S.children.filter(c=>c.name.startsWith('universe:')).length,
     ownColliders:window.__city.colliders.filter(c=>Math.hypot(c.x+610,c.z-525)<190).length};});
@@ -91,7 +93,7 @@ try {
     const landing=page.getByRole('button',{name:new RegExp('Land on '+name)});
     await landing.click({timeout:15000});
     await page.waitForFunction(id=>window.__ready&&window.__planetCity===id&&window.__cityRoom===id&&window.__citySpace?.ready&&window.__S.children.filter(o=>String(o.name||'').startsWith('universe:')).length===0,id,{timeout:130000});
-    await page.getByRole('button',{name:'Universe',exact:true}).click();
+    await openUniverseFromMenu(page);
     await panel.getByRole('button',{name:'Launch to orbit',exact:true}).click();
     await page.waitForFunction(()=>window.__citySpace.roam.toSpace(),{},{timeout:40000});
     await page.waitForFunction(()=>window.__citySpace.roam.state().stage==='space',{},{timeout:40000});
@@ -106,7 +108,7 @@ try {
    await page.goto(base+common+'&city=solana',{waitUntil:'domcontentloaded'});
    await ready('solana');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
-   await page.getByRole('button',{name:'Universe',exact:true}).click();
+   await openUniverseFromMenu(page);
    await click('Copy city link');
    await panel.getByRole('textbox',{name:'City link'}).waitFor();
    assert.equal(await panel.getByRole('textbox',{name:'City link'}).inputValue(),base+'/?city=solana');
@@ -117,7 +119,7 @@ try {
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),'solana');
    await page.goto(base+common,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__planetCity==='solana',{},{timeout:120000});
-   await page.getByRole('button',{name:'Universe',exact:true}).click();await click('Reset home');
+   await openUniverseFromMenu(page);await click('Reset home');
    assert.equal(await page.evaluate(()=>localStorage.getItem('bc_universe_home_v1')),null);
   }
   await context.close();

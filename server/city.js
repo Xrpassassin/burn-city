@@ -33,7 +33,7 @@ const num = v => (typeof v === 'number' && isFinite(v)) ? Math.max(-2000, Math.m
 // wanted or curb message while that frame was still buffered.
 const send = (ws, o) => { if (ws.readyState === 1 && ws.bufferedAmount < 768e3) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const { roomKey } = require('./city-room');
-const { makeWanted, infamousEnabled } = require('./city-wanted');
+const { makeWanted, infamousEnabled, infamousStreetsEnabled, infamousPulseEnabled } = require('./city-wanted');
 const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
@@ -58,7 +58,7 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:infamousPulseEnabled() });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});

@@ -21,6 +21,17 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
+// Citywide streets + the Pulse sidearm are the live INFAMOUS experience on the production web app by
+// default. Explicit env values still win (CITY_INFAMOUS_STREETS=0 / CITY_INFAMOUS_PULSE=0 shut them off).
+function infamousStreetsEnabled(env=process.env) {
+  if (env.CITY_INFAMOUS_STREETS !== undefined) return env.CITY_INFAMOUS_STREETS === '1';
+  return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
+}
+function infamousPulseEnabled(env=process.env) {
+  if (!infamousStreetsEnabled(env)) return false;
+  if (env.CITY_INFAMOUS_PULSE !== undefined) return env.CITY_INFAMOUS_PULSE === '1';
+  return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
+}
 function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false }={}) {
   const warning = new WeakMap();
   const states = new Map();
@@ -214,4 +225,4 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }
   };
 }
-module.exports = {makeWanted,infamousEnabled};
+module.exports = {makeWanted,infamousEnabled,infamousStreetsEnabled,infamousPulseEnabled};

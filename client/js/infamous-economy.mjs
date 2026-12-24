@@ -43,6 +43,12 @@ async function init() {
 #iePanel .ie-item small{display:block;color:#cdb9aa}
 #iePanel .ie-close{min-width:44px}
 #iePanel [role=status]{min-height:1.2em;color:#b9f5c8}
+#iePanel .ie-state{margin:6px 0;padding:6px 8px;border-radius:8px;border:1px solid #ffffff22;overflow-wrap:anywhere}
+#iePanel .ie-state[data-ie-state=pending]{color:#ffe39a;border-color:#ffe39a66}
+#iePanel .ie-state[data-ie-state=expired]{color:#ffb3a0;border-color:#ffb3a066}
+#iePanel .ie-state[data-ie-state=declined]{color:#d8d0ca;border-color:#d8d0ca66}
+#iePanel .ie-state[data-ie-state=quarantined]{color:#ffb3a0;border-color:#ffb3a066}
+#iePanel .ie-actions{display:flex;flex-wrap:wrap;gap:6px}
 #iePanel ul{margin:4px 0;padding-left:18px}
 @media (orientation:portrait) and (max-width:600px){
   /* below the top HUD band (status, streak chip, buttons) so the launcher is never covered */
@@ -105,6 +111,7 @@ async function init() {
         const b = button(full ? (item.kind === 'permanent' ? 'Owned' : 'Full') : 'Get simulated quote', async () => {
           const r = await api('/api/infamous-economy/quote', { session: sid, sku: item.id, currency });
           msg = r.ok ? '' : r.error === 'already_owned_or_reserved' ? 'Already owned or a quote is still open.' : r.error === 'capacity_reached' ? 'Capacity reached.' : 'Quote unavailable.';
+          if (r.ok) quote = r.quote;
           seq++;
           if (r.ok && r.quote) { quote = r.quote; scrollToQuote = true; }   // render straight from the quote response
           renderSoon();
@@ -112,17 +119,40 @@ async function init() {
         b.disabled = full;
         row.append(info, b); panel.append(row);
       }
+      const STATE_TEXT = {
+        pending: 'Pending: waiting for a validated ledger receipt. Nothing is granted while pending, and the item stays reserved.',
+        expired: 'Expired: this quote timed out before a receipt arrived. Nothing was granted. You can request a new quote.',
+        declined: 'Declined: you declined this quote. Nothing was granted.',
+        quarantined: 'Held for review: the receipt did not match this quote. Nothing was granted and nothing is refunded automatically.',
+      };
+      const last = st.lastQuote;
+      if ((!quote || quote.state !== 'pending') && last && STATE_TEXT[last.state] && last.state !== 'simulated_granted' && last.state !== 'testnet_granted')
+        panel.append(el('p', `${STATE_TEXT[last.state]} (${last.label})`, { class: 'ie-state', 'data-ie-state': last.state, role: 'status' }));
+      if (quote && quote.state === 'pending') {
+        panel.append(el('p', `${STATE_TEXT.pending} (${quote.label})`, { class: 'ie-state', 'data-ie-state': 'pending', role: 'status' }));
+        const chk = el('div', null, { class: 'ie-actions' });
+        chk.append(button('Check simulated receipt', async () => {
+          const r = await api('/api/infamous-economy/simulate', { session: sid, quote: quote.id, outcome: 'approve' });
+          msg = r.ok && r.receipt ? `Simulated receipt ${r.receipt.id}: ${r.receipt.label} added to gameplay inventory. No tokens moved.` : 'Still ' + String(r.error || 'pending').replace('quote_', '') + '.';
+          seq++; applyState(r.state); quote = r.state?.openQuote || null; renderSoon();
+        }));
+        panel.append(chk);
+      }
       if (quote && quote.state === 'open') {
         const box = el('div', null, { class: 'ie-item', 'data-ie-quote': '' });
         const info = el('div', `Simulated quote: ${quote.label}`);
         info.append(el('small', `${quote.amountTokens} ${quote.currency} (synthetic issuer) ≈ ${quote.xrpEquivalent} XRP-equivalent · expires in ${quote.expiresInSeconds}s · network fee ${quote.networkFee}`));
-        const acts = el('div');
+        const acts = el('div', null, { class: 'ie-actions' });
         acts.append(button('Approve simulated receipt', async () => {
           const r = await api('/api/infamous-economy/simulate', { session: sid, quote: quote.id, outcome: 'approve' });
           msg = r.ok && r.receipt ? `Simulated receipt ${r.receipt.id}: ${r.receipt.label} added to gameplay inventory. No tokens moved.` : 'Quote ' + String(r.error || 'failed').replace('quote_', '') + '.';
           seq++; applyState(r.state);
           quote = r.state?.openQuote || null; renderSoon();
-        }), button('Decline', async () => { const r = await api('/api/infamous-economy/simulate', { session: sid, quote: quote.id, outcome: 'decline' }); seq++; msg = r.ok ? 'Simulated quote declined.' : 'Could not decline.'; applyState(r.state); quote = r.state?.openQuote || null; renderSoon(); }));
+        }), button('Simulate pending receipt', async () => {
+          const r = await api('/api/infamous-economy/simulate', { session: sid, quote: quote.id, outcome: 'pending' });
+          msg = r.pending ? 'Submitted. Waiting for the simulated validated receipt.' : 'Quote ' + String(r.error || 'failed').replace('quote_', '') + '.';
+          seq++; applyState(r.state); quote = r.state?.openQuote || null; renderSoon();
+        }, { 'data-ie-pending': '' }), button('Decline', async () => { const r = await api('/api/infamous-economy/simulate', { session: sid, quote: quote.id, outcome: 'decline' }); seq++; msg = r.ok ? 'Simulated quote declined.' : 'Could not decline.'; applyState(r.state); quote = r.state?.openQuote || null; renderSoon(); }));
         box.append(info, acts); panel.append(box);
         if (scrollToQuote) { scrollToQuote = false; setTimeout(() => box.scrollIntoView({ block: 'nearest' }), 0); }
       }
@@ -159,7 +189,12 @@ async function init() {
       panel.append(rl, el('p', data.creditsNote, { class: 'ie-note' }));
     }
     panel.append(status);
+    if (quote && ['open', 'pending'].includes(quote.state) && !panel.hidden) {
+      const wait = Math.max(1000, (quote.expiresInSeconds + 1) * 1000);
+      clearTimeout(expiryTimer); expiryTimer = setTimeout(() => { if (!panel.hidden) refresh(); }, Math.min(wait, 15000));
+    }
   }
+  let expiryTimer = 0;
   render();
 }
 

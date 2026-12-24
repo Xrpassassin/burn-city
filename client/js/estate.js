@@ -9,6 +9,7 @@ import {createBeachVisitorWorld} from './beach-visitor-life.mjs';
 import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
+import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
 // lake frame: depends only on the district nodes (+ avoid points), so the city layout can test it before the Estates are built
 function lakeFrame(nodes, avoid = []) {
@@ -189,6 +190,9 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     const mesh=new THREE.Mesh(mergeGeometries(parts),material);beachPark.add(mesh);
     if(carPaint.includes(material))parkedBlocks.push(mesh);
     parts.forEach(geometry=>geometry.dispose());
+  }
+  if(beachWayfindingEnabled(beachQuery,window.__cityScene,parkingPreview)){
+    const sign=makeBeachWayfinding(THREE,walkEnd);if(sign)beachPark.add(sign);
   }
   let arrivingCar=null;
   // A lightweight visitor vehicle follows the road-to-parking route instead of teleporting.

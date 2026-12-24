@@ -211,6 +211,11 @@ async function handle(req, res, url, { json, gate, ip, body }) {
   if (!enabled()) { json(res, 404, { ok: false, error: 'infamous_economy_disabled' }); return true; }
   // Gate 4: read-only mainnet readiness / kill-switch / eligibility / reconciliation status.
   if (url.pathname === '/api/infamous-economy/mainnet') return require('./infamous-economy-mainnet').handleMainnet(req, res, url, { json });
+  // Gate 4B: gated mainnet execution routes (quote / intent / verify / reward / awards). All OFF unless their opt-in flags are set.
+  if (url.pathname.startsWith('/api/infamous-economy/mainnet/')) {
+    if (req.method === 'POST' && gate('ie-mn-ip:' + ip, 30, 60e3)) { json(res, 429, { ok: false, error: 'slow_down' }); return true; }
+    return require('./infamous-economy-mainnet').handleMainnet(req, res, url, { json, body });
+  }
   if (url.pathname === '/api/infamous-economy/testnet' && req.method === 'GET') {
     const t = testnetStatus();
     json(res, 200, { ok: true, gate: 3, testnet: t, realPayments: false, note: 'Testnet adapter status only. No signing, no submission, no mainnet.' });

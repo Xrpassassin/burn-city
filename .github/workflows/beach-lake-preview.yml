@@ -11,6 +11,8 @@ on:
       - 'client/js/beach-traffic-route*'
       - 'client/js/beach-visit-cycle*'
       - 'client/js/beach-fleet-art*'
+      - 'client/js/beach-parking-plan*'
+      - 'scripts/beach-parking-browser.mjs'
       - 'client/js/traffic-art.mjs'
       - 'client/js/traffic.mjs'
       - 'scripts/beach-fleet-art-browser.mjs'
@@ -19,7 +21,7 @@ on:
 jobs:
   preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -36,12 +38,15 @@ jobs:
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:8080/ > /dev/null; then exit 0; fi; sleep 2; done
           cat /tmp/beach-preview.log
           exit 1
-      - run: node --test client/js/beach-fleet-art.test.mjs client/js/traffic-art.test.mjs
+      - run: node --test client/js/beach-fleet-art.test.mjs client/js/traffic-art.test.mjs client/js/beach-parking-plan.test.mjs
       - run: node scripts/beach-lake-browser-preview.mjs
       - run: node scripts/civic-furniture-browser.mjs http://127.0.0.1:8080
       - run: node scripts/beach-fleet-art-browser.mjs http://127.0.0.1:8080
         env:
           BEACH_FLEET_SHOTS: beach-preview-output
+      - run: node scripts/beach-parking-browser.mjs http://127.0.0.1:8080
+        env:
+          BEACH_PARKING_SHOTS: beach-preview-output
       - uses: actions/upload-artifact@v4
         if: always()
         with:

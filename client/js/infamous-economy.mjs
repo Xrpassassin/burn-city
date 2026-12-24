@@ -66,6 +66,14 @@ async function init() {
   const panel = el('section', null, { id: 'iePanel', role: 'dialog', 'aria-label': 'INFAMOUS stores and free city jobs', hidden: '' });
   document.body.append(open, panel);
 
+  let mainnetLine = null;
+  const loadMainnet = async () => {
+    const m = await api('/api/infamous-economy/mainnet');
+    if (!m.ok || m.gate !== 4) return;
+    const suspended = Object.entries(m.assets || {}).filter(([, a]) => !a.eligible).map(([s, a]) => `${s} (${(a.reasons || []).join(', ') || 'suspended'})`);
+    const head = m.killSwitch?.engaged ? 'Mainnet economy halted by kill switch.' : m.state === 'partially_enabled' ? 'Mainnet economy partially enabled.' : 'Mainnet economy paused: real BURN/FUSE purchases, burns, LP locks and rewards are off.';
+    mainnetLine = { state: m.killSwitch?.engaged ? 'kill_switch' : m.state, text: head + (suspended.length ? ' Suspended: ' + suspended.join('; ') + '.' : '') };
+  };
   let data = first, tab = 'weapon', currency = 'BURN', quote = first.session?.openQuote || null, msg = '';
   // Every state change bumps seq. A background refresh only applies if nothing newer happened meanwhile,
   // so a slow overview response can never wipe a quote or receipt that arrived after it was requested.
@@ -82,7 +90,7 @@ async function init() {
   // Countdown tick for jobs: updates state only and keeps seq unchanged.
   const jobsTick = async () => { const mine = seq; const d = await api('/api/infamous-economy?session=' + sid); if (mine !== seq || !d.ok) return; data = d; render(); };
 
-  open.addEventListener('click', () => { const show = panel.hidden; panel.hidden = !show; open.setAttribute('aria-expanded', String(show)); if (show) refresh(); });
+  open.addEventListener('click', () => { const show = panel.hidden; panel.hidden = !show; open.setAttribute('aria-expanded', String(show)); if (show) { refresh(); loadMainnet().then(() => { if (!panel.hidden) render(); }).catch(() => {}); } });
 
   function button(label, fn, attrs = {}) { const b = el('button', label, { type: 'button', ...attrs }); b.addEventListener('click', fn); return b; }
 
@@ -91,6 +99,8 @@ async function init() {
     const head = el('div', null, { class: 'ie-head' });
     head.append(el('h2', 'INFAMOUS · Stores & free jobs'), button('×', () => { panel.hidden = true; open.setAttribute('aria-expanded', 'false'); open.focus(); }, { class: 'ie-close', 'aria-label': 'Close INFAMOUS stores' }));
     panel.append(head, el('p', data.notice, { class: 'ie-note' }));
+    // Gate 4: read-only mainnet status line (paused / kill switch / suspended assets). Adds nothing unless the status loaded.
+    if (mainnetLine) panel.append(el('p', mainnetLine.text, { class: 'ie-note', 'data-ie-mainnet': mainnetLine.state, role: 'status' }));
     const tabs = el('div', null, { class: 'ie-tabs', role: 'tablist' });
     for (const s of [...data.stores, { id: 'jobs', label: 'Free city jobs', icon: '📦' }, { id: 'inventory', label: 'Inventory & receipts', icon: '🎒' }])
       tabs.append(button(`${s.icon} ${s.label}`, () => { tab = s.id; render(); }, { role: 'tab', 'aria-selected': String(tab === s.id) }));

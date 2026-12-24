@@ -26,7 +26,8 @@ const SYNTHETIC_PRICE_XRP = Object.freeze({ BURN: '0.5', FUSE: '0.25' });
 const QUOTE_TTL_MS = 120_000;
 const STORES = Object.freeze([
   { id: 'weapon', label: 'Weapon shop', icon: '🔫' }, { id: 'ammo', label: 'Ammo depot', icon: '🔋' },
-  { id: 'shield', label: 'Shield outfitter', icon: '🛡️' }, { id: 'vehicle', label: 'Vehicle showroom', icon: '🚗' },
+  { id: 'shield', label: 'Shield outfitter', icon: '🛡️' }, { id: 'armor', label: 'Armor depot', icon: '🦺' }, { id: 'grenade', label: 'Grenade supply', icon: '💣' },
+  { id: 'vehicle', label: 'Vehicle showroom', icon: '🚗' }, { id: 'special', label: 'Special items', icon: '✨' },
 ]);
 const JOB_RULES = Object.freeze({
   delivery: Object.freeze({ id: 'delivery', label: 'Parcel delivery run', detail: 'Carry a parcel across the district checkpoint.', minSeconds: 20, synthQuanta: '5' }),
@@ -56,7 +57,7 @@ function createGame({ file, now = () => Date.now() } = {}) {
 
   function catalog() {
     return Object.values(M.SKUS).map(s => ({
-      id: s.id, store: s.store, label: s.label, kind: s.kind, units: s.units, capacity: s.capacity,
+      id: s.id, store: s.store, label: s.label, kind: s.kind, units: s.units, capacity: s.capacity, tier: s.tier || (s.store === 'vehicle' ? 'vehicle' : ['cells', 'shield'].includes(s.id) ? 'everyday' : 'standard'),
       xrpEquivalent: (Number(s.targetDrops) / 1e6).toFixed(2), targetDrops: s.targetDrops.toString(),
       simulatedTokens: Object.fromEntries(Object.keys(SYNTHETIC_ISSUERS).map(c => {
         const ex = M.exactQuoteQuanta(s.targetDrops, SYNTHETIC_PRICE_XRP[c]);
@@ -208,6 +209,8 @@ function testnetStatus(env = process.env) {
 
 async function handle(req, res, url, { json, gate, ip, body }) {
   if (!enabled()) { json(res, 404, { ok: false, error: 'infamous_economy_disabled' }); return true; }
+  // Gate 4: read-only mainnet readiness / kill-switch / eligibility / reconciliation status.
+  if (url.pathname === '/api/infamous-economy/mainnet') return require('./infamous-economy-mainnet').handleMainnet(req, res, url, { json });
   if (url.pathname === '/api/infamous-economy/testnet' && req.method === 'GET') {
     const t = testnetStatus();
     json(res, 200, { ok: true, gate: 3, testnet: t, realPayments: false, note: 'Testnet adapter status only. No signing, no submission, no mainnet.' });

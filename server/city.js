@@ -58,7 +58,7 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
+      }, () => { room.dirty = true; }, { reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:process.env.CITY_INFAMOUS_STREETS==='1', canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:process.env.CITY_INFAMOUS_PULSE==='1' && process.env.CITY_INFAMOUS_STREETS==='1' });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});
@@ -95,6 +95,7 @@ function attach(ws, url, pass, ip, routes) {
       if (m.op==='release' && room.vehicles.driver(id)?.bay.id===m.id) room.vehicles.release(id,n);
       if (m.op==='claim') {
         const granted=room.vehicles.claim(c,m.id,n,room.wanted.position(c)||c);
+        if(granted&&room.residents)room.wanted.invalidateResidentPose(c);
         send(ws,{t:'cv',op:granted?'granted':'denied',id:m.id});
       }
       return;
@@ -175,7 +176,7 @@ setInterval(() => {
     const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });
     const emotes = {};
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster() } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot()}: {}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot()}: {}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

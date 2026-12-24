@@ -313,3 +313,30 @@ test('shared resident action needs active citywide player, a fresh accepted layo
   assert.deepEqual(system.position(a),{x:-7.5,y:0,z:55.2});
   system.handle(a,action,11000);assert.equal(calls.length,2,'stale accepted pose rejects');
 });
+
+test('shared-only existing snapshot readiness waits for accepted fresh foot pose and unchanged action cooldown',()=>{
+  const {layout}=require('./city-blockers'),layoutV=layout().v;
+  const a={id:1,x:-7.5,y:0,z:55.2,md:'w',seen:true,posAt:1000};
+  const clients=new Map([[1,a]]);let driving=false,preview=true;
+  const events=[],calls=[];
+  const system=makeWanted(clients,e=>events.push(e),()=>{},{citywide:true,canDrive:()=>driving,residentPreview:()=>preview,confrontResident:(id,pos,now)=>{calls.push(now);return true;}});
+  const pose={x:a.x,y:a.y,z:a.z,md:'w',layoutV},action={op:'resident-confront',npc:'calloway',layoutV};
+  const ready=now=>system.roster(now)[0]?.[6];
+  system.handle(a,{op:'street-start',layoutV},1100);
+  assert.equal(ready(1100),null,'entry does not certify a subsequent active pose');
+  assert.equal(ready(1800),null,'elapsed cooldown alone is insufficient');
+  assert.equal(system.roam(a,pose,2000),true);
+  assert.equal(ready(2000),layoutV,'valid active foot position confirms readiness without extra message');
+  system.handle(a,action,2100);assert.equal(calls.length,1);
+  assert.equal(ready(2100),null,'same action cooldown remains enforced');
+  system.handle(a,action,2200);assert.equal(calls.length,1,'early action still ignored');
+  assert.equal(ready(2600),layoutV);
+  assert.equal(system.roam(a,{...pose,layoutV:layoutV+1},2700),true);assert.equal(ready(2700),null,'stale accepted layout invalidates readiness');
+  assert.equal(system.roam(a,pose,2800),true);assert.equal(ready(2800),layoutV);
+  driving=true;system.invalidateResidentPose(a);assert.equal(ready(2900),null,'claim invalidates foot authority before any drive heartbeat');
+  driving=false;assert.equal(ready(3000),null,'release cannot revive the pre-claim foot pose');
+  assert.equal(system.roam(a,pose,3100),true);assert.equal(ready(3100),layoutV);
+  assert.equal(ready(9600),null,'stale foot heartbeat expires');
+  preview=false;assert.equal(system.roster(3200)[0].length,6,'flag-off preserves the exact roster wire shape');
+  preview=true;system.handle(a,{op:'leave'},3300);assert.deepEqual(system.roster(3300),[]);
+});

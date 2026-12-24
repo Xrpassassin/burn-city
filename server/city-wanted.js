@@ -21,7 +21,7 @@ function infamousEnabled(room,env=process.env) {
   if (env.CITY_INFAMOUS !== undefined) return env.CITY_INFAMOUS === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, confrontResident=()=>false }={}) {
+function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -32,6 +32,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
   function remember(s, m) { if (s && noted(m)) s.layoutV = m.layoutV; }
   // Anywhere in the city that is not inside a building. A stale layout can watch and cannot fight.
   const fightReady = s => !citywide || (!!s && s.layoutV === fightLayout().v && mapped(s.position));
+  const residentFootReady = (c,s,now) => !!(c&&s&&citywide&&now<s.until&&now-s.inputAt<6500&&s.residentPoseLayoutV===fightLayout().v&&fightReady(s)&&!canDrive(c));
   const obstructed = (a, b) => citywide ? cityBlocked(a, b) : !clearContestLine(a, b);
   function publish(c, state, why, returnTo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why});
@@ -162,7 +163,7 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
         }
         attempt(c,now,'provocation',m.origin,m.npc,m.layoutV);
       }
-    } else if(s&&m.op==='resident-confront'&&citywide&&now<s.until&&now-s.inputAt<6500&&s.residentPoseLayoutV===fightLayout().v&&fightReady(s)&&!canDrive(c)&&typeof m.npc==='string'&&confrontResident(m.npc,s.position,now)) {
+    } else if(m.op==='resident-confront'&&residentFootReady(c,s,now)&&typeof m.npc==='string'&&confrontResident(m.npc,s.position,now)) {
       s.strikes=Math.min(3,s.strikes+1);
       const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
       if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);}
@@ -194,7 +195,17 @@ function makeWanted(clients, emit, dirty, { reply=()=>{}, knownNpc=()=>false, ci
     }
   }
   return { handle, tick, input, roam, citywide, layout:fightLayout, position:c=>states.get(c.id)?.position, disconnect:id=>states.delete(id),
-    roster:()=>[...states].map(([id,s])=>[id,s.health,s.shield,s.until,s.heat,s.position]),
+    // Preview-only optional layout marker in the existing room snapshot, not a
+    // new packet. Ground authority and global action cooldown remain server-owned.
+    roster:(now=Date.now())=>[...states].map(([id,s])=>{
+      const row=[id,s.health,s.shield,s.until,s.heat,s.position];
+      if(residentPreview()){
+        const c=clients.get(id);
+        row.push(residentFootReady(c,s,now)&&now-(c[wait]??-Infinity)>=500?s.residentPoseLayoutV:null);
+      }
+      return row;
+    }),
+    invalidateResidentPose(c){const s=states.get(c.id);if(s)s.residentPoseLayoutV=undefined;},
     // Reserved for an authoritative vehicle service. Never reached via a client Wanted message.
     carStolen(c, now) {
       if (clients.get(c.id)!==c) return false;

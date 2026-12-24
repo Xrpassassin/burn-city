@@ -8,8 +8,21 @@ async function open(touch){
   const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-  await c.addInitScript(()=>{
+  await c.addInitScript(withhold=>{
     window.__residentNativeKeys=[];
+    // Native desktop stress case: simulate a lost active heartbeat while retaining
+    // the real room socket and real user input. Never fabricate a Wanted message.
+    if(withhold){
+      const original=WebSocket.prototype.send,stress=window.__residentPoseStress={start:0,drops:0,released:false};
+      WebSocket.prototype.send=function(payload){
+        try{if(new URL(this.url).searchParams.get('mode')==='city'){
+          const m=JSON.parse(payload);
+          if(m.t==='wanted'&&m.op==='street-start')stress.start=Date.now();
+          if(m.t==='p'&&stress.start&&!stress.released&&Date.now()-stress.start<5500){stress.drops++;return;}
+        }}catch{}
+        return original.apply(this,arguments);
+      };
+    }
     window.__residentVisibility=[{at:performance.now(),state:document.visibilityState}];
     document.addEventListener('visibilitychange',()=>window.__residentVisibility.push({at:performance.now(),state:document.visibilityState,hadRow:Array.isArray(window.__citySharedResidents)}));
     for(const type of ['keydown','keyup','focus','blur'])addEventListener(type,e=>{
@@ -18,7 +31,7 @@ async function open(touch){
       window.__residentNativeKeys.push(rec);if(window.__residentNativeKeys.length>20)window.__residentNativeKeys.shift();
       setTimeout(()=>Object.assign(rec,{prevented:e.defaultPrevented,keys:window.__city?.input?.keys?.[e.code],menu:window.__bcMenu?.isOpen?.(),chat:window.__npcChatOpen,shown:!document.hidden}),0);
     },true);
-  });
+  },!touch);
   const p=await c.newPage(), frames=new Map(), errors=[], events=[], requests=[], poses=[], connections=[], failed=[];
   p.on('pageerror',err=>errors.push(err.message));
   p.on('requestfailed',r=>{if(new URL(r.url()).origin===origin&&failed.length<20)failed.push({url:r.url(),error:r.failure()?.errorText});});
@@ -73,6 +86,17 @@ async function confront(player,observer){
   await press(confirm);
   try{await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000});}catch(e){console.log('entry diagnostic',JSON.stringify({touch,player:await read(p),events:events.slice(-8),requests:requests.slice(-6),poses:player.poses,focus:await p.evaluate(()=>({ground:window.__city.P.onGround,lock:window.__exploreLock?.(),online:!document.hidden,focus:document.hasFocus()}))}));throw e;}
   assert.ok(distance(start,(await read(p)).player)<.25,'enters here');
+  if(!touch){
+    await p.waitForFunction(()=>window.__residentPoseStress.drops>0&&window.__cityWanted.active,null,{timeout:6000});
+    const blocked=await p.evaluate(()=>({stress:{...window.__residentPoseStress},label:window.__city.P.near?.label,age:Date.now()-window.__residentPoseStress.start}));
+    assert.ok(blocked.age<5500&&blocked.stress.drops>0&&!blocked.stress.released,'first post-entry heartbeat withheld');
+    assert.notEqual(blocked.label,'Confront Mr. Calloway','no premature confrontation offer');
+    assert.notEqual(blocked.label,'Talk to Mr. Calloway','existing active INFAMOUS chat prohibition remains');
+    assert.equal((await read(other)).active,false,'passive observer remains unaffected');
+    assert.equal(requests.filter(m=>m.op==='resident-confront').length,0);
+    console.log('native withheld foot pose keeps conversation safe',JSON.stringify(blocked));
+    await p.evaluate(()=>{window.__residentPoseStress.released=true;});
+  }
   const self=events.findLast(m=>m.t==='w')?.id;assert.ok(self,'server welcome on current session');
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront Mr. Calloway',null,{timeout:60000});
   const prev=(await read(p)).row[6], sentBefore=requests.filter(m=>m.op==='resident-confront').length;

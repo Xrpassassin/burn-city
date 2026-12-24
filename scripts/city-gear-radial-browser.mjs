@@ -2,6 +2,7 @@
 import A from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {mkdirSync} from 'node:fs';
+import {assertHeldSettingsGear,observeGearPlacementTicks} from './city-settings-gear-hold.mjs';
 import {INFAMOUS_VEHICLES} from '../client/js/infamous-vehicle-catalog.mjs';
 const base=process.env.CITY_URL||'http://127.0.0.1:8382';
 const shots=process.env.SHOTS||'';
@@ -14,6 +15,7 @@ try{
    await context.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),socket=>socket.close());
    await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    const page=await context.newPage(),errors=[],ops=[];
+   if(touch&&height===320)await page.addInitScript(observeGearPlacementTicks);
    page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(()=>{
     window.__gearEntryTrace=[];
@@ -48,6 +50,14 @@ try{
      if(now-old.at<400)return false;
      return button.id;
     },null,{timeout:90000}).then(h=>h.jsonValue());
+    if(touch&&height===320){
+     A.equal(entry,'bcMenuGear','short landscape gear must be available for actual hold regression');
+     await assertHeldSettingsGear(page,context);
+     // The original entry/gear action checks still require their own one
+     // trusted tap after this independent press/cancel regression.
+     await page.evaluate(()=>{window.__gearEntryTrace.length=0;window.__gearEntryStable=null});
+     entry=await page.waitForFunction(()=>{const g=document.getElementById('bcMenuGear'),r=g?.getBoundingClientRect();if(!g||g.hidden||g.classList.contains('gm-tucked')||!r||r.width<44||!g.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))||g.getAnimations().some(a=>a.playState==='running'))return false;const key=[r.x,r.y,r.width,r.height].join(),now=performance.now(),old=window.__gearEntryStable;if(!old||old.key!==key){window.__gearEntryStable={key,at:now};return false}return now-old.at>=400?g.id:false},null,{timeout:30000}).then(h=>h.jsonValue());
+    }
     beforeEntry=await page.evaluate(()=>window.__gearEntryState());
     if(entry==='bcMenuGear'){
      await press(page.getByRole('button',{name:'Settings',exact:true}));

@@ -66,10 +66,22 @@ async function init() {
   const panel = el('section', null, { id: 'iePanel', role: 'dialog', 'aria-label': 'INFAMOUS stores and free city jobs', hidden: '' });
   document.body.append(open, panel);
 
-  let mainnetLine = null;
+  let mainnetLine = null, mainnetLive = false, mnCurrency = 'BURN', mnFlow = null, mnAwards = [];
+  const MN_KEY = 'burn.infamous-economy.mainnet.intent.v1';
+  try { mnFlow = JSON.parse(localStorage.getItem(MN_KEY) || 'null'); } catch { mnFlow = null; }
+  const saveMn = () => { try { if (mnFlow) localStorage.setItem(MN_KEY, JSON.stringify(mnFlow)); else localStorage.removeItem(MN_KEY); } catch {} };
+  const loadAwards = async () => { const a = await api('/api/infamous-economy/mainnet/awards', { session: sid }); mnAwards = a.ok && Array.isArray(a.awards) ? a.awards : []; };
   const loadMainnet = async () => {
     const m = await api('/api/infamous-economy/mainnet');
     if (!m.ok || m.gate !== 4) return;
+    // Gate 4B: live mainnet purchases only change the panel when the server reports purchases ready.
+    mainnetLive = !!(m.readiness && m.readiness.purchases && !m.killSwitch?.engaged);
+    if (mainnetLive) await loadAwards().catch(() => {});
+    if (mainnetLive) {
+      const live = Object.entries(m.assets || {}).filter(([, a]) => a.eligible).map(([s]) => s);
+      mainnetLine = { state: 'live', text: 'Mainnet store live: pay with real ' + live.join(' or ') + '. 90% of each purchase is burned and 10% goes to liquidity.' };
+      return;
+    }
     const suspended = Object.entries(m.assets || {}).filter(([, a]) => !a.eligible).map(([s, a]) => `${s} (${(a.reasons || []).join(', ') || 'suspended'})`);
     const head = m.killSwitch?.engaged ? 'Mainnet economy halted by kill switch.' : m.state === 'partially_enabled' ? 'Mainnet economy partially enabled.' : 'Mainnet economy paused: real BURN/FUSE purchases, burns, LP locks and rewards are off.';
     mainnetLine = { state: m.killSwitch?.engaged ? 'kill_switch' : m.state, text: head + (suspended.length ? ' Suspended: ' + suspended.join('; ') + '.' : '') };
@@ -94,6 +106,66 @@ async function init() {
 
   function button(label, fn, attrs = {}) { const b = el('button', label, { type: 'button', ...attrs }); b.addEventListener('click', fn); return b; }
 
+  function renderMainnetStore() {
+    const cur = el('div', null, { class: 'ie-tabs', 'aria-label': 'Payment token' });
+    for (const c of ['BURN', 'FUSE']) cur.append(button('Pay with ' + c, () => { mnCurrency = c; render(); }, { 'aria-pressed': String(mnCurrency === c), 'data-ie-mn-currency': c }));
+    panel.append(cur, el('p', 'Real ' + mnCurrency + ' payment on XRPL mainnet. Pay the exact amount with the Destination Tag shown; the item unlocks after the payment is validated.', { class: 'ie-note' }));
+    const ownedOf = sku => mnAwards.find(a => a.sku === sku)?.units || 0;
+    for (const item of data.catalog.filter(c => c.store === tab)) {
+      const owned = ownedOf(item.id);
+      const row = el('div', null, { class: 'ie-item' });
+      const info = el('div', item.label);
+      info.append(el('small', `≈ ${item.xrpEquivalent} XRP-equivalent${item.kind === 'consumable' ? ` · owned ${owned}/${item.capacity}` : owned ? ' · owned' : ''}`));
+      const full = item.kind === 'permanent' ? owned > 0 : owned + item.units > item.capacity;
+      const b = button(full ? (item.kind === 'permanent' ? 'Owned' : 'Full') : 'Get ' + mnCurrency + ' quote', async () => {
+        b.disabled = true;
+        const r = await api('/api/infamous-economy/mainnet/quote', { session: sid, sku: item.id, symbol: mnCurrency });
+        if (!r.ok) { msg = 'Quote unavailable: ' + String(r.reason || r.error || 'error').replace(/_/g, ' ') + '.'; b.disabled = false; renderSoon(); return; }
+        const it = await api('/api/infamous-economy/mainnet/intent', { session: sid, quoteId: r.quote.id });
+        if (!it.ok) { msg = 'Payment request unavailable: ' + String(it.reason || it.error || 'error').replace(/_/g, ' ') + '.'; renderSoon(); return; }
+        mnFlow = { intent: it.intent, xaman: it.xaman || null, instructions: it.instructions, result: null }; saveMn(); msg = ''; seq++; scrollToQuote = true; renderSoon();
+      }, { 'data-ie-mn-quote': item.id });
+      b.disabled = full;
+      row.append(info, b); panel.append(row);
+    }
+    if (mnFlow && mnFlow.intent) {
+      const i = mnFlow.intent;
+      const box = el('div', null, { class: 'ie-state', 'data-ie-mn-intent': i.state, 'data-ie-quote': '' });
+      if (mnFlow.result?.settled) {
+        const a = mnFlow.result.award;
+        box.append(el('p', `Payment verified: ${a?.label || i.label} unlocked${a?.units ? ' × ' + a.units : ''}.`));
+        box.append(button('Done', () => { mnFlow = null; saveMn(); render(); }));
+      } else {
+        box.append(el('p', `Pay exactly ${i.amountTokens} ${i.symbol} for ${i.label}.`));
+        const ul = el('ul');
+        ul.append(el('li', 'Destination: ' + i.destination), el('li', 'Destination Tag: ' + i.destinationTag), el('li', `Amount: ${i.amountTokens} ${i.symbol}`),
+          el('li', 'Issuer: ' + i.issuer), el('li', `Expires in about ${Math.max(0, Math.ceil(((i.expiresAt || 0) - Date.now()) / 60000))} min`));
+        box.append(ul);
+        if (mnFlow.xaman?.deeplink && /^https:\/\/([a-z0-9-]+\.)*xa(man|mm)\.app\//.test(mnFlow.xaman.deeplink)) {
+          const link = el('a', 'Sign with Xaman', { href: mnFlow.xaman.deeplink, target: '_blank', rel: 'noopener noreferrer', 'data-ie-mn-xaman': '' });
+          box.append(link);
+        }
+        const inp = el('input', null, { type: 'text', placeholder: 'Paste payment transaction hash', 'aria-label': 'Payment transaction hash', maxlength: '64', 'data-ie-mn-hash': '', autocomplete: 'off', spellcheck: 'false' });
+        inp.style.cssText = 'width:100%;box-sizing:border-box;min-height:40px;margin:6px 0;border-radius:8px;border:1px solid #ff8b3966;background:#1a100c;color:#ffe7d2;padding:6px 8px;font:inherit';
+        if (mnFlow.hash) inp.value = mnFlow.hash;
+        const acts = el('div', null, { class: 'ie-actions' });
+        acts.append(button('Verify payment & unlock', async () => {
+          const h = inp.value.trim(); mnFlow.hash = h; saveMn();
+          if (!/^[0-9A-Fa-f]{64}$/.test(h)) { msg = 'Enter the 64-character transaction hash.'; renderSoon(); return; }
+          const v = await api('/api/infamous-economy/mainnet/verify', { session: sid, intentId: i.id, txHash: h });
+          if (v.ok && v.settled) { mnFlow.result = v; msg = ''; await loadAwards().catch(() => {}); }
+          else if (v.pending) msg = 'Payment not validated yet. Wait a few seconds and verify again.';
+          else if (v.quarantined) msg = 'Payment held for review: ' + String(v.reason || 'mismatch').replace(/_/g, ' ') + '. Nothing was unlocked.';
+          else msg = 'Could not verify: ' + String(v.error || v.reason || 'error').replace(/_/g, ' ') + '.';
+          saveMn(); seq++; renderSoon();
+        }, { 'data-ie-mn-verify': '' }), button('Cancel', () => { mnFlow = null; saveMn(); msg = ''; render(); }));
+        box.append(inp, acts);
+      }
+      panel.append(box);
+      if (scrollToQuote) { scrollToQuote = false; setTimeout(() => box.scrollIntoView({ block: 'nearest' }), 0); }
+    }
+  }
+
   function render() {
     panel.textContent = '';
     const head = el('div', null, { class: 'ie-head' });
@@ -108,7 +180,9 @@ async function init() {
     const status = el('p', msg, { role: 'status' });
     const st = data.session || { inventory: {}, receipts: [], activeRuns: [], jobsToday: {} };
 
-    if (data.stores.some(s => s.id === tab)) {
+    if (data.stores.some(s => s.id === tab) && mainnetLive) {
+      renderMainnetStore(st);
+    } else if (data.stores.some(s => s.id === tab)) {
       const cur = el('div', null, { class: 'ie-tabs', 'aria-label': 'Simulated currency' });
       for (const c of data.currencies) cur.append(button('Simulated ' + c, () => { currency = c; render(); }, { 'aria-pressed': String(currency === c) }));
       panel.append(cur, el('p', 'Starter gear is free: ' + data.starterGear.map(g => g.label).join(', ') + '.', { class: 'ie-note' }));
@@ -187,6 +261,13 @@ async function init() {
       panel.append(el('p', `Qualified jobs today: ${st.completedToday || 0} · token rewards available: 0 (reserve paused / unfunded) · paid history: none`));
       if (st.activeRuns.some(r => r.readyInSeconds > 0) && !panel.hidden) setTimeout(() => { if (!panel.hidden && tab === 'jobs') jobsTick(); }, 5000);
     } else {
+      if (mainnetLive) {
+        panel.append(el('p', 'Mainnet purchases (verified on XRPL)'));
+        const ml = el('ul', null, { 'data-ie-mn-awards': '' });
+        if (!mnAwards.length) ml.append(el('li', 'No verified mainnet purchases yet.'));
+        for (const a of mnAwards) ml.append(el('li', `${a.label || a.sku} × ${a.units}`));
+        panel.append(ml);
+      }
       panel.append(el('p', 'Gameplay inventory (server-saved for this browser session; not ownership).'));
       const ul = el('ul');
       const entries = Object.entries(st.inventory);

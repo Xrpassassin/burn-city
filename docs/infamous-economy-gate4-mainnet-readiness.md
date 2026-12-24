@@ -112,3 +112,60 @@ Configured custody wallets: none yet. All three roles report `address_missing`.
 7. **Flags, in order, each approved separately:** `INFAMOUS_ECONOMY=1` + `INFAMOUS_ECONOMY_MAINNET=1`, then `INFAMOUS_ECONOMY_QUOTES_ENABLED=1`, then `INFAMOUS_ECONOMY_PURCHASES_ENABLED=1`,
    then `INFAMOUS_ECONOMY_LP_LOCK_ENABLED=1`, then `INFAMOUS_ECONOMY_REWARDS_ENABLED=1`. Keep `INFAMOUS_ECONOMY_KILL_SWITCH` ready to halt instantly.
 8. Even with every flag on, execution (signing/submission of burns, LP deposits, locks and payouts) is **not implemented** in this gate. It needs its own reviewed change.
+
+## Gate 4B: live mainnet execution (Dec 24, 2026)
+
+Status: **implemented, OFF by default.** Every route below needs `INFAMOUS_ECONOMY=1` + `INFAMOUS_ECONOMY_MAINNET=1`, its own capability flag,
+and both kill switches released. No mainnet transaction was submitted while building or testing this change.
+
+### Policy decisions applied (user, Dec 24)
+
+- **BURN is priced off the BURN/XRP AMM pool only** (~20.8k XRP deep). The thin BURN order book is reported (spread / deviation as notes) but never suspends BURN.
+  Unchanged BURN guardrails: AMM depth >= 500 XRP and >= 100,000 BURN, AMM fee <= 1%, issuer TransferRate = 1,000,000,000,
+  no GlobalFreeze / RequireAuth / AllowTrustLineClawback, validated ledger <= 120 s old.
+- **FUSE minimum pool depth is 50 XRP and 10,000 FUSE** (live pool ~89 XRP / ~46.6k FUSE). FUSE keeps the order-book spread/deviation guard when both book sides exist.
+- Per-asset floors live in `ASSET_POLICY` in `server/infamous-economy-mainnet.js` and are reported in status as `assetPolicy`.
+
+### Custody modes
+
+| Mode | Flags | Store receipts | Reward payouts | 10% LP |
+|---|---|---|---|---|
+| Dedicated wallets | (default) | `INFAMOUS_ECONOMY_STORE_WALLET` (new wallet) | `INFAMOUS_ECONOMY_REWARD_RESERVE_WALLET` (new wallet) | sent to blackholed `INFAMOUS_ECONOMY_LP_LOCKER_WALLET` |
+| Shared treasury, dedicated locker | `INFAMOUS_ECONOMY_ALLOW_SHARED_TREASURY=1` | `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb` allowed | `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb` allowed | sent to a separate blackholed locker |
+| Shared treasury, LP held in treasury (user decision t631u) | `INFAMOUS_ECONOMY_ALLOW_SHARED_TREASURY=1` + `INFAMOUS_ECONOMY_LP_HOLD_IN_TREASURY=1` | `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb` | `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb` | minted LP stays in the store wallet; no locker transfer, no blackhole proof |
+
+Safety rails:
+- `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb` is **never** accepted as `INFAMOUS_ECONOMY_LP_LOCKER_WALLET`, in any mode, so the Estates treasury can never be blackholed.
+- In shared-treasury mode the store and reward reserve may be the same treasury address; no other overlap is allowed, and the legacy wallet, issuers and ACCOUNT_ONE stay rejected.
+- INFAMOUS mainnet intents use **DestinationTags 800000000–899999999**. Other products paying the treasury draw tags from the full 32-bit range, so an INFAMOUS receipt
+  is additionally bound to the exact BURN/FUSE issued asset, issuer, exact quoted amount and a one-time intent; XRP payments from other products can never match.
+
+### Signing secrets (Fly secrets; never logged, stored in SQLite, or returned by HTTP)
+
+- `INFAMOUS_ECONOMY_STORE_SEED` — signs the 90% burn, the 10% AMMDeposit and (locker mode) the LP lock from the store wallet.
+- `INFAMOUS_ECONOMY_REWARD_RESERVE_SEED` — signs BURN reward payouts from the reward reserve.
+- Shared-treasury fallback: when `INFAMOUS_ECONOMY_ALLOW_SHARED_TREASURY=1` and the role wallet is `rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb`,
+  an unset role seed falls back to the existing `TREASURY_SEED`.
+- A seed is used only if it derives exactly the configured wallet address for that role; otherwise settlement is deferred (`store_seed_address_mismatch`).
+- If no seed is configured, verified purchases are still awarded and the 90/10 obligations are recorded for later settlement.
+
+### Endpoints
+
+- `POST /api/infamous-economy/mainnet/quote` `{session, sku, symbol}` — needs `INFAMOUS_ECONOMY_QUOTES_ENABLED=1`. Returns the exact 10-quantum-lot BURN/FUSE quote.
+- `POST /api/infamous-economy/mainnet/intent` `{session, quoteId}` — needs `INFAMOUS_ECONOMY_PURCHASES_ENABLED=1`. Returns the intent with a unique DestinationTag,
+  exact amount, currency, issuer, destination (store wallet), 15-minute expiry, and a Xaman sign request when `XAMAN_API_KEY` / `XAMAN_API_SECRET` are configured.
+- `POST /api/infamous-economy/mainnet/verify` `{session, intentId, txHash}` — checks the validated mainnet `tx`: validated, `tesSUCCESS`, `Payment`,
+  destination = store wallet, DestinationTag = intent tag (inside the INFAMOUS range), exact currency + issuer, `delivered_amount` = quoted amount, no partial-payment flag/paths.
+  Mismatches are quarantined in `ie_mn_receipts` / `ie_mn_hash_claims` and never awarded. A verified receipt settles the intent once and awards the item
+  (`ie_mn_awards`). Replaying the same intent + hash returns the same result without awarding again or resubmitting completed steps; a hash already used is rejected.
+  Then, if `INFAMOUS_ECONOMY_LP_LOCK_ENABLED=1` and a matching store signer exists: 90% burn `Payment` to the exact issuer, 10% single-asset `AMMDeposit`
+  (`tfSingleAsset`) into the exact BURN/XRP or FUSE/XRP pool, then (locker mode only, after on-ledger blackhole proof) LP `Payment` to the locker.
+  Each validated hash is recorded in `ie_mn_settlements` and `ie_mn_receipts`.
+- `POST /api/infamous-economy/mainnet/reward` `{session, run, recipient}` — needs `INFAMOUS_ECONOMY_REWARDS_ENABLED=1`. The job run must be completed on the server
+  for that session. Reward: delivery 1 BURN, salvage 2 BURN. Caps: `INFAMOUS_ECONOMY_REWARD_MAX_PER_TX_BURN` (default 10) and
+  `INFAMOUS_ECONOMY_REWARD_DAILY_CAP_BURN` (default 50, UTC day). One payout per job run. Pays only from a funded reserve balance (`ie_mn_reward_reserve.funded_quanta`
+  is operator-set; the reserve also needs the BURN on ledger).
+- `POST /api/infamous-economy/mainnet/awards` `{session}` — lists items awarded to that session from verified mainnet purchases.
+
+The client panel (`client/js/infamous-economy.mjs`) switches a store tab to live BURN/FUSE purchase (quote, payment instructions, optional Xaman link, tx hash verify)
+only when `/api/infamous-economy/mainnet` reports `readiness.purchases`. Otherwise the panel is unchanged.

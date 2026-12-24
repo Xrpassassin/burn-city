@@ -340,3 +340,34 @@ test('shared-only existing snapshot readiness waits for accepted fresh foot pose
   preview=false;assert.equal(system.roster(3200)[0].length,6,'flag-off preserves the exact roster wire shape');
   preview=true;system.handle(a,{op:'leave'},3300);assert.deepEqual(system.roster(3300),[]);
 });
+
+test('courier flag-down requires explicit active fresh foot authority; two participants race one bounded exchange',()=>{
+ const {layout}=require('./city-blockers'),layoutV=layout().v;
+ const {makeSharedTraffic}=require('./city-shared-traffic');
+ const car=makeSharedTraffic(()=>{}, {interaction:true,now:1000});
+ const players=[1,2,3].map(id=>({id,x:38.75,y:0,z:0,md:'w',seen:true,posAt:1000}));
+ const [a,b,c]=players,events=[],replies=[];let driving=false;
+ const system=makeWanted(new Map(players.map(p=>[p.id,p])),e=>events.push(e),()=>{}, {citywide:true,canDrive:p=>p===a&&driving,residentPreview:()=>true,contactCourier:(id,pos,at)=>car.contact(id,pos,at),reply:(p,m)=>replies.push([p.id,m.kind])});
+ const action={op:'courier-stop',car:'xrp-courier-1',layoutV},pose={x:a.x,y:0,z:0,md:'w',layoutV};
+ system.handle(c,action,1100);assert.equal(car.snapshot()[0][5],'rolling');
+ for(const p of [a,b])system.handle(p,{op:'street-start',layoutV},1100);
+ system.handle(a,action,1600);assert.equal(car.snapshot()[0][5],'rolling','entry alone cannot contact');
+ for(const p of [a,b])assert.equal(system.roam(p,pose,1650),true);
+ driving=true;system.handle(a,action,2100);assert.equal(car.snapshot()[0][5],'rolling');driving=false;
+ system.invalidateResidentPose(a);assert.equal(system.roam(a,pose,2150),true);assert.equal(system.roam(b,pose,2150),true);
+ system.handle(a,action,2600);system.handle(b,action,2600);
+ // The sedan has moved 8m from the initial pose by now; both requests fail
+ // unless actual accepted players are near its current position.
+ assert.ok(replies.every(r=>r[1]==='courier-unavailable'));assert.equal(car.snapshot()[0][5],'rolling');
+ assert.equal(system.roster(2600).length,2);assert.equal(system.position(c),undefined);
+ const raceCar=makeSharedTraffic(()=>{}, {interaction:true,now:5000});
+ const raceEvents=[],raceReplies=[];
+ const racers=[{...a,posAt:5000},{...b,posAt:5000},{...c,posAt:5000}];
+ const race=makeWanted(new Map(racers.map(p=>[p.id,p])),e=>raceEvents.push(e),()=>{}, {citywide:true,residentPreview:()=>true,contactCourier:(id,pos,at)=>raceCar.contact(id,pos,at),reply:(p,m)=>raceReplies.push([p.id,m.kind])});
+ for(const p of racers.slice(0,2)){race.handle(p,{op:'street-start',layoutV},5000);assert.equal(race.roam(p,pose,5500),true);}
+ const snapshot=race.roster(5500).map(r=>r.slice(0,6));race.handle(racers[0],action,5600);race.handle(racers[1],action,5600);race.handle(racers[2],action,5600);
+ assert.equal(raceEvents.filter(e=>e.why==='courier-stop').length,1);assert.deepEqual(raceReplies,[[2,'courier-busy']]);
+ assert.equal(raceCar.snapshot()[0][5],'braking');assert.deepEqual(race.roster(5600).map(r=>r.slice(0,6)),snapshot);
+ assert.equal(race.position(racers[2]),undefined);
+ race.disconnect(1);raceCar.tick(6500);assert.equal(raceCar.snapshot()[0][5],'stopped');
+});

@@ -6,6 +6,8 @@ on:
       - 'client/js/app.js'
       - 'client/js/citylife.js'
       - 'client/js/streetprops.js'
+      - 'client/js/cityprops.mjs'
+      - 'client/js/cityprops-core*'
       - 'client/js/street-prop-art*'
       - 'scripts/civic-furniture-browser.mjs'
       - 'client/js/beach-traffic-route*'
@@ -38,7 +40,7 @@ jobs:
           for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:8080/ > /dev/null; then exit 0; fi; sleep 2; done
           cat /tmp/beach-preview.log
           exit 1
-      - run: node --test client/js/beach-fleet-art.test.mjs client/js/traffic-art.test.mjs client/js/beach-parking-plan.test.mjs
+      - run: node --test client/js/beach-fleet-art.test.mjs client/js/traffic-art.test.mjs client/js/beach-parking-plan.test.mjs client/js/cityprops-core.test.mjs
       - run: node scripts/beach-lake-browser-preview.mjs
       - run: node scripts/civic-furniture-browser.mjs http://127.0.0.1:8080
       - run: node scripts/beach-fleet-art-browser.mjs http://127.0.0.1:8080

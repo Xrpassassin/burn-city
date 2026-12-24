@@ -18,16 +18,25 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
  for(const enabled of [false,true]){
   const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,deviceScaleFactor:1,serviceWorkers:'block'});
   try{
-   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
+   let delayedVending=false;
+   await ctx.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript; charset=utf-8',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});if(!enabled&&u.pathname.endsWith('/assets/props/vending.gltf')){await r.request().frame().page().waitForFunction(()=>window.__streetProps,null,{timeout:90000,polling:100});delayedVending=true;}return r.continue()});
    await ctx.routeWebSocket('**/*',ws=>ws.close());
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;}});
-   // Force the previously failing startup order: on the art page, the
+   // Force both real static-prop startup orders: base page stalls only the
+   // vending asset until street furniture exists; art page holds furniture
+   // until the original shop prop renderer commits. No fake colliders.
+   // Also force the previously failing tavern startup order: on the art page, the
    // tavern's existing 500 ms boot poll resumes after the base scene is ready.
    // Do not replace any module or layout: production citylife must wait for
    // this real tavern's collider claim before allocating civic lots.
    if(enabled)await ctx.addInitScript(()=>{
      const later=window.setTimeout.bind(window);window.__civicBarDelayed=false;
      window.setTimeout=function(fn,ms,...args){
+       if(ms===400&&!window.__civicFurnitureDelayed&&new Error().stack.includes('/js/streetprops.js:')){
+         window.__civicFurnitureDelayed=true;
+         const afterProps=()=>window.__cityProps?.ready?later(fn,0,...args):later(afterProps,100);
+         return later(afterProps,100);
+       }
        if(ms===500&&!window.__civicBarDelayed&&new Error().stack.includes('/js/ember-bar-building.mjs:')){
          window.__civicBarDelayed=true;
          const afterReady=()=>window.__ready?later(fn,750,...args):later(afterReady,100);
@@ -48,6 +57,8 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    console.log('committed world snapshots',label,enabled,JSON.stringify(await Promise.all(loadedSnapshots)));
    if(enabled)assert.equal(await page.evaluate(()=>window.__civicBarDelayed),true,'exercised deferred tavern boot');
+   if(enabled)assert.equal(await page.evaluate(()=>window.__civicFurnitureDelayed),true,'exercised props-first furniture boot');
+   else assert.ok(delayedVending,'exercised furniture-first delayed vending asset');
    assert.equal(await page.evaluate(()=>window.__emberBarBuilding?.ready),true,'real tavern constructed before civic placement');
    const state=await page.evaluate(async touch=>{
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');

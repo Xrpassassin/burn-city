@@ -9,7 +9,7 @@ import { createPiratePartyBarge } from './pirate-party-barge.mjs';
 import { createChickenWaterfront } from './chicken-run-waterfront.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { propBudget, layoutShops, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
+import { propBudget, layoutShops, shopPropFootprints, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, hash } from './cityprops-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/props/', import.meta.url);
@@ -80,7 +80,7 @@ async function init() {
   // --- vending machines + arcade cabinets (static)
   const VM = kit(part(vend, 'body'), lay.vending.length, 'vending', grp); lay.vending.forEach((p, i) => VM.set(i, place(p.x, 0, p.z, p.yaw))); VM.commit(lay.vending.length);
   const AM = kit(part(arc, 'body'), lay.arcade.length, 'arcade', grp); lay.arcade.forEach((p, i) => AM.set(i, place(p.x, 0, p.z, p.yaw))); AM.commit(lay.arcade.length);
-  for (const p of [...lay.vending, ...lay.arcade]) c.colliders.push({ x: p.x, z: p.z, r: .5, h: 2 });
+  for (const p of shopPropFootprints(lay)) c.colliders.push(p);
 
   // --- pigeons: perched copies + two wing poses for the ones flying off
   const spawn = L.spawn || { x: 0, z: 52 };

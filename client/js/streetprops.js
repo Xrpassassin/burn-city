@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial } from './street-prop-art.mjs';
+import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 // Read the scene once it is ready, rather than during early module evaluation.
@@ -72,12 +73,21 @@ function build() {
   const lists = {}; Object.keys(MODELS).forEach(k => lists[k] = []); const flames = [];
   const taken = [];   // placed footprints {x,z,r}
   const PI = window.__props && window.__props.items;
+  // Shop props may finish loading before or after us. Reserve their authored
+  // clearance from the deterministic shop plan even while models load. This
+  // is placement only: never install an invisible collision body on failure.
+  const shopProps = new URLSearchParams(location.search).get('props') === '0'
+    ? [] : shopPropFootprints(layoutShops(window.__cityLife?.shops));
+
   // the Estates highway (7.5 m half width, same test as the app's load-time road audit)
   const es = window.__estate, HW = es && (es.roadO || es.cityEdge) && es.dir ? { o: es.roadO || es.cityEdge, d: es.dir, L: es.roadLen } : null;
   const onHw = (x, z, r) => { const al = (x - HW.o.x) * HW.d.x + (z - HW.o.z) * HW.d.z; return al > -2 && al < HW.L && Math.abs((x - HW.o.x) * HW.d.z - (z - HW.o.z) * HW.d.x) < 7.5 + r; };
   const free = (x, z, r) => {
-    for (const o of c.colliders) { const orr = o.node ? o.node.w * 2.05 : o.r;   // towers: keep off the whole podium pad, not just the shaft
-      if (orr > 0 && Math.abs(x - o.x) < orr + r + 2 && Math.hypot(x - o.x, z - o.z) < orr + r + 1.5) return false; }
+    const blocked = o => {
+      const orr = o.node ? o.node.w * 2.05 : o.r; // towers: keep off the whole podium pad
+      return orr > 0 && Math.abs(x - o.x) < orr + r + 2 && Math.hypot(x - o.x, z - o.z) < orr + r + 1.5;
+    };
+    if (c.colliders.some(blocked) || shopProps.some(blocked)) return false;
     if (PI) for (const [px, pz, pr] of PI) { if (pr && Math.abs(x - px) < pr + r + .6 && Math.hypot(x - px, z - pz) < pr + r + .5) return false; }   // park benches + lamps
     if (HW && onHw(x, z, r + .5)) return false;
     const CL = window.__cityLife; if (CL) for (const o of CL.taken) { if (Math.hypot(x - o.x, z - o.z) < o.r + r + .8) return false; }

@@ -59,13 +59,13 @@ function roomOf(key) {
         if (!o.active) room.vehicles?.release(o.id,Date.now());
         const payload = JSON.stringify(o);
         for (const c of room.clients.values()) send(c.ws, payload);
-      }, () => { room.dirty = true; }, { skill:true, reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, pulse:infamousPulseEnabled() });
+      }, () => { room.dirty = true; }, { skill:true, reply:(c,event)=>send(c.ws,event), knownNpc:id=>!!canonicalNpcProfile(id), citywide:infamousStreetsEnabled(), canDrive:c=>!!room.vehicles?.driver(c.id), residentPreview:()=>!!room.residents||!!room.movingTraffic?.interaction, confrontResident:(id,pos,now)=>room.residents?.confront(id,pos,now)||false, contactCourier:(id,pos,now)=>room.movingTraffic?.interaction?room.movingTraffic.contact(id,pos,now):null, pulse:infamousPulseEnabled() });
     }
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n)=>room.wanted.carStolen(c,n)});
     }
     if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;});
-    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;});
+    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{interaction:process.env.CITY_SHARED_TRAFFIC_CONTACT==='1'});
     rooms.set(key, room);
   }
   return room;

@@ -434,9 +434,15 @@ function build() {
     }
     return sharedRouteOK?lane:null;
   }
+  TR.sharedCourierNear=(p,bd)=>{
+    const r=window.__cityMovingTraffic;
+    if(!p||r?.[5]!=='rolling'||sharedVisual?.phase!=='rolling'||!sharedCar.on||!sharedDraw||Math.abs(p.y)>.7)return null;
+    const d=Math.hypot(p.x-r[1],p.z-r[2]);
+    return d<Math.min(4.8,bd)&&Math.hypot(p.x-sharedCar.x,p.z-sharedCar.z)<4.8?{id:sharedCar.id,pos:{x:r[1],y:0,z:r[2]}}:null;
+  };
   if(TEST){
     TR.sharedMovingActor=sharedCar;
-    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
+    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,phase:sharedVisual?.phase??null,brake:sharedCar.brake,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
   }
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
@@ -456,6 +462,7 @@ function build() {
     sharedRow=reserved?window.__cityMovingTraffic:null;
     sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
     sharedCar.on=!!sharedVisual;sharedDraw=null;
+    sharedCar.brake=Number(sharedVisual?.phase==='braking'||sharedVisual?.phase==='stopped');
     if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer

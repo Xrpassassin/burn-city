@@ -32,7 +32,7 @@ function infamousPulseEnabled(env=process.env) {
   if (env.CITY_INFAMOUS_PULSE !== undefined) return env.CITY_INFAMOUS_PULSE === '1';
   return env.FLY_APP_NAME === 'burn-city-game' && env.DRY_RUN !== 'true';
 }
-function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false }={}) {
+function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=()=>false, citywide=false, canDrive=()=>false, pulse=false, residentPreview=()=>false, confrontResident=()=>false, contactCourier=()=>null }={}) {
   const warning = new WeakMap();
   const states = new Map();
   const rejoin = new WeakMap();
@@ -233,6 +233,12 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
       if(heat!==s.heat){s.heat=heat;s.guardAt=Math.min(s.guardAt,now+HEAT_INTERVAL[heat]);}
       publish(c,s,'resident-confront');
+    } else if(s&&m.op==='courier-stop') {
+      if(!residentFootReady(c,s,now)||typeof m.car!=='string')return;
+      const result=contactCourier(m.car,s.position,now);
+      if(result==='accepted')publish(c,s,'courier-stop');
+      else if(result==='busy')reply(c,{t:'wanted-dialog',kind:'courier-busy'});
+      else if(result==='unavailable')reply(c,{t:'wanted-dialog',kind:'courier-unavailable'});
     } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
       const p=s.pulse;

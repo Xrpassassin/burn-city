@@ -1,7 +1,7 @@
 import './pirate-party-barge-layout.test.mjs';
 import './light-slots.test.mjs';
 import assert from 'node:assert/strict';
-import { propBudget, shopLocal, layoutShops, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, SPOOK, FLY_TIME, REST } from './cityprops-core.mjs';
+import { propBudget, shopLocal, layoutShops, shopPropFootprints, doorStep, pigeonHomes, pigeonStep, flyPos, duckPos, SPOOK, FLY_TIME, REST } from './cityprops-core.mjs';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
 // phone budget is the smallest
 assert.equal(propBudget('high', true), propBudget('low', false));
@@ -13,6 +13,13 @@ const shops = ['mart', 'smoke', 'disp', 'coffee', 'arcade'].map((id, i) => ({ id
 const L = layoutShops(shops);
 assert.equal(L.doors.length, 5); assert.equal(L.vending.length, 3); assert.equal(L.arcade.length, 3);
 assert.deepEqual(L.vending.map(v => v.shop), ['mart', 'smoke', 'coffee']);
+const layoutBefore = JSON.stringify(L);
+const footprints = shopPropFootprints(L);
+assert.deepEqual(footprints, [...L.vending, ...L.arcade].map(p => ({x:p.x,z:p.z,r:.5,h:2})));
+assert.deepEqual(shopPropFootprints(layoutShops(shops)), footprints);
+assert.deepEqual(shopPropFootprints(layoutShops(undefined)), []);
+assert.equal(JSON.stringify(L), layoutBefore, 'placement reservations do not mutate the layout');
+
 for (const p of [...L.vending, ...L.arcade]) { near(p.yaw, Math.PI); assert.ok(p.z < 0, 'street side'); }
 assert.equal(layoutShops(undefined).doors.length, 0);
 // door eases open then closed, clamped to [0,1]

@@ -34,3 +34,10 @@ test('only isolated same-direction loop reserved, local ambient cars are removed
  const linked=[...streets,{type:'line',a:{x:0,z:0},b:{x:0,z:70}}];
  const changed=createSim({streets:linked,junctions:findJunctions(linked),cap:4});assert.equal(sharedTrafficLane(changed.G),null,'connected road variant is not the isolated route');
 });
+test('only bounded known courier phases accepted, stationary phase preserved on rendered receipt',()=>{
+ const a=sharedTrafficWire(0,1),b=[...sharedTrafficWire(1.75,2),'stopped'];
+ assert.equal(sharedTrafficRow([b]),b);assert.equal(sharedTrafficRow([[...a,'owned']]),null);
+ assert.equal(sharedTrafficRow([[...a,'stopped',7]]),null);
+ assert.equal(sharedTrafficVisual(null,b,.1).phase,'stopped');
+ assert.equal(sharedTrafficVisual(null,a,.1).phase,null,'original flag-only visual traffic unchanged');
+});

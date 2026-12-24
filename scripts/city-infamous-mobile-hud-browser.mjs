@@ -122,6 +122,43 @@ try{
       assert.deepEqual(initial.illegible,[],'default HUD must render its text');
       assert.match(initial.statusText,/patrol pursuing/i);
       await press(page.getByRole('button',{name:'Gear',exact:true}));
+      const picker=page.getByRole('dialog',{name:'Wanted gear'});
+      await picker.waitFor();
+      const gearLayout=await picker.evaluate(d=>{
+        const bounds=d.getBoundingClientRect(),problems=[];
+        const all=[...d.querySelectorAll('button')].filter(b=>!b.closest('[hidden]'));
+        if(d.scrollHeight>d.clientHeight+2)problems.push('gear requires vertical scrolling');
+        for(const b of all){
+          const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,t=document.elementFromPoint(x,y);
+          if(r.width<44||r.height<44)problems.push(b.textContent+' smaller than 44px');
+          if(r.top<Math.max(0,bounds.top)||r.bottom>Math.min(innerHeight,bounds.bottom)+.5||r.left<Math.max(0,bounds.left)||r.right>Math.min(innerWidth,bounds.right)+.5)problems.push(b.textContent+' clipped');
+          if(!b.disabled&&t!==b&&!b.contains(t))problems.push(b.textContent+' not tappable');
+        }
+        for(const [i,a] of all.entries())for(const b of all.slice(i+1)){
+          const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();
+          if(x.left<y.right-.5&&y.left<x.right-.5&&x.top<y.bottom-.5&&y.top<x.bottom-.5)problems.push(a.textContent+' overlaps '+b.textContent);
+        }
+        const names=all.map(b=>b.textContent.trim());
+        return {problems,names};
+      });
+      assert.ok(gearLayout.names.some(n=>n.startsWith('Spawn vehicle:')),'actual complete citywide gear action list shown');
+      assert.deepEqual(gearLayout.problems,[],label+' full gear layout fits and is tappable');
+      if(shots&&dev==='iPhone SE') await page.screenshot({path:shots+'/infamous-gear-'+orient+'.png'});
+      if(dev==='iPhone SE'&&orient==='landscape'){
+        await press(picker.getByRole('button',{name:'Empty hands',exact:true}));
+        const opener=page.getByRole('button',{name:'Gear',exact:true}),r=await opener.boundingBox(),pt={x:r.x+r.width/2,y:r.y+r.height/2,id:7};
+        const cdp=await ctx.newCDPSession(page);
+        try{
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pt]});
+          await picker.waitFor();
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...pt,y:pt.y-56}]});
+          await picker.locator('button[data-drag-target]').filter({hasText:'Practice baton'}).waitFor();
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+          await picker.waitFor({state:'hidden'});
+        }finally{await cdp.detach();}
+        await press(opener);
+        assert.equal(await picker.getByRole('button',{name:'Practice baton',exact:true}).getAttribute('aria-pressed'),'true','native directional drag still equips');
+      }
       await press(page.getByRole('button',{name:'Pulse sidearm',exact:true}));
       await page.getByRole('button',{name:'Reload',exact:true}).waitFor();
       await page.waitForTimeout(3500);

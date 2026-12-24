@@ -178,3 +178,25 @@
 .bc-gear-extras{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem;margin:.2rem 0 .5rem;padding-top:.45rem;border-top:1px solid #bf755566}
 .bc-gear-extras[hidden]{display:none}
 .bc-gear-extras button{font-size:.82rem}
+
+/* Short phone landscape: quick-select ring and existing kit actions share one
+   view. The separate INFAMOUS start dialog does not use this layout. */
+.bc-gear-picker button[aria-pressed="true"],.bc-gear-picker button[data-drag-target]{color:#fff0dd}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:420px){
+  .bc-gear-picker[open]{
+    box-sizing:border-box;width:min(35rem,calc(100vw - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+    max-width:none;max-height:calc(100dvh - 12px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.78fr);
+    grid-template-areas:"header header" "note note" "ring extras" "hint hint";
+    gap:4px 10px;padding:8px 12px;align-items:center;
+  }
+  .bc-gear-picker header{grid-area:header}
+  .bc-gear-picker .bc-gear-note{grid-area:note;margin:0;font-size:.76rem}
+  .bc-gear-picker .bc-gear-ring{grid-area:ring;min-height:min(153px,47dvh);margin:0}
+  .bc-gear-picker .bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(153px,47dvh)}
+  .bc-gear-picker .bc-gear-extras{grid-area:extras;display:grid;gap:4px;margin:0;padding:0 0 0 9px;border-top:0;border-left:1px solid #bf755566}
+  .bc-gear-picker .bc-gear-extras[hidden]{display:none}
+  .bc-gear-picker .bc-gear-extras button{min-width:44px;overflow-wrap:anywhere}
+  .bc-gear-picker .bc-gear-hint{grid-area:hint;margin:0;font-size:.7rem}
+  .bc-gear-picker:has(.bc-gear-extras[hidden])[open]{grid-template-columns:minmax(0,1fr);grid-template-areas:"header" "note" "ring" "hint"}
+}

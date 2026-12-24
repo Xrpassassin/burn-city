@@ -64,8 +64,8 @@
   .bc-wanted-panel .bc-wanted-heat{margin:0 0 0 auto;gap:2px}
   .bc-wanted-panel .bc-heat-count{display:none}
   .bc-wanted-panel .bc-wanted-gauges{
-    flex:1 0 100%;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);
-    gap:0 3px;margin:0;font-size:.65rem;
+    flex:1 0 100%;grid-template-columns:repeat(3,auto minmax(0,1fr));
+    gap:0 2px;margin:0;font-size:.62rem;
   }
   .bc-wanted-panel .bc-wanted-gauges progress{height:5px}
   .bc-wanted-panel .bc-wanted-action{flex:1 1 auto}
@@ -171,3 +171,10 @@
     right:calc(env(safe-area-inset-right,0px) + 162px);bottom:calc(env(safe-area-inset-bottom,0px) + 170px);
   }
 }
+
+/* INFAMOUS combat gear: armor gauge sits in the gauges grid; gear-wheel actions (armor plate, ammo pack, vehicles). */
+.bc-wanted-gauges progress.bc-wanted-armor{accent-color:#9fb4c9}
+.bc-wanted-gauges progress.bc-wanted-armor.bc-wanted-armor-broke{accent-color:#ff3b3b;filter:drop-shadow(0 0 4px #ff3b3b)}
+.bc-gear-extras{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem;margin:.2rem 0 .5rem;padding-top:.45rem;border-top:1px solid #bf755566}
+.bc-gear-extras[hidden]{display:none}
+.bc-gear-extras button{font-size:.82rem}

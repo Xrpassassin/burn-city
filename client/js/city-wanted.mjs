@@ -8,16 +8,23 @@ import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearConte
 import { shopsOcclude } from './city-fight-block.mjs';
 import { isMapped, indexBoxes, segmentBlocked } from './city-layout-core.mjs';
 import { makeInfamousCombat } from './infamous-combat.mjs';
+import { ARMOR, AMMO, GRENADES } from './infamous-gear-core.mjs';
+import { makeInfamousGearFx } from './infamous-gear-fx.mjs';
+import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
+import { spawnInfamousVehicle } from './infamous-vehicles.mjs';
 
 const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
-const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE]);
+const GRENADE = GRENADES.id;
+const LOANER_CATALOG = Object.freeze([{id:LOANER,label:'Practice baton'},PULSE,{id:GRENADE,label:'Frag grenade'}]);
 
 export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
   const combat=makeInfamousCombat();
+  const gearFx=makeInfamousGearFx();
+  let gear=null, spawnedVehicle=null, vehicleIndex=0, armorFlashUntil=0;
   let aimBtn, sightBtn, pressedAt=-Infinity;
   const pulseVisual=cityPulseVisual();
   let kit=null, leaveUntil=0, leaveRetry=false, residentReadyAt=-Infinity, wantedActionAt=-Infinity;
@@ -110,6 +117,41 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(!citywide)return clearContestLine(a,b);
     return !!(fightLayout?.index)&&!segmentBlocked(fightLayout.index,a,b)&&!shopsOcclude(a,b,fightLayout.shops);
   };
+  // avatar forward is (-sin r, -cos r); grenade yaw uses (sin yaw, cos yaw)
+  const throwYaw=()=>{const r=world()?.avatar?.rotation?.y ?? 0;let y=r+Math.PI;while(y>Math.PI)y-=Math.PI*2;while(y<-Math.PI)y+=Math.PI*2;return Math.round(y*1000)/1000;};
+  const gearReady=()=>!!(own&&gear&&citywide&&safe()&&!window.__traffic?.loaners?.active);
+  function throwGrenade(){
+    if(!gearReady())return;
+    if(!(gear.nades>0)){feedback('No frag grenades left this round');return;}
+    combat.melee(performance.now(),false);
+    tell('grenade',{yaw:throwYaw()});
+  }
+  async function spawnNextVehicle(){
+    const w=world(), p=w?.P?.pos; if(!w?.S||!p||!gearReady())return;
+    const spec=INFAMOUS_VEHICLES[vehicleIndex%INFAMOUS_VEHICLES.length]; vehicleIndex++;
+    if(spawnedVehicle){w.S.remove(spawnedVehicle);spawnedVehicle=null;}
+    const yaw=throwYaw(), d=spec.collider.length/2+3;
+    const at={x:p.x+Math.sin(yaw)*d,y:p.y,z:p.z+Math.cos(yaw)*d};
+    at.y=w.groundAt?.(at.x,at.z)??p.y;
+    const g=await spawnInfamousVehicle(spec.sku,{scene:w.S,position:at,yaw:yaw+Math.PI});
+    spawnedVehicle=g;
+    feedback(spec.label+' · '+spec.tier+' tier · ~'+spec.xrpEquivalent+' XRP (preview, purchases off)'+(g?.userData.loaded?'':' · model unavailable'));
+  }
+  function gearExtras(){
+    if(!gearReady())return [];
+    const items=[], a=gear;
+    if(a.armor<=0&&a.armorSpare>0)items.push({label:'Fit armor plate ('+a.armorSpare+')',title:'Fit a spare body armor plate',act:()=>tell('gear-armor')});
+    else items.push({label:a.armorWorn?'Stow body armor':'Wear body armor',title:'Body armor absorbs '+Math.round(ARMOR.absorb*100)+'% of incoming damage while plates last',disabled:!(a.armor>0),pressed:a.armorWorn,act:()=>tell('gear-armor-toggle')});
+    if(kit)items.push({label:'Ammo pack ('+a.packs+')',title:'Add '+AMMO.packSize+' reserve Pulse charges',disabled:!(a.packs>0)||kit.reserve>=AMMO.reserveMax,act:()=>tell('gear-resupply')});
+    const next=INFAMOUS_VEHICLES[vehicleIndex%INFAMOUS_VEHICLES.length];
+    items.push({label:'Spawn vehicle: '+next.label,title:'Preview the INFAMOUS vehicle lineup (local, purchases off)',act:()=>{void spawnNextVehicle();}});
+    if(spawnedVehicle)items.push({label:'Remove preview vehicle',act:()=>{world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}});
+    return items;
+  }
+  document.addEventListener('keydown',e=>{
+    if(e.code!=='KeyH'||e.repeat||e.altKey||e.ctrlKey||e.metaKey||e.target?.closest?.('input, textarea, select, [contenteditable]')||document.querySelector('dialog[open]'))return;
+    if(gearReady()&&equipped===GRENADE){e.preventDefault();throwGrenade();}
+  });
   const tell=(op, data={}) => {
     if(!['warn-npc','pulse-reload','cross-npc'].includes(op)){
       residentReadyAt=-Infinity;wantedActionAt=performance.now();
@@ -192,6 +234,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     const hp=make('progress'); hp.max=HEALTH; hp.setAttribute('aria-label','Health');
     const shield=make('progress'); shield.max=SHIELD; shield.setAttribute('aria-label','Shield');
     gauges.append(make('label','Health'),hp,make('label','Shield'),shield);
+    const armorLabel=make('label','Armor','bc-wanted-armor-label'), armorBar=make('progress',null,'bc-wanted-armor');
+    armorBar.max=ARMOR.plates; armorBar.setAttribute('aria-label','Body armor');
+    armorLabel.hidden=armorBar.hidden=true;
+    gauges.append(armorLabel,armorBar);
     const start=make('button','Speak to '+POST.name);
     const car=make('button','Check the parked sedan');
     car.type='button';
@@ -223,6 +269,8 @@ export function makeCityWanted({ world, peers, send, self }) {
       const now=performance.now();
       const target=closest();
       const charged=equipped===PULSE.id;
+      const lobbed=equipped===GRENADE&&!!gear;
+      if(lobbed){throwGrenade();strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');return;}
       if(charged)combat.shot(now,target!==null); else combat.melee(now,target!==null);
       strike.classList.remove('bc-wanted-swing'); void strike.offsetWidth; strike.classList.add('bc-wanted-swing');
       if(target===null){feedback(charged?'Fired · no rival in sights':'Swing · no rival in range');return;}
@@ -240,9 +288,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     sightBtn.onclick=()=>{combat.cycleSight();};
     drop.onclick=requestLeave;
     panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,aimBtn,sightBtn,ammo,reload,drop);
-    gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
-      equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear});
-    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload};
+    gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(gear?(kit?[LOANER,PULSE.id,GRENADE]:[LOANER,GRENADE]):kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
+      equip:id=>{equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras});
+    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
     document.body.append(panel);
   }
   function loadProps() {
@@ -283,6 +331,8 @@ export function makeCityWanted({ world, peers, send, self }) {
     const local=own&&(citywide?(w.getMode()==='explore'&&!window.__citySpace?.isInfamousIntercept?.())||backOnStreet:safe());
     const onStreet=citywide&&onFoot()&&fightSpot(p);
     pulseVisual.frame(w,!!local&&safe()&&equipped===PULSE.id,now);
+    gearFx.frame(w,now);
+    gearFx.preview(w,p,throwYaw(),!!local&&gearReady()&&equipped===GRENADE&&gear.nades>0);
     const armedPulse=!!local&&safe()&&equipped===PULSE.id;
     if(!armedPulse&&combat.ads){combat.setAds(false);aimBtn?.setAttribute('aria-pressed','false');aimBtn?.classList.remove('on');}
     combat.frameCamera(w,armedPulse,now);
@@ -310,7 +360,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
-    const {mark,letters,status,heatReadout,gauges,hp,shield,start,car,strike,drop,gear,ammo,reload}=panel.parts;
+    const {mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const aimB=aimBtn,sightB=sightBtn;
     const standDownPending=!!local&&leaveUntil>now;
     if(local&&leaveUntil&&!standDownPending){
@@ -343,15 +393,24 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(ammo.textContent!==label)ammo.textContent=label;
       reload.disabled=kit.reloading||kit.rounds>=PULSE.capacity||!kit.reserve||!safe()||!fightSpot(p);
     }
-    const attackLabel=charged?'Fire':'Attack';
+    const lobbing=!!local&&!!gear&&equipped===GRENADE;
+    armorLabel.hidden=armorBar.hidden=!(local&&gear);
+    if(local&&gear){
+      armorBar.value=gear.armorWorn?gear.armor:0;
+      const t=Math.round(gear.armor)+' / '+gear.armorMax+(gear.armorWorn?'':' (stowed)')+(gear.armorSpare?' · +'+gear.armorSpare:'');
+      if(armorBar.title!==t){armorBar.title=armorLabel.title=t;armorBar.setAttribute('aria-valuetext',t);}
+      armorBar.classList.toggle('bc-wanted-armor-broke',now<armorFlashUntil);
+      armorLabel.textContent=gear.armorWorn?'Armor':'Armor off';
+    }
+    const attackLabel=charged?'Fire':lobbing?'Throw':'Attack';
     if(strike.textContent!==attackLabel){
       strike.textContent=attackLabel;
-      strike.title=charged?'Fire the Pulse sidearm at an eligible rival':'Strike with the practice baton when an opted-in rival is in range';
+      strike.title=charged?'Fire the Pulse sidearm at an eligible rival':lobbing?'Throw a frag grenade along the dotted arc (H)':'Strike with the practice baton when an opted-in rival is in range';
     }
     if(local){
       hp.value=own[1];shield.value=own[2];
-      strike.disabled=!safe()||(charged&&!!kit&&(kit.reloading||!kit.rounds));
-      const ready=!strike.disabled&&closest()!==null&&(charged||equipped===LOANER);
+      strike.disabled=!safe()||(charged&&!!kit&&(kit.reloading||!kit.rounds))||(lobbing&&!(gear.nades>0));
+      const ready=!strike.disabled&&(lobbing||(closest()!==null&&(charged||equipped===LOANER)));
       if(strike.dataset.ready!==String(ready))strike.dataset.ready=String(ready);
     }
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
@@ -371,7 +430,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   function reset(next) {
     enabled=next;
     if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;pulseVisual.frame(null,false,performance.now());combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;gear=null;gearFx.clear();if(spawnedVehicle){world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}pulseVisual.frame(null,false,performance.now());combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -386,7 +445,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       residentReadyAt=-Infinity;
       leaveUntil=0;leaveRetry=false;
       if (own&&!citywide)applyPose(pos||predicted);
-      equipped=null;kit=null; predicted=null;
+      equipped=null;kit=null;gear=null; predicted=null;gearFx.clear();if(spawnedVehicle){world()?.S?.remove(spawnedVehicle);spawnedVehicle=null;}
     }else{
       if(!own){
         equipped=LOANER;intentAt=0;
@@ -406,11 +465,22 @@ export function makeCityWanted({ world, peers, send, self }) {
     combat, drive, openStreetEntry, get active(){return !!own;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
-         !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>PULSE.reserve)return;
+         !Number.isInteger(m.reserve)||m.reserve<0||m.reserve>(Number.isFinite(m.armor)?AMMO.reserveMax:PULSE.reserve))return;
+      if(Number.isFinite(m.armor)){
+        gear={armor:m.armor,armorMax:m.armorMax||ARMOR.plates,armorWorn:m.armorWorn!==false,armorSpare:m.armorSpare|0,nades:m.nades|0,packs:m.packs|0};
+        const msg={'armor-fitted':'Armor plate fitted','armor-intact':'Armor plates still intact','armor-empty':'No spare armor plates','armor-worn':'Body armor worn','armor-stowed':'Body armor stowed',
+          'armor-broke':'Armor broken!','resupply-resupplied':'Ammo pack used · reserve refilled','resupply-empty':'No ammo packs left','resupply-full':'Reserve ammo already full','nade-thrown':'Grenade out · '+gear.nades+' left'}[m.event];
+        if(msg)feedback(msg);
+        if(m.event==='armor-broke')armorFlashUntil=performance.now()+900;
+        gearWheel?.update();
+        if(!kit&&!m.rounds&&!m.reserve)return; // gear-only kit (Pulse sidearm off): keep kit null
+      }
       kit=m;gearWheel?.update();
       if(m.event==='fired')pulseVisual.fire(performance.now());
       if(m.event==='reloading')pulseVisual.recharge(performance.now());
     },
+    nadeEvent(m){if(enabled)gearFx.event(world(),m);},
+    gearState(){return {gear,equipped,spawned:spawnedVehicle?.userData?.sku??null,fx:gearFx.state()};},
     correct(m){if(citywide&&own){residentReadyAt=-Infinity;applyPose(m.pos);}},
     canProvoke(npc){
       const p=world()?.P?.pos, agent=npc?.agent;

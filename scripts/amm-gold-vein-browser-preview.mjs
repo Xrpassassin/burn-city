@@ -23,13 +23,16 @@ try{
   // The game's documented noguide and shot flags prevent a delayed first-run
   // guide from opening AFTER the screenshot is taken. No production UI hidden.
   await page.goto('http://127.0.0.1:8080/?debug=1&locktest=1&noguide=1&shot=1&weather=clear',{waitUntil:'domcontentloaded',timeout:45000});
-  // A created shader mesh is not evidence that the city is visible. Wait for
-  // the full first render AND the 0.9s splash dismissal in WebKit/Chromium.
-  await page.waitForFunction(()=>window.__ready===true&&window.__ammGold?.mesh?.geometry?.attributes?.gShare&&
-    window.__swirl?.n>0&&window.__ammLock?.test&&
-    document.getElementById('loader')?.classList.contains('done'),null,{timeout:90000});
-  // Poll the computed CSS state independently of the software-WebGL frame cadence.
-  await page.waitForFunction(()=>getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:12000,polling:100});
+  // A created shader mesh is not evidence that the city is visible. Require
+  // the rendered world AND computed loader visibility in the same startup poll.
+  // On software WebGL a second polling command can be delayed even after the
+  // first result has a hidden loader. Keep the original 90s startup budget.
+  await page.waitForFunction(()=>{
+    const loader=document.getElementById('loader');
+    return window.__ready===true&&window.__ammGold?.mesh?.geometry?.attributes?.gShare&&
+      window.__swirl?.n>0&&window.__ammLock?.test&&loader?.classList.contains('done')&&
+      getComputedStyle(loader).visibility==='hidden';
+  },null,{timeout:90000,polling:100});
   // Browser QA may exercise Skip when the guide is explicitly opened. In
   // automated screenshots the supported noguide=1 flag makes it stay closed.
   const skip=page.getByRole('button',{name:'Skip',exact:true});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, wrap, MOTION, stepCitizenChatPose } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, wrap, MOTION, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion, SHARED_SOCIAL_RENDER_PACE } from './citizens-motion.mjs';
 const dt = 1 / 60;
 // eases in from standing: no instant full speed, reaches walking pace within ~1.5 s, feet distance = path length
 {
@@ -180,4 +180,27 @@ console.log('citizens-motion: ok');
  assert.equal(keep,true);
  assert.equal(stepCitizenChatPose(a,null,dt,1.5),false,'closing a distant chat clears its timer');
  assert.equal(a.chatNodTime,undefined);
+}
+
+// Reproduce the hosted slow-frame trace: callback execution timestamps differ
+// by ~50ms, but the actual rendered step uses one common animation frame clock.
+// Never exceed the ordinary 1.8m/s catch-up pace, even with delayed held rows.
+{
+ const a={x:8.63628,z:54},b={x:12.96373,z:54},start=[a.x,b.x],frameDelta=578.1;
+ const dt=sharedSocialFrameDelta(1000,1000+frameDelta);
+ const steps=[stepSharedSocialMotion(a,10,54,dt),stepSharedSocialMotion(b,11.6,54,dt)];
+ assert.ok(steps.every(d=>d<=1.8*dt+1e-10&&d>0));
+ assert.ok(a.x-start[0]<=1.8*dt+1e-10&&start[1]-b.x<=1.8*dt+1e-10);
+ assert.ok(b.x-a.x>=1.6);
+ assert.ok(a.x<10&&b.x>11.6,'held authority does not teleport an approaching visible body');
+ assert.equal(sharedSocialFrameDelta(1000,1000),0);
+ const prior=a.x;assert.equal(stepSharedSocialMotion(a,10,54,0),0);assert.equal(a.x,prior);
+ assert.equal(sharedSocialFrameDelta(1000,900),0);
+ assert.equal(sharedSocialFrameDelta(1000,6000),.8);
+ const far={x:0,z:0};assert.equal(stepSharedSocialMotion(far,10,0,5),.8*SHARED_SOCIAL_RENDER_PACE);
+ for(let i=0;i<120;i++){
+   stepSharedSocialMotion(a,10,54,1/60);stepSharedSocialMotion(b,11.6,54,1/60);
+   assert.ok(b.x-a.x>=1.59);
+ }
+ assert.ok(Math.abs(a.x-10)<.001&&Math.abs(b.x-11.6)<.001,'both recover to same held body positions');
 }

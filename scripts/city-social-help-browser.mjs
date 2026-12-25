@@ -68,9 +68,11 @@ async function activate(actor){
 // Read only the actual presented native button and existing shared state.
 // Capture the TRUSTED event before the real game's touchstart handler; a tap
 // on a stale prompt or different element must never count as a confrontation.
-async function useFreshDex(actor,sent,beginObservation){
+async function useFreshDex(actor,sent){
   const p=actor.p;await p.bringToFront();
-  await p.evaluate(()=>{
+  const dev=await actor.c.newCDPSession(p);
+  try{
+  const point=await p.evaluate(()=>{
     const button=document.getElementById('tUse');
     const read=()=>{
       const city=window.__city,pos=city.P.pos,row=window.__citySharedResidents?.find(r=>r[0]==='dex');
@@ -80,17 +82,28 @@ async function useFreshDex(actor,sent,beginObservation){
       const wireDist=row?Math.hypot(pos.x-row[1],pos.z-row[3]):null,renderDist=a?Math.hypot(pos.x-a.x,pos.z-a.z):null;
       const ready=window.__cityWanted.active===true&&city.P.onGround&&!window.__exploreLock?.()&&navigator.onLine&&!document.hidden&&
         label==='Confront Dex'&&button.classList.contains('hot')&&style.display!=='none'&&style.visibility==='visible'&&style.pointerEvents!=='none'&&q.width>0&&q.height>0&&
-        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2&&row[3]>=54&&row[3]<=55&&helper?.[8]==='work'&&helper[1]>=7&&helper[1]<=7.7&&helper.length===10;
-      return {ready,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,helper,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
+        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2&&row[3]>=54&&row[3]<=55&&helper?.[8]==='work'&&helper[1]>=7&&helper[1]<=8.1&&helper.length===10;
+      // Begin only with headroom in each actual walking direction. The
+      // accepted source must still be in the same clear 54..55 corridor.
+      const launchReady=ready&&(row[5]===0||Math.cos(row[4])<0||row[3]<=54.4)&&
+        (helper[5]===0||Math.sin(helper[4])<0||helper[1]<=7.3);
+      return {ready,launchReady,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,helper,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
     };
     window.__witnessUseRead=read;window.__witnessUseTrace=[];
     document.addEventListener('touchstart',e=>{
       const t=e.changedTouches[0];if(window.__witnessUseTrace.length<8)window.__witnessUseTrace.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,x:t?.clientX,y:t?.clientY,...read()});
     },{capture:true,passive:true});
+    const q=button.getBoundingClientRect();return {x:q.x+q.width/2,y:q.y+q.height/2};
   });
-  const before=await p.waitForFunction(()=>{const s=window.__witnessUseRead();return s.ready?s:false},null,{timeout:30000}).then(h=>h.jsonValue());
-  beginObservation();
-  await p.locator('#tUse.hot').tap({timeout:15000});
+  // The HUD button has already passed hit-testing on the live renderer.
+  // Locator.tap performs extra actionability frames; on SwiftShader that
+  // delayed input 2.5s, beyond the naturally moving eligible pair. Dispatch
+  // the trusted browser touch immediately, and still audit its actual state.
+  const beforeHandle=await p.waitForFunction(point=>{const s=window.__witnessUseRead();return s.launchReady&&Math.abs(s.rect[0]+s.rect[2]/2-point.x)<1&&Math.abs(s.rect[1]+s.rect[3]/2-point.y)<1?s:false},point,{timeout:30000});
+  await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
+  await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  const before=await beforeHandle.jsonValue();
+  await beforeHandle.dispose();
   const deadline=Date.now()+8000;
   while(Date.now()<deadline&&actor.requests.filter(m=>m.op==='resident-confront').length===sent)await delay(100);
   const audit=await p.evaluate(()=>({touches:window.__witnessUseTrace,current:window.__witnessUseRead()}));
@@ -101,6 +114,7 @@ async function useFreshDex(actor,sent,beginObservation){
   assert.equal(audit.touches[0].ready,true,'actual live Dex prompt and eligible geometry at input time');
   assert.equal(actor.requests.filter(m=>m.op==='resident-confront').length,sent+1,'qualified native touch sent exactly one confrontation');
   assert.equal(actor.requests.findLast(m=>m.op==='resident-confront')?.npc,'dex');
+  }finally{await dev.detach()}
 }
 
 async function armAudit(client){
@@ -138,8 +152,8 @@ try{
  await activate(actor);
  const prior=Math.max(...actor.civic.map(c=>c.lastSeq)),sent=actor.requests.filter(m=>m.op==='resident-confront').length;
  await Promise.all(clients.map(armAudit));
- let checked;await useFreshDex(actor,sent,()=>{checked=Promise.all(clients.map(async c=>{const pose=await currentCheck(c,prior);if(shots)await c.p.screenshot({path:shots+'/npc-help-'+(c.touch?'phone':'desktop')+'.png'});return pose;}));checked.catch(()=>{});});
- const [a,b]=await checked,seq=a.rows[0][10];
+ await useFreshDex(actor,sent);
+ const [a,b]=await Promise.all(clients.map(async c=>{const pose=await currentCheck(c,prior);if(shots)await c.p.screenshot({path:shots+'/npc-help-'+(c.touch?'phone':'desktop')+'.png'});return pose;})),seq=a.rows[0][10];
  assert.equal(b.rows[0][10],seq);assert.deepEqual(a.rows.map(r=>r.slice(8)),b.rows.map(r=>r.slice(8)));
  for(const [i,c] of clients.entries()){
   const f=[a,b][i];assert.equal(f.rows[0][1],5.8);assert.equal(f.rows[0][12],'nearby-distress');

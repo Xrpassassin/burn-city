@@ -10,7 +10,10 @@ const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-
 const clients=[],wait={timeout:120000},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 async function until(fn,ms=30000){const deadline=Date.now()+ms;while(Date.now()<deadline){const v=fn();if(v)return v;await delay(80)}A.fail('timed out awaiting real shared curb receipt')}
 async function open(touch){
- const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+ // Two full city views share a software rasterizer in CI. Keep their real CSS
+ // viewports and input coordinates, but render fewer pixels per view. This
+ // does not slow, extend, or forge any live vehicle/wanted leases.
+ const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},deviceScaleFactor:.65,hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const p=await c.newPage(),rows=[],requests=[],replies=[],poses=[],events=[],errors=[],welcomes=[],timeline=[];
@@ -58,22 +61,27 @@ async function arm(client){
    const previous=mesh.onAfterRender;
    mesh.onAfterRender=function(...args){previous?.apply(this,args);data.drawn=true;mesh.onAfterRender=previous};
    once.add(phase);audit.push(data);
-   if(phase==='exit')queueMicrotask(()=>{try{
-    const source=city.R.domElement,frame=document.createElement('canvas');frame.width=source.width;frame.height=source.height;
-    // Read the actual composed GPU frame only once. Downsample that CPU
-    // copy for the existing pixel check, encode PNG asynchronously so the
-    // diagnostic itself cannot block the next short cinematic beat.
-    frame.getContext('2d').drawImage(source,0,0);
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
-    const ctx=canvas.getContext('2d');ctx.drawImage(frame,0,0,32,32);
-    const px=ctx.getImageData(0,0,32,32).data,colors=new Set();
-    for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
-    data.gpuColors=colors.size;
-    window.__seatShots.exit=new Promise(resolve=>frame.toBlob(blob=>{
-     if(!blob)return resolve(null);
-     const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve(null);reader.readAsDataURL(blob);
-    },'image/png'));
-   }catch{}});
+   if(phase==='exit')queueMicrotask(()=>{
+    // Snapshot the actual composed frame now, but don't synchronously read
+    // back either browser's GPU while the phone needs a live lease heartbeat.
+    const source=city.R.domElement;
+    window.__seatShots.exit=createImageBitmap(source).then(bitmap=>{
+     const frame=document.createElement('canvas');frame.width=bitmap.width;frame.height=bitmap.height;
+     const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+     const ctx=canvas.getContext('2d',{willReadFrequently:true});
+     try {
+      frame.getContext('2d').drawImage(bitmap,0,0);
+      ctx.drawImage(bitmap,0,0,32,32);
+      const px=ctx.getImageData(0,0,32,32).data,colors=new Set();
+      for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
+      data.gpuColors=colors.size;
+     } finally { bitmap.close(); }
+     return new Promise(resolve=>frame.toBlob(blob=>{
+      if(!blob)return resolve(null);
+      const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve(null);reader.readAsDataURL(blob);
+     },'image/png'));
+    }).catch(error=>{data.captureError=String(error);return null});
+   });
   });
  },bay);
 }
@@ -120,7 +128,10 @@ try{
  await until(()=>clients.every(c=>c.rows.some(s=>s.row?.[1]===self&&s.row[6])&&c.rows.some(s=>s.row?.[1]===self&&!s.row[6]&&c.rows.some(r=>r.row?.[6]))),15000);
  await actor.p.waitForFunction(()=>window.__traffic.loaners.label?.startsWith('Exit '),null,{timeout:30000});
  await witness.p.waitForFunction(()=>window.__seatAudit.some(s=>s.phase==='settled'&&s.drawn)&&window.__traffic.loaners.sharedSeatVisual===null,null,{timeout:30000});
- const audits=await Promise.all(clients.map(v=>v.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,visual:window.__traffic.loaners.sharedSeatVisual}))));
+ const audits=await Promise.all(clients.map(v=>v.p.evaluate(async()=>{
+  await window.__seatShots.exit;
+  return {samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,visual:window.__traffic.loaners.sharedSeatVisual};
+ })));
  const actual=actor.rows.filter(s=>s.row?.[6]).map(s=>s.row);
  A.ok(actual.length);A.equal(new Set(actual.map(r=>r[6][0])).size,1);
  A.equal(actor.replies.find(r=>r.id===id&&r.op==='granted').handoffDirection,actual[0][6][2],'same authorized direction on local grant and observer receipt');

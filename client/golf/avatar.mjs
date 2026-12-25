@@ -28,10 +28,10 @@ export function makeGolfer(scene){
     fallback.visible=false;status='ready';
   }).catch(()=>{status='fallback'});
   let lastGrip=null;
-  function pose(origin,angle,t,kind,show){
+  function pose(origin,angle,t,kind,show,heightAt){
     holder.visible=club.visible=show;
     if(!show)return;
-    const {head,axis,len,top,bottom}=golfPose(holder,hero,rest,origin,angle,t,kind);
+    const {head,axis,len,top,bottom}=golfPose(holder,hero,rest,origin,angle,t,kind,heightAt);
     club.position.copy(head);club.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);club.scale.y=len;
     clubhead.scale.set(kind==='putter'?1.12:1,kind==='putter'?.86:1,kind==='putter'?1.12:1);
     if(hero)lastGrip={left:actualPalm(hero,'l').distanceTo(top),right:actualPalm(hero,'r').distanceTo(bottom)};

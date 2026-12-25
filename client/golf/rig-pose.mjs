@@ -1,6 +1,6 @@
 // Original, bounded golf motion. Pose independent from ball physics and shared by the rig test.
 import * as THREE from 'three';
-import {heightAt} from './course.mjs';
+import {heightAt as defaultHeightAt} from './course.mjs';
 import {IMPACT_TIME,SWING_DURATION} from './physics.mjs';
 const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), UP=V(0,1,0);
 const lerp=(a,b,t)=>a+(b-a)*t, smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)};
@@ -29,7 +29,7 @@ function plantedLeg(hero,which,target,orientation,bend){
   const bb=lower.getWorldPosition(V()),cc=foot.getWorldPosition(V());rot(lower,cc.sub(bb),target.clone().sub(bb));
   foot.quaternion.copy(foot.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation));foot.updateMatrixWorld(true);
 }
-export function golfPose(holder,hero,rest,origin,angle,t,kind){
+export function golfPose(holder,hero,rest,origin,angle,t,kind,heightAt=defaultHeightAt){
   const rad=angle*Math.PI/180,forward=V(Math.sin(rad),0,Math.cos(rad)),side=V(Math.cos(rad),0,-Math.sin(rad)),y=heightAt(origin.x,origin.z);
   const b=V(origin.x,y,origin.z),p=kind==='putter',theta=swingAngle(t,p),len=p?1.10:1.17;
   const root=b.clone().addScaledVector(side,-.57);root.y=heightAt(root.x,root.z);

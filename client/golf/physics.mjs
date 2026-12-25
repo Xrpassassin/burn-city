@@ -1,4 +1,4 @@
-import {COURSE,BALL_RADIUS,CUP_RADIUS,clamp,heightAt,slopeAt,surfaceAt,inside,distance,bearing} from './course.mjs';
+import {COURSE,BALL_RADIUS,CUP_RADIUS,clamp,heightAt,slopeAt,surfaceAt,inside,distance,bearing,modelFor} from './course.mjs';
 const club=(id,label,loft,speed,carry)=>Object.freeze({id,label,loft,speed,carry});
 export const CLUBS=Object.freeze([
   club('driver','Driver',12,61,235),club('3w','3 Wood',16,55,200),club('5w','5 Wood',19,50,183),club('7w','7 Wood',22,46,166),
@@ -13,17 +13,19 @@ const getClub=id=>CLUBS.find(c=>c.id===id);
 const lieFactor={tee:1,green:1,fairway:1,rough:.81,sand:.66};
 export const SPINS=Object.freeze(['neutral','check','backspin','roll']);
 const validShot=(id,angle,power)=>!!getClub(id)&&Number.isFinite(angle)&&Number.isFinite(power)&&power>=1&&power<=100;
-export function recommend(ball){
-  const d=distance(ball,COURSE.pin), lie=surfaceAt(ball.x,ball.z);
+export function recommend(ball,course=COURSE){
+  const {surfaceAt}=modelFor(course);
+  const d=distance(ball,course.pin), lie=surfaceAt(ball.x,ball.z);
   if(d<12&&lie==='green')return 'putter';
   const choices=CLUBS.filter(c=>c.id!=='putter');
   return choices.reduce((a,b)=>Math.abs(b.carry-d)<Math.abs(a.carry-d)?b:a).id;
 }
 export const WINDS=Object.freeze([{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5}].map(Object.freeze));
-export function createPractice({wind={x:0,z:0}}={}){
+export function createPractice({wind={x:0,z:0},course=COURSE}={}){
+  const {heightAt,slopeAt,surfaceAt,inside}=modelFor(course);
   // A round's steady breeze, in metres per second, never a random force per frame.
   const breeze=Object.freeze({x:Number.isFinite(wind?.x)?clamp(wind.x,-6,6):0,z:Number.isFinite(wind?.z)?clamp(wind.z,-6,6):0});
-  const state={ball:{x:0,y:heightAt(0,0)+BALL_RADIUS,z:0,vx:0,vy:0,vz:0},phase:'ready',strokes:0,penalties:0,shot:null,swing:0,contactCount:0,lastLie:null,shotElapsed:0,message:'Select a club, aim and set power.',lastDistance:132,grounded:true};
+  const state={ball:{x:course.tee.x,y:heightAt(course.tee.x,course.tee.z)+BALL_RADIUS,z:course.tee.z,vx:0,vy:0,vz:0},phase:'ready',strokes:0,penalties:0,shot:null,swing:0,contactCount:0,lastLie:null,shotElapsed:0,message:'Select a club, aim and set power.',lastDistance:course===COURSE?132:distance(course.tee,course.pin),grounded:true};
   state.wind=breeze;let accumulator=0;
   const stop=()=>{state.ball.vx=state.ball.vy=state.ball.vz=0;state.ball.y=heightAt(state.ball.x,state.ball.z)+BALL_RADIUS;state.grounded=true};
   function start(id,angle,power,{spin='neutral',shape=0}={}){
@@ -44,7 +46,7 @@ export function createPractice({wind={x:0,z:0}}={}){
     state.grounded=id==='putter';state.strokes++;state.contactCount++;state.phase='moving';state.shotElapsed=0;state.message=id==='putter'?'Rolling…':'Ball in play…';
   }
   function rest(message){
-    stop();state.phase='ready';state.lastDistance=distance(state.ball,COURSE.pin);
+    stop();state.phase='ready';state.lastDistance=distance(state.ball,course.pin);
     state.message=message||'Ball at rest. Choose your next shot.';
   }
   function out(){
@@ -88,10 +90,10 @@ export function createPractice({wind={x:0,z:0}}={}){
       b.x+=b.vx*dt;b.z+=b.vz*dt;b.y=heightAt(b.x,b.z)+BALL_RADIUS;
       // Swept segment-to-cup test, only while the ball is rolling slowly enough to fall.
       const dx=b.x-oldX,dz=b.z-oldZ, ss=dx*dx+dz*dz;
-      const t=ss?clamp(((COURSE.pin.x-oldX)*dx+(COURSE.pin.z-oldZ)*dz)/ss,0,1):0;
-      const dist=Math.hypot(oldX+dx*t-COURSE.pin.x,oldZ+dz*t-COURSE.pin.z);
+      const t=ss?clamp(((course.pin.x-oldX)*dx+(course.pin.z-oldZ)*dz)/ss,0,1):0;
+      const dist=Math.hypot(oldX+dx*t-course.pin.x,oldZ+dz*t-course.pin.z);
       if(dist<=CUP_RADIUS-BALL_RADIUS*.25&&speed<2.0){
-        b.x=COURSE.pin.x;b.z=COURSE.pin.z;stop();b.y-=.065;state.phase='holed';state.lastDistance=0;state.message='Hole complete.';return;
+        b.x=course.pin.x;b.z=course.pin.z;stop();b.y-=.065;state.phase='holed';state.lastDistance=0;state.message='Hole complete.';return;
       }
       if(next<.025){rest();return;}
     }

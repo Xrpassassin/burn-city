@@ -4,6 +4,7 @@ import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
 import {commitCityReturn} from './return.mjs';
 import {createSwingGesture,createTrackball} from './swing.mjs';
+import {createFrameViewport} from './frame-viewport.mjs';
 const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
 $('return').href=cityBase.href;
 $('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href)}catch{}location.assign(url)});
@@ -114,9 +115,8 @@ function updateUI(force=false){
   if(ready&&!previousReady&&s.strokes>0&&!force){resetInputs();shotOrigin=null}
   previousReady=ready;
 }
-function resize(){
-  const {width,height}=field.getBoundingClientRect();renderer.setSize(Math.max(1,width),Math.max(1,height),false);camera.aspect=Math.max(.35,width/Math.max(1,height));camera.updateProjectionMatrix();
-}
+const viewport=createFrameViewport(renderer,camera);
+function resize(){const {width,height}=field.getBoundingClientRect();viewport.queue(width,height)}
 new ResizeObserver(resize).observe(field);resize();
 const target=new THREE.Vector3(),pos=new THREE.Vector3();
 function updateWind(angle){
@@ -137,6 +137,9 @@ function frame(now){
   const origin=animating&&shotOrigin?shotOrigin:b;
   golfer.pose(origin,animating?s.shot.angle:angle,animating?s.swing:0,animating?s.shot.id:$club.value,ready||animating);
   world.updateBall(b,ready,angle);
+  // Apply pending layout only in the same frame as its replacement draw.
+  // A controls toggle must never expose an undrawn, reallocated canvas.
+  viewport.apply();
   const tracked=animating&&shotOrigin?shotOrigin:b, y=heightAt(tracked.x,tracked.z);
   const flight=s.phase==='moving'&&!animating;
   if(flight){
@@ -160,5 +163,5 @@ if(new URLSearchParams(location.search).has('debug')){const courseArt=world.artS
     const p=new THREE.Vector3();golfer.rig.bones.Head.getWorldPosition(p);head=view(p);
     feet=['foot_l','foot_r'].map(name=>{golfer.rig.bones[name].getWorldPosition(p);return view(p)});
   }
-  return {courseArt,state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet};
+  return {courseArt,state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet,renderedViewport:viewport.size,cameraError:camera.position.distanceTo(pos),golferVisible:golfer.holder.visible,ballVisible:world.ball.visible};
 };}

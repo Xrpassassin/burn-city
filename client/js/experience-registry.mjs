@@ -120,6 +120,7 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     launch: estatesLaunch,
     returnTo: 'estates-island-entrance'
   });
+  if(typeof launchers['ember-mine']==='function')registry.register({id:'ember-mine',label:'Ember Mine',description:'Free local mine practice with a return to the city street.',status:'available',launch:launchers['ember-mine'],returnTo:'city'});
   for (const [id, label] of [
     ['orbital-flight', 'CB1 Flight to the ISS'],
     ['cb1-free-flight', 'CB1 Free Flight'],

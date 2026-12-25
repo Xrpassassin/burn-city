@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry, pocketCourtyardMaterial } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
+import {streetPorticoEnabled,streetPorticoIndex,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 // Read the scene once it is ready, rather than during early module evaluation.
@@ -134,6 +135,7 @@ function build() {
   const courtClear=(x,z)=>!window.__onRoad(x,z,COURTYARD_ROAD_PAD)&&!c.isCitySurfaceWet(x,z)&&Math.abs(c.groundAt(x,z,3))<=.15&&
     !c.colliders.some(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+.55)&&!shopProps.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.55);
   const courtIndex=pocketCourtyardEnabled(new URLSearchParams(location.search),window.__cityScene)?pocketCourtyardIndex(lists.plaza,p=>pocketCourtyardApproach(p,courtClear)):-1;
+  const porticoIndex=streetPorticoEnabled(new URLSearchParams(location.search),window.__cityScene)?streetPorticoIndex(lists.shelter,courtClear):-1;
   for (const k in lists) {
     const authored=lists[k]; counts[k]=authored.length;
     const selected=k==='plaza'&&courtIndex>=0?authored[courtIndex]:null;
@@ -141,7 +143,13 @@ function build() {
       const court=new THREE.Mesh(buildPocketCourtyardGeometry(THREE,merge),pocketCourtyardMaterial(THREE,c.U));
       court.name='streetprop-pocket-courtyard';court.position.set(selected.x,0,selected.z);court.rotation.y=selected.yaw;grp.add(court);
     }
-    const L=selected?authored.filter((_,i)=>i!==courtIndex):authored;
+    const portico=(k==='shelter'||k==='shelterGlass')&&porticoIndex>=0?authored[porticoIndex]:null;
+    if(portico){
+      const solid=k==='shelter',mesh=new THREE.Mesh(solid?buildStreetPorticoGeometry(THREE,merge):buildStreetPorticoGlass(THREE),solid?streetPorticoMaterial(THREE,c.U):glassMat);
+      mesh.name=solid?'streetprop-portico':'streetprop-portico-glass';mesh.position.set(portico.x,0,portico.z);mesh.rotation.y=portico.yaw;grp.add(mesh);
+    }
+    const omit=selected?courtIndex:portico?porticoIndex:-1;
+    const L=omit>=0?authored.filter((_,i)=>i!==omit):authored;
     if (!L.length) continue;
     const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : useNaturalFurnitureMaterial(FURNITURE_ART,k)?naturalMat:mat, L.length);
     im.name='streetprop-'+k;

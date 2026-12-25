@@ -13,7 +13,7 @@ export function citySeatScene(c) {
  const windowPanel=new THREE.Mesh(new THREE.BoxGeometry(.045,.37,.84),glass);windowPanel.position.set(0,.39,-.455);hinge.add(windowPanel);
  const manager=new THREE.LoadingManager();
  if(c.MOBILE||c.TIER==='low')manager.setURLModifier(u=>u.replace(/-tex\//,'-tex-512/'));
- let load=null, model=null, active=null, failed=false;
+ let load=null, model=null, active=null, failed=false, observerFrame=null, renderedObserver=null;
  const bones={},bends=Object.entries(seatDriverBends),compactBends=Object.entries(seatDriverCompactBends);
  const prepare=()=>load??=new GLTFLoader(manager).loadAsync(new URL('../assets/citizens/casual-m-b.gltf?gait=4',import.meta.url).href).then(g=>{
   model=g.scene;model.scale.setScalar(seatDriverScale);actor.add(model);
@@ -40,6 +40,11 @@ export function citySeatScene(c) {
      ||body.max.y+y>roof||body.min.y+y<floor||body.max.x+x>side||body.min.x+x<-.55||upper.min.z+z<back||upper.max.z+z>front)return rejectModel();
   }
   driverBones(2,0,0);
+  const after=mesh.onAfterRender;
+  mesh.onAfterRender=function(...args){
+   after?.apply(this,args);
+   if(observerFrame&&group.visible)renderedObserver=observerFrame;
+  };
  }).catch(rejectModel);
  function rejectModel(){if(model)actor.remove(model);model=null;failed=true;group.visible=false;hinge.visible=false;}
  const axis=new THREE.Vector3(1,0,0), spin=new THREE.Quaternion(), priorView=new THREE.Quaternion();
@@ -77,14 +82,18 @@ export function citySeatScene(c) {
  }
  return {
   get failed(){return failed;}, get ready(){return !!model;}, get active(){return !!active;},
-  approach(car,visible){if(active)return;if(!visible){group.visible=false;hinge.visible=false;return;}void prepare();if(model)frame(car);},
-  observe(car,seconds,direction){
+  approach(car,visible){if(active)return;observerFrame=renderedObserver=null;if(!visible){group.visible=false;hinge.visible=false;return;}void prepare();if(model)frame(car);},
+  observe(car,seconds,direction,at){
    if(active)return;
    void prepare();
-   if(model)frame(car,seconds,direction,true);
+   if(model){observerFrame={id:car.publicId,at,time:seconds};frame(car,seconds,direction,true);}
   },
+  // The completion beat is only eligible after the actual skinned mesh
+  // was drawn by the renderer for this exact prior receipt and phase.
+  presented(receipt){return !!receipt&&renderedObserver?.id===receipt.id&&renderedObserver.at===receipt.at&&renderedObserver.time===receipt.time;},
   begin(car,direction){
    if(!model||active)return false;
+   observerFrame=renderedObserver=null;
    const from=c.P.pos.clone(),along=(from.x-car.x)*Math.sin(car.yaw)+(from.z-car.z)*Math.cos(car.yaw);
    active={car,from,along,direction:[-1,1].includes(direction)?direction:seatDriverStepDirection(car.type,along),previous:0,seconds:0,began:performance.now()};return true;
   },
@@ -97,6 +106,6 @@ export function citySeatScene(c) {
    active.seconds=advanceCitySeat(active.seconds,(now-active.began)/1000-active.seconds);
    return frame(active.car,active.seconds);
   },
-  reset(){active=null;group.visible=false;hinge.visible=false;},
+  reset(){active=null;observerFrame=renderedObserver=null;group.visible=false;hinge.visible=false;},
  };
 }

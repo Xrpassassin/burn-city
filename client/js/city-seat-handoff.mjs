@@ -63,12 +63,25 @@ export function sharedSeatReceipt(row,bay,self){
   ![-1,1].includes(h[2])||!h.slice(3).every(Number.isFinite)||Math.hypot(h[3]-bay.x,h[4]-bay.z)>.02||Math.abs(h[5]-bay.yaw)>.02)return null;
  return {id:bay.id,driver:row[1],at:h[0],age:h[1],direction:h[2],x:h[3],z:h[4],yaw:h[5]};
 }
-export function sharedSeatFrame(previous,receipt,now){
- if(!receipt||!Number.isFinite(now))return null;
+// A slow renderer may have already shown the open-door exit beat when
+// the next authoritative snapshot removes its expired cinematic receipt.
+// Finish that already-seen action once, door closed, only while the exact
+// bay/driver remains leased and vacant. Never restart or extend the receipt.
+const SHARED_SEAT_FINISH_GRACE_MS=4000;
+function finishSharedSeat(previous,lease,now){
+ if(!previous||previous.expired||previous.settling||previous.time<HANDOFF_BEAT||previous.time>=SEAT_HANDOFF_SECONDS||
+    !Number.isFinite(previous.arrived)||now<previous.arrived||now-previous.arrived>SHARED_SEAT_MS+SHARED_SEAT_FINISH_GRACE_MS||
+    lease?.[0]!==previous.id||lease[1]!==previous.driver||lease[5]!==1||
+    (lease[6]&&lease[6][0]!==previous.at))return null;
+ return {...previous,time:SEAT_HANDOFF_SECONDS,settling:true};
+}
+export function sharedSeatFrame(previous,receipt,now,lease){
+ if(!Number.isFinite(now))return null;
+ if(!receipt)return finishSharedSeat(previous,lease,now);
  const same=previous?.id===receipt.id&&previous.at===receipt.at&&previous.driver===receipt.driver;
  const arrived=same?previous.arrived:now-receipt.age;
  const age=Math.max(receipt.age,now-arrived);
- if(age>=SHARED_SEAT_MS)return {...receipt,arrived,time:SEAT_HANDOFF_SECONDS,expired:true};
+ if(age>=SHARED_SEAT_MS)return (same&&finishSharedSeat(previous,lease,now))||{...receipt,arrived,time:SEAT_HANDOFF_SECONDS,expired:true};
  // Catch up from one actual active receipt; preserve the authored visible
  // beat once if a slow frame would skip it. Late joins don't replay a theft.
  const time=same?advanceCitySeat(previous.time,age/1000-previous.time):Math.min(SEAT_HANDOFF_SECONDS,age/1000);

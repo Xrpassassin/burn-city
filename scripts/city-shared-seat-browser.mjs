@@ -58,11 +58,20 @@ async function arm(client){
    mesh.onAfterRender=function(...args){previous?.apply(this,args);data.drawn=true;mesh.onAfterRender=previous};
    once.add(phase);audit.push(data);
    if(phase==='exit')queueMicrotask(()=>{try{
-    const source=city.R.domElement,canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
-    const ctx=canvas.getContext('2d');ctx.drawImage(source,0,0,32,32);
+    const source=city.R.domElement,frame=document.createElement('canvas');frame.width=source.width;frame.height=source.height;
+    // Read the actual composed GPU frame only once. Downsample that CPU
+    // copy for the existing pixel check, encode PNG asynchronously so the
+    // diagnostic itself cannot block the next short cinematic beat.
+    frame.getContext('2d').drawImage(source,0,0);
+    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+    const ctx=canvas.getContext('2d');ctx.drawImage(frame,0,0,32,32);
     const px=ctx.getImageData(0,0,32,32).data,colors=new Set();
     for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
-    data.gpuColors=colors.size;window.__seatShots.exit=source.toDataURL('image/png');
+    data.gpuColors=colors.size;
+    window.__seatShots.exit=new Promise(resolve=>frame.toBlob(blob=>{
+     if(!blob)return resolve(null);
+     const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve(null);reader.readAsDataURL(blob);
+    },'image/png'));
    }catch{}});
   });
  },bay);
@@ -91,6 +100,7 @@ try{
  // real WebGL loops record the actual existing rig when it is drawn.
  await until(()=>clients.every(c=>c.rows.some(s=>s.row?.[1]===self&&s.row[6])&&c.rows.some(s=>s.row?.[1]===self&&!s.row[6]&&c.rows.some(r=>r.row?.[6]))),15000);
  await actor.p.waitForFunction(()=>window.__traffic.loaners.label?.startsWith('Exit '),null,{timeout:30000});
+ await witness.p.waitForFunction(()=>window.__seatAudit.some(s=>s.phase==='settled'&&s.drawn)&&window.__traffic.loaners.sharedSeatVisual===null,null,{timeout:30000});
  const audits=await Promise.all(clients.map(v=>v.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,visual:window.__traffic.loaners.sharedSeatVisual}))));
  const actual=actor.rows.filter(s=>s.row?.[6]).map(s=>s.row);
  A.ok(actual.length);A.equal(new Set(actual.map(r=>r[6][0])).size,1);

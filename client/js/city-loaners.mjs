@@ -168,11 +168,18 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
     const receipt=sharedSeatReceipt(row,car?.bay,snap.self);
     return receipt&&Math.hypot(receipt.x-cPos.x,receipt.z-cPos.z)<8?{car,receipt}:null;
    }).filter(Boolean).sort((a,b)=>Math.hypot(a.receipt.x-cPos.x,a.receipt.z-cPos.z)-Math.hypot(b.receipt.x-cPos.x,b.receipt.z-cPos.z));
-   const selected=events.find(e=>e.receipt.id===observedSeat?.id)||events[0];
-   observedSeat=sharedSeatFrame(observedSeat,selected?.receipt,performance.now());
+   const matching=events.find(e=>e.receipt.id===observedSeat?.id),selected=matching||events[0],now=performance.now();
+   const priorLease=observedSeat&&seatScene?.presented(observedSeat)&&Math.hypot(observedSeat.x-cPos.x,observedSeat.z-cPos.z)<8
+    ?snap.rows.find(row=>row?.[0]===observedSeat.id):null;
+   // If a slow frame already showed the exit, complete the same driver
+   // standing with the door closed once before removing it; the room's
+   // current vacant lease must still validate. No late join can trigger this.
+   const finish=!matching&&priorLease?sharedSeatFrame(observedSeat,null,now,priorLease):null;
+   const currentLease=matching&&priorLease?priorLease:null;
+   observedSeat=finish||sharedSeatFrame(observedSeat,selected?.receipt,now,currentLease);
    if(observedSeat&&!observedSeat.expired){
-    const {x,z,yaw,time,direction}=observedSeat;
-    seatScene??=citySeatScene(c);seatScene.observe({...selected.car,x,z,yaw},time,direction);return;
+    const {x,z,yaw,time,direction}=observedSeat,car=PUBLIC.find(v=>v.publicId===observedSeat.id);
+    seatScene??=citySeatScene(c);seatScene.observe({...car,x,z,yaw},time,direction,observedSeat.at);return;
    }
    const next=PUBLIC.find(v=>v.on&&!v.driver&&!v.vacated&&v.bay.occupied&&Math.hypot(v.x-cPos.x,v.z-cPos.z)<7);
    if(next){seatScene??=citySeatScene(c);seatScene.approach(next,true);}

@@ -112,7 +112,12 @@ try{
    await readyGolf();await screenshotProof('compact-rest');
    await press(page.locator('#restart'));const beforeMore=await snap();
    await press(page.locator('#swingMode'));assert.equal(await pad.isVisible(),false);assert.equal(await page.locator('#swing').isVisible(),true);
-   await readyGolf(beforeMore.renderCount);await layout(false,before);await screenshotProof('compact-more');
+   await readyGolf(beforeMore.renderCount);const more=await layout(false,before);
+   if(side){
+    assert.ok(Math.abs(more.field.y-opened.field.y)<1&&Math.abs(more.field.h-opened.field.h)<1,
+     'landscape More retains the same vertical course and control space '+JSON.stringify({gesture:opened.field,more:more.field}));
+   }
+   await screenshotProof('compact-more');
    // Actual keyboard inputs and native action, with a deterministic short
    // putt from the same fresh tee. Physics must agree across all viewports.
    await page.locator('#club').selectOption('putter');assert.equal(await page.locator('#spinMode').isEnabled(),false);

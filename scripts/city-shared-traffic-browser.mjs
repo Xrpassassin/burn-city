@@ -57,8 +57,7 @@ async function open(touch){
   await p.evaluate(()=>{window.__sharedMovingOriginal=window.__traffic.sharedMovingActor;});
   console.log('city traffic ready',JSON.stringify({touch,states:await p.evaluate(()=>({moving:window.__traffic.sharedMoving(),player:window.__city.P.pos.toArray(),room:window.__cityRoom,residents:window.__citySharedResidents?.map(r=>r[0]),ambient:window.__traffic.stats().active}))}));
 }
-async function sample(p,minRevision=0){
-  let handle;try{handle=await p.waitForFunction(minRevision=>{
+function readRendered(minRevision=0){
     const t=window.__traffic,s=t?.sharedMoving?.(),r=s?.row;
     if(!s?.on||!s.draw||!r||s.revision!==r[4]||s.revision<=minRevision)return false;
     const mesh=window.__city.S.getObjectByName(s.draw.mesh);
@@ -68,11 +67,15 @@ async function sample(p,minRevision=0){
     const forward=[a[i+8],a[i+10]];
     if(Math.abs(forward[0]-Math.sin(s.yaw))>.01||Math.abs(forward[1]-Math.cos(s.yaw))>.01)return false;
     return {row:r,revision:s.revision,xyz,yaw:s.yaw,mesh:mesh.name,slot:s.draw.slot,ambientOnReserved:s.ambientOnReserved,simHas:t.sim().cars.some(v=>v.id===s.id),loanerHas:t.loaners?.cars?.some(v=>v.id===s.id)||false,original:t.sharedMovingActor===window.__sharedMovingOriginal,player:window.__city.P.pos.toArray(),active:window.__cityWanted.active};
-  },minRevision,{timeout:90000,polling:100});}catch(e){console.log('moving sample diagnostic',JSON.stringify(await p.evaluate(()=>({on:window.__traffic.sharedMoving(),current:window.__cityMovingTraffic,visible:document.visibilityState,online:navigator.onLine,player:window.__city.P.pos.toArray()}))));throw e;}
-  const s=await handle.jsonValue();
+ }
+function checkSample(s,p){
   const client=players.find(v=>v.p===p);assert.deepEqual(client.frames.get(s.revision),s.row,'actual drawn revision came from room wire');assert.equal(s.mesh,'street-fleet-0');assert.equal(s.ambientOnReserved,0);
   assert.equal(s.simHas,false);assert.equal(s.loanerHas,false);assert.equal(s.original,true);assert.equal(s.active,false);
   return s;
+}
+async function sample(p,minRevision=0){
+  let handle;try{handle=await p.waitForFunction(readRendered,minRevision,{timeout:90000,polling:100});}catch(e){console.log('moving sample diagnostic',JSON.stringify(await p.evaluate(()=>({on:window.__traffic.sharedMoving(),current:window.__cityMovingTraffic,visible:document.visibilityState,online:navigator.onLine,player:window.__city.P.pos.toArray()}))));throw e;}
+  return checkSample(await handle.jsonValue(),p);
 }
 async function reconnect(player,observer,before){
   const {c,p,connections}=player;await p.bringToFront();
@@ -121,13 +124,29 @@ try{
   // Find an actual rendered revision common to both contexts without
   // driving or changing cameras. The wire rows also overlap exactly.
   const rendered=players.map((_,i)=>new Map([[first[i].revision,first[i]],[next[i].revision,next[i]]]));
+  // Two software-rendered contexts may each skip poses between remote
+  // polling calls. Collect actual instance-matrix evidence every rendered
+  // frame in each client; do not fabricate messages or demand simultaneous
+  // host-side calls. The exact common revision and wire/matrix gates remain.
+  await Promise.all(players.map(v=>v.p.evaluate(`(() => {
+    const read = ${readRendered.toString()}; const samples = new Map();
+    window.__trafficTestCapture = {samples,active:true};
+    function record(){ if(!window.__trafficTestCapture.active)return;
+      const row = read(); if(row){samples.set(row.revision,row);if(samples.size>512)samples.delete(samples.keys().next().value);}
+      requestAnimationFrame(record);
+    }
+    requestAnimationFrame(record);
+  })()`)));
   const deadline=Date.now()+120000;
   let commonDraw=[];
-  while(Date.now()<deadline){
-    commonDraw=[...rendered[0].keys()].filter(k=>rendered[1].has(k));if(commonDraw.length)break;
-    const pair=await Promise.all(players.map(v=>sample(v.p)));
-    for(let i=0;i<2;i++)rendered[i].set(pair[i].revision,pair[i]);
-  }
+  try{
+    while(Date.now()<deadline){
+      commonDraw=[...rendered[0].keys()].filter(k=>rendered[1].has(k));if(commonDraw.length)break;
+      const captured=await Promise.all(players.map(v=>v.p.evaluate(()=>[...window.__trafficTestCapture.samples.values()])));
+      for(let i=0;i<2;i++)for(const row of captured[i])rendered[i].set(row.revision,checkSample(row,players[i].p));
+      await new Promise(r=>setTimeout(r,150));
+    }
+  }finally{await Promise.all(players.map(v=>v.p.evaluate(()=>{window.__trafficTestCapture.active=false;})));}
   assert.ok(commonDraw.length,'same rendered shared revision visible on both actual clients');
   const same=commonDraw[0],left=rendered[0].get(same),right=rendered[1].get(same);
   assert.deepEqual(left.row,right.row);assert.ok(dist(left.xyz,right.xyz)<2.3);

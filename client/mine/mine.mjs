@@ -1,0 +1,98 @@
+import * as THREE from '../vendor/three/build/three.module.min.js';
+import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,inHub} from './core.mjs';
+import {mineReturnURL} from './city-return.mjs';
+import {meshChunk} from './mesh.mjs';
+const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
+try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
+// Set the return link before attempting WebGL so even an unavailable renderer can return.
+const mine=new Mine(now()),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(67,1,.05,75);
+scene.background=new THREE.Color(0x111820);scene.fog=new THREE.FogExp2(0x111820,.028);
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas,antialias:false,alpha:false});}
+catch(error){$('message').textContent='3D rendering is unavailable on this device. Return to City.';document.querySelectorAll('button').forEach(b=>b.disabled=true);throw error;}
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;
+const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
+scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,1.65));
+const lamp=new THREE.PointLight(0xffd6a1,30,13,2);scene.add(lamp);
+const chunks=new Map();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
+const direction=()=>lookDirection(yaw,pitch);
+function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
+function updateChunks(dirty=[],reset=false){
+ if(reset)for(const k of [...chunks.keys()])remove(k);
+ const wanted=new Set(nearbyChunks(mine.pos));for(const k of [...chunks.keys()])if(!wanted.has(k))remove(k);
+ for(const k of dirty)if(wanted.has(k))remove(k);
+ for(const k of wanted){if(chunks.has(k))continue;
+  const m=meshChunk((...p)=>mine.cell(...p),...k.split(',').map(Number));let mesh=null;
+  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(m.colors,3));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
+   mesh=new THREE.Mesh(geo,material);mesh.name='rock chunk '+k;scene.add(mesh);}
+  chunks.set(k,{mesh,faces:m.faces});
+ }
+ faces=[...chunks.values()].reduce((n,c)=>n+c.faces,0);triangles=faces*2;
+}
+function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(w<1||h<1)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(canvas);resize();
+function pose(){camera.position.fromArray(eye(mine.pos));const d=direction();camera.lookAt(camera.position.x+d[0],camera.position.y+d[1],camera.position.z+d[2]);lamp.position.copy(camera.position);lamp.position.y+=.2;}
+function setHeld(v){held=v;$('dig').classList.toggle('held',v);}
+function cancel(){activeInput=null;setHeld(false);mine.cancel();}
+function visualEpoch(old){if(mine.epoch===old)return false;cancel();drag=null;yaw=0;pitch=0;updateChunks([],true);pose();return true;}
+function move(dx,dd,dz){cancel();const old=mine.epoch;mine.move(dx,dd,dz,now());if(!visualEpoch(old)){updateChunks();pose();}}
+function relative(f,s){const k=Math.round(yaw/(Math.PI/2)),dx=Math.round(Math.sin(k*Math.PI/2)),dz=Math.round(Math.cos(k*Math.PI/2));move(f*dx-s*dz,0,f*dz+s*dx);}
+function aim(dy,dp){cancel();yaw=(yaw+dy)%(Math.PI*2);pitch=Math.max(-1.38,Math.min(1.38,pitch+dp));pose();}
+function surface(){cancel();const old=mine.epoch;mine.surface(now());updateChunks([],mine.epoch!==old);yaw=0;pitch=0;pose();}
+function begin(input){if(held)return;const old=mine.epoch;if(mine.begin(direction(),now())){activeInput=input;setHeld(true);}visualEpoch(old);}
+const step=Math.PI/12;
+const actions={
+ 'turn-left':()=>aim(Math.PI/2,0),forward:()=>relative(1,0),'turn-right':()=>aim(-Math.PI/2,0),rise:()=>move(0,-1,0),
+ left:()=>relative(0,-1),back:()=>relative(-1,0),right:()=>relative(0,1),lower:()=>move(0,1,0),
+ 'aim-up':()=>aim(0,step),'aim-down':()=>aim(0,-step),surface,
+ sell:()=>{cancel();const old=mine.epoch;mine.sell(now());visualEpoch(old);},
+ upgrade:()=>{cancel();const old=mine.epoch;mine.upgrade(now());visualEpoch(old);}
+};
+for(const [id,action] of Object.entries(actions))$(id).addEventListener('click',action);
+// A second finger can escape while the primary finger is holding Dig.
+// Ordinary click/keyboard activation still uses the same idempotent action.
+$('surface').addEventListener('pointerdown',e=>{if(held){e.preventDefault();surface();}});
+const dig=$('dig');
+dig.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;e.preventDefault();dig.setPointerCapture(e.pointerId);begin(['pointer',e.pointerId]);});
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])dig.addEventListener(ev,e=>{if(activeInput?.[0]==='pointer'&&activeInput[1]===e.pointerId)cancel();});
+dig.addEventListener('keydown',e=>{if((e.code==='Space'||e.code==='Enter')&&!e.repeat){e.preventDefault();begin(['key',e.code]);}});
+dig.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
+canvas.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;cancel();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};});
+canvas.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;aim(-dx*.006,dy*.006);});
+for(const ev of ['pointercancel','pointerup','lostpointercapture'])canvas.addEventListener(ev,e=>{if(drag?.id===e.pointerId)drag=null;});
+const keys={KeyW:actions.forward,KeyS:actions.back,KeyA:actions.left,KeyD:actions.right,KeyQ:actions.lower,KeyE:actions.rise,
+ ArrowLeft:()=>aim(step,0),ArrowRight:()=>aim(-step,0),ArrowUp:actions['aim-up'],ArrowDown:actions['aim-down'],KeyR:surface};
+window.addEventListener('keydown',e=>{
+ if(e.target instanceof HTMLButtonElement||e.target instanceof HTMLAnchorElement){if(e.code==='Space'||e.code==='Enter')return;}
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)begin(['key','Space']);return;}
+ if(keys[e.code]){e.preventDefault();if(!e.repeat||e.code!=='KeyR')keys[e.code]();}
+});
+window.addEventListener('keyup',e=>{if(activeInput?.[0]==='key'&&activeInput[1]===e.code){e.preventDefault();cancel();}});
+window.addEventListener('blur',()=>{cancel();drag=null;});document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();drag=null;}});
+window.addEventListener('pagehide',cancel);
+function text(id,s){const e=$(id);if(e.textContent!==s)e.textContent=s;}
+function hud(){
+ const s=mine.snapshot(),hit=mine.target(direction()),m=hit&&MATERIALS[hit.material],sec=Math.ceil(s.remaining/1000),next=PICKAXES[s.tier+1];
+ text('depth',Math.max(0,(s.pos.d-HUB.d)*CELL).toFixed(1)+' m');
+ text('cargo',s.bag+'/'+BAG_CAP);text('credits',String(s.credits));text('timer',String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'));
+ text('tool',PICKAXES[s.tier].name+' pickaxe');text('sell',s.worth?'Sell · '+s.worth:'Sell ore');$('sell').disabled=!s.hub||!s.worth;
+ text('upgrade',next?'Upgrade · '+next.cost:'Max tool');$('upgrade').disabled=!s.hub||!next||s.credits<next.cost;
+ text('location',inHub(s.pos)?'SAFE HUB':'MINE · LOCAL');text('target',!m?'Open passage':m.tier===99?'Protected rock':m.label+(m.tier>s.tier?' · '+PICKAXES[m.tier].name+' required':''));
+ text('message',s.note||'Clear head + feet to move. Surface preserves cargo.');$('progress').value=mine.progress();
+}
+let frames=0;
+function frame(){
+ requestAnimationFrame(frame);const t=now();
+ const old=mine.epoch;if(mine.advance(t))visualEpoch(old);
+ if(held&&mine.pending){
+  const result=mine.finish(direction(),t);
+  if(result){updateChunks(result.dirty);setHeld(false);activeInput=null;}
+  else if(!mine.pending){setHeld(false);activeInput=null;}
+ }
+ hud();renderer.render(scene,camera);frames++;
+}
+updateChunks();pose();frame();
+// Read-only diagnostics exist only for native acceptance; nothing here can
+// mutate time, terrain, economy, player or camera.
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,frames})};

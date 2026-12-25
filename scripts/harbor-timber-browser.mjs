@@ -57,7 +57,11 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;}});
    const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text())});
    await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&emberfurniture=1&emberharbor='+(enabled?1:0)+'&emberpierrails='+(rails?1:0),{waitUntil:'domcontentloaded'});
-   await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__fishWorld&&window.__boatWorld&&window.__cityProps?.ready&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
+   // City props sets ready before its lazy lake tick has registered all four
+   // Blacktide/Chicken Run deck supports. Wait for the actual public waterfront
+   // builders, not a fixed number of frames, so every phase compares the entire
+   // existing deck registry. Missing waterfront construction remains a failure.
+   await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__fishWorld&&window.__boatWorld&&window.__cityProps?.ready&&window.__cityProps.partyBarge&&window.__cityProps.chickenWaterfront&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    const state=await page.evaluate(touch=>{
     const c=window.__city,d=window.__fishWorld.dock;
     const point=p=>[p.x,p.y??0,p.z].map(v=>+v.toFixed(6));

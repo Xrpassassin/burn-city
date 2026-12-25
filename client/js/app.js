@@ -54,6 +54,7 @@ import './blackhole-dive.mjs';   // fly into a token black hole: lensing, time d
 import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City sky and on the airport pad, in-City docking flight; ?space=0 disables, see city-credits.html
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
+import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip} from '../mine/city-return.mjs';
 import { createBurnCityExperienceRegistry } from './experience-registry.mjs';
 import { installEstatesIslandLive } from './estates-island-live.mjs';
 import {makeRainbow} from './rainbow.js';
@@ -131,9 +132,31 @@ function launchCb1(destination) {
  try{sessionStorage.removeItem('bc_ret')}catch(_){}
  return { inCity: true };
 }
+function mineSafeGround(p){
+ if(wet(p.x,p.z)||Math.abs(groundAt(p.x,p.z,p.y+.05)-p.y)>.06)return false;
+ // Restrict to public city-grade surfaces, never private rooms or roof decks.
+ if(p.y>3.5)return false;
+ const checked=p.clone();collide(checked);return checked.distanceToSquared(p)<.000001;
+}
+function launchEmberMine(){
+ const pose={pos:P.pos.toArray(),yaw:Math.atan2(Math.sin(yp.yaw),Math.cos(yp.yaw)),pitch:yp.pitch,zoom:exploreCamDistance,fp:P.fp};
+ const blocked=!!(tlOn()||privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__estateInteriorId||
+  window.__burnTowerOpen||window.__undercroft?.active||window.__exploreLock?.()||window.__boat?.active||window.__skate?.active||
+  window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jetThrust||JET.on||JET.fly||WEB.a||WEB.mom.lengthSq()>.01||
+  window.__npcChatOpen||document.querySelector('dialog[open]'));
+ if(!canLaunchMine({preview:Q.get('mine')==='1',ready:window.__ready===true,xrpl:!planet,mode,grounded:P.onGround,passive:window.__cityWanted?.canLeaveForPractice===true,blocked,safeGround:mineSafeGround(P.pos),pose}))
+  throw Error('Stand safely on foot in BURN City, outside a pursuit or vehicle.');
+ const ticket=crypto.randomUUID(),v=tripFor(location.href,pose,ticket);
+ if(!v)throw Error('Could not preserve your city position.');
+ try{sessionStorage.setItem(MINE_TRIP,JSON.stringify(v));}catch{throw Error('This browser cannot preserve your city position.');}
+ const target=new URL('../mine/',import.meta.url);target.searchParams.set('trip',ticket);
+ if(Q.get('debug')==='1')target.searchParams.set('debug','1');
+ location.assign(target.href);return {navigating:true};
+}
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
-  ...(Q.get('golf') === '1' && Q.get('planetary') !== '1' && !Q.get('city') ? {'golf-practice': () => launchGolfPractice()} : {}),
+  ...(Q.get('mine')==='1' && Q.get('planetary')!=='1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'ember-mine':launchEmberMine} : {}),
+  ...(Q.get('golf') === '1' && Q.get('planetary') !== '1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'golf-practice': () => launchGolfPractice()} : {}),
   ...(Q.get('space') !== '0' ? {
    'orbital-flight': () => launchCb1('iss'),
    'cb1-free-flight': () => launchCb1('free-flight'),
@@ -2452,6 +2475,17 @@ let restoredCityView=false;
   if(rt.m==='explore'&&ok(rt.p)){P.pos.set(rt.p[0],groundAt(rt.p[0],rt.p[2],rt.p[1]+2),rt.p[2]);P.vel.set(0,0,0);P.spawned=1}else if(rt.m==='fly'&&ok(rt.c))C.position.set(rt.c[0],rt.c[1],rt.c[2]);
   if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}}}
 if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get('pos')||'').split(',').map(Number);if(p.length===3&&p.every(isFinite)){P.pos.set(p[0],groundAt(p[0],p[1],99),p[1]);yp.yaw=p[2]}else{P.pos.copy(np('BURN',.66,0))}C.position.copy(P.pos).add(V3(0,3,0))}
+// A mine return is opt-in, one use and finite. Do not use an arbitrary URL pose.
+if(!planet&&Q.has('mineReturn')){
+ let rt=null;try{rt=takeCityTrip(sessionStorage,location.search);}catch(_){}
+ if(rt){
+  const candidate=new THREE.Vector3(...rt.pos);
+  if(mineSafeGround(candidate)){setMode('explore');P.pos.copy(candidate);P.vel.set(0,0,0);P.onGround=true;P.spawned=1;P.fp=rt.fp;
+    yp.yaw=rt.yaw;yp.pitch=rt.pitch;exploreCamDistance=rt.zoom;avatar.rotation.y=rt.yaw;avatar.visible=!P.fp;
+    C.position.copy(P.pos).add(V3(0,2.3,0)).addScaledVector(dirOf(),-exploreCamDistance);restoredCityView=true;}
+ }
+ const clean=new URL(location.href);clean.searchParams.delete('mineReturn');history.replaceState(history.state,'',clean.href);
+}
 if(Q.get('from')==='starline')bootCarry(location.search,starlineCity());
 // Free golf preview: leave only from a passive, ordinary grounded Explore session.
 function launchGolfPractice(){

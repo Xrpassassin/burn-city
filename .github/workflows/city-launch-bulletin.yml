@@ -1,0 +1,20 @@
+name: City launch bulletin
+on:
+  pull_request:
+    paths:
+      - 'client/launches/**'
+      - 'client/index.html'
+      - 'client/js/universe-catalog.mjs'
+      - 'test/city-launch-bulletin.test.mjs'
+      - '.github/workflows/city-launch-bulletin.yml'
+permissions:
+  contents: read
+jobs:
+  bulletin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/city-launch-bulletin.test.mjs

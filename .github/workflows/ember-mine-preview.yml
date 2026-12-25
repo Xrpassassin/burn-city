@@ -1,0 +1,48 @@
+name: Ember Mine local sandbox
+on:
+  pull_request:
+    paths:
+      - 'client/mine/**'
+      - 'scripts/ember-mine-browser.mjs'
+      - '.github/workflows/ember-mine-preview.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'client/mine/**'
+      - 'scripts/ember-mine-browser.mjs'
+      - '.github/workflows/ember-mine-preview.yml'
+jobs:
+  local-mine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Mine mechanics and geometry
+        run: |
+          node --check client/mine/mine.mjs
+          node --check scripts/ember-mine-browser.mjs
+          node client/mine/core.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual isolated game server
+        run: |
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 PORT=8381 DATA_DIR=$(mktemp -d) node scripts/city-preview-server.cjs >/tmp/ember-mine.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          tail -n 100 /tmp/ember-mine.log
+          exit 1
+      - name: Actual WebGL desktop and compact touch mine
+        run: node scripts/ember-mine-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ember-mine-native-preview
+          path: ember-mine-preview-output/
+          if-no-files-found: ignore

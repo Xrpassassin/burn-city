@@ -34,6 +34,7 @@ jobs:
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-practice-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-swing-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-course-art-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-compact-browser.mjs http://127.0.0.1:8382
       - if: always()
         uses: actions/upload-artifact@v4
         with:

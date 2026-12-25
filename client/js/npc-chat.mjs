@@ -35,10 +35,10 @@ function candidates() {
   const out = [], agents = window.__cityCitizens?.agents || [];
   for (const a of agents) {
     if (a.hidden || a.sharedResidentState==='startled' || !Number.isFinite(a.x)) continue;
-    const id = a.mind?.profile?.id || a.named?.id; if (!id || !sharedResidentChatAvailable(id,a,window.__citySharedResidents,window.__citySharedResidentEnabled)) continue;
+    const id = a.mind?.profile?.id || a.named?.id; if (!id || !sharedResidentChatAvailable(id,a,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) continue;
     out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
   }
-  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x) && sharedResidentChatAvailable(c.id,c.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) out.push(c); } catch { /* optional module */ } }
+  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x) && sharedResidentChatAvailable(c.id,c.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) out.push(c); } catch { /* optional module */ } }
   return out;
 }
 // Screen-space pick: nearest NPC under the pointer, within a radius scaled by its on-screen height.
@@ -182,7 +182,7 @@ function resetConfrontation(text='') {
   confrontationBackOff.hidden=true;
 }
 export function openNpcChat(npc) {
-  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) return false;
+  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) return false;
   build();
   if(state.open&&sharedPaused&&current){
     const draft=sheet.querySelector('input').value;
@@ -232,7 +232,7 @@ export function closeNpcChat({preserveDraft=false}={}) {
 export function syncSharedNpcChat(agent,row) {
   if(!state.open||!current||current.agent!==agent)return;
   if(!row){closeNpcChat({preserveDraft:true});return;}
-  const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled);
+  const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
   if(sharedPaused===pause)return;
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
@@ -248,7 +248,7 @@ export function syncSharedNpcChat(agent,row) {
 // the same validated availability again at native submit/provoke time.
 function currentSharedChatReady(){
   if(!current)return false;
-  if(!sharedResidentChatAvailable(current.id,current.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)){
+  if(!sharedResidentChatAvailable(current.id,current.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)){
     syncSharedNpcChat(current.agent,sharedResidentRow(window.__citySharedResidents,current.id));
     return false;
   }
@@ -284,7 +284,7 @@ async function send(raw) {
     // A reply already delivered to the open sheet should not reappear as a
     // truncated ambient recap on close. Keep the normal speech delay and
     // the existing late-reply behavior when that conversation has closed.
-    if ((state.open && current?.id === npc.id)||!sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled)) {
+    if ((state.open && current?.id === npc.id)||!sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) {
       npc.agent.bub.classList.remove('on'); npc.agent.hideAt = 0;
     } else {
       npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply;

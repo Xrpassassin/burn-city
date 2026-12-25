@@ -25,6 +25,24 @@ export const MOTION = {
   lean: .06, maxLean: .11,
 };
 
+// Shared groundskeepers use the animation-frame timestamp, not callback
+// execution time (which shifts with expensive render work earlier in a frame).
+// The same timestamp is recorded beside their final rendered state for QA.
+export function sharedSocialFrameDelta(previous, now) {
+  return Number.isFinite(previous)&&Number.isFinite(now)?clamp((now-previous)/1000,0,.8):0;
+}
+export const SHARED_SOCIAL_RENDER_PACE=1.8;
+// Never snap a visible paired actor to a delayed authoritative row. Frame
+// elapsed may be capped after a pause, but never inflated to catch up.
+export function stepSharedSocialMotion(actor,x,z,receiptDt) {
+  const dt=Number.isFinite(receiptDt)?clamp(receiptDt,0,.8):0;
+  const dx=x-actor.x,dz=z-actor.z,gap=Math.hypot(dx,dz);
+  if(!gap||!Number.isFinite(gap)||!dt)return 0;
+  const step=Math.min(gap*(1-Math.exp(-12*dt)),SHARED_SOCIAL_RENDER_PACE*dt);
+  actor.x+=dx*(step/gap);actor.z+=dz*(step/gap);
+  return step;
+}
+
 // A local conversation is a visual acknowledgement, not a navigation command.
 export function stepCitizenChatPose(a, attention, dt, stride) {
   const d = attention ? Math.hypot(attention.x - a.x, attention.z - a.z) : Infinity;

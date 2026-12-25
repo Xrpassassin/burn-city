@@ -87,3 +87,40 @@ test('optional named municipal officer stays on own checked beat, only acknowled
   wall=true;const c=row('calloway');assert.equal(a.confront('calloway',{x:c[1],y:0,z:c[3]+1},6000),true);assert.equal(row(id)[7],'normal','blocked officer line is not acknowledged');
   valid=false;v++;a.tick(6100);assert.deepEqual(a.snapshot(),[],'invalid layout hides all authoritative rows');
 });
+
+test('optional paired residents publish one canonical authoritative meeting, separate lanes and normal work recovery',()=>{
+  const ids=['resident-19','resident-123'];
+  const start=Date.UTC(2026,11,25,7); // midnight Arizona; both take rest on the plaza lanes.
+  let v=1,blocked=false,marked=0;
+  const a=makeResidents(()=>marked++,{now:start,view:()=>({v}),map:()=>true,blocked:(from,to)=>blocked&&from.x>=11, social:true});
+  const rows=()=>a.snapshot().filter(r=>ids.includes(r[0]));
+  assert.equal(a.social,true);
+  assert.deepEqual(rows().map(r=>[r[0],r[1],r[3],r[8],r[9]]),[['resident-19',7,54,'rest','idle'],['resident-123',15,54,'rest','idle']]);
+  assert.equal(a.confront(ids[0],{x:7,y:0,z:54},start),false,'no combat action added');
+  assert.equal(makeResidents(()=>{},{now:start}).social,false);
+  assert.deepEqual(makeResidents(()=>{},{now:start}).snapshot().map(r=>r[0]),['calloway','dex']);
+  let t=Date.UTC(2026,11,26,4,12); // 21:12 Arizona, exact existing schedule overlap.
+  let prev=rows();
+  for(let i=0;i<=20;i++){
+    a.tick(t+i*250);const pair=rows();
+    assert.ok(pair[1][1]-pair[0][1]>=1.59);
+    for(let j=0;j<2;j++)assert.ok(Math.abs(pair[j][1]-prev[j][1])<=.8,'checked bounded movement, including room clock gap');
+    prev=pair;
+  }
+  assert.deepEqual(rows().map(r=>[r[0],r[1],r[3],r[4],r[5],r[7],r[8],r[9]]),[
+    ['resident-19',10,54,Math.PI/2,0,'normal','social','meeting'],
+    ['resident-123',11.6,54,-Math.PI/2,0,'normal','social','meeting']
+  ]);
+  const hold=rows();a.tick(t+5500);assert.deepEqual(rows(),hold,'held meeting does not invent revisions');
+  const work=Date.UTC(2026,11,26,17); // 10:00 Arizona, both canonical work schedules.
+  a.tick(work);assert.ok(rows().every(r=>r[8]==='work'&&r[9]!=='meeting'));
+  for(let i=1;i<=20;i++)a.tick(work+i*250);
+  assert.ok(rows().some((r,i)=>r[1]!==hold[i][1]));
+  assert.equal(a.confront(ids[1],{x:rows()[1][1],y:0,z:54},work+5000),false);
+  blocked=true;v++;const before=marked;a.tick(work+5250);
+  assert.deepEqual(rows(),[],'blocked Rowan lane removes both authoritative actors');
+  assert.ok(a.snapshot().some(r=>r[0]==='calloway'));
+  assert.ok(marked>before);assert.equal(a.social,true,'capability retained during pair absence');
+  blocked=false;v++;a.tick(work+5500);assert.equal(rows().length,2);
+  assert.ok(rows()[1][1]-rows()[0][1]>=1.59);
+});

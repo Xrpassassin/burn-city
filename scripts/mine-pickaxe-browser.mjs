@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
-import {HUB,RESET_MS} from '../client/mine/core.mjs';
+import {HUB,RESET_MS,MATERIALS,PICKAXES} from '../client/mine/core.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin,shots=process.env.MINE_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -41,32 +41,51 @@ try{
     if(enabled){bounds(initial,0);assert.deepEqual(initial.pickaxe.pose,idlePose);same(initial,baseline.initial,'initial');assert.equal(initial.draws,baseline.initial.draws+1,'only one new draw');const delta=await visualDelta(page,baseline.image,image);assert.ok(delta.right>.02&&delta.center<.01,JSON.stringify(delta));console.log(name,'actual held-tool pixels',delta);}
     else{assert.equal(initial.pickaxe,null);baseline={initial,image};}
     await shot(enabled?'basic':'baseline');
-    async function hold(first=false){
+    async function hold(expected,first=false){
      const before=await snap(page),d=await page.locator('#dig').boundingBox(),v=await page.locator('#world').boundingBox();
-     // Freeze only for deterministic native hold order, advance the actual rAF.
+     assert.deepEqual([before.target?.x,before.target?.d,before.target?.z,before.target?.material],expected,'exact native excavation target');
+     const duration=MATERIALS[before.target.material].time/PICKAXES[before.tier].speed;
+     assert.ok(duration>0&&duration<RESET_MS);
+     // Freeze just the initial native input/sample. runFor executes scheduled
+     // frames, rather than coalescing the entire hold into one fastForward.
      await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
+     let paused=true;
      try{
       if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0}]});
       else{await page.mouse.click(v.x+5,v.y+5);await page.keyboard.down('Space');}
-      assert.equal((await snap(page)).pending,true,'native input starts dig');
-      await page.clock.fastForward(250);
-      const working=await snap(page);assert.equal(working.edits,before.edits);assert.equal(working.pending,true);
+      const started=await snap(page);assert.equal(started.pending,true,'native input starts dig');
+      const startedAt=await page.evaluate(()=>performance.now()),sampleMs=Math.min(250,Math.floor(duration/2));
+      await page.clock.runFor(sampleMs);
+      const working=await snap(page);
+      assert.ok(working.frames>started.frames,'actual rAF executed during held sample');
+      assert.equal(working.edits,before.edits);assert.equal(working.pending,true);
+      assert.deepEqual(working.target,before.target,'working face remains fixed');
       if(enabled){bounds(working,0);assert.notDeepEqual(working.pickaxe.pose,idlePose,'actual accepted dig moves tool');if(first)await shot('actual-swing');}
-      await page.clock.fastForward(1200);
-      const after=await snap(page);assert.equal(after.edits,before.edits+1);assert.equal(after.pending,false);assert.ok(after.clear);
+      // Let the still-held native button complete on the normal running game
+      // frame loop. A single strict deadline includes slow software WebGL.
+      // No retry, fake completion or early input release is permitted.
+      await page.clock.resume();paused=false;
+      await page.waitForFunction(({edits,epoch})=>{const state=window.__mineDebug.snapshot();return state.edits>edits||!state.pending||state.epoch!==epoch;},{edits:before.edits,epoch:before.epoch},{timeout:Math.ceil(duration)+11000,polling:100});
+      const after=await snap(page),elapsed=await page.evaluate(t=>performance.now()-t,startedAt);
+      assert.equal(after.epoch,before.epoch);
+      assert.ok(after.frames>working.frames,'actual running game frame settled accepted dig');
+      assert.equal(after.edits,before.edits+1,'one exact native excavation: '+JSON.stringify({expected,duration,elapsed,after}));
+      assert.ok(elapsed>=duration,'cannot award ore before actual tool/material extraction duration');
+      assert.equal(after.pending,false);assert.ok(after.clear);
       if(enabled){assert.deepEqual(after.pickaxe.pose,idlePose,'finished dig returns to idle');bounds(after,0);}
+      console.log(name,enabled?'held tool':'baseline','actual dig',JSON.stringify({expected,duration,elapsed,bag:after.bag,edits:after.edits}));
       return after;
      }finally{
       if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       else await page.keyboard.up('Space');
-      await page.clock.resume();
+      if(paused)await page.clock.resume();
      }
     }
-    const dug=await hold(true);assert.equal(dug.faces,94);assert.equal(dug.bag,3);assert.equal(dug.target,null);
+    const dug=await hold([0,1,3,'iron'],true);assert.equal(dug.faces,94);assert.equal(dug.bag,3);assert.equal(dug.target,null);
     for(let i=0;i<2;i++)await press('forward');
     for(let i=0;i<3;i++)await press('aim-down');
-    assert.equal((await hold()).bag,6);await press('forward');for(let i=0;i<2;i++)await press('aim-down');
-    assert.equal((await hold()).bag,9);await press('lower');const descended=await snap(page);assert.deepEqual(descended.pos,{x:0,d:3,z:3});assert.ok(descended.clear);
+    assert.equal((await hold([0,2,3,'iron'])).bag,6);await press('forward');for(let i=0;i<2;i++)await press('aim-down');
+    assert.equal((await hold([0,3,3,'iron'])).bag,9);await press('lower');const descended=await snap(page);assert.deepEqual(descended.pos,{x:0,d:3,z:3});assert.ok(descended.clear);
     await press('surface');await wait(page,()=>window.__mineDebug.snapshot().hub);const surfaced=await snap(page);assert.equal(surfaced.bag,9);
     await press('sell');assert.equal((await snap(page)).credits,36);
     const beforeUpgrade=enabled?await page.locator('#world').screenshot():null;

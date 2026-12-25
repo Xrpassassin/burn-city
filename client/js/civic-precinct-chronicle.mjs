@@ -40,10 +40,15 @@ export function projectCivicChronicle(room,snapshot){
       title='District recovered';
       reason=`District strain returned to calm following event #${e.seq}`+(cause?'': ' (earlier event no longer retained)')+'.';
     }else{
-      if(e.id!==`event:${e.seq}`||e.cause!==null||e.seq<=lastIncident)return null;
+      if(e.id!==`event:${e.seq}`||e.seq<=lastIncident||(e.kind==='resident-support'?!eventId(e.cause,e.seq-1):e.cause!==null))return null;
       if(e.kind==='resident-confront'&&e.district==='civic-plaza'&&typeof e.target==='string'&&own(RESIDENTS,e.target)){
         title='Resident confrontation';subject=RESIDENTS[e.target];
         reason='An in-game INFAMOUS confrontation was accepted by the city.';
+      }else if(e.kind==='resident-support'&&e.district==='civic-plaza'&&typeof e.target==='string'&&own(RESIDENTS,e.target)){
+        const source=history.find(h=>h?.id===e.cause),validated=events.get(e.cause),sourceSeq=Number(e.cause.slice(6));
+        if((source&&(!validated||source.kind!=='resident-confront'||source.target!==e.target||source.district!==e.district||source.at>=e.at))||history.some(h=>h?.district===e.district&&h.kind!=='district-calm'&&h.seq>sourceSeq&&h.seq<e.seq))return null;
+        title='Resident checked on';subject=RESIDENTS[e.target];
+        reason=`A peaceful check-in for event #${sourceSeq} reduced plaza strain by 4`+(source?'':' (earlier event no longer retained)')+'.';
       }else if(e.kind==='courier-stop'&&e.district==='ring-road'&&e.target==='xrp-courier-1'){
         title='Courier stopped';subject='City courier';
         reason='An in-game roadside contact was accepted by the city.';
@@ -51,7 +56,7 @@ export function projectCivicChronicle(room,snapshot){
       events.set(e.id,e);lastIncident=e.seq;
     }
     ids.add(e.id);lastAt=e.at;
-    rows.push(Object.freeze({id:e.id,seq:e.seq,kind:e.kind,title,subject,reason,district:e.district,districtName:DISTRICTS[e.district],at:e.at,atText:clockText(e.at)}));
+    rows.push(Object.freeze({id:e.id,seq:e.seq,kind:e.kind,title,subject,reason,target:e.target,causeSeq:e.cause?Number(e.cause.slice(6)):null,district:e.district,districtName:DISTRICTS[e.district],at:e.at,atText:clockText(e.at)}));
   }
   if(lastSeq&&!rows.some(e=>e.seq===lastSeq))return null;
   const districts=[];
@@ -70,6 +75,17 @@ export function projectCivicChronicle(room,snapshot){
   }
   return Object.freeze({available:true,lastSeq,revision,updatedAt,updatedText:clockText(updatedAt),
     districts:Object.freeze(districts),rows:Object.freeze(rows.reverse())});
+}
+
+// A support offer is derived only from the exact current shared chronicle,
+// never from a local chat or user-supplied history. The server revalidates it.
+export function civicSupportOffer(view,npc,{passive=true}={}){
+  if(passive!==true||!view?.available||!own(RESIDENTS,npc))return null;
+  const district=view.districts.find(d=>d.id==='civic-plaza'),latest=view.rows.find(e=>e.district==='civic-plaza'&&e.kind!=='district-calm');
+  if(!district||!latest||latest.target!==npc)return null;
+  if(latest.kind==='resident-support')return {kind:'settled',causeSeq:latest.causeSeq,seq:latest.seq};
+  if(latest.kind==='resident-confront'&&district.causeSeq===latest.seq&&district.strain>=8)return {kind:'offer',causeSeq:latest.seq};
+  return null;
 }
 
 // Current room/socket acceptance is owned by civic-precinct-channel. This

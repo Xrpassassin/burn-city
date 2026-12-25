@@ -1,12 +1,13 @@
 'use strict';
 const {createCivicSim}=require('./city-civic-sim');
+const {layout}=require('./city-blockers');
 const HEARTBEAT_MS=5_000;
 const safeAt=at=>Number.isSafeInteger(at)&&at>=0&&at<Number.MAX_SAFE_INTEGER-1_000_000;
 // Single bridge instance per server process, outside the transient rooms map.
 // No disk/HTTP/AI dependency. An empty room catches up on the next welcome.
 function createCivicRoomBridge({enabled=false}={}){
   let sim=null,lastAt=null,wire=null;
-  const delivered=new WeakMap(),receipts=new Map();
+  const delivered=new WeakMap(),receipts=new Map(),passivePoses=new WeakMap(),supportRequests=new WeakMap();
   const eligible=room=>enabled===true&&room?.key==='xrpl'&&room.wanted?.citywide===true&&(
     typeof room.residents?.confront==='function' ||
     (room.movingTraffic?.interaction===true&&typeof room.movingTraffic.contact==='function')
@@ -22,14 +23,14 @@ function createCivicRoomBridge({enabled=false}={}){
     if(advanced.changed)wire=sim.publicSnapshot();
     return true;
   }
-  function record(room,kind,target,at){
+  function record(room,kind,target,at,causeSeq){
     if(!eligible(room)||typeof target!=='string'||target.length>64||!step(at))return;
     // Accepted callbacks are already deduplicated by the resident reaction
     // or courier exchange guard. Also refuse identical canonical target/time
     // receipts here; only successful closed-enum events enter this tiny map.
     const key=kind+'|'+String(target);
     if(receipts.get(key)===lastAt)return;
-    const r=sim.accept({seq:wire.lastSeq+1,at:lastAt,kind,target});
+    const r=sim.accept({seq:wire.lastSeq+1,at:lastAt,kind,target,...(kind==='resident-support'?{causeSeq}:{})});
     if(r.ok){receipts.set(key,lastAt);wire=sim.publicSnapshot();return wire.lastSeq;}
   }
   // These preserve even a rejected callback's exact original return value.
@@ -47,6 +48,22 @@ function createCivicRoomBridge({enabled=false}={}){
     if(result==='accepted')record(room,'courier-stop',id,at);
     return result;
   }
+  // Called only after the ordinary room presence handler accepted the pose.
+  // Preserve strict raw ground/vehicle/layout checks rather than trust a
+  // clamped coordinate or an action-supplied location. No identity retained.
+  function notePassivePose(room,c,m,at){
+    if(!eligible(room)||!room.residents?.checkIn)return;
+    passivePoses.delete(c);
+    if(!safeAt(at)||room.wanted.position?.(c)||room.vehicles?.driver(c.id)||m.md!=='w'||m.b||m.j||m.sh||m.cv||![m.x,m.y,m.z].every(Number.isFinite)||Math.abs(m.y)>.7||!Number.isInteger(m.layoutV))return;
+    passivePoses.set(c,{at,layoutV:m.layoutV,x:c.x,y:c.y,z:c.z});
+  }
+  function support(room,c,m,at){
+    if(!eligible(room)||!room.residents?.checkIn||!safeAt(at)||!m||Object.keys(m).length!==4||m.t!=='civic-support'||!['dex','calloway'].includes(m.npc)||!Number.isSafeInteger(m.causeSeq)||m.causeSeq<1||!Number.isInteger(m.layoutV))return null;
+    const pos=passivePoses.get(c),last=supportRequests.get(c)??-Infinity;
+    if(at-last<750)return null;supportRequests.set(c,at);
+    if(!pos||at<pos.at||at-pos.at>6500||pos.layoutV!==m.layoutV||m.layoutV!==layout().v||c.posAt!==pos.at||room.wanted.position?.(c)||room.vehicles?.driver(c.id))return null;
+    return room.residents.checkIn(m.npc,pos,at,()=>record(room,'resident-support',m.npc,at,m.causeSeq))||null;
+  }
   function welcome(room,at){
     if(!eligible(room)||!step(at))return null;
     // New arrivals must not reset an existing room's receipt cursor:
@@ -61,6 +78,6 @@ function createCivicRoomBridge({enabled=false}={}){
     delivered.set(room,{revision:wire.revision,at:lastAt});
     return {t:'civic',room:'xrpl',civic:detached()};
   }
-  return Object.freeze({confront,contact,welcome,packet});
+  return Object.freeze({confront,contact,notePassivePose,support,welcome,packet});
 }
 module.exports={createCivicRoomBridge,HEARTBEAT_MS};

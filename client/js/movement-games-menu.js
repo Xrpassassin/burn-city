@@ -7,6 +7,7 @@ const coverRoot = new URL('../', import.meta.url);
 const covers = {
  'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg','chicken-academy':'assets/game-covers/chicken-run.svg',
  'space-rpg':'assets/game-covers/far-wake.svg', 'pirate-roost':'assets/game-covers/roost.svg',
+ 'golf-practice':'assets/game-covers/golf-practice.svg',
  arena:'dungeon/a/e/zombie.webp', fishing:'assets/game-covers/fishing.svg',
  undercroft:'dungeon/a/crypt.jpg', emberbar:'assets/game-covers/ember-bar.svg',
  wilds:'dungeon/a/forest.jpg', city:'og-image.jpg',
@@ -129,6 +130,7 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
+    ${Q.get('golf')==='1'&&Q.get('planetary')!=='1'&&!Q.get('city')?'<button class="bc-mg-entry" type="button" data-game="golf-practice"><span class="bc-mg-icon">⛳</span><span><strong>Ember Links · Golf Practice</strong><small>Free original par 3 · no tokens or payouts · on foot</small></span></button>':''}
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Travel to the Ember Crossroads stair · press E or tap Enter</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="emberbar"><span class="bc-mg-icon">🍺</span><span><strong>The Ember Bar</strong><small>Takes you to the tavern door on the BURN ring road · press E or tap to go in</small></span></button>
@@ -285,6 +287,10 @@ panel.addEventListener('click',e=>{
  if(key==='vael-ithren'){
   const href=window.__planetCity&&window.sharedRoomsFor?.(window.__planetCity)?.find(w=>w.id==='ithren')?.href;
   location.href=visitSharedWorld(href||'undercroft/?entry=vale',window.__planetCity,location.href);
+  return;
+ }
+ if(key==='golf-practice'){
+  Promise.resolve(window.__launchGolfPractice?.()).then(result=>{if(!result?.ok)say('Stand on ordinary BURN City streets, outside any pursuit or vehicle, to enter golf practice.',true)});
   return;
  }
  if(key==='space-rpg'){

@@ -133,6 +133,7 @@ function launchCb1(destination) {
 }
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
+  ...(Q.get('golf') === '1' && Q.get('planetary') !== '1' && !Q.get('city') ? {'golf-practice': () => launchGolfPractice()} : {}),
   ...(Q.get('space') !== '0' ? {
    'orbital-flight': () => launchCb1('iss'),
    'cb1-free-flight': () => launchCb1('free-flight'),
@@ -2455,6 +2456,17 @@ window.__walkTo=(x,z,face)=>{if(tlOn()||window.__estatesIslandLive?.active||wind
 // Estates Island live public traversal: renderer + bridge + existing third-person frame loop.
 void installEstatesIslandLive({THREE,scene:S,player:P,avatar,camera:C,buildWalker:buildPlayerWalker,poseWalker,setWalkerModel,buildNftLook:NFT_PLAYER_AVATARS_ENABLED?buildNftChar:null,disposeNftLook:disposeNftChar,getYaw:()=>yp.yaw,setYaw:y=>{yp.yaw=y;avatar.rotation.y=y},getPitch:()=>yp.pitch,setPitch:p=>{yp.pitch=p},domElement:R.domElement,getMode:()=>mode,setMode,isInteractPressed:()=>Boolean(keys.KeyE),cityGate:ESTATE.islandEntrance,onStatus:event=>{if(event.state==='ready')window.__bcToast?.('Estates Island ready · public paths, permission-gated properties','#ffbd68');else if(event.state==='error')window.__bcToast?.('Estates Island could not load: '+event.message,'#ff7755')}}).catch(error=>{console.error('[Estates Island] live integration failed',error);window.__bcToast?.('Estates Island unavailable; see console for details','#ff7755')});
 
+// Free golf preview: leave only from a passive, ordinary grounded Explore session.
+function launchGolfPractice(){
+ if(!window.__ready||planet||Q.get('golf')!=='1'||mode!=='explore'||!P.onGround||P.fp||tlOn()||JET.on||WEB.on||window.__cityWanted?.active||
+    privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||
+    window.__burnTowerOpen||window.__exploreLock?.()||(window.__citySpace?.state?.()?.stage||'parked')!=='parked')throw new Error('Return to ordinary city streets before entering golf practice');
+ const pose={m:'explore',p:P.pos.toArray(),c:C.position.toArray(),yaw:yp.yaw};
+ if(![...pose.p,...pose.c,pose.yaw].every(Number.isFinite))throw new Error('City return position unavailable');
+ sessionStorage.setItem('bc_golf_return_v1',JSON.stringify({href:location.href,pose}));
+ location.href='golf/'+(Q.has('debug')?'?debug=1':'');return {navigating:true};
+}
+window.__launchGolfPractice=()=>EXPERIENCE_REGISTRY.enter('golf-practice');
 window.__launchBlacktide=()=>{if(!LEGACY_AVAILABILITY.blacktide||document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};
 let tw=null;const menuOn=()=>mn.classList.contains('on'),hide=()=>mn.classList.remove('on');
 const show=()=>{if(window.__estatesIslandLive?.active)return;if(document.pointerLockElement)document.exitPointerLock();mn.classList.add('on')};

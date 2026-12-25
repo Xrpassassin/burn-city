@@ -76,3 +76,8 @@ const orbital = createBurnCityExperienceRegistry({
 });
 assert.equal(orbital.get('orbital-flight').available, true);
 assert.equal((await orbital.enter('orbital-flight')).result, 'airport');
+
+assert.equal(createBurnCityExperienceRegistry().get('golf-practice'),null);
+const golf=createBurnCityExperienceRegistry({launchers:{'golf-practice':async ctx=>ctx.returnTo}});
+assert.equal(golf.get('golf-practice').available,true);
+assert.equal((await golf.enter('golf-practice')).result,'city');

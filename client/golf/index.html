@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Ember Links · Free Golf Practice</title>
+<link rel="stylesheet" href="./golf.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
+</head><body>
+<header>
+  <div><a id="return" href="../">← City</a><span class="tag">FREE PRACTICE</span></div>
+  <h1>Ember Links <span>Hole 1 · Par 3</span></h1>
+</header>
+<div id="stats" aria-label="Hole status"><span>Stroke <b id="strokes">0</b></span><span>To pin <b id="distance">132 m</b></span><span>Lie <b id="lie">Tee</b></span><span>Best <b id="best">—</b></span></div>
+<main id="field" aria-label="3D golf course"><canvas id="course" aria-label="Golf course view"></canvas><div id="course-label">EMBER LINKS · ORIGINAL COURSE</div><div id="result" hidden></div></main>
+<form id="controls" aria-label="Golf swing controls">
+  <label class="club">Club<select id="club"></select></label>
+  <div class="adjust">
+    <label>Aim relative to pin <output id="aimOut">0°</output><input id="aim" type="range" min="-180" max="180" step=".25" value="0" aria-label="Aim relative to pin"></label>
+    <label>Power <output id="powerOut">95%</output><input id="power" type="range" min="1" max="100" step="1" value="95" aria-label="Shot power"></label>
+  </div>
+  <div class="precision"><label>Fine aim <input id="fineAim" type="number" inputmode="decimal" min="-180" max="180" step=".25" aria-label="Exact aim angle" value="0"></label><label>Fine power <input id="finePower" type="number" inputmode="decimal" min="1" max="100" step="1" aria-label="Exact shot power" value="95"></label></div>
+  <div class="actions"><button type="submit" id="swing">Swing</button><button type="button" id="cancel" disabled>Cancel</button><button type="button" id="restart">Restart</button></div>
+  <p id="message" role="status" aria-live="polite">Select a club, aim and set power.</p>
+</form>
+<script type="module" src="./golf.mjs"></script>
+</body></html>

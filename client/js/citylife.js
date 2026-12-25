@@ -261,7 +261,7 @@ function build() {
   const SHAPE = { banner: { w: 15, h: 5, y: 8.6, posts: [-5, 5], r: 8 }, poster: { w: 9, h: 6.04, y: 9, posts: [-2.8, 2.8], r: 5.5 }, portrait: { w: 5, h: 7.45, y: 9.6, posts: [0], r: 4 } };
   // atlas cells (px on the 2048 atlas; halved on phones), filled in ART order per shape. Images are fitted inside their cell keeping their own aspect ratio.
   const SLOTS = { banner: [[0, 0, 1024, 341], [1024, 0, 1024, 341]], poster: [[0, 341, 1024, 683], [1024, 341, 1024, 683], [1366, 1024, 682, 512], [1366, 1536, 682, 512]], portrait: [[0, 1024, 683, 1024], [683, 1024, 683, 1024]] };
-  const AT = 2048, used = { banner: 0, poster: 0, portrait: 0 }, frameParts = [], faceGeos = [], artList = [];
+  const ART_AT = 2048, used = { banner: 0, poster: 0, portrait: 0 }, frameParts = [], faceGeos = [], artList = [];
   const ph = new THREE.DataTexture(new Uint8Array([20, 14, 12, 255]), 1, 1); ph.colorSpace = THREE.SRGBColorSpace; ph.needsUpdate = true;
   const artMat = new THREE.MeshBasicMaterial({ map: ph, toneMapped: false }), artMats = [artMat];
   const bm = new THREE.Matrix4(), bq = new THREE.Quaternion();
@@ -287,14 +287,14 @@ function build() {
     const uv = fg.attributes.uv; artList.forEach((a, i) => {
       const [cx, cy, cw, chh] = a.cell, g = 3; let w = cw - 2 * g, h = w / a.aspect; if (h > chh - 2 * g) { h = chh - 2 * g; w = h * a.aspect; }
       a.rect = [cx + (cw - w) / 2, cy + (chh - h) / 2, w, h];
-      const u0 = (a.rect[0] + .5) / AT, u1 = (a.rect[0] + w - .5) / AT, v1 = 1 - (a.rect[1] + .5) / AT, v0 = 1 - (a.rect[1] + h - .5) / AT;
+      const u0 = (a.rect[0] + .5) / ART_AT, u1 = (a.rect[0] + w - .5) / ART_AT, v1 = 1 - (a.rect[1] + .5) / ART_AT, v0 = 1 - (a.rect[1] + h - .5) / ART_AT;
       const base = i * 4; for (let k = 0; k < 4; k++) { const ou = a.face.attributes.uv.getX(k), ov = a.face.attributes.uv.getY(k); uv.setXY(base + k, ou ? u1 : u0, ov ? v1 : v0); }
     }); uv.needsUpdate = true;
   }
   L.artBoards = artBoards; L.artMats = artMats; L.artAtlas = artList.map(a => ({ file: a.file, rect: a.rect }));
   const lowRes = c.MOBILE || tier === 'low';
   setTimeout(() => {
-    const k = lowRes ? .5 : 1, cv = document.createElement('canvas'); cv.width = cv.height = AT * k; const g2 = cv.getContext('2d'); g2.fillStyle = '#140e0c'; g2.fillRect(0, 0, cv.width, cv.height);
+    const k = lowRes ? .5 : 1, cv = document.createElement('canvas'); cv.width = cv.height = ART_AT * k; const g2 = cv.getContext('2d'); g2.fillStyle = '#140e0c'; g2.fillRect(0, 0, cv.width, cv.height);
     Promise.allSettled(artList.map(a => new Promise((ok, no) => { const im = new Image(); im.decoding = 'async'; im.onload = () => { g2.drawImage(im, a.rect[0] * k, a.rect[1] * k, a.rect[2] * k, a.rect[3] * k); ok(); }; im.onerror = no; im.src = `img/ads/${a.file}${lowRes ? '-m' : ''}.webp`; })))
       .then(rs => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = lowRes ? 2 : 4; artMat.map = t; artMat.needsUpdate = true; L.artLoaded = rs.filter(r => r.status === 'fulfilled').length; L.artCanvas = cv; });
   }, 1200);
@@ -408,7 +408,7 @@ function build() {
   // writes to this station and the exact known atlas slot. If the local
   // station couldn't be placed, don't repaint an invisible atlas cell.
   const civicPreview = new URLSearchParams(location.search).get('civicsim') === '1' && signs.some(s => s.slot === 'sign_police');
-  const precinctUV = AT.slots.sign_police;
+  const precinctUV = civicPreview ? AT.slots.sign_police : null;
   const precinctOrigin = precinctUV && { x: precinctUV[0] * AT.W, y: (1 - precinctUV[3]) * AT.H };
   if (civicPreview && precinctOrigin?.x === CIVIC_SIGN_ORIGIN.x && precinctOrigin?.y === CIVIC_SIGN_ORIGIN.y) {
     let previous = CIVIC_SIGN_DEFAULT;

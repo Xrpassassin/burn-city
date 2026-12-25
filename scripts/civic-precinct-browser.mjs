@@ -24,7 +24,7 @@ async function open(touch,params={}){
   const client={p,c,touch,wire,wanted,sent,poses,errors,timeline};clients.push(client);
   const mark=(event,detail={})=>{timeline.push({at:Date.now(),event,...detail});if(timeline.length>30)timeline.shift();};
   p.on('pageerror',e=>errors.push(e.message));
-  p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text());});
+  p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error|^citylife /i.test(m.text()))errors.push(m.text());});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     mark('socket-open');ws.on('close',()=>mark('socket-close'));
@@ -42,6 +42,8 @@ async function open(touch,params={}){
   mark('boot-start');await p.goto(origin+'/?'+new URLSearchParams({...bootFlags,...params}),{waitUntil:'domcontentloaded',timeout});
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__cityLife?.ready&&window.__cityLife?.police&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
+  const complete=await p.evaluate(()=>({counts:window.__cityLife.counts,update:typeof window.__cityLife.update}));
+  assert.ok(complete.counts?.drawCalls>0&&complete.update==='function','actual citylife build must finish '+JSON.stringify({complete,errors}));
   mark('boot-ready');return client;
 }
 
@@ -67,7 +69,7 @@ function atlasRead(){
     for(let i=0;i<a.count;i++)if(Math.abs(a.getX(i)-.25)<.00001&&Math.abs(a.getY(i)-(1-1428/2048))<.00001)return true;
     return false;
   });
-  return {atlas:[tex.image.width,tex.image.height],line:region(524,1511,488,35),title:region(524,1440,488,68),fire:region(1036,1440,488,100),version:tex.version,uploaded:c.R.properties.get(tex).__version,draws:L.counts.drawCalls,signMeshes:stationSigns.length,station:[p.x,p.z,p.yaw,p.w,p.d],active:window.__cityWanted.active,player:c.P.pos.toArray(),mode:c.getMode()};
+  return {atlas:[tex.image.width,tex.image.height],line:region(524,1511,488,35),title:region(524,1440,488,68),fire:region(1036,1440,488,100),version:tex.version,uploaded:c.R.properties.get(tex).__version,draws:L.counts?.drawCalls??null,signMeshes:stationSigns.length,station:[p.x,p.z,p.yaw,p.w,p.d],active:window.__cityWanted.active,player:c.P.pos.toArray(),mode:c.getMode()};
 }
 const take=client=>client.p.evaluate(atlasRead);
 const untilAtlas=(client,condition,requireUpload)=>client.p.waitForFunction(({condition,requireUpload})=>{
@@ -89,7 +91,10 @@ async function waitPair(actor,observer,condition){
   assert.equal(pair[0].line.hash,pair[1].line.hash,'identical actual uploaded atlas pixels');
   // Actor camera is on the plaza; observer camera is on the actual station.
   assert.equal(pair[1].version,pair[1].uploaded,'visible observer GPU upload observed');
-  for(const state of pair)assert.equal(state.signMeshes,1,'one original merged sign mesh contains precinct UV');
+  for(const state of pair){
+    assert.ok(state.draws>0,'actual citylife build completed');
+    assert.equal(state.signMeshes,1,'one original merged sign mesh contains precinct UV');
+  }
   return pair;
 }
 

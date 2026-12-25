@@ -35,3 +35,26 @@ export function createSwingGesture({putter=false}={}){
   function status(){return {active:!!start,loaded:!!start&&back.y-start.y>=threshold,depth:start?clamp((back.y-start.y)/.55,0,1):0};}
   return {begin,feed,finish,reset,status};
 }
+
+// Original spherical dimple field. Accumulate real 3D rotation about both screen
+// axes as the captured finger moves. The art has no dependency on game physics.
+export function createTrackball(){
+  const dots=[];
+  for(let i=0;i<160;i++){
+    const y=1-2*(i+.5)/160,phi=i*2.399963229728653,r=Math.sqrt(1-y*y);
+    dots.push({x:r*Math.cos(phi),y,z:r*Math.sin(phi),mark:i%17===0});
+  }
+  return {
+    drag(dx,dy){
+      if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
+      const ax=clamp(dy,-2,2)*Math.PI,ay=clamp(dx,-2,2)*Math.PI;
+      const sx=Math.sin(ax),cx=Math.cos(ax),sy=Math.sin(ay),cy=Math.cos(ay);
+      for(const d of dots){
+        const y=d.y*cx+d.z*sx,z=d.z*cx-d.y*sx;
+        const x=d.x;d.x=x*cy+z*sy;d.z=z*cy-x*sy;
+        d.y=y;
+      }
+    },
+    visibleDots(){return dots.filter(d=>d.z>.08).map(d=>({...d}));}
+  };
+}

@@ -3,7 +3,7 @@ import {COURSE,CLUBS,createPractice,readBest,saveBest,recommend,bearing,distance
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
 import {commitCityReturn} from './return.mjs';
-import {createSwingGesture} from './swing.mjs';
+import {createSwingGesture,createTrackball} from './swing.mjs';
 const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
 $('return').href=cityBase.href;
 $('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href)}catch{}location.assign(url)});
@@ -20,10 +20,24 @@ const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 let game=createPractice(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
 const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
 const gesturePreview=new URLSearchParams(location.search).get('swing')==='1';
-let pad=null,spinChoice=null,gesture=null,pointer=null,gestureMode=false;
+let pad=null,ballControl=null,spinChoice=null,gesture=null,pointer=null,gestureMode=false,trackball=null,lastPoint=null;
+function renderTrackball(){
+  const ctx=ballControl?.getContext('2d');if(!ctx)return;
+  const size=ballControl.width,c=size/2,r=c-3;
+  ctx.clearRect(0,0,size,size);
+  const shade=ctx.createRadialGradient(c-r*.36,c-r*.42,r*.06,c,c,r);
+  shade.addColorStop(0,'#fffdf0');shade.addColorStop(.62,'#e4ebda');shade.addColorStop(1,'#778b83');
+  ctx.beginPath();ctx.arc(c,c,r,0,Math.PI*2);ctx.fillStyle=shade;ctx.fill();
+  for(const dot of trackball.visibleDots()){
+    const x=c+dot.x*r,y=c+dot.y*r,q=1.4+dot.z*2;
+    ctx.beginPath();ctx.ellipse(x,y,q,Math.max(.65,q*dot.z),0,0,Math.PI*2);
+    ctx.fillStyle=dot.mark?'#b68035':'rgba(58,79,69,'+(.15+dot.z*.20)+')';ctx.fill();
+  }
+  ctx.beginPath();ctx.arc(c,c,r,0,Math.PI*2);ctx.strokeStyle='#d8dfcc';ctx.lineWidth=2;ctx.stroke();
+}
 function releaseGesture(){
-  const activePointer=pointer;pointer=null;if(activePointer!==null&&pad?.hasPointerCapture(activePointer))pad.releasePointerCapture(activePointer);
-  gesture?.reset();gesture=null;
+  const activePointer=pointer;pointer=null;if(activePointer!==null&&ballControl?.hasPointerCapture(activePointer))ballControl.releasePointerCapture(activePointer);
+  gesture?.reset();gesture=null;lastPoint=null;
   if(pad){pad.dataset.loaded='false';$('gestureHint').textContent='Pull back, then flick forward.';$('gesturePower').style.width='0%';}
 }
 function takeShot(aim,power,shape=0){
@@ -36,28 +50,33 @@ if(gesturePreview){
   const form=$('controls'),row=document.createElement('div');row.className='swing-mode-row';
   row.innerHTML='<button type="button" id="swingMode" aria-pressed="true">Gesture swing</button><label>Landing spin<select id="spinMode" aria-label="Landing spin"><option value="neutral">Natural</option><option value="check">Check</option><option value="backspin">Backspin</option><option value="roll">Forward roll</option></select></label>';
   form.querySelector('.club').after(row);spinChoice=$('spinMode');
-  pad=document.createElement('div');pad.id='swingPad';pad.setAttribute('role','img');pad.setAttribute('aria-label','Virtual swing area: pull down then flick up toward target');pad.dataset.loaded='false';
-  pad.innerHTML='<div class="swing-lines" aria-hidden="true"><i></i><i></i><i></i><span>↑</span></div><div class="swing-meter" aria-hidden="true"><b id="gesturePower"></b></div><p id="gestureHint">Pull back, then flick forward.</p>';
+  pad=document.createElement('div');pad.id='swingPad';pad.dataset.loaded='false';
+  pad.innerHTML='<div class="trackball-well"><canvas id="trackball" width="192" height="192" role="img" aria-label="Swing trackball. Drag back, then flick toward the target."></canvas></div><div class="trackball-feedback"><b class="trackball-title">↑ Follow through</b><p id="gestureHint">Pull back, then flick forward.</p><div class="swing-meter" aria-hidden="true"><b id="gesturePower"></b></div></div>';
+  ballControl=pad.querySelector('#trackball');trackball=createTrackball();renderTrackball();
   form.querySelector('.precision').after(pad);gestureMode=true;form.classList.add('gesture-mode');
   const toggle=$('swingMode');
   toggle.addEventListener('click',()=>{releaseGesture();gestureMode=!gestureMode;form.classList.toggle('gesture-mode',gestureMode);toggle.textContent=gestureMode?'Gesture swing':'Accessible controls';toggle.setAttribute('aria-pressed',String(gestureMode));updateUI(true);});
-  const point=e=>{const r=pad.getBoundingClientRect();return {x:(e.clientX-r.left)/Math.max(1,r.width),y:(e.clientY-r.top)/Math.max(1,r.height),t:e.timeStamp};};
-  pad.addEventListener('pointerdown',e=>{
+  const point=e=>{const r=ballControl.getBoundingClientRect();return {x:(e.clientX-r.left)/Math.max(1,r.width),y:(e.clientY-r.top)/Math.max(1,r.height),t:e.timeStamp};};
+  ballControl.addEventListener('pointerdown',e=>{
     if(!gestureMode||pointer!==null||game.state.phase!=='ready'||!e.isPrimary||e.button!==0)return;
-    e.preventDefault();pointer=e.pointerId;gesture=createSwingGesture({putter:$club.value==='putter'});gesture.begin(point(e));pad.setPointerCapture(pointer);
+    e.preventDefault();pointer=e.pointerId;gesture=createSwingGesture({putter:$club.value==='putter'});lastPoint=point(e);gesture.begin(lastPoint);ballControl.setPointerCapture(pointer);
   });
-  pad.addEventListener('pointermove',e=>{
+  ballControl.addEventListener('pointermove',e=>{
     if(e.pointerId!==pointer||!gesture)return;
-    for(const p of e.getCoalescedEvents?.()||[])gesture.feed(point(p));gesture.feed(point(e));
+    for(const event of [...(e.getCoalescedEvents?.()||[]),e]){
+      const p=point(event);if(!gesture.feed(p))continue;
+      trackball.drag(p.x-lastPoint.x,p.y-lastPoint.y);lastPoint=p;
+    }
+    renderTrackball();
     const s=gesture.status();pad.dataset.loaded=String(s.loaded);$('gesturePower').style.width=(s.depth*100)+'%';$('gestureHint').textContent=s.loaded?'Drive forward through the line.':'Pull back to load the swing.';
   });
-  pad.addEventListener('pointerup',e=>{
+  ballControl.addEventListener('pointerup',e=>{
     if(e.pointerId!==pointer||!gesture)return;
     const result=gesture.finish(point(e));releaseGesture();if(!result)return;
     const aim=clamp(Number($aim.value)+result.direction,-180,180);setAim(aim);setPower(result.power);if(takeShot(aim,result.power,result.shape))$('gestureHint').textContent=result.power+'% power · '+(Math.abs(result.shape)<.07?'straight':result.shape<0?'curve left':'curve right');
   });
-  pad.addEventListener('pointercancel',e=>{if(e.pointerId===pointer)releaseGesture()});
-  pad.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer)releaseGesture()});
+  ballControl.addEventListener('pointercancel',e=>{if(e.pointerId===pointer)releaseGesture()});
+  ballControl.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer)releaseGesture()});
   window.addEventListener('blur',releaseGesture);
 }
 
@@ -82,7 +101,7 @@ function updateUI(force=false){
   $('strokes').textContent=s.strokes;$('lie').textContent=surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
   $('best').textContent=readBest(getStorage())??'—';$('message').textContent=s.message;
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
-  if(pad){pad.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
+  if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);
   $('swing').textContent=s.phase==='holed'?'Complete':s.phase==='swing'?'Swinging…':s.phase==='moving'?'Ball in play':'Swing';
   $('result').hidden=s.phase!=='holed';

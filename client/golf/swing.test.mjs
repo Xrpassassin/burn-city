@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSwingGesture} from './swing.mjs';
+import {createSwingGesture,createTrackball} from './swing.mjs';
 import {createPractice,COURSE,bearing} from './physics.mjs';
 function swipe({duration=220,side=0,takeaway=0,depth=.5,putter=false}={}){
   const g=createSwingGesture({putter});g.begin({x:.5,y:.32,t:0});
@@ -40,4 +40,15 @@ test('actual flight bends in opposite directions and stays deterministic at diff
 test('putts always remain neutral and malformed spin/shape cannot start',()=>{
   const g=createPractice();assert.equal(g.start('5i',aim,95,{spin:'fake'}),false);assert.equal(g.start('5i',aim,95,{shape:Infinity}),false);
   assert.ok(g.start('putter',aim,35,{spin:'roll',shape:.8}));assert.equal(g.state.shot.spin,'neutral');assert.equal(g.state.shot.shape,0);
+});
+
+test('the visible sphere follows both drag axes and preserves its 3D radius',()=>{
+  const b=createTrackball(),initial=b.visibleDots();
+  b.drag(.18,0);const horizontal=b.visibleDots();
+  assert.notDeepEqual(horizontal,initial);
+  b.drag(0,.21);const vertical=b.visibleDots();assert.notDeepEqual(vertical,horizontal);
+  for(const d of vertical)assert.ok(Math.abs(d.x*d.x+d.y*d.y+d.z*d.z-1)<1e-10);
+  b.drag(0,-.21);b.drag(-.18,0);const restored=b.visibleDots();
+  assert.equal(restored.length,initial.length);
+  for(let i=0;i<initial.length;i++)for(const k of ['x','y','z'])assert.ok(Math.abs(initial[i][k]-restored[i][k])<1e-10);
 });

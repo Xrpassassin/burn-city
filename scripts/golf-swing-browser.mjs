@@ -6,16 +6,17 @@ const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,shots=proces
 if(shots)await mkdir(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
- for(const [width,height,touch] of [[960,640,false],[320,568,true]]){
+ for(const [width,height,touch] of [[960,640,false],[320,568,true],[568,320,true]]){
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
   const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
   const cdp=touch?await ctx.newCDPSession(page):null;
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const press=el=>touch?el.tap():el.click();
   const read=()=>page.evaluate(()=>window.__golfDebug());
-  const pad=page.locator('#swingPad');
+  const pad=page.locator('#swingPad'),ball=page.locator('#trackball');
+  const art=()=>ball.evaluate(el=>el.toDataURL());
   async function drag(points){
-   const r=await pad.boundingBox();assert.ok(r&&r.width>=100&&r.height>=90);
+   const r=await ball.boundingBox();assert.ok(r&&r.width>=74&&Math.abs(r.width-r.height)<1);
    const p=([x,y])=>({x:r.x+x*r.width,y:r.y+y*r.height});
    try{
     for(let i=0;i<points.length;i++){
@@ -31,12 +32,23 @@ try{
    await page.goto(base+'/golf/?swing=1&debug=1',{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().renderCount>5,null,{timeout:60000});
    const layout=await page.evaluate(()=>{const p=document.getElementById('swingPad').getBoundingClientRect(),v=document.getElementById('field').getBoundingClientRect();return {pad:{x:p.x,y:p.y,w:p.width,h:p.height},view:{bottom:v.bottom,h:v.height},scroll:document.documentElement.scrollHeight,height:innerHeight};});
-   assert.ok(layout.pad.y>=layout.view.bottom&&layout.view.h>=120&&layout.pad.y+layout.pad.h<=height+1&&layout.scroll<=height+1,JSON.stringify(layout));
+   assert.ok(layout.pad.y>=layout.view.bottom&&layout.view.h>=(height<400?96:120)&&layout.pad.y+layout.pad.h<=height+1&&layout.scroll<=height+1,JSON.stringify(layout));
    for(const e of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible').all())if(await e.isEnabled()){
     const r=await e.boundingBox();assert.ok(r&&r.width>=44&&r.height>=44&&r.x>=0&&r.y>=0&&r.x+r.width<=width+1&&r.y+r.height<=height+1,'native controls fit');
     assert.ok(await e.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
    }
    if(shots)await page.screenshot({path:shots+'/gesture-tee-'+width+'.png'});
+   // The visible trackball itself rotates under horizontal AND vertical thumb movement.
+   const before=await art();await drag([[.5,.48],[.72,.48]]);const across=await art();assert.notEqual(across,before);assert.equal((await read()).state.strokes,0);
+   await drag([[.5,.34],[.5,.64]]);assert.notEqual(await art(),across);assert.equal((await read()).state.strokes,0);
+   await press(ball);assert.equal((await read()).state.strokes,0);
+   if(touch){
+    const r=await ball.boundingBox(),xy=(x,y)=>({x:r.x+r.width*x,y:r.y+r.height*y});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[xy(.5,.34)]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[xy(.5,.9)]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    assert.equal((await read()).state.strokes,0);
+   }
    // Only a windup: no stroke, no duplicate or accidental release.
    await drag([[.5,.34],[.5,.84],[.5,.69]]);assert.equal((await read()).state.strokes,0);assert.equal((await read()).state.phase,'ready');
    await page.locator('#spinMode').selectOption('backspin');

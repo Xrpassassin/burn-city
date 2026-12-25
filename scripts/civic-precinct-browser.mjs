@@ -2,7 +2,7 @@
 // consent and interact controls; no game packets are created by this test.
 // The observer uses the public orbit-camera link to frame the real station.
 import assert from 'node:assert/strict';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 const shots=process.env.CIVIC_SHOTS;
@@ -101,31 +101,58 @@ async function waitPair(actor,observer,condition){
 async function precinctCrop(client,expected,captureLabel=expected){
   const p=client.p;
   // Actual world-space placard projected onto the existing WebGL canvas.
-  const clip=await p.evaluate(()=>{
-    const c=window.__city,b=window.__cityLife.police,rect=c.R.domElement.getBoundingClientRect(),sn=Math.sin(b.yaw),cs=Math.cos(b.yaw),z=-b.d/2-.1;
-    const points=[];
-    for(const lx of [-7/2,7/2])for(const sy of [83,118]){
-      const y=6.1+1.75/2-1.75*sy/128;
-      const q=c.C.position.clone().set(b.x+lx*cs+z*sn,y,b.z-lx*sn+z*cs).project(c.C);
-      points.push({x:rect.x+(q.x+1)*rect.width/2,y:rect.y+(1-q.y)*rect.height/2,z:q.z});
+  // The native phone may have a passing translucent foreground band. Do not
+  // change its HUD/scene or accept an atlas-only assertion: wait for an actual
+  // readable presented frame, bounded to six captures / ten seconds.
+  const attempts=[],deadline=Date.now()+10000,maxCaptures=client.touch?6:1;
+  const stem=shots?shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel:null;
+  for(let attempt=0;attempt<maxCaptures;attempt++){
+    if(client.touch)await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const clip=await p.evaluate(()=>{
+      const c=window.__city,b=window.__cityLife.police,rect=c.R.domElement.getBoundingClientRect(),sn=Math.sin(b.yaw),cs=Math.cos(b.yaw),z=-b.d/2-.1;
+      const points=[];
+      for(const lx of [-7/2,7/2])for(const sy of [83,118]){
+        const y=6.1+1.75/2-1.75*sy/128;
+        const q=c.C.position.clone().set(b.x+lx*cs+z*sn,y,b.z-lx*sn+z*cs).project(c.C);
+        points.push({x:rect.x+(q.x+1)*rect.width/2,y:rect.y+(1-q.y)*rect.height/2,z:q.z});
+      }
+      const x=Math.floor(Math.min(...points.map(q=>q.x))),y=Math.floor(Math.min(...points.map(q=>q.y))),right=Math.ceil(Math.max(...points.map(q=>q.x))),bottom=Math.ceil(Math.max(...points.map(q=>q.y)));
+      if(points.some(q=>q.z>=1)||x<0||y<0||right>innerWidth||bottom>innerHeight||right-x<45||bottom-y<4)return null;
+      return {x,y,width:right-x,height:bottom-y};
+    });
+    assert.ok(clip,'actual station subline projects visibly to the camera');
+    // Full screenshot and measured crop must be from the SAME compositor
+    // frame. Previously a crop and subsequent screenshot could show different
+    // transient foreground effects, obscuring the actual reason for failure.
+    const bytes=await p.screenshot();
+    const {ink,crop}=await p.evaluate(async({b64,clip})=>{
+      const im=new Image();im.src='data:image/png;base64,'+b64;await im.decode();
+      if(im.width!==innerWidth||im.height!==innerHeight)throw Error('native screenshot viewport mismatch');
+      const canvas=document.createElement('canvas');canvas.width=clip.width;canvas.height=clip.height;
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(im,clip.x,clip.y,clip.width,clip.height,0,0,clip.width,clip.height);
+      const {data}=ctx.getImageData(0,0,clip.width,clip.height);let amber=0,mint=0,centerAmber=0,centerMint=0;
+      for(let i=0;i<data.length;i+=4){
+        const r=data[i],g=data[i+1],b=data[i+2],x=(i/4)%clip.width;
+        const center=x>=clip.width*.15&&x<clip.width*.85;
+        if(r>110&&g>80&&r>g+8&&g>b+12){amber++;if(center)centerAmber++;}
+        if(g>105&&b>90&&g>r+8&&g>b+6){mint++;if(center)centerMint++;}
+      }
+      return {ink:{amber,mint,centerAmber,centerMint,width:clip.width,height:clip.height},crop:canvas.toDataURL('image/png').split(',')[1]};
+    },{b64:bytes.toString('base64'),clip});
+    const key=expected==='calm'?'mint':'amber',centerKey=expected==='calm'?'centerMint':'centerAmber';
+    attempts.push({clip,ink});
+    // Retain the original visible-ink threshold, and require the status text
+    // in the middle of the placard rather than a colored border or HUD.
+    const visible=ink[key]>3&&ink[centerKey]>3;
+    if(stem){
+      const name=visible?stem:stem+'-obscured-'+(attempt+1);
+      writeFileSync(name+'.png',bytes);writeFileSync(name+'-crop.png',Buffer.from(crop,'base64'));
     }
-    const x=Math.floor(Math.min(...points.map(q=>q.x))),y=Math.floor(Math.min(...points.map(q=>q.y))),right=Math.ceil(Math.max(...points.map(q=>q.x))),bottom=Math.ceil(Math.max(...points.map(q=>q.y)));
-    if(points.some(q=>q.z>=1)||x<0||y<0||right>innerWidth||bottom>innerHeight||right-x<45||bottom-y<4)return null;
-    return {x,y,width:right-x,height:bottom-y};
-  });
-  assert.ok(clip,'actual station subline projects visibly to the camera');
-  const bytes=await p.screenshot({clip,...(shots?{path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel+'-crop.png'}:{})});
-  const ink=await p.evaluate(async b64=>{
-    const im=new Image();im.src='data:image/png;base64,'+b64;await im.decode();
-    const canvas=document.createElement('canvas');canvas.width=im.width;canvas.height=im.height;
-    const ctx=canvas.getContext('2d');ctx.drawImage(im,0,0);
-    const {data}=ctx.getImageData(0,0,im.width,im.height);let amber=0,mint=0;
-    for(let i=0;i<data.length;i+=4){const r=data[i],g=data[i+1],b=data[i+2];if(r>110&&g>80&&r>g+8&&g>b+12)amber++;if(g>105&&b>90&&g>r+8&&g>b+6)mint++;}
-    return {amber,mint,width:im.width,height:im.height};
-  },bytes.toString('base64'));
-  assert.ok(ink[expected==='calm'?'mint':'amber']>3,'actual station screenshot contains expected status ink '+JSON.stringify({clip,ink,expected}));
-  if(shots)await p.screenshot({path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel+'.png'});
-  return {clip,ink};
+    if(visible)return {clip,ink,attempts:attempts.length};
+    if(Date.now()>=deadline)break;
+  }
+  assert.fail('actual station screenshot contains expected status ink '+JSON.stringify({expected,attempts}));
 }
 
 async function activate(actor){

@@ -129,10 +129,16 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     if (typeof launchers[id] !== 'function') continue;
     registry.register({ id, label, status: 'available', launch: launchers[id], returnTo: 'airport' });
   }
-  if (typeof launchers['golf-practice'] === 'function') registry.register({
-    id: 'golf-practice', label: 'Ember Links · Golf Practice',
-    description: 'Free local par-three practice. No tokens or payouts.',
-    status: 'available', launch: launchers['golf-practice'], returnTo: 'city'
-  });
+  if (typeof launchers['golf-practice'] === 'function') registerGolfPractice(registry,launchers['golf-practice']);
   return registry;
+}
+
+// A recognized chain city can register only after its enabled landing and
+// actual scene are known. Reuse the same adapter, not a copied game.
+export function registerGolfPractice(registry,launch){
+  return registry.register({
+    id:'golf-practice',label:'Ember Links · Golf Practice',
+    description:'Free local golf practice. No tokens or payouts.',
+    status:'available',launch,returnTo:'city'
+  });
 }

@@ -57,7 +57,8 @@ import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City 
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
 import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip} from '../mine/city-return.mjs';
-import { createBurnCityExperienceRegistry } from './experience-registry.mjs';
+import { createBurnCityExperienceRegistry, registerGolfPractice } from './experience-registry.mjs';
+import {RETURN_KEY as GOLF_RETURN,golfCityEnabled,prepareGolfLaunch,takeGolfCityReturn,hasGolfHistoryMarker,clearGolfHistoryMarker,takeGolfHistoryReturn,resumeCachedGolfOrigin} from '../golf/return.mjs';
 import { installEstatesIslandLive } from './estates-island-live.mjs';
 import {makeRainbow} from './rainbow.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -159,7 +160,7 @@ function launchEmberMine(){
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
   ...(Q.get('mine')==='1' && Q.get('planetary')!=='1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'ember-mine':launchEmberMine} : {}),
-  ...(Q.get('golf') === '1' && Q.get('planetary') !== '1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'golf-practice': () => launchGolfPractice()} : {}),
+  ...(golfCityEnabled(Q,'xrpl') ? {'golf-practice': () => launchGolfPractice()} : {}),
   ...(Q.get('space') !== '0' ? {
    'orbital-flight': () => launchCb1('iss'),
    'cb1-free-flight': () => launchCb1('free-flight'),
@@ -214,6 +215,8 @@ const E=planet?planetary.graph:neutralizeEcoNames(window.ECO);
 const tokenName=n=>planet?(n?.symbol||n?.display||'Civic district'):n?.name||'';
 const moneyUnit=planet?'USD':'XRP';
 if(planet){window.__planetCity=planet.id;window.__cityScene=planet.id;document.documentElement.dataset.planetCity=planet.id;document.documentElement.dataset.cityScene=planet.id;document.title=planet.label+' · '+planet.planet;mountChainCity(planet);}else{window.__cityScene='xrpl';document.documentElement.dataset.cityScene='xrpl';}const $=id=>document.getElementById(id);
+if(planet&&golfCityEnabled(Q,planet.id))registerGolfPractice(EXPERIENCE_REGISTRY,()=>launchGolfPractice());
+dispatchEvent(new Event('bc:golf-availability'));
 // promoted meme districts (server/memes-promote.js, `n.promoted`): ordinary city districts placed beside the Meme Circle quarter.
 // They always sit at the END of E.nodes, so every index-based table built for the existing districts is unchanged. ?promote=0 drops them.
 const PROMO_ON=Q.get('promote')!=='0';{const isP=n=>!!n.promoted,drop=new Set(E.nodes.filter(isP).map(n=>n.name));
@@ -2498,11 +2501,31 @@ setMode('orbit');
 if(VQ==='explore'){setMode('explore');P.pos.copy(np('BURN',.66,0));yp.yaw=Math.atan2(-(N.BURN.pos.x-P.pos.x),-(N.BURN.pos.z-P.pos.z));yp.pitch=.05;C.position.copy(P.pos).add(V3(0,3,0))}
 if(Q.get('mode')==='fly')setMode('fly');
 // back from the arena (Zombies / Light Cycles): restore the view the player left in, not the Orbit default (phones in landscape have no mode dock in Orbit)
-let restoredCityView=false;
-{let rt=null;try{rt=JSON.parse(sessionStorage.bc_ret||'null');delete sessionStorage.bc_ret}catch(_){}
- if(rt&&!Q.has('mode')&&!VIEWS[VQ]&&(rt.m==='explore'||rt.m==='fly')&&!tlOn()){restoredCityView=true;const ok=a=>Array.isArray(a)&&a.length===3&&a.every(isFinite);setMode(rt.m);
+let restoredCityView=false,restoredGolfView=false;
+{let rt=null,golfPose=null;const golfReturn=Q.has('golfReturn'),golfBack=hasGolfHistoryMarker(history.state);
+ try{rt=JSON.parse(sessionStorage.bc_ret||'null');delete sessionStorage.bc_ret}catch(_){}
+ try{golfPose=takeGolfCityReturn(sessionStorage,Q,planet?.id??'xrpl');
+  if(golfBack&&!golfReturn)golfPose=takeGolfHistoryReturn(sessionStorage,location.href,history.state,planet?.id??'xrpl',performance.getEntriesByType('navigation')[0]?.type==='back_forward')?.pose??null;
+ }catch(_){}
+ // A failed/mismatched golf return must never fall through to another game's
+ // stale ticket (e.g. a Solana pose applied to a disabled-planet BURN fallback).
+ if(golfReturn||golfBack)rt=golfPose;
+ if(rt&&!Q.has('mode')&&!VIEWS[VQ]&&(rt.m==='explore'||rt.m==='fly')&&!tlOn()){restoredCityView=true;restoredGolfView=golfReturn||golfBack;const ok=a=>Array.isArray(a)&&a.length===3&&a.every(isFinite);setMode(rt.m);
   if(rt.m==='explore'&&ok(rt.p)){P.pos.set(rt.p[0],groundAt(rt.p[0],rt.p[2],rt.p[1]+2),rt.p[2]);P.vel.set(0,0,0);P.spawned=1}else if(rt.m==='fly'&&ok(rt.c))C.position.set(rt.c[0],rt.c[1],rt.c[2]);
-  if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}}}
+  if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}
+  if(restoredGolfView){P.onGround=true;P.fp=false;avatar.visible=true;
+   if(Number.isFinite(rt.pitch))yp.pitch=rt.pitch;
+   if(Number.isFinite(rt.zoom))exploreCamDistance=rt.zoom;
+   C.position.set(...rt.c);
+  }}
+ if(golfReturn||golfBack){const clean=new URL(location.href);clean.searchParams.delete('golfReturn');history.replaceState(clearGolfHistoryMarker(history.state),'',clean.href)}
+}
+addEventListener('pageshow',event=>{
+ if(!event.persisted||!hasGolfHistoryMarker(history.state))return;
+ let target=null;try{target=resumeCachedGolfOrigin(sessionStorage,location.href,history.state,planet?.id??'xrpl')}catch(_){}
+ history.replaceState(clearGolfHistoryMarker(history.state),'',location.href);
+ if(target)location.replace(target);
+});
 if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get('pos')||'').split(',').map(Number);if(p.length===3&&p.every(isFinite)){P.pos.set(p[0],groundAt(p[0],p[1],99),p[1]);yp.yaw=p[2]}else{P.pos.copy(np('BURN',.66,0))}C.position.copy(P.pos).add(V3(0,3,0))}
 // A mine return is opt-in, one use and finite. Do not use an arbitrary URL pose.
 if(!planet&&Q.has('mineReturn')){
@@ -2518,19 +2541,21 @@ if(!planet&&Q.has('mineReturn')){
 if(Q.get('from')==='starline')bootCarry(location.search,starlineCity());
 // Free golf preview: leave only from a passive, ordinary grounded Explore session.
 function launchGolfPractice(){
- if(!window.__ready||planet||Q.get('golf')!=='1'||mode!=='explore'||!P.onGround||P.fp||tlOn()||JET.on||WEB.on||window.__cityWanted?.active||
+ if(!window.__ready||!golfCityEnabled(Q,planet?.id??'xrpl')||mode!=='explore'||!P.onGround||P.fp||tlOn()||JET.on||WEB.on||window.__cityWanted?.active||
     privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||
     window.__burnTowerOpen||window.__exploreLock?.()||(window.__citySpace?.state?.()?.stage||'parked')!=='parked'){
    if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'blocked',ready:!!window.__ready,planet:!!planet,golf:Q.get('golf'),mode,onGround:!!P.onGround,fp:!!P.fp,wilds:tlOn(),jet:JET.on,web:WEB.on,wanted:!!window.__cityWanted?.active,privateLayer:privateCityLayer.active,chickenRun:chickenRunActive(),estates:!!window.__estatesIslandLive?.active,boat:!!window.__boat?.active,skate:!!window.__skate?.active,loaner:!!window.__traffic?.loaners?.active,tower:!!window.__burnTowerOpen,exploreLocked:!!window.__exploreLock?.(),space:window.__citySpace?.state?.()?.stage||'parked'}));
    throw new Error('Return to ordinary city streets before entering golf practice');
  }
  if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'allowed',mode,grounded:P.onGround}));
- const pose={m:'explore',p:P.pos.toArray(),c:C.position.toArray(),yaw:yp.yaw};
- if(![...pose.p,...pose.c,pose.yaw].every(Number.isFinite))throw new Error('City return position unavailable');
- sessionStorage.setItem('bc_golf_return_v1',JSON.stringify({href:location.href,pose}));
- const target='golf/'+(Q.has('debug')?'?debug=1':'');
- if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({navigationTarget:new URL(target,location.href).pathname,before:location.pathname}));
- location.href=target;return {navigating:true};
+ const pose={m:'explore',p:P.pos.toArray(),c:C.position.toArray(),yaw:yp.yaw,pitch:yp.pitch,zoom:exploreCamDistance};
+ if(![...pose.p,...pose.c,pose.yaw,pose.pitch,pose.zoom].every(Number.isFinite))throw new Error('City return position unavailable');
+ const entry=prepareGolfLaunch(location.href,pose,planet?.id??'xrpl',history.state,crypto.randomUUID());
+ if(!entry)throw new Error('Could not preserve your golf return.');
+ try{sessionStorage.setItem(GOLF_RETURN,JSON.stringify(entry.record));history.replaceState(entry.historyState,'',entry.originHref);}
+ catch(_){try{sessionStorage.removeItem(GOLF_RETURN)}catch(_){}throw new Error('Could not preserve your golf return.');}
+ if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({navigationTarget:new URL(entry.target).pathname,before:location.pathname}));
+ location.href=entry.target;return {navigating:true};
 }
 
 // ---- view menu: Esc releases pointer lock + pause menu, 1-4 hotkeys, touch Exit button, smooth camera hand-off
@@ -2673,7 +2698,7 @@ window.__universeLand=async(id,opts)=>{
  if(enabledPlanet(id,await getUniverseRoutes())||id==='xrpl'&&planet){const url=planetUrl(location.href,id,'orbit');if(url&&url.href!==location.href){try{window.__cityNet?.ws?.close()}catch(e){}location.replace(url.href);return {ok:true};}}
  return (await getUniverseSurface()).land(id,opts);
 };
-if(planet){
+if(planet&&!restoredGolfView){
  const via=Q.get('arrival');
  const pos=via==='starline'?{x:-610,z:659}:via==='orbit'?{x:PLANET_PAD.x,z:PLANET_PAD.z+PLANET_PAD.r+5}:{x:0,z:55};
  window.__walkTo(pos.x,pos.z,{x:0,z:0});

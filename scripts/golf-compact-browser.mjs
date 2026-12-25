@@ -82,20 +82,20 @@ try{
   try{
    // For the small portrait phone, enter through the native city menu first,
    // then compare optional golf preview URLs without touching its return pose.
-   let start=null;
+   let start=null,legacy=base+'/golf/?debug=1&swing=1&courseart=1';
    if(width===320){
-    await page.goto(base+'/?'+new URLSearchParams({golf:'1',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});
+    await page.goto(base+'/?'+new URLSearchParams({golf:'1',swing:'1',courseart:'1',compact:'0',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});
     start=await readyCity();assert.equal(start.mode,'explore');assert.ok(Math.hypot(start.p[0]-104,start.p[2]-5)<.05);
-    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL('**/golf/**',{timeout:60000});
-    assert.ok(await page.evaluate(()=>sessionStorage.getItem('bc_golf_return_v1')),'native launcher saved original pose');
-   }
-   const legacy=base+'/golf/?debug=1&swing=1&courseart=1';
-   await page.goto(legacy,{waitUntil:'domcontentloaded'});await readyGolf();
+    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL(u=>u.pathname.endsWith('/golf/')&&u.searchParams.get('swing')==='1',{timeout:60000});
+    const ticket=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('bc_golf_return_v1')));assert.equal(ticket.city,'xrpl');
+    legacy=page.url();assert.equal(new URL(legacy).searchParams.get('golfTrip'),ticket.trip);
+   }else await page.goto(legacy,{waitUntil:'domcontentloaded'});
+   await readyGolf();
    assert.equal(await page.locator('body').evaluate(e=>e.classList.contains('golf-compact')),false);
    const legacyBox=await page.locator('#field').boundingBox();
    const before={field:{...legacyBox,w:legacyBox.width,h:legacyBox.height}};
    await screenshotProof('compact-before');
-   await page.goto(legacy+'&compact=1',{waitUntil:'domcontentloaded'});
+   const compact=new URL(legacy);compact.searchParams.set('compact','1');await page.goto(compact.href,{waitUntil:'domcontentloaded'});
    const first=await readyGolf();const opened=await layout(true,before);const art=await screenshotProof('compact-after');
    assert.equal(first.courseArt.enabled,true);assert.equal(first.state.strokes,0);assert.equal(await page.locator('#club option').count(),17);
    assert.deepEqual(await page.locator('#spinMode option').evaluateAll(e=>e.map(x=>x.value)),['neutral','check','backspin','roll']);

@@ -26,9 +26,11 @@ async function open(touch){
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift()}}catch{}});
   });
-  // Actor is inside the existing Dex corridor's interaction envelope, looking
-  // west toward Calloway. Observer looks the same direction from the plaza.
-  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.35,55.8,1.57':'-3,55,1.57',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin,civicsim:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
+  // Reuse the original successful 2.8,55.8 Dex interaction fixture. Both
+  // ends of his 4,54..57.5 route are <2.2m from this position, unlike x2.35
+  // where the live candidate can vanish between prompt render and touch.
+  // Face west toward Calloway; the passive observer looks the same way.
+  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.8,55.8,1.57':'-3,55,1.57',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin,civicsim:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
   assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(civic.length,'actual civic capability welcome');
@@ -70,6 +72,42 @@ async function activate(actor){
   await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000});
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront Dex',null,{timeout:60000});
 }
+// Read only the actual presented native button and existing shared state.
+// Capture the TRUSTED event before the real game's touchstart handler; a tap
+// on a stale prompt or different element must never count as a confrontation.
+async function useFreshDex(actor,sent,beginObservation){
+  const p=actor.p;await p.bringToFront();
+  await p.evaluate(()=>{
+    const button=document.getElementById('tUse');
+    const read=()=>{
+      const city=window.__city,pos=city.P.pos,row=window.__citySharedResidents?.find(r=>r[0]==='dex');
+      const a=window.__cityCitizens?.agents.find(a=>a.named?.id==='dex'),q=button.getBoundingClientRect(),x=q.x+q.width/2,y=q.y+q.height/2;
+      const hit=document.elementFromPoint(x,y),style=getComputedStyle(button),label=city.P.near?.label;
+      const wireDist=row?Math.hypot(pos.x-row[1],pos.z-row[3]):null,renderDist=a?Math.hypot(pos.x-a.x,pos.z-a.z):null;
+      const ready=window.__cityWanted.active===true&&city.P.onGround&&!window.__exploreLock?.()&&navigator.onLine&&!document.hidden&&
+        label==='Confront Dex'&&button.classList.contains('hot')&&style.display!=='none'&&style.visibility==='visible'&&style.pointerEvents!=='none'&&q.width>0&&q.height>0&&
+        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2;
+      return {ready,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
+    };
+    window.__witnessUseRead=read;window.__witnessUseTrace=[];
+    document.addEventListener('touchstart',e=>{
+      const t=e.changedTouches[0];if(window.__witnessUseTrace.length<8)window.__witnessUseTrace.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,x:t?.clientX,y:t?.clientY,...read()});
+    },{capture:true,passive:true});
+  });
+  const before=await p.waitForFunction(()=>{const s=window.__witnessUseRead();return s.ready?s:false},null,{timeout:20000}).then(h=>h.jsonValue());
+  beginObservation();
+  await p.locator('#tUse.hot').tap({timeout:15000});
+  const deadline=Date.now()+8000;
+  while(Date.now()<deadline&&actor.requests.filter(m=>m.op==='resident-confront').length===sent)await delay(100);
+  const audit=await p.evaluate(()=>({touches:window.__witnessUseTrace,current:window.__witnessUseRead()}));
+  console.log('native witness USE admission',JSON.stringify({before,...audit,requests:actor.requests.slice(-3)}));
+  assert.equal(audit.touches.length,1,'exactly one native touch, not retries');
+  assert.equal(audit.touches[0].trusted,true,'real phone touchstart');
+  assert.equal(audit.touches[0].target,'tUse','actual button received touchstart');
+  assert.equal(audit.touches[0].ready,true,'actual live Dex prompt and eligible geometry at input time');
+  assert.equal(actor.requests.filter(m=>m.op==='resident-confront').length,sent+1,'qualified native touch sent exactly one confrontation');
+  assert.equal(actor.requests.findLast(m=>m.op==='resident-confront')?.npc,'dex');
+}
 const route=r=>r[0]==='calloway'&&r[1]>=-9&&r[1]<=-6&&r[2]===0&&r[3]===54;
 function rig(s){assert.equal(s.count,1);assert.equal(s.dex,1);assert.equal(s.mesh,true);assert.ok(dist(s.xyz,s.root)<.1);assert.ok(route(s.row));}
 try{
@@ -86,8 +124,12 @@ try{
   // Sample the real rendered rig on both devices as soon as an actual row is
   // presented. Capture screenshots immediately, without changing the camera.
   const shown=async c=>{const s=await sample(c,'observing',prior);if(shots)await c.p.screenshot({path:shots+'/witness-'+(c.touch?'phone':'desktop')+'.png'});return s;};
-  const both=Promise.all([shown(actor),shown(observer)]);
-  await actor.p.locator('#tUse').tap();
+  let both;
+  await useFreshDex(actor,sent,()=>{
+    both=Promise.all([shown(actor),shown(observer)]);
+    // Avoid an unhandled rejection if strict input admission fails first.
+    both.catch(()=>{});
+  });
   const [a,b]=await both;rig(a);rig(b);
   assert.deepEqual(a.row,b.row,'same server row including facing, stop, and event sequence');
   assert.equal(a.row[5],0);assert.ok(a.row[8]>seq);assert.ok(dist(a.xyz,b.xyz)<.5);

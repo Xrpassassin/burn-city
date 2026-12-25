@@ -1,5 +1,6 @@
 import {clampShipScale,nearestBuildings,nearbyPoolInterest} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex,emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
+import { lowStreetWalkerCounts } from './citizens-core.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
@@ -1378,8 +1379,9 @@ const gtG=new THREE.BufferGeometry();gtG.setAttribute('position',new THREE.Buffe
 const gtP=new THREE.Points(gtG,glowMat(0xffffff,1.5,{vertexColors:true}));gtP.frustumCulled=false;S.add(gtP);
 const _gp=new THREE.Vector3(),_gt=new THREE.Vector3(),_gn=new THREE.Vector3(),_gm=new THREE.Matrix4(),_gq=new THREE.Quaternion(),_gs=new THREE.Vector3(1,1,1),_gU=new THREE.Vector3(0,1,0);
 // pedestrians: instanced low-poly walkers on both sidewalks of every street (shirt colour per instance), walking bob
-const peds=[];{const cap=TIER==='low'?40:TIER==='medium'?140:320;const tot=streets.reduce((a,s)=>a+(s.type==='ring'?6.283*s.r:s.a.distanceTo(s.b)),0);
- streets.forEach(s=>{const len=s.type==='ring'?6.283*s.r:s.a.distanceTo(s.b);const k=Math.round(cap*len/tot);for(let i=0;i<k;i++)peds.push({s,len,u:Math.random(),d:Math.random()<.5?1:-1,side:Math.random()<.5?1:-1,sp:1.1+Math.random()*.6,ph:Math.random()*6.283,lat:3.4+Math.random()*.9})})}
+const peds=[];{const cap=TIER==='low'?40:TIER==='medium'?140:320;const lengths=streets.map(s=>s.type==='ring'?6.283*s.r:s.a.distanceTo(s.b)),tot=lengths.reduce((a,b)=>a+b,0);
+ const lowCounts=TIER==='low'?lowStreetWalkerCounts(lengths,cap):null;
+ streets.forEach((s,index)=>{const len=lengths[index];const k=lowCounts?lowCounts[index]:Math.round(cap*len/tot);for(let i=0;i<k;i++)peds.push({s,len,u:Math.random(),d:Math.random()<.5?1:-1,side:Math.random()<.5?1:-1,sp:1.1+Math.random()*.6,ph:Math.random()*6.283,lat:3.4+Math.random()*.9})})}
 const pedGeo=(()=>{const col=(g,r,gg,b)=>{const n=g.attributes.position.count,c=new Float32Array(n*3);for(let i=0;i<n;i++)c.set([r,gg,b],i*3);g.setAttribute('color',new THREE.BufferAttribute(c,3));g.deleteAttribute('uv');return g};
  return mergeGeometries([col(new THREE.CapsuleGeometry(.2,.5,2,6).translate(0,1.12,0),1,1,1),col(new THREE.SphereGeometry(.15,8,6).translate(0,1.66,0),.86,.66,.5),
   col(new THREE.BoxGeometry(.13,.7,.15).translate(.1,.38,0),.08,.09,.12),col(new THREE.BoxGeometry(.13,.7,.15).translate(-.1,.38,0),.08,.09,.12)])})();

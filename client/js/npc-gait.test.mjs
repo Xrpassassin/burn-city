@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeGait, stepGait, strideAt, GAIT } from './npc-gait.mjs';
+import { citizenRenderYaw, SHARED_OFFICER } from './citizens-core.mjs';
 const dt = 1 / 60;
 // 1) no instant start, no snap turn, stops on the spot, cadence follows distance
 { const g = makeGait(.3); let x = 0, z = 0, prevYaw = null, maxTurn = 0, vs = [];
@@ -35,7 +36,19 @@ assert.match(cz, /const GAIT_ON = Q\.get\('gait'\) !== 'classic'/);
 // actors (and the selected actor after release) fall back to their route yaw.
 // A server-confirmed startle overrides the local gaze with the shared heading,
 // as does the shared officer’s authoritative route. Bounded visual recoil is identical in both LODs.
-assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), a\.sharedResidentState===\x27startled\x27\|\|a\.named\?\.id===SHARED_OFFICER\.id\?a\.yaw:\(a\.chatYaw \?\? a\.yaw\), a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
-assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), a\.sharedResidentState===\x27startled\x27\|\|a\.named\?\.id===SHARED_OFFICER\.id\?a\.yaw:\(a\.chatYaw \?\? a\.yaw\), a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
+assert.match(cz, /idleSway\(a, now, _sw\); s\.root\.rotation\.set\(\(a\.scuffling \? Math\.sin\(now \* \.009\) \* \.13 : 0\) \+ _sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)/, 'near LOD keeps sway and route lean with the conversation heading');
+assert.match(cz, /idleSway\(a, now, _sw\); q\.setFromEuler\(eu\.set\(_sw\.x - \.18\*\(a\.sharedReactionW\|\|0\), citizenRenderYaw\(a\), a\.lean \+ _sw\.z\)\)/, 'far LOD keeps sway and route lean with the same heading fallback');
+// Exercise the actual shared near/far heading behavior, including a zero
+// conversation yaw, release, authority precedence, and preview-off fallback.
+{
+  const route={yaw:1.23,chatYaw:0};
+  assert.equal(citizenRenderYaw(route),0);
+  assert.equal(citizenRenderYaw({...route,chatYaw:null}),route.yaw);
+  assert.equal(citizenRenderYaw({...route,sharedSocial:true}),route.yaw);
+  assert.equal(citizenRenderYaw({...route,sharedSocial:false}),0);
+  assert.equal(citizenRenderYaw({...route,sharedResidentState:'startled'}),route.yaw);
+  assert.equal(citizenRenderYaw({...route,named:SHARED_OFFICER}),route.yaw);
+  assert.equal(citizenRenderYaw({...route,sharedResidentState:'normal'}),0);
+}
 assert.doesNotMatch(cz, /customProgramCacheKey = \(\) => 'vat-(?!shared)/, 'still ONE shared citizens program');
 console.log('npc-gait: eased starts/stops, rate-limited turns, distance-driven cadence, no lockstep, idle sway, kill switch wired');

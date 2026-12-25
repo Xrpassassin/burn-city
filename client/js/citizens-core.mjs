@@ -82,6 +82,29 @@ export const BUDGET = {   // near (rigged) slots / near radius m / far cull radi
 };
 export const budgetFor = (tier, mobile) => mobile && tier === 'high' ? BUDGET.phoneHigh : (BUDGET[tier] || BUDGET.medium);
 
+// Allocate the low-tier street walkers as a single budget, rather than
+// rounding each road independently (which can create extra actors).
+// Largest remainder maintains proportional coverage with stable street-order
+// ties. Zero-length roads receive no walkers; canonical source indices stay
+// contiguous so the paired social preview can reuse existing slots.
+export function lowStreetWalkerCounts(lengths, cap=40) {
+  const weights=lengths.map(n=>Number.isFinite(n)&&n>0?n:0);
+  const total=weights.reduce((a,b)=>a+b,0);
+  if(!total||!Number.isInteger(cap)||cap<=0)return weights.map(()=>0);
+  const shares=weights.map(n=>cap*n/total),counts=shares.map(Math.floor);
+  const rank=shares.map((n,i)=>({i,remainder:n-counts[i]})).sort((a,b)=>b.remainder-a.remainder||a.i-b.i);
+  const left=cap-counts.reduce((a,b)=>a+b,0);
+  for(let i=0;i<left;i++)counts[rank[i].i]++;
+  return counts;
+}
+
+// Authority heading wins over a locally selected conversation gaze in both
+// skinned and instanced LODs. A zero-valued conversation yaw is valid.
+export function citizenRenderYaw(actor) {
+  return actor.sharedSocial||actor.sharedResidentState==='startled'||actor.named?.id===SHARED_OFFICER.id
+    ? actor.yaw : (actor.chatYaw ?? actor.yaw);
+}
+
 // Keep the capability of the confirmed room even while its rows are absent.
 // A browser offline event can arrive well before its native WebSocket closes;
 // queued rows must not make the resident interactable during that gap.

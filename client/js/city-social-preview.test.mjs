@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
+import {lowStreetWalkerCounts,socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
 import {npcProfile} from './npc-life-core.mjs';
 const ids=['resident-19','resident-123'];
 const calm=[
@@ -79,4 +79,18 @@ test('actual renderer helper preserves and restores reserved low slot without ch
  const disabled={i:slot,model:'trekker',x:1,z:2,yaw:0};
  preserveSocialLocal(disabled);disabled.n={x:11.6,z:60,yaw:-Math.PI/2};
  assert.equal(restoreSocialLocal(disabled),true);assert.equal('n' in disabled,false);
+});
+
+test('street-level proportional rounding cannot exceed native low-tier forty-walker budget',()=>{
+ for(const lengths of [Array(41).fill(1),Array(100).fill(1),[0,12,60,3,8,2,105,1],Array.from({length:120},(_,i)=>i+1)]){
+   const counts=lowStreetWalkerCounts(lengths);
+   const cap=counts.reduce((a,b)=>a+b,0),pair=socialResidentSlots(cap,10);
+   assert.equal(cap,40);
+   assert.deepEqual(counts,lowStreetWalkerCounts(lengths));
+   assert.ok(counts.every((n,i)=>Number.isInteger(n)&&n>=0&&(!n||lengths[i]>0)));
+   const total=lengths.reduce((a,b)=>a+b,0);
+   assert.ok(counts.every((n,i)=>Math.abs(n-40*lengths[i]/total)<1));
+   assert.deepEqual(pair,[[19,'resident-19'],[33,'resident-123']]);
+ }
+ assert.deepEqual(lowStreetWalkerCounts([0,NaN,-1]),[0,0,0]);
 });

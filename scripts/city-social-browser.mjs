@@ -137,10 +137,12 @@ try{
   const phone=await open(true,false);
   const baseline=await phone.p.evaluate(()=>{
    const cc=window.__cityCitizens,c=window.__city;
-   return {slots:c.pedMesh.count,actual:cc.agents.filter(a=>a.src===c.pedMesh).length,localMorgan:cc.agents.filter(a=>a.mind?.profile.id==='resident-19').map(a=>a.mind.profile.name),localRowan:cc.agents.filter(a=>a.mind?.profile.id==='resident-123').length,reservations:cc.agents.filter(a=>a.sharedSocialId).map(a=>({slot:a.i,id:a.sharedSocialId,model:a.model,local:a.mind?.profile.id??null,source:a.src===c.pedMesh})).sort((a,b)=>Number(a.id.slice(9))-Number(b.id.slice(9))),social:cc.agents.filter(a=>a.sharedSocial||a.sharedSocialLocal).length,active:!!window.__cityWanted?.active};
+   return {tier:c.TIER,slots:c.pedMesh.count,actual:cc.agents.filter(a=>a.src===c.pedMesh).length,localMorgan:cc.agents.filter(a=>a.mind?.profile.id==='resident-19').map(a=>a.mind.profile.name),localRowan:cc.agents.filter(a=>a.mind?.profile.id==='resident-123').length,reservations:cc.agents.filter(a=>a.sharedSocialId).map(a=>({slot:a.i,id:a.sharedSocialId,model:a.model,local:a.mind?.profile.id??null,source:a.src===c.pedMesh})).sort((a,b)=>Number(a.id.slice(9))-Number(b.id.slice(9))),social:cc.agents.filter(a=>a.sharedSocial||a.sharedSocialLocal).length,active:!!window.__cityWanted?.active};
   });
+  console.log('Flag-off native baseline',JSON.stringify(baseline));
+  assert.equal(baseline.tier,'low');
   assert.equal(baseline.actual,baseline.slots);
-  assert.ok(baseline.slots<=40,'native low graphics remains within its existing forty-walker budget');
+  assert.equal(baseline.slots,40,'native low graphics remains within its existing forty-walker budget');
   assert.deepEqual(baseline.localMorgan,['Morgan Gray']);
   assert.equal(baseline.localRowan,0);
   assert.equal(baseline.social,0);
@@ -152,7 +154,6 @@ try{
   assert.equal(baseline.active,false);
   assert.deepEqual(phone.errors,[]);
   await phone.p.screenshot({path:out+'/phone-flag-off.png'});
-  console.log('Flag-off native baseline',JSON.stringify(baseline));
  }else{
  minute(0);
  const phone=await open(true),freeze=await phone.c.newCDPSession(phone.p);
@@ -162,7 +163,7 @@ try{
  await phone.p.bringToFront();
  const before=await Promise.all(clients.map(c=>sample(c,{stage:'rest',phase:'idle'})));
  before.forEach(assertIdentity);
- assert.ok(before[0].streetSlots<=40,'native low graphics lacks original Rowan slot and keeps forty-walker budget');
+ assert.equal(before[0].streetSlots,40,'native low graphics lacks original Rowan slot and keeps forty-walker budget');
  assert.ok(before[0].actors[1].slot!==123,'existing low-tier slot reserved instead');
  assert.equal(before[0].actors[0].slot,19);
  assert.ok(before[0].actors.every(a=>a.sourceSlot&&a.localPosePreserved&&(!a.local||a.local==='resident-'+a.slot)),'real renderer reserved existing local slots without overwriting their minds');

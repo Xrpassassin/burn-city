@@ -55,6 +55,13 @@ export function makeLifeLayer(THREE) {
       if(s.protectedArm!=='L'){turn(B.upperarmL,right,.55*duty);turn(B.forearmL,right,1.05*duty);}
       return;
     }
+    const incident=Math.max(0,Math.min(1,a.sharedIncidentW||0));
+    if(incident>.01){
+      // A short relaxed scene check / nod. Keep both hands in authored idle;
+      // no equipment, pursuit, or additional gesture event is introduced.
+      s.root.updateMatrixWorld(true);right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
+      turn(B.neck,right,-.12*incident);turn(B.head,right,-.075*incident);return;
+    }
     const recoil=Math.max(0,Math.min(1,a.sharedReactionW||0));
     if(recoil>.01){
       // Shared event poses blend in and out over the authored idle rig. Keep

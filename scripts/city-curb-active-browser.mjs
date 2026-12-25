@@ -94,8 +94,11 @@ try{
      let claiming=false;
      window.__citySend=function(message){
       claiming=message.t==='cv'&&message.op==='claim-active';
-      try{return send(message);}finally{
-       if(claiming){socket.send=transmit;window.__citySend=send;}
+      let submitted=false;
+      try{submitted=send(message)===true;return submitted;}finally{
+       // A locally queued intent has not touched the wire; keep the real
+       // stale-pose fixture until the actual immediate pose+claim submits.
+       if(claiming&&submitted){socket.send=transmit;window.__citySend=send;}
        claiming=false;
       }
      };

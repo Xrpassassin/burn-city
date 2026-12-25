@@ -300,7 +300,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           // Keep the same actor hidden while awaiting a server receipt. Do
           // not swap in a cosmetic local resident on visibility/reconnect.
           a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
-          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
+          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
           a.sharedResidentMissing=true;a.sharedSocial=social;a.sharedSocialMeeting=false;
           a.tag?.classList.remove('czSharedStartled');
           syncSharedNpcChat(a,null);
@@ -316,7 +316,8 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         const ease=1-Math.exp(-12*receiptDt);
         // The beat actor or witness must catch up to its actual server row on a
         // slow phone, but not jump across the plaza after a stalled frame.
-        const gap=Math.hypot(x-a.x,z-a.z),move=bounded&&gap>0?Math.min(ease,receiptDt*2.4/gap):ease;
+        const dutyWalking=dutyOfficer&&(state==='responding'||a.sharedResidentState==='responding'),speedCap=dutyWalking?1.6:2.4;
+        const gap=Math.hypot(x-a.x,z-a.z),move=bounded&&gap>0?Math.min(ease,receiptDt*speedCap/gap):ease;
         const turn=wrap(yaw-a.yaw)*ease;
         const socialStep=social?stepSharedSocialMotion(a,x,z,receiptDt):0;
         if(!social){a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;}
@@ -333,16 +334,19 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         }
         a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
         a.sharedDutyW=(a.sharedDutyW||0)+((state==='acknowledging'?1:0)-(a.sharedDutyW||0))*(1-Math.exp(-8*receiptDt));
+        const incidentCheck=dutyOfficer&&state==='responding'&&row[9]==='check'&&Math.hypot(x-a.x,z-a.z)<.25;
+        a.sharedIncidentW=(a.sharedIncidentW||0)+((incidentCheck?1:0)-(a.sharedIncidentW||0))*(1-Math.exp(-8*receiptDt));
         a.sharedObserveW=(a.sharedObserveW||0)+((state==='observing'?1:0)-(a.sharedObserveW||0))*(1-Math.exp(-8*receiptDt));
         a.sharedSupportW=(a.sharedSupportW||0)+((state==='reassured'?1:0)-(a.sharedSupportW||0))*(1-Math.exp(-8*receiptDt));
-        a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?'Thanks for checking in':sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
+        a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?'Thanks for checking in':sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
         // A held server row can still be approaching on a slow display.
         // Advance real gait by covered distance until the visible body arrives.
-        const visualSpeed=social?(receiptDt>0?socialStep/receiptDt:a.v):(moving?.8:0);
+        const moved=Math.hypot(a.x-oldX,a.z-oldZ);
+        const visualSpeed=social?(receiptDt>0?socialStep/receiptDt:a.v):dutyWalking?(receiptDt>0?moved/receiptDt:0):(moving?.8:0);
         a.v+=(visualSpeed-a.v)*ease;a.lean=0;
         a.sharedSocialMeeting=social&&row[9]==='meeting'&&Math.hypot(x-a.x,z-a.z)<.06&&a.v<.25&&Math.abs(wrap(yaw-a.yaw))<.18;
         a.yawRate=wrap(a.yaw-prevYaw)/dt;
-        const step=social?socialStep:oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
+        const step=social?socialStep:dutyWalking?moved:Math.min(.2,moved);
         const pivot=a.v<.35?Math.abs(wrap(a.yaw-prevYaw))*.22:0;
         a.ph=(a.ph+(step+pivot)/FAR[a.model].stride)%1;
         const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
@@ -353,7 +357,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
-        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
         restoreSocialLocal(a);
       }
       if(a.beach){

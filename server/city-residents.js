@@ -3,6 +3,7 @@
 // no damage/reward state. Re-use the authoritative city footprint.
 const { layout, mapped, cityBlocked } = require('./city-blockers');
 const REACTION_MS=3500, OBSERVE_MS=7000, OBSERVE_RADIUS=16, SUPPORT_MS=7000;
+const DUTY_WALK=1.15, DUTY_HOLD_MS=3000, DUTY_CLEARANCE=1.8;
 const { SHARED_OFFICER }=require('../client/js/citizens-core.mjs');
 const OFFICER_ROUTE=Object.freeze({id:SHARED_OFFICER.id,x0:-3,z0:59,x1:1,z1:59,leg:5000,rest:2000});
 const ROUTES=Object.freeze([
@@ -21,6 +22,29 @@ function checkedRoute({route=ROUTES[0],map=mapped,blocked=cityBlocked}={}) {
     if(!map(p(lerp(x0,x1,i/steps)+ox,lerp(z0,z1,i/steps)+oz)))return false;
   return ![-.35,0,.35].some(d=>blocked(p(x0-d*dz/len,z0+d*dx/len),p(x1-d*dz/len,z1+d*dx/len)));
 }
+// Existing officer and named-resident plaza routes only. The destination is
+// a stand-off beside the recorded incident, never the visitor/player. These
+// authored offsets separate the officer's whole corridor from both residents'
+// original walk lanes. All footprint checks use the live city layout.
+function dutyRoute(source,officer){
+  if(!source||!officer||!['dex','calloway'].includes(source[0])||officer[0]!==SHARED_OFFICER.id)return null;
+  if(![source[1],source[3],officer[1],officer[3]].every(Number.isFinite)||officer[1]<-3||officer[1]>1||officer[3]!==59)return null;
+  if(source[0]==='dex'?(source[1]!==4||source[3]<54||source[3]>57.5):(source[1]<-9||source[1]>-6||source[3]!==54))return null;
+  return {x0:officer[1],z0:officer[3],x1:source[0]==='dex'?4-DUTY_CLEARANCE:source[1],z1:source[0]==='dex'?source[3]:54+DUTY_CLEARANCE};
+}
+function dutyFrame(reaction,t,source,blocked){
+  const {route,leg,at,incident}=reaction,elapsed=Math.max(0,t-at),heading=Math.atan2(route.x1-route.x0,route.z1-route.z0);
+  if(elapsed<leg)return {phase:'approach',x:lerp(route.x0,route.x1,elapsed/leg),z:lerp(route.z0,route.z1,elapsed/leg),yaw:heading,moving:1};
+  if(elapsed<leg+DUTY_HOLD_MS){
+    const here=p(route.x1,route.z1),person=source&&p(source[1],source[3]);
+    // No retargeting or departure from the fixed route. A nearby current
+    // citizen may receive a glance; otherwise check the recorded scene area.
+    const look=person&&Math.hypot(person.x-here.x,person.z-here.z)<=3.2&&!blocked(here,person)?person:incident;
+    return {phase:'check',x:here.x,z:here.z,yaw:Math.atan2(look.x-here.x,look.z-here.z),moving:0};
+  }
+  const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
+  return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
+}
 function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false}={}) {
   let version=null,revision=0,t=now;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
@@ -35,18 +59,29 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     let dirty=false;
     for(const a of actors){
       const {route:r}=a;
-      if(changed)a.valid=checkedRoute({route:r,map,blocked});
+      if(changed){
+        a.valid=checkedRoute({route:r,map,blocked});
+        if(a.reaction?.state==='responding')a.reaction.valid=checkedRoute({route:a.reaction.route,map,blocked});
+      }
       if(a.reaction && t>=a.reaction.until){a.paused+=a.reaction.until-a.reaction.at;a.reaction=null;}
-      let row=null;
-      if(a.valid){
+      let row=null,phaseName=null;
+      if(a.valid&&a.reaction?.state==='responding'){
+        // A changed/blocked layout cannot leak a path through geometry. Hide
+        // this one authority row while invalid; no substitute local actor.
+        if(a.reaction.valid){
+          const source=actors.find(s=>s.route.id===a.reaction.target)?.row;
+          const f=dutyFrame(a.reaction,t,source,blocked);phaseName=f.phase;
+          row=[r.id,Math.round(f.x*10)/10,0,Math.round(f.z*10)/10,f.yaw,f.moving];
+        }
+      }else if(a.valid){
         const phase=((a.reaction?a.reaction.at:t)-started-a.paused)%(2*(r.leg+r.rest)),forward=phase<r.leg+r.rest,leg=forward?phase:phase-r.leg-r.rest;
         const k=Math.min(1,leg/r.leg),f=forward?k:1-k;
         const x=Math.round(lerp(r.x0,r.x1,f)*10)/10,z=Math.round(lerp(r.z0,r.z1,f)*10)/10;
         const yaw=forward?Math.atan2(r.x1-r.x0,r.z1-r.z0):Math.atan2(r.x0-r.x1,r.z0-r.z1);
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
-      const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null]);
-      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq]:[])]:null;dirty=true;}
+      const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null,phaseName]);
+      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq]:a.reaction?.state==='responding'?[a.reaction.seq,phaseName]:[])]:null;dirty=true;}
     }
     if(visit){
       const s=visit.tick(t,v);
@@ -83,6 +118,19 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};
     tick(t);return true;
   }
+  // Upgrade only this exact accepted civic event's existing acknowledgement.
+  // If the extra walk is not safe in the current map, retain the original
+  // harmless acknowledgment. A later event cannot interrupt an active visit.
+  function dispatchCivicVisit(id,seq,at){
+    if(!Number.isSafeInteger(seq)||seq<=0||at!==t)return false;
+    const source=actors.find(a=>a.route.id===id&&a.route!==OFFICER_ROUTE),r=source?.row;
+    const duty=actors.find(a=>a.route===OFFICER_ROUTE),o=duty?.row;
+    if(!r||source.reaction?.state!=='startled'||source.reaction.at!==t||!o||duty.reaction?.state!=='acknowledging'||duty.reaction.at!==t)return false;
+    const route=dutyRoute(r,o);if(!route||!checkedRoute({route,map,blocked}))return false;
+    const leg=Math.ceil(1000*Math.hypot(route.x1-route.x0,route.z1-route.z0)/DUTY_WALK);
+    duty.reaction={at:t,until:t+2*leg+DUTY_HOLD_MS,state:'responding',seq,target:id,incident:p(r[1],r[3]),route,leg,valid:true};
+    tick(t);return true;
+  }
   // Existing named, currently recovered resident only. Commit the district
   // receipt synchronously after pose/route validation and before the nod.
   function checkIn(id,pos,at,commit){
@@ -94,6 +142,6 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     tick(t);return seq;
   }
   tick(now);
-  return {tick,confront,observeIncident,checkIn,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
+  return {tick,confront,observeIncident,dispatchCivicVisit,checkIn,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
 }
-module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE,OBSERVE_MS};
+module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE,OBSERVE_MS,dutyRoute,DUTY_WALK,DUTY_HOLD_MS};

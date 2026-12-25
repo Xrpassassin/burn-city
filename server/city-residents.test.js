@@ -166,3 +166,45 @@ test('witness observation neither retargets nor blocks a real direct confrontati
   assert.equal(a.observeIncident('calloway',3,6900),false,'already-startled source is never re-routed');
   a.tick(10400);assert.deepEqual(row('calloway').slice(1,4),witness.slice(1,4));
 });
+
+test('civic officer visit uses only checked stand-off corridors, separate from both named resident lanes',()=>{
+ const {dutyRoute,OFFICER_ROUTE,DUTY_WALK,DUTY_HOLD_MS}=require('./city-residents');
+ const id=OFFICER_ROUTE.id;
+ // All .5m grid points including every actual endpoint. Live dispatch also
+ // checks each exact .1m server pose before it can leave the original beat.
+ for(let x=-3;x<=1;x+=.5){
+   for(let z=54;z<=57.5;z+=.5){const r=dutyRoute(['dex',4,0,z],[id,x,0,59]);assert.ok(r&&checkedRoute({route:r}),JSON.stringify(r));assert.ok(Math.max(r.x0,r.x1)<=2.2,'entire path is >=1.8m from Dex lane');assert.ok(Math.min(r.x0,r.x1)>-6,'no Calloway lane crossing');}
+   for(let cx=-9;cx<=-6;cx+=.5){const r=dutyRoute(['calloway',cx,0,54],[id,x,0,59]);assert.ok(r&&checkedRoute({route:r}),JSON.stringify(r));assert.ok(Math.min(r.z0,r.z1)>=55.8,'entire path is >=1.8m from Calloway lane');assert.ok(Math.max(r.x0,r.x1)<4,'no Dex lane crossing');}
+ }
+ assert.equal(dutyRoute(['dex',4,0,99],[id,0,0,59]),null);assert.equal(dutyRoute(['dex',4,0,54],[id,10,0,59]),null);
+ const a=makeResidents(()=>{}, {now:1000,officer:true});const row=id=>a.snapshot().find(r=>r[0]===id);const when=3100;
+ a.tick(when);const origin=row(id),target=row('dex'),route=dutyRoute(target,origin),leg=Math.ceil(1000*Math.hypot(route.x1-route.x0,route.z1-route.z0)/DUTY_WALK),end=when+2*leg+DUTY_HOLD_MS;
+ assert.equal(a.dispatchCivicVisit('dex',9,when),false,'no accepted source');
+ assert.equal(a.confront('dex',{x:target[1]-1,y:0,z:target[3]},when),true);assert.equal(row(id)[7],'acknowledging');
+ assert.equal(a.dispatchCivicVisit('dex',0,when),false,'not a valid event sequence');assert.equal(a.dispatchCivicVisit('dex',9,when),true);
+ assert.deepEqual(row(id).slice(1,4),origin.slice(1,4));assert.deepEqual(row(id).slice(7),['responding',9,'approach']);
+ let prev=row(id),distanceTravelled=0;const seen=new Set();
+ for(let t=when+100;t<end;t+=100){
+   a.tick(t);const n=row(id);assert.equal(n[7],'responding');assert.equal(n[8],9);seen.add(n[9]);
+   const d=Math.hypot(n[1]-prev[1],n[3]-prev[3]);assert.ok(d<=DUTY_WALK*.1+.15,'walking speed plus tenth-metre rounding');distanceTravelled+=d;
+   const cross=(n[1]-route.x0)*(route.z1-route.z0)-(n[3]-route.z0)*(route.x1-route.x0);
+   assert.ok(Math.abs(cross)/Math.hypot(route.x1-route.x0,route.z1-route.z0)<.08,'same exact checked corridor');
+   if(n[9]==='check'){assert.deepEqual(n.slice(1,4),[route.x1,0,route.z1]);assert.equal(n[5],0)}else assert.equal(n[5],1);
+   assert.equal(a.snapshot().filter(r=>r[0]===id).length,1);prev=n;
+ }
+ assert.deepEqual([...seen],['approach','check','return']);assert.ok(distanceTravelled>Math.hypot(route.x1-route.x0,route.z1-route.z0)*1.8);
+ a.tick(end);const resumed=row(id);assert.deepEqual(resumed.slice(1,4),origin.slice(1,4));assert.equal(resumed[7],'normal');assert.equal(resumed.length,8);
+ a.tick(end+500);assert.ok(Math.hypot(row(id)[1]-resumed[1],row(id)[3]-resumed[3])<=.5,'same original beat continues');
+});
+
+test('officer fallback is harmless; later event cannot retarget; changed blocked layout removes authority row until return',()=>{
+ const {OFFICER_ROUTE,dutyRoute,DUTY_WALK,DUTY_HOLD_MS}=require('./city-residents');const id=OFFICER_ROUTE.id;
+ let version=1,wall=false;const a=makeResidents(()=>{}, {now:1000,officer:true,view:()=>({v:version}),map:()=>true,blocked:(from,to)=>wall&&from.z!==to.z&&Math.min(from.x,to.x)<3});
+ const row=id=>a.snapshot().find(r=>r[0]===id),pos=r=>({x:r[1],y:0,z:r[3]});a.tick(2000);const target=row('dex');
+ assert.ok(a.confront('dex',pos(target),2000));wall=true;assert.equal(a.dispatchCivicVisit('dex',1,2000),false);assert.equal(row(id)[7],'acknowledging','blocked path retains original stationary response');
+ wall=false;a.tick(6000);const start=row(id),origin=row('calloway'),route=dutyRoute(origin,start),leg=Math.ceil(1000*Math.hypot(route.x1-route.x0,route.z1-route.z0)/DUTY_WALK),end=6000+2*leg+DUTY_HOLD_MS;
+ assert.ok(a.confront('calloway',pos(origin),6000));assert.ok(a.dispatchCivicVisit('calloway',2,6000));
+ a.tick(6500);assert.ok(a.confront('dex',pos(row('dex')),6500));assert.equal(a.dispatchCivicVisit('dex',3,6500),false);assert.equal(row(id)[8],2,'another accepted incident never interrupts the municipal walk');
+ wall=true;version++;a.tick(7000);assert.equal(row(id),undefined,'newly obstructed corridor fails closed');
+ a.tick(end);assert.equal(row(id)[7],'normal');assert.deepEqual(row(id).slice(1,4),start.slice(1,4));
+});

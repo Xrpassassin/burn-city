@@ -215,8 +215,10 @@ try{
   let claiming=false;
   window.__citySend=function(message){
    claiming=message.t==='cv'&&message.op==='claim';
-   try{return send(message);}finally{
-    if(claiming){socket.send=transmit;window.__citySend=send;}
+   let submitted=false;
+   try{submitted=send(message)===true;return submitted;}finally{
+    // Keep the existing stale-pose gate throughout a locally unsent claim.
+    if(claiming&&submitted){socket.send=transmit;window.__citySend=send;}
     claiming=false;
    }
   };

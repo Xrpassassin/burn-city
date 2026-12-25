@@ -1,6 +1,6 @@
 // Actual XRPL forecourts and spaces between towers, not road texture.
 // Same-frame define toggle isolates the ground shader from live scene motion.
-// Cold default and explicit preview preserve world data, masks and navigation.
+// Cold no-param production default and explicit rollback preserve world data, masks and navigation.
 import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
@@ -15,6 +15,7 @@ const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
 const near=(x,y,eps=1e-7)=>assert.ok(Math.abs(x-y)<eps,`${x} != ${y}`);
 async function boot(config,flags={}){
  const [name,w,h,mobile,q,byte]=config,ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+ await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
  await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
  await ctx.routeWebSocket('**/*',ws=>ws.close());
  await ctx.addInitScript(()=>{let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
@@ -42,9 +43,7 @@ async function walk(p,ctx,mobile,w,h){const v=views[0],start=await p.evaluate(v=
 // step (dt <= .05, rate .5). From clear, >80% needs at least 64 rendered
 // frames, which can exceed 60s at <1fps on hosted SwiftShader. Test actual
 // manual selection and onset separately from the steady-state shader proof.
-async function manualRain(p,mobile){
- const before=await p.evaluate(()=>({mode:window.__weatherMode(),wet:window.__city.U.wet.value,at:performance.now(),t:window.__city.U.t.value}));
- assert.equal(before.mode,'clear');assert.equal(before.wet,0);
+async function openSettings(p,mobile){
  const opener=await p.waitForFunction(()=>{
   const gear=document.getElementById('bcMenuGear'),chip=document.getElementById('wchip'),view=document.getElementById('vExit');
   const button=[gear,chip,view].find(b=>{const r=b?.getBoundingClientRect();return r&&r.width>0&&r.height>0&&!b.hidden&&!b.classList.contains('gm-tucked')&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))&&!b.getAnimations().some(a=>a.playState==='running')});
@@ -55,6 +54,22 @@ async function manualRain(p,mobile){
  },null,{timeout:30000}).then(h=>h.jsonValue());
  const press=l=>mobile?l.tap():l.click();
  await press(p.locator('#'+opener));if(opener==='vExit'){await p.locator('#vMenu.on').waitFor();await press(p.locator('#vMenu [data-gm="1"]'));}await p.waitForFunction(()=>window.__bcMenu?.isOpen()&&document.getElementById('bcGameMenu')?.classList.contains('vis'));
+ return {opener,press};
+}
+async function verifyShare(p,mobile,enabled){
+ const previous=await p.evaluate(()=>navigator.clipboard.readText());
+ const {press}=await openSettings(p,mobile);
+ await press(p.locator('#gmTab-help'));
+ await press(p.locator('#bcGameMenu [data-proxy="copyLink"]'));
+ const copied=await p.waitForFunction(async previous=>{const s=await navigator.clipboard.readText();return s&&s!==previous?s:false;},previous,{timeout:30000}).then(h=>h.jsonValue());
+ const url=new URL(copied);assert.equal(url.origin,base);assert.equal(url.pathname,'/');assert.equal(url.searchParams.get('civicground'),enabled?null:'0');
+ await p.waitForFunction(()=>!window.__bcMenu.isOpen());
+ console.log('share link',mobile?'phone':'desktop',enabled?'default':'rollback',url.searchParams.get('civicground'));
+}
+async function manualRain(p,mobile){
+ const before=await p.evaluate(()=>({mode:window.__weatherMode(),wet:window.__city.U.wet.value,at:performance.now(),t:window.__city.U.t.value}));
+ assert.equal(before.mode,'clear');assert.equal(before.wet,0);
+ const {opener,press}=await openSettings(p,mobile);
  if(await p.evaluate(()=>window.__bcMenu.tab())!=='game')await press(p.getByRole('tab',{name:'Game',exact:true}));
  const weather=p.locator('#weather');await weather.waitFor({state:'visible'});assert.equal(await weather.inputValue(),'clear');
  const selectedAt=await p.evaluate(()=>performance.now());await weather.selectOption('rain');
@@ -65,4 +80,4 @@ async function manualRain(p,mobile){
  await press(p.getByRole('button',{name:'Close settings'}));await p.waitForFunction(()=>!window.__bcMenu.isOpen());
  return {opener,before,first,selectionToObservationMs:first.at-selectedAt,minimumFramesTo80:Math.floor(Math.log(.2)/Math.log(.975))+1};
 }
-try{for(const config of configs){const [name,w,h,mobile]=config;let prior;for(const enabled of [false,true]){const {p,ctx,faults,ready,url}=await boot(config,enabled?{civicground:'1'}:{});try{const state=await p.evaluate(sig);assert.equal(state.flag,enabled);delete state.flag;if(!enabled){prior=state;}else{assert.deepEqual(state,prior,'exact existing district/road/rail/collision/wet geometry');for(const v of views){const r=await capture(p,v,!!shots,v===views[0]);assert.equal(r.old.hash,r.restore.hash);assert.equal(r.candidate.hash,r.again.hash);assert.equal(r.old.draws,r.candidate.draws);assert.equal(r.old.tris,r.candidate.tris);assert.ok(r.diff.mean>.5&&r.diff.fraction>.02,'visible actual ground material difference');if(r.effects.thermalOld){assert.ok(r.effects.thermalOld.mean>.25&&r.effects.thermalNew.mean>=r.effects.thermalOld.mean*.65,'actual thermal visibility preserved');}for(const [label,data] of r.images)writeFileSync(shots+'/'+name+'-'+v.label+'-'+label+'.jpg',Buffer.from(data,'base64'));delete r.images;console.log('ground',name,v.label,JSON.stringify(r));}console.log('walk',name,JSON.stringify(await walk(p,ctx,mobile,w,h)));console.log('manual rain',name,JSON.stringify(await manualRain(p,mobile)));const wetURL=new URL(url);wetURL.searchParams.set('weather','rain');await p.goto(wetURL.href,{waitUntil:'domcontentloaded'});await ready();await p.waitForFunction(()=>window.__weatherMode()==='rain'&&window.__city.U.wet.value>.8,null,{timeout:60000});const wetState=await p.evaluate(sig);assert.equal(wetState.flag,true);delete wetState.flag;assert.deepEqual(wetState,prior,'exact same district/road/rail/collision/wet geometry in actual rain');console.log('rain ready',name,JSON.stringify(await p.evaluate(()=>({mode:window.__weatherMode(),wet:window.__city.U.wet.value,storm:window.__city.U.storm.value,t:window.__city.U.t.value}))));const rain=await capture(p,views[0],!!shots);assert.equal(rain.old.hash,rain.restore.hash);assert.equal(rain.candidate.hash,rain.again.hash);assert.ok(rain.effects.wetOld.mean>.15&&rain.effects.wetNew.mean>=rain.effects.wetOld.mean*.55,'actual puddle visibility preserved');assert.equal(rain.old.draws,rain.candidate.draws);assert.equal(rain.old.tris,rain.candidate.tris);for(const [label,data] of rain.images)writeFileSync(shots+'/'+name+'-rain-'+label+'.jpg',Buffer.from(data,'base64'));delete rain.images;console.log('rain',name,JSON.stringify(rain));}assert.deepEqual(faults,[]);}finally{await ctx.close();}}}}finally{await browser.close();}
+try{for(const config of configs){const [name,w,h,mobile]=config;let prior;for(const enabled of [false,true]){const {p,ctx,faults,ready,url}=await boot(config,enabled?{}:{civicground:'0'});try{const state=await p.evaluate(sig);assert.equal(state.flag,enabled);assert.equal(new URL(url).searchParams.get('civicground'),enabled?null:'0');await verifyShare(p,mobile,enabled);delete state.flag;if(!enabled){prior=state;}else{assert.deepEqual(state,prior,'exact existing district/road/rail/collision/wet geometry');for(const v of views){const r=await capture(p,v,!!shots,v===views[0]);assert.equal(r.old.hash,r.restore.hash);assert.equal(r.candidate.hash,r.again.hash);assert.equal(r.old.draws,r.candidate.draws);assert.equal(r.old.tris,r.candidate.tris);assert.ok(r.diff.mean>.5&&r.diff.fraction>.02,'visible actual ground material difference');if(r.effects.thermalOld){assert.ok(r.effects.thermalOld.mean>.25&&r.effects.thermalNew.mean>=r.effects.thermalOld.mean*.65,'actual thermal visibility preserved');}for(const [label,data] of r.images)writeFileSync(shots+'/'+name+'-'+v.label+'-'+label+'.jpg',Buffer.from(data,'base64'));delete r.images;console.log('ground',name,v.label,JSON.stringify(r));}console.log('walk',name,JSON.stringify(await walk(p,ctx,mobile,w,h)));console.log('manual rain',name,JSON.stringify(await manualRain(p,mobile)));const wetURL=new URL(url);wetURL.searchParams.set('weather','rain');await p.goto(wetURL.href,{waitUntil:'domcontentloaded'});await ready();await p.waitForFunction(()=>window.__weatherMode()==='rain'&&window.__city.U.wet.value>.8,null,{timeout:60000});const wetState=await p.evaluate(sig);assert.equal(wetState.flag,true);delete wetState.flag;assert.deepEqual(wetState,prior,'exact same district/road/rail/collision/wet geometry in actual rain');console.log('rain ready',name,JSON.stringify(await p.evaluate(()=>({mode:window.__weatherMode(),wet:window.__city.U.wet.value,storm:window.__city.U.storm.value,t:window.__city.U.t.value}))));const rain=await capture(p,views[0],!!shots);assert.equal(rain.old.hash,rain.restore.hash);assert.equal(rain.candidate.hash,rain.again.hash);assert.ok(rain.effects.wetOld.mean>.15&&rain.effects.wetNew.mean>=rain.effects.wetOld.mean*.55,'actual puddle visibility preserved');assert.equal(rain.old.draws,rain.candidate.draws);assert.equal(rain.old.tris,rain.candidate.tris);for(const [label,data] of rain.images)writeFileSync(shots+'/'+name+'-rain-'+label+'.jpg',Buffer.from(data,'base64'));delete rain.images;console.log('rain',name,JSON.stringify(rain));}assert.deepEqual(faults,[]);}finally{await ctx.close();}}}}finally{await browser.close();}

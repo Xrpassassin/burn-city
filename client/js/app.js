@@ -1,3 +1,4 @@
+import {shipNeonEnabled,LEGACY_SHIP_PALETTE,NEON_SHIP_PALETTE,shipIsWhale,shipLegacyClass,shipVisualClass,shipNaturalScale,shipWhaleScale,installShipNeon,selfPaymentLoop,LOOP_LABEL,LOOP_NOTE} from './amm-ship-neon.mjs';
 import {clampShipScale,nearestBuildings,nearbyPoolInterest} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex,emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
@@ -1179,20 +1180,21 @@ const DOOR=(()=>{const list=[],byN={},byL={};bridges.forEach(b=>[0,1].forEach(en
 window.__doors=()=>DOOR.list.length;
 
 // ---------- pool traffic = real XRPL swaps: one ship per validated transaction through an AMM pool ----------
-// sails from the asset paid in toward the asset taken out · size ∝ log(XRP value) · gold = arbitrage loop · violet = multi-pool route · orange = big trade
-const SHIPN=Math.min(LV.cars,240),ships=new Array(SHIPN).fill(null);let shipI=0,shipLive=0;
-const cars=new THREE.InstancedMesh(hoverGeo,new THREE.MeshStandardMaterial({vertexColors:true,color:0xffffff,metalness:.85,roughness:.3,emissive:0x0a1430}),SHIPN);cars.frustumCulled=false;cars.name='AMM pool ships';if(GLASS_TUBES){cars.material.transparent=true;cars.renderOrder=5}S.add(cars);   // drawn after the glass shell + gold core so ships inside stay crisp
-const _hid=new THREE.Matrix4().makeScale(0,0,0),SHIPC={swap:new THREE.Color(0x9fe8ff),big:new THREE.Color(0xff8a2a),route:new THREE.Color(0xc77dff),arb:new THREE.Color(0xffc64a),whale:new THREE.Color(0xfff6c8)};const SHIPW=Array.from({length:SHIPN},()=>new THREE.Vector3());
-const isWhale=e=>!!(e&&e.pool&&e.xrp>=Math.max(500,(e.pool.tvl_xrp||0)*.03));
+// Sails from asset paid in toward asset taken out; size ∝ log(XRP value) subject to tube fit.
+// Neon palette: cyan swap, amber large, pale whale, violet multi-pool, green possible self-payment loop.
+const TX_NEON=shipNeonEnabled(Q),SHIPN=Math.min(LV.cars,240),ships=new Array(SHIPN).fill(null);let shipI=0,shipLive=0;
+const cars=new THREE.InstancedMesh(hoverGeo,installShipNeon(new THREE.MeshStandardMaterial({vertexColors:true,color:0xffffff,metalness:.85,roughness:.3,emissive:0x0a1430}),TX_NEON),SHIPN);cars.frustumCulled=false;cars.name='AMM pool ships';if(GLASS_TUBES){cars.material.transparent=true;cars.renderOrder=5}S.add(cars);   // drawn after the glass shell + gold core so ships inside stay crisp
+const _hid=new THREE.Matrix4().makeScale(0,0,0),SHIPC=Object.fromEntries(Object.entries(TX_NEON?NEON_SHIP_PALETTE:LEGACY_SHIP_PALETTE).map(([k,v])=>[k,new THREE.Color(v)]));const SHIPW=Array.from({length:SHIPN},()=>new THREE.Vector3());
+const isWhale=shipIsWhale;
 for(let i=0;i<SHIPN;i++){cars.setMatrixAt(i,_hid);cars.setColorAt(i,SHIPC.swap)}
 const carLG=new THREE.BufferGeometry();carLG.setAttribute('position',new THREE.BufferAttribute(new Float32Array(SHIPN*6).fill(-9999),3));const carC=new Float32Array(SHIPN*6);for(let i=0;i<SHIPN;i++)carC.set([1,.95,.85,1,.12,.1],i*6);carLG.setAttribute('color',new THREE.BufferAttribute(carC,3));
 const carL=new THREE.Points(carLG,glowMat(0xffffff,1.6,{vertexColors:true}));carL.frustumCulled=false;carL.name='AMM pool ship lights';if(GLASS_TUBES)carL.renderOrder=6;S.add(carL);const _q2=new THREE.Quaternion().setFromAxisAngle(UPV,Math.PI/2),_sv=new THREE.Vector3(),_sd=new THREE.Vector3();
 function spawnShip(e){const b=bridges.find(x=>(e.pool&&e.pool.amm&&x.p.amm===e.pool.amm)||x.p===e.pool);if(!b||!(e.xrp>0))return;
- const fwd=e.from?e.from===b.p.a:e.to?e.to===b.p.b:Math.random()<.5,sc=Math.min(4,Math.max(.45,.45+.55*Math.log10(1+e.xrp)));
- const wh=isWhale(e),kind=wh?'whale':e.arb?'arb':e.hops>1?'route':e.xrp>=TRADE_MIN?'big':'swap',i=shipI;shipI=(shipI+1)%SHIPN;if(!ships[i])shipLive++;
+ const fwd=e.from?e.from===b.p.a:e.to?e.to===b.p.b:Math.random()<.5,sc=shipNaturalScale(e.xrp);
+ const wh=isWhale(e),kind=shipLegacyClass(e,TRADE_MIN,wh),visualKind=shipVisualClass(e,TRADE_MIN,TX_NEON,wh),i=shipI;shipI=(shipI+1)%SHIPN;if(!ships[i])shipLive++;
  const D0=b.doors&&b.doors[fwd?0:1],D1=b.doors&&b.doors[fwd?1:0];
- const sc0=wh?Math.min(5,sc*1.4):sc;   // pneumatic tubes: fly down the centreline INSIDE the glass tube, scaled to fit inside b.r
- ships[i]={e,wh,b,fwd,t:0,dur:(5+b.curve.getLength()/40)*(.85+.08*sc)*(wh?1.6:1),sc:GLASS_TUBES?clampShipScale(sc0,b.r):sc0,sc0,side:GLASS_TUBES?0:(fwd?1:-1)*(b.r+1.1+sc*.55),alt:GLASS_TUBES?0:1.4+sc*.55+(i%3)*.7,D0,D1,docked:0};DOOR.flash(D0);cars.setColorAt(i,SHIPC[kind]);cars.instanceColor.needsUpdate=true;if(wh&&!e.replay)whaleToast(e,i);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind)}
+ const sc0=shipWhaleScale(sc,wh);   // pneumatic tubes: fly down the centreline INSIDE the glass tube, scaled to fit inside b.r
+ ships[i]={e,wh,b,fwd,t:0,dur:(5+b.curve.getLength()/40)*(.85+.08*sc)*(wh?1.6:1),sc:GLASS_TUBES?clampShipScale(sc0,b.r):sc0,sc0,side:GLASS_TUBES?0:(fwd?1:-1)*(b.r+1.1+sc*.55),alt:GLASS_TUBES?0:1.4+sc*.55+(i%3)*.7,D0,D1,docked:0};DOOR.flash(D0);cars.setColorAt(i,SHIPC[visualKind]);cars.instanceColor.needsUpdate=true;if(wh&&!e.replay)whaleToast(e,i);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind)}
 window.__ships=()=>ships.filter(Boolean).length;window.__spawnShip=e=>spawnShip(e);
 window.__shipState=()=>ships.map((s,i)=>s&&{i,amm:s.b.p.amm,r:s.b.r,sc:s.sc,side:s.side,alt:s.alt,t:s.t,dur:s.dur,p:SHIPW[i].toArray(),c:s.b.curve.getPoint(Math.min(1,Math.max(0,s.t/s.dur))).toArray()}).filter(Boolean);window.__bridges=()=>bridges.map(b=>({amm:b.p.amm,a:b.p.a,b:b.p.b,r:b.r,promoted:!!b.p.promoted,glass:!!(b.solid&&b.solid.material&&b.solid.material.uniforms&&b.solid.material.uniforms.ribs)}));
 function updCars(dt){if(!shipLive)return;const P=carLG.attributes.position;
@@ -1213,11 +1215,11 @@ function updCars(dt){if(!shipLive)return;const P=carLG.attributes.position;
 const XL='https://livenet.xrpl.org';let followI=-1,followH=null;
 const ago=w=>{const d=Math.max(0,(Date.now()-new Date(w).getTime())/1e3);return d<60?Math.round(d)+'s ago':d<3600?Math.round(d/60)+'m ago':Math.round(d/3600)+'h ago'};
 function descTrade(e,wh){const p=e.pool||{},buy=e.to||(p.a==='XRP'?p.b:p.a),sell=e.from||(buy===p.a?p.b:p.a),acc=e.account||'';
- const type=e.arb?'Arbitrage loop':e.hops>1?`Routed through ${e.hops} pools`:e.kind==='OfferCreate'?'DEX offer':'Swap';
+ const loop=selfPaymentLoop(e),type=loop?LOOP_LABEL:e.hops>1?`Routed through ${e.hops} pools`:e.kind==='OfferCreate'?'DEX offer':'Swap';
  return `<button class="x" aria-label="Close">✕</button><h2>${wh?'🐋 Whale trade':'🚀 Live trade'} · ${escH(p.a)} ⇄ ${escH(p.b)}</h2><table>
-<tr><td>Trade</td><td>${e.arb?`<b>Arbitrage</b> through ${escH(p.a)}/${escH(p.b)}`:`<b>Bought ${escH(buy)}</b> with ${escH(sell)}`}</td></tr>
+<tr><td>Trade</td><td>${loop?`<b>Self-payment</b> through ${escH(p.a)}/${escH(p.b)}`:`<b>Bought ${escH(buy)}</b> with ${escH(sell)}`}</td></tr>
 <tr><td>Size</td><td><b style="color:${wh?'#fff2a0':'#9fe8ff'}">${e.estimate?'~':''}${fmt(e.xrp,e.xrp<1?4:e.xrp<10?2:0)} XRP</b>${p.tvl_xrp&&e.xrp/p.tvl_xrp>=1e-4?` <span class="dim">${(100*e.xrp/p.tvl_xrp).toFixed(e.xrp/p.tvl_xrp<.01?2:1)}% of pool</span>`:''}</td></tr>
-<tr><td>Type</td><td>${type}</td></tr>
+<tr><td>Type</td><td>${type}${loop?`<br><span class="dim">${LOOP_NOTE}</span>`:''}</td></tr>
 <tr><td>Trader</td><td>${acc?`<a href="${XL}/accounts/${acc}" target="_blank" rel="noopener">${acc.slice(0,6)}…${acc.slice(-4)}</a>`:'—'}</td></tr>
 <tr><td>When</td><td>${e.when?ago(e.when):'just now'}${e.ledger?` · ledger ${fmt(e.ledger)}`:''}</td></tr></table>
 <div style="display:flex;gap:6px;margin-top:8px">${e.hash?`<a class="tbtn" href="${XL}/transactions/${e.hash}" target="_blank" rel="noopener">View on XRPL ↗</a>`:''}<button class="tbtn" data-follow>🎥 Follow ship</button></div>`}
@@ -2266,7 +2268,7 @@ function runEvent(e){evCount++;try{window.__onLive&&window.__onLive(e)}catch(x){
   evBanner(`🔥 ${fmtS(e.amount)} ${escH(e.token)} burned${tag}<small>sent to blackholed issuer${e.n>1?` · ${e.n} txs`:''} · ${tStr(e.when)} · XRPL ledger ${short(e.hash)}</small>`,e.token==='IMM'?'#7ac8ff':'#ff8a2a');ambient(e)}
  else if(e.type==='aegis'){dispatchEvent(new CustomEvent('bc:aegis-news',{detail:{text:e.text,level:e.level==='CRITICAL'?2:e.level==='ELEVATED'?1:0}}))}
  else if(e.type==='trade'){const b=bridges.find(x=>x.p.amm===e.pool.amm||x.p===e.pool);if(!b)return;b.pulseT=U.t.value;b.liveVol=(b.liveVol||0)+(+e.xrp||0);actDirty=1;pulseFX(b,e.xrp);
-  toast(`<b>${escH(e.from&&e.to?e.from+' → '+e.to:b.p.a+' ⇄ '+b.p.b)}</b> ${e.estimate?'≈':''}${fmt(Math.round(e.xrp))} XRP ${e.arb?'<b style="color:#ffc64a">arbitrage loop</b>'+(e.hops>1?' · '+e.hops+' pools':''):e.hops>1?'routed swap · '+e.hops+' pools':e.kind==='OfferCreate'?'DEX/AMM fill':'swap'}${e.estimate?' <i class="est">est.</i>':''}${tag}<br><span class="dim">${tStr(e.when)} · ${short(e.hash)||'XRPL'}</span>`,'#3cf3ff',{priority:'low',key:'swap:'+b.p.a+'/'+b.p.b})}
+  toast(`<b>${escH(e.from&&e.to?e.from+' → '+e.to:b.p.a+' ⇄ '+b.p.b)}</b> ${e.estimate?'≈':''}${fmt(Math.round(e.xrp))} XRP ${selfPaymentLoop(e)?`<b style="color:${TX_NEON?'#21ff65':'#ffc64a'}">self-payment loop</b>`+(e.hops>1?' · '+e.hops+' pools':''):e.hops>1?'routed swap · '+e.hops+' pools':e.kind==='OfferCreate'?'DEX/AMM fill':'swap'}${e.estimate?' <i class="est">est.</i>':''}${tag}<br><span class="dim">${tStr(e.when)} · ${short(e.hash)||'XRPL'}</span>`,'#3cf3ff',{priority:'low',key:'swap:'+b.p.a+'/'+b.p.b})}
  else if(e.type==='lock'){const b=bridges.find(x=>x.p.amm===e.pool.amm||x.p===e.pool);if(!b)return;const L=e.pct!=null?e.pct/100:Math.min(1,b.Lv+.15);lockFX(b,L);chime();b.p.locked_pct=Math.max(b.p.locked_pct,L*100);
   evBanner(`🔒 LP LOCKED · ${escH(b.p.a)} ⇄ ${escH(b.p.b)}${tag}<small>${(L*100).toFixed(1)}% of LP tokens now in blackholed wallets · ${e.source==='recheck'?'periodic ledger recheck':'XRPL ledger '+short(e.hash)} · ${tStr(e.when)}</small>`,'#3cf3ff')}}
 function ambient(e){if(e&&e.type==='burn')crackle()}

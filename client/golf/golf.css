@@ -9,3 +9,45 @@ h1{font-size:clamp(18px,3vw,24px);margin:0;line-height:1.1;font-weight:700;white
 form{margin:0 auto;width:min(100%,900px);display:grid;gap:5px;padding:8px 12px;background:var(--paper);border:1px solid var(--edge);border-radius:9px 9px 0 0}label{font-size:11px;font-weight:600;letter-spacing:.02em;color:#d6e1cf;min-width:0}select,input[type=number],button{font:inherit;font-size:14px;min-height:44px;border:1px solid #658d7178;background:#142b22;color:#f2f5e9;border-radius:6px;padding:4px 8px;width:100%}button{font-weight:700;cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}button:disabled,select:disabled,input:disabled{opacity:.42;cursor:default}.club{display:grid;grid-template-columns:44px 1fr;align-items:center}.adjust,.precision{display:grid;grid-template-columns:1fr 1fr;gap:8px}.adjust label{display:grid;grid-template-columns:1fr auto;line-height:1.3}.adjust output{color:var(--accent);text-align:right}input[type=range]{grid-column:1/-1;margin:0;width:100%;height:44px;min-width:0;accent-color:#e4bf78}.precision label{display:grid;grid-template-columns:1fr minmax(50px,72px);align-items:center;gap:3px}.precision input{font-size:16px;text-align:center}.actions{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}#swing{background:linear-gradient(#e6c78d,#c9a66b);color:#162617;border-color:#efdca9}#message{font-size:11px;margin:0;color:#d6e1cf;line-height:1.35;min-height:15px}
 @media(max-width:480px){header{padding:4px 8px}header .tag{display:none}#stats{padding:5px 8px}form{padding:5px 8px;gap:2px}.club{grid-template-columns:40px 1fr}.precision{gap:5px}.precision label{font-size:10px;grid-template-columns:1fr 57px}.adjust label{font-size:10px}.actions{gap:5px}#message{min-height:16px}.adjust input[type=range]{height:44px}}
 @media(max-height:500px) and (min-width:600px){body{grid-template-rows:auto auto minmax(120px,1fr) auto}form{grid-template-columns:1fr 1.6fr 1.6fr;align-items:center;gap:5px}.club{grid-column:1}.adjust{grid-column:2}.precision{grid-column:3}.actions{grid-column:1/3}#message{grid-column:3}header{padding:2px 12px}#stats{padding:3px 6px}}
+/* Independent original virtual swing preview, opt-in to protect the working classic controls. */
+.swing-mode-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
+.swing-mode-row label{display:grid;gap:2px}
+#swingMode[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+#swingPad{display:none;position:relative;min-height:108px;user-select:none;overflow:hidden;background:linear-gradient(110deg,#142b23,#264533);border:1px solid #a2bf994f;border-radius:12px;padding:4px 12px;gap:14px;align-items:center;justify-content:center}
+.gesture-mode #swingPad{display:flex}
+.gesture-mode .adjust{grid-template-columns:1fr}.gesture-mode .adjust label:nth-child(2),.gesture-mode .precision,.gesture-mode #swing{display:none}
+.gesture-mode .actions{grid-template-columns:1fr 1fr}
+ .trackball-well{flex:none;width:100px;height:100px;display:grid;place-items:center;border-radius:50%;background:#091b14;box-shadow:inset 0 3px 8px #0009,0 0 0 1px #a2bf9950;padding:4px}
+#trackball{width:100%;height:100%;display:block;touch-action:none;user-select:none;border-radius:50%;cursor:grab}
+#trackball:active{cursor:grabbing}
+.trackball-feedback{width:min(100%,190px);min-width:0;display:grid;gap:7px}
+.trackball-title{font-size:13px;color:var(--accent)}
+.swing-meter{height:5px;border-radius:4px;background:#ffffff20;overflow:hidden}
+.swing-meter b{display:block;width:0;height:100%;background:var(--accent)}
+#gestureHint{margin:0;font-size:11px;color:#ececdb;line-height:1.25;min-height:28px}
+#swingPad[data-loaded="true"]{border-color:var(--accent)}#swingPad[aria-disabled="true"]{opacity:.5;cursor:default}
+@media(max-height:500px) and (min-width:500px){body:has(form.gesture-mode){min-height:0;grid-template-rows:auto auto minmax(96px,1fr) auto}form.gesture-mode{grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto auto}.gesture-mode .swing-mode-row{grid-column:2;grid-row:1}.gesture-mode #swingPad{grid-column:3;grid-row:1/3}.gesture-mode .adjust{grid-column:1;grid-row:2}.gesture-mode .actions{grid-column:2;grid-row:2}.gesture-mode #message{grid-column:1/4}}
+
+@media(max-height:500px) and (min-width:500px){.gesture-mode #swingPad{padding:3px;gap:5px;flex-direction:column;min-height:0}.gesture-mode .trackball-well{width:82px;height:82px}.gesture-mode .trackball-feedback{gap:2px;text-align:center}.gesture-mode .trackball-title{font-size:11px}.gesture-mode #gestureHint{min-height:0;font-size:10px}}
+
+#windCue{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:5px;pointer-events:none;background:#122b23e6;border:1px solid #a2bf995f;border-radius:6px;color:#e0ead7;padding:4px 7px;font-size:10px;white-space:nowrap}
+#windArrow{display:inline-block;color:#edc77e;font-size:15px;line-height:1}
+#windSpeed{font-weight:600;color:#fff}
+/* Compact landscape: maintain the actual course viewport and two control rows.
+   The thumb target stays next to, not above, its feedback. */
+@media(max-height:500px) and (min-width:500px){
+ body:has(form.gesture-mode) header{padding:2px 8px}
+ body:has(form.gesture-mode) header h1{font-size:18px}
+ body:has(form.gesture-mode) #stats{padding:3px 6px}
+ form.gesture-mode{padding:3px 6px;gap:2px 6px;grid-template-columns:1fr 1.16fr 1.10fr;grid-template-rows:44px 56px minmax(14px,auto)}
+ .gesture-mode .club{grid-column:1;grid-row:1;grid-template-columns:30px minmax(0,1fr)}
+ .gesture-mode .swing-mode-row{gap:4px}
+ .gesture-mode .swing-mode-row label{font-size:0;gap:0}
+ .gesture-mode .swing-mode-row button,.gesture-mode .swing-mode-row select{font-size:12px;padding-inline:3px}
+ .gesture-mode .adjust label{font-size:10px;line-height:12px}
+ .gesture-mode .actions{gap:4px}
+ .gesture-mode #swingPad{flex-direction:row;align-self:stretch;padding:3px;gap:5px}
+ .gesture-mode .trackball-well{width:90px;height:90px}
+ .gesture-mode .trackball-feedback{text-align:left}
+ .gesture-mode #message{font-size:10px;line-height:13px;min-height:13px;margin:0}
+}

@@ -201,10 +201,11 @@ function build() {
       one.set(1, 1, 1); im.computeBoundingSphere(); im.castShadow = false; grp.add(im);
     }
   }
-  // Transit-stop boards on the existing bus shelters (the shelter turned into a stone portico keeps its own look).
+  // Transit-stop boards on every existing bus shelter, including the one that can become the stone portico,
+  // so the portico preview keeps exactly the same street-furniture meshes, counts and transforms as without it.
   let transitBoards = 0;
   {
-    const shelters = lists.shelter.filter((_, i) => i !== porticoIndex);
+    const shelters = lists.shelter;
     if (shelters.length) {
       const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 72;
       const g = canvas.getContext('2d'); g.fillStyle = '#203442'; g.fillRect(0, 0, 256, 72);

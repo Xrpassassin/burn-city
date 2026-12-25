@@ -52,10 +52,13 @@ async function sample(client,state,after=0){
     const cc=window.__cityCitizens,all=cc?.agents.filter(a=>a.named?.id==='calloway')||[],a=all[0],r=window.__citySharedResidents?.find(r=>r[0]==='calloway'),s=a?.slot;
     if(!r||r[7]!==state||r[6]<=after||a?.sharedResidentRevision!==r[6]||!a.authorityBound||a.hidden||!s?.root.visible||Math.hypot(a.x-r[1],a.z-r[3])>.45)return false;
     const neck=s.bones?.neck,head=s.bones?.head,neckDelta=Math.max(0,...[neck,head].filter(b=>b&&s.saved?.has(b)).map(b=>b.quaternion.angleTo(s.saved.get(b))));
+    const delta=n=>{const b=s.bones?.[n];return b&&s.saved?.has(b)?b.quaternion.angleTo(s.saved.get(b)):0;};
+    const armDelta=delta('upperarmL'),forearmDelta=delta('forearmL');
+    const contact=()=>['handL','handR','footL','footR'].map(n=>s.bones?.[n]?.getWorldPosition(s.root.position.clone()).toArray()||null);
     const yawError=Math.abs(Math.atan2(Math.sin(s.root.rotation.y-r[4]),Math.cos(s.root.rotation.y-r[4])));
-    if(state==='observing'&&(a.sharedObserveW<.25||neckDelta<.025||yawError>.4||!a.tag?.textContent.includes('Noticed a disturbance')||a.tag.style.display==='none'||a.bub?.classList.contains('on')))return false;
-    if(state==='normal'&&a.sharedObserveW>.1)return false;
-    return {count:all.length,dex:cc.agents.filter(a=>a.named?.id==='dex').length,model:a.model,mesh:!!s.root.getObjectByProperty('isSkinnedMesh',true),row:r,xyz:[a.x,a.y,a.z],root:s.root.position.toArray(),yawError,neckDelta,weight:a.sharedObserveW,tag:a.tag?.textContent,active:window.__cityWanted.active,player:window.__city.P.pos.toArray()};
+    if(state==='observing'&&(a.sharedObserveW<.25||a.sharedWitnessSeq!==r[8]||a.sharedWitnessW<.25||armDelta<.09||forearmDelta<.12||neckDelta<.025||yawError>.4||!a.tag?.textContent.includes('Noticed a disturbance')||a.tag.style.display==='none'||a.bub?.classList.contains('on')))return false;
+    if(state==='normal'&&(a.sharedObserveW>.1||a.sharedWitnessW>.1))return false;
+    return {count:all.length,dex:cc.agents.filter(a=>a.named?.id==='dex').length,model:a.model,mesh:!!s.root.getObjectByProperty('isSkinnedMesh',true),row:r,xyz:[a.x,a.y,a.z],root:s.root.position.toArray(),yawError,neckDelta,armDelta,forearmDelta,gestureW:a.sharedWitnessW||0,gestureAge:a.sharedWitnessAge||0,contacts:contact(),weight:a.sharedObserveW,tag:a.tag?.textContent,active:window.__cityWanted.active,player:window.__city.P.pos.toArray()};
   },{state,after},{timeout:30000}).then(h=>h.jsonValue());
 }
 async function activate(actor){
@@ -109,7 +112,22 @@ async function useFreshDex(actor,sent,beginObservation){
   assert.equal(actor.requests.findLast(m=>m.op==='resident-confront')?.npc,'dex');
 }
 const route=r=>r[0]==='calloway'&&r[1]>=-9&&r[1]<=-6&&r[2]===0&&r[3]===54;
-function rig(s){assert.equal(s.count,1);assert.equal(s.dex,1);assert.equal(s.mesh,true);assert.ok(dist(s.xyz,s.root)<.1);assert.ok(route(s.row));}
+function rig(s){assert.equal(s.count,1);assert.equal(s.dex,1);assert.equal(s.mesh,true);assert.ok(dist(s.xyz,s.root)<.1);assert.ok(route(s.row));assert.ok(s.contacts.every(p=>p?.every(Number.isFinite)));}
+async function watchFrames(client){
+  await client.p.evaluate(()=>{
+    const trace=window.__witnessGestureFrames=[],started=performance.now();
+    function frame(at){
+      const a=window.__cityCitizens?.agents.find(a=>a.named?.id==='calloway'),s=a?.slot;
+      if(a?.authorityBound&&!a.hidden&&s?.root.visible&&a.sharedWitnessSeq&&trace.length<600){
+        const arm=s.bones?.upperarmL,delta=arm&&s.saved?.has(arm)?arm.quaternion.angleTo(s.saved.get(arm)):0;
+        trace.push({at,seq:a.sharedWitnessSeq,age:a.sharedWitnessAge,w:a.sharedWitnessW||0,delta,state:a.sharedResidentState});
+      }
+      if(performance.now()-started<45000)requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
 try{
   const actor=await open(true);await zoomPhone(actor);
   const frozen=await actor.c.newCDPSession(actor.p);let observer;
@@ -120,6 +138,7 @@ try{
   assert.equal(beforeA.active,false);assert.equal(beforeB.active,false);
   await activate(actor);
   const prior=Math.max(beforeA.row[6],beforeB.row[6]),seq=Math.max(...actor.civic.map(c=>c.lastSeq));
+  await Promise.all(clients.map(watchFrames));
   const sent=actor.requests.filter(m=>m.op==='resident-confront').length,passive=observer.events.length;
   // Sample the real rendered rig on both devices as soon as an actual row is
   // presented. Capture screenshots immediately, without changing the camera.
@@ -132,6 +151,7 @@ try{
   });
   const [a,b]=await both;rig(a);rig(b);
   assert.deepEqual(a.row,b.row,'same server row including facing, stop, and event sequence');
+  for(const s of [a,b]){assert.ok(s.armDelta>=.09&&s.armDelta<=.39&&s.forearmDelta>=.12&&s.forearmDelta<=.64,'actual authored rig raises one free forearm');assert.ok(s.gestureW>=.25&&s.gestureW<=1);}
   assert.equal(a.row[5],0);assert.ok(a.row[8]>seq);assert.ok(dist(a.xyz,b.xyz)<.5);
   assert.equal(a.active,true);assert.equal(b.active,false);
   assert.ok(dist(a.player,beforeA.player)<.25&&dist(b.player,beforeB.player)<.25,'no teleport while observing');
@@ -156,6 +176,13 @@ try{
     assert.ok(first&&route(first));assert.ok(Math.abs(first[1]-a.row[1])<=.4,'first resumed authoritative pose is continuous');
     assert.ok(c.rows.get(a.row[6]));rig(restored[i]);assert.ok(route(restored[i].row));
     assert.equal(restored[i].row.length,8,'observation sequence cleared');
+    assert.ok(restored[i].gestureW<=.1,'accepted gesture returns to normal animation');
+    const trace=await c.p.evaluate(()=>window.__witnessGestureFrames);
+    const event=trace.filter(f=>f.seq===a.row[8]);
+    assert.ok(event.some(f=>f.state==='observing'&&f.w>=.25&&f.delta>=.09),'actual frame-by-frame witness arm overlay');
+    assert.ok(event.every(f=>f.w>=0&&f.w<=1&&(f.state!=='observing'||f.delta<=.39)),'bounded one-shot gesture per rendered frame');
+    for(let i=1;i<event.length;i++)assert.ok(event[i].age>=event[i-1].age&&event[i].at>=event[i-1].at,'same accepted row never restarts gesture');
+    console.log('native witness gesture frame evidence',JSON.stringify({touch:c.touch,frames:event.length,peak:Math.max(...event.map(f=>f.w)),peakArm:Math.max(...event.map(f=>f.delta)),restored:restored[i].gestureW}));
     assert.equal(c.errors.length,0,JSON.stringify(c.errors));
     if(shots)await c.p.screenshot({path:shots+'/witness-'+(c.touch?'phone':'desktop')+'-recovered.png'});
   }

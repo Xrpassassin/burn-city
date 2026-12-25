@@ -13,7 +13,7 @@ import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, shared
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
-import { makeLifeLayer } from './citizens-life.mjs';
+import { makeLifeLayer, stepSharedWitnessGesture, clearSharedWitnessGesture } from './citizens-life.mjs';
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall, npcProfile } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
@@ -301,6 +301,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           // not swap in a cosmetic local resident on visibility/reconnect.
           a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
           delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
+          clearSharedWitnessGesture(a);
           a.sharedResidentMissing=true;a.sharedSocial=social;a.sharedSocialMeeting=false;
           a.tag?.classList.remove('czSharedStartled');
           syncSharedNpcChat(a,null);
@@ -337,6 +338,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         const incidentCheck=dutyOfficer&&state==='responding'&&row[9]==='check'&&Math.hypot(x-a.x,z-a.z)<.25;
         a.sharedIncidentW=(a.sharedIncidentW||0)+((incidentCheck?1:0)-(a.sharedIncidentW||0))*(1-Math.exp(-8*receiptDt));
         a.sharedObserveW=(a.sharedObserveW||0)+((state==='observing'?1:0)-(a.sharedObserveW||0))*(1-Math.exp(-8*receiptDt));
+        if(state==='observing'||a.sharedWitnessW>0)stepSharedWitnessGesture(a,state,row[8],receiptDt);
         a.sharedSupportW=(a.sharedSupportW||0)+((state==='reassured'?1:0)-(a.sharedSupportW||0))*(1-Math.exp(-8*receiptDt));
         a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?'Thanks for checking in':sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
         // A held server row can still be approaching on a slow display.
@@ -358,6 +360,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
         delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+        clearSharedWitnessGesture(a);delete a.sharedWitnessSeq;
         restoreSocialLocal(a);
       }
       if(a.beach){

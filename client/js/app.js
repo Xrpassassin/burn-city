@@ -70,7 +70,7 @@ import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
 import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
-import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial} from './civic-mausoleum.mjs';
+import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial,burnPedimentEnabled,burnPedimentPlan,makeBurnPedimentParts} from './civic-mausoleum.mjs';
 import {companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -580,6 +580,11 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
    else if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
  if(companion&&!n.minor&&!plain){const pediment=makeCompanionPediment(THREE,profile,segInfo[0],sides,companionFrontDirection(n,sides));g.add(new THREE.Mesh(pediment,art.cornice));}
+ if(mausoleum&&!companion&&!n.minor&&!plain&&burnPedimentEnabled(n,Q,planet)){
+   const plan=burnPedimentPlan(segInfo[0],sides);
+   if(plan){const parts=makeBurnPedimentParts(THREE,plan,mergeGeometries);for(const [role,geometry] of Object.entries(parts))if(geometry)g.add(new THREE.Mesh(geometry,role==='frame'?art.cornice:role==='recess'?art.darkStone:art.stone));}
+ }
+
  const civicCrown=EMBER_CROWN&&emberCrownEligible(n.name,T,plain,pen,n.minor);
  // Keep amber ledges and crown-band accents as before; only the stepped
  // main shaft and signature pinnacles become dark shared structural metal.

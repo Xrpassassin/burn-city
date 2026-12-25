@@ -19,6 +19,7 @@ try{
 const world=makeScene({art:new URLSearchParams(location.search).get('courseart')==='1'}),golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 const gesturePreview=new URLSearchParams(location.search).get('swing')==='1';
+const compactPreview=gesturePreview&&new URLSearchParams(location.search).get('compact')==='1';
 let round=0;const newRound=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
 let game=newRound(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
 const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
@@ -40,7 +41,7 @@ function renderTrackball(){
 function releaseGesture(){
   const activePointer=pointer;pointer=null;if(activePointer!==null&&ballControl?.hasPointerCapture(activePointer))ballControl.releasePointerCapture(activePointer);
   gesture?.reset();gesture=null;lastPoint=null;
-  if(pad){pad.dataset.loaded='false';$('gestureHint').textContent='Pull back, then flick forward.';$('gesturePower').style.width='0%';}
+  if(pad){pad.dataset.loaded='false';$('gestureHint').textContent=compactPreview?'Pull back, then flick.':'Pull back, then flick forward.';$('gesturePower').style.width='0%';}
 }
 function takeShot(aim,power,shape=0){
   const b=game.state.ball;
@@ -58,7 +59,25 @@ if(gesturePreview){
   ballControl=pad.querySelector('#trackball');trackball=createTrackball();renderTrackball();
   form.querySelector('.precision').after(pad);gestureMode=true;form.classList.add('gesture-mode');
   const toggle=$('swingMode');
-  toggle.addEventListener('click',()=>{releaseGesture();gestureMode=!gestureMode;form.classList.toggle('gesture-mode',gestureMode);toggle.textContent=gestureMode?'Gesture swing':'Accessible controls';toggle.setAttribute('aria-pressed',String(gestureMode));updateUI(true);});
+  function syncModeControl(){
+    toggle.textContent=compactPreview?(gestureMode?'More':'Trackball'):(gestureMode?'Gesture swing':'Accessible controls');
+    toggle.setAttribute('aria-pressed',String(gestureMode));
+    if(compactPreview){toggle.setAttribute('aria-expanded',String(!gestureMode));toggle.setAttribute('aria-label',gestureMode?'More: accessible fine controls':'Return to trackball swing');}
+  }
+  if(compactPreview){
+    // One compact dock, not an additional overlay. Reuse every original input
+    // and native listener; the More button reveals the exact keyboard controls.
+    document.body.classList.add('golf-compact');
+    form.classList.add('compact-controls');
+    form.querySelector('.actions').prepend(toggle);
+    row.querySelector('label').firstChild.textContent='Spin';
+    // Keep feedback below aim on the other side of the dock; the trackball
+    // itself needs no extra row of instructions on a short phone.
+    form.querySelector('.adjust').append(pad.querySelector('.trackball-feedback'));
+    $('gestureHint').textContent='Pull back, then flick.';
+    syncModeControl();
+  }
+  toggle.addEventListener('click',()=>{releaseGesture();gestureMode=!gestureMode;form.classList.toggle('gesture-mode',gestureMode);syncModeControl();updateUI(true);});
   const point=e=>{const r=ballControl.getBoundingClientRect();return {x:(e.clientX-r.left)/Math.max(1,r.width),y:(e.clientY-r.top)/Math.max(1,r.height),t:e.timeStamp};};
   ballControl.addEventListener('pointerdown',e=>{
     if(!gestureMode||pointer!==null||game.state.phase!=='ready'||!e.isPrimary||e.button!==0)return;
@@ -71,12 +90,12 @@ if(gesturePreview){
       trackball.drag(p.x-lastPoint.x,p.y-lastPoint.y);lastPoint=p;
     }
     renderTrackball();
-    const s=gesture.status();pad.dataset.loaded=String(s.loaded);$('gesturePower').style.width=(s.depth*100)+'%';$('gestureHint').textContent=s.loaded?'Drive forward through the line.':'Pull back to load the swing.';
+    const s=gesture.status();pad.dataset.loaded=String(s.loaded);$('gesturePower').style.width=(s.depth*100)+'%';$('gestureHint').textContent=compactPreview?(s.loaded?'Flick forward.':'Pull back to load.'):(s.loaded?'Drive forward through the line.':'Pull back to load the swing.');
   });
   ballControl.addEventListener('pointerup',e=>{
     if(e.pointerId!==pointer||!gesture)return;
     const result=gesture.finish(point(e));releaseGesture();if(!result)return;
-    const aim=clamp(Number($aim.value)+result.direction,-180,180);setAim(aim);setPower(result.power);if(takeShot(aim,result.power,result.shape))$('gestureHint').textContent=result.power+'% power · '+(Math.abs(result.shape)<.07?'straight':result.shape<0?'curve left':'curve right');
+    const aim=clamp(Number($aim.value)+result.direction,-180,180);setAim(aim);setPower(result.power);if(takeShot(aim,result.power,result.shape))$('gestureHint').textContent=result.power+(compactPreview?'% · ':'% power · ')+(Math.abs(result.shape)<.07?'straight':result.shape<0?'curve left':'curve right');
   });
   ballControl.addEventListener('pointercancel',e=>{if(e.pointerId===pointer)releaseGesture()});
   ballControl.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer)releaseGesture()});

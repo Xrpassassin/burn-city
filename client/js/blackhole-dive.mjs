@@ -101,6 +101,10 @@ const CSS = `#bhHud{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 
 @media (max-height:500px) and (orientation:landscape){
  #bhHud{top:calc(var(--hz-map-top,60px) + 4px);width:min(44vw,250px);font-size:10px;padding:5px 8px}
  #bhHud .c{gap:3px}#bhHud .s{display:none}#bhStamp{font-size:16px;top:calc(var(--hz-map-top,60px) + 65px)}
+ /* The replay scrubber owns the bottom of a short phone. Put the exit by
+    the clocks, not over the era caption or in the scrubber's path. */
+ body.rpOn #bhEscape{left:auto;right:var(--right,12px);top:calc(var(--hz-map-top,60px) + 4px);bottom:auto!important;transform:none;width:min(24vw,145px);box-sizing:border-box;padding:0 8px;white-space:normal;font-size:12px;line-height:1.2}
+
 }
 body.bh-dive #tip,body.bh-dive #tapTip{display:none!important}`;
 

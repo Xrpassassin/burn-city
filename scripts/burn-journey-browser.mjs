@@ -106,6 +106,13 @@ try {
   const past=await page.evaluate(()=>({phase:window.__bhDive.state().phase,day:window.__bhDive.state().past,expected:Math.max(0,window.HISTORY.tok.BURN.l-14),replay:document.body.classList.contains('rpOn')}));
   assert.deepEqual(past,{phase:'past',day:past.expected,expected:past.expected,replay:true});
   await page.screenshot({path:out+'/'+tag+'-past.png'});
+  if(tag==='landscape'){
+   const boxes=await page.evaluate(()=>{const box=id=>{const e=document.getElementById(id),r=e?.getBoundingClientRect();return r&&r.width&&r.height?{left:r.left,right:r.right,top:r.top,bottom:r.bottom}:null};return Object.fromEntries(['bhHud','bhEscape','bhStamp','rpBar'].map(id=>[id,box(id)]));});
+   const separate=(a,b)=>!a||!b||a.right<=b.left||b.right<=a.left||a.bottom<=b.top||b.bottom<=a.top;
+   console.log(tag,'past layout',JSON.stringify(boxes));assert.ok(boxes.bhHud&&boxes.bhEscape&&boxes.rpBar);
+   for(const [a,b] of [['bhHud','bhEscape'],['bhStamp','bhEscape'],['bhStamp','bhHud'],['bhStamp','rpBar'],['bhEscape','rpBar']])assert.ok(separate(boxes[a],boxes[b]),a+' overlaps '+b);
+  }
+
   const hittable=await escape.evaluate(e=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('#bhEscape')===e&&r.height>=44});
   assert.ok(hittable);
   if(mobile)await escape.tap();else await escape.click();

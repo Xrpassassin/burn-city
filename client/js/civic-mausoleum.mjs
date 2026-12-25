@@ -121,30 +121,38 @@ function pedimentPart(THREE,shape,plan,r0,r1){
  return g;
 }
 // A real inset tympanum with a raised triangular frame and stepped lintel.
-// All pieces share the existing marble cornice material and static batch.
-export function makeBurnPediment(THREE,plan,merge){
+// All pieces use existing marble material batches and no new draw group.
+export function makeBurnPedimentParts(THREE,plan,merge){
  const {w,half,beamBottom,baseY,peakY,innerBase,innerPeak,innerHalf,backR,frontR,insetR,reliefR}=plan;
- const parts=[],rect=(x0,x1,y0,y1)=>pedimentShape(THREE,[[x0,y0],[x0,y1],[x1,y1],[x1,y0]]);
+ const parts={frame:[],recess:[],flame:[]},rect=(x0,x1,y0,y1)=>pedimentShape(THREE,[[x0,y0],[x0,y1],[x1,y1],[x1,y0]]);
  const outer=pedimentShape(THREE,[[-half,baseY],[0,peakY],[half,baseY]]);
  const inner=[[-innerHalf,innerBase],[innerHalf,innerBase],[0,innerPeak]];
  // Opposite winding hole cut into the triangular frame. The stone insert is
  // separately recessed so the relief has genuine shadow-depth, not a decal.
  outer.holes.push(pedimentShape(THREE,inner));
- parts.push(pedimentPart(THREE,outer,plan,backR,frontR));
+ parts.frame.push(pedimentPart(THREE,outer,plan,backR,frontR));
  const insert=pedimentShape(THREE,[[-innerHalf-w*.006,innerBase-w*.008],[0,innerPeak+w*.008],[innerHalf+w*.006,innerBase-w*.008]]);
- parts.push(pedimentPart(THREE,insert,plan,backR,insetR));
- parts.push(pedimentPart(THREE,rect(-half,half,beamBottom,baseY),plan,backR,frontR-w*.010));
- parts.push(pedimentPart(THREE,rect(-half,half,baseY-w*.025,baseY),plan,backR,frontR));
+ parts.recess.push(pedimentPart(THREE,insert,plan,backR,insetR));
+ parts.recess.push(pedimentPart(THREE,rect(-half,half,beamBottom,baseY),plan,backR,frontR-w*.010));
+ parts.frame.push(pedimentPart(THREE,rect(-half,half,baseY-w*.025,baseY),plan,backR,frontR));
  // Seven restrained carved dentils beneath the upper beam, balanced either
  // side of the entry axis; all inside the unchanged radial envelope.
  for(let i=-3;i<=3;i++){
    const x=i*half*.24,hw=w*.024;
-   parts.push(pedimentPart(THREE,rect(x-hw,x+hw,beamBottom+w*.008,beamBottom+w*.045),plan,frontR-w*.018,reliefR));
+   parts.frame.push(pedimentPart(THREE,rect(x-hw,x+hw,beamBottom+w*.008,beamBottom+w*.045),plan,frontR-w*.018,reliefR));
  }
  // Original symmetrical stylised flame in shallow stone relief, not a
  // separate logo texture or emissive surface. Leaves existing plaque visible.
  const cy=baseY+w*.115;
  const flame=pedimentShape(THREE,[[0,cy-w*.045],[-w*.055,cy-w*.01],[-w*.058,cy+w*.055],[-w*.023,cy+w*.035],[0,cy+w*.093],[w*.023,cy+w*.035],[w*.058,cy+w*.055],[w*.055,cy-w*.01]]);
- parts.push(pedimentPart(THREE,flame,plan,insetR-w*.009,insetR+w*.022));
+ parts.flame.push(pedimentPart(THREE,flame,plan,insetR-w*.009,insetR+w*.022));
+ // Reuse three material batches already present on this tower: light
+ // cornice frame/dentils, dark marble recess/lintel, pale column stone flame.
+ // No new material programs, textures, emissive values or lights.
+ try{return Object.fromEntries(Object.entries(parts).map(([role,gs])=>[role,merge(gs,false)]));}
+ finally{for(const gs of Object.values(parts))for(const g of gs)g.dispose();}
+}
+export function makeBurnPediment(THREE,plan,merge){
+ const parts=Object.values(makeBurnPedimentParts(THREE,plan,merge));
  try{return merge(parts,false);}finally{for(const g of parts)g.dispose();}
 }

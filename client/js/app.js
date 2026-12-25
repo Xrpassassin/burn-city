@@ -70,7 +70,7 @@ import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
 import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
-import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial,burnPedimentEnabled,burnPedimentPlan,makeBurnPediment} from './civic-mausoleum.mjs';
+import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial,burnPedimentEnabled,burnPedimentPlan,makeBurnPedimentParts} from './civic-mausoleum.mjs';
 import {companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -581,7 +581,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  if(companion&&!n.minor&&!plain){const pediment=makeCompanionPediment(THREE,profile,segInfo[0],sides,companionFrontDirection(n,sides));g.add(new THREE.Mesh(pediment,art.cornice));}
  if(mausoleum&&!companion&&!n.minor&&!plain&&burnPedimentEnabled(n,Q,planet)){
    const plan=burnPedimentPlan(segInfo[0],sides);
-   if(plan){const geometry=makeBurnPediment(THREE,plan,mergeGeometries);if(geometry)g.add(new THREE.Mesh(geometry,art.cornice));}
+   if(plan){const parts=makeBurnPedimentParts(THREE,plan,mergeGeometries);for(const [role,geometry] of Object.entries(parts))if(geometry)g.add(new THREE.Mesh(geometry,role==='frame'?art.cornice:role==='recess'?art.darkStone:art.stone));}
  }
 
  const civicCrown=EMBER_CROWN&&emberCrownEligible(n.name,T,plain,pen,n.minor);

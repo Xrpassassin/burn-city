@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as THREE from '../vendor/three/build/three.module.min.js';
-import {MAUSOLEUM_KEYS,MAUSOLEUM_PROFILES,mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,burnPedimentEnabled,burnPedimentPlan,makeBurnPediment} from './civic-mausoleum.mjs';
+import {MAUSOLEUM_KEYS,MAUSOLEUM_PROFILES,mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,burnPedimentEnabled,burnPedimentPlan,makeBurnPediment,makeBurnPedimentParts} from './civic-mausoleum.mjs';
 test('only verified full issued-currency identity opts into first BURN preview',()=>{const q=s=>new URLSearchParams(s),burn={name:'BURN',key:MAUSOLEUM_KEYS.BURN};assert.equal(mausoleumProfile(burn,q(''),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=0'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),null).title,'PYRETHEUM');assert.equal(mausoleumProfile({...burn,key:'rFake-BURN'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({...burn,name:'IMM'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),{id:'solana'}),null);for(const key of [MAUSOLEUM_KEYS.IMM,MAUSOLEUM_KEYS.PYRO]){const p=MAUSOLEUM_PROFILES[key];assert.equal(p.enabled,true);assert.equal(mausoleumProfile({key,name:p.name},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({key,name:p.name},q(p.flag+'=1'),null),p);}});
 test('original fluted column stays inside the existing data-scaled collider for every tested scale',()=>{for(const w of [1.6,4,7.56,12,20])for(const sides of [4,6,8]){const h=23.352,plan=columnPlan(w,h,sides),geo=makeClassicalColumn(THREE,plan),p=geo.attributes.position;assert.ok(plan.center+plan.radius<=w*1.05);assert.ok(plan.foot>=0&&plan.foot+plan.height<h);assert.ok(geo.index.count/3<600);for(let i=0;i<p.count;i++){assert.ok(Math.hypot(p.getX(i),p.getZ(i))<=plan.radius+1e-6);assert.ok(Math.abs(p.getY(i))<=plan.height/2+1e-5);}for(const a of Object.values(geo.attributes))assert.ok([...a.array].every(Number.isFinite));geo.dispose();}});
 test('licensed albedos stay verified and compact; original geometry remains the source',()=>{const src=[['marble003-color.webp','a2e4019a7fb6946f265073a6efbc5bb97cdc50d046902aeba760b69f858fc750'],['marble006-color.webp','054be113dacfa7ecd8ba816407b9be753707148424fd42e3b79e3b89e4eaf7c5']];let bytes=0;for(const [name,hash] of src){const b=readFileSync(new URL('../assets/mausoleum/'+name,import.meta.url));bytes+=b.length;assert.equal(createHash('sha256').update(b).digest('hex'),hash);}assert.ok(bytes<90*1024);const notice=readFileSync(new URL('../assets/mausoleum/NOTICE.txt',import.meta.url),'utf8');assert.match(notice,/CC0 1.0/);assert.match(notice,/ambientcg.com\/a\/Marble003/);assert.match(notice,/ambientcg.com\/a\/Marble006/);});
@@ -53,4 +53,12 @@ test('relief safely falls back at very short bases; remains inside changing towe
    for(let i=0;i<p.count;i++){assert.ok(Math.hypot(p.getX(i),p.getZ(i))<=w*1.05+1e-5);assert.ok(p.getY(i)>=plan.plaqueTop&&p.getY(i)<plan.h);}
    g.dispose();
  }
+});
+
+test('layered contrast retains three existing marble material roles and all 168 triangles',()=>{
+ const p=burnPedimentPlan({cw:7.56,sh:23.352,top:7.56*.84},8);
+ const parts=makeBurnPedimentParts(THREE,p,mergeActualParts);
+ assert.deepEqual(Object.keys(parts),['frame','recess','flame']);
+ assert.equal(Object.values(parts).reduce((n,g)=>n+g.attributes.position.count/3,0),168);
+ for(const g of Object.values(parts)){assert.ok(g.attributes.position.count>0);g.dispose();}
 });

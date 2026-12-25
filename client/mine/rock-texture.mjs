@@ -29,3 +29,20 @@ export function makeRockPixels(){
  }
  return data;
 }
+
+// Depth is a continuous world-space vertex tint: matching coplanar corners
+// retain their existing UVs and seams. Ore stays brighter than its surrounding
+// slate; the baseline material and simulation never receive these colors.
+export function stoneVertexColors(mesh, cellSize) {
+ const colors=new Float32Array(mesh.colors);
+ for(let f=0;f<mesh.cells.length;f++){
+  const ore=!['rock','bedrock'].includes(mesh.cells[f].material);
+  for(let i=0;i<4;i++){
+   const k=(f*4+i)*3,y=mesh.positions[k+1],depth=Math.max(0,Math.min(1,(-y/cellSize-2)/27));
+   const strata=.975+.025*Math.cos(y*.85);
+   const tint=ore?[1.16-.04*depth,1.16-.04*depth,1.16-.04*depth]:[(.99-.22*depth)*strata,(1-.13*depth)*strata,(1.02-.05*depth)*strata];
+   for(let c=0;c<3;c++)colors[k+c]=Math.max(0,Math.min(1,colors[k+c]*tint[c]));
+  }
+ }
+ return colors;
+}

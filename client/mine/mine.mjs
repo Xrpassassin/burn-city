@@ -2,7 +2,7 @@ import * as THREE from '../vendor/three/build/three.module.min.js';
 import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,inHub} from './core.mjs';
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
-import {makeRockPixels,ROCK_TEXTURE_SIZE} from './rock-texture.mjs';
+import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -32,7 +32,7 @@ function updateChunks(dirty=[],reset=false){
  for(const k of dirty)if(wanted.has(k))remove(k);
  for(const k of wanted){if(chunks.has(k))continue;
   const m=meshChunk((...p)=>mine.cell(...p),...k.split(',').map(Number));let mesh=null;
-  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(m.uvs,2));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
+  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(stonePreview?stoneVertexColors(m,CELL):m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(m.uvs,2));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
    mesh=new THREE.Mesh(geo,material);mesh.name='rock chunk '+k;scene.add(mesh);}
   chunks.set(k,{mesh,faces:m.faces});
  }

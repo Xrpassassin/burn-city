@@ -31,16 +31,42 @@ try {
    const bytes=await page.locator('#world').screenshot();
    const art=await samples(page,bytes);
    if(shots)await page.screenshot({path:shots+'/'+name+'-rock-'+(stone?'stone':'original')+'.png'});
-   if(!stone){baseline={s,art};continue;}
+   if(!stone)baseline={s,art};
+   if(stone){
    for(const k of ['pos','target','faces','triangles','draws','meshChunks','loadedChunks','clear','hub','eye'])assert.deepEqual(s[k],baseline.s[k],name+' surface art must preserve '+k);
    assert.ok(art.sd>baseline.art.sd+1.5&&art.sd>2.5,'visible texture variation, not just dimming '+JSON.stringify({baseline:baseline.art,art}));
    assert.ok(art.mean>15&&art.mean<baseline.art.mean,'readable darker lighting '+JSON.stringify({baseline:baseline.art,art}));
-   // Native digging changes actual topology exactly as before.
-   if(mobile){const cdp=await ctx.newCDPSession(page),b=await page.locator('#dig').boundingBox();await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:0}]});await wait(page,()=>window.__mineDebug.snapshot().edits===1);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
-   else{await page.locator('#world').click({position:{x:5,y:5}});await page.keyboard.down('Space');await wait(page,()=>window.__mineDebug.snapshot().edits===1);await page.keyboard.up('Space');}
-   const dug=await snap(page);assert.equal(dug.faces,94);assert.equal(dug.triangles,188);assert.equal(dug.bag,3);assert.equal(dug.target,null);assert.ok(dug.clear);
-   if(shots)await page.screenshot({path:shots+'/'+name+'-rock-dug.png'});
-   console.log(name,'native stone comparison',JSON.stringify({baseline:baseline.art,stone:art,faces:s.faces,draws:s.draws,dug:dug.faces}));
+   }
+   // Both variants must perform the same real native dig, then surface.
+   async function hold() {
+    const before=await snap(page);
+    if(mobile){const cdp=await ctx.newCDPSession(page),b=await page.locator('#dig').boundingBox();try{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:0}]});await wait(page,n=>window.__mineDebug.snapshot().edits===n,before.edits+1);}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}}
+    else{await page.locator('#world').click({position:{x:5,y:5}});await page.keyboard.down('Space');try{await wait(page,n=>window.__mineDebug.snapshot().edits===n,before.edits+1);}finally{await page.keyboard.up('Space');}}
+    return snap(page);
+   }
+   const press=async id=>mobile?page.locator('#'+id).tap():page.locator('#'+id).click();
+   const move=async (id,key)=>{if(mobile)await press(id);else{await page.locator('#world').click({position:{x:5,y:5}});await page.keyboard.press(key);}await page.evaluate(()=>new Promise(r=>requestAnimationFrame(r)));return snap(page);};
+   const dug=await hold();assert.equal(dug.faces,94);assert.equal(dug.triangles,188);assert.equal(dug.bag,3);assert.equal(dug.target,null);assert.ok(dug.clear);
+   if(shots)await page.screenshot({path:shots+'/'+name+'-rock-'+(stone?'stone':'original')+'-dug.png'});
+   await move('forward','KeyW');await move('forward','KeyW');
+   for(let i=0;i<3;i++)await press('aim-down');
+   assert.equal((await hold()).bag,6);await move('forward','KeyW');
+   for(let i=0;i<2;i++)await press('aim-down');
+   assert.equal((await hold()).bag,9);
+   const descended=await move('lower','KeyQ');assert.deepEqual(descended.pos,{x:0,d:3,z:3});assert.ok(descended.clear);assert.equal(await page.locator('#depth').innerText(),'1.5 m');
+   if(shots)await page.screenshot({path:shots+'/'+name+'-rock-'+(stone?'stone':'original')+'-descended.png'});
+   await press('surface');
+   await wait(page,()=>window.__mineDebug.snapshot().hub&&!window.__mineDebug.snapshot().pending);
+   const surfaced=await snap(page);assert.equal(surfaced.bag,descended.bag);assert.equal(surfaced.credits,descended.credits);assert.equal(surfaced.tier,descended.tier);
+   if(!stone)Object.assign(baseline,{dug,descended,surfaced});
+   else {
+    for(const k of ['pos','target','faces','triangles','meshChunks','loadedChunks','clear','hub','eye','edits','bag','credits','tier']){
+     assert.deepEqual(dug[k],baseline.dug[k],name+' real dig parity '+k);
+     assert.deepEqual(descended[k],baseline.descended[k],name+' actual descent parity '+k);
+     assert.deepEqual(surfaced[k],baseline.surfaced[k],name+' actual surface parity '+k);
+    }
+    console.log(name,'native stone comparison',JSON.stringify({baseline:baseline.art,stone:art,faces:s.faces,draws:s.draws,dug:dug.faces}));
+   }
   }
   assert.deepEqual(faults,[]);await ctx.close();
  }

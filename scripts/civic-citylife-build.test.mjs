@@ -30,12 +30,12 @@ function canvas(){
 }
 function fixture(){
   const streets=[[-180,0,180,0],[-180,80,180,80],[-180,-80,180,-80],[0,-180,0,180],[80,-180,80,180],[-80,-180,-80,180]].map(([x,z,x1,z1])=>({type:'line',a:{x,z},b:{x:x1,z:z1}}));
-  return {S:new THREE.Scene(),TIER:'low',streets,colliders:[{x:900,z:900,r:1}],groundAt:()=>0,P:{pos:new THREE.Vector3(1000,0,1000)},N:{}};
+  return {S:new THREE.Scene(),TIER:'low',streets,colliders:[{x:900,z:900,r:1}],groundAt:()=>0,P:{pos:new THREE.Vector3(1000,0,1000),onGround:true},getMode:()=> 'explore',N:{}};
 }
 test('actual citylife builder completes with both default and civic sign paths',async()=>{
   const timer=globalThis.setTimeout,oldWarn=console.warn;
-  globalThis.window={__ready:true,addEventListener};
-  globalThis.document={hidden:false,createElement:tag=>{assert.equal(tag,'canvas');return canvas();},addEventListener};
+  globalThis.window={__ready:true,__cityScene:'xrpl',__cityRoom:'xrpl',addEventListener};
+  globalThis.document={hidden:false,createElement:tag=>{assert.equal(tag,'canvas');return canvas();},querySelector:()=>null,addEventListener};
   globalThis.location={search:'?civicsim=1'};
   globalThis.requestAnimationFrame=()=>0;
   // The deferred ad texture download is native GPU/HTTP coverage elsewhere;
@@ -49,7 +49,7 @@ test('actual citylife builder completes with both default and civic sign paths',
     channel.start('xrpl',socket);
     assert.equal(channel.accept(socket,{t:'w',room:'xrpl',civic:{version:1,lastSeq:0,revision:0,updatedAt:0,districts:[{id:'civic-plaza',strain:0,condition:'calm'}]}}),true);
     for(const enabled of [false,true]){
-      texts.length=0;
+      texts.length=0;window.__interactors=[];
       window.__city=fixture();location.search=enabled?'?civicsim=1':'';
       await import('../client/js/citylife.js?civic-build='+enabled);
       const L=window.__cityLife;
@@ -61,6 +61,15 @@ test('actual citylife builder completes with both default and civic sign paths',
       assert.ok(L.police,'existing station was physically constructed');
       assert.ok(window.__city.S.getObjectByName('citylife').children.some(m=>m.isMesh&&m.material===L.signMat),'original merged sign atlas is bound to scene');
       assert.equal(texts.some(x=>x.text==='PLAZA · CALM'),enabled,'only preview paints accepted calm bulletin');
+      assert.equal(window.__interactors.length,enabled?1:0,'only the placed XRPL preview registers the existing USE hook');
+      if(enabled){
+        const {civicBulletinPoint}=await import('../client/js/civic-precinct-chronicle.mjs');
+        const near={...civicBulletinPoint(L.police),y:0};
+        assert.equal(window.__interactors[0](near)?.label,'Read City Pulse · Precinct 1');
+        assert.equal(window.__interactors[0]({...near,y:10}),null);
+        window.__cityWanted={active:true};assert.equal(window.__interactors[0](near),null);delete window.__cityWanted;
+        window.__cityScene='solana';assert.equal(window.__interactors[0](near),null);window.__cityScene='xrpl';
+      }
     }
   }finally{
     console.warn=oldWarn;globalThis.setTimeout=timer;hook.deregister();

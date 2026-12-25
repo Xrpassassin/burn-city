@@ -2,6 +2,9 @@
 // packets or poses fabricated; initial location uses the normal share URL.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {SHARED_COURIER_DRIVER} from '../client/js/city-shared-traffic-core.mjs';
+const DRIVER=process.env.COURIER_DRIVER==='1';
 const origin=process.argv[2]||'http://127.0.0.1:8382';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const players=[];
@@ -37,7 +40,7 @@ async function open(touch){
   console.log('traffic boot',JSON.stringify({touch,...initial}));
   if(initial.visibility!=='visible')await p.bringToFront();
   try{
-    await p.waitForFunction(()=>window.__traffic?.ready&&window.__traffic.stats().streetFleet==='ready'&&window.__cityMovingTrafficEnabled===true&&window.__cityMovingTraffic?.length===6&&window.__traffic.sharedMoving?.().on&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000,polling:100});
+    await p.waitForFunction(length=>window.__traffic?.ready&&window.__traffic.stats().streetFleet==='ready'&&window.__cityMovingTrafficEnabled===true&&window.__cityMovingTraffic?.length===length&&window.__traffic.sharedMoving?.().on&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',DRIVER?7:6,{timeout:120000,polling:100});
   }catch(e){
     console.log('traffic boot wire',JSON.stringify({touch,wallMs:Date.now()-started,...await boot(),connections:connections.map(({rows,...r})=>({...r,rows:rows.size})),errors}));
     console.log('traffic boot diagnostic',JSON.stringify(await p.evaluate(async()=>{
@@ -83,8 +86,79 @@ async function stopped(client,minimum){
  },minimum,{timeout:30000,polling:100});
  const s=await h.jsonValue();assert.deepEqual(client.frames.get(s.revision),s.row);assert.equal(s.original,true);assert.equal(s.ambientOnReserved,0);assert.equal(s.mesh,'street-fleet-0');return s;
 }
+// Read the real renderer, rig, geometry and actual camera; no scene pose or
+// network input is fabricated. A clear ray through the exact masked pane
+// plus a real GPU draw/crop guards against an opaque-glass hidden driver.
+async function armDriver(client){
+ await client.p.evaluate(async id=>{
+  const THREE=await import('three'),{courierWindowOpening}=await import('/js/traffic-art.mjs'),city=window.__city,audit=window.__courierDriverAudit=[],misses=window.__courierDriverMisses=[];
+  let last=0;const seen=new Set();window.__courierDriverShot=null;
+  window.__preRender.push(()=>{
+   const s=window.__traffic.sharedMoving(),d=s?.driver;
+   if(!d||d.id!==id||!['rolling','stopped'].includes(s.phase)||seen.has(s.phase)||performance.now()-last<240)return;
+   last=performance.now();
+   const g=city.S.getObjectByName(d.group),mesh=g?.getObjectByProperty('isSkinnedMesh',true),car=city.S.getObjectByName(s.draw?.mesh);
+   const mask=car?.geometry.attributes.courierGlass,windows=car?.geometry.attributes.iCourierWindow;
+   if(!g?.visible||!mesh||!car||!mask||!windows||windows.getX(s.draw.slot)!==1)return;
+   g.updateMatrixWorld(true);mesh.skeleton.update();car.updateMatrixWorld(true);city.C.updateMatrixWorld(true);
+   const bounds=new THREE.Box3().makeEmpty(),pos=mesh.geometry.attributes.position,v=new THREE.Vector3(),head=[];
+   for(const i of new Set(mesh.geometry.index.array)){
+    mesh.applyBoneTransform(i,v.fromBufferAttribute(pos,i));mesh.localToWorld(v);
+    if(pos.getY(i)>1.45)head.push(v.clone());
+    g.worldToLocal(v);bounds.expandByPoint(v);
+   }
+   const matrix=new THREE.Matrix4();car.getMatrixAt(s.draw.slot,matrix);matrix.premultiply(car.matrixWorld);
+   const proxy=new THREE.Mesh(car.geometry,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));proxy.matrixWorld.copy(matrix);const inverse=matrix.clone().invert(),paint=car.geometry.attributes.paintMask;
+   const ray=new THREE.Raycaster();let view=null;
+   // Flat geometry raycast considers the exact real baked triangles. Its
+   // selected window faces are ignored just as the production shader does.
+   if(s.phase==='stopped'){
+    for(let i=0;i<head.length;i+=Math.max(1,Math.floor(head.length/100))){
+     const point=head[i],n=point.clone().project(city.C);
+     if(Math.abs(n.x)>=.98||Math.abs(n.y)>=.98||Math.abs(n.z)>=1)continue;
+     const dir=point.clone().sub(city.C.position),len=dir.length();
+     ray.set(city.C.position,dir.normalize());
+     const hits=ray.intersectObject(proxy,false).filter(h=>h.distance<len-.012);
+     if(hits.length&&hits.every(h=>{const q=h.point.clone().applyMatrix4(inverse);return courierWindowOpening(q.x,q.y,q.z)&&[h.face.a,h.face.b,h.face.c].every(k=>mask.getX(k)>.5||paint.getX(k)>.5)})){view={ndc:n.toArray(),through:hits.length};break;}
+    }
+    if(!view){if(misses.length<6)misses.push({row:s.row,camera:city.C.position.toArray(),head:head.slice(0,3).map(v=>v.toArray())});proxy.material.dispose();return;}
+   }
+   proxy.material.dispose();
+   let groupCount=0;city.S.traverse(o=>{if(o.name===d.group&&o.visible)groupCount++});
+   const label=city.S.getObjectByName('courier-driver-name'),data={phase:s.phase,row:s.row,id:d.id,groupCount,root:g.position.toArray(),vehicle:[s.x,.02,s.z],yaw:g.rotation.y,vehicleYaw:s.yaw,seat:g.children[0].position.toArray(),bounds:[bounds.min.toArray(),bounds.max.toArray()],window:windows.getX(s.draw.slot),otherSlots:Array.from({length:car.count},(_,i)=>i===s.draw.slot?0:windows.getX(i)).reduce((a,b)=>a+b,0),pedestrian:(window.__cityCitizens?.agents||[]).filter(a=>a.named?.id===id||a.sharedSocialId===id).length,label:!!label?.visible,lod:d.lod,distance:Math.hypot(city.C.position.x-s.x,city.C.position.z-s.z),active:window.__cityWanted.active,player:city.P.pos.toArray(),view,drawn:false};
+   const previous=mesh.onAfterRender;mesh.onAfterRender=function(...args){previous?.apply(this,args);data.drawn=true;mesh.onAfterRender=previous};
+   audit.push(data);seen.add(s.phase);
+   if(s.phase==='stopped')queueMicrotask(()=>{
+    try{
+     const source=city.R.domElement,frame=document.createElement('canvas');frame.width=source.width;frame.height=source.height;
+     frame.getContext('2d').drawImage(source,0,0);
+     const crop=document.createElement('canvas');crop.width=32;crop.height=32;
+     const x=(view.ndc[0]+1)*source.width/2,y=(1-view.ndc[1])*source.height/2,ctx=crop.getContext('2d');
+     ctx.drawImage(frame,Math.max(0,x-10),Math.max(0,y-10),20,20,0,0,32,32);
+     const px=ctx.getImageData(0,0,32,32).data,colors=new Set();for(let k=0;k<px.length;k+=4)if(px[k+3])colors.add((px[k]>>4)*256+(px[k+1]>>4)*16+(px[k+2]>>4));
+     data.gpuColors=colors.size;
+     window.__courierDriverShot=new Promise(resolve=>frame.toBlob(blob=>{if(!blob)return resolve(null);const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve(null);reader.readAsDataURL(blob)},'image/png'));
+    }catch{}
+   });
+  });
+ },SHARED_COURIER_DRIVER.id);
+}
+async function verifyDriver(client,phase,active){
+ const a=await client.p.evaluate(()=>({samples:window.__courierDriverAudit,misses:window.__courierDriverMisses}));
+ const s=a.samples.find(s=>s.phase===phase&&s.drawn);
+ assert.ok(s,'real drawn seated courier '+phase+' '+JSON.stringify(a));
+ assert.equal(s.id,SHARED_COURIER_DRIVER.id);assert.equal(s.row[6],s.id);assert.deepEqual(client.frames.get(s.row[4]),s.row);
+ assert.equal(s.groupCount,1);assert.equal(s.pedestrian,0);assert.equal(s.otherSlots,0);assert.equal(s.window,1);assert.equal(s.active,active);
+ assert.ok(dist(s.root,s.vehicle)<.01&&Math.abs(s.yaw-s.vehicleYaw)<.001);assert.deepEqual(s.seat,[.28,-.20,.10]);
+ assert.ok(s.bounds[1][1]<=1.30&&s.bounds[0][1]>=.35&&s.bounds[1][0]<=.55,'actual skinned driver respects sedan cabin');
+ assert.ok(s.distance<s.lod&&s.lod===(client.touch?14:18));
+ if(phase==='stopped'){assert.equal(s.label,true);assert.ok(s.view?.through>0&&s.gpuColors>2,'actual unobstructed head ray through open driver pane and nonblank GPU crop');}
+ else assert.equal(s.label,false);
+ return s;
+}
 async function contact(actor,observer){
  const {p,touch,events,requests}=actor,other=observer.p;
+ if(DRIVER)await Promise.all([armDriver(actor),armDriver(observer)]);
  const start=await read(p),bystander=await read(other);assert.equal(start.active,false);assert.equal(bystander.active,false);assert.notEqual(start.label,action);assert.notEqual(bystander.label,action);
  await enter(actor);assert.ok(dist(start.player,(await read(p)).player)<.25);
  await p.evaluate(()=>{
@@ -130,6 +204,7 @@ async function contact(actor,observer){
  assert.ok(events.some(m=>m.id===epoch.welcome.id&&m.why==='courier-stop'));
  assert.ok(dist(a.player,start.player)<.25);assert.ok(dist(b.player,bystander.player)<.25);
  console.log('same actual stopped courier model',JSON.stringify({touch,a,b}));
+
  const checkCue=async(client,active)=>{
   const text=active?'Courier stopped · roadside only':'Courier stopped · passive safe';
   const h=await client.p.waitForFunction(text=>{
@@ -145,7 +220,7 @@ async function contact(actor,observer){
  const [cueA,cueB]=await Promise.all([checkCue(actor,true),checkCue(observer,false)]);
  assert.equal(cueA.revision,a.revision);assert.equal(cueB.revision,b.revision);
  console.log('actual shared visible cue',JSON.stringify({touch,actor:cueA,observer:cueB}));
- if(touch&&process.env.COURIER_SHOTS){await Promise.all([p.screenshot({path:process.env.COURIER_SHOTS+'/phone-stopped.png'}),other.screenshot({path:process.env.COURIER_SHOTS+'/desktop-observer-stopped.png'})]);}
+ if(!DRIVER&&touch&&process.env.COURIER_SHOTS){await Promise.all([p.screenshot({path:process.env.COURIER_SHOTS+'/phone-stopped.png'}),other.screenshot({path:process.env.COURIER_SHOTS+'/desktop-observer-stopped.png'})]);}
  // Rejoin while the server-owned exchange is still visible. The observer's
  // old socket closes; fresh welcome must carry exactly one current actor.
  if(!touch){
@@ -168,6 +243,21 @@ async function contact(actor,observer){
  }
  await Promise.all([p,other].map(page=>page.waitForFunction(rev=>{const s=window.__traffic.sharedMoving();return s?.on&&s.revision>rev&&s.phase==='rolling'&&s.brake===0;},a.revision,{timeout:30000,polling:100})));
  await Promise.all([p,other].map(page=>page.waitForFunction(()=>!/^Courier (braking|stopped|departing)/.test(document.querySelector('.bc-wanted-status')?.textContent||''),null,{timeout:10000,polling:100})));
+ if(DRIVER){
+  await Promise.all([p,other].map(page=>page.waitForFunction(()=>window.__courierDriverAudit.some(s=>s.phase==='stopped'&&s.drawn&&s.gpuColors>2),null,{timeout:10000,polling:100})));
+  const samples=await Promise.all([verifyDriver(actor,'stopped',true),verifyDriver(observer,'stopped',false)]);
+  assert.equal(samples[0].row[4],samples[1].row[4]);assert.deepEqual(samples[0].row,samples[1].row);
+  console.log('actual named seated shared courier stopped',JSON.stringify(samples));
+ }
+ if(DRIVER){
+  // Rolling may have been drawn before or after opt-in; verify its actual
+  // driver identity, matrix and same seat without fabricating mode.
+  for(const client of [actor,observer]){
+   const state=await client.p.evaluate(()=>window.__courierDriverAudit.find(s=>s.phase==='rolling'&&s.drawn));
+   assert.ok(state,'actual named rig drawn on rolling route');await verifyDriver(client,'rolling',state.active);
+   if(process.env.COURIER_SHOTS){await mkdir(process.env.COURIER_SHOTS,{recursive:true});const png=await client.p.evaluate(()=>window.__courierDriverShot);assert.ok(png);await writeFile(process.env.COURIER_SHOTS+'/'+(client.touch?'phone':'desktop')+'-named-courier.png',Buffer.from(png.split(',')[1],'base64'));}
+  }
+ }
  const recovered=await read(p);assert.ok(dist(recovered.player,start.player)<.25);assert.equal((await read(other)).active,false);assert.ok(dist((await read(other)).player,bystander.player)<.25);
  const stand=p.getByRole('button',{name:'Stand down',exact:true});if(touch)await stand.tap();else await stand.click();
  await p.waitForFunction(action=>!window.__cityWanted.active&&window.__city.P.near?.label!==action,action,{timeout:30000,polling:100});assert.ok(dist((await read(p)).player,start.player)<.25);

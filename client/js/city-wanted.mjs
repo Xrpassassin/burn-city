@@ -557,7 +557,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     },
     welcome(next,roam,layout){citywide=next===true&&roam===true;fightLayout=citywide?acceptLayout(layout):null;window.__fightIndex=fightLayout?.index||null;reset(next===true);}, close(){citywide=false;fightLayout=null;window.__fightIndex=null;reset(false);},
     snapshot(rows){if(!enabled)return;wanted.clear(); for(const row of rows||[])wanted.set(row[0],row);syncOwn();
-      residentReadyAt=own&&citywide&&navigator.onLine&&(window.__citySharedResidentEnabled===true||window.__cityMovingTraffic?.length===6)&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
+      residentReadyAt=own&&citywide&&navigator.onLine&&(window.__citySharedResidentEnabled===true||[6,7].includes(window.__cityMovingTraffic?.length))&&Number.isInteger(fightLayout?.v)&&own[6]===fightLayout.v?performance.now():-Infinity;repaint();},
     event(m){
       if(!enabled)return;
       if(m.active)wanted.set(m.id,[m.id,m.health,m.shield,m.until,m.heat,m.pos]); else wanted.delete(m.id);

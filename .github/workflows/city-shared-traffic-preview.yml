@@ -15,6 +15,8 @@ on:
       - 'client/js/traffic*.mjs'
       - 'client/js/city-loaner-core.mjs'
       - 'client/js/city-curb-fleet.mjs'
+      - 'client/js/city-seat-scene.mjs'
+      - 'client/js/city-seat-handoff.mjs'
       - 'scripts/city-shared-traffic-*.mjs'
 permissions:
   contents: read
@@ -28,7 +30,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/js/city-shared-traffic-core.test.mjs server/city-shared-traffic.test.js client/js/traffic-core.test.mjs server/city-blockers.test.js server/city-wanted.test.js
+      - run: node --test scripts/city-shared-traffic-driver-geometry.test.mjs client/js/city-shared-traffic-core.test.mjs server/city-shared-traffic.test.js client/js/traffic-core.test.mjs server/city-blockers.test.js server/city-wanted.test.js
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Flag-off rooms and existing residents
@@ -56,3 +58,31 @@ jobs:
           node scripts/city-shared-traffic-rooms.mjs http://127.0.0.1:8382 contact
           node scripts/city-shared-traffic-contact-rooms.mjs http://127.0.0.1:8382
           node scripts/city-shared-traffic-contact-browser.mjs http://127.0.0.1:8382
+
+
+  named-courier-driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual named seated shared courier on phone and desktop
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 CITY_SHARED_TRAFFIC_CONTACT=1 CITY_SHARED_TRAFFIC_DRIVER=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/named-courier.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          COURIER_DRIVER=1 CONTACT_ACTOR=phone COURIER_SHOTS=artifacts/named-courier node scripts/city-shared-traffic-contact-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: named-courier-native
+          path: |
+            artifacts/named-courier
+            /tmp/named-courier.log

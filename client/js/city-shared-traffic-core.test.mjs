@@ -58,3 +58,34 @@ test('nearby roadside status describes only visible matching authoritative phase
   assert.equal(sharedCourierNearbyPhase(p,row,next,true),phase==='rolling'?null:phase);
  }
 });
+
+test('named courier identity is accepted only with its canonical actual route and phase, never invented in legacy or malformed rows',async()=>{
+ const {SHARED_COURIER_DRIVER}=await import('./city-shared-traffic-core.mjs');
+ const base=[...sharedTrafficWire(0,1),'rolling'],row=[...base,SHARED_COURIER_DRIVER.id];
+ assert.equal(sharedTrafficRow([row]),row);
+ assert.equal(sharedTrafficVisual(null,row,.1).driver,SHARED_COURIER_DRIVER.id);
+ assert.equal(sharedTrafficVisual(null,base,.1).driver,null);
+ assert.equal(sharedTrafficRow([[...base,'other-driver']]),null);
+ assert.equal(sharedTrafficRow([[...base.slice(0,5),SHARED_COURIER_DRIVER.id]]),null);
+ assert.equal(sharedTrafficReceipt(true,row,[[...base, 'other-driver']],false,true).row,null);
+ assert.equal(sharedTrafficReceipt(true,row,[row],false,false).row,null);
+ const stopped=[...sharedTrafficWire(0,2),'stopped',SHARED_COURIER_DRIVER.id],v=sharedTrafficVisual(null,stopped,.1);
+ assert.equal(sharedCourierNearbyPhase({x:38.75,y:0,z:3},stopped,v,true),'stopped');
+ assert.equal(sharedTrafficVisual(v,null,.1),null);
+});
+
+test('actual baked sedan side-window mask selects exactly 24 complete authored glass triangles; no other vehicle or painted panel',async()=>{
+ const {readFileSync}=await import('node:fs'),{decodeStreetFleet,courierWindowMask}=await import('./traffic-art.mjs');
+ const bytes=readFileSync(new URL('../assets/traffic/street-fleet.bin',import.meta.url));
+ const fleet=decodeStreetFleet(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+ const sedan=fleet[0],mask=courierWindowMask(sedan);assert.ok(mask);
+ assert.equal(mask.filter(Boolean).length,47);
+ let triangles=0;for(let i=0;i<sedan.indices.length;i+=3){
+  const ids=sedan.indices.slice(i,i+3),masked=ids.filter(k=>mask[k]);
+  assert.ok(masked.length===0||masked.length===3);
+  if(masked.length){triangles++;for(const k of masked){assert.equal(sedan.paint[k],0);assert.deepEqual(sedan.color.slice(k*3,k*3+3),[3,5,9]);assert.ok(sedan.positions[k*3]>.48&&sedan.positions[k*3+2]>=.12);}}
+ }
+ assert.equal(triangles,24);
+ assert.equal(courierWindowMask({...sedan,color:[...sedan.color].map(()=>0)}),null,'future missing pane fails closed');
+ for(const other of fleet.slice(1))assert.equal(courierWindowMask(other),null);
+});

@@ -25,7 +25,7 @@ test('matte treatment only for natural material models, no other lamps/utility/g
  for(const k of ['lamp','hydrant','bin','rack','shelter','shelterGlass','flames'])assert.equal(useNaturalFurnitureMaterial(true,k),false);
 });
 
-import {pocketCourtyardEnabled,pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardPlan,buildPocketCourtyardGeometry} from './street-prop-art.mjs';
+import {pocketCourtyardEnabled,pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardApproachCandidates,COURTYARD_ROAD_PAD,pocketCourtyardPlan,buildPocketCourtyardGeometry} from './street-prop-art.mjs';
 test('courtyard preview is explicitly XRPL only and picks one already-authored plaza',()=>{
  assert.equal(pocketCourtyardEnabled(new URLSearchParams(),'xrpl'),false);
  assert.equal(pocketCourtyardEnabled(new URLSearchParams('embercourtyard=1'),'solana'),false);
@@ -82,4 +82,19 @@ test('actual Three primitive buffers are finite, matte, bounded and small enough
  assert.ok(geometry.attributes.color.array.every(x=>x>=0&&x<=1));
  assert.equal(geometry.attributes.position.count,geometry.attributes.normal.count);
  geometry.dispose();
+});
+
+test('actual sidewalk is eligible but asphalt plus body clearance and real obstacles are not',()=>{
+ const p={x:0,z:0,yaw:0};
+ // Original plaza is 7.5m off a straight street centre. 4.8m road mask
+ // includes sidewalk, so the old full mask rejected clear sidewalk routes.
+ const distance=z=>Math.abs(z+7.5),road=(x,z,pad=0)=>distance(z)<4.8+pad;
+ // Both flanks are blocked, but a sidewalk outside 3m asphalt margin remains.
+ const c=(x,z)=>Math.abs(x)<=3.5&&!road(x,z,COURTYARD_ROAD_PAD)&&z<-2.7;
+ const path=pocketCourtyardApproach(p,c);
+ assert.ok(path);assert.ok(road(path.start.x,path.start.z)); // real sidewalk
+ assert.ok(!road(path.start.x,path.start.z,COURTYARD_ROAD_PAD));
+ assert.ok(path.start.z<=-2.9&&path.start.z>=-3.95); // ≥.6m from stair tip
+ assert.ok(pocketCourtyardApproachCandidates(p).length===17);
+ assert.equal(pocketCourtyardApproach(p,(x,z)=>c(x,z)&&!(z<-2.7)),null);
 });

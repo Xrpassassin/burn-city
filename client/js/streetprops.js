@@ -5,7 +5,7 @@
 // skateable without looking like a skatepark. Placement is deterministic (same layout for every player).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, buildPocketCourtyardGeometry } from './street-prop-art.mjs';
+import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
@@ -131,7 +131,7 @@ function build() {
   const grp = new THREE.Group(); grp.name = 'streetprops'; S.add(grp);
   const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
   const counts = {};
-  const courtClear=(x,z)=>!window.__onRoad(x,z)&&!c.isCitySurfaceWet(x,z)&&Math.abs(c.groundAt(x,z,3))<=.15&&
+  const courtClear=(x,z)=>!window.__onRoad(x,z,COURTYARD_ROAD_PAD)&&!c.isCitySurfaceWet(x,z)&&Math.abs(c.groundAt(x,z,3))<=.15&&
     !c.colliders.some(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+.55)&&!shopProps.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.55);
   const courtIndex=pocketCourtyardEnabled(new URLSearchParams(location.search),window.__cityScene)?pocketCourtyardIndex(lists.plaza,p=>pocketCourtyardApproach(p,courtClear)):-1;
   for (const k in lists) {

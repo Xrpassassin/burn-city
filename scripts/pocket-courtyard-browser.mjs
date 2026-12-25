@@ -25,17 +25,31 @@ try{for(const [name,w,h,mobile,q] of configs){
    await page.goto(url.href,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps?.total&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    const state=await page.evaluate(async enabled=>{
-    const {pocketCourtyardIndex,pocketCourtyardApproach}=await import('/js/street-prop-art.mjs');
+    const {pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardApproachCandidates,COURTYARD_ROAD_PAD}=await import('/js/street-prop-art.mjs');
     const {layoutShops,shopPropFootprints}=await import('/js/cityprops-core.mjs');
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');
     const court=grp.getObjectByName('streetprop-pocket-courtyard'),plaza=grp.getObjectByName('streetprop-plaza');
     const rounded=n=>Math.round(n*1000)/1000,point=p=>[p.x,p.y??0,p.z].map(rounded);
     const shopProps=shopPropFootprints(layoutShops(window.__cityLife?.shops));
-    const clear=(x,z)=>!window.__onRoad(x,z)&&!c.isCitySurfaceWet(x,z)&&Math.abs(c.groundAt(x,z,3))<=.15&&!c.colliders.some(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+.55)&&!shopProps.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.55);
+    const block=(x,z)=>{
+     if(window.__onRoad(x,z,COURTYARD_ROAD_PAD))return 'asphalt-margin';
+     if(c.isCitySurfaceWet(x,z))return 'wet';
+     if(Math.abs(c.groundAt(x,z,3))>.15)return 'raised-ground';
+     const coll=c.colliders.find(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+.55);if(coll)return 'collider:'+JSON.stringify([rounded(coll.x),rounded(coll.z),rounded(coll.r)]);
+     if(shopProps.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.55))return 'shop-prop';
+     return null;
+    };
+    const clear=(x,z)=>!block(x,z);
     const list=[],m=new THREE.Matrix4();
     for(let i=0;i<(plaza?.count??0);i++){plaza.getMatrixAt(i,m);const a=m.elements;list.push({x:a[12],z:a[14],yaw:Math.atan2(a[8],a[10])});}
     const selected=court?{x:court.position.x,z:court.position.z,yaw:court.rotation.y}:list[pocketCourtyardIndex(list,p=>pocketCourtyardApproach(p,clear))];
-    if(!selected)throw Error('no existing accessible pocket plaza');
+    if(!selected){
+      const diagnostic=list.map(p=>({plaza:[rounded(p.x),rounded(p.z),rounded(p.yaw)],routes:pocketCourtyardApproachCandidates(p).map(({start,end})=>{
+        const causes=[];for(let i=0;i<=18;i++){const x=start.x+(end.x-start.x)*i/18,z=start.z+(end.z-start.z)*i/18,b=block(x,z);if(b&&!causes.includes(b))causes.push(b);}
+        return {start:point(start),end:point(end),causes};
+      })}));
+      throw Error('no existing accessible pocket plaza: '+JSON.stringify({tier:c.TIER,counts:window.__streetProps.counts,diagnostic}));
+    }
     if(court)list.push(selected);
     const approach=pocketCourtyardApproach(selected,clear);
     if(!approach)throw Error('existing sidewalk approach not clear');
@@ -78,7 +92,7 @@ try{for(const [name,w,h,mobile,q] of configs){
      await page.evaluate(({start,end})=>{if(!window.__walkTo(start[0],start[2],{x:end[0],z:end[2]}))throw Error('native approach setup');},{start,end});
      await page.waitForFunction(()=>window.__city.P.onGround&&window.__burnMode()==='explore'&&!window.__exploreLock?.());
      const origin=await page.evaluate(()=>window.__city.P.pos.toArray());
-     const reached=({origin,end})=>{const p=window.__city.P.pos,dx=end[0]-origin[0],dz=end[2]-origin[2],L=Math.hypot(dx,dz);return ((p.x-origin[0])*dx+(p.z-origin[2])*dz)/L>2.4&&Math.abs((p.x-origin[0])*dz-(p.z-origin[2])*dx)/L<.8&&window.__city.P.onGround;};
+     const reached=({origin,end})=>{const p=window.__city.P.pos,dx=end[0]-origin[0],dz=end[2]-origin[2],L=Math.hypot(dx,dz);return ((p.x-origin[0])*dx+(p.z-origin[2])*dz)/L>2.4&&Math.abs((p.x-origin[0])*dz-(p.z-origin[2])*dx)/L<.8&&window.__city.P.onGround&&!window.__onRoad(p.x,p.z,-1.8)&&!window.__city.isCitySurfaceWet(p.x,p.z);};
      if(mobile){const b=await page.locator('#joy').boundingBox();assert.ok(b&&b.x>=0&&b.y>=0&&b.x+b.width<=w&&b.y+b.height<=h);const x=b.x+b.width/2,y=b.y+b.height/2,cdp=await ctx.newCDPSession(page);
       assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('#joy')?.id,{x,y}),'joy');
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});try{await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-34}]});await page.waitForFunction(reached,{origin,end},{timeout:90000});}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}

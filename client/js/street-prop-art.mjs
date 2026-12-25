@@ -46,12 +46,24 @@ export function pocketCourtyardIndex(placements,eligible=()=>true){
 }
 // Select a genuinely clear, walkable approach alongside the existing site;
 // no new navigation surface. Caller checks real city obstacles/roads/wetness.
-export function pocketCourtyardApproach(p,clear){
+// app __onRoad covers asphalt plus sidewalks (4.8m). The actual asphalt is
+// ±2.5m, so reserve an extra 0.5m pedestrian margin (3.0m total) rather
+// than erroneously rejecting the sidewalk itself.
+export const COURTYARD_ROAD_PAD=-1.8;
+export function pocketCourtyardApproachCandidates(p){
  const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
  const world=([x,z])=>({x:p.x+x*c+z*s,z:p.z-x*s+z*c});
- const routes=[[[-3.8,-1.1],[-3.8,2.5]],[[3.8,-1.1],[3.8,2.5]],[[-2,-2.75],[2,-2.75]]];
- for(const [a,b] of routes){
-   const start=world(a),end=world(b);
+ const routes=[[[-3.8,-1.1],[-3.8,2.5]],[[3.8,-1.1],[3.8,2.5]]];
+ // The road-centre offset of an authored plaza is 7.5m. These front
+ // walks are between the stairs and asphalt, using the real sidewalk.
+ // Multiple parallel short choices avoid nearby existing street props.
+ for(const z of [-2.9,-3.2,-3.45,-3.7,-3.95])for(const x of [-2,-3,-1]){
+   routes.push([[x,z],[x+3.6,z]]);
+ }
+ return routes.map(([a,b])=>({start:world(a),end:world(b)}));
+}
+export function pocketCourtyardApproach(p,clear){
+ for(const {start,end} of pocketCourtyardApproachCandidates(p)){
    if(Array.from({length:19},(_,i)=>i/18).every(t=>clear(start.x+(end.x-start.x)*t,start.z+(end.z-start.z)*t)))return {start,end};
  }
  return null;

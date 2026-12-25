@@ -17,12 +17,16 @@ const THREE=await import('three');
 const addEventListener=()=>{};
 const texts=[];
 function canvas(){
+  const result={width:0,height:0,ownerDocument:document};
   const context=new Proxy({
+    canvas:result,
+    getImageData:(x,y,w,h)=>({width:w,height:h,data:new Uint8ClampedArray(w*h*4)}),
+    putImageData:(pixels,x,y)=>{assert.deepEqual([pixels.width,pixels.height,x,y],[488,35,524,1511]);},
     measureText:text=>({width:text.length*18}),
     createLinearGradient:()=>({addColorStop(){}}),
     fillText:(text,...args)=>texts.push({text,args}),
   },{get:(target,key)=>key in target?target[key]:()=>{}});
-  return {width:0,height:0,getContext:()=>context};
+  return Object.assign(result,{getContext:()=>context});
 }
 function fixture(){
   const streets=[[-180,0,180,0],[-180,80,180,80],[-180,-80,180,-80],[0,-180,0,180],[80,-180,80,180],[-80,-180,-80,180]].map(([x,z,x1,z1])=>({type:'line',a:{x,z},b:{x:x1,z:z1}}));

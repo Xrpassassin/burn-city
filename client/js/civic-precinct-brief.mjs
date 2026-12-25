@@ -77,21 +77,40 @@ export const CIVIC_SIGN_ORIGIN = Object.freeze({ x: 512, y: 1428 });
 export const CIVIC_SIGN_DEFAULT = Object.freeze({
   known: false, line: 'PRECINCT 1', colour: '#ffffffcc',
 });
+// Cache the small opaque bulletin tiles, not the 2048² atlas. Canvas2D can
+// migrate between accelerated and software backing after repeated reads
+// (including accessibility or tooling reads). Rasterize each state once in a
+// dedicated software canvas, then copy exact bytes to ensure calm→uneasy→calm
+// restores the same pixels without rerasterizing font edges or neighboring signs.
+const TILE_W = 488, TILE_H = 35;
+const tileCache = new WeakMap();
+function bulletinTile(ctx, view) {
+  let tiles = tileCache.get(ctx);
+  if (!tiles) { tiles = new Map(); tileCache.set(ctx, tiles); }
+  if (tiles.has(view)) return tiles.get(view);
+  const canvas = ctx.canvas.ownerDocument.createElement('canvas');
+  canvas.width = TILE_W; canvas.height = TILE_H;
+  const g = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  if (!g) return null;
+  g.fillStyle = '#0a1020'; g.fillRect(0, 0, TILE_W, TILE_H);
+  g.fillStyle = view.colour;
+  g.font = view === CIVIC_SIGN_DEFAULT ? '600 22px system-ui,sans-serif' : '600 20px system-ui,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowBlur = 0;
+  if (view === CIVIC_SIGN_DEFAULT) g.fillText(view.line, 244, 19.4);
+  else g.fillText(view.line, 244, 19, 478);
+  const pixels = g.getImageData(0, 0, TILE_W, TILE_H);
+  tiles.set(view, pixels);
+  return pixels;
+}
 export function paintCivicPrecinctSubline(ctx, view, slot = CIVIC_SIGN_ORIGIN) {
   const {x, y} = slot || {};
-  if (!ctx || x !== CIVIC_SIGN_ORIGIN.x || y !== CIVIC_SIGN_ORIGIN.y ||
+  if (!ctx?.canvas?.ownerDocument || typeof ctx.putImageData !== 'function' ||
+      x !== CIVIC_SIGN_ORIGIN.x || y !== CIVIC_SIGN_ORIGIN.y ||
       (view !== unknown && view !== CIVIC_SIGN_DEFAULT && !Object.values(table).includes(view))) return false;
-  ctx.save();
-  try {
-    ctx.fillStyle = '#0a1020';
-    ctx.fillRect(x + 12, y + 83, 488, 35);
-    ctx.fillStyle = view.colour;
-    ctx.font = view === CIVIC_SIGN_DEFAULT ? '600 22px system-ui,sans-serif' : '600 20px system-ui,sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowBlur = 0;
-    if (view === CIVIC_SIGN_DEFAULT) ctx.fillText(view.line, x + 256, y + 128 * .8);
-    else ctx.fillText(view.line, x + 256, y + 102, 478);
-  } finally { ctx.restore(); }
+  const pixels = bulletinTile(ctx, view);
+  if (!pixels) return false;
+  // putImageData deliberately ignores the destination's antialiasing, transform,
+  // global alpha and blend state; the entire tile is opaque and integer aligned.
+  ctx.putImageData(pixels, x + 12, y + 83);
   return true;
 }

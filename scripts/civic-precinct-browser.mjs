@@ -98,7 +98,7 @@ async function waitPair(actor,observer,condition){
   return pair;
 }
 
-async function precinctCrop(client,expected){
+async function precinctCrop(client,expected,captureLabel=expected){
   const p=client.p;
   // Actual world-space placard projected onto the existing WebGL canvas.
   const clip=await p.evaluate(()=>{
@@ -114,7 +114,7 @@ async function precinctCrop(client,expected){
     return {x,y,width:right-x,height:bottom-y};
   });
   assert.ok(clip,'actual station subline projects visibly to the camera');
-  const bytes=await p.screenshot({clip,...(shots?{path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+expected+'-crop.png'}:{})});
+  const bytes=await p.screenshot({clip,...(shots?{path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel+'-crop.png'}:{})});
   const ink=await p.evaluate(async b64=>{
     const im=new Image();im.src='data:image/png;base64,'+b64;await im.decode();
     const canvas=document.createElement('canvas');canvas.width=im.width;canvas.height=im.height;
@@ -124,7 +124,7 @@ async function precinctCrop(client,expected){
     return {amber,mint,width:im.width,height:im.height};
   },bytes.toString('base64'));
   assert.ok(ink[expected==='calm'?'mint':'amber']>3,'actual station screenshot contains expected status ink '+JSON.stringify({clip,ink,expected}));
-  if(shots)await p.screenshot({path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+expected+'.png'});
+  if(shots)await p.screenshot({path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel+'.png'});
   return {clip,ink};
 }
 
@@ -187,7 +187,8 @@ try{
   await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:30000});
   const recovered=await waitPair(actor,observer,'calm');
   assert.equal(recovered[1].active,false);
-  assert.equal(recovered[1].line.hash,before[1].line.hash,'original calm atlas restored by actual server recovery');
+  assert.equal(recovered[1].line.hash,before[1].line.hash,'original calm atlas restored by actual server recovery '+JSON.stringify({before:before[1].line,recovered:recovered[1].line}));
+  const recoveredCrop=await precinctCrop(observer,'calm','recovered');
   // Separate visible mobile view: navigate the original phone actor only
   // after stand-down and recovery, using the same public orbit camera link.
   // This is a fresh real city session, not a forced GPU upload or a fake
@@ -204,7 +205,7 @@ try{
   assert.ok(actor.wire.slice(previousWire).some(m=>m.t==='w'&&m.civic?.districts?.some(d=>d.id===DIST&&d.condition==='calm')),'actual new welcome on phone');
   const mobileCrop=await precinctCrop(actor,'calm');
   assert.deepEqual(actor.errors,[]);assert.deepEqual(observer.errors,[]);
-  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,phoneStation,mobileCrop,revision:reported.revision,seq:reported.lastSeq}));
+  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,recoveredCrop,phoneStation,mobileCrop,revision:reported.revision,seq:reported.lastSeq}));
 }catch(error){
   // Real failure evidence precedes the error: keep last socket receipt/capability,
   // actual ready time and GPU version/pixel stats, plus screenshots even when

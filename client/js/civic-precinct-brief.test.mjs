@@ -63,23 +63,54 @@ test('disconnect clears the state, new room generation can start fresh, clocks c
   assert.equal(brief.read(1).line,'PLAZA · TENSE');
 });
 
-test('only fixed server projection text and bounded subline pixels are painted',()=>{
-  const calls=[];
-  const ctx = {save(){calls.push(['save'])},restore(){calls.push(['restore'])},
-    fillRect(...a){calls.push(['rect',...a])},
-    fillText(...a){calls.push(['text',...a])}};
-  const brief=makeCivicBrief(); const view=brief.read(0);
+test('only canonical server projection text and cached opaque subline bytes are painted',()=>{
+  const calls=[],stamps=[];
+  // Test the bounded real paint path without pretending Node's stand-in is a
+  // native glyph renderer. The native browser test verifies exact real pixels.
+  const ownerDocument={createElement(tag){
+    assert.equal(tag,'canvas');
+    const canvas={width:0,height:0,getContext(kind,flags){
+      assert.equal(kind,'2d');
+      assert.deepEqual(flags,{alpha:false,willReadFrequently:true});
+      let ink=0;
+      return {
+        fillRect(...a){calls.push(['rect',...a]);assert.equal(this.fillStyle,'#0a1020');},
+        fillText(...a){calls.push(['text',...a]);ink=a[0].length;},
+        getImageData(x,y,w,h){
+          assert.deepEqual([x,y,w,h],[0,0,488,35]);
+          assert.deepEqual([canvas.width,canvas.height],[w,h]);
+          const data=new Uint8ClampedArray(w*h*4);
+          for(let i=0;i<data.length;i+=4){data[i]=ink;data[i+3]=255;}
+          return {width:w,height:h,data};
+        },
+      };
+    }};
+    return canvas;
+  }};
+  const ctx={canvas:{ownerDocument},putImageData(pixels,x,y){
+    assert.deepEqual([x,y,pixels.width,pixels.height],[524,1511,488,35]);
+    stamps.push(pixels);
+  }};
+  const brief=makeCivicBrief(),view=brief.read(0);
   assert.equal(paintCivicPrecinctSubline(ctx,{...view,line:'fake'},{x:512,y:1428}),false);
   assert.equal(paintCivicPrecinctSubline(ctx,view,{x:512,y:1428}),true);
-  assert.deepEqual(calls,[['save'],['rect',524,1511,488,35],
-    ['text','PLAZA · STATUS UNAVAILABLE',768,1530,478],['restore']]);
+  assert.deepEqual(calls,[['rect',0,0,488,35],['text','PLAZA · STATUS UNAVAILABLE',244,19,478]]);
   calls.length=0;
-  brief.ingest('xrpl',packet(1,'stirred',{line:'fake token price'}),100);
-  assert.equal(paintCivicPrecinctSubline(ctx,brief.read(100),{x:512,y:1428}),true);
-  assert.equal(calls[2][1],'PLAZA · UNEASY');
+  assert.equal(brief.ingest('xrpl',packet(1,'calm'),1),true);
+  assert.equal(paintCivicPrecinctSubline(ctx,brief.read(1)),true);
+  const original=stamps.at(-1);
+  assert.deepEqual(calls,[['rect',0,0,488,35],['text','PLAZA · CALM',244,19,478]]);
+  calls.length=0;
+  assert.equal(brief.ingest('xrpl',packet(2,'stirred',{line:'fake token price'}),100),true);
+  assert.equal(paintCivicPrecinctSubline(ctx,brief.read(100)),true);
+  assert.deepEqual(calls,[['rect',0,0,488,35],['text','PLAZA · UNEASY',244,19,478]]);
+  assert.notDeepEqual(stamps.at(-1).data,original.data);
   assert.equal(paintCivicPrecinctSubline(ctx,brief.read(100),{x:-1,y:1428}),false);
   calls.length=0;
+  assert.equal(brief.ingest('xrpl',{...packet(2,'calm'),revision:3},101),true);
+  assert.equal(paintCivicPrecinctSubline(ctx,brief.read(101)),true);
+  assert.equal(stamps.at(-1),original,'same exact original opaque ImageData, not new glyph rasterization');
+  assert.deepEqual(calls,[],'recovery replays cached pixels without repainting glyphs');
   assert.equal(paintCivicPrecinctSubline(ctx,CIVIC_SIGN_DEFAULT),true);
-  assert.deepEqual(calls[2],['text','PRECINCT 1',768,1530.4]);
-
+  assert.deepEqual(calls,[['rect',0,0,488,35],['text','PRECINCT 1',244,19.4]]);
 });

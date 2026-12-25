@@ -150,6 +150,8 @@ test('actual city.js server wiring: two recipients, accepted guard, forged packe
   const residentRow=ws=>ws.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='dex');
   assert.deepEqual(residentRow(actor),residentRow(observer));
   assert.deepEqual(residentRow(actor).slice(7),['observing',a.civic.lastSeq]);
+  const officer=ws=>ws.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='rowan-hale');
+  assert.deepEqual(officer(actor),officer(observer));assert.deepEqual(officer(actor).slice(7),['responding',a.civic.lastSeq,'approach']);
   assert.equal(residentRow(actor)[5],0);
   assert.ok(!observer.received.some(m=>m.t==='wanted'&&m.id===observer.welcome.id&&m.active),'passive observer remains out of pursuit');
   assert.ok(actor.received.filter(m=>m.t==='s').every(m=>!Object.hasOwn(m,'civic')),'no repeated civic payload on pose frames');
@@ -168,7 +170,8 @@ test('actual city.js server wiring: two recipients, accepted guard, forged packe
 });
 test('actual city.js feature-off leaves accepted confrontation intact and emits no civic payload',()=>{
   const h=cityHarness(false),actor=h.connect(),observer=h.connect();
-  assert.ok(!Object.hasOwn(actor.welcome,'civic'));enterAndConfront(h,actor);h.tick(10000);
+  assert.ok(!Object.hasOwn(actor.welcome,'civic'));enterAndConfront(h,actor);h.tick();
+  assert.equal(actor.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='rowan-hale')[7],'acknowledging','civic flag off leaves original stationary behavior');h.tick(10000);
   for(const ws of [actor,observer])assert.ok(ws.received.every(m=>m.t!=='civic'&&!Object.hasOwn(m,'civic')));
 });
 

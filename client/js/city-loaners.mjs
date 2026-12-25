@@ -4,7 +4,7 @@ import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
 import {citySeatScene} from './city-seat-scene.mjs';
-import {CURB_CONFIRM_LABEL,makeCurbConfirmation} from './city-curb-confirm.mjs';
+import {CURB_CONFIRM_LABEL,makeCurbConfirmation,submitCurbClaim,queuedCurbClaimStatus} from './city-curb-confirm.mjs';
 
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
 export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,curb=false}) {
@@ -203,7 +203,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
  function cancelPublic(notify=true,serverPose) {
   const q=pending?.car??active;
   if(!isPublic(q))return;
-  if(notify&&!pending?.leaving)send('release',q.publicId);
+  if(notify&&!pending?.leaving&&(!pending||pending.submitted!==null))send('release',q.publicId);
   // Pending visuals may have moved the player toward the car, but until
   // seating succeeds the authoritative walking origin is still the curb.
   if(pending)restoreCurb(pending,serverPose);
@@ -220,13 +220,14 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   },
   cancelWantedHandoff(pos){if(pending)cancelPublic(false,pos);},
   get pendingOrigin(){return pending?.origin.toArray()??null;},
+  get pendingClaimQueued(){return !!pending&&pending.submitted===null&&!pending.leaving;},
   acceptsPublic:()=>isPublic(active)||isPublic(getNear())||!!pending,
   get publicDrive(){return isPublic(active)?[active.x,active.z,active.yaw]:null;},
   reply(m){
    if(m.op==='correct'&&isPublic(active)&&m.id===active.publicId&&Array.isArray(m.pose)){
     const [x,z,yaw]=m.pose;Object.assign(active,{x,z,yaw,speed:0});return;
    }
-   if(!pending||m.id!==pending.car.publicId)return;
+   if(!pending||pending.submitted===null||m.id!==pending.car.publicId)return;
    if(m.op==='denied'){cancelPublic(false);feedback('That driver’s seat is no longer available.');return;}
    if(m.op!=='granted')return;
    const q=pending.car;
@@ -282,7 +283,8 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
      // rather than allowing an unadvertised opt-in or restarting the clock.
      if(!visibleConfirmation()||!confirmation.confirm(ctx,now))return true;
     }
-    confirmation.clear();pending={car:q,submitted:performance.now(),origin:cPos.clone(),yaw:c.avatar.rotation.y};send(alreadyWanted?'claim-active':'claim',q.publicId);return true;
+    confirmation.clear();pending={car:q,requested:performance.now(),submitted:null,op:alreadyWanted?'claim-active':'claim',session:window.__cityCurbCars.self,socket:window.__cityNet?.ws,room:window.__cityRoom,layoutV:window.__cityWanted?.layoutV,origin:cPos.clone(),yaw:c.avatar.rotation.y};
+    submitCurbClaim(pending,send,performance.now());return true;
    }
    confirmation.clear();entry=cPos.clone();active=q;selected=q;c.P.near=null;
    recall.disabled=false;recall.textContent='Call '+q.spec.name;recallStatus.textContent='Park it before calling it back.';
@@ -298,13 +300,27 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   drive(dt,f,s){
    if(confirmation.pending&&(Math.abs(f)+Math.abs(s)>.05||!accessible()||document.hidden||window.__cityWanted?.active))confirmation.clear();
    if(pending){
+    if(pending.submitted===null&&!pending.leaving){
+     const q=pending.car,now=performance.now(),activeOnly=pending.op==='claim-active';
+     // The user's one existing native action is retained only while it is
+     // still wholly unsent. Losing session, target, ground, or intent cancels
+     // without sending either a claim or a release. No submitted claim retries.
+     const valid=queuedCurbClaimStatus(pending,{
+      socket:window.__cityNet?.ws,session:window.__cityCurbCars?.self,room:window.__cityRoom,layoutV:window.__cityWanted?.layoutV,visible:!document.hidden,online:navigator.onLine&&window.__cityNet?.ws?.readyState===1,accessible:publicOn()&&accessible(),
+      movement:Math.abs(f)+Math.abs(s)>.05,ground:c.P.onGround&&cPos.distanceTo(pending.origin)<=.15,
+      target:!q.driver&&q.body>0&&seatReady(q)&&getNear()===q&&nearCityVehicle(pending.origin,q)&&poseClear(q,q.x,q.z,q.yaw,(x,z,r)=>hit(x,z,r,q)),
+      wanted:activeOnly?window.__cityWanted?.curbClaimReady===true:window.__cityWanted?.active===false
+     },now);
+     if(valid!=='ready'){cancelPublic(false);if(valid==='expired')feedback('City busy. Try the driver’s seat again.');return false;}
+     submitCurbClaim(pending,send,now);return true;
+    }
     if(pending.granted&&window.__cityWanted?.active&&pending.car.driver!==window.__cityCurbCars?.self){
      // An expired/revoked lease is not a completed seat animation. Stay at
      // the original curb; do not send a drive pose or release a lost lease.
      cancelPublic(false);feedback('That driver’s seat is no longer available.');return false;
     }
     if(pending.granted&&!window.__cityWanted?.active){cancelPublic(false);return false;}
-    if(!accessible()||document.hidden||performance.now()-pending.submitted>(pending.granted?20000:3100)){cancelPublic();return false;}
+    if(!accessible()||document.hidden||performance.now()-(pending.submitted??pending.requested)>(pending.granted?20000:3100)){cancelPublic();return false;}
     if(pending.leaving)return true;
     if(pending.granted){
      const done=pending.animate?seatScene.step():performance.now()-pending.granted>1350;

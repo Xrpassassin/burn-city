@@ -2,10 +2,11 @@
 // supplies the authoritative room and current socket identity. No extra
 // fetches, timers, socket writes, global data, or simulation happen here.
 import { makeCivicBrief, civicBriefRow, CIVIC_BRIEF_SCOPE, CIVIC_SIGN_DEFAULT } from './civic-precinct-brief.mjs';
+import { makeCivicChronicle } from './civic-precinct-chronicle.mjs';
 
 export function makeCivicPrecinctChannel({ enabled = false, clock = () => Math.floor(performance.now()) } = {}) {
   let activeRoom = false, socket = null, welcomed = false, welcomeSeen = false, view = CIVIC_SIGN_DEFAULT;
-  const listeners = new Set();
+  const listeners = new Set(), chronicle = makeCivicChronicle();
   function present(next) {
     if (next === view) return;
     view = next;
@@ -15,7 +16,7 @@ export function makeCivicPrecinctChannel({ enabled = false, clock = () => Math.f
   function start(room, nextSocket) {
     if (!enabled) return;
     // Reset prior generation before activating the next one.
-    activeRoom = false; brief.clear(); socket = null; welcomed = false; welcomeSeen = false;
+    activeRoom = false; brief.clear(); chronicle.clear(); socket = null; welcomed = false; welcomeSeen = false;
     activeRoom = room === CIVIC_BRIEF_SCOPE.room;
     socket = activeRoom ? nextSocket : null;
     present(activeRoom ? brief.read(clock()) : CIVIC_SIGN_DEFAULT);
@@ -28,25 +29,29 @@ export function makeCivicPrecinctChannel({ enabled = false, clock = () => Math.f
       if (welcomeSeen) return false;
       if (message.room !== CIVIC_BRIEF_SCOPE.room) return false;
       welcomeSeen = true;
-      if (!civicBriefRow(message.room, message.civic)) { brief.invalidate(); return false; }
+      if (!civicBriefRow(message.room, message.civic)) { brief.invalidate(); chronicle.invalidate(); return false; }
       welcomed = true;
-      return brief.ingest(message.room, message.civic, clock());
+      const now=clock(), ok=brief.ingest(message.room,message.civic,now);
+      if(ok)chronicle.ingest(message.room,message.civic,now);
+      return ok;
     }
     if (!welcomed || message?.t !== 'civic' || message.room !== CIVIC_BRIEF_SCOPE.room) return false;
-    if (!civicBriefRow(message.room, message.civic)) { brief.invalidate(); return false; }
-    return brief.ingest(message.room, message.civic, clock());
+    if (!civicBriefRow(message.room, message.civic)) { brief.invalidate(); chronicle.invalidate(); return false; }
+    const now=clock(), ok=brief.ingest(message.room,message.civic,now);
+    if(ok)chronicle.ingest(message.room,message.civic,now);
+    return ok;
   }
   function suspend(fromSocket) {
     if (!enabled || !activeRoom || (fromSocket && fromSocket !== socket)) return false;
-    socket = null; welcomed = false; welcomeSeen = false; brief.clear(); present(brief.read(clock())); return true;
+    socket = null; welcomed = false; welcomeSeen = false; brief.clear(); chronicle.clear(); present(brief.read(clock())); return true;
   }
-  function poll() { if (enabled && activeRoom) brief.read(clock()); }
+  function poll() { if (enabled && activeRoom) { const now=clock();brief.read(now);chronicle.read(now); } }
   function subscribe(listener) {
     if (typeof listener !== 'function') return () => {};
     listeners.add(listener); listener(view);
     return () => { listeners.delete(listener); };
   }
-  return Object.freeze({ start, accept, suspend, poll, subscribe, get needsWelcome() { return enabled && activeRoom && !welcomed; } });
+  return Object.freeze({ start, accept, suspend, poll, subscribe, subscribeChronicle:chronicle.subscribe, get needsWelcome() { return enabled && activeRoom && !welcomed; } });
 }
 
 // Module-private browser binding, shared by city transport and citylife only.

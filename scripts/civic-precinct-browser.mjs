@@ -170,6 +170,82 @@ async function activate(actor){
   await p.waitForFunction(()=>window.__city.P.near?.label==='Confront Dex',null,{timeout:60000});
 }
 
+// Visit the actual placed precinct with the same public Explore deep link
+// players use. No synthetic game packet, mocked history, or direct modal call.
+async function visitChronicle(client,point,yaw,expected){
+  const p=client.p,wireAt=client.wire.length;
+  const pos=[point.x,point.z,yaw+Math.PI].join(',');
+  await p.goto(origin+'/?'+new URLSearchParams({...bootFlags,mode:'explore',pos}),{waitUntil:'domcontentloaded',timeout});
+  await p.bringToFront();
+  await p.waitForFunction(()=>window.__ready&&window.__cityLife?.counts?.drawCalls>0&&window.__cityLife?.police&&window.__cityWanted?.citywide&&!window.__cityWanted.active&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
+  await p.waitForFunction(()=>window.__city.P.onGround&&window.__city.P.near?.label==='Read City Pulse · Precinct 1'&&document.getElementById('prompt').textContent.includes('Read City Pulse'),null,{timeout:30000});
+  const before=await p.evaluate(()=>window.__city.P.pos.toArray());
+  assert.ok(Math.hypot(before[0]-point.x,before[2]-point.z)<1,'public Explore arrival at existing precinct frontage');
+  const welcome=client.wire.slice(wireAt).find(m=>m.t==='w'&&m.civic?.revision===expected.revision);
+  assert.ok(welcome,'fresh actual civic welcome for precinct visit');
+  const sentAt=client.sent.length;
+  if(client.touch)await p.locator('#tUse').tap();
+  else await p.keyboard.press('e');
+  const dialog=p.getByRole('dialog',{name:'City Pulse',exact:true});
+  await dialog.waitFor();
+  await p.waitForFunction(rev=>document.getElementById('civic-chronicle')?.dataset.revision===String(rev),expected.revision,{timeout:30000});
+  return {client,dialog,before,sentAt};
+}
+async function chronicleLayout(client){
+  return client.p.evaluate(()=>{
+    const dialog=document.getElementById('civic-chronicle'),close=dialog.querySelector('button'),content=dialog.querySelector('.civic-content');
+    const a=dialog.getBoundingClientRect(),b=close.getBoundingClientRect();
+    const overlaps=[];
+    for(const control of document.querySelectorAll('#joy,#tUse,#tJump,#tRun')){
+      const r=control.getBoundingClientRect(),style=getComputedStyle(control);
+      if(r.width&&r.height&&style.visibility!=='hidden'&&style.display!=='none'&&a.left<r.right-.5&&a.right>r.left+.5&&a.top<r.bottom-.5&&a.bottom>r.top+.5)overlaps.push(control.id);
+    }
+    return {viewport:[innerWidth,innerHeight],dialog:[a.x,a.y,a.right,a.bottom],close:[b.width,b.height],
+      closeHit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===close,scroll:[content.clientWidth,content.scrollWidth],
+      active:window.__cityWanted.active,locked:!!window.__exploreLock?.(),overlaps};
+  });
+}
+// The visible rows (not the projection object) must match actual wire events.
+async function readChronicle(opened,expected){
+  const {client}=opened,p=client.p;
+  await p.waitForFunction(rev=>document.getElementById('civic-chronicle')?.dataset.revision===String(rev),expected.revision,{timeout:30000});
+  const shown=await p.evaluate(()=>{
+    const d=document.getElementById('civic-chronicle');
+    return {revision:Number(d.dataset.revision),lastSeq:Number(d.dataset.lastSeq),state:d.dataset.historyState,
+      preview:d.querySelector('.civic-kicker').textContent,
+      districts:[...d.querySelectorAll('[data-district][data-condition]')].map(e=>[e.dataset.district,e.dataset.condition,e.textContent]),
+      rows:[...d.querySelectorAll('li[data-event-id]')].map(e=>({id:e.dataset.eventId,seq:Number(e.dataset.seq),kind:e.dataset.kind,district:e.dataset.district,time:e.querySelector('time').dateTime,title:e.querySelector('strong').textContent,reason:e.querySelector('p').textContent})),
+      text:d.innerText};
+  });
+  assert.equal(shown.state,'live');assert.match(shown.preview,/Preview/);assert.equal(shown.revision,expected.revision);assert.equal(shown.lastSeq,expected.lastSeq);
+  assert.deepEqual(shown.rows.map(({title,reason,...e})=>e),expected.history.slice().reverse().map(e=>({id:e.id,seq:e.seq,kind:e.kind,district:e.district,time:new Date(e.at).toISOString()})));
+  assert.deepEqual(shown.districts.map(([id,state])=>[id,state]),expected.districts.map(d=>[d.id,d.condition]));
+  for(const d of expected.districts)assert.ok(shown.districts.find(x=>x[0]===d.id)?.[2].includes('Sim strain '+d.strain+'/100'));
+  const incident=shown.rows.find(e=>e.kind==='resident-confront');
+  const recovery=shown.rows.find(e=>e.kind==='district-calm');
+  assert.equal(incident.title,'Resident confrontation · Dex');
+  assert.match(incident.reason,/accepted by the city/);
+  assert.equal(recovery.title,'District recovered');
+  assert.ok(recovery.reason.includes('event #'+incident.seq),'actual causal event explicitly identified');
+  assert.match(shown.text,/Last recorded recovery/);assert.match(shown.text,/Read-only/);
+  const layout=await chronicleLayout(client);
+  assert.ok(layout.dialog[0]>=0&&layout.dialog[1]>=0&&layout.dialog[2]<=layout.viewport[0]+1&&layout.dialog[3]<=layout.viewport[1]+1,'modal inside native viewport '+JSON.stringify(layout));
+  assert.ok(layout.close.every(n=>n>=44)&&layout.closeHit,'real reachable Close button');
+  assert.ok(layout.scroll[1]<=layout.scroll[0]+1,'no horizontally overflowing content');
+  assert.equal(layout.active,false);assert.equal(layout.locked,true);
+  return {shown,layout};
+}
+async function closeChronicle(opened){
+  const {client,dialog,before,sentAt}=opened,p=client.p;
+  await press(client,p.getByRole('button',{name:'Close City Pulse'}));
+  await dialog.waitFor({state:'detached'});
+  await p.waitForFunction(()=>!window.__exploreLock?.()&&window.__city.P.near?.label==='Read City Pulse · Precinct 1',null,{timeout:30000});
+  const after=await p.evaluate(()=>window.__city.P.pos.toArray());
+  assert.ok(distance(before,after)<.05&&Math.abs(before[1]-after[1])<.05,'reading and closing preserves actual street pose');
+  assert.equal(client.sent.length,sentAt,'read-only interaction sent no Wanted game action');
+  return after;
+}
+
 try{
   const actor=await open(true,{mode:'explore',pos:'2.8,55.8,2.25'});
   await untilAtlas(actor,'calm',false);
@@ -216,12 +292,15 @@ try{
   assert.equal(recovered[1].active,false);
   assert.equal(recovered[1].line.hash,before[1].line.hash,'original calm atlas restored by actual server recovery '+JSON.stringify({before:before[1].line,recovered:recovered[1].line}));
   const recoveredCrop=await precinctCrop(observer,'calm','recovered');
-  // Separate visible mobile view: navigate the original phone actor only
-  // after stand-down and recovery, using the same public orbit camera link.
-  // This is a fresh real city session, not a forced GPU upload or a fake
-  // texture. Keep both native clients' gameplay evidence above.
+  // Separate visible mobile view after recovery. The original straight-on
+  // 12m camera was over the street, and foreground city effects could sweep
+  // across its entire narrow phone viewport (actual failure screenshots).
+  // Frame the same sign from ABOVE its existing 9m station apron instead:
+  // no changes to scene, effects, HUD, atlas, pixel thresholds or city state.
+  // The camera remains roughly 12m from the placard, with the road behind it.
+  const phoneCam=[tx-8.3*Math.sin(yaw),14.8,tz-8.3*Math.cos(yaw),tx,6.1,tz].join(',');
   const previousWire=actor.wire.length;
-  await actor.p.goto(origin+'/?'+new URLSearchParams({...bootFlags,cam,shot:'1'}),{waitUntil:'domcontentloaded',timeout});
+  await actor.p.goto(origin+'/?'+new URLSearchParams({...bootFlags,cam:phoneCam,shot:'1'}),{waitUntil:'domcontentloaded',timeout});
   await actor.p.bringToFront();
   await actor.p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityLife?.police&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
   await untilAtlas(actor,'calm',true);
@@ -231,8 +310,60 @@ try{
   assert.deepEqual(phoneStation.station,before[0].station,'same physical station after native camera navigation');
   assert.ok(actor.wire.slice(previousWire).some(m=>m.t==='w'&&m.civic?.districts?.some(d=>d.id===DIST&&d.condition==='calm')),'actual new welcome on phone');
   const mobileCrop=await precinctCrop(actor,'calm');
+
+  // Read the actual accepted incident and recovery on two real clients at
+  // Precinct 1 itself, after all original sign/render/authority checks above.
+  const currentWelcome=actor.wire.slice(previousWire).find(m=>m.t==='w'&&m.civic?.history?.some(e=>e.kind==='district-calm'));
+  assert.ok(currentWelcome,'actual current welcome has recorded district recovery');
+  const expected=currentWelcome.civic;
+  assert.ok(expected.history.some(e=>e.kind==='resident-confront'&&e.target==='dex'&&e.seq===reported.lastSeq));
+  assert.ok(expected.history.some(e=>e.kind==='district-calm'&&e.cause==='event:'+reported.lastSeq));
+  const point=await actor.p.evaluate(async()=>{
+    const {civicBulletinPoint}=await import('/js/civic-precinct-chronicle.mjs');
+    return civicBulletinPoint(window.__cityLife.police);
+  });
+  assert.ok(point);
+  // Stagger shader compilation as in the original two-client fixture.
+  async function withFrozen(client,callback){
+    const dev=await client.c.newCDPSession(client.p);
+    await dev.send('Page.setWebLifecycleState',{state:'frozen'});
+    try{return await callback();}finally{await dev.send('Page.setWebLifecycleState',{state:'active'});await dev.detach();}
+  }
+  const desk=await withFrozen(actor,()=>visitChronicle(observer,point,yaw,expected));
+  const desktopChronicle=await readChronicle(desk,expected);
+  // Native keyboard gameplay input while the modal is open cannot move actor.
+  await observer.p.keyboard.down('w');await delay(400);await observer.p.keyboard.up('w');
+  assert.ok(distance(desk.before,await observer.p.evaluate(()=>window.__city.P.pos.toArray()))<.05);
+  if(shots)await observer.p.screenshot({path:shots+'/chronicle-desktop.png'});
+  const phone=await withFrozen(observer,()=>visitChronicle(actor,point,yaw,expected));
+  const phoneChronicle=await readChronicle(phone,expected);
+  const {text:mobileText,...mobileRows}=phoneChronicle.shown,{text:desktopText,...desktopRows}=desktopChronicle.shown;
+  assert.deepEqual(mobileRows,desktopRows,'both actual native clients see the exact same authoritative chronology');
+  if(shots)await actor.p.screenshot({path:shots+'/chronicle-phone.png'});
+  await actor.p.setViewportSize({width:568,height:320});
+  const landscapeChronicle=await readChronicle(phone,expected);
+  assert.deepEqual(landscapeChronicle.layout.overlaps,[],'short-landscape panel stays between thumb controls');
+  if(shots)await actor.p.screenshot({path:shots+'/chronicle-landscape.png'});
+  await actor.p.setViewportSize({width:320,height:568});
+  // Native browser offline event must clear visible history, not leave a
+  // plausible old list. Existing channel owns the reconnect lifecycle.
+  const dev=await actor.c.newCDPSession(actor.p);
+  try{
+    await dev.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0,connectionType:'none'});
+    await actor.p.waitForFunction(()=>navigator.onLine===false&&document.getElementById('civic-chronicle')?.dataset.historyState==='unavailable',null,{timeout:30000});
+    const unavailable=await actor.p.evaluate(()=>{const d=document.getElementById('civic-chronicle');return {rows:d.querySelectorAll('li[data-event-id]').length,revision:d.dataset.revision,text:d.innerText};});
+    assert.equal(unavailable.rows,0);assert.equal(unavailable.revision,undefined);assert.match(unavailable.text,/City history unavailable/);
+    assert.doesNotMatch(unavailable.text,/Resident confrontation|District recovered/);
+    if(shots)await actor.p.screenshot({path:shots+'/chronicle-phone-unavailable.png'});
+    await closeChronicle(phone);
+  }finally{
+    await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});
+    await dev.detach();
+  }
+  // A disconnected phone must not change the still-connected observer history.
+  await readChronicle(desk,expected);await closeChronicle(desk);
   assert.deepEqual(actor.errors,[]);assert.deepEqual(observer.errors,[]);
-  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,recoveredCrop,phoneStation,mobileCrop,revision:reported.revision,seq:reported.lastSeq}));
+  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,recoveredCrop,phoneStation,mobileCrop,revision:reported.revision,seq:reported.lastSeq,desktopChronicle,phoneChronicle,landscapeChronicle}));
 }catch(error){
   // Real failure evidence precedes the error: keep last socket receipt/capability,
   // actual ready time and GPU version/pixel stats, plus screenshots even when

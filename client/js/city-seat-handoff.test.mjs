@@ -68,3 +68,49 @@ test('actual sanitized limb names and all six known cabin profiles remain seated
   }
  }
 });
+
+test('observer receipt validates only real occupied bay and distinct driver, maintains actual timing and cannot replay an expired packet',async()=>{
+ const {sharedSeatReceipt,sharedSeatFrame}=await import('./city-seat-handoff.mjs');
+ const bay={id:'curb-21',occupied:true,x:12,z:34,yaw:.5};
+ const row=[bay.id,7,13,35,.6,1,[12345,333,1,bay.x,bay.z,bay.yaw]];
+ const receipt=sharedSeatReceipt(row,bay,8);
+ assert.ok(receipt);
+ assert.equal(sharedSeatReceipt(row,bay,7),null);
+ assert.equal(sharedSeatReceipt(row,{...bay,occupied:false},8),null);
+ for(const h of [[12345,4000,1,12,34,.5],[12345,333,0,12,34,.5],[12345,333,1,99,34,.5],[12345,333,1,12,34,99],[12345,333,1,12,34,NaN]])assert.equal(sharedSeatReceipt([...row.slice(0,6),h],bay,8),null);
+ let frame=sharedSeatFrame(null,receipt,2000);
+ assert.equal(frame.time,.333);
+ frame=sharedSeatFrame(frame,receipt,3200);
+ assert.equal(frame.time,.75,'slow renderer preserves actual step-out once');
+ frame=sharedSeatFrame(frame,receipt,3250);
+ assert.equal(frame.time,end);
+ frame=sharedSeatFrame(frame,receipt,6000);
+ assert.equal(frame.expired,true);
+ assert.equal(sharedSeatFrame(frame,receipt,6100).expired,true,'no stale packet replay');
+ assert.equal(sharedSeatFrame(frame,null,6200),null,'release or disconnect removes visual');
+ const late=sharedSeatFrame(null,{...receipt,age:2000},2000);
+ assert.equal(late.time,end,'late join only sees completed beat, not invented action');
+});
+
+test('logged slow observer exit beat gets exactly one closed-door settlement after authority drops receipt, never after release/reset/reconnect or stale grace',async()=>{
+ const {sharedSeatReceipt,sharedSeatFrame}=await import('./city-seat-handoff.mjs');
+ const bay={id:'curb-21',occupied:true,x:217.48,z:10.85,yaw:-.25},lease=[bay.id,1,bay.x,bay.z,bay.yaw,1];
+ const r=sharedSeatReceipt([...lease,[1798222740268,226,1,bay.x,bay.z,bay.yaw]],bay,2);
+ const first=sharedSeatFrame(null,r,48534.5);
+ assert.equal(first.arrived,48308.5);assert.equal(first.time,.226);
+ const exit=sharedSeatFrame(first,r,50000,lease);
+ assert.equal(exit.time,.75);assert.equal(pose(exit.time).door,1);
+ const finish=sharedSeatFrame(exit,null,52650,lease);
+ assert.equal(finish.time,end);assert.equal(finish.settling,true);assert.equal(pose(finish.time).door,0);
+ assert.equal(sharedSeatFrame(finish,null,52660,lease),null,'one final visual frame only');
+ assert.equal(sharedSeatFrame(exit,null,52650,[...lease.slice(0,1),0,...lease.slice(2)]),null,'released lease cannot settle');
+ assert.equal(sharedSeatFrame(exit,null,52650,[...lease.slice(0,1),9,...lease.slice(2)]),null,'different driver cannot settle');
+ assert.equal(sharedSeatFrame(exit,null,52650,[...lease.slice(0,5),0]),null,'reset has no previous driver');
+ assert.equal(sharedSeatFrame(exit,null,52650,[...lease,[r.at+1,226,1,bay.x,bay.z,bay.yaw]]),null,'new cinematic receipt cannot complete old event');
+ assert.equal(sharedSeatFrame(null,null,52650,lease),null,'reconnect has no prior visible beat');
+ assert.equal(sharedSeatFrame(first,null,52650,lease),null,'do not invent exit after expiry when no exit beat shown');
+ assert.equal(sharedSeatFrame(exit,null,56309,lease),null,'bounded grace cannot resurrect stale scene');
+ const stale=sharedSeatFrame(exit,r,52650,lease);
+ assert.equal(stale.settling,true);
+ assert.equal(sharedSeatFrame(stale,r,52660,lease).expired,true,'stale retained packet also completes at most once');
+});

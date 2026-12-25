@@ -25,6 +25,7 @@ on:
       - 'client/js/city-loaners.mjs'
       - 'client/js/city-loaner-hud.mjs'
       - 'scripts/city-curb-fleet-browser.mjs'
+      - 'scripts/city-shared-seat-browser.mjs'
       - 'scripts/city-curb-active-browser.mjs'
       - 'scripts/city-curb-stand-down.mjs'
       - 'scripts/city-curb-cancel-browser.mjs'
@@ -136,19 +137,48 @@ jobs:
           node scripts/city-shared-resident-officer-browser.mjs http://127.0.0.1:8383
 
 
-  # Keep the original required-check name: both independent suites must pass.
+  shared-seat-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real occupied curb handoff and passive native witness
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-seat.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          CITY_SEAT_SHOTS=artifacts/shared-seat node scripts/city-shared-seat-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-seat-native
+          path: |
+            artifacts/shared-seat
+            /tmp/shared-seat.log
+
+  # Keep the original required-check name: all independent suites must pass.
   # They run in parallel; a failed, skipped, or cancelled suite is not green.
   wanted-preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [wanted-native, shared-resident-preview]
+    needs: [wanted-native, shared-resident-preview, shared-seat-preview]
     if: ${{ always() }}
     steps:
-      - name: Require both Wanted preview suites
+      - name: Require all Wanted preview suites
         env:
           WANTED_NATIVE_RESULT: ${{ needs.wanted-native.result }}
           SHARED_RESIDENT_RESULT: ${{ needs.shared-resident-preview.result }}
+          SHARED_SEAT_RESULT: ${{ needs.shared-seat-preview.result }}
         run: |
           printf 'Wanted native: %s; shared residents: %s\n' "$WANTED_NATIVE_RESULT" "$SHARED_RESIDENT_RESULT"
           test "$WANTED_NATIVE_RESULT" = success
           test "$SHARED_RESIDENT_RESULT" = success
+          test "$SHARED_SEAT_RESULT" = success

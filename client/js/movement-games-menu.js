@@ -1,4 +1,5 @@
 import { visitSharedWorld } from './planet-entry-policy.mjs';
+import {golfCityEnabled} from '../golf/return.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
 import { labelChainMenu } from './chain-city.mjs';
@@ -130,7 +131,7 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
-    ${Q.get('golf')==='1'&&Q.get('planetary')!=='1'&&(!Q.has('city')||Q.get('city')==='xrpl')?'<button class="bc-mg-entry" type="button" data-game="golf-practice"><span class="bc-mg-icon">⛳</span><span><strong>Ember Links · Golf Practice</strong><small>Free original par 3 · no tokens or payouts · on foot</small></span></button>':''}
+    ${Q.get('golf')==='1'?'<button class="bc-mg-entry" type="button" data-game="golf-practice" hidden style="display:none"><span class="bc-mg-icon">⛳</span><span><strong>Ember Links · Golf '+(Q.get('round')==='1'?'Round':'Practice')+'</strong><small>Free original '+(Q.get('round')==='1'?'three-hole round':'par 3')+' · no tokens or payouts · on foot</small></span></button>':''}
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Travel to the Ember Crossroads stair · press E or tap Enter</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="emberbar"><span class="bc-mg-icon">🍺</span><span><strong>The Ember Bar</strong><small>Takes you to the tavern door on the BURN ring road · press E or tap to go in</small></span></button>
@@ -151,6 +152,14 @@ const gamesTab=panel.querySelector('#bcMgGamesTab');
 const movementPanel=panel.querySelector('#bcMgMovement');
 const gamesPanel=panel.querySelector('#bcMgGames');
 const cityActions=panel.querySelector('#bcMgCityActions');
+const golfEntry=gamesPanel.querySelector('[data-game="golf-practice"]');
+function syncGolfEntry(){
+ if(!golfEntry)return;
+ const visible=window.__burnExperienceRegistry?.get('golf-practice')?.available===true&&golfCityEnabled(Q,window.__cityScene);
+ golfEntry.hidden=!visible;golfEntry.style.display=visible?'':'none';
+}
+addEventListener('bc:golf-availability',syncGolfEntry);
+syncGolfEntry();
 function syncInfamousEntry(){
  const visible=window.__cityWanted?.citywide===true;
  cityActions.hidden=!visible;
@@ -237,6 +246,7 @@ async function travel(k){
 const close=(focus=true)=>{panel.classList.remove('on');document.body.classList.remove('bcMenuOpen');opener.setAttribute('aria-expanded','false');if(focus)opener.focus()};
 const open=()=>{
  if(window.__estatesIslandLive?.active)return;
+ syncGolfEntry();
  if(settingsDirectory)return window.__bcMenu?.open({tab:'destinations'});
  const fh=panel.querySelector('.bc-mg-flyhint');if(fh)fh.textContent=touch()?'Free-fly above the city · left stick, drag to look, ▲ / ▼':'Free-fly above the city · WASD, Space up, C down';
  const bh=panel.querySelector('.bc-mg-boathint');if(bh)bh.textContent=touch()?'Takes you to the boat dock · tap 🚤 Board boat':'Takes you to the boat dock · board with E';
@@ -295,7 +305,7 @@ panel.addEventListener('click',e=>{
   return;
  }
  if(key==='golf-practice'){
-  Promise.resolve(window.__launchGolfPractice?.()).then(result=>{if(!result?.ok)say('Stand on ordinary BURN City streets, outside any pursuit or vehicle, to enter golf practice.',true)});
+  Promise.resolve(window.__launchGolfPractice?.()).then(result=>{if(!result?.ok)say('Stand on ordinary city streets, outside any pursuit or vehicle, to enter golf practice.',true)});
   return;
  }
  if(key==='space-rpg'){
@@ -331,6 +341,7 @@ function mountSettingsDirectory(){
  document.body.classList.add('bc-destinations-ready');
  document.dispatchEvent(new Event('bc:destinations-mounted'));
  panel.parentElement.addEventListener('bc:destinations-visible',()=>{
+  syncGolfEntry();
   opener.setAttribute('aria-expanded','true');
   gamesPanel.hidden=false;movementPanel.hidden=false;
   const fh=panel.querySelector('.bc-mg-flyhint');

@@ -9,7 +9,7 @@ import {createSwingGesture,createTrackball} from './swing.mjs';
 import {createFrameViewport} from './frame-viewport.mjs';
 const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
 $('return').href=cityBase.href;
-$('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href)}catch{}location.assign(url)});
+$('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href,location.href)}catch{}location.assign(url)});
 const canvas=$('course'), field=$('field');
 let renderer;
 try{

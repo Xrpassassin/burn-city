@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test client/golf/physics.test.mjs client/js/experience-registry.test.mjs
+      - run: node --test client/golf/physics.test.mjs client/golf/swing.test.mjs client/js/experience-registry.test.mjs
       - run: node scripts/golf-rig-test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
@@ -32,6 +32,7 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-practice-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-swing-browser.mjs http://127.0.0.1:8382
       - if: always()
         uses: actions/upload-artifact@v4
         with:

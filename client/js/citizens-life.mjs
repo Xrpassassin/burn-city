@@ -28,6 +28,16 @@ export function makeLifeLayer(THREE) {
     const B = s.bones, t = now / 1000 + a.pace * 37;
     a.idleW = ease(a.idleW, a.still > 1 ? 1 : 0, 2.5, dt);
     const yaw = a.chatYaw ?? a.yaw;
+    if(a.sharedSocialMeeting){
+      // The two server-owned residents face each other at the checked
+      // meeting spots. Subtle local cosmetic nods, not client-side dialogue
+      // or a fabricated memory event; preserve the authored idle rig/feet.
+      s.root.updateMatrixWorld(true);
+      right.set(-Math.cos(yaw),0,Math.sin(yaw));
+      const nod=.10*Math.pow(Math.max(0,Math.sin(t*1.1+(a.sharedSocialId==='resident-19'?0:Math.PI))),4);
+      turn(B.neck,right,-nod*.4);turn(B.head,right,-nod*.6);
+      return;
+    }
     let look = 0, pitch = 0;
     const attention = P || (a.socialFocus && now < a.socialUntil ? a.socialFocus : null);
     if (attention) {

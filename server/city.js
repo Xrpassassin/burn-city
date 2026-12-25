@@ -67,7 +67,7 @@ function roomOf(key) {
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
-    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1'});
+    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1'});
     if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{interaction:process.env.CITY_SHARED_TRAFFIC_CONTACT==='1'});
     rooms.set(key, room);
   }
@@ -92,7 +92,7 @@ function attach(ws, url, pass, ip, routes) {
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
   const civic=Civic.welcome(room,Date.now());
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true } : {}), ...(room.residents?{residents:room.residents.snapshot()}:{}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}:{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}:{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -186,7 +186,7 @@ setInterval(() => {
     const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });
     const emotes = {};
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot()}: {}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}: {}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot() } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}: {}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

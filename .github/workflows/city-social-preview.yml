@@ -1,0 +1,82 @@
+name: AION shared groundskeeper social visit
+on:
+  pull_request:
+    paths:
+      - 'server/city.js'
+      - 'server/city-resident*.js'
+      - 'client/js/city.js'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/npc-chat.mjs'
+      - 'client/js/npc-city-routines.mjs'
+      - 'client/js/city-social-preview.test.mjs'
+      - 'scripts/city-social-*.mjs'
+      - 'scripts/city-social-preview-server.cjs'
+      - '.github/workflows/city-social-preview.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'server/city-resident*.js'
+      - 'client/js/city-social-preview.test.mjs'
+      - '.github/workflows/city-social-preview.yml'
+permissions:
+  contents: read
+jobs:
+  shared-social-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact daily schedules, checked lanes, pair validation and low-tier identity budget
+        run: |
+          node --check server/city.js
+          node --check client/js/city.js
+          node --check client/js/citizens.mjs
+          node --test server/city-resident-social.test.js server/city-residents.test.js server/city-civic-bridge.test.js client/js/city-social-preview.test.mjs client/js/civic-precinct-channel.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+        timeout-minutes: 8
+      - name: Independent and combined native civic/social rooms, desktop and compact phone
+        run: |
+          out=$(mktemp -d)
+          clock=$(mktemp /tmp/social-clock.XXXXXX)
+          printf 0 > "$clock"
+          pid=''
+          trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; rm -rf "$out" "$clock" "$clock.next"' EXIT
+          data=$(mktemp -d "$out/off.XXXXXXXX")
+          DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_SOCIAL=0 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/social-off.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-social-civic-rooms.mjs http://127.0.0.1:8382 civic
+          node scripts/city-social-browser.mjs http://127.0.0.1:8382 off
+          kill "$pid"
+          wait "$pid" || true
+          pid=''
+          data=$(mktemp -d "$out/social-only.XXXXXXXX")
+          DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_SOCIAL=1 CITY_CIVIC_SIM=0 BURN_UNIVERSE_PILOT=1 SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-preview-server.cjs >/tmp/social-only.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-civic-rooms.mjs http://127.0.0.1:8382 social
+          kill "$pid"
+          wait "$pid" || true
+          pid=''
+          data=$(mktemp -d "$out/on.XXXXXXXX")
+          DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_SOCIAL=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-preview-server.cjs >/tmp/social-on.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-civic-rooms.mjs http://127.0.0.1:8382 both
+          SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-browser.mjs http://127.0.0.1:8382
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-social-native-preview
+          path: social-preview-output
+          if-no-files-found: ignore
+      - if: failure()
+        run: |
+          test -f /tmp/social-off.log && tail -80 /tmp/social-off.log || true
+          test -f /tmp/social-only.log && tail -80 /tmp/social-only.log || true
+          test -f /tmp/social-on.log && tail -80 /tmp/social-on.log || true

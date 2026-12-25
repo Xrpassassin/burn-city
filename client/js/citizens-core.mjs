@@ -70,7 +70,7 @@ export function pickNear(agents, cx, cz, k, radius, visible = () => true, retain
     const a = agents[i]; if (a.hidden) continue;
     const d = Math.hypot(a.x - cx, a.z - cz), held = retain && a.slot;
     if (d > (held ? radius * 1.18 : radius) || (!held && !visible(a))) continue;
-    c.push([d - (a.named ? 1e4 : 0) - (held ? 2.2 : 0), i]);
+    c.push([d - (a.named || a.sharedSocial ? 1e4 : 0) - (held ? 2.2 : 0), i]);
   }
   c.sort((a, b) => a[0] - b[0]);
   return c.slice(0, k).map(x => x[1]);
@@ -81,6 +81,29 @@ export const BUDGET = {   // near (rigged) slots / near radius m / far cull radi
   phoneHigh: { near: 8, nearR: 20, farR: 300 }
 };
 export const budgetFor = (tier, mobile) => mobile && tier === 'high' ? BUDGET.phoneHigh : (BUDGET[tier] || BUDGET.medium);
+
+// Allocate the low-tier street walkers as a single budget, rather than
+// rounding each road independently (which can create extra actors).
+// Largest remainder maintains proportional coverage with stable street-order
+// ties. Zero-length roads receive no walkers; canonical source indices stay
+// contiguous so the paired social preview can reuse existing slots.
+export function lowStreetWalkerCounts(lengths, cap=40) {
+  const weights=lengths.map(n=>Number.isFinite(n)&&n>0?n:0);
+  const total=weights.reduce((a,b)=>a+b,0);
+  if(!total||!Number.isInteger(cap)||cap<=0)return weights.map(()=>0);
+  const shares=weights.map(n=>cap*n/total),counts=shares.map(Math.floor);
+  const rank=shares.map((n,i)=>({i,remainder:n-counts[i]})).sort((a,b)=>b.remainder-a.remainder||a.i-b.i);
+  const left=cap-counts.reduce((a,b)=>a+b,0);
+  for(let i=0;i<left;i++)counts[rank[i].i]++;
+  return counts;
+}
+
+// Authority heading wins over a locally selected conversation gaze in both
+// skinned and instanced LODs. A zero-valued conversation yaw is valid.
+export function citizenRenderYaw(actor) {
+  return actor.sharedSocial||actor.sharedResidentState==='startled'||actor.named?.id===SHARED_OFFICER.id
+    ? actor.yaw : (actor.chatYaw ?? actor.yaw);
+}
 
 // Keep the capability of the confirmed room even while its rows are absent.
 // A browser offline event can arrive well before its native WebSocket closes;
@@ -97,15 +120,97 @@ export const SHARED_RESIDENT_IDS=Object.freeze(['calloway','dex']);
 // This named municipal preview has no local fallback or conversation API.
 // It is instantiated only when its real, validated server row first arrives.
 export const SHARED_OFFICER=Object.freeze({id:'rowan-hale',name:'Officer Rowan Hale',modelId:'patrol-officer',faction:'Precinct 1'});
-export function sharedResidentRequired(id, rows, enabled) {
-  return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows));
+export const SHARED_SOCIAL_IDS=Object.freeze(['resident-19','resident-123']);
+// Existing hub pedestrian plaza between the XRP ring roads. The previous
+// z60 lane crossed live asphalt (radius 62, asphalt half-width 2.5m).
+export const SHARED_SOCIAL_Z=54;
+export const SHARED_SOCIAL_ROUTES=Object.freeze([
+  Object.freeze({id:SHARED_SOCIAL_IDS[0],x0:7,z0:SHARED_SOCIAL_Z,x1:10,z1:SHARED_SOCIAL_Z}),
+  Object.freeze({id:SHARED_SOCIAL_IDS[1],x0:15,z0:SHARED_SOCIAL_Z,x1:11.6,z1:SHARED_SOCIAL_Z})
+]);
+// The street renderer's asphalt spans ±2.5m. 0.70m allows for the
+// pedestrian footprint plus sampling error; test every road, not just rings.
+export function socialRouteOffAsphalt(route,streets){
+  if(!Array.isArray(streets)||!streets.length)return false;
+  const {x0,z0,x1,z1}=route,n=Math.ceil(Math.hypot(x1-x0,z1-z0)/.1);
+  if(!Number.isFinite(n)||n<1)return false;
+  for(let i=0;i<=n;i++){
+    const x=x0+(x1-x0)*i/n,z=z0+(z1-z0)*i/n;
+    for(const s of streets){
+      let d;
+      if(s.type==='ring')d=Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r);
+      else if(s.type==='line'){
+        const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z;
+        const t=Math.max(0,Math.min(1,((x-s.a.x)*dx+(z-s.a.z)*dz)/(dx*dx+dz*dz||1)));
+        d=Math.hypot(x-s.a.x-dx*t,z-s.a.z-dz*t);
+      }else continue;
+      if(!Number.isFinite(d)||d<3.2)return false;
+    }
+  }
+  return true;
+}
+
+const SOCIAL_STAGES=['breakfast','work','errands','social','rest'],SOCIAL_PHASES=['walking','idle','approach','meeting'];
+// Reassign an existing cosmetic street-agent slot only while the server
+// capability is confirmed. Select the same canonical crowd-model modulo on
+// every graphics tier. There are never additional pedestrians or models.
+export function socialResidentSlots(count,modelCount){
+  if(!Number.isInteger(count)||count<21||!Number.isInteger(modelCount)||modelCount<1)return [];
+  const rowan=count>123?123:Array.from({length:count},(_,i)=>count-1-i).find(i=>i!==19&&i%modelCount===123%modelCount);
+  return Number.isInteger(rowan)?[[19,SHARED_SOCIAL_IDS[0]],[rowan,SHARED_SOCIAL_IDS[1]]]:[];
+}
+export function sharedSocialReceipt(enabled,flag,welcome,online){
+  // Only a fresh confirmed welcome changes capability; offline retains it
+  // but its validated resident rows are cleared by the ordinary receipt.
+  return welcome?flag===true:enabled===true;
+}
+// Strip only these two optional rows while their native socket is awaiting
+// welcome. The established residents and independent civic channel are
+// unaffected by this presentation fence.
+export function sharedSocialRows(rows,awaiting){
+  return awaiting&&Array.isArray(rows)?rows.filter(r=>!SHARED_SOCIAL_IDS.includes(r?.[0])):rows;
+}
+// The renderer calls these only on a confirmed social-capability transition.
+// Reusing a low-quality cosmetic slot must preserve its original local
+// identity/route target. The canonical pair is rendered from shared rows,
+// not fabricated local NPC records, until a confirmed flag-off receipt.
+export function preserveSocialLocal(actor){
+  if(!actor||actor.sharedSocialLocal)return;
+  actor.sharedSocialLocal={n:actor.n?{...actor.n}:null,x:actor.x,y:actor.y,z:actor.z,yaw:actor.yaw,hidden:actor.hidden,init:actor.init,walkWeight:actor.walkWeight,v:actor.v,ph:actor.ph,still:actor.still};
+}
+export function restoreSocialLocal(actor){
+  if(!actor?.sharedSocialLocal)return false;
+  const local=actor.sharedSocialLocal;delete actor.sharedSocialLocal;
+  Object.assign(actor,local);if(!local.n)delete actor.n;
+  return true;
+}
+export function sharedResidentRequired(id, rows, enabled, socialEnabled=false) {
+  return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows)) ||
+    SHARED_SOCIAL_IDS.includes(id) && socialEnabled===true;
+}
+export function sharedSocialPair(rows){
+  const pair=SHARED_SOCIAL_IDS.map(id=>sharedResidentRow(rows,id));
+  if(pair.some(r=>!r)||!Array.isArray(rows)||SHARED_SOCIAL_IDS.some(id=>rows.filter(r=>Array.isArray(r)&&r[0]===id).length!==1))return null;
+  // The two approved routes occupy separate, fixed, checked plaza lanes.
+  if(pair[0][1]<7||pair[0][1]>10||pair[1][1]<11.6||pair[1][1]>15||pair.some(r=>r[2]!==0||r[3]!==SHARED_SOCIAL_Z)||pair[1][1]-pair[0][1]<1.59)return null;
+  const meeting=pair.filter(r=>r[9]==='meeting');
+  if(meeting.length&&(meeting.length!==2||pair.some(r=>r[8]!=='social'||r[5]!==0)||pair[0][1]!==10||pair[1][1]!==11.6))return null;
+  return pair;
+}
+export function sharedSocialActivity(row,id){
+  if(!row)return '';
+  const other=id===SHARED_SOCIAL_IDS[0]?'Rowan':'Morgan';
+  if(row[9]==='meeting')return 'Meeting '+other;
+  if(row[9]==='approach')return 'Meeting '+other+' soon';
+  return {work:'Plaza grounds shift',breakfast:'Before work · plaza',errands:'Off shift · plaza',social:'Off shift · plaza',rest:'Resting · plaza'}[row[8]]||'';
 }
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r.length===10&&r[7]==='normal'&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
 }
-export function sharedResidentChatAvailable(id, actor, rows, enabled) {
+export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {
+  if(socialEnabled===true&&(SHARED_SOCIAL_IDS.includes(id)||actor?.sharedSocialId))return false; // observation-only preview, no newly fabricated interaction
   if(id===SHARED_OFFICER.id)return false; // duty-only preview, no fabricated chat persona
   if(!sharedResidentRequired(id,rows,enabled))return true;
   const row=sharedResidentRow(rows,id);

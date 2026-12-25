@@ -292,12 +292,15 @@ try{
   assert.equal(recovered[1].active,false);
   assert.equal(recovered[1].line.hash,before[1].line.hash,'original calm atlas restored by actual server recovery '+JSON.stringify({before:before[1].line,recovered:recovered[1].line}));
   const recoveredCrop=await precinctCrop(observer,'calm','recovered');
-  // Separate visible mobile view: navigate the original phone actor only
-  // after stand-down and recovery, using the same public orbit camera link.
-  // This is a fresh real city session, not a forced GPU upload or a fake
-  // texture. Keep both native clients' gameplay evidence above.
+  // Separate visible mobile view after recovery. The original straight-on
+  // 12m camera was over the street, and foreground city effects could sweep
+  // across its entire narrow phone viewport (actual failure screenshots).
+  // Frame the same sign from ABOVE its existing 9m station apron instead:
+  // no changes to scene, effects, HUD, atlas, pixel thresholds or city state.
+  // The camera remains roughly 12m from the placard, with the road behind it.
+  const phoneCam=[tx-8.3*Math.sin(yaw),14.8,tz-8.3*Math.cos(yaw),tx,6.1,tz].join(',');
   const previousWire=actor.wire.length;
-  await actor.p.goto(origin+'/?'+new URLSearchParams({...bootFlags,cam,shot:'1'}),{waitUntil:'domcontentloaded',timeout});
+  await actor.p.goto(origin+'/?'+new URLSearchParams({...bootFlags,cam:phoneCam,shot:'1'}),{waitUntil:'domcontentloaded',timeout});
   await actor.p.bringToFront();
   await actor.p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityLife?.police&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
   await untilAtlas(actor,'calm',true);

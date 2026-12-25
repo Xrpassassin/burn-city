@@ -5,6 +5,7 @@ on:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
@@ -17,6 +18,7 @@ on:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
@@ -37,6 +39,8 @@ jobs:
           node --check scripts/ember-mine-browser.mjs
           node client/mine/core.test.mjs
           node client/mine/rock-texture.test.mjs
+          node client/mine/pickaxe-viewmodel.test.mjs
+          node --check scripts/mine-pickaxe-browser.mjs
           node --check scripts/mine-stone-browser.mjs
           node client/mine/city-return.test.mjs
           node --check scripts/ember-mine-city-browser.mjs
@@ -63,6 +67,10 @@ jobs:
           MINE_SHOTS: ember-mine-preview-output
       - name: Actual matched stone material and dig parity
         run: node scripts/mine-stone-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Actual matched held tools and earned tier upgrade
+        run: node scripts/mine-pickaxe-browser.mjs
         env:
           MINE_SHOTS: ember-mine-preview-output
       - uses: actions/upload-artifact@v4

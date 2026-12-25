@@ -8,7 +8,8 @@ const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 const shots=process.env.CIVIC_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const contexts=[];
+const contexts=[],clients=[];
+const bootFlags={q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin,civicsim:'1'};
 const DIST='civic-plaza', timeout=120000;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const press=({touch},locator)=>touch?locator.tap():locator.click();
@@ -19,14 +20,17 @@ async function open(touch,params={}){
   contexts.push(c);
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-  const p=await c.newPage(),wire=[],wanted=[],sent=[],poses=[],errors=[];
+  const p=await c.newPage(),wire=[],wanted=[],sent=[],poses=[],errors=[],timeline=[];
+  const client={p,c,touch,wire,wanted,sent,poses,errors,timeline};clients.push(client);
+  const mark=(event,detail={})=>{timeline.push({at:Date.now(),event,...detail});if(timeline.length>30)timeline.shift();};
   p.on('pageerror',e=>errors.push(e.message));
   p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text());});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
+    mark('socket-open');ws.on('close',()=>mark('socket-close'));
     ws.on('framereceived',({payload})=>{try{
       const m=JSON.parse(payload);
-      if(m.t==='w'||m.t==='civic')wire.push(m);
+      if(m.t==='w'||m.t==='civic'){wire.push(m);mark(m.t==='w'?'welcome':'civic',{room:m.room,hasCivic:!!m.civic,revision:m.civic?.revision,condition:m.civic?.districts?.find(d=>d.id===DIST)?.condition});}
       if(m.t==='wanted')wanted.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{
@@ -35,10 +39,10 @@ async function open(touch,params={}){
       if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift();}
     }catch{}});
   });
-  await p.goto(origin+'/?'+new URLSearchParams({q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin,civicsim:'1',...params}),{waitUntil:'domcontentloaded',timeout});
+  mark('boot-start');await p.goto(origin+'/?'+new URLSearchParams({...bootFlags,...params}),{waitUntil:'domcontentloaded',timeout});
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__cityLife?.ready&&window.__cityLife?.police&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
-  return {p,c,touch,wire,wanted,sent,poses,errors};
+  mark('boot-ready');return client;
 }
 
 // Exact sign texture used by existing scene meshes, not the internal helper.
@@ -63,26 +67,29 @@ function atlasRead(){
     for(let i=0;i<a.count;i++)if(Math.abs(a.getX(i)-.25)<.00001&&Math.abs(a.getY(i)-(1-1428/2048))<.00001)return true;
     return false;
   });
-  return {line:region(524,1511,488,35),title:region(524,1440,488,68),fire:region(1036,1440,488,100),version:tex.version,uploaded:c.R.properties.get(tex).__version,draws:L.counts.drawCalls,signMeshes:stationSigns.length,station:[p.x,p.z,p.yaw,p.w,p.d],active:window.__cityWanted.active,player:c.P.pos.toArray(),mode:c.getMode()};
+  return {atlas:[tex.image.width,tex.image.height],line:region(524,1511,488,35),title:region(524,1440,488,68),fire:region(1036,1440,488,100),version:tex.version,uploaded:c.R.properties.get(tex).__version,draws:L.counts.drawCalls,signMeshes:stationSigns.length,station:[p.x,p.z,p.yaw,p.w,p.d],active:window.__cityWanted.active,player:c.P.pos.toArray(),mode:c.getMode()};
 }
 const take=client=>client.p.evaluate(atlasRead);
-const untilAtlas=(client,condition)=>client.p.waitForFunction(({condition})=>{
-  // The real atlas pixels are checked here without exposing or mutating any
-  // testing-only state in the app. The shader must have uploaded the same version.
-  const a=window.__cityLife?.signMat?.map;if(!a||a.version!==window.__city.R.properties.get(a).__version)return false;
+const untilAtlas=(client,condition,requireUpload)=>client.p.waitForFunction(({condition,requireUpload})=>{
+  // Verify real atlas pixels without changing any state. WebGL uploads are
+  // lazy: require the upload whenever the actual precinct is framed, not
+  // for the native interacting avatar whose camera can face elsewhere.
+  const a=window.__cityLife?.signMat?.map;if(!a||(requireUpload&&a.version!==window.__city.R.properties.get(a).__version))return false;
   const d=a.image.getContext('2d').getImageData(524,1511,488,35).data;
   let amber=0,mint=0;
   for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(r>170&&g>130&&r>g+12&&g>b+20)amber++;if(g>170&&b>140&&g>r+15&&g>b+12)mint++;}
   return condition==='calm'?mint>50:amber>50;
-},{condition},{timeout:45_000});
+},{condition,requireUpload},{timeout:45_000});
 function readWire(client,condition){
   return client.wire.filter(m=>m.civic?.districts?.some(d=>d.id===DIST&&d.condition===condition)).map(m=>m.civic);
 }
 async function waitPair(actor,observer,condition){
-  await Promise.all([untilAtlas(actor,condition),untilAtlas(observer,condition)]);
+  await Promise.all([untilAtlas(actor,condition,false),untilAtlas(observer,condition,true)]);
   const pair=await Promise.all([take(actor),take(observer)]);
   assert.equal(pair[0].line.hash,pair[1].line.hash,'identical actual uploaded atlas pixels');
-  for(const state of pair){assert.equal(state.version,state.uploaded,'GPU upload observed');assert.equal(state.signMeshes,1,'one original merged sign mesh contains precinct UV');}
+  // Actor camera is on the plaza; observer camera is on the actual station.
+  assert.equal(pair[1].version,pair[1].uploaded,'visible observer GPU upload observed');
+  for(const state of pair)assert.equal(state.signMeshes,1,'one original merged sign mesh contains precinct UV');
   return pair;
 }
 
@@ -102,7 +109,7 @@ async function precinctCrop(client,expected){
     return {x,y,width:right-x,height:bottom-y};
   });
   assert.ok(clip,'actual station subline projects visibly to the camera');
-  const bytes=await p.screenshot({clip,...(shots?{path:shots+'/station-'+expected+'-crop.png'}:{})});
+  const bytes=await p.screenshot({clip,...(shots?{path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+expected+'-crop.png'}:{})});
   const ink=await p.evaluate(async b64=>{
     const im=new Image();im.src='data:image/png;base64,'+b64;await im.decode();
     const canvas=document.createElement('canvas');canvas.width=im.width;canvas.height=im.height;
@@ -112,7 +119,7 @@ async function precinctCrop(client,expected){
     return {amber,mint,width:im.width,height:im.height};
   },bytes.toString('base64'));
   assert.ok(ink[expected==='calm'?'mint':'amber']>3,'actual station screenshot contains expected status ink '+JSON.stringify({clip,ink,expected}));
-  if(shots)await p.screenshot({path:shots+'/station-'+expected+'.png'});
+  if(shots)await p.screenshot({path:shots+'/station-'+(client.touch?'phone':'desktop')+'-'+expected+'.png'});
   return {clip,ink};
 }
 
@@ -133,7 +140,9 @@ async function activate(actor){
 
 try{
   const actor=await open(true,{mode:'explore',pos:'2.8,55.8,2.25'});
-  await untilAtlas(actor,'calm');const station=(await take(actor)).station,[x,z,yaw,,d]=station,tx=x-(d/2+.1)*Math.sin(yaw),tz=z-(d/2+.1)*Math.cos(yaw);
+  await untilAtlas(actor,'calm',false);
+  assert.ok(readWire(actor,'calm').length,'real civic welcome or heartbeat before atlas sample');
+  const station=(await take(actor)).station,[x,z,yaw,,d]=station,tx=x-(d/2+.1)*Math.sin(yaw),tz=z-(d/2+.1)*Math.cos(yaw);
   const cam=[tx-12*Math.sin(yaw),6.9,tz-12*Math.cos(yaw),tx,6.1,tz].join(',');
   // Avoid simultaneous shader compilation on CI; both actual clients resume
   // before any shared game action, as the existing resident test does.
@@ -174,6 +183,32 @@ try{
   const recovered=await waitPair(actor,observer,'calm');
   assert.equal(recovered[1].active,false);
   assert.equal(recovered[1].line.hash,before[1].line.hash,'original calm atlas restored by actual server recovery');
+  // Separate visible mobile view: navigate the original phone actor only
+  // after stand-down and recovery, using the same public orbit camera link.
+  // This is a fresh real city session, not a forced GPU upload or a fake
+  // texture. Keep both native clients' gameplay evidence above.
+  const previousWire=actor.wire.length;
+  await actor.p.goto(origin+'/?'+new URLSearchParams({...bootFlags,cam,shot:'1'}),{waitUntil:'domcontentloaded',timeout});
+  await actor.p.bringToFront();
+  await actor.p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityLife?.police&&window.__citySharedResidents?.some(r=>r[0]==='dex')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout});
+  await untilAtlas(actor,'calm',true);
+  const phoneStation=await take(actor);
+  assert.equal(phoneStation.version,phoneStation.uploaded,'visible phone GPU upload observed');
+  assert.equal(phoneStation.line.hash,before[0].line.hash,'same calm atlas on mobile actual station view');
+  assert.deepEqual(phoneStation.station,before[0].station,'same physical station after native camera navigation');
+  assert.ok(actor.wire.slice(previousWire).some(m=>m.t==='w'&&m.civic?.districts?.some(d=>d.id===DIST&&d.condition==='calm')),'actual new welcome on phone');
+  const mobileCrop=await precinctCrop(actor,'calm');
   assert.deepEqual(actor.errors,[]);assert.deepEqual(observer.errors,[]);
-  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,revision:reported.revision,seq:reported.lastSeq}));
+  console.log('native shared civic precinct',JSON.stringify({before,after,recovered,calmCrop,stirredCrop,phoneStation,mobileCrop,revision:reported.revision,seq:reported.lastSeq}));
+}catch(error){
+  // Real failure evidence precedes the error: keep last socket receipt/capability,
+  // actual ready time and GPU version/pixel stats, plus screenshots even when
+  // the first preflight fails. Never fabricate or resend a game event.
+  for(const client of clients){
+    let atlas=null,diagnostic=null;
+    try{atlas=await take(client);}catch(e){diagnostic=String(e);}
+    console.error('civic native diagnostic',JSON.stringify({touch:client.touch,at:Date.now(),timeline:client.timeline,atlas,diagnostic,errors:client.errors,wire:client.wire.slice(-3).map(m=>({t:m.t,room:m.room,hasCivic:!!m.civic,civic:m.civic}))}));
+    if(shots)try{await client.p.screenshot({path:shots+'/civic-failed-'+(client.touch?'phone':'desktop')+'.png'});}catch{}
+  }
+  throw error;
 }finally{for(const c of contexts)await c.close();await browser.close();}

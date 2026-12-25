@@ -38,6 +38,57 @@ async function open(touch){
   assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(civic.length,'actual civic capability welcome');
   return client;
 }
+// The legal Dex route includes its southern endpoint z54. At this
+// portrait aspect the original default camera projects (2.2,54) outside
+// the name-tag cutoff (x≈1.154). Frame the same street with the real native
+// two-finger zoom gesture, without changing actor position, yaw, or route.
+async function framePhone(actor){
+ const p=actor.p,dev=await actor.c.newCDPSession(p);
+ const setup=await p.evaluate(()=>{
+  const city=window.__city,canvas=city.R.domElement,points=[];
+  // Locate two native canvas contacts, not HUD controls. An 80px inward
+  // movement changes the game's actual 6.5m camera zoom by ~2m.
+  for(let y=Math.round(innerHeight*.28);y<innerHeight*.62;y+=20){
+   for(const a of [70,95,110,45]){
+    const b=innerWidth-a;
+    if(b-a>100&&[a,a+20,a+40,b-40,b-20,b].every(x=>document.elementFromPoint(x,y)===canvas)){points.push({x:a,y},{x:b,y});break;}
+   }
+   if(points.length)break;
+  }
+  window.__officerPinchTrace=[];
+  const record=e=>{if(e.touches.length===2&&window.__officerPinchTrace.length<16)window.__officerPinchTrace.push({type:e.type,trusted:e.isTrusted,count:e.touches.length})};
+  canvas.addEventListener('touchstart',record,{passive:true});canvas.addEventListener('touchmove',record,{passive:true});
+  return {points,player:city.P.pos.toArray(),yaw:city.input.yp.yaw,pitch:city.input.yp.pitch,distance:Math.hypot(city.C.position.x-city.P.pos.x,city.C.position.z-city.P.pos.z)};
+ });
+ assert.equal(setup.points.length,2,'actual canvas has two unobstructed native contact points');
+ try{
+  const contacts=n=>setup.points.map((v,i)=>({...v,x:v.x+(i===0?n:-n),id:i+10,radiusX:3,radiusY:3,force:1}));
+  await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:contacts(0)});
+  for(const n of [10,20,30,40])await dev.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:contacts(n)});
+  await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ }finally{
+  await dev.detach();
+ }
+ // Preflight every legal endpoint of the checked route against the actual
+ // live phone camera. Straight-path points lie between these extrema.
+ // Retain the existing low-tier skinned-rig distance budget (14×1.18).
+ const framed=await p.waitForFunction(async before=>{
+  const THREE=await import('three'),city=window.__city,camera=city.C,position=city.P.pos;
+  const distance=Math.hypot(camera.position.x-position.x,camera.position.z-position.z);
+  if(distance<8.15||distance>8.65)return false;
+  camera.updateMatrixWorld(true);
+  const points=[[-3,59],[1,59],[2.2,54],[2.2,57.5]].map(([x,z])=>({x,z,ndc:new THREE.Vector3(x,2.15,z).project(camera).toArray(),d:Math.hypot(x-camera.position.x,z-camera.position.z)}));
+  const maxX=Math.max(...points.map(v=>Math.abs(v.ndc[0]))),maxY=Math.max(...points.map(v=>Math.abs(v.ndc[1]))),maxD=Math.max(...points.map(v=>v.d));
+  if(maxX>=.96||maxY>=.95||maxD>=16.4||points.some(v=>Math.abs(v.ndc[2])>=1))return false;
+  const a=window.__cityCitizens.agents.find(a=>a.named?.id==='rowan-hale');
+  if(!a?.slot?.root.visible)return false;
+  return {points,maxX,maxY,maxD,player:position.toArray(),yaw:city.input.yp.yaw,pitch:city.input.yp.pitch,distance,trace:window.__officerPinchTrace};
+ },setup,{timeout:30000,polling:100}).then(h=>h.jsonValue());
+ assert.ok(framed.trace.some(e=>e.type==='touchstart'&&e.trusted&&e.count===2)&&framed.trace.some(e=>e.type==='touchmove'&&e.trusted&&e.count===2),'real trusted two-finger gesture');
+ assert.ok(dist(framed.player,setup.player)<.05,'zoom never changes the actor position');
+ assert.ok(Math.abs(framed.yaw-setup.yaw)<.001&&Math.abs(framed.pitch-setup.pitch)<.001,'zoom never changes the actor look direction');
+ console.log('actual portrait checked route framing',JSON.stringify({setup,framed}));
+}
 async function activate(actor){
   const p=actor.p;await p.bringToFront();
   const settings=p.getByRole('button',{name:'Settings',exact:true});
@@ -162,7 +213,7 @@ try{
  await actor.p.bringToFront();
  const before=await Promise.all([initial(actor),initial(observer)]);
  for(const s of before){assert.equal(s.count,1);assert.equal(s.roe,1);assert.equal(s.model,'patrol-officer');assert.equal(s.active,false)}
- await activate(actor);await Promise.all([armAudit(actor),armAudit(observer)]);
+ await framePhone(actor);await activate(actor);await Promise.all([armAudit(actor),armAudit(observer)]);
  const seqBefore=Math.max(...actor.civic.map(c=>c.lastSeq)),sent=actor.requests.filter(m=>m.op==='resident-confront').length;
  // Real interaction at the known stable Dex position. While the authentic
  // officer beat is on its western leg, the resulting route is long enough

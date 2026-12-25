@@ -151,6 +151,10 @@ export function socialRouteOffAsphalt(route,streets){
 }
 
 const SOCIAL_STAGES=['breakfast','work','errands','social','rest'],SOCIAL_PHASES=['walking','idle','approach','meeting'];
+function validSocialDecision(row){
+  return row.length===13&&row[8]==='social'&&row[9]==='defer'&&Number.isSafeInteger(row[10])&&row[10]>0&&
+    SHARED_SOCIAL_IDS.includes(row[11])&&row[12]===(row[0]===row[11]?'nearby-disturbance':'partner-deferred');
+}
 // Reassign an existing cosmetic street-agent slot only while the server
 // capability is confirmed. Select the same canonical crowd-model modulo on
 // every graphics tier. There are never additional pedestrians or models.
@@ -193,6 +197,8 @@ export function sharedSocialPair(rows){
   if(pair.some(r=>!r)||!Array.isArray(rows)||SHARED_SOCIAL_IDS.some(id=>rows.filter(r=>Array.isArray(r)&&r[0]===id).length!==1))return null;
   // The two approved routes occupy separate, fixed, checked plaza lanes.
   if(pair[0][1]<7||pair[0][1]>10||pair[1][1]<11.6||pair[1][1]>15||pair.some(r=>r[2]!==0||r[3]!==SHARED_SOCIAL_Z)||pair[1][1]-pair[0][1]<1.59)return null;
+  const deferred=pair.filter(r=>r[9]==='defer');
+  if(deferred.length&&(deferred.length!==2||!pair.every(validSocialDecision)||pair[0][10]!==pair[1][10]||pair[0][11]!==pair[1][11]))return null;
   const meeting=pair.filter(r=>r[9]==='meeting');
   if(meeting.length&&(meeting.length!==2||pair.some(r=>r[8]!=='social'||r[5]!==0)||pair[0][1]!==10||pair[1][1]!==11.6))return null;
   return pair;
@@ -200,6 +206,7 @@ export function sharedSocialPair(rows){
 export function sharedSocialActivity(row,id){
   if(!row)return '';
   const other=id===SHARED_SOCIAL_IDS[0]?'Rowan':'Morgan';
+  if(row[9]==='defer'&&validSocialDecision(row))return row[12]==='nearby-disturbance'?'Taking space · plaza':'Giving '+other+' space';
   if(row[9]==='meeting')return 'Meeting '+other;
   if(row[9]==='approach')return 'Meeting '+other+' soon';
   return {work:'Plaza grounds shift',breakfast:'Before work · plaza',errands:'Off shift · plaza',social:'Off shift · plaza',rest:'Resting · plaza'}[row[8]]||'';
@@ -207,7 +214,7 @@ export function sharedSocialActivity(row,id){
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r.length===10&&r[7]==='normal'&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&r.length===9&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&r.length===9&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
 }
 export function sharedResidentInteractable(row){return ['normal','observing','reassured'].includes(row?.[7]);}
 export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {

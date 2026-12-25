@@ -7,6 +7,7 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import { installPedSignals } from './city-ped-signals-render.mjs';
 import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase } from './city-shared-traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
@@ -153,6 +154,32 @@ function build() {
   const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', kind: s.kind, a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
   let sim = TC.createSim({ streets: base, junctions, cap, seed: 11 });
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
+  // Paired pedestrian signals at existing signalised zebra crossings, driven by the same traffic clock and
+  // crossing phase the pedestrians use. Visual only. Placed after the street furniture exists so the poles
+  // avoid it, and they never move or displace any existing prop, route or collider.
+  let pedSignals = null;
+  if (!Q.has('nopedheads')) {
+    let tries = 0;
+    const placePedSignals = () => {
+      const SP = window.__streetProps;
+      if (!SP && !Q.has('noprops') && tries++ < 50) { setTimeout(placePedSignals, 300); return; }
+      try {
+        const lampPosts = window.__props?.lights ?? [], props = SP?.taken ?? [];
+        pedSignals = installPedSignals({ scene: grp, graph: sim.G, tier, free: (x, z, r) =>
+          !c.colliders.some(o => o.r > 0 && Math.hypot(x - o.x, z - o.z) < o.r + r + .35) &&
+          !(L.taken || []).some(o => Math.hypot(x - o.x, z - o.z) < o.r + r + .8) &&
+          !props.some(o => Math.hypot(x - o.x, z - o.z) < o.r + r + .6) &&
+          !lampPosts.some(([a, b]) => Math.hypot(x - a, z - b) < .9) &&
+          !window.__estate?.beach?.contains(x, z, r) &&
+          !window.__estate?.inLake?.(x, z, r) && Math.abs(c.groundAt(x, z, 3)) < .18
+        });
+        // No new colliders: the poles stand outside the sidewalk edge, and leaving the collider list untouched keeps
+        // later road planning (Market Street link), NPC avoidance and every existing collision exactly as on main.
+      } catch (e) { console.warn('pedestrian signals', e); }
+      TR.pedSignals = pedSignals;
+    };
+    placePedSignals();
+  }
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
   const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length + 1 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
@@ -477,8 +504,14 @@ function build() {
     TR.sharedMovingActor=sharedCar;
     TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,phase:sharedVisual?.phase??null,brake:sharedCar.brake,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},driver:driverMounted?{id:sharedVisual.driver,group:driverGroup,revision:sharedVisual.revision,label:driverLabel?.visible===true,lod:driverLOD}:null,ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
   }
+  let lastPedTick = -1;
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
+    const pedTick = Math.floor(tSig * 10);
+    if (pedSignals && pedTick !== lastPedTick) {
+      lastPedTick = pedTick; pedSignals.update(tSig);
+      if (pedSignals.root) pedSignals.root.visible = c.C.position.y < 86;
+    }
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
     TR.loaners?.syncShowroom();
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;

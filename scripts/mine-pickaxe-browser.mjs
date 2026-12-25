@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {HUB,RESET_MS,MATERIALS,PICKAXES} from '../client/mine/core.mjs';
-import {pickaxePose} from '../client/mine/pickaxe-viewmodel.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin,shots=process.env.MINE_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -87,7 +86,11 @@ try{
      // Observe actual running game frames BEFORE sending native input. Keep the
      // hold on normal clock, so DevTools round trips cannot miss the mid-swing.
      // This probe only reads actual snapshots, DOM progress and rendered pixels.
-     await page.evaluate(({mobile,photoWanted})=>{
+     await page.evaluate(async ({mobile,photoWanted})=>{
+      // Match the actual Chromium math realm rather than Node's potentially
+      // different last-bit Math.sin/Math.cos implementation. Independently
+      // compute the expected pose from the observed DOM mining progress only.
+      const {pickaxePose}=await import('/mine/pickaxe-viewmodel.mjs');
       const read=()=>window.__mineDebug.snapshot();
       let started=null,best=null,photo=null,copy=null,raf=0,running=true,photoCount=0,lastFrame=-1;
       const trace=[];
@@ -105,7 +108,7 @@ try{
          lastFrame=state.frames;
          if(trace.length<40)trace.push({frames:state.frames,pending:state.pending,progress,edits:state.edits,at:performance.now()});
          if(state.pending&&state.edits===started.edits&&state.epoch===started.epoch&&progress>0&&progress<1){
-          const candidate={state,progress,at:performance.now()};
+          const candidate={state,progress,expectedPose:pickaxePose(progress,true),at:performance.now()};
           const score=Math.abs(progress-.38);
           if(!best||score<Math.abs(best.progress-.38)){
            best=candidate;
@@ -152,10 +155,10 @@ try{
       assert.deepEqual(working.target,before.target,'working face remains fixed');
       if(enabled){
        bounds(working,0);assert.notDeepEqual(working.pickaxe.pose,idlePose,'actual accepted dig moves tool');
-       assert.deepEqual(working.pickaxe.pose,pickaxePose(proof.best.progress,true),'observed renderer pose follows actual progress');
+       assert.deepEqual(working.pickaxe.pose,proof.best.expectedPose,'observed renderer pose follows actual progress');
        if(first){
         assert.ok(proof.photo&&proof.image&&proof.raster?.opaque>.95&&proof.raster?.range>20,'actual swing framebuffer captured in observed rAF: '+JSON.stringify(proof.raster));
-        assert.deepEqual(proof.photo.state.pickaxe.pose,pickaxePose(proof.photo.progress,true),'artifact matches real held frame');
+        assert.deepEqual(proof.photo.state.pickaxe.pose,proof.photo.expectedPose,'artifact matches real held frame');
         const swingPng=Buffer.from(proof.image.split(',')[1],'base64');
         const swingDelta=await visualDelta(page,Buffer.from(still.split(',')[1],'base64'),swingPng);
         assert.ok(swingDelta.right>.004&&swingDelta.center<.01,'actual animated framebuffer differs beside unchanged reticle: '+JSON.stringify(swingDelta));

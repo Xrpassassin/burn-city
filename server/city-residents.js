@@ -45,13 +45,13 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1'}={}) {
   let version=null,revision=0,t=now;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
   const socialModule=social?require('./city-resident-social'):null;
-  const visit=socialModule?socialModule.makeSocialVisit({now,check:route=>socialModule.checkedSocialRoute(route,{map,blocked})}):null;
+  const visit=socialModule?socialModule.makeSocialVisit({now,decisions,check:route=>socialModule.checkedSocialRoute(route,{map,blocked})}):null;
   let visitRevision=-1,visitRows=[];
   function tick(at) {
     t=Math.max(t,at);
@@ -113,6 +113,8 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     if(!Number.isSafeInteger(seq)||seq<=0||at!==t)return false;
     const source=actors.find(a=>a.route.id===id&&a.route!==OFFICER_ROUTE),r=source?.row;
     if(!r||source.reaction?.state!=='startled'||source.reaction.at!==t)return false;
+    const decision=visit?.considerIncident(seq,r,at,blocked);
+    if(decision?.choice==='defer')tick(t);
     const witness=actors.find(a=>a!==source&&a.route!==OFFICER_ROUTE),w=witness?.row;
     if(!w||witness.reaction||Math.hypot(r[1]-w[1],r[3]-w[3])>OBSERVE_RADIUS||blocked(p(w[1],w[3]),p(r[1],r[3])))return false;
     witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};

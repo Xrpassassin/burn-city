@@ -95,3 +95,16 @@ test('street-level proportional rounding cannot exceed native low-tier forty-wal
  }
  assert.deepEqual(lowStreetWalkerCounts([0,NaN,-1]),[0,0,0]);
 });
+
+test('autonomous decision receipt is typed, paired and cannot invent an orphan or fake reason',()=>{
+ const deferred=hold.map((r,i)=>[...r.slice(0,5),1,r[6],'normal','social','defer',8,ids[0],i?'partner-deferred':'nearby-disturbance']);
+ assert.deepEqual(sharedSocialPair(deferred),deferred);
+ assert.deepEqual(deferred.map(r=>sharedSocialActivity(r,r[0])),['Taking space · plaza','Giving Morgan space']);
+ assert.equal(sharedSocialPair([deferred[0],hold[1]]),null);
+ for(const bad of [
+  [deferred[0],deferred[1].map((v,i)=>i===10?9:v)],
+  [deferred[0],deferred[1].map((v,i)=>i===11?ids[1]:v)],
+  [deferred[0],deferred[1].map((v,i)=>i===12?'fake-reason':v)],
+  [deferred[0],deferred[1].map((v,i)=>i===8?'work':v)]
+ ]) assert.equal(sharedSocialPair(bad),null);
+});

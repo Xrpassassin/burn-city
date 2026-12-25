@@ -25,7 +25,7 @@ export const shipVisualClass=(e,tradeMin,neon,wh=shipIsWhale(e))=>{
 };
 export const shipNaturalScale=xrp=>Math.min(4,Math.max(.45,.45+.55*Math.log10(1+xrp)));
 export const shipWhaleScale=(sc,wh)=>wh?Math.min(5,sc*1.4):sc;
-export const SHIP_EMISSION=1.25;
+export const SHIP_EMISSION=0.65;
 export const LOOP_LABEL='Self-payment loop · possible arbitrage';
 export const LOOP_NOTE='Observed loop: payment returns to the sender. Self-payment through an AMM may be arbitrage; it does not establish profit or automated trading.';
 // Same standard material, same instance color and authored vertex trim, same
@@ -33,9 +33,9 @@ export const LOOP_NOTE='Observed loop: payment returns to the sender. Self-payme
 export function installShipNeon(material,enabled){
  if(!enabled)return material;
  material.onBeforeCompile=shader=>{
-  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
-    '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * '+SHIP_EMISSION.toFixed(2)+';');
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\n attribute float shipAccent;\n varying float vShipAccent;').replace('#include <begin_vertex>','#include <begin_vertex>\n vShipAccent = shipAccent;');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n varying float vShipAccent;').replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vShipAccent * '+SHIP_EMISSION.toFixed(2)+';');
  };
- material.customProgramCacheKey=()=> 'amm-ship-neon-v1';
+ material.customProgramCacheKey=()=> 'amm-ship-neon-v2';
  return material;
 }

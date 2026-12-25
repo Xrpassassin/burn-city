@@ -20,10 +20,11 @@ try{
   await page.waitForFunction(()=>window.__ready&&document.querySelector('#loader.done')&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden'&&window.__city?.bridges?.length&&window.__info?.calls>0&&window.__buildings2?.ready,true,{timeout});
   const initial=await page.evaluate(()=>{
    const city=window.__city,hull=city.S.getObjectByName('AMM pool ships'),lights=city.S.getObjectByName('AMM pool ship lights');
-   return {count:window.__ships(),geometry:[hull.geometry.attributes.position.count,hull.geometry.index?.count,hull.count,lights.geometry.attributes.position.count],rails:city.bridges.map(b=>[b.p.amm,b.r,b.actCol.getHexString(),b.verifiedGoldShare||0]),program:hull.material.customProgramCacheKey()};
+   return {count:window.__ships(),geometry:[hull.geometry.attributes.position.count,hull.geometry.index?.count,hull.count,lights.geometry.attributes.position.count],rails:city.bridges.map(b=>[b.p.amm,b.r,b.actCol.getHexString(),b.verifiedGoldShare||0]),program:hull.material.customProgramCacheKey(),mask:{n:hull.geometry.attributes.shipAccent.count,off:hull.geometry.attributes.shipAccent.array.filter(x=>x===0).length,on:hull.geometry.attributes.shipAccent.array.filter(x=>x===1).length}};
   });
   assert.equal(initial.count,0);
-  assert.equal(initial.program==='amm-ship-neon-v1',neon);
+  assert.equal(initial.program==='amm-ship-neon-v2',neon);
+  assert.equal(initial.mask.n,initial.geometry[0]);assert.equal(initial.mask.off+initial.mask.on,initial.mask.n);assert.ok(initial.mask.off>initial.mask.on&&initial.mask.on>0,'engine-only emissive mask');
   const fixture=await page.evaluate(neon=>{
    const pool=window.__city.bridges.filter(b=>!b.minor&&b.group.visible&&b.p.amm&&b.p.tvl_xrp>30000).sort((a,b)=>b.r-a.r);
    if(pool.length<2)throw Error('two real distinct visible pool routes required');
@@ -75,13 +76,14 @@ try{
    }finally{
     hull.material=original;state.forEach((s,i)=>hull.setColorAt(s.i,col.setHex(liveColors[i])));hull.instanceColor.needsUpdate=true;
    }
-   let changed=0,green=0;
+   let changed=0,green=0,greenAccent=0,corePixels=0,legacyDark=0,retainedDark=0,coreWhite=0;
    // Restrict evidence to a central region around the actual projected hull.
    for(let y=Math.floor(H*.2);y<H*.8;y++)for(let x=Math.floor(W*.2);x<W*.8;x++){
     const i=(y*W+x)*4,A=before.bytes,B=after.bytes,delta=Math.abs(A[i]-B[i])+Math.abs(A[i+1]-B[i+1])+Math.abs(A[i+2]-B[i+2]);
-    if(delta>12){changed++;if(B[i+1]>B[i]+15&&B[i+1]>B[i+2]+15)green++;}
+    if(delta>12){changed++;if(B[i+1]>B[i]+15&&B[i+1]>B[i+2]+15)green++;if(B[i+1]>B[i]+25&&B[i+1]>B[i+2]+25&&B[i+1]>75)greenAccent++;}
+    if(Math.abs(x-W/2)<W*.055&&Math.abs(y-H/2)<H*.022){corePixels++;if(Math.min(B[i],B[i+1],B[i+2])>200)coreWhite++;if(Math.max(A[i],A[i+1],A[i+2])<120){legacyDark++;if(Math.max(B[i],B[i+1],B[i+2])<160)retainedDark++;}}
    }
-   return {measured,geometry:[hull.geometry.attributes.position.count,hull.geometry.index?.count,hull.count,lights.geometry.attributes.position.count],rails:c.bridges.map(b=>[b.p.amm,b.r,b.actCol.getHexString(),b.verifiedGoldShare||0]),before:[before.calls,before.tri,before.pts],after:[after.calls,after.tri,after.pts],changed,green,images:[before.img,after.img]};
+   return {measured,geometry:[hull.geometry.attributes.position.count,hull.geometry.index?.count,hull.count,lights.geometry.attributes.position.count],rails:c.bridges.map(b=>[b.p.amm,b.r,b.actCol.getHexString(),b.verifiedGoldShare||0]),before:[before.calls,before.tri,before.pts],after:[after.calls,after.tri,after.pts],changed,green,greenAccent,corePixels,legacyDark,retainedDark,coreWhite,images:[before.img,after.img]};
   },{fixture,neon,legacy:[LEGACY_SHIP_PALETTE.swap,LEGACY_SHIP_PALETTE.big,LEGACY_SHIP_PALETTE.route,LEGACY_SHIP_PALETTE.arb,LEGACY_SHIP_PALETTE.whale,LEGACY_SHIP_PALETTE.whale]});
   const wanted=fixture.map((f,i)=>neon?NEON_SHIP_PALETTE[f.category]:LEGACY_SHIP_PALETTE[i===5?'whale':f.category]);
   assert.deepEqual(result.measured.map(s=>s.color),wanted);
@@ -93,7 +95,11 @@ try{
   }
   assert.deepEqual(result.geometry,initial.geometry);assert.deepEqual(result.rails,initial.rails);
   assert.deepEqual(result.before,result.after,'no added draw, triangle or point count');
-  if(neon)assert.ok(result.changed>20&&result.green>5,'actual rendered green pixels: '+JSON.stringify({changed:result.changed,green:result.green}));
+  if(neon){assert.ok(result.changed>20&&result.green>5,'actual rendered green pixels: '+JSON.stringify({changed:result.changed,green:result.green}));
+   assert.ok(result.legacyDark>=result.corePixels*.60,'legacy framing includes actual dark hull center');
+   assert.ok(result.retainedDark>=result.legacyDark*.65&&result.coreWhite<=result.corePixels*.08,'readable dark-metal body, not white blob: '+JSON.stringify({corePixels:result.corePixels,legacyDark:result.legacyDark,retainedDark:result.retainedDark,coreWhite:result.coreWhite}));
+   assert.ok(result.greenAccent>=Math.max(20,result.corePixels*.015),'saturated visible green engine accents: '+result.greenAccent);
+  }
   else assert.equal(result.changed,0,'cold rollback returns stock material/palette');
   writeFileSync(out+'/'+tag+'-legacy.png',Buffer.from(result.images[0],'base64'));
   writeFileSync(out+'/'+tag+'-actual.png',Buffer.from(result.images[1],'base64'));delete result.images;

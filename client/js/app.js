@@ -1184,9 +1184,9 @@ function actScore(){const sc=bridges.map(b=>Math.log10(1+Math.min(b.vol||0,Math.
  bridges.forEach((b,i)=>{if(!b.p.promoted)return;let k=0;for(const [v] of ord)if(v<sc[i])k++;b.act=Math.min(1,k/n);b.actCol=actColor(b.act,b.actCol||new THREE.Color());if(b.solid)bridgeLook(b)});if(swirlRecolor)swirlRecolor()}
 let actDirty=0;setInterval(()=>{bridges.forEach(b=>{if(b.liveVol)b.liveVol*=.93});if(actDirty){actDirty=0;actScore()}},10000);
 
-const hoverGeo=(()=>{const col=(g,r,gg,b)=>{const n=g.attributes.position.count,c=new Float32Array(n*3);for(let i=0;i<n;i++)c.set([r,gg,b],i*3);g.setAttribute('color',new THREE.BufferAttribute(c,3));return g};
+const hoverGeo=(()=>{const col=(g,r,gg,b,accent=0)=>{const n=g.attributes.position.count,c=new Float32Array(n*3);for(let i=0;i<n;i++)c.set([r,gg,b],i*3);g.setAttribute('color',new THREE.BufferAttribute(c,3));g.setAttribute('shipAccent',new THREE.BufferAttribute(new Float32Array(n).fill(accent),1));return g};
  return mergeGeometries([col(new THREE.SphereGeometry(1,14,8).scale(1.15,.26,.5),1,1,1),col(new THREE.SphereGeometry(1,12,6,0,6.283,0,1.6).scale(.5,.3,.36).translate(-.12,.08,0),.25,.55,1),
-  col(new THREE.CapsuleGeometry(.11,.7,2,6).rotateZ(Math.PI/2).translate(-.15,-.12,.5),.6,.6,.7),col(new THREE.CapsuleGeometry(.11,.7,2,6).rotateZ(Math.PI/2).translate(-.15,-.12,-.5),.6,.6,.7)])})();
+  col(new THREE.CapsuleGeometry(.11,.7,2,6).rotateZ(Math.PI/2).translate(-.15,-.12,.5),.6,.6,.7,1),col(new THREE.CapsuleGeometry(.11,.7,2,6).rotateZ(Math.PI/2).translate(-.15,-.12,-.5),.6,.6,.7,1)])})();
 // ---------- garages: every bridge ends in a lit hangar bay on the tower face; ships fly in and out of them ----------
 // one bay per bridge end (instanced: dark vestibule, neon frame + canopy, lit slatted interior) · frames flash when a ship docks or departs
 // garage bays retired (rails now land on tower tops): DOOR keeps only the dock points ships use; its meshes are not added to the scene

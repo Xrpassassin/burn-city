@@ -1,7 +1,7 @@
 'use strict';
 const { POST, PARKED_CAR, PROVOCATION_WINDOW, HEALTH, SHIELD, DURATION, HEAT_INTERVAL, MAX_HEAT, CONTEST_CAPACITY, inContestStreet, moveContest, clearContestLine } = require('../client/js/city-wanted-rules.mjs');
 const { layout: fightLayout, mapped, cityBlocked } = require('./city-blockers');
-const { CITY_PULSE:PULSE } = require('../client/js/city-pulse-spec.mjs');
+const { CITY_PULSE:PULSE, CITY_LANCER:LANCER } = require('../client/js/city-pulse-spec.mjs');
 const { MOTION } = require('../client/js/player-motion.mjs');
 const GEAR = require('../client/js/infamous-gear-core.mjs');
 const ROAM_DURATION = 5 * 60 * 1000;
@@ -39,6 +39,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
   const wait = Symbol('wanted request time');
   const warnWait=Symbol('wanted warning request time');
   const reloadWait=Symbol('wanted reload request time');
+  const equipWait=Symbol('wanted equip request time');
   const nades = [];
   let nadeSeq = 0;
   // Hourly BURN skill leaderboard hooks (server-verified events only). Best effort: never throws into gameplay.
@@ -59,7 +60,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
   const obstructed = (a, b) => citywide ? cityBlocked(a, b) : !clearContestLine(a, b);
   function publish(c, state, why, returnTo, hitInfo) {
     emit({t:'wanted', id:c.id, active:!!state, health:state?.health ?? HEALTH, shield:state?.shield ?? SHIELD, until:state?.until ?? 0, heat:state?.heat ?? 0, pos:state?.position ?? returnTo, why,
-      ...(state?.gear?{armor:Math.round(state.gear.armor.plates*10)/10}:{}), ...(hitInfo?{armorHit:Math.round((hitInfo.armor||0)*10)/10,armorBroke:!!hitInfo.broke}:{})});
+      ...(state?.equipped===LANCER.id?{equipped:LANCER.id}:{}), ...(state?.gear?{armor:Math.round(state.gear.armor.plates*10)/10}:{}), ...(hitInfo?{armorHit:Math.round((hitInfo.armor||0)*10)/10,armorBroke:!!hitInfo.broke}:{})});
     dirty();
   }
   function start(c, now, why, reported, layoutV) {
@@ -71,7 +72,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       Math.abs(position.y-c.y)>.1||!inRadius(c,position,1.1))return 'outside';
     if(states.size>=CONTEST_CAPACITY)return 'full';
     const s = { health:HEALTH, shield:SHIELD, until:now+(citywide?ROAM_DURATION:DURATION), heat:1, strikes:0, guardAt:now+HEAT_INTERVAL[1], lastAttack:now, lastDamage:-Infinity, position:{x:position.x,y:position.y,z:position.z}, at:now, inputAt:now, dir:null };
-    if(pulse&&citywide)s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};
+    if(pulse&&citywide){s.pulse={rounds:PULSE.capacity,reserve:PULSE.reserve,reloadAt:0};s.lancer={rounds:LANCER.capacity,reserve:LANCER.reserve,reloadAt:0};s.equipped=null;}
     if(pulse&&citywide)s.gear=GEAR.newGear();
     if(noted({layoutV}))s.layoutV=layoutV;
     s.lbHeatAt = now;   // hourly leaderboard: heat-survival credit starts after a full minute
@@ -126,20 +127,21 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     return true;
   }
   function kit(c,s,event,extra){
-    if(s.pulse||s.gear)reply(c,{t:'wanted-kit',event,rounds:s.pulse?.rounds ?? 0,reserve:s.pulse?.reserve ?? 0,reloading:!!s.pulse?.reloadAt,...gearView(s),...extra});
+    if(s.pulse||s.gear)reply(c,{t:'wanted-kit',event,rounds:s.pulse?.rounds ?? 0,reserve:s.pulse?.reserve ?? 0,reloading:!!s.pulse?.reloadAt,...(s.lancer?{lancer:{rounds:s.lancer.rounds,reserve:s.lancer.reserve,reloading:!!s.lancer.reloadAt},equipped:s.equipped}:{}),...gearView(s),...extra});
   }
   // Room-wide cosmetic event (arc, fuse blink, blast). Damage itself is applied here on the server tick.
   function broadcast(o){ emit(o); }
   function completeReload(c,s,now){
-    const p=s.pulse;
-    if(!p?.reloadAt||now<p.reloadAt)return;
-    GEAR.reloadMagazine(p);
-    p.reloadAt=0;
-    kit(c,s,'loaded');
+    for(const [p,spec,event] of [[s.pulse,PULSE,'loaded'],[s.lancer,LANCER,'lancer-loaded']]){
+      if(!p?.reloadAt||now<p.reloadAt)continue;
+      GEAR.reloadMagazine(p,spec.capacity);
+      p.reloadAt=0;
+      kit(c,s,event);
+    }
   }
   // Throwable frag grenade: server owns the arc, wall bounces, fuse and blast. The client only sends a heading.
   function throwNade(c,s,m,now){
-    if(!citywide||!fightReady(s)||canDrive(c)||!GEAR.validYaw(m.yaw)||!GEAR.canThrow(s.gear,now))return;
+    if(s.equipped===LANCER.id||!citywide||!fightReady(s)||canDrive(c)||!GEAR.validYaw(m.yaw)||!GEAR.canThrow(s.gear,now))return;
     if(nades.length>=24)return;
     s.gear.nades.count--; s.gear.nades.lastThrow=now;
     const n=GEAR.launchGrenade(s.position,m.yaw);
@@ -172,7 +174,8 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
     }
   }
   function attack(c,s,m,now){
-    const fired=m.op==='pulse-fire', p=s.pulse;
+    const lancer=m.op==='lancer-fire', fired=lancer||m.op==='pulse-fire', p=lancer?s.lancer:s.pulse;
+    if(lancer&&s.equipped!==LANCER.id||!lancer&&s.equipped===LANCER.id)return;
     if(fired){
       if(!p)return;
       completeReload(c,s,now);
@@ -185,7 +188,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       (citywide&&(canDrive(c)||canDrive(other)||!fightReady(s)||!fightReady(victim))))return;
     s.lastAttack=now;
     sk((L, st) => { const sj = subj(c); if (sj) L.observeInput(st, { subject: sj, at: now }); });
-    if(fired){p.rounds--;kit(c,s,'fired');}
+    if(fired){p.rounds--;kit(c,s,lancer?'lancer-fired':'fired');if(lancer)publish(c,s,'lancer-fired');}
     s.strikes=Math.min(3,s.strikes+1);
     const heat=Math.min(MAX_HEAT,s.strikes>=3?3:s.strikes+1);
     if(heat!==s.heat){
@@ -198,7 +201,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
   }
   function handle(c, m, now) {
     if (m.op === 'leave') { warning.delete(c); end(c,'leave'); return; }
-    const throttle=m.op==='warn-npc'?warnWait:m.op==='pulse-reload'?reloadWait:wait;
+    const throttle=m.op==='warn-npc'?warnWait:['pulse-reload','lancer-reload'].includes(m.op)?reloadWait:m.op==='gear-equip'?equipWait:wait;
     if (m.op !== 'cross-npc') {
       if (Number.isFinite(c[throttle]) && now-c[throttle]<500) return;
       c[throttle]=now;
@@ -239,7 +242,14 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       if(result==='accepted')publish(c,s,'courier-stop');
       else if(result==='busy')reply(c,{t:'wanted-dialog',kind:'courier-busy'});
       else if(result==='unavailable')reply(c,{t:'wanted-dialog',kind:'courier-unavailable'});
-    } else if(s&&m.op==='pulse-reload'&&s.pulse&&now<s.until&&fightReady(s)&&!canDrive(c)) {
+    } else if(s&&s.lancer&&m.op==='gear-equip'&&now<s.until&&fightReady(s)&&!canDrive(c)) {
+      if(![null,'marshal-baton',PULSE.id,LANCER.id,GEAR.GRENADES.id].includes(m.id))return;
+      const previous=s.equipped;s.equipped=m.id;kit(c,s,'equipped');
+      if(previous===LANCER.id||s.equipped===LANCER.id)publish(c,s,'gear-equipped');
+    } else if(s&&m.op==='lancer-reload'&&s.lancer&&s.equipped===LANCER.id&&now<s.until&&fightReady(s)&&!canDrive(c)) {
+      completeReload(c,s,now);const p=s.lancer;
+      if(!p.reloadAt&&p.rounds<LANCER.capacity&&p.reserve>0){p.reloadAt=now+LANCER.reloadMs;kit(c,s,'lancer-reloading');publish(c,s,'lancer-reloading');}
+    } else if(s&&m.op==='pulse-reload'&&s.pulse&&s.equipped!==LANCER.id&&now<s.until&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
       const p=s.pulse;
       if(!p.reloadAt&&p.rounds<PULSE.capacity&&p.reserve>0){p.reloadAt=now+PULSE.reloadMs;kit(c,s,'reloading');}
@@ -251,10 +261,10 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
       kit(c,s,worn===null?'armor-none':worn?'armor-worn':'armor-stowed');
     } else if(s&&s.gear&&s.pulse&&now<s.until&&m.op==='gear-resupply'&&fightReady(s)&&!canDrive(c)) {
       completeReload(c,s,now);
-      kit(c,s,'resupply-'+GEAR.resupply(s.pulse,s.gear));
+      kit(c,s,'resupply-'+GEAR.resupply(s.equipped===LANCER.id?s.lancer:s.pulse,s.gear));
     } else if(s&&s.gear&&now<s.until&&m.op==='grenade') {
       throwNade(c,s,m,now);
-    } else if(s&&(m.op==='strike'||m.op==='pulse-fire'))attack(c,s,m,now);
+    } else if(s&&(m.op==='strike'||m.op==='pulse-fire'||m.op==='lancer-fire'))attack(c,s,m,now);
   }
   let nadeAt = null;
   function tick(now) {
@@ -289,6 +299,7 @@ function makeWanted(clients, emit, dirty, { skill=null, reply=()=>{}, knownNpc=(
         const c=clients.get(id);
         row.push(residentFootReady(c,s,now)&&now-(c[wait]??-Infinity)>=500?s.residentPoseLayoutV:null);
       }
+      if(s.equipped===LANCER.id){if(row.length===6)row.push(null);row.push(LANCER.id);}
       return row;
     }),
     invalidateResidentPose(c){const s=states.get(c.id);if(s)s.residentPoseLayoutV=undefined;},

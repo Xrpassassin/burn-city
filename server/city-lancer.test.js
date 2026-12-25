@@ -1,0 +1,73 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict');
+const {makeWanted}=require('./city-wanted');
+const {layout}=require('./city-blockers');
+const {CITY_PULSE:P,CITY_LANCER:L}=require('../client/js/city-pulse-spec.mjs');
+function setup(pulse=true){
+  const a={id:1,x:4,y:0,z:54,md:'w',seen:true,posAt:1000},b={...a,id:2,x:9},c={...a,id:3};
+  const messages=[],events=[],driving=new Set();
+  const v=layout().v;
+  const w=makeWanted(new Map([a,b,c].map(q=>[q.id,q])),e=>events.push(e),()=>{},
+     {citywide:true,pulse,canDrive:q=>driving.has(q.id),reply:(q,e)=>messages.push({id:q.id,...e})});
+  for(const q of [a,b])w.handle(q,{op:'street-start',layoutV:v},1000);
+  return {a,b,c,v,w,events,messages,driving,last:()=>messages.filter(m=>m.id===1).at(-1),
+    act:(q,op,at,extra={})=>w.handle(q,{op,layoutV:v,...extra},at)};
+}
+test('Vorr Lancer is a distinct opted-in session item, only authority chooses state and consumes its own charges',()=>{
+  const {a,b,c,w,events,messages,act,last}=setup();
+  const start={...w.position(a)};
+  assert.equal(last().lancer.rounds,L.capacity);
+  assert.equal(last().rounds,P.capacity);
+  act(c,'gear-equip',1700,{id:L.id});
+  assert.equal(messages.some(m=>m.id===3),false);
+  act(a,'lancer-fire',1800,{target:b.id});
+  assert.equal(last().lancer.rounds,L.capacity,'not equipped');
+  act(a,'gear-equip',2000,{id:'invented'});
+  assert.notEqual(last().equipped,L.id);
+  act(a,'gear-equip',2600,{id:L.id,reserve:999});
+  assert.equal(last().equipped,L.id);
+  assert.equal(w.roster().find(r=>r[0]===a.id)[7],L.id,'observer snapshot shows selection');
+  assert.ok(events.some(e=>e.id===a.id&&e.why==='gear-equipped'&&e.equipped===L.id));
+  assert.deepEqual(w.position(a),start,'selection never relocates player');
+  act(a,'lancer-fire',3200,{target:c.id,damage:999});
+  assert.equal(last().lancer.rounds,L.capacity,'passive safe');
+  act(a,'pulse-fire',3800,{target:b.id});
+  assert.equal(last().rounds,P.capacity,'alternate item action rejected');
+  act(a,'lancer-fire',4400,{target:b.id,rounds:999,damage:999});
+  assert.equal(last().lancer.rounds,L.capacity-1);
+  assert.equal(last().rounds,P.capacity);
+  assert.ok(events.some(e=>e.why==='lancer-fired'&&e.id===a.id&&e.equipped===L.id));
+  act(a,'lancer-reload',4900);
+  assert.equal(last().lancer.reloading,true);
+  act(a,'lancer-fire',5600,{target:b.id});
+  assert.equal(last().lancer.rounds,L.capacity-1);
+  w.tick(4900+L.reloadMs);
+  assert.equal(last().lancer.rounds,L.capacity);
+  assert.equal(last().lancer.reserve,L.reserve-1);
+  assert.equal(last().reserve,P.reserve);
+  act(a,'gear-equip',6400,{id:P.id});
+  assert.equal(last().equipped,P.id);
+  assert.equal(w.roster().find(r=>r[0]===a.id)[7],undefined);
+  act(a,'leave',6500);
+  act(a,'lancer-fire',7100,{target:b.id});
+  assert.equal(w.roster().some(r=>r[0]===a.id),false);
+});
+test('Lancer does not bypass disabled preview, stale city layout, occupied vehicle or disconnected session',()=>{
+  const off=setup(false);
+  off.act(off.a,'gear-equip',1700,{id:L.id});
+  off.act(off.a,'lancer-fire',2300,{target:off.b.id});
+  assert.equal(off.messages.length,0);
+  const {a,b,v,w,events,driving,act,last}=setup();
+  act(a,'gear-equip',1600,{id:L.id,layoutV:v+1});
+  assert.notEqual(last().equipped,L.id);
+  act(a,'gear-equip',2200,{id:L.id});
+  driving.add(a.id);
+  act(a,'lancer-fire',2800,{target:b.id});
+  assert.equal(last().lancer.rounds,L.capacity);
+  driving.clear();
+  act(a,'lancer-fire',3400,{target:b.id,layoutV:v+1});
+  assert.equal(last().lancer.rounds,L.capacity);
+  w.disconnect(a.id);
+  act(a,'lancer-fire',4000,{target:b.id});
+  assert.equal(events.some(e=>e.why==='lancer-fired'),false);
+});

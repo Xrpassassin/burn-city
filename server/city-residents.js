@@ -45,13 +45,30 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1'}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1'}={}) {
   let version=null,revision=0,t=now;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
   const socialModule=social?require('./city-resident-social'):null;
-  const visit=socialModule?socialModule.makeSocialVisit({now,decisions,check:route=>socialModule.checkedSocialRoute(route,{map,blocked})}):null;
+  const helpEnabled=!!socialModule&&decisions&&help===true;
+  function helpTarget(seq,at){
+    const a=actors.find(q=>q.route.id==='dex'),r=a?.row;
+    return helpEnabled&&at===t&&r?.[7]==='startled'&&a.reaction?.state==='startled'&&
+      a.reaction.civicSeq===seq&&t<a.reaction.until?r:null;
+  }
+  function acceptHelp(seq,at,helper){
+    const r=helpTarget(seq,at),a=actors.find(q=>q.route.id==='dex');
+    if(!r||!helper||Math.abs(helper.x-5.8)>.01||helper.z!==54||helper.y!==0||
+      r[1]!==4||r[3]<54||r[3]>55||Math.hypot(helper.x-r[1],helper.z-r[3])>2.4||
+      !map(helper)||blocked(helper,p(r[1],r[3])))return false;
+    // Same actual incident, existing response pose. This shortens the
+    // startled phase without inventing a player support/district event.
+    a.reaction={...a.reaction,state:'reassured',seq,npcHelper:'resident-19',
+      yaw:Math.atan2(helper.x-r[1],helper.z-r[3]),until:t+socialModule.HELP_PAUSE_MS};
+    return true;
+  }
+  const visit=socialModule?socialModule.makeSocialVisit({now,decisions,help:helpEnabled,helpTarget,acceptHelp,check:route=>socialModule.checkedSocialRoute(route,{map,blocked})}):null;
   let visitRevision=-1,visitRows=[];
   function tick(at) {
     t=Math.max(t,at);
@@ -80,8 +97,8 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         const yaw=forward?Math.atan2(r.x1-r.x0,r.z1-r.z0):Math.atan2(r.x0-r.x1,r.z0-r.z1);
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
-      const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null,phaseName]);
-      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq]:a.reaction?.state==='responding'?[a.reaction.seq,phaseName]:[])]:null;dirty=true;}
+      const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null,phaseName,a.reaction?.npcHelper??null]);
+      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq,...(a.reaction.npcHelper?['npc-help',a.reaction.npcHelper]:[])]:a.reaction?.state==='responding'?[a.reaction.seq,phaseName]:[])]:null;dirty=true;}
     }
     if(visit){
       const s=visit.tick(t,v);
@@ -113,8 +130,12 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     if(!Number.isSafeInteger(seq)||seq<=0||at!==t)return false;
     const source=actors.find(a=>a.route.id===id&&a.route!==OFFICER_ROUTE),r=source?.row;
     if(!r||source.reaction?.state!=='startled'||source.reaction.at!==t)return false;
+    if(helpEnabled&&id==='dex'){
+      if(Number.isSafeInteger(source.reaction.civicSeq)&&source.reaction.civicSeq!==seq)return false;
+      source.reaction.civicSeq=seq;
+    }
     const decision=visit?.considerIncident(seq,r,at,blocked);
-    if(decision?.choice==='defer')tick(t);
+    if(decision?.choice==='defer'||decision?.choice==='help')tick(t);
     const witness=actors.find(a=>a!==source&&a.route!==OFFICER_ROUTE),w=witness?.row;
     if(!w||witness.reaction||Math.hypot(r[1]-w[1],r[3]-w[3])>OBSERVE_RADIUS||blocked(p(w[1],w[3]),p(r[1],r[3])))return false;
     witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};

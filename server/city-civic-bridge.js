@@ -30,13 +30,16 @@ function createCivicRoomBridge({enabled=false}={}){
     const key=kind+'|'+String(target);
     if(receipts.get(key)===lastAt)return;
     const r=sim.accept({seq:wire.lastSeq+1,at:lastAt,kind,target});
-    if(r.ok){receipts.set(key,lastAt);wire=sim.publicSnapshot();}
+    if(r.ok){receipts.set(key,lastAt);wire=sim.publicSnapshot();return wire.lastSeq;}
   }
   // These preserve even a rejected callback's exact original return value.
   // Never call the entity again to "verify" success or take a raw WS packet.
   function confront(room,id,pos,at){
     const result=room.residents?.confront(id,pos,at)||false;
-    if(result===true)record(room,'resident-confront',id,at);
+    if(result===true){
+      const seq=record(room,'resident-confront',id,at);
+      if(seq)room.residents?.observeIncident?.(id,seq,at);
+    }
     return result;
   }
   function contact(room,id,pos,at){

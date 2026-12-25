@@ -2,7 +2,7 @@
 // Preview only: two existing residents and an optional municipal beat officer, bounded shared room routes,
 // no damage/reward state. Re-use the authoritative city footprint.
 const { layout, mapped, cityBlocked } = require('./city-blockers');
-const REACTION_MS=3500;
+const REACTION_MS=3500, OBSERVE_MS=7000, OBSERVE_RADIUS=16;
 const { SHARED_OFFICER }=require('../client/js/citizens-core.mjs');
 const OFFICER_ROUTE=Object.freeze({id:SHARED_OFFICER.id,x0:-3,z0:59,x1:1,z1:59,leg:5000,rest:2000});
 const ROUTES=Object.freeze([
@@ -45,8 +45,8 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         const yaw=forward?Math.atan2(r.x1-r.x0,r.z1-r.z0):Math.atan2(r.x0-r.x1,r.z0-r.z1);
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
-      const next=JSON.stringify([row,!!a.reaction]);
-      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal']:null;dirty=true;}
+      const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null]);
+      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(a.reaction?.state==='observing'?[a.reaction.seq]:[])]:null;dirty=true;}
     }
     if(visit){
       const s=visit.tick(t,v);
@@ -57,7 +57,10 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
   function confront(id,pos,at) {
     tick(at);
     const a=actors.find(a=>a.route.id===id && a.route!==OFFICER_ROUTE),r=a?.row;
-    if(!r||a.reaction||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,{x:r[1],y:r[2],z:r[3]}))return false;
+    if(!r||(a.reaction&&a.reaction.state!=='observing')||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,{x:r[1],y:r[2],z:r[3]}))return false;
+    // A valid direct interaction supersedes observation without jumping the
+    // route clock back or removing an ordinary confrontation opportunity.
+    if(a.reaction?.state==='observing')a.paused+=t-a.reaction.at;
     a.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(pos.x-r[1],pos.z-r[3]),state:'startled'};
     // Civic acknowledgement of the accepted nearby event, never a pursuer,
     // hit, target selection or wanted-state change. Preserve the officer's own
@@ -68,7 +71,19 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
       duty.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(r[1]-o[1],r[3]-o[3]),state:'acknowledging'};
     tick(t);return true;
   }
+  // Only the civic bridge calls this AFTER accepting a genuine resident event.
+  // Keep the second named resident on their existing validated route; turn in
+  // place and later resume. No new event, participant, damage or pursuit.
+  function observeIncident(id,seq,at){
+    if(!Number.isSafeInteger(seq)||seq<=0||at!==t)return false;
+    const source=actors.find(a=>a.route.id===id&&a.route!==OFFICER_ROUTE),r=source?.row;
+    if(!r||source.reaction?.state!=='startled'||source.reaction.at!==t)return false;
+    const witness=actors.find(a=>a!==source&&a.route!==OFFICER_ROUTE),w=witness?.row;
+    if(!w||witness.reaction||Math.hypot(r[1]-w[1],r[3]-w[3])>OBSERVE_RADIUS||blocked(p(w[1],w[3]),p(r[1],r[3])))return false;
+    witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};
+    tick(t);return true;
+  }
   tick(now);
-  return {tick,confront,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
+  return {tick,confront,observeIncident,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
 }
-module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE};
+module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE,OBSERVE_MS};

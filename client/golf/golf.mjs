@@ -15,7 +15,7 @@ try{
 }catch{
   $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);throw new Error('Golf WebGL unavailable');
 }
-const world=makeScene(),golfer=makeGolfer(world.scene);
+const world=makeScene({art:new URLSearchParams(location.search).get('courseart')==='1'}),golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 const gesturePreview=new URLSearchParams(location.search).get('swing')==='1';
 let round=0;const newRound=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
@@ -154,11 +154,11 @@ function frame(now){
 }
 resetInputs();updateUI(true);requestAnimationFrame(frame);
 // Test-only readback, no state mutation or score bypass.
-if(new URLSearchParams(location.search).has('debug'))window.__golfDebug=()=>{
+if(new URLSearchParams(location.search).has('debug')){const courseArt=world.artSignature();window.__golfDebug=()=>{
   const s=game.state, view=p=>{const w=p.clone().project(camera),r=canvas.getBoundingClientRect();return {x:r.x+(w.x+1)*r.width/2,y:r.y+(1-w.y)*r.height/2,z:w.z}};
   let head=null,feet=[];if(golfer.rig?.bones?.Head){
     const p=new THREE.Vector3();golfer.rig.bones.Head.getWorldPosition(p);head=view(p);
     feet=['foot_l','foot_r'].map(name=>{golfer.rig.bones[name].getWorldPosition(p);return view(p)});
   }
-  return {state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet};
-};
+  return {courseArt,state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet};
+};}

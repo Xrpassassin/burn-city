@@ -7,6 +7,7 @@ import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTUR
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { mountCivicChronicle } from './civic-precinct-chronicle.mjs';
 import { CIVIC_SIGN_DEFAULT, CIVIC_SIGN_ORIGIN, paintCivicPrecinctSubline } from './civic-precinct-brief.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -491,6 +492,8 @@ function build() {
   (function tick() { requestAnimationFrame(tick); if (!document.hidden && !window.__cityPaused && L.update) L.update(); })();   // __cityPaused: The Wilds deep area
   L.counts = { junctions: X.length, signals: lamps.length, crosswalkBars: walks.length, drains: drains.length, manholes: holes.length, speedSigns: spPoles.length, billboards: boards.length, shops: L.shops.length, police: !!L.police, fire: !!L.fire, power: !!L.power, turbines: turb.length, shoppers: NSH, drawCalls: grp.children.length };
   L.ready = true;
+  // Contextual bulletin at the placed station; no extra scene geometry/HUD.
+  if (civicPreview) mountCivicChronicle({city:c,station:L.police,channel:civicPrecinctChannel,enabled:true});
 }
 
 (function wait() {

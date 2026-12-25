@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import { createExperienceRegistry, createBurnCityExperienceRegistry } from './experience-registry.mjs';
 
@@ -81,3 +82,9 @@ assert.equal(createBurnCityExperienceRegistry().get('golf-practice'),null);
 const golf=createBurnCityExperienceRegistry({launchers:{'golf-practice':async ctx=>ctx.returnTo}});
 assert.equal(golf.get('golf-practice').available,true);
 assert.equal((await golf.enter('golf-practice')).result,'city');
+
+// The real module registry must see the same launcher binding as the view menu.
+const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+const launcher=app.indexOf('function launchGolfPractice()'),menuIife=app.indexOf('// ---- view menu: Esc releases pointer lock');
+assert.ok(launcher>0&&menuIife>launcher,'golf launcher is module scoped, not inside view-menu IIFE');
+assert.match(app,/'golf-practice':\s*\(\)\s*=>\s*launchGolfPractice\(\)/);

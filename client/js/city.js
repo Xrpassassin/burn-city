@@ -1,6 +1,7 @@
 import { makeCityWanted } from './city-wanted.mjs';
 import { sharedResidentReceipt } from './citizens-core.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
+import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
 import { chainCity } from './chain-city.mjs';
 // Burn City: interactive city layer.
@@ -22,6 +23,8 @@ const SRV=trustedServer(Q.get('citysrv'));
 const requestedCity=Q.get('city');
 const cityRoom=chainCity(requestedCity)&&enabledPlanet(requestedCity,await universeRoutes())?requestedCity:'xrpl';
 window.__cityRoom=cityRoom;
+const civicRequested=Q.get('civicsim')==='1'&&cityRoom==='xrpl';
+if(civicRequested)civicPrecinctChannel.start(cityRoom,null);
 const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));
 const $=id=>document.getElementById(id);
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
@@ -144,6 +147,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   // A new socket must receive its own welcome before publishing resident rows.
   // Old socket callbacks cannot restore a row after a reconnect or pause.
   const residentSocket=ws;let residentWelcomed=false;
+  civicPrecinctChannel.start(cityRoom,residentSocket);
   const publishResident=(m,welcome=false)=>{
     if(residentSocket!==ws||(!welcome&&!residentWelcomed))return;
     if(welcome)residentWelcomed=true;
@@ -159,6 +163,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   };
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
+    if(residentSocket===ws&&!document.hidden&&!window.__estatesCityPresencePaused&&(m?.t==='w'||m?.t==='civic'))civicPrecinctChannel.accept(residentSocket,m,navigator.onLine!==false);
     if(m.t==='w'){publishResident(m,true);myId=m.id;window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:[]};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
     else if(m.t==='s'){publishResident(m);if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[]};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
     else if(m.t==='cv'){window.__traffic?.loaners?.reply(m)}
@@ -178,20 +183,20 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     else if(m.t==='ammx'){dispatchEvent(new CustomEvent('bc-amm-trades',{detail:m}))}   // nearby AMM tube traffic relayed by the server (server/amm-nearby-watch.js)
     else if(m.t==='n'){for(const k in m.m){if(m.m[k])nfts.set(+k,m.m[k]);else nfts.delete(+k);const p=peers.get(+k);if(p)setNft(p)}}
     else if(m.t==='e'){if(m.e==='city_full')retry=5;}if(m.t==='e')toast(m.e==='message_removed'?'Message removed (violates chat rules).':m.e==='muted'?'You are muted for a while.':m.e==='slow_down'?'Slow down a little.':m.e==='banned'?'This account can\'t chat.':m.e==='city_full'?'City is full right now.':'Sign in with XAMAN to chat.')};
-  ws.onclose=()=>{window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
+  ws.onclose=()=>{civicPrecinctChannel.suspend(residentSocket);window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
 // Mobile network loss can be reported before the socket close handshake.
-addEventListener('offline',()=>{window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;});
+addEventListener('offline',()=>{civicPrecinctChannel.suspend(ws);window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;});
 // A retained OPEN socket may never receive another welcome after the network
-// returns. Only the confirmed moving-traffic preview needs this resync;
-// use the existing close/retry lifecycle, not an independently opened socket.
+// returns. Confirmed moving-traffic or requested civic preview can need this
+// resync; use the existing close/retry lifecycle, not an independently opened socket.
 addEventListener('online',()=>{
-  if(window.__cityMovingTrafficEnabled!==true||!window.__cityMovingTrafficAwaitWelcome||document.hidden||window.__estatesCityPresencePaused)return;
+  if((!civicPrecinctChannel.needsWelcome&&(window.__cityMovingTrafficEnabled!==true||!window.__cityMovingTrafficAwaitWelcome))||document.hidden||window.__estatesCityPresencePaused)return;
   if(ws?.readyState===WebSocket.OPEN)ws.close(1000,'shared traffic resync');
   else if(!ws)connect();
 });
 function later(){if(document.hidden)return;setTimeout(connect,Math.min(30e3,2e3*2**Math.min(retry++,4)))}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
-addEventListener('pagehide',()=>{window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;try{if(ws){ws.onclose=null;ws.close();ws=null}}catch(e){}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){civicPrecinctChannel.suspend(ws);window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
+addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;try{if(ws){ws.onclose=null;ws.close();ws=null}}catch(e){}});
 
 // my position (few updates on phones)
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
@@ -202,7 +207,9 @@ function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=lo
   const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
   if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}
 
-let fr=0,lastLoop=0;function loop(now){requestAnimationFrame(loop);const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);cityWanted.update(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
+let fr=0,lastLoop=0,lastCivicPoll=0;function loop(now){requestAnimationFrame(loop);
+  if(civicRequested&&now>=lastCivicPoll){lastCivicPoll=now+1000;civicPrecinctChannel.poll();}
+  const c=W();const ldt=lastLoop?Math.min(.25,Math.max(0,(now-lastLoop)/1000)):1/60;lastLoop=now;if(!c||!peers.size&&!ws){return}fr++;sendPos(now);cityWanted.update(now);if(!peers.size){if(IB)for(const k in IB)IB[k].count=0;return}drawInst(now/1000);
   if(selfBub&&c.P&&c.P.pos){if(selfT&&Date.now()>selfT){selfBub.classList.add('out');selfT=0;setTimeout(()=>{if(!selfT)selfBub.style.display='none'},450)}if(selfBub.style.display!=='none'){_v.set(c.P.pos.x,c.P.pos.y+(c.getMode&&c.getMode()==='walk'?3.2:5),c.P.pos.z);_v.project(c.C);selfBub.style.transform=`translate3d(${((_v.x+1)/2*innerWidth).toFixed(1)}px,${((1-_v.y)/2*innerHeight).toFixed(1)}px,0) translate(-50%,-100%)`;selfBub.style.visibility=_v.z<1?'':'hidden'}}
   // Peer position smoothing per second, not per frame (same feel as the old .12/.18 at 60 fps).
   const k=1-Math.exp(-ldt*(MOB?7.7:11.9)),w=innerWidth,h=innerHeight,doTags=!MOB||fr%2===0,t=now/1000;
@@ -217,7 +224,7 @@ if(/[?&]debug=1/.test(location.search))window.__cityChat={bubble,upsert,peers,me
 (function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop)},MOB?1500:400)})();
 window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
   window.__estatesCityPresencePaused=Boolean(paused);
-  if(paused){window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}
+  if(paused){civicPrecinctChannel.suspend(ws);window.__citySharedResidents=null;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}
   else {lastPos='';lastSend=0;connect();}
 }};
 // ---------- NFT characters (RACC / Firekeepers / 589 Protocol holders) ----------

@@ -1,0 +1,54 @@
+name: AION civic simulation native preview
+on:
+  pull_request:
+    paths:
+      - 'server/city.js'
+      - 'server/city-civic-*.js'
+      - 'client/js/city.js'
+      - 'client/js/citylife.js'
+      - 'client/js/civic-precinct-*.mjs'
+      - 'scripts/civic-precinct-browser.mjs'
+      - 'scripts/civic-citylife-build.test.mjs'
+      - '.github/workflows/city-civic-sim-preview.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'server/city-civic-*.js'
+      - 'client/js/civic-precinct-*.mjs'
+      - 'scripts/civic-precinct-browser.mjs'
+      - 'scripts/civic-citylife-build.test.mjs'
+      - '.github/workflows/city-civic-sim-preview.yml'
+jobs:
+  civic-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Deterministic civic reducer and real room adapter
+        run: |
+          node --check server/city.js
+          node --check client/js/city.js
+          node --check client/js/citylife.js
+          node --check scripts/civic-precinct-browser.mjs
+          node --test server/city-civic-sim.test.js server/city-civic-bridge.test.js client/js/civic-precinct-brief.test.mjs client/js/civic-precinct-channel.test.mjs scripts/civic-citylife-build.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Two native players observe the same accepted civic event and building response
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/civic-sim.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/civic-precinct-browser.mjs http://127.0.0.1:8382
+        env:
+          CIVIC_SHOTS: civic-preview-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-civic-native-preview
+          path: civic-preview-output/
+          if-no-files-found: ignore

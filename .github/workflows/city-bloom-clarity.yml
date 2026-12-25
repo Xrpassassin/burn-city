@@ -4,6 +4,8 @@ on:
     paths:
       - 'client/js/app.js'
       - 'client/js/city-bloom-clarity*'
+      - 'client/js/amm-ship-neon*'
+      - 'scripts/amm-ship-neon-browser.mjs'
       - 'client/js/bloom-comparison-presets*'
       - 'scripts/city-bloom-clarity-browser.mjs'
       - 'scripts/city-bloom-semantic-browser.mjs'
@@ -17,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test client/js/city-bloom-clarity.test.mjs client/js/bloom-comparison-presets.test.mjs
+      - run: node --test client/js/city-bloom-clarity.test.mjs client/js/bloom-comparison-presets.test.mjs client/js/amm-ship-neon.test.mjs
       - run: npm install --no-save --ignore-scripts playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: |
@@ -25,3 +27,9 @@ jobs:
           trap 'kill $!' EXIT
           node scripts/city-bloom-clarity-browser.mjs http://127.0.0.1:8383
           node scripts/city-bloom-semantic-browser.mjs http://127.0.0.1:8383
+          node scripts/amm-ship-neon-browser.mjs http://127.0.0.1:8383
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: amm-ship-neon-shots
+          path: amm-ship-neon-shots/

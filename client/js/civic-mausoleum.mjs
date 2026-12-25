@@ -82,3 +82,69 @@ export function mausoleumBodyMaterial(THREE,{art,node,profile,sides,silhouette,U
  vec3 o=stone*light*ao+accent*bronzeBand*(.20+.15*(1.-day));o+=accent*surround*.035*(1.-day)+vec3(.6,.65,1.)*flash*.16;
  gl_FragColor=vec4(max(o,0.),1.);\n${TAIL}\n}`});
 }
+
+// Original BURN-only ceremonial relief above the *existing* bronze entry
+// and inscription. Separate review flag; no new door, ground or collider.
+export function burnPedimentEnabled(node,query,planet){
+ return !!mausoleumProfile(node,query,planet)&&node.key===MAUSOLEUM_KEYS.BURN&&query.get('burnpediment')==='1';
+}
+export function burnPedimentPlan(seg0,sides){
+ const w=seg0?.cw,h=seg0?.sh,top=seg0?.top;
+ if(![w,h,top].every(Number.isFinite)||w<=0||h<=0||top<=0||top>w||![4,6,8,12].includes(sides))return null;
+ const half=w*.32,beamH=Math.min(w*.09,h*.055);
+ // Shader's real bronze arch top and plaque centre/height in metres.
+ const doorR=w*.225,doorApex=doorR*3.2,plaqueTop=doorApex+.75+w*.075;
+ const beamBottom=plaqueTop+w*.055,baseY=beamBottom+beamH,peakY=baseY+w*.26;
+ if(peakY>h*.78)return null; // never cover inscription or leave the base segment
+ const surface=y=>(w+(top-w)*y/h)*Math.cos(Math.PI/sides);
+ const maxR=Math.sqrt((w*1.035)**2-half**2)-w*.018;
+ const frontR=Math.min(surface(beamBottom)+w*.065,maxR),backR=surface(peakY)-w*.018;
+ const depth=frontR-backR;
+ const innerBase=baseY+w*.039,innerPeak=peakY-w*.045,innerHalf=half*.77;
+ const insetR=Math.max(surface(innerBase)+w*.012,frontR-w*.028);
+ if(depth<w*.025||insetR>=frontR-w*.006)return null;
+ return {w,h,half,beamH,doorApex,plaqueTop,beamBottom,baseY,peakY,innerBase,innerPeak,innerHalf,backR,frontR,insetR,depth,
+   front:mausoleumEntranceDirection(sides),colliderR:w*1.05,reliefR:frontR+w*.012};
+}
+function pedimentShape(THREE,points){
+ const shape=new THREE.Shape();shape.moveTo(...points[0]);for(const p of points.slice(1))shape.lineTo(...p);shape.closePath();return shape;
+}
+function pedimentPart(THREE,shape,plan,r0,r1){
+ const g=new THREE.ExtrudeGeometry(shape,{depth:r1-r0,bevelEnabled:false,steps:1,curveSegments:1});
+ const p=g.attributes.position,uv=g.attributes.uv,front=plan.front,tx=front[1],tz=-front[0];
+ for(let i=0;i<p.count;i++){
+   const u=p.getX(i),y=p.getY(i),r=r0+p.getZ(i);
+   p.setXYZ(i,tx*u+front[0]*r,y,tz*u+front[1]*r);
+   uv.setXY(i,u/2.7,y/2.7);
+ }
+ p.needsUpdate=true;uv.needsUpdate=true;g.computeVertexNormals();g.clearGroups();g.deleteAttribute('uv');g.setAttribute('uv',uv);
+ return g;
+}
+// A real inset tympanum with a raised triangular frame and stepped lintel.
+// All pieces share the existing marble cornice material and static batch.
+export function makeBurnPediment(THREE,plan,merge){
+ const {w,half,beamBottom,baseY,peakY,innerBase,innerPeak,innerHalf,backR,frontR,insetR,reliefR}=plan;
+ const parts=[],rect=(x0,x1,y0,y1)=>pedimentShape(THREE,[[x0,y0],[x0,y1],[x1,y1],[x1,y0]]);
+ const outer=pedimentShape(THREE,[[-half,baseY],[0,peakY],[half,baseY]]);
+ const inner=[[-innerHalf,innerBase],[innerHalf,innerBase],[0,innerPeak]];
+ // Opposite winding hole cut into the triangular frame. The stone insert is
+ // separately recessed so the relief has genuine shadow-depth, not a decal.
+ outer.holes.push(pedimentShape(THREE,inner));
+ parts.push(pedimentPart(THREE,outer,plan,backR,frontR));
+ const insert=pedimentShape(THREE,[[-innerHalf-w*.006,innerBase-w*.008],[0,innerPeak+w*.008],[innerHalf+w*.006,innerBase-w*.008]]);
+ parts.push(pedimentPart(THREE,insert,plan,backR,insetR));
+ parts.push(pedimentPart(THREE,rect(-half,half,beamBottom,baseY),plan,backR,frontR-w*.010));
+ parts.push(pedimentPart(THREE,rect(-half,half,baseY-w*.025,baseY),plan,backR,frontR));
+ // Seven restrained carved dentils beneath the upper beam, balanced either
+ // side of the entry axis; all inside the unchanged radial envelope.
+ for(let i=-3;i<=3;i++){
+   const x=i*half*.24,hw=w*.024;
+   parts.push(pedimentPart(THREE,rect(x-hw,x+hw,beamBottom+w*.008,beamBottom+w*.045),plan,frontR-w*.018,reliefR));
+ }
+ // Original symmetrical stylised flame in shallow stone relief, not a
+ // separate logo texture or emissive surface. Leaves existing plaque visible.
+ const cy=baseY+w*.115;
+ const flame=pedimentShape(THREE,[[0,cy-w*.045],[-w*.055,cy-w*.01],[-w*.058,cy+w*.055],[-w*.023,cy+w*.035],[0,cy+w*.093],[w*.023,cy+w*.035],[w*.058,cy+w*.055],[w*.055,cy-w*.01]]);
+ parts.push(pedimentPart(THREE,flame,plan,insetR-w*.009,insetR+w*.022));
+ try{return merge(parts,false);}finally{for(const g of parts)g.dispose();}
+}

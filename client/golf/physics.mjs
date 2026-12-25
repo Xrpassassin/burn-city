@@ -19,15 +19,18 @@ export function recommend(ball){
   const choices=CLUBS.filter(c=>c.id!=='putter');
   return choices.reduce((a,b)=>Math.abs(b.carry-d)<Math.abs(a.carry-d)?b:a).id;
 }
-export function createPractice(){
+export const WINDS=Object.freeze([{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5}].map(Object.freeze));
+export function createPractice({wind={x:0,z:0}}={}){
+  // A round's steady breeze, in metres per second, never a random force per frame.
+  const breeze=Object.freeze({x:Number.isFinite(wind?.x)?clamp(wind.x,-6,6):0,z:Number.isFinite(wind?.z)?clamp(wind.z,-6,6):0});
   const state={ball:{x:0,y:heightAt(0,0)+BALL_RADIUS,z:0,vx:0,vy:0,vz:0},phase:'ready',strokes:0,penalties:0,shot:null,swing:0,contactCount:0,lastLie:null,shotElapsed:0,message:'Select a club, aim and set power.',lastDistance:132,grounded:true};
-  let accumulator=0;
+  state.wind=breeze;let accumulator=0;
   const stop=()=>{state.ball.vx=state.ball.vy=state.ball.vz=0;state.ball.y=heightAt(state.ball.x,state.ball.z)+BALL_RADIUS;state.grounded=true};
   function start(id,angle,power,{spin='neutral',shape=0}={}){
     if(state.phase!=='ready'||!validShot(id,angle,power)||!SPINS.includes(spin)||!Number.isFinite(shape)||Math.abs(shape)>1)return false;
     if(id==='putter'){spin='neutral';shape=0;}
     state.lastLie={x:state.ball.x,z:state.ball.z};
-    state.shot={id,angle,power,spin,shape,origin:{...state.lastLie},landings:0,firstLanding:null,reverse:null};
+    state.shot={id,angle,power,spin,shape,wind:id==='putter'?{x:0,z:0}:{...breeze},origin:{...state.lastLie},landings:0,firstLanding:null,reverse:null};
     state.swing=0;state.phase='swing';state.message='Swinging… cancel before contact.';return true;
   }
   function cancel(){
@@ -51,10 +54,11 @@ export function createPractice(){
     const b=state.ball;state.shotElapsed+=dt;
     const oldX=b.x,oldZ=b.z;
     if(!state.grounded){
-      const speed=Math.hypot(b.vx,b.vy,b.vz), drag=.0026*speed;
+      const w=state.shot.wind,rx=b.vx-w.x,rz=b.vz-w.z;
+      const speed=Math.hypot(rx,b.vy,rz), drag=.0026*speed;
       const hSpeed=Math.hypot(b.vx,b.vz), shape=state.shot.shape;
       if(shape&&hSpeed>.01){const ax=b.vz/hSpeed*shape*hSpeed*.08,az=-b.vx/hSpeed*shape*hSpeed*.08;b.vx+=ax*dt;b.vz+=az*dt;}
-      b.vx-=b.vx*drag*dt;b.vz-=b.vz*drag*dt;b.vy-= (9.81+b.vy*drag)*dt;
+      b.vx-=(b.vx-w.x)*drag*dt;b.vz-=(b.vz-w.z)*drag*dt;b.vy-= (9.81+b.vy*drag)*dt;
       b.x+=b.vx*dt;b.y+=b.vy*dt;b.z+=b.vz*dt;
       const floor=heightAt(b.x,b.z)+BALL_RADIUS;
       if(b.y<=floor&&b.vy<0){

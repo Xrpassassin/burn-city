@@ -25,7 +25,7 @@ test('short tap, incomplete windup, lost/cancelled, time reversal, duplicate rel
   g.begin({x:.5,y:.4,t:0});g.feed({x:.5,y:.9,t:70});assert.ok(g.finish({x:.5,y:.1,t:220}));assert.equal(g.finish({x:.5,y:.1,t:240}),null);
 });
 const aim=bearing(COURSE.tee,COURSE.pin);
-function shot(options={},step=1/120){const g=createPractice();assert.ok(g.start('5i',aim,95,options));for(let n=0;n<5000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(step);assert.equal(g.state.contactCount,1);return g.state;}
+function shot(options={},step=1/120,wind){const g=createPractice({wind});assert.ok(g.start('5i',aim,95,options));for(let n=0;n<5000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(step);assert.equal(g.state.contactCount,1);return g.state;}
 test('actual landing and forward roll are controlled by spin; neutral remains unchanged',()=>{
   const [n,c,b,r]=['neutral','check','backspin','roll'].map(spin=>shot({spin}));
   for(const s of [c,b,r])assert.deepEqual(s.shot.firstLanding,n.shot.firstLanding);
@@ -51,4 +51,19 @@ test('the visible sphere follows both drag axes and preserves its 3D radius',()=
   b.drag(0,-.21);b.drag(-.18,0);const restored=b.visibleDots();
   assert.equal(restored.length,initial.length);
   for(let i=0;i<initial.length;i++)for(const k of ['x','y','z'])assert.ok(Math.abs(initial[i][k]-restored[i][k])<1e-10);
+});
+
+test('light wind moves carry continuously and predictably, independent of landing spin',()=>{
+  const calm=shot(),head=shot({},1/120,{x:0,z:-3}),tail=shot({},1/120,{x:0,z:3}),left=shot({},1/120,{x:-3,z:0}),right=shot({},1/120,{x:3,z:0});
+  assert.ok(head.shot.firstLanding.z<calm.shot.firstLanding.z&&calm.shot.firstLanding.z<tail.shot.firstLanding.z);
+  assert.ok(left.shot.firstLanding.x<calm.shot.firstLanding.x&&calm.shot.firstLanding.x<right.shot.firstLanding.x);
+  for(const s of [head,tail,left,right])assert.ok(Math.hypot(s.shot.firstLanding.x-calm.shot.firstLanding.x,s.shot.firstLanding.z-calm.shot.firstLanding.z)<6);
+  const w={x:2.3,z:-1.4},b=shot({spin:'backspin'},1/120,w),r=shot({spin:'roll'},1/120,w);
+  assert.deepEqual(b.shot.firstLanding,r.shot.firstLanding);assert.ok(b.ball.z<r.ball.z);
+  assert.deepEqual(shot({shape:.5},1/120,w).shot.firstLanding,shot({shape:.5},1/60,w).shot.firstLanding);
+});
+test('wind never changes a putt and cannot be supplied per shot',()=>{
+  function putt(wind){const g=createPractice({wind});assert.ok(g.start('putter',aim,35,{wind:{x:99,z:99}}));for(let n=0;n<3000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(1/60);return g.state;}
+  const a=putt({x:0,z:0}),b=putt({x:3,z:-3});assert.deepEqual(a.ball,b.ball);assert.deepEqual(b.shot.wind,{x:0,z:0});
+  const g=createPractice({wind:{x:100,z:NaN}});assert.deepEqual(g.state.wind,{x:6,z:0});assert.ok(g.start('5i',aim,95,{wind:{x:-9,z:9}}));assert.deepEqual(g.state.shot.wind,{x:6,z:0});
 });

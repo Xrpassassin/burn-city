@@ -31,6 +31,9 @@ try{
   try{
    await page.goto(base+'/golf/?swing=1&debug=1',{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().renderCount>5,null,{timeout:60000});
+   assert.equal(await page.locator('#windCue').isVisible(),true);
+   const initialWind=(await read()).state.wind;assert.ok(Math.hypot(initialWind.x,initialWind.z)>1);
+   assert.match(await page.locator('#windSpeed').textContent(),/m\/s/);
    const layout=await page.evaluate(()=>{const p=document.getElementById('swingPad').getBoundingClientRect(),v=document.getElementById('field').getBoundingClientRect();return {pad:{x:p.x,y:p.y,w:p.width,h:p.height},view:{bottom:v.bottom,h:v.height},scroll:document.documentElement.scrollHeight,height:innerHeight};});
    assert.ok(layout.pad.y>=layout.view.bottom&&layout.view.h>=(height<400?96:120)&&layout.pad.y+layout.pad.h<=height+1&&layout.scroll<=height+1,JSON.stringify(layout));
    for(const e of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible').all())if(await e.isEnabled()){
@@ -54,12 +57,12 @@ try{
    await page.locator('#spinMode').selectOption('backspin');
    await drag([[.5,.34],[.42,.90],[.47,.66],[.56,.36],[.57,.12]]);
    await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});
-   let s=await read();assert.equal(s.state.shot.spin,'backspin');assert.ok(s.state.shot.shape>0.08&&s.state.shot.power>1&&s.state.shot.power<=100,JSON.stringify(s.state.shot));
+   let s=await read();assert.equal(s.state.shot.spin,'backspin');assert.deepEqual(s.state.shot.wind,initialWind);assert.ok(s.state.shot.shape>0.08&&s.state.shot.power>1&&s.state.shot.power<=100,JSON.stringify(s.state.shot));
    await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
    s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
-   await press(page.locator('#restart'));await page.locator('#spinMode').selectOption('roll');
+   await press(page.locator('#restart'));const secondWind=(await read()).state.wind;assert.notDeepEqual(secondWind,initialWind);await page.locator('#spinMode').selectOption('roll');
    await drag([[.5,.34],[.5,.90],[.5,.65],[.5,.36],[.5,.12]]);
-   await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});s=await read();assert.equal(s.state.shot.spin,'roll');assert.ok(Math.abs(s.state.shot.shape)<.05);
+   await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});s=await read();assert.equal(s.state.shot.spin,'roll');assert.deepEqual(s.state.shot.wind,secondWind);assert.ok(Math.abs(s.state.shot.shape)<.05);
    await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
    await press(page.locator('#restart'));await press(page.locator('#swingMode'));assert.equal(await pad.isVisible(),false);assert.equal(await page.locator('#swing').isVisible(),true);
    assert.deepEqual(faults,[]);console.log(width+'x'+height,'native pull/flick; no accidental stroke; spin, curved shot, accessible controls',JSON.stringify(layout));

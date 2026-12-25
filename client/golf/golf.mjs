@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {COURSE,CLUBS,createPractice,readBest,saveBest,recommend,bearing,distance,surfaceAt,heightAt,clamp,SWING_DURATION} from './physics.mjs';
+import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,surfaceAt,heightAt,clamp,SWING_DURATION} from './physics.mjs';
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
 import {commitCityReturn} from './return.mjs';
@@ -17,9 +17,10 @@ try{
 }
 const world=makeScene(),golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
-let game=createPractice(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
-const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
 const gesturePreview=new URLSearchParams(location.search).get('swing')==='1';
+let round=0;const newRound=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
+let game=newRound(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
+const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
 let pad=null,ballControl=null,spinChoice=null,gesture=null,pointer=null,gestureMode=false,trackball=null,lastPoint=null;
 function renderTrackball(){
   const ctx=ballControl?.getContext('2d');if(!ctx)return;
@@ -47,6 +48,7 @@ function takeShot(aim,power,shape=0){
   }return false;
 }
 if(gesturePreview){
+  const windCue=document.createElement('div');windCue.id='windCue';windCue.innerHTML='<span>Wind</span> <b id="windArrow" aria-hidden="true">↑</b> <strong id="windSpeed"></strong>';field.append(windCue);
   const form=$('controls'),row=document.createElement('div');row.className='swing-mode-row';
   row.innerHTML='<button type="button" id="swingMode" aria-pressed="true">Gesture swing</button><label>Landing spin<select id="spinMode" aria-label="Landing spin"><option value="neutral">Natural</option><option value="check">Check</option><option value="backspin">Backspin</option><option value="roll">Forward roll</option></select></label>';
   form.querySelector('.club').after(row);spinChoice=$('spinMode');
@@ -93,7 +95,7 @@ $fineAim.addEventListener('change',()=>setAim($fineAim.value));$finePower.addEve
 $club.addEventListener('change',()=>{releaseGesture();if($club.value==='putter')setPower(Math.max(8,Math.min(100,Math.round(Math.sqrt(distance(game.state.ball,COURSE.pin)/14)*100))));if(spinChoice){spinChoice.disabled=$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}});
 $('controls').addEventListener('submit',e=>{e.preventDefault();if(gestureMode)return;setAim($fineAim.value);setPower($finePower.value);takeShot(Number($aim.value),Number($power.value));});
 $('cancel').addEventListener('click',()=>{releaseGesture();if(game.cancel()){shotOrigin=null;updateUI(true)}});
-$('restart').addEventListener('click',()=>{releaseGesture();game=createPractice();shotOrigin=null;previousReady=false;resetInputs();updateUI(true)});
+$('restart').addEventListener('click',()=>{releaseGesture();round++;game=newRound();shotOrigin=null;previousReady=false;resetInputs();updateUI(true)});
 function updateUI(force=false){
   const s=game.state,ready=s.phase==='ready',canCancel=s.phase==='swing';
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
@@ -117,12 +119,20 @@ function resize(){
 }
 new ResizeObserver(resize).observe(field);resize();
 const target=new THREE.Vector3(),pos=new THREE.Vector3();
+function updateWind(angle){
+  if(!gesturePreview)return;
+  const w=game.state.wind,deg=Math.atan2(w.x,w.z)*180/Math.PI-angle;
+  const arrow=$('windArrow'),speed=$('windSpeed'),cue=$('windCue');
+  arrow.style.transform='rotate('+deg+'deg)';
+  const text=Math.hypot(w.x,w.z).toFixed(1)+' m/s'+($club.value==='putter'?' · no effect on putts':'');
+  if(speed.textContent!==text){speed.textContent=text;cue.setAttribute('aria-label','Wind '+text);}
+}
 function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(.12,Math.max(0,(now-last)/1000));last=now;
   if(!document.hidden)game.advance(dt);
   const s=game.state,b=s.ball,angle=bearing(b,COURSE.pin)+Number($aim.value),ready=s.phase==='ready';
-  updateUI();$('distance').textContent=(distance(b,COURSE.pin)<10?distance(b,COURSE.pin).toFixed(1):Math.round(distance(b,COURSE.pin)))+' m';
+  updateUI();updateWind(s.phase==='ready'?angle:s.shot?.angle??angle);$('distance').textContent=(distance(b,COURSE.pin)<10?distance(b,COURSE.pin).toFixed(1):Math.round(distance(b,COURSE.pin)))+' m';
   const animating=s.phase==='swing'||(s.phase==='moving'&&s.swing<SWING_DURATION);
   const origin=animating&&shotOrigin?shotOrigin:b;
   golfer.pose(origin,animating?s.shot.angle:angle,animating?s.swing:0,animating?s.shot.id:$club.value,ready||animating);

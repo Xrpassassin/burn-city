@@ -70,12 +70,22 @@ async function test(config){
   await shot('descended');s=await movement('rise','KeyE');at(s,0,2,3);assert.ok(s.clear);assert.equal(await page.locator('#sell').isDisabled(),true);
   // Surface during an actual held dig. For touch the second finger reaches
   // Surface while the dig pointer is still down; desktop uses native Space.
-  await press('aim-down');s=await snap(page);target(s,0,4,3,'iron');await startDig();
-  if(mobile){
-   const d=await page.locator('#dig').boundingBox(),b=await page.locator('#surface').boundingBox();
-   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0},{x:b.x+b.width/2,y:b.y+b.height/2,id:1}]});
-   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  }else{await page.locator('#surface').click();await endDig();}
+  await press('aim-down');s=await snap(page);target(s,0,4,3,'iron');
+  // Native Escape before the extraction deadline must be deterministic even if
+  // the runner takes over a second to resolve a locator/click. Freeze the
+  // already-installed simulation clock only for this input ordering proof.
+  const d=await page.locator('#dig').boundingBox(),b=await page.locator('#surface').boundingBox(),v=await page.locator('#world').boundingBox();
+  await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
+  try{
+   if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0}]});
+   else{await page.mouse.click(v.x+5,v.y+5);await page.keyboard.down('Space');}
+   s=await snap(page);assert.equal(s.pending,true);assert.equal(s.edits,3);assert.equal(s.bag,9);
+   if(mobile){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0},{x:b.x+b.width/2,y:b.y+b.height/2,id:1}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   }else{await page.mouse.click(b.x+b.width/2,b.y+b.height/2);await endDig();}
+   s=await snap(page);assert.equal(s.pending,false);assert.equal(s.edits,3);assert.equal(s.bag,9);assert.deepEqual(s.pos,HUB);
+  }finally{await page.clock.resume();}
   await wait(page,()=>window.__mineDebug.snapshot().hub&&!window.__mineDebug.snapshot().pending);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.bag,9);assert.equal(s.edits,3,'escape cancels uncompleted extraction');
   await press('sell');s=await snap(page);assert.equal(s.credits,36);assert.equal(s.bag,0);
   await press('upgrade');s=await snap(page);assert.equal(s.credits,12);assert.equal(s.tier,1);await wait(page,()=>document.getElementById('tool').textContent==='Reinforced pickaxe');assert.match(await page.locator('#tool').innerText(),/Reinforced/);

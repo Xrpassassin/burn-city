@@ -57,11 +57,15 @@ async function openSettings(p,mobile){
  return {opener,press};
 }
 async function verifyShare(p,mobile,enabled){
- const previous=await p.evaluate(()=>navigator.clipboard.readText());
+ const previous='bc-civic-native-copy-pending';await p.evaluate(s=>navigator.clipboard.writeText(s),previous);assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),previous);
  const {press}=await openSettings(p,mobile);
  await press(p.locator('#gmTab-help'));
  await press(p.locator('#bcGameMenu [data-proxy="copyLink"]'));
- const copied=await p.waitForFunction(async previous=>{const s=await navigator.clipboard.readText();return s&&s!==previous?s:false;},previous,{timeout:30000}).then(h=>h.jsonValue());
+ // Await the actual clipboard read on the host: Playwright's waitForFunction
+ // may return the truthy Promise before a delayed native copy resolves.
+ let copied;const deadline=Date.now()+30000;
+ do{copied=await p.evaluate(()=>navigator.clipboard.readText());if(typeof copied==='string'&&copied&&copied!==previous)break;await new Promise(r=>setTimeout(r,100));}while(Date.now()<deadline);
+ assert.ok(typeof copied==='string'&&copied&&copied!==previous,'native copy action changed the browser clipboard');
  const url=new URL(copied);assert.equal(url.origin,base);assert.equal(url.pathname,'/');assert.equal(url.searchParams.get('civicground'),enabled?null:'0');
  await p.waitForFunction(()=>!window.__bcMenu.isOpen());
  console.log('share link',mobile?'phone':'desktop',enabled?'default':'rollback',url.searchParams.get('civicground'));

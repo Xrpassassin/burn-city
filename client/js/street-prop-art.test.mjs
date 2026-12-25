@@ -25,7 +25,7 @@ test('matte treatment only for natural material models, no other lamps/utility/g
  for(const k of ['lamp','hydrant','bin','rack','shelter','shelterGlass','flames'])assert.equal(useNaturalFurnitureMaterial(true,k),false);
 });
 
-import {pocketCourtyardEnabled,pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardApproachCandidates,COURTYARD_ROAD_PAD,pocketCourtyardPlan,buildPocketCourtyardGeometry} from './street-prop-art.mjs';
+import {pocketCourtyardEnabled,pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardApproachCandidates,COURTYARD_ROAD_PAD,pocketCourtyardPlan,buildPocketCourtyardGeometry,pocketCourtyardMaterial,pocketCourtyardDaylightMix,POCKET_COURT_DAYLIGHT_GLSL} from './street-prop-art.mjs';
 test('courtyard preview is explicitly XRPL only and picks one already-authored plaza',()=>{
  assert.equal(pocketCourtyardEnabled(new URLSearchParams(),'xrpl'),false);
  assert.equal(pocketCourtyardEnabled(new URLSearchParams('embercourtyard=1'),'solana'),false);
@@ -97,4 +97,29 @@ test('actual sidewalk is eligible but asphalt plus body clearance and real obsta
  assert.ok(path.start.z<=-2.9&&path.start.z>=-3.95); // ≥.6m from stair tip
  assert.ok(pocketCourtyardApproachCandidates(p).length===17);
  assert.equal(pocketCourtyardApproach(p,(x,z)=>c(x,z)&&!(z<-2.7)),null);
+});
+
+test('selected courtyard daylight is bounded, off at night and weakened by storms',()=>{
+ assert.equal(pocketCourtyardDaylightMix(0,0),0);
+ assert.equal(pocketCourtyardDaylightMix(.12,0),0);
+ assert.equal(pocketCourtyardDaylightMix(1,0),1);
+ assert.ok(Math.abs(pocketCourtyardDaylightMix(1,1)-.35)<1e-9);
+ assert.ok(pocketCourtyardDaylightMix(.2,0)<pocketCourtyardDaylightMix(.5,0));
+});
+test('only selected material adds neutral diffuse before original fog/tone mapping; actual Three shader anchors and uniform references',async()=>{
+ const THREE=await import('../vendor/three/build/three.module.min.js');
+ const U={day:{value:1},storm:{value:0}},m=pocketCourtyardMaterial(THREE,U);
+ const shader={uniforms:{},fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+ m.onBeforeCompile(shader);
+ assert.ok(THREE.ShaderChunk.common.includes('inverseTransformDirection'));
+ assert.ok(shader.fragmentShader.includes(POCKET_COURT_DAYLIGHT_GLSL));
+ assert.ok(shader.fragmentShader.indexOf('outgoingLight=mix')<shader.fragmentShader.indexOf('#include <tonemapping_fragment>'));
+ assert.ok(shader.fragmentShader.indexOf('#include <tonemapping_fragment>')<shader.fragmentShader.indexOf('#include <fog_fragment>'));
+ assert.equal(shader.uniforms.bcCourtDaylight,U.day);
+ assert.equal(shader.uniforms.bcCourtStorm,U.storm);
+ assert.equal(shader.uniforms.bcCourtGrade,m.userData.pocketCourtGrade);
+ assert.equal(m.emissive.getHex(),0);
+ assert.equal(m.vertexColors,true);assert.equal(m.roughness,.90);assert.equal(m.metalness,.06);
+ assert.notEqual(m.customProgramCacheKey(),new THREE.MeshStandardMaterial().customProgramCacheKey());
+ m.dispose();
 });

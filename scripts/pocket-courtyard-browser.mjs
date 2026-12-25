@@ -2,7 +2,7 @@
 // No network assets or real wallet actions. Preserve every authored position,
 // road and skate piece; prove actual day/night screenshots and native walking.
 import assert from 'node:assert/strict';
-import {mkdirSync,readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8383').origin,shots=process.env.COURTYARD_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
@@ -10,6 +10,57 @@ const snapshots=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,read
 const browser=await chromium.launch({...(process.env.COURTYARD_CHROMIUM?{executablePath:process.env.COURTYARD_CHROMIUM}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const median=xs=>[...xs].sort((a,b)=>a-b)[Math.floor(xs.length/2)];
 const configs=[['desktop',960,640,false,'medium'],['phone',390,844,true,'low']];
+// Same geometry, same instant/camera and no DOM overlay in the measured
+// WebGL output. Compare only the selected material's existing uniform.
+async function proveMaterial(page,day,save){
+ return page.evaluate(async ({day,save})=>{
+   const THREE=await import('/vendor/three/build/three.module.min.js'),{pocketCourtyardPlan}=await import('/js/street-prop-art.mjs');
+   const c=window.__city,court=c.S.getObjectByName('streetprop-pocket-courtyard'),grade=court.material.userData.pocketCourtGrade;
+   if(!grade||grade.value!==1)throw Error('missing actual courtyard daylight material');
+   const gl=c.R.getContext(),W=gl.drawingBufferWidth,H=gl.drawingBufferHeight,plan=pocketCourtyardPlan(),images=[];
+   court.updateMatrixWorld(true);c.C.updateMatrixWorld(true);
+   function project(x,y,z){
+     const p=court.localToWorld(new THREE.Vector3(x,y,z)).project(c.C);
+     return [(p.x*.5+.5)*W,(p.y*.5+.5)*H];
+   }
+   const stone=plan.tiles.map(p=>project(p.x,p.y+p.h/2+.001,p.z));
+   const leaves=plan.leaves.map(p=>project(p.x,p.y+p.sy*.7,p.z));
+   const corners=[];for(const x of [-3,3])for(const y of [0,1.49])for(const z of [-2.39,2.9])corners.push(project(x,y,z));
+   const low=[Math.min(...corners.map(p=>p[0]))-W*.07,Math.min(...corners.map(p=>p[1]))-H*.07];
+   const high=[Math.max(...corners.map(p=>p[0]))+W*.07,Math.max(...corners.map(p=>p[1]))+H*.07];
+   const read=(value,label)=>{
+     grade.value=value;gl.finish();c.R.info.reset();c.comp.render();const pixels=new Uint8Array(W*H*4);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);gl.finish();
+     if(save)images.push([label,c.R.domElement.toDataURL('image/png').split(',')[1]]);
+     return {pixels,calls:c.R.info.render.calls,tris:c.R.info.render.triangles};
+   };
+   const nearPoints=(points,r)=>{
+     const set=new Set();for(const p of points){
+       const x=Math.round(p[0]),y=Math.round(p[1]);
+       for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++)if(x+dx>=0&&x+dx<W&&y+dy>=0&&y+dy<H)set.add(((y+dy)*W+x+dx)*4);
+     }return [...set];
+   };
+   const st=nearPoints(stone,1),lf=nearPoints(leaves,2);
+   const stats=(pixels,indices,predicate)=>{
+     const C=[[],[],[]];let count=0;
+     for(const i of indices){const r=pixels[i],g=pixels[i+1],b=pixels[i+2];count+=predicate(r,g,b);C[0].push(r);C[1].push(g);C[2].push(b);}
+     return {count,total:indices.length,fraction:count/Math.max(indices.length,1),median:C.map(a=>a.sort((x,y)=>x-y)[a.length>>1]??0)};
+   };
+   const warm=(r,g,b)=>r>65&&g>55&&b>40&&r>=b-6&&Math.abs(r-g)<60&&Math.abs(g-b)<65;
+   const green=(r,g,b)=>g>r+5&&g>b+5&&g>35;
+   function diff(a,b,outside){
+     let sum=0,n=0,changed=0;
+     for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){
+       if(outside&&x>=low[0]&&x<=high[0]&&y>=low[1]&&y<=high[1])continue;
+       const i=(y*W+x)*4,d=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);sum+=d/3;changed+=d>9;n++;
+     }return {mean:sum/Math.max(1,n),fraction:changed/Math.max(1,n),n};
+   }
+   try{
+     const old=read(0,'ungraded'),now=read(1,'graded');
+     return {day,stone:{old:stats(old.pixels,st,warm),new:stats(now.pixels,st,warm)},leaves:{old:stats(old.pixels,lf,green),new:stats(now.pixels,lf,green)},outside:diff(old.pixels,now.pixels,true),overall:diff(old.pixels,now.pixels,false),draws:[old.calls,now.calls],tris:[old.tris,now.tris],images};
+   }finally{grade.value=1;c.comp.render();}
+ },{day,save});
+}
+
 try{for(const [name,w,h,mobile,q] of configs){
  let before;
  for(const enabled of [false,true]){
@@ -24,7 +75,7 @@ try{for(const [name,w,h,mobile,q] of configs){
    if(enabled||mobile)url.searchParams.set('embercourtyard',enabled?'1':'0');
    await page.goto(url.href,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps?.total&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
-   const state=await page.evaluate(async enabled=>{
+   const state=await page.evaluate(async ({enabled,mobile})=>{
     const {pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardApproachCandidates,COURTYARD_ROAD_PAD}=await import('/js/street-prop-art.mjs');
     const {layoutShops,shopPropFootprints}=await import('/js/cityprops-core.mjs');
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');
@@ -56,7 +107,7 @@ try{for(const [name,w,h,mobile,q] of configs){
     const placements=list.map(p=>[rounded(p.x),rounded(p.z),rounded(Math.sin(p.yaw)),rounded(Math.cos(p.yaw))]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
     const {x,z,yaw}=selected,cs=Math.cos(yaw),sn=Math.sin(yaw);
     const world=(lx,y,lz)=>new THREE.Vector3(x+lx*cs+lz*sn,y,z-lx*sn+lz*cs);
-    const focus=world(0,.72,.45),eye=world(4,3.6,-6.2);
+    const focus=world(0,.72,.45),eye=world(mobile?6.4:4,mobile?5.7:3.6,mobile?-10.6:-6.2);
     c.orbit.autoRotate=false;c.orbit.target.copy(focus);c.C.position.copy(eye);c.orbit.update();c.C.updateMatrixWorld(true);
     const trimesh=g=>(g.index?g.index.count:g.attributes.position.count)/3;
     const meshSig=grp.children.filter(o=>o!==court&&o!==plaza).map(o=>[o.name,o.count,[...o.instanceMatrix.array],trimesh(o.geometry)]);
@@ -67,7 +118,7 @@ try{for(const [name,w,h,mobile,q] of configs){
     const rails=window.__skate.rails.map(({kind,ax,az,bx,bz,y,y2})=>({kind,ax,az,bx,bz,y,y2})).sort((a,b)=>a.ax-b.ax||a.az-b.az||String(a.kind).localeCompare(String(b.kind)));
     const probes=[];for(const lx of [-3,-1.3,0,1.3,3])for(const lz of [-2.3,-1.1,0,1,2.9]){const p=world(lx,0,lz);probes.push([rounded(c.groundAt(p.x,p.z,2)),window.__onRoad(p.x,p.z),c.isCitySurfaceWet(p.x,p.z)]);}
     return {enabled:!!court,placements,selected:[rounded(x),rounded(z),rounded(sn),rounded(cs)],approach:{start:point(approach.start),end:point(approach.end)},camera:point(c.C.position),target:point(c.orbit.target),meshSig,colliders,streets,pieces,rails,probes,counts:window.__streetProps.counts,total:window.__streetProps.total,draws:grp.children.length,triangles:grp.children.reduce((n,o)=>n+trimesh(o.geometry)*(o.count??1),0),bound:bounds,courtTriangles:court?trimesh(court.geometry):0};
-   },enabled);
+   },{enabled,mobile});
    assert.equal(state.enabled,enabled,'one preview only when explicitly enabled');
    assert.ok(state.counts.plaza>0);
    if(enabled){
@@ -84,6 +135,18 @@ try{for(const [name,w,h,mobile,q] of configs){
      if(shots)await page.screenshot({path:shots+'/'+name+'-'+label+'-'+(enabled?'after':'before')+'.png'});
      const render=await page.evaluate(()=>{const c=window.__city,gl=c.R.getContext(),ms=[];for(let i=0;i<3;i++){gl.finish();const t=performance.now();c.comp.render();gl.finish();ms.push(performance.now()-t)}return {samples:ms,render:{...window.__info}}});
      console.log(name,label,enabled,JSON.stringify({scene:state.selected,approach:state.approach,draws:state.draws,triangles:state.triangles,courtTriangles:state.courtTriangles,bounds:state.bound,frameMedianMs:median(render.samples),render:render.render}));
+     if(enabled){
+       const proof=await proveMaterial(page,day,!!shots);
+       for(const [mark,data] of proof.images)writeFileSync(shots+'/'+name+'-'+label+'-material-'+mark+'.png',Buffer.from(data,'base64'));
+       delete proof.images;
+       console.log(name,label,'same-frame courtyard material ROI',JSON.stringify(proof));
+       assert.equal(proof.draws[0],proof.draws[1]);assert.equal(proof.tris[0],proof.tris[1]);
+       assert.ok(proof.outside.n>100&&proof.outside.mean<.5&&proof.outside.fraction<.015,'no brightness or colour spill beyond courtyard');
+       if(day===1){
+         assert.ok(proof.stone.new.total>=45&&proof.stone.new.fraction>=.45&&proof.stone.new.fraction>=proof.stone.old.fraction+.25,'actual stone probes become warm neutral daylight');
+         assert.ok(proof.leaves.new.total>=30&&proof.leaves.new.count>=12&&proof.leaves.new.fraction>=.12&&proof.leaves.new.fraction>=proof.leaves.old.fraction+.08,'actual foliage probes become visibly restrained green');
+       }else assert.ok(proof.overall.mean<.15&&proof.overall.fraction<.003,'night is unchanged with the daylight material toggle');
+     }
    }
    if(enabled){
      // Approach starts on the existing dry ground; actual keyboard/touch

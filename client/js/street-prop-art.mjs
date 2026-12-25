@@ -135,3 +135,35 @@ export function buildPocketCourtyardGeometry(THREE,merge){
  }
  try{return merge(parts);}finally{for(const g of parts)g.dispose();}
 }
+
+// Full-day XRPL has cobalt sky/ambient and moon fill even with Ember Vista
+// (that grade intentionally peaks at twilight). Preserve the selected
+// courtyard's material hue with its own neutral *diffuse* daylight response.
+// Night, storm/fog, surface normals and city tone mapping still apply. No
+// emissive energy, scene light, texture, reflection or draw is added.
+export const POCKET_COURT_DAYLIGHT_GLSL=`
+ float bcCourtDay=smoothstep(.12,.9,bcCourtDaylight);
+ float bcCourtMix=bcCourtDay*(1.-.65*clamp(bcCourtStorm,0.,1.))*bcCourtGrade;
+ vec3 bcCourtNormal=inverseTransformDirection(normal,viewMatrix);
+ float bcCourtLambert=max(0.,dot(bcCourtNormal,normalize(vec3(.35,.86,-.25))));
+ vec3 bcCourtDiffuse=diffuseColor.rgb*(.49+.32*bcCourtLambert)*vec3(1.02,.99,.94);
+ outgoingLight=mix(outgoingLight,bcCourtDiffuse,bcCourtMix);
+`;
+export function pocketCourtyardDaylightMix(day,storm){
+ const d=Math.max(0,Math.min(1,(day-.12)/(.9-.12)));
+ return d*d*(3-2*d)*(1-.65*Math.max(0,Math.min(1,storm)));
+}
+export function pocketCourtyardMaterial(THREE,U){
+ const material=new THREE.MeshStandardMaterial({vertexColors:true,...NATURAL_FURNITURE_MATERIAL});
+ const grade={value:1};
+ material.userData.pocketCourtGrade=grade;
+ material.customProgramCacheKey=()=> 'bc-pocket-courtyard-daylight-v1';
+ material.onBeforeCompile=shader=>{
+   shader.uniforms.bcCourtDaylight=U.day;
+   shader.uniforms.bcCourtStorm=U.storm;
+   shader.uniforms.bcCourtGrade=grade;
+   shader.fragmentShader=shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float bcCourtDaylight;\nuniform float bcCourtStorm;\nuniform float bcCourtGrade;')
+     .replace('#include <opaque_fragment>',POCKET_COURT_DAYLIGHT_GLSL+'\n#include <opaque_fragment>');
+ };
+ return material;
+}

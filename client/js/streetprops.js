@@ -5,7 +5,7 @@
 // skateable without looking like a skatepark. Placement is deterministic (same layout for every player).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry } from './street-prop-art.mjs';
+import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry, pocketCourtyardMaterial } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
@@ -138,7 +138,7 @@ function build() {
     const authored=lists[k]; counts[k]=authored.length;
     const selected=k==='plaza'&&courtIndex>=0?authored[courtIndex]:null;
     if(selected){
-      const court=new THREE.Mesh(buildPocketCourtyardGeometry(THREE,merge),new THREE.MeshStandardMaterial({vertexColors:true,...NATURAL_FURNITURE_MATERIAL}));
+      const court=new THREE.Mesh(buildPocketCourtyardGeometry(THREE,merge),pocketCourtyardMaterial(THREE,c.U));
       court.name='streetprop-pocket-courtyard';court.position.set(selected.x,0,selected.z);court.rotation.y=selected.yaw;grp.add(court);
     }
     const L=selected?authored.filter((_,i)=>i!==courtIndex):authored;

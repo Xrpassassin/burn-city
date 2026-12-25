@@ -3,6 +3,7 @@ import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
 import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture.mjs';
+import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -13,6 +14,7 @@ try{renderer=new THREE.WebGLRenderer({canvas,antialias:false,alpha:false});}
 catch(error){$('message').textContent='3D rendering is unavailable on this device. Return to City.';document.querySelectorAll('button').forEach(b=>b.disabled=true);throw error;}
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;
 const stonePreview=new URLSearchParams(location.search).get('stone')==='1';
+const pickaxePreview=new URLSearchParams(location.search).get('pickaxe')==='1';
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=stonePreview ? .86 : 1.2;
 const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
 if(stonePreview){
@@ -23,6 +25,7 @@ if(stonePreview){
 }
 scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
 const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
+const heldTool=pickaxePreview?createMinePickaxe(scene,camera,{reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}):null;
 const chunks=new Map();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
 function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
@@ -98,9 +101,9 @@ function frame(){
   if(result){updateChunks(result.dirty);setHeld(false);activeInput=null;}
   else if(!mine.pending){setHeld(false);activeInput=null;}
  }
- hud();renderer.render(scene,camera);frames++;
+ hud();heldTool?.update(mine.tier,mine.progress(),held&&!!mine.pending);renderer.render(scene,camera);frames++;
 }
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,frames})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,frames,pickaxe:heldTool?.read()??null})};

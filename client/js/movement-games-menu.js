@@ -7,6 +7,7 @@ const coverRoot = new URL('../', import.meta.url);
 const covers = {
  'vael-ithren':'dungeon/a/roots.jpg', 'chicken-run':'assets/game-covers/chicken-run.svg','chicken-academy':'assets/game-covers/chicken-run.svg',
  'space-rpg':'assets/game-covers/far-wake.svg', 'pirate-roost':'assets/game-covers/roost.svg',
+ 'golf-practice':'assets/game-covers/golf-practice.svg',
  arena:'dungeon/a/e/zombie.webp', fishing:'assets/game-covers/fishing.svg',
  undercroft:'dungeon/a/crypt.jpg', emberbar:'assets/game-covers/ember-bar.svg',
  wilds:'dungeon/a/forest.jpg', city:'og-image.jpg',
@@ -129,6 +130,7 @@ panel.innerHTML = `
     <button class="bc-mg-entry" type="button" data-game="chicken-academy"><span class="bc-mg-icon">🐥</span><span><strong>Chicken Academy</strong><small>Train your chicken · race leagues · shop for hats</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="pirate-roost"><span class="bc-mg-icon">🏴‍☠️</span><span><strong>Pirate Ship · The Roost</strong><small>Board the ship · watch chicken exhibitions</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="arena"><span class="bc-mg-icon">🧟</span><span><strong>Multiplayer arena</strong><small>Zombies, ranked and Tron · free to play</small></span></button>
+    ${Q.get('golf')==='1'&&Q.get('planetary')!=='1'&&(!Q.has('city')||Q.get('city')==='xrpl')?'<button class="bc-mg-entry" type="button" data-game="golf-practice"><span class="bc-mg-icon">⛳</span><span><strong>Ember Links · Golf Practice</strong><small>Free original par 3 · no tokens or payouts · on foot</small></span></button>':''}
     <button class="bc-mg-entry" type="button" data-game="fishing"><span class="bc-mg-icon">🎣</span><span><strong>Fishing</strong><small>Takes you to the end of the fishing dock · cast from there</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="undercroft"><span class="bc-mg-icon">🕯️</span><span><strong>The Undercroft</strong><small>Travel to the Ember Crossroads stair · press E or tap Enter</small></span></button>
     <button class="bc-mg-entry" type="button" data-game="emberbar"><span class="bc-mg-icon">🍺</span><span><strong>The Ember Bar</strong><small>Takes you to the tavern door on the BURN ring road · press E or tap to go in</small></span></button>
@@ -138,6 +140,7 @@ panel.innerHTML = `
    <p class="bc-mg-foot">This menu is the complete directory for travel and play. <a href="city-credits.html" target="_blank" rel="noopener" style="color:#ffbd84">City artists &amp; licenses</a></p>
   </section>
  </section>`;
+if(Q.get('mine')==='1'&&Q.get('planetary')!=='1'&&(!Q.has('city')||Q.get('city')==='xrpl'))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
 const bar=document.getElementById('btns');
 if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);
@@ -274,6 +277,10 @@ panel.addEventListener('click',e=>{
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='universe'){document.getElementById('universe-toggle')?.click();return}
+ if(key==='ember-mine'){
+  const registry=window.__burnExperienceRegistry;if(!registry?.get(key)?.available){say('Ember Mine is not ready.',true);return;}
+  void registry.enter(key).then(result=>{if(!result.ok)say(result.error?.message||'Stand safely on foot in BURN City to enter Ember Mine.',true);});return;
+ }
  if(key==='infamous'){
   if(!window.__cityWanted?.openStreetEntry?.())say(window.__cityWanted?.active?'You are already INFAMOUS. Use Stand down to end the pursuit.':'Stand on foot in BURN City to start INFAMOUS.',true);
   return;
@@ -285,6 +292,10 @@ panel.addEventListener('click',e=>{
  if(key==='vael-ithren'){
   const href=window.__planetCity&&window.sharedRoomsFor?.(window.__planetCity)?.find(w=>w.id==='ithren')?.href;
   location.href=visitSharedWorld(href||'undercroft/?entry=vale',window.__planetCity,location.href);
+  return;
+ }
+ if(key==='golf-practice'){
+  Promise.resolve(window.__launchGolfPractice?.()).then(result=>{if(!result?.ok)say('Stand on ordinary BURN City streets, outside any pursuit or vehicle, to enter golf practice.',true)});
   return;
  }
  if(key==='space-rpg'){

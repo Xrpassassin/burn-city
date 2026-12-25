@@ -24,7 +24,7 @@ try{
   });
   assert.equal(initial.count,0);
   assert.equal(initial.program==='amm-ship-neon-v1',neon);
-  const fixture=await page.evaluate(()=>{
+  const fixture=await page.evaluate(neon=>{
    const pool=window.__city.bridges.filter(b=>!b.minor&&b.group.visible&&b.p.amm&&b.p.tvl_xrp>30000).sort((a,b)=>b.r-a.r);
    if(pool.length<2)throw Error('two real distinct visible pool routes required');
    const first=pool[0].p,second=pool[1].p;
@@ -34,9 +34,13 @@ try{
     [second,Math.max(500,second.tvl_xrp*.03)+10,true,2,true,'arb'],
    ].map(([p,xrp,arb,hops,reverse,category],i)=>({pool:p,type:'trade',replay:1,hash:'demo-neon-'+i,kind:arb?'Payment':'OfferCreate',xrp,from:reverse?p.b:p.a,to:reverse?p.a:p.b,arb,hops,category,reverse}));
    window.__spawnShip({pool:{amm:'unknown-fixture'},xrp:1,replay:1});
+   if(neon){
+    window.__spawnShip({pool:first,xrp:5,kind:'Payment',arb:true,replay:1,from:'unknown',to:'unknown'});
+    window.__spawnShip({pool:first,xrp:5,kind:'Payment',arb:true,replay:1,from:first.a,to:first.a});
+   }
    rows.forEach(row=>window.__spawnShip(row));
    return rows.map(r=>({amm:r.pool.amm,xrp:r.xrp,category:r.category,reverse:r.reverse,from:r.from,to:r.to}));
-  });
+  },neon);
   await page.waitForFunction(()=>window.__shipState().length===6&&window.__shipState().every(s=>s.t>.8&&s.t/s.dur<.3),null,{timeout});
   const result=await page.evaluate(async ({fixture,neon,legacy})=>{
    const THREE=await import('three'),c=window.__city,hull=c.S.getObjectByName('AMM pool ships'),lights=c.S.getObjectByName('AMM pool ship lights');
@@ -99,8 +103,18 @@ try{
   const card=page.locator('#info');
   assert.match(await card.innerText(),/Self-payment loop · possible arbitrage/);
   assert.match(await card.innerText(),/does not establish profit or automated trading/);
+  assert.match(await card.innerText(),/Observed loop: payment returns to the sender/);
+  assert.match(await card.innerText(),/XRP equivalent/);
   assert.ok((await card.innerText()).includes(fixture[3].from)&&(await card.innerText()).includes(fixture[3].to));
   const close=card.getByRole('button',{name:'Close'});if(mobile)await close.tap();else await close.click();
+  await page.evaluate(()=>{
+   const pool=window.__city.bridges.find(b=>!b.minor&&b.group.visible).p;
+   window.__trade.showTrade(-1,{pool,xrp:5,estimate:true,kind:'OfferCreate',replay:1,from:'unknown',to:'unknown'});
+  });
+  assert.match(await card.innerText(),/Pool touched · direction unavailable/);
+  assert.match(await card.innerText(),/estimated equivalent/);
+  assert.ok(await card.getByRole('button',{name:'Ship has docked'}).isDisabled());
+  if(mobile)await close.tap();else await close.click();
   assert.deepEqual(faults,[]);
   console.log(tag,JSON.stringify(result));await ctx.close();
  }

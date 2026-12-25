@@ -1,4 +1,4 @@
-import {shipNeonEnabled,LEGACY_SHIP_PALETTE,NEON_SHIP_PALETTE,shipIsWhale,shipLegacyClass,shipVisualClass,shipNaturalScale,shipWhaleScale,installShipNeon,selfPaymentLoop,LOOP_LABEL,LOOP_NOTE} from './amm-ship-neon.mjs';
+import {shipNeonEnabled,LEGACY_SHIP_PALETTE,NEON_SHIP_PALETTE,shipIsWhale,shipLegacyClass,shipVisualClass,shipNaturalScale,shipWhaleScale,installShipNeon,selfPaymentLoop,shipDirection,shipEstimated,LOOP_LABEL,LOOP_NOTE} from './amm-ship-neon.mjs';
 import {clampShipScale,nearestBuildings,nearbyPoolInterest} from './amm-tube-core.mjs';   // pneumatic glass AMM tubes: ships fly inside, nearby-building interest
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex,emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
@@ -55,6 +55,7 @@ import './blackhole-dive.mjs';   // fly into a token black hole: lensing, time d
 import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City sky and on the airport pad, in-City docking flight; ?space=0 disables, see city-credits.html
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
+import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip} from '../mine/city-return.mjs';
 import { createBurnCityExperienceRegistry } from './experience-registry.mjs';
 import { installEstatesIslandLive } from './estates-island-live.mjs';
 import {makeRainbow} from './rainbow.js';
@@ -132,8 +133,31 @@ function launchCb1(destination) {
  try{sessionStorage.removeItem('bc_ret')}catch(_){}
  return { inCity: true };
 }
+function mineSafeGround(p){
+ if(wet(p.x,p.z)||Math.abs(groundAt(p.x,p.z,p.y+.05)-p.y)>.06)return false;
+ // Restrict to public city-grade surfaces, never private rooms or roof decks.
+ if(p.y>3.5)return false;
+ const checked=p.clone();collide(checked);return checked.distanceToSquared(p)<.000001;
+}
+function launchEmberMine(){
+ const pose={pos:P.pos.toArray(),yaw:Math.atan2(Math.sin(yp.yaw),Math.cos(yp.yaw)),pitch:yp.pitch,zoom:exploreCamDistance,fp:P.fp};
+ const blocked=!!(tlOn()||privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__estateInteriorId||
+  window.__burnTowerOpen||window.__undercroft?.active||window.__exploreLock?.()||window.__boat?.active||window.__skate?.active||
+  window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jetThrust||JET.on||JET.fly||WEB.a||WEB.mom.lengthSq()>.01||
+  window.__npcChatOpen||document.querySelector('dialog[open]'));
+ if(!canLaunchMine({preview:Q.get('mine')==='1',ready:window.__ready===true,xrpl:!planet,mode,grounded:P.onGround,passive:window.__cityWanted?.canLeaveForPractice===true,blocked,safeGround:mineSafeGround(P.pos),pose}))
+  throw Error('Stand safely on foot in BURN City, outside a pursuit or vehicle.');
+ const ticket=crypto.randomUUID(),v=tripFor(location.href,pose,ticket);
+ if(!v)throw Error('Could not preserve your city position.');
+ try{sessionStorage.setItem(MINE_TRIP,JSON.stringify(v));}catch{throw Error('This browser cannot preserve your city position.');}
+ const target=new URL('../mine/',import.meta.url);target.searchParams.set('trip',ticket);
+ if(Q.get('debug')==='1')target.searchParams.set('debug','1');
+ location.assign(target.href);return {navigating:true};
+}
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
+  ...(Q.get('mine')==='1' && Q.get('planetary')!=='1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'ember-mine':launchEmberMine} : {}),
+  ...(Q.get('golf') === '1' && Q.get('planetary') !== '1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'golf-practice': () => launchGolfPractice()} : {}),
   ...(Q.get('space') !== '0' ? {
    'orbital-flight': () => launchCb1('iss'),
    'cb1-free-flight': () => launchCb1('free-flight'),
@@ -872,6 +896,11 @@ ${TAIL}
 // One ShaderMaterial per rail replaces the old additive tube material (same draw count). Activity colour/opacity keep flowing in through
 // .color / .opacity, so bridgeLook, activity ranking and the promoted merged batch are unchanged. ?tubes=0 restores the old rails.
 const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
+// Optional XRPL-local material art. The normal/legacy tube and other cities
+// stay untouched; activity rank and verified LP geometry remain authoritative.
+const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')==='1';
+const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55;
+const RAIL_CORE_GRADIENT=RAIL_GLOW?.04:EMBER_RAIL?.04:.10;
 const GLASS_RIBS=TIER==='low'?0.55:1.0;   // softer ribs on Low quality
 function glassTubeMaterial(curve,color,opacity){
  const m=new THREE.ShaderMaterial({fog:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.NormalBlending,
@@ -891,7 +920,19 @@ ${TAIL}
  Object.defineProperty(m,'opacity',{configurable:true,get:()=>m.uniforms.op.value,set:v=>{m.uniforms.op.value=v}});
  return m;
 }
-const GLASS_GLSL=`
+// The preview restores a narrow neon glow WITHIN the existing material.
+// No extra surface, draw, screen halo, or synthetic pool activity. Both
+// ordinary and promoted merged tubes use this exact same shader.
+const GLASS_GLSL=RAIL_GLOW?`
+vec4 glassTube(vec3 activity,float opacity,vec3 n,vec3 v,float u,float sections,float ribs,bool front){
+ float ndv=abs(dot(normalize(n),normalize(v)));
+ float rim=pow(1.-ndv,.9);
+ float f=fract(u*sections),rib=(1.-smoothstep(.025,.08,min(f,1.-f)))*ribs;
+ vec3 glass=mix(activity,vec3(.78,.93,1.),.10);
+ vec3 col=glass*(.18+.80*rim)+activity*rib*(.48+.24*rim);
+ float a=opacity*(front?(.06+.40*rim):(.02+.12*rim))+rib*opacity*(front?.42:.16);
+ return vec4(col,clamp(a,0.,.55));
+}`:`
 vec4 glassTube(vec3 activity,float opacity,vec3 n,vec3 v,float u,float sections,float ribs,bool front){
  float ndv=abs(dot(normalize(n),normalize(v)));
  float rim=pow(1.-ndv,.9);                                   // glass edges catch the light (Fresnel-like rim)
@@ -1092,8 +1133,8 @@ bridges.forEach(b=>{if(!b.curve||!b.core)return;
     for(let i=0;i<=R.segments;i++){
      const gradient=towerJunctionGradient(i/R.segments);
      // Preserve each pool's activity hue: the inner core matches the
-     // bridge's 55% white mix at the seam, then gently grows warmer/brighter.
-     tc.copy(ac).lerp(WHITE_C,R.core?(EMBER_RAIL?EMBER_RAIL_CORE_WHITE-.04*gradient:.55-.10*gradient):.06*gradient);
+     // bridge's local white mix at the seam, then gently grows warmer/brighter.
+     tc.copy(ac).lerp(WHITE_C,R.core?RAIL_CORE_WHITE-RAIL_CORE_GRADIENT*gradient:.06*gradient);
      for(let j=0;j<R.sides;j++){const v=R.start+i*R.sides+j;sca[v*4]=tc.r;sca[v*4+1]=tc.g;sca[v*4+2]=tc.b;}
     }}
    scA.needsUpdate=true;if(recolor)recolor()};
@@ -1190,8 +1231,12 @@ for(let i=0;i<SHIPN;i++){cars.setMatrixAt(i,_hid);cars.setColorAt(i,SHIPC.swap)}
 const carLG=new THREE.BufferGeometry();carLG.setAttribute('position',new THREE.BufferAttribute(new Float32Array(SHIPN*6).fill(-9999),3));const carC=new Float32Array(SHIPN*6);for(let i=0;i<SHIPN;i++)carC.set([1,.95,.85,1,.12,.1],i*6);carLG.setAttribute('color',new THREE.BufferAttribute(carC,3));
 const carL=new THREE.Points(carLG,glowMat(0xffffff,1.6,{vertexColors:true}));carL.frustumCulled=false;carL.name='AMM pool ship lights';if(GLASS_TUBES)carL.renderOrder=6;S.add(carL);const _q2=new THREE.Quaternion().setFromAxisAngle(UPV,Math.PI/2),_sv=new THREE.Vector3(),_sd=new THREE.Vector3();
 function spawnShip(e){const b=bridges.find(x=>(e.pool&&e.pool.amm&&x.p.amm===e.pool.amm)||x.p===e.pool);if(!b||!(e.xrp>0))return;
- const fwd=e.from?e.from===b.p.a:e.to?e.to===b.p.b:Math.random()<.5,sc=shipNaturalScale(e.xrp);
- const wh=isWhale(e),kind=shipLegacyClass(e,TRADE_MIN,wh),visualKind=shipVisualClass(e,TRADE_MIN,TX_NEON,wh),i=shipI;shipI=(shipI+1)%SHIPN;if(!ships[i])shipLive++;
+ const observed=shipDirection(e,b.p),wh=isWhale(e),kind=shipLegacyClass(e,TRADE_MIN,wh);
+ // Preserve the actual event and gameplay dispatch even where a direction
+ // cannot be justified. Do not invent a one-way ship in the new visualization.
+ if(TX_NEON&&observed===null){if(wh&&!e.replay)whaleToast(e,-1,b.p);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind);return}
+ const fwd=TX_NEON?observed:e.from?e.from===b.p.a:e.to?e.to===b.p.b:Math.random()<.5,sc=shipNaturalScale(e.xrp);
+ const visualKind=shipVisualClass(e,TRADE_MIN,TX_NEON,wh),i=shipI;shipI=(shipI+1)%SHIPN;if(!ships[i])shipLive++;
  const D0=b.doors&&b.doors[fwd?0:1],D1=b.doors&&b.doors[fwd?1:0];
  const sc0=shipWhaleScale(sc,wh);   // pneumatic tubes: fly down the centreline INSIDE the glass tube, scaled to fit inside b.r
  ships[i]={e,wh,b,fwd,t:0,dur:(5+b.curve.getLength()/40)*(.85+.08*sc)*(wh?1.6:1),sc:GLASS_TUBES?clampShipScale(sc0,b.r):sc0,sc0,side:GLASS_TUBES?0:(fwd?1:-1)*(b.r+1.1+sc*.55),alt:GLASS_TUBES?0:1.4+sc*.55+(i%3)*.7,D0,D1,docked:0};DOOR.flash(D0);cars.setColorAt(i,SHIPC[visualKind]);cars.instanceColor.needsUpdate=true;if(wh&&!e.replay)whaleToast(e,i);if(window.__cityEvent&&!e.replay)window.__cityEvent('swap',e,kind)}
@@ -1214,11 +1259,11 @@ function updCars(dt){if(!shipLive)return;const P=carLG.attributes.position;
 // ---------- tappable ships: every ship is a real XRPL trade ----------
 const XL='https://livenet.xrpl.org';let followI=-1,followH=null;
 const ago=w=>{const d=Math.max(0,(Date.now()-new Date(w).getTime())/1e3);return d<60?Math.round(d)+'s ago':d<3600?Math.round(d/60)+'m ago':Math.round(d/3600)+'h ago'};
-function descTrade(e,wh){const p=e.pool||{},buy=e.to||(p.a==='XRP'?p.b:p.a),sell=e.from||(buy===p.a?p.b:p.a),acc=e.account||'';
+function descTrade(e,wh){const p=e.pool||{},dir=shipDirection(e,p),buy=dir===null?null:dir?p.b:p.a,sell=dir===null?null:dir?p.a:p.b,estimated=shipEstimated(e,p),acc=e.account||'';
  const loop=selfPaymentLoop(e),type=loop?LOOP_LABEL:e.hops>1?`Routed through ${e.hops} pools`:e.kind==='OfferCreate'?'DEX offer':'Swap';
  return `<button class="x" aria-label="Close">✕</button><h2>${wh?'🐋 Whale trade':'🚀 Live trade'} · ${escH(p.a)} ⇄ ${escH(p.b)}</h2><table>
-<tr><td>Trade</td><td>${loop?`<b>Self-payment</b> through ${escH(p.a)}/${escH(p.b)}`:`<b>Bought ${escH(buy)}</b> with ${escH(sell)}`}</td></tr>
-<tr><td>Size</td><td><b style="color:${wh?'#fff2a0':'#9fe8ff'}">${e.estimate?'~':''}${fmt(e.xrp,e.xrp<1?4:e.xrp<10?2:0)} XRP</b>${p.tvl_xrp&&e.xrp/p.tvl_xrp>=1e-4?` <span class="dim">${(100*e.xrp/p.tvl_xrp).toFixed(e.xrp/p.tvl_xrp<.01?2:1)}% of pool</span>`:''}</td></tr>
+<tr><td>Trade</td><td>${loop?`<b>Self-payment</b> through ${escH(p.a)}/${escH(p.b)}`:dir===null?'Pool touched · direction unavailable':`<b>Bought ${escH(buy)}</b> with ${escH(sell)}`}</td></tr>
+<tr><td>Size (XRP equivalent)</td><td><b style="color:${wh?'#fff2a0':'#9fe8ff'}">${estimated?'~':''}${fmt(e.xrp,e.xrp<1?4:e.xrp<10?2:0)} XRP</b>${estimated?' <span class="dim">estimated equivalent</span>':''}${p.tvl_xrp&&e.xrp/p.tvl_xrp>=1e-4?` <span class="dim">${(100*e.xrp/p.tvl_xrp).toFixed(e.xrp/p.tvl_xrp<.01?2:1)}% of pool</span>`:''}</td></tr>
 <tr><td>Type</td><td>${type}${loop?`<br><span class="dim">${LOOP_NOTE}</span>`:''}</td></tr>
 <tr><td>Trader</td><td>${acc?`<a href="${XL}/accounts/${acc}" target="_blank" rel="noopener">${acc.slice(0,6)}…${acc.slice(-4)}</a>`:'—'}</td></tr>
 <tr><td>When</td><td>${e.when?ago(e.when):'just now'}${e.ledger?` · ledger ${fmt(e.ledger)}`:''}</td></tr></table>
@@ -1231,11 +1276,11 @@ function pickShip(x,y,touch){if(!cars.visible)return -1;let best=-1,bd=touch?44:
  const sx=(_p.x+1)/2*innerWidth,sy=(1-_p.y)/2*innerHeight,d=Math.hypot(sx-x,sy-y)-(s.wh?14:0);if(d<bd){bd=d;best=i}}return best}
 anim.push(()=>{if(followI<0)return;const s=ships[followI];if(!s||s.e!==followH||mode!=='orbit'){followI=-1;return}orbit.target.lerp(SHIPW[followI],.12);
  const d=C.position.distanceTo(orbit.target);if(d>90)C.position.lerp(orbit.target,.02)});
-let lastToast=0,tradeCssOn=false;function whaleToast(e,i){if(!cars.visible)return;const now=performance.now();if(now-lastToast<12e3||Q.has('shot'))return;lastToast=now;
+let lastToast=0,tradeCssOn=false;function whaleToast(e,i,p=e.pool||{}){if(!cars.visible)return;const now=performance.now();if(now-lastToast<12e3||Q.has('shot'))return;lastToast=now;
  if(!tradeCssOn){tradeCssOn=true;tradeCSS()}
  // Through the notification lane: low priority, deduped, never over a sheet/joystick; tap to watch.
- const p=e.pool,buy=e.to||(p.a==='XRP'?p.b:p.a);
- notifyLane({text:`🐋 Whale: ${e.estimate?'~':''}${fmt(e.xrp)} XRP into ${buy} · tap to watch`,color:'#fff2a0',priority:'low',key:'whale',ttl:6000,
+ const dir=shipDirection(e,p),buy=dir===null?null:dir?p.b:p.a,estimated=shipEstimated(e,p);
+ notifyLane({text:`🐋 Whale: ${estimated?'~':''}${fmt(e.xrp)} XRP equivalent ${buy?'into '+buy:'· pool touched'} · tap for details`,color:'#fff2a0',priority:'low',key:'whale',ttl:6000,
   onClick:()=>{showTrade(i,e);if(mode==='orbit'&&ships[i]&&ships[i].e===e){followI=i;followH=e}}});
  if(window.__sfx)try{window.__sfx('whale')}catch(_){}}
 window.__trade={showTrade,pickShip,whaleToast};
@@ -2228,7 +2273,7 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
 
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }
 try { if(!Q.has('nobirds')) window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim}); } catch(e) {console.warn('city birds optional pass',e)}
-{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
+{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
 
 function updFX(t,dt){
  FXP.balls.forEach(b=>{if(b.t<0)return;b.t+=dt;const k=b.t/1.5;
@@ -2268,7 +2313,8 @@ function runEvent(e){evCount++;try{window.__onLive&&window.__onLive(e)}catch(x){
   evBanner(`🔥 ${fmtS(e.amount)} ${escH(e.token)} burned${tag}<small>sent to blackholed issuer${e.n>1?` · ${e.n} txs`:''} · ${tStr(e.when)} · XRPL ledger ${short(e.hash)}</small>`,e.token==='IMM'?'#7ac8ff':'#ff8a2a');ambient(e)}
  else if(e.type==='aegis'){dispatchEvent(new CustomEvent('bc:aegis-news',{detail:{text:e.text,level:e.level==='CRITICAL'?2:e.level==='ELEVATED'?1:0}}))}
  else if(e.type==='trade'){const b=bridges.find(x=>x.p.amm===e.pool.amm||x.p===e.pool);if(!b)return;b.pulseT=U.t.value;b.liveVol=(b.liveVol||0)+(+e.xrp||0);actDirty=1;pulseFX(b,e.xrp);
-  toast(`<b>${escH(e.from&&e.to?e.from+' → '+e.to:b.p.a+' ⇄ '+b.p.b)}</b> ${e.estimate?'≈':''}${fmt(Math.round(e.xrp))} XRP ${selfPaymentLoop(e)?`<b style="color:${TX_NEON?'#21ff65':'#ffc64a'}">self-payment loop</b>`+(e.hops>1?' · '+e.hops+' pools':''):e.hops>1?'routed swap · '+e.hops+' pools':e.kind==='OfferCreate'?'DEX/AMM fill':'swap'}${e.estimate?' <i class="est">est.</i>':''}${tag}<br><span class="dim">${tStr(e.when)} · ${short(e.hash)||'XRPL'}</span>`,'#3cf3ff',{priority:'low',key:'swap:'+b.p.a+'/'+b.p.b})}
+  const dir=shipDirection(e,b.p),estimated=shipEstimated(e,b.p);
+  toast(`<b>${escH(dir===null?b.p.a+' ⇄ '+b.p.b:dir?b.p.a+' → '+b.p.b:b.p.b+' → '+b.p.a)}</b> ${estimated?'≈':''}${fmt(Math.round(e.xrp))} XRP equivalent ${selfPaymentLoop(e)?`<b style="color:${TX_NEON?'#21ff65':'#ffc64a'}">self-payment loop</b>`+(e.hops>1?' · '+e.hops+' pools':''):e.hops>1?'routed swap · '+e.hops+' pools':e.kind==='OfferCreate'?'DEX/AMM fill':'swap'}${estimated?' <i class="est">est.</i>':''}${tag}<br><span class="dim">${tStr(e.when)} · ${short(e.hash)||'XRPL'}</span>`,'#3cf3ff',{priority:'low',key:'swap:'+b.p.a+'/'+b.p.b})}
  else if(e.type==='lock'){const b=bridges.find(x=>x.p.amm===e.pool.amm||x.p===e.pool);if(!b)return;const L=e.pct!=null?e.pct/100:Math.min(1,b.Lv+.15);lockFX(b,L);chime();b.p.locked_pct=Math.max(b.p.locked_pct,L*100);
   evBanner(`🔒 LP LOCKED · ${escH(b.p.a)} ⇄ ${escH(b.p.b)}${tag}<small>${(L*100).toFixed(1)}% of LP tokens now in blackholed wallets · ${e.source==='recheck'?'periodic ledger recheck':'XRPL ledger '+short(e.hash)} · ${tStr(e.when)}</small>`,'#3cf3ff')}}
 function ambient(e){if(e&&e.type==='burn')crackle()}
@@ -2282,7 +2328,7 @@ const DEMO=Q.get('demo');let demoN=0;
 function demoEvent(kind){const big=bridges.filter(b=>!b.minor).sort((a,b)=>b.p.tvl_xrp-a.p.tvl_xrp);const id='demo-'+(demoN++);
  if(kind==='burn'){const tk=['BURN','BURN','XRPyro','IMM','IMG'][demoN%5];return{type:'burn',token:tk,amount:Math.round(1e6+Math.random()*4e7),hash:id,demo:1,when:new Date()}}
  if(kind==='bigburn'){const tk=Q.get('demoToken')||'BURN',n=N[tk]||N.BURN;return{type:'burn',token:n.name,amount:Math.max(1e9,(n.circ||1e9)*.015),hash:id,demo:1,when:new Date()}}
- if(kind==='trade'){const b=big[demoN%Math.min(10,big.length)];return{type:'trade',pool:b.p,xrp:TRADE_MIN*(1+Math.random()*6),hash:id,demo:1,when:new Date(),kind:Math.random()<.5?'Payment':'OfferCreate',estimate:!(b.p.a==='XRP'||b.p.b==='XRP')}}
+ if(kind==='trade'){const b=big[demoN%Math.min(10,big.length)];return{type:'trade',pool:b.p,xrp:TRADE_MIN*(1+Math.random()*6),hash:id,demo:1,when:new Date(),kind:Math.random()<.5?'Payment':'OfferCreate',from:demoN%2?b.p.a:b.p.b,to:demoN%2?b.p.b:b.p.a,estimate:!(b.p.a==='XRP'||b.p.b==='XRP')}}
  const cand=big.filter(b=>b.Lv<.6);const b=cand[demoN%Math.max(1,cand.length)]||big[0];return{type:'lock',pool:b.p,pct:Math.min(100,b.Lv*100+20+Math.random()*15),hash:id,demo:1,when:new Date(),source:'demo'}}
 if(DEMO){const kinds=DEMO==='1'?null:DEMO==='all'?['burn','trade','lock']:DEMO==='burn'?['burn','bigburn']:DEMO.split(',');
  if(kinds){window.__startDemo=()=>{let d=+(Q.get('demoDelay')||600);kinds.forEach(k=>{setTimeout(()=>pushEvent(demoEvent(k)),d);d+=k==='trade'?300:k==='burn'?+(Q.get('bigDelay')||5000):600})}}
@@ -2340,7 +2386,8 @@ $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('l
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
- if(CIVIC_GROUND)u.searchParams.set('civicground','1');
+ if(!planet&&!CIVIC_GROUND)u.searchParams.set('civicground','0');
+ if(RAIL_GLOW)u.searchParams.set('railglow','1');
  for(const profile of MAUSOLEUM_PROFILES_ACTIVE)u.searchParams.set(profile.flag,'1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
@@ -2435,7 +2482,35 @@ let restoredCityView=false;
   if(rt.m==='explore'&&ok(rt.p)){P.pos.set(rt.p[0],groundAt(rt.p[0],rt.p[2],rt.p[1]+2),rt.p[2]);P.vel.set(0,0,0);P.spawned=1}else if(rt.m==='fly'&&ok(rt.c))C.position.set(rt.c[0],rt.c[1],rt.c[2]);
   if(isFinite(rt.yaw)){yp.yaw=rt.yaw;if(rt.m==='explore')avatar.rotation.y=rt.yaw}}}
 if(Q.get('mode')==='explore'&&VQ!=='explore'){setMode('explore');const p=(Q.get('pos')||'').split(',').map(Number);if(p.length===3&&p.every(isFinite)){P.pos.set(p[0],groundAt(p[0],p[1],99),p[1]);yp.yaw=p[2]}else{P.pos.copy(np('BURN',.66,0))}C.position.copy(P.pos).add(V3(0,3,0))}
+// A mine return is opt-in, one use and finite. Do not use an arbitrary URL pose.
+if(!planet&&Q.has('mineReturn')){
+ let rt=null;try{rt=takeCityTrip(sessionStorage,location.search);}catch(_){}
+ if(rt){
+  const candidate=new THREE.Vector3(...rt.pos);
+  if(mineSafeGround(candidate)){setMode('explore');P.pos.copy(candidate);P.vel.set(0,0,0);P.onGround=true;P.spawned=1;P.fp=rt.fp;
+    yp.yaw=rt.yaw;yp.pitch=rt.pitch;exploreCamDistance=rt.zoom;avatar.rotation.y=rt.yaw;avatar.visible=!P.fp;
+    C.position.copy(P.pos).add(V3(0,2.3,0)).addScaledVector(dirOf(),-exploreCamDistance);restoredCityView=true;}
+ }
+ const clean=new URL(location.href);clean.searchParams.delete('mineReturn');history.replaceState(history.state,'',clean.href);
+}
 if(Q.get('from')==='starline')bootCarry(location.search,starlineCity());
+// Free golf preview: leave only from a passive, ordinary grounded Explore session.
+function launchGolfPractice(){
+ if(!window.__ready||planet||Q.get('golf')!=='1'||mode!=='explore'||!P.onGround||P.fp||tlOn()||JET.on||WEB.on||window.__cityWanted?.active||
+    privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||
+    window.__burnTowerOpen||window.__exploreLock?.()||(window.__citySpace?.state?.()?.stage||'parked')!=='parked'){
+   if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'blocked',ready:!!window.__ready,planet:!!planet,golf:Q.get('golf'),mode,onGround:!!P.onGround,fp:!!P.fp,wilds:tlOn(),jet:JET.on,web:WEB.on,wanted:!!window.__cityWanted?.active,privateLayer:privateCityLayer.active,chickenRun:chickenRunActive(),estates:!!window.__estatesIslandLive?.active,boat:!!window.__boat?.active,skate:!!window.__skate?.active,loaner:!!window.__traffic?.loaners?.active,tower:!!window.__burnTowerOpen,exploreLocked:!!window.__exploreLock?.(),space:window.__citySpace?.state?.()?.stage||'parked'}));
+   throw new Error('Return to ordinary city streets before entering golf practice');
+ }
+ if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'allowed',mode,grounded:P.onGround}));
+ const pose={m:'explore',p:P.pos.toArray(),c:C.position.toArray(),yaw:yp.yaw};
+ if(![...pose.p,...pose.c,pose.yaw].every(Number.isFinite))throw new Error('City return position unavailable');
+ sessionStorage.setItem('bc_golf_return_v1',JSON.stringify({href:location.href,pose}));
+ const target='golf/'+(Q.has('debug')?'?debug=1':'');
+ if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({navigationTarget:new URL(target,location.href).pathname,before:location.pathname}));
+ location.href=target;return {navigating:true};
+}
+
 // ---- view menu: Esc releases pointer lock + pause menu, 1-4 hotkeys, touch Exit button, smooth camera hand-off
 (()=>{const css=document.createElement('style');css.textContent=`body>#vExit{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60}#vExit{min-width:44px;min-height:44px;padding:0 16px;font:600 15px monospace;color:#fff;background:rgba(20,8,4,.82);border:1px solid #ff7a1a;border-radius:10px;cursor:pointer;display:none}
 #vMenu{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}#vMenu.on{display:flex}
@@ -2457,6 +2532,7 @@ window.__walkTo=(x,z,face)=>{if(tlOn()||window.__estatesIslandLive?.active||wind
 // Estates Island live public traversal: renderer + bridge + existing third-person frame loop.
 void installEstatesIslandLive({THREE,scene:S,player:P,avatar,camera:C,buildWalker:buildPlayerWalker,poseWalker,setWalkerModel,buildNftLook:NFT_PLAYER_AVATARS_ENABLED?buildNftChar:null,disposeNftLook:disposeNftChar,getYaw:()=>yp.yaw,setYaw:y=>{yp.yaw=y;avatar.rotation.y=y},getPitch:()=>yp.pitch,setPitch:p=>{yp.pitch=p},domElement:R.domElement,getMode:()=>mode,setMode,isInteractPressed:()=>Boolean(keys.KeyE),cityGate:ESTATE.islandEntrance,onStatus:event=>{if(event.state==='ready')window.__bcToast?.('Estates Island ready · public paths, permission-gated properties','#ffbd68');else if(event.state==='error')window.__bcToast?.('Estates Island could not load: '+event.message,'#ff7755')}}).catch(error=>{console.error('[Estates Island] live integration failed',error);window.__bcToast?.('Estates Island unavailable; see console for details','#ff7755')});
 
+window.__launchGolfPractice=()=>EXPERIENCE_REGISTRY.enter('golf-practice');
 window.__launchBlacktide=()=>{if(!LEGACY_AVAILABILITY.blacktide||document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};
 let tw=null;const menuOn=()=>mn.classList.contains('on'),hide=()=>mn.classList.remove('on');
 const show=()=>{if(window.__estatesIslandLive?.active)return;if(document.pointerLockElement)document.exitPointerLock();mn.classList.add('on')};

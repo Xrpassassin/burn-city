@@ -30,3 +30,11 @@ export async function loadLandingBodies(fetcher = fetch, {retries = 2, sleep = w
 export function departureFrom(body) {
  return {x:body.x, y:body.y+130, z:body.z+body.radius+190};
 }
+
+// Only an explicitly identified civilization can depart from a body. In the
+// original XRPL city __planetCity is absent, as is .city on ordinary bodies.
+export function departureBody(bodies, city) {
+ return typeof city === 'string' && city.length > 0
+  ? bodies.find(b => b.city === city) || null
+  : null;
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
-import {shipNeonEnabled,LEGACY_SHIP_PALETTE,NEON_SHIP_PALETTE,shipIsWhale,shipLegacyClass,shipVisualClass,shipNaturalScale,shipWhaleScale,installShipNeon,selfPaymentLoop,LOOP_LABEL,LOOP_NOTE} from './amm-ship-neon.mjs';
+import {shipNeonEnabled,LEGACY_SHIP_PALETTE,NEON_SHIP_PALETTE,shipIsWhale,shipLegacyClass,shipVisualClass,shipNaturalScale,shipWhaleScale,installShipNeon,selfPaymentLoop,shipDirection,shipEstimated,LOOP_LABEL,LOOP_NOTE} from './amm-ship-neon.mjs';
 import {clampShipScale} from './amm-tube-core.mjs';
 const pool={tvl_xrp:1e5};
 const make=(xrp,opts={})=>({pool,xrp,kind:'OfferCreate',arb:false,hops:1,...opts});
@@ -45,4 +45,23 @@ test('emission uses existing shader material only; rollback does nothing',()=>{
  assert.match(live,/const arb=tx\.TransactionType==='Payment'&&tx\.Account===tx\.Destination,hops=touched.size/);
  const relay=readFileSync(new URL('../../server/eco.js',import.meta.url),'utf8');
  assert.match(relay,/const arb = tx\.TransactionType === 'Payment' && tx\.Account === tx\.Destination, hops = touched.size/);
+});
+
+test('ship direction must be justified by one valid pool leg and never conflict',()=>{
+ const p={a:'XRP',b:'BURN'};
+ assert.equal(shipDirection({from:'XRP',to:'BURN'},p),true);
+ assert.equal(shipDirection({from:'BURN',to:'XRP'},p),false);
+ assert.equal(shipDirection({to:'BURN'},p),true);
+ assert.equal(shipDirection({from:'BURN'},p),false);
+ assert.equal(shipDirection({from:'unknown',to:'BURN'},p),true);
+ assert.equal(shipDirection({from:'unknown',to:'unknown'},p),null);
+ assert.equal(shipDirection({from:'XRP',to:'XRP'},p),null);
+ assert.equal(shipDirection({},{}),null);
+ assert.equal(shipDirection({from:'XRP'}, {a:'XRP',b:'XRP'}),null);
+ assert.equal(shipEstimated({},p),false);
+ assert.equal(shipEstimated({estimate:true},p),true);
+ assert.equal(shipEstimated({},{a:'IMM',b:'BURN'}),true);
+ assert.equal(shipEstimated({estimate:false},{a:'IMM',b:'BURN'}),false);
+ const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+ assert.match(app,/if\(TX_NEON&&observed===null\)\{if\(wh&&!e.replay\)whaleToast\(e,-1,b.p\);if\(window.__cityEvent&&!e.replay\)window.__cityEvent\('swap',e,kind\);return\}/,'unknown direction retains real event dispatch, but does not create a ship');
 });

@@ -12,6 +12,8 @@ on:
       - 'client/js/amm-gold-vein-profile.mjs'
       - 'test/amm-gold-vein-profile.test.mjs'
       - 'scripts/amm-gold-vein-browser-preview.mjs'
+      - 'scripts/amm-rail-glow-browser.mjs'
+      - 'test/amm-rail-glow.test.mjs'
       - '.github/workflows/amm-tower-gold-core.yml'
   push:
     branches: [main]
@@ -31,11 +33,13 @@ jobs:
           node --check client/js/event-time.mjs
           node --check client/js/amm-gold-vein-profile.mjs
           node --check scripts/amm-gold-vein-browser-preview.mjs
+          node --check scripts/amm-rail-glow-browser.mjs
       - name: LP versus token-burn integrity and helix profile
         run: |
           node client/js/tower-shape-core.test.mjs
           node client/js/event-time.test.mjs
           node test/amm-gold-vein-profile.test.mjs
+          node test/amm-rail-glow.test.mjs
           node test/goldlock-sim.js
           node test/amm-lock-sim.js
   real-webgl:
@@ -67,6 +71,11 @@ jobs:
         env:
           AMM_BROWSER: ${{ matrix.browser }}
           AMM_PREVIEW_OUTPUT: amm-gold-vein-preview-output
+      - name: Matched opt-in rail glow and native pool inspection
+        if: matrix.browser == 'chromium'
+        run: node scripts/amm-rail-glow-browser.mjs
+        env:
+          RAIL_GLOW_SHOTS: amm-gold-vein-preview-output/rail-glow
       - uses: actions/upload-artifact@v4
         if: always()
         with:

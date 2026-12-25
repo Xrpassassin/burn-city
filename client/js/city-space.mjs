@@ -25,7 +25,7 @@ import { advanceSpaceFlight, approachPoint, BODIES, BURN_CITY_BEACON, destinatio
   nearbySpacePrompts, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
 import { SHIP_MODELS_ON, HULL_MODEL, loadShipModels, noseQuat } from '../space/space-ship-models.mjs';
 import { FLEET_PADS, issBerth, stationPort, holdPoint, PORTS as FLEET_PORTS } from './space-fleet-core.mjs';
-import { loadLandingBodies, departureFrom } from './universe-flight.mjs';
+import { loadLandingBodies, departureFrom, departureBody } from './universe-flight.mjs';
 import { STATION_BODY, DOCK as STATION_DOCK, dockPoint as stationDockPoint } from './burn-station-core.mjs';
 
 import { consumeOrbitReturn, orbitStorage } from '../space/orbit-return.mjs';
@@ -400,7 +400,7 @@ function init() {
   function blocked() { return !!(window.__estatesIslandLive?.active || window.__burnTowerOpen || window.__cityPaused || document.body.classList.contains('wl-travel')); }
   let resumeSector = null;
   SP.launch = function launch(opts = {}) {
-    const departure = !opts.departCity&&opts.destination==='free-flight'&&bodies.find(b=>b.city===window.__planetCity) || opts.departCity && window.__universePreview?.state?.id === opts.departCity && bodies.find(b => b.city === opts.departCity);
+    const departure = !opts.departCity&&opts.destination==='free-flight'&&departureBody(bodies, window.__planetCity) || opts.departCity && window.__universePreview?.state?.id === opts.departCity && departureBody(bodies, opts.departCity);
     const route = planetLaunchRoute(PLANET_SKY, opts.destination);
     if (route === 'refuse') return false;
     const viaSpace = route === 'space';   // City → Meme Planet: climb CB1 into open space; the planet is the first space waypoint
@@ -588,7 +588,7 @@ function init() {
       roam.enter();
       const iss0 = issSpacePosition(Date.now() / 1000).pos;   // come out of the atmosphere nose-on to the ISS, the nearest stop
       fs.space = spaceState(SPAWN, Math.atan2(iss0.x - SPAWN.x, SPAWN.z - iss0.z), SPAWN.pitch, Math.max(fs.manual?.speed || 0, 180));
-      const departing = fs.departure || bodies.find(b=>b.city===window.__planetCity);
+      const departing = fs.departure || departureBody(bodies, window.__planetCity);
       if (departing) {
         const at = departureFrom(departing);
         const away = headingTo({x:at.x-departing.x,y:at.y-departing.y,z:at.z-departing.z});
@@ -1180,7 +1180,7 @@ function init() {
   // City presence ship field (city.js sendPos): only while CB1 flies in City airspace
   const shipNose = V();
   window.__fleetShip = () => { if (!fleet || !fs || roam?.active || !['airport-intercept', 'preflight', 'pilot-lift', 'pilot', 'ascent', 'return'].includes(fs.stage)) return null; ship.getWorldDirection(shipNose).negate(); return fleet.field(ship.position, shipNose, myPad, syncHull() ? hullId : 'cb1'); };
-  SP.canDepart = id => roamEnabled && bodies.some(b=>b.city===id);
+  SP.canDepart = id => roamEnabled && !!departureBody(bodies, id);
   SP.pad = padTop; SP.issPos = () => frame.pos.clone(); SP.ready = true;
   if ((Q.get('finalshipment') === '1' || Q.get('lastcrate') === '1') && !window.__planetCity) {
     import('./last-crate.mjs').then(m => { shipmentReply = m.installLastCrate({

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPractice,CLUBS,COURSE,heightAt,surfaceAt,distance,bearing,recommend,readBest,saveBest,IMPACT_TIME} from './physics.mjs';
+import {cityReturnFrom,commitCityReturn,RETURN_KEY} from './return.mjs';
+function settle(g,step=1/60){
+  for(let n=0;n<5000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(step);
+  assert.ok(['ready','holed'].includes(g.state.phase),'all actual shots stop or hole');
+}
+const edge=bearing(COURSE.tee,COURSE.pin);
+test('17 clubs and shared course surfaces',()=>{
+  assert.equal(CLUBS.length,17);assert.equal(new Set(CLUBS.map(c=>c.id)).size,17);
+  assert.equal(surfaceAt(0,0),'tee');assert.equal(surfaceAt(1,80),'fairway');assert.equal(surfaceAt(32,80),'rough');assert.equal(surfaceAt(18,125),'sand');assert.equal(surfaceAt(5,132),'green');
+  for(const b of COURSE.bunkers)assert.ok(heightAt(b.x,b.z)<heightAt(b.x+b.rx,b.z));
+  const g=createPractice();assert.equal(recommend(g.state.ball),'5i');
+});
+test('cancel before real impact, exactly one stroke and fixed tick outcome',()=>{
+  const g=createPractice(),b={...g.state.ball};assert.equal(g.start('nope',0,10),false);
+  assert.equal(g.start('driver',NaN,10),false);assert.equal(g.start('driver',0,-1),false);
+  assert.equal(g.start('5i',edge,95),true);assert.equal(g.start('5i',edge,95),false);
+  g.advance(.25);assert.equal(g.cancel(),true);assert.deepEqual(g.state.ball,b);assert.equal(g.state.strokes,0);assert.equal(g.state.contactCount,0);
+  g.start('5i',edge,95);for(let i=0;i<Math.ceil(IMPACT_TIME*120);i++)g.advance(1/120);
+  assert.equal(g.state.strokes,1);assert.equal(g.state.contactCount,1);assert.equal(g.cancel(),false);settle(g);
+  const h=createPractice();h.start('5i',edge,95);settle(h,1/120);assert.ok(distance(g.state.ball,h.state.ball)<.001);
+});
+test('real drive/approach, rolling putt and 2 stroke birdie',()=>{
+  const g=createPractice();g.start('5i',edge,95);settle(g);
+  assert.equal(g.state.phase,'ready');assert.equal(g.state.strokes,1);assert.ok(distance(g.state.ball,COURSE.pin)<3);assert.equal(recommend(g.state.ball),'putter');
+  const toward=bearing(g.state.ball,COURSE.pin);g.start('putter',toward-1.5,41);
+  settle(g);assert.equal(g.state.phase,'holed');assert.equal(g.state.strokes,2);assert.equal(g.state.contactCount,2);
+  assert.equal(g.start('putter',0,41),false);
+});
+test('overshoot returns exact prior lie and counts penalty',()=>{
+ const g=createPractice();g.start('driver',edge,100);settle(g);assert.equal(g.state.penalties,1);assert.equal(g.state.strokes,2);assert.equal(g.state.contactCount,1);assert.equal(g.state.ball.x,0);assert.equal(g.state.ball.z,0)
+});
+test('score local-only and safe city return',()=>{
+ const map=new Map(),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ assert.equal(readBest(storage),null);assert.equal(saveBest(storage,3),true);assert.equal(saveBest(storage,4),false);assert.equal(saveBest(storage,2),true);assert.equal(readBest(storage),2);
+ const base='https://site.test/burn-city/',pose={m:'explore',p:[104,0,5],c:[1,2,3],yaw:.7};
+ const href=base+'?golf=1&mode=explore&pos=1%2C2%2C3&q=low';
+ storage.setItem(RETURN_KEY,JSON.stringify({href,pose}));
+ const target=commitCityReturn(storage,base);assert.equal(target,base+'?golf=1&q=low');assert.deepEqual(JSON.parse(storage.getItem('bc_ret')),pose);assert.equal(storage.getItem(RETURN_KEY),undefined);
+ storage.setItem(RETURN_KEY,JSON.stringify({href:'https://other.test/a',pose}));assert.equal(cityReturnFrom(storage,base).pose,null);assert.equal(cityReturnFrom(storage,base).href,base+'?golf=1');
+ storage.setItem(RETURN_KEY,JSON.stringify({href,pose:{...pose,p:[1,'0',2]}}));assert.equal(cityReturnFrom(storage,base).pose,null);
+});

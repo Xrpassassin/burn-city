@@ -79,9 +79,9 @@ export function createCitizenLives(c,L) {
   function perceive(agents,now) {
     all=agents;if(now<perceiveAt)return;perceiveAt=now+1200;friendsAt=new Map();venueLoad=new Map();
     const grid=new Map(),key=(x,z)=>Math.floor(x/4)+','+Math.floor(z/4);
-    for(const a of all){if(!a.mind||a.hidden)continue;const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);if(a.lifeTarget&&!a.lifeTarget.id.startsWith('local:')&&!a.lifeTarget.id.startsWith('home:'))venueLoad.set(a.lifeTarget.id,(venueLoad.get(a.lifeTarget.id)||0)+1);if(a.arrived&&a.lifeTarget){if(!friendsAt.has(a.lifeTarget.id))friendsAt.set(a.lifeTarget.id,new Set());friendsAt.get(a.lifeTarget.id).add(a.mind.profile.id);}}
+    for(const a of all){if(!a.mind||a.hidden||a.sharedSocial)continue;const k=key(a.x,a.z);if(!grid.has(k))grid.set(k,[]);grid.get(k).push(a);if(a.lifeTarget&&!a.lifeTarget.id.startsWith('local:')&&!a.lifeTarget.id.startsWith('home:'))venueLoad.set(a.lifeTarget.id,(venueLoad.get(a.lifeTarget.id)||0)+1);if(a.arrived&&a.lifeTarget){if(!friendsAt.has(a.lifeTarget.id))friendsAt.set(a.lifeTarget.id,new Set());friendsAt.get(a.lifeTarget.id).add(a.mind.profile.id);}}
     const incidents=globalThis.window?.__cityEvents?.active||[];
-    for(const a of all){if(!a.mind||a.hidden)continue;
+    for(const a of all){if(!a.mind||a.hidden||a.sharedSocial)continue;
       let witnessed = false;
       for(const event of incidents)if(['crime','fire'].includes(event.type)&&Math.hypot(a.x-event.x,a.z-event.z)<18){
         witnessed = true;

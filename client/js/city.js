@@ -1,5 +1,5 @@
 import { makeCityWanted } from './city-wanted.mjs';
-import { sharedResidentReceipt } from './citizens-core.mjs';
+import { sharedResidentReceipt, sharedSocialReceipt } from './citizens-core.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
 import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
 import { chainCity } from './chain-city.mjs';
@@ -149,6 +149,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     if(welcome)residentWelcomed=true;
     const next=sharedResidentReceipt(window.__citySharedResidentEnabled,m.residents,welcome,navigator.onLine);
     window.__citySharedResidentEnabled=next.enabled;window.__citySharedResidents=next.rows;
+    window.__citySharedSocialEnabled=sharedSocialReceipt(window.__citySharedSocialEnabled,m.residentSocial,welcome,navigator.onLine);
     // This visual-only traffic capability requires a fresh welcome after
     // offline, even if Chromium retained the old WebSocket OPEN.
     if(welcome)window.__cityMovingTrafficAwaitWelcome=navigator.onLine===false;

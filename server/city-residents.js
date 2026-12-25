@@ -21,9 +21,13 @@ function checkedRoute({route=ROUTES[0],map=mapped,blocked=cityBlocked}={}) {
     if(!map(p(lerp(x0,x1,i/steps)+ox,lerp(z0,z1,i/steps)+oz)))return false;
   return ![-.35,0,.35].some(d=>blocked(p(x0-d*dz/len,z0+d*dx/len),p(x1-d*dz/len,z1+d*dx/len)));
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false}={}) {
   let version=null,revision=0,t=now;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
+  // Lazy require avoids a cycle with the shared route validator. Social rows
+  // use the same authoritative room clock and fail closed as a pair.
+  const visit=social?require('./city-resident-social').makeSocialVisit({now,check:route=>checkedRoute({route,map,blocked})}):null;
+  let visitRevision=-1,visitRows=[];
   function tick(at) {
     t=Math.max(t,at);
     const v=view().v, changed=v!==version;version=v;
@@ -43,6 +47,10 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
       const next=JSON.stringify([row,!!a.reaction]);
       if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal']:null;dirty=true;}
     }
+    if(visit){
+      const s=visit.tick(t,v);
+      if(s.revision!==visitRevision){visitRevision=s.revision;visitRows=s.rows.map(r=>[...r.slice(0,6),++revision,'normal',...r.slice(6)]);dirty=true;}
+    }
     if(dirty)mark();
   }
   function confront(id,pos,at) {
@@ -60,6 +68,6 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     tick(t);return true;
   }
   tick(now);
-  return {tick,confront,snapshot:()=>actors.filter(a=>a.row).map(a=>a.row.slice())};
+  return {tick,confront,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
 }
 module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE};

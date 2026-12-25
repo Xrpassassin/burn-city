@@ -70,7 +70,7 @@ export function pickNear(agents, cx, cz, k, radius, visible = () => true, retain
     const a = agents[i]; if (a.hidden) continue;
     const d = Math.hypot(a.x - cx, a.z - cz), held = retain && a.slot;
     if (d > (held ? radius * 1.18 : radius) || (!held && !visible(a))) continue;
-    c.push([d - (a.named ? 1e4 : 0) - (held ? 2.2 : 0), i]);
+    c.push([d - (a.named || a.sharedSocial ? 1e4 : 0) - (held ? 2.2 : 0), i]);
   }
   c.sort((a, b) => a[0] - b[0]);
   return c.slice(0, k).map(x => x[1]);
@@ -97,15 +97,48 @@ export const SHARED_RESIDENT_IDS=Object.freeze(['calloway','dex']);
 // This named municipal preview has no local fallback or conversation API.
 // It is instantiated only when its real, validated server row first arrives.
 export const SHARED_OFFICER=Object.freeze({id:'rowan-hale',name:'Officer Rowan Hale',modelId:'patrol-officer',faction:'Precinct 1'});
-export function sharedResidentRequired(id, rows, enabled) {
-  return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows));
+export const SHARED_SOCIAL_IDS=Object.freeze(['resident-19','resident-123']);
+const SOCIAL_STAGES=['breakfast','work','errands','social','rest'],SOCIAL_PHASES=['walking','idle','approach','meeting'];
+// Reassign an existing cosmetic street-agent slot only while the server
+// capability is confirmed. Select the same canonical crowd-model modulo on
+// every graphics tier. There are never additional pedestrians or models.
+export function socialResidentSlots(count,modelCount){
+  if(!Number.isInteger(count)||count<21||!Number.isInteger(modelCount)||modelCount<1)return [];
+  const rowan=count>123?123:Array.from({length:count},(_,i)=>count-1-i).find(i=>i!==19&&i%modelCount===123%modelCount);
+  return Number.isInteger(rowan)?[[19,SHARED_SOCIAL_IDS[0]],[rowan,SHARED_SOCIAL_IDS[1]]]:[];
+}
+export function sharedSocialReceipt(enabled,flag,welcome,online){
+  // Only a fresh confirmed welcome changes capability; offline retains it
+  // but its validated resident rows are cleared by the ordinary receipt.
+  return welcome?flag===true:enabled===true;
+}
+export function sharedResidentRequired(id, rows, enabled, socialEnabled=false) {
+  return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows)) ||
+    SHARED_SOCIAL_IDS.includes(id) && socialEnabled===true;
+}
+export function sharedSocialPair(rows){
+  const pair=SHARED_SOCIAL_IDS.map(id=>sharedResidentRow(rows,id));
+  if(pair.some(r=>!r)||!Array.isArray(rows)||SHARED_SOCIAL_IDS.some(id=>rows.filter(r=>Array.isArray(r)&&r[0]===id).length!==1))return null;
+  // The two approved routes occupy separate, fixed, checked plaza lanes.
+  if(pair[0][1]<7||pair[0][1]>10||pair[1][1]<11.6||pair[1][1]>15||pair.some(r=>r[2]!==0||r[3]!==60)||pair[1][1]-pair[0][1]<1.59)return null;
+  const meeting=pair.filter(r=>r[9]==='meeting');
+  if(meeting.length&&(meeting.length!==2||pair.some(r=>r[8]!=='social'||r[5]!==0)||pair[0][1]!==10||pair[1][1]!==11.6))return null;
+  return pair;
+}
+export function sharedSocialActivity(row,id){
+  if(!row)return '';
+  const other=id===SHARED_SOCIAL_IDS[0]?'Rowan':'Morgan';
+  if(row[9]==='meeting')return 'Meeting '+other;
+  if(row[9]==='approach')return 'Meeting '+other+' soon';
+  return {work:'Groundskeeper shift',breakfast:'Before work',errands:'Errands',social:'Off shift',rest:'Resting'}[row[8]]||'';
 }
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r.length===10&&r[7]==='normal'&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
 }
-export function sharedResidentChatAvailable(id, actor, rows, enabled) {
+export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {
+  if(socialEnabled===true&&(SHARED_SOCIAL_IDS.includes(id)||actor?.sharedSocialId))return false; // observation-only preview, no newly fabricated interaction
   if(id===SHARED_OFFICER.id)return false; // duty-only preview, no fabricated chat persona
   if(!sharedResidentRequired(id,rows,enabled))return true;
   const row=sharedResidentRow(rows,id);

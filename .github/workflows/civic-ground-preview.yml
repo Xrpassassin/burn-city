@@ -21,4 +21,10 @@ jobs:
       - run: |
           python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
           trap 'kill $!' EXIT
-          node scripts/civic-ground-browser.mjs http://127.0.0.1:8383
+          GROUND_SHOTS=artifacts/civic-ground node scripts/civic-ground-browser.mjs http://127.0.0.1:8383
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: civic-ground-default-rollback
+          path: artifacts/civic-ground
+          if-no-files-found: ignore

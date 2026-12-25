@@ -1,6 +1,6 @@
 'use strict';
-// Draft-only foundation for the approved Morgan/Rowan public-plaza visit.
-// No client or server wiring here: the current production NPC routes remain unchanged.
+// Optional authoritative room schedule for the approved Morgan/Rowan plaza visit.
+// The two established resident IDs share only checked and separated lanes.
 // Canonical schedule, bounded native-layout legs, no player state or payments.
 const {npcProfile}=require('../client/js/npc-life-core.mjs');
 const {checkedRoute}=require('./city-residents');

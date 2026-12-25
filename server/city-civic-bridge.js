@@ -39,7 +39,7 @@ function createCivicRoomBridge({enabled=false}={}){
     const result=room.residents?.confront(id,pos,at)||false;
     if(result===true){
       const seq=record(room,'resident-confront',id,at);
-      if(seq)room.residents?.observeIncident?.(id,seq,at);
+      if(seq){room.residents?.observeIncident?.(id,seq,at);room.residents?.dispatchCivicVisit?.(id,seq,at);}
     }
     return result;
   }

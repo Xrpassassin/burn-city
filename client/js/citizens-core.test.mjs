@@ -147,3 +147,11 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentInteractable(row),true);assert.equal(citizenRenderYaw({...actor,yaw:1.2,chatYaw:0}),1.2);
   assert.equal(sharedResidentRow([[...row.slice(0,8),-1]],id),null);assert.equal(sharedResidentRow([['rowan-hale',...row.slice(1)]],'rowan-hale'),null);
 }
+
+{
+  const id='rowan-hale',row=[id,-2,0,58,1.2,1,99,'responding',12,'approach'];
+  assert.equal(sharedResidentRow([row],id),row);assert.equal(sharedResidentChatAvailable(id,{authorityBound:true,hidden:false},[row],true),false);
+  assert.equal(sharedResidentRow([[...row.slice(0,9),'return']],id)?.[9],'return');
+  const hold=[...row.slice(0,5),0,...row.slice(6,9),'check'];assert.equal(sharedResidentRow([hold],id),hold);
+  for(const bad of [row.slice(0,9),[...row.slice(0,9),'unknown'],[...row.slice(0,8),0,'approach'],[...row.slice(0,9),'check'],['dex',...row.slice(1)]])assert.equal(sharedResidentRow([bad],bad[0]),null,'invalid municipal visit state');
+}

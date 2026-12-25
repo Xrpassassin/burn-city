@@ -2,6 +2,7 @@ import { makeCityWanted } from './city-wanted.mjs';
 import { sharedResidentReceipt, sharedSocialReceipt, sharedSocialRows } from './citizens-core.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { makeCurbClaimBudget } from './city-curb-confirm.mjs';
 import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
 import { chainCity } from './chain-city.mjs';
 // Burn City: interactive city layer.
@@ -54,14 +55,21 @@ const MOB=matchMedia('(pointer:coarse)').matches||/Mobi|Android|iPhone|iPad/.tes
 const token=()=>{try{return localStorage.bcToken||''}catch(e){return ''}};
 const PAL=[0x3cf3ff,0xff8a2a,0xb06bff,0x4dff9a,0xffd23c,0xff5ab4,0x5aa0ff,0xff4d4d];
 const colOf=s=>{let h=0;for(const ch of String(s))h=(h*31+ch.charCodeAt(0))|0;return PAL[Math.abs(h)%PAL.length]};
+// Existing per-socket ingress remains server-owned. Count only actual sends
+// locally so a single curb intent can reserve its fresh ground pose + claim.
+const curbClaimBudget=makeCurbClaimBudget();
+function sendCityPacket(o){if(!ws||ws.readyState!==1)return false;ws.send(JSON.stringify(o));curbClaimBudget.note(performance.now());return true;}
 window.__citySend=o=>{
-  if(!ws||ws.readyState!==1)return;
+  if(!ws||ws.readyState!==1)return false;
   // A touch event can arrive after a long frame. Refresh the truthful
   // presence before explicit street consent, marshal challenge or curb claim on this same
   // socket; the server still validates walking freshness and the lease.
-  if(o.t==='civic-support'||(o.t==='cv'&&(o.op==='claim'||o.op==='claim-active'))||(o.t==='wanted'&&['street-start','challenge'].includes(o.op)))sendPos(performance.now(),true);
+  const curbClaim=o.t==='cv'&&(o.op==='claim'||o.op==='claim-active');
+  if(curbClaim){
+    if(!curbClaimBudget.allows(2,performance.now())||!sendPos(performance.now(),true))return false;
+  }else if(o.t==='civic-support'||(o.t==='wanted'&&['street-start','challenge'].includes(o.op)))sendPos(performance.now(),true);
   if(o.t==='wanted'&&o.op==='leave')window.__traffic?.loaners?.noteLeaveIntent?.();
-  ws.send(JSON.stringify(o));
+  return sendCityPacket(o);
 };
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
 const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
@@ -130,7 +138,7 @@ function addMsg(m,live){if(hidden.has(m.acct))return;const row=el('div','cm');ro
 function toast(t){const d=el('div','ctoast',t);panel.append(d);setTimeout(()=>d.remove(),3200)}
 function renderFoot(){foot.replaceChildren();
   if(canChat){const f=el('form','cform'),i=el('input');i.maxLength=140;i.placeholder='Say something to the city…';i.setAttribute('aria-label','Chat message');i.enterKeyHint='send';
-    const b=el('button',null,'Send');f.append(i,b);f.onsubmit=e=>{e.preventDefault();let t=i.value.trim();if(!t||!ws||ws.readyState!==1)return;while(new Blob([t]).size>400)t=t.slice(0,-1);ws.send(JSON.stringify({t:'c',b:t}));i.value=''};
+    const b=el('button',null,'Send');f.append(i,b);f.onsubmit=e=>{e.preventDefault();let t=i.value.trim();if(!t||!ws||ws.readyState!==1)return;while(new Blob([t]).size>400)t=t.slice(0,-1);sendCityPacket({t:'c',b:t});i.value=''};
     i.addEventListener('keydown',e=>e.stopPropagation());i.addEventListener('keyup',e=>e.stopPropagation());foot.append(f);foot.append(pickBtn)}
   else{const a=el('a','csign','Sign in with XAMAN to chat');a.href='social/';foot.append(a,el('div','dim cnote','Guests can watch. Be kind: messages are moderated.'))}}
 renderFoot();
@@ -146,7 +154,7 @@ function applyWantedSnapshot(m){
 function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;window.__citySharedResidents=null;window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   // A new socket must receive its own welcome before publishing resident rows.
   // Old socket callbacks cannot restore a row after a reconnect or pause.
-  const residentSocket=ws;let residentWelcomed=false;
+  const residentSocket=ws;let residentWelcomed=false;curbClaimBudget.reset();
   civicPrecinctChannel.start(cityRoom,residentSocket);
   const publishResident=(m,welcome=false)=>{
     if(residentSocket!==ws||(!welcome&&!residentWelcomed))return;
@@ -209,10 +217,10 @@ addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);window.__cityS
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
 function myPos(){const c=W(),m=c.getMode();if(m==='explore')return [c.P.pos.x,c.P.pos.y,c.P.pos.z];if(m==='fly'){const d=c.drone&&c.drone();const q=d&&d.visible?d.position:c.C.position;return [q.x,q.y-2.4,q.z]}return [c.C.position.x,Math.max(0,c.C.position.y-2.4),c.C.position.z]}
 window.__cityWanted=cityWanted;
-function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&now-lastSend<250))return;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):loaners?.pendingOrigin??myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
+function sendPos(now,urgent=false){const loaners=window.__traffic?.loaners,cv=loaners?.publicDrive;if(cityWanted.active&&!cityWanted.citywide||!ws||ws.readyState!==1||(!urgent&&(now-lastSend<250||(loaners?.pendingClaimQueued&&!curbClaimBudget.allows(3,performance.now())))))return false;const hold=window.__citySpace?.isInfamousIntercept?.()?cityWanted.streetPose:null,sh=hold?null:window.__fleetShip?.()||null,p=(hold?[hold.x,hold.y,hold.z]:sh?sh.slice(0,3):loaners?.pendingOrigin??myPos()).map(v=>Math.round(v*10)/10),c=W();c.C.getWorldDirection(_d);const em=window.__moonwalk?.active&&c.getMode()==='explore'?'moonwalk':'',r=em?c.avatar.rotation.y:Math.round(Math.atan2(_d.x,_d.z)*100)/100,bt=window.__boat&&window.__boat.active?1:0,boatId=(bt&&window.__boat.cur?.id)||(window.__boat?.getSelectedBoat?.().id)||'skiff',sk=localStorage.bcDroneSkin==='drone_burncoin'?1:0,md=hold?'w':sh?'f':bt?'b':c.getMode()==='explore'?'w':'f',jt=!hold&&window.__jetThrust?1:0,pm=modelToWire(getPlayerModel()),k=p.join()+r+bt+boatId+sk+md+jt+pm+em+(sh?sh.join():'')+(cv?cv.join():'');
   // Keep the existing presence heartbeat comfortably inside Wanted’s 6.5s idle limit.
   const pursuing=cityWanted.active&&cityWanted.citywide,layoutV=cityWanted.citywide&&Number.isInteger(cityWanted.layoutV)?cityWanted.layoutV:undefined;
-  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return;lastPos=k;lastSend=now;ws.send(JSON.stringify({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})}))}
+  if(!urgent&&k===lastPos&&now-lastSend<(pursuing||cv||window.__traffic?.loaners?.acceptsPublic()?1000:5000))return false;lastPos=k;lastSend=now;return sendCityPacket({t:'p',x:p[0],y:p[1],z:p[2],r,b:bt,bt:boatId,k:sk,md,j:jt,pm,...(em?{em}:{}),...(sh?{sh}:{}),...(cv?{cv}:{}),...(layoutV!=null?{layoutV}:{})})}
 
 let fr=0,lastLoop=0,lastCivicPoll=0;function loop(now){requestAnimationFrame(loop);
   if(civicRequested&&now>=lastCivicPoll){lastCivicPoll=now+1000;civicPrecinctChannel.poll();}
@@ -247,6 +255,6 @@ function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.a
   if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:av.userData.avatarSkin?.model});myNft.rotation.y=Math.PI;av.add(myNft);setWalkerBodyHidden(av,true);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
   o.kids.forEach(k=>k.visible=k.userData.hideFor!==av.userData.avatarSkin?.model);setWalkerBodyHidden(av,false);av.userData.legs=o.legs;av.userData.arms=o.arms}   // hideFor: the jetpack box stays off on the Hover Mage
 addEventListener('bc-player-model',applyMine);   // Settings > Player switched the body: rebuild the NFT look on it
-addEventListener('bc-nft',()=>{applyMine();if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:'nft'}))});
+addEventListener('bc-nft',()=>{applyMine();if(ws&&ws.readyState===1)sendCityPacket({t:'nft'})});
 (function waitAv(){if(!window.__ready||!W())return setTimeout(waitAv,600);applyMine()})();
 

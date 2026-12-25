@@ -67,6 +67,8 @@ import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
 import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparison-presets.mjs';
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
 import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
+import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial} from './civic-mausoleum.mjs';
+import {companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
@@ -477,6 +479,12 @@ const matCache={};const towerMat=c=>matCache[c]||(matCache[c]=bMat(c,1.15));
 const stdCache={};const neonStd=(c,k)=>stdCache[c+'_'+k]||(stdCache[c+'_'+k]=new THREE.MeshStandardMaterial({color:0x0b1020,emissive:c,emissiveIntensity:k,metalness:.9,roughness:.3}));
 
 await stage(0.3,'Raising towers');
+// The optional landmark loads just two small local albedos. Ordinary city
+// entry never fetches them; on failure the original profile falls back safely.
+const MAUSOLEUM_PROFILES_ACTIVE=E.nodes.map(n=>mausoleumProfile(n,Q,planet)).filter(Boolean);
+const MAUSOLEUM_TEXTURES=MAUSOLEUM_PROFILES_ACTIVE.length?await loadMausoleumTextures(THREE,R):null;
+const MAUSOLEUM_ARTS=new Map();
+for(const profile of MAUSOLEUM_PROFILES_ACTIVE)MAUSOLEUM_ARTS.set(profile.name,profile.order==='burn'?await loadMausoleumArt(THREE,document,R,MAUSOLEUM_TEXTURES):makeCompanionArt(THREE,document,R,profile,MAUSOLEUM_TEXTURES));
 // ---------- towers (hero buildings) ----------
 const pick=[],colliders=[],anim=[],labelEls=[];
 const segGeo=new THREE.CylinderGeometry(.82,1,1,4,1);segGeo.rotateY(Math.PI/4);
@@ -529,23 +537,26 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  // crown parts share the spire material, batchStatic merges them); plain / pencil = slim and plain (no fins, edges, glass or crowns)
  const GR=n.name==='XRP'?null:n.grade,grand=GR==='grand',plain=GR==='plain',pen=!!n.pencil;
  const SIL=n.name==='XRP'?2:grand?1:pen?2:Math.min(3,T),sides=n.name==='XRP'?12:grand?(n.minor?6:8):SIL===0?4:SIL===1?(n.minor?4:6):n.minor?6:8;
- let y=0,cw=n.w;const segs=n.minor?2:n.name==='XRP'?5:4;const key=EMBER_VISTA&&emberVistaCore(n.name)?1:0;const mat=grand?grandMat(n.th.c,T,key):tierMat(n.th.c,T,key);const segInfo=[];
- for(let s=0;s<segs;s++){const sh=n.h*(s===0?.42:.58/(segs-1)),top=pen?cw*.96:cw*(SIL===0?.97:SIL===1?1:s===segs-1?.62:.84);const geo=new THREE.CylinderGeometry(top,cw,sh,sides,1),ug=new THREE.CylinderGeometry(top/cw,1,1,sides,1);
-  if(sides===4){ug.rotateY(Math.PI/4);geo.rotateY(Math.PI/4)}const m=new THREE.Mesh(ug,mat);m.scale.set(cw,sh,cw);m.position.y=y+sh/2;if(SIL===3&&!n.minor){m.rotation.y=s*.32;}g.add(m);segInfo.push({y,sh,cw,top});
-  if(!n.minor&&T>=2&&!plain){const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:emberLandmark(n)?EMBER_LANDMARK_TRIM.edge:.45}));e.position.copy(m.position);g.add(e)}
-  const ledge=new THREE.Mesh(new THREE.CylinderGeometry(top*1.14,top*1.18,.6,sides),neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.ledge:.9));ledge.position.y=y+sh;g.add(ledge);
+ let y=0,cw=n.w;const segs=n.minor?2:n.name==='XRP'?5:4;const key=EMBER_VISTA&&emberVistaCore(n.name)?1:0;const profile=mausoleumProfile(n,Q,planet),art=profile&&MAUSOLEUM_ARTS.get(profile.name),mausoleum=art&&profile,companion=mausoleum&&profile.order!=='burn';const mat=mausoleum?(n.mausoleumMat||(n.mausoleumMat=(companion?companionBodyMaterial:mausoleumBodyMaterial)(THREE,{art,node:n,profile:mausoleum,sides,silhouette:SIL,U,fogU,FOGV,TAIL}))):grand?grandMat(n.th.c,T,key):tierMat(n.th.c,T,key);const segInfo=[];
+ if(mausoleum){mat.uniforms.facets.value=sides;mat.uniforms.silhouette.value=SIL;mat.uniforms.entranceDir.value.set(...(companion?companionFrontDirection(n,sides):mausoleumEntranceDirection(sides)));const fill=()=>{mat.uniforms.artScale.value.set(n.sxz||1,(n.sy||1)*(n.gk||1));if(companion){const f=companionFill(profile,U.day.value);art.stone.emissiveIntensity=f.stone;art.cornice.emissiveIntensity=f.cornice;}else{art.stone.emissiveIntensity=.16+.44*U.day.value;art.cornice.emissiveIntensity=.12+.35*U.day.value;}};fill();anim.push(fill);}
+ for(let s=0;s<segs;s++){const sh=n.h*(s===0?.42:.58/(segs-1)),top=pen?cw*.96:cw*(SIL===0?.97:SIL===1?1:s===segs-1?.62:.84);const geo=new THREE.CylinderGeometry(top,cw,sh,sides,1);let ug=new THREE.CylinderGeometry(top/cw,1,1,sides,1);
+  if(sides===4){ug.rotateY(Math.PI/4);geo.rotateY(Math.PI/4)}if(mausoleum){const flat=flatMausoleumShaft(ug);ug.dispose();ug=flat;}const m=new THREE.Mesh(ug,mat);m.scale.set(cw,sh,cw);m.position.y=y+sh/2;if(SIL===3&&!n.minor){m.rotation.y=s*.32;}g.add(m);segInfo.push({y,sh,cw,top});
+  if(!n.minor&&T>=2&&!plain){const e=new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:col,transparent:true,opacity:mausoleum?.17:emberLandmark(n)?EMBER_LANDMARK_TRIM.edge:.45}));e.position.copy(m.position);g.add(e)}
+  const ledgeGeo=mausoleum?(companion?makeCompanionCornice(THREE,profile,top,sides):makeClassicalCornice(THREE,top,sides)):new THREE.CylinderGeometry(top*1.14,top*1.18,.6,sides);if(mausoleum)scaleStoneUV(ledgeGeo,Math.max(1,top*2.1),1);const ledge=new THREE.Mesh(ledgeGeo,mausoleum?art.cornice:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.ledge:.9));ledge.position.y=y+sh;g.add(ledge);
   if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const hub=EMBER_HUB&&n.name==='XRP';
    // The civic tower alone has a fixed, non-data-scaled footprint. Replace its
    // existing ribs rather than add ground props, traversable geometry or lights.
-   const rib=hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
+   const plan=mausoleum?(companion?companionColumnPlan(profile,cw,sh,sides):columnPlan(cw,sh,sides)):null;const rib=plan?(companion?makeCompanionColumn(THREE,plan):makeClassicalColumn(THREE,plan)):hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
    if(hub){const p=rib.attributes.position;for(let i=0;i<p.count;i++)p.setXYZ(i,...emberHubRibVertex(p.getX(i),p.getY(i),p.getZ(i),cw,sh));rib.computeVertexNormals();}
-   const fin=new THREE.Mesh(rib,hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
-   if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
+   const fin=new THREE.Mesh(rib,plan?art.stone:hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
+   if(plan){const an=k/sides*Math.PI*2;fin.position.set(Math.cos(an)*plan.center,plan.foot+plan.height*.5,Math.sin(an)*plan.center);}
+   else if(!hub)fin.position.set(Math.cos(a)*cw*.98,sh*.45,Math.sin(a)*cw*.98);fin.rotation.y=-a;g.add(fin)}
   y+=sh;cw=pen?top:grand?top*.8:SIL===0?top*.96:SIL===1?top*.78:top*.9}
+ if(companion&&!n.minor&&!plain){const pediment=makeCompanionPediment(THREE,profile,segInfo[0],sides,companionFrontDirection(n,sides));g.add(new THREE.Mesh(pediment,art.cornice));}
  const civicCrown=EMBER_CROWN&&emberCrownEligible(n.name,T,plain,pen,n.minor);
  // Keep amber ledges and crown-band accents as before; only the stepped
  // main shaft and signature pinnacles become dark shared structural metal.
- const spM=neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spR=cw*(pen?.98:.55),spire=new THREE.Mesh(civicCrown?civicCrownGeometry(spR,spH,sides):new THREE.ConeGeometry(spR,spH,sides),civicCrown?PM.padM:spM);spire.position.y=y+spH/2;g.add(spire);
+ const spM=mausoleum?art.darkStone:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.spire:1.4),spH=n.h*(pen?.14:grand?(n.minor?.24:.34):n.minor?.18:.3);const spR=cw*(pen?.98:.55),spire=new THREE.Mesh(civicCrown?civicCrownGeometry(spR,spH,sides):new THREE.ConeGeometry(spR,spH,sides),civicCrown?PM.padM:spM);spire.position.y=y+spH/2;g.add(spire);
  if(grand&&!(T>=4&&!n.minor)){// grand crown: corner pinnacles + a crown band, all on the spire material (merged into the spire's draw)
   const pk=sides>=8?4:3;for(let k=0;k<pk;k++){const a=k/pk*6.283+Math.PI/sides,p=new THREE.Mesh(new THREE.ConeGeometry(cw*.13,spH*.42,4),spM);p.position.set(Math.cos(a)*cw*.86,y+spH*.21,Math.sin(a)*cw*.86);g.add(p)}
   const band=new THREE.Mesh(new THREE.CylinderGeometry(cw*1.02,cw*1.08,Math.max(.5,n.h*.012),sides,1,true),spM);band.position.y=y-Math.max(.5,n.h*.012)*.5-.4;g.add(band)}
@@ -558,7 +569,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
  if(!rb&&!n.minor&&TIER!=='low'){const k=T>=3?4:T>=1?3:2;for(let q=0;q<k;q++){const an=q/k*6.283+.4,r=cw*.78;ROOF.push([n.pos.x+Math.cos(an)*r,y,n.pos.z+Math.sin(an)*r,cw*(.22+.08*(q%2)),.9+.5*(q%3),an])}
   if(T>=2&&T<4)ROOF.push([n.pos.x,y,n.pos.z,-cw*.5,0,0]);}
  tierParts(n,g,segInfo,y,spH,cw,sides);
- const pad=new THREE.Mesh(new THREE.CylinderGeometry(n.w*1.85,n.w*2.05,.5,40),new THREE.MeshStandardMaterial({color:0x0b1020,metalness:.85,roughness:.35}));pad.position.y=.25;g.add(pad);
+ const padGeo=mausoleum?(companion?makeCompanionPlinth(THREE,profile,n.w):makeClassicalPlinth(THREE,n.w)):new THREE.CylinderGeometry(n.w*1.85,n.w*2.05,.5,40);if(mausoleum)scaleStoneUV(padGeo,Math.max(1,n.w*1.4));const pad=new THREE.Mesh(padGeo,mausoleum?art.darkStone:new THREE.MeshStandardMaterial({color:0x0b1020,metalness:.85,roughness:.35}));pad.position.y=.25;g.add(pad);
  const pr=new THREE.Mesh(new THREE.RingGeometry(n.w*1.9,n.w*2.05,64),new THREE.MeshBasicMaterial({color:col,side:2}));pr.rotation.x=-Math.PI/2;pr.position.y=.52;g.add(pr);
  const hit=new THREE.Mesh(new THREE.CylinderGeometry(n.w*1.2,n.w*1.2,n.top,8),new THREE.MeshBasicMaterial({visible:false}));hit.position.y=n.top/2;hit.userData={kind:'tower',node:n};g.add(hit);
  if(rb){const i=pick.indexOf(n.hit);if(i>=0)pick[i]=hit;else pick.push(hit);n.hit=hit;n.animR=[a0,anim.length];g.children.forEach(c=>c.userData.hero=1);return g}
@@ -2328,6 +2339,7 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
  if(CIVIC_GROUND)u.searchParams.set('civicground','1');
+ for(const profile of MAUSOLEUM_PROFILES_ACTIVE)u.searchParams.set(profile.flag,'1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}
  if(EMBER_VISTA){u.searchParams.set('embervista','1');if(!EMBER_RAIL)u.searchParams.set('emberrails','0');if(!EMBER_ARCHITECTURE)u.searchParams.set('emberarchitecture','0');if(!EMBER_FIRE)u.searchParams.set('emberfire','0');if(EMBER_CROWN)u.searchParams.set('embercrown','1');}if(wMode!=='auto')u.searchParams.set('weather',wMode);if(+$('tod').value>0)u.searchParams.set('tod',$('tod').value);

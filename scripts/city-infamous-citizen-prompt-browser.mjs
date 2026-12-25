@@ -59,8 +59,14 @@ try{
    assert.ok(!label?.startsWith('Talk to '),'does not offer impossible conversation during pursuit');
    assert.ok(!apparent?.includes('Talk to '),'no false visible conversation prompt');
    await press(page.getByRole('button',{name:'Stand down',exact:true}));
-   await page.waitForFunction(()=>!window.__cityWanted.active&&window.__city.P.near?.label.startsWith('Talk to '));
-   assert.ok(await nearCitizen());assert.match(await prompt.textContent(),/Talk to /);
+   // Sample the restored prompt and real moving citizen in the same rendered
+   // frame. Separate round trips can straddle a citizen crossing 2.2 metres.
+   const restored=await page.waitForFunction(()=>{
+    const p=window.__city.P.pos,label=window.__city.P.near?.label||'',el=document.querySelector('#prompt');
+    const matches=window.__cityCitizens.agents.filter(a=>!a.hidden&&(a.named?.id||a.mind?.profile?.id)&&Math.hypot(p.x-a.x,p.z-a.z)<2.2);
+    return !window.__cityWanted.active&&label.startsWith('Talk to ')&&matches.length&&el&&getComputedStyle(el).display!=='none'&&el.getBoundingClientRect().width>0&&el.textContent.includes('Talk to ')?{label,visible:el.textContent,near:matches.length}:false;
+   }).then(h=>h.jsonValue());
+   assert.ok(restored.near>0);assert.match(restored.label,/^Talk to /);assert.match(restored.visible,/Talk to /);
    assert.ok(wire.some(m=>m.active&&m.why==='challenge')&&wire.some(m=>!m.active&&m.why==='leave'),'server confirms both transitions');
    const after=await actor();assert.ok(Math.hypot(after[0]-start[0],after[2]-start[2])<.25,'stands down in place');
    await use();await sheet.waitFor({state:'visible'});await screenshot('restored-chat');

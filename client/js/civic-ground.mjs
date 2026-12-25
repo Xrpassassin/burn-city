@@ -1,6 +1,6 @@
-// Optional XRPL ground-material preview. Existing city geometry and district
+// Default XRPL civic ground material; explicit civicground=0 rolls back. Existing city geometry and district
 // effects remain authoritative; no objects, nav surfaces or textures added.
-export function civicGroundEnabled(query,planet){return !planet&&query.get('civicground')==='1';}
+export function civicGroundEnabled(query,planet){return !planet&&query.get('civicground')!=='0';}
 export const CIVIC_GROUND_PROFILE=Object.freeze({slabWidth:1.2,slabLength:.65,fadeStart:320,fadeEnd:480});
 // Staggered stone slabs, matte mineral color and small tone variation. Derivative
 // fade suppresses fine joints/contrast before the slabs become subpixel. The

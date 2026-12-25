@@ -2356,7 +2356,7 @@ $('quality').onchange=e=>{localStorage.setItem('bc_quality',e.target.value);$('l
 $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1=v=>v.toFixed(1);
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
- if(CIVIC_GROUND)u.searchParams.set('civicground','1');
+ if(!planet&&!CIVIC_GROUND)u.searchParams.set('civicground','0');
  if(RAIL_GLOW)u.searchParams.set('railglow','1');
  for(const profile of MAUSOLEUM_PROFILES_ACTIVE)u.searchParams.set(profile.flag,'1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}

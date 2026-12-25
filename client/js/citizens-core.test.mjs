@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, sharedResidentReceipt } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, sharedResidentReceipt, citizenRenderYaw, sharedResidentInteractable } from './citizens-core.mjs';
 const root = new URL('../', import.meta.url);
 const models = JSON.parse(readFileSync(new URL('assets/citizens/models.json', root)));
 const ids = models.models.map(m => m.id);
@@ -127,4 +127,16 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentRow([[...duty.slice(0,7),'startled']],id),null);
   assert.equal(sharedResidentRow([['calloway',-9,0,54,0,0,2,'acknowledging']],'calloway'),null);
   assert.equal(sharedResidentChatAvailable(id,{authorityBound:true,hidden:false},[normal],true),false,'duty-only preview does not invent NPC chat persona');
+}
+
+{
+  const id='calloway',witness=[id,-7,0,54,1.57,0,32,'observing',4],actor={authorityBound:true,hidden:false,sharedResidentState:'observing'};
+  assert.equal(sharedResidentRow([witness],id),witness);
+  assert.equal(sharedResidentInteractable(witness),true);
+  assert.equal(sharedResidentInteractable([...witness.slice(0,7),'startled']),false);
+  assert.equal(citizenRenderYaw({...actor,yaw:witness[4],chatYaw:0}),witness[4],'server facing supersedes client-local chat gaze only during reaction');
+  assert.equal(sharedResidentChatAvailable(id,actor,[witness],true),true,'watching does not suspend normal conversation');
+  for(const malformed of [witness.slice(0,8),[...witness.slice(0,8),0],[...witness.slice(0,8),1.2],[...witness.slice(0,5),1,...witness.slice(6)],[...witness,9]])assert.equal(sharedResidentRow([malformed],id),null,'invalid observing cause or motion');
+  assert.equal(sharedResidentRow([[...witness.slice(0,8),2]],'dex'),null);
+  assert.equal(sharedResidentRow([['rowan-hale',...witness.slice(1)]],'rowan-hale'),null,'officer uses existing duty state only');
 }

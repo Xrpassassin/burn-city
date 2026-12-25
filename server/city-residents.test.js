@@ -124,3 +124,45 @@ test('optional paired residents publish one canonical authoritative meeting, sep
   blocked=false;v++;a.tick(work+5500);assert.equal(rows().length,2);
   assert.ok(rows()[1][1]-rows()[0][1]>=1.59);
 });
+
+test('civic witness stays on actual checked route, observes one accepted event then resumes without a jump',()=>{
+  const {OBSERVE_MS}=require('./city-residents');
+  const {cityBlocked}=require('./city-blockers');
+  // Every pair of positions on both actual routes remains within the witness
+  // radius, mapped, with an open plaza sightline. No new route is authored.
+  for(let x=-9;x<=-6;x+=.25)for(let z=54;z<=57.5;z+=.25){
+    assert.ok(Math.hypot(4-x,z-54)<16);
+    assert.equal(cityBlocked({x,y:0,z:54},{x:4,y:0,z}),false);
+  }
+  const a=makeResidents(()=>{}, {now:1000});
+  const row=id=>a.snapshot().find(r=>r[0]===id),pos=r=>({x:r[1],y:0,z:r[3]});
+  a.tick(3100);const before=row('calloway'),target=row('dex');
+  assert.equal(a.observeIncident('dex',1,3100),false,'no accepted incident');
+  assert.equal(a.confront('dex',pos(target),3100),true);
+  assert.equal(a.observeIncident('dex',0,3100),false,'no actual sequence');
+  assert.equal(a.observeIncident('dex',14,3100),true);
+  const witness=row('calloway');
+  assert.deepEqual(witness.slice(1,4),before.slice(1,4));
+  assert.equal(witness[4],Math.atan2(target[1]-witness[1],target[3]-witness[3]));
+  assert.deepEqual(witness.slice(7),['observing',14]);assert.equal(witness[5],0);
+  assert.equal(a.snapshot().length,2);assert.equal(a.observeIncident('dex',14,3100),false);
+  a.tick(3100+OBSERVE_MS-1);assert.deepEqual(row('calloway'),witness);
+  a.tick(3100+OBSERVE_MS);const resume=row('calloway');assert.equal(resume[7],'normal');
+  assert.deepEqual(resume.slice(1,4),witness.slice(1,4));assert.equal(resume[5],1);
+  a.tick(3100+OBSERVE_MS+500);assert.ok(row('calloway')[1]>resume[1]&&row('calloway')[1]-resume[1]<=.5);
+  assert.equal(row('calloway').length,8,'cause cleared after observation');
+});
+
+test('witness observation neither retargets nor blocks a real direct confrontation; obstructed view fails closed',()=>{
+  let wall=false;const a=makeResidents(()=>{}, {now:1000,view:()=>({v:1}),map:()=>true,blocked:(from,to)=>wall&&Math.abs(from.x-to.x)>9});
+  const row=id=>a.snapshot().find(r=>r[0]===id),pos=r=>({x:r[1],y:0,z:r[3]});
+  a.tick(2000);wall=true;assert.equal(a.confront('dex',pos(row('dex')),2000),true);
+  assert.equal(a.observeIncident('dex',1,2000),false,'blocked line prevents witness response');
+  assert.equal(row('calloway')[7],'normal');wall=false;
+  a.tick(6000);assert.equal(a.confront('dex',pos(row('dex')),6000),true);
+  assert.equal(a.observeIncident('dex',2,6000),true);const witness=row('calloway');
+  a.tick(6900);assert.equal(a.confront('calloway',pos(witness),6900),true,'normal action supersedes watching');
+  const startled=row('calloway');assert.equal(startled[7],'startled');assert.deepEqual(startled.slice(1,4),witness.slice(1,4));
+  assert.equal(a.observeIncident('calloway',3,6900),false,'already-startled source is never re-routed');
+  a.tick(10400);assert.deepEqual(row('calloway').slice(1,4),witness.slice(1,4));
+});

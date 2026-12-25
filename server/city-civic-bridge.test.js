@@ -30,12 +30,14 @@ test('actual entity callbacks accepted once, rejected/duplicate/unknown do not a
   ]);
   assert.equal(p.civic.lastSeq,2);
   assert.equal(r.residents.snapshot().find(row=>row[0]==='dex')[7],'startled');
+  assert.deepEqual(r.residents.snapshot().find(row=>row[0]==='calloway').slice(7),['observing',1],'witness linked to real accepted civic sequence, not courier event');
   assert.equal(b.packet(r,1201),null);
 });
 test('wrapper preserves feature-off and rejected originals, only proven known target receipts',()=>{
   const off=createCivicRoomBridge(),r=makeRoom();
   assert.equal(off.confront(r,'calloway',calloway,1000),true);
   assert.equal(off.contact(r,'xrp-courier-1',courier,1000),'accepted');
+  assert.equal(r.residents.snapshot().find(row=>row[0]==='dex')[7],'normal','feature off has original unmodified independent route');
   assert.equal(off.welcome(r,1000),null);assert.equal(off.packet(r,1000),null);
   const b=createCivicRoomBridge({enabled:true});
   for(const room of [makeRoom({key:'solana'}),makeRoom({citywide:false}),makeRoom({resident:false,traffic:false}),makeRoom({resident:false,interaction:false})]){
@@ -145,6 +147,10 @@ test('actual city.js server wiring: two recipients, accepted guard, forged packe
   assert.equal(a.civic.history[0].kind,'resident-confront');
   assert.equal(a.civic.history[0].target,'calloway');
   assert.equal(a.civic.districts[0].strain,12);
+  const residentRow=ws=>ws.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='dex');
+  assert.deepEqual(residentRow(actor),residentRow(observer));
+  assert.deepEqual(residentRow(actor).slice(7),['observing',a.civic.lastSeq]);
+  assert.equal(residentRow(actor)[5],0);
   assert.ok(!observer.received.some(m=>m.t==='wanted'&&m.id===observer.welcome.id&&m.active),'passive observer remains out of pursuit');
   assert.ok(actor.received.filter(m=>m.t==='s').every(m=>!Object.hasOwn(m,'civic')),'no repeated civic payload on pose frames');
   assert.ok(!JSON.stringify(a).includes(actor.welcome.name));assert.ok(!JSON.stringify(a).includes('test-ip'));

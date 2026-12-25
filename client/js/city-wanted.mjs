@@ -1,4 +1,4 @@
-import { sharedResidentRow, SHARED_RESIDENT_IDS } from './citizens-core.mjs';
+import { sharedResidentRow, sharedResidentInteractable, SHARED_RESIDENT_IDS } from './citizens-core.mjs';
 import * as THREE from 'three';
 import { CITY_PULSE as PULSE } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
@@ -205,7 +205,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(onlyId&&id!==onlyId)continue;
       const r=sharedResidentRow(window.__citySharedResidents,id);
       const a=window.__cityCitizens?.agents?.find(actor=>actor.named?.id===id);
-      if(r?.[7]!=='normal'||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)continue;
+      if(!sharedResidentInteractable(r)||!a||a.hidden||!a.authorityBound||Math.abs(p.y-r[2])>.7)continue;
       const pos={x:r[1],y:r[2],z:r[3]},dist=Math.hypot(p.x-pos.x,p.z-pos.z);
       if(dist>=best||!shotOpen(p,pos)||Math.hypot(p.x-a.x,p.z-a.z)>=2.2)continue;
       nearest={id,name:a.named.name};best=dist;

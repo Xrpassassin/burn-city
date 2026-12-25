@@ -101,7 +101,7 @@ export function lowStreetWalkerCounts(lengths, cap=40) {
 // Authority heading wins over a locally selected conversation gaze in both
 // skinned and instanced LODs. A zero-valued conversation yaw is valid.
 export function citizenRenderYaw(actor) {
-  return actor.sharedSocial||actor.sharedResidentState==='startled'||actor.named?.id===SHARED_OFFICER.id
+  return actor.sharedSocial||['startled','observing'].includes(actor.sharedResidentState)||actor.named?.id===SHARED_OFFICER.id
     ? actor.yaw : (actor.chatYaw ?? actor.yaw);
 }
 
@@ -207,12 +207,13 @@ export function sharedSocialActivity(row,id){
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r.length===10&&r[7]==='normal'&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled')))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r.length===10&&r[7]==='normal'&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]):r[7]==='normal'||(id===SHARED_OFFICER.id?r[7]==='acknowledging':r[7]==='startled'||(SHARED_RESIDENT_IDS.includes(id)&&r[7]==='observing'&&r.length===9&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
 }
+export function sharedResidentInteractable(row){return row?.[7]==='normal'||row?.[7]==='observing';}
 export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {
   if(socialEnabled===true&&(SHARED_SOCIAL_IDS.includes(id)||actor?.sharedSocialId))return false; // observation-only preview, no newly fabricated interaction
   if(id===SHARED_OFFICER.id)return false; // duty-only preview, no fabricated chat persona
   if(!sharedResidentRequired(id,rows,enabled))return true;
   const row=sharedResidentRow(rows,id);
-  return !!(actor?.authorityBound&&!actor.hidden&&row?.[7]==='normal'&&actor.sharedResidentState!=='startled');
+  return !!(actor?.authorityBound&&!actor.hidden&&sharedResidentInteractable(row)&&actor.sharedResidentState!=='startled');
 }

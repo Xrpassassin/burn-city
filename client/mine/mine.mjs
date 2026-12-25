@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three/build/three.module.min.js';
 import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,inHub} from './core.mjs';
 import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
+import {makeRockPixels,ROCK_TEXTURE_SIZE} from './rock-texture.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -11,10 +12,17 @@ let renderer;
 try{renderer=new THREE.WebGLRenderer({canvas,antialias:false,alpha:false});}
 catch(error){$('message').textContent='3D rendering is unavailable on this device. Return to City.';document.querySelectorAll('button').forEach(b=>b.disabled=true);throw error;}
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;
-renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;
+const stonePreview=new URLSearchParams(location.search).get('stone')==='1';
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=stonePreview ? .86 : 1.2;
 const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
-scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,1.65));
-const lamp=new THREE.PointLight(0xffd6a1,30,13,2);scene.add(lamp);
+if(stonePreview){
+ // One tiny tile, one existing material, no additional meshes or draw calls.
+ const rock=new THREE.DataTexture(makeRockPixels(),ROCK_TEXTURE_SIZE,ROCK_TEXTURE_SIZE,THREE.RGBAFormat);
+ rock.wrapS=rock.wrapT=THREE.RepeatWrapping;rock.magFilter=THREE.LinearFilter;rock.minFilter=THREE.LinearMipmapLinearFilter;rock.generateMipmaps=true;rock.needsUpdate=true;
+ material.map=rock;material.bumpMap=rock;material.bumpScale=.055;material.roughness=.96;
+}
+scene.add(new THREE.HemisphereLight(0xb1c5d6,0x493323,stonePreview ? .65 : 1.65));
+const lamp=new THREE.PointLight(0xffd6a1,stonePreview?15:30,13,2);scene.add(lamp);
 const chunks=new Map();let faces=0,triangles=0,yaw=0,pitch=0,held=false,activeInput=null,drag=null; // no audio playback in this practice.
 const direction=()=>lookDirection(yaw,pitch);
 function remove(k){const old=chunks.get(k);if(!old)return;if(old.mesh){scene.remove(old.mesh);old.mesh.geometry.dispose();}chunks.delete(k);}
@@ -24,7 +32,7 @@ function updateChunks(dirty=[],reset=false){
  for(const k of dirty)if(wanted.has(k))remove(k);
  for(const k of wanted){if(chunks.has(k))continue;
   const m=meshChunk((...p)=>mine.cell(...p),...k.split(',').map(Number));let mesh=null;
-  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(m.colors,3));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
+  if(m.faces){const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(m.positions,3));geo.setAttribute('normal',new THREE.BufferAttribute(m.normals,3));geo.setAttribute('color',new THREE.BufferAttribute(m.colors,3));if(stonePreview)geo.setAttribute('uv',new THREE.BufferAttribute(m.uvs,2));geo.setIndex(new THREE.BufferAttribute(m.indices,1));geo.computeBoundingSphere();
    mesh=new THREE.Mesh(geo,material);mesh.name='rock chunk '+k;scene.add(mesh);}
   chunks.set(k,{mesh,faces:m.faces});
  }

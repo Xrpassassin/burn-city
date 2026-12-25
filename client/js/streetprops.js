@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry, pocketCourtyardMaterial } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
+import { buildCityTreeGeometry, makeCityTreeMaterial } from './street-tree-geometry.mjs';
 import {streetPorticoEnabled,streetPorticoIndex,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
@@ -29,8 +30,20 @@ const merge = parts => mergeGeometries(parts, false);
 
 // ---- prop models (local: x = along the street, z = away from the road, y up)
 const MODELS = {
-  bench: () => merge([box(1.8, .08, .5, 0, .45, 0, COL.wood), box(1.8, .5, .07, 0, .72, .24, COL.wood), box(.08, .45, .45, -.8, .225, 0, COL.metal), box(.08, .45, .45, .8, .225, 0, COL.metal), box(1.82, .02, .03, 0, .49, -.25, COL.cyan)]),
-  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), cyl(.09, .12, 1.6, 0, 1.3, 0, COL.trunk, 7), ball(.95, 0, 2.45, 0, COL.leaf, 1), ball(.6, .45, 2.05, .25, COL.leaf2, 1), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
+  // Park bench: four seat slats and three back slats on cast-metal legs with armrests (same 1.8 x .5 m footprint).
+  bench: () => merge([
+    ...[-.18, -.06, .06, .18].map((z, i) => box(1.8, .055, .103, 0, .45, z, i % 2 ? 0x8a6449 : 0x967157)),
+    ...[.56, .69, .82].map((y, i) => box(1.8, .101, .055, 0, y, .22, i % 2 ? 0x8a6449 : 0x967157)),
+    ...[-.78, .78].flatMap(x => [box(.06, .45, .43, x, .225, 0, COL.metal), box(.055, .29, .055, x, .59, .197, COL.metal), box(.065, .043, .38, x, .63, 0, COL.metal)])
+  ]),
+  // Planter box only: the branching shade tree is drawn separately (two instanced species) at the same spot.
+  planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
+  // Curbside mailbox: blue box, domed lid, mail slot and label plate on two short legs.
+  mail: () => merge([
+    box(.54, .79, .45, 0, .576, 0, 0x354b5a), box(.56, .11, .48, 0, 1.01, 0, 0x405967),
+    box(.36, .046, .022, 0, .89, -.237, 0x151d22), box(.24, .075, .024, 0, .735, -.237, 0xc6c8b8),
+    ...[-.16, .16].map(x => box(.105, .21, .28, x, .11, 0, 0x3d4243))
+  ]),
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
   hydrant: () => merge([cyl(.16, .2, .62, 0, .31, 0, COL.red, 10), ball(.17, 0, .65, 0, COL.red, 1), colored(new THREE.CylinderGeometry(.07, .07, .42, 8).rotateZ(Math.PI / 2).translate(0, .42, 0), COL.steel), cyl(.21, .21, .05, 0, .05, 0, COL.dark, 10)]),
   rack: () => merge([...[-.7, -.23, .23, .7].map(x => colored(new THREE.TorusGeometry(.3, .03, 6, 12, Math.PI).translate(x, .08, 0), COL.steel)), box(1.7, .04, .04, 0, .38, 0, COL.steel)]),
@@ -99,6 +112,7 @@ function build() {
     return true;
   };
   let slot = 0;
+  const mailSlots = [];   // sidewalk slots left empty by the original mix; mailboxes fill some of them afterwards
   for (const s of st) {
     // sample the street as a polyline
     const pts = [];
@@ -112,7 +126,7 @@ function build() {
       const r = hsh(Math.round(x), Math.round(z));
       // lamps on a steady rhythm, the rest from a weighted mix
       const k = (slot % 3 === 0) ? 'lamp' : r < .2 ? 'bench' : r < .38 ? 'planter' : r < .5 ? 'bin' : r < .6 ? 'hydrant' : r < .68 ? 'rack' : r < .72 ? 'shelter' : r < .755 ? 'plaza' : null;
-      if (!k) continue;
+      if (!k) { if (r >= .755 && r < .855) mailSlots.push({ x, z, nx, nz, s }); continue; }
       const rad = { lamp: .4, bench: 1, planter: 1.3, bin: .4, hydrant: .3, rack: 1, shelter: 2.3, plaza: 3.4 }[k];
       const off = k === 'plaza' ? 2.2 : k === 'shelter' ? .6 : 0;   // big pieces sit a little further back
       const px = x + nx * off, pz = z + nz * off;
@@ -124,6 +138,16 @@ function build() {
       addPhysics(c, SK, k, px, pz, face);
       if (k === 'lamp') flames.push({ x: px, z: pz, y: 4.43 });
     }
+  }
+  // Mailboxes: placed only after every original prop, in slots the original mix left empty, so no existing
+  // bench, planter, lamp, shelter or plaza moves and their colliders/skate pieces stay exactly as before.
+  lists.mail = [];
+  for (const m of mailSlots) {
+    if (distToStreet(st, m.x, m.z, m.s) < 7.5) continue;   // same intersection clearance as the original slots (own street skipped)
+    if (!free(m.x, m.z, .38)) continue;
+    taken.push({ x: m.x, z: m.z, r: .38 });
+    lists.mail.push({ x: m.x, z: m.z, yaw: Math.atan2(m.nx, m.nz) });
+    addPhysics(c, SK, 'mail', m.x, m.z, Math.atan2(m.nx, m.nz));
   }
   // instanced meshes
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35, envMapIntensity: 1 });
@@ -156,13 +180,52 @@ function build() {
     L.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); im.setMatrixAt(i, m4); });
     im.computeBoundingSphere(); im.castShadow = tier === 'high' && (k === 'planter' || k === 'lamp'); im.receiveShadow = false; grp.add(im);
   }
+  // Planter shade trees: two species, a seeded yaw and a modest size spread keep neighbours from looking cloned.
+  // Same planter positions as before; the trunk collider (.2) and skate ledge are unchanged.
+  const treeTris = {};
+  if (lists.planter.length) {
+    const treeMat = makeCityTreeMaterial();
+    for (const [j, kind] of ['oak', 'willow'].entries()) {
+      const L = lists.planter.filter(o => Number(hsh(o.x, o.z) > .48) === j);
+      if (!L.length) continue;
+      const geo = buildCityTreeGeometry({ kind, low: tier === 'low' });
+      treeTris[kind] = geo.attributes.position.count / 3;
+      const im = new THREE.InstancedMesh(geo, treeMat, L.length);
+      im.name = 'street-planter-tree-' + kind;
+      L.forEach((o, i) => {
+        const seed = hsh(o.x * 2, o.z * .71), scale = .78 + seed * .26;
+        qn.setFromAxisAngle(up, seed * 6.283);
+        m4.compose(v.set(o.x, .56, o.z), qn, one.set(scale, scale, scale));
+        im.setMatrixAt(i, m4);
+      });
+      one.set(1, 1, 1); im.computeBoundingSphere(); im.castShadow = false; grp.add(im);
+    }
+  }
+  // Transit-stop boards on every existing bus shelter, including the one that can become the stone portico,
+  // so the portico preview keeps exactly the same street-furniture meshes, counts and transforms as without it.
+  let transitBoards = 0;
+  {
+    const shelters = lists.shelter;
+    if (shelters.length) {
+      const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 72;
+      const g = canvas.getContext('2d'); g.fillStyle = '#203442'; g.fillRect(0, 0, 256, 72);
+      g.fillStyle = '#e4e1ce'; g.fillRect(0, 66, 256, 6);
+      g.font = 'bold 27px system-ui'; g.textAlign = 'center'; g.fillText('BURN CITY TRANSIT', 128, 43);
+      const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
+      const boards = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.98, .55).rotateY(Math.PI).translate(0, 2.21, -.71),
+        new THREE.MeshBasicMaterial({ map }), shelters.length);
+      boards.name = 'burn-city-transit-boards';
+      shelters.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); boards.setMatrixAt(i, m4); });
+      boards.computeBoundingSphere(); grp.add(boards); transitBoards = shelters.length;
+    }
+  }
   if (flames.length) {
     const fm = new THREE.InstancedMesh(flameGeo(), flameMat(c.U), flames.length);
     fm.name='streetprop-flames';
     flames.forEach((f, i) => { m4.makeTranslation(f.x, f.y, f.z); fm.setMatrixAt(i, m4); }); fm.computeBoundingSphere(); fm.frustumCulled = false; grp.add(fm);
     // a glowing ember disc under each flame bowl reads at distance with bloom (no real lights: too costly)
   }
-  window.__streetProps = { counts, total: Object.values(counts).reduce((a, b) => a + b, 0), flames: flames.length, drawCalls: grp.children.length };
+  window.__streetProps = { counts, total: Object.values(counts).reduce((a, b) => a + b, 0), flames: flames.length, drawCalls: grp.children.length, treeTris, transitBoards, taken };
 }
 
 // walking collision (small circles) + skate pieces
@@ -172,6 +235,7 @@ function addPhysics(c, SK, k, x, z, yaw) {
   const col = (lx, lz, r, h) => { const p = W(lx, lz); c.colliders.push({ x: p.x, z: p.z, r, h }); };
   if (k === 'lamp') col(0, 0, .2, 4.4);
   if (k === 'bin') col(0, 0, .32, .95);
+  if (k === 'mail') col(0, 0, .32, 1.08);
   if (k === 'hydrant') col(0, 0, .22, .7);
   if (k === 'shelter') { col(-1.95, .9, .12, 2.7); col(1.95, .9, .12, 2.7); }
   if (k === 'planter') { col(0, 0, .2, 3); }   // trunk only: the box itself is a skate ledge (height field)

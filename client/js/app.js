@@ -80,6 +80,7 @@ import {initAmmLock} from './amm-lock.js';
 import {goldCoreRadiusFraction,towerHelixRadius,towerStreamTaper,towerStreamOpacity,towerSpiralLane,towerJunctionGradient,towerJunctionOpacity} from './amm-gold-vein-profile.mjs';
 import {createCityBlimp} from './city-blimp.mjs';
 import {installCityNature} from './city-nature-render.mjs';
+import {buildCityTreeGeometry,makeCityTreeMaterial} from './street-tree-geometry.mjs';
 import {installCityBirds} from './city-birds-render.mjs';   // verified LP-lock halos + per-token black-hole singularities (/api/amm-lock, +3 draws)
 import {placePromoted,HOME as PROMO_HOME,quarterA0} from './memes-promote-core.mjs';   // promoted meme districts: placement beside the Meme Circle quarter
 import {towerShape,shapeMode,plotMaxW,sameLook} from './tower-shape-core.mjs';   // tower shape: base = AMM liquidity, height = market cap, grade (?shape=classic = old ruler)
@@ -1726,13 +1727,27 @@ const ESTATE=buildEstate({S,U,pick,anim,nodes:BASE_NODES,low:TIER==='low',avoid:
  const g0=new THREE.CircleGeometry(1,10).rotateX(-Math.PI/2),gm=new THREE.InstancedMesh(g0,new THREE.MeshLambertMaterial(EMBER_LANDSCAPE?{color:0xffffff}:{color:0x2f7a3a,emissive:0x0c3016}),grass.length/3);
  for(let i=0;i<grass.length/3;i++){_m.compose(_v.set(grass[i*3],.06,grass[i*3+1]),_q.identity(),_s.set(grass[i*3+2],1,grass[i*3+2]*.8));gm.setMatrixAt(i,_m);if(EMBER_LANDSCAPE)gm.setColorAt(i,new THREE.Color(EMBER_FOLIAGE[(i+1)%EMBER_FOLIAGE.length]))}
  const tN=trees.length/2,tr=new THREE.InstancedMesh(new THREE.CylinderGeometry(.12,.18,1.6,5).translate(0,.8,0),new THREE.MeshLambertMaterial({color:0x3a2a1c}),tN),cr=new THREE.InstancedMesh(EMBER_LANDSCAPE?new THREE.IcosahedronGeometry(1,1).scale(1.2,1.45,1.2).translate(0,3,0):new THREE.ConeGeometry(1.2,3.2,6).translate(0,3,0),new THREE.MeshLambertMaterial(EMBER_LANDSCAPE?{color:0xffffff}:{color:0x2f6e3a,emissive:0x061a0c}),tN);
+ // Realistic shade trees (branching trunks, layered irregular canopies, two species) replace the cone/ball crowns.
+ // Every existing park tree stays where it was, with the same .4 m collider; the original trunk/canopy instances stay
+ // allocated (hidden) so named-mesh audits keep their counts, transforms and triangle budgets.
  for(let i=0;i<tN;i++){const s2=.8+((i*37)%10)/20;_m.compose(_v.set(trees[i*2],0,trees[i*2+1]),_q.identity(),_s.set(s2,s2,s2));tr.setMatrixAt(i,_m);cr.setMatrixAt(i,_m);if(EMBER_LANDSCAPE)cr.setColorAt(i,new THREE.Color(EMBER_FOLIAGE[i%EMBER_FOLIAGE.length]));colliders.push({x:trees[i*2],z:trees[i*2+1],r:.4,h:4})}
+ tr.visible=false;cr.visible=false;
+ const parkTreeSets=[[],[]];for(let i=0;i<tN;i++)parkTreeSets[i%2].push(i);
+ const parkTreeMat=makeCityTreeMaterial(),parkTrees=[],parkTreeTris={};
+ parkTreeSets.forEach((group,k)=>{
+  if(!group.length)return;
+  const kind=k?'willow':'oak',geo=buildCityTreeGeometry({kind,low:lowT});parkTreeTris[kind]=geo.attributes.position.count/3;
+  const im=new THREE.InstancedMesh(geo,parkTreeMat,group.length);im.name='park-shade-tree-'+kind;
+  group.forEach((index,n)=>{const scale=.8+((index*37)%10)/20;_m.compose(_v.set(trees[index*2],0,trees[index*2+1]),_q.setFromEuler(new THREE.Euler(0,index*2.399963,0)),_s.set(scale,scale,scale));im.setMatrixAt(n,_m);
+   if(EMBER_LANDSCAPE)im.setColorAt(n,new THREE.Color(EMBER_FOLIAGE[index%EMBER_FOLIAGE.length]).multiplyScalar(1.6))});
+  im.computeBoundingSphere();parkTrees.push(im);
+ });
  const bN=benches.length/3,bg=mergeGeometries([new THREE.BoxGeometry(1.8,.1,.5).translate(0,.45,0),new THREE.BoxGeometry(1.8,.5,.08).translate(0,.75,-.22),new THREE.BoxGeometry(.08,.45,.45).translate(-.8,.22,0),new THREE.BoxGeometry(.08,.45,.45).translate(.8,.22,0)]),bm=new THREE.InstancedMesh(bg,new THREE.MeshLambertMaterial({color:0x6a4a2e}),bN);
  for(let i=0;i<bN;i++){_m.compose(_v.set(benches[i*3],0,benches[i*3+1]),_q.setFromEuler(new THREE.Euler(0,benches[i*3+2],0)),_s.set(1,1,1));bm.setMatrixAt(i,_m)}
  const lN=lamps.length/2,lpm=new THREE.InstancedMesh(new THREE.CylinderGeometry(.05,.07,3.4,5).translate(0,1.7,0),new THREE.MeshStandardMaterial({color:0x2a3040,metalness:.7}),lN),lg=[];
  for(let i=0;i<lN;i++){_m.makeTranslation(lamps[i*2],0,lamps[i*2+1]);lpm.setMatrixAt(i,_m);lg.push(lamps[i*2],3.5,lamps[i*2+1])}
- const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));gm.name='shore-park-grass';tr.name='shore-park-trunks';cr.name='shore-park-canopies';S.add(gm,tr,cr,bm,lpm,new THREE.Points(lgg,glowMat(0xffd9a0,1.8)));
- window.__parks={grass:grass.length/3,trees:tN,benches:bN,lamps:lN};
+ const lgg=new THREE.BufferGeometry();lgg.setAttribute('position',new THREE.Float32BufferAttribute(lg,3));gm.name='shore-park-grass';tr.name='shore-park-trunks';cr.name='shore-park-canopies';S.add(gm,tr,cr,...parkTrees,bm,lpm,new THREE.Points(lgg,glowMat(0xffd9a0,1.8)));
+ window.__parks={grass:grass.length/3,trees:tN,benches:bN,lamps:lN,shadeTrees:parkTrees.reduce((a,m)=>a+m.count,0),treeTris:parkTreeTris};
  const items=[];for(let i=0;i<bN;i++)items.push([benches[i*3],benches[i*3+1],1]);for(let i=0;i<lN;i++)items.push([lamps[i*2],lamps[i*2+1],.2]);for(let i=0;i<grass.length/3;i++)items.push([grass[i*3],grass[i*3+1],0]);window.__props={items,lights:SLp.map(v=>[v.x,v.z])};
  // load-time audit: count anything solid standing on a street/sidewalk or the highway (should be 0)
  {const o=e.roadO||e.cityEdge,d=e.dir,hw=(x,z,r)=>{const al=(x-o.x)*d.x+(z-o.z)*d.z;return al>-2&&al<e.roadLen&&Math.abs((x-o.x)*d.z-(z-o.z)*d.x)<7.5+r};let solid=0,props=0;

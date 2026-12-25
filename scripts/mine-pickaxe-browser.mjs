@@ -27,6 +27,20 @@ try{
  for(const [name,width,height,mobile] of [['desktop',960,640,false],['phone',320,568,true]]){
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:'no-preference'});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+  // Evidence-only framebuffer retention, identical in both comparison pages.
+  // Three otherwise clears its default WebGL buffer after compositing. Do not
+  // change the game's renderer or any other canvas/context.
+  await ctx.addInitScript(()=>{
+   const original=HTMLCanvasElement.prototype.getContext;
+   HTMLCanvasElement.prototype.getContext=function(type,attributes,...rest){
+    if(this.id==='world'&&['webgl','webgl2','experimental-webgl'].includes(type)){
+     const context=Reflect.apply(original,this,[type,{...attributes,preserveDrawingBuffer:true},...rest]);
+     if(context)Object.defineProperty(this,'__mineRasterEvidenceAttributes',{configurable:true,value:()=>context.getContextAttributes()});
+     return context;
+    }
+    return Reflect.apply(original,this,[type,attributes,...rest]);
+   };
+  });
   await ctx.clock.install({time:new Date('2026-12-25T12:00:00Z')});
   const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(m.text()))errors.push(m.text());});
   const cdp=mobile?await ctx.newCDPSession(page):null;
@@ -37,6 +51,8 @@ try{
    for(const enabled of [false,true]){
     await page.goto(base+'/mine/?debug=1&stone=1'+(enabled?'&pickaxe=1':''),{waitUntil:'domcontentloaded',timeout:45000});
     await wait(page,()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
+    const contextAttributes=await page.evaluate(()=>document.getElementById('world').__mineRasterEvidenceAttributes?.());
+    assert.equal(contextAttributes?.preserveDrawingBuffer,true,'actual game WebGL context retains evidence pixels in both variants');
     const initial=await snap(page);assert.deepEqual(initial.pos,HUB);assert.equal(initial.faces,90);assert.equal(initial.target.material,'iron');
     const image=await page.locator('#world').screenshot();
     if(enabled){bounds(initial,0);assert.deepEqual(initial.pickaxe.pose,idlePose);same(initial,baseline.initial,'initial');assert.equal(initial.draws,baseline.initial.draws+1,'only one new draw');const delta=await visualDelta(page,baseline.image,image);assert.ok(delta.right>.02&&delta.center<.01,JSON.stringify(delta));console.log(name,'actual held-tool pixels',delta);}
@@ -47,6 +63,7 @@ try{
      assert.deepEqual([before.target?.x,before.target?.d,before.target?.z,before.target?.material],expected,'exact native excavation target');
      const duration=MATERIALS[before.target.material].time/PICKAXES[before.tier].speed;
      assert.ok(duration>0&&duration<RESET_MS);
+     const still=enabled&&first?await page.evaluate(()=>document.getElementById('world').toDataURL('image/png')):null;
      // Observe actual running game frames BEFORE sending native input. Keep the
      // hold on normal clock, so DevTools round trips cannot miss the mid-swing.
      // This probe only reads actual snapshots, DOM progress and rendered pixels.
@@ -75,8 +92,8 @@ try{
            if(photoWanted&&photoCount<3&&(!photo||score<Math.abs(photo.progress-.38)-.07)){
             const world=document.getElementById('world');
             copy=document.createElement('canvas');copy.width=world.width;copy.height=world.height;
-            // Same callback batch as the completed gameplay render, before
-            // the swap clears the WebGL framebuffer. Encode only AFTER hold.
+            // The evidence-only retained framebuffer is the actual latest
+            // game render from this observation; encode only AFTER hold.
             copy.getContext('2d').drawImage(world,0,0);photo=candidate;photoCount++;
            }
           }
@@ -119,7 +136,11 @@ try{
        if(first){
         assert.ok(proof.photo&&proof.image&&proof.raster?.opaque>.95&&proof.raster?.range>20,'actual swing framebuffer captured in observed rAF: '+JSON.stringify(proof.raster));
         assert.deepEqual(proof.photo.state.pickaxe.pose,pickaxePose(proof.photo.progress,true),'artifact matches real held frame');
-        if(shots)writeFileSync(shots+'/'+name+'-pickaxe-actual-swing.png',Buffer.from(proof.image.split(',')[1],'base64'));
+        const swingPng=Buffer.from(proof.image.split(',')[1],'base64');
+        const swingDelta=await visualDelta(page,Buffer.from(still.split(',')[1],'base64'),swingPng);
+        assert.ok(swingDelta.right>.004&&swingDelta.center<.01,'actual animated framebuffer differs beside unchanged reticle: '+JSON.stringify(swingDelta));
+        console.log(name,'actual held swing pixels',JSON.stringify(swingDelta));
+        if(shots)writeFileSync(shots+'/'+name+'-pickaxe-actual-swing.png',swingPng);
        }
       }
       assert.equal(after.epoch,before.epoch);

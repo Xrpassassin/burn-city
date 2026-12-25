@@ -1,7 +1,10 @@
 import * as THREE from '../vendor/three/build/three.module.min.js';
 import {Mine,CELL,HUB,BAG_CAP,MATERIALS,PICKAXES,nearbyChunks,eye,lookDirection,inHub} from './core.mjs';
+import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
+try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
+// Set the return link before attempting WebGL so even an unavailable renderer can return.
 const mine=new Mine(now()),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(67,1,.05,75);
 scene.background=new THREE.Color(0x111820);scene.fog=new THREE.FogExp2(0x111820,.028);
 let renderer;

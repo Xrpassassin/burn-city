@@ -138,6 +138,7 @@ panel.innerHTML = `
    <p class="bc-mg-foot">This menu is the complete directory for travel and play. <a href="city-credits.html" target="_blank" rel="noopener" style="color:#ffbd84">City artists &amp; licenses</a></p>
   </section>
  </section>`;
+if(Q.get('mine')==='1'&&(!Q.has('city')||Q.get('city')==='xrpl'))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
 const bar=document.getElementById('btns');
 if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);
@@ -274,6 +275,10 @@ panel.addEventListener('click',e=>{
  if(key==='arena'){const pb=document.getElementById('playBtn');if(pb)pb.click();else location.href='arena/';return}
  if(locked()&&key!=='explore'){say(window.__undercroft&&window.__undercroft.active?'🕯️ In the Undercroft you travel on foot. Take the stair back up first.':'🌲 In the Wilds you travel on foot. Walk back out through the gate first.',true);return}
  if(key==='universe'){document.getElementById('universe-toggle')?.click();return}
+ if(key==='ember-mine'){
+  const registry=window.__burnExperienceRegistry;if(!registry?.get(key)?.available){say('Ember Mine is not ready.',true);return;}
+  void registry.enter(key).then(result=>{if(!result.ok)say(result.error?.message||'Stand safely on foot in BURN City to enter Ember Mine.',true);});return;
+ }
  if(key==='infamous'){
   if(!window.__cityWanted?.openStreetEntry?.())say(window.__cityWanted?.active?'You are already INFAMOUS. Use Stand down to end the pursuit.':'Stand on foot in BURN City to start INFAMOUS.',true);
   return;

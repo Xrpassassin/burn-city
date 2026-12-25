@@ -4,17 +4,27 @@ on:
     paths:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/app.js'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/experience-registry.mjs'
+      - 'client/js/city-wanted.mjs'
       - '.github/workflows/ember-mine-preview.yml'
   push:
     branches: [main]
     paths:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/app.js'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/experience-registry.mjs'
+      - 'client/js/city-wanted.mjs'
       - '.github/workflows/ember-mine-preview.yml'
 jobs:
   local-mine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,12 +34,15 @@ jobs:
           node --check client/mine/mine.mjs
           node --check scripts/ember-mine-browser.mjs
           node client/mine/core.test.mjs
+          node client/mine/city-return.test.mjs
+          node --check scripts/ember-mine-city-browser.mjs
+          node --test client/js/experience-registry.test.mjs
       - run: npm ci --ignore-scripts
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual isolated game server
         run: |
-          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 PORT=8381 DATA_DIR=$(mktemp -d) node scripts/city-preview-server.cjs >/tmp/ember-mine.log 2>&1 &
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 PORT=8381 DATA_DIR=$(mktemp -d) node scripts/city-preview-server.cjs >/tmp/ember-mine.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then exit 0; fi
             sleep 1
@@ -38,6 +51,10 @@ jobs:
           exit 1
       - name: Actual WebGL desktop and compact touch mine
         run: node scripts/ember-mine-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Native city launcher and exact return
+        run: node scripts/ember-mine-city-browser.mjs
         env:
           MINE_SHOTS: ember-mine-preview-output
       - uses: actions/upload-artifact@v4

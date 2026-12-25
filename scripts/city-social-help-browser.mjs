@@ -171,7 +171,10 @@ try{
  assert.equal(prior,workSeq,'only the genuine initial accepted civic event preceded the native touch');
  await Promise.all(clients.map(armAudit));
  await useFreshDex(actor,sent);
- const [a,b]=await Promise.all(clients.map(async c=>{const pose=await currentCheck(c,prior);if(shots)await c.p.screenshot({path:shots+'/npc-help-'+(c.touch?'phone':'desktop')+'.png'});return pose;})),seq=a.rows[0][10];
+ // Never interrupt these short real approach/check/return phases with a
+ // compositor screenshot. Both native render callbacks are already armed;
+ // retain their actual matching check frame and wait for real recovery first.
+ const [a,b]=await Promise.all(clients.map(c=>currentCheck(c,prior))),seq=a.rows[0][10];
  assert.equal(b.rows[0][10],seq);assert.deepEqual(a.rows.map(r=>r.slice(8)),b.rows.map(r=>r.slice(8)));
  for(const [i,c] of clients.entries()){
   const f=[a,b][i];assert.equal(f.rows[0][1],5.8);assert.equal(f.rows[0][12],'learned-help');assert.equal(f.rows[0][8],'rest');
@@ -184,6 +187,7 @@ try{
     return a?.length===10&&a[8]==='rest'&&a[9]==='idle'&&a[1]===7&&a[5]===0&&d?.[7]==='normal'&&window.__helpFrames.some(f=>f.rows[0][10]===seq&&f.rows[0][9]==='help-return');
   },seq,{timeout:30000});
   const trace=await c.p.evaluate(()=>window.__helpFrames),visit=trace.filter(f=>f.rows[0][10]===seq);
+  console.log('native actual help visit frames',JSON.stringify({touch:c.touch,seq,visit}));
   assert.ok(visit.some(f=>f.rows[0][9]==='help-approach'&&f.actors[0].rig&&f.actors[0].tag?.includes('Going to check on Dex')),'actual visible helper approaching');
   assert.ok(visit.some(f=>f.rows[0][9]==='help-return'&&f.actors[0].rig),'actual visible helper returning');
   for(let k=1;k<visit.length;k++)assert.ok(dist(visit[k-1].actors[0].xyz,visit[k].actors[0].xyz)<=1.8*(visit[k].at-visit[k-1].at)/1000+.05,'actual completed-frame speed cap');
@@ -195,5 +199,8 @@ try{
  assert.equal(a.active,true);assert.equal(b.active,false);
  assert.ok(!observer.events.some(m=>m.id===observer.welcomes.at(-1)?.id&&m.active));
  console.log('native actual paired help',JSON.stringify({workSeq,seq,phone:a,desktop:b,passive:true}));
-}catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),trace:await c.p.evaluate(()=>window.__helpFrames?.slice(-12)).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
+ // Visual artifact is explicitly post-recovery; exact check and return are
+ // the already-captured native frame measurements above, never a reenactment.
+ if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/npc-help-recovered-'+(c.touch?'phone':'desktop')+'.png'});
+}catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),trace:await c.p.evaluate(()=>({recent:window.__helpFrames?.slice(-12),causal:window.__helpFrames?.filter(f=>f.rows[0].length===13)})).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
 finally{for(const c of contexts)await c.close();await browser.close();}

@@ -93,7 +93,15 @@ const CSS = `#bhHud{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 
 #bhStamp.out{opacity:0;transform:translateX(-50%) translateY(-8px)}
 #bhEscape{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 150px);transform:translateX(-50%);z-index:66;min-height:48px;padding:0 18px;border-radius:24px;
  border:1px solid #9ffcff;background:rgba(10,6,30,.88);color:#fff;font:700 15px ui-monospace,Menlo,monospace;box-shadow:0 0 18px #7a5cff88;cursor:pointer;touch-action:manipulation;white-space:nowrap}
-@media (max-width:600px){#bhHud{top:calc(env(safe-area-inset-top) + 172px)}#bhStamp{font-size:20px;top:calc(env(safe-area-inset-top) + 262px)}#bhEscape{bottom:calc(env(safe-area-inset-bottom) + 136px)}}
+@media (max-width:700px) and (min-height:501px){
+ #bhHud{top:max(calc(env(safe-area-inset-top) + 202px),calc(var(--hz-rc-b,194px) + 8px))}
+ #bhStamp{font-size:20px;top:max(calc(env(safe-area-inset-top) + 292px),calc(var(--hz-rc-b,194px) + 98px))}
+ #bhEscape{bottom:calc(env(safe-area-inset-bottom) + 136px)}
+}
+@media (max-height:500px) and (orientation:landscape){
+ #bhHud{top:calc(var(--hz-map-top,60px) + 4px);width:min(44vw,250px);font-size:10px;padding:5px 8px}
+ #bhHud .c{gap:3px}#bhHud .s{display:none}#bhStamp{font-size:16px;top:calc(var(--hz-map-top,60px) + 65px)}
+}
 body.bh-dive #tip,body.bh-dive #tapTip{display:none!important}`;
 
 function init(c) {

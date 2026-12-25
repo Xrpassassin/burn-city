@@ -20,8 +20,8 @@ const read=()=>{const lock=window.__ammLock,city=window.__city,v=lock.view();
 };
 const out='burn-journey-shots';await mkdir(out,{recursive:true});
 try {
- for(const mobile of [false,true]){
-  const tag=mobile?'phone':'desktop',ctx=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1000,height:680},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:mobile?'reduce':'no-preference'});
+ for(const [tag,viewport,mobile] of [['desktop',{width:1000,height:680},false],['phone',{width:390,height:844},true],['landscape',{width:568,height:320},true]]){
+  const ctx=await browser.newContext({viewport,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:mobile?'reduce':'no-preference'});
   let poolRecord=null;
   await ctx.route('**/*',r=>{
    const u=new URL(r.request().url());
@@ -72,9 +72,26 @@ try {
   await move(true,h=>window.__city.C.position.y>=h.y-2.7*h.R);
   let state=await info();
   assert.equal(state.state.phase,'idle');assert.ok(state.hud&&!state.state.pass&&state.state.warp===1);
+  // Verify the actual visible native flight HUD, including signed-out wallet, on both phone orientations.
+  const layout=async label=>{
+   const probe=()=>{const box=e=>{const r=e?.getBoundingClientRect(),cs=e&&getComputedStyle(e);return r&&r.width>2&&r.height>2&&cs.display!=='none'&&cs.visibility!=='hidden'&&+cs.opacity>0.05?{x:r.left,y:r.top,right:r.right,bottom:r.bottom,w:r.width,h:r.height}:null};
+    const hud=box(document.getElementById('bhHud')),controls={};
+    if(!hud)return null;
+    for(const id of ['bcWalletChip','vExit','moreBtn','minimap','tUp','tDown','joy','bcMenuGear']){const e=document.getElementById(id),r=box(e);if(!r)continue;
+     const hit=document.elementFromPoint((r.x+r.right)/2,(r.y+r.bottom)/2);
+     controls[id]={...r,hit:!!hit&&e.contains(hit),overlap:hud.x<r.right&&hud.right>r.x&&hud.y<r.bottom&&hud.bottom>r.y};}
+    return {hud,controls,ok:hud.x>=0&&hud.right<=innerWidth&&hud.y>=0&&hud.bottom<=innerHeight&&Object.values(controls).every(r=>!r.overlap)};
+   };
+   // Existing HUD-zone observer refreshes measured bounds after the wallet chip becomes visible.
+   await page.waitForFunction(probe,null,{timeout:30000}).then(h=>h.dispose());
+   await page.waitForFunction(src=>{const hud=document.getElementById('bhHud')?.getBoundingClientRect();if(!hud||!hud.width)return false;return ['bcWalletChip','vExit','moreBtn','minimap','tUp','tDown','joy','bcMenuGear'].every(id=>{const e=document.getElementById(id);if(!e)return true;const r=e.getBoundingClientRect(),cs=getComputedStyle(e);return !r.width||!r.height||cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<=.05||hud.left>=r.right||hud.right<=r.left||hud.top>=r.bottom||hud.bottom<=r.top;});},null,{timeout:30000});
+   const r=await page.evaluate(probe);assert.ok(r?.ok,JSON.stringify(r));if(mobile){assert.ok(r.controls.tUp&&r.controls.tDown);for(const id of ['tUp','tDown','bcWalletChip','vExit'])if(r.controls[id])assert.ok(r.controls[id].hit,id+' must remain hittable');}console.log(tag,label,'hud layout',JSON.stringify(r));
+  };
+  await layout('quiet');
   await page.screenshot({path:out+'/'+tag+'-quiet.png'});
   await move(true,h=>window.__bhDive.state().pass&&window.__city.C.position.y>=h.y-1.2*h.R);
   state=await info();assert.equal(state.state.phase,'approach');assert.ok(state.state.pass&&state.state.warp>=1);
+  await layout('approach');
   await page.screenshot({path:out+'/'+tag+'-approach.png'});
   // Back away before crossing. Existing hysteresis restores original view.
   await move(false,h=>window.__city.C.position.y<h.y-1.6*h.R&&window.__bhDive.state().phase==='idle');

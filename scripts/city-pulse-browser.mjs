@@ -96,6 +96,7 @@ const page = await ctx.newPage();
 const received = [];
 let rivalId, layoutV, ownId, phase = 'connect';
 const traffic = [], rosters = [], poses = [];
+let challengeWire = null;
 const recent = (list, value, max) => {
   list.push(value);
   if (list.length > max) list.shift();
@@ -109,9 +110,12 @@ const record = (side, m) => {
 // Keep compact in-memory observations; print only in the failure path. No extra
 // page actions, deliberate delays, clicks or retries in the gameplay assertions.
 page.on('websocket', ws => {
+  let priorFrame = null;
   ws.on('framesent', ({ payload }) => {
     try {
       const m = JSON.parse(payload);
+      if (m.t === 'wanted' && m.op === 'challenge') challengeWire = { prior: priorFrame, request: m };
+      priorFrame = m;
       if (m.t === 'wanted') record('page sent', m);
       if (m.t === 'p') recent(poses, { at: Date.now(), side: 'page', x: m.x, y: m.y, z: m.z, md: m.md, layoutV: m.layoutV }, 70);
     } catch { /* ignore non-json frames */ }
@@ -238,6 +242,13 @@ try {
   await act('Speak to Marshal Vale');
   await act('Defy the marshal · opt into PvP');
   await until(() => rivalId && received.some(m => m.t === 'wanted-kit' && m.event === 'ready'));
+  assert.ok(challengeWire, 'trusted marshal challenge sent a real request');
+  const { prior, request } = challengeWire;
+  assert.equal(prior?.t, 'p', 'same socket refreshes real presence immediately before challenge');
+  assert.equal(prior.md, 'w'); assert.ok(!prior.b && !prior.j && !prior.sh, 'walking pose only');
+  assert.equal(prior.layoutV, request.layoutV, 'challenge and presence use the same map');
+  assert.ok(Math.hypot(prior.x-request.origin.x,prior.z-request.origin.z)<=1.1 && Math.abs(prior.y-request.origin.y)<=.1, 'refreshed truthful position matches requested origin');
+
   await act('Gear'); await act('Pulse sidearm');
   const fire = page.getByRole('button', { name: 'Fire', exact: true });
   await fire.waitFor();

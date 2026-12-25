@@ -1,9 +1,10 @@
 // Actual matched WebGL frames plus original native earned-upgrade route.
 // Browser clock only controls test time; no fixture changes player, ore or tier.
 import assert from 'node:assert/strict';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {HUB,RESET_MS,MATERIALS,PICKAXES} from '../client/mine/core.mjs';
+import {pickaxePose} from '../client/mine/pickaxe-viewmodel.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin,shots=process.env.MINE_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -46,39 +47,93 @@ try{
      assert.deepEqual([before.target?.x,before.target?.d,before.target?.z,before.target?.material],expected,'exact native excavation target');
      const duration=MATERIALS[before.target.material].time/PICKAXES[before.tier].speed;
      assert.ok(duration>0&&duration<RESET_MS);
-     // Freeze just the initial native input/sample. runFor executes scheduled
-     // frames, rather than coalescing the entire hold into one fastForward.
-     await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
-     let paused=true;
+     // Observe actual running game frames BEFORE sending native input. Keep the
+     // hold on normal clock, so DevTools round trips cannot miss the mid-swing.
+     // This probe only reads actual snapshots, DOM progress and rendered pixels.
+     await page.evaluate(({mobile,photoWanted})=>{
+      const read=()=>window.__mineDebug.snapshot();
+      let started=null,best=null,photo=null,copy=null,raf=0,running=true,photoCount=0,lastFrame=-1;
+      const trace=[];
+      const event=mobile?'pointerdown':'keydown';
+      const start=e=>{
+       if(started||!e.isTrusted||(mobile?!e.target.closest?.('#dig'):e.code!=='Space'))return;
+       const state=read();started={at:performance.now(),frames:state.frames,edits:state.edits,epoch:state.epoch};
+      };
+      window.addEventListener(event,start,true);
+      function tick(){
+       if(!running)return;
+       if(started){
+        const state=read(),progress=document.getElementById('progress').value;
+        if(state.frames>started.frames&&state.frames!==lastFrame){
+         lastFrame=state.frames;
+         if(trace.length<40)trace.push({frames:state.frames,pending:state.pending,progress,edits:state.edits,at:performance.now()});
+         if(state.pending&&state.edits===started.edits&&state.epoch===started.epoch&&progress>0&&progress<1){
+          const candidate={state,progress,at:performance.now()};
+          const score=Math.abs(progress-.38);
+          if(!best||score<Math.abs(best.progress-.38)){
+           best=candidate;
+           if(photoWanted&&photoCount<3&&(!photo||score<Math.abs(photo.progress-.38)-.07)){
+            const world=document.getElementById('world');
+            copy=document.createElement('canvas');copy.width=world.width;copy.height=world.height;
+            // Same callback batch as the completed gameplay render, before
+            // the swap clears the WebGL framebuffer. Encode only AFTER hold.
+            copy.getContext('2d').drawImage(world,0,0);photo=candidate;photoCount++;
+           }
+          }
+         }
+        }
+       }
+       raf=requestAnimationFrame(tick);
+      }
+      raf=requestAnimationFrame(tick);
+      window.__minePickaxeProbe={inputSeen:()=>started!==null,stop(includePhoto){
+       running=false;cancelAnimationFrame(raf);window.removeEventListener(event,start,true);
+       let image=null,raster=null;
+       if(includePhoto&&copy){
+        const {data}=copy.getContext('2d').getImageData(0,0,copy.width,copy.height);
+        let lo=255,hi=0,opaque=0,n=0;for(let i=0;i<data.length;i+=64){const l=data[i]*.2126+data[i+1]*.7152+data[i+2]*.0722;lo=Math.min(lo,l);hi=Math.max(hi,l);if(data[i+3]>250)opaque++;n++;}
+        raster={width:copy.width,height:copy.height,range:hi-lo,opaque:opaque/n};
+        image=copy.toDataURL('image/png');
+       }
+       return {started,best,photo,trace,raster,image};
+      }};
+     },{mobile,photoWanted:enabled&&first});
      try{
       if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0}]});
       else{await page.mouse.click(v.x+5,v.y+5);await page.keyboard.down('Space');}
-      const started=await snap(page);assert.equal(started.pending,true,'native input starts dig');
-      const startedAt=await page.evaluate(()=>performance.now()),sampleMs=Math.min(250,Math.floor(duration/2));
-      await page.clock.runFor(sampleMs);
-      const working=await snap(page);
-      assert.ok(working.frames>started.frames,'actual rAF executed during held sample');
-      assert.equal(working.edits,before.edits);assert.equal(working.pending,true);
+      // The trusted event starts and remains held; normal running rAF must
+      // produce the exact edit or explicitly fail, with no retry or injection.
+      await page.waitForFunction(({edits,epoch})=>{const state=window.__mineDebug.snapshot();return window.__minePickaxeProbe.inputSeen()&&(state.edits>edits||!state.pending||state.epoch!==epoch);},{edits:before.edits,epoch:before.epoch},{timeout:Math.ceil(duration)+11000,polling:100});
+      const after=await snap(page),afterAt=await page.evaluate(()=>performance.now()),proof=await page.evaluate(()=>window.__minePickaxeProbe.stop(true));
+      assert.ok(proof.started,'trusted native input captured');
+      const elapsed=afterAt-proof.started.at;
+      assert.ok(proof.best,'actual in-progress animation frame observed: '+JSON.stringify({expected,duration,elapsed,trace:proof.trace,after}));
+      const working=proof.best.state;
+      assert.ok(working.frames>proof.started.frames,'actual game rAF executed during held sample');
+      assert.ok(proof.best.progress>0&&proof.best.progress<1,'authoritative mining progress is in-flight');
+      assert.equal(working.edits,before.edits);assert.equal(working.pending,true);assert.equal(working.epoch,before.epoch);
       assert.deepEqual(working.target,before.target,'working face remains fixed');
-      if(enabled){bounds(working,0);assert.notDeepEqual(working.pickaxe.pose,idlePose,'actual accepted dig moves tool');if(first)await shot('actual-swing');}
-      // Let the still-held native button complete on the normal running game
-      // frame loop. A single strict deadline includes slow software WebGL.
-      // No retry, fake completion or early input release is permitted.
-      await page.clock.resume();paused=false;
-      await page.waitForFunction(({edits,epoch})=>{const state=window.__mineDebug.snapshot();return state.edits>edits||!state.pending||state.epoch!==epoch;},{edits:before.edits,epoch:before.epoch},{timeout:Math.ceil(duration)+11000,polling:100});
-      const after=await snap(page),elapsed=await page.evaluate(t=>performance.now()-t,startedAt);
+      if(enabled){
+       bounds(working,0);assert.notDeepEqual(working.pickaxe.pose,idlePose,'actual accepted dig moves tool');
+       assert.deepEqual(working.pickaxe.pose,pickaxePose(proof.best.progress,true),'observed renderer pose follows actual progress');
+       if(first){
+        assert.ok(proof.photo&&proof.image&&proof.raster?.opaque>.95&&proof.raster?.range>20,'actual swing framebuffer captured in observed rAF: '+JSON.stringify(proof.raster));
+        assert.deepEqual(proof.photo.state.pickaxe.pose,pickaxePose(proof.photo.progress,true),'artifact matches real held frame');
+        if(shots)writeFileSync(shots+'/'+name+'-pickaxe-actual-swing.png',Buffer.from(proof.image.split(',')[1],'base64'));
+       }
+      }
       assert.equal(after.epoch,before.epoch);
       assert.ok(after.frames>working.frames,'actual running game frame settled accepted dig');
       assert.equal(after.edits,before.edits+1,'one exact native excavation: '+JSON.stringify({expected,duration,elapsed,after}));
       assert.ok(elapsed>=duration,'cannot award ore before actual tool/material extraction duration');
       assert.equal(after.pending,false);assert.ok(after.clear);
       if(enabled){assert.deepEqual(after.pickaxe.pose,idlePose,'finished dig returns to idle');bounds(after,0);}
-      console.log(name,enabled?'held tool':'baseline','actual dig',JSON.stringify({expected,duration,elapsed,bag:after.bag,edits:after.edits}));
+      console.log(name,enabled?'held tool':'baseline','actual dig',JSON.stringify({expected,duration,elapsed,bag:after.bag,edits:after.edits,progress:proof.best.progress,pose:working.pickaxe?.pose,raster:proof.raster}));
       return after;
      }finally{
       if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       else await page.keyboard.up('Space');
-      if(paused)await page.clock.resume();
+      await page.evaluate(()=>{window.__minePickaxeProbe?.stop(false);delete window.__minePickaxeProbe;});
      }
     }
     const dug=await hold([0,1,3,'iron'],true);assert.equal(dug.faces,94);assert.equal(dug.bag,3);assert.equal(dug.target,null);

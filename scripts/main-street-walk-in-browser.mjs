@@ -22,6 +22,7 @@ try {
    const page=await ctx.newPage(), faults=[],chairTraffic=[];
    const isChair=url=>new URL(url).pathname.endsWith('/estates-kit/furniture/chair.glb');
    page.on('pageerror',e=>faults.push(e.message));
+   page.on('console',m=>{if(/^citylife /i.test(m.text()))faults.push(m.text());});
    page.on('request',r=>{if(isChair(r.url()))chairTraffic.push('requested')});
    page.on('response',r=>{if(isChair(r.url()))chairTraffic.push('HTTP '+r.status())});
    page.on('requestfailed',r=>{if(isChair(r.url()))chairTraffic.push(r.failure()?.errorText||'request failed')});
@@ -29,6 +30,8 @@ try {
    // The visible world and native city loop must be running before fixtures.
    // cityLife.ready alone precedes loader dismissal and related door/prop setup.
    await page.waitForFunction(id=>window.__ready&&window.__cityLife?.ready&&window.__cityScene===id&&window.__cityProps?.ready&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',id,{timeout:120000});
+   const complete=await page.evaluate(()=>({counts:window.__cityLife.counts,update:typeof window.__cityLife.update,coffee:!!window.__city.S.getObjectByName('shop-furniture:coffee')}));
+   assert.ok(complete.counts?.drawCalls>0&&complete.update==='function'&&complete.coffee,'actual citylife builder and coffee fitout must finish '+JSON.stringify({complete,faults}));
    const shops=await page.evaluate(async()=>{
       const helpers=await import('/js/walk-in-shop-core.mjs');
       window.storeFixture=(id,x,z)=>{

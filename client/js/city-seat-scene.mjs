@@ -3,8 +3,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {advanceCitySeat,seatBoneKey,seatDriverBends,seatDriverCompactBends,seatDriverCabin,seatDriverCompact,seatDriverScale,seatDriverSpine,seatDriverStepDirection,seatDriverVisual} from './city-seat-handoff.mjs';
 
 // Only one nearby authored NPC car and one visual actor may be mounted.
-export function citySeatScene(c) {
- const group=new THREE.Group();group.name='NPC vehicle handoff';group.visible=false;c.S.add(group);
+export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
+ const group=new THREE.Group();group.name=groupName;group.visible=false;c.S.add(group);
  const actor=new THREE.Group();group.add(actor);
  const hinge=new THREE.Group();hinge.visible=false;group.add(hinge);
  const paint=new THREE.MeshStandardMaterial({color:0xda7844,roughness:.42});

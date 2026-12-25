@@ -8,9 +8,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import { installPedSignals } from './city-ped-signals-render.mjs';
-import { SHARED_TRAFFIC, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase } from './city-shared-traffic-core.mjs';
+import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase } from './city-shared-traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
-import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour} from './traffic-art.mjs';
+import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
@@ -57,12 +57,16 @@ function vehicleGeo(only = -1) {
 // head / tail / indicator points per type: [x, y, zFront, zRear]
 const LIGHT = [[.62, .62, 2.16, -2.16], [.6, .62, 1.86, -1.86], [.68, .86, 2.31, -2.31], [.7, .86, 2.5, -2.58], [.72, .9, 2.5, -2.46], [.62, .62, 2.16, -2.16], [.85, 1.0, 3.36, -3.17], [.95, .9, 4.51, -4.51]];
 
-function vehicleMaterial(preview, streetFleet=false) {
+function vehicleMaterial(preview, streetFleet=false,courierWindow=false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: streetFleet ? .31 : .55, roughness:streetFleet ? .53 : .35, envMapIntensity: 1 });
   m.onBeforeCompile = sh => {
     if(streetFleet){
       const color=THREE.ShaderChunk.color_vertex.replace('vColor.xyz *= instanceColor.xyz;','vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, paintMask);');
       sh.vertexShader='attribute float paintMask;\n'+sh.vertexShader.replace('#include <color_vertex>',color);
+      if(courierWindow){
+        sh.vertexShader='attribute float courierGlass;\nattribute float iCourierWindow;\nvarying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCourierOpen=max(courierGlass,paintMask)*iCourierWindow;vCourierLocal=position;');
+        sh.fragmentShader='varying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>\nif(vCourierOpen>.5&&${courierWindowGLSL})discard;`);
+      }
       return;
     }
     sh.vertexShader = 'attribute float vt;\nattribute float iType;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nif (abs(vt - iType) > .5) transformed = vec3(0.);');
@@ -119,7 +123,7 @@ if(vGlassDamage>.5){
 }`);
     };
   }
-  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?'street-':'classic-')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
+  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?'street-':'classic-')+(courierWindow?'courier-window-':'')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -195,7 +199,8 @@ function build() {
   let fleet=null, fleetFailed=false;
   if(STREET_FLEET)void loadStreetFleetData()
     .then(decoded=>{
-      const shared=vehicleMaterial(VEHICLE_DAMAGE,true);
+      const shared=vehicleMaterial(VEHICLE_DAMAGE,true),glassMask=courierWindowMask(decoded[0]);
+      const courierMaterial=glassMask?vehicleMaterial(VEHICLE_DAMAGE,true,true):null;
       fleet=decoded.map((part,type)=>{
         const g=new THREE.BufferGeometry();
         g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));
@@ -208,11 +213,13 @@ function build() {
         const dents=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
         const size=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
         if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
-        const mesh=new THREE.InstancedMesh(g,shared,N);
+        const window=type===0&&glassMask?new THREE.InstancedBufferAttribute(new Float32Array(N),1).setUsage(THREE.DynamicDrawUsage):null;
+        if(window){g.setAttribute('courierGlass',new THREE.Uint8BufferAttribute(glassMask,1,true));g.setAttribute('iCourierWindow',window);}
+        const mesh=new THREE.InstancedMesh(g,window?courierMaterial:shared,N);
         mesh.setColorAt(0,new THREE.Color(1,1,1));
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.count=0;mesh.frustumCulled=false;mesh.name='street-fleet-'+type;mesh.userData.traffic=true;grp.add(mesh);
-        return {mesh,dents,size,wear,lamps:part.lamps,count:0};
+        return {mesh,dents,size,wear,window,lamps:part.lamps,count:0};
       });
       veh.visible=false;veh.count=0;
     }).catch(()=>{fleetFailed=true;});
@@ -448,6 +455,31 @@ function build() {
   // Dedicated read-only renderer actor, never part of sim.cars/loaners.
   const sharedCar={id:SHARED_TRAFFIC.id,sharedTraffic:true,type:SHARED_TRAFFIC.type,len:SHARED_TRAFFIC.len,w:SHARED_TRAFFIC.width,col:SHARED_TRAFFIC.color,on:false,brake:0,blink:0,v:SHARED_TRAFFIC.speed};
   let sharedVisual=null,sharedRow=null,sharedDraw=null,sharedRouteOK,sharedGraph=null,sharedVisualAt=0;
+  // The actual shared route owns one seated named driver, never an ambient
+  // pedestrian slot, second car, local ownership or combat participant.
+  const driverSpec={width:SHARED_TRAFFIC.width,len:SHARED_TRAFFIC.len,color:SHARED_TRAFFIC.color};
+  const driverLOD=c.MOBILE?14:18,driverGroup='NPC courier driver';
+  let driverScene=null,driverLoading=null,driverLabel=null,driverMounted=false;
+  function makeDriverLabel(){
+    const canvas=document.createElement('canvas');canvas.width=384;canvas.height=96;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='rgba(17,25,31,.88)';ctx.fillRect(0,0,384,96);ctx.strokeStyle='#c8a56a';ctx.lineWidth=3;ctx.strokeRect(3,3,378,90);
+    ctx.fillStyle='#ffebca';ctx.font='bold 32px system-ui';ctx.textAlign='center';ctx.fillText(SHARED_COURIER_DRIVER.name,192,38);
+    ctx.fillStyle='#a8b9bf';ctx.font='24px system-ui';ctx.fillText(SHARED_COURIER_DRIVER.role,192,72);
+    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
+    const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false}));
+    label.name='courier-driver-name';label.scale.set(2.4,.6,1);label.visible=false;grp.add(label);return label;
+  }
+  function mountSharedDriver(car,yaw,near,art){
+    if(!art?.window||!near||sharedVisual?.driver!==SHARED_COURIER_DRIVER.id)return false;
+    driverLoading??=import('./city-seat-scene.mjs').then(({citySeatScene})=>{driverScene=citySeatScene(c,{groupName:driverGroup});}).catch(()=>{});
+    if(!driverScene)return false;
+    driverScene.approach({...car,yaw,spec:driverSpec},true);
+    if(!driverScene.ready)return false;
+    driverLabel??=makeDriverLabel();driverLabel.visible=sharedVisual.phase==='stopped';
+    if(driverLabel.visible)driverLabel.position.set(car.x,1.9,car.z);
+    return true;
+  }
   function localSharedLane(){
     if(!CURB_FLEET||!fleet||window.__cityMovingTrafficEnabled!==true)return null;
     const lane=sharedTrafficLane(sim.G);
@@ -470,7 +502,7 @@ function build() {
   };
   if(TEST){
     TR.sharedMovingActor=sharedCar;
-    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,phase:sharedVisual?.phase??null,brake:sharedCar.brake,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
+    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,phase:sharedVisual?.phase??null,brake:sharedCar.brake,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},driver:driverMounted?{id:sharedVisual.driver,group:driverGroup,revision:sharedVisual.revision,label:driverLabel?.visible===true,lod:driverLOD}:null,ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
   }
   let lastPedTick = -1;
   TR.update = dt => {
@@ -495,7 +527,7 @@ function build() {
     const elapsed=sharedVisualAt?tSig-sharedVisualAt:0;sharedVisualAt=tSig;
     sharedRow=reserved?window.__cityMovingTraffic:null;
     sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
-    sharedCar.on=!!sharedVisual;sharedDraw=null;
+    sharedCar.on=!!sharedVisual;sharedDraw=null;driverMounted=false;if(driverLabel)driverLabel.visible=false;
     sharedCar.brake=Number(sharedVisual?.phase==='braking'||sharedVisual?.phase==='stopped');
     if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
@@ -517,7 +549,11 @@ function build() {
       qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
       const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
       mesh.setMatrixAt(slot,m4);
-      if(car.sharedTraffic)sharedDraw={mesh,slot};
+      if(car.sharedTraffic){
+        sharedDraw={mesh,slot};
+        driverMounted=mountSharedDriver(car,yaw,dx*dx+dz*dz<driverLOD*driverLOD,art);
+      }
+      if(art?.window)art.window.setX(slot,car.sharedTraffic&&driverMounted?1:0);
       if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
       mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
       const zones=car.damageZones;
@@ -551,6 +587,7 @@ function build() {
       put(5, ind?sign*(bx+.08):0, ind?by+.1:-50, bz+.1, ind, ind*.55, 0);
       k++;
     }
+    if(!driverMounted)driverScene?.approach(null,false);
     visN=k;
     if(vapourMesh){
       vapourMesh.visible=vapourCount>0;vapour.setDrawRange(0,vapourCount);
@@ -562,6 +599,7 @@ function build() {
         a.mesh.instanceMatrix.needsUpdate=true;a.mesh.instanceColor.needsUpdate=true;
         if(a.dents){a.dents.needsUpdate=true;a.size.needsUpdate=true;}
         if(a.wear){a.wear.glass.needsUpdate=true;a.wear.tires.needsUpdate=true;}
+        if(a.window)a.window.needsUpdate=true;
       }
     }else{
       veh.count=k;veh.instanceMatrix.needsUpdate=true;veh.instanceColor.needsUpdate=true;iType.needsUpdate=true;

@@ -86,3 +86,31 @@ export function writeConditionVapour(positions,colors,start,car,t,night){
  }
  return n;
 }
+
+// The original CC0 sedan's exact front driver-side glass pane can be
+// lowered on the single occupied courier instance. Never mask body, rear
+// glass, windshield, or a different model; fail closed on an asset change.
+export function courierWindowMask(part){
+ if(!part||part.positions.length!==part.paint.length*3||part.color.length!==part.positions.length)return null;
+ const mask=new Uint8Array(part.paint.length);
+ let vertices=0,triangles=0,partial=0;
+ for(let i=0;i<mask.length;i++){
+  const k=i*3,[x,y,z]=part.positions.slice(k,k+3),[r,g,b]=part.color.slice(k,k+3);
+  if(part.paint[i]===0&&r===3&&g===5&&b===9&&x>.48&&y>.92&&y<1.25&&z>=.12&&z<=.89){mask[i]=255;vertices++;}
+ }
+ for(let i=0;i<part.indices.length;i+=3){
+  const n=+!!mask[part.indices[i]]+ +!!mask[part.indices[i+1]]+ +!!mask[part.indices[i+2]];
+  if(n===3)triangles++;else if(n>0)partial++;
+ }
+ return vertices===47&&triangles===24&&!partial?mask:null;
+}
+
+// The baked coachwork has a coplanar opaque inner cap behind the glass.
+// Open only the inset driver's main sliding pane, not the fixed quarter
+// pane, roof, sill, rear glass, or another painted body surface.
+const APERTURE=Object.freeze({minX:.52,maxX:.56,minY:.965,maxY:1.19,minZ:.145,maxZ:.59,slopeStart:.51,slope:.68});
+export function courierWindowOpening(x,y,z){
+ const a=APERTURE;
+ return x>a.minX&&x<a.maxX&&z>a.minZ&&z<a.maxZ&&y>a.minY&&y<a.maxY-Math.max(0,z-a.slopeStart)*a.slope;
+}
+export const courierWindowGLSL=(() => {const a=APERTURE;return `vCourierLocal.x>${a.minX}&&vCourierLocal.x<${a.maxX}&&vCourierLocal.z>${a.minZ}&&vCourierLocal.z<${a.maxZ}&&vCourierLocal.y>${a.minY}&&vCourierLocal.y<${a.maxY}-max(0.0,vCourierLocal.z-${a.slopeStart})*${a.slope}`;})();

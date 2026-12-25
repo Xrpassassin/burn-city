@@ -80,3 +80,48 @@ jobs:
           test -f /tmp/social-off.log && tail -80 /tmp/social-off.log || true
           test -f /tmp/social-only.log && tail -80 /tmp/social-only.log || true
           test -f /tmp/social-on.log && tail -80 /tmp/social-on.log || true
+
+  shared-social-decisions-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test server/city-resident-social.test.js client/js/city-social-preview.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+        timeout-minutes: 8
+      - name: Actual accepted incident, paired decision and visible return
+        run: |
+          out=$(mktemp -d)
+          clock=$(mktemp /tmp/social-clock.XXXXXX)
+          pid=''
+          trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; rm -rf "$out" "$clock" "$clock.next"' EXIT
+          for mode in raw native; do
+            printf 0 > "$clock"
+            data=$(mktemp -d "$out/$mode.XXXXXXXX")
+            DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_SOCIAL=1 CITY_SHARED_RESIDENT_DECISIONS=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-preview-server.cjs >"/tmp/social-choice-$mode.log" 2>&1 &
+            pid=$!
+            for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+            if [ "$mode" = raw ]; then
+              SOCIAL_CLOCK_FILE="$clock" node scripts/city-social-decisions-rooms.mjs http://127.0.0.1:8382
+            else
+              SOCIAL_CLOCK_FILE="$clock" SOCIAL_SHOTS=social-decision-output node scripts/city-social-browser.mjs http://127.0.0.1:8382 decisions
+            fi
+            kill "$pid"
+            wait "$pid" || true
+            pid=''
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-social-decision-native
+          path: social-decision-output/
+          if-no-files-found: ignore
+      - if: failure()
+        run: |
+          test -f /tmp/social-choice-raw.log && tail -80 /tmp/social-choice-raw.log || true
+          test -f /tmp/social-choice-native.log && tail -80 /tmp/social-choice-native.log || true

@@ -62,3 +62,17 @@ test('interactive south-ring service approach slows for usable on-foot contact; 
  opt.tick(arrive+700);const b=opt.snapshot()[0];
  assert.equal(b[5],'stopped');assert.ok(Math.hypot(b[1]-a[1],b[2]-a[2])<.5);
 });
+
+test('one opt-in named driver remains seated on same authored rolling, stopped and departing route revision; no driver in plain/legacy preview',()=>{
+ const {SHARED_COURIER_DRIVER}=require('../client/js/city-shared-traffic-core.mjs');
+ const layout={v:1},opts={view:()=>layout,validate:()=>true,clear:()=>true,now:1000};
+ const a=makeSharedTraffic(()=>{},{...opts,interaction:true,driver:true}),legacy=makeSharedTraffic(()=>{},{...opts,interaction:true}),plain=makeSharedTraffic(()=>{},{...opts,driver:true});
+ assert.equal(plain.snapshot()[0].length,5);assert.equal(legacy.snapshot()[0].length,6);
+ const check=phase=>{const r=a.snapshot()[0];assert.equal(r[0],'xrp-courier-1');assert.equal(r[5],phase);assert.equal(r[6],SHARED_COURIER_DRIVER.id);assert.equal(a.snapshot().length,1);assert.equal(r.length,7);return r;};
+ const first=check('rolling');
+ assert.equal(a.contact('xrp-courier-1',{x:38.75,y:0,z:0},1000),'accepted');
+ assert.ok(check('braking')[4]>first[4]);
+ a.tick(1700);const stop=check('stopped');a.tick(12000);assert.deepEqual(check('stopped'),stop);
+ a.tick(13700);assert.ok(check('departing')[4]>stop[4]);
+ a.tick(14400);assert.ok(check('rolling')[4]>stop[4]);
+});

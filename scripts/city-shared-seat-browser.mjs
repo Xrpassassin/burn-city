@@ -13,14 +13,15 @@ async function open(touch){
  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
- const p=await c.newPage(),rows=[],requests=[],replies=[],poses=[],events=[],errors=[],welcomes=[];
- const client={c,p,touch,rows,requests,replies,poses,events,errors,welcomes};clients.push(client);
+ const p=await c.newPage(),rows=[],requests=[],replies=[],poses=[],events=[],errors=[],welcomes=[],timeline=[];
+ const client={c,p,touch,rows,requests,replies,poses,events,errors,welcomes,timeline};clients.push(client);
+ const note=(event,value)=>{timeline.push({at:performance.now(),event,...value});if(timeline.length>180)timeline.shift();};
  p.on('pageerror',e=>errors.push(e.message));
  p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text())});
  p.on('websocket',s=>{
   if(new URL(s.url()).searchParams.get('mode')!=='city')return;
-  s.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='cv')requests.push(m);if(m.t==='p'){poses.push(m);if(poses.length>60)poses.shift()}}catch{}});
-  s.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='w')welcomes.push(m);if(m.t==='cv')replies.push(m);if(m.t==='wanted')events.push(m);if(m.t==='s')rows.push({row:m.cv?.find(r=>r[0]===id)||null,wanted:m.wanted});}catch{}});
+  s.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='cv'){requests.push(m);note('client-cv',m)}if(m.t==='p'){poses.push(m);if(poses.length>60)poses.shift();note('client-p',{x:m.x,y:m.y,z:m.z,cv:m.cv})}}catch{}});
+  s.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='w'){welcomes.push(m);note('welcome',{id:m.id,row:m.cv?.find(r=>r[0]===id)||null})}if(m.t==='cv'){replies.push(m);note('server-cv',m)}if(m.t==='wanted')events.push(m);if(m.t==='s'){const row=m.cv?.find(r=>r[0]===id)||null;rows.push({at:performance.now(),row,wanted:m.wanted});note('snapshot',{row,wanted:m.wanted});}}catch{}});
  });
  const lateral=touch?2.15:5.4,along=touch?0:-1.6;
  const x=bay.x+Math.cos(bay.yaw)*lateral+Math.sin(bay.yaw)*along,z=bay.z-Math.sin(bay.yaw)*lateral+Math.cos(bay.yaw)*along;
@@ -76,6 +77,24 @@ async function arm(client){
   });
  },bay);
 }
+async function saveExit(client,name,png){
+ if(!shots)return;
+ await mkdir(shots,{recursive:true});
+ const data=png??await client.p.evaluate(()=>window.__seatShots.exit||null);
+ A.ok(data,'real GPU exit frame captured');await writeFile(shots+'/'+name+'-exit.png',Buffer.from(data.split(',')[1],'base64'));
+}
+async function freshDrive(actor,self){
+ return until(()=>{
+  const now=performance.now(),s=actor.rows.at(-1),p=actor.poses.at(-1),w=s?.wanted?.find(r=>r[0]===self)?.[5];
+  const sent=actor.timeline.findLast(e=>e.event==='client-p'&&Array.isArray(e.cv));
+  // A fresh *ordinary* native drive heartbeat must have preceded the actual
+  // authoritative snapshot, not just an older pose or another peer's tick.
+  if(!s||!sent||now-s.at>=1800||now-sent.at>=1800||s.at<sent.at||
+     s.row?.[1]!==self||s.row[5]!==1||s.row.length!==6||!p?.cv||!w||
+     Math.hypot(w.x-bay.x,w.z-bay.z)>.15||Math.hypot(s.row[2]-sent.cv[0],s.row[3]-sent.cv[1])>.03)return false;
+  return {rowAge:now-s.at,heartbeatAge:now-sent.at,receiptAfterHeartbeat:s.at-sent.at,row:s.row,drive:sent.cv,authoritative:w};
+ },15000);
+}
 async function capture(client,name){if(!shots)return;await mkdir(shots,{recursive:true});const png=await client.p.evaluate(()=>window.__seatShots.exit||null);if(png)await writeFile(shots+'/'+name+'-exit.png',Buffer.from(png.split(',')[1],'base64'));await client.p.screenshot({path:shots+'/'+name+'-after.png'})}
 async function use(p){
  const hit=await p.locator('#tUse').evaluate(el=>{const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,hit:!!document.elementFromPoint(x,y)?.closest('#tUse')}});
@@ -125,7 +144,7 @@ try{
  }
  A.ok(witness.rows.every(s=>!s.wanted?.some(r=>r[0]===other)),'passive witness never entered wanted mode');
  A.ok(audits[0].active);A.ok(Math.hypot(audits[0].player[0]-bay.x,audits[0].player[2]-bay.z)<.25);
- for(const [i,c] of clients.entries()){A.equal(c.errors.length,0,JSON.stringify(c.errors));await capture(c,i===0?'phone':'desktop')}
+ for(const c of clients)A.equal(c.errors.length,0,JSON.stringify(c.errors));
  // A fresh welcome must include the already vacant car, not briefly
  // reconstruct an occupied bay before the first regular room snapshot.
  // Reconnect the existing passive browser, not a third expensive renderer.
@@ -136,6 +155,8 @@ try{
    if(s?.seatReady===true&&r?.[5]===1&&!r[6]&&g?.visible&&Math.hypot(g.position.x-q.bay.x,g.position.z-q.bay.z)<.05)window.__seatReconnectFlashes.push({row:r,driver:g.children[0].position.toArray()});
   });
  },id);
+ const beforeDrive=await freshDrive(actor,self);
+ console.log('actual driving heartbeat before passive reconnect',JSON.stringify(beforeDrive));
  const net=await witness.c.newCDPSession(witness.p),beforeWelcome=witness.welcomes.length;
  let offline=false;
  try{
@@ -152,6 +173,14 @@ try{
    return window.__cityCurbCars?.seatReady===true&&q?.on&&q.vacated&&!g?.visible&&!window.__cityWanted.active?{player:window.__city.P.pos.toArray(),row:window.__cityCurbCars.rows.find(r=>r[0]===bay.id),visual:window.__traffic.loaners.sharedSeatVisual}:false;
   },bay,{timeout:20000}).then(h=>h.jsonValue());
   A.equal(reopened.row[1],self);A.equal(reopened.visual,null);A.ok(distance(reopened.player,audits[1].player)<.25);
+  // Extract the already-captured compositor frame, not a new screenshot.
+  // Sequential CDP screenshots before this lease-sensitive reconnect used
+  // to stall software WebGL long enough for the actual driver to lose its
+  // ordinary lease. Keep real live heartbeat and timeout policy unchanged.
+  const phoneExit=shots?await actor.p.evaluate(()=>window.__seatShots.exit||null):null;
+  if(shots)A.ok(phoneExit,'actual phone GPU exit frame is ready before browser disconnect');
+  const disconnectDrive=await freshDrive(actor,self);
+  console.log('actual driving heartbeat before actor disconnect',JSON.stringify(disconnectDrive));
   // Existing authoritative disconnect reset restores the same bay and its
   // one occupied driver; no new actor or second lease is fabricated.
   await actor.c.close();
@@ -161,12 +190,16 @@ try{
   },bay,{timeout:20000}).then(h=>h.jsonValue());
   A.equal(restored.row,null);A.equal(restored.active,false);A.ok(distance(restored.player,audits[1].player)<.25);
   A.deepEqual(await witness.p.evaluate(()=>window.__seatReconnectFlashes),[],'no transient occupied driver on known vacant receipt');
-  if(shots)await witness.p.screenshot({path:shots+'/desktop-restored.png'});
+  if(shots){
+   await saveExit(actor,'phone',phoneExit);
+   await saveExit(witness,'desktop');
+   await witness.p.screenshot({path:shots+'/desktop-restored.png'});
+  }
   console.log('Shared curb native reconnect and reset',JSON.stringify({welcome:w.cv,reopened,restored}));
  }finally{
   if(offline)await net.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'}).catch(()=>{});
   await net.detach();
  }
  console.log('Shared curb native actual accepted handoff',JSON.stringify({id,actual,audits}));
-}catch(e){for(const c of clients){console.error('SHARED_SEAT_DIAGNOSTIC',JSON.stringify({touch:c.touch,errors:c.errors,rows:c.rows.slice(-15),requests:c.requests,replies:c.replies,events:c.events,pose:c.poses.at(-1),audit:await c.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city?.P?.pos.toArray(),label:window.__city?.P?.near?.label})).catch(()=>null)}));await capture(c,c.touch?'phone-failed':'desktop-failed').catch(()=>{})}throw e}
+}catch(e){for(const c of clients){console.error('SHARED_SEAT_DIAGNOSTIC',JSON.stringify({touch:c.touch,errors:c.errors,rows:c.rows.slice(-15),requests:c.requests,replies:c.replies,events:c.events,pose:c.poses.at(-1),timeline:c.timeline,audit:await c.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city?.P?.pos.toArray(),label:window.__city?.P?.near?.label})).catch(()=>null)}));await capture(c,c.touch?'phone-failed':'desktop-failed').catch(()=>{})}throw e}
 finally{await browser.close()}

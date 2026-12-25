@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import {chromium} from 'playwright';
 import WebSocket from 'ws';
+import {createDecisionTrigger} from './city-social-decisions-rooms.mjs';
 import {sharedSocialPair,SHARED_SOCIAL_ROUTES,socialRouteOffAsphalt} from '../client/js/citizens-core.mjs';
 const origin=process.argv[2]||'http://127.0.0.1:8382',
-  off=process.argv[3]==='off',clock=process.env.SOCIAL_CLOCK_FILE,
+  off=process.argv[3]==='off',decisions=process.argv[3]==='decisions',clock=process.env.SOCIAL_CLOCK_FILE,
   out=process.env.SOCIAL_SHOTS||'social-preview-output';
 const ids=['resident-19','resident-123'],timeout=120000;
 const wsOrigin=origin.replace(/^http/,'ws');
@@ -87,20 +88,21 @@ async function open(touch,enabled=true){
  }
  return client;
 }
-async function sample(client,{stage,phase,visible=false,changedFrom=null}){
+async function sample(client,{stage,phase,visible=false,changedFrom=null,quiet=false}){
  const {p}=client;
- return p.waitForFunction(({ids,stage,phase,visible,changedFrom})=>{
+ return p.waitForFunction(({ids,stage,phase,visible,changedFrom,quiet})=>{
   const cc=window.__cityCitizens,c=window.__city;
   const rows=ids.map(id=>window.__citySharedResidents?.find(r=>r[0]===id));
   const actors=ids.map(id=>cc?.agents.find(a=>a.sharedSocialId===id));
   if(rows.some(r=>!r||r[8]!==stage||(phase&&r[9]!==phase)))return false;
+  if(quiet&&rows.some((r,i)=>r[5]!==0||r[1]!==[7,15][i]))return false;
   if(changedFrom&&!rows.some((r,i)=>Math.abs(r[1]-changedFrom[i])>.2))return false;
   if(actors.some((a,i)=>!a?.authorityBound||a.hidden||!a.sharedSocial||a.sharedResidentRevision!==rows[i][6]||Math.hypot(a.x-rows[i][1],a.z-rows[i][3])>.5))return false;
   if(visible&&actors.some((a,i)=>!a.slot?.root.visible||!a.slot.root.getObjectByProperty('isSkinnedMesh',true)||Math.abs(Math.atan2(Math.sin(a.slot.root.rotation.y-rows[i][4]),Math.cos(a.slot.root.rotation.y-rows[i][4])))>.18||a.tag?.style.display==='none'))return false;
   if(visible&&phase==='meeting'&&actors.some(a=>!a.sharedSocialMeeting))return false;
   if(visible&&actors.some(a=>{const r=a.tag?.getBoundingClientRect();return !r||r.left<4||r.right>innerWidth-4||r.top<4||r.bottom>innerHeight-4;}))return false;
   return {rows,actors:actors.map(a=>({id:a.sharedSocialId,name:a.sharedSocialProfile.name,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',activity:a.sharedLifeActivity,xy:[a.x,a.y,a.z],slot:a.i,model:a.model,rig:!!a.slot?.root.visible,root:a.slot?.root.position.toArray(),yaw:a.slot?.root.rotation.y,local:a.mind?.profile.id??null,localPosePreserved:!!a.sharedSocialLocal,sourceSlot:a.src===c.pedMesh,hidden:a.hidden})),visibleCount:cc.agents.filter(a=>a.src===c.pedMesh).length,streetSlots:c.pedMesh.count,allCount:cc.agents.length,canonical:cc.agents.filter(a=>a.sharedSocial).map(a=>a.sharedSocialId).sort(),active:!!window.__cityWanted?.active,player:c.P.pos.toArray(),mode:c.getMode(),near:cc.stats.near,budget:cc.stats.budget.near,camera:c.C.position.toArray()};
- },{ids,stage,phase,visible,changedFrom},{timeout}).then(h=>h.jsonValue());
+ },{ids,stage,phase,visible,changedFrom,quiet},{timeout}).then(h=>h.jsonValue());
 }
 function assertIdentity(s){
  assert.deepEqual(s.actors.map(a=>a.id),ids);
@@ -114,18 +116,18 @@ function assertIdentity(s){
  assert.ok(s.near<=s.budget);
 }
 async function auditStart(client){
- await client.p.evaluate(ids=>{
+ await client.p.evaluate(({ids,decisionTrace})=>{
    window.__socialAudit=[];
    const until=performance.now()+30000;
    function sample(){
     const cc=window.__cityCitizens;
     const a=ids.map(id=>cc.agents.find(a=>a.sharedSocialId===id));
     if(a.every(x=>x?.authorityBound&&!x.hidden)&&Number.isFinite(cc.socialFrameAt)&&cc.socialFrameAt!==window.__socialAudit.at(-1)?.at&&window.__socialAudit.length<2000)
-      window.__socialAudit.push({at:cc.socialFrameAt,x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity)});
+      window.__socialAudit.push({at:cc.socialFrameAt,x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity),...(decisionTrace?{rig:a.map(x=>!!x.slot?.root.visible),root:a.map(x=>x.slot?.root.position.toArray()||null),tag:a.map(x=>{const r=x.tag?.getBoundingClientRect();return r&&x.tag.style.display!=='none'&&r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight?x.tag.textContent:null;})}:{})});
     if(performance.now()<until)requestAnimationFrame(sample);
    }
    requestAnimationFrame(sample);
- },ids);
+ },{ids,decisionTrace:decisions});
 }
 function auditMotion(samples){
  assert.ok(samples.length>2,'actual rendered motion sampled');
@@ -204,6 +206,39 @@ try{
   await c.p.screenshot({path:out+'/'+c.label+'-meeting.png'});
  }
  console.log('native held meeting',JSON.stringify(hold));
+ if(decisions){
+  for(const c of clients)await auditStart(c);
+  const trigger=await createDecisionTrigger(origin);
+  try{
+    const quiet=await Promise.all(clients.map(c=>sample(c,{stage:'social',phase:'defer',quiet:true})));
+    quiet.forEach(assertIdentity);
+    assert.deepEqual(quiet[0].rows,quiet[1].rows,'identical current authoritative decision pair');
+    assert.deepEqual(quiet[0].rows.map(r=>r.slice(10)),[[trigger.seq,ids[0],'nearby-disturbance'],[trigger.seq,ids[0],'partner-deferred']]);
+    for(const [i,c] of clients.entries()){
+      assert.deepEqual(quiet[i].actors.map(a=>a.activity),['Taking space · plaza','Giving Morgan space']);
+      assert.ok(radius(quiet[i].player,before[i].player)<.25);
+      assert.equal(quiet[i].allCount,before[i].allCount);
+      assert.equal(quiet[i].streetSlots,before[i].streetSlots);
+      if(quiet[i].actors.every(a=>a.rig))await c.p.screenshot({path:out+'/'+c.label+'-decision-quiet.png'});
+    }
+    const resumed=await Promise.all(clients.map(c=>sample(c,{stage:'social',phase:'meeting',visible:true})));
+    resumed.forEach(assertIdentity);
+    assert.deepEqual(resumed[0].rows,resumed[1].rows,'both native clients rejoin the actual shared meeting');
+    for(const [i,c] of clients.entries()){
+      const trace=await c.p.evaluate(()=>window.__socialAudit);
+      auditMotion(trace);
+      const departure=trace.filter(f=>f.phase[0]==='Taking space · plaza'&&f.phase[1]==='Giving Morgan space');
+      assert.ok(departure.length>=2&&departure.some(f=>f.x[0]<9.8&&f.x[1]>11.8),'actual existing bodies take separate paths');
+      assert.ok(departure.some(f=>f.rig.every(Boolean)&&f.root.every((p,j)=>Math.abs(p[0]-f.x[j])<.1&&Math.abs(p[2]-f.z[j])<.1)),'real near rigs present on changed route');
+      for(const [j,label] of ['Taking space · plaza','Giving Morgan space'].entries())assert.ok(departure.some(f=>f.rig[j]&&f.tag[j]?.includes(label)),'actual native actor and decision label visible: '+label);
+      assert.ok(!c.wanted.some(m=>m.id===c.welcomes.at(-1)?.id&&m.active),'passive native observer remains safe');
+      assert.deepEqual(c.errors,[]);
+      assert.ok(radius(resumed[i].player,before[i].player)<.25);
+      await c.p.screenshot({path:out+'/'+c.label+'-decision-resumed.png'});
+    }
+    console.log('native autonomous decision',JSON.stringify({cause:trigger.event,quiet,resumed}));
+  }finally{trigger.close();}
+ }else{
  // Verify same native low-tier slot stays hidden offline (no local actor
  // substituted) and binds the same object following a real fresh welcome.
  await phone.p.evaluate(ids=>{
@@ -241,6 +276,7 @@ try{
   await c.p.screenshot({path:out+'/'+c.label+'-work.png'});
  }
  console.log('native real work resumed',JSON.stringify(work));
+ }
  }
 }catch(e){
  for(const c of clients){

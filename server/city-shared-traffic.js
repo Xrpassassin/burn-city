@@ -7,7 +7,7 @@ const { shopOccludes, makeWalkInShop } = require('../client/js/walk-in-shop-core
 const { findJunctions } = require('../client/js/traffic-core.mjs');
 const { CITY_CURB_FLEET } = require('../client/js/city-curb-fleet.mjs');
 const { LOANERS } = require('../client/js/city-loaner-core.mjs');
-const { COURIER_CONTACT, SHARED_TRAFFIC, sharedTrafficRing, sharedTrafficFootprint, sharedTrafficWire } = require('../client/js/city-shared-traffic-core.mjs');
+const { COURIER_CONTACT, SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficRing, sharedTrafficFootprint, sharedTrafficWire } = require('../client/js/city-shared-traffic-core.mjs');
 function checkedMovingRoute(full=ensure().full){
   const i=sharedTrafficRing(full?.streets);
   if(i<0||!full.index||findJunctions(full.streets).some(j=>j.s.includes(i)))return false;
@@ -37,7 +37,8 @@ function serviceCruise(distance,seconds){
   return laps*L+(r<approachAt?r*cruise:r<exitAt?A+(r-approachAt)*crawl:B+(r-exitAt)*cruise);
 }
 function serviceSpeed(distance){const d=distance%L;return d>=A&&d<B?crawl:cruise;}
-function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false}={}){
+function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false,driver=false}={}){
+  const seated=interaction&&driver===true;
   let layout=null,valid=false,key='',row=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed;
   const {brakeMs,holdMs,departMs,range}=COURIER_CONTACT, total=brakeMs+holdMs+departMs;
   // Integrate an authored cinematic brake / passenger-side conversation pause /
@@ -57,8 +58,8 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     }else travel=interaction?serviceCruise(travel,(t-previous)/1000):travel+(t-previous)*SHARED_TRAFFIC.speed/1000;
     const phase=exchange===null?'rolling':t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
     const wire=valid?sharedTrafficWire(travel,revision):null;
-    const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction?[phase]:[])]:null);
-    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction?[phase]:[])]:null;mark();}
+    const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null);
+    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null;mark();}
   }
   tick(now);
   function contact(id,pos,at){

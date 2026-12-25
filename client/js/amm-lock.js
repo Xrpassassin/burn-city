@@ -1,6 +1,5 @@
 import { emberBlackHoleEnabled } from './ember-vista.mjs';
-import { blackHoleAltitude } from './blackhole-altitude.mjs';
-import { blackHoleRadius } from './blackhole-radius.mjs';
+import { BURN_KEY as BURN_TOKEN_KEY, isJourney, landmark } from './burn-journey.mjs';
 import { verifiedBurnFraction } from './verified-burn-visual.mjs';
 import { verifiedSupplyFraction } from './verified-supply-visual.mjs';
 import { verifiedEcosystemSupplyFraction } from './verified-ecosystem-supply-visual.mjs';
@@ -27,7 +26,6 @@ const STALE_MS = 6 * 3600e3;
 const BURN_ORIGINAL = 1_000_000_000_000_000;
 const BURN_LAST_REPORTED_OUTSTANDING = 34_843_974_557_394.52;
 const BURN_MANUAL_FRACTION = (BURN_ORIGINAL - BURN_LAST_REPORTED_OUTSTANDING) / BURN_ORIGINAL;
-const BURN_TOKEN_KEY = 'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd-4255524E00000000000000000000000000000000';
 
 // fixture: every acceptance case, mapped onto real bridges/tokens so it renders in the real city
 function fixture(bridges, N) {
@@ -62,7 +60,8 @@ export function initAmmLock(c) {
   const { THREE, S, bridges, N, U, anim, TIER, MOBILE, pick } = c, Q = new URLSearchParams(location.search), TEST = Q.has('locktest'), DBG = /[?&]debug=1/.test(location.search);
   const LOW = TIER === 'low', RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // initAmmLock is called only for the XRPL city. Keep the usual materials unless the preview is explicit.
-  const vistaDefines = emberBlackHoleEnabled(Q,null) ? { EMBER_BLACK_HOLE: 1 } : {};
+  const journey = isJourney(Q);
+  const vistaDefines = journey ? { EMBER_BLACK_HOLE: 1, BURN_JOURNEY: 1 } : emberBlackHoleEnabled(Q,null) ? { EMBER_BLACK_HOLE: 1 } : {};
   const st = { data: null, err: null, fetched: null, draws: 0 }, tokNames = Object.keys(N).filter(k => N[k].key && N[k].key.includes('-'));
   const lockT = { value: 0 };   // own clock: frozen with reduced motion
   anim.push((t) => { if (!RM) lockT.value = t; });
@@ -83,20 +82,17 @@ export function initAmmLock(c) {
   };
 
   // ---- 2) singularities: one instanced draw (+ invisible pick spheres, 0 draws) ----
-  const NT = Math.max(1, tokNames.length), sph = new THREE.SphereGeometry(1, LOW ? 12 : 20, LOW ? 8 : 14);
+  const NT = journey ? 1 : Math.max(1, tokNames.length), sph = new THREE.SphereGeometry(1, journey ? (LOW ? 24 : 40) : (LOW ? 12 : 20), journey ? (LOW ? 16 : 24) : (LOW ? 8 : 14));
   const sA = new Float32Array(NT * 4); sph.setAttribute('bp', new THREE.InstancedBufferAttribute(sA, 4));
   const sm = new THREE.ShaderMaterial({ toneMapped: false, fog: true, defines: vistaDefines, uniforms: { t: lockT, ...fogU },
     vertexShader: 'attribute vec4 bp;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_vertex>\nvoid main(){vB=bp.x;vTint=bp.yzw;vN=normalize(normalMatrix*mat3(instanceMatrix)*normal);vP=position;vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}',
-    fragmentShader: 'uniform float t;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_fragment>\nvoid main(){float f=pow(1.-abs(normalize(vN).z),4.);float sw=.5+.5*sin(atan(vP.z,vP.x)*3.+vP.y*4.-t*.6);vec3 col=vec3(.001,.0,.003)+vTint*f*(.7+.3*vB)+vTint*f*sw*.35;\n#ifdef EMBER_BLACK_HOLE\n  float rim=f*f;\n  col=vec3(.001,.0,.003)+vTint*(f*.18+rim*(.85+.20*vB+sw*.22));\n#endif\n  gl_FragColor=vec4(col,1.);\n#include <fog_fragment>\n}' });
+    fragmentShader: 'uniform float t;varying vec3 vN;varying float vB;varying vec3 vTint;varying vec3 vP;\n#include <fog_pars_fragment>\nvoid main(){float f=pow(1.-abs(normalize(vN).z),4.);float sw=.5+.5*sin(atan(vP.z,vP.x)*3.+vP.y*4.-t*.6);vec3 col=vec3(.001,.0,.003)+vTint*f*(.7+.3*vB)+vTint*f*sw*.35;\n#ifdef EMBER_BLACK_HOLE\n  float rim=f*f;\n  col=vec3(.001,.0,.003)+vTint*(f*.18+rim*(.85+.20*vB+sw*.22));\n#endif\n  gl_FragColor=vec4(col,1.);\n#include <fog_fragment>\n#ifdef BURN_JOURNEY\n gl_FragColor.rgb=mix(col,gl_FragColor.rgb,.24);\n#endif\n}' });
   const sing = new THREE.InstancedMesh(sph, sm, NT); sing.frustumCulled = false; S.add(sing);
   const pickMat = new THREE.MeshBasicMaterial({ visible: false }), pickGeo = new THREE.SphereGeometry(1, 8, 6), pickers = {};
-  // city centre for the outward offset (singularities sit on the far side of each tower from the hub, at street level: apart from every rail)
-  const cx = tokNames.reduce((s, k) => s + N[k].pos.x, 0) / Math.max(1, tokNames.length), cz = tokNames.reduce((s, k) => s + N[k].pos.z, 0) / Math.max(1, tokNames.length);
-  const singPos = (n, R, fraction, verified, out) => out.set(n.pos.x, blackHoleAltitude({ rooftop: n.top || n.h || 0, radius: R, fraction, verified }), n.pos.z);
-  // Verified burns earn a dramatic skyline silhouette; fixed issuer markers remain small.
+  // Placement is shared by the visual, pick target and dive target via landmark().
 
   // ---- 3) accretion disks: one instanced draw, no lights/textures/post passes ----
-  const diskGeo = new THREE.RingGeometry(1.06, 2.2, LOW ? 32 : 64);
+  const diskGeo = new THREE.RingGeometry(1.06, 2.2, journey ? (LOW ? 64 : 96) : (LOW ? 32 : 64));
   const diskMat = new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,
     blending:THREE.AdditiveBlending,toneMapped:false,fog:true,defines:vistaDefines,uniforms:{t:lockT,...THREE.UniformsUtils.merge([THREE.UniformsLib.fog])},
     vertexShader:`varying vec2 p;
@@ -170,7 +166,8 @@ export function initAmmLock(c) {
     // partial/unknown and reported-only percentages never look gold.
     bridges.forEach(publishLock);
     let visibleSingularities = 0; const live = [];
-    tokNames.forEach((k, i) => { const v = tokOf(k), n = N[k], on = v.f > 0, R = blackHoleRadius({fraction:v.f,status:v.st,token:k}); singPos(n, R, v.f, v.st === 'verified' || v.st === 'estimated' || v.st === 'manual', _v);
+    tokNames.forEach(k => { const v = tokOf(k), n = N[k], spot = landmark({preview:journey,token:k,key:n.key,rooftop:n.top||n.h||0,fraction:v.f,status:v.st});
+      const on = !!spot, R = spot?.R || 0; if(on) _v.set(n.pos.x,spot.y,n.pos.z);
       if(on) live.push({ token: k, x: _v.x, y: _v.y, z: _v.z, R });
       // the black-hole dive (blackhole-dive.mjs) draws the hole it is lensing itself, so that one token's mesh steps aside
       if(on && st.hidden !== k) { const slot=visibleSingularities++;
@@ -181,7 +178,7 @@ export function initAmmLock(c) {
         _m.compose(_v,diskQ,_s.setScalar(R));disks.setMatrixAt(slot,_m);
       }
       let pk = pickers[k]; if (on) { if (!pk) { pk = pickers[k] = new THREE.Mesh(pickGeo, pickMat); pk.userData = { kind: 'ammlock', token: k }; S.add(pk); pick.push(pk); } pk.position.copy(_v); pk.scale.setScalar(R > 16 ? R * 1.15 : R * 1.6); pk.visible = true; }
-      else if (pk) { pk.position.set(0, -999, 0); } });
+      else if (pk) { if(journey){ S.remove(pk); const i=pick.indexOf(pk); if(i>=0)pick.splice(i,1); delete pickers[k]; } else pk.position.set(0,-999,0); } });
     sing.count = disks.count = visibleSingularities; st.live = live;
     sing.instanceMatrix.needsUpdate = true; sph.attributes.bp.needsUpdate = true; disks.instanceMatrix.needsUpdate = true;
   }
@@ -247,7 +244,7 @@ export function initAmmLock(c) {
     if (o && o.black_holes && o.black_holes.length) rows.push(['Holders', o.black_holes.slice(0, 6).map(d => { const c = CLS[d.cls] || CLS.unknown; return `<div><span style="color:${c[0]}">${c[1]}</span> · ${esc(short(d.acct))} · ${fmtN(d.amount)} (${pctS(d.pct)}) <span class="dim">${esc(d.reason)}</span></div>`; }).join('')]);
     rows.push(['Issuer keys', o && o.issuer_keys_disabled != null ? (o.issuer_keys_disabled ? 'disabled (issuer black-holed: no new supply can be issued) <span class="dim">· a separate fact, not burned supply</span>' : 'active (issuer can still sign)') : 'unverified']);
     if (n && n.burn_vol > 0) rows.push(['Burn history', `${fmtN(n.burn_vol)} returned to the issuer <span class="dim">(reported by the burn scan; destroyed, so already outside the supply above)</span>`]);
-    if (o) rows.push(['Source', `<span class="dim">${esc(o.holders_src || '')} · ${esc(o.issuer_src || '')} ${/^\d{4}-/.test(o.ts || '') ? ' · checked ' + esc(o.ts.slice(0, 16).replace('T', ' ')) + ' UTC' : ''}${o.reason ? ' · ' + esc(o.reason) : ''}${o.pools ? ' · one singularity for ' + o.pools.length + ' pool(s): burned supply is not pool liquidity' : ''}</span>`]);
+    if (o) rows.push(['Source', `<span class="dim">${esc(o.holders_src || '')} · ${esc(o.issuer_src || '')} ${/^\d{4}-/.test(o.ts || '') ? ' · checked ' + esc(o.ts.slice(0, 16).replace('T', ' ')) + ' UTC' : ''}${o.reason ? ' · ' + esc(o.reason) : ''}${o.pools ? (journey?' · linked to ':' · one singularity for ') + o.pools.length + ' pool(s): burned supply is not pool liquidity' : ''}</span>`]);
     return `<div class="amml" role="group" aria-label="Burned supply details"><h3 style="margin:10px 0 4px;font-size:13px">🕳 Black-hole supply (singularity)</h3><table style="width:100%;table-layout:fixed">${rows.map(r => `<tr><td style="width:34%;white-space:normal;vertical-align:top">${r[0]}</td><td style="white-space:normal;overflow-wrap:anywhere;word-break:break-word">${r[1]}</td></tr>`).join('')}</table>${legend}</div>`;
   }
   const api = {

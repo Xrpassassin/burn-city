@@ -69,3 +69,24 @@ test('active-only curb claim forwards its guard before creating any lease',()=>{
  A.equal(f.claim(p,b.id,now,p),true);
  A.deepEqual(calls,[[p.id,now,true],[p.id,now,false]]);
 });
+
+test('actual occupied curb grant carries one bounded observer handoff receipt, never on denial or repeat of same vacated car',()=>{
+ const f=fleet(),b=CITY_CURB_FLEET[21],a=citizen(1,b),other=citizen(2,b);
+ A.equal(f.claim({...a,block:true},b.id,now,a),false);A.deepEqual(f.snapshot(now),[]);
+ A.ok(f.claim(a,b.id,now,a));A.equal(f.claim(other,b.id,now,other),false);
+ const [r]=f.snapshot(now+333);A.deepEqual(r.slice(0,6),[b.id,1,b.x,b.z,b.yaw,1]);
+ A.deepEqual(r[6],[now,333,1,b.x,b.z,b.yaw]);
+ A.deepEqual(f.snapshot(now+333),[r]); // both peer packets share exact receipt
+ A.ok(f.move(a,[b.x+.5,b.z,b.yaw],now+1500));
+ A.deepEqual(f.snapshot(now+1600)[0][6],[now,1600,1,b.x,b.z,b.yaw]);
+ f.tick(now+4000);A.equal(f.snapshot(now+4000)[0].length,6);
+ A.ok(f.release(a.id,now+4001));A.ok(f.claim({...other,posAt:now+4002},b.id,now+4002,other));
+ A.equal(f.snapshot(now+4002)[0].length,6,'vacated vehicle has no second NPC');
+ A.ok(f.release(other.id,now+4003,true));f.tick(now+4003);
+ A.deepEqual(f.snapshot(now+4003),[]);
+ A.ok(f.claim({...a,posAt:now+4004},b.id,now+4004,a));
+ A.ok(f.snapshot(now+4004)[0][6]);
+ A.ok(f.release(a.id,now+4005,true));A.equal(f.snapshot(now+4005)[0].length,6,'release clears receipt immediately');
+ const empty=CITY_CURB_FLEET[1],p=citizen(3,empty);
+ A.ok(f.claim(p,empty.id,now,p));A.equal(f.snapshot(now).find(r=>r[0]===empty.id).length,6,'unoccupied bay does not invent driver');
+});

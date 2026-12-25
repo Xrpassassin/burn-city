@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentChatAvailable,pickNear} from './citizens-core.mjs';
+import {socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
 import {npcProfile} from './npc-life-core.mjs';
 const ids=['resident-19','resident-123'];
 const calm=[
@@ -52,6 +52,31 @@ test('only the exact bounded valid pair may be rendered; no orphan meeting',()=>
  assert.equal(sharedSocialActivity(hold[0],ids[0]),'Meeting Rowan');
  assert.equal(sharedSocialActivity(hold[1],ids[1]),'Meeting Morgan');
  assert.equal(npcProfile(ids[0]).name,'Morgan Gray');assert.equal(npcProfile(ids[1]).name,'Rowan Gray');
- assert.equal(sharedSocialActivity([...hold[0].slice(0,8),'work','walking'],ids[0]),'Groundskeeper shift');
+ assert.equal(sharedSocialActivity([...hold[0].slice(0,8),'work','walking'],ids[0]),'Plaza grounds shift');
  assert.deepEqual(pickNear([{x:1,z:0},{x:5,z:0,sharedSocial:true}],0,0,1,10),[1]);
+});
+
+test('social-only welcome fence leaves baseline resident rows unchanged, no stale pair',()=>{
+ const named=['dex',4,0,54,0,0,1,'normal'],mixed=[named,...hold];
+ assert.deepEqual(sharedSocialRows(mixed,true),[named]);
+ assert.equal(sharedSocialPair(sharedSocialRows(mixed,true)),null);
+ assert.equal(sharedSocialRows(null,true),null);
+ assert.equal(sharedSocialRows(mixed,false),mixed);
+ assert.equal(sharedSocialPair(sharedSocialRows(mixed,false))[1],hold[1]);
+});
+test('actual renderer helper preserves and restores reserved low slot without changing its local mind',()=>{
+ const slot=socialResidentSlots(40,10)[1][0];
+ const profile=npcProfile('resident-'+slot),mind={profile};
+ const actor={i:slot,model:'trekker',mind,n:{x:42,z:9,yaw:.7},x:42,y:0,z:9,yaw:.7,hidden:false,init:true,walkWeight:.3,v:.4,ph:.6,still:0};
+ const local={...actor,n:{...actor.n}};
+ preserveSocialLocal(actor);
+ actor.n.x=11.6;actor.n.z=60;actor.x=11.6;actor.z=60;actor.yaw=-Math.PI/2;actor.walkWeight=0;actor.v=0;actor.hidden=true;
+ preserveSocialLocal(actor); // transient absence/reconnect must not overwrite baseline
+ assert.equal(actor.mind,mind);assert.equal(actor.i,slot);
+ assert.equal(restoreSocialLocal(actor),true);
+ assert.deepEqual(actor,local);
+ assert.equal(restoreSocialLocal(actor),false);
+ const disabled={i:slot,model:'trekker',x:1,z:2,yaw:0};
+ preserveSocialLocal(disabled);disabled.n={x:11.6,z:60,yaw:-Math.PI/2};
+ assert.equal(restoreSocialLocal(disabled),true);assert.equal('n' in disabled,false);
 });

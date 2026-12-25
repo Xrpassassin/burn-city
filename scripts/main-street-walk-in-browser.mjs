@@ -19,10 +19,19 @@ try {
     if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});
     return r.continue();
    });
-   const page=await ctx.newPage(), faults=[];
+   const page=await ctx.newPage(), faults=[],chairTraffic=[];
+   const isChair=url=>new URL(url).pathname.endsWith('/estates-kit/furniture/chair.glb');
    page.on('pageerror',e=>faults.push(e.message));
+   page.on('console',m=>{if(/^citylife /i.test(m.text()))faults.push(m.text());});
+   page.on('request',r=>{if(isChair(r.url()))chairTraffic.push('requested')});
+   page.on('response',r=>{if(isChair(r.url()))chairTraffic.push('HTTP '+r.status())});
+   page.on('requestfailed',r=>{if(isChair(r.url()))chairTraffic.push(r.failure()?.errorText||'request failed')});
    await page.goto(base+'/?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city='+id,{waitUntil:'domcontentloaded'});
-   await page.waitForFunction(id=>window.__ready&&window.__cityLife?.ready&&window.__cityScene===id,id,{timeout:120000});
+   // The visible world and native city loop must be running before fixtures.
+   // cityLife.ready alone precedes loader dismissal and related door/prop setup.
+   await page.waitForFunction(id=>window.__ready&&window.__cityLife?.ready&&window.__cityScene===id&&window.__cityProps?.ready&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',id,{timeout:120000});
+   const complete=await page.evaluate(()=>({counts:window.__cityLife.counts,update:typeof window.__cityLife.update,coffee:!!window.__city.S.getObjectByName('shop-furniture:coffee')}));
+   assert.ok(complete.counts?.drawCalls>0&&complete.update==='function'&&complete.coffee,'actual citylife builder and coffee fitout must finish '+JSON.stringify({complete,faults}));
    const shops=await page.evaluate(async()=>{
       const helpers=await import('/js/walk-in-shop-core.mjs');
       window.storeFixture=(id,x,z)=>{
@@ -72,16 +81,44 @@ try {
    for(const shop of shops){
     await page.evaluate(shop=>window.storeFixture(shop,2.6,-1.45),shop);
     await move('w',()=>window.storeLocal().z>1.0);
+    if(shop==='coffee'){
+     await page.waitForFunction(()=>{
+      const s=window.__cityLife.shops.find(s=>s.id==='coffee'),g=window.__city.S.getObjectByName('shop-furniture:coffee');
+      return g?.visible===true&&g.children.length===2&&s.layout.solids.length===12;
+     },null,{timeout:15000}).catch(async error=>{
+      console.error('first native coffee entry fit-out not ready',JSON.stringify({id,mobile,chairTraffic,faults,state:await page.evaluate(()=>{
+       const s=window.__cityLife.shops.find(s=>s.id==='coffee'),g=window.__city.S.getObjectByName('shop-furniture:coffee'),p=window.__city.P.pos;
+       return {visible:g?.visible??null,children:g?.children.length??null,solids:s.layout.solids.length,local:window.storeLocal(),distance:Math.hypot(p.x-s.x,p.z-s.z),paused:!!window.__cityPaused};
+      })}));throw error;
+     });
+    }
     await move('s',()=>window.storeLocal().z<-.75);
    }
    await page.evaluate(()=>window.storeFixture('mart',-.5,-1.25));
    await move('w',null,1000);
    assert.ok(await page.evaluate(()=>window.storeLocal().z<-.30),'opaque front wall still blocks entry outside the doorway');
    await page.evaluate(()=>window.storeFixture('coffee',2.6,3.5));
-   await page.waitForFunction(()=>{
-     const shop=window.__cityLife.shops.find(s=>s.id==='coffee');
-     return window.__city.S.getObjectByName('shop-furniture:coffee')?.children.length===2 && shop.layout.solids.length===12;
-   },null,{timeout:15000});
+   // Check the same actual two lazy meshes and exact twelve solid hulls.
+   // A frame can still be busy with GLB parsing or pending collision-safe
+   // attachment; keep the original 15s deadline and report what really stalled.
+   try{
+    await page.waitForFunction(()=>{
+      const shop=window.__cityLife.shops.find(s=>s.id==='coffee');
+      const group=window.__city.S.getObjectByName('shop-furniture:coffee');
+      return group?.visible===true && group.children.length===2 && shop.layout.solids.length===12;
+    },null,{timeout:15000});
+   }catch(error){
+    const state=await page.evaluate(()=>{
+      const shop=window.__cityLife.shops.find(s=>s.id==='coffee');
+      const group=window.__city.S.getObjectByName('shop-furniture:coffee');
+      const p=window.__city.P.pos;
+      return {groupVisible:group?.visible??null,children:group?.children.length??null,
+        solids:shop?.layout.solids.length,position:p.toArray(),local:window.storeLocal(),
+        distance:Math.hypot(p.x-shop.x,p.z-shop.z),paused:!!window.__cityPaused,
+        hidden:document.hidden,mode:window.__burnMode(),calls:window.__info?.calls};
+    });
+    console.error('native coffee fit-out not ready',JSON.stringify({id,mobile,state,chairTraffic,faults}));throw error;
+   }
    assert.ok(!faults.filter(x=>/walk-in-shop|citylife|store layout/i.test(x)).length, faults.join('\n'));
    console.log(id+' '+(mobile?'mobile joystick':'keyboard')+': all five shops, solid façade, and licensed chair collision');
   } finally {await ctx.close();}

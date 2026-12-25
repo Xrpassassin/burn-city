@@ -57,9 +57,18 @@ async function open(touch,enabled=true){
  });
  // Public orbit deep-link frames the actual plaza; no camera/agent movement
  // injected through debug hooks, and the passive player never joins a chase.
- await p.goto(origin+'/?'+new URLSearchParams({cam:'10.8,3.4,50.8,10.8,1.0,60',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin}),{waitUntil:'commit',timeout});
+ await p.goto(origin+'/?'+new URLSearchParams({cam:'10.8,3.4,50.8,10.8,1.0,60',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin,...(enabled?{civicsim:'1'}:{})}),{waitUntil:'commit',timeout});
  await p.bringToFront();
- await p.waitForFunction(({ids,enabled})=>window.__cityCitizens?.ready&&window.__cityLife?.counts?.drawCalls>0&&window.__citySharedSocialEnabled===enabled&&window.__citySharedResidents?.some(r=>r[0]==='calloway')&&(!enabled||ids.every(id=>window.__citySharedResidents?.some(r=>r[0]===id)&&window.__cityCitizens.agents.some(a=>a.sharedSocialId===id&&a.authorityBound)))&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',{ids,enabled},{timeout});
+ await p.waitForFunction(({ids,enabled})=>window.__cityCitizens?.ready&&window.__cityLife?.counts?.drawCalls>0&&window.__citySharedSocialEnabled===enabled&&(!enabled||window.__citySharedSocialAwaitWelcome===false)&&window.__citySharedResidents?.some(r=>r[0]==='calloway')&&(!enabled||ids.every(id=>window.__citySharedResidents?.some(r=>r[0]===id)&&window.__cityCitizens.agents.some(a=>a.sharedSocialId===id&&a.authorityBound)))&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',{ids,enabled},{timeout});
+ if(enabled){
+  // Same actual production ES module/socket as the station renderer, no
+  // new subscription endpoint or state injection. Both independent preview
+  // receipts must have made it through a real welcome.
+  await p.waitForFunction(async()=>{
+   const {civicPrecinctChannel:c}=await import('/js/civic-precinct-channel.mjs');
+   let view;const off=c.subscribe(v=>{view=v});off();return !c.needsWelcome&&view?.known===true;
+  },null,{timeout});
+ }
  return client;
 }
 async function sample(client,{stage,phase,visible=false,changedFrom=null}){
@@ -72,7 +81,7 @@ async function sample(client,{stage,phase,visible=false,changedFrom=null}){
   if(changedFrom&&!rows.some((r,i)=>Math.abs(r[1]-changedFrom[i])>.2))return false;
   if(actors.some((a,i)=>!a?.authorityBound||a.hidden||!a.sharedSocial||a.sharedResidentRevision!==rows[i][6]||Math.hypot(a.x-rows[i][1],a.z-rows[i][3])>.5))return false;
   if(visible&&actors.some((a,i)=>!a.slot?.root.visible||!a.slot.root.getObjectByProperty('isSkinnedMesh',true)||Math.abs(Math.atan2(Math.sin(a.slot.root.rotation.y-rows[i][4]),Math.cos(a.slot.root.rotation.y-rows[i][4])))>.18||a.tag?.style.display==='none'))return false;
-  return {rows,actors:actors.map(a=>({id:a.sharedSocialId,name:a.sharedSocialProfile.name,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',activity:a.sharedLifeActivity,xy:[a.x,a.y,a.z],slot:a.i,model:a.model,rig:!!a.slot?.root.visible,root:a.slot?.root.position.toArray(),yaw:a.slot?.root.rotation.y,local:a.mind?.profile.id??null,hidden:a.hidden})),visibleCount:cc.agents.filter(a=>a.src===c.pedMesh).length,streetSlots:c.pedMesh.count,allCount:cc.agents.length,canonical:cc.agents.filter(a=>a.sharedSocial).map(a=>a.sharedSocialId).sort(),active:!!window.__cityWanted?.active,player:c.P.pos.toArray(),mode:c.getMode(),near:cc.stats.near,budget:cc.stats.budget.near,camera:c.C.position.toArray()};
+  return {rows,actors:actors.map(a=>({id:a.sharedSocialId,name:a.sharedSocialProfile.name,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',activity:a.sharedLifeActivity,xy:[a.x,a.y,a.z],slot:a.i,model:a.model,rig:!!a.slot?.root.visible,root:a.slot?.root.position.toArray(),yaw:a.slot?.root.rotation.y,local:a.mind?.profile.id??null,localPosePreserved:!!a.sharedSocialLocal,sourceSlot:a.src===c.pedMesh,hidden:a.hidden})),visibleCount:cc.agents.filter(a=>a.src===c.pedMesh).length,streetSlots:c.pedMesh.count,allCount:cc.agents.length,canonical:cc.agents.filter(a=>a.sharedSocial).map(a=>a.sharedSocialId).sort(),active:!!window.__cityWanted?.active,player:c.P.pos.toArray(),mode:c.getMode(),near:cc.stats.near,budget:cc.stats.budget.near,camera:c.C.position.toArray()};
  },{ids,stage,phase,visible,changedFrom},{timeout}).then(h=>h.jsonValue());
 }
 function assertIdentity(s){
@@ -128,15 +137,21 @@ try{
   const phone=await open(true,false);
   const baseline=await phone.p.evaluate(()=>{
    const cc=window.__cityCitizens,c=window.__city;
-   return {slots:c.pedMesh.count,actual:cc.agents.filter(a=>a.src===c.pedMesh).length,localMorgan:cc.agents.filter(a=>a.mind?.profile.id==='resident-19').map(a=>a.mind.profile.name),localRowan:cc.agents.filter(a=>a.mind?.profile.id==='resident-123').length,social:cc.agents.filter(a=>a.sharedSocial||a.sharedSocialLocal).length,active:!!window.__cityWanted?.active};
+   return {slots:c.pedMesh.count,actual:cc.agents.filter(a=>a.src===c.pedMesh).length,localMorgan:cc.agents.filter(a=>a.mind?.profile.id==='resident-19').map(a=>a.mind.profile.name),localRowan:cc.agents.filter(a=>a.mind?.profile.id==='resident-123').length,reservations:cc.agents.filter(a=>a.sharedSocialId).map(a=>({slot:a.i,id:a.sharedSocialId,model:a.model,local:a.mind?.profile.id??null,source:a.src===c.pedMesh})).sort((a,b)=>Number(a.id.slice(9))-Number(b.id.slice(9))),social:cc.agents.filter(a=>a.sharedSocial||a.sharedSocialLocal).length,active:!!window.__cityWanted?.active};
   });
   assert.equal(baseline.actual,baseline.slots);
   assert.ok(baseline.slots<=40,'native low graphics remains within its existing forty-walker budget');
   assert.deepEqual(baseline.localMorgan,['Morgan Gray']);
   assert.equal(baseline.localRowan,0);
   assert.equal(baseline.social,0);
+  assert.deepEqual(baseline.reservations.map(r=>r.id),ids);
+  assert.ok(baseline.reservations.every(r=>r.source&&r.local!== 'resident-123'&&(!r.local||r.local==='resident-'+r.slot)));
+  assert.equal(baseline.reservations[0].slot,19);
+  assert.ok(baseline.reservations[1].slot<40&&baseline.reservations[1].slot!==19);
+  assert.deepEqual(baseline.reservations.map(r=>r.model),['inked-warrior','trekker']);
   assert.equal(baseline.active,false);
   assert.deepEqual(phone.errors,[]);
+  await phone.p.screenshot({path:out+'/phone-flag-off.png'});
   console.log('Flag-off native baseline',JSON.stringify(baseline));
  }else{
  minute(0);
@@ -149,6 +164,9 @@ try{
  before.forEach(assertIdentity);
  assert.ok(before[0].streetSlots<=40,'native low graphics lacks original Rowan slot and keeps forty-walker budget');
  assert.ok(before[0].actors[1].slot!==123,'existing low-tier slot reserved instead');
+ assert.equal(before[0].actors[0].slot,19);
+ assert.ok(before[0].actors.every(a=>a.sourceSlot&&a.localPosePreserved&&(!a.local||a.local==='resident-'+a.slot)),'real renderer reserved existing local slots without overwriting their minds');
+ assert.ok(before[0].actors[1].local!=='resident-123','low-tier canonical visual is not a fabricated extra local mind');
  for(const c of clients)await auditStart(c);
  minute(1272); // actual daily overlapping social schedule, 21:12 Arizona
  const hold=await Promise.all(clients.map(c=>sample(c,{stage:'social',phase:'meeting',visible:true})));
@@ -168,25 +186,36 @@ try{
  console.log('native held meeting',JSON.stringify(hold));
  // Verify same native low-tier slot stays hidden offline (no local actor
  // substituted) and binds the same object following a real fresh welcome.
- await phone.p.evaluate(ids=>window.__socialOriginal=ids.map(id=>window.__cityCitizens.agents.find(a=>a.sharedSocialId===id)),ids);
+ await phone.p.evaluate(ids=>{
+  window.__socialOriginal=ids.map(id=>window.__cityCitizens.agents.find(a=>a.sharedSocialId===id));
+  window.__socialOriginalLocal=window.__socialOriginal.map(a=>a.sharedSocialLocal);
+ },ids);
  const n=phone.welcomes.length;
  try{
   await phone.c.setOffline(true);
-  await phone.p.waitForFunction(()=>!navigator.onLine&&window.__citySharedResidents===null&&window.__citySharedSocialEnabled&&window.__socialOriginal.every(a=>a.hidden&&!a.authorityBound&&!a.slot?.root.visible),null,{timeout});
+  await phone.p.waitForFunction(()=>!navigator.onLine&&window.__citySharedResidents===null&&window.__citySharedSocialEnabled&&window.__citySharedSocialAwaitWelcome&&window.__socialOriginal.every(a=>a.hidden&&!a.authorityBound&&!a.slot?.root.visible),null,{timeout});
+  await phone.p.waitForFunction(async()=>{
+    const {civicPrecinctChannel:c}=await import('/js/civic-precinct-channel.mjs');
+    let view;const off=c.subscribe(v=>{view=v});off();return c.needsWelcome&&view?.known===false;
+  },null,{timeout});
   assertIdentity(await sample(desktop,{stage:'social',phase:'meeting'}));
  }finally{await phone.c.setOffline(false);}
- await phone.p.evaluate(()=>window.__cityNet?.ws?.close(1000,'local social reconnect'));
+ // Production online recovery requests a fresh welcome for the two independent previews; no synthetic socket close.
  const reconnected=await sample(phone,{stage:'social',phase:'meeting',visible:true});
  assert.ok(phone.welcomes.length>n);
  assert.deepEqual(reconnected.rows,hold[0].rows);
- assert.equal(await phone.p.evaluate(ids=>ids.every((id,i)=>window.__cityCitizens.agents.find(a=>a.sharedSocialId===id)===window.__socialOriginal[i]),ids),true);
+ assert.equal(await phone.p.evaluate(ids=>ids.every((id,i)=>window.__cityCitizens.agents.find(a=>a.sharedSocialId===id)===window.__socialOriginal[i]&&window.__socialOriginal[i].sharedSocialLocal===window.__socialOriginalLocal[i]),ids),true);
+ await phone.p.waitForFunction(async()=>{
+  const {civicPrecinctChannel:c}=await import('/js/civic-precinct-channel.mjs');
+  let view;const off=c.subscribe(v=>{view=v});off();return !c.needsWelcome&&view?.known===true&&window.__citySharedSocialAwaitWelcome===false;
+ },null,{timeout});
  minute(600); // next ordinary work period, no manufacture of employment or courtship events
  const work=await Promise.all(clients.map(c=>sample(c,{stage:'work',changedFrom:[10,11.6]})));
  for(let i=0;i<clients.length;i++){
   const c=clients[i],s=work[i];assertIdentity(s);
   assert.equal(s.allCount,before[i].allCount);assert.equal(s.streetSlots,before[i].streetSlots);
   assert.ok(radius(s.player,before[i].player)<.25);
-  assert.ok(s.actors.every(a=>a.activity==='Groundskeeper shift'&&(!a.tagVisible||a.tag?.includes('Groundskeeper shift'))));
+  assert.ok(s.actors.every(a=>a.activity==='Plaza grounds shift'&&(!a.tagVisible||a.tag?.includes('Plaza grounds shift'))));
   assert.ok(!c.wanted.some(m=>m.id===c.welcomes.at(-1)?.id&&m.active),'passive players never become wanted');
   assert.deepEqual(c.errors,[]);
   await c.p.screenshot({path:out+'/'+c.label+'-work.png'});

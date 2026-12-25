@@ -112,6 +112,26 @@ export function sharedSocialReceipt(enabled,flag,welcome,online){
   // but its validated resident rows are cleared by the ordinary receipt.
   return welcome?flag===true:enabled===true;
 }
+// Strip only these two optional rows while their native socket is awaiting
+// welcome. The established residents and independent civic channel are
+// unaffected by this presentation fence.
+export function sharedSocialRows(rows,awaiting){
+  return awaiting&&Array.isArray(rows)?rows.filter(r=>!SHARED_SOCIAL_IDS.includes(r?.[0])):rows;
+}
+// The renderer calls these only on a confirmed social-capability transition.
+// Reusing a low-quality cosmetic slot must preserve its original local
+// identity/route target. The canonical pair is rendered from shared rows,
+// not fabricated local NPC records, until a confirmed flag-off receipt.
+export function preserveSocialLocal(actor){
+  if(!actor||actor.sharedSocialLocal)return;
+  actor.sharedSocialLocal={n:actor.n?{...actor.n}:null,x:actor.x,y:actor.y,z:actor.z,yaw:actor.yaw,hidden:actor.hidden,init:actor.init,walkWeight:actor.walkWeight,v:actor.v,ph:actor.ph,still:actor.still};
+}
+export function restoreSocialLocal(actor){
+  if(!actor?.sharedSocialLocal)return false;
+  const local=actor.sharedSocialLocal;delete actor.sharedSocialLocal;
+  Object.assign(actor,local);if(!local.n)delete actor.n;
+  return true;
+}
 export function sharedResidentRequired(id, rows, enabled, socialEnabled=false) {
   return id===SHARED_OFFICER.id || SHARED_RESIDENT_IDS.includes(id) && (enabled===true || Array.isArray(rows)) ||
     SHARED_SOCIAL_IDS.includes(id) && socialEnabled===true;
@@ -130,7 +150,7 @@ export function sharedSocialActivity(row,id){
   const other=id===SHARED_SOCIAL_IDS[0]?'Rowan':'Morgan';
   if(row[9]==='meeting')return 'Meeting '+other;
   if(row[9]==='approach')return 'Meeting '+other+' soon';
-  return {work:'Groundskeeper shift',breakfast:'Before work',errands:'Errands',social:'Off shift',rest:'Resting'}[row[8]]||'';
+  return {work:'Plaza grounds shift',breakfast:'Before work · plaza',errands:'Off shift · plaza',social:'Off shift · plaza',rest:'Resting · plaza'}[row[8]]||'';
 }
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;

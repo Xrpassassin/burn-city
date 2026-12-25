@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, preserveSocialLocal, restoreSocialLocal } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -293,12 +293,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       // Server-shared preview replaces the existing actor's route, not their identity/model.
       const shared = sharedResidentRequired(sharedId,window.__citySharedResidents,window.__citySharedResidentEnabled,socialEnabled);
       if (shared) {
-        if(social&&!a.sharedSocialLocal){
-          // A low-tier reservation is also an ordinary local actor before
-          // capability confirmation. Preserve its original pose/route target
-          // so a later explicit flag-off welcome restores that local identity.
-          a.sharedSocialLocal={n:a.n?{...a.n}:null,x:a.x,y:a.y,z:a.z,yaw:a.yaw,hidden:a.hidden,init:a.init,walkWeight:a.walkWeight,v:a.v,ph:a.ph,still:a.still};
-        }
+        if(social)preserveSocialLocal(a);
         const row=social?socialPair?.find(r=>r[0]===sharedId):sharedResidentRow(window.__citySharedResidents,sharedId);
         if(!row){
           // Keep the same actor hidden while awaiting a server receipt. Do
@@ -349,10 +344,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
         delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
-        if(a.sharedSocialLocal){
-          const local=a.sharedSocialLocal;delete a.sharedSocialLocal;
-          Object.assign(a,local);if(!local.n)delete a.n;
-        }
+        restoreSocialLocal(a);
       }
       if(a.beach){
         if(!updateBeachVisitor(a,beachWorld,beachWorld.clock(),activeNpcChatAgent()===a,npcObserve))continue;

@@ -8,8 +8,8 @@ const wsBase=base.replace(/^http/,'ws');
 const qs='?q=low&noenv=1&synccompile=1&live=0&noaegis=1&noguide=1&planetary=1&skybox=0&space=0&mode=explore&city=xrpl&traffic=1&traffictest';
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const observer=new WebSocket(wsBase+'/?mode=city');
-let snapshot,observerId;
-observer.on('message',raw=>{const m=JSON.parse(raw.toString());if(m.t==='s')snapshot=m;if(m.t==='w')observerId=m.id;});
+let snapshot,observerId;const observerHistory=[];
+observer.on('message',raw=>{const m=JSON.parse(raw.toString());if(m.t==='s'){snapshot=m;observerHistory.push({at:performance.now(),cv:m.cv,wanted:m.wanted});if(observerHistory.length>200)observerHistory.shift();}if(m.t==='w')observerId=m.id;});
 const waitOptions={timeout:30000};
 async function until(predicate,message) {
  for(let i=0;i<200;i++){if(predicate())return;await new Promise(r=>setTimeout(r,100));}
@@ -25,7 +25,7 @@ try{
    await context.routeWebSocket(url=>url.origin!==wsBase,s=>s.close());
    await context.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    const page=await context.newPage(),claims=[],replies=[],wanted=[],faults=[],wire=[];
-   const note=(direction,m)=>{if(m.t==='p'||m.t==='cv'){wire.push({direction,at:performance.now(),...m});if(wire.length>60)wire.shift();}};
+   const note=(direction,m)=>{if(direction==='client'||m.t==='cv'){wire.push({direction,at:performance.now(),...m});if(wire.length>60)wire.shift();}};
    page.on('pageerror',e=>faults.push(e.message));
    page.on('websocket',s=>{
     s.on('framesent',({payload})=>{const m=JSON.parse(payload); note('client',m);if(m.t==='cv')claims.push(m);});
@@ -109,7 +109,7 @@ try{
     await page.waitForFunction(()=>window.__cityWanted.active&&window.__traffic.loaners.label?.startsWith('Exit '),null,waitOptions);
    }catch(error){
     const state=await page.evaluate(()=>({pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active,label:window.__traffic.loaners.label,prompt:document.getElementById('prompt').textContent,input:window.__curbNativeInput,status:document.getElementById('city-loaner-status')?.textContent,rows:window.__cityCurbCars?.rows}));
-    console.error('ACTIVE_CURB_DIAGNOSTIC '+JSON.stringify({id,width,height,state,claims,replies,wire,observerPose:snapshot?.p?.find(r=>r[0]===self),observerLease:snapshot?.cv?.find(r=>r[0]===id)}));
+    console.error('ACTIVE_CURB_DIAGNOSTIC '+JSON.stringify({id,width,height,state,claims,replies,wire,observerPose:snapshot?.p?.find(r=>r[0]===self),observerLease:snapshot?.cv?.find(r=>r[0]===id),priorObserverLeases:observerHistory.filter(s=>s.cv?.some(r=>r[0]===id&&r[1]===self)).slice(-10)}));
     throw error;
    }
    const claimAt=wire.findIndex(m=>m.direction==='client'&&m.t==='cv'&&m.op==='claim-active');

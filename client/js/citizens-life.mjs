@@ -6,6 +6,26 @@
 // regardless of its bone rolls. The phone and watch use the left arm, which no scan holds anything in.
 import { wrap } from './citizens-motion.mjs';
 
+// Presentation only: one brief acknowledgement for each accepted shared
+// witness sequence, without a replay when a server snapshot is repeated.
+const smoothStep=(a,b,t)=>{const u=Math.max(0,Math.min(1,(t-a)/(b-a)));return u*u*(3-2*u);};
+export function stepSharedWitnessGesture(actor,state,seq,dt) {
+  const elapsed=Number.isFinite(dt)?Math.max(0,Math.min(.8,dt)):0;
+  const accepted=state==='observing'&&Number.isInteger(seq)&&seq>0;
+  if(accepted&&actor.sharedWitnessSeq!==seq){actor.sharedWitnessSeq=seq;actor.sharedWitnessAge=0;}
+  if(accepted)actor.sharedWitnessAge=Math.min(4,(actor.sharedWitnessAge||0)+elapsed);
+  const age=actor.sharedWitnessAge||0;
+  const goal=accepted?smoothStep(.05,.55,age)*(1-smoothStep(2.1,3.6,age)):0;
+  actor.sharedWitnessW=(actor.sharedWitnessW||0)+(goal-(actor.sharedWitnessW||0))*(1-Math.exp(-7*elapsed));
+  if(actor.sharedWitnessW<.001&&!goal)actor.sharedWitnessW=0;
+  return actor.sharedWitnessW;
+}
+export function clearSharedWitnessGesture(actor) {
+  // Hide/reset a detached rig; preserve event identity so a same-row
+  // reconnect or LOD reassignment cannot replay the one-shot gesture.
+  actor.sharedWitnessW=0;actor.sharedWitnessAge=4;
+}
+
 export function makeLifeLayer(THREE) {
   const qa = new THREE.Quaternion(), qp = new THREE.Quaternion(), qi = new THREE.Quaternion(), right = new THREE.Vector3(), fwd = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   const ease = (cur, to, k, dt) => (cur || 0) + (to - (cur || 0)) * (1 - Math.exp(-k * dt));
@@ -81,12 +101,19 @@ export function makeLifeLayer(THREE) {
       turn(B.neck,right,-.16*support);turn(B.head,right,-.09*support);return;
     }
     const observing=Math.max(0,Math.min(1,a.sharedObserveW||0));
-    if(observing>.01){
-      // A witness turns toward the checked source, with a subtle raised head.
-      // No chat/player tracking or gesture that implies a new gameplay event.
+    const witnessGesture=Math.max(0,Math.min(1,a.sharedWitnessW||0));
+    if(observing>.01||witnessGesture>.01){
+      // The accepted witness faces the checked disturbance, briefly raises
+      // the free forearm as a concerned acknowledgement, then settles while
+      // continuing to watch. Never point at the local viewer or create an
+      // event. No pose changes to legs, root, or occupied hands.
       s.root.updateMatrixWorld(true);
       right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
       turn(B.neck,right,.12*observing);turn(B.head,right,.07*observing);
+      if(s.protectedArm!=='L'&&!s.handsBusy){
+        turn(B.upperarmL,right,.38*witnessGesture);
+        turn(B.forearmL,right,.63*witnessGesture);
+      }
       return;
     }
     if (a.scuffling) {

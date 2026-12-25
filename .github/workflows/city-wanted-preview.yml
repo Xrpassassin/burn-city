@@ -106,8 +106,35 @@ jobs:
           node scripts/city-curb-active-browser.mjs
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
-          CITY_LANCER_TEST=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  wanted-lancer-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real phone actor and desktop passive witness
+        shell: bash
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8385 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-lancer-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8385/health && break; sleep .3; done
+          CITY_LANCER_TEST=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8385 2>&1 | tee /tmp/wanted-lancer-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wanted-lancer-native
+          path: |
+            /tmp/wanted-lancer-server.log
+            /tmp/wanted-lancer-browser.log
 
   shared-resident-preview:
     runs-on: ubuntu-24.04
@@ -171,16 +198,18 @@ jobs:
   wanted-preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [wanted-native, shared-resident-preview, shared-seat-preview]
+    needs: [wanted-native, wanted-lancer-native, shared-resident-preview, shared-seat-preview]
     if: ${{ always() }}
     steps:
       - name: Require all Wanted preview suites
         env:
           WANTED_NATIVE_RESULT: ${{ needs.wanted-native.result }}
+          WANTED_LANCER_RESULT: ${{ needs.wanted-lancer-native.result }}
           SHARED_RESIDENT_RESULT: ${{ needs.shared-resident-preview.result }}
           SHARED_SEAT_RESULT: ${{ needs.shared-seat-preview.result }}
         run: |
-          printf 'Wanted native: %s; shared residents: %s\n' "$WANTED_NATIVE_RESULT" "$SHARED_RESIDENT_RESULT"
+          printf 'Wanted native: %s; Lancer pair: %s; shared residents: %s; shared seat: %s\n' "$WANTED_NATIVE_RESULT" "$WANTED_LANCER_RESULT" "$SHARED_RESIDENT_RESULT" "$SHARED_SEAT_RESULT"
           test "$WANTED_NATIVE_RESULT" = success
+          test "$WANTED_LANCER_RESULT" = success
           test "$SHARED_RESIDENT_RESULT" = success
           test "$SHARED_SEAT_RESULT" = success

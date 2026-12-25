@@ -140,3 +140,10 @@ console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'li
   assert.equal(sharedResidentRow([[...witness.slice(0,8),2]],'dex'),null);
   assert.equal(sharedResidentRow([['rowan-hale',...witness.slice(1)]],'rowan-hale'),null,'officer uses existing duty state only');
 }
+
+{
+  const id='dex',row=[id,4,0,55,1.2,0,47,'reassured',9],actor={authorityBound:true,hidden:false,sharedResidentState:'reassured'};
+  assert.equal(sharedResidentRow([row],id),row);assert.equal(sharedResidentChatAvailable(id,actor,[row],true),true);
+  assert.equal(sharedResidentInteractable(row),true);assert.equal(citizenRenderYaw({...actor,yaw:1.2,chatYaw:0}),1.2);
+  assert.equal(sharedResidentRow([[...row.slice(0,8),-1]],id),null);assert.equal(sharedResidentRow([['rowan-hale',...row.slice(1)]],'rowan-hale'),null);
+}

@@ -117,3 +117,17 @@ test('actual station frontage offers a bounded passive grounded XRPL prompt only
  assert.equal(civicBulletinDistance(p,{...q,y:4},ok),null);
  assert.equal(civicBulletinPoint({door:null,yaw:0}),null);
 });
+
+test('actual support offers and already-checked receipts are tied to current incident and never invent a settled district',async()=>{
+ const {civicSupportOffer}=await import('./civic-precinct-chronicle.mjs');const s=sim();
+ assert.equal(civicSupportOffer(project(s.publicSnapshot()),'dex'),null);
+ const first=dex(s);assert.deepEqual(civicSupportOffer(project(first),'dex'),{kind:'offer',causeSeq:1});assert.equal(civicSupportOffer(project(first),'calloway'),null);
+ assert.equal(civicSupportOffer(project(first),'dex',{passive:false}),null,'active player cannot receive an offer');
+ assert.deepEqual(civicSupportOffer(project(first),'dex',{passive:true}),{kind:'offer',causeSeq:1});
+ assert.equal(s.accept({seq:2,at:at+4000,kind:'resident-support',target:'dex',causeSeq:1}).ok,true);
+ const receipt=s.publicSnapshot(),view=project(receipt);assert.ok(view);assert.equal(view.districts[0].strain,8);assert.equal(view.rows[0].causeSeq,1);assert.match(view.rows[0].reason,/event #1.*by 4/);
+ assert.deepEqual(civicSupportOffer(view,'dex'),{kind:'settled',causeSeq:1,seq:2});
+ assert.equal(civicSupportOffer(view,'dex',{passive:false}),null,'active player cannot see action or settled control');assert.equal(civicSupportOffer(view,'calloway'),null);
+ const malformed=copy(receipt);malformed.history[1].cause='event:2';assert.equal(project(malformed),null);
+ const old=sim();dex(old);old.advance(at+10002);assert.deepEqual(civicSupportOffer(project(old.publicSnapshot()),'dex',{passive:true}),{kind:'offer',causeSeq:1},'offer remains available after first natural decay');old.advance(at+20002);assert.equal(civicSupportOffer(project(old.publicSnapshot()),'dex'),null);
+});

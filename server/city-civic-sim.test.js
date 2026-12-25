@@ -122,3 +122,20 @@ test('wire revision includes each effective recovery step and is independent of 
   b.advance(100000);assert.deepEqual(a.publicSnapshot(),b.publicSnapshot());
   assert.ok(validateSnapshot(b.snapshot()));
 });
+
+test('peaceful support reduces the latest actual incident once, preserves causal history, and cannot manufacture recovery',()=>{
+  const s=createCivicSim({now:1000});
+  const support=(seq,at,causeSeq=1,target='dex')=>({seq,at,kind:'resident-support',target,causeSeq});
+  const before=s.snapshot();assert.equal(s.accept(support(1,1100)).ok,false);assert.deepEqual(s.snapshot(),before);
+  assert.ok(s.accept(event(1,1100,'resident-confront','dex')).ok);
+  const incident=s.snapshot();assert.equal(s.accept(support(2,1100)).ok,false);assert.equal(s.accept(support(2,5000,1,'calloway')).ok,false);assert.deepEqual(s.snapshot(),incident);
+  assert.ok(s.accept(support(2,5100)).ok);assert.equal(district(s).strain,8);
+  assert.deepEqual(s.publicSnapshot().history[1],{id:'event:2',seq:2,at:5100,kind:'resident-support',target:'dex',district:'civic-plaza',cause:'event:1'});
+  const paid=s.snapshot();assert.ok(validateSnapshot(paid));assert.equal(s.accept(support(3,5200)).ok,false);assert.deepEqual(s.snapshot(),paid);
+  assert.deepEqual(createCivicSim({snapshot:paid}).publicSnapshot(),s.publicSnapshot());
+  s.advance(21100);assert.equal(district(s).strain,0);assert.deepEqual(s.publicSnapshot().history.at(-1),{id:'recovery:civic-plaza:2',seq:2,at:21100,kind:'district-calm',target:null,district:'civic-plaza',cause:'event:2'});
+  assert.ok(validateSnapshot(s.snapshot()));
+  const bad=JSON.parse(JSON.stringify(paid));bad.history[1].cause='event:2';assert.equal(validateSnapshot(bad),false);
+  const settled=createCivicSim({now:0});settled.accept(event(1,1000,'resident-confront','dex'));
+  const pre=settled.snapshot();assert.equal(settled.accept(support(2,21000)).ok,false,'natural recovery below threshold even if not ticked');assert.deepEqual(settled.snapshot(),pre);
+});

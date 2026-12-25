@@ -2,6 +2,7 @@
 // an ordinary opted-in fictional confrontation and real NPC-to-NPC recovery.
 import assert from 'node:assert/strict';
 import {writeFileSync,renameSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import WebSocket from 'ws';
 import {sharedSocialPair,sharedResidentRow} from '../client/js/citizens-core.mjs';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382');
@@ -33,6 +34,21 @@ async function trigger(stage){
  const civic=await find(a,m=>m.t==='civic'&&m.civic.lastSeq>prior&&m.civic.history.some(e=>e.seq===m.civic.lastSeq&&e.kind==='resident-confront'&&e.target==='dex'));
  return {a,seq:civic.civic.lastSeq,cause:civic.civic.history.find(e=>e.seq===civic.civic.lastSeq),ready};
 }
+async function verifyColdRest(passive){
+ const event=await trigger('rest'),seq=event.seq;
+ try{
+  const startled=await Promise.all(passive.map(p=>find(p,m=>row(m,'dex')?.[7]==='startled'&&row(m,'dex')[6]>event.ready.dex[6])));
+  assert.deepEqual(row(startled[0],'dex'),row(startled[1],'dex'));
+  const recovered=await Promise.all(passive.map(p=>find(p,m=>row(m,'dex')?.[7]==='normal'&&row(m,'dex')[6]>row(startled[0],'dex')[6]&&row(m,'resident-19')?.[8]==='rest')));
+  for(const [i,p] of passive.entries()){
+   assert.ok(p.messages.some(m=>m.civic?.history?.some(e=>e.seq===seq&&e.kind==='resident-confront'&&e.target==='dex')));
+   assert.ok(!p.messages.some(m=>row(m,'resident-19')?.[10]===seq||row(m,'dex')?.[8]===seq&&row(m,'dex')[9]==='npc-help'),'same actual rest incident before relationship learning must not generate help');
+   assert.equal(row(recovered[i],'resident-19')[1],7);assert.equal(row(recovered[i],'resident-19')[9],'idle');
+  }
+  console.log('actual cold rest chose ordinary idle',JSON.stringify({seq,sourceBefore:event.ready,returned:recovered.map(m=>row(m,'resident-19'))}));
+  return seq;
+ }finally{event.a.ws.close();}
+}
 async function verify(passive,stage,reason){
  const event=await trigger(stage),seq=event.seq;
  try{
@@ -57,9 +73,24 @@ async function verify(passive,stage,reason){
  return seq;
  }finally{event.a.ws.close();}
 }
-try{
- minute(600);const passive=[connect(),connect()],welcomes=await Promise.all(passive.map(p=>find(p,m=>m.t==='w')));
- const work=await verify(passive,'work','nearby-distress');
+// Prime the existing room through exactly the same genuine accepted work
+// incident as the standalone protocol test. Native clients remain connected
+// and observe its authoritative recovery; no memory/position is injected.
+export async function primeWorkHelp(){
+ try{
+  minute(600);
+  const passive=[connect(),connect()],welcomes=await Promise.all(passive.map(p=>find(p,m=>m.t==='w')));
+  const work=await verify(passive,'work','nearby-distress');
+  for(const [i,p] of passive.entries())assert.ok(!p.messages.some(m=>m.t==='wanted'&&m.id===welcomes[i].id&&m.active),'priming observers never join INFAMOUS');
+  minute(0);
+  return work;
+ }finally{peers.splice(0).forEach(p=>p.ws.close());}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
+ minute(0);const passive=[connect(),connect()],welcomes=await Promise.all(passive.map(p=>find(p,m=>m.t==='w')));
+ const cold=await verifyColdRest(passive);
+ minute(600);
+ const work=await verify(passive,'work','nearby-distress');assert.ok(work>cold);
  minute(0);
  const rest=await verify(passive,'rest','learned-help');assert.ok(rest>work);
  for(const [i,p] of passive.entries())assert.ok(!p.messages.some(m=>m.t==='wanted'&&m.id===welcomes[i].id&&m.active),'passive observers never join INFAMOUS');

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import {chromium} from 'playwright';
+import {primeWorkHelp} from './city-social-help-rooms.mjs';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 assert.equal(new URL(origin).hostname,'127.0.0.1');const clock=process.env.SOCIAL_CLOCK_FILE;assert.ok(clock?.startsWith('/tmp/'));
 writeFileSync(clock+'.next','600');renameSync(clock+'.next',clock);
@@ -82,11 +83,10 @@ async function useFreshDex(actor,sent){
       const wireDist=row?Math.hypot(pos.x-row[1],pos.z-row[3]):null,renderDist=a?Math.hypot(pos.x-a.x,pos.z-a.z):null;
       const ready=window.__cityWanted.active===true&&city.P.onGround&&!window.__exploreLock?.()&&navigator.onLine&&!document.hidden&&
         label==='Confront Dex'&&button.classList.contains('hot')&&style.display!=='none'&&style.visibility==='visible'&&style.pointerEvents!=='none'&&q.width>0&&q.height>0&&
-        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2&&row[3]>=54&&row[3]<=55&&helper?.[8]==='work'&&helper[1]>=7&&helper[1]<=8.1&&helper.length===10;
-      // Begin only with headroom in each actual walking direction. The
-      // accepted source must still be in the same clear 54..55 corridor.
-      const launchReady=ready&&(row[5]===0||Math.cos(row[4])<0||row[3]<=54.4)&&
-        (helper[5]===0||Math.sin(helper[4])<0||helper[1]<=7.3);
+        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2&&row[3]>=54&&row[3]<=55&&helper?.[8]==='rest'&&helper[9]==='idle'&&helper[1]===7&&helper[5]===0&&helper.length===10;
+      // Morgan is actually stationary at his normal rest endpoint after
+      // the prior accepted work help. Dex alone needs timing headroom.
+      const launchReady=ready&&(row[5]===0||Math.cos(row[4])<0||row[3]<=54.4);
       return {ready,launchReady,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,helper,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
     };
     window.__witnessUseRead=read;window.__witnessUseTrace=[];
@@ -149,21 +149,39 @@ try{
  await frozen.send('Page.setWebLifecycleState',{state:'frozen'});try{observer=await open(false)}finally{await frozen.send('Page.setWebLifecycleState',{state:'active'});await frozen.detach()}
  const before=await Promise.all(clients.map(c=>c.p.evaluate(()=>({player:window.__city.P.pos.toArray(),count:window.__cityCitizens.agents.length,street:window.__city.pedMesh.count,active:!!window.__cityWanted?.active}))));
  assert.ok(before.every(b=>!b.active&&b.street===40));
+ // Both already-connected native peers observe one real ordinary work help
+ // through an independently opted-in actual room peer. Keep these clients
+ // passive through the whole first incident, then observe the helper walk
+ // to his normal rest endpoint. The existing schedule fixture sets time,
+ // never injects memory, route progress, gestures or incident state.
+ const workSeq=await primeWorkHelp();
+ for(const c of clients){
+  await c.p.waitForFunction(()=>{const rows=window.__citySharedResidents,h=rows?.find(r=>r[0]==='resident-19'),d=rows?.find(r=>r[0]==='dex');return h?.[8]==='rest'&&h[9]==='idle'&&h[1]===7&&h[5]===0&&h.length===10&&d?.[7]==='normal'&&!window.__cityWanted?.active},null,{timeout:15000});
+  const received=[...c.rows.values()];
+  assert.ok(c.civic.some(m=>m.history?.some(e=>e.seq===workSeq&&e.kind==='resident-confront'&&e.target==='dex')),'both native peers received prior real civic incident');
+  assert.ok(received.some(r=>r[0]==='resident-19'&&r[9]==='help-approach'&&r[10]===workSeq&&r[12]==='nearby-distress'));
+  assert.ok(received.some(r=>r[0]==='resident-19'&&r[9]==='help-check'&&r[10]===workSeq));
+  assert.ok(received.some(r=>r[0]==='dex'&&r[7]==='reassured'&&r[8]===workSeq&&r[9]==='npc-help'&&r[10]==='resident-19'));
+  assert.ok(received.some(r=>r[0]==='resident-19'&&r[9]==='help-return'&&r[10]===workSeq));
+  assert.ok(received.some(r=>r[0]==='resident-19'&&r[8]==='rest'&&r[9]==='idle'&&r[1]===7));
+  assert.ok(!c.events.some(m=>m.id===c.welcomes.at(-1)?.id&&m.active),'both native observers remain passive during prior work help');
+ }
  await activate(actor);
  const prior=Math.max(...actor.civic.map(c=>c.lastSeq)),sent=actor.requests.filter(m=>m.op==='resident-confront').length;
+ assert.equal(prior,workSeq,'only the genuine initial accepted civic event preceded the native touch');
  await Promise.all(clients.map(armAudit));
  await useFreshDex(actor,sent);
  const [a,b]=await Promise.all(clients.map(async c=>{const pose=await currentCheck(c,prior);if(shots)await c.p.screenshot({path:shots+'/npc-help-'+(c.touch?'phone':'desktop')+'.png'});return pose;})),seq=a.rows[0][10];
  assert.equal(b.rows[0][10],seq);assert.deepEqual(a.rows.map(r=>r.slice(8)),b.rows.map(r=>r.slice(8)));
  for(const [i,c] of clients.entries()){
-  const f=[a,b][i];assert.equal(f.rows[0][1],5.8);assert.equal(f.rows[0][12],'nearby-distress');
+  const f=[a,b][i];assert.equal(f.rows[0][1],5.8);assert.equal(f.rows[0][12],'learned-help');assert.equal(f.rows[0][8],'rest');
   assert.deepEqual(f.rows[1].slice(8),[seq,'npc-help','resident-19']);
   assert.ok(f.actors.every((q,j)=>dist(q.xyz,q.root)<.1&&Math.abs(q.xyz[2]-f.rows[j][3])<.5));
   assert.ok(c.civic.some(m=>m.history?.some(e=>e.seq===seq&&e.kind==='resident-confront'&&e.target==='dex')));
   for(const r of f.rows)assert.deepEqual(c.rows.get(r[6]),r);
   await c.p.waitForFunction(seq=>{
     const rows=window.__citySharedResidents,a=rows?.find(r=>r[0]==='resident-19'),d=rows?.find(r=>r[0]==='dex');
-    return a?.length===10&&d?.[7]==='normal'&&window.__helpFrames.some(f=>f.rows[0][10]===seq&&f.rows[0][9]==='help-return');
+    return a?.length===10&&a[8]==='rest'&&a[9]==='idle'&&a[1]===7&&a[5]===0&&d?.[7]==='normal'&&window.__helpFrames.some(f=>f.rows[0][10]===seq&&f.rows[0][9]==='help-return');
   },seq,{timeout:30000});
   const trace=await c.p.evaluate(()=>window.__helpFrames),visit=trace.filter(f=>f.rows[0][10]===seq);
   assert.ok(visit.some(f=>f.rows[0][9]==='help-approach'&&f.actors[0].rig&&f.actors[0].tag?.includes('Going to check on Dex')),'actual visible helper approaching');
@@ -176,6 +194,6 @@ try{
  }
  assert.equal(a.active,true);assert.equal(b.active,false);
  assert.ok(!observer.events.some(m=>m.id===observer.welcomes.at(-1)?.id&&m.active));
- console.log('native actual paired help',JSON.stringify({seq,phone:a,desktop:b,passive:true}));
+ console.log('native actual paired help',JSON.stringify({workSeq,seq,phone:a,desktop:b,passive:true}));
 }catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),trace:await c.p.evaluate(()=>window.__helpFrames?.slice(-12)).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
 finally{for(const c of contexts)await c.close();await browser.close();}

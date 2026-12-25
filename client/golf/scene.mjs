@@ -1,0 +1,68 @@
+// A lightweight authored golf landscape. Shared metre-based elevation and lies from course.mjs.
+import * as THREE from 'three';
+import {COURSE,heightAt,surfaceAt,BALL_RADIUS} from './course.mjs';
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
+const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a};
+let seed=8301;function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+function terrain(){
+  const {minX,maxX,minZ,maxZ}=COURSE.bounds;
+  const pts=[],cols=[];
+  const tri=(a,b,c)=>{
+    const x=(a[0]+b[0]+c[0])/3,z=(a[1]+b[1]+c[1])/3,lie=surfaceAt(x,z);
+    const light=1+(Math.sin(z*.46)*.024+Math.cos(x*.29+z*.14)*.018)+(rand()-.5)*.045;
+    const color=new THREE.Color(colors[lie]).multiplyScalar(light);
+    for(const p of [a,b,c]){pts.push(p[0],heightAt(...p),p[1]);color.toArray(cols,cols.length)}
+  };
+  for(let x=minX;x<maxX;x+=.8)for(let z=minZ;z<maxZ;z+=.8){
+    const X=Math.min(x+.8,maxX),Z=Math.min(z+.8,maxZ);
+    tri([x,z],[x,Z],[X,z]);tri([X,z],[x,Z],[X,Z]);
+  }
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));geo.computeVertexNormals();
+  return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95}));
+}
+function trees(scene){
+  const trunks=[],canopies=[];
+  for(let i=0;i<84;i++){let sign=i%2===0?1:-1,x=sign*(27+rand()*15),z=-7+rand()*160,h=3.3+rand()*5;
+    if(i>72){x=-34+rand()*68;z=151+rand()*5}
+    if(surfaceAt(x,z)!=='rough')continue;
+    const y=heightAt(x,z),s=.85+rand()*.6;
+    trunks.push({x,y:y+h*.35,z,s,h});
+    canopies.push({x,y:y+h*.74,z,h,s,color:new THREE.Color().setHSL(.22+rand()*.065,.30+rand()*.17,.23+rand()*.10)});
+  }
+  const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.13,.25,1,7),mat(0x5a4931),trunks.length);
+  const leaf=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,2),mat(0xffffff),canopies.length);
+  const leaf2=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(0x839374),canopies.length);
+  const d=new THREE.Object3D();
+  trunks.forEach((p,i)=>{d.position.set(p.x,p.y,p.z);d.scale.set(p.s,p.h*.7,p.s);d.rotation.set(0,0,0);d.updateMatrix();trunk.setMatrixAt(i,d.matrix)});
+  canopies.forEach((p,i)=>{d.position.set(p.x,p.y,p.z);d.scale.set(p.h*.32,p.h*.43,p.h*.28);d.rotation.set(0,rand()*6.28,.1);d.updateMatrix();leaf.setMatrixAt(i,d.matrix);leaf.setColorAt(i,p.color);d.position.x+=p.h*.11;d.position.y+=p.h*.23;d.scale.multiplyScalar(.56);d.updateMatrix();leaf2.setMatrixAt(i,d.matrix);leaf2.setColorAt(i,p.color)});
+  for(const m of [trunk,leaf,leaf2]){m.instanceMatrix.needsUpdate=true;scene.add(m)}
+}
+function addMesh(scene,g,m,p){const o=new THREE.Mesh(g,m);o.position.set(...p);scene.add(o);return o}
+export function makeScene(){
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0xabc5cc);scene.fog=new THREE.Fog(0xabc5cc,120,410);
+  scene.add(new THREE.HemisphereLight(0xe4f0ff,0xa99c7d,2.35));const sun=new THREE.DirectionalLight(0xffe1b6,2.4);sun.position.set(-40,55,-26);scene.add(sun);
+  const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,-.9,70);scene.add(base);
+  scene.add(terrain());trees(scene);
+  const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(0x687c77),17),d=new THREE.Object3D();
+  for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,70+Math.sin(angle)*190);d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);
+  const pin=COURSE.pin,py=heightAt(pin.x,pin.z);
+  const cup=addMesh(scene,new THREE.CircleGeometry(.105,32),new THREE.MeshBasicMaterial({color:0x131c18}),[pin.x,py+.013,pin.z]);cup.rotation.x=-Math.PI/2;
+  const pole=addMesh(scene,new THREE.CylinderGeometry(.018,.018,2.1,8),mat(0xedebda),[pin.x,py+1.05,pin.z]);
+  const flagShape=new THREE.Shape();flagShape.moveTo(0,0);flagShape.lineTo(.58,.14);flagShape.lineTo(0,.38);flagShape.closePath();
+  addMesh(scene,new THREE.ShapeGeometry(flagShape),new THREE.MeshStandardMaterial({color:0xf4bd67,side:THREE.DoubleSide}),[pin.x,py+1.73,pin.z]);
+  const markers=new THREE.InstancedMesh(new THREE.CylinderGeometry(.13,.18,.22,10),mat(0xede6cf),2);
+  [-2.5,2.5].forEach((x,i)=>{d.position.set(x,heightAt(x,-.8)+.11,-.8);d.scale.set(1,1,1);d.rotation.set(0,0,0);d.updateMatrix();markers.setMatrixAt(i,d.matrix)});scene.add(markers);
+  const ball=addMesh(scene,new THREE.SphereGeometry(.047,16,12),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45}),[0,BALL_RADIUS,0]); // slightly enlarged visual for small screens; collision radius real
+  const shadow=addMesh(scene,new THREE.CircleGeometry(.14,16),new THREE.MeshBasicMaterial({color:0x233821,transparent:true,opacity:.36,depthWrite:false}),[0,.015,0]);shadow.rotation.x=-Math.PI/2;
+  const aimGeo=new THREE.BufferGeometry();aimGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(2*3),3));
+  const aim=new THREE.Line(aimGeo,new THREE.LineDashedMaterial({color:0xffedb4,dashSize:.7,gapSize:.5,transparent:true,opacity:.85}));scene.add(aim);
+  const reticle=addMesh(scene,new THREE.RingGeometry(.23,.26,24),new THREE.MeshBasicMaterial({color:0xeacb8e,transparent:true,opacity:.85,side:THREE.DoubleSide}),[0,.02,0]);reticle.rotation.x=-Math.PI/2;
+  function updateBall(b,ready,angle){
+    ball.position.set(b.x,b.y+.015,b.z);shadow.position.set(b.x,heightAt(b.x,b.z)+.018,b.z);
+    shadow.material.opacity=.36/(1+Math.max(0,b.y-heightAt(b.x,b.z))*.45);reticle.visible=ready;aim.visible=ready;
+    if(ready){const a=angle*Math.PI/180,x=b.x+Math.sin(a)*8,z=b.z+Math.cos(a)*8;reticle.position.set(x,heightAt(x,z)+.035,z);
+      aimGeo.attributes.position.setXYZ(0,b.x,b.y+.025,b.z);aimGeo.attributes.position.setXYZ(1,x,heightAt(x,z)+.04,z);aimGeo.attributes.position.needsUpdate=true;aim.computeLineDistances();aimGeo.computeBoundingSphere();}
+  }
+  return {scene,ball,updateBall};
+}

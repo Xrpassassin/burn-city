@@ -129,5 +129,10 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     if (typeof launchers[id] !== 'function') continue;
     registry.register({ id, label, status: 'available', launch: launchers[id], returnTo: 'airport' });
   }
+  if (typeof launchers['golf-practice'] === 'function') registry.register({
+    id: 'golf-practice', label: 'Ember Links · Golf Practice',
+    description: 'Free local par-three practice. No tokens or payouts.',
+    status: 'available', launch: launchers['golf-practice'], returnTo: 'city'
+  });
   return registry;
 }

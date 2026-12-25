@@ -21,7 +21,7 @@ try{
    await page.goto(base+'/?'+cityQuery,{waitUntil:'domcontentloaded'});await ready();await open();
    assert.equal(await card.count(),0,'default-off actual settings directory');
   }
-  await page.goto(base+'/?'+cityQuery+'&mine=1',{waitUntil:'domcontentloaded'});await ready();
+  await page.goto(base+'/?'+cityQuery+'&mine=1&golf=1',{waitUntil:'domcontentloaded'});await ready();
   await open();await card.scrollIntoViewIfNeeded();assert.match(await card.innerText(),/Free local practice.*No payments/s);
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-launcher.png'});
   // Guard a real server-authorized pursuit; the native UI does not leave
@@ -50,6 +50,8 @@ try{
   assert.ok(Math.abs(saved.pose.pitch-after.pitch)<.01);assert.equal(await page.evaluate(()=>window.__burnMode()),'explore');
   assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);assert.equal(new URL(page.url()).searchParams.has('mineReturn'),false);
   assert.equal(await page.evaluate(()=>window.__cityWanted.active),false);
+  assert.ok(await page.evaluate(()=>window.__burnExperienceRegistry.get('ember-mine')?.available&&window.__burnExperienceRegistry.get('golf-practice')?.available),'both local practice destinations retained on exact XRPL return');
+  await open();assert.equal(await card.count(),1);assert.equal(await page.locator('[data-game="golf-practice"]').count(),1);
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-return.png'});
   assert.deepEqual(faults,[]);console.log(name,'real settings card, active pursuit refusal and exact grounded return',JSON.stringify({before,saved:saved.pose,after}));await ctx.close();
  }

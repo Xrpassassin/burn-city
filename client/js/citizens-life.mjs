@@ -66,6 +66,15 @@ export function makeLifeLayer(THREE) {
       if(s.protectedArm!=='R'){turn(B.upperarmR,right,.65*recoil);turn(B.forearmR,right,.95*recoil);}
       return;
     }
+    const observing=Math.max(0,Math.min(1,a.sharedObserveW||0));
+    if(observing>.01){
+      // A witness turns toward the checked source, with a subtle raised head.
+      // No chat/player tracking or gesture that implies a new gameplay event.
+      s.root.updateMatrixWorld(true);
+      right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
+      turn(B.neck,right,.12*observing);turn(B.head,right,.07*observing);
+      return;
+    }
     if (a.scuffling) {
       s.root.updateMatrixWorld(true);
       right.set(-Math.cos(yaw), 0, Math.sin(yaw));

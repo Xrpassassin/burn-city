@@ -23,6 +23,26 @@ async function visualDelta(page,a,b){
   return {right:region(.64,.33,.95,.78),center:region(.42,.42,.58,.58)};
  },[a.toString('base64'),b.toString('base64')]);
 }
+// The upgrade evidence is sampled from the asserted retained real WebGL
+// framebuffer, after a newer settled game frame. No element layout/scroll
+// stability wait: the 3D pixels and exact state are captured in one task.
+async function retainedUpgradeFrame(page,previousFrames,tier,credits){
+ await wait(page,({previousFrames,tier,credits})=>{const s=window.__mineDebug.snapshot();return s.frames>previousFrames&&s.hub&&!s.pending&&s.tier===tier&&s.credits===credits&&s.pickaxe?.tier===tier;},{previousFrames,tier,credits});
+ const capture=await page.evaluate(()=>{
+  const state=window.__mineDebug.snapshot(),world=document.getElementById('world'),copy=document.createElement('canvas');
+  const attrs=world.__mineRasterEvidenceAttributes?.();
+  copy.width=world.width;copy.height=world.height;const g=copy.getContext('2d');g.drawImage(world,0,0);
+  const {data}=g.getImageData(0,0,copy.width,copy.height);
+  let lo=255,hi=0,opaque=0,n=0;for(let i=0;i<data.length;i+=64){const l=data[i]*.2126+data[i+1]*.7152+data[i+2]*.0722;lo=Math.min(lo,l);hi=Math.max(hi,l);if(data[i+3]>250)opaque++;n++;}
+  return {state,preserved:attrs?.preserveDrawingBuffer===true,raster:{width:copy.width,height:copy.height,range:hi-lo,opaque:opaque/n},image:copy.toDataURL('image/png')};
+ });
+ const {state,raster}=capture;
+ assert.ok(capture.preserved&&raster.width>0&&raster.height>0&&raster.opaque>.95&&raster.range>20,'actual settled upgrade framebuffer captured: '+JSON.stringify(raster));
+ assert.ok(state.frames>previousFrames&&state.hub&&!state.pending&&state.clear);
+ assert.equal(state.tier,tier);assert.equal(state.credits,credits);assert.equal(state.bag,0);
+ bounds(state,tier);assert.deepEqual(state.pickaxe.pose,idlePose);
+ return {state,raster,png:Buffer.from(capture.image.split(',')[1],'base64')};
+}
 try{
  for(const [name,width,height,mobile] of [['desktop',960,640,false],['phone',320,568,true]]){
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block',reducedMotion:'no-preference'});
@@ -163,12 +183,21 @@ try{
     assert.equal((await hold([0,2,3,'iron'])).bag,6);await press('forward');for(let i=0;i<2;i++)await press('aim-down');
     assert.equal((await hold([0,3,3,'iron'])).bag,9);await press('lower');const descended=await snap(page);assert.deepEqual(descended.pos,{x:0,d:3,z:3});assert.ok(descended.clear);
     await press('surface');await wait(page,()=>window.__mineDebug.snapshot().hub);const surfaced=await snap(page);assert.equal(surfaced.bag,9);
-    await press('sell');assert.equal((await snap(page)).credits,36);
-    const beforeUpgrade=enabled?await page.locator('#world').screenshot():null;
+    await press('sell');const sold=await snap(page);assert.equal(sold.credits,36);
+    const beforeUpgrade=enabled?await retainedUpgradeFrame(page,sold.frames,0,36):null;
     await press('upgrade');await wait(page,()=>window.__mineDebug.snapshot().tier===1&&document.getElementById('tool').textContent==='Reinforced pickaxe');
     if(enabled)await wait(page,()=>window.__mineDebug.snapshot().pickaxe?.tier===1);
     const upgraded=await snap(page);assert.equal(upgraded.credits,12);assert.equal(upgraded.tier,1);
-    if(enabled){bounds(upgraded,1);const delta=await visualDelta(page,beforeUpgrade,await page.locator('#world').screenshot());assert.ok(delta.right>.01&&delta.center<.01,JSON.stringify(delta));await shot('earned-reinforced');}
+    if(enabled){
+     bounds(upgraded,1);const afterUpgrade=await retainedUpgradeFrame(page,upgraded.frames,1,12);
+     for(const k of parityKeys.filter(k=>k!=='credits'&&k!=='tier'))assert.deepEqual(afterUpgrade.state[k],beforeUpgrade.state[k],'matched earned upgrade frame '+k);
+     assert.equal(afterUpgrade.state.draws,beforeUpgrade.state.draws);
+     assert.deepEqual([afterUpgrade.raster.width,afterUpgrade.raster.height],[beforeUpgrade.raster.width,beforeUpgrade.raster.height]);
+     const delta=await visualDelta(page,beforeUpgrade.png,afterUpgrade.png);assert.ok(delta.right>.01&&delta.center<.01,JSON.stringify(delta));
+     console.log(name,'actual earned upgrade pixels',JSON.stringify({delta,before:beforeUpgrade.raster,after:afterUpgrade.raster}));
+     if(shots){writeFileSync(shots+'/'+name+'-pickaxe-earned-basic-frame.png',beforeUpgrade.png);writeFileSync(shots+'/'+name+'-pickaxe-earned-reinforced-frame.png',afterUpgrade.png);}
+     await shot('earned-reinforced');
+    }
     await page.clock.fastForward(upgraded.remaining+50);await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,upgraded.epoch);
     const reset=await snap(page);assert.deepEqual(reset.pos,HUB);assert.equal(reset.tier,1);assert.equal(reset.credits,12);assert.equal(reset.edits,0);assert.equal(reset.faces,90);assert.deepEqual(reset.ore,upgraded.ore);assert.ok(reset.remaining>RESET_MS-30000);
     if(enabled){bounds(reset,1);same(dug,baseline.dug,'dug');same(descended,baseline.descended,'descended');same(surfaced,baseline.surfaced,'surfaced');same(upgraded,baseline.upgraded,'earned upgrade');same(reset,baseline.reset,'regenerated');await shot('regenerated');}

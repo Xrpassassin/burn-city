@@ -89,12 +89,12 @@ export function step(prev, inp = {}) {
     case 'approach': {
       if (!near || inp.token !== s.token || inp.dist > LEAVE_K * inp.R) { Object.assign(s, { phase: 'idle', tau: 1, r: Infinity }); ev.push('leave'); break; }
       s.R = inp.R; s.rs = horizonRadius(inp.R); s.r = inp.dist;
-      if (inp.dist <= s.rs && s.rearm <= 0) { s.phase = 'horizon'; s.t = 0; tick(0); ev.push('cross'); break; }
+      if (inp.dist <= s.rs && s.rearm <= 0) { s.phase = 'horizon'; s.t = 0; s.horizonS = Number.isFinite(inp.horizonS) ? clamp(inp.horizonS,HORIZON_S,6.2) : HORIZON_S; tick(0); ev.push('cross'); break; }
       tick(Math.max(dilation(inp.dist, s.rs), inp.dist <= s.rs ? TAU_FLOOR : 0));
       break; }
     case 'horizon':
       tick(0);
-      if (s.t >= HORIZON_S) { s.phase = 'past'; s.t = 0; ev.push('enterPast'); }
+      if (s.t >= (s.horizonS || HORIZON_S)) { s.phase = 'past'; s.t = 0; ev.push('enterPast'); }
       break;
     case 'past':
       tick(0);
@@ -120,7 +120,7 @@ export function visuals(s, inp = {}) {
     const R = s.R || 1, k = rampK(inp.dist ?? s.r, R);
     out.k = k; out.lens = k; out.warp = 1 + (timeWarp(s.tau) - 1) * k; out.tauFx = 1 - (1 - s.tau) * k; out.hud = k > 0;
   } else if (s.phase === 'horizon') {
-    const k = s.t / HORIZON_S;
+    const k = s.t / (s.horizonS || HORIZON_S);
     out.k = 1; out.tauFx = .02; out.lens = 1; out.tunnel = clamp(k * 2.2, 0, 1); out.fade = clamp((k - 0.72) / 0.28, 0, 1); out.warp = MAX_WARP; out.hud = true;
   } else if (s.phase === 'return') {
     const k = s.t / RETURN_S;

@@ -2460,11 +2460,17 @@ void installEstatesIslandLive({THREE,scene:S,player:P,avatar,camera:C,buildWalke
 function launchGolfPractice(){
  if(!window.__ready||planet||Q.get('golf')!=='1'||mode!=='explore'||!P.onGround||P.fp||tlOn()||JET.on||WEB.on||window.__cityWanted?.active||
     privateCityLayer.active||chickenRunActive()||window.__estatesIslandLive?.active||window.__boat?.active||window.__skate?.active||window.__traffic?.loaners?.active||
-    window.__burnTowerOpen||window.__exploreLock?.()||(window.__citySpace?.state?.()?.stage||'parked')!=='parked')throw new Error('Return to ordinary city streets before entering golf practice');
+    window.__burnTowerOpen||window.__exploreLock?.()||(window.__citySpace?.state?.()?.stage||'parked')!=='parked'){
+   if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'blocked',ready:!!window.__ready,planet:!!planet,golf:Q.get('golf'),mode,onGround:!!P.onGround,fp:!!P.fp,wilds:tlOn(),jet:JET.on,web:WEB.on,wanted:!!window.__cityWanted?.active,privateLayer:privateCityLayer.active,chickenRun:chickenRunActive(),estates:!!window.__estatesIslandLive?.active,boat:!!window.__boat?.active,skate:!!window.__skate?.active,loaner:!!window.__traffic?.loaners?.active,tower:!!window.__burnTowerOpen,exploreLocked:!!window.__exploreLock?.(),space:window.__citySpace?.state?.()?.stage||'parked'}));
+   throw new Error('Return to ordinary city streets before entering golf practice');
+ }
+ if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({guard:'allowed',mode,grounded:P.onGround}));
  const pose={m:'explore',p:P.pos.toArray(),c:C.position.toArray(),yaw:yp.yaw};
  if(![...pose.p,...pose.c,pose.yaw].every(Number.isFinite))throw new Error('City return position unavailable');
  sessionStorage.setItem('bc_golf_return_v1',JSON.stringify({href:location.href,pose}));
- location.href='golf/'+(Q.has('debug')?'?debug=1':'');return {navigating:true};
+ const target='golf/'+(Q.has('debug')?'?debug=1':'');
+ if(Q.get('debug')==='1')console.info('[golf-native] '+JSON.stringify({navigationTarget:new URL(target,location.href).pathname,before:location.pathname}));
+ location.href=target;return {navigating:true};
 }
 window.__launchGolfPractice=()=>EXPERIENCE_REGISTRY.enter('golf-practice');
 window.__launchBlacktide=()=>{if(!LEGACY_AVAILABILITY.blacktide||document.body.classList.contains('wl-travel'))return false;try{sessionStorage.bc_ret=JSON.stringify({m:mode,p:[P.pos.x,P.pos.y,P.pos.z],c:[C.position.x,C.position.y,C.position.z],yaw:yp.yaw})}catch(_){}location.href='blacktide/';return true};

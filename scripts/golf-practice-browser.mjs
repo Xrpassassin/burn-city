@@ -9,8 +9,11 @@ const profile=[[960,640,false],[320,568,true]];
 try{
  for(const [width,height,touch] of profile){
   const ctx=await browser.newContext({viewport:{width,height},isMobile:touch,hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce'});
-  const page=await ctx.newPage(),errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
+  const page=await ctx.newPage(),errors=[],trace=[];
+  page.on('pageerror',e=>{errors.push(e.message);trace.push({pageerror:e.stack||e.message})});
+  page.on('console',m=>{if(m.text().startsWith('[golf-native]')||m.type()==='error')trace.push({console:m.text()})});
+  page.on('framenavigated',f=>{if(f===page.mainFrame())trace.push({navigation:f.url()})});
+  page.on('requestfailed',r=>{if(r.isNavigationRequest())trace.push({failedNavigation:r.url(),error:r.failure()?.errorText})});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
   await ctx.routeWebSocket(u=>u.origin!==base.replace(/^http/,'ws'),socket=>socket.close());
   await ctx.addInitScript(({touch})=>{try{localStorage.setItem('bc_guide','1');localStorage.setItem('bc-guest-human-look',touch?'human-f-2':'human')}catch{}},{touch});
@@ -42,8 +45,25 @@ try{
    await page.goto(base+'/?'+new URLSearchParams({golf:'1',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});
    const start=await readyCity();assert.equal(start.mode,'explore');
    assert.ok(Math.hypot(start.p[0]-104,start.p[2]-5)<.05);
-   await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);
-   await page.waitForURL('**/golf/**',{timeout:60000});await visibleField();await layout();await shoot('tee');
+   await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();
+   await page.evaluate(()=>{
+     const log=x=>console.info('[golf-native] '+JSON.stringify(x));
+     document.addEventListener('click',e=>{if(e.target.closest?.('[data-game="golf-practice"]'))log({click:true,trusted:e.isTrusted,target:e.target.tagName,xy:[e.clientX,e.clientY]})},true);
+     const launch=window.__launchGolfPractice;
+     if(typeof launch==='function')window.__launchGolfPractice=function(...args){
+       log({called:true,registry:window.__burnExperienceRegistry?.get('golf-practice'),pending:window.__burnExperienceRegistry?.pendingId});
+       try{
+         const result=launch.apply(this,args);
+         Promise.resolve(result).then(r=>log({result:r?.ok,reason:r?.reason,error:r?.error?.stack||r?.error?.message}),e=>log({rejection:e?.stack||String(e)}));return result;
+       }catch(e){log({thrown:e?.stack||String(e)});throw e}
+     };
+     const toast=window.__bcToast;
+     if(typeof toast==='function')window.__bcToast=function(...args){if(/golf|wilds|return to burn city/i.test(String(args[0])))log({toast:String(args[0])});return toast.apply(this,args)};
+   });
+   await press(entry);
+   try{await page.waitForURL('**/golf/**',{timeout:60000})}
+   catch(error){console.error('GOLF_LAUNCH_DIAGNOSTIC '+JSON.stringify({trace,url:page.url(),errors}));await shoot('launch-failed');throw error}
+   await visibleField();await layout();await shoot('tee');
    assert.equal(await page.locator('#club option').count(),17);assert.equal(await page.locator('#club').inputValue(),'5i');
    const sw=await page.locator('#swing').boundingBox(),ca=await page.locator('#cancel').boundingBox(),input=touch?page.touchscreen:page.mouse;
    if(touch){await input.tap(sw.x+sw.width/2,sw.y+sw.height/2);await input.tap(ca.x+ca.width/2,ca.y+ca.height/2)}

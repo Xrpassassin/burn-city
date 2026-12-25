@@ -242,10 +242,19 @@ async function prepareReconnect(player){
   assert.equal(await p.evaluate(()=>window.__residentTestOriginals.length),2);
   const dev=await c.newCDPSession(p);
   await dev.send('Runtime.enable');await dev.send('Network.enable');
-  const proto=(await dev.send('Runtime.evaluate',{expression:'WebSocket.prototype'})).result.objectId;
-  const objects=(await dev.send('Runtime.queryObjects',{prototypeObjectId:proto})).objects.objectId;
-  await p.evaluate(()=>{window.__residentTestOfflineAt=null;window.__residentTestOfflineReaction=null;addEventListener('offline',()=>{window.__residentTestOfflineAt=performance.now();window.__residentTestOfflineReaction=window.__residentTestOriginal?.sharedResidentState??null;},{once:true});});
-  return {dev,proto,objects};
+  // Capture the exact connected city socket BEFORE the browser goes offline.
+  // Online recovery may itself begin closing it before the next CDP command.
+  // Keep a real close-event audit on that same object, never search for any
+  // other OPEN socket after reconnect has already started.
+  await p.evaluate(()=>{
+    const ws=window.__cityNet?.ws;
+    if(ws?.readyState!==WebSocket.OPEN)throw new Error('expected current open native city socket');
+    window.__residentTestSocket=ws;
+    window.__residentTestClose=null;
+    ws.addEventListener('close',e=>{window.__residentTestClose={at:performance.now(),row:window.__citySharedResidents,enabled:window.__citySharedResidentEnabled,code:e.code,reason:e.reason};},{once:true});
+    window.__residentTestOfflineAt=null;window.__residentTestOfflineReaction=null;window.__residentTestOfflineSocket=null;addEventListener('offline',()=>{window.__residentTestOfflineAt=performance.now();window.__residentTestOfflineReaction=window.__residentTestOriginal?.sharedResidentState??null;window.__residentTestOfflineSocket={same:ws===window.__cityNet?.ws,state:ws.readyState};},{once:true});
+  });
+  return {dev};
 }
 async function reconnectResident(player,observer,during=null){
   const {p,c,connections}=player;
@@ -253,7 +262,7 @@ async function reconnectResident(player,observer,during=null){
   const before=during?.before??await sampleResident(p),start=during?.start??(await read(p)).player;
   const old=connections.at(-1), other=observer.connections.at(-1);
   assert.ok(old?.welcome?.room==='xrpl'&&!old.closed&&other?.welcome?.room==='xrpl'&&!other.closed,'two current real room sockets before reconnect');
-  const {dev,proto,objects}=during?.prepared??await prepareReconnect(player);
+  const {dev}=during?.prepared??await prepareReconnect(player);
   let offline=false;
   try{
     if(during)assert.equal(Array.from(player.frames.values()).at(-1)?.[7],'startled','native offline begins while latest received shared row is startled');
@@ -264,7 +273,8 @@ async function reconnectResident(player,observer,during=null){
     },null,{timeout:30000});
     // Real browser offline must hide the resident BEFORE we deliberately
     // close the socket (Chromium can leave it OPEN despite network loss).
-    await p.waitForFunction(()=>window.__residentTestOfflineAt!==null&&!navigator.onLine,null,{timeout:10000});
+    const offlineSocket=await p.waitForFunction(()=>window.__residentTestOfflineAt!==null&&!navigator.onLine?window.__residentTestOfflineSocket:false,null,{timeout:10000}).then(h=>h.jsonValue());
+    assert.ok(offlineSocket.same||offlineSocket.state===3,'exact previously captured native city socket at offline, or already closed');
     if(during){const state=await p.evaluate(()=>window.__residentTestOfflineReaction);assert.equal(state,'startled','native offline event during visible shared reaction');console.log('native offline began during rendered shared reaction',JSON.stringify({target:id,revision:before.revision,state}));}
     await absent();
     await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -283,26 +293,29 @@ async function reconnectResident(player,observer,during=null){
     if(!old.closed){
       await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});offline=false;
       await p.waitForFunction(()=>navigator.onLine,null,{timeout:10000});
-      const closed=await dev.send('Runtime.callFunctionOn',{
-        objectId:objects,arguments:[{value:origin.replace(/^http/,'ws')}],returnByValue:true,
-        functionDeclaration:"function(origin){const w=this.find(s=>s.readyState===WebSocket.OPEN&&new URL(s.url).origin===origin&&new URL(s.url).searchParams.get('mode')==='city');if(!w)return false;w.addEventListener('close',()=>{window.__residentTestClose={at:performance.now(),row:window.__citySharedResidents,enabled:window.__citySharedResidentEnabled};},{once:true});w.close(1000,'local reconnect check');return true;}"
+      const closeState=await p.evaluate(()=>{
+        const w=window.__residentTestSocket;
+        if(w.readyState===WebSocket.OPEN){
+          if(w!==window.__cityNet?.ws)throw new Error('captured OPEN socket is no longer current');
+          w.close(1000,'local reconnect check');return 'requested';
+        }
+        if(w.readyState===WebSocket.CLOSING)return 'closing';
+        if(w.readyState===WebSocket.CLOSED)return 'closed';
+        throw new Error('captured native socket has invalid reconnect state '+w.readyState);
       });
-      assert.ok(closed.result.value===true||old.closed,'closed the native city socket, or the browser had already disconnected it');
-      if(closed.result.value===true){
-        const cleared=await p.waitForFunction(()=>window.__residentTestClose||false,null,{timeout:15000}).then(h=>h.jsonValue());
-        assert.equal(cleared.row,null,'old socket close clears its row');assert.equal(cleared.enabled,true,'old socket close retains confirmed authority');
-        console.log('native close event clears row',JSON.stringify(cleared));
-      }
+      assert.ok(['requested','closing','closed'].includes(closeState));
+      console.log('exact old socket reconnect state',closeState);
     }
     const deadline=Date.now()+15000;
     while(Date.now()<deadline&&(!old.closed||!Array.from(other.rows.keys()).some(k=>k>before.revision)))await new Promise(r=>setTimeout(r,100));
     assert.ok(old.closed,'real browser WebSocket disconnect observed');
+    const cleared=await p.waitForFunction(()=>window.__residentTestClose||false,null,{timeout:15000}).then(h=>h.jsonValue());
+    assert.equal(cleared.row,null,'old socket close clears its row');assert.equal(cleared.enabled,true,'old socket close retains confirmed authority');
+    console.log('native close event clears exact old row',JSON.stringify(cleared));
     assert.ok(!other.closed&&Array.from(other.rows.keys()).some(k=>k>before.revision),'passive observer keeps same server room moving while phone is disconnected');
     console.log('pending authoritative resident',JSON.stringify({before:before.revision,oldEpoch:old.epoch,closed:old.closed,observerRevision:Math.max(...other.rows.keys()),...pending}));
   }finally{
     if(offline)await dev.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});
-    if(objects)await dev.send('Runtime.releaseObject',{objectId:objects}).catch(()=>{});
-    if(proto)await dev.send('Runtime.releaseObject',{objectId:proto}).catch(()=>{});
     await dev.detach();
   }
   const after=await sampleResident(p);

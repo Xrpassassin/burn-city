@@ -14,7 +14,10 @@ const clients=[],contexts=[],wait=120000,delay=ms=>new Promise(r=>setTimeout(r,m
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const press=({touch},locator)=>touch?locator.tap():locator.click();
 async function open(touch){
-  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:1,serviceWorkers:'block'});contexts.push(c);
+  // Use the game's actual supported adaptive-resolution floor (0.6), while
+  // preserving phone/desktop CSS sizes, actual city geometry, mesh, and labels.
+  // Two full 1x software GPU canvases missed the entire stationary check hold.
+  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});contexts.push(c);
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const p=await c.newPage(),rows=new Map(),sourceByVisit=new Map(),events=[],requests=[],civic=[],poses=[],errors=[],welcomes=[];
@@ -32,10 +35,16 @@ async function open(touch){
   // ends of his 4,54..57.5 route are <2.2m from this position, unlike x2.35
   // where the live candidate can vanish between prompt render and touch.
   // Both views face the actual precinct beat and checked response corridor.
-  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.8,55.8,1.95':'1.5,56.3,1.95',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',citysrv:origin,civicsim:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
+  // Disable unrelated off-world experiences just as other native city
+  // suites do; retain every actual plaza actor, route, rig, label and scene.
+  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.8,55.8,1.95':'1.5,56.3,1.95',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,civicsim:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===3&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
   assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(civic.length,'actual civic capability welcome');
+  const budget=await p.evaluate(()=>({ratio:window.__city.R.getPixelRatio(),width:innerWidth,height:innerHeight,drawWidth:window.__city.R.domElement.width,drawHeight:window.__city.R.domElement.height}));
+  assert.ok(budget.ratio>=.59&&budget.ratio<=.61&&budget.width===(touch?390:960)&&budget.height===(touch?844:640),'actual low-resolution native renderer with unchanged full CSS viewport');
+  assert.ok(Math.abs(budget.drawWidth-budget.width*budget.ratio)<2&&Math.abs(budget.drawHeight-budget.height*budget.ratio)<2,'actual WebGL drawing buffer matches supported resolution');
+  console.log('native civic renderer budget',JSON.stringify({touch,...budget}));
   return client;
 }
 // The legal Dex route includes its southern endpoint z54. At this
@@ -158,16 +167,15 @@ async function verifyUse(actor,before,sent){
 }
 async function armAudit(c){
  await c.p.evaluate(id=>{
-  const audit=window.__civicOfficerVisitAudit=[];let last=-1;const end=performance.now()+60000;
+  const audit=window.__civicOfficerVisitAudit=[];const end=performance.now()+60000;
   function frame(now){
    const cc=window.__cityCitizens,all=cc?.agents.filter(a=>a.named?.id===id)||[],a=all[0],r=window.__citySharedResidents?.find(r=>r[0]===id),s=a?.slot;
-   if(r?.[7]==='responding'&&a?.sharedResidentRevision===r[6]&&a.authorityBound&&!a.hidden&&s?.root.visible&&now-last>=80){
+   if(r?.[7]==='responding'&&a?.sharedResidentRevision===r[6]&&a.authorityBound&&!a.hidden&&s?.root.visible){
     const neck=s.bones?.neck,head=s.bones?.head,neckDelta=Math.max(0,...[neck,head].filter(b=>b&&s.saved?.has(b)).map(b=>b.quaternion.angleTo(s.saved.get(b))));
     const yawError=Math.abs(Math.atan2(Math.sin(s.root.rotation.y-r[4]),Math.cos(s.root.rotation.y-r[4])));
     audit.push({at:performance.now(),row:r,count:all.length,roe:cc.agents.filter(a=>a.named?.id==='roe').length,model:a.model,mesh:!!s.root.getObjectByProperty('isSkinnedMesh',true),xyz:[a.x,a.y,a.z],root:s.root.position.toArray(),gap:Math.hypot(a.x-r[1],a.z-r[3]),yawError,speed:a.v,walk:a.walkWeight,check:a.sharedIncidentW,neckDelta,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',active:window.__cityWanted.active,player:window.__city.P.pos.toArray()});
-    last=now;
    }
-   if(audit.length<400&&now<end)requestAnimationFrame(frame);
+   if(audit.length<1200&&now<end)requestAnimationFrame(frame);
   }requestAnimationFrame(frame);
  },id);
 }

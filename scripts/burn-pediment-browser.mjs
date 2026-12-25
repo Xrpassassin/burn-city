@@ -158,6 +158,30 @@ async function nativeLookUp(p,ctx,mobile,w,h){
  }
  await p.waitForFunction(()=>Math.abs(window.__city.input.yp.pitch-.18)<.04,null,{timeout:30000});
 }
+// Portrait has a narrower horizontal frustum than desktop. Use the city's
+// existing two-finger zoom rather than manipulating its camera or moving the
+// player. The two contacts must both hit the real interactive canvas.
+async function nativePortraitZoom(p,ctx,w,h){
+ const before=await p.evaluate(()=>{const {P,C}=window.__city;return {pos:P.pos.toArray(),distance:Math.hypot(C.position.x-P.pos.x,C.position.z-P.pos.z)}});
+ const a=Math.round(w*.11),b=Math.round(w*.91),c=Math.round(w*.46),d=Math.round(w*.54);
+ const y=await p.evaluate(({a,b,c,d,h})=>[.44,.5,.38,.56,.62].map(f=>Math.round(h*f)).find(y=>[a,b,c,d].every(x=>document.elementFromPoint(x,y)===window.__city.R.domElement)),{a,b,c,d,h});
+ assert.ok(y,'portrait camera zoom contacts must hit actual canvas');
+ const cdp=await ctx.newCDPSession(p);
+ const touch=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+ try{
+   // Match the already-proven native city pinch sequence: each finger is
+   // started separately so the existing handler sees both canvas contacts.
+   await touch('touchStart',[{x:a,y,id:1}]);
+   await touch('touchStart',[{x:a,y,id:1},{x:b,y,id:2}]);
+   await touch('touchMove',[{x:c,y,id:1},{x:d,y,id:2}]);
+ }finally{await touch('touchEnd',[]);await cdp.detach();}
+ // Default 6.5 m + (312-32)*.025 => approximately 13.5 m at this
+ // viewport, still within the normal 14 m limit and with the avatar present.
+ await p.waitForFunction(()=>{const {P,C}=window.__city;return Math.hypot(C.position.x-P.pos.x,C.position.z-P.pos.z)>12.5;},null,{timeout:45000});
+ const after=await p.evaluate(()=>{const {P,C}=window.__city;return {pos:P.pos.toArray(),distance:Math.hypot(C.position.x-P.pos.x,C.position.z-P.pos.z)}});
+ assert.ok(Math.hypot(after.pos[0]-before.pos[0],after.pos[2]-before.pos[2])<.3,'native zoom must not move the player');
+ console.log('native portrait walk-up zoom',JSON.stringify({before,after}));
+}
 async function enter(p,ctx,mobile,w,h,shot){
  await p.bringToFront();
  const start=await p.evaluate(()=>{
@@ -172,13 +196,22 @@ async function enter(p,ctx,mobile,w,h,shot){
  await p.waitForFunction(()=>window.__burnMode()==='explore'&&window.__city.P.onGround&&!window.__exploreLock?.());
  await nativeWalk(p,ctx,mobile,w,h,a=>Math.hypot(window.__city.P.pos.x-a[0],window.__city.P.pos.z-a[2])>.9,start);
  await nativeLookUp(p,ctx,mobile,w,h);
+ if(mobile)await nativePortraitZoom(p,ctx,w,h);
  // The actual explore camera, with the player present, must contain the
  // existing doorway/ground and all geometry of the high ceremonial relief.
- const framing=()=>{const c=window.__city,n=c.N.BURN,plan={a:Math.PI*3/8,half:n.w*.32,top:n.w*.225*3.2+.75+n.w*.075+n.w*.055+Math.min(n.w*.09,n.seg0.sh*.055)+n.w*.26},fx=Math.sin(plan.a),fz=Math.cos(plan.a),r=n.w*1.04;
-   const points=[];for(const u of [-plan.half,plan.half])for(const y of [.15,plan.top]){const v=c.P.pos.clone().set(n.pos.x+u*fz+fx*r,y,n.pos.z-u*fx+fz*r).project(c.C);points.push(v.toArray());}
-   return points.every(p=>Math.abs(p[0])<.97&&Math.abs(p[1])<.97&&p[2]<1)&&!c.P.fp&&c.P.onGround;
+ // Use the actual authored surface coordinates (including depth), not a
+ // larger fictitious planar rectangle that is farther forward than the relief.
+ const plan=await p.evaluate(async()=>{const n=window.__city.N.BURN,{burnPedimentPlan}=await import('/js/civic-mausoleum.mjs');return burnPedimentPlan(n.seg0,n.seg0.sides);});
+ const framing=plan=>{const c=window.__city,n=c.N.BURN,[fx,fz]=plan.front;
+   const points=[];for(const u of [-plan.half,plan.half])for(const y of [.15,plan.peakY])for(const r of [plan.backR,plan.reliefR]){const v=n.group.localToWorld(c.P.pos.clone().set(u*fz+fx*r,y,-u*fx+fz*r)).project(c.C);points.push(v.toArray());}
+   return {points,pass:points.every(p=>Math.abs(p[0])<.97&&Math.abs(p[1])<.97&&p[2]<1)&&!c.P.fp&&c.P.onGround,player:c.P.pos.toArray(),camera:c.C.position.toArray(),pitch:c.input.yp.pitch,yaw:c.input.yp.yaw,aspect:c.C.aspect};
  };
- await p.waitForFunction(framing,null,{timeout:60000});
+ // Poll the same strict full-frame predicate while the actual camera settles.
+ // Emit full coordinates on failure, so a future regression is actionable.
+ const frameDeadline=Date.now()+45000;let frame;
+ do{frame=await p.evaluate(framing,plan);if(frame.pass)break;await p.waitForTimeout(300);}while(Date.now()<frameDeadline);
+ assert.ok(frame.pass,'native walk-up must contain ground and whole relief: '+JSON.stringify(frame));
+ console.log('native walk-up framing',JSON.stringify(frame));
  const walkUp=await p.evaluate(()=>({player:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),pitch:window.__city.input.yp.pitch,radius:Math.hypot(window.__city.P.pos.x-window.__city.N.BURN.pos.x,window.__city.P.pos.z-window.__city.N.BURN.pos.z)}));
  assert.ok(walkUp.radius>await p.evaluate(()=>window.__city.N.BURN.w*1.85+2));
  if(shot)await p.screenshot({path:shot});

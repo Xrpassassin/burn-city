@@ -17,6 +17,7 @@
 //   in Fly mode, with how much City time passed while you were gone.
 // Flags: ?bhdive=0 kill switch · ?bhtest=1 or ?debug=1 → window.__bhDive test hooks.
 import * as THREE from 'three';
+import {isJourney,JOURNEY_HORIZON_SECONDS} from './burn-journey.mjs';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { step, initial, visuals, MAX_BLUE, dilation, shadowAngle, driftSpeed, fmtClock, fmtSpan, pastDay, cityRate, SHADOW_K, HORIZON_S, RETURN_S } from './blackhole-dive-core.mjs';
 
@@ -98,6 +99,7 @@ body.bh-dive #tip,body.bh-dive #tapTip{display:none!important}`;
 function init(c) {
   const { C, comp, U } = c, R = c.R, BC = window.__BC;
   const TIER = c.TIER || 'medium', MOBILE = !!c.MOBILE;
+  const journey = isJourney(Q,window.__planetCity), horizonS = journey && !matchMedia('(prefers-reduced-motion: reduce)').matches && !MOBILE ? JOURNEY_HORIZON_SECONDS : HORIZON_S;
   const STEPS = TIER === 'low' ? 0 : MOBILE ? 24 : TIER === 'high' ? 56 : 36;
   const uni = {
     tDiffuse: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewProj: { value: new THREE.Matrix4() },
@@ -192,12 +194,20 @@ function init(c) {
     const fc = c.S?.fog?.color; if (fc) uni.uSky.value.set(fc.r, fc.g, fc.b);
     V.copy(H).project(C); if (V.z < 1 && Math.abs(V.x) < 1.5 && Math.abs(V.y) < 1.5) uni.uC.value.set(V.x * .5 + .5, V.y * .5 + .5); else uni.uC.value.set(.5, .5);
   }
-  function hudFor(vis, dt) {
-    const show = vis.hud || s.phase === 'past' || payoffT > 0;
+  function hudFor(vis, dt, approach) {
+    const quiet = journey && s.phase==='idle' && approach && approach.dist <= 3*approach.R && approach.dist > 1.35*approach.R && payoffT<=0;
+    const show = quiet || vis.hud || s.phase === 'past' || payoffT > 0;
     if (hud.hidden === show) hud.hidden = !show;
     const op = s.phase === 'approach' && !(payoffT > 0) ? Math.min(1, (vis.k || 0) * 1.6).toFixed(2) : '1'; if (hud.style.opacity !== op) hud.style.opacity = op;
     document.body.classList.toggle('bh-dive', s.phase !== 'idle' && (s.phase !== 'approach' || vis.k > 0));
     if (!show) return;
+    if(quiet){
+      put('bhTitle','⚫ BURN singularity');put('bhR',Math.round(approach.dist)+' m');
+      put('bhMe','00:00.0');put('bhCity','00:00.0');put('bhX','×1.00');
+      $('bhBar').style.transform='scaleX(1)';
+      put('bhSub','Approaching · fly toward the black core');
+      return;
+    }
     put('bhTitle', `⚫ ${NAMES[s.token] || s.token || ''} singularity`);
     const rate = s.phase === 'approach' ? cityRate(s.tau) : s.phase === 'return' ? 1 / dilation(4, 1) : 1 / .005;
     put('bhMe', fmtClock(s.proper)); put('bhCity', fmtClock(s.city)); put('bhX', `×${rate >= 100 ? Math.round(rate) : rate.toFixed(2)}`);
@@ -220,7 +230,7 @@ function init(c) {
         let best = null, bd = Infinity;
         for (const h of window.__ammLock?.holes?.() || []) { const d = Math.hypot(pr.p.x - h.x, pr.p.y - h.y, pr.p.z - h.z); const k = d / h.R; if (k < bd) { bd = k; best = { h, d }; } }
         if (s.phase === 'approach' && s.token) { const h = holeOf(s.token); if (h) best = { h, d: Math.hypot(pr.p.x - h.x, pr.p.y - h.y, pr.p.z - h.z) }; }
-        if (best) { target = best.h; inp = { dt, eligible: true, token: best.h.token, R: best.h.R, dist: best.d }; }
+        if (best) { target = best.h; inp = { dt, eligible: true, token: best.h.token, R: best.h.R, dist: best.d, horizonS }; }
       }
     } else inp = { dt, eligible: true, token: s.token, R: s.R, dist: 0, pastOpen: !!(rp && rp.on), escape: wantEscape, pastFailed };
     const out = step(s, inp); s = out.s;
@@ -239,7 +249,7 @@ function init(c) {
     }
     const vis = visuals(s, { dist: inp.dist });
     if (s.phase === 'horizon' && from) {   // scripted fall toward the centre while the tunnel plays
-      const k = Math.min(1, s.t / HORIZON_S), d0 = from.cam.distanceTo(V.set(from.hole.x, from.hole.y, from.hole.z));
+      const k = Math.min(1, s.t / (s.horizonS || HORIZON_S)), d0 = from.cam.distanceTo(V.set(from.hole.x, from.hole.y, from.hole.z));
       D.copy(V).sub(from.cam).normalize(); C.position.copy(from.cam).addScaledVector(D, d0 * .9 * (1 - Math.pow(1 - k, 2)));
       C.up.set(Math.sin(k * 2.2) * .35, 1, 0).normalize(); C.lookAt(V); C.up.set(0, 1, 0);
     }
@@ -251,11 +261,11 @@ function init(c) {
     if (payoffT > 0) { payoffT = Math.max(0, payoffT - dt); stampT += dt; if (payoffT < 1.2 && !stamp.classList.contains('out')) stamp.classList.add('out'); if (payoffT <= 0) stamp.hidden = true; }
     setWarp(s.phase === 'past' ? 1 : vis.warp);
     sound(vis.tauFx, (s.phase === 'approach' && vis.k > 0) || s.phase === 'horizon');
-    render(vis); hudFor(vis, dt);
+    render(vis); hudFor(vis, dt, inp.eligible ? inp : null);
   }
   (window.__preRender = window.__preRender || []).push((dt) => { try { frame(dt); } catch (e) { if (!init.err) { init.err = String(e && e.stack || e).slice(0, 300); console.warn('bh dive', e); } } });
 
-  const api = { ready: true, state: () => ({ phase: s.phase, token: s.token, r_rs: s.rs ? +(s.r / s.rs).toFixed(3) : null, tau: +s.tau.toFixed(4), proper: +s.proper.toFixed(2), city: +s.city.toFixed(2), payoff, steps: STEPS, pass: pass.enabled, warp: window.__timeWarp || 1, err: init.err || null, past: rp && rp.on ? Math.floor(rp.day) : null }) };
+  const api = { ready: true, state: () => ({ phase: s.phase, token: s.token, horizonS, r_rs: s.rs ? +(s.r / s.rs).toFixed(3) : null, tau: +s.tau.toFixed(4), proper: +s.proper.toFixed(2), city: +s.city.toFixed(2), payoff, steps: STEPS, pass: pass.enabled, warp: window.__timeWarp || 1, err: init.err || null, past: rp && rp.on ? Math.floor(rp.day) : null }) };
   if (TEST) Object.assign(api, {
     holes: () => window.__ammLock?.holes?.() || [],
     tp(token = 'BURN', k = 3, dir = [0.35, .25, 1], off = 0) {   // park the Fly camera k·R from the centre, looking at it (turned `off` rad)

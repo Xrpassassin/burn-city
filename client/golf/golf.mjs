@@ -3,6 +3,7 @@ import {COURSE,CLUBS,createPractice,readBest,saveBest,recommend,bearing,distance
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
 import {commitCityReturn} from './return.mjs';
+import {createSwingGesture} from './swing.mjs';
 const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
 $('return').href=cityBase.href;
 $('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href)}catch{}location.assign(url)});
@@ -18,22 +19,62 @@ const world=makeScene(),golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 let game=createPractice(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
 const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
+const gesturePreview=new URLSearchParams(location.search).get('swing')==='1';
+let pad=null,spinChoice=null,gesture=null,pointer=null,gestureMode=false;
+function releaseGesture(){
+  const activePointer=pointer;pointer=null;if(activePointer!==null&&pad?.hasPointerCapture(activePointer))pad.releasePointerCapture(activePointer);
+  gesture?.reset();gesture=null;
+  if(pad){pad.dataset.loaded='false';$('gestureHint').textContent='Pull back, then flick forward.';$('gesturePower').style.width='0%';}
+}
+function takeShot(aim,power,shape=0){
+  const b=game.state.ball;
+  if(game.start($club.value,bearing(b,COURSE.pin)+aim,power,{spin:spinChoice?.value||'neutral',shape})){
+    shotOrigin={x:b.x,z:b.z};updateUI(true);return true;
+  }return false;
+}
+if(gesturePreview){
+  const form=$('controls'),row=document.createElement('div');row.className='swing-mode-row';
+  row.innerHTML='<button type="button" id="swingMode" aria-pressed="true">Gesture swing</button><label>Landing spin<select id="spinMode" aria-label="Landing spin"><option value="neutral">Natural</option><option value="check">Check</option><option value="backspin">Backspin</option><option value="roll">Forward roll</option></select></label>';
+  form.querySelector('.club').after(row);spinChoice=$('spinMode');
+  pad=document.createElement('div');pad.id='swingPad';pad.setAttribute('role','img');pad.setAttribute('aria-label','Virtual swing area: pull down then flick up toward target');pad.dataset.loaded='false';
+  pad.innerHTML='<div class="swing-lines" aria-hidden="true"><i></i><i></i><i></i><span>↑</span></div><div class="swing-meter" aria-hidden="true"><b id="gesturePower"></b></div><p id="gestureHint">Pull back, then flick forward.</p>';
+  form.querySelector('.precision').after(pad);gestureMode=true;form.classList.add('gesture-mode');
+  const toggle=$('swingMode');
+  toggle.addEventListener('click',()=>{releaseGesture();gestureMode=!gestureMode;form.classList.toggle('gesture-mode',gestureMode);toggle.textContent=gestureMode?'Gesture swing':'Accessible controls';toggle.setAttribute('aria-pressed',String(gestureMode));updateUI(true);});
+  const point=e=>{const r=pad.getBoundingClientRect();return {x:(e.clientX-r.left)/Math.max(1,r.width),y:(e.clientY-r.top)/Math.max(1,r.height),t:e.timeStamp};};
+  pad.addEventListener('pointerdown',e=>{
+    if(!gestureMode||pointer!==null||game.state.phase!=='ready'||!e.isPrimary||e.button!==0)return;
+    e.preventDefault();pointer=e.pointerId;gesture=createSwingGesture({putter:$club.value==='putter'});gesture.begin(point(e));pad.setPointerCapture(pointer);
+  });
+  pad.addEventListener('pointermove',e=>{
+    if(e.pointerId!==pointer||!gesture)return;
+    for(const p of e.getCoalescedEvents?.()||[])gesture.feed(point(p));gesture.feed(point(e));
+    const s=gesture.status();pad.dataset.loaded=String(s.loaded);$('gesturePower').style.width=(s.depth*100)+'%';$('gestureHint').textContent=s.loaded?'Drive forward through the line.':'Pull back to load the swing.';
+  });
+  pad.addEventListener('pointerup',e=>{
+    if(e.pointerId!==pointer||!gesture)return;
+    const result=gesture.finish(point(e));releaseGesture();if(!result)return;
+    const aim=clamp(Number($aim.value)+result.direction,-180,180);setAim(aim);setPower(result.power);if(takeShot(aim,result.power,result.shape))$('gestureHint').textContent=result.power+'% power · '+(Math.abs(result.shape)<.07?'straight':result.shape<0?'curve left':'curve right');
+  });
+  pad.addEventListener('pointercancel',e=>{if(e.pointerId===pointer)releaseGesture()});
+  pad.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer)releaseGesture()});
+  window.addEventListener('blur',releaseGesture);
+}
+
 for(const c of CLUBS){const opt=document.createElement('option');opt.value=c.id;opt.textContent=c.label;$club.append(opt)}
 const getStorage=()=>{try{return localStorage}catch{return null}};
 function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=$fineAim.value=n;$('aimOut').textContent=n+'°'}
 function setPower(n){n=clamp(Math.round(Number(n)||1),1,100);$power.value=$finePower.value=n;$('powerOut').textContent=n+'%'}
 function resetInputs(){
   const b=game.state.ball;const c=recommend(b);
-  $club.value=c;setAim(0);setPower(c==='putter'?Math.max(12,Math.min(100,Math.round(Math.sqrt(distance(b,COURSE.pin)/14)*100))):95);
+  $club.value=c;if(spinChoice){spinChoice.disabled=c==='putter';if(c==='putter')spinChoice.value='neutral';}setAim(0);setPower(c==='putter'?Math.max(12,Math.min(100,Math.round(Math.sqrt(distance(b,COURSE.pin)/14)*100))):95);
 }
 $aim.addEventListener('input',()=>setAim($aim.value));$power.addEventListener('input',()=>setPower($power.value));
 $fineAim.addEventListener('change',()=>setAim($fineAim.value));$finePower.addEventListener('change',()=>setPower($finePower.value));
-$club.addEventListener('change',()=>{if($club.value==='putter')setPower(Math.max(8,Math.min(100,Math.round(Math.sqrt(distance(game.state.ball,COURSE.pin)/14)*100))))});
-$('controls').addEventListener('submit',e=>{e.preventDefault();const b=game.state.ball;setAim($fineAim.value);setPower($finePower.value);
-  if(game.start($club.value,bearing(b,COURSE.pin)+Number($aim.value),Number($power.value))){shotOrigin={x:b.x,z:b.z};updateUI(true)}
-});
-$('cancel').addEventListener('click',()=>{if(game.cancel()){shotOrigin=null;updateUI(true)}});
-$('restart').addEventListener('click',()=>{game=createPractice();shotOrigin=null;previousReady=false;resetInputs();updateUI(true)});
+$club.addEventListener('change',()=>{releaseGesture();if($club.value==='putter')setPower(Math.max(8,Math.min(100,Math.round(Math.sqrt(distance(game.state.ball,COURSE.pin)/14)*100))));if(spinChoice){spinChoice.disabled=$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}});
+$('controls').addEventListener('submit',e=>{e.preventDefault();if(gestureMode)return;setAim($fineAim.value);setPower($finePower.value);takeShot(Number($aim.value),Number($power.value));});
+$('cancel').addEventListener('click',()=>{releaseGesture();if(game.cancel()){shotOrigin=null;updateUI(true)}});
+$('restart').addEventListener('click',()=>{releaseGesture();game=createPractice();shotOrigin=null;previousReady=false;resetInputs();updateUI(true)});
 function updateUI(force=false){
   const s=game.state,ready=s.phase==='ready',canCancel=s.phase==='swing';
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
@@ -41,6 +82,7 @@ function updateUI(force=false){
   $('strokes').textContent=s.strokes;$('lie').textContent=surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
   $('best').textContent=readBest(getStorage())??'—';$('message').textContent=s.message;
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
+  if(pad){pad.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);
   $('swing').textContent=s.phase==='holed'?'Complete':s.phase==='swing'?'Swinging…':s.phase==='moving'?'Ball in play':'Swing';
   $('result').hidden=s.phase!=='holed';

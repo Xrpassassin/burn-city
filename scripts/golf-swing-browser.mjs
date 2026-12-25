@@ -1,0 +1,56 @@
+// Native mouse and touch drag, not synthetic DOM events; old city/putt tests run separately.
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {mkdir} from 'node:fs/promises';
+const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,shots=process.env.GOLF_SHOTS;
+if(shots)await mkdir(shots,{recursive:true});
+const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+try{
+ for(const [width,height,touch] of [[960,640,false],[320,568,true]]){
+  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:touch,hasTouch:touch,serviceWorkers:'block'});
+  const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+  const cdp=touch?await ctx.newCDPSession(page):null;
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+  const press=el=>touch?el.tap():el.click();
+  const read=()=>page.evaluate(()=>window.__golfDebug());
+  const pad=page.locator('#swingPad');
+  async function drag(points){
+   const r=await pad.boundingBox();assert.ok(r&&r.width>=100&&r.height>=90);
+   const p=([x,y])=>({x:r.x+x*r.width,y:r.y+y*r.height});
+   try{
+    for(let i=0;i<points.length;i++){
+     const xy=p(points[i]);
+     if(touch)await cdp.send('Input.dispatchTouchEvent',{type:i===0?'touchStart':'touchMove',touchPoints:[xy]});
+     else if(i===0){await page.mouse.move(xy.x,xy.y);await page.mouse.down();}
+     else await page.mouse.move(xy.x,xy.y);
+     if(i<points.length-1)await pause(i===0?90:35);
+    }
+   }finally{if(touch)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});else await page.mouse.up();}
+  }
+  try{
+   await page.goto(base+'/golf/?swing=1&debug=1',{waitUntil:'domcontentloaded'});
+   await page.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().renderCount>5,null,{timeout:60000});
+   const layout=await page.evaluate(()=>{const p=document.getElementById('swingPad').getBoundingClientRect(),v=document.getElementById('field').getBoundingClientRect();return {pad:{x:p.x,y:p.y,w:p.width,h:p.height},view:{bottom:v.bottom,h:v.height},scroll:document.documentElement.scrollHeight,height:innerHeight};});
+   assert.ok(layout.pad.y>=layout.view.bottom&&layout.view.h>=120&&layout.pad.y+layout.pad.h<=height+1&&layout.scroll<=height+1,JSON.stringify(layout));
+   for(const e of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible').all())if(await e.isEnabled()){
+    const r=await e.boundingBox();assert.ok(r&&r.width>=44&&r.height>=44&&r.x>=0&&r.y>=0&&r.x+r.width<=width+1&&r.y+r.height<=height+1,'native controls fit');
+    assert.ok(await e.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
+   }
+   if(shots)await page.screenshot({path:shots+'/gesture-tee-'+width+'.png'});
+   // Only a windup: no stroke, no duplicate or accidental release.
+   await drag([[.5,.34],[.5,.84],[.5,.69]]);assert.equal((await read()).state.strokes,0);assert.equal((await read()).state.phase,'ready');
+   await page.locator('#spinMode').selectOption('backspin');
+   await drag([[.5,.34],[.42,.90],[.47,.66],[.56,.36],[.57,.12]]);
+   await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});
+   let s=await read();assert.equal(s.state.shot.spin,'backspin');assert.ok(s.state.shot.shape>0.08&&s.state.shot.power>1&&s.state.shot.power<=100,JSON.stringify(s.state.shot));
+   await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
+   s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
+   await press(page.locator('#restart'));await page.locator('#spinMode').selectOption('roll');
+   await drag([[.5,.34],[.5,.90],[.5,.65],[.5,.36],[.5,.12]]);
+   await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});s=await read();assert.equal(s.state.shot.spin,'roll');assert.ok(Math.abs(s.state.shot.shape)<.05);
+   await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
+   await press(page.locator('#restart'));await press(page.locator('#swingMode'));assert.equal(await pad.isVisible(),false);assert.equal(await page.locator('#swing').isVisible(),true);
+   assert.deepEqual(faults,[]);console.log(width+'x'+height,'native pull/flick; no accidental stroke; spin, curved shot, accessible controls',JSON.stringify(layout));
+  }finally{await cdp?.detach();await ctx.close()}
+ }
+}finally{await browser.close()}

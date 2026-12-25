@@ -1,6 +1,6 @@
 // Original visual-only ground and tree art. No change to the lies/elevation
 // queried by the golf physics. The broad mown first-cut band still plays as rough.
-import {COURSE,surfaceAt} from './course.mjs';
+import {COURSE,modelFor} from './course.mjs';
 export const ART_WIDTH=256, ART_HEIGHT=512, FIRST_CUT_M=1.65;
 const names=Object.freeze(['rough','fairway','green','tee','sand']);
 const colors=Object.freeze({rough:[65,88,47],firstCut:[76,109,51],fairway:[93,137,67],green:[116,151,75],tee:[112,143,72],sand:[194,176,137]});
@@ -12,8 +12,9 @@ function hash(x,z){
 }
 // Distance transform on the exact authored lie mask: no duplicated ellipse,
 // fairway curve, bunker priority or tee formula. Both sweeps include diagonals.
-export function courseGroundArt(){
- const width=ART_WIDTH,height=ART_HEIGHT,b=COURSE.bounds,dx=(b.maxX-b.minX)/width,dz=(b.maxZ-b.minZ)/height;
+export function courseGroundArt(course=COURSE){
+ const {surfaceAt}=modelFor(course);
+ const width=ART_WIDTH,height=ART_HEIGHT,b=course.bounds,dx=(b.maxX-b.minX)/width,dz=(b.maxZ-b.minZ)/height;
  const n=width*height,lies=new Uint8Array(n),dist=new Float32Array(n),diag=Math.hypot(dx,dz);
  for(let j=0;j<height;j++)for(let i=0;i<width;i++){
   const k=j*width+i,lie=names.indexOf(surfaceAt(b.minX+(i+.5)*dx,b.minZ+(j+.5)*dz));

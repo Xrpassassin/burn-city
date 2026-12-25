@@ -37,3 +37,50 @@ export function slopeAt(x,z){
 export function inside(x,z){const b=COURSE.bounds;return x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;}
 export const bearing=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z)*180/Math.PI;
 export const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+
+// Original additional practice holes. Coordinates are local to each
+// approach/green; the round advances sequentially, loading one course at a time.
+const authoredHole=(data)=>Object.freeze({
+  ...data,tee:Object.freeze(data.tee),pin:Object.freeze(data.pin),
+  bounds:Object.freeze(data.bounds),bunkers:Object.freeze(data.bunkers.map(Object.freeze)),
+  green:Object.freeze(data.green),apron:Object.freeze(data.apron)
+});
+export const HOLES=Object.freeze([
+  COURSE,
+  authoredHole({id:'ember-links-juniper',name:'Juniper Bend',hole:2,par:3,
+    tee:{x:8,z:0},pin:{x:-18,z:87},bounds:{minX:-48,maxX:46,minZ:-12,maxZ:116},
+    bunkers:[{x:-3,z:65,rx:7,rz:10},{x:-33,z:84,rx:6,rz:8},{x:-10,z:105,rx:6,rz:5}],
+    green:{rx:11,rz:12},apron:{rx:14,rz:15},fairwayWidth:11,bend:8,relief:.82,seed:10021}),
+  authoredHole({id:'ember-links-ashridge',name:'Ash Ridge',hole:3,par:4,
+    tee:{x:-12,z:0},pin:{x:19,z:205},bounds:{minX:-53,maxX:57,minZ:-14,maxZ:235},
+    bunkers:[{x:4,z:90,rx:8,rz:17},{x:-33,z:155,rx:8,rz:11},{x:35,z:200,rx:8,rz:9},{x:15,z:222,rx:9,rz:5}],
+    green:{rx:14,rz:13},apron:{rx:18,rz:17},fairwayWidth:14,bend:-23,relief:1.55,seed:20131})
+]);
+// Isolated samplers: no mutable active-course global, so independent rounds
+// can be simulated concurrently. Hole 1 keeps its exact original functions.
+export function modelFor(course=COURSE){
+  if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
+  if(!HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
+  const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
+  const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
+  const center=z=>tee.x+(pin.x-tee.x)*progress(z)+course.bend*Math.sin(progress(z)*Math.PI);
+  const width=z=>course.fairwayWidth+3*Math.sin(Math.PI*progress(z));
+  function lie(x,z){
+    if(ell(x,z,teeShape)<=1)return 'tee';
+    if(ell(x,z,g)<=1)return 'green';
+    if(bunkers.some(b=>ell(x,z,b)<1))return 'sand';
+    if(ell(x,z,a)<=1||z>tee.z&&z<pin.z+1&&Math.abs(x-center(z))<width(z))return 'fairway';
+    return 'rough';
+  }
+  function elevation(x,z){
+    const greenWeight=smooth((ell(x,z,g)-.35)/1.4),teeWeight=smooth((ell(x,z,teeSlope)-.5)/1.5);
+    const t=progress(z);
+    let y=(.28*Math.sin(z*.047)+.25*Math.sin(x*.093+z*.036)+.16*Math.cos(x*.17-z*.071)+course.relief*Math.sin(Math.PI*t))*greenWeight*teeWeight;
+    y+=(1-greenWeight)*(.003*(x-pin.x)+.002*(z-pin.z));
+    for(const b of bunkers){const q=ell(x,z,b);if(q<1)y-=.42*Math.pow(1-q,2);}
+    return y;
+  }
+  function gradient(x,z){const d=.06;return [(elevation(x+d,z)-elevation(x-d,z))/(2*d),(elevation(x,z+d)-elevation(x,z-d))/(2*d)]}
+  return {course,surfaceAt:lie,heightAt:elevation,slopeAt:gradient,inside:(x,z)=>x>=bounds.minX&&x<=bounds.maxX&&z>=bounds.minZ&&z<=bounds.maxZ};
+}

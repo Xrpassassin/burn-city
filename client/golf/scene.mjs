@@ -1,13 +1,14 @@
 // A lightweight authored golf landscape. Shared metre-based elevation and lies from course.mjs.
 import * as THREE from 'three';
-import {COURSE,heightAt,surfaceAt,BALL_RADIUS} from './course.mjs';
+import {COURSE,modelFor,BALL_RADIUS} from './course.mjs';
 import {courseGroundArt,artTreeProfile,crownRadius} from './course-art.mjs';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
 const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a};
-let seed=8301;function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
-function terrain(art){
-  const {minX,maxX,minZ,maxZ}=COURSE.bounds;
+function seeded(seed){return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}}
+function terrain(art,model,rand){
+  const {course,heightAt,surfaceAt}=model;
+  const {minX,maxX,minZ,maxZ}=course.bounds;
   const pts=[],cols=[],uvs=[];
   const tri=(a,b,c)=>{
     const x=(a[0]+b[0]+c[0])/3,z=(a[1]+b[1]+c[1])/3,lie=surfaceAt(x,z);
@@ -24,7 +25,7 @@ function terrain(art){
   if(art){
     // Same 3D terrain positions/normals and single draw. One mipmapped original
     // 512 KiB surface texture replaces centroid-classified flat triangles.
-    const {pixels,width,height}=courseGroundArt(),map=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat);
+    const {pixels,width,height}=courseGroundArt(course),map=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat);
     map.colorSpace=THREE.SRGBColorSpace;map.magFilter=THREE.LinearFilter;map.minFilter=THREE.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
     geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));material.map=map;material.vertexColors=false;
   }
@@ -39,10 +40,13 @@ function crownGeometry(detail,art,secondary=false){
   }
   return geo;
 }
-function trees(scene,art){
+function trees(scene,art,model,rand){
+  const {course,heightAt,surfaceAt}=model;
   const trunks=[],canopies=[];
+  const bounds=course.bounds,legacy=course===COURSE;
   for(let i=0;i<84;i++){let sign=i%2===0?1:-1,x=sign*(27+rand()*15),z=-7+rand()*160,h=3.3+rand()*5;
-    if(i>72){x=-34+rand()*68;z=151+rand()*5}
+    if(!legacy){x=sign>0?bounds.maxX-3-(x-27):bounds.minX+3-(x+27);z=bounds.minZ+5+(z+7)/160*(bounds.maxZ-bounds.minZ-10);}
+    if(i>72){x=-34+rand()*68;z=151+rand()*5;if(!legacy){x=(bounds.minX+bounds.maxX)/2+x/68*(bounds.maxX-bounds.minX-10);z=bounds.maxZ-7+z-151;}}
     if(surfaceAt(x,z)!=='rough')continue;
     const y=heightAt(x,z),s=.85+rand()*.6;
     trunks.push({x,y:y+h*.35,z,s,h});
@@ -67,21 +71,26 @@ function trees(scene,art){
   return {trunk,leaf,leaf2};
 }
 function addMesh(scene,g,m,p){const o=new THREE.Mesh(g,m);o.position.set(...p);scene.add(o);return o}
-export function makeScene({art=false}={}){
+export function makeScene({art=false,course=COURSE}={}){
+  const model=modelFor(course),{heightAt}=model,rand=seeded(course.seed??8301);
   const scene=new THREE.Scene();scene.background=new THREE.Color(0xabc5cc);scene.fog=new THREE.Fog(0xabc5cc,120,410);
   scene.add(new THREE.HemisphereLight(0xe4f0ff,0xa99c7d,2.35));const sun=new THREE.DirectionalLight(0xffe1b6,2.4);sun.position.set(-40,55,-26);scene.add(sun);
-  const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,-.9,70);scene.add(base);
-  const ground=terrain(art);scene.add(ground);const foliage=trees(scene,art);
+  const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,-.9,course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2);scene.add(base);
+  const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand);
   const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(0x687c77),17),d=new THREE.Object3D();
-  for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,70+Math.sin(angle)*190);d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);
-  const pin=COURSE.pin,py=heightAt(pin.x,pin.z);
+  for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,(course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2)+Math.sin(angle)*190);d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);
+  const pin=course.pin,py=heightAt(pin.x,pin.z);
   const cup=addMesh(scene,new THREE.CircleGeometry(.105,32),new THREE.MeshBasicMaterial({color:0x131c18}),[pin.x,py+.013,pin.z]);cup.rotation.x=-Math.PI/2;
   const pole=addMesh(scene,new THREE.CylinderGeometry(.018,.018,2.1,8),mat(0xedebda),[pin.x,py+1.05,pin.z]);
   const flagShape=new THREE.Shape();flagShape.moveTo(0,0);flagShape.lineTo(.58,.14);flagShape.lineTo(0,.38);flagShape.closePath();
   addMesh(scene,new THREE.ShapeGeometry(flagShape),new THREE.MeshStandardMaterial({color:0xf4bd67,side:THREE.DoubleSide}),[pin.x,py+1.73,pin.z]);
   const markers=new THREE.InstancedMesh(new THREE.CylinderGeometry(.13,.18,.22,10),mat(0xede6cf),2);
-  [-2.5,2.5].forEach((x,i)=>{d.position.set(x,heightAt(x,-.8)+.11,-.8);d.scale.set(1,1,1);d.rotation.set(0,0,0);d.updateMatrix();markers.setMatrixAt(i,d.matrix)});scene.add(markers);
-  const ball=addMesh(scene,new THREE.SphereGeometry(.047,16,12),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45}),[0,BALL_RADIUS,0]); // slightly enlarged visual for small screens; collision radius real
+  [-2.5,2.5].forEach((offset,i)=>{
+    const a=course===COURSE?0:Math.atan2(pin.x-course.tee.x,pin.z-course.tee.z);
+    const x=course.tee.x+offset*Math.cos(a)-.8*Math.sin(a),z=course.tee.z-offset*Math.sin(a)-.8*Math.cos(a);
+    d.position.set(x,heightAt(x,z)+.11,z);d.scale.set(1,1,1);d.rotation.set(0,0,0);d.updateMatrix();markers.setMatrixAt(i,d.matrix);
+  });scene.add(markers);
+  const ball=addMesh(scene,new THREE.SphereGeometry(.047,16,12),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.45}),[course.tee.x,heightAt(course.tee.x,course.tee.z)+BALL_RADIUS,course.tee.z]); // slightly enlarged visual for small screens; collision radius real
   const shadow=addMesh(scene,new THREE.CircleGeometry(.14,16),new THREE.MeshBasicMaterial({color:0x233821,transparent:true,opacity:.36,depthWrite:false}),[0,.015,0]);shadow.rotation.x=-Math.PI/2;
   const aimGeo=new THREE.BufferGeometry();aimGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(2*3),3));
   const aim=new THREE.Line(aimGeo,new THREE.LineDashedMaterial({color:0xffedb4,dashSize:.7,gapSize:.5,transparent:true,opacity:.85}));scene.add(aim);
@@ -96,9 +105,23 @@ export function makeScene({art=false}={}){
   function artSignature(){
     const digest=a=>{const bits=new Uint32Array(a.buffer,a.byteOffset,a.byteLength/4);let h=2166136261;for(const b of bits)h=Math.imul(h^b,16777619);return h>>>0};
     const geometry=ground.geometry.attributes.position.array;
-    return {enabled:art,terrain:digest(geometry),terrainVertices:geometry.length/3,trunks:digest(foliage.trunk.instanceMatrix.array),
+    return {enabled:art,courseId:course.id,terrain:digest(geometry),terrainVertices:geometry.length/3,trunks:digest(foliage.trunk.instanceMatrix.array),
       foliageCounts:[foliage.leaf.count,foliage.leaf2.count],foliageShape:digest(foliage.leaf.geometry.attributes.position.array),
       textureBytes:ground.material.map?.image?.data?.byteLength??0};
   }
-  return {scene,ball,updateBall,artSignature};
+  // A round retains the live golfer/club separately and detaches them before
+  // disposing this previous hole. Only the authored environment is destroyed.
+  function dispose(){
+    const geometries=new Set(),materials=new Set(),textures=new Set();
+    scene.traverse(o=>{
+      if(o.isInstancedMesh)o.dispose();
+      if(o.geometry)geometries.add(o.geometry);
+      for(const m of (Array.isArray(o.material)?o.material:[o.material])){
+        if(!m)continue;materials.add(m);if(m.map)textures.add(m.map);
+      }
+    });
+    for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();
+    scene.clear();
+  }
+  return {scene,ball,updateBall,artSignature,dispose};
 }

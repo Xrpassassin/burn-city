@@ -5,7 +5,7 @@
 // skateable without looking like a skatepark. Placement is deterministic (same layout for every player).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial } from './street-prop-art.mjs';
+import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, buildPocketCourtyardGeometry } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
@@ -131,8 +131,18 @@ function build() {
   const grp = new THREE.Group(); grp.name = 'streetprops'; S.add(grp);
   const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
   const counts = {};
+  const courtClear=(x,z)=>!window.__onRoad(x,z)&&!c.isCitySurfaceWet(x,z)&&Math.abs(c.groundAt(x,z,3))<=.15&&
+    !c.colliders.some(o=>o.r>0&&Math.hypot(x-o.x,z-o.z)<o.r+.55)&&!shopProps.some(o=>Math.hypot(x-o.x,z-o.z)<o.r+.55);
+  const courtIndex=pocketCourtyardEnabled(new URLSearchParams(location.search),window.__cityScene)?pocketCourtyardIndex(lists.plaza,p=>pocketCourtyardApproach(p,courtClear)):-1;
   for (const k in lists) {
-    const L = lists[k]; counts[k] = L.length; if (!L.length) continue;
+    const authored=lists[k]; counts[k]=authored.length;
+    const selected=k==='plaza'&&courtIndex>=0?authored[courtIndex]:null;
+    if(selected){
+      const court=new THREE.Mesh(buildPocketCourtyardGeometry(THREE,merge),new THREE.MeshStandardMaterial({vertexColors:true,...NATURAL_FURNITURE_MATERIAL}));
+      court.name='streetprop-pocket-courtyard';court.position.set(selected.x,0,selected.z);court.rotation.y=selected.yaw;grp.add(court);
+    }
+    const L=selected?authored.filter((_,i)=>i!==courtIndex):authored;
+    if (!L.length) continue;
     const im = new THREE.InstancedMesh(MODELS[k](), k === 'shelterGlass' ? glassMat : useNaturalFurnitureMaterial(FURNITURE_ART,k)?naturalMat:mat, L.length);
     im.name='streetprop-'+k;
     L.forEach((o, i) => { qn.setFromAxisAngle(up, o.yaw); m4.compose(v.set(o.x, 0, o.z), qn, one); im.setMatrixAt(i, m4); });

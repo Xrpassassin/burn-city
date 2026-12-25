@@ -24,3 +24,62 @@ test('matte treatment only for natural material models, no other lamps/utility/g
  for(const k of ['planter','bench','plaza']){assert.equal(useNaturalFurnitureMaterial(true,k),true);assert.equal(useNaturalFurnitureMaterial(false,k),false)}
  for(const k of ['lamp','hydrant','bin','rack','shelter','shelterGlass','flames'])assert.equal(useNaturalFurnitureMaterial(true,k),false);
 });
+
+import {pocketCourtyardEnabled,pocketCourtyardIndex,pocketCourtyardApproach,pocketCourtyardPlan,buildPocketCourtyardGeometry} from './street-prop-art.mjs';
+test('courtyard preview is explicitly XRPL only and picks one already-authored plaza',()=>{
+ assert.equal(pocketCourtyardEnabled(new URLSearchParams(),'xrpl'),false);
+ assert.equal(pocketCourtyardEnabled(new URLSearchParams('embercourtyard=1'),'solana'),false);
+ assert.equal(pocketCourtyardEnabled(new URLSearchParams('embercourtyard=1'),'xrpl'),true);
+ assert.equal(pocketCourtyardIndex([]),-1);
+ const list=[{x:30,z:40},{x:10,z:4},{x:-10,z:-4}];
+ const before=JSON.stringify(list);assert.equal(pocketCourtyardIndex(list),1);assert.equal(pocketCourtyardIndex(list,p=>p.x!==10),2);assert.equal(JSON.stringify(list),before);
+});
+test('stone, seat, low plant strips and pavers remain inside original plaza/bench surfaces',()=>{
+ const {boxes,tiles,leaves}=pocketCourtyardPlan();
+ for(const b of [...boxes,...tiles]){
+   assert.ok(b.x-b.w/2>=-3.001&&b.x+b.w/2<=3.001);
+   assert.ok(b.z-b.d/2>=-2.301&&b.z+b.d/2<=2.901);
+   assert.ok(b.y-b.h/2>=-.001&&b.y+b.h/2<=1.091);
+ }
+ for(const t of tiles){assert.ok(Math.abs(t.x)+t.w/2<=2.5&&t.z-t.d/2>=-1.1&&Math.abs(t.y+t.h/2-.6)<1e-8)}
+ for(const p of leaves){
+   const r=Math.hypot(p.sx,p.sz);
+   assert.ok(Math.abs(p.x)-r>2.5&&Math.abs(p.x)+r<3);
+   assert.ok(p.z-r>=-1.1&&p.z+r<2.9&&p.y+p.sy<.70);
+ }
+ const bench=boxes.filter(b=>b.y>.8);
+ for(const b of bench){assert.ok(b.x-b.w/2>=.699&&b.x+b.w/2<=2.501&&b.z-b.d/2>=1.749&&b.z+b.d/2<=2.251)}
+ assert.equal(tiles.length,27);assert.equal(leaves.length,66);
+});
+
+test('approach uses a sampled clear side or returns null without inventing a route',()=>{
+ const p={x:0,z:0,yaw:0};
+ const a=pocketCourtyardApproach(p,(x,z)=>x>3.5);
+ assert.deepEqual(a,{start:{x:3.8,z:-1.1},end:{x:3.8,z:2.5}});
+ assert.equal(pocketCourtyardApproach(p,()=>false),null);
+ assert.equal(pocketCourtyardApproach(p,(x,z)=>Math.abs(x)>3.5&&Math.abs(z)>1),null);
+});
+
+test('actual Three primitive buffers are finite, matte, bounded and small enough for a single static draw',async()=>{
+ const THREE=await import('../vendor/three/build/three.module.min.js');
+ const geometry=buildPocketCourtyardGeometry(THREE,parts=>{
+   // Same non-indexed attributes concatenated by the renderer's merge utility.
+   const g=new THREE.BufferGeometry();
+   for(const name of ['position','normal','color']){
+     const arrays=parts.map(p=>p.attributes[name].array);
+     assert.ok(parts.every(p=>!p.index&&!p.attributes.uv&&p.attributes[name].itemSize===3));
+     const a=new Float32Array(arrays.reduce((n,x)=>n+x.length,0));
+     let offset=0;for(const x of arrays){a.set(x,offset);offset+=x.length;}
+     g.setAttribute(name,new THREE.BufferAttribute(a,3));
+   }
+   return g;
+ });
+ geometry.computeBoundingBox();const b=geometry.boundingBox;
+ assert.ok(b.min.x>=-3.02&&b.max.x<=3.02&&b.min.z>=-2.45&&b.max.z<=2.91&&b.min.y>=-.001&&b.max.y<=1.49);
+ const tris=geometry.attributes.position.count/3;
+ assert.ok(tris<3000&&tris>1000);
+ assert.ok(Object.values(geometry.attributes).every(a=>a.array.every(Number.isFinite)));
+ assert.ok(geometry.attributes.color.array.every(x=>x>=0&&x<=1));
+ assert.equal(geometry.attributes.position.count,geometry.attributes.normal.count);
+ geometry.dispose();
+});

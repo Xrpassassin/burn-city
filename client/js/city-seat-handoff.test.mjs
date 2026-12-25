@@ -68,3 +68,26 @@ test('actual sanitized limb names and all six known cabin profiles remain seated
   }
  }
 });
+
+test('observer receipt validates only real occupied bay and distinct driver, maintains actual timing and cannot replay an expired packet',async()=>{
+ const {sharedSeatReceipt,sharedSeatFrame}=await import('./city-seat-handoff.mjs');
+ const bay={id:'curb-21',occupied:true,x:12,z:34,yaw:.5};
+ const row=[bay.id,7,13,35,.6,1,[12345,333,1,bay.x,bay.z,bay.yaw]];
+ const receipt=sharedSeatReceipt(row,bay,8);
+ assert.ok(receipt);
+ assert.equal(sharedSeatReceipt(row,bay,7),null);
+ assert.equal(sharedSeatReceipt(row,{...bay,occupied:false},8),null);
+ for(const h of [[12345,4000,1,12,34,.5],[12345,333,0,12,34,.5],[12345,333,1,99,34,.5],[12345,333,1,12,34,99],[12345,333,1,12,34,NaN]])assert.equal(sharedSeatReceipt([...row.slice(0,6),h],bay,8),null);
+ let frame=sharedSeatFrame(null,receipt,2000);
+ assert.equal(frame.time,.333);
+ frame=sharedSeatFrame(frame,receipt,3200);
+ assert.equal(frame.time,.75,'slow renderer preserves actual step-out once');
+ frame=sharedSeatFrame(frame,receipt,3250);
+ assert.equal(frame.time,end);
+ frame=sharedSeatFrame(frame,receipt,6000);
+ assert.equal(frame.expired,true);
+ assert.equal(sharedSeatFrame(frame,receipt,6100).expired,true,'no stale packet replay');
+ assert.equal(sharedSeatFrame(frame,null,6200),null,'release or disconnect removes visual');
+ const late=sharedSeatFrame(null,{...receipt,age:2000},2000);
+ assert.equal(late.time,end,'late join only sees completed beat, not invented action');
+});

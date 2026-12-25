@@ -1,5 +1,6 @@
 'use strict';
 const { CITY_CURB_FLEET, nearCityVehicle } = require('../client/js/city-curb-fleet.mjs');
+const { seatDriverStepDirection, SHARED_SEAT_MS } = require('../client/js/city-seat-handoff.mjs');
 
 const ENTER_MS = 1300, INITIAL_EXPIRE_MS = 7000, EXPIRE_MS = 3500, PARK_MS = 45000;
 const angle = n => Math.atan2(Math.sin(n), Math.cos(n));
@@ -15,6 +16,7 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
     if (!v) return false;
     drivers.delete(id);
     v.driver = null;
+    v.handoff = null;
     v.resetAt = reset ? now : now + PARK_MS;
     mark();
     return true;
@@ -28,6 +30,12 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
     v.driver = c.id;
     v.claimedAt = v.last = now;
     v.resetAt = Infinity;
+    // Presentation receipt only: record the existing NPC's original bay
+    // and the authored exit-side cue after the real successful grant.
+    if(v.bay.occupied&&!v.vacated){
+      const along=(origin.x-v.x)*Math.sin(v.yaw)+(origin.z-v.z)*Math.cos(v.yaw);
+      v.handoff={at:now,dir:seatDriverStepDirection(v.bay.type,along),x:v.x,z:v.z,yaw:v.yaw};
+    }
     v.vacated = true;
     mark();
     return true;
@@ -50,6 +58,7 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
   }
   function tick(now) {
     for (const v of cars.values()) {
+      if(v.handoff&&now-v.handoff.at>=SHARED_SEAT_MS){v.handoff=null;mark();}
       if (v.driver && now - v.last > (v.last===v.claimedAt?INITIAL_EXPIRE_MS:EXPIRE_MS)) release(v.driver, now);
       if (!v.driver && v.resetAt <= now) {
         v.resetAt=Infinity; v.x=v.bay.x; v.z=v.bay.z; v.yaw=v.bay.yaw; v.vacated=false;
@@ -58,7 +67,11 @@ function makeCityVehicles({ mark, startWanted, bays = CITY_CURB_FLEET }) {
     }
   }
   return { claim, move, release, tick, driver:id=>drivers.get(id),
-    snapshot:()=>[...cars.values()].filter(v=>v.driver||v.vacated)
-      .map(v=>[v.bay.id,v.driver||0,v.x,v.z,v.yaw,v.vacated?1:0]) };
+    snapshot:(now=Date.now())=>[...cars.values()].filter(v=>v.driver||v.vacated)
+      .map(v=>{
+        const h=v.handoff,age=h&&now-h.at;
+        return [v.bay.id,v.driver||0,v.x,v.z,v.yaw,v.vacated?1:0,
+          ...(h&&v.driver&&age>=0&&age<SHARED_SEAT_MS?[[h.at,age,h.dir,h.x,h.z,h.yaw]]:[])];
+      }) };
 }
 module.exports={makeCityVehicles};

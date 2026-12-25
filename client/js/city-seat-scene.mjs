@@ -50,12 +50,12 @@ export function citySeatScene(c) {
    poseBone(key+side,v*fold-(key==='upperarm'?.18*stumble:0));
   poseBone('spine',compact?seatDriverSpine.spine*fold:0);poseBone('chest',compact?seatDriverSpine.chest*fold:0);
  }
- function frame(car, seconds=0){
-  const p=seatDriverVisual(car.type,car.spec.width,seconds,active?.direction),side=car.spec.width/2;
+ function frame(car, seconds=0, direction=active?.direction, spectator=false){
+  const p=seatDriverVisual(car.type,car.spec.width,seconds,direction),side=car.spec.width/2;
   if(!p){group.visible=false;return true;}
   group.visible=!!model;group.position.set(car.x,.02,car.z);group.rotation.y=car.yaw;
   paint.color.setHex(car.spec.color);hinge.position.set(side+.025,.56,Math.min(.82,car.spec.len*.15));
-  hinge.rotation.y=-p.door*1.18;hinge.visible=!!active&&p.doorVisible;
+  hinge.rotation.y=-p.door*1.18;hinge.visible=(!!active||spectator)&&p.doorVisible;
   actor.position.set(p.x,p.y,p.z);actor.rotation.set(p.pitch,p.yaw,p.roll);
   driverBones(car.type,p.fold,p.stumble*p.rise);
   if(active){const from=active.from;const blend=p.seat;
@@ -78,10 +78,15 @@ export function citySeatScene(c) {
  return {
   get failed(){return failed;}, get ready(){return !!model;}, get active(){return !!active;},
   approach(car,visible){if(active)return;if(!visible){group.visible=false;hinge.visible=false;return;}void prepare();if(model)frame(car);},
-  begin(car){
+  observe(car,seconds,direction){
+   if(active)return;
+   void prepare();
+   if(model)frame(car,seconds,direction,true);
+  },
+  begin(car,direction){
    if(!model||active)return false;
    const from=c.P.pos.clone(),along=(from.x-car.x)*Math.sin(car.yaw)+(from.z-car.z)*Math.cos(car.yaw);
-   active={car,from,along,direction:seatDriverStepDirection(car.type,along),previous:0,seconds:0,began:performance.now()};return true;
+   active={car,from,along,direction:[-1,1].includes(direction)?direction:seatDriverStepDirection(car.type,along),previous:0,seconds:0,began:performance.now()};return true;
   },
   step(){
    if(!active)return false;

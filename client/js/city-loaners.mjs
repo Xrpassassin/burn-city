@@ -4,6 +4,7 @@ import {LOANERS,poseClear,stepLoaner,loanerExit,chooseRecallBay,boxContact} from
 import {distToStreet, lanePoint} from './traffic-core.mjs';
 import {CITY_CURB_FLEET,nearCityVehicle} from './city-curb-fleet.mjs';
 import {citySeatScene} from './city-seat-scene.mjs';
+import {sharedSeatReceipt,sharedSeatFrame} from './city-seat-handoff.mjs';
 import {CURB_CONFIRM_LABEL,makeCurbConfirmation,submitCurbClaim,queuedCurbClaimStatus} from './city-curb-confirm.mjs';
 
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
@@ -22,7 +23,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
  // Keep the private showroom's stable ordering and eight-car roster; room vehicles
  // are appended only while the server advertises the XRPL fleet.
  let curbMounted=false;
- let pending=null,seatScene=null;
+ let pending=null,seatScene=null,observedSeat=null;
  const confirmation=makeCurbConfirmation();
  if(curb){document.addEventListener('visibilitychange',confirmation.clear);window.addEventListener('blur',confirmation.clear);}
  const feedback=text=>{instruments.feedback(text);hitLabel=1.8;};
@@ -150,7 +151,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   }else if(curbMounted){
    confirmation.clear();
    if(isPublic(active)||pending)cancelPublic(false);
-   seatScene?.reset();
+   seatScene?.reset();observedSeat=null;
    for(const v of PUBLIC)v.on=false;
    available.splice(available.length-PUBLIC.length,PUBLIC.length);
    syncShowroom.previous=null;curbMounted=false;
@@ -158,10 +159,27 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   if(confirmation.pending)confirmation.expects(confirmContext(getNear()),performance.now());
   showroom.hidden=!preview||!available.some(q=>!isPublic(q))||!!active||!accessible()||Math.hypot(cPos.x-anchor.x,cPos.z-anchor.z)>115;
   if(showroom.hidden)showroom.open=false;
-  if(publicOn()&&!active&&!pending&&accessible()){
+  if(publicOn()&&snap.seatReady!==false&&!active&&!pending&&accessible()&&navigator.onLine!==false&&!document.hidden){
+   // One nearby authored driver, shared with the real lease receipt. Reuse
+   // the parked actor, not another pedestrian. Observer rendering has no
+   // camera, avatar, input, combat, or vehicle control side effects.
+   const events=snap.rows.map(row=>{
+    const car=Array.isArray(row)&&PUBLIC.find(v=>v.publicId===row[0]);
+    const receipt=sharedSeatReceipt(row,car?.bay,snap.self);
+    return receipt&&Math.hypot(receipt.x-cPos.x,receipt.z-cPos.z)<8?{car,receipt}:null;
+   }).filter(Boolean).sort((a,b)=>Math.hypot(a.receipt.x-cPos.x,a.receipt.z-cPos.z)-Math.hypot(b.receipt.x-cPos.x,b.receipt.z-cPos.z));
+   const selected=events.find(e=>e.receipt.id===observedSeat?.id)||events[0];
+   observedSeat=sharedSeatFrame(observedSeat,selected?.receipt,performance.now());
+   if(observedSeat&&!observedSeat.expired){
+    const {x,z,yaw,time,direction}=observedSeat;
+    seatScene??=citySeatScene(c);seatScene.observe({...selected.car,x,z,yaw},time,direction);return;
+   }
    const next=PUBLIC.find(v=>v.on&&!v.driver&&!v.vacated&&v.bay.occupied&&Math.hypot(v.x-cPos.x,v.z-cPos.z)<7);
    if(next){seatScene??=citySeatScene(c);seatScene.approach(next,true);}
    else seatScene?.approach(null,false);
+  }else{
+   observedSeat=null;
+   if(!pending&&!active)seatScene?.approach(null,false);
   }
  }
  function getNear(){
@@ -177,7 +195,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   for(const k of [.25,.5,.75])if(solid(cPos.x+(closest.x-cPos.x)*k,cPos.z+(closest.z-cPos.z)*k,.25))return null;
   return closest;
  }
- const seatReady=q=>!q.bay?.occupied||q.vacated||seatScene?.ready||seatScene?.failed;
+ const seatReady=q=>window.__cityCurbCars?.seatReady!==false&&(!q.bay?.occupied||q.vacated||seatScene?.ready||seatScene?.failed);
  function confirmContext(q){
   if(!q||!publicOn()||!isPublic(q)||!seatReady(q)||q.body<=0||!accessible()||document.hidden||
     window.__cityWanted?.active||window.__npcChatOpen||window.__bcMenu?.isOpen?.()||document.querySelector('dialog[open]'))return null;
@@ -220,6 +238,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
   },
   cancelWantedHandoff(pos){if(pending)cancelPublic(false,pos);},
   get pendingOrigin(){return pending?.origin.toArray()??null;},
+  get sharedSeatVisual(){return observedSeat&&!observedSeat.expired&&seatScene?.ready?{...observedSeat}:null;},
   get pendingClaimQueued(){return !!pending&&pending.submitted===null&&!pending.leaving;},
   acceptsPublic:()=>isPublic(active)||isPublic(getNear())||!!pending,
   get publicDrive(){return isPublic(active)?[active.x,active.z,active.yaw]:null;},
@@ -231,7 +250,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
    if(m.op==='denied'){cancelPublic(false);feedback('That driver’s seat is no longer available.');return;}
    if(m.op!=='granted')return;
    const q=pending.car;
-   const canAnimate=!pending.leaving&&q.bay.occupied&&!q.vacated&&seatScene?.begin(q);
+   const canAnimate=!pending.leaving&&q.bay.occupied&&!q.vacated&&seatScene?.begin(q,m.handoffDirection);
    q.driver=window.__cityCurbCars?.self;
    pending.granted=performance.now();
    pending.snapAtGrant=window.__cityCurbCars;

@@ -85,3 +85,28 @@ test('new single native intent admission replays same preceding traffic and subm
  assert.ok(!observer.received.some(m=>m.t==='wanted'&&m.id===observer.welcome.id&&m.active),'passive observer safe');
  h.msg(actor,{t:'cv',op:'release',id:claim.id},1000);h.tick();assert.equal(lease(observer,claim.id)?.[1]||0,0,'normal release stays server-owned');
 });
+
+test('real City welcome carries current occupied handoff or vacant lease atomically for late join and reconnect',()=>{
+ const h=cityHarness(false),actor=h.connect(),observer=h.connect();
+ assert.deepEqual(actor.welcome.cv,[]);assert.deepEqual(observer.welcome.cv,[]);
+ const lv=actor.welcome.fightLayout.v;
+ h.msg(actor,pose(lv));
+ h.msg(actor,{t:'wanted',op:'street-start',origin,layoutV:lv});
+ h.msg(actor,claim,1);h.tick();
+ const grant=actor.received.find(m=>m.t==='cv'&&m.op==='granted');
+ assert.ok(grant);assert.ok([-1,1].includes(grant.handoffDirection));
+ const r=lease(observer,claim.id);assert.ok(r?.[6]);assert.equal(r[6][2],grant.handoffDirection);
+ h.tick(800);const early=h.connect(),e=early.welcome.cv.find(r=>r[0]===claim.id);
+ assert.deepEqual(e,lease(observer,claim.id));assert.ok(e[6][1]>=800&&e[6][1]<1350);
+ h.tick(1200);const late=h.connect(),l=late.welcome.cv.find(r=>r[0]===claim.id);
+ assert.equal(l[1],actor.welcome.id);assert.equal(l[5],1);assert.ok(l[6][1]>=2000);
+ assert.deepEqual(l[6].slice(2),r[6].slice(2),'late join retains original bay and direction');
+ h.tick(2001);observer.close();const rejoin=h.connect(),q=rejoin.welcome.cv.find(r=>r[0]===claim.id);
+ assert.equal(q[1],actor.welcome.id);assert.equal(q[5],1);assert.equal(q.length,6,'expired cinematic cannot restore occupied NPC');
+ assert.notEqual(rejoin.welcome.id,observer.welcome.id,'fresh socket id');
+ h.msg(actor,{t:'cv',op:'release',id:claim.id},1);h.tick();
+ const vacant=h.connect().welcome.cv.find(r=>r[0]===claim.id);
+ assert.equal(vacant[1],0);assert.equal(vacant[5],1);assert.equal(vacant.length,6);
+ h.tick(45001);assert.deepEqual(h.connect().welcome.cv,[],'reset only restores authored occupied bay');
+ const sol=h.connect('solana');assert.equal(sol.welcome.curbVehicles,undefined);assert.equal(sol.welcome.cv,undefined);
+});

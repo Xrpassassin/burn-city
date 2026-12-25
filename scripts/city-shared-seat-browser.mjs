@@ -1,0 +1,162 @@
+// Actual native phone does one occupied curb handoff, desktop is a passive
+// witness of the same grant. No substituted game message or visual actor.
+import A from 'node:assert/strict';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {chromium} from 'playwright';
+import {CITY_CURB_FLEET,nearCityVehicle} from '../client/js/city-curb-fleet.mjs';
+const origin=process.argv[2]||'http://127.0.0.1:8382',shots=process.env.CITY_SEAT_SHOTS;
+const bay=CITY_CURB_FLEET.find(b=>b.id==='curb-21'),id=bay.id;
+const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+const clients=[],wait={timeout:120000},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+async function until(fn,ms=30000){const deadline=Date.now()+ms;while(Date.now()<deadline){const v=fn();if(v)return v;await delay(80)}A.fail('timed out awaiting real shared curb receipt')}
+async function open(touch){
+ const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+ await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
+ await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ const p=await c.newPage(),rows=[],requests=[],replies=[],poses=[],events=[],errors=[],welcomes=[];
+ const client={c,p,touch,rows,requests,replies,poses,events,errors,welcomes};clients.push(client);
+ p.on('pageerror',e=>errors.push(e.message));
+ p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text())});
+ p.on('websocket',s=>{
+  if(new URL(s.url()).searchParams.get('mode')!=='city')return;
+  s.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='cv')requests.push(m);if(m.t==='p'){poses.push(m);if(poses.length>60)poses.shift()}}catch{}});
+  s.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='w')welcomes.push(m);if(m.t==='cv')replies.push(m);if(m.t==='wanted')events.push(m);if(m.t==='s')rows.push({row:m.cv?.find(r=>r[0]===id)||null,wanted:m.wanted});}catch{}});
+ });
+ const lateral=touch?2.15:5.4,along=touch?0:-1.6;
+ const x=bay.x+Math.cos(bay.yaw)*lateral+Math.sin(bay.yaw)*along,z=bay.z-Math.sin(bay.yaw)*lateral+Math.cos(bay.yaw)*along;
+ const pos=[x,z,Math.atan2(x-bay.x,z-bay.z)].join(',');
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos,q:'low',noenv:'1',synccompile:'1',live:'0',noaegis:'1',noguide:'1',planetary:'1',skybox:'0',space:'0',city:'xrpl',traffic:'1',traffictest:'1',citysrv:origin}),{waitUntil:'domcontentloaded'});
+ await p.bringToFront();
+ await p.waitForFunction(()=>window.__ready&&window.__cityCurbCars?.enabled&&window.__traffic?.loaners?.cars.some(c=>c.publicId&&c.on)&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,wait);
+ A.equal(welcomes.at(-1)?.room,'xrpl');
+ return client;
+}
+async function arm(client){
+ await client.p.evaluate(async bay=>{
+  const THREE=await import('three'),city=window.__city;
+  const audit=window.__seatAudit=[],initial=city.P.pos.toArray(),look=[city.input.yp.yaw,city.input.yp.pitch];
+  window.__seatShots={};window.__seatInput=[];
+  addEventListener('touchstart',e=>{if(e.target.closest?.('#tUse'))window.__seatInput.push({trusted:e.isTrusted,label:city.P.near?.label});},{capture:true,passive:true});
+  const once=new Set();
+  window.__preRender.push(()=>{
+   const all=[];city.S.traverse(o=>{if(o.name==='NPC vehicle handoff'&&o.visible)all.push(o)});
+   const g=all[0],car=window.__traffic.loaners.cars.find(v=>v.publicId===bay.id);
+   if(!g||Math.hypot(g.position.x-bay.x,g.position.z-bay.z)>.05)return;
+   const [driver,door]=g.children,mesh=driver.getObjectByProperty('isSkinnedMesh',true);
+   if(!mesh)return;
+   const phase=!door.visible&&driver.position.x<.6?'seated':door.visible&&Math.abs(door.rotation.y)>.7&&driver.position.x>1.8?'exit':!door.visible&&driver.position.x>1.8?'settled':null;
+   if(!phase||once.has(phase))return;
+   g.updateMatrixWorld(true);mesh.skeleton.update();
+   const p=mesh.geometry.attributes.position,bounds=new THREE.Box3().makeEmpty(),v=new THREE.Vector3(),rig={};
+   for(const i of new Set(mesh.geometry.index.array)){mesh.applyBoneTransform(i,v.fromBufferAttribute(p,i));mesh.localToWorld(v);g.worldToLocal(v);bounds.expandByPoint(v);}
+   mesh.skeleton.bones.filter(b=>/^(thigh|shin|foot|upperarm|forearm)[LR]$/.test(b.name)).forEach(b=>rig[b.name]=b.quaternion.toArray());
+   const projected=driver.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0,.8,0)).project(city.C);
+   const data={phase,count:all.length,rig,bounds:[bounds.min.toArray(),bounds.max.toArray()],driver:driver.position.toArray(),origin:g.position.toArray(),door:door.visible,angle:door.rotation.y,player:city.P.pos.toArray(),initial,look,lookNow:[city.input.yp.yaw,city.input.yp.pitch],active:window.__cityWanted.active,receipt:window.__traffic.loaners.sharedSeatVisual,car:[car.x,car.z],projected:projected.toArray(),drawn:false};
+   // The callback is on the actual renderer's skinned mesh, not an invented
+   // fixture. Capture the same compositor frame after its normal draw.
+   const previous=mesh.onAfterRender;
+   mesh.onAfterRender=function(...args){previous?.apply(this,args);data.drawn=true;mesh.onAfterRender=previous};
+   once.add(phase);audit.push(data);
+   if(phase==='exit')queueMicrotask(()=>{try{
+    const source=city.R.domElement,canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+    const ctx=canvas.getContext('2d');ctx.drawImage(source,0,0,32,32);
+    const px=ctx.getImageData(0,0,32,32).data,colors=new Set();
+    for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
+    data.gpuColors=colors.size;window.__seatShots.exit=source.toDataURL('image/png');
+   }catch{}});
+  });
+ },bay);
+}
+async function capture(client,name){if(!shots)return;await mkdir(shots,{recursive:true});const png=await client.p.evaluate(()=>window.__seatShots.exit||null);if(png)await writeFile(shots+'/'+name+'-exit.png',Buffer.from(png.split(',')[1],'base64'));await client.p.screenshot({path:shots+'/'+name+'-after.png'})}
+async function use(p){
+ const hit=await p.locator('#tUse').evaluate(el=>{const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,hit:!!document.elementFromPoint(x,y)?.closest('#tUse')}});
+ A.ok(hit.hit,'real USE hit target');await p.touchscreen.tap(hit.x,hit.y);
+}
+try{
+ const actor=await open(true),freeze=await actor.c.newCDPSession(actor.p);let witness;
+ await freeze.send('Page.setWebLifecycleState',{state:'frozen'});try{witness=await open(false)}finally{await freeze.send('Page.setWebLifecycleState',{state:'active'});await freeze.detach()}
+ await actor.p.bringToFront();
+ await Promise.all(clients.map(arm));
+ const seated=await Promise.all(clients.map(v=>v.p.waitForFunction(()=>window.__seatAudit.some(s=>s.phase==='seated'&&s.drawn),null,wait)));
+ A.equal(seated.length,2);
+ await actor.p.waitForFunction(()=>window.__city.P.near?.label?.startsWith('Take ')&&document.getElementById('prompt').textContent.endsWith(window.__city.P.near.label),null,wait);
+ const self=actor.welcomes.at(-1).id,other=witness.welcomes.at(-1).id;
+ A.ok(await until(()=>actor.poses.some(p=>p.md==='w'&&nearCityVehicle(p,bay))));
+ await use(actor.p);
+ await actor.p.waitForFunction(()=>window.__city.P.near?.label==='Confirm take · enters INFAMOUS'&&!window.__cityWanted.active,null,{timeout:30000});
+ A.equal(actor.requests.length,0);
+ await use(actor.p);
+ await until(()=>actor.replies.some(r=>r.id===id&&r.op==='granted'));
+ // No serial evaluations or screenshots during the short handoff. Both
+ // real WebGL loops record the actual existing rig when it is drawn.
+ await until(()=>clients.every(c=>c.rows.some(s=>s.row?.[1]===self&&s.row[6])&&c.rows.some(s=>s.row?.[1]===self&&!s.row[6]&&c.rows.some(r=>r.row?.[6]))),15000);
+ await actor.p.waitForFunction(()=>window.__traffic.loaners.label?.startsWith('Exit '),null,{timeout:30000});
+ const audits=await Promise.all(clients.map(v=>v.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,visual:window.__traffic.loaners.sharedSeatVisual}))));
+ const actual=actor.rows.filter(s=>s.row?.[6]).map(s=>s.row);
+ A.ok(actual.length);A.equal(new Set(actual.map(r=>r[6][0])).size,1);
+ A.equal(actor.replies.find(r=>r.id===id&&r.op==='granted').handoffDirection,actual[0][6][2],'same authorized direction on local grant and observer receipt');
+ A.ok(actual.every(r=>r[1]===self&&r[6][3]===bay.x&&r[6][4]===bay.z));
+ for(const r of actual)A.ok(witness.rows.some(s=>JSON.stringify(s.row)===JSON.stringify(r)),'same exact server receipt to both browsers');
+ A.equal(actor.requests.filter(r=>r.op==='claim'&&r.id===id).length,1);A.equal(witness.requests.length,0);
+ A.equal(audits[0].inputs.length,2);A.ok(audits[0].inputs.every(e=>e.trusted));
+ for(const [i,a] of audits.entries()){
+  const seated=a.samples.find(s=>s.phase==='seated'),exit=a.samples.find(s=>s.phase==='exit');
+  A.ok(seated?.drawn&&exit?.drawn,'actual seated and exit rig drawn '+JSON.stringify(a.samples));
+  A.equal(seated.count,1);A.equal(exit.count,1);A.ok(exit.gpuColors>8,'actual compositor frame is nonblank');A.equal(Object.keys(exit.rig).length,10);
+  A.ok(exit.bounds[0][1]>=-.015,'real skinned feet stay out of roadway');
+  A.ok(exit.rig.thighL.some((v,j)=>Math.abs(v-seated.rig.thighL[j])>.05));
+  A.ok(Math.abs(exit.projected[0])<1&&Math.abs(exit.projected[1])<1&&Math.abs(exit.projected[2])<1,'exit actor is in actual camera');
+  if(i===1){
+   A.ok(exit.receipt&&actual.some(r=>r[6][0]===exit.receipt.at&&r[6][2]===exit.receipt.direction));
+   A.equal(exit.active,false);A.equal(a.active,false);A.deepEqual(exit.lookNow,exit.look,'observer camera input unchanged');
+   A.ok(a.samples.some(s=>s.phase==='settled'&&s.drawn),'observer sees actual standing driver after door closes');A.ok(distance(exit.player,exit.initial)<.25&&distance(a.player,exit.initial)<.25);
+   A.equal(a.visual,null,'actual observer visual expires');
+  }
+ }
+ A.ok(witness.rows.every(s=>!s.wanted?.some(r=>r[0]===other)),'passive witness never entered wanted mode');
+ A.ok(audits[0].active);A.ok(Math.hypot(audits[0].player[0]-bay.x,audits[0].player[2]-bay.z)<.25);
+ for(const [i,c] of clients.entries()){A.equal(c.errors.length,0,JSON.stringify(c.errors));await capture(c,i===0?'phone':'desktop')}
+ // A fresh welcome must include the already vacant car, not briefly
+ // reconstruct an occupied bay before the first regular room snapshot.
+ // Reconnect the existing passive browser, not a third expensive renderer.
+ await witness.p.evaluate(id=>{
+  window.__seatReconnectFlashes=[];
+  window.__preRender.push(()=>{
+   const s=window.__cityCurbCars,q=window.__traffic.loaners.cars.find(v=>v.publicId===id),r=s?.rows.find(r=>r[0]===id),g=window.__city.S.getObjectByName('NPC vehicle handoff');
+   if(s?.seatReady===true&&r?.[5]===1&&!r[6]&&g?.visible&&Math.hypot(g.position.x-q.bay.x,g.position.z-q.bay.z)<.05)window.__seatReconnectFlashes.push({row:r,driver:g.children[0].position.toArray()});
+  });
+ },id);
+ const net=await witness.c.newCDPSession(witness.p),beforeWelcome=witness.welcomes.length;
+ let offline=false;
+ try{
+  await net.send('Network.enable');
+  await net.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0,connectionType:'none'});offline=true;
+  await witness.p.waitForFunction(()=>!navigator.onLine&&window.__traffic.loaners.sharedSeatVisual===null,null,{timeout:15000});
+  await net.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'});offline=false;
+  const w=await until(()=>witness.welcomes.length>beforeWelcome&&witness.welcomes.at(-1),20000);
+  const car=w.cv?.find(r=>r[0]===id);
+  A.ok(car&&car[1]===self&&car[5]===1&&car.length===6,'fresh welcome contains real leased/vacant car without expired receipt');
+  A.notEqual(w.id,other);
+  const reopened=await witness.p.waitForFunction(bay=>{
+   const q=window.__traffic.loaners.cars.find(v=>v.publicId===bay.id),g=window.__city.S.getObjectByName('NPC vehicle handoff');
+   return window.__cityCurbCars?.seatReady===true&&q?.on&&q.vacated&&!g?.visible&&!window.__cityWanted.active?{player:window.__city.P.pos.toArray(),row:window.__cityCurbCars.rows.find(r=>r[0]===bay.id),visual:window.__traffic.loaners.sharedSeatVisual}:false;
+  },bay,{timeout:20000}).then(h=>h.jsonValue());
+  A.equal(reopened.row[1],self);A.equal(reopened.visual,null);A.ok(distance(reopened.player,audits[1].player)<.25);
+  // Existing authoritative disconnect reset restores the same bay and its
+  // one occupied driver; no new actor or second lease is fabricated.
+  await actor.c.close();
+  const restored=await witness.p.waitForFunction(bay=>{
+   const q=window.__traffic.loaners.cars.find(v=>v.publicId===bay.id),g=window.__city.S.getObjectByName('NPC vehicle handoff');
+   return q?.on&&!q.vacated&&!q.driver&&g?.visible&&Math.hypot(g.position.x-bay.x,g.position.z-bay.z)<.05&&g.children[0].position.x<.6&&!g.children[1].visible?{player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,driver:g.children[0].position.toArray(),row:window.__cityCurbCars.rows.find(r=>r[0]===bay.id)||null}:false;
+  },bay,{timeout:20000}).then(h=>h.jsonValue());
+  A.equal(restored.row,null);A.equal(restored.active,false);A.ok(distance(restored.player,audits[1].player)<.25);
+  A.deepEqual(await witness.p.evaluate(()=>window.__seatReconnectFlashes),[],'no transient occupied driver on known vacant receipt');
+  if(shots)await witness.p.screenshot({path:shots+'/desktop-restored.png'});
+  console.log('Shared curb native reconnect and reset',JSON.stringify({welcome:w.cv,reopened,restored}));
+ }finally{
+  if(offline)await net.send('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,connectionType:'ethernet'}).catch(()=>{});
+  await net.detach();
+ }
+ console.log('Shared curb native actual accepted handoff',JSON.stringify({id,actual,audits}));
+}catch(e){for(const c of clients){console.error('SHARED_SEAT_DIAGNOSTIC',JSON.stringify({touch:c.touch,errors:c.errors,rows:c.rows.slice(-15),requests:c.requests,replies:c.replies,events:c.events,pose:c.poses.at(-1),audit:await c.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city?.P?.pos.toArray(),label:window.__city?.P?.near?.label})).catch(()=>null)}));await capture(c,c.touch?'phone-failed':'desktop-failed').catch(()=>{})}throw e}
+finally{await browser.close()}

@@ -121,6 +121,35 @@ export const SHARED_RESIDENT_IDS=Object.freeze(['calloway','dex']);
 // It is instantiated only when its real, validated server row first arrives.
 export const SHARED_OFFICER=Object.freeze({id:'rowan-hale',name:'Officer Rowan Hale',modelId:'patrol-officer',faction:'Precinct 1'});
 export const SHARED_SOCIAL_IDS=Object.freeze(['resident-19','resident-123']);
+// Existing hub pedestrian plaza between the XRP ring roads. The previous
+// z60 lane crossed live asphalt (radius 62, asphalt half-width 2.5m).
+export const SHARED_SOCIAL_Z=54;
+export const SHARED_SOCIAL_ROUTES=Object.freeze([
+  Object.freeze({id:SHARED_SOCIAL_IDS[0],x0:7,z0:SHARED_SOCIAL_Z,x1:10,z1:SHARED_SOCIAL_Z}),
+  Object.freeze({id:SHARED_SOCIAL_IDS[1],x0:15,z0:SHARED_SOCIAL_Z,x1:11.6,z1:SHARED_SOCIAL_Z})
+]);
+// The street renderer's asphalt spans ±2.5m. 0.70m allows for the
+// pedestrian footprint plus sampling error; test every road, not just rings.
+export function socialRouteOffAsphalt(route,streets){
+  if(!Array.isArray(streets)||!streets.length)return false;
+  const {x0,z0,x1,z1}=route,n=Math.ceil(Math.hypot(x1-x0,z1-z0)/.1);
+  if(!Number.isFinite(n)||n<1)return false;
+  for(let i=0;i<=n;i++){
+    const x=x0+(x1-x0)*i/n,z=z0+(z1-z0)*i/n;
+    for(const s of streets){
+      let d;
+      if(s.type==='ring')d=Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r);
+      else if(s.type==='line'){
+        const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z;
+        const t=Math.max(0,Math.min(1,((x-s.a.x)*dx+(z-s.a.z)*dz)/(dx*dx+dz*dz||1)));
+        d=Math.hypot(x-s.a.x-dx*t,z-s.a.z-dz*t);
+      }else continue;
+      if(!Number.isFinite(d)||d<3.2)return false;
+    }
+  }
+  return true;
+}
+
 const SOCIAL_STAGES=['breakfast','work','errands','social','rest'],SOCIAL_PHASES=['walking','idle','approach','meeting'];
 // Reassign an existing cosmetic street-agent slot only while the server
 // capability is confirmed. Select the same canonical crowd-model modulo on
@@ -163,7 +192,7 @@ export function sharedSocialPair(rows){
   const pair=SHARED_SOCIAL_IDS.map(id=>sharedResidentRow(rows,id));
   if(pair.some(r=>!r)||!Array.isArray(rows)||SHARED_SOCIAL_IDS.some(id=>rows.filter(r=>Array.isArray(r)&&r[0]===id).length!==1))return null;
   // The two approved routes occupy separate, fixed, checked plaza lanes.
-  if(pair[0][1]<7||pair[0][1]>10||pair[1][1]<11.6||pair[1][1]>15||pair.some(r=>r[2]!==0||r[3]!==60)||pair[1][1]-pair[0][1]<1.59)return null;
+  if(pair[0][1]<7||pair[0][1]>10||pair[1][1]<11.6||pair[1][1]>15||pair.some(r=>r[2]!==0||r[3]!==SHARED_SOCIAL_Z)||pair[1][1]-pair[0][1]<1.59)return null;
   const meeting=pair.filter(r=>r[9]==='meeting');
   if(meeting.length&&(meeting.length!==2||pair.some(r=>r[8]!=='social'||r[5]!==0)||pair[0][1]!==10||pair[1][1]!==11.6))return null;
   return pair;

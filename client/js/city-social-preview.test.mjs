@@ -4,12 +4,12 @@ import {lowStreetWalkerCounts,socialResidentSlots,sharedSocialReceipt,sharedSoci
 import {npcProfile} from './npc-life-core.mjs';
 const ids=['resident-19','resident-123'];
 const calm=[
- ['resident-19',7,0,60,0,0,2,'normal','rest','idle'],
- ['resident-123',15,0,60,0,0,3,'normal','rest','idle']
+ ['resident-19',7,0,54,0,0,2,'normal','rest','idle'],
+ ['resident-123',15,0,54,0,0,3,'normal','rest','idle']
 ];
 const hold=[
- ['resident-19',10,0,60,Math.PI/2,0,4,'normal','social','meeting'],
- ['resident-123',11.6,0,60,-Math.PI/2,0,5,'normal','social','meeting']
+ ['resident-19',10,0,54,Math.PI/2,0,4,'normal','social','meeting'],
+ ['resident-123',11.6,0,54,-Math.PI/2,0,5,'normal','social','meeting']
 ];
 test('reserve exactly two existing crowd slots with canonical models, including low tier',()=>{
  for(const count of [39,40,42,100,123,124,140,320]){
@@ -42,6 +42,7 @@ test('paired authority never falls back offline, flag-off restores ordinary cosm
 });
 test('only the exact bounded valid pair may be rendered; no orphan meeting',()=>{
  assert.deepEqual(sharedSocialPair(calm),calm);assert.deepEqual(sharedSocialPair(hold),hold);
+ assert.equal(sharedSocialPair(hold.map(r=>[...r.slice(0,3),60,...r.slice(4)])),null,'former asphalt lane is no longer valid');
  assert.equal(sharedSocialPair([hold[0]]),null);
  assert.equal(sharedSocialPair([...hold,hold[0]]),null);
  assert.equal(sharedSocialPair([[...hold[0].slice(0,8),'work','meeting'],hold[1]]),null);
@@ -70,14 +71,14 @@ test('actual renderer helper preserves and restores reserved low slot without ch
  const actor={i:slot,model:'trekker',mind,n:{x:42,z:9,yaw:.7},x:42,y:0,z:9,yaw:.7,hidden:false,init:true,walkWeight:.3,v:.4,ph:.6,still:0};
  const local={...actor,n:{...actor.n}};
  preserveSocialLocal(actor);
- actor.n.x=11.6;actor.n.z=60;actor.x=11.6;actor.z=60;actor.yaw=-Math.PI/2;actor.walkWeight=0;actor.v=0;actor.hidden=true;
+ actor.n.x=11.6;actor.n.z=54;actor.x=11.6;actor.z=54;actor.yaw=-Math.PI/2;actor.walkWeight=0;actor.v=0;actor.hidden=true;
  preserveSocialLocal(actor); // transient absence/reconnect must not overwrite baseline
  assert.equal(actor.mind,mind);assert.equal(actor.i,slot);
  assert.equal(restoreSocialLocal(actor),true);
  assert.deepEqual(actor,local);
  assert.equal(restoreSocialLocal(actor),false);
  const disabled={i:slot,model:'trekker',x:1,z:2,yaw:0};
- preserveSocialLocal(disabled);disabled.n={x:11.6,z:60,yaw:-Math.PI/2};
+ preserveSocialLocal(disabled);disabled.n={x:11.6,z:54,yaw:-Math.PI/2};
  assert.equal(restoreSocialLocal(disabled),true);assert.equal('n' in disabled,false);
 });
 

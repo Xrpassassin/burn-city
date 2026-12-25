@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,renameSync} from 'node:fs';
 import {chromium} from 'playwright';
 import WebSocket from 'ws';
-import {sharedSocialPair} from '../client/js/citizens-core.mjs';
+import {sharedSocialPair,SHARED_SOCIAL_ROUTES,socialRouteOffAsphalt} from '../client/js/citizens-core.mjs';
 const origin=process.argv[2]||'http://127.0.0.1:8382',
   off=process.argv[3]==='off',clock=process.env.SOCIAL_CLOCK_FILE,
   out=process.env.SOCIAL_SHOTS||'social-preview-output';
@@ -55,12 +55,28 @@ async function open(touch,enabled=true){
      if(m.t==='wanted')wanted.push(m);
    }catch{}});
  });
- // Public orbit deep-link frames the actual plaza; no camera/agent movement
- // injected through debug hooks, and the passive player never joins a chase.
- await p.goto(origin+'/?'+new URLSearchParams({cam:'10.8,3.4,50.8,10.8,1.0,60',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin,...(enabled?{civicsim:'1'}:{})}),{waitUntil:'commit',timeout});
+ // Public Explore deep-link starts normal walking view on mapped plaza ground.
+ // Two separate passive player positions; no injected camera, actor or movement.
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'10.8,52,3.141592653589793':'13,52,3.141592653589793',q:touch?'low':'medium',noguide:'1',noenv:'1',live:'0',noaegis:'1',planetary:'1',skybox:'0',space:'0',citysrv:origin,...(enabled?{civicsim:'1'}:{})}),{waitUntil:'commit',timeout});
  await p.bringToFront();
  await p.waitForFunction(({ids,enabled})=>window.__cityCitizens?.ready&&window.__cityLife?.counts?.drawCalls>0&&window.__citySharedSocialEnabled===enabled&&(!enabled||window.__citySharedSocialAwaitWelcome===false)&&window.__citySharedResidents?.some(r=>r[0]==='calloway')&&(!enabled||ids.every(id=>window.__citySharedResidents?.some(r=>r[0]===id)&&window.__cityCitizens.agents.some(a=>a.sharedSocialId===id&&a.authorityBound)))&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',{ids,enabled},{timeout});
  if(enabled){
+  // Inspect the complete fixed lanes against the actual native roads (which
+  // include extra client connectors) and actual scene collision envelopes.
+  const layout=await p.evaluate(routes=>{
+   const c=window.__city;
+   const roads=c.streets.map(s=>s.type==='ring'?{type:'ring',c:{x:s.c.x,z:s.c.z},r:s.r}:{type:'line',a:{x:s.a.x,z:s.a.z},b:{x:s.b.x,z:s.b.z}});
+   const overlaps=[];
+   for(const r of routes)for(let k=0;k<=40;k++){
+     const x=r.x0+(r.x1-r.x0)*k/40,z=r.z0+(r.z1-r.z0)*k/40;
+     for(const box of c.colliders)if(box.r>0&&box.h>.3&&Math.hypot(x-box.x,z-box.z)<box.r+.38)overlaps.push({id:r.id,x,z,box:{x:box.x,z:box.z,r:box.r,h:box.h}});
+   }
+   return {roads,overlaps,actualPlayer:c.P.pos.toArray(),mode:c.getMode()};
+  },SHARED_SOCIAL_ROUTES);
+  assert.ok(SHARED_SOCIAL_ROUTES.every(r=>socialRouteOffAsphalt(r,layout.roads)),'actual native road network excludes both complete pedestrian lanes');
+  assert.deepEqual(layout.overlaps,[],'actual native route does not cross solid scenery');
+  assert.equal(layout.mode,'explore');
+  console.log('native safe plaza lanes',JSON.stringify({roads:layout.roads.length,overlaps:layout.overlaps,actualPlayer:layout.actualPlayer}));
   // Same actual production ES module/socket as the station renderer, no
   // new subscription endpoint or state injection. Both independent preview
   // receipts must have made it through a real welcome.
@@ -81,6 +97,7 @@ async function sample(client,{stage,phase,visible=false,changedFrom=null}){
   if(changedFrom&&!rows.some((r,i)=>Math.abs(r[1]-changedFrom[i])>.2))return false;
   if(actors.some((a,i)=>!a?.authorityBound||a.hidden||!a.sharedSocial||a.sharedResidentRevision!==rows[i][6]||Math.hypot(a.x-rows[i][1],a.z-rows[i][3])>.5))return false;
   if(visible&&actors.some((a,i)=>!a.slot?.root.visible||!a.slot.root.getObjectByProperty('isSkinnedMesh',true)||Math.abs(Math.atan2(Math.sin(a.slot.root.rotation.y-rows[i][4]),Math.cos(a.slot.root.rotation.y-rows[i][4])))>.18||a.tag?.style.display==='none'))return false;
+  if(visible&&actors.some(a=>{const r=a.tag?.getBoundingClientRect();return !r||r.left<4||r.right>innerWidth-4||r.top<4||r.bottom>innerHeight-4;}))return false;
   return {rows,actors:actors.map(a=>({id:a.sharedSocialId,name:a.sharedSocialProfile.name,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',activity:a.sharedLifeActivity,xy:[a.x,a.y,a.z],slot:a.i,model:a.model,rig:!!a.slot?.root.visible,root:a.slot?.root.position.toArray(),yaw:a.slot?.root.rotation.y,local:a.mind?.profile.id??null,localPosePreserved:!!a.sharedSocialLocal,sourceSlot:a.src===c.pedMesh,hidden:a.hidden})),visibleCount:cc.agents.filter(a=>a.src===c.pedMesh).length,streetSlots:c.pedMesh.count,allCount:cc.agents.length,canonical:cc.agents.filter(a=>a.sharedSocial).map(a=>a.sharedSocialId).sort(),active:!!window.__cityWanted?.active,player:c.P.pos.toArray(),mode:c.getMode(),near:cc.stats.near,budget:cc.stats.budget.near,camera:c.C.position.toArray()};
  },{ids,stage,phase,visible,changedFrom},{timeout}).then(h=>h.jsonValue());
 }
@@ -92,7 +109,7 @@ function assertIdentity(s){
  assert.deepEqual(s.canonical,ids.slice().sort(),'no duplicate or orphan authoritative actor');
  assert.ok(s.rows[1][1]-s.rows[0][1]>=1.59);
  assert.ok(s.actors[1].xy[0]-s.actors[0].xy[0]>=1.5);
- assert.equal(s.active,false);assert.equal(s.mode,'orbit');
+ assert.equal(s.active,false);assert.equal(s.mode,'explore');
  assert.ok(s.near<=s.budget);
 }
 async function auditStart(client){
@@ -211,7 +228,7 @@ try{
   let view;const off=c.subscribe(v=>{view=v});off();return !c.needsWelcome&&view?.known===true&&window.__citySharedSocialAwaitWelcome===false;
  },null,{timeout});
  minute(600); // next ordinary work period, no manufacture of employment or courtship events
- const work=await Promise.all(clients.map(c=>sample(c,{stage:'work',changedFrom:[10,11.6]})));
+ const work=await Promise.all(clients.map(c=>sample(c,{stage:'work',changedFrom:[10,11.6],visible:true})));
  for(let i=0;i<clients.length;i++){
   const c=clients[i],s=work[i];assertIdentity(s);
   assert.equal(s.allCount,before[i].allCount);assert.equal(s.streetSlots,before[i].streetSlots);

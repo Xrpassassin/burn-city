@@ -58,7 +58,7 @@ try{
   const [aHold,oHold]=await Promise.all([find(actor,hold),find(observer,hold)]);
   assert.deepEqual(pair(aHold),pair(oHold));
   const stable=pair(aHold);
-  assert.deepEqual(stable.map(r=>[r[0],r[1],r[3],r[5],r[8],r[9]]),[['resident-19',10,60,0,'social','meeting'],['resident-123',11.6,60,0,'social','meeting']]);
+  assert.deepEqual(stable.map(r=>[r[0],r[1],r[3],r[5],r[8],r[9]]),[['resident-19',10,54,0,'social','meeting'],['resident-123',11.6,54,0,'social','meeting']]);
   for(const c of [actor,observer]){
    assert.ok(ids.every(id=>c.messages.some(m=>m.t==='s'&&m.residents?.some(r=>r[0]===id&&r[9]==='approach'&&r[5]===1))));
    assert.ok(c.messages.filter(m=>m.t==='civic').every(m=>m.civic.lastSeq===0),'social movement invented no civic incident');

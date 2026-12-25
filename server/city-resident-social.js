@@ -4,17 +4,18 @@
 // Canonical schedule, bounded native-layout legs, no player state or payments.
 const {npcProfile}=require('../client/js/npc-life-core.mjs');
 const {checkedRoute}=require('./city-residents');
-const ROUTES=Object.freeze([
-  Object.freeze({id:'resident-19',x0:7,z0:60,x1:10,z1:60}),
-  Object.freeze({id:'resident-123',x0:15,z0:60,x1:11.6,z1:60})
-]);
+const {SHARED_SOCIAL_ROUTES:ROUTES,socialRouteOffAsphalt}=require('../client/js/citizens-core.mjs');
+const {ensure}=require('./city-blockers');
+function checkedSocialRoute(route,options={}){
+  return checkedRoute({route,...options})&&socialRouteOffAsphalt(route,ensure().full.streets);
+}
 const localMinute=at=>((at/60000-420)%1440+1440)%1440; // Arizona time has no DST.
 function scheduleStage(profile,minute){
   const t=((minute-profile.wake)%1440+1440)%1440;
   return t<75?'breakfast':t<540+profile.shift?'work':t<720+profile.shift?'errands':t<960?'social':'rest';
 }
 const round=v=>Math.round(v*10)/10;
-function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checkedRoute({route})}={}){
+function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checkedSocialRoute(route)}={}){
   let last=now,layoutVersion,valid=false,revision=0,signature='',rows=[];
   const actors=ROUTES.map(route=>({route,profile:npcProfile(route.id),progress:0,goal:0,yaw:0}));
   // Called at the actual room tick; do not run ahead of the authoritative clock.
@@ -60,4 +61,4 @@ function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checked
   function snapshot(){return {revision,rows:rows.map(r=>r.slice())};}
   return {tick,snapshot};
 }
-module.exports={ROUTES,localMinute,scheduleStage,makeSocialVisit};
+module.exports={ROUTES,checkedSocialRoute,localMinute,scheduleStage,makeSocialVisit};

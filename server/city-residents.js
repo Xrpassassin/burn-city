@@ -26,7 +26,8 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
-  const visit=social?require('./city-resident-social').makeSocialVisit({now,check:route=>checkedRoute({route,map,blocked})}):null;
+  const socialModule=social?require('./city-resident-social'):null;
+  const visit=socialModule?socialModule.makeSocialVisit({now,check:route=>socialModule.checkedSocialRoute(route,{map,blocked})}):null;
   let visitRevision=-1,visitRows=[];
   function tick(at) {
     t=Math.max(t,at);

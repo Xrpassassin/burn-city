@@ -171,3 +171,46 @@ test('actual city.js feature-off leaves accepted confrontation intact and emits 
   assert.ok(!Object.hasOwn(actor.welcome,'civic'));enterAndConfront(h,actor);h.tick(10000);
   for(const ws of [actor,observer])assert.ok(ws.received.every(m=>m.t!=='civic'&&!Object.hasOwn(m,'civic')));
 });
+
+test('actual city.js two passive visitors race one recovered resident: one check-in, one cause, no pursuit',()=>{
+  const h=cityHarness(true),actor=h.connect(),visitor=h.connect(),other=h.connect(),sol=h.connect('solana');
+  enterAndConfront(h,actor);h.tick(3700);
+  const layoutV=visitor.welcome.fightLayout.v, row=visitor.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='calloway');
+  assert.equal(row[7],'normal','same citizen recovered before check-in');
+  const pose={t:'p',x:row[1],y:0,z:row[3]+1.2,r:0,md:'w',layoutV};
+  const request={t:'civic-support',npc:'calloway',causeSeq:1,layoutV};
+  const result=ws=>ws.received.filter(m=>m.t==='civic-support-result').at(-1);
+  // Active actor and absent/stale/forged positions cannot resolve a cause.
+  h.msg(actor,request);assert.equal(result(actor).seq,null);
+  h.msg(visitor,request);assert.equal(result(visitor).seq,null);
+  h.msg(visitor,{...pose,x:100},800);h.msg(visitor,request);assert.equal(result(visitor).seq,null);
+  h.msg(visitor,pose,800);h.msg(other,pose);h.msg(sol,request);assert.equal(result(sol).seq,null);
+  h.msg(visitor,request);h.msg(other,request);h.tick();
+  assert.equal(result(visitor).seq,2);assert.equal(result(other).seq,null);
+  const latest=ws=>ws.received.filter(m=>m.t==='civic').at(-1).civic;
+  const a=latest(visitor),b=latest(other);assert.deepEqual(a,b);assert.equal(a.districts[0].strain,8);assert.equal(a.lastSeq,2);
+  assert.equal(a.history.filter(e=>e.kind==='resident-support').length,1);assert.equal(a.history.at(-1).cause,'event:1');
+  const resident=ws=>ws.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='calloway');
+  assert.deepEqual(resident(visitor),resident(other));assert.deepEqual(resident(visitor).slice(7),['reassured',2]);
+  assert.equal(resident(visitor)[5],0);assert.ok(!JSON.stringify(a).includes(visitor.welcome.name));
+  h.msg(other,pose,1000);h.msg(other,request);assert.equal(result(other).seq,null);h.tick();assert.equal(latest(other).lastSeq,2);
+  for(const ws of [visitor,other,sol])assert.ok(!ws.received.some(m=>m.t==='wanted'&&m.id===ws.welcome.id&&m.active));
+  assert.ok(sol.received.every(m=>m.t!=='civic'));
+  const held=resident(visitor);h.tick(7000);assert.equal(resident(visitor)[7],'normal');assert.equal(resident(visitor).length,8);assert.ok(Math.abs(resident(visitor)[1]-held[1])<1.1);
+});
+
+test('peaceful check-in requires latest truthful ground presence and confirmed civic capability',()=>{
+  const h=cityHarness(true),actor=h.connect(),visitor=h.connect();enterAndConfront(h,actor);h.tick(3700);
+  const layoutV=visitor.welcome.fightLayout.v,r=visitor.received.filter(m=>m.t==='s').at(-1).residents.find(r=>r[0]==='calloway');
+  const pose={t:'p',x:r[1],y:0,z:r[3]+1.2,r:0,md:'w',layoutV},request={t:'civic-support',npc:'calloway',causeSeq:1,layoutV};
+  const result=()=>visitor.received.filter(m=>m.t==='civic-support-result').at(-1).seq;
+  h.msg(visitor,{...pose,layoutV:layoutV+1});h.msg(visitor,request);assert.equal(result(),null,'stale layout');
+  h.msg(visitor,{...pose,md:'f'},800);h.msg(visitor,request);assert.equal(result(),null,'flight never qualifies');
+  h.msg(visitor,{...pose,j:1},800);h.msg(visitor,request);assert.equal(result(),null,'raw jet thrust fails even for unsigned guest');
+  h.msg(visitor,pose,800);h.msg(visitor,request,6501);assert.equal(result(),null,'stale ground pose rejected');
+  h.msg(visitor,pose,800);h.msg(visitor,{...request,x:pose.x});assert.equal(result(),null,'action cannot supply coordinates');
+  h.tick();assert.equal(visitor.received.filter(m=>m.t==='civic').at(-1).civic.lastSeq,1);
+  const off=cityHarness(false),a=off.connect(),b=off.connect();enterAndConfront(off,a);off.tick(4000);
+  off.msg(b,pose);off.msg(b,request);assert.equal(b.received.filter(m=>m.t==='civic-support-result').at(-1).seq,null);
+  assert.ok(b.received.every(m=>m.t!=='civic'&&!Object.hasOwn(m,'civic')));
+});

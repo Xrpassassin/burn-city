@@ -2,6 +2,8 @@
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
 import { sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
+import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
 
@@ -16,6 +18,7 @@ let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') ||
 let sheet = null, current = null, busy = false, histories = new Map();
 let sharedPaused=false, sharedPauseStatus; const interruptedDrafts=new Map();
 let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
+let civicView=null,supportBox,supportButton,supportStatus,supportKey='',supportPending=null,supportResult=null;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
 
 // Visual attention follows the exact actor selected by the open dialog.
@@ -99,6 +102,12 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-confront button:focus-visible{outline:2px solid #ffbd73;outline-offset:1px}
 #npcChat .npcc-confront button{min-height:44px;max-width:100%;font:600 13px/1.2 "Barlow",system-ui,sans-serif;color:#ffe0c0;background:#281811;border:1px solid #a8673d;border-radius:8px;padding:4px 9px}
 #npcChat .npcc-confront [role=status]:empty{display:none}
+#npcChat .npcc-support{margin:4px 10px 0;padding:6px 9px;border:1px solid #79c4a46b;border-radius:8px;background:#14261f;color:#d9f6e6;font:600 12px/1.4 Barlow,system-ui,sans-serif}
+#npcChat .npcc-support[hidden],#npcChat .npcc-support button[hidden]{display:none}
+#npcChat .npcc-support button{width:100%;min-height:44px;border:1px solid #79c4a4;border-radius:8px;background:#244938;color:#f2fff7;font:600 14px/1.2 Barlow,system-ui,sans-serif;cursor:pointer}
+#npcChat .npcc-support button:focus-visible{outline:2px solid #9ce2bd;outline-offset:2px}
+#npcChat .npcc-support [role=status]{margin-top:4px}
+#npcChat .npcc-support [role=status]:empty{display:none}
 #npcChat form{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff1a}
 #npcChat input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font:600 16px/1.25 "Barlow",system-ui,sans-serif}
 #npcChat button[type=submit]{flex:none;height:44px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font:600 14px/1.25 "Barlow",system-ui,sans-serif;cursor:pointer}
@@ -130,6 +139,18 @@ function build() {
   confrontationBackOff.onclick=closeNpcChat;
   confrontation.append(confrontationHint,confrontationStatus,confrontationButton,confrontationBackOff);
   const formNode=sheet.querySelector('form');sheet.insertBefore(confrontation,formNode);
+  supportBox=document.createElement('div');supportBox.className='npcc-support';supportBox.hidden=true;
+  supportButton=document.createElement('button');supportButton.type='button';
+  supportStatus=document.createElement('div');supportStatus.setAttribute('role','status');
+  supportBox.append(supportButton,supportStatus);sheet.insertBefore(supportBox,confrontation);
+  supportButton.onclick=()=>{
+    const offer=civicSupportOffer(civicView,current?.id,{passive:window.__cityWanted?.active===false});
+    if(!offer||offer.kind!=='offer'||!supportEligible()||supportPending)return;
+    const layoutV=window.__cityWanted?.layoutV;if(!Number.isInteger(layoutV))return;
+    const pending={npc:current.id,causeSeq:offer.causeSeq,opened:current};supportPending=pending;supportResult=null;renderSupport();
+    window.__citySend?.({t:'civic-support',npc:pending.npc,causeSeq:pending.causeSeq,layoutV});
+    setTimeout(()=>{if(supportPending!==pending)return;supportPending=null;supportResult={npc:pending.npc,causeSeq:pending.causeSeq,text:'No city confirmation. You may check again if still needed.'};renderSupport()},8000);
+  };
   sharedPauseStatus=document.createElement('div');sharedPauseStatus.className='npcc-shared-pause';
   sharedPauseStatus.setAttribute('role','status');sharedPauseStatus.hidden=true;sheet.insertBefore(sharedPauseStatus,formNode);
   confrontationButton.onclick=()=>{
@@ -175,6 +196,32 @@ function render() {
   }
   for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text, m.ev || null);
 }
+function supportAvailability(){
+  if(!state.open||!current||window.__cityWanted?.active!==false||!conversationAvailable())return 'Check-ins are passive only.';
+  if(!navigator.onLine||document.hidden)return 'Wait for the city connection.';
+  const city=window.__city,pos=city?.P?.pos,row=sharedResidentRow(window.__citySharedResidents,current.id),a=current.agent;
+  if(sharedPaused||row?.[7]==='startled')return `Wait for ${current.name} to recover before checking in.`;
+  if(!row||!a?.authorityBound||a.hidden||!Number.isInteger(window.__cityWanted.layoutV))return 'Wait for the shared city to reconnect.';
+  if(row[7]!=='normal')return `${current.name} is busy for a moment.`;
+  if(city?.getMode()!=='explore'||!city.P.onGround||!pos||Math.abs(pos.y-row[2])>.7)return 'Stand on the ground beside this citizen.';
+  if(Math.hypot(pos.x-row[1],pos.z-row[3])>=2.2||Math.hypot(pos.x-a.x,pos.z-a.z)>=2.2)return `Move closer to ${current.name} to check in.`;
+  return '';
+}
+function supportEligible(){return supportAvailability()==='';}
+function renderSupport(){
+  if(!supportBox)return;
+  const passive=window.__cityWanted?.active===false;
+  const offer=civicSupportOffer(civicView,current?.id,{passive}),pending=supportPending?.opened===current&&supportPending;
+  const result=supportResult?.npc===current?.id&&(!offer||supportResult.causeSeq===offer.causeSeq)&&supportResult;
+  const unavailable=offer?.kind==='offer'?supportAvailability():'';
+  const enabled=offer?.kind==='offer'&&!unavailable&&!pending;
+  const settled=offer?.kind==='settled';
+  const text=settled?`Already checked on · City Pulse event #${offer.seq}.`:pending?'Waiting for the city to confirm…':unavailable||result?.text||'';
+  const hidden=!passive||!state.open||!current||!civicView?.available||(!offer&&!pending&&!result);
+  const label=offer?.kind==='offer'?`Check on ${current.name}`:'';
+  const key=JSON.stringify([hidden,label,enabled,settled,text]);if(key===supportKey)return;supportKey=key;
+  supportBox.hidden=hidden;supportButton.hidden=!label;supportButton.textContent=label;supportButton.disabled=!enabled;supportStatus.textContent=text;
+}
 function resetConfrontation(text='') {
   warned=false;
   confrontationButton.textContent='Provoke this citizen';
@@ -204,6 +251,7 @@ export function openNpcChat(npc) {
   sharedPaused=false;sheet.dataset.sharedPaused='false';sharedPauseStatus.hidden=true;sharedPauseStatus.textContent='';
   input.disabled=false;sheet.querySelector('button[type=submit]').disabled=busy;
   input.value=interruptedDrafts.get(current.id)||'';interruptedDrafts.delete(current.id);
+  supportPending=null;supportResult=null;renderSupport();
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
   const opened = current;
   if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
@@ -218,7 +266,7 @@ export function closeNpcChat({preserveDraft=false}={}) {
     if(draft)interruptedDrafts.set(current.id,draft);
   }
   sharedPaused=false;
-  state.open = false; window.__npcChatOpen = false; current = null;
+  state.open = false; window.__npcChatOpen = false; current = null;supportPending=null;supportResult=null;renderSupport();
   // A clicked close/back-off button can retain focus until the next paint.
   // Release any dialogue control synchronously so the very next native key
   // reaches the city rather than disappearing into a hidden chat sheet.
@@ -234,7 +282,7 @@ export function syncSharedNpcChat(agent,row) {
   if(!row){closeNpcChat({preserveDraft:true});return;}
   const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
-  if(sharedPaused===pause)return;
+  if(sharedPaused===pause){renderSupport();return;}
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
   const input=sheet.querySelector('input');
   input.disabled=pause;sheet.querySelector('button[type=submit]').disabled=pause||busy;
@@ -242,7 +290,7 @@ export function syncSharedNpcChat(agent,row) {
   sharedPauseStatus.hidden=!pause;
   resetConfrontation();
   confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
-  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();
 }
 // The room packet can arrive before the next citizen animation frame. Check
 // the same validated availability again at native submit/provoke time.
@@ -311,6 +359,13 @@ export function startNpcChat({ server = '', token } = {}) {
     else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
     else if(m.kind==='full')resetConfrontation('Every patrol slot is full. Try again when one opens.');
   };
+  if(Q.get('civicsim')==='1'){
+    civicPrecinctChannel.subscribeChronicle(view=>{civicView=view;renderSupport()});
+    window.__npcCivicSupportReply=m=>{
+      const pending=supportPending;if(!pending||pending.opened!==current||m.npc!==pending.npc||m.causeSeq!==pending.causeSeq)return;
+      supportPending=null;supportResult={npc:pending.npc,causeSeq:pending.causeSeq,text:Number.isSafeInteger(m.seq)&&m.seq>pending.causeSeq?`Check-in accepted · City Pulse event #${m.seq}.`:'Not accepted. The shared record may have changed.'};renderSupport();
+    };
+  }
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
   // app.js pointerup calls this before tower/sign picking; true = handled.
   window.__npcChatPick = e => { if (!conversationAvailable() || (state.open && e.target !== window.__city?.R?.domElement)) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };

@@ -14,6 +14,7 @@ const RULES = Object.freeze({
     targets: Object.freeze(['calloway', 'dex']),
     district: 'civic-plaza', strain: 12
   }),
+  'resident-support': Object.freeze({targets:Object.freeze(['calloway','dex']),district:'civic-plaza',strain:-4}),
   'courier-stop': Object.freeze({
     targets: Object.freeze(['xrp-courier-1']),
     district: 'ring-road', strain: 4
@@ -31,7 +32,9 @@ function eventRule(kind,target) {
   return r?.targets.includes(target) ? r : null;
 }
 function validAccepted(e){
-  return keys(e,['seq','at','kind','target']) &&
+  const support=e?.kind==='resident-support';
+  return keys(e,support?['seq','at','kind','target','causeSeq']:['seq','at','kind','target']) &&
+    (!support||int(e.causeSeq,1,e.seq-1)) &&
     int(e.seq,1,Number.MAX_SAFE_INTEGER) && time(e.at) && !!eventRule(e.kind,e.target);
 }
 function validReason(e, lastSeq, at){
@@ -39,7 +42,7 @@ function validReason(e, lastSeq, at){
   if (!int(e.seq,1,lastSeq) || !time(e.at) || e.at>at || !DISTRICTS.includes(e.district)) return false;
   const rule=eventRule(e.kind,e.target);
   if(e.kind==='district-calm')return e.target===null && e.id===`recovery:${e.district}:${e.seq}` && e.cause===`event:${e.seq}`;
-  return !!rule && rule.district===e.district && e.id===`event:${e.seq}` && e.cause===null;
+  return !!rule && rule.district===e.district && e.id===`event:${e.seq}` && (e.kind==='resident-support'?typeof e.cause==='string'&&/^event:[1-9]\d*$/.test(e.cause)&&int(Number(e.cause.slice(6)),1,e.seq-1):e.cause===null);
 }
 function validateSnapshot(s){
   if(!keys(s,['version','at','lastSeq','revision','updatedAt','districts','history'])||s.version!==VERSION||
@@ -56,6 +59,10 @@ function validateSnapshot(s){
       acceptedSeq=e.seq;
     }
     ids.add(e.id);prevAt=e.at;
+    if(e.kind==='resident-support'){
+      const cause=s.history.find(h=>h.id===e.cause);
+      if((cause&&(cause.kind!=='resident-confront'||cause.target!==e.target||cause.district!==e.district||cause.at>=e.at))||s.history.some(h=>h.kind!=='district-calm'&&h.district===e.district&&h.seq>Number(e.cause.slice(6))&&h.seq<e.seq))return false;
+    }
     if(e.kind==='district-calm'){
       const cause=s.history.find(h=>h.id===e.cause);
       if(cause && (cause.kind==='district-calm'||cause.at>=e.at||cause.district!==e.district))return false;
@@ -136,9 +143,13 @@ function createCivicSim({now=0, snapshot=null}={}){
     if(e.seq!==s.lastSeq+1)return {ok:false,why:'gap'};
     if(e.at<s.at||e.at>MAX_TIME-RECOVERY_MS*MAX_STRAIN)return {ok:false,why:'clock'};
     if(!revisionFits(e.at,1))return {ok:false,why:'revision'};
+    const r=eventRule(e.kind,e.target),d=s.districts[r.district],support=e.kind==='resident-support';
+    // Check BEFORE advancing time: a rejected/replayed or stale support cannot
+    // alter the clock, district, or sequence. Support is once per latest actual
+    // confrontation, not a farming action; natural decay must leave >=8 strain.
+    if(support&&(d.cause?.kind!=='resident-confront'||d.cause.target!==e.target||d.cause.seq!==e.causeSeq||e.at<=d.cause.at||d.strain-recoverySteps(d,e.at)*RECOVERY_STEP<8))return {ok:false,why:'support-unavailable'};
     advance(e.at);
-    const r=eventRule(e.kind,e.target),d=s.districts[r.district];
-    const event={id:`event:${e.seq}`,seq:e.seq,at:e.at,kind:e.kind,target:e.target,district:r.district,cause:null};
+    const event={id:`event:${e.seq}`,seq:e.seq,at:e.at,kind:e.kind,target:e.target,district:r.district,cause:support?`event:${e.causeSeq}`:null};
     if(!d.strain)d.nextRecoveryAt=e.at+RECOVERY_MS;
     d.strain=Math.min(MAX_STRAIN,d.strain+r.strain);
     d.cause=event;

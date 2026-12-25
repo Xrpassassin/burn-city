@@ -2,7 +2,7 @@
 // Preview only: two existing residents and an optional municipal beat officer, bounded shared room routes,
 // no damage/reward state. Re-use the authoritative city footprint.
 const { layout, mapped, cityBlocked } = require('./city-blockers');
-const REACTION_MS=3500, OBSERVE_MS=7000, OBSERVE_RADIUS=16;
+const REACTION_MS=3500, OBSERVE_MS=7000, OBSERVE_RADIUS=16, SUPPORT_MS=7000;
 const { SHARED_OFFICER }=require('../client/js/citizens-core.mjs');
 const OFFICER_ROUTE=Object.freeze({id:SHARED_OFFICER.id,x0:-3,z0:59,x1:1,z1:59,leg:5000,rest:2000});
 const ROUTES=Object.freeze([
@@ -46,7 +46,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
       const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null]);
-      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(a.reaction?.state==='observing'?[a.reaction.seq]:[])]:null;dirty=true;}
+      if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq]:[])]:null;dirty=true;}
     }
     if(visit){
       const s=visit.tick(t,v);
@@ -57,10 +57,10 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
   function confront(id,pos,at) {
     tick(at);
     const a=actors.find(a=>a.route.id===id && a.route!==OFFICER_ROUTE),r=a?.row;
-    if(!r||(a.reaction&&a.reaction.state!=='observing')||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,{x:r[1],y:r[2],z:r[3]}))return false;
+    if(!r||(a.reaction&&!['observing','reassured'].includes(a.reaction.state))||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,{x:r[1],y:r[2],z:r[3]}))return false;
     // A valid direct interaction supersedes observation without jumping the
     // route clock back or removing an ordinary confrontation opportunity.
-    if(a.reaction?.state==='observing')a.paused+=t-a.reaction.at;
+    if(['observing','reassured'].includes(a.reaction?.state))a.paused+=t-a.reaction.at;
     a.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(pos.x-r[1],pos.z-r[3]),state:'startled'};
     // Civic acknowledgement of the accepted nearby event, never a pursuer,
     // hit, target selection or wanted-state change. Preserve the officer's own
@@ -83,7 +83,17 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};
     tick(t);return true;
   }
+  // Existing named, currently recovered resident only. Commit the district
+  // receipt synchronously after pose/route validation and before the nod.
+  function checkIn(id,pos,at,commit){
+    tick(at);
+    const a=actors.find(a=>a.route.id===id&&a.route!==OFFICER_ROUTE),r=a?.row;
+    if(!r||a.reaction||typeof commit!=='function'||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||!map(pos)||Math.abs(pos.y-r[2])>.7||Math.hypot(pos.x-r[1],pos.z-r[3])>2.4||blocked(pos,p(r[1],r[3])))return null;
+    const seq=commit();if(!Number.isSafeInteger(seq)||seq<=0)return null;
+    a.reaction={at:t,until:t+SUPPORT_MS,yaw:Math.atan2(pos.x-r[1],pos.z-r[3]),state:'reassured',seq};
+    tick(t);return seq;
+  }
   tick(now);
-  return {tick,confront,observeIncident,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
+  return {tick,confront,observeIncident,checkIn,social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
 }
 module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE,OBSERVE_MS};

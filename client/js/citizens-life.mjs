@@ -66,6 +66,13 @@ export function makeLifeLayer(THREE) {
       if(s.protectedArm!=='R'){turn(B.upperarmR,right,.65*recoil);turn(B.forearmR,right,.95*recoil);}
       return;
     }
+    const support=Math.max(0,Math.min(1,a.sharedSupportW||0));
+    if(support>.01){
+      // Small appreciative bow toward the server-verified visitor's actual
+      // position. Existing rig and route, no new dialogue or invented actor.
+      s.root.updateMatrixWorld(true);right.set(-Math.cos(a.yaw),0,Math.sin(a.yaw));
+      turn(B.neck,right,-.16*support);turn(B.head,right,-.09*support);return;
+    }
     const observing=Math.max(0,Math.min(1,a.sharedObserveW||0));
     if(observing>.01){
       // A witness turns toward the checked source, with a subtle raised head.

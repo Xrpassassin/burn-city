@@ -97,6 +97,11 @@ function attach(ws, url, pass, ip, routes) {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
     if(m.t==='civic')return; // server-to-client receipt only; no client write route
+    if(m.t==='civic-support'){
+      const seq=Civic.support(room,c,m,n);
+      if(['dex','calloway'].includes(m.npc)&&Number.isSafeInteger(m.causeSeq)&&m.causeSeq>0)send(ws,{t:'civic-support-result',npc:m.npc,causeSeq:m.causeSeq,seq:seq||null});
+      return;
+    }
     if (m.t === 'cv') {
       if (!room.vehicles || typeof m.id!=='string' || rate('curb:'+c.id, 6, 6000)) return;
       if (m.op==='release' && room.vehicles.driver(id)?.bay.id===m.id) room.vehicles.release(id,n);
@@ -133,7 +138,7 @@ function attach(ws, url, pass, ip, routes) {
       if(m.em===MOONWALK.id&&c.md==='w'&&!c.b&&!c.j&&c.acct&&Pay.hasItem(c.acct,MOONWALK.item)){
         if(!c.emHeld)c.emUntil=n+MOONWALK.duration*1000;
         c.emHeld=true;
-      }else{c.emHeld=false;c.emUntil=0} c.seen = true; c.posAt = n; mark(); }
+      }else{c.emHeld=false;c.emUntil=0} c.seen = true; c.posAt = n; Civic.notePassivePose(room,c,m,n); mark(); }
     else if (m.t === 'fs') {   // fishing pose others can see: 0 off | 1 waiting | 2 bite | 3 reeling, bobber spot, rod look
       if (rate('fs:' + room.key + ':' + c.id, 12, 10e3)) return; const s = [0, 1, 2, 3].includes(m.s) ? m.s : 0; c.fs = s ? [s, num(m.x), num(m.z), Math.max(0, Math.min(3, m.rd | 0))] : 0; mark(); }
     else if (m.t === 'fc') {   // a catch: signed-in players show the server-landed fish; guests a generic one

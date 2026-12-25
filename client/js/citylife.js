@@ -6,6 +6,8 @@ import { npcLife } from './npc-life.mjs';
 import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
+import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { CIVIC_SIGN_DEFAULT, CIVIC_SIGN_ORIGIN, paintCivicPrecinctSubline } from './civic-precinct-brief.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -402,6 +404,22 @@ function build() {
     for(const item of interiors)item.geo.dispose();
   }
   if (signs.length) { const gs = signs.map(sg => { const g = facePlane(sg.w, sg.h, sg.slot); g.rotateY(Math.PI); g.translate(sg.lx, sg.ly, sg.lz); return xf(g, sg.x, sg.z, sg.yaw); }); grp.add(new THREE.Mesh(merge(gs), signMat)); }
+  // Civic preview reuses the actual one-draw building sign atlas. Restrict
+  // writes to this station and the exact known atlas slot. If the local
+  // station couldn't be placed, don't repaint an invisible atlas cell.
+  const civicPreview = new URLSearchParams(location.search).get('civicsim') === '1' && signs.some(s => s.slot === 'sign_police');
+  const precinctUV = AT.slots.sign_police;
+  const precinctOrigin = precinctUV && { x: precinctUV[0] * AT.W, y: (1 - precinctUV[3]) * AT.H };
+  if (civicPreview && precinctOrigin?.x === CIVIC_SIGN_ORIGIN.x && precinctOrigin?.y === CIVIC_SIGN_ORIGIN.y) {
+    let previous = CIVIC_SIGN_DEFAULT;
+    civicPrecinctChannel.subscribe(view => {
+      if (view === previous) return;
+      const ctx = tex.image.getContext('2d');
+      if (paintCivicPrecinctSubline(ctx, view, precinctOrigin)) {
+        tex.needsUpdate = true; previous = view;
+      }
+    });
+  }
   // ember glow on the power-plant stack
   if (L.power) { const fl = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, .7, .15), toneMapped: false })); fl.position.set(L.power.stack.x, L.power.stack.y + .6, L.power.stack.z); grp.add(fl); }
 

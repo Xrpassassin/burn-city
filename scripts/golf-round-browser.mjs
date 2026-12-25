@@ -81,12 +81,12 @@ try{
   try{
    let start=null;
    if(width===320){
-    await page.goto(base+'/?'+new URLSearchParams({golf:'1',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});start=await readyCity();
+    await page.goto(base+'/?'+new URLSearchParams({golf:'1',round:'1',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});start=await readyCity();
     assert.equal(start.mode,'explore');assert.ok(Math.hypot(start.p[0]-104,start.p[2]-5)<.05);
-    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL('**/golf/**',{timeout:60000});
-    assert.ok(await page.evaluate(()=>sessionStorage.getItem('bc_golf_return_v1')));
-   }
-   await page.goto(base+'/golf/?round=1&debug=1',{waitUntil:'domcontentloaded'});
+    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL(u=>u.pathname.endsWith('/golf/')&&u.searchParams.get('round')==='1',{timeout:60000});
+    const ticket=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('bc_golf_return_v1')));assert.equal(ticket.city,'xrpl');
+    assert.equal(new URL(ticket.href).searchParams.get('round'),'1');assert.equal(new URL(page.url()).searchParams.get('golfTrip'),ticket.trip);
+   }else await page.goto(base+'/golf/?round=1&debug=1',{waitUntil:'domcontentloaded'});
    let total=0,lastFrame=0,initialMemory=null;const terrainHashes=[],holeIds=[],evidence=[];
    // The prior one-hole PB must remain unchanged throughout the free round.
    await page.evaluate(()=>localStorage.setItem('bc-golf-practice-v1',JSON.stringify({'ember-links':2})));

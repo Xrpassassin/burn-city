@@ -63,7 +63,7 @@ try{
    await press(entry);
    try{await page.waitForURL('**/golf/**',{timeout:60000})}
    catch(error){console.error('GOLF_LAUNCH_DIAGNOSTIC '+JSON.stringify({trace,url:page.url(),errors}));await shoot('launch-failed');throw error}
-   await visibleField();await layout();await shoot('tee');
+   await visibleField();assert.equal(new URL(page.url()).searchParams.has('round'),false);assert.equal((await snapshot()).round,null);await layout();await shoot('tee');
    assert.equal(await page.locator('#club option').count(),17);assert.equal(await page.locator('#club').inputValue(),'5i');
    const sw=await page.locator('#swing').boundingBox(),ca=await page.locator('#cancel').boundingBox(),input=touch?page.touchscreen:page.mouse;
    if(touch){await input.tap(sw.x+sw.width/2,sw.y+sw.height/2);await input.tap(ca.x+ca.width/2,ca.y+ca.height/2)}

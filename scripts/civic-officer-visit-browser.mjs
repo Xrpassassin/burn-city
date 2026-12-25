@@ -55,7 +55,7 @@ async function activate(actor){
 // Read only the actual presented native button and existing shared state.
 // Capture the TRUSTED event before the real game's touchstart handler; a tap
 // on a stale prompt or different element must never count as a confrontation.
-async function useFreshDex(actor,sent,beginObservation){
+async function useFreshDex(actor,sent){
   const p=actor.p;await p.bringToFront();
   await p.evaluate(()=>{
     const button=document.getElementById('tUse');
@@ -67,20 +67,36 @@ async function useFreshDex(actor,sent,beginObservation){
       const wireDist=row?Math.hypot(pos.x-row[1],pos.z-row[3]):null,renderDist=a?Math.hypot(pos.x-a.x,pos.z-a.z):null;
       const ready=window.__cityWanted.active===true&&city.P.onGround&&!window.__exploreLock?.()&&navigator.onLine&&!document.hidden&&
         label==='Confront Dex'&&button.classList.contains('hot')&&style.display!=='none'&&style.visibility==='visible'&&style.pointerEvents!=='none'&&q.width>0&&q.height>0&&
-        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&row[3]>=55.2&&officer?.[7]==='normal'&&officer[1]<=-1.3&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2;
-      return {ready,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,officer,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
+        (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2;
+      // Prefer a longer on-screen walk at preflight. This is NOT part of
+      // Dex's actual native action eligibility; the independent officer can
+      // naturally move before a player's trusted touch arrives.
+      const preferredRoute=row?.[3]>=55.2&&officer?.[7]==='normal'&&officer[1]<=-2.4;
+      return {ready,preferredRoute,active:window.__cityWanted.active,ground:city.P.onGround,label,wireDist,renderDist,row,officer,hot:button.classList.contains('hot'),hit:hit?.id||hit?.tagName,rect:[q.x,q.y,q.width,q.height]};
     };
     window.__witnessUseRead=read;window.__witnessUseTrace=[];
     document.addEventListener('touchstart',e=>{
       const t=e.changedTouches[0];if(window.__witnessUseTrace.length<8)window.__witnessUseTrace.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,x:t?.clientX,y:t?.clientY,...read()});
     },{capture:true,passive:true});
   });
-  const before=await p.waitForFunction(()=>{const s=window.__witnessUseRead();return s.ready?s:false},null,{timeout:20000}).then(h=>h.jsonValue());
-  beginObservation();
-  await p.locator('#tUse.hot').tap({timeout:15000});
+  const before=await p.waitForFunction(()=>{const s=window.__witnessUseRead();return s.ready&&s.preferredRoute?s:false},null,{timeout:25000}).then(h=>h.jsonValue());
+  // Locator.tap's auto-wait took long enough for the independent beat to
+  // cross the whole plaza in CI. Dispatch the same real touchscreen input
+  // directly at the observed, currently hit-tested USE button center. The
+  // captured trusted event still has to hit USE with the real live Dex prompt.
+  const [x,y,w,h]=before.rect;await p.touchscreen.tap(x+w/2,y+h/2);
   const deadline=Date.now()+8000;
   while(Date.now()<deadline&&actor.requests.filter(m=>m.op==='resident-confront').length===sent)await delay(100);
-  const audit=await p.evaluate(()=>({touches:window.__witnessUseTrace,current:window.__witnessUseRead()}));
+  if(actor.requests.filter(m=>m.op==='resident-confront').length!==sent+1){
+    console.log('native USE rejected diagnostic',JSON.stringify({before,trace:await p.evaluate(()=>window.__witnessUseTrace),requests:actor.requests.slice(-3)}));
+    assert.fail('one actual native touch must send one resident confrontation');
+  }
+  return before;
+}
+// Read the captured actual input AFTER both brief rendered phases finish, so
+// WebGL software rendering is not interrupted by evaluation/screenshot work.
+async function verifyUse(actor,before,sent){
+  const audit=await actor.p.evaluate(()=>({touches:window.__witnessUseTrace,current:window.__witnessUseRead()}));
   console.log('native officer USE admission',JSON.stringify({before,...audit,requests:actor.requests.slice(-3)}));
   assert.equal(audit.touches.length,1,'exactly one native touch, not retries');
   assert.equal(audit.touches[0].trusted,true,'real phone touchstart');
@@ -151,26 +167,27 @@ try{
  // Real interaction at the known stable Dex position. While the authentic
  // officer beat is on its western leg, the resulting route is long enough
  // to observe its actual native gait, without modifying server time/routes.
- await useFreshDex(actor,sent,()=>{});
+ const touchBefore=await useFreshDex(actor,sent);
  const event=await until(()=>actor.civic.flatMap(c=>c.history).find(e=>e.seq>seqBefore&&e.kind==='resident-confront'&&e.target==='dex'));
  assert.ok(event);assert.equal(actor.requests.findLast(m=>m.op==='resident-confront')?.npc,'dex');
  const source=await until(()=>[...actor.sourceByVisit.values()].find(r=>r[7]==='startled'));
  assert.ok(source);
- // Stand down normally; the officer's independent civic walk continues.
- await press(actor,actor.p.getByRole('button',{name:'Stand down',exact:true}));
- await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:15000});
- // Read both render audits as soon as the real check pose is seen. Screenshots
- // are of the existing live scene, never a replacement rendering/debug pose.
- await Promise.all([actor,observer].map(async c=>{
-  await c.p.waitForFunction(seq=>window.__civicOfficerVisitAudit?.some(s=>s.row[8]===seq&&s.row[9]==='check'&&s.check>.25&&s.neckDelta>.025&&s.gap<.5),event.seq,{timeout:35000});
-  if(shots)await c.p.screenshot({path:shots+'/officer-visit-'+(c.touch?'phone':'desktop')+'.png'});
- }));
+ // Continuous native rAF audits are already armed. Let both existing live
+ // browsers render without expensive serial screenshot or action requests
+ // during their brief approach/check/return. No phase or rig gate changes.
  await until(()=>[actor,observer].every(c=>{const rows=[...c.rows.values()],v=rows.filter(r=>r[7]==='responding'&&r[8]===event.seq);return v.some(r=>r[9]==='return')&&rows.some(r=>r[6]>v.at(-1)[6]&&r[7]==='normal')}),35000);
  const [a,b]=[actor,observer].map(c=>verifyWire(c,event.seq,source));
  const common=a.visit.filter(r=>observer.rows.has(r[6]));assert.deepEqual([...new Set(common.map(r=>r[9]))],['approach','check','return']);
  for(const r of common)assert.deepEqual(observer.rows.get(r[6]),r,'two sockets see exactly same server row/revision');
  const trace=await Promise.all([actor,observer].map(c=>c.p.evaluate(()=>window.__civicOfficerVisitAudit)));
+ await verifyUse(actor,touchBefore,sent);
+ assert.ok(trace[0].filter(s=>s.row[8]===event.seq).every(s=>s.active===true),'officer never changed the active player mode');
+ assert.ok(trace[1].filter(s=>s.row[8]===event.seq).every(s=>s.active===false),'officer never activated the passive visitor');
  const rendered=[verifyRender(trace[0],event.seq,actor.rows),verifyRender(trace[1],event.seq,observer.rows)];
+ // Only this explicit native player input stands down after the actual
+ // officer already returned; the municipal response never changes mode.
+ await press(actor,actor.p.getByRole('button',{name:'Stand down',exact:true}));
+ await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:15000});
  const final=await Promise.all([initial(actor),initial(observer)]);
  for(const [i,c] of [actor,observer].entries()){
   assert.equal(final[i].active,false);assert.ok(dist(final[i].player,before[i].player)<.25,'no player teleport due to officer');assert.equal(final[i].count,1);assert.equal(final[i].roe,1);

@@ -78,7 +78,7 @@ async function test(config){
   }else{await page.locator('#surface').click();await endDig();}
   await wait(page,()=>window.__mineDebug.snapshot().hub&&!window.__mineDebug.snapshot().pending);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.bag,9);assert.equal(s.edits,3,'escape cancels uncompleted extraction');
   await press('sell');s=await snap(page);assert.equal(s.credits,36);assert.equal(s.bag,0);
-  await press('upgrade');s=await snap(page);assert.equal(s.credits,12);assert.equal(s.tier,1);assert.match(await page.locator('#tool').innerText(),/Reinforced/);
+  await press('upgrade');s=await snap(page);assert.equal(s.credits,12);assert.equal(s.tier,1);await wait(page,()=>document.getElementById('tool').textContent==='Reinforced pickaxe');assert.match(await page.locator('#tool').innerText(),/Reinforced/);
   await press('turn-left');s=await snap(page);target(s,3,1,0,'iron');s=await hold();assert.equal(s.bag,3);
   const saved=s;await page.clock.fastForward(s.remaining+50);
   await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,saved.epoch);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.tier,saved.tier);assert.equal(s.credits,saved.credits);assert.deepEqual(s.ore,saved.ore);assert.equal(s.edits,0);assert.equal(s.pending,false);assert.equal(s.faces,90);target(s,0,1,3,'iron');await shot('regenerated');

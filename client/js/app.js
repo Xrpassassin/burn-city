@@ -871,6 +871,11 @@ ${TAIL}
 // One ShaderMaterial per rail replaces the old additive tube material (same draw count). Activity colour/opacity keep flowing in through
 // .color / .opacity, so bridgeLook, activity ranking and the promoted merged batch are unchanged. ?tubes=0 restores the old rails.
 const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
+// Optional XRPL-local material art. The normal/legacy tube and other cities
+// stay untouched; activity rank and verified LP geometry remain authoritative.
+const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')==='1';
+const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55;
+const RAIL_CORE_GRADIENT=RAIL_GLOW?.04:EMBER_RAIL?.04:.10;
 const GLASS_RIBS=TIER==='low'?0.55:1.0;   // softer ribs on Low quality
 function glassTubeMaterial(curve,color,opacity){
  const m=new THREE.ShaderMaterial({fog:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.NormalBlending,
@@ -890,7 +895,19 @@ ${TAIL}
  Object.defineProperty(m,'opacity',{configurable:true,get:()=>m.uniforms.op.value,set:v=>{m.uniforms.op.value=v}});
  return m;
 }
-const GLASS_GLSL=`
+// The preview restores a narrow neon glow WITHIN the existing material.
+// No extra surface, draw, screen halo, or synthetic pool activity. Both
+// ordinary and promoted merged tubes use this exact same shader.
+const GLASS_GLSL=RAIL_GLOW?`
+vec4 glassTube(vec3 activity,float opacity,vec3 n,vec3 v,float u,float sections,float ribs,bool front){
+ float ndv=abs(dot(normalize(n),normalize(v)));
+ float rim=pow(1.-ndv,.9);
+ float f=fract(u*sections),rib=(1.-smoothstep(.025,.08,min(f,1.-f)))*ribs;
+ vec3 glass=mix(activity,vec3(.78,.93,1.),.10);
+ vec3 col=glass*(.18+.80*rim)+activity*rib*(.48+.24*rim);
+ float a=opacity*(front?(.06+.40*rim):(.02+.12*rim))+rib*opacity*(front?.42:.16);
+ return vec4(col,clamp(a,0.,.55));
+}`:`
 vec4 glassTube(vec3 activity,float opacity,vec3 n,vec3 v,float u,float sections,float ribs,bool front){
  float ndv=abs(dot(normalize(n),normalize(v)));
  float rim=pow(1.-ndv,.9);                                   // glass edges catch the light (Fresnel-like rim)
@@ -1091,8 +1108,8 @@ bridges.forEach(b=>{if(!b.curve||!b.core)return;
     for(let i=0;i<=R.segments;i++){
      const gradient=towerJunctionGradient(i/R.segments);
      // Preserve each pool's activity hue: the inner core matches the
-     // bridge's 55% white mix at the seam, then gently grows warmer/brighter.
-     tc.copy(ac).lerp(WHITE_C,R.core?(EMBER_RAIL?EMBER_RAIL_CORE_WHITE-.04*gradient:.55-.10*gradient):.06*gradient);
+     // bridge's local white mix at the seam, then gently grows warmer/brighter.
+     tc.copy(ac).lerp(WHITE_C,R.core?RAIL_CORE_WHITE-RAIL_CORE_GRADIENT*gradient:.06*gradient);
      for(let j=0;j<R.sides;j++){const v=R.start+i*R.sides+j;sca[v*4]=tc.r;sca[v*4+1]=tc.g;sca[v*4+2]=tc.b;}
     }}
    scA.needsUpdate=true;if(recolor)recolor()};
@@ -2226,7 +2243,7 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
 
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }
 try { if(!Q.has('nobirds')) window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim}); } catch(e) {console.warn('city birds optional pass',e)}
-{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
+{let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}
 
 function updFX(t,dt){
  FXP.balls.forEach(b=>{if(b.t<0)return;b.t+=dt;const k=b.t/1.5;
@@ -2339,6 +2356,7 @@ $('copyLink').onclick=()=>{const u=new URL(location.origin+location.pathname),r1
  if(planet){u.searchParams.set('planetary','1');u.searchParams.set('city',planet.id);}
  if(!planet&&Q.get('cityclarity')==='0')u.searchParams.set('cityclarity','0');
  if(CIVIC_GROUND)u.searchParams.set('civicground','1');
+ if(RAIL_GLOW)u.searchParams.set('railglow','1');
  for(const profile of MAUSOLEUM_PROFILES_ACTIVE)u.searchParams.set(profile.flag,'1');
  if(mode==='explore'){u.searchParams.set('mode','explore');u.searchParams.set('pos',[P.pos.x,P.pos.z,yp.yaw].map(r1).join(','))}
  else{const tg=orbit.target;u.searchParams.set('cam',[C.position.x,C.position.y,C.position.z,tg.x,tg.y,tg.z].map(r1).join(','));if(mode==='fly')u.searchParams.set('mode','fly')}

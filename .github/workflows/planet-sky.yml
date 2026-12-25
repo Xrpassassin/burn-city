@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'client/js/city-space.mjs'
+      - 'client/js/universe-flight.mjs'
+      - 'test/universe-flight.test.mjs'
+      - 'scripts/cb1-manual-browser.mjs'
       - 'client/js/planet-sky-policy*.mjs'
       - 'client/js/memes-planet-globe.mjs'
       - 'client/js/space-roam*.mjs'
@@ -13,7 +16,7 @@ permissions:
 jobs:
   city:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,3 +30,4 @@ jobs:
           python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/planet-sky-http.log 2>&1 &
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
           node scripts/planet-sky-browser.mjs http://127.0.0.1:8080
+          node scripts/cb1-manual-browser.mjs http://127.0.0.1:8080

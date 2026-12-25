@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import { landingBodies, loadLandingBodies, departureFrom } from '../client/js/universe-flight.mjs';
+import { landingBodies, loadLandingBodies, departureFrom, departureBody } from '../client/js/universe-flight.mjs';
 import { BODIES, boundsPull, nearestPrompt, surfaceDistance, approachPoint, spaceState, advanceSpaceFlight } from '../client/js/space-roam-core.mjs';
 test('routes fail closed and only known pilot planets can be enabled', async()=>{
  const sleep=async()=>{};
@@ -31,4 +31,11 @@ test('pilot worlds are separate, selectable, and safe to approach and depart',()
   const f=advanceSpaceFlight(spaceState({x:b.x,y:b.y,z:b.z+10},0,0,0),.03,{},0,[...BODIES,...landingBodies]);
   assert.equal(f.bumped,true); assert.ok(surfaceDistance(b,f)>=b.margin-1e-8);
  }
+});
+test('XRPL has no departure body; exact civilization IDs still depart normally',()=>{
+ const bodies=[...BODIES,...landingBodies];
+ assert.equal(bodies.find(b=>b.city===undefined)?.id,'memes-planet','regression fixture reproduces false match');
+ for(const id of [undefined,null,'','xrpl','SOLANA','unknown',0])assert.equal(departureBody(bodies,id),null);
+ for(const b of landingBodies)assert.equal(departureBody(bodies,b.city),b);
+ assert.equal(departureBody(BODIES,'solana'),null);
 });

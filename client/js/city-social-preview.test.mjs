@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lowStreetWalkerCounts,socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
+import {lowStreetWalkerCounts,socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentRow,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
 import {npcProfile} from './npc-life-core.mjs';
 const ids=['resident-19','resident-123'];
 const calm=[
@@ -107,4 +107,22 @@ test('autonomous decision receipt is typed, paired and cannot invent an orphan o
   [deferred[0],deferred[1].map((v,i)=>i===12?'fake-reason':v)],
   [deferred[0],deferred[1].map((v,i)=>i===8?'work':v)]
  ]) assert.equal(sharedSocialPair(bad),null);
+});
+
+test('NPC help receipts admit only exact helper, target and phase; ordinary and player support remain distinct',()=>{
+ const helping=['resident-19',6.1,0,54,-Math.PI/2,1,40,'normal','work','help-approach',9,'dex','nearby-distress'];
+ const other=['resident-123',14,0,54,0,1,41,'normal','work','walking'];
+ assert.deepEqual(sharedSocialPair([helping,other]),[helping,other]);
+ assert.equal(sharedSocialActivity(helping,helping[0]),'Going to check on Dex');
+ assert.equal(sharedSocialPair([helping,hold[1]]),null,'no orphan meeting');
+ assert.equal(sharedSocialPair([helping.map((v,i)=>i===11?'calloway':v),other]),null);
+ assert.equal(sharedSocialPair([helping.map((v,i)=>i===0?'resident-123':v),other]),null);
+ assert.equal(sharedSocialPair([helping.map((v,i)=>i===9?'help-check':v),other]),null,'check must hold at exact stand-off');
+ const check=helping.map((v,i)=>i===1?5.8:i===5?0:i===9?'help-check':v);
+ assert.ok(sharedSocialPair([check,other]));assert.equal(sharedSocialActivity(check,check[0]),'Checking on Dex');
+ const someone=['dex',4,0,54,Math.PI/2,0,50,'reassured',9,'npc-help','resident-19'];
+ assert.equal(sharedResidentRow([someone],'dex'),someone);
+ assert.equal(sharedResidentRow([someone.map((v,i)=>i===10?'resident-123':v)],'dex'),null);
+ assert.equal(sharedResidentRow([someone.map((v,i)=>i===9?'fake':v)],'dex'),null);
+ assert.equal(sharedResidentRow([someone.slice(0,9)],'dex')[7],'reassured','existing player support stays valid');
 });

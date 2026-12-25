@@ -87,3 +87,25 @@ console.log('Social visit foundation: canonical identity and 61-minute overlap; 
  familiar.advance(750);assert.ok(familiar.visit.snapshot().rows.every(r=>r[7]==='meeting'),'earlier real social encounters change future choice');
  console.log('Autonomous choice: real previous meetings, duplicate/false/blocked/off guards, partner changes route, bounded recovery, same event with different relationship chooses continue.');
 }
+
+// No completed help memory from a busy/recovered target or obstructed path.
+{
+ const source=['dex',4,0,54,0,0,41,'startled'];
+ let stage=600,t=0,available=true,accepted=0,routeAllowed=true;
+ const visit=makeSocialVisit({now:0,minute:()=>stage,decisions:true,help:true,check:r=>r.x0!==5.8||routeAllowed,
+  helpTarget:()=>available?source:null,acceptHelp:()=>{accepted++;return true;}});
+ const advance=ms=>{for(let end=t+ms;t<end;)visit.tick(t+=250,'layout');};
+ visit.tick(0,'layout');routeAllowed=false;
+ assert.equal(visit.considerIncident(1,source,t,()=>false),null,'extra path blocked at decision');
+ routeAllowed=true;available=false;
+ assert.equal(visit.considerIncident(2,source,t,()=>false),null,'already recovered/busy recipient cannot accept');
+ available=true;
+ assert.equal(visit.considerIncident(3,source,t,()=>false).choice,'help');
+ assert.equal(visit.considerIncident(3,source,t,()=>false),null,'duplicate cannot replay');
+ advance(500);assert.ok(visit.snapshot().rows[0][1]<7);
+ available=false;advance(2500);
+ assert.equal(accepted,0,'recipient recovered before arrival, no fictitious help memory');
+ assert.ok(visit.snapshot().rows[0].length===8);
+ stage=0;advance(4000);available=true;
+ assert.equal(visit.considerIncident(4,source,t,()=>false).choice,'continue','failed help cannot tip future rest choice');
+}

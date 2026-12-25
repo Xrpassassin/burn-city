@@ -7,6 +7,8 @@ on:
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/mine-entrance*.mjs'
+      - 'scripts/ember-mine-entrance-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
       - 'client/js/experience-registry.mjs'
@@ -20,6 +22,8 @@ on:
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/mine-entrance*.mjs'
+      - 'scripts/ember-mine-entrance-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
       - 'client/js/experience-registry.mjs'
@@ -44,6 +48,9 @@ jobs:
           node --check scripts/mine-stone-browser.mjs
           node client/mine/city-return.test.mjs
           node --check scripts/ember-mine-city-browser.mjs
+          node client/js/mine-entrance-core.test.mjs
+          node --check client/js/mine-entrance.mjs
+          node --check scripts/ember-mine-entrance-browser.mjs
           node --test client/js/experience-registry.test.mjs
       - run: npm ci --ignore-scripts
       - run: npm install --no-save --package-lock=false playwright@1.56.1
@@ -63,6 +70,10 @@ jobs:
           MINE_SHOTS: ember-mine-preview-output
       - name: Native city launcher and exact return
         run: node scripts/ember-mine-city-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Native physical mine entrance and return
+        run: node scripts/ember-mine-entrance-browser.mjs
         env:
           MINE_SHOTS: ember-mine-preview-output
       - name: Actual matched stone material and dig parity

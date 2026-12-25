@@ -57,6 +57,8 @@ import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City 
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
 import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip} from '../mine/city-return.mjs';
+import {installMineEntrance} from './mine-entrance.mjs';
+import {canonicalMineSite,reserveMineSite,releaseMineReservations} from './mine-entrance-core.mjs';
 import { createBurnCityExperienceRegistry, registerGolfPractice } from './experience-registry.mjs';
 import {RETURN_KEY as GOLF_RETURN,golfCityEnabled,prepareGolfLaunch,takeGolfCityReturn,hasGolfHistoryMarker,clearGolfHistoryMarker,takeGolfHistoryReturn,resumeCachedGolfOrigin} from '../golf/return.mjs';
 import { installEstatesIslandLive } from './estates-island-live.mjs';
@@ -815,6 +817,11 @@ if(!planet&&connectedRoads&&N.XRP){
 }
 // road clearance (streets are 9.6 m incl. sidewalks); used deterministically by every placement below and by the load-time audit
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;
+// Reserve the same physical mine site before quality-dependent scenery.
+const mineEntranceSite=!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available?
+ canonicalMineSite({streets,colliders,launchpad:LPD.c,park:PARKA,lakeAngle:window.__lakePref??.35,inLake:estateLake(BASE_NODES,[LPD.c])}):null;
+const mineEntranceReservations=reserveMineSite(mineEntranceSite,colliders);
+
 
 const ROLEC={amm:0x3cf3ff,blackhole:0x2a2a33,exchange:0xffc23a};
 function satsFor(n){
@@ -2296,6 +2303,13 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
    if(near){ST.near++;im.setMatrixAt(i,z0)}else{far++;const g=n.group.scale,w=n.w0*1.25*g.x;M.compose(_pv.set(n.pos.x,0,n.pos.z),_pq.identity(),_ps.set(w,n.h0*g.y,w));im.setMatrixAt(i,M)}}
    im.visible=far>0;im.instanceMatrix.needsUpdate=true})}}
 
+// Optional physical local-practice entrance. Same validated launcher and return.
+if(!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available){
+ try{installMineEntrance({THREE,scene:S,site:mineEntranceSite,reservations:mineEntranceReservations,streets,colliders,props:window.__props,estate:ESTATE,isWet:wet,
+  canOffer:p=>window.__ready===true&&mode==='explore'&&P.onGround&&window.__cityWanted?.canLeaveForPractice===true&&mineSafeGround(p),
+  enter:()=>void EXPERIENCE_REGISTRY.enter('ember-mine').then(result=>{if(!result.ok)window.__bcToast?.(result.error?.message||'Ember Mine entrance unavailable');}),debug:Q.get('debug')==='1'});}
+ catch(e){releaseMineReservations(colliders,mineEntranceReservations);console.warn('Ember Mine entrance optional preview',e);}
+}
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }
 try { if(!Q.has('nobirds')) window.__cityBirds=installCityBirds({scene:S,nodes:BASE_NODES,tier:TIER,anim}); } catch(e) {console.warn('city birds optional pass',e)}
 {let af=0;anim.push(t=>{if(MOBILE&&(af++%3))return;for(const b of bridges){if(b.act==null||!b.group.visible)continue;const k=b.act,sp=.6+4.4*k*k;b.core.material.color.copy(b.actCol).lerp(WHITE_C,RAIL_CORE_WHITE);b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(t*sp+b.r*7)))}})}

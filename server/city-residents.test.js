@@ -208,3 +208,52 @@ test('officer fallback is harmless; later event cannot retarget; changed blocked
  wall=true;version++;a.tick(7000);assert.equal(row(id),undefined,'newly obstructed corridor fails closed');
  a.tick(end);assert.equal(row(id)[7],'normal');assert.deepEqual(row(id).slice(1,4),start.slice(1,4));
 });
+
+// A real existing distressed citizen may recover sooner because a nearby
+// canonical resident chooses help. No fabricated support event or new actor.
+{
+ const {sharedSocialPair,sharedResidentRow}=require('../client/js/citizens-core.mjs');
+ const {HELP_ROUTE}=require('./city-resident-social');
+ assert.ok(checkedRoute({route:HELP_ROUTE}));
+ const work=Date.UTC(2026,11,26,17),rest=Date.UTC(2026,11,27,7);
+ let t=work;
+ const a=makeResidents(()=>{},{now:t,social:true,decisions:true,help:true});
+ const row=id=>a.snapshot().find(r=>r[0]===id);
+ const advance=(ms,trace=[])=>{for(let until=t+ms;t<until;){a.tick(t+=250);trace.push(a.snapshot());}return trace;};
+ const incident=seq=>{
+   const d=row('dex');assert.ok(d&&d[7]==='normal'&&d[3]<=55);
+   assert.equal(a.confront('dex',{x:2.8,y:0,z:d[3]},t),true);
+   a.observeIncident('dex',seq,t);
+ };
+ const clearDex=()=>{for(let i=0;i<50;i++){const d=row('dex');if(d?.[7]==='normal'&&d[3]<=55)return;advance(250);}assert.fail('ordinary Dex never reached clear segment');};
+ incident(10);
+ assert.equal(row('resident-19')[9],'help-approach');
+ assert.equal(a.confront('resident-19',{x:7,y:0,z:54},t),false,'helper not a new combat target');
+ const trace=advance(9000);
+ const actualHelp=trace.find(rows=>rows.some(r=>r[0]==='dex'&&r[7]==='reassured'&&r[9]==='npc-help'));
+ assert.ok(actualHelp,'actual target recovery must happen after checked approach');
+ const helped=sharedResidentRow(actualHelp,'dex');assert.deepEqual(helped.slice(8),[10,'npc-help','resident-19']);
+ assert.equal(actualHelp.find(r=>r[0]==='resident-19')[9],'help-check');
+ assert.ok(trace.every(rows=>sharedSocialPair(rows)),'actual combined row schema remains valid');
+ const morgans=trace.map(rows=>rows.find(r=>r[0]==='resident-19'));
+ assert.ok(morgans.some(r=>r[1]===5.8&&r[9]==='help-check'&&r[5]===0));assert.ok(morgans.some(r=>r[9]==='help-return'));
+ for(let i=1;i<morgans.length;i++)assert.ok(Math.abs(morgans[i][1]-morgans[i-1][1])<=.4,'ordinary bounded helper walking');
+ assert.equal(row('resident-19').length,10);
+ assert.equal(row('dex').length,8);
+ // Next ordinary rest context: this same resident has a real successful
+ // interaction with Dex in its mind, which tips its existing goal utility.
+ a.tick(t=rest);advance(4000);clearDex();incident(11);
+ assert.deepEqual(row('resident-19').slice(9),['help-approach',11,'dex','learned-help']);
+ const follow=advance(9000);
+ assert.ok(follow.some(rows=>rows.some(r=>r[0]==='dex'&&r[7]==='reassured'&&r[8]===11&&r[9]==='npc-help')));
+ // Counterfactual same actual clear rest incident, no prior successful help.
+ const cold=makeResidents(()=>{},{now:rest,social:true,decisions:true,help:true});
+ assert.equal(cold.confront('dex',{x:2.8,y:0,z:54},rest),true);cold.observeIncident('dex',11,rest);
+ assert.equal(cold.snapshot().find(r=>r[0]==='resident-19')[9],'idle');
+ // Feature off preserves all existing rows/behavior on identical event.
+ const off=makeResidents(()=>{},{now:work,social:true,decisions:true,help:false});
+ assert.equal(off.confront('dex',{x:2.8,y:0,z:54},work),true);off.observeIncident('dex',10,work);
+ assert.equal(off.snapshot().find(r=>r[0]==='resident-19').length,10);
+ assert.ok(!off.snapshot().some(r=>r[9]==='npc-help'));
+ console.log('Actual NPC help: checked physical approach, actual Dex recovery, same rest choice changes after successful helping, no new combat/support event.');
+}

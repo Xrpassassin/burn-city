@@ -29,13 +29,20 @@ export async function createDecisionTrigger(origin){
   // Dex's existing moving route passes behind a real plaza obstacle. Wait
   // for the naturally unobstructed part of that route, not an injected pose.
   const deadline=Date.now()+15000;
-  let seen=null;
+  let seen=null,lastPose=Date.now();
   while(Date.now()<deadline){
-    const r=actor.latest?.m.residents?.find(q=>q[0]==='dex');
-    if(r?.[7]==='normal'&&r[3]>=54&&r[3]<=55&&Date.now()-actor.latest.at<450){seen=r;break;}
-    await delay(100);
+    const m=actor.latest?.m,r=m?.residents?.find(q=>q[0]==='dex');
+    // Keep the ordinary ground pose current while waiting. Admission must
+    // be based on the latest usable roster marker, not an earlier snapshot.
+    // At the north endpoint Dex is resting or moving into the clear segment,
+    // not about to walk behind the plaza obstacle between wire and input.
+    if(r?.[7]==='normal'&&r[3]>=54&&r[3]<=54.8&&
+       (r[5]===0||Math.cos(r[4])<0)&&m.wanted?.some(q=>q[0]===w.id&&q[6]===layoutV)&&Date.now()-actor.latest.at<450){seen=r;break;}
+    if(Date.now()-lastPose>750){send(actor,pose);lastPose=Date.now();}
+    await delay(80);
   }
   assert.ok(seen,'actual Dex visible on unobstructed segment');
+  console.log('actual decision input admission',JSON.stringify({source:seen,roster:actor.latest.m.wanted?.find(q=>q[0]===w.id),poseAge:Date.now()-lastPose,snapshotAge:Date.now()-actor.latest.at}));
   send(actor,pose);send(actor,{t:'wanted',op:'resident-confront',npc:'dex',layoutV});
   const accepted=await find(actor,m=>m.t==='wanted'&&m.id===w.id&&m.active&&m.why==='resident-confront');
   const event=await find(actor,m=>m.t==='civic'&&m.civic.lastSeq>prior&&m.civic.history.some(e=>e.seq===m.civic.lastSeq&&e.kind==='resident-confront'&&e.target==='dex'));

@@ -15,7 +15,17 @@ function scheduleStage(profile,minute){
   return t<75?'breakfast':t<540+profile.shift?'work':t<720+profile.shift?'errands':t<960?'social':'rest';
 }
 const round=v=>Math.round(v*10)/10;
-const MEETING='plaza-meeting',QUIET='plaza-quiet';
+const MEETING='plaza-meeting',QUIET='plaza-quiet',HELP='plaza-help',DUTY='plaza-duty';
+const HELPER='resident-19',HELP_X=5.8,HELP_Z=54;
+const HELP_ROUTE=Object.freeze({x0:HELP_X,z0:HELP_Z,x1:8.5,z1:HELP_Z});
+const HELP_PAUSE_MS=2400;
+function chooseHelpGoal(actor,stage){
+  const familiar=actor.mind.relationships.get('dex')||0;
+  return chooseNpcPlace(actor.mind,[
+    {id:HELP,x:HELP_X,z:HELP_Z,friendship:familiar},
+    {id:stage==='work'?DUTY:QUIET,x:actor.route.x0,z:actor.route.z0}
+  ],stage)?.id;
+}
 const socialChoices=(a,other,closed=false)=>[
   {id:MEETING,x:a.route.x1,z:a.route.z1,friendship:a.mind.relationships.get(other.route.id)||0,closed},
   {id:QUIET,x:a.route.x0,z:a.route.z0}
@@ -25,10 +35,11 @@ const socialChoices=(a,other,closed=false)=>[
 function chooseSocialGoal(actor,partner,meetingUnavailable=false){
   return chooseNpcPlace(actor.mind,socialChoices(actor,partner,meetingUnavailable),'social')?.id||QUIET;
 }
-function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checkedSocialRoute(route),decisions=false}={}){
+function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checkedSocialRoute(route),decisions=false,help=false,helpTarget=()=>null,acceptHelp=()=>false}={}){
   let last=now,layoutVersion,valid=false,revision=0,signature='',rows=[];
   const actors=ROUTES.map(route=>{const profile=npcProfile(route.id);return {route,profile,mind:decisions?createNpcMind(profile):null,progress:0,goal:0,yaw:0};});
-  let lastIncidentSeq=0,deferred=null,meetingRecorded=false,currentStages=[];
+  let lastIncidentSeq=0,deferred=null,helpPlan=null,meetingRecorded=false,currentStages=[];
+  const safeHelpRoute=()=>{try{return check(HELP_ROUTE);}catch{return false;}};
   const position=a=>({x:a.route.x0+(a.route.x1-a.route.x0)*a.progress,y:0,z:a.route.z0+(a.route.z1-a.route.z0)*a.progress});
   // Called solely after the existing civic bridge accepted a real resident
   // confrontation. No client request, actor identity, or player pose stored.
@@ -37,8 +48,24 @@ function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checked
        !['dex','calloway'].includes(source[0])||source[7]!=='startled'||![source[1],source[2],source[3]].every(Number.isFinite)||
        source[2]!==0||typeof blocked!=='function')return null;
     lastIncidentSeq=seq; // even an irrelevant accepted event cannot be replayed later
-    if(deferred||!currentStages.every(s=>s==='social')||currentStages.length!==2)return null;
+    if(deferred||helpPlan||currentStages.length!==2)return null;
     const incident={x:source[1],y:0,z:source[3]};
+    const helper=actors[0],helperPos=position(helper),stage=currentStages[0];
+    // Optional independent help goal only during a nearby ordinary shift or
+    // rest, not at the expense of an active shared meeting. The existing
+    // distressed citizen and the entire small stand-off corridor must exist.
+    if(help&&source[0]==='dex'&&source[1]===4&&source[3]>=54&&source[3]<=55&&
+       ['work','rest'].includes(stage)&&helperPos.x>=7&&helperPos.x<=8.5&&
+       !blocked(helperPos,incident)&&safeHelpRoute()&&helpTarget(seq,at)){
+      const choice=chooseHelpGoal(helper,stage);
+      if(choice===HELP){
+        helpPlan={seq,stage,origin:helper.progress,originalGoal:helper.goal,phase:'help-approach',
+          reason:(helper.mind.relationships.get('dex')||0)>0?'learned-help':'nearby-distress'};
+        return {seq,initiator:HELPER,choice:'help',reason:helpPlan.reason};
+      }
+      return {seq,initiator:HELPER,choice:'continue',reason:'ordinary-goal'};
+    }
+    if(!currentStages.every(s=>s==='social'))return null;
     const witnesses=actors.map(a=>({a,pos:position(a)})).map(o=>({...o,distance:Math.hypot(o.pos.x-incident.x,o.pos.z-incident.z)}))
       .filter(o=>o.distance<=4+8*o.a.profile.curiosity&&!blocked(o.pos,incident)).sort((a,b)=>a.distance-b.distance);
     if(!witnesses.length)return null;
@@ -59,21 +86,44 @@ function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checked
   function tick(at,version){
     if(!Number.isFinite(at)||at<last)return snapshot();
     const t=Math.max(last,at),dt=Math.min(.5,(t-last)/1000);last=t;
-    if(version!==layoutVersion||layoutVersion===undefined){layoutVersion=version;try{valid=actors.every(a=>check(a.route));}catch{valid=false;}}
+    if(version!==layoutVersion||layoutVersion===undefined){layoutVersion=version;try{valid=actors.every(a=>check(a.route))&&(!helpPlan||check(HELP_ROUTE));}catch{valid=false;}}
     if(!valid){
       if(rows.length){rows=[];revision++;signature='';}
       for(const a of actors){a.progress=0;a.goal=0;a.yaw=0;}
-      deferred=null;meetingRecorded=false;currentStages=[];
+      deferred=null;helpPlan=null;meetingRecorded=false;currentStages=[];
       return snapshot();
     }
-    const m=minute(t);if(!Number.isFinite(m)){currentStages=[];deferred=null;if(rows.length){rows=[];revision++;signature='';}return snapshot();}
+    const m=minute(t);if(!Number.isFinite(m)){currentStages=[];deferred=null;helpPlan=null;for(const a of actors){a.progress=0;a.goal=0;a.yaw=0;}if(rows.length){rows=[];revision++;signature='';}return snapshot();}
     const stages=actors.map(a=>scheduleStage(a.profile,m));currentStages=stages;
     const scheduledSocial=stages.every(s=>s==='social');
     if(deferred&&(!scheduledSocial||t>=deferred.until))deferred=null;
-    const social=scheduledSocial&&!deferred;
+    const social=scheduledSocial&&!deferred&&!helpPlan;
     const wasMeeting=actors.every(a=>a.progress===1)&&!social;
     for(let i=0;i<actors.length;i++){
       const a=actors[i],stage=stages[i],r=a.route,dx=r.x1-r.x0,dz=r.z1-r.z0,len=Math.hypot(dx,dz);
+      if(helpPlan&&a.route.id===HELPER){
+        const plan=helpPlan,goal=(HELP_X-r.x0)/dx;
+        if(plan.phase==='help-approach'&&(!helpTarget(plan.seq,t)||stage!==plan.stage))plan.phase='help-return';
+        if(plan.phase==='help-check'&&t>=plan.holdUntil)plan.phase='help-return';
+        const destination=plan.phase==='help-return'?plan.origin:goal;
+        const before=a.progress,delta=destination-before,step=Math.min(Math.abs(delta),dt*a.profile.pace/len);
+        a.progress=step>=Math.abs(delta)?destination:before+Math.sign(delta)*step;
+        a.moving=a.progress!==before;
+        if(a.moving)a.yaw=Math.atan2(dx*Math.sign(delta),dz*Math.sign(delta));
+        if(plan.phase==='help-approach'&&a.progress===goal){
+          const target=helpTarget(plan.seq,t);
+          if(target&&acceptHelp(plan.seq,t,position(a))){
+            // Learn only from an accepted actual recovery, never from an
+            // intention, failed path, or fictitious prior neighbor.
+            learnNpc(a.mind,'help',HELP,t,'dex');
+            plan.phase='help-check';plan.holdUntil=t+HELP_PAUSE_MS;
+            a.yaw=Math.atan2(target[1]-HELP_X,target[3]-HELP_Z);a.moving=false;
+          }else plan.phase='help-return';
+        }else if(plan.phase==='help-return'&&a.progress===plan.origin){
+          a.goal=plan.originalGoal;helpPlan=null;
+        }
+        continue;
+      }
       // Both actual social schedules must overlap. Outside the overlap, use
       // the small existing plaza lanes; their labels report schedule, not a
       // claim to have reached a separate home/shop/workplace.
@@ -97,9 +147,10 @@ function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checked
     meetingRecorded=meeting;
     const next=actors.map((a,i)=>{
       const r=a.route,k=a.progress;
-      const phase=deferred?'defer':meeting?'meeting':social?'approach':a.moving?'walking':'idle';
+      const helperPhase=helpPlan&&r.id===HELPER?helpPlan.phase:null;
+      const phase=helperPhase|| (deferred?'defer':meeting?'meeting':social?'approach':a.moving?'walking':'idle');
       return [r.id,round(r.x0+(r.x1-r.x0)*k),0,round(r.z0+(r.z1-r.z0)*k),a.yaw,a.moving?1:0,stages[i],phase,
-        ...(deferred?[deferred.seq,deferred.initiator,r.id===deferred.initiator?'nearby-disturbance':'partner-deferred']:[])];
+        ...(helperPhase?[helpPlan.seq,'dex',helpPlan.reason]:deferred?[deferred.seq,deferred.initiator,r.id===deferred.initiator?'nearby-disturbance':'partner-deferred']:[])];
     });
     const key=JSON.stringify(next);
     if(key!==signature){signature=key;revision++;rows=next;}
@@ -108,4 +159,4 @@ function makeSocialVisit({now=Date.now(),minute=localMinute,check=route=>checked
   function snapshot(){return {revision,rows:rows.map(r=>r.slice())};}
   return {tick,snapshot,considerIncident};
 }
-module.exports={ROUTES,checkedSocialRoute,localMinute,scheduleStage,makeSocialVisit,chooseSocialGoal};
+module.exports={ROUTES,checkedSocialRoute,localMinute,scheduleStage,makeSocialVisit,chooseSocialGoal,HELP_ROUTE,HELP_PAUSE_MS};

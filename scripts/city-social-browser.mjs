@@ -97,6 +97,7 @@ async function sample(client,{stage,phase,visible=false,changedFrom=null}){
   if(changedFrom&&!rows.some((r,i)=>Math.abs(r[1]-changedFrom[i])>.2))return false;
   if(actors.some((a,i)=>!a?.authorityBound||a.hidden||!a.sharedSocial||a.sharedResidentRevision!==rows[i][6]||Math.hypot(a.x-rows[i][1],a.z-rows[i][3])>.5))return false;
   if(visible&&actors.some((a,i)=>!a.slot?.root.visible||!a.slot.root.getObjectByProperty('isSkinnedMesh',true)||Math.abs(Math.atan2(Math.sin(a.slot.root.rotation.y-rows[i][4]),Math.cos(a.slot.root.rotation.y-rows[i][4])))>.18||a.tag?.style.display==='none'))return false;
+  if(visible&&phase==='meeting'&&actors.some(a=>!a.sharedSocialMeeting))return false;
   if(visible&&actors.some(a=>{const r=a.tag?.getBoundingClientRect();return !r||r.left<4||r.right>innerWidth-4||r.top<4||r.bottom>innerHeight-4;}))return false;
   return {rows,actors:actors.map(a=>({id:a.sharedSocialId,name:a.sharedSocialProfile.name,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',activity:a.sharedLifeActivity,xy:[a.x,a.y,a.z],slot:a.i,model:a.model,rig:!!a.slot?.root.visible,root:a.slot?.root.position.toArray(),yaw:a.slot?.root.rotation.y,local:a.mind?.profile.id??null,localPosePreserved:!!a.sharedSocialLocal,sourceSlot:a.src===c.pedMesh,hidden:a.hidden})),visibleCount:cc.agents.filter(a=>a.src===c.pedMesh).length,streetSlots:c.pedMesh.count,allCount:cc.agents.length,canonical:cc.agents.filter(a=>a.sharedSocial).map(a=>a.sharedSocialId).sort(),active:!!window.__cityWanted?.active,player:c.P.pos.toArray(),mode:c.getMode(),near:cc.stats.near,budget:cc.stats.budget.near,camera:c.C.position.toArray()};
  },{ids,stage,phase,visible,changedFrom},{timeout}).then(h=>h.jsonValue());
@@ -119,8 +120,8 @@ async function auditStart(client){
    function sample(){
     const cc=window.__cityCitizens;
     const a=ids.map(id=>cc.agents.find(a=>a.sharedSocialId===id));
-    if(a.every(x=>x?.authorityBound&&!x.hidden)&&window.__socialAudit.length<2000)
-      window.__socialAudit.push({at:performance.now(),x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity)});
+    if(a.every(x=>x?.authorityBound&&!x.hidden)&&Number.isFinite(cc.socialFrameAt)&&cc.socialFrameAt!==window.__socialAudit.at(-1)?.at&&window.__socialAudit.length<2000)
+      window.__socialAudit.push({at:cc.socialFrameAt,x:a.map(x=>x.x),z:a.map(x=>x.z),phase:a.map(x=>x.sharedSocialMeeting?'meeting':x.sharedLifeActivity)});
     if(performance.now()<until)requestAnimationFrame(sample);
    }
    requestAnimationFrame(sample);
@@ -132,6 +133,7 @@ function auditMotion(samples){
  let moved=[false,false];
  for(let i=1;i<samples.length;i++){
   const a=samples[i-1],b=samples[i],dt=(b.at-a.at)/1000;
+  assert.ok(dt>0,'actual completed frame stamps strictly increase');
   for(let j=0;j<2;j++){
    const d=Math.hypot(b.x[j]-a.x[j],b.z[j]-a.z[j]);if(d>.02)moved[j]=true;
    assert.ok(d<=Math.max(.12,dt*1.85+.05),'no rendered teleport '+JSON.stringify({dt,d,a,b}));

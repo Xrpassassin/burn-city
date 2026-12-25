@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
-import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose } from './citizens-motion.mjs';
+import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
 import { makeLifeLayer } from './citizens-life.mjs';
@@ -208,7 +208,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     document.body.append(closureSign);
   }
   const fr = new THREE.Frustum(), pm = new THREE.Matrix4(), sph = new THREE.Sphere(new THREE.Vector3(), 1.2), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3();
-  let nearSet = [], pickT = 0, last = performance.now(), fpsN = 0;
+  let nearSet = [], pickT = 0, last = performance.now(), lastSocialFrame=last, fpsN = 0;
   const grid = makeGrid(2), liveMotion = {...MOTION, snap: Infinity};
   const cityNav = lives ? cityNpcNavigation() : null;
   const collisionFree = cityNav?.segment;
@@ -263,9 +263,10 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
   }
   const lifeLayer = makeLifeLayer(THREE);
   const chatPoses = new Set();
-  function tick() {
+  function tick(frameAt=performance.now()) {
     requestAnimationFrame(tick); if (window.__cityPaused) return;
     const now = performance.now(), wallDt=Math.min(.8,(now-last)/1000),dt=Math.min(.1,wallDt); last = now; if (dt <= 0) return;
+    const socialDt=sharedSocialFrameDelta(lastSocialFrame,frameAt);lastSocialFrame=frameAt;
     if (lives) pumpNpcRoutes(now);
     hideCapsules();   // keep the legacy capsule crowd hidden; anything that re-shows it would overlay the 3D people
     const cam = c.C; cam.updateMatrixWorld(); pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); fr.setFromProjectionMatrix(pm);
@@ -306,17 +307,19 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           continue;
         }
         delete a.sharedResidentMissing;
-        a.hidden=false;a.scuffling=false;a.sharedSocial=social;a.sharedSocialMeeting=social&&row[9]==='meeting';
+        a.hidden=false;a.scuffling=false;a.sharedSocial=social;a.sharedSocialMeeting=false;
         const [,x,y,z,yaw,moving,revision,state]=row;
         if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
-        const dutyOfficer=sharedId===SHARED_OFFICER.id,receiptDt=dutyOfficer||social?wallDt:dt;
+        const dutyOfficer=sharedId===SHARED_OFFICER.id,receiptDt=social?socialDt:dutyOfficer?wallDt:dt;
         const ease=1-Math.exp(-12*receiptDt);
         // This shared beat actor must catch up to its actual server row on a
         // slow phone, but not jump across the plaza after a stalled frame.
-        const gap=Math.hypot(x-a.x,z-a.z),move=(dutyOfficer||social)&&gap>0?Math.min(ease,receiptDt*(social?1.8:2.4)/gap):ease;
+        const gap=Math.hypot(x-a.x,z-a.z),move=dutyOfficer&&gap>0?Math.min(ease,receiptDt*2.4/gap):ease;
         const turn=wrap(yaw-a.yaw)*ease;
-        a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;a.yaw=wrap(a.yaw+(dutyOfficer?Math.max(-4*receiptDt,Math.min(4*receiptDt,turn)):turn));
+        const socialStep=social?stepSharedSocialMotion(a,x,z,receiptDt):0;
+        if(!social){a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;}
+        a.yaw=wrap(a.yaw+(dutyOfficer?Math.max(-4*receiptDt,Math.min(4*receiptDt,turn)):turn));
         a.y=y;a.n??={x,z,yaw};a.n.x=x;a.n.z=z;a.n.yaw=yaw;
         a.sharedResidentRevision=revision;a.sharedResidentState=state;
         a.tag?.classList.toggle('czSharedStartled',a.sharedResidentState==='startled');
@@ -330,9 +333,13 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         a.sharedReactionW=(a.sharedReactionW||0)+((a.sharedResidentState==='startled'?1:0)-(a.sharedReactionW||0))*(1-Math.exp(-8*dt));
         a.sharedDutyW=(a.sharedDutyW||0)+((state==='acknowledging'?1:0)-(a.sharedDutyW||0))*(1-Math.exp(-8*receiptDt));
         a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment');
-        a.v+=((moving ? .8 : 0)-a.v)*ease;a.lean=0;
+        // A held server row can still be approaching on a slow display.
+        // Advance real gait by covered distance until the visible body arrives.
+        const visualSpeed=social?(receiptDt>0?socialStep/receiptDt:a.v):(moving?.8:0);
+        a.v+=(visualSpeed-a.v)*ease;a.lean=0;
+        a.sharedSocialMeeting=social&&row[9]==='meeting'&&Math.hypot(x-a.x,z-a.z)<.06&&a.v<.25&&Math.abs(wrap(yaw-a.yaw))<.18;
         a.yawRate=wrap(a.yaw-prevYaw)/dt;
-        const step=oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
+        const step=social?socialStep:oldX===a.x&&oldZ===a.z?0:Math.min(.2,Math.hypot(a.x-oldX,a.z-oldZ));
         const pivot=a.v<.35?Math.abs(wrap(a.yaw-prevYaw))*.22:0;
         a.ph=(a.ph+(step+pivot)/FAR[a.model].stride)%1;
         const ww=Math.min(1,Math.max(a.v/.75,pivot>0?Math.min(.6,Math.abs(a.yawRate)*.4):0));
@@ -427,6 +434,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }
+    CC.socialFrameAt=frameAt; // same rAF clock as the completed visible state
     CC.stats = { agents: agents.length, far: drawn, near: nearSet, named: named.length, learning: agents.filter(a => a.mind).length, navigation: lives ? cityNpcNavigation().stats : null, budget: B };
   }
   CC.district = district; CC.agents = agents; CC.slots = slots; CC.far = FAR; CC.ready = true; tick();

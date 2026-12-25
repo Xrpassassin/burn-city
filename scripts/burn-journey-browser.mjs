@@ -79,20 +79,24 @@ try {
     if(!hud)return null;
     for(const id of ['bcWalletChip','vExit','moreBtn','minimap','tUp','tDown','joy','bcMenuGear']){const e=document.getElementById(id),r=box(e);if(!r)continue;
      const hit=document.elementFromPoint((r.x+r.right)/2,(r.y+r.bottom)/2);
-     controls[id]={...r,hit:!!hit&&e.contains(hit),overlap:hud.x<r.right&&hud.right>r.x&&hud.y<r.bottom&&hud.bottom>r.y};}
+     controls[id]={...r,hit:!!hit&&e.contains(hit),hitTarget:hit?.id||hit?.tagName||null,overlap:hud.x<r.right&&hud.right>r.x&&hud.y<r.bottom&&hud.bottom>r.y};}
     return {hud,controls,ok:hud.x>=0&&hud.right<=innerWidth&&hud.y>=0&&hud.bottom<=innerHeight&&Object.values(controls).every(r=>!r.overlap)};
    };
    // Existing HUD-zone observer refreshes measured bounds after the wallet chip becomes visible.
    await page.waitForFunction(probe,null,{timeout:30000}).then(h=>h.dispose());
    await page.waitForFunction(src=>{const hud=document.getElementById('bhHud')?.getBoundingClientRect();if(!hud||!hud.width)return false;return ['bcWalletChip','vExit','moreBtn','minimap','tUp','tDown','joy','bcMenuGear'].every(id=>{const e=document.getElementById(id);if(!e)return true;const r=e.getBoundingClientRect(),cs=getComputedStyle(e);return !r.width||!r.height||cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<=.05||hud.left>=r.right||hud.right<=r.left||hud.top>=r.bottom||hud.bottom<=r.top;});},null,{timeout:30000});
-   const r=await page.evaluate(probe);assert.ok(r?.ok,JSON.stringify(r));if(mobile){assert.ok(r.controls.tUp&&r.controls.tDown);for(const id of ['tUp','tDown','bcWalletChip','vExit'])if(r.controls[id])assert.ok(r.controls[id].hit,id+' must remain hittable');}console.log(tag,label,'hud layout',JSON.stringify(r));
+   const r=await page.evaluate(probe);console.log(tag,label,'hud layout',JSON.stringify(r));
+   await page.screenshot({path:out+'/'+tag+'-'+label+'.png'});
+   assert.ok(r?.ok,JSON.stringify(r));
+   if(mobile){assert.ok(r.controls.tUp&&r.controls.tDown);for(const id of ['tUp','tDown','bcWalletChip','vExit'])if(r.controls[id])assert.ok(r.controls[id].hit,id+' must remain hittable: '+JSON.stringify(r.controls[id]));
+    const wallet=r.controls.bcWalletChip;
+    if(wallet)for(const id of ['tUp','tDown']){const b=r.controls[id];assert.ok(wallet.x>=b.right||wallet.right<=b.x||wallet.y>=b.bottom||wallet.bottom<=b.y,'wallet and '+id+' must not overlap');}
+   }
   };
   await layout('quiet');
-  await page.screenshot({path:out+'/'+tag+'-quiet.png'});
   await move(true,h=>window.__bhDive.state().pass&&window.__city.C.position.y>=h.y-1.2*h.R);
   state=await info();assert.equal(state.state.phase,'approach');assert.ok(state.state.pass&&state.state.warp>=1);
   await layout('approach');
-  await page.screenshot({path:out+'/'+tag+'-approach.png'});
   // Back away before crossing. Existing hysteresis restores original view.
   await move(false,h=>window.__city.C.position.y<h.y-1.6*h.R&&window.__bhDive.state().phase==='idle');
   state=await info();assert.ok(!state.state.pass&&state.state.warp===1);

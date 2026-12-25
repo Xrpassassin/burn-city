@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+import {COURSE,CLUBS,createPractice,readBest,saveBest,recommend,bearing,distance,surfaceAt,heightAt,clamp,SWING_DURATION} from './physics.mjs';
+import {makeScene} from './scene.mjs';
+import {makeGolfer} from './avatar.mjs';
+import {commitCityReturn} from './return.mjs';
+const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
+$('return').href=cityBase.href;
+$('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href)}catch{}location.assign(url)});
+const canvas=$('course'), field=$('field');
+let renderer;
+try{
+  renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'low-power'});
+  renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
+}catch{
+  $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);throw new Error('Golf WebGL unavailable');
+}
+const world=makeScene(),golfer=makeGolfer(world.scene);
+const camera=new THREE.PerspectiveCamera(58,1,.04,500);
+let game=createPractice(),lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
+const $club=$('club'), $aim=$('aim'),$power=$('power'),$fineAim=$('fineAim'),$finePower=$('finePower');
+for(const c of CLUBS){const opt=document.createElement('option');opt.value=c.id;opt.textContent=c.label;$club.append(opt)}
+const getStorage=()=>{try{return localStorage}catch{return null}};
+function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=$fineAim.value=n;$('aimOut').textContent=n+'°'}
+function setPower(n){n=clamp(Math.round(Number(n)||1),1,100);$power.value=$finePower.value=n;$('powerOut').textContent=n+'%'}
+function resetInputs(){
+  const b=game.state.ball;const c=recommend(b);
+  $club.value=c;setAim(0);setPower(c==='putter'?Math.max(12,Math.min(100,Math.round(Math.sqrt(distance(b,COURSE.pin)/14)*100))):95);
+}
+$aim.addEventListener('input',()=>setAim($aim.value));$power.addEventListener('input',()=>setPower($power.value));
+$fineAim.addEventListener('change',()=>setAim($fineAim.value));$finePower.addEventListener('change',()=>setPower($finePower.value));
+$club.addEventListener('change',()=>{if($club.value==='putter')setPower(Math.max(8,Math.min(100,Math.round(Math.sqrt(distance(game.state.ball,COURSE.pin)/14)*100))))});
+$('controls').addEventListener('submit',e=>{e.preventDefault();const b=game.state.ball;setAim($fineAim.value);setPower($finePower.value);
+  if(game.start($club.value,bearing(b,COURSE.pin)+Number($aim.value),Number($power.value))){shotOrigin={x:b.x,z:b.z};updateUI(true)}
+});
+$('cancel').addEventListener('click',()=>{if(game.cancel()){shotOrigin=null;updateUI(true)}});
+$('restart').addEventListener('click',()=>{game=createPractice();shotOrigin=null;previousReady=false;resetInputs();updateUI(true)});
+function updateUI(force=false){
+  const s=game.state,ready=s.phase==='ready',canCancel=s.phase==='swing';
+  if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
+  lastPhase=s.phase;lastStrokes=s.strokes;
+  $('strokes').textContent=s.strokes;$('lie').textContent=surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
+  $('best').textContent=readBest(getStorage())??'—';$('message').textContent=s.message;
+  for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
+  $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);
+  $('swing').textContent=s.phase==='holed'?'Complete':s.phase==='swing'?'Swinging…':s.phase==='moving'?'Ball in play':'Swing';
+  $('result').hidden=s.phase!=='holed';
+  if(s.phase==='holed'){
+    saveBest(getStorage(),s.strokes);$('best').textContent=readBest(getStorage())??'—';
+    const d=s.strokes-COURSE.par;$('result').textContent=s.strokes+' strokes · '+(d===-1?'Birdie':d===0?'Par':d===-2?'Eagle':d>0?'+'+d:String(d));
+  }
+  if(ready&&!previousReady&&s.strokes>0&&!force){resetInputs();shotOrigin=null}
+  previousReady=ready;
+}
+function resize(){
+  const {width,height}=field.getBoundingClientRect();renderer.setSize(Math.max(1,width),Math.max(1,height),false);camera.aspect=Math.max(.35,width/Math.max(1,height));camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(field);resize();
+const target=new THREE.Vector3(),pos=new THREE.Vector3();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.12,Math.max(0,(now-last)/1000));last=now;
+  if(!document.hidden)game.advance(dt);
+  const s=game.state,b=s.ball,angle=bearing(b,COURSE.pin)+Number($aim.value),ready=s.phase==='ready';
+  updateUI();$('distance').textContent=(distance(b,COURSE.pin)<10?distance(b,COURSE.pin).toFixed(1):Math.round(distance(b,COURSE.pin)))+' m';
+  const animating=s.phase==='swing'||(s.phase==='moving'&&s.swing<SWING_DURATION);
+  const origin=animating&&shotOrigin?shotOrigin:b;
+  golfer.pose(origin,animating?s.shot.angle:angle,animating?s.swing:0,animating?s.shot.id:$club.value,ready||animating);
+  world.updateBall(b,ready,angle);
+  const tracked=animating&&shotOrigin?shotOrigin:b, y=heightAt(tracked.x,tracked.z);
+  const flight=s.phase==='moving'&&!animating;
+  if(flight){
+    const a=(s.shot?.angle||angle)*Math.PI/180;
+    pos.set(b.x-Math.sin(a)*16,Math.max(b.y+8,y+8),b.z-Math.cos(a)*16);target.set(b.x,b.y+.5,b.z);
+  }else{
+    // Field canvas lives between the top status and bottom controls, not under them.
+    const a=(animating?s.shot.angle:angle)*Math.PI/180,compact=camera.aspect<1.4;
+    const back=compact?5.6:4.6,side=compact?2.4:2.0;
+    pos.set(tracked.x-Math.sin(a)*back-Math.cos(a)*side,y+(compact?2.8:2.5),tracked.z-Math.cos(a)*back+Math.sin(a)*side);
+    target.set(tracked.x-Math.cos(a)*.35,y+.76,tracked.z+Math.sin(a)*.35);
+  }
+  if(!renderCount)camera.position.copy(pos);else camera.position.lerp(pos,Math.min(1,dt*10+.12));
+  camera.lookAt(target);renderer.render(world.scene,camera);renderCount++;
+}
+resetInputs();updateUI(true);requestAnimationFrame(frame);
+// Test-only readback, no state mutation or score bypass.
+if(new URLSearchParams(location.search).has('debug'))window.__golfDebug=()=>{
+  const s=game.state, view=p=>{const w=p.clone().project(camera),r=canvas.getBoundingClientRect();return {x:r.x+(w.x+1)*r.width/2,y:r.y+(1-w.y)*r.height/2,z:w.z}};
+  let head=null,feet=[];if(golfer.rig?.bones?.Head){
+    const p=new THREE.Vector3();golfer.rig.bones.Head.getWorldPosition(p);head=view(p);
+    feet=['foot_l','foot_r'].map(name=>{golfer.rig.bones[name].getWorldPosition(p);return view(p)});
+  }
+  return {state:JSON.parse(JSON.stringify(s)),rig:golfer.status,grip:golfer.gripError,renderCount,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,ball:view(world.ball.position),head,feet};
+};

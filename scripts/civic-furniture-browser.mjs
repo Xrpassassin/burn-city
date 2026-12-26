@@ -63,8 +63,11 @@ for(const [label,width,height,touch] of [['desktop',1024,680,false],['phone',390
    const state=await page.evaluate(async touch=>{
     const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops');
     const point=p=>[p.x,p.y??0,p.z].map(v=>+v.toFixed(6));
-    const meshes=grp.children.map(m=>{const g=m.geometry;return{
-      name:m.name,count:m.count,matrix:[...m.instanceMatrix.array],index:g.index?[...g.index.array]:null,
+    const meshes=grp.children.map(m=>{const g=m.geometry;
+      // The adopted single portico is a bounded standalone Mesh instead of
+      // a batch instance. Preserve every original transform/geometry check.
+      m.updateMatrix();return{
+      name:m.name,count:m.count??1,matrix:m.isInstancedMesh?[...m.instanceMatrix.array]:m.matrix.toArray(),index:g.index?[...g.index.array]:null,
       position:[...g.attributes.position.array],normal:g.attributes.normal?[...g.attributes.normal.array]:null,uv:g.attributes.uv?[...g.attributes.uv.array]:null,
       color:g.attributes.color?[...g.attributes.color.array]:null,triangles:(g.index?g.index.count:g.attributes.position.count)/3,
       physical:{roughness:m.material.roughness??null,metalness:m.material.metalness??null,envMapIntensity:m.material.envMapIntensity??null},vertexColors:m.material.vertexColors,mat:m.material.type,depthWrite:m.material.depthWrite,blend:m.material.blending

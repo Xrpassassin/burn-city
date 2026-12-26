@@ -39,3 +39,20 @@ test('explicit legacy mode remains independent per room; rollback never selects 
  assert.equal(opts.baseDriver,undefined);
  const first=makeSharedTraffic(()=>{},{...opts,now:1000});first.tick(5000);const next=makeSharedTraffic(()=>{},{...opts,now:5000});assert.notEqual(first,next);assert.equal(next.snapshot()[0][4],1);assert.equal(next.snapshot()[0][5],'rolling');assert.equal(next.snapshot()[0][6],SHARED_COURIER_DRIVER.id);
 });
+
+test('base packet generation clock is the exact immutable row revision, not send time or later unchanged/held tick',()=>{
+ const w=createBaseTrafficContinuity(),old=room([blocker]),next=room([]);
+ const a=w.attach(old,1000),p=a.packet();
+ assert.deepEqual(p,{movingTraffic:a.snapshot(),movingTrafficAt:1000});assert.equal(p.movingTraffic[0].length,7);
+ a.tick(1000);assert.deepEqual(a.packet(),p);
+ a.tick(14000);const held=a.packet();assert.equal(held.movingTrafficAt,14000);assert.equal(held.movingTraffic[0][5],'holding-passive');assert.ok(held.movingTraffic[0][4]>p.movingTraffic[0][4]);
+ a.tick(14500);assert.deepEqual(a.packet(),held,'unchanged held revision keeps original generation clock');
+ const copy=a.packet();copy.movingTraffic[0][1]=500;copy.movingTrafficAt=0;assert.deepEqual(a.packet(),held);
+ w.detach(old,15000);assert.deepEqual(a.packet(),held);const b=w.attach(next,18000),fresh=b.packet();
+ assert.equal(fresh.movingTrafficAt,18000);assert.equal(fresh.movingTraffic[0][5],'rolling-passive');assert.ok(fresh.movingTraffic[0][4]>held.movingTraffic[0][4]);assert.ok(Math.abs(arc(held.movingTraffic[0],fresh.movingTraffic[0])-15)<.2);
+ b.tick(17000);assert.deepEqual(b.packet(),fresh,'backwards tick leaves identical revision and generation clock');
+ const legacy=makeSharedTraffic(()=>{},{now:1000,interaction:true,driver:true});assert.deepEqual(legacy.packet(),{movingTraffic:legacy.snapshot()});
+ let layout={},valid=true;const invalid=makeSharedTraffic(()=>{},{baseDriver:true,now:1000,view:()=>layout,validate:()=>valid});
+ assert.equal(invalid.packet().movingTrafficAt,1000);valid=false;layout={};invalid.tick(2000);assert.deepEqual(invalid.packet(),{movingTraffic:[]},'no timestamp for absent row');
+ valid=true;layout={};invalid.tick(3000);assert.equal(invalid.packet().movingTrafficAt,3000);
+});

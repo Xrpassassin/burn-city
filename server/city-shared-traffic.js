@@ -58,7 +58,7 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
   const passiveSeat=baseDriver===true&&!interaction, namedSeat=seated||passiveSeat;
   const dwellSeconds=9;
   let nextStop=L/4, dwell=0;
-  let layout=null,valid=false,key='',row=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed,held=false;
+  let layout=null,valid=false,key='',row=null,rowAt=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed,held=false;
   const {brakeMs,holdMs,departMs,range}=COURIER_CONTACT, total=brakeMs+holdMs+departMs;
   // Integrate an authored cinematic brake / passenger-side conversation pause /
   // departure from server time, never from an input or client frame rate.
@@ -112,7 +112,7 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     const phase=passiveSeat?(held?'holding-passive':'rolling-passive'):exchange===null?(dwell>0?'service-stop':'rolling'):t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
     const wire=valid?sharedTrafficWire(travel,revision):null;
     const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction||passiveSeat?[phase]:[]),...(namedSeat?[SHARED_COURIER_DRIVER.id]:[])]:null);
-    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction||passiveSeat?[phase]:[]),...(namedSeat?[SHARED_COURIER_DRIVER.id]:[])]:null;mark();}
+    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction||passiveSeat?[phase]:[]),...(namedSeat?[SHARED_COURIER_DRIVER.id]:[])]:null;rowAt=row?t:null;mark();}
   }
   tick(now);
   function contact(id,pos,at){
@@ -125,7 +125,10 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
   return {tick,contact,interaction,baseDriver:passiveSeat,clearLeaseMove:(id,from,to,at)=>{
     if(!passiveSeat)return true;
     tick(at);return !valid||clearLeaseSweep(id,from,to,row?[row]:[]);
-  },snapshot:()=>row?[row.slice()]:[]};
+  },snapshot:()=>row?[row.slice()]:[],
+    // Exact generation clock for this existing revision, never the packet
+    // send/receive time or a later no-change tick. Atomic row and timestamp.
+    packet:()=>({movingTraffic:row?[row.slice()]:[],...(passiveSeat&&row?{movingTrafficAt:rowAt}:{})})};
 }
 // One optional base-city actor lives for the life of this server process, not
 // the life of a viewer's room. No timer, database, player record or retained

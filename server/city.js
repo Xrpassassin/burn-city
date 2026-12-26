@@ -112,7 +112,7 @@ function attach(ws, url, pass, ip, routes) {
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
   const civic=Civic.welcome(room,Date.now());
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}:{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -216,7 +216,7 @@ setInterval(() => {
     for (const c of clients.values()) if (c.rc && c.seen && RaccoonCompanion.showsCompanion(c.acct)) rc[c.id] = 1;
     for (const c of clients.values()) if (c.cc && c.seen) { const flock = ChickenCompanion.showsFlock(c.acct); if (flock) cc[c.id] = flock; }
     for (const c of clients.values()) if (c.emUntil > Date.now()) emotes[c.id] = MOONWALK.id;
-    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?{movingTraffic:room.movingTraffic.snapshot()}: {}) });
+    const snap = JSON.stringify({ t: 's', n: clients.size, room: room.key, p, emotes, ...(Object.keys(rc).length ? { rc } : {}), ...(Object.keys(cc).length ? { cc } : {}), ...(room.wanted ? { wanted:room.wanted.roster(now) } : {}), ...(room.vehicles ? { cv:room.vehicles.snapshot(now) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}: {}), ...(room.movingTraffic?.packet()||{}) });
     for (const c of clients.values()) send(c.ws, snap);
   }
 }, 333).unref();

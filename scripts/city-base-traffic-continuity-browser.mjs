@@ -21,7 +21,12 @@ async function context(touch){
    ws.on('close',()=>{e.closed=Date.now()});
    ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='w'||m.t==='s'){
       assert.equal(m.room,'xrpl');assert.equal(Object.hasOwn(m,'wantedPreview'),false);assert.equal(Object.hasOwn(m,'wanted'),false);assert.equal(Object.hasOwn(m,'cv'),false);
-      const r=validRow(m),at=Date.now();e.rows.set(r[4],{r,at});if(m.t==='w')e.welcome={row:r,id:m.id,at};else e.snapshot=m;
+      const r=validRow(m),at=Date.now(),rowAt=m.movingTrafficAt;
+      assert.ok(Number.isSafeInteger(rowAt)&&rowAt>0,'actual server generation time on exact base revision');
+      const prior=e.rows.get(r[4]),latest=[...e.rows.values()].at(-1);
+      if(prior){assert.deepEqual(prior.r,r);assert.equal(prior.rowAt,rowAt,'duplicate revision retains its first generation clock');}
+      else{if(latest){assert.ok(r[4]>latest.r[4]);assert.ok(rowAt>=latest.rowAt,'generation clock does not go backward');}e.rows.set(r[4],{r,at,rowAt});}
+      if(m.t==='w')e.welcome={row:r,id:m.id,at,rowAt};else e.snapshot=m;
     }else if(m.t==='wanted')assert.fail('ordinary base traffic activated Wanted');}catch(error){client.invalid.push(String(error));}});
    ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted'||m.t==='cv')e.requests.push(m);}catch{}});
  });return client;
@@ -74,7 +79,7 @@ async function paired(label){
  assert.ok(data?.every(c=>c.sample),'both actual city clients rendered seated named actor: '+JSON.stringify(data));
  for(const [i,{sample:s}] of data.entries()){
   const a=clients[i],b=clients[1-i],e=a.epochs.at(-1),other=b.epochs.at(-1);
-  assert.deepEqual(e.rows.get(s.r[4])?.r,s.r);await wait(()=>other.rows.has(s.r[4]),'other actual room socket saw same exact rendered row');assert.deepEqual(other.rows.get(s.r[4]).r,s.r);
+  assert.deepEqual(e.rows.get(s.r[4])?.r,s.r);await wait(()=>other.rows.has(s.r[4]),'other actual room socket saw same exact rendered row');assert.deepEqual(other.rows.get(s.r[4]).r,s.r);assert.equal(other.rows.get(s.r[4]).rowAt,e.rows.get(s.r[4]).rowAt,'both actual sockets agree on exact generation clock');
   assert.equal(s.driver,SHARED_COURIER_DRIVER.id);assert.equal(s.groups,1);assert.equal(s.pedestrian,0);assert.equal(s.simHas,false);assert.equal(s.loanerHas,false);assert.equal(s.original,true);assert.equal(s.ambient,0);assert.ok(s.ambientTotal>0);assert.equal(s.routeOK,true);assert.equal(s.active,false);assert.equal(s.mesh,'street-fleet-0');
   assert.ok(Math.hypot(s.driverPosition[0]-s.car[0],s.driverPosition[2]-s.car[1])<.2);assert.deepEqual(s.pose,[0,0,42]);assert.ok(s.colors>8);
   assert.deepEqual(a.invalid,[]);assert.deepEqual(a.errors,[]);assert.deepEqual(e.requests,[]);
@@ -90,17 +95,22 @@ try{
  // closure, not test-created WebSocket messages or a fabricated visibility.
  await Promise.all(clients.map(c=>c.p.goto('about:blank',{waitUntil:'domcontentloaded'})));
  await wait(()=>old.every(e=>e.closed),'both original real browser sockets closed');
- const last=old.flatMap(e=>[...e.rows.values()]).sort((a,b)=>b.at-a.at)[0];assert.ok(last&&last.r[4]>=Math.max(...before.map(r=>r.r[4])));
+ const last=old.flatMap(e=>[...e.rows.values()]).sort((a,b)=>b.r[4]-a.r[4])[0];assert.ok(last&&last.r[4]>=Math.max(...before.map(r=>r.r[4])));
+ for(const [rev,receipt] of old[0].rows)if(old[1].rows.has(rev)){assert.deepEqual(old[1].rows.get(rev).r,receipt.r);assert.equal(old[1].rows.get(rev).rowAt,receipt.rowAt);}
  const emptyAt=Date.now();await sleep(3000);assert.ok(clients.every(c=>c.p.url()==='about:blank'));
  const first=await enter(a);assert.ok(first.welcome.at>emptyAt+2000);assert.ok(first.welcome.row[4]>last.r[4],'process-local courier revision advanced rather than reinitialized');
- const dt=(first.welcome.at-last.at)/1000,expected=angle(last.r)+dt*SHARED_TRAFFIC.speed/SHARED_TRAFFIC.radius;
+ assert.ok(first.welcome.rowAt>last.rowAt);
+ const receiptDt=(first.welcome.at-last.at)/1000,dt=(first.welcome.rowAt-last.rowAt)/1000,expected=angle(last.r)+dt*SHARED_TRAFFIC.speed/SHARED_TRAFFIC.radius;
  const error=Math.abs(Math.atan2(Math.sin(angle(first.welcome.row)-expected),Math.cos(angle(first.welcome.row)-expected)))*SHARED_TRAFFIC.radius;
- assert.ok(error<4,'actual elapsed-catchup route distance, not a teleport/reset: '+JSON.stringify({dt,error,last:last.r,fresh:first.welcome.row}));
+ // Each row quantizes x/z to 0.1m, so two independent angular errors are
+ // bounded below 0.15m; 0.20m stays tighter than the old 4m receipt test.
+ assert.ok(error<.20,'actual authoritative elapsed-catchup route distance, not a teleport/reset: '+JSON.stringify({dt,receiptDt,error,last:last.r,lastAt:last.rowAt,fresh:first.welcome.row,freshAt:first.welcome.rowAt}));
  await wait(()=>first.snapshot?.p?.some(r=>r[0]===first.welcome.id),'first ordinary guest in fresh room');assert.deepEqual(first.snapshot.p.map(r=>r[0]),[first.welcome.id],'old room no ghost players');
- const second=await enter(b);assert.ok(second.welcome.row[4]>=first.welcome.row[4]);assert.ok(!old.some(e=>e.welcome.id===first.welcome.id||e.welcome.id===second.welcome.id));
+ const second=await enter(b);assert.ok(second.welcome.row[4]>=first.welcome.row[4]);assert.ok(second.welcome.rowAt>=first.welcome.rowAt);assert.ok(!old.some(e=>e.welcome.id===first.welcome.id||e.welcome.id===second.welcome.id));
  await wait(()=>[first,second].every(e=>e.snapshot?.p?.length===2),'only two fresh guests in XRPL after actual navigation');
  for(const e of [first,second])assert.deepEqual(e.snapshot.p.map(r=>r[0]).sort((x,y)=>x-y),[first.welcome.id,second.welcome.id].sort((x,y)=>x-y));
  const after=await paired('after');for(const s of after)assert.ok(s.r[4]>last.r[4]);
+ for(const [rev,receipt] of first.rows)if(second.rows.has(rev)){assert.deepEqual(second.rows.get(rev).r,receipt.r);assert.equal(second.rows.get(rev).rowAt,receipt.rowAt);}
  assert.ok(clients.every(c=>c.epochs.length===2),'one original and one real fresh socket per browser');
- console.log('Native empty-room base courier continuity: actual two-browser page navigation, one advancing actor, no ghost peers/driver/leases, exact elapsed route',JSON.stringify({last:last.r,fresh:first.welcome.row,dt,error,oldIds:old.map(e=>e.welcome.id),freshIds:[first.welcome.id,second.welcome.id]}));
+ console.log('Native empty-room base courier continuity: actual two-browser page navigation, one advancing actor, no ghost peers/driver/leases, exact elapsed route',JSON.stringify({last:last.r,fresh:first.welcome.row,dt,receiptDt,error,lastAt:last.rowAt,freshAt:first.welcome.rowAt,oldIds:old.map(e=>e.welcome.id),freshIds:[first.welcome.id,second.welcome.id]}));
 }finally{await browser.close();}

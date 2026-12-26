@@ -6,6 +6,9 @@ import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8080').origin;
 const shots=process.env.CROWN_SHOTS||'';if(shots)mkdirSync(shots,{recursive:true});
+// Preserve the original glowing-roof / amber-ledge comparison explicitly.
+// The separate no-flag mode audits the same roof on the adopted BURN marble.
+const adoptedBurn=process.env.EMBER_BURN_MARBLE_DEFAULT==='1';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const snapshots=new Map(['/data.js','/launchpad.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -19,10 +22,10 @@ try{for(const [name,width,height,mobile] of [['desktop',1024,680,false],['phone'
    await ctx.addInitScript(()=>{let seed=0x936a77b1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
    const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
    const loaded=[...snapshots].map(async([p,body])=>assert.equal(sha(await(await page.waitForResponse(r=>new URL(r.url()).origin===base&&new URL(r.url()).pathname===p)).body()),sha(body)));
-   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&embercrown='+(enabled?1:0),{waitUntil:'domcontentloaded'});
+   await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&embercrown='+(enabled?1:0)+(adoptedBurn?'':'&mausoleum=0'),{waitUntil:'domcontentloaded'});
    await Promise.all(loaded);
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
-   const state=await page.evaluate(()=>{
+   const state=await page.evaluate(async enabled=>{
     const c=window.__city;const point=p=>p.toArray().map(x=>+x.toFixed(6));
     const hash=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return h>>>0;};
     const geo=o=>o.geometry?[hash(o.geometry.attributes.position.array),o.geometry.index?hash(o.geometry.index.array):null,(o.geometry.index?.count??o.geometry.attributes.position.count)/3]:null;
@@ -36,11 +39,56 @@ try{for(const [name,width,height,mobile] of [['desktop',1024,680,false],['phone'
      const points=o=>[o.geometry.attributes.position.count,o.material.size,o.material.color.getHex(),o.material.opacity,o.material.blending];
      return [n.name,n.th.fire,points(plume),points(embers),[light.color.getHex(),light.distance,light.decay,point(light.position)],shell?[geo(shell),shell.material.uniforms.fireOpacity.value]:null];
     });
-    return {world:{nodes,colliders,streets,pools,fire,passes:c.comp.passes.length,lights:c.S.children.filter(o=>o.isLight).length},art};
-   });
+    const burn=c.N.BURN,marble=burn.mausoleumMat;
+    const burnMarble={active:!!marble,ashlar:!!marble&&Object.hasOwn(marble.defines,'BURN_ASHLAR'),
+      accent:marble?.uniforms.accent.value.getHexString()??null,
+      warmStone:!!marble&&burn.group.children.some(o=>o.material?.emissiveMap===marble.uniforms.whiteStone.value&&o.material.emissiveIntensity>0&&o.material.emissive.r>o.material.emissive.b),
+      cornices:marble?burn.group.children.filter(o=>o.geometry&&o.material?.map===marble.uniforms.whiteStone.value&&Math.abs(o.material.roughness-.56)<1e-6).map(o=>({geo:geo(o),position:point(o.position),scale:point(o.scale),emissive:o.material.emissiveIntensity})):[]};
+    // Inspect actual hero triangles, including merged batches. The BURN
+    // option must replace exactly one main spire and five signature pinnacles,
+    // never overlay them on the previous roof. Count multiplicity, and check
+    // the alternate shape's exclusive triangles are absent.
+    const THREE=await import('/vendor/three/build/three.module.min.js'),{emberCrownProfile}=await import('/js/ember-vista.mjs');
+    function crownAudit(THREE,emberCrownProfile,n,selected){
+      const tally=(geometry,matrix,map)=>{
+        const g=geometry.index?geometry.toNonIndexed():geometry.clone(),p=g.attributes.position;
+        g.applyMatrix4(matrix);const q=new THREE.Vector3();
+        for(let i=0;i<p.count;i+=3){
+          const key=[0,1,2].map(j=>{q.fromBufferAttribute(p,i+j);return q.toArray().map(v=>Math.round(v*10000)).join(',');}).sort().join('|');
+          map.set(key,(map.get(key)||0)+1);
+        }
+        g.dispose();
+      };
+      const authored=stepped=>{
+        const map=new Map(),cw=n.roofCw,y=n.roofY,sh=n.spH;
+        const add=(r,h,sides,x,py,z,rx=0,rz=0)=>{
+          const g=stepped?new THREE.LatheGeometry(emberCrownProfile(r,h).map(([r,h])=>new THREE.Vector2(r,h)),sides):new THREE.ConeGeometry(r,h,sides);
+          const transform=new THREE.Object3D();transform.position.set(x,py,z);transform.rotation.set(rx,0,rz);transform.updateMatrix();
+          tally(g,transform.matrix,map);g.dispose();
+        };
+        add(cw*(n.pencil?.98:.55),sh,n.seg0.sides,0,y+sh/2,0);
+        for(let i=0;i<5;i++){const a=i/5*6.283;add(cw*.32,sh*(.55+.25*(i%2)),5,Math.cos(a)*cw*.55,y+sh*.3,Math.sin(a)*cw*.55,Math.sin(a)*.25,-Math.cos(a)*.25);}
+        return map;
+      };
+      const actual=new Map();for(const o of n.group.children)if(o.userData.hero&&o.isMesh&&o.geometry&&o.material.visible!==false){o.updateMatrix();tally(o.geometry,o.matrix,actual);}
+      const desired=authored(selected),alternate=authored(!selected);let expected=0,found=0,duplicate=0,wrong=0;
+      for(const [key,count] of desired){const got=actual.get(key)||0;expected+=count;found+=Math.min(count,got);duplicate+=Math.max(0,got-count);}
+      for(const key of alternate.keys())if(!desired.has(key))wrong+=actual.get(key)||0;
+      return {expected,found,duplicate,wrong};
+    }
+    const crown=crownAudit(THREE,emberCrownProfile,burn,enabled);
+    return {world:{nodes,colliders,streets,pools,fire,passes:c.comp.passes.length,lights:c.S.children.filter(o=>o.isLight).length},art,burnMarble,crown};
+   },enabled);
    const eligible=state.world.nodes.filter(n=>['BURN','XRPyro'].includes(n.name)&&n.tier>=2&&n.grade!=='plain'&&!n.pencil&&!n.minor).map(n=>n.name);
    assert.ok(eligible.includes('BURN'),'committed BURN is eligible for geometry comparison');
    assert.ok(state.world.nodes.every(n=>n.pick));
+   assert.equal(new URL(page.url()).searchParams.get('mausoleum'),adoptedBurn?null:'0');
+   const {cornices,...marble}=state.burnMarble;
+   assert.deepEqual(marble,adoptedBurn?{active:true,ashlar:true,accent:'ff8a35',warmStone:true}:{active:false,ashlar:false,accent:null,warmStone:false});
+   if(adoptedBurn)assert.ok(cornices.length>0&&cornices.every(o=>o.emissive>0),'actual warm marble cornices present');
+   assert.ok(state.crown.expected>0);
+   assert.deepEqual(state.crown,{expected:state.crown.expected,found:state.crown.expected,duplicate:0,wrong:0},'exactly one selected authored BURN roof and no alternate or duplicate');
+   console.log('BURN crown identity',name,enabled,JSON.stringify({marble,cornices:cornices.length,crown:state.crown}));
    if(prior){
     assert.deepEqual(state.world,prior.world,'exact metric dimensions, roofs, colliders, pick, road/pool geometry and lighting');
     let tri=0,draws=0,darkTri=0;
@@ -48,7 +96,12 @@ try{for(const [name,width,height,mobile] of [['desktop',1024,680,false],['phone'
       assert.notDeepEqual(a.meshes,old.meshes,a.name+' crown geometry changed');
       const dark=m=>m.meshes.filter(x=>x.material[1]===0x10182c&&x.material[3]===0).reduce((sum,x)=>sum+x.geo[2],0);
       const darkDelta=dark(a)-dark(old);assert.ok(darkDelta>0,a.name+" dark shared structural metal replaces glowing crown");darkTri+=darkDelta;
-      assert.deepEqual(a.meshes.filter(m=>m.material[2]===.22),old.meshes.filter(m=>m.material[2]===.22),a.name+" keeps amber ledge accents");
+      if(adoptedBurn&&a.name==='BURN')assert.deepEqual(cornices,prior.burnMarble.cornices,'adopted BURN marble cornice geometry and warm emissive material unchanged');
+      else{
+       const oldAmber=old.meshes.filter(m=>m.material[2]===.22);
+       assert.ok(oldAmber.length>0,a.name+" original amber ledge comparison is not vacuous");
+       assert.deepEqual(a.meshes.filter(m=>m.material[2]===.22),oldAmber,a.name+" keeps amber ledge accents");
+      }
       const delta=a.triangles-old.triangles;assert.ok(delta>0&&delta<=1200,'bounded extra geometry '+a.name);tri+=delta;draws+=a.meshes.length-old.meshes.length;
     }}
     console.log('shape delta',name,{eligible,tri,draws,darkTri});

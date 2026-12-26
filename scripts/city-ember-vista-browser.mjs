@@ -15,6 +15,10 @@ const hubCompare=process.env.EMBER_HUB_COMPARE==='1';
 const streetCompare=process.env.EMBER_STREET_COMPARE==='1';
 const landscapeCompare=process.env.EMBER_LANDSCAPE_COMPARE==='1';
 const snapshotOnly=process.env.EMBER_VISTA_SNAPSHOT==='1';
+// Isolate the legacy Ember body shader comparison from the adopted BURN
+// marble landmark. A separate native compatibility mode exercises the actual
+// no-flag default with the same inputs, invariants and controls.
+const adoptedBurn=process.env.EMBER_BURN_MARBLE_DEFAULT==='1';
 const priorArt=hubCompare||architecture||fireCompare||waterCompare||blackHoleCompare||streetCompare||landscapeCompare||process.env.EMBER_RAIL_COMPARE==='1';
 const views=closeOnly?[['close',{width:900,height:650},false,'-48,15,-133,0,32,-175']]:[
  ['desktop',{width:1024,height:680},false,'-112,69,-85,20,46,-145'],
@@ -43,6 +47,7 @@ try {for(const [label,viewport,mobile,cam] of views.filter(v=>!process.env.EMBER
    const page=await ctx.newPage(),faults=[];
    page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
    const q=new URLSearchParams({q:closeOnly?'medium':'low',synccompile:'1',live:'0',noaegis:'1',noguide:'1',skybox:'0',space:'0',shot:'1',shadercheck:'1',debug:'1',locktest:'1',weather:'clear',tod:'.32',cam});
+   if(!adoptedBurn)q.set('mausoleum','0');
    if(snapshotOnly)q.delete('locktest');if(enabled||priorArt)q.set('embervista','1');if(!enabled&&priorArt)q.set(hubCompare?'emberhub':streetCompare?'emberstreet':landscapeCompare?'emberlandscape':blackHoleCompare?'emberblackhole':waterCompare?'emberwater':fireCompare?'emberfire':architecture?'emberarchitecture':'emberrails','0');await page.goto(base+'/?'+q,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__traffic?.ready&&window.__cityLife?.ready&&window.__info?.calls>0&&window.__city.U.day.value===.32,null,{timeout:120000});
    await page.waitForFunction(()=>document.getElementById('loader')?.classList.contains('done'),null,{timeout:90000});
@@ -150,10 +155,16 @@ try {for(const [label,viewport,mobile,cam] of views.filter(v=>!process.env.EMBER
     const holeGrade=lock.objs.map(o=>Object.hasOwn(o.material.defines,'EMBER_BLACK_HOLE'));
     const hub=c.E.nodes.find(n=>n.name==='XRP');
     const hubPiers=hub.group.children.filter(o=>o.isMesh&&o.material?.color?.getHex()===0x10182c).map(o=>({batched:o.userData.batched||0,triangles:(o.geometry.index?.count??o.geometry.attributes.position.count)/3}));
-    return {hubPiers,landscape,holes,holeGrade,lake,waterGrade:Object.hasOwn(w.defines,'EMBER_WATER'),fire,landmarks,streetVariants:[...streetVariants],architectureVariants:[...architectureVariants],rail,gold:{coords:gold.geometry.attributes.position.count,shares:[...new Set(gold.geometry.attributes.gShare.array)],type:gold.material.type,order:gold.renderOrder,positionHash:hash(gold.geometry.attributes.position.array),fadeHash:hash(gold.geometry.attributes.gFade.array),shareHash:hash(gold.geometry.attributes.gShare.array),vertex:gold.material.vertexShader,shader:gold.material.fragmentShader},swirlCoords:swirls.geometry.attributes.position.count,strength:c.U.emberVista.value,cores:cores.sort(),variants:[...variants],camera:c.C.position.toArray(),target:c.orbit.target.toArray(),fog:c.S.fog.density,passCount:c.comp.passes.length,lights:c.S.children.filter(x=>x.isLight).length};
+    const burn=c.N.BURN,marble=burn.mausoleumMat;
+    const burnMarble={active:!!marble,ashlar:!!marble&&Object.hasOwn(marble.defines,'BURN_ASHLAR'),
+      accent:marble?.uniforms.accent.value.getHexString()??null,
+      warmStone:!!marble&&burn.group.children.some(o=>o.material?.emissiveMap===marble.uniforms.whiteStone.value&&o.material.emissiveIntensity>0&&o.material.emissive.r>o.material.emissive.b)};
+    return {burnMarble,hubPiers,landscape,holes,holeGrade,lake,waterGrade:Object.hasOwn(w.defines,'EMBER_WATER'),fire,landmarks,streetVariants:[...streetVariants],architectureVariants:[...architectureVariants],rail,gold:{coords:gold.geometry.attributes.position.count,shares:[...new Set(gold.geometry.attributes.gShare.array)],type:gold.material.type,order:gold.renderOrder,positionHash:hash(gold.geometry.attributes.position.array),fadeHash:hash(gold.geometry.attributes.gFade.array),shareHash:hash(gold.geometry.attributes.gShare.array),vertex:gold.material.vertexShader,shader:gold.material.fragmentShader},swirlCoords:swirls.geometry.attributes.position.count,strength:c.U.emberVista.value,cores:cores.sort(),variants:[...variants],camera:c.C.position.toArray(),target:c.orbit.target.toArray(),fog:c.S.fog.density,passCount:c.comp.passes.length,lights:c.S.children.filter(x=>x.isLight).length};
    });
    assert.equal(art.strength,enabled||priorArt?1:0);assert.ok(art.variants.length>0,'tower shader not found');assert.deepEqual(art.variants,[enabled||priorArt]);assert.deepEqual(art.architectureVariants,[enabled||priorArt&&!architecture]);assert.ok(art.landmarks.every(n=>n.pick));
-   assert.deepEqual(art.cores,enabled||priorArt?['BURN','XRPyro']:[]);
+   assert.equal(new URL(page.url()).searchParams.get('mausoleum'),adoptedBurn?null:'0');
+   assert.deepEqual(art.burnMarble,adoptedBurn?{active:true,ashlar:true,accent:'ff8a35',warmStone:true}:{active:false,ashlar:false,accent:null,warmStone:false},'actual default warm BURN marble or explicit original-shader rollback');
+   assert.deepEqual(art.cores,enabled||priorArt?(adoptedBurn?['XRPyro']:['BURN','XRPyro']):[]);
    assert.deepEqual(art.holeGrade,[blackHoleCompare?enabled:enabled||priorArt,blackHoleCompare?enabled:enabled||priorArt]);
    assert.equal(art.holes.draws,2);assert.equal(art.holes.particles,0);
    assert.equal(art.waterGrade,waterCompare?enabled:enabled||priorArt);

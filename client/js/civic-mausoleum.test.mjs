@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as THREE from '../vendor/three/build/three.module.min.js';
 import {MAUSOLEUM_KEYS,MAUSOLEUM_PROFILES,mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,burnPedimentEnabled,burnPedimentPlan,makeBurnPediment,makeBurnPedimentParts} from './civic-mausoleum.mjs';
-test('only verified full issued-currency identity opts into first BURN preview',()=>{const q=s=>new URLSearchParams(s),burn={name:'BURN',key:MAUSOLEUM_KEYS.BURN};assert.equal(mausoleumProfile(burn,q(''),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=0'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),null).title,'PYRETHEUM');assert.equal(mausoleumProfile({...burn,key:'rFake-BURN'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({...burn,name:'IMM'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),{id:'solana'}),null);for(const key of [MAUSOLEUM_KEYS.IMM,MAUSOLEUM_KEYS.PYRO]){const p=MAUSOLEUM_PROFILES[key];assert.equal(p.enabled,true);assert.equal(mausoleumProfile({key,name:p.name},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({key,name:p.name},q(p.flag+'=1'),null),p);}});
+test('only verified full issued-currency identity adopts BURN, retains independent rollback',()=>{const q=s=>new URLSearchParams(s),burn={name:'BURN',key:MAUSOLEUM_KEYS.BURN};assert.equal(mausoleumProfile(burn,q(''),null).title,'PYRETHEUM');assert.equal(mausoleumProfile(burn,q(''),null).ashlar,true);assert.equal(mausoleumProfile(burn,q('mausoleum=bad'),null),null);assert.equal(mausoleumProfile({...burn,key:'rFake-BURN'},q(''),null),null);assert.equal(mausoleumProfile({...burn,name:'IMM'},q(''),null),null);assert.equal(mausoleumProfile(burn,q(''),{id:'solana'}),null);assert.equal(mausoleumProfile(burn,q('mausoleum=0'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),null).title,'PYRETHEUM');assert.equal(mausoleumProfile({...burn,key:'rFake-BURN'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({...burn,name:'IMM'},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile(burn,q('mausoleum=1'),{id:'solana'}),null);for(const key of [MAUSOLEUM_KEYS.IMM,MAUSOLEUM_KEYS.PYRO]){const p=MAUSOLEUM_PROFILES[key];assert.equal(p.enabled,true);assert.equal(mausoleumProfile({key,name:p.name},q('mausoleum=1'),null),null);assert.equal(mausoleumProfile({key,name:p.name},q(p.flag+'=1'),null),p);}});
 test('original fluted column stays inside the existing data-scaled collider for every tested scale',()=>{for(const w of [1.6,4,7.56,12,20])for(const sides of [4,6,8]){const h=23.352,plan=columnPlan(w,h,sides),geo=makeClassicalColumn(THREE,plan),p=geo.attributes.position;assert.ok(plan.center+plan.radius<=w*1.05);assert.ok(plan.foot>=0&&plan.foot+plan.height<h);assert.ok(geo.index.count/3<600);for(let i=0;i<p.count;i++){assert.ok(Math.hypot(p.getX(i),p.getZ(i))<=plan.radius+1e-6);assert.ok(Math.abs(p.getY(i))<=plan.height/2+1e-5);}for(const a of Object.values(geo.attributes))assert.ok([...a.array].every(Number.isFinite));geo.dispose();}});
 test('licensed albedos stay verified and compact; original geometry remains the source',()=>{const src=[['marble003-color.webp','a2e4019a7fb6946f265073a6efbc5bb97cdc50d046902aeba760b69f858fc750'],['marble006-color.webp','054be113dacfa7ecd8ba816407b9be753707148424fd42e3b79e3b89e4eaf7c5']];let bytes=0;for(const [name,hash] of src){const b=readFileSync(new URL('../assets/mausoleum/'+name,import.meta.url));bytes+=b.length;assert.equal(createHash('sha256').update(b).digest('hex'),hash);}assert.ok(bytes<90*1024);const notice=readFileSync(new URL('../assets/mausoleum/NOTICE.txt',import.meta.url),'utf8');assert.match(notice,/CC0 1.0/);assert.match(notice,/ambientcg.com\/a\/Marble003/);assert.match(notice,/ambientcg.com\/a\/Marble006/);});
 
@@ -12,9 +12,10 @@ test('stepped cornice and plinth stay in original radial and height envelope',()
 
 test('shaft facet shading changes normals only, exact original triangles and city-facing direction',()=>{for(const sides of [4,6,8]){const g=new THREE.CylinderGeometry(.84,1,1,sides,1);if(sides===4)g.rotateY(Math.PI/4);const baseline=g.toNonIndexed(),flat=flatMausoleumShaft(g);assert.deepEqual(flat.attributes.position.array,baseline.attributes.position.array);assert.equal(flat.attributes.position.count,baseline.attributes.position.count);const [x,z]=mausoleumEntranceDirection(sides);assert.ok(Math.abs(Math.hypot(x,z)-1)<1e-10);assert.ok(z>=0&&x>0);g.dispose();baseline.dispose();flat.dispose();}});
 
-test('ceremonial relief is a separate opt-in on the exact BURN identity only',()=>{
+test('ceremonial relief defaults on for exact BURN only and has independent rollback',()=>{
  const BURN={name:'BURN',key:MAUSOLEUM_KEYS.BURN};
- for(const f of ['','mausoleum=1','burnpediment=1','mausoleum=1&burnpediment=0'])assert.equal(burnPedimentEnabled(BURN,new URLSearchParams(f),null),false);
+ for(const f of ['mausoleum=0','burnpediment=0','mausoleum=0&burnpediment=1','mausoleum=1&burnpediment=bad'])assert.equal(burnPedimentEnabled(BURN,new URLSearchParams(f),null),false);
+ for(const f of ['','mausoleum=1','burnpediment=1','burnashlar=0'])assert.equal(burnPedimentEnabled(BURN,new URLSearchParams(f),null),true);
  const q=new URLSearchParams('mausoleum=1&burnpediment=1&immmausoleum=1&pyromausoleum=1');
  assert.equal(burnPedimentEnabled(BURN,q,null),true);
  assert.equal(burnPedimentEnabled({...BURN,key:'rFake-BURN'},q,null),false);
@@ -63,13 +64,14 @@ test('layered contrast retains three existing marble material roles and all 168 
  for(const g of Object.values(parts)){assert.ok(g.attributes.position.count>0);g.dispose();}
 });
 
-test('ashlar attachment is a separate immutable preview for the exact BURN identity',()=>{
+test('ashlar defaults on with separate immutable rollback for exact BURN identity',()=>{
  const b={name:'BURN',key:MAUSOLEUM_KEYS.BURN},q=s=>new URLSearchParams(s);
  const original=MAUSOLEUM_PROFILES[b.key],candidate=mausoleumProfile(b,q('mausoleum=1&burnashlar=1'),null);
  assert.notEqual(candidate,original);assert.deepEqual(candidate,{...original,ashlar:true});assert.ok(Object.isFrozen(candidate));
- for(const f of ['mausoleum=1','mausoleum=1&burnashlar=0','mausoleum=1&burnashlar=anything'])assert.equal(mausoleumProfile(b,q(f),null),original);
+ assert.equal(mausoleumProfile(b,q(''),null),candidate);assert.equal(mausoleumProfile(b,q('mausoleum=1'),null),candidate);
+ for(const f of ['burnashlar=0','mausoleum=1&burnashlar=0','mausoleum=1&burnashlar=anything'])assert.equal(mausoleumProfile(b,q(f),null),original);
  assert.equal(original.ashlar,undefined);
- assert.equal(mausoleumProfile(b,q('burnashlar=1'),null),null);
+ assert.equal(mausoleumProfile(b,q('mausoleum=0&burnashlar=1'),null),null);
  assert.equal(mausoleumProfile({...b,key:'rFAKE-BURN'},q('mausoleum=1&burnashlar=1'),null),null);
  assert.equal(mausoleumProfile(b,q('mausoleum=1&burnashlar=1'),{id:'sui'}),null);
  for(const key of [MAUSOLEUM_KEYS.IMM,MAUSOLEUM_KEYS.PYRO]){const p=MAUSOLEUM_PROFILES[key];assert.equal(mausoleumProfile({key,name:p.name},q(p.flag+'=1&burnashlar=1'),null),p);}

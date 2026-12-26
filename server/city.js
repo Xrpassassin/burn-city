@@ -52,7 +52,9 @@ if(process.env.CITY_SHARED_RESIDENT_ROUTINE_PERSIST==='1'&&process.env.CITY_SHAR
       filename:require('path').join(require('./config').DATA_DIR,'npc-city-routines.db')});
   }catch(e){console.warn('[city-aion] durable routine store unavailable',e.message);}
 }
-const Civic = createCivicRoomBridge({enabled:process.env.CITY_CIVIC_SIM==='1',routineStore});
+const {namedResidentPolicy}=require('./city-residents-policy');
+const namedRelease=namedResidentPolicy('xrpl',infamousEnabled('xrpl')&&infamousStreetsEnabled(),process.env);
+const Civic = createCivicRoomBridge({enabled:namedRelease.civic,routineStore});
 const { canonicalNpcProfile } = require('./npc-world.mjs');
 // Nearby AMM tube traffic (server/amm-nearby-watch.js): players report the pools around them ({t:'ammn',a:[amm...]}),
 // and validated swaps eco.js already streams for those pools are relayed back ({t:'ammx',x:[...]}) so nearby buildings get live ships.
@@ -78,7 +80,7 @@ function roomOf(key) {
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
-    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_RESIDENT==='1') room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routineStore});
+    if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents) room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore});
     if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{interaction:process.env.CITY_SHARED_TRAFFIC_CONTACT==='1',driver:process.env.CITY_SHARED_TRAFFIC_DRIVER==='1',schedule:process.env.CITY_SHARED_TRAFFIC_SCHEDULE==='1'});
     rooms.set(key, room);
   }

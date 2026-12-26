@@ -91,34 +91,65 @@ async function capture(o,actorId){
   m.onAfterRender=function(...a){if(a[1]===c.S&&a[2]===c.C)drawn++;return oldHook.apply(this,a)};
   const old=baseline||rollback?actual:new THREE.OctahedronGeometry(.46);
   const oldMat=baseline||rollback?actualMat:new THREE.MeshBasicMaterial({color:0xff754d});
-  function draw(g,mat,on=true,copy=false){
-   m.geometry=g;m.material=mat;m.visible=on;drawn=0;gl.finish();c.R.info.reset();const t=performance.now();c.comp.render();gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);gl.finish();
-   let hash=2166136261;for(const v of buf)hash=Math.imul(hash^v,16777619);
-   return {hash:hash>>>0,ms:performance.now()-t,calls:c.R.info.render.calls,tris:c.R.info.render.triangles,drawn,geo:c.R.info.memory.geometries,tex:c.R.info.memory.textures,
-    programs:c.R.info.programs.length,pixels:copy?buf.slice():null,png:copy?c.R.domElement.toDataURL('image/png').split(',')[1]:null};
+  // The real five-mip bloom can legitimately spread the diamond's glow
+  // outside its projected geometry. Read that same frame immediately
+  // before bloom using the composer's own final OutputPass into a byte
+  // buffer, not by re-rendering or advancing the city. Preserve all pass
+  // state and exclude its diagnostic fullscreen copy from draw counts;
+  // time only uninstrumented full scene draws. No gameplay input/heartbeat is held for extra scenes.
+  const bloom=c.comp.passes.find(p=>p.renderTargetBright&&Array.isArray(p.separableBlurMaterials)),
+   output=c.comp.passes.at(-1),bloomRender=bloom?.render,
+   rawTarget=new THREE.WebGLRenderTarget(w,h,{depthBuffer:false,stencilBuffer:false,type:THREE.UnsignedByteType});
+  const bloomFlag=bloom?.enabled;
+  if(!bloom||!output?.uniforms?.tDiffuse||c.comp.passes.slice(c.comp.passes.indexOf(bloom)+1,-1).some(p=>p.enabled))throw Error('unexpected native compositor after bloom');
+  let rawCapture=false,rawFrame=null,rawRepeat=null,rawCalls=0,rawTris=0;
+  const hashPixels=pixels=>{let hash=2166136261;for(const v of pixels)hash=Math.imul(hash^v,16777619);return hash>>>0;};
+  bloom.render=function(renderer,write,read,...args){
+   if(rawCapture){
+    const calls=renderer.info.render.calls,tris=renderer.info.render.triangles;
+    const target=renderer.getRenderTarget(),screen=output.renderToScreen,source=output.uniforms.tDiffuse.value,exposure=output.uniforms.toneMappingExposure.value;
+    try{
+     output.renderToScreen=false;output.render(renderer,rawTarget,read);rawFrame=new Uint8Array(w*h*4);
+     renderer.readRenderTargetPixels(rawTarget,0,0,w,h,rawFrame);
+     output.render(renderer,rawTarget,read);rawRepeat=new Uint8Array(w*h*4);renderer.readRenderTargetPixels(rawTarget,0,0,w,h,rawRepeat);
+    }finally{output.renderToScreen=screen;output.uniforms.tDiffuse.value=source;output.uniforms.toneMappingExposure.value=exposure;renderer.setRenderTarget(target);}
+    rawCalls+=renderer.info.render.calls-calls;rawTris+=renderer.info.render.triangles-tris;
+   }
+   return bloomRender.call(this,renderer,write,read,...args);
+  };
+  function draw(g,mat,on=true,copy=false,diagnose=true){
+   m.geometry=g;m.material=mat;m.visible=on;drawn=0;rawFrame=rawRepeat=null;rawCalls=rawTris=0;
+   rawCapture=diagnose;gl.finish();c.R.info.reset();const t=performance.now();c.comp.render();gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);gl.finish();
+   const ms=performance.now()-t;
+   if(diagnose&&!rawFrame){if(bloom.enabled)throw Error('no actual pre-bloom frame');rawFrame=rawRepeat=buf.slice();}
+   rawCapture=false;
+   return {hash:hashPixels(buf),rawHash:rawFrame?hashPixels(rawFrame):null,rawRepeatHash:rawRepeat?hashPixels(rawRepeat):null,ms,calls:c.R.info.render.calls-rawCalls,tris:c.R.info.render.triangles-rawTris,drawn,geo:c.R.info.memory.geometries,tex:c.R.info.memory.textures,
+    programs:c.R.info.programs.length,pixels:copy?buf.slice():null,rawPixels:copy?rawFrame:null,png:copy?c.R.domElement.toDataURL('image/png').split(',')[1]:null};
   }
   const difference=(a,b)=>{
-   let changed=0,inRoi=0,brightOrange=0;
+   let changed=0,inRoi=0,brightOrange=0,brightInRoi=0;
    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;
     const diff=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);
-    if(diff>9){changed++;if(x>=roi.x0&&x<roi.x1&&y>=roi.y0&&y<roi.y1)inRoi++;if(a[i]>180&&a[i]>a[i+1]*1.25&&a[i+1]>a[i+2]*1.1&&a[i+2]<145)brightOrange++;}
+    if(diff>9){changed++;const inside=x>=roi.x0&&x<roi.x1&&y>=roi.y0&&y<roi.y1;if(inside)inRoi++;if(a[i]>180&&a[i]>a[i+1]*1.25&&a[i+1]>a[i+2]*1.1&&a[i+2]<145){brightOrange++;if(inside)brightInRoi++;}}
    }
-   return {changed,inRoi,brightOrange};
+   return {changed,inRoi,brightOrange,brightInRoi};
   };
   try{
-   draw(old,oldMat);draw(actual,actualMat);
-   const hidden=draw(actual,actualMat,false,true),legacy=draw(old,oldMat,true,true),candidate=draw(actual,actualMat,true,true);
-   const repeatNew=draw(actual,actualMat),repeatOld=draw(old,oldMat);
+   const unmodified=draw(old,oldMat,true,false,false),unmodifiedNew=old===actual?unmodified:draw(actual,actualMat,true,false,false);
+   const hidden=draw(actual,actualMat,false,true),legacy=draw(old,oldMat,true,true),candidate=old===actual?{...legacy}:draw(actual,actualMat,true,true);
+   const repeatNew=draw(actual,actualMat,true,false,false),repeatOld=old===actual?repeatNew:draw(old,oldMat,true,false,false),repeatHidden=draw(actual,actualMat,false,false,false);
    const a=difference(legacy.pixels,hidden.pixels),b=difference(candidate.pixels,hidden.pixels),diff=difference(candidate.pixels,legacy.pixels);
-   const perf=[{on:false,ms:legacy.ms},{on:true,ms:candidate.ms},{on:true,ms:repeatNew.ms},{on:false,ms:repeatOld.ms}];
+   const perf=[{on:false,ms:unmodified.ms},{on:true,ms:unmodifiedNew.ms},{on:true,ms:repeatNew.ms},{on:false,ms:repeatOld.ms}];
    // Only the passive browser can do extra frozen measurements; keep the
    // active player's normal real heartbeat free for the actual stand-down.
    if(!baseline&&!rollback&&!window.__cityWanted.active)for(const on of [false,true,true,false]){
-    const d=draw(on?actual:old,on?actualMat:oldMat);perf.push({on,ms:d.ms,calls:d.calls,tris:d.tris});
+    const d=draw(on?actual:old,on?actualMat:oldMat,true,false,false);perf.push({on,ms:d.ms,calls:d.calls,tris:d.tris});
    }
-   for(const d of [legacy,candidate,hidden])delete d.pixels;
-   return {pose,roi,w,h,actualTriangles:(actual.index?.count??actual.attributes.position.count)/3,oldTriangles:(old.index?.count??old.attributes.position.count)/3,legacy,candidate,hidden,repeatOld,repeatNew,a,b,diff,perf};
-  }finally{m.geometry=actual;m.material=actualMat;m.visible=visible;m.onAfterRender=oldHook;if(old!==actual)old.dispose();if(oldMat!==actualMat)oldMat.dispose();}
+   const geometryOnly={a:difference(legacy.rawPixels,hidden.rawPixels),b:difference(candidate.rawPixels,hidden.rawPixels),
+    hashes:[hidden.rawHash,hidden.rawRepeatHash,legacy.rawHash,legacy.rawRepeatHash,candidate.rawHash,candidate.rawRepeatHash],bloomBefore:bloomFlag,bloomAfter:bloom.enabled};
+   for(const d of [legacy,candidate,hidden,repeatNew,repeatOld,repeatHidden]){delete d.pixels;delete d.rawPixels;}
+   return {pose,roi,w,h,geometryOnly,repeatHidden,unmodified,unmodifiedNew,actualTriangles:(actual.index?.count??actual.attributes.position.count)/3,oldTriangles:(old.index?.count??old.attributes.position.count)/3,legacy,candidate,hidden,repeatOld,repeatNew,a,b,diff,perf};
+  }finally{bloom.render=bloomRender;rawTarget.dispose();m.geometry=actual;m.material=actualMat;m.visible=visible;m.onAfterRender=oldHook;if(old!==actual)old.dispose();if(oldMat!==actualMat)oldMat.dispose();}
  },{baseline,rollback});
  for(const k of ['legacy','candidate','hidden']){if(shots)writeFileSync(shots+'/'+(o.touch?'phone':'desktop')+'-'+k+'.png',Buffer.from(r[k].png,'base64'));delete r[k].png;}
  const radius=Math.hypot(r.pose.center[0]-r.pose.mob[0],r.pose.center[2]-r.pose.mob[2]),height=r.pose.center[1]-r.pose.mob[1];
@@ -126,16 +157,25 @@ async function capture(o,actorId){
  assert.equal(r.pose.count,1);assert.equal(r.pose.cull,false);
  assert.equal(r.legacy.drawn,1);assert.equal(r.candidate.drawn,1);assert.equal(r.hidden.drawn,0);
  assert.equal(r.legacy.hash,r.repeatOld.hash);assert.equal(r.candidate.hash,r.repeatNew.hash);
- assert.ok(r.a.changed>=30&&r.a.inRoi/r.a.changed>.95&&r.a.brightOrange>=20,'old orange obstruction proven actual mesh pixels '+JSON.stringify(r.a));
+ console.log('actual patrol frozen metrics',JSON.stringify({touch:o.touch,rollback,pose:r.pose,roi:r.roi,a:r.a,b:r.b,geometryOnly:r.geometryOnly}));
+ assert.equal(r.hidden.hash,r.repeatHidden.hash,'exact full hidden frame repeat');assert.equal(r.unmodified.hash,r.legacy.hash,'diagnostic read leaves actual old composer pixels identical');assert.equal(r.unmodifiedNew.hash,r.candidate.hash,'diagnostic read leaves actual new composer pixels identical');
+ const g=r.geometryOnly;assert.equal(g.bloomBefore,g.bloomAfter,'original actual bloom unchanged');for(let i=0;i<g.hashes.length;i+=2){assert.notEqual(g.hashes[i],null);assert.equal(g.hashes[i],g.hashes[i+1],'exact same-frame pre-bloom output repeat');}
+ assert.ok(r.a.changed>=30&&r.a.brightOrange>=20&&r.a.brightInRoi/r.a.brightOrange>.95,'actual composed bright obstruction anchored to projected mesh '+JSON.stringify(r.a));
+ assert.ok(g.a.changed>=30&&g.a.inRoi/g.a.changed>.95&&g.a.brightOrange>=20,'old orange obstruction proven actual mesh pixels '+JSON.stringify(g.a));
  if(baseline||rollback){assert.equal(r.actualTriangles,8);assert.equal(r.legacy.hash,r.candidate.hash);}
  else{
-  assert.ok(r.b.changed>=20&&r.b.inRoi/r.b.changed>.95,'new actual visible decorative silhouette');
+  assert.ok(r.b.changed>=20&&g.b.changed>=20&&g.b.inRoi/g.b.changed>.95,'new actual visible decorative silhouette');
   assert.ok(r.b.changed<=r.a.changed*.75&&r.b.brightOrange<=r.a.brightOrange*.25,'less screen obstruction and restrained contrast '+JSON.stringify([r.a,r.b]));
   assert.ok(r.actualTriangles<=180);assert.equal(r.legacy.calls,r.candidate.calls);assert.equal(r.candidate.tris-r.legacy.tris,r.actualTriangles-r.oldTriangles);
   assert.equal(r.legacy.tex,r.candidate.tex);assert.equal(r.legacy.geo,r.candidate.geo);
   const oldMs=median(r.perf.filter(x=>!x.on).map(x=>x.ms)),newMs=median(r.perf.filter(x=>x.on).map(x=>x.ms));
   assert.ok(newMs<=oldMs*1.25+20,'bounded actual frozen software renderer cost '+JSON.stringify({oldMs,newMs}));
-  r.oldMs=oldMs;r.newMs=newMs;
+  // Ignore the first, potentially cold, true draws as a second budget
+  // check; these warmed uninstrumented captures cannot hide a regression
+  // behind either diagnostic readback or first-material upload.
+  const warmed=r.perf.slice(2),warmOldMs=median(warmed.filter(x=>!x.on).map(x=>x.ms)),warmNewMs=median(warmed.filter(x=>x.on).map(x=>x.ms));
+  assert.ok(warmNewMs<=warmOldMs*1.25+20,'bounded warmed actual renderer cost '+JSON.stringify({warmOldMs,warmNewMs}));
+  r.oldMs=oldMs;r.newMs=newMs;r.warmOldMs=warmOldMs;r.warmNewMs=warmNewMs;
  }
  console.log('actual patrol visual',JSON.stringify({touch:o.touch,baseline,rollback,...r}));
  return r;

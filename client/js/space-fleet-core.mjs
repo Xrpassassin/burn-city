@@ -22,7 +22,7 @@ export function nearestPad(x, z, maxGap = 6) { let best = null, bd = maxGap; for
 // a nose direction → yaw/pitch in the City presence convention (yaw = atan2(dx, -dz), pitch = asin(dy))
 export function poseOf(dir) { const l = Math.hypot(dir.x, dir.y, dir.z) || 1; return { yaw: Math.atan2(dir.x / l, -dir.z / l), pitch: Math.asin(Math.max(-1, Math.min(1, dir.y / l))) }; }
 // hulls a City pilot can fly (index 6 of the ship field; 0 = CB1 and is left out). Order is wire format: append only.
-export const FLEET_HULLS = Object.freeze(['cb1', 'talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard']);
+export const FLEET_HULLS = Object.freeze(['cb1', 'talon', 'raptor', 'prospector', 'warden', 'mender', 'vanguard', 'striker', 'zenith']);   // wire index: append only
 // compact City presence ship field [x,y,z,yaw,pitch,pad(,hull)] (server/space-fleet.js validates and clamps the same way)
 export function shipField(pos, dir, pad, hull = 'cb1') { const p = poseOf(dir), r = (v, k) => Math.round(v * k) / k, h = FLEET_HULLS.indexOf(hull);
   const f = [r(pos.x, 10), r(pos.y, 10), r(pos.z, 10), r(p.yaw, 100), r(p.pitch, 100), pad | 0]; if (h > 0) f.push(h); return f; }

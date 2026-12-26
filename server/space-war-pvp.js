@@ -22,7 +22,7 @@ function inSafe(p, t) {
   if (Math.hypot(p.x - iss.x, p.y - iss.y, p.z - iss.z) < SAFE_R) return true;
   return !!st && Math.hypot(p.x - st.x, p.y - st.y, p.z - st.z) < st.radius + SAFE_R;
 }
-const DMG = { cb1: 12, talon: 14, raptor: 13, prospector: 10, warden: 17, mender: 8, vanguard: 11 };
+const DMG = { cb1: 12, talon: 14, raptor: 13, prospector: 10, warden: 17, mender: 8, vanguard: 11, striker: 15, zenith: 16 };
 // Squadron wingmen in PvP (Dec 9 2026): a pilot's wingmen ride presence (`p.wg`, space-mmo.js). Frames may name a target
 // wingman (`w`: 0..5 of the target pilot's wg) and/or a shooting wingman (`from`: 0..5 of yours, its own pose + 35° cone,
 // one burst per WING_HIT_MS each). Same faction / contested-sector / safe-bubble / protection rules as pilots. Wingmen have

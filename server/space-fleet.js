@@ -5,7 +5,7 @@
 // Kill switch: SPACE_FLEET=0 (no ship field in City snapshots, docking requests answered with port 0 / no queue).
 const PADS = 6;                 // airport pads 0..5 (client/js/city-space-core.mjs FLEET_PADS)
 const MAX_SHIPS = 24;
-const HULLS = 7;                // client/js/space-fleet-core.mjs FLEET_HULLS (cb1 + 6 Frontier/GoF hulls)           // at most this many City-presence players carry a ship field in snapshots
+const HULLS = 9;                // client/js/space-fleet-core.mjs FLEET_HULLS (cb1 + 8 Frontier/GoF hulls)           // at most this many City-presence players carry a ship field in snapshots
 const PORTS = { iss: 4, bst: 6 };   // docking ports per station (client/js/space-fleet-core.mjs PORTS)
 const STALE_MS = 20000;         // a port held by a pilot who stopped sending presence frees itself
 const on = () => process.env.SPACE_FLEET !== '0';

@@ -821,6 +821,7 @@ const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(
 const mineEntranceSite=!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available?
  canonicalMineSite({streets,colliders,launchpad:LPD.c,park:PARKA,lakeAngle:window.__lakePref??.35,inLake:estateLake(BASE_NODES,[LPD.c])}):null;
 const mineEntranceReservations=reserveMineSite(mineEntranceSite,colliders);
+let mineSurfaceCollider=null;
 
 
 const ROLEC={amm:0x3cf3ff,blackhole:0x2a2a33,exchange:0xffc23a};
@@ -1933,10 +1934,10 @@ const hold=(id,k)=>{const el=$(id);el.addEventListener('touchstart',e=>{tb[k]=1;
 $('tUse').addEventListener('touchstart',e=>{interact();e.preventDefault()},{passive:false});
 
 // ---------- explore: physics, collisions, districts, interaction ----------
-function groundAt(x,z,y){let g=0;for(const c of colliders){if(c.h<=y+.35&&c.h>g&&Math.hypot(x-c.x,z-c.z)<c.r)g=c.h}if(window.__deckAt){const dk=window.__deckAt(x,z,y+1.4);if(dk!=null&&dk<=y+1.4&&dk>g)g=dk}if(window.__hwDeck){const hd=window.__hwDeck(x,z);if(hd!=null&&hd<=y+1.4&&hd>g)g=hd}if(window.__apDeck){const ad=window.__apDeck(x,z);if(ad!=null&&ad<=y+1.4&&ad>g)g=ad}return g}
+function groundAt(x,z,y,previousY=y){let g=0;for(const c of colliders){if(c.mineRock){const h=c.mineRock.heightAt(x,z);if(h!=null&&h<=Math.max(y+.35,previousY+.05)&&h>g)g=h;continue}if(c.h<=y+.35&&c.h>g&&Math.hypot(x-c.x,z-c.z)<c.r)g=c.h}if(window.__deckAt){const dk=window.__deckAt(x,z,y+1.4);if(dk!=null&&dk<=y+1.4&&dk>g)g=dk}if(window.__hwDeck){const hd=window.__hwDeck(x,z);if(hd!=null&&hd<=y+1.4&&hd>g)g=hd}if(window.__apDeck){const ad=window.__apDeck(x,z);if(ad!=null&&ad<=y+1.4&&ad>g)g=ad}return g}
 // walkers stay out of the water except on docks and the lake bridge
 function wet(x,z){const es=window.__estate;if(!es)return false;if(es.inCityIsland?.(x,z))return true;if(!es.inLake(x,z))return false;if(window.__deckAt&&window.__deckAt(x,z)!=null)return false;return true}
-function collide(p){for(const c of colliders){if(p.y>=c.h-.05)continue;const dx=p.x-c.x,dz=p.z-c.z,m=c.r+.38;if(Math.abs(dx)>m||Math.abs(dz)>m)continue;const d=Math.hypot(dx,dz);if(d<m){const k=(m-d)/(d||1);p.x+=dx*k;p.z+=dz*k}}if(window.__fightIndex)pushOutOfLayout(window.__fightIndex,p)}
+function collide(p){for(const c of colliders){if(c.mineRock){c.mineRock.pushOut(p);continue}if(p.y>=c.h-.05)continue;const dx=p.x-c.x,dz=p.z-c.z,m=c.r+.38;if(Math.abs(dx)>m||Math.abs(dz)>m)continue;const d=Math.hypot(dx,dz);if(d<m){const k=(m-d)/(d||1);p.x+=dx*k;p.z+=dz*k}}if(window.__fightIndex)pushOutOfLayout(window.__fightIndex,p)}
 const dirOf=()=>_t.set(-Math.sin(yp.yaw)*Math.cos(yp.pitch),Math.sin(yp.pitch),-Math.cos(yp.yaw)*Math.cos(yp.pitch)).clone();
 // ---------- web shooters: Web mode on -> HOLD jump = attach to the best anchor ahead & above and swing; release = let go, keep momentum ----------
 const WEB={on:localStorage.bcWeb==='1',a:null,L:0,prev:false,cd:0,mom:new THREE.Vector3(),line:null};
@@ -1947,7 +1948,7 @@ function toggleWeb(){webSet(!WEB.on);if(WEB.on&&window.__jet?.on)jetBtn.click()}
 webBtn.onclick=e=>{e.stopPropagation();toggleWeb()};
 addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyQ'&&mode==='explore'&&!tlOn()&&!document.activeElement?.matches('input,textarea,select,[contenteditable]'))toggleWeb()});
 function webDrop(){if(WEB.a){WEB.mom.set(P.vel.x,0,P.vel.z);P.vel.x=P.vel.z=0}WEB.a=null;WEB.line.visible=false}
-function webAnchor(){const f=V3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));let best=null,bs=-1e9;for(const c of colliders){if(!c.r||c.h<P.pos.y+5)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<4||d>80)continue;const dot=(dx*f.x+dz*f.z)/d;if(dot<.35)continue;
+function webAnchor(){const f=V3(-Math.sin(yp.yaw),0,-Math.cos(yp.yaw));let best=null,bs=-1e9;for(const c of colliders){if(c.mineRock||!c.r||c.h<P.pos.y+5)continue;const dx=c.x-P.pos.x,dz=c.z-P.pos.z,d=Math.hypot(dx,dz);if(d<4||d>80)continue;const dot=(dx*f.x+dz*f.z)/d;if(dot<.35)continue;
   const y=Math.min(c.h-.5,P.pos.y+28),ax=c.x-dx/d*c.r,az=c.z-dz/d*c.r,dd=Math.hypot(ax-P.pos.x,y-P.pos.y,az-P.pos.z);if(dd>80)continue;if(y<P.pos.y+8)continue;const sc=dot*2-Math.abs(dd-32)/40+(y-P.pos.y)/25;if(sc>bs){bs=sc;best=V3(ax,y,az)}}
   for(const q of railPts()){const dx=q.x-P.pos.x,dz=q.z-P.pos.z,d=Math.hypot(dx,dz);if(d<4||d>80||q.y<P.pos.y+8)continue;const dot=(dx*f.x+dz*f.z)/d;if(dot<.35)continue;const dd=Math.hypot(d,q.y-P.pos.y);if(dd>80)continue;
    const sc=dot*2-Math.abs(dd-32)/40+Math.min(28,q.y-P.pos.y)/25;if(sc>bs){bs=sc;best=q.clone()}}return best}
@@ -2095,13 +2096,13 @@ function updExplore(dt){const locked=window.__exploreLock?.();
  if(ml>.05){mv.normalize().multiplyScalar(sp*ml);avatar.rotation.y=turnToward(avatar.rotation.y,Math.atan2(-mv.x,-mv.z),dt)}
  walkShopPrevious.copy(P.pos);
  if(!webStep(dt,mv)){ const ox=P.pos.x,oz=P.pos.z,hv=JET.fly?JET.v:mv;P.pos.x+=hv.x*dt;P.pos.z+=hv.z*dt;if(wet(P.pos.x,P.pos.z)){if(moonwalk.active)moonwalk.stop();if(!wet(P.pos.x,oz))P.pos.z=oz;else if(!wet(ox,P.pos.z))P.pos.x=ox;else if(!wet(ox,oz)){P.pos.x=ox;P.pos.z=oz}}if(jetStep(dt,mv)){}else if((keys.Space||tb.jump)&&P.onGround){P.vel.y=MOTION.jump;P.onGround=false}P.vel.y-=MOTION.gravity*dt;P.pos.y+=P.vel.y*dt;if(WEB.mom.lengthSq()>.01){const wx=P.pos.x,wz=P.pos.z;P.pos.x+=WEB.mom.x*dt;P.pos.z+=WEB.mom.z*dt;if(wet(P.pos.x,P.pos.z)){P.pos.x=wx;P.pos.z=wz;WEB.mom.set(0,0,0)}if(P.onGround)WEB.mom.multiplyScalar(Math.pow(.01,dt))}}
- const g=groundAt(P.pos.x,P.pos.z,P.pos.y);if(P.pos.y<=g){P.pos.y=g;P.vel.y=0;P.onGround=true}else P.onGround=P.pos.y-g<.05;
+ const g=groundAt(P.pos.x,P.pos.z,P.pos.y,walkShopPrevious.y);if(P.pos.y<=g){P.pos.y=g;P.vel.y=0;P.onGround=true}else P.onGround=P.pos.y-g<.05;
  const emX=P.pos.x,emZ=P.pos.z;collide(P.pos);stopAtShopWalls(P.pos,walkShopPrevious,P.vel);if(moonwalk.active&&Math.hypot(P.pos.x-emX,P.pos.z-emZ)>.015)moonwalk.stop(); if(window.__estateInteriorGuard&&window.__estateInteriorGuard(P.pos,P.vel)){P.onGround=true;}
  {const XL=window.__exploreLim||900;P.pos.x=Math.max(-XL,Math.min(XL,P.pos.x));P.pos.z=Math.max(-XL,Math.min(XL,P.pos.z))}if(window.__hwGuard&&window.__hwGuard(P.pos,P.vel)){P.onGround=true}
  P.walk+=dt*ml*(run?MOTION.runCadence:MOTION.walkCadence);const L=avatar.userData;poseMe(dt,Math.min(1,ml)*(P.onGround?1:.25),run,!P.onGround,WEB.a?'Swing':moonwalk.active?'Moonwalk':null);
  avatar.position.copy(P.pos);avatar.position.y+=(moonwalk.active||L.defaultAvatar?.ready?0:Math.abs(Math.sin(P.walk))*.06*ml);/* animated rigs carry their own pelvis bob */avatar.visible=!P.fp;webPose(dt);const dir=dirOf();
  if(P.fp){C.position.copy(P.pos).setY(P.pos.y+1.7);C.lookAt(C.position.clone().add(dir))}
- else{const want=P.pos.clone().setY(P.pos.y+2.3).addScaledVector(dir,-exploreCamDistance);want.y=Math.max(want.y,P.pos.y+.6,.6);const estateCam=window.__estateCameraGuard&&window.__estateCameraGuard(want);C.position.lerp(guardShopCamera(P.pos,estateCam||want),1-Math.pow(.0005,dt));guardShopCamera(P.pos,C.position);C.lookAt(P.pos.clone().setY(P.pos.y+1.6).addScaledVector(dir,4))}
+ else{const want=P.pos.clone().setY(P.pos.y+2.3).addScaledVector(dir,-exploreCamDistance);want.y=Math.max(want.y,P.pos.y+.6,.6);const estateCam=window.__estateCameraGuard&&window.__estateCameraGuard(want);const desired=guardShopCamera(P.pos,estateCam||want);mineSurfaceCollider?.mineRock.clipCamera(P.pos,desired);C.position.lerp(desired,1-Math.pow(.0005,dt));guardShopCamera(P.pos,C.position);mineSurfaceCollider?.mineRock.clipCamera(P.pos,C.position);C.lookAt(P.pos.clone().setY(P.pos.y+1.6).addScaledVector(dir,4))}
  let best=null,bd=1e9;E.nodes.forEach(n=>{const d=Math.hypot(P.pos.x-n.pos.x,P.pos.z-n.pos.z);if(d<n.distR&&d<bd){bd=d;best=n}});const dn=best?best.name:'';
  if(dn!==P.district){P.district=dn;if(dn){const b=$('banner');b.innerHTML=`${dn} DISTRICT<small>${fmt(best.tvl)} XRP pool TVL · ${best.pools} pools${best.pro24h!=null?' · 24h '+pct(best.pro24h):''}</small>`;b.style.color='#'+best.col.getHexString();b.style.textShadow='0 0 14px #'+best.col.getHexString();b.style.opacity=1;clearTimeout(P.bt);P.bt=setTimeout(()=>b.style.opacity=0,2800)}}
  P.near=nearestInteract();let loanerPrompt=null;if(loaner&&!P.near?.act){const driveLabel=loaner.label;if(driveLabel){loanerPrompt=driveLabel;P.near={label:driveLabel,act:()=>loaner.use()};}}$('prompt').style.display=P.near?'block':'none';if(P.near)$('prompt').textContent=(MOBILE?'👆 Tap here · ':'E · ')+P.near.label;$('tUse')&&$('tUse').classList.toggle('hot',!!P.near);loaner?.notePrompt?.(loanerPrompt);
@@ -2305,9 +2306,9 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
 
 // Optional physical local-practice entrance. Same validated launcher and return.
 if(!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available){
- try{installMineEntrance({THREE,scene:S,site:mineEntranceSite,reservations:mineEntranceReservations,streets,colliders,props:window.__props,estate:ESTATE,isWet:wet,
+ try{mineSurfaceCollider=installMineEntrance({THREE,scene:S,site:mineEntranceSite,reservations:mineEntranceReservations,streets,colliders,props:window.__props,estate:ESTATE,isWet:wet,
   canOffer:p=>window.__ready===true&&mode==='explore'&&P.onGround&&window.__cityWanted?.canLeaveForPractice===true&&mineSafeGround(p),
-  enter:()=>void EXPERIENCE_REGISTRY.enter('ember-mine').then(result=>{if(!result.ok)window.__bcToast?.(result.error?.message||'Ember Mine entrance unavailable');}),debug:Q.get('debug')==='1'});}
+  enter:()=>void EXPERIENCE_REGISTRY.enter('ember-mine').then(result=>{if(!result.ok)window.__bcToast?.(result.error?.message||'Ember Mine entrance unavailable');}),debug:Q.get('debug')==='1'})?.collider??null;}
  catch(e){releaseMineReservations(colliders,mineEntranceReservations);console.warn('Ember Mine entrance optional preview',e);}
 }
 try { if(!Q.has('nonature')) window.__cityNature=installCityNature({scene:S,nodes:BASE_NODES,onRoad:(x,z,r)=>onRoad(x,z,r)||ESTATE.beach.contains(x,z,r),colliders,tier:TIER}); } catch(e) { console.warn('city nature optional pass',e); }

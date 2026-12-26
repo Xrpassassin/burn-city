@@ -80,7 +80,7 @@ function solidAbove(x, z, y, ox, oz) {   // a wall: some surface here rises more
     }
     return true;
   }
-  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
+  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if(o.mineRock){if(o.mineRock.blocks(x,z,y+STEP_UP,.3))return true;continue;} if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
   return false;
 }
 
@@ -301,6 +301,7 @@ function moveXZ(dt) {
 }
 function pushOut(p) {
   for (const o of C().colliders) {
+    if(o.mineRock){o.mineRock.pushOut(p);continue;}
     if (!(o.r > 0) || p.y >= o.h - .05) continue; const dx = p.x - o.x, dz = p.z - o.z, m = o.r + .38;
     if (Math.abs(dx) > m || Math.abs(dz) > m) continue; const d = Math.hypot(dx, dz); if (d < m) { const k = (m - d) / (d || 1); p.x += dx * k; p.z += dz * k; }
   }

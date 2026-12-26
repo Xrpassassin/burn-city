@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/city-resident-routine-preview.yml'
       - 'server/city-residents*.js'
+      - 'server/city-resident-routine-store*.js'
+      - 'scripts/city-resident-routine-persistence-rooms.mjs'
+      - 'scripts/city-routine-persistence-preview-server.cjs'
       - 'server/city-civic-bridge.js'
       - 'server/city.js'
       - 'client/js/citizens*.mjs'
@@ -51,4 +54,31 @@ jobs:
         with:
           name: aion-named-resident-native
           path: /tmp/aion-routine-shots
+          if-no-files-found: ignore
+  routine-persistence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test server/city-resident-routine-store.test.js server/city-civic-bridge.test.js server/city-civic-sim.test.js server/city-residents-routine.test.js
+      - name: Actual room deletion and process restart
+        run: node scripts/city-resident-routine-persistence-rooms.mjs 8385
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Native room deletion and restored passive choice
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_SHARED_RESIDENT_ROUTINE_PERSIST=1 CITY_CIVIC_SIM=1 NPC_SHARED_MEMORY=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/aion-persistence-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          ROUTINE_PERSISTENCE_TEST=1 ROUTINE_SHOTS=/tmp/aion-persistence-shots node scripts/city-shared-resident-routine-browser.mjs http://127.0.0.1:8382
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-routine-persistence-native
+          path: /tmp/aion-persistence-shots
           if-no-files-found: ignore

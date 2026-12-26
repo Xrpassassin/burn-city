@@ -46,9 +46,9 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1'}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null}={}) {
   let version=null,revision=0,t=now;
-  const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now):null}));
+  const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
   const socialModule=social?require('./city-resident-social'):null;
@@ -140,12 +140,12 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
       if(Number.isSafeInteger(source.reaction.civicSeq)&&source.reaction.civicSeq!==seq)return false;
       source.reaction.civicSeq=seq;
     }
-    recordRoutineDisturbance(source.routine,seq,at);
+    recordRoutineDisturbance(source.routine,seq,at,id);
     const decision=visit?.considerIncident(seq,r,at,blocked);
     if(decision?.choice==='defer'||decision?.choice==='help')tick(t);
     const witness=actors.find(a=>a!==source&&a.route!==OFFICER_ROUTE),w=witness?.row;
     if(!w||witness.reaction||Math.hypot(r[1]-w[1],r[3]-w[3])>OBSERVE_RADIUS||blocked(p(w[1],w[3]),p(r[1],r[3])))return false;
-    recordRoutineDisturbance(witness.routine,seq,at);
+    recordRoutineDisturbance(witness.routine,seq,at,id);
     witness.reaction={at:t,until:t+OBSERVE_MS,yaw:Math.atan2(r[1]-w[1],r[3]-w[3]),state:'observing',seq};
     tick(t);return true;
   }

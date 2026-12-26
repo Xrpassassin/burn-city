@@ -103,6 +103,48 @@ async function selected(client,seq,start){
     f.row[3]<start-.5&&f.rig&&f.root&&Math.hypot(f.xyz[0]-4,f.xyz[2]-f.row[3])<.6&&
     f.activity?.match(/quieter spot|after disturbance/)&&f.tag?.includes('Dex'))||false,{seq,start},{timeout:35000}).then(h=>h.jsonValue());
 }
+const persistence=process.env.ROUTINE_PERSISTENCE_TEST==='1';
+async function reopenRoom(cause,before){
+  // Exercise the real application's presence-pause/resume lifecycle.
+  // No server pose, actor, motion or decision override. Both original pages
+  // and rigs remain loaded while their actual city room is fully deleted.
+  const old=clients.map(c=>c.welcomes.at(-1).id);
+  await Promise.all(clients.map(c=>c.p.evaluate(()=>{
+    window.__aionBeforeReset=window.__cityCitizens.agents.find(a=>a.named?.id==='dex');
+    window.__cityNet.setPaused(true);
+  })));
+  for(const c of clients)await c.p.waitForFunction(()=>{
+    const a=window.__aionBeforeReset;return window.__citySharedResidents===null&&a?.hidden&&!a.authorityBound&&!a.slot?.root.visible;
+  },null,{timeout:15000});
+  const deadline=Date.now()+8000;let empty=false;
+  while(Date.now()<deadline){const h=await(await fetch(origin+'/health')).json();if(h.rooms===0&&h.players===0){empty=true;break;}await delay(50);}
+  assert.ok(empty,'both real sockets closed and room actually deleted');
+  await Promise.all(clients.map(c=>c.p.evaluate(()=>window.__cityNet.setPaused(false))));
+  const fresh=await Promise.all(clients.map(async(c,i)=>{
+    await c.p.waitForFunction(seq=>{
+      const r=window.__citySharedResidents?.find(r=>r[0]==='dex'),cc=window.__cityCitizens,a=window.__aionBeforeReset;
+      return r?.[7]==='normal'&&r[9]===0&&r[10]==='recent-disturbance'&&r[11]===seq&&r[3]===54&&r[5]===0&&
+        cc.agents.filter(x=>x.named?.id==='dex').length===1&&cc.agents.find(x=>x.named?.id==='dex')===a&&
+        a.authorityBound&&!a.hidden&&a.sharedResidentRevision===r[6]&&a.slot?.root.visible&&
+        !!a.slot.root.getObjectByProperty('isSkinnedMesh',true)&&Math.abs(a.z-54)<.25&&
+        Math.hypot(a.slot.root.position.x-r[1],a.slot.root.position.z-r[3])<.25&&a.tag?.style.display!=='none'&&
+        a.tag?.textContent?.includes('Taking space after disturbance')&&!window.__cityWanted.active;
+    },cause.seq,{timeout:20000});
+    const w=c.welcomes.at(-1),d=w.residents.find(r=>r[0]==='dex');
+    assert.notEqual(w.id,old[i]);assert.equal(w.civic.lastSeq,cause.seq);
+    assert.deepEqual(w.civic.history.find(e=>e.id===cause.id),cause);
+    assert.deepEqual(d.slice(1,4),[4,0,54]);assert.deepEqual(d.slice(7),['normal','aion-routine',0,'recent-disturbance',cause.seq]);
+    const f=await c.p.evaluate(()=>({player:window.__city.P.pos.toArray(),count:window.__cityCitizens.agents.length,
+      row:window.__citySharedResidents.find(r=>r[0]==='dex'),root:window.__aionBeforeReset.slot.root.position.toArray(),
+      tag:window.__aionBeforeReset.tag.textContent,passive:!window.__cityWanted.active}));
+    assert.equal(f.count,before[i].count);assert.ok(dist(f.player,before[i].player)<.25);
+    assert.equal(f.passive,true);assert.ok(!c.events.some(m=>m.id===w.id&&m.active));assert.deepEqual(c.errors,[]);
+    return f;
+  }));
+  assert.deepEqual(fresh[0].row,fresh[1].row,'same restored authoritative resident row rendered by both native peers');
+  console.log('real native room deletion and fresh passive views restore learned choice',JSON.stringify({cause,fresh}));
+  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/routine-persistent-'+(c.touch?'phone':'desktop')+'.png'});
+}
 try{
   const actor=await open(true),freeze=await actor.c.newCDPSession(actor.p);let observer;
   await freeze.send('Page.setWebLifecycleState',{state:'frozen'});
@@ -143,9 +185,10 @@ try{
   assert.ok(shared);assert.deepEqual(observer.rows.get(shared[6]),shared);
   assert.ok(!observer.events.some(m=>m.id===observer.welcomes.at(-1)?.id&&m.active));
   console.log('native AION choice and actual visible motion',JSON.stringify({cause,admission,rendered,shared}));
-  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/routine-recovered-'+(c.touch?'phone':'desktop')+'.png'});
+  if(shots&&!persistence)for(const c of clients)await c.p.screenshot({path:shots+'/routine-recovered-'+(c.touch?'phone':'desktop')+'.png'});
   await press(actor,actor.p.getByRole('button',{name:'Stand down',exact:true}));
   await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:30000});
+  if(persistence)await reopenRoom(cause,before);
 }catch(e){
   for(const c of clients){
     console.log('native routine diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,requests:c.requests.slice(-5),civic:c.civic.slice(-1),rows:[...c.rows.values()].slice(-12),

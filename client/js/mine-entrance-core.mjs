@@ -1,3 +1,4 @@
+import {buildMineRock,mineRockCollider} from './mine-rock-facade.mjs';
 // Deterministic, non-overlapping walk-up site; no mutation, no random placement.
 export const ROAD_HALF=4.8;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -55,8 +56,8 @@ export function entranceDistance(site,p){
  if(forward<site.radius+.7||Math.abs(side)>1.8)return Infinity;
  const d=dist(p,site.approach);return d<=2.4?d:Infinity;
 }
-export function mountainColliders(site){
- return [1,.73,.45].map((f,i)=>({...site.center,r:site.radius*f,h:[3.6,9,16.5][i]}));
+export function mountainColliders(site,surface=buildMineRock(site.radius).surface){
+ return [mineRockCollider({...site,yaw:site.yaw??0},surface)];
 }
 
 // The early site depends only on the canonical roads, full-size launchpad

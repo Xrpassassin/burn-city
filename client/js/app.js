@@ -3,6 +3,7 @@ import {clampShipScale,nearestBuildings,nearbyPoolInterest} from './amm-tube-cor
 import {emberVistaEnabled,emberVistaStrength,emberVistaCore,emberRailEnabled,EMBER_RAIL_SURFACE_GLSL,EMBER_RAIL_CORE_WHITE,EMBER_RAIL_CORE_GAIN,emberArchitectureEnabled,EMBER_LANDMARK_TRIM,emberFireEnabled,emberFireStyle,emberWaterEnabled,emberLandscapeEnabled,EMBER_FOLIAGE,emberStreetEnabled,emberHubEnabled,emberHubRibVertex,emberCrownEnabled,emberCrownEligible,emberCrownProfile} from './ember-vista.mjs';
 import { lowStreetWalkerCounts } from './citizens-core.mjs';
 import { placeDistrictBuildings, placeStreetInfill } from './city-building-placement.mjs';
+import {districtParkCenters,monorailWaypoints,PARK_SCATTER_RADIUS,PARK_TREE_COLLIDER,MONORAIL_PYLON_COLLIDER} from './city-scenery-geography.mjs';
 import { pushOutOfLayout } from './city-layout-core.mjs';
 import { plazaStreetLinks, connectedStreetPreview } from './city-street-links.mjs';
 import { FORECOURT } from './airport-forecourt.mjs';
@@ -1435,24 +1436,23 @@ const P=gtG.attributes.position;gT.forEach((g,i)=>{const s=g.s;
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));S.add(new THREE.Points(g,glowMat(0xffd9a8,2.0)))}
 
 // ---------- bioluminescent parks + fireflies ----------
-{const parks=[];CORE.filter(c=>N[c]).forEach((c,i,arr)=>{const a=N[c].ang+Math.PI/arr.length;parks.push(new THREE.Vector3(Math.cos(a)*RING,0,Math.sin(a)*RING))});
- for(let i=0;i<6;i++){const a=i/6*6.283+.3;parks.push(new THREE.Vector3(Math.cos(a)*103,0,Math.sin(a)*103))}
- const trees=[];parks.forEach(pk=>{for(let i=0;i<LV.trees/parks.length;i++){const a=rnd()*6.283,r=Math.sqrt(rnd())*20;const x=pk.x+Math.cos(a)*r,z=pk.z+Math.sin(a)*r;
+{const parks=districtParkCenters(CORE,c=>N[c],RING).map(p=>new THREE.Vector3(p.x,p.y,p.z));
+ const trees=[];parks.forEach(pk=>{for(let i=0;i<LV.trees/parks.length;i++){const a=rnd()*6.283,r=Math.sqrt(rnd())*PARK_SCATTER_RADIUS;const x=pk.x+Math.cos(a)*r,z=pk.z+Math.sin(a)*r;
   if(Math.abs(Math.hypot(x,z)-81)<8)continue;if(onRoad(x,z,.8))continue;if(colliders.some(c=>Math.hypot(c.x-x,c.z-z)<c.r+1))continue;trees.push({x,z,h:2+rnd()*4})}});
  const PAL=[0x00ffc8,0xff3df2,0x7dff3a,0x38b6ff,0xb06bff];
  const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.08,.16,1,5),new THREE.MeshStandardMaterial(EMBER_LANDSCAPE?{color:0x514332,roughness:1}:{color:0x1a1030,emissive:0x100820}),trees.length);
  const can=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),EMBER_LANDSCAPE?new THREE.MeshLambertMaterial({color:0xffffff}):new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.75}),trees.length);
- trees.forEach((t,i)=>{_m.compose(_v.set(t.x,t.h/2,t.z),_q.identity(),_s.set(1,t.h,1));trunk.setMatrixAt(i,_m);const s=.45+rnd()*.5;_m.compose(_v.set(t.x,t.h+s*.8,t.z),_q.identity(),_s.set(s,s*1.7,s));can.setMatrixAt(i,_m);const tint=rnd();can.setColorAt(i,EMBER_LANDSCAPE?new THREE.Color(EMBER_FOLIAGE[i%EMBER_FOLIAGE.length]):new THREE.Color(PAL[i%PAL.length]).multiplyScalar(.2+tint*.3));colliders.push({x:t.x,z:t.z,r:.4,h:t.h})});
+ trees.forEach((t,i)=>{_m.compose(_v.set(t.x,t.h/2,t.z),_q.identity(),_s.set(1,t.h,1));trunk.setMatrixAt(i,_m);const s=.45+rnd()*.5;_m.compose(_v.set(t.x,t.h+s*.8,t.z),_q.identity(),_s.set(s,s*1.7,s));can.setMatrixAt(i,_m);const tint=rnd();can.setColorAt(i,EMBER_LANDSCAPE?new THREE.Color(EMBER_FOLIAGE[i%EMBER_FOLIAGE.length]):new THREE.Color(PAL[i%PAL.length]).multiplyScalar(.2+tint*.3));colliders.push({x:t.x,z:t.z,r:PARK_TREE_COLLIDER,h:t.h})});
  trunk.name='district-park-trunks';can.name='district-park-canopies';S.add(trunk,can);
  const fc=Math.round(500*Math.max(.25,LV.fx)),ff=new THREE.BufferGeometry(),fo=[];for(let i=0;i<fc;i++){const pk=parks[i%parks.length];fo.push([pk.x+(rnd()-.5)*40,1+rnd()*6,pk.z+(rnd()-.5)*40,rnd()*6])}
  ff.setAttribute('position',new THREE.BufferAttribute(new Float32Array(fc*3),3));const ffm=glowMat(0xc8ff6a,.9);const ffp=new THREE.Points(ff,ffm);ffp.frustumCulled=false;S.add(ffp);
  anim.push(t=>{const a=ff.attributes.position;fo.forEach((o,i)=>a.setXYZ(i,o[0]+Math.sin(t*.5+o[3])*2,o[1]+Math.sin(t*.9+o[3]*2)*.8,o[2]+Math.cos(t*.4+o[3])*2));a.needsUpdate=true;ffm.opacity=.6+.4*Math.sin(t*1.3)})}
 
 // ---------- elevated monorail loop ----------
-{const pts=[];for(let i=0;i<64;i++){const a=i/64*6.283;pts.push(new THREE.Vector3(Math.cos(a)*96,26+Math.sin(a*3)*3,Math.sin(a)*96))}const loop=new THREE.CatmullRomCurve3(pts,true);
+{const pts=monorailWaypoints().map(p=>new THREE.Vector3(p.x,p.y,p.z));const loop=new THREE.CatmullRomCurve3(pts,true);
  S.add(new THREE.Mesh(new THREE.TubeGeometry(loop,256,.45,6,true),new THREE.MeshStandardMaterial({color:0x111a2c,metalness:.9,roughness:.3,emissive:0x0a2a40})));
  S.add(new THREE.Mesh(new THREE.TubeGeometry(loop,256,.08,4,true),new THREE.MeshBasicMaterial({color:0x7ee0ff})));
- const pyG=new THREE.CylinderGeometry(.35,.6,1,6),pyM=new THREE.MeshStandardMaterial({color:0x10172a,metalness:.9,roughness:.4});for(let i=0;i<32;i++){let p=loop.getPoint(i/32);for(let k=1;k<16&&onRoad(p.x,p.z,.8);k++)p=loop.getPoint(((i+(k%2?1:-1)*Math.ceil(k/2)*.06)/32+1)%1);if(onRoad(p.x,p.z,.8))continue;const py=new THREE.Mesh(pyG,pyM);py.scale.y=p.y;py.position.set(p.x,p.y/2,p.z);S.add(py);colliders.push({x:p.x,z:p.z,r:.7,h:p.y})}
+ const pyG=new THREE.CylinderGeometry(.35,.6,1,6),pyM=new THREE.MeshStandardMaterial({color:0x10172a,metalness:.9,roughness:.4});for(let i=0;i<32;i++){let p=loop.getPoint(i/32);for(let k=1;k<16&&onRoad(p.x,p.z,.8);k++)p=loop.getPoint(((i+(k%2?1:-1)*Math.ceil(k/2)*.06)/32+1)%1);if(onRoad(p.x,p.z,.8))continue;const py=new THREE.Mesh(pyG,pyM);py.scale.y=p.y;py.position.set(p.x,p.y/2,p.z);S.add(py);colliders.push({x:p.x,z:p.z,r:MONORAIL_PYLON_COLLIDER,h:p.y})}
  const train=new THREE.InstancedMesh(new THREE.CapsuleGeometry(.9,3.6,4,10).rotateZ(Math.PI/2),bMat(0x7ee0ff,3),6);train.frustumCulled=false;S.add(train);
  anim.push(t=>{for(let i=0;i<6;i++){const u=((t*.012)+i*.0075)%1;loop.getPoint(u,_v);loop.getTangent(u,_t);_v.y+=1.2;_m.lookAt(_t,ORIGIN,UPV);_q.setFromRotationMatrix(_m).multiply(_q2);_m.compose(_v,_q,_one);train.setMatrixAt(i,_m)}train.instanceMatrix.needsUpdate=true})}
 

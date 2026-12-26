@@ -38,9 +38,41 @@ function ownedFinishes(acct) {
     const { DatabaseSync } = require('node:sqlite');
     d = new DatabaseSync(file);   // read-write handle only so WAL stores open reliably; query_only blocks writes
     d.exec('PRAGMA query_only=ON'); d.exec('PRAGMA busy_timeout=2000');
-    return d.prepare('SELECT finish FROM roost_birds WHERE owner=? ORDER BY acquired_at, id LIMIT ?').all(acct, MAX_FOLLOWERS)
-      .map(r => Math.max(0, FINISHES.indexOf(r.finish)));
+    return ownedRows(d, acct).map(r => Math.max(0, FINISHES.indexOf(r.finish)));
   } catch { return []; }   // store missing / locked / older schema: treat as no owned chicken
+  finally { try { d?.close(); } catch {} }
+}
+
+
+// Rows for up to MAX_FOLLOWERS owned chickens, oldest first, including each bird's own saved look.
+function ownedRows(d, acct) {
+  const cols = new Set(d.prepare('PRAGMA table_info(roost_birds)').all().map(c => c.name));
+  const extra = ['id', 'face', 'neck', 'look_alignment', 'look_temperament', 'look_fear', 'look_intensity', 'laser'].filter(c => cols.has(c));
+  return d.prepare(`SELECT finish${extra.length ? ', ' + extra.join(', ') : ''} FROM roost_birds WHERE owner=? ORDER BY acquired_at, id LIMIT ?`).all(acct, MAX_FOLLOWERS);
+}
+const int = (v, lo, hi, fb) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb; };
+function lookOf(r) {
+  return {
+    id: typeof r.id === 'string' ? r.id : '',
+    finish: FINISHES.includes(r.finish) ? r.finish : 'natural',
+    face: typeof r.face === 'string' ? r.face : 'none',
+    neck: typeof r.neck === 'string' ? r.neck : 'none',
+    look: { alignment: int(r.look_alignment, -100, 100, 0), temperament: int(r.look_temperament, -100, 100, 0), fear: int(r.look_fear, -100, 100, 0), intensity: int(r.look_intensity, 0, 100, 60) },
+    laser: r.laser === 1,
+  };
+}
+// Per-bird saved looks (finish, eyewear, neckwear, character sliders, laser) for this owner.
+function ownedLooks(acct) {
+  if (!valid(acct)) return [];
+  const file = storeFile();
+  if (!fs.existsSync(file)) return [];
+  let d = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    d = new DatabaseSync(file);
+    d.exec('PRAGMA query_only=ON'); d.exec('PRAGMA busy_timeout=2000');
+    return ownedRows(d, acct).map(lookOf);
+  } catch { return []; }
   finally { try { d?.close(); } catch {} }
 }
 
@@ -49,7 +81,7 @@ function enabled(acct) { if (!valid(acct)) return false; db(); return read.get(a
 function status(acct) {
   const finishes = ownedFinishes(acct);
   const owner = finishes.length > 0;
-  return { owner, enabled: owner && enabled(acct), count: finishes.length, finishes };
+  return { owner, enabled: owner && enabled(acct), count: finishes.length, finishes, looks: owner ? ownedLooks(acct) : [] };
 }
 
 function setEnabled(acct, on) {
@@ -69,4 +101,4 @@ function showsFlock(acct) {
   return finishes.length ? finishes : null;
 }
 
-module.exports = { status, setEnabled, showsFlock, enabled, ownedFinishes, MAX_FOLLOWERS, FINISHES };
+module.exports = { status, setEnabled, showsFlock, enabled, ownedFinishes, ownedLooks, MAX_FOLLOWERS, FINISHES };

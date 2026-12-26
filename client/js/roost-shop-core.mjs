@@ -67,6 +67,8 @@ export function previewLook({ mode = 'practice', bird = null, draft = null, buyS
       mode, sku: cleanSku(bird.sku), name: bird.name || 'Deckhand',
       finish: cleanFinish(d.finish ?? bird.finish), face: cleanFace(d.face ?? bird.face), neck: cleanNeck(d.neck ?? bird.neck),
       levels: visualLevels(xp ?? bird.skillXp, pending),
+      look: birdCharacterLook(bird, d),
+      birdLaser: birdLaser(bird, d),
     };
   } else {
     look = { mode: 'practice', sku: '', name: 'Practice chicken', finish: 'natural', face: 'none', neck: 'none', levels: visualLevels(xp) };
@@ -89,7 +91,35 @@ export function wardrobePatch(bird, draft) {
     if (draft[key] !== undefined && clean(draft[key]) !== clean(bird[key])) patch[key] = clean(draft[key]);
   }
   if (patch.finish && !finishAllowed(patch.finish, bird.sku)) delete patch.finish;
+  for (const key of Object.keys(LOOK_FIELDS)) {
+    if (draft[key] === undefined) continue;
+    const next = cleanLookValue(key, draft[key]);
+    if (next !== cleanLookValue(key, bird[key] ?? LOOK_FIELDS[key][2])) patch[key] = next;
+  }
+  if (draft.laser !== undefined && birdLaser(null, { laser: draft.laser }) !== birdLaser(bird)) patch.laser = birdLaser(null, { laser: draft.laser }) ? 1 : 0;
   return Object.keys(patch).length ? patch : null;
+}
+
+// Per-bird character look saved on roost_birds (t648u/t649u).
+export const LOOK_FIELDS = Object.freeze({ look_alignment: [-100, 100, 0], look_temperament: [-100, 100, 0], look_fear: [-100, 100, 0], look_intensity: [0, 100, 60] });
+export function cleanLookValue(key, value) {
+  const spec = LOOK_FIELDS[key];
+  if (!spec) return null;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return spec[2];
+  return Math.max(spec[0], Math.min(spec[1], n));
+}
+export function birdCharacterLook(bird, draft = null) {
+  const out = {};
+  for (const key of Object.keys(LOOK_FIELDS)) {
+    const v = draft && draft[key] !== undefined ? draft[key] : bird?.[key];
+    out[key.slice(5)] = cleanLookValue(key, v ?? LOOK_FIELDS[key][2]);
+  }
+  return out;
+}
+export function birdLaser(bird, draft = null) {
+  const v = draft && draft.laser !== undefined ? draft.laser : bird?.laser;
+  return v === true || v === 1 || v === '1';
 }
 
 // Checkout step for the buy panel: 1 choose, 2 sign in Xaman, 3 confirmed.

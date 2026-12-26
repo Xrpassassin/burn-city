@@ -50,6 +50,20 @@ function choose(a,t){
   a.goal=goal;a.reason=reason;a.causeSeq=reason==='recent-disturbance'?a.danger.seq:null;
   a.decideAt=t+Math.round(2200+1600*a.mind.profile.patience);
 }
+// A cautious executive can reconsider immediately during a real accepted
+// encounter. The same utility used by later ordinary choices must actually
+// change the goal; there is no unconditional flee or client destination.
+function chooseRoutineWithdrawal(a,t,seq){
+  if(!a||a.route.id!=='calloway'||a.mind.profile.courage>=.4||a.danger?.seq!==seq||
+    a.danger.at!==t||a.last!==t||a.goal!==null)return null;
+  const ordinary=utility(a,1,t,false)>utility(a,0,t,false)?1:0;
+  const goal=utility(a,1,t,true)>utility(a,0,t,true)?1:0;
+  if(goal===ordinary||Math.abs(goal-a.progress)<.1)return null;
+  a.goal=goal;a.reason='recent-disturbance';a.causeSeq=seq;
+  a.yaw=Math.atan2((a.route.x1-a.route.x0)*Math.sign(goal-a.progress),(a.route.z1-a.route.z0)*Math.sign(goal-a.progress));
+  a.decideAt=t+Math.round(2200+1600*a.mind.profile.patience);
+  return goal;
+}
 function persist(a,t){
   if(!a.store)return;
   try{
@@ -90,4 +104,4 @@ function stepRoutine(a,t,paused=false,valid=true){
   }
   return {...point(a,a.progress),yaw:a.yaw,moving:a.progress===a.goal?0:1,goal:a.goal,reason:a.reason,causeSeq:a.causeSeq};
 }
-module.exports={createRoutine,stepRoutine,recordRoutineDisturbance,DANGER_MS};
+module.exports={createRoutine,stepRoutine,recordRoutineDisturbance,chooseRoutineWithdrawal,DANGER_MS};

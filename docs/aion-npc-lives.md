@@ -101,3 +101,19 @@ Tests: `npm run test:npc-shared` checks account quorum and deduplication, separa
 ### Two named residents in the ordinary XRPL city
 
 The public BURN City host may default on the bounded Calloway/Dex shared routines only when its existing XRPL citywide authority is admitted. Room visitors receive the same two checked-route actors and bounded civic cause receipts without a feature-specific query. Both remain in the existing world; decisions are role/need/accepted-game-event based, and passive players are not opted into INFAMOUS. Existing officer, social pair, courier, and durable AION store remain individually opt-in; explicitly enabled older previews retain their prior timing unless the routine flag is explicitly enabled. Setting `CITY_SHARED_RESIDENT=0`, `CITY_SHARED_RESIDENT_ROUTINE=0` or `CITY_CIVIC_SIM=0` independently disables the corresponding feature, with no new behavior on other chains. Preview/local hosts do not gain the production defaults. With persistence unset, learned routine evidence remains room/process-local; this is not a cross-restart memory rollout. The normal civic precinct graphics/expanded UI remain separate from the routine's shared actor receipts. Actual deployment must be verified by its public welcome, since explicit server flags may override these defaults.
+
+### Shared role-specific confrontation response (optional preview)
+
+`CITY_SHARED_RESIDENT_WITHDRAWAL=1` adds a bounded choice for the existing
+downtown executive Mr. Calloway **only** when authoritative citywide
+resident routines and the civic event bridge are active. His accepted
+incident memory is compared with his ordinary utility: if it changes
+which endpoint of his existing certified plaza lane he would prefer, the
+same actor walks there immediately, while the original reaction is still
+active. Otherwise the original stationary startled response remains.
+The actual routine progress, fatigue and completed visits survive his
+reaction, so returning to ordinary activity does not relocate him.
+Dex retains his own existing reaction. No new targets, player damage,
+financial actions, local authority or geometry are introduced.
+The server flag is off unless explicitly enabled; setting it to `0`
+restores the original reaction behavior.

@@ -4,9 +4,18 @@ const {layout}=require('./city-blockers');
 const HEARTBEAT_MS=5_000;
 const safeAt=at=>Number.isSafeInteger(at)&&at>=0&&at<Number.MAX_SAFE_INTEGER-1_000_000;
 // Single bridge instance per server process, outside the transient rooms map.
-// No disk/HTTP/AI dependency. An empty room catches up on the next welcome.
-function createCivicRoomBridge({enabled=false}={}){
-  let sim=null,lastAt=null,wire=null;
+// Optional game-only durable store; without it, retain process-local behavior.
+// An empty room catches up on the next welcome.
+function createCivicRoomBridge({enabled=false,routineStore=null}={}){
+  let sim=null,lastAt=null,wire=null,persistenceWarning=false;
+  function warn(){if(!persistenceWarning){console.warn('[city-aion] civic persistence unavailable');persistenceWarning=true;}}
+  if(enabled&&routineStore)try{
+    const saved=routineStore.loadCivic();
+    if(saved){sim=createCivicSim({snapshot:saved});lastAt=saved.at;wire=sim.publicSnapshot();}
+  }catch{warn();routineStore=null;}
+  function persist(){
+    if(routineStore)try{if(!routineStore.saveCivic(sim.snapshot()))warn();}catch{warn();}
+  }
   const delivered=new WeakMap(),receipts=new Map(),passivePoses=new WeakMap(),supportRequests=new WeakMap();
   const eligible=room=>enabled===true&&room?.key==='xrpl'&&room.wanted?.citywide===true&&(
     typeof room.residents?.confront==='function' ||
@@ -14,13 +23,16 @@ function createCivicRoomBridge({enabled=false}={}){
   );
   const detached=()=>JSON.parse(JSON.stringify(wire));
   function step(at){
-    if(!safeAt(at))return false;
+    // A restarted host clock can be behind the durable event clock. Keep
+    // that state dormant until real time catches up; never publish or admit
+    // an event at a fabricated future timestamp. Legacy previews unchanged.
+    if(!safeAt(at)||(routineStore&&lastAt!==null&&at<lastAt))return false;
     const t=lastAt===null?at:Math.max(lastAt,at);
     if(!sim){sim=createCivicSim({now:t});wire=sim.publicSnapshot();}
     const advanced=sim.advance(t);
     if(!advanced.ok)return false;
     lastAt=t;
-    if(advanced.changed)wire=sim.publicSnapshot();
+    if(advanced.changed){wire=sim.publicSnapshot();persist();}
     return true;
   }
   function record(room,kind,target,at,causeSeq){
@@ -31,7 +43,7 @@ function createCivicRoomBridge({enabled=false}={}){
     const key=kind+'|'+String(target);
     if(receipts.get(key)===lastAt)return;
     const r=sim.accept({seq:wire.lastSeq+1,at:lastAt,kind,target,...(kind==='resident-support'?{causeSeq}:{})});
-    if(r.ok){receipts.set(key,lastAt);wire=sim.publicSnapshot();return wire.lastSeq;}
+    if(r.ok){receipts.set(key,lastAt);wire=sim.publicSnapshot();persist();return wire.lastSeq;}
   }
   // These preserve even a rejected callback's exact original return value.
   // Never call the entity again to "verify" success or take a raw WS packet.

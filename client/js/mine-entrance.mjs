@@ -46,11 +46,11 @@ export function installMineEntrance({THREE,scene,site,reservations,streets,colli
  const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;
  const sign=new THREE.Mesh(new THREE.PlaneGeometry(3.2,.8),new THREE.MeshBasicMaterial({map}));sign.position.set(0,3.4,R+.6);root.add(sign);
  scene.add(root);
- colliders.push(...mountainColliders(site));
+ const [collider]=mountainColliders(site,data.surface);colliders.push(collider);
  (window.__interactors??=[]).push(p=>{
  const d=entranceDistance(site,p);if(!Number.isFinite(d)||!canOffer(p))return null;
  return {d,label:'Enter Ember Mine · free practice',act:()=>{if(Number.isFinite(entranceDistance(site,p))&&canOffer(p))enter();}};
  });
  if(debug)window.__mineEntranceSite=Object.freeze(JSON.parse(JSON.stringify(site)));
- return root;
+ return {root,collider};
 }

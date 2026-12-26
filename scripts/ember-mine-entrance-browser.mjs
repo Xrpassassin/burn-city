@@ -19,17 +19,26 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  const site=await page.evaluate(()=>window.__mineEntranceSite);assert.ok(site,'actual connected dry site found');
  assert.equal(await page.evaluate(()=>window.__city.TIER),mobile?'low':'medium');
  if(canonicalSite)assert.deepEqual(site,canonicalSite,'same site on desktop medium and touch low');else canonicalSite=site;
- const state=await page.evaluate(()=>{const s=window.__mineEntranceSite,c=window.__city,root=c.S.getObjectByName('ember-mine-entrance');
+ const state=await page.evaluate(async()=>{const THREE=await import('/vendor/three/build/three.module.min.js');const s=window.__mineEntranceSite,c=window.__city,root=c.S.getObjectByName('ember-mine-entrance');
  const rock=root?.getObjectByName('ember-mine-mountain'),material=rock?.material,attr=rock?.geometry.attributes;
+ const co=c.colliders.find(o=>o.mineRock&&o.x===s.center.x&&o.z===s.center.z),ray=new THREE.Raycaster();
+ const rays=[];root.updateMatrixWorld(true);
+ for(let i=0;i<48;i++)for(const f of [.22,.55,.86]){
+  const a=i*Math.PI/24,p=root.localToWorld(new THREE.Vector3(Math.sin(a)*s.radius*f,40,Math.cos(a)*s.radius*f));
+  ray.set(p,new THREE.Vector3(0,-1,0));const hit=ray.intersectObject(rock)[0],h=co.mineRock.heightAt(p.x,p.z);
+  rays.push({h,mesh:hit?.point.y,error:hit?Math.abs(hit.point.y-h):null});
+ }
+ const h=(x,z)=>{const p=root.localToWorld(new THREE.Vector3(x,0,z));return co.mineRock.heightAt(p.x,p.z)};
  let triangles=0,meshes=0;root?.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?.count||o.geometry.attributes.position.count)/3*(o.isInstancedMesh?o.count:1);}});
- return {triangles,meshes,rockTriangles:rock?.geometry.index.count/3,normals:attr?.normal.count===attr?.position.count,uvs:attr?.uv.count===attr?.position.count,
+ return {triangleCollisionSamples:rays.length,triangleCollisionError:Math.max(...rays.map(r=>r.error??Infinity)),asymmetry:Math.abs(h(s.radius*.55,0)-h(-s.radius*.55,0)),triangles,meshes,rockTriangles:rock?.geometry.index.count/3,normals:attr?.normal.count===attr?.position.count,uvs:attr?.uv.count===attr?.position.count,
  texture:material?.map?.image.width,oneTile:material?.map===material?.bumpMap&&material?.map===material?.emissiveMap,emissive:material?.emissiveIntensity,
  visible:root?.visible,children:root?.children.length,road:window.__onRoad(s.road.x,s.road.z),collisions:c.colliders.filter(o=>o.x===s.center.x&&o.z===s.center.z&&o.h>0).map(o=>({r:o.r,h:o.h})),
  roadClear:!window.__onRoad(s.center.x,s.center.z,s.radius),pathClear:s.path.every(p=>!window.__onRoad(p.x,p.z,p.r))};});
  assert.ok(state.visible&&state.children>=7&&state.road&&state.roadClear&&state.pathClear);
- assert.equal(state.collisions.length,3);
- assert.deepEqual(state.collisions,[{r:site.radius,h:3.6},{r:site.radius*.73,h:9},{r:site.radius*.45,h:16.5}]);
- assert.equal(state.meshes,7);assert.equal(state.triangles,2354);assert.equal(state.rockTriangles,2016);
+ assert.equal(state.collisions.length,1);
+ assert.deepEqual(state.collisions,[{r:site.radius,h:16.5}]);
+ assert.equal(state.meshes,7);assert.equal(state.triangles,1298);assert.equal(state.rockTriangles,960);
+ assert.equal(state.triangleCollisionSamples,144);assert.ok(state.triangleCollisionError<.0001&&state.asymmetry>4.5,'actual mesh rays match collider and asymmetric shoulders');
  assert.ok(state.normals&&state.uvs&&state.oneTile&&state.texture===256&&state.emissive===.27);
  // Matching actual view from the opposite side of the connected road, in
  // night and daylight. Pure visual camera fixture; native walking below
@@ -75,8 +84,8 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);
  // Real collision: walk into the rock boundary, then back away to use the portal.
  const radial=()=>{const s=window.__mineEntranceSite,p=window.__city.P.pos;return Math.hypot(p.x-s.center.x,p.z-s.center.z);};
- await down();try{await page.waitForFunction(()=>{const s=window.__mineEntranceSite,p=window.__city.P.pos;return Math.hypot(p.x-s.center.x,p.z-s.center.z)<=s.radius+.57&&Math.abs(p.y)<.1;},null,{timeout:90000});}finally{await up();}
- assert.ok(await page.evaluate(radial)>=site.radius+.37,'real movement stopped outside rock collider');
+ await down();try{await page.waitForFunction(()=>{const s=window.__mineEntranceSite,p=window.__city.P.pos;return Math.hypot(p.x-s.center.x,p.z-s.center.z)<=s.radius+.36&&Math.abs(p.y)<.1;},null,{timeout:90000});}finally{await up();}
+ assert.ok(await page.evaluate(radial)>=site.radius+.345,'real movement stopped at visible quarry face plus .38m avatar clearance');
  assert.equal(new URL(page.url()).pathname,'/');assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);
  await down(true);try{await page.waitForFunction(near,null,{timeout:90000});}finally{await up(true);}
  await page.waitForFunction(near);
@@ -94,5 +103,24 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  assert.ok(Math.abs(saved.pose.pitch-after.pitch)<.01);assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);assert.equal(new URL(page.url()).searchParams.has('mineReturn'),false);
  assert.deepEqual(await page.evaluate(()=>window.__mineEntranceSite),site,'same deterministic location after return');
  if(shots)await page.screenshot({path:shots+'/'+name+'-mine-walk-return.png'});
- assert.deepEqual(faults,[]);console.log(name,'native sidewalk walk, explicit USE, no progress on entry, grounded exact one-use return',JSON.stringify({site,state,before,after}));await ctx.close();
+ // Native movement across the other exposed slope: start on flat ground
+ // (a visual fixture in reserved land), then climb under genuine controls
+ // and descend again. No teleport to a simulated surface or synthetic mesh.
+ await page.evaluate(()=>{const s=window.__mineEntranceSite,a=-.8,r=s.radius+.55,lx=Math.sin(a)*r,lz=Math.cos(a)*r;
+  const x=s.center.x+lx*Math.cos(s.yaw)+lz*Math.sin(s.yaw),z=s.center.z-lx*Math.sin(s.yaw)+lz*Math.cos(s.yaw);
+  if(!window.__walkTo(x,z,s.center))throw Error('dry side slope fixture');
+ });
+ await page.waitForFunction(()=>window.__city.P.onGround&&Math.abs(window.__city.P.pos.y)<.05&&!window.__exploreLock?.());
+ await down();try{await page.waitForFunction(()=>window.__city.P.pos.y>1.1&&window.__city.P.onGround,null,{timeout:90000});}finally{await up();}
+ await page.waitForFunction(()=>window.__city.P.onGround);
+ const climbed=await page.evaluate(()=>{const c=window.__city,o=c.colliders.find(o=>o.mineRock),p=c.P.pos,cam=c.C.position;
+  return {player:p.toArray(),surface:o.mineRock.heightAt(p.x,p.z),camera:cam.toArray(),cameraSurface:o.mineRock.heightAt(cam.x,cam.z)};
+ });
+ assert.ok(climbed.player[1]>1.1&&Math.abs(climbed.player[1]-climbed.surface)<.055,'native walking feet follow actual slope triangles');
+ assert.ok(climbed.cameraSurface===null||climbed.camera[1]>=climbed.cameraSurface+.15,'camera stays outside actual rock');
+ await page.evaluate(()=>{document.querySelector('#tod').value='0.65';});await settleCamera();
+ if(shots)await page.screenshot({path:shots+'/'+name+'-mine-slope-day.png'});
+ await down(true);try{await page.waitForFunction(()=>{const c=window.__city,o=c.colliders.find(o=>o.mineRock),p=c.P.pos;return o.mineRock.heightAt(p.x,p.z)===null&&p.y<.05&&c.P.onGround;},null,{timeout:90000});}finally{await up(true);}
+ const descended=await capture();assert.ok(descended.pos[1]<.05,'native descent to actual ground');
+ assert.deepEqual(faults,[]);console.log(name,'native sidewalk walk, explicit USE, no progress on entry, grounded exact one-use return, side-slope ascent and descent',JSON.stringify({site,state,before,after,climbed,descended}));await ctx.close();
 }}finally{await browser.close();}

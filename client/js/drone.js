@@ -32,7 +32,7 @@ export function initDrone(c,{color=0x3cf3ff,keys,tb,MOBILE}={}){
   st.speedMul=()=>st.race?3*((st.boost||keys.KeyF||keys.ShiftRight)?1.8:1):1;
   // called after camera moved: dir = look dir, f/s = stick input, colliders for push-out
   st.update=(dt,t,dir,f,s,colliders)=>{const C=c.C;
-    if(st.race&&colliders){for(const k of colliders){if(!k.r)continue;const top=k.node?k.node.h+2:k.h*2+1;if(C.position.y>top)continue;const dx=C.position.x-k.x,dz=C.position.z-k.z,d=Math.hypot(dx,dz),m=k.r+4;if(d<m&&d>1e-3){C.position.x=k.x+dx/d*m;C.position.z=k.z+dz/d*m}}}
+    if(st.race&&colliders){for(const k of colliders){if(k.mineRock){const p={x:C.position.x,y:C.position.y-2,z:C.position.z};if(k.mineRock.pushOut(p,4)){C.position.x=p.x;C.position.z=p.z}continue;}if(!k.r)continue;const top=k.node?k.node.h+2:k.h*2+1;if(C.position.y>top)continue;const dx=C.position.x-k.x,dz=C.position.z-k.z,d=Math.hypot(dx,dz),m=k.r+4;if(d<m&&d>1e-3){C.position.x=k.x+dx/d*m;C.position.z=k.z+dz/d*m}}}
     fwd.set(dir.x,0,dir.z).normalize();const yaw=Math.atan2(fwd.x,fwd.z);let dy=st.yaw0==null?0:yaw-st.yaw0;dy=Math.atan2(Math.sin(dy),Math.cos(dy));st.yaw0=yaw;
     const turn=dy/Math.max(dt,1e-3)+s*.8,amp=st.race?1:.4;st.bank+=(THREE.MathUtils.clamp(-turn*.18,-.7,.7)*amp-st.bank)*Math.min(1,dt*6);st.pitch+=(f*.3*amp-st.pitch)*Math.min(1,dt*5);
     grp.position.copy(C.position).addScaledVector(fwd,7).y-=2.2;grp.rotation.set(0,yaw,0);tilt.rotation.set(st.pitch,0,st.bank);

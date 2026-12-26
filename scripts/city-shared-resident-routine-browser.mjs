@@ -21,7 +21,10 @@ async function open(touch){
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);
-      for(const r of m.residents||[])rows.set(r[6],r);
+      for(const r of m.residents||[]){
+        rows.set(r[6],r);
+        if(r[0]==='dex'&&(!o.dexWindow||r[6]>o.dexWindow.row[6]))o.dexWindow={row:r,receivedAt:performance.now()};
+      }
       if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);
@@ -87,12 +90,31 @@ async function useFreshDex(actor){
       document.addEventListener('touchstart',e=>{if(window.__routineTouches.length<3)window.__routineTouches.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,...read()});},{capture:true,passive:true});
     });
     const hit=await p.waitForFunction(()=>{const ready=window.__routineRead();return ready.ready&&ready;},null,{timeout:30000}).then(h=>h.jsonValue());
-    // Dispatch exactly one actual native touch after real DOM hit-test and
-    // current authority/geometry admission, not a synthetic game command.
+    // A stationary role-preference receipt can be the final instant before
+    // route-interest turns Dex away. A slow native frame then admits the
+    // interaction but invalidates the intended causal choice precondition.
+    // Keep the real DOM/geometry preflight above and the trusted-touch
+    // readiness audit below. Wait for a NEW northbound role-preference
+    // receipt near the far endpoint, with approach + first hold remaining.
+    const gateStarted=performance.now(),gateDeadline=gateStarted+22000;let gate;
+    while(performance.now()<gateDeadline){
+      const w=actor.dexWindow,r=w?.row;
+      if(w?.receivedAt>=gateStarted&&performance.now()-w.receivedAt<=250&&r[6]>hit.row[6]&&
+        r[0]==='dex'&&r[1]===4&&r[2]===0&&r[3]>=56.7&&r[3]<=57.1&&r[5]===1&&Math.cos(r[4])>.99&&
+        r[7]==='normal'&&r[8]==='aion-routine'&&r[9]===1&&r[10]==='role-preference'&&r.length===11){
+        gate=w;break;
+      }
+      await delay(25);
+    }
+    assert.ok(gate,'fresh actual northbound role-preference receipt before the far-end hold');
+    console.log('native routine fresh admission gate',JSON.stringify({preflight:hit,gate}));
+    // Dispatch exactly one actual native touch, with no intervening renderer
+    // round trip. No synthetic game command or actor position modification.
     await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:hit.x,y:hit.y,id:1}]});
     await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     const touches=await p.evaluate(()=>window.__routineTouches);
     assert.equal(touches.length,1);assert.equal(touches[0].trusted,true);assert.equal(touches[0].target,'tUse');assert.equal(touches[0].ready,true);
+    assert.deepEqual(actor.rows.get(touches[0].row[6]),touches[0].row,'real authority receipt at trusted touch');
     console.log('actual phone USE admission',JSON.stringify(touches[0]));
     return touches[0].row;
   }finally{await dev.detach();}
@@ -102,6 +124,48 @@ async function selected(client,seq,start){
     f.row[7]==='normal'&&f.row[9]===0&&f.row[10]==='recent-disturbance'&&f.row[11]===seq&&f.revision===f.row[6]&&
     f.row[3]<start-.5&&f.rig&&f.root&&Math.hypot(f.xyz[0]-4,f.xyz[2]-f.row[3])<.6&&
     f.activity?.match(/quieter spot|after disturbance/)&&f.tag?.includes('Dex'))||false,{seq,start},{timeout:35000}).then(h=>h.jsonValue());
+}
+const persistence=process.env.ROUTINE_PERSISTENCE_TEST==='1';
+async function reopenRoom(cause,before){
+  // Exercise the real application's presence-pause/resume lifecycle.
+  // No server pose, actor, motion or decision override. Both original pages
+  // and rigs remain loaded while their actual city room is fully deleted.
+  const old=clients.map(c=>c.welcomes.at(-1).id);
+  await Promise.all(clients.map(c=>c.p.evaluate(()=>{
+    window.__aionBeforeReset=window.__cityCitizens.agents.find(a=>a.named?.id==='dex');
+    window.__cityNet.setPaused(true);
+  })));
+  for(const c of clients)await c.p.waitForFunction(()=>{
+    const a=window.__aionBeforeReset;return window.__citySharedResidents===null&&a?.hidden&&!a.authorityBound&&!a.slot?.root.visible;
+  },null,{timeout:15000});
+  const deadline=Date.now()+8000;let empty=false;
+  while(Date.now()<deadline){const h=await(await fetch(origin+'/health')).json();if(h.rooms===0&&h.players===0){empty=true;break;}await delay(50);}
+  assert.ok(empty,'both real sockets closed and room actually deleted');
+  await Promise.all(clients.map(c=>c.p.evaluate(()=>window.__cityNet.setPaused(false))));
+  const fresh=await Promise.all(clients.map(async(c,i)=>{
+    await c.p.waitForFunction(seq=>{
+      const r=window.__citySharedResidents?.find(r=>r[0]==='dex'),cc=window.__cityCitizens,a=window.__aionBeforeReset;
+      return r?.[7]==='normal'&&r[9]===0&&r[10]==='recent-disturbance'&&r[11]===seq&&r[3]===54&&r[5]===0&&
+        cc.agents.filter(x=>x.named?.id==='dex').length===1&&cc.agents.find(x=>x.named?.id==='dex')===a&&
+        a.authorityBound&&!a.hidden&&a.sharedResidentRevision===r[6]&&a.slot?.root.visible&&
+        !!a.slot.root.getObjectByProperty('isSkinnedMesh',true)&&Math.abs(a.z-54)<.25&&
+        Math.hypot(a.slot.root.position.x-r[1],a.slot.root.position.z-r[3])<.25&&a.tag?.style.display!=='none'&&
+        a.tag?.textContent?.includes('Taking space after disturbance')&&!window.__cityWanted.active;
+    },cause.seq,{timeout:20000});
+    const w=c.welcomes.at(-1),d=w.residents.find(r=>r[0]==='dex');
+    assert.notEqual(w.id,old[i]);assert.equal(w.civic.lastSeq,cause.seq);
+    assert.deepEqual(w.civic.history.find(e=>e.id===cause.id),cause);
+    assert.deepEqual(d.slice(1,4),[4,0,54]);assert.deepEqual(d.slice(7),['normal','aion-routine',0,'recent-disturbance',cause.seq]);
+    const f=await c.p.evaluate(()=>({player:window.__city.P.pos.toArray(),count:window.__cityCitizens.agents.length,
+      row:window.__citySharedResidents.find(r=>r[0]==='dex'),root:window.__aionBeforeReset.slot.root.position.toArray(),
+      tag:window.__aionBeforeReset.tag.textContent,passive:!window.__cityWanted.active}));
+    assert.equal(f.count,before[i].count);assert.ok(dist(f.player,before[i].player)<.25);
+    assert.equal(f.passive,true);assert.ok(!c.events.some(m=>m.id===w.id&&m.active));assert.deepEqual(c.errors,[]);
+    return f;
+  }));
+  assert.deepEqual(fresh[0].row,fresh[1].row,'same restored authoritative resident row rendered by both native peers');
+  console.log('real native room deletion and fresh passive views restore learned choice',JSON.stringify({cause,fresh}));
+  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/routine-persistent-'+(c.touch?'phone':'desktop')+'.png'});
 }
 try{
   const actor=await open(true),freeze=await actor.c.newCDPSession(actor.p);let observer;
@@ -143,9 +207,10 @@ try{
   assert.ok(shared);assert.deepEqual(observer.rows.get(shared[6]),shared);
   assert.ok(!observer.events.some(m=>m.id===observer.welcomes.at(-1)?.id&&m.active));
   console.log('native AION choice and actual visible motion',JSON.stringify({cause,admission,rendered,shared}));
-  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/routine-recovered-'+(c.touch?'phone':'desktop')+'.png'});
+  if(shots&&!persistence)for(const c of clients)await c.p.screenshot({path:shots+'/routine-recovered-'+(c.touch?'phone':'desktop')+'.png'});
   await press(actor,actor.p.getByRole('button',{name:'Stand down',exact:true}));
   await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:30000});
+  if(persistence)await reopenRoom(cause,before);
 }catch(e){
   for(const c of clients){
     console.log('native routine diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,requests:c.requests.slice(-5),civic:c.civic.slice(-1),rows:[...c.rows.values()].slice(-12),

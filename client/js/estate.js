@@ -7,6 +7,7 @@ import { beachLakeFrame, buildBeachLayout, beachRect } from './beach-layout-core
 import {followBeachRoute,beachTrafficAdvance} from './beach-traffic-route.mjs';
 import {beachVisitState} from './beach-visit-cycle.mjs';
 import {createBeachVisitorWorld} from './beach-visitor-life.mjs';
+import {BEACH_DISPLAY,certifyBeachDisplayClearance} from './beach-vehicle-clearance.mjs';
 import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 import {emberShoreEnabled,colorShoreBand} from './beach-shore-art.mjs';
@@ -43,7 +44,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   const walkway=new THREE.MeshLambertMaterial({color:0xafa287,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),carPaint=[0x36546b,0x9b4638,0xb9b9ad,0x526656].map(color=>new THREE.MeshLambertMaterial({color}));
   // Follow the same route that the animated arrival car uses. A broad tapered
   // entrance avoids a disconnected asphalt strip or a sharp 90-degree corner.
-  const beachArrivalRoute=geometry.controlPoints;
+  const beachArrivalRoute=geometry.controlPoints,displayClearance=beachPlacementFound?certifyBeachDisplayClearance(geometry):null;
   let beachDrivePath=beachArrivalRoute;
   if(beachArrivalRoute.length>1){
     const roadPts=beachArrivalRoute.map(p=>new THREE.Vector3(p.x,.12,p.z));
@@ -121,13 +122,14 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   }else{
     const path=new THREE.Mesh(new THREE.BoxGeometry(4,.10,24),walkway);path.position.set(0,.065,14);beachPark.add(path);
   }
+  const parkedSlots=new Map(beachFleetSlots().map(slot=>[slot.slot,slot]));
   for(let i=0;i<6;i++){
     const x=(i-2.5)*6.2;
     if(!parkingPreview){const line=new THREE.Mesh(new THREE.BoxGeometry(.12,.025,9),stripe);line.position.set(x-2.9,.10,-4);beachPark.add(line);}
-    if(i===2)continue; // open parking bay
-    const car=new THREE.Group();car.position.set(x,.16,-4);
-    const body=new THREE.Mesh(new THREE.BoxGeometry(2.5,.65,4.4),carPaint[i%carPaint.length]);body.position.y=.5;car.add(body);
-    const cab=new THREE.Mesh(new THREE.BoxGeometry(2.05,.6,2.15),carPaint[i%carPaint.length]);cab.position.set(0,1.08,-.2);car.add(cab);
+    const slot=parkedSlots.get(i);if(!slot||!displayClearance?.parkedClear)continue; // open bay / unsafe future placement
+    const car=new THREE.Group();car.position.set(slot.x,.16,slot.z);
+    const body=new THREE.Mesh(new THREE.BoxGeometry(BEACH_DISPLAY.parked.width,.65,BEACH_DISPLAY.parked.len),carPaint[slot.paintIndex]);body.position.y=.5;car.add(body);
+    const cab=new THREE.Mesh(new THREE.BoxGeometry(2.05,.6,2.15),carPaint[slot.paintIndex]);cab.position.set(0,1.08,-.2);car.add(cab);
     beachPark.add(car);
   }
   // Batch stationary beach geometry by material to keep mobile draw calls bounded.
@@ -154,9 +156,9 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   let arrivingCar=null;
   // A lightweight visitor vehicle follows the road-to-parking route instead of teleporting.
   // Decorative traffic only: does not interact with city traffic authority.
-  if(!low&&beachArrivalRoute.length&&Array.isArray(anim)){
-    arrivingCar=new THREE.Group();
-    const body=new THREE.Mesh(new THREE.BoxGeometry(2.2,.65,4),carPaint[0]);body.position.y=.48;arrivingCar.add(body);
+  if(!low&&beachArrivalRoute.length&&displayClearance?.arrivalClear&&Array.isArray(anim)){
+    arrivingCar=new THREE.Group();arrivingCar.name='beach-arrival-car';
+    const body=new THREE.Mesh(new THREE.BoxGeometry(BEACH_DISPLAY.arrival.width,.65,BEACH_DISPLAY.arrival.len),carPaint[0]);body.position.y=.48;arrivingCar.add(body);
     const roof=new THREE.Mesh(new THREE.BoxGeometry(1.9,.55,2),carPaint[0]);roof.position.set(0,1,-.2);arrivingCar.add(roof);
     G.add(arrivingCar);
     anim.push(t=>{const state=beachVisitState(t);if(!state)return;
@@ -167,14 +169,14 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   // Keep the old authored display cars as fallback until every mesh is built.
   // Reuse the exact existing fleet asset request, paint palette and coordinates.
   // These are scenery/visitor cars, not player-selectable street vehicles.
-  if(beachFleetArt&&beachPlacementFound)void loadStreetFleetData().then(parts=>{
+  if(beachFleetArt&&displayClearance?.parkedClear)void loadStreetFleetData().then(parts=>{
     const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.53,metalness:.31});
     const painted=beachFleetSlots().map(slot=>buildBeachFleetGeometry(THREE,parts[slot.type],carPaint[slot.paintIndex].color)
       .translate(slot.x,.085,slot.z));
     const merged=mergeGeometries(painted);painted.forEach(g=>g.dispose());
     if(!merged)throw Error('Beach fleet geometry unavailable');
     const fleet=new THREE.Mesh(merged,material);fleet.name='beach-fleet-preview';
-    const arriving=arrivingCar?new THREE.Mesh(buildBeachFleetGeometry(THREE,parts[0],carPaint[0].color,{maxWidth:2.2,maxHeight:1.275,maxDepth:4}),material):null;
+    const arriving=arrivingCar?new THREE.Mesh(buildBeachFleetGeometry(THREE,parts[0],carPaint[0].color,{maxWidth:BEACH_DISPLAY.arrival.width,maxHeight:BEACH_DISPLAY.arrival.height,maxDepth:BEACH_DISPLAY.arrival.len}),material):null;
     // New geometry is complete before disposal of any fallback, no simulation/route changes.
     beachPark.add(fleet);
     parkedBlocks.forEach(mesh=>{beachPark.remove(mesh);mesh.geometry.dispose();});
@@ -933,7 +935,7 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
     return best;
   });
   const deepC=lakeC.clone().addScaledVector(side,CITY_LAKE_DIMENSIONS.deepOffset);
-  return { beach:{placementFound:beachPlacementFound,origin:parkOrigin,junction:beachRoadJunction,route:beachDrivePath,contains:inBeach,walkEnd,parkingPreview,visitorWorld}, lakeC, deepC, lotC, islandEntrance, bridgeStart, bridgeLength, cityIsland, inCityIsland, maxR, dir, side, D, Wd, rho, inLake: (x, z, pad = 0) => inside(x, z, lakeC, pad) && !inCityIsland(x,z), cityEdge, yaw, toNear, toFar, roadO, roadLen, hwJoin, hwOff: HW_OFF };
+  return { beach:{placementFound:beachPlacementFound,origin:parkOrigin,junction:beachRoadJunction,route:beachDrivePath,contains:inBeach,walkEnd,parkingPreview,visitorWorld,displayClearance}, lakeC, deepC, lotC, islandEntrance, bridgeStart, bridgeLength, cityIsland, inCityIsland, maxR, dir, side, D, Wd, rho, inLake: (x, z, pad = 0) => inside(x, z, lakeC, pad) && !inCityIsland(x,z), cityEdge, yaw, toNear, toFar, roadO, roadLen, hwJoin, hwOff: HW_OFF };
 }
 const ESTATE_TIER_INFO = { trailer:{label:'Trailer Home',units:1}, apartment:{label:'Apartment Unit',units:2}, starter:{label:'Two-Bedroom Starter Home',units:3}, family:{label:'Four-Bedroom Family Home',units:5}, mansion:{label:'Luxury Lakefront Mansion',units:10} };
 const ESTATE_PLOTS = [{id:'trailer-01',tier:'trailer',address:'Estates Row 01'},{id:'trailer-02',tier:'trailer',address:'Estates Row 02'},{id:'apartment-01',tier:'apartment',address:'Lakeview Apartments'},{id:'starter-01',tier:'starter',address:'Starter Lane 01'},{id:'starter-02',tier:'starter',address:'Starter Lane 02'},{id:'family-01',tier:'family',address:'Family Crescent 01'},{id:'family-02',tier:'family',address:'Family Crescent 02'},{id:'mansion-01',tier:'mansion',address:'Lakefront Estate 01'},{id:'mansion-02',tier:'mansion',address:'Lakefront Estate 02'}];

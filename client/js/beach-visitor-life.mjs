@@ -1,13 +1,14 @@
 // Existing city citizen rigs + AION observations, using a small authored
 // waterfront walk. No network or renderer dependency in this route module.
 import { chooseNpcPlace } from './npc-life-core.mjs';
+import {BEACH_PEDESTRIAN} from './beach-vehicle-clearance.mjs';
 
 export const BEACH_VISITORS=Object.freeze([
  Object.freeze({id:'beach-lyra',name:'Lyra Vale',modelId:'athletic-black',role:'traveler',personality:'Curious, friendly waterfront photographer who enjoys quiet shore walks.',activity:'Watching the waterfront',lane:-1.15,delay:0,speed:1.25,stops:[18,24],dialogue:['The towers look different from down here.','I like finding a quieter spot along the water.']}),
  Object.freeze({id:'beach-owen',name:'Owen Hart',modelId:'trekker',role:'traveler',personality:'Calm, patient trail walker who prefers a clear path and keeps an eye on the weather.',activity:'Enjoying the shoreline walk',lane:0,delay:2,speed:1.18,stops:[16,22],dialogue:['The walk down to the water is the best part.','A little room on the path makes the walk better.']}),
  Object.freeze({id:'beach-mira',name:'Mira Lane',modelId:'casual-w',role:'traveler',personality:'Warm, observant visitor who enjoys people-watching, fishing stories, and meeting neighbors.',activity:'Looking out across the lake',lane:1.15,delay:4,speed:1.3,stops:[19,24],dialogue:['Have you tried the fishing pier nearby?','I come down here to watch the boats.']})
 ]);
-const START=2.8, END=25, HALF=1.78, RETURN=56, DEPART=80, CYCLE=100;
+const {start:START,maxZ:END,halfWidth:HALF,minZ:MIN,radius:BODY}=BEACH_PEDESTRIAN, RETURN=56, DEPART=80, CYCLE=100;
 const scalar=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z);
 export function createBeachVisitorWorld({origin,dir,side,isDry=()=>true,colliders=[],clock=()=>0}){
@@ -16,7 +17,7 @@ export function createBeachVisitorWorld({origin,dir,side,isDry=()=>true,collider
  const local=p=>({x:(p.x-origin.x)*side.x+(p.z-origin.z)*side.z,z:(p.x-origin.x)*dir.x+(p.z-origin.z)*dir.z});
  const safe=p=>{
    if(!finite(p))return false;const q=local(p);
-   return Math.abs(q.x)<=HALF&&q.z>=2.45&&q.z<=END&&isDry(p.x,p.z)&&!colliders.some(c=>c.r>0&&Math.hypot(p.x-c.x,p.z-c.z)<c.r+.42);
+   return Math.abs(q.x)<=HALF&&q.z>=MIN&&q.z<=END&&isDry(p.x,p.z)&&!colliders.some(c=>c.r>0&&Math.hypot(p.x-c.x,p.z-c.z)<c.r+BODY);
  };
  const segment=(a,b)=>{if(!safe(b))return false;const d=scalar(a,b),n=Math.max(1,Math.ceil(d/.3));for(let i=0;i<=n;i++){const k=i/n;if(!safe({x:a.x+(b.x-a.x)*k,z:a.z+(b.z-a.z)*k}))return false;}return true;};
  const profiles=BEACH_VISITORS.filter(p=>segment(point(p.lane,START),point(p.lane,Math.min(...p.stops))));

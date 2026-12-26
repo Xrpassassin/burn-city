@@ -7,10 +7,11 @@ import {openLots} from './launchpad-core.mjs';
 import {safeTokenName} from './safe-html.mjs';
 import {beachLakeFrame,buildBeachLayout,clearBeachPedestrianSegment,BEACH_LAKE_RHO_DERIVATIVE_BOUND} from './beach-layout-core.mjs';
 import {preEstateSceneryEnvelopes} from './city-scenery-geography.mjs';
+import {BEACH_PEDESTRIAN,certifyBeachDisplayClearance} from './beach-vehicle-clearance.mjs';
 import {canonicalMineSite,reserveMineSite} from './mine-entrance-core.mjs';
 import {XRPL_LAKE_PREFERENCE,XRPL_LAUNCHPAD_CENTER,XRPL_SKATEPARK,launchpadKeepOutRadius} from './city-fixed-geography.mjs';
 
-export const BEACH_CITY_INVARIANT_VERSION=2;
+export const BEACH_CITY_INVARIANT_VERSION=3;
 // Independently reconstruct all supported renderer density profiles; a caller
 // may not pick a smaller collision set by claiming a particular graphics tier.
 export const BEACH_CITY_TIERS=Object.freeze({low:Object.freeze({density:.3,infill:160,lotCap:4}),medium:Object.freeze({density:.6,infill:520,lotCap:8}),high:Object.freeze({density:1,infill:1000,lotCap:8}),highMobile:Object.freeze({density:.8,infill:1000,lotCap:8})});
@@ -34,7 +35,7 @@ const placementShape=l=>({best:l.best,cityEdge:l.cityEdge,lakeC:l.lakeC,k0:l.k0,
 export function certifyContinuousStaticSegment(layout,colliders,a,b){
  if(!layout?.cityIsland||!Array.isArray(colliders)||colliders.some(c=>!validCircle(c))||!a||!b||![a.x,a.z,b.x,b.z].every(Number.isFinite))return null;
  if(!clearBeachPedestrianSegment(layout,colliders,[],a,b))return null;
- const {D,Wd,lakeC,rho,loc,cityIsland}=layout,body=.42,eps=1e-6,d=Math.hypot(b.x-a.x,b.z-a.z);
+ const {D,Wd,lakeC,rho,loc,cityIsland}=layout,body=BEACH_PEDESTRIAN.radius,eps=1e-6,d=Math.hypot(b.x-a.x,b.z-a.z);
  if(![D,Wd,cityIsland.islandRadiusX,cityIsland.islandRadiusZ].every(n=>Number.isFinite(n)&&n>0))return null;
  const steps=Math.max(1,Math.ceil(d/.3)),reach=body+d/(2*steps)+eps,delta=reach/Math.min(D,Wd)+eps,di=reach/Math.min(cityIsland.islandRadiusX,cityIsland.islandRadiusZ)+eps;
  let water=Infinity,island=Infinity,circle=Infinity;
@@ -116,6 +117,7 @@ function derive(eco,launchpad,{room='xrpl'}={}){
   const preEstatePlacement=certifyPreEstateBeachPlacement({nodes:base,avoid:[launchpadCenter],lakePref:XRPL_LAKE_PREFERENCE,common,knownUnion,envelopes});
   // Never grant movement authority just because default static placement is
   // certified. Post-Estate props and dynamic vehicle occupancy remain unknown.
-  const missing=[...(!preEstatePlacement?['pre-estate-search-agreement']:[]),'post-estate-colliders','current-server-vehicle-occupancy'];
-  return {version:BEACH_CITY_INVARIANT_VERSION,room,authority:false,missing,nodes:land,roads,park,launchpadCenter,lake:{best:lake.best,cityEdge:lake.cityEdge,lakeC:lake.lakeC,k0:lake.k0,D:lake.D,Wd:lake.Wd},mine,tierKnown,common,knownUnion,preEstateEnvelopes:envelopes,preEstatePlacement};
+  const displayVehicles=preEstatePlacement?certifyBeachDisplayClearance(preEstatePlacement.geometry):null;
+  const missing=[...(!preEstatePlacement?['pre-estate-search-agreement']:[]),...(!displayVehicles?.parkedClear||!displayVehicles?.arrivalClear?['display-vehicle-clearance']:[]),'post-estate-colliders','current-server-vehicle-occupancy'];
+  return {version:BEACH_CITY_INVARIANT_VERSION,room,authority:false,missing,nodes:land,roads,park,launchpadCenter,lake:{best:lake.best,cityEdge:lake.cityEdge,lakeC:lake.lakeC,k0:lake.k0,D:lake.D,Wd:lake.Wd},mine,tierKnown,common,knownUnion,preEstateEnvelopes:envelopes,preEstatePlacement,displayVehicles};
 }

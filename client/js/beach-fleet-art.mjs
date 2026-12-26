@@ -1,16 +1,14 @@
 // Optional visual-only finish for the already parked beach display cars.
 // Licensed geometry is the existing CC0 street-fleet.bin (see its NOTICE).
 // Neither this module nor its callers register a drivable/purchasable car.
+import {BEACH_DISPLAY,beachFleetSlots} from './beach-vehicle-clearance.mjs';
+export {beachFleetSlots};
 export function emberBeachFleetEnabled(query,city){
  return city==='xrpl'&&query.get('embervista')==='1'&&query.get('emberharbor')==='1'&&query.get('emberbeachfleet')==='1';
 }
-const TYPES=[8,0,null,4,9,3];
-export function beachFleetSlots(){
- return TYPES.flatMap((type,i)=>type===null?[]:[{slot:i,type,x:(i-2.5)*6.2,z:-4,paintIndex:i%4}]);
-}
 // Fit by uniform scale. Preserve the exact old parking centres; the model
 // remains upright, with wheels on the existing asphalt, not hovering.
-export function fitBeachFleetPart(part,{maxWidth=2.5,maxHeight=1.46,maxDepth=4.4}={}){
+export function fitBeachFleetPart(part,{maxWidth=BEACH_DISPLAY.parked.width,maxHeight=BEACH_DISPLAY.parked.height,maxDepth=BEACH_DISPLAY.parked.len}={}){
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
  for(let i=0;i<part.positions.length;i++){
    const k=i%3,v=part.positions[i];min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);

@@ -14,6 +14,9 @@ const tokens = read('../burn-ui-tokens.css');
 
 // every mapped icon has artwork embedded
 for (const name of new Set(Object.values(EMOJI_ICON))) assert.match(src, new RegExp(`"${name}":`), `icon ${name} embedded`);
+assert.equal(EMOJI_ICON['🕸'], 'spider-web');
+assert.equal(EMOJI_ICON['🕸️'], 'spider-web');
+assert.ok(ICON_ROOTS.includes('#webBtn'), 'web traversal button iconified');
 // icons never touch the notification lane, user text or world labels
 assert.ok(!ICON_ROOTS.some(s => /NotifyLane|toast|#labels/.test(s)), 'notification lane untouched');
 assert.match(src, /closest\?\.\('input,textarea,\[contenteditable\],#bcNotifyLane,#labels'\)/);

@@ -32,6 +32,7 @@ const notifyLane=installNotifyLane(window);
 import * as THREE from 'three';
 import {createCityJetpackVisual,createJetSmokeMaterial} from './city-jetpack-visual.mjs';
 import {buildEstate,estateCard,estateLake} from './estate.js';
+import {XRPL_LAUNCHPAD_ANGLE,XRPL_LAUNCHPAD_RADIUS,XRPL_LAUNCHPAD_CENTER,XRPL_LAKE_PREFERENCE,launchpadKeepOutRadius} from './city-fixed-geography.mjs';
 import {initDrone} from './drone.js';
 import {installMoonwalk} from './moonwalk.mjs';
 import {buildPlayerWalker,poseWalker,setWalkerModel} from './walker.js';
@@ -74,7 +75,7 @@ import {getBloomComparisonPreset,isBloomComparisonPreset} from './bloom-comparis
 import {cityBloomClarityEnabled,cityBloomThreshold} from './city-bloom-clarity.mjs';
 import {civicGroundEnabled,CIVIC_GROUND_GLSL} from './civic-ground.mjs';
 import {mausoleumProfile,columnPlan,makeClassicalColumn,makeClassicalCornice,makeClassicalPlinth,flatMausoleumShaft,mausoleumEntranceDirection,scaleStoneUV,loadMausoleumTextures,loadMausoleumArt,mausoleumBodyMaterial,burnPedimentEnabled,burnPedimentPlan,makeBurnPedimentParts} from './civic-mausoleum.mjs';
-import {companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
+import {companionLowCost,companionFrontDirection,companionColumnPlan,makeCompanionColumn,makeCompanionCornice,makeCompanionPlinth,makeCompanionPediment,companionFill,makeCompanionArt,companionBodyMaterial} from './civic-mausoleum-companions.mjs';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {PlayerState,NetClient} from './net.js';
@@ -193,7 +194,7 @@ const qPref=Q.get('q')||localStorage.getItem('bc_quality')||'auto';
 // the CPU, so 'high' (1.75x pixel ratio, reflections, 480 cars) runs at well under 1 fps there; cap it at 'medium'.
 const softGL=()=>{try{const c=document.createElement('canvas'),gl=c.getContext('webgl2')||c.getContext('webgl');if(!gl)return false;const e=gl.getExtension('WEBGL_debug_renderer_info'),r=String(e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER));gl.getExtension('WEBGL_lose_context')?.loseContext();return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(r)}catch{return false}};
 const autoTier=()=>{const cores=navigator.hardwareConcurrency||4,mem=navigator.deviceMemory||4;if(MOBILE)return(cores<=4||mem<=3)?'low':'medium';return(cores<=2||mem<=2||softGL())?'medium':'high'};
-const TIER=TIERS[qPref]?qPref:autoTier();const LV=TIERS[TIER];
+const TIER=TIERS[qPref]?qPref:autoTier();const LV=TIERS[TIER],COMPANION_LITE=companionLowCost(TIER,Q);
 // phones: High = medium+ (no 2nd-scene reflector, capped DPR, no MSAA, half-res bloom, fewer cars/rain/trees)
 if(MOBILE&&TIER==='high')Object.assign(LV,{pr:1.4,aa:false,bloomScale:.5,reflect:false,cars:240,rain:3000,trees:200,sats:.8});
 const stage=(p,txt)=>new Promise(r=>{window.__load&&window.__load(p,txt);requestAnimationFrame(()=>setTimeout(r,0))});
@@ -516,7 +517,7 @@ await stage(0.3,'Raising towers');
 const MAUSOLEUM_PROFILES_ACTIVE=E.nodes.map(n=>mausoleumProfile(n,Q,planet)).filter(Boolean);
 const MAUSOLEUM_TEXTURES=MAUSOLEUM_PROFILES_ACTIVE.length?await loadMausoleumTextures(THREE,R):null;
 const MAUSOLEUM_ARTS=new Map();
-for(const profile of MAUSOLEUM_PROFILES_ACTIVE)MAUSOLEUM_ARTS.set(profile.name,profile.order==='burn'?await loadMausoleumArt(THREE,document,R,MAUSOLEUM_TEXTURES):makeCompanionArt(THREE,document,R,profile,MAUSOLEUM_TEXTURES));
+for(const profile of MAUSOLEUM_PROFILES_ACTIVE)MAUSOLEUM_ARTS.set(profile.name,profile.order==='burn'?await loadMausoleumArt(THREE,document,R,MAUSOLEUM_TEXTURES):makeCompanionArt(THREE,document,R,profile,MAUSOLEUM_TEXTURES,COMPANION_LITE));
 // ---------- towers (hero buildings) ----------
 const pick=[],colliders=[],anim=[],labelEls=[];
 const segGeo=new THREE.CylinderGeometry(.82,1,1,4,1);segGeo.rotateY(Math.PI/4);
@@ -578,7 +579,7 @@ function heroTower(n,rb){rb=rb===true;const g=new THREE.Group();if(!rb){g.positi
   if(s===0&&!n.minor&&T>=1&&!plain)for(let k=0;k<sides;k++){const a=k/sides*Math.PI*2+Math.PI/sides;const hub=EMBER_HUB&&n.name==='XRP';
    // The civic tower alone has a fixed, non-data-scaled footprint. Replace its
    // existing ribs rather than add ground props, traversable geometry or lights.
-   const plan=mausoleum?(companion?companionColumnPlan(profile,cw,sh,sides):columnPlan(cw,sh,sides)):null;const rib=plan?(companion?makeCompanionColumn(THREE,plan):makeClassicalColumn(THREE,plan)):hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
+   const plan=mausoleum?(companion?companionColumnPlan(profile,cw,sh,sides,COMPANION_LITE):columnPlan(cw,sh,sides)):null;const rib=plan?(companion?makeCompanionColumn(THREE,plan):makeClassicalColumn(THREE,plan)):hub?new THREE.BoxGeometry(1,1,1):new THREE.BoxGeometry(.35,sh*.9,cw*.28);
    if(hub){const p=rib.attributes.position;for(let i=0;i<p.count;i++)p.setXYZ(i,...emberHubRibVertex(p.getX(i),p.getY(i),p.getZ(i),cw,sh));rib.computeVertexNormals();}
    const fin=new THREE.Mesh(rib,plan?art.stone:hub?PM.padM:neonStd(n.th.c,emberLandmark(n)?EMBER_LANDMARK_TRIM.fin:.35));
    if(plan){const an=k/sides*Math.PI*2;fin.position.set(Math.cos(an)*plan.center,plan.foot+plan.height*.5,Math.sin(an)*plan.center);}
@@ -740,8 +741,8 @@ const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_v=new THREE.Vector3(),_t
 // Each lot: excavated pit + dirt, instanced cranes, wireframe ghost of the future tower, bonding-progress ring. Capped, mostly shared geometry.
 // A graduated token (or one already a city district, e.g. KYC3 found by ECO discovery) is never drawn as a lot (launchpad-core.mjs).
 const LP_DATA=(!planet&&window.LAUNCHPAD)||{lots:[],graduated:[]},LOT_CAP=TIER==='low'?4:8;
-const LPD={a:(6.5/8)*Math.PI*2-Math.PI/2,r:124,lots:[]};LPD.c=new THREE.Vector3(Math.cos(LPD.a)*LPD.r,0,Math.sin(LPD.a)*LPD.r);
-{const lots=openLots(LP_DATA,E.nodes,LOT_CAP);colliders.push({x:LPD.c.x,z:LPD.c.z,r:lots.length?16+lots.length*2:0,h:0});
+const LPD={a:XRPL_LAUNCHPAD_ANGLE,r:XRPL_LAUNCHPAD_RADIUS,lots:[]};LPD.c=new THREE.Vector3(XRPL_LAUNCHPAD_CENTER.x,0,XRPL_LAUNCHPAD_CENTER.z);
+{const lots=openLots(LP_DATA,E.nodes,LOT_CAP);colliders.push({x:LPD.c.x,z:LPD.c.z,r:launchpadKeepOutRadius(lots.length),h:0});
  const pitM=new THREE.MeshStandardMaterial({color:0x2a1c12,roughness:1,metalness:0,side:2}),dirtM=new THREE.MeshStandardMaterial({color:0x4a3220,roughness:1}),
   ghostM=new THREE.LineBasicMaterial({color:0x3cf3ff,transparent:true,opacity:.35,depthWrite:false}),craneM=new THREE.MeshStandardMaterial({color:0xffb000,metalness:.6,roughness:.4,emissive:0x221400}),
   ringBg=new THREE.MeshBasicMaterial({color:0x332211,side:2}),ringFg=new THREE.MeshBasicMaterial({color:0xff8a2a,side:2});
@@ -819,7 +820,7 @@ if(!planet&&connectedRoads&&N.XRP){
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;
 // Reserve the same physical mine site before quality-dependent scenery.
 const mineEntranceSite=!planet&&minePortalEnabled(Q)&&EXPERIENCE_REGISTRY.get('ember-mine')?.available?
- canonicalMineSite({streets,colliders,launchpad:LPD.c,park:PARKA,lakeAngle:window.__lakePref??.35,inLake:estateLake(BASE_NODES,[LPD.c])}):null;
+ canonicalMineSite({streets,colliders,launchpad:LPD.c,park:PARKA,lakeAngle:window.__lakePref??XRPL_LAKE_PREFERENCE,inLake:estateLake(BASE_NODES,[LPD.c])}):null;
 const mineEntranceReservations=reserveMineSite(mineEntranceSite,colliders);
 let mineSurfaceCollider=null;
 
@@ -1913,7 +1914,7 @@ addEventListener('keydown',e=>{if(document.activeElement===$('chatIn'))return;ke
 addEventListener('keyup',e=>keys[e.code]=0);
 // Third-person camera zoom: keep scroll from moving the page while exploring, and clamp to a comfortable collision-safe range.
 R.domElement.addEventListener('wheel',e=>{if(mode!=='explore'||P.fp)return;e.preventDefault();exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+Math.sign(e.deltaY)*.85,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX)},{passive:false});
-addEventListener('mousemove',e=>{const lk=document.pointerLockElement===R.domElement&&(mode==='fly'||mode==='explore'),rl=(mode==='explore'||mode==='fly')&&!MOBILE&&RLOOK&&(e.buttons&2);if(lk||rl){const d=cityLook(e.movementX,e.movementY,rl?'mouse':'lock');yp.yaw+=d.yaw;yp.pitch=clampPitch(yp.pitch+d.pitch)}});
+addEventListener('mousemove',e=>{const lk=document.pointerLockElement===R.domElement&&(mode==='fly'||mode==='explore'),rl=(mode==='explore'||mode==='fly')&&!MOBILE&&RLOOK&&(e.buttons&2);if(lk||rl){const d=cityLook(e.movementX,e.movementY,rl?'mouse':'lock'),aimScale=mode==='explore'?(window.__cityWanted?.combat?.lookScale?.()??1):1;yp.yaw+=d.yaw*aimScale;yp.pitch=clampPitch(yp.pitch+d.pitch*aimScale)}});
 // Explore on PC: cursor stays visible. Hold right mouse to look around, left-click things (towers, ships, shop, signs).
 let RLOOK=false;R.domElement.addEventListener('contextmenu',e=>{if(mode==='explore'||mode==='fly')e.preventDefault()});
 R.domElement.addEventListener('pointerdown',e=>{if((mode==='explore'||mode==='fly')&&e.pointerType==='mouse'&&e.button===2){RLOOK=true;R.domElement.style.cursor='grabbing';$('tip').style.display='none'}});
@@ -1924,7 +1925,7 @@ jEl.addEventListener('touchstart',e=>{joy.id=e.changedTouches[0].identifier;e.pr
 const camTouches=e=>[...e.touches].filter(t=>t.identifier!==joy.id&&t.target===R.domElement);
 // A pinch only takes ownership of the canvas contacts, never the thumb on the movement stick.
 addEventListener('touchmove',e=>{const ct=mode==='explore'&&!P.fp&&pinchDist?camTouches(e):null;const pinching=ct&&ct.length>=2;if(pinching){const a=ct[0],b=ct[1],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);exploreCamDistance=THREE.MathUtils.clamp(exploreCamDistance+(pinchDist-d)*.025,EXPLORE_CAM_MIN,EXPLORE_CAM_MAX);pinchDist=d}for(const t of e.changedTouches){if(t.identifier===joy.id){const r=jEl.getBoundingClientRect(),j=cityStick(t.clientX-r.left-CITY_WALK.stickSize/2,t.clientY-r.top-CITY_WALK.stickSize/2);joy.x=j.x;joy.y=j.y;kEl.style.left=35+j.x*CITY_WALK.knobTravel+'px';kEl.style.top=35+j.y*CITY_WALK.knobTravel+'px'}
- else if(!pinching&&t.identifier===look.id&&mode!=='orbit'){const d=cityLook(t.clientX-look.x,t.clientY-look.y,'touch');yp.yaw+=d.yaw;yp.pitch=clampPitch(yp.pitch+d.pitch);look.x=t.clientX;look.y=t.clientY}}},{passive:true});
+ else if(!pinching&&t.identifier===look.id&&mode!=='orbit'){const d=cityLook(t.clientX-look.x,t.clientY-look.y,'touch'),aimScale=mode==='explore'?(window.__cityWanted?.combat?.lookScale?.()??1):1;yp.yaw+=d.yaw*aimScale;yp.pitch=clampPitch(yp.pitch+d.pitch*aimScale);look.x=t.clientX;look.y=t.clientY}}},{passive:true});
 R.domElement.addEventListener('touchstart',e=>{const ct=mode==='explore'&&!P.fp?camTouches(e):[];if(ct.length>=2){const a=ct[0],b=ct[1];pinchDist=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);look.id=null;return}const t=e.changedTouches[0];if(mode!=='orbit'){look.id=t.identifier;look.x=t.clientX;look.y=t.clientY}},{passive:true});
 // Native interruptions must release the same tracked fingers as a normal lift.
 const endCityTouch=e=>{for(const t of e.changedTouches){if(t.identifier===joy.id){joy.id=null;joy.x=joy.y=0;kEl.style.left=kEl.style.top='35px'}if(t.identifier===look.id)look.id=null}if(camTouches(e).length<2)pinchDist=0};
@@ -2496,7 +2497,15 @@ function frame(){requestAnimationFrame(frame);
  let _sh=null;if(SHAKE.a>.01){SHAKE.a*=Math.exp(-dt*3);_sh=V3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).multiplyScalar(SHAKE.a);C.position.add(_sh)}
  if(bokeh.enabled)bokeh.uniforms.focus.value=mode==='explore'?6.5:C.position.distanceTo(orbit.target);
  if(window.__preRender)for(const f of window.__preRender)f(dt,t);   // late per-frame hooks (fog/camera tweaks) right before the frame is drawn
- applyCityClarity(day);comp.render();if(_sh)C.position.sub(_sh);if(PERF)PERF(_rd);   // while PYRETHEUM is open its scene/camera are swapped into this same composer (one renderer, one loop)
+ applyCityClarity(day);
+ // A fully raised scoped view needs an unobstructed lens. Suppress only
+ // the local cosmetic body/held prop for this draw, restore immediately;
+ // never affect the walking/peer state, camera pose, pets or other actors.
+ const scopedLocal=window.__cityWanted?.scopedRenderObjects?.();
+ if(scopedLocal){for(const o of scopedLocal)o.visible=false;
+  try{comp.render()}finally{for(const o of scopedLocal)o.visible=true}
+ }else comp.render();
+ if(_sh)C.position.sub(_sh);if(PERF)PERF(_rd);   // while PYRETHEUM is open its scene/camera are swapped into this same composer (one renderer, one loop)
 if(!_cp){updLabels();if(t-lastHud>.25){updMinimap();lastHud=t}}
  {const now=performance.now();fpsN++;if(now-fpsT0>=1000){fpsA=fpsN*1000/(now-fpsT0);fpsN=0;fpsT0=now;window.__info={calls:R.info.render.calls,tris:R.info.render.triangles,geo:R.info.memory.geometries,tex:R.info.memory.textures,progs:R.info.programs.length}}}if(fr%15===0)$('fps').textContent=Math.round(fpsA)+' fps'+(MOBILE?' · mobile':'')+(AQ.on&&PR<AQ.max-.01?' · res '+Math.round(PR/AQ.max*100)+'%':'')+(AQ.bloomOff?' · glow off':'');window.__fps=fpsA;
  adapt(dt,t)}

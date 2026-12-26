@@ -1,0 +1,50 @@
+name: Beach published city geography preview
+on:
+  pull_request:
+    paths:
+      - 'client/js/app.js'
+      - 'client/js/skate.js'
+      - 'client/js/city-fixed-geography.mjs'
+      - 'client/js/city-layout-core.mjs'
+      - 'client/js/city-building-placement.mjs'
+      - 'client/js/beach-layout-core.mjs'
+      - 'client/js/beach-city-invariants.mjs'
+      - 'client/js/mine-entrance-core.mjs'
+      - 'client/js/launchpad-core.mjs'
+      - 'server/beach-city-invariants*'
+      - 'server/eco.js'
+      - 'server/launchpad.js'
+      - 'scripts/beach-city-invariants-browser.mjs'
+      - 'scripts/beach-layout-native-browser.mjs'
+      - 'scripts/fixtures/beach-layout-legacy.mjs'
+      - 'client/js/beach-traffic-route*'
+      - 'client/js/estate.js'
+      - '.github/workflows/beach-city-invariant-preview.yml'
+jobs:
+  invariant-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci
+      - run: node --test server/beach-city-invariants.test.js server/city-blockers.test.js client/js/beach-layout-core.test.mjs client/js/mine-entrance-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Compare actual native city tiers to server-published geography
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client >/tmp/beach-invariant-static.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep .3; done
+          BEACH_LAYOUT_OUTPUT=beach-invariant-output/layout node scripts/beach-layout-native-browser.mjs http://127.0.0.1:8080
+          DATA_DIR=$(mktemp -d) LAUNCHPAD_LIVE=0 BEACH_INVARIANT_OUTPUT=beach-invariant-output node scripts/beach-city-invariants-browser.mjs http://127.0.0.1:8080
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beach-city-invariant-proof
+          path: beach-invariant-output/
+          if-no-files-found: ignore

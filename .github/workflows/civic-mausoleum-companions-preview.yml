@@ -6,6 +6,7 @@ on:
       - 'client/js/civic-mausoleum*'
       - 'client/assets/mausoleum/**'
       - 'scripts/civic-mausoleum-companions-browser.mjs'
+      - 'scripts/civic-mausoleum-companion-lite-browser.mjs'
       - '.github/workflows/civic-mausoleum-companions-preview.yml'
 jobs:
   companion-memorials:
@@ -23,3 +24,10 @@ jobs:
           python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
           trap 'kill $!' EXIT
           node scripts/civic-mausoleum-companions-browser.mjs http://127.0.0.1:8383
+          COMPANION_LITE_SHOTS=artifacts/companion-lite node scripts/civic-mausoleum-companion-lite-browser.mjs http://127.0.0.1:8383
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: companion-lite-native
+          path: artifacts/companion-lite
+          if-no-files-found: ignore

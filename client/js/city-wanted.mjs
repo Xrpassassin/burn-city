@@ -8,6 +8,8 @@ import { POST, PARKED_CAR, HEALTH, SHIELD, MAX_HEAT, inContestStreet, clearConte
 import { shopsOcclude } from './city-fight-block.mjs';
 import { isMapped, indexBoxes, segmentBlocked } from './city-layout-core.mjs';
 import { makeInfamousCombat } from './infamous-combat.mjs';
+import { scopedCitySight } from './infamous-ads-core.mjs';
+import { cityLook, clampPitch } from './walk-controls-core.mjs';
 import { ARMOR, AMMO, GRENADES } from './infamous-gear-core.mjs';
 import { makeInfamousGearFx } from './infamous-gear-fx.mjs';
 import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
@@ -26,12 +28,33 @@ export function makeCityWanted({ world, peers, send, self }) {
   const combat=makeInfamousCombat();
   const gearFx=makeInfamousGearFx();
   let gear=null,spawnedVehicle=null,selectedVehicleSku=INFAMOUS_VEHICLES[0]?.sku,previewPending=false,previewGeneration=0,armorFlashUntil=0;
-  let aimBtn, sightBtn, pressedAt=-Infinity;
+  let aimBtn, sightBtn, firePress=null;
   const pulseVisual=cityPulseVisual();
   const lancerVisual=cityPulseVisual({asset:"vorr-lancer",effect:"plasma",spec:LANCER});
   let lancerKit=null;
   const chargedSpec=()=>equipped===LANCER.id?LANCER:equipped===PULSE.id?PULSE:null;
   const activeKit=()=>equipped===LANCER.id?lancerKit:kit;
+  // Camera presentation only: never let an optic survive transfer to a
+  // different city camera owner or an unrelated/modal interaction.
+  const canAim=()=>!!(enabled&&own&&safe()&&chargedSpec()&&activeKit()&&!leaveUntil&&
+    !document.hidden&&!document.querySelector('dialog[open]')&&!window.__npcChatOpen&&!window.__exploreLock?.()&&
+    !window.__cityPaused&&!window.__burnTowerOpen&&!window.__undercroft?.active&&!world()?.privateLayer?.active&&
+    !window.__citySpace?.isInfamousIntercept?.()&&(!citywide||fightSpot(world()?.P?.pos)));
+  function endFirePress(id=null,prime=false){
+    if(!firePress||(id!==null&&firePress.id!==id))return;
+    const {id:old,button}=firePress;firePress=null;
+    combat.setFireAds(false,prime&&canAim()?world():null,performance.now());
+    if(button.hasPointerCapture?.(old))try{button.releasePointerCapture(old);}catch{}
+  }
+  function cancelAiming(){
+    endFirePress();combat.cancelOptics();
+    aimBtn?.setAttribute('aria-pressed','false');aimBtn?.classList.remove('on');
+  }
+  function setEquipped(id){
+    if(equipped!==id){cancelAiming();equipped=id;}
+  }
+  window.addEventListener('blur',cancelAiming);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelAiming();});
   let kit=null, leaveUntil=0, leaveRetry=false, residentReadyAt=-Infinity, wantedActionAt=-Infinity;
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
@@ -253,7 +276,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     const now=performance.now();
     if(!own||now<leaveUntil)return;
     leaveRetry=false;
-    leaveUntil=now+LEAVE_CONFIRM_MS;
+    cancelAiming();leaveUntil=now+LEAVE_CONFIRM_MS;
     paintLeaveButton(panel.parts.drop,true);
     leave();
   }
@@ -303,10 +326,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     const strike=make('button','Attack','bc-wanted-action bc-wanted-strike');
     strike.title='Strike with the practice baton when an opted-in rival is in range';
     const ammo=make('span',null,'bc-wanted-ammo'); ammo.hidden=true; ammo.setAttribute('aria-label','Energy charges');
-    const reload=make('button','Reload','bc-wanted-action');reload.type='button';reload.hidden=true;
+    const reload=make('button','Reload','bc-wanted-action bc-wanted-reload');reload.type='button';reload.hidden=true;
     reload.onclick=()=>{if(own&&safe()&&chargedSpec()&&activeKit()&&!activeKit().reloading)tell(equipped===LANCER.id?'lancer-reload':'pulse-reload');};
-    const gear=make('button','Gear','bc-wanted-action'); gear.title='Open gear wheel (hold G)';
-    const drop=make('button','Stand down','bc-wanted-action');drop.setAttribute('aria-label','Stand down');
+    const gear=make('button','Gear','bc-wanted-action bc-wanted-gear'); gear.title='Open gear wheel (hold G)';
+    const drop=make('button','Stand down','bc-wanted-action bc-wanted-drop');drop.setAttribute('aria-label','Stand down');
     for(const b of [start,strike,drop,gear])b.type='button';
     start.onclick=()=>{
       const p=world()?.P?.pos;
@@ -315,8 +338,9 @@ export function makeCityWanted({ world, peers, send, self }) {
       if(!armed){armed=true;feedback('Marshal Vale: “Defy me to enter INFAMOUS right here. Stand down to turn PvP off.”');return;}
       armed=false; enter('challenge',{npc:POST.id});
     };
-    // pointerdown fires the attack on the press itself (touch taps, and clicks whose release lands off the
-    // button); the click that follows the same press is ignored. Keyboard activation still arrives as click.
+    // Existing loaners fire once on the press itself. Holding a scoped
+    // touch can aim the local camera, never repeat the attack on release.
+    // The pointer is independent of the movement stick or canvas fingers.
     const doAttack=()=>{
       if(!safe()||!own||strike.disabled)return;
       const now=performance.now();
@@ -331,18 +355,40 @@ export function makeCityWanted({ world, peers, send, self }) {
       else if(equipped===LOANER)tell('strike',{target});
       else feedback('Choose a practice loaner in Gear.');
     };
-    strike.addEventListener('pointerdown',e=>{if(e.button!==undefined&&e.button>0)return;pressedAt=performance.now();doAttack();});
-    strike.onclick=e=>{if(e.detail>0&&performance.now()-pressedAt<800)return;doAttack();};
+    strike.addEventListener('pointerdown',e=>{
+      if((e.button!==undefined&&e.button>0)||firePress||!safe()||!own||strike.disabled)return;
+      const autoAim=(e.pointerType==='touch'||e.pointerType==='pen')&&canAim()&&scopedCitySight(combat.sight);
+      firePress={id:e.pointerId,button:strike,x:e.clientX,y:e.clientY,autoAim};
+      try{strike.setPointerCapture(e.pointerId);}catch{}
+      if(autoAim)combat.setFireAds(true,world(),performance.now());
+      doAttack();
+    });
+    strike.addEventListener('pointermove',e=>{
+      const press=firePress;
+      if(!press||e.pointerId!==press.id||!press.autoAim||!combat.fireAds||!canAim())return;
+      const yp=world()?.input?.yp;
+      const d=cityLook(e.clientX-press.x,e.clientY-press.y,'touch'),k=combat.lookScale();
+      press.x=e.clientX;press.y=e.clientY;
+      if(yp){yp.yaw+=d.yaw*k;yp.pitch=clampPitch(yp.pitch+d.pitch*k);}
+    });
+    // Global release is a fallback for older browsers that miss capture;
+    // unrelated pointer IDs (including the walking thumb) are ignored.
+    for(const type of ['pointerup','pointercancel'])window.addEventListener(type,e=>endFirePress(e.pointerId,true),true);
+    strike.addEventListener('lostpointercapture',e=>endFirePress(e.pointerId,true));
+    strike.addEventListener('contextmenu',e=>e.preventDefault());
+    // Pointer-generated clicks are already handled by pointerdown, even
+    // after a long hold. Keyboard/accessibility clicks have no pointer.
+    strike.onclick=e=>{if(e.detail>0||e.pointerType)return;doAttack();};
     aimBtn=make('button','Aim','bc-wanted-action bc-wanted-aim');aimBtn.type='button';aimBtn.hidden=true;
-    aimBtn.setAttribute('aria-pressed','false');aimBtn.title='Aim with the equipped energy loaner';
-    aimBtn.onclick=()=>{combat.setAds(!combat.ads);aimBtn.setAttribute('aria-pressed',String(combat.ads));aimBtn.classList.toggle('on',combat.ads);};
+    aimBtn.setAttribute('aria-pressed','false');aimBtn.title='Toggle aim independently of scoped Fire hold';
+    aimBtn.onclick=()=>{if(!canAim())return;combat.setAds(!combat.manualAds,world(),performance.now());aimBtn.setAttribute('aria-pressed',String(combat.manualAds));aimBtn.classList.toggle('on',combat.manualAds);};
     sightBtn=make('button','Iron','bc-wanted-action bc-wanted-sight');sightBtn.type='button';sightBtn.hidden=true;
     sightBtn.title='Cycle sights: iron, red dot, ACOG 4x, scope 8x (ground-battle optics)';
-    sightBtn.onclick=()=>{combat.cycleSight();};
+    sightBtn.onclick=()=>{const w=canAim()?world():null,now=performance.now();combat.cycleSight(w,now);if(!scopedCitySight(combat.sight)){if(firePress)firePress.autoAim=false;combat.setFireAds(false,w,now);}};
     drop.onclick=requestLeave;
     panel.append(mark,status,heatReadout,gauges,start,car,gear,strike,aimBtn,sightBtn,ammo,reload,drop);
     gearWheel=makeCityGearWheel({catalog:LOANER_CATALOG,owned:()=>own?(gear?(kit?[LOANER,PULSE.id,...(lancerKit?[LANCER.id]:[]),GRENADE]:[LOANER,GRENADE]):kit?[LOANER,PULSE.id]:[LOANER]):[],selection:()=>equipped,
-      equip:id=>{if(lancerKit){tell('gear-equip',{id});}else equipped=id;},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras,
+      equip:id=>{if(lancerKit){cancelAiming();tell('gear-equip',{id});}else setEquipped(id);},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras,
       describe:gearDescription,vehicles:{available:gearReady,catalog:vehicleChoices,selection:()=>selectedVehicleSku,select:selectVehicle,
         preview:previewSelectedVehicle,remove:removeVehiclePreview,state:()=>({spawned:spawnedVehicle?.userData?.sku??null,busy:previewPending})}});
     panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
@@ -390,9 +436,10 @@ export function makeCityWanted({ world, peers, send, self }) {
     lancerVisual.remoteFrame(w,wanted,peers,self(),now);
     gearFx.frame(w,now);
     gearFx.preview(w,p,throwYaw(),!!local&&gearReady()&&equipped===GRENADE&&gear.nades>0);
-    const armedPulse=!!local&&safe()&&!!chargedSpec();
-    if(!armedPulse&&combat.ads){combat.setAds(false);aimBtn?.setAttribute('aria-pressed','false');aimBtn?.classList.remove('on');}
+    const armedPulse=!!local&&canAim();
+    if(!armedPulse&&(combat.ads||firePress?.autoAim))cancelAiming();
     combat.frameCamera(w,armedPulse,now);
+    if(aimBtn){const pressed=String(combat.manualAds);if(aimBtn.getAttribute('aria-pressed')!==pressed){aimBtn.setAttribute('aria-pressed',pressed);aimBtn.classList.toggle('on',combat.manualAds);}}
     if(!local&&combat.attacking)combat.reset(w);
     w.poseAttack=()=>combat.poseBody(w);
     if(!nearPost)armed=false;
@@ -455,6 +502,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(charged){
       const label=cells.reloading?'Reloading…':cells.rounds+' / '+cells.reserve;
       if(ammo.textContent!==label)ammo.textContent=label;
+      if(ammo.dataset.reloading!==String(!!cells.reloading))ammo.dataset.reloading=String(!!cells.reloading);
       reload.disabled=cells.reloading||cells.rounds>=chargedSpec().capacity||!cells.reserve||!safe()||!fightSpot(p);
     }
     const lobbing=!!local&&!!gear&&equipped===GRENADE;
@@ -493,8 +541,8 @@ export function makeCityWanted({ world, peers, send, self }) {
   }
   function reset(next) {
     enabled=next;
-    if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);document.head.append(css);}
-    own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;lancerKit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());lancerVisual.frame(null,false,performance.now());lancerVisual.clearRemotes();combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
+    if(next&&!css){css=make('link');css.rel='stylesheet';css.href=new URL('../city-wanted.css',import.meta.url);const skin=make('link');skin.rel='stylesheet';skin.href=new URL('../city-wanted-hud.css',import.meta.url);document.head.append(css,skin);}
+    cancelAiming();own=null;residentReadyAt=wantedActionAt=-Infinity;leaveUntil=0;leaveRetry=false;kit=null;lancerKit=null;gear=null;gearFx.clear();clearVehiclePreview();pulseVisual.frame(null,false,performance.now());lancerVisual.frame(null,false,performance.now());lancerVisual.clearRemotes();combat.reset(world()); predicted=null; equipped=null; gearWheel?.update(); armed=false; wanted.clear(); repaint();
     if(panel)panel.hidden=true;
     if(entryDialog?.open)entryDialog.close();
     dispatchEvent(new Event('bc:wanted-availability'));
@@ -509,6 +557,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       residentReadyAt=-Infinity;
       leaveUntil=0;leaveRetry=false;
       if (own&&!citywide)applyPose(pos||predicted);
+      if(own){cancelAiming();combat.reset(world());}
       equipped=null;kit=null;lancerKit=null;gear=null; predicted=null;gearFx.clear();clearVehiclePreview();
     }else{
       if(!own){
@@ -526,6 +575,13 @@ export function makeCityWanted({ world, peers, send, self }) {
     gearWheel?.update();
   }
   return {
+    // Only the local body and held prop can obstruct this camera. Return
+    // actual visible objects for draw-time suppression; remote actors and
+    // all independently attached companions remain untouched.
+    scopedRenderObjects(){
+      if(combat.adsAmount<.72||!scopedCitySight(combat.sight)||!canAim())return null;
+      return [world()?.avatar,(equipped===LANCER.id?lancerVisual:pulseVisual).localModel].filter(o=>o?.visible);
+    },
     combat, drive, openStreetEntry, get active(){return !!own;}, get canLeaveForPractice(){return !own&&!leaveUntil&&performance.now()-wantedActionAt>5000&&!entryDialog?.open;}, get curbClaimReady(){return !!own&&!leaveUntil;}, get citywide(){return citywide;}, get layoutV(){return fightLayout?.v??null;}, get streetPose(){return citywide?own?.[5]:undefined;}, leave,
     kitEvent(m){
       if(!enabled||!own||!Number.isInteger(m.rounds)||m.rounds<0||m.rounds>PULSE.capacity||
@@ -543,7 +599,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       const l=m.lancer;
       if(l&&Number.isInteger(l.rounds)&&l.rounds>=0&&l.rounds<=LANCER.capacity&&Number.isInteger(l.reserve)&&l.reserve>=0&&l.reserve<=AMMO.reserveMax){
         lancerKit=l;
-        if(m.event==='equipped'&&[null,LOANER,PULSE.id,LANCER.id,GRENADE].includes(m.equipped)){equipped=m.equipped;feedback((LOANER_CATALOG.find(x=>x.id===equipped)?.label||'Empty hands')+' · equipped');}
+        if(m.event==='equipped'&&[null,LOANER,PULSE.id,LANCER.id,GRENADE].includes(m.equipped)){setEquipped(m.equipped);feedback((LOANER_CATALOG.find(x=>x.id===equipped)?.label||'Empty hands')+' · equipped');}
       }
       gearWheel?.update();
       if(m.event==='lancer-fired')lancerVisual.fire(performance.now());

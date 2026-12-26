@@ -19,6 +19,7 @@ export function cityPulseVisual({asset='plasma-pistol',effect='pistol',spec=CITY
     }).catch(()=>{ /* The HUD remains usable if cosmetic assets fail. */ });
   }
   return {
+    get localModel(){return model??null;},
     remoteCue(id,kind,now){
       // Server-confirmed presentation cue only; observers never own inventory.
       if(kind!=='lancer-fired'&&kind!=='lancer-reloading')return;

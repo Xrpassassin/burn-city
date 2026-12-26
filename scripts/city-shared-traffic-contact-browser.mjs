@@ -89,11 +89,47 @@ async function stopped(client,minimum){
 // Read the real renderer, rig, geometry and actual camera; no scene pose or
 // network input is fabricated. A clear ray through the exact masked pane
 // plus a real GPU draw/crop guards against an opaque-glass hidden driver.
+async function frameNamedPortrait(client){
+ if(!client.touch||client.namedFramed)return;
+ const {p,c}=client;
+ await p.bringToFront();
+ const before=await p.evaluate(()=>({pose:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),yaw:window.__city.input.yp.yaw}));
+ const target=await p.evaluate(()=>{
+  const canvas=window.__city.R.domElement,w=innerWidth;
+  for(const y of [340,390,430,480,520,290])if([75,135,w-135,w-75].every(x=>document.elementFromPoint(x,y)===canvas))return {y,w};
+  return null;
+ });assert.ok(target,'actual clear portrait canvas for native pinch');
+ const dev=await c.newCDPSession(p),touch=(type,touchPoints)=>dev.send('Input.dispatchTouchEvent',{type,touchPoints});
+ try{
+  const {y,w}=target;
+  // One ordinary pinch inward: leave the player and action range alone,
+  // widen the view of the approaching sedan within its existing 14m driver LOD.
+  await touch('touchStart',[{x:75,y,id:1},{x:w-75,y,id:2}]);
+  for(let i=1;i<=5;i++){const d=12*i;await touch('touchMove',[{x:75+d,y,id:1},{x:w-75-d,y,id:2}]);await new Promise(r=>setTimeout(r,45));}
+  await touch('touchEnd',[]);
+ }finally{await dev.detach();}
+ const distance=a=>Math.hypot(a.camera[0]-a.pose[0],a.camera[2]-a.pose[2]);
+ await p.waitForFunction(d=>Math.hypot(window.__city.C.position.x-window.__city.P.pos.x,window.__city.C.position.z-window.__city.P.pos.z)>d+2,distance(before),{timeout:10000,polling:100});
+ const after=await p.evaluate(()=>({pose:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),yaw:window.__city.input.yp.yaw}));
+ assert.ok(dist(before.pose,after.pose)<.25);assert.equal(after.yaw,before.yaw);client.namedFramed=true;
+ console.log('Named portrait actual native pinch; player/action range unchanged',JSON.stringify({before,after}));
+}
 async function armDriver(client){
  await client.p.evaluate(async id=>{
+  window.__stopCourierDriverAudit?.();
   const THREE=await import('three'),{courierWindowOpening}=await import('/js/traffic-art.mjs'),city=window.__city,audit=window.__courierDriverAudit=[],misses=window.__courierDriverMisses=[];
-  let last=0;const seen=new Set();window.__courierDriverShot=null;
-  window.__preRender.push(()=>{
+  let last=0,pending=null;const seen=new Set(),hooks=new Map();window.__courierDriverShot=null;
+  const counts=window.__courierDriverCounts={candidate:0,rig:0,car:0,paired:0,crop:0};
+  function hook(object,kind){
+   if(hooks.has(object))return;const old=object.onAfterRender;
+   const wrap=function(...args){old?.apply(this,args);const p=pending;
+    if(!p||p[kind]!==object||args[1]!==city.S||args[2]!==city.C)return;
+    counts[kind]++;p.data[kind==='rig'?'drawn':'carDrawn']=true;
+   };
+   hooks.set(object,{old,wrap});object.onAfterRender=wrap;
+  }
+  const beforeFrame=()=>{
+   pending=null;
    const s=window.__traffic.sharedMoving(),d=s?.driver;
    if(!d||d.id!==id||!['rolling','stopped'].includes(s.phase)||seen.has(s.phase)||performance.now()-last<240)return;
    last=performance.now();
@@ -121,32 +157,46 @@ async function armDriver(client){
      const hits=ray.intersectObject(proxy,false).filter(h=>h.distance<len-.012);
      if(hits.length&&hits.every(h=>{const q=h.point.clone().applyMatrix4(inverse);return courierWindowOpening(q.x,q.y,q.z)&&[h.face.a,h.face.b,h.face.c].every(k=>mask.getX(k)>.5||paint.getX(k)>.5)})){view={ndc:n.toArray(),through:hits.length};break;}
     }
-    if(!view){if(misses.length<6)misses.push({row:s.row,camera:city.C.position.toArray(),head:head.slice(0,3).map(v=>v.toArray())});proxy.material.dispose();return;}
+    if(!view){if(misses.length<12)misses.push({reason:'no-clear-head-ray',row:s.row,camera:city.C.position.toArray(),head:head.slice(0,3).map(v=>({world:v.toArray(),ndc:v.clone().project(city.C).toArray()}))});proxy.material.dispose();return;}
    }
    proxy.material.dispose();
    let groupCount=0;city.S.traverse(o=>{if(o.name===d.group&&o.visible)groupCount++});
-   const label=city.S.getObjectByName('courier-driver-name'),data={phase:s.phase,row:s.row,id:d.id,groupCount,root:g.position.toArray(),vehicle:[s.x,.02,s.z],yaw:g.rotation.y,vehicleYaw:s.yaw,seat:g.children[0].position.toArray(),bounds:[bounds.min.toArray(),bounds.max.toArray()],window:windows.getX(s.draw.slot),otherSlots:Array.from({length:car.count},(_,i)=>i===s.draw.slot?0:windows.getX(i)).reduce((a,b)=>a+b,0),pedestrian:(window.__cityCitizens?.agents||[]).filter(a=>a.named?.id===id||a.sharedSocialId===id).length,label:!!label?.visible,lod:d.lod,distance:Math.hypot(city.C.position.x-s.x,city.C.position.z-s.z),active:window.__cityWanted.active,player:city.P.pos.toArray(),view,drawn:false};
-   const previous=mesh.onAfterRender;mesh.onAfterRender=function(...args){previous?.apply(this,args);data.drawn=true;mesh.onAfterRender=previous};
-   audit.push(data);seen.add(s.phase);
-   if(s.phase==='stopped')queueMicrotask(()=>{
+   const label=city.S.getObjectByName('courier-driver-name'),data={phase:s.phase,row:s.row,id:d.id,groupCount,root:g.position.toArray(),vehicle:[s.x,.02,s.z],yaw:g.rotation.y,vehicleYaw:s.yaw,seat:g.children[0].position.toArray(),bounds:[bounds.min.toArray(),bounds.max.toArray()],window:windows.getX(s.draw.slot),otherSlots:Array.from({length:car.count},(_,i)=>i===s.draw.slot?0:windows.getX(i)).reduce((a,b)=>a+b,0),pedestrian:(window.__cityCitizens?.agents||[]).filter(a=>a.named?.id===id||a.sharedSocialId===id).length,label:!!label?.visible,lod:d.lod,distance:Math.hypot(city.C.position.x-s.x,city.C.position.z-s.z),active:window.__cityWanted.active,player:city.P.pos.toArray(),view,drawn:false,carDrawn:false};
+   hook(mesh,'rig');hook(car,'car');counts.candidate++;pending={data,rig:mesh,car};
+  };
+  // Keep the actual renderer completely unchanged: invoke its real composer
+  // once, then copy the *completed* WebGL framebuffer synchronously in the
+  // same render call, before presentation clears the default buffer. Don't
+  // mark a phase seen until both real scene/camera callbacks and crop pass.
+  const render=city.comp.render,wrappedRender=function(...args){
+   const p=pending;let result;
+   try{result=render.apply(this,args);}finally{pending=null;}
+   if(!p||!p.data.drawn||!p.data.carDrawn)return result;
+   const data=p.data;counts.paired++;
+   if(data.phase==='stopped'){
     try{
      const source=city.R.domElement,frame=document.createElement('canvas');frame.width=source.width;frame.height=source.height;
      frame.getContext('2d').drawImage(source,0,0);
      const crop=document.createElement('canvas');crop.width=32;crop.height=32;
-     const x=(view.ndc[0]+1)*source.width/2,y=(1-view.ndc[1])*source.height/2,ctx=crop.getContext('2d');
+     const x=(data.view.ndc[0]+1)*source.width/2,y=(1-data.view.ndc[1])*source.height/2,ctx=crop.getContext('2d');
      ctx.drawImage(frame,Math.max(0,x-10),Math.max(0,y-10),20,20,0,0,32,32);
      const px=ctx.getImageData(0,0,32,32).data,colors=new Set();for(let k=0;k<px.length;k+=4)if(px[k+3])colors.add((px[k]>>4)*256+(px[k+1]>>4)*16+(px[k+2]>>4));
      data.gpuColors=colors.size;
+     if(data.gpuColors<=2){if(misses.length<12)misses.push({reason:'blank-head-crop',row:data.row,colors:data.gpuColors});return result;}
+     counts.crop++;
      window.__courierDriverShot=new Promise(resolve=>frame.toBlob(blob=>{if(!blob)return resolve(null);const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve(null);reader.readAsDataURL(blob)},'image/png'));
-    }catch{}
-   });
-  });
+    }catch(error){if(misses.length<12)misses.push({reason:'frame-copy',row:data.row,error:String(error)});return result;}
+   }
+   audit.push(data);seen.add(data.phase);return result;
+  };
+  window.__preRender.push(beforeFrame);city.comp.render=wrappedRender;
+  window.__stopCourierDriverAudit=()=>{const list=window.__preRender,i=list.indexOf(beforeFrame);if(i>=0)list.splice(i,1);if(city.comp.render===wrappedRender)city.comp.render=render;for(const [object,{old,wrap}] of hooks)if(object.onAfterRender===wrap)object.onAfterRender=old;};
  },SHARED_COURIER_DRIVER.id);
 }
 async function verifyDriver(client,phase,active){
- const a=await client.p.evaluate(()=>({samples:window.__courierDriverAudit,misses:window.__courierDriverMisses}));
+ const a=await client.p.evaluate(()=>({samples:window.__courierDriverAudit,misses:window.__courierDriverMisses,counts:window.__courierDriverCounts}));
  const s=a.samples.find(s=>s.phase===phase&&s.drawn);
- assert.ok(s,'real drawn seated courier '+phase+' '+JSON.stringify(a));
+ assert.ok(s&&s.carDrawn,'actual same-frame drawn seated courier and car '+phase+' '+JSON.stringify(a));
  assert.equal(s.id,SHARED_COURIER_DRIVER.id);assert.equal(s.row[6],s.id);assert.deepEqual(client.frames.get(s.row[4]),s.row);
  assert.equal(s.groupCount,1);assert.equal(s.pedestrian,0);assert.equal(s.otherSlots,0);assert.equal(s.window,1);assert.equal(s.active,active);
  assert.ok(dist(s.root,s.vehicle)<.01&&Math.abs(s.yaw-s.vehicleYaw)<.001);assert.deepEqual(s.seat,[.28,-.20,.10]);
@@ -158,7 +208,7 @@ async function verifyDriver(client,phase,active){
 }
 async function contact(actor,observer){
  const {p,touch,events,requests}=actor,other=observer.p;
- if(DRIVER)await Promise.all([armDriver(actor),armDriver(observer)]);
+ if(DRIVER){await frameNamedPortrait(actor);await frameNamedPortrait(observer);await Promise.all([armDriver(actor),armDriver(observer)]);}
  const start=await read(p),bystander=await read(other);assert.equal(start.active,false);assert.equal(bystander.active,false);assert.notEqual(start.label,action);assert.notEqual(bystander.label,action);
  await enter(actor);assert.ok(dist(start.player,(await read(p)).player)<.25);
  await p.evaluate(()=>{
@@ -218,6 +268,10 @@ async function contact(actor,observer){
   const state=await h.jsonValue();assert.deepEqual(state.overlaps,[]);return state;
  };
  const [cueA,cueB]=await Promise.all([checkCue(actor,true),checkCue(observer,false)]);
+ if(DRIVER){
+  try{await Promise.all([p,other].map(page=>page.waitForFunction(rev=>window.__courierDriverAudit.some(s=>s.phase==='stopped'&&s.row[4]===rev&&s.drawn&&s.carDrawn&&s.gpuColors>2),a.revision,{timeout:10000,polling:100})));}
+  catch(error){console.log('named actual frame diagnostics',JSON.stringify(await Promise.all([p,other].map(page=>page.evaluate(()=>({samples:window.__courierDriverAudit,misses:window.__courierDriverMisses,counts:window.__courierDriverCounts,now:window.__traffic.sharedMoving(),camera:window.__city.C.position.toArray()}))))));throw error;}
+ }
  assert.equal(cueA.revision,a.revision);assert.equal(cueB.revision,b.revision);
  console.log('actual shared visible cue',JSON.stringify({touch,actor:cueA,observer:cueB}));
  if(!DRIVER&&touch&&process.env.COURIER_SHOTS){await Promise.all([p.screenshot({path:process.env.COURIER_SHOTS+'/phone-stopped.png'}),other.screenshot({path:process.env.COURIER_SHOTS+'/desktop-observer-stopped.png'})]);}
@@ -244,7 +298,6 @@ async function contact(actor,observer){
  await Promise.all([p,other].map(page=>page.waitForFunction(rev=>{const s=window.__traffic.sharedMoving();return s?.on&&s.revision>rev&&s.phase==='rolling'&&s.brake===0;},a.revision,{timeout:30000,polling:100})));
  await Promise.all([p,other].map(page=>page.waitForFunction(()=>!/^Courier (braking|stopped|departing)/.test(document.querySelector('.bc-wanted-status')?.textContent||''),null,{timeout:10000,polling:100})));
  if(DRIVER){
-  await Promise.all([p,other].map(page=>page.waitForFunction(()=>window.__courierDriverAudit.some(s=>s.phase==='stopped'&&s.drawn&&s.gpuColors>2),null,{timeout:10000,polling:100})));
   const samples=await Promise.all([verifyDriver(actor,'stopped',true),verifyDriver(observer,'stopped',false)]);
   assert.equal(samples[0].row[4],samples[1].row[4]);assert.deepEqual(samples[0].row,samples[1].row);
   console.log('actual named seated shared courier stopped',JSON.stringify(samples));

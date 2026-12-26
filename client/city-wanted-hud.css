@@ -1,7 +1,8 @@
 /* INFAMOUS field HUD. An edge-mounted readout, not a modal card.
-   Only the active state is restyled; entry dialogs, passive feedback, the
+   Only an active citywide roaming pursuit is restyled; the separate legacy
+   checkpoint keeps its original native layout. Entry dialogs, passive feedback, the
    radial selector and world controls retain their existing behavior. */
-.bc-wanted-panel[data-active="true"] {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) {
   --hud-ink:#fff1de;
   --hud-dim:#dfded6;
   --hud-hot:#ffae65;
@@ -27,58 +28,58 @@
   pointer-events:none;
   font:600 12px/1.15 "Barlow",system-ui,sans-serif;
 }
-.bc-wanted-panel[data-active="true"] .bc-infamous-title {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-infamous-title {
   display:flex;
   grid-column:1/3;grid-row:1;
   justify-content:flex-start;align-items:center;gap:.035em;margin:0;
   font:800 16px/1.08 "Barlow Condensed",system-ui,sans-serif;
   letter-spacing:.12em;color:#d4d6d2;
 }
-.bc-wanted-panel[data-active="true"] .bc-wanted-heat {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-heat {
   grid-column:3/5;grid-row:1;
   margin:0;justify-self:end;gap:3px;
   font:700 11px/1 "Barlow Condensed",system-ui,sans-serif;
 }
-.bc-wanted-panel[data-active="true"] .bc-heat-count {margin:0 2px 0 0;white-space:nowrap}
-.bc-wanted-panel[data-active="true"] .bc-flame{width:9px;height:12px;background:#87847d}
-.bc-wanted-panel[data-active="true"] .bc-flame-lit{background:#ffb061;filter:drop-shadow(0 1px 2px #ff743d88)}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-heat-count {margin:0 2px 0 0;white-space:nowrap}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-flame{width:9px;height:12px;background:#87847d}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-flame-lit{background:#ffb061;filter:drop-shadow(0 1px 2px #ff743d88)}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges {
   grid-column:1/-1;grid-row:2;
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 6px;
   align-items:center;gap:1px 6px;margin:1px 0 2px;padding:0;
   font:700 11px/1.06 "Barlow Condensed",system-ui,sans-serif;
   color:var(--hud-dim);
 }
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges:has(.bc-wanted-armor:not([hidden])) {grid-template-columns:repeat(3,minmax(0,1fr))}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges label {grid-row:1;white-space:nowrap;letter-spacing:.035em}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges label:nth-of-type(1),.bc-wanted-panel[data-active="true"] progress[aria-label="Health"]{grid-column:1}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges label:nth-of-type(2),.bc-wanted-panel[data-active="true"] progress[aria-label="Shield"]{grid-column:2}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges .bc-wanted-armor-label,.bc-wanted-panel[data-active="true"] .bc-wanted-armor{grid-column:3}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges progress {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges:has(.bc-wanted-armor:not([hidden])) {grid-template-columns:repeat(3,minmax(0,1fr))}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label {grid-row:1;white-space:nowrap;letter-spacing:.035em}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label:nth-of-type(1),.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress[aria-label="Health"]{grid-column:1}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label:nth-of-type(2),.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress[aria-label="Shield"]{grid-column:2}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges .bc-wanted-armor-label,.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-armor{grid-column:3}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges progress {
   grid-row:2;appearance:none;display:block;width:100%;height:6px!important;
   background:#121b24!important;border:0;border-radius:1px!important;
   box-shadow:0 0 0 1px #b9b5a53a!important;
   --vital:#f4905b;
 }
-.bc-wanted-panel[data-active="true"] progress[aria-label="Shield"] {--vital:#75cbe4}
-.bc-wanted-panel[data-active="true"] progress.bc-wanted-armor {--vital:#b2c0ce}
-.bc-wanted-panel[data-active="true"] progress.bc-wanted-armor-broke {--vital:#ff5252}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges progress::-webkit-progress-bar{background:transparent}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges progress::-webkit-progress-value{
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress[aria-label="Shield"] {--vital:#75cbe4}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress.bc-wanted-armor {--vital:#b2c0ce}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress.bc-wanted-armor-broke {--vital:#ff5252}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges progress::-webkit-progress-bar{background:transparent}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges progress::-webkit-progress-value{
   background:repeating-linear-gradient(90deg,transparent 0 8px,#09101955 8px 9px),var(--vital);border-radius:1px
 }
-.bc-wanted-panel[data-active="true"] .bc-wanted-gauges progress::-moz-progress-bar{
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges progress::-moz-progress-bar{
   background:repeating-linear-gradient(90deg,transparent 0 8px,#09101955 8px 9px),var(--vital);border-radius:1px
 }
-.bc-wanted-panel[data-active="true"] .bc-wanted-status {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-status {
   display:block;
   grid-column:1/-1;grid-row:5;margin:0;padding:1px 0 0;
   min-width:0;min-height:12px;max-width:100%;
   color:#e1e2db;font:600 11px/1.14 "Barlow",system-ui,sans-serif;
   overflow-wrap:anywhere;
 }
-.bc-wanted-panel[data-active="true"] .bc-wanted-status.bc-wanted-feedback {color:#ffdfb1;letter-spacing:.01em}
-.bc-wanted-panel[data-active="true"] button {
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-status.bc-wanted-feedback {color:#ffdfb1;letter-spacing:.01em}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button {
   min-width:0;min-height:44px;margin:0;padding:3px 2px;
   color:#f5eadb;text-shadow:0 1px 2px #010306;
   background:linear-gradient(180deg,#1c263383,#101720d9);
@@ -86,47 +87,47 @@
   font:700 12px/1.05 "Barlow Condensed",system-ui,sans-serif;
   cursor:pointer;pointer-events:auto;
 }
-.bc-wanted-panel[data-active="true"] button:focus-visible{outline:2px solid #f8c888;outline-offset:-2px}
-.bc-wanted-panel[data-active="true"] button:active:not(:disabled){background:#614029dc;color:#fff7e5}
-.bc-wanted-panel[data-active="true"] button:disabled{opacity:.64;color:#bbb9b4}
-.bc-wanted-panel[data-active="true"] .bc-wanted-gear{grid-column:1;grid-row:3;color:#ffe7bc}
-.bc-wanted-panel[data-active="true"] .bc-wanted-ammo{
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button:focus-visible{outline:2px solid #f8c888;outline-offset:-2px}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button:active:not(:disabled){background:#614029dc;color:#fff7e5}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button:disabled{opacity:.64;color:#bbb9b4}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gear{grid-column:1;grid-row:3;color:#ffe7bc}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-ammo{
   grid-column:2;grid-row:3;
   text-align:center;font:800 14px/1.1 "Barlow Condensed",system-ui,sans-serif;color:#ffe3af;
   font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
 }
 /* Keep the live charge readout on one line. The transient Reloading…
    message is allowed to wrap instead of clipping or changing its text. */
-.bc-wanted-panel[data-active="true"] .bc-wanted-ammo:not([data-reloading="true"]){white-space:nowrap}
-.bc-wanted-panel[data-active="true"] .bc-wanted-reload{grid-column:3;grid-row:3}
-.bc-wanted-panel[data-active="true"] .bc-wanted-drop{grid-column:4;grid-row:3;color:#ece5da;border-bottom-color:#e7b78b91}
-.bc-wanted-panel[data-active="true"] .bc-wanted-strike{grid-column:1;grid-row:4}
-.bc-wanted-panel[data-active="true"] .bc-wanted-aim{grid-column:2;grid-row:4}
-.bc-wanted-panel[data-active="true"] .bc-wanted-sight{grid-column:3;grid-row:4}
-.bc-wanted-panel[data-active="true"] .bc-wanted-aim[aria-pressed="true"]{background:#dba166;color:#161315;text-shadow:none}
-.bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-gear{grid-column:1/3}
-.bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-drop{grid-column:3/5}
-.bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-strike{grid-column:1/3}
-.bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-status{grid-row:5}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-ammo:not([data-reloading="true"]){white-space:nowrap}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-reload{grid-column:3;grid-row:3}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-drop{grid-column:4;grid-row:3;color:#ece5da;border-bottom-color:#e7b78b91}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-strike{grid-column:1;grid-row:4}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-aim{grid-column:2;grid-row:4}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-sight{grid-column:3;grid-row:4}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-aim[aria-pressed="true"]{background:#dba166;color:#161315;text-shadow:none}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-gear{grid-column:1/3}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-drop{grid-column:3/5}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-strike{grid-column:1/3}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-status{grid-row:5}
 @media(pointer:fine) and (min-width:601px){
-  .bc-wanted-panel[data-active="true"] {
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) {
     top:calc(max(52px,var(--hz-id-b,52px)) + 54px);
     left:var(--left,12px);right:auto;width:224px;max-width:224px;
     grid-template-columns:44px minmax(0,1fr) 44px 68px;
   }
-  .bc-wanted-panel[data-active="true"] button{min-height:32px}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-status{font-size:12px}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button{min-height:32px}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-status{font-size:12px}
 }
 @media(pointer:fine) and (orientation:landscape) and (max-height:500px){
-  .bc-wanted-panel[data-active="true"]{top:calc(env(safe-area-inset-top,0px) + 58px)}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){top:calc(env(safe-area-inset-top,0px) + 58px)}
 }
 @media(pointer:coarse){
-  .bc-wanted-panel[data-active="true"]{padding-block:3px;row-gap:2px}
-  .bc-wanted-panel[data-active="true"] .bc-infamous-title{font-size:15px}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-gauges{margin:0}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){padding-block:3px;row-gap:2px}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-infamous-title{font-size:15px}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges{margin:0}
   /* Preserve existing fixed thumb-control geometry and independent USE/Jump.
      Only its surface treatment matches the new field HUD. */
-  .bc-wanted-panel[data-active="true"] button{min-width:44px;min-height:44px}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button{min-width:44px;min-height:44px}
   .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
     background:#673522b5;border:2px solid #f4a15f;color:#fff1df;
     box-shadow:inset 0 0 0 3px #150c0850;
@@ -145,49 +146,49 @@
   .bc-wanted-panel[data-active="true"][data-roam="true"] :is(.bc-wanted-aim,.bc-wanted-sight){
     bottom:min(calc(env(safe-area-inset-bottom,0px) + 286px),calc(100dvh - 356px));
   }
-  html.hz body.touch:has(.bc-wanted-panel[data-active="true"]:not([hidden])) #prompt{
+  html.hz body.touch:has(.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not([hidden])) #prompt{
     max-width:min(460px,calc(100vw - 168px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)))!important;
   }
 }
 @media(pointer:coarse) and (orientation:portrait) and (max-width:350px){
-  .bc-wanted-panel[data-active="true"]{
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){
     width:186px;max-width:calc(100vw - 134px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
     grid-template-columns:repeat(3,minmax(44px,1fr));gap:2px 3px;
   }
-  .bc-wanted-panel[data-active="true"] .bc-infamous-title{grid-column:1/3}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-heat{grid-column:3}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-gear{grid-column:1}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-reload{grid-column:2}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-drop{grid-column:3}
-  .bc-wanted-panel[data-active="true"] .bc-wanted-ammo{grid-column:1/-1;grid-row:4;justify-self:start}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-infamous-title{grid-column:1/3}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-heat{grid-column:3}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gear{grid-column:1}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-reload{grid-column:2}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-drop{grid-column:3}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-ammo{grid-column:1/-1;grid-row:4;justify-self:start}
   .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-status{grid-row:5}
-  .bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-drop{grid-column:3}
-  .bc-wanted-panel[data-active="true"]:not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-status{grid-row:4}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-drop{grid-column:3}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not(:has(.bc-wanted-ammo:not([hidden]))) .bc-wanted-status{grid-row:4}
 }
 @media(forced-colors:active){
-  .bc-wanted-panel[data-active="true"]{border-inline-start-color:CanvasText}
-  .bc-wanted-panel[data-active="true"] button{border-bottom:1px solid ButtonText}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){border-inline-start-color:CanvasText}
+  .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) button{border-bottom:1px solid ButtonText}
 }
 
 /* On a wide desktop with an actual circular sight, keep the entire readout
    in the black side gutter rather than across the lens. This is presentation
    only; no camera/aim state or scope code is touched. */
 @media(pointer:fine) and (min-width:900px) and (min-height:620px) and (min-aspect-ratio:4/3){
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]{
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]){
     width:min(224px,calc(50vw - 39vmin - var(--left,12px) - 12px));
     max-width:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 3px;
   }
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-infamous-title{grid-column:1/3}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-heat{grid-column:3}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-heat-count{display:none}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-gear{grid-column:1}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-reload{grid-column:2}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-drop{grid-column:3}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-ammo{grid-column:1;grid-row:4}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-strike{grid-column:2;grid-row:4}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-aim{grid-column:3;grid-row:4}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-sight{grid-column:1;grid-row:5}
-  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"] .bc-wanted-status{grid-row:6}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-infamous-title{grid-column:1/3}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-heat{grid-column:3}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-heat-count{display:none}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gear{grid-column:1}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-reload{grid-column:2}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-drop{grid-column:3}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-ammo{grid-column:1;grid-row:4}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-strike{grid-column:2;grid-row:4}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-aim{grid-column:3;grid-row:4}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-sight{grid-column:1;grid-row:5}
+  html:has(#infamousScope:is(.scope,.acog):not([hidden])) .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-status{grid-row:6}
 }
 
 /* On the smallest portrait phone the actual right-side Web/Board column
@@ -203,7 +204,7 @@
     top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 156px);
     right:calc(env(safe-area-inset-right,0px) + 190px);
   }
-  html.hz body.touch:has(.bc-wanted-panel[data-active="true"]:not([hidden])) #prompt{
+  html.hz body.touch:has(.bc-wanted-panel[data-active="true"]:where([data-roam="true"]):not([hidden])) #prompt{
     left:calc(var(--left,8px) + 100px)!important;
     max-width:calc(100vw - 120px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))!important;
     bottom:calc(env(safe-area-inset-bottom,0px) + 208px)!important;

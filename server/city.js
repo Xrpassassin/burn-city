@@ -53,7 +53,7 @@ if(process.env.CITY_SHARED_RESIDENT_ROUTINE_PERSIST==='1'&&process.env.CITY_SHAR
   }catch(e){console.warn('[city-aion] durable routine store unavailable',e.message);}
 }
 const {namedResidentPolicy}=require('./city-residents-policy');
-const namedRelease=namedResidentPolicy('xrpl',infamousEnabled('xrpl')&&infamousStreetsEnabled());
+const namedRelease=namedResidentPolicy('xrpl',infamousEnabled('xrpl')&&infamousStreetsEnabled(),process.env);
 const Civic = createCivicRoomBridge({enabled:namedRelease.civic,routineStore});
 const { canonicalNpcProfile } = require('./npc-world.mjs');
 // Nearby AMM tube traffic (server/amm-nearby-watch.js): players report the pools around them ({t:'ammn',a:[amm...]}),

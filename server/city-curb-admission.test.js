@@ -6,10 +6,10 @@ const {makeResidents}=require('./city-residents');
 const {EventEmitter}=require('node:events'),vm=require('node:vm'),fs=require('node:fs');
 const wanted=require('./city-wanted'),{roomKey}=require('./city-room');
 const {makeCurbClaimBudget,submitCurbClaim}=require('../client/js/city-curb-confirm.mjs');
-function cityHarness(enabled){
+function cityHarness(enabled,residents=true){
   let now=1000000;
   const env={CITY_CIVIC_SIM:enabled?'1':'0',CITY_INFAMOUS:'1',CITY_INFAMOUS_STREETS:'1',CITY_INFAMOUS_PULSE:'0',
-    CITY_INFAMOUS_CURB:'1',CITY_SHARED_RESIDENT:'1',CITY_SHARED_RESIDENT_OFFICER:'1',CITY_SHARED_TRAFFIC:'0',AMM_NEARBY:'0'};
+    CITY_INFAMOUS_CURB:'1',CITY_SHARED_RESIDENT:residents?'1':'0',CITY_SHARED_RESIDENT_OFFICER:'1',CITY_SHARED_TRAFFIC:'0',AMM_NEARBY:'0'};
   const deps={
     './city-wanted':{...wanted,infamousEnabled:key=>wanted.infamousEnabled(key,env),
       infamousStreetsEnabled:()=>wanted.infamousStreetsEnabled(env),infamousPulseEnabled:()=>wanted.infamousPulseEnabled(env),
@@ -86,8 +86,9 @@ test('new single native intent admission replays same preceding traffic and subm
  h.msg(actor,{t:'cv',op:'release',id:claim.id},1000);h.tick();assert.equal(lease(observer,claim.id)?.[1]||0,0,'normal release stays server-owned');
 });
 
-test('real City welcome carries current occupied handoff or vacant lease atomically for late join and reconnect',()=>{
- const h=cityHarness(false),actor=h.connect(),observer=h.connect();
+for(const residents of [true,false])test(`real City welcome carries current occupied handoff or vacant lease atomically for late join and reconnect (residents ${residents?'on':'off'})`,()=>{
+ const h=cityHarness(false,residents),actor=h.connect(),observer=h.connect();
+ assert.equal(!!observer.welcome.residents,residents,'exercise the intended presence policy');
  assert.deepEqual(actor.welcome.cv,[]);assert.deepEqual(observer.welcome.cv,[]);
  const lv=actor.welcome.fightLayout.v;
  h.msg(actor,pose(lv));
@@ -95,9 +96,12 @@ test('real City welcome carries current occupied handoff or vacant lease atomica
  h.msg(actor,claim,1);h.tick();
  const grant=actor.received.find(m=>m.t==='cv'&&m.op==='granted');
  assert.ok(grant);assert.ok([-1,1].includes(grant.handoffDirection));
- const r=lease(observer,claim.id);assert.ok(r?.[6]);assert.equal(r[6][2],grant.handoffDirection);
+ const r=lease(observer,claim.id);assert.ok(r?.[6]);assert.equal(r[6][1],0);assert.equal(r[6][2],grant.handoffDirection);
  h.tick(800);const early=h.connect(),e=early.welcome.cv.find(r=>r[0]===claim.id);
- assert.deepEqual(e,lease(observer,claim.id));assert.ok(e[6][1]>=800&&e[6][1]<1350);
+ // Pose snapshots are dirty-only; with residents off, the prior observer can
+ // still hold the grant-time snapshot. Joining marks the room dirty, so flush
+ // at the exact welcome clock before comparing all lease and handoff fields.
+ h.tick();assert.deepEqual(e,lease(observer,claim.id));assert.equal(e[6][1],800);
  h.tick(1200);const late=h.connect(),l=late.welcome.cv.find(r=>r[0]===claim.id);
  assert.equal(l[1],actor.welcome.id);assert.equal(l[5],1);assert.ok(l[6][1]>=2000);
  assert.deepEqual(l[6].slice(2),r[6].slice(2),'late join retains original bay and direction');

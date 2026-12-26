@@ -9,11 +9,16 @@ assert.equal(new URL(origin).hostname,'127.0.0.1');const clock=process.env.SOCIA
 writeFileSync(clock+'.next','600');renameSync(clock+'.next',clock);
 const shots=process.env.CIVIC_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
-const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const browsers=[];
 const clients=[],contexts=[],wait=120000,delay=ms=>new Promise(r=>setTimeout(r,ms));
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const press=({touch},locator)=>touch?locator.tap():locator.click();
 async function open(touch){
+  // Each peer gets its own actual browser/GPU process. Two contexts in a
+  // single Chromium share the software GPU queue; a slow desktop frame can
+  // starve the phone (or vice versa) for the entire ~1.17s return phase.
+  const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+    '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});browsers.push(browser);
   const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});contexts.push(c);
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -148,19 +153,32 @@ async function useFreshDex(actor,sent){
 async function armAudit(client){
   await client.p.evaluate(()=>{
     const trace=window.__helpFrames=[],until=performance.now()+45000;
-    function frame(){
-      const cc=window.__cityCitizens,city=window.__city,rows=['resident-19','dex'].map(id=>window.__citySharedResidents?.find(r=>r[0]===id));
+    const city=window.__city,composer=city.comp,render=composer.render;
+    // Measure completed actual city draws, not an independent RAF which
+    // can observe updated state before it renders or miss a short phase.
+    // Preserve every original mesh callback and the compositor itself.
+    composer.render=function(...args){
+      const cc=window.__cityCitizens,rows=['resident-19','dex'].map(id=>window.__citySharedResidents?.find(r=>r[0]===id));
       const a=[cc.agents.find(q=>q.sharedSocialId==='resident-19'),cc.agents.find(q=>q.named?.id==='dex')];
-      if(rows.every(Boolean)&&a.every(q=>q?.authorityBound&&!q.hidden)&&Number.isFinite(cc.socialFrameAt)&&trace.at(-1)?.at!==cc.socialFrameAt&&trace.length<1200){
-        const actors=a.map((q,i)=>{const s=q.slot,b=s?.bones?.neck,delta=b&&s.saved?.has(b)?b.quaternion.angleTo(s.saved.get(b)):0;
-          return {id:rows[i][0],revision:q.sharedResidentRevision,xyz:[q.x,q.y,q.z],root:s?.root.position.toArray()||null,rig:!!s?.root.visible&&!!s.root.getObjectByProperty('isSkinnedMesh',true),
+      const eligible=rows.every(Boolean)&&a.every(q=>q?.authorityBound&&!q.hidden)&&Number.isFinite(cc.socialFrameAt)&&trace.at(-1)?.at!==cc.socialFrameAt&&trace.length<1200;
+      if(!eligible||performance.now()>=until){if(performance.now()>=until)composer.render=render;return render.apply(this,args)}
+      const drawn=[false,false],restore=[];
+      for(const [i,q] of a.entries())q.slot?.root.traverse(o=>{
+        if(!o.isSkinnedMesh)return;
+        const original=o.onAfterRender;
+        o.onAfterRender=function(...drawArgs){if(drawArgs[1]===city.S&&drawArgs[2]===city.C)drawn[i]=true;return original.apply(this,drawArgs)};
+        restore.push(()=>{o.onAfterRender=original});
+      });
+      let result;
+      try{result=render.apply(this,args)}finally{for(const r of restore)r()}
+      const actors=a.map((q,i)=>{const s=q.slot,b=s?.bones?.neck,delta=b&&s.saved?.has(b)?b.quaternion.angleTo(s.saved.get(b)):0;
+        return {id:rows[i][0],revision:q.sharedResidentRevision,xyz:[q.x,q.y,q.z],root:s?.root.position.toArray()||null,rig:!!s?.root.visible&&!!s.root.getObjectByProperty('isSkinnedMesh',true)&&drawn[i],
           tag:q.tag?.style.display!=='none'?q.tag?.textContent:null,support:q.sharedSupportW||0,neck:delta};
-        });
-        trace.push({at:cc.socialFrameAt,rows,actors,active:!!window.__cityWanted?.active,player:city.P.pos.toArray()});
-      }
-      if(performance.now()<until)requestAnimationFrame(frame);
-    }
-    requestAnimationFrame(frame);
+      });
+      trace.push({at:cc.socialFrameAt,rows,actors,active:!!window.__cityWanted?.active,player:city.P.pos.toArray()});
+      return result;
+    };
+
   });
 }
 async function currentCheck(client,seqBefore){
@@ -212,7 +230,7 @@ try{
   for(const r of f.rows)assert.deepEqual(c.rows.get(r[6]),r);
   await c.p.waitForFunction(seq=>{
     const rows=window.__citySharedResidents,a=rows?.find(r=>r[0]==='resident-19'),d=rows?.find(r=>r[0]==='dex');
-    return a?.length===10&&a[8]==='rest'&&a[9]==='idle'&&a[1]===7&&a[5]===0&&d?.[7]==='normal'&&window.__helpFrames.some(f=>f.rows[0][10]===seq&&f.rows[0][9]==='help-return');
+    return a?.length===10&&a[8]==='rest'&&a[9]==='idle'&&a[1]===7&&a[5]===0&&d?.[7]==='normal'&&window.__helpFrames.some(f=>f.rows[0][10]===seq&&f.rows[0][9]==='help-return'&&f.actors[0].rig);
   },seq,{timeout:30000});
   const trace=await c.p.evaluate(()=>window.__helpFrames),visit=trace.filter(f=>f.rows[0][10]===seq);
   console.log('native actual help visit frames',JSON.stringify({touch:c.touch,seq,visit}));
@@ -231,4 +249,4 @@ try{
  // the already-captured native frame measurements above, never a reenactment.
  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/npc-help-recovered-'+(c.touch?'phone':'desktop')+'.png'});
 }catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),trace:await c.p.evaluate(()=>({recent:window.__helpFrames?.slice(-12),causal:window.__helpFrames?.filter(f=>f.rows[0].length===13)})).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
-finally{for(const c of contexts)await c.close();await browser.close();}
+finally{for(const c of contexts)await c.close();for(const b of browsers)await b.close();}

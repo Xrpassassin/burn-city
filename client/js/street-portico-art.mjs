@@ -3,7 +3,11 @@
 // climbable pieces, colliders, light, texture or external asset.
 import {COURTYARD_ROAD_PAD,pocketCourtyardIndex,pocketCourtyardMaterial} from './street-prop-art.mjs';
 export {COURTYARD_ROAD_PAD};
-export function streetPorticoEnabled(query,city){return city==='xrpl'&&query.get('emberportico')==='1';}
+// Adopt one proven shelter in the ordinary XRPL city. Keep independent
+// explicit rollback (including malformed values) and other chains excluded.
+export function streetPorticoEnabled(query,city){
+ const flag=query.get('emberportico');return city==='xrpl'&&(flag===null||flag==='1');
+}
 export function streetPorticoApproachCandidates(p){
  const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
  const world=([x,z])=>({x:p.x+x*c+z*s,z:p.z-x*s+z*c});

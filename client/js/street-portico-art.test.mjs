@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from '../vendor/three/build/three.module.min.js';
 import {PORTICO,PORTICO_POSTS,COURTYARD_ROAD_PAD,streetPorticoEnabled,streetPorticoIndex,streetPorticoApproach,streetPorticoApproachCandidates,streetPorticoPlan,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
-test('explicit XRPL preview picks one existing shelter only if its original sidewalk is clear',()=>{
+test('ordinary and explicit XRPL pick one existing shelter only if its original sidewalk is clear',()=>{
  assert.equal(streetPorticoEnabled(new URLSearchParams('emberportico=1'),'xrpl'),true);
- for(const [s,city] of [['','xrpl'],['emberportico=0','xrpl'],['emberportico=1','solana']])assert.equal(streetPorticoEnabled(new URLSearchParams(s),city),false);
+ assert.equal(streetPorticoEnabled(new URLSearchParams(),'xrpl'),true);
+ for(const [s,city] of [['emberportico=0','xrpl'],['emberportico=bad','xrpl'],['emberportico=','xrpl'],['emberportico=1','solana'],['','solana'],['emberportico=1','sui'],['','sui']])assert.equal(streetPorticoEnabled(new URLSearchParams(s),city),false);
  const p={x:0,z:0,yaw:0};
  const clear=(x,z)=>Math.abs(z+5.9)>=4.8+COURTYARD_ROAD_PAD;
  const r=streetPorticoApproach(p,clear);

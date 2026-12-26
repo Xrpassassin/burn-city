@@ -1,4 +1,4 @@
-// Actual desktop and touch game, cold baseline versus optional one-shelter classical portico.
+// Actual desktop and touch game, cold rollback versus one-shelter classical portico.
 // No network assets or real wallet actions. Preserve every authored position,
 // road and skate piece; prove actual day/night screenshots and native walking.
 import assert from 'node:assert/strict';
@@ -9,7 +9,8 @@ if(shots)mkdirSync(shots,{recursive:true});
 const snapshots=new Map(['/data.js','/launchpad.js','/burned.js'].map(p=>[p,readFileSync(new URL('../client'+p,import.meta.url))]));
 const browser=await chromium.launch({...(process.env.PORTICO_CHROMIUM?{executablePath:process.env.PORTICO_CHROMIUM}:{}),args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const median=xs=>[...xs].sort((a,b)=>a-b)[Math.floor(xs.length/2)];
-const configs=[['desktop',960,640,false,'medium'],['phone',390,844,true,'low']];
+const ordinary=process.env.PORTICO_DEFAULT==='1';
+const configs=[['desktop',960,640,false,'medium'],['phone',390,844,true,'low'],...(ordinary?[['phone-medium',390,844,true,'medium']]:[])].filter(c=>!process.env.PORTICO_DEVICE||process.env.PORTICO_DEVICE.split(',').includes(c[0]));
 // Same geometry, same instant/camera and no DOM overlay in the measured
 // WebGL output. Compare only the selected material's existing uniform.
 async function proveMaterial(page,day,save){
@@ -61,18 +62,45 @@ async function proveMaterial(page,day,save){
  },{day,save});
 }
 
+// Freeze the actual current scene, replacing only the selected shelter in
+// the existing original instance batches for an alternating warm render test.
+// This tests the real extra two draws (not a fake one-off rollback Mesh).
+async function proveCost(page){
+ return page.evaluate(async()=>{
+  const THREE=await import('/vendor/three/build/three.module.min.js'),c=window.__city,grp=c.S.getObjectByName('streetprops'),gl=c.R.getContext();
+  const originals=['streetprop-shelter','streetprop-shelterGlass'].map(n=>grp.getObjectByName(n));
+  const selected=['streetprop-portico','streetprop-portico-glass'].map(n=>grp.getObjectByName(n));
+  if(originals.some(m=>!m?.isInstancedMesh)||selected.some(m=>!m))throw Error('missing actual shelter instance batches');
+  const backups=originals.map((m,i)=>{
+   const b=new THREE.InstancedMesh(m.geometry,m.material,m.count+1),matrix=new THREE.Matrix4();
+   for(let j=0;j<m.count;j++){m.getMatrixAt(j,matrix);b.setMatrixAt(j,matrix);}
+   selected[i].updateMatrix();b.setMatrixAt(m.count,selected[i].matrix);b.instanceMatrix.needsUpdate=true;
+   b.castShadow=m.castShadow;b.receiveShadow=m.receiveShadow;b.renderOrder=m.renderOrder;b.frustumCulled=m.frustumCulled;b.computeBoundingSphere();grp.add(b);return b;
+  });
+  const swap=on=>{for(const m of [...originals,...selected])m.visible=on;for(const m of backups)m.visible=!on;};
+  const draw=()=>{gl.finish();c.R.info.reset();const t=performance.now();c.comp.render();const one=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,one);gl.finish();return {ms:performance.now()-t,calls:c.R.info.render.calls,tris:c.R.info.render.triangles};};
+  try{
+   for(const on of [false,true]){swap(on);draw();draw();}
+   const samples={old:[],now:[]};
+   for(const on of [true,false,false,true,false,true,true,false,true,false,false,true,false,true,true,false]){swap(on);draw();samples[on?'now':'old'].push(draw());}
+   return samples;
+  }finally{swap(true);for(const b of backups){grp.remove(b);b.dispose();}c.comp.render();}
+ });
+}
+
 try{for(const [name,w,h,mobile,q] of configs){
  let before;
  for(const enabled of [false,true]){
   const ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
   try{
-   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snapshots.get(u.pathname)});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
+   await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snapshots.get(u.pathname)});if(u.pathname==='/api/universe/routes')return r.fulfill({status:200,json:{landingCities:['xrpl','solana','sui']}});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue()});
    await ctx.routeWebSocket('**/*',ws=>ws.close());
    await ctx.addInitScript(()=>{let seed=0x73e5a1;Math.random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};});
    const page=await ctx.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|^streetprops\s/.test(m.text()))errors.push(m.text())});
-   const url=new URL(base);url.search=new URLSearchParams({q,synccompile:'1',live:'0',noaegis:'1',noguide:'1',shot:'1',debug:'1',weather:'clear',tod:'1',embervista:'1',emberfurniture:'1'});
-   if(enabled||mobile)url.searchParams.set('emberportico',enabled?'1':'0');
+   const url=new URL(base);url.search=new URLSearchParams({q,synccompile:'1',live:'0',noaegis:'1',noguide:'1',shot:'1',debug:'1',weather:'clear',tod:'1',...(ordinary?{}:{embervista:'1',emberfurniture:'1'})});
+   if(!enabled)url.searchParams.set('emberportico','0');
+   else if(!ordinary)url.searchParams.set('emberportico','1');
    await page.goto(url.href,{waitUntil:'domcontentloaded'});
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__streetProps?.total&&window.__cityLife?.ready&&window.__cityProps?.ready&&window.__buildings2?.ready&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
    const state=await page.evaluate(async ({enabled,mobile})=>{
@@ -124,9 +152,11 @@ try{for(const [name,w,h,mobile,q] of configs){
     const pieces=window.__skate.pieces.map(({kind,type,x,z,yaw,w,d,h,grind})=>({kind,type,x,z,yaw,w,d,h,grind})).sort((a,b)=>a.x-b.x||a.z-b.z||String(a.kind).localeCompare(String(b.kind)));
     const rails=window.__skate.rails.map(({kind,ax,az,bx,bz,y,y2})=>({kind,ax,az,bx,bz,y,y2})).sort((a,b)=>a.ax-b.ax||a.az-b.az||String(a.kind).localeCompare(String(b.kind)));
     const probes=[];for(const lx of [-2.2,-1.95,0,1.95,2.2])for(const lz of [-.85,0,.65,.9,1.25]){const p=world(lx,0,lz);probes.push([rounded(c.groundAt(p.x,p.z,2)),window.__onRoad(p.x,p.z),c.isCitySurfaceWet(p.x,p.z)]);}
-    return {enabled:!!court,placements,glassPlacements,selected:[rounded(x),rounded(z),rounded(sn),rounded(cs)],approach:{start:point(approach.start),end:point(approach.end)},camera:point(c.C.position),target:point(c.orbit.target),meshSig,colliders,streets,pieces,rails,probes,counts:window.__streetProps.counts,total:window.__streetProps.total,draws:grp.children.length,triangles:grp.children.reduce((n,o)=>n+trimesh(o.geometry)*(o.count??1),0),bound:bounds,courtTriangles:court?trimesh(court.geometry):0,glassTriangles:courtGlass?trimesh(courtGlass.geometry):0};
+    const metrics=c.E.nodes.map(n=>[n.key,n.name,n.w,n.h,n.top,n.tier,n.lockedShare,n.mc,n.tvl,n.vol24h,n.price_xrp,point(n.pos)]),poolMetrics=c.bridges.map(b=>[b.p.amm,b.p.a,b.p.b,b.p.tvl_xrp,b.p.locked_pct,b.r,b.act,b.actCol.getHex()]);
+    return {metrics,poolMetrics,enabled:!!court,placements,glassPlacements,selected:[rounded(x),rounded(z),rounded(sn),rounded(cs)],approach:{start:point(approach.start),end:point(approach.end)},camera:point(c.C.position),target:point(c.orbit.target),meshSig,colliders,streets,pieces,rails,probes,counts:window.__streetProps.counts,total:window.__streetProps.total,draws:grp.children.length,triangles:grp.children.reduce((n,o)=>n+trimesh(o.geometry)*(o.count??1),0),bound:bounds,courtTriangles:court?trimesh(court.geometry):0,glassTriangles:courtGlass?trimesh(courtGlass.geometry):0};
    },{enabled,mobile});
-   assert.equal(state.enabled,enabled,'one preview only when explicitly enabled');
+   assert.equal(state.enabled,enabled,'one accessible shelter in the default or explicit scope, rollback restores original');
+   if(ordinary&&enabled){const flags=new URL(page.url()).searchParams;for(const k of ['emberportico','embervista','emberfurniture','embercourtyard'])assert.ok(!flags.has(k),'ordinary entry must not rely on visual flags');}
    assert.ok(state.counts.shelter>0);assert.deepEqual(state.placements,state.glassPlacements);
    if(enabled){
      const sig=o=>{const {enabled,draws,triangles,bound,courtTriangles,glassTriangles,...keep}=o;return keep;};
@@ -151,6 +181,11 @@ try{for(const [name,w,h,mobile,q] of configs){
        assert.ok(proof.outside.n>100&&proof.outside.mean<.5&&proof.outside.fraction<.015,'no brightness or colour spill beyond portico');
        if(day===1){
          assert.ok(proof.stone.new.total>=45&&proof.stone.new.fraction>=.45&&proof.stone.new.fraction>=proof.stone.old.fraction+.25,'actual stone probes become warm neutral daylight');
+         if(ordinary){
+          const cost=await proveCost(page),old=median(cost.old.map(z=>z.ms)),now=median(cost.now.map(z=>z.ms)),ratios=cost.now.map((z,i)=>z.ms/cost.old[i].ms),paired=median(ratios);
+          console.log(name,'matched frozen shelter cost',JSON.stringify({old,now,ratio:now/old,paired,cost}));
+          assert.ok(now<=old*1.12&&paired<=1.12,'bounded matched software cost');
+         }
          }else assert.ok(proof.overall.mean<.15&&proof.overall.fraction<.003,'night is unchanged with the daylight material toggle');
      }
    }
@@ -172,4 +207,17 @@ try{for(const [name,w,h,mobile,q] of configs){
    assert.deepEqual(errors,[]);
   }finally{await ctx.close();}
  }
-}}finally{await browser.close();}
+}
+if(ordinary&&!process.env.PORTICO_DEVICE)for(const city of ['solana','sui']){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ try{
+  await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(snapshots.has(u.pathname))return r.fulfill({status:200,contentType:'application/javascript',body:snapshots.get(u.pathname)});if(u.pathname==='/api/universe/routes')return r.fulfill({status:200,json:{landingCities:['xrpl','solana','sui']}});if(u.pathname.startsWith('/api/'))return r.fulfill({status:404,json:{}});return r.continue();});
+  await ctx.routeWebSocket('**/*',ws=>ws.close());
+  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base+'/?'+new URLSearchParams({city,q:'low',debug:'1',noguide:'1',noaegis:'1',synccompile:'1',emberportico:'1'}),{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(city=>window.__ready&&window.__cityScene===city&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',city,{timeout:180000});
+  const state=await page.evaluate(()=>({city:window.__cityScene,portico:!!window.__city.S.getObjectByName('streetprop-portico')}));
+  assert.deepEqual(state,{city,portico:false});assert.deepEqual(errors,[]);console.log('actual separate city no XRPL portico',city,JSON.stringify(state));
+ }finally{await ctx.close();}
+}
+}finally{await browser.close();}

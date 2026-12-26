@@ -10,8 +10,11 @@ import assert from 'node:assert/strict';
 const ROOT = process.env.BC_CLIENT || join(dirname(fileURLToPath(import.meta.url)), '..', 'client');
 const OUT = process.argv[2] || '/tmp/npc-chat-smoke'; mkdirSync(OUT, { recursive: true });
 const ORIGIN = 'http://bc.test';
-const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+const TYPES = { '.woff2':'font/woff2', '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
 const HARNESS = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preload" href="/fonts/barlow/Barlow-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/burn-ui-tokens.css">
+<style>body{font:600 14px Barlow,system-ui,sans-serif}</style>
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js"}}</script>
 <style>html,body{margin:0;height:100%;background:#111;overflow:hidden}canvas{display:block;width:100vw;height:100vh;touch-action:none}</style></head><body>
 <canvas id="c"></canvas>
@@ -19,16 +22,30 @@ const HARNESS = `<!doctype html><html><head><meta name="viewport" content="width
 import * as THREE from 'three';
 const cv = document.getElementById('c');
 const C = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .1, 1000); C.position.set(0, 1.7, 7); C.lookAt(0, 1, 0); C.updateMatrixWorld(); C.updateProjectionMatrix();
-const bub = document.createElement('div'); bub.className = 'czBub'; document.body.append(bub);
+const bub = document.createElement('div'); bub.className = 'czBub on'; bub.textContent = 'Morning from the street.'; document.body.append(bub);
+const params = new URLSearchParams(location.search), market = params.has('cinder-market'), shared = params.has('shared-chat');
+window.__cityScene = 'xrpl';
 window.__city = { C, R: { domElement: cv } };
 window.__cityCitizens = { agents: [
-  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: 'maya', name: 'Maya Brooks', role: 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
+  { x: 0, y: 0, z: 0, hidden: false, mind: { profile: { id: shared ? 'calloway' : market ? 'nia' : 'maya', name: shared ? 'Mr. Calloway' : market ? 'Nia Moss' : 'Maya Brooks', role: market ? 'gang' : 'resident' } }, lifeTarget: { activity: 'Getting breakfast' }, bub },
   { x: 30, y: 0, z: -5, hidden: true, mind: { profile: { id: 'dex', name: 'Dex', role: 'resident' } } } ] };
 window.__gameKeys = 0; addEventListener('keydown', () => window.__gameKeys++);
 let down = null; cv.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
 // Same guard order as app.js: drag threshold first, then the NPC pick, then the rest of the city's picking.
 cv.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; if (window.__npcChatPick && window.__npcChatPick(e)) return; window.__missed = (window.__missed || 0) + 1; });
 const m = await import('./js/npc-chat.mjs'); m.startNpcChat({ server: '' });
+if(shared){
+  const actor=window.__cityCitizens.agents[0];actor.authorityBound=true;actor.sharedResidentState='normal';
+  window.__citySharedResidentEnabled=true;let revision=0;
+  // Deterministic local mock, not a live room. Reproduce the tiny packet/UI
+  // race before the actual citizen animation frame invokes the sync hook.
+  window.__mockResidentRow=(state,sync=true)=>{
+    const row=state?['calloway',0,0,0,0,0,++revision,state]:null;
+    window.__citySharedResidents=row?[row]:null;
+    if(sync){actor.hidden=!row;actor.authorityBound=!!row;actor.sharedResidentState=state;m.syncSharedNpcChat(actor,row);}
+  };
+  window.__mockResidentRow('normal');
+}
 window.__npcAt = () => { const v = new THREE.Vector3(0, .95, 0).project(C); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
 window.__ready = true;
 </script></body></html>`;
@@ -44,13 +61,17 @@ try {
     const ctx = await browser.newContext({ ...v.ctx, serviceWorkers: 'block' });
     const page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(String(e)));
     const sent = [];
+    const LATE_QUERY = 'One more question before I go?', LATE_REPLY = 'See you around the city!';
+    let releaseLate; const lateGate = new Promise(resolve => { releaseLate = resolve; });
     await ctx.route('**/*', async route => {
       const u = new URL(route.request().url());
       if (u.origin !== ORIGIN) return route.abort();
       if (u.pathname === '/api/npcs/chat') {
         const b = JSON.parse(route.request().postData() || '{}'); sent.push(b);
-        await new Promise(ok => setTimeout(ok, 500));   // long enough to see the typing indicator
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, npc: { id: b.npcId, name: 'Maya Brooks', role: 'resident' }, reply: 'Morning! Hot Beans has the best coffee on the block.', ai: false, reason: 'no_key' }) });
+        if (b.text === LATE_QUERY) await lateGate; // deterministic response after the real Close action
+        else await new Promise(ok => setTimeout(ok, 500));   // long enough to see the typing indicator
+        const reply = b.text === LATE_QUERY ? LATE_REPLY : 'Morning! Hot Beans has the best coffee on the block.';
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, npc: { id: b.npcId, name: 'Maya Brooks', role: 'resident' }, reply, ai: false, reason: 'no_key' }) });
       }
       if (u.pathname === '/__npcchat.html') return route.fulfill({ status: 200, contentType: 'text/html', body: HARNESS });
       const f = join(ROOT, decodeURIComponent(u.pathname));
@@ -74,6 +95,11 @@ try {
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + .5 && box.y + box.height <= vp.height + .5, 'sheet fits the viewport ' + JSON.stringify(box));
       assert.ok(box.height <= vp.height * .6, 'sheet stays compact');
       const fs = await page.locator('#npcChat input').evaluate(e => parseFloat(getComputedStyle(e).fontSize)); assert.ok(fs >= 16, 'input >=16px (no iOS zoom)');
+      await page.evaluate(()=>document.fonts.ready);
+      for(const selector of ['.npcc-who b','.npcc-who small','.npcc-log .npcc-m','button[type=submit]']){
+        const g=await page.locator('#npcChat '+selector).first().evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);const b=r.getBoundingClientRect();return [b.width,b.height]});
+        assert.ok(g[0]>4&&g[1]>4,'chat text must render: '+selector);
+      }
       await page.locator('#npcChat input').click();
       const before = await page.evaluate(() => window.__gameKeys);
       await page.keyboard.type('Where can I get coffee? wasd');
@@ -83,7 +109,11 @@ try {
       await page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' }).waitFor({ timeout: 5000 });
       assert.equal(await page.locator('#npcChat .npcc-typing').count(), 0, 'typing indicator removed');
       assert.equal(sent.length, 1); assert.equal(sent[0].npcId, 'maya'); assert.equal(sent[0].text, 'Where can I get coffee? wasd'); assert.ok(Array.isArray(sent[0].history));
-      assert.match(await page.locator('.czBub').textContent(), /Hot Beans/, 'reply also shows as the NPC speech bubble');
+      const delivered = page.locator('#npcChat .npcc-m.npc', { hasText: 'Hot Beans' });
+      assert.equal(await delivered.count(), 1, 'the delivered reply appears exactly once in the open chat log');
+      assert.equal(await delivered.isVisible(), true, 'the single chat reply is visibly rendered');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'active conversation clears the previous ambient speech bubble');
+      assert.doesNotMatch(await page.locator('.czBub').textContent(), /Hot Beans/, 'active chat reply is never copied into an ambient bubble');
       await page.screenshot({ path: join(OUT, v.name + '-open.png') });
       // second message carries the first exchange as history
       await page.locator('#npcChat input').fill('Thanks!'); await page.locator('#npcChat button[type=submit]').click();
@@ -91,14 +121,92 @@ try {
       assert.deepEqual(sent[1].history.map(h => h.role), ['user', 'npc']);
       if (touch) await page.locator('#npcChat .npcc-x').tap(); else await page.keyboard.press('Escape');
       assert.equal(await page.locator('#npcChat').isVisible(), false, (touch ? '✕' : 'Esc') + ' closes');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'closing a completed conversation does not re-light a stale ambient recap');
+      assert.doesNotMatch(await page.locator('.czBub').textContent(), /Hot Beans/, 'no old duplicate reply after close');
       // reopening keeps the conversation
       if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
       await page.locator('#npcChat').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#npcChat .npcc-m.me').count(), 2, 'history kept per NPC');
+      assert.equal(await page.locator('.npcc-cinder').count(), 0, 'ordinary city chat has no catalog');
+      // A pointer close can focus the button itself. Real movement keys must
+      // return to the game immediately, not disappear into the hidden sheet.
+      const close = page.getByRole('button', {name: 'Close chat'});
+      const prior = await page.evaluate(() => window.__gameKeys);
+      if (touch) await close.tap(); else await close.click();
+      await page.keyboard.press('KeyA');
+      assert.equal(await page.evaluate(() => window.__gameKeys), prior + 1, 'immediate movement key reaches game after close');
+      assert.equal(await page.evaluate(() => document.querySelector('#npcChat').contains(document.activeElement)), false, 'closed sheet releases focus');
+      // A genuine late response still has an ambient destination when the
+      // player leaves before it arrives. The mock is explicitly held until
+      // after Close so no renderer or response-timing race can satisfy this.
+      if (touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      await page.locator('#npcChat').waitFor({ state: 'visible' });
+      await page.locator('#npcChat input').fill(LATE_QUERY);
+      if (touch) await page.locator('#npcChat button[type=submit]').tap(); else await page.locator('#npcChat button[type=submit]').click();
+      await page.locator('#npcChat .npcc-typing').waitFor({ state: 'visible', timeout: 2000 });
+      if (touch) await close.tap(); else await close.click();
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'late response conversation is closed before delivery');
+      assert.equal(await page.locator('.czBub.on').count(), 0, 'no ambient line is shown before the held reply arrives');
+      releaseLate();
+      const late = page.locator('.czBub.on', { hasText: LATE_REPLY });
+      await late.waitFor({ timeout: 5000 });
+      assert.equal(await late.count(), 1, 'one late reply uses the existing ambient bubble');
+      assert.equal(await late.textContent(), LATE_REPLY, 'the late ambient reply preserves the actual returned text');
+      assert.equal(await page.locator('#npcChat').isVisible(), false, 'late reply does not reopen chat');
+      assert.deepEqual(sent[2].history.map(h => h.role), ['user','npc','user','npc'], 'late reply request keeps prior conversation');
+      await page.goto(ORIGIN + '/__npcchat.html?cinder-market=1');
+      await page.waitForFunction(() => window.__ready);
+      const [nx, ny] = await page.evaluate(() => window.__npcAt());
+      if (touch) await page.touchscreen.tap(nx, ny); else await page.mouse.click(nx, ny);
+      await page.locator('#npcChat').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#npcChat .npcc-who b').textContent(), 'Nia Moss');
+      const browse = page.getByText('Browse the Cinder Outfitter');
+      assert.ok((await browse.boundingBox()).height >= 44);
+      if (touch) await browse.tap(); else await browse.click();
+      assert.equal(await page.locator('.npcc-cinder li').count(), 8);
+      assert.equal(await page.locator('.npcc-cinder li:visible').count(), 8);
+      const shelf = await page.locator('.npcc-cinder').boundingBox();
+      assert.ok(shelf.width <= vp.width && shelf.x >= 0);
+      assert.equal(sent.length, 3, 'opening the catalog makes no API call');
+      // An authoritative packet can arrive while an already-open chat UI is
+      // still enabled. Native submit must fail closed before the render hook.
+      await page.goto(ORIGIN+'/__npcchat.html?shared-chat=1');
+      await page.waitForFunction(()=>window.__ready);
+      const [rx,ry]=await page.evaluate(()=>window.__npcAt());
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      const sharedSheet=page.getByRole('dialog',{name:'Chat with a citizen'});
+      await sharedSheet.waitFor();
+      const input=sharedSheet.getByRole('textbox',{name:'Message'}),send=sharedSheet.getByRole('button',{name:'Send',exact:true});
+      const draft='Are you all right?';
+      await input.fill(draft);
+      await page.evaluate(()=>window.__mockResidentRow('startled',false));
+      assert.equal(await send.isEnabled(),true,'new packet preceded animation-frame pause');
+      if(touch)await send.tap();else await send.click();
+      await sharedSheet.locator('.npcc-shared-pause').waitFor();
+      assert.equal(await input.isDisabled(),true);assert.equal(await send.isDisabled(),true);
+      assert.equal(await input.inputValue(),draft);assert.equal(sent.length,3,'native stale submit generated no request');
+      await page.evaluate(()=>window.__mockResidentRow('normal'));
+      assert.equal(await input.isEnabled(),true);assert.equal(await send.isEnabled(),true);assert.equal(await input.inputValue(),draft);
+      if(touch)await send.tap();else await send.click();
+      await sharedSheet.locator('.npcc-m.npc',{hasText:'Hot Beans'}).waitFor();
+      assert.equal(sent.length,4,'only resumed explicit submit sends');
+      assert.equal(sent[3].npcId,'calloway');assert.equal(sent[3].text,draft);
+      // Missing authority closes the sheet, but a fresh normal row can
+      // reopen it with the unsent text still intact.
+      await input.fill('A second unsent draft');
+      await page.evaluate(()=>window.__mockResidentRow(null));
+      await sharedSheet.waitFor({state:'hidden'});
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      assert.equal(await sharedSheet.isVisible(),false,'missing shared actor remains unavailable');
+      await page.evaluate(()=>window.__mockResidentRow('normal'));
+      if(touch)await page.touchscreen.tap(rx,ry);else await page.mouse.click(rx,ry);
+      await sharedSheet.waitFor();
+      assert.equal(await input.inputValue(),'A second unsent draft');
+      assert.equal(sent.length,4,'reconnect draft is not automatically sent');
       assert.deepEqual(errors, []);
       console.log('ok', v.name, JSON.stringify({ sheet: { w: Math.round(box.width), h: Math.round(box.height), y: Math.round(box.y) } }));
     } catch (e) { failures++; console.error('FAIL', v.name, e.message); await page.screenshot({ path: join(OUT, v.name + '-fail.png') }).catch(() => {}); }
-    await ctx.close();
+    releaseLate(); await ctx.close();
   }
 } finally { await browser.close(); }
 if (failures) { console.error(failures + ' view(s) failed'); process.exit(1); }

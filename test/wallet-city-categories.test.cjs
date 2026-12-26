@@ -56,3 +56,13 @@ test('paired FIRE trades quote DRGN explicitly instead of assuming XRP',()=>{
  assert.deepEqual(s.map(x=>[x.side,x.token,x.quoted,x.xrp]),[['Buy','2','6',undefined]]);
  assert.equal(tokenPairSwaps([row],POOL,P.FIRE,P.RACC,80,110).length,0);
 });
+
+test('verified exit evidence survives a narrower refresh and suppresses a later full burn',()=>{
+ const {markExitBurns}=require('../server/wallet-city-burns');
+ const sale={wallet:'example',ledger:12,index:1};
+ const burn={amount:'5',receipt:'A'.repeat(64),count:1};
+ const saved=markExitBurns([sale],new Map([[sale.wallet,burn]]));
+ assert.deepEqual(saved,[{...sale,verified_burn:burn}]);
+ assert.deepEqual(markExitBurns([sale],new Map(),saved),saved);
+ assert.deepEqual(markExitBurns([sale],new Map([['example',{...burn,exhausted:{ledger:12,index:2}}]])),[]);
+});

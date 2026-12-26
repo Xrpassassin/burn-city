@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Estates Yard · Editor rehearsal</title>
+<style>
+ *{box-sizing:border-box}
+ body{margin:0;background:#141613;color:#f4eddd;font:16px/1.45 system-ui}
+ main{max-width:950px;margin:auto;padding:clamp(12px,3vw,24px);display:grid;gap:16px}
+ header p,p{margin:0;color:#d1cebd}h1,h2{margin:0}h1{font-size:1.65rem}h2{font-size:1.05rem}
+ .panel{background:#20251d;border:1px solid #41463a;border-radius:12px;padding:12px;min-width:0}
+ [hidden]{display:none!important}
+ .tray,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+ button,select{min-height:44px;background:#292f26;color:inherit;border:1px solid #6f7965;border-radius:7px;padding:5px 10px;font:inherit}
+ button[aria-pressed=true],#confirm{background:#ebc077;color:#211804;border-color:#ebc077}
+ button:disabled{opacity:.5} :focus-visible{outline:2px solid #ffe8aa;outline-offset:2px}
+ .view{overflow:auto;max-height:40dvh;margin-top:8px}canvas{display:block;width:100%;height:auto;touch-action:manipulation}
+ canvas.zoom{width: min(200vw,760px);max-width:none}
+ #status{margin-top:8px;min-height:3em}.tag{color:#e9bb70;font-size:.78rem;letter-spacing:.1em;font-weight:700}
+ .toolbar{display:flex;gap:8px;align-items:center;justify-content:space-between}
+ label{display:flex;align-items:center;gap:8px;margin-top:12px}select{min-width:0;max-width:100%}
+ @media(max-width:729px){
+  main{gap:10px}.parts{order:1}.plan{order:2}
+  .tray{flex-wrap:nowrap;overflow-x:auto;padding:3px}.tray button{white-space:nowrap}
+ }
+ @media(min-width:730px){main{grid-template-columns: 1fr minmax(270px,31%)}header{grid-column:1/-1}.view{max-height:58dvh}}
+ @media(max-height:460px) and (min-width:600px){
+  main{grid-template-columns: 1fr minmax(260px,42%);gap:8px;padding:8px}
+  header{grid-column:1/-1}header p{display:none}
+  .view{max-height:43dvh}
+ }
+</style>
+<main>
+ <header><div class="tag">BURN CITY / ESTATES</div><h1>Edit Yard</h1><p>Editor rehearsal. Nothing here is saved to an account.</p></header>
+ <section class="panel plan">
+  <div class="toolbar"><h2>Starter home · Level 3</h2><button id="zoom" aria-pressed="false">Zoom map</button></div>
+  <div class="view"><canvas id="map" width="640" height="600" tabindex="0" aria-label="Yard map. Tap a tile or use the arrow keys and Enter." aria-describedby="status"></canvas></div>
+  <div class="actions">
+   <button id="confirm" hidden>Place</button><button id="rotate" hidden>Rotate</button>
+   <button id="cancel" hidden>Cancel</button><button id="move" hidden>Move</button>
+   <button id="remove" hidden>Remove</button>
+   <button id="undo">Undo</button><button id="redo">Redo</button>
+  </div>
+  <p id="status" role="status"></p>
+ </section>
+ <section class="panel parts">
+  <h2>Choose an item</h2><div id="tray" class="tray"></div>
+  <label>Placed items <select id="owned" aria-label="Placed items"></select></label>
+  <div class="actions" aria-label="Move cursor one square">
+   <button data-step="0,-1" aria-label="Nudge up">↑</button><button data-step="-1,0" aria-label="Nudge left">←</button>
+   <button data-step="1,0" aria-label="Nudge right">→</button><button data-step="0,1" aria-label="Nudge down">↓</button>
+  </div>
+ </section>
+</main>
+<script type="module" src="./rehearsal.mjs"></script>
+</html>

@@ -1,0 +1,59 @@
+name: BURN City street-link preview
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-street-links*'
+      - 'client/js/ember-vista*'
+      - 'scripts/city-ember-vista-browser.mjs'
+      - 'scripts/ember-crown-browser.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'client/js/app.js'
+      - 'client/js/airport-forecourt.mjs'
+      - 'scripts/city-street-links-browser.mjs'
+      - 'scripts/city-road-network-browser.mjs'
+      - 'scripts/city-explore-zoom-browser.mjs'
+      - 'client/js/movement-games-menu.js'
+      - '.github/workflows/city-street-links.yml'
+jobs:
+  city-street-links:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/city-street-links.test.mjs client/js/traffic-core.test.mjs client/js/ember-vista.test.mjs
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          node scripts/city-street-links-browser.mjs
+          node scripts/city-road-network-browser.mjs
+          node scripts/city-ember-vista-browser.mjs
+          node scripts/city-explore-zoom-browser.mjs http://127.0.0.1:8383
+          node scripts/ember-crown-browser.mjs http://127.0.0.1:8383
+
+  default-burn-marble-ember:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Native default BURN marble with Ember Vista on and off
+        run: |
+          python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          EMBER_BURN_MARBLE_DEFAULT=1 EMBER_VISTA_SHOTS=/tmp/burn-marble-ember node scripts/city-ember-vista-browser.mjs
+          EMBER_BURN_MARBLE_DEFAULT=1 CROWN_DEVICE=phone CROWN_SHOTS=/tmp/burn-marble-ember/crown node scripts/ember-crown-browser.mjs http://127.0.0.1:8383
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: burn-marble-ember-native
+          path: /tmp/burn-marble-ember
+          if-no-files-found: ignore

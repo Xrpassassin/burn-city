@@ -7,6 +7,8 @@
 
 export const PATCHES = [
   // ---------------------------------------------------------------- game.js
+  { file: 'undercroft/game.js', find: "import { returnToOrigin } from '../js/planet-entry-policy.mjs';\n", replace: '' },
+  { file: 'undercroft/game.js', find: "location.href = returnToOrigin(location.href, ENTRY.back === 'vale' && G.realm === 'world' ? 'vale' : 'ruin');", replace: "location.replace('./index.html');" },
   { file: 'undercroft/game.js', find: "// The Ruin of Vael Ithren: an original third-person action RPG slice beneath BURN City (entered from the Ember Crossroads).",
     replace: "// Ithren: Dawnmere Vale. An original third-person action RPG (standalone build)." },
   { file: 'undercroft/game.js', find: "const Q = new URLSearchParams(location.search), TEST = Q.has('ugtest');",
@@ -68,6 +70,9 @@ export const PATCHES = [
 
 // The live multiplayer presence module talks to the Burn City server; the standalone ships this offline stand-in instead.
 export const REPLACE_FILES = {
+  'undercroft/cloud-save.mjs': `// Offline stand-in: the standalone build keeps its saves in its own save slots only.
+export function attachCloud() { return null; }
+`,
   'undercroft/ithren-net.js': `// Offline stand-in for the live game's presence module: the standalone build is single-player and never opens a socket.
 export const IthrenNet = { peers: new Map(), connect() {}, disconnect() {}, state() { return { offline: true }; } };
 `,

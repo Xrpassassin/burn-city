@@ -14,10 +14,12 @@ import { buildPlayerWalker, poseWalker, setWalkerBodyHidden } from './walker.js'
 import { getPlayerModel } from './player-model-choice.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
 import { openNpcChat, closeNpcChat, pickNpcAt } from './npc-chat.mjs';
-import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPAWN, PLAYER_R, createNav, walkState, stepWalk, look, cameraFor, promptAt,
+import { INTERIOR_ORIGIN, STATION_LAYER, STATION_CREW, STATION_CROWD, DECKS, SPAWN, SHIP_BLOCK, PLAYER_R, createNav, walkState, stepWalk, look, cameraFor, promptAt,
   liftAt, rideTarget, doorOpenTarget, areaAt, npcAt, nearestIds, headingOf, expandRoute, nearestFit, STATION_POINTS, datapadArea, liftStand, LIFTS } from './burn-station-core.mjs';
 import { registerArea } from './datapad-core.mjs';
 import { getDatapad } from './datapad.mjs';
+import { createCityStick, rightYawLook, stationControlsMode } from './walk-controls.mjs';   // the City's stick, » run and look (Dec 9, 2026; ?stationcontrols=classic = old)
+import { createPrivateBerth } from './private-berth.mjs';
 
 const ASSETS = new URL('../assets/space/burn-station/', import.meta.url), SPACE = new URL('../assets/space/', import.meta.url);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -44,8 +46,12 @@ function css() {
 #bcBst .stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 22px);width:clamp(96px,26vw,124px);height:clamp(96px,26vw,124px);border-radius:50%;display:grid;place-items:center;padding:0;background:#1a120cb0}
 #bcBst .stick i{width:43%;height:43%;border-radius:50%;background:#ff9a4a88;border:1px solid #ffc89a;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}
 #bcBst.desk .stick{display:none}
+#bcBst.desk .bc-wstick,#bcBst.desk .bc-wrun,#bcBst.sheet .bc-wstick,#bcBst.sheet .bc-wrun{display:none!important}
 #bcBstChip{position:fixed;left:0;top:0;z-index:48;display:flex;gap:6px;pointer-events:none;max-width:300px}
 #bcBstChip[hidden]{display:none}
+#bcBst .shipment-reply{pointer-events:none;position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + max(134px,24dvh));width:min(92vw,460px);box-sizing:border-box;background:#101d29f5;color:#f2faff;border:1px solid #7a9fb6;border-radius:10px;padding:10px 14px;line-height:1.45}
+#bcBst .shipment-reply:empty{display:none}
+#bcBst .shipment-reply strong{color:#ffdc8a;display:block;margin-bottom:4px}
 #bcBstChip button{pointer-events:auto;min-height:40px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
 #bcBstChip button.sub{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcBstFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .34s cubic-bezier(.45,0,.2,1)}#bcBstFade.on{opacity:1}`;
@@ -65,20 +71,21 @@ function skyTexture(low) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
-export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false }) {
+export function createStationInterior({ city, onExit, openFleet, test = false, mmo = null, gof = false, getShipmentReply = null, parkedHull = () => 'cb1' }) {
   // Galaxy on Fire terminals + KOTOR saga talk (client/space/gof-*.mjs, loaded on first entry; ?gof=0 / ?saga=0) and the datapad (?datapad=0)
   const SAGA = gof && new URLSearchParams(location.search).get('saga') !== '0';
   let G = null; const gofLoad = gof ? Promise.all([import('../space/gof-net.mjs'), import('../space/gof-ui.mjs'), import('../space/saga-core.mjs')]).then(([net, ui, saga]) => { G = { net, ui, saga }; return G; }).catch(e => { console.warn('gof ui', e); return null; }) : Promise.resolve(null);
   const AREA = registerArea(datapadArea()), pad = getDatapad();
   const c = city, S = c.S, C = c.C, low = c.TIER === 'low' || !!c.MOBILE, touch = !!(c.MOBILE || matchMedia?.('(pointer: coarse)').matches);
-  const HINT = touch ? 'Stick walk · drag look · tap crew to talk' : 'WASD walk · Shift run · drag look · E use · click crew to talk';
+  const CITYC = stationControlsMode(location.search) === 'city';   // City controls (default) vs the pre-Dec-9 station stick
+  const HINT = touch ? (CITYC ? 'Stick walk · » run · drag look · tap crew to talk' : 'Stick walk · drag look · tap crew to talk') : 'WASD walk · Shift run · drag look · E use · click crew to talk';
   const MAX_POSED = c.TIER === 'low' ? 3 : c.MOBILE ? 4 : 7;
   css();
   const root = new THREE.Group(); root.name = 'burn_station_interior'; root.position.set(INTERIOR_ORIGIN.x, INTERIOR_ORIGIN.y, INTERIOR_ORIGIN.z); root.visible = false; S.add(root);
   const layerAll = () => root.traverse(o => o.layers.set(STATION_LAYER));
   const FILL = { value: .26 };
   const filled = m => { m.customProgramCacheKey = () => 'bstkit'; m.onBeforeCompile = sh => { sh.uniforms.uFill = FILL; sh.fragmentShader = 'uniform float uFill;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * uFill;'); }; return m; };
-  let nav = null, doors = [], leafMeshes = [], ship = null, error = null;
+  let nav = null, doors = [], leafMeshes = [], berth = null, error = null;
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.MeshBasicMaterial({ map: skyTexture(low), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }));
   sky.renderOrder = -20; sky.frustumCulled = false; root.add(sky);
 
@@ -142,16 +149,14 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     syncDoors(0);
     for (const cm of crew) if (cm.route) cm.path = expandRoute(nav, cm.level, cm.route);
     buildCrowd(); for (const n of crowd) if (n.route) n.path = expandRoute(nav, n.level, n.route);
-    // your ship on the hangar pad (the same CB1 model the City flies; scaled to fit the pad)
-    try {
-      const mgr = new THREE.LoadingManager(); if (low) mgr.setURLModifier(u => u.replace(/-tex\//, '-tex-512/'));
-      const sg = await new GLTFLoader(mgr).loadAsync(new URL('cb1-lod.gltf', SPACE).href);
-      ship = sg.scene; const b = new THREE.Box3().setFromObject(ship), len = Math.max(b.max.z - b.min.z, .01), k = 14.5 / len;
-      ship.scale.setScalar(k); const b2 = new THREE.Box3().setFromObject(ship);
-      ship.position.set(navJson.pad.x, nav.floorY(0) - b2.min.y + .35, navJson.pad.z); ship.name = 'bst_ship';
-      ship.traverse(o => { if (o.isMesh && o.material?.isMeshStandardMaterial) { o.material.metalness = Math.min(o.material.metalness, .25); o.material.roughness = Math.max(o.material.roughness, .45); filled(o.material); } });
-      root.add(ship);
-    } catch (e) { console.warn('burn station ship', e); }
+    berth=createPrivateBerth({parent:root,layer:STATION_LAYER,low,
+      pad:{x:navJson.pad.x,z:navJson.pad.z,y:nav.floorY(0),rx:SHIP_BLOCK.rx,rz:SHIP_BLOCK.rz},
+      loadDefault:async()=>{
+        const mgr=new THREE.LoadingManager();if(low)mgr.setURLModifier(u=>u.replace(/-tex\//,'-tex-512/'));
+        const {scene:asset}=await new GLTFLoader(mgr).loadAsync(new URL('cb1-lod.gltf',SPACE).href);
+        asset.traverse(o=>{if(o.isMesh&&o.material?.isMeshStandardMaterial){o.material.metalness=Math.min(o.material.metalness,.25);o.material.roughness=Math.max(o.material.roughness,.45);filled(o.material);}});
+        return asset;
+      }});
     layerAll(); enableLights(); await warm();
     // posed models arrive asynchronously: wait briefly for the player's and the crew's, then warm their programs too
     for (let i = 0; i < 80 && !(walker.userData.defaultAvatar?.ready && crew.every(m => m.w.userData.defaultAvatar?.ready)); i++) await new Promise(r => setTimeout(r, 100));
@@ -172,36 +177,62 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   hud.innerHTML = `<div class="look" aria-hidden="true"></div><div class="cap" role="status"><span>Burn Station</span><small>${HINT}</small></div>
 <div class="tr"><button type="button" class="leave" id="bcBstLeave" aria-label="Leave station">Leave<span class="l"> station</span></button></div><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
   document.body.append(hud);
+  let shipmentLine = null, replyTimer = null;
+  const caption = document.createElement('div');
+  caption.className = 'shipment-reply';
+  caption.setAttribute('role', 'status');
+  caption.setAttribute('aria-atomic', 'true');
+  hud.append(caption);
+  const clearShipmentReply = () => {
+    clearTimeout(replyTimer); replyTimer = null; caption.replaceChildren();
+  };
+  function showShipmentReply() {
+    if (!wanted()?.shipment || replyTimer !== null) return false;
+    const name = document.createElement('strong');
+    name.textContent = 'Dock Chief Ivo Rask';
+    caption.append(name, document.createTextNode(shipmentLine));
+    replyTimer = setTimeout(clearShipmentReply, 10000);
+    return true;
+  }
   const $ = s => hud.querySelector(s), capName = $('.cap span'), capHint = $('.cap small');
   const chip = document.createElement('div'); chip.id = 'bcBstChip'; chip.hidden = true; document.body.append(chip);
   const fade = document.createElement('div'); fade.id = 'bcBstFade'; document.body.append(fade);
   const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
   const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
   const keys = new Set(), stick = [0, 0]; let stickRaw = 0, stickId = null, lookId = null, lastX = 0, lastY = 0, downX = 0, downY = 0, downAt = 0, dYaw = 0, dPitch = 0, moved = 0;
-  const stickEl = $('#bcBstStick');
+  let stickEl = $('#bcBstStick'), cs = null;
+  if (CITYC) {   // same pad, spot, mapping and » Run button as walking in the City (walk-controls.mjs); the old pad goes
+    stickEl.remove(); cs = createCityStick(hud, { label: 'Walk', id: 'bcBstStick', runId: 'bcBstRun', className: 'stick' }); stickEl = cs.el;
+  }
   const setStick = (x, y) => { stick[0] = x; stick[1] = y; stickEl.style.setProperty('--sx', `${x * 34}%`); stickEl.style.setProperty('--sy', `${-y * 34}%`); };
   // dead-zone (12 %) + gentle curve: thumb wobble at rest does nothing, fine steps near the centre, full speed at the rim
   const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); nx /= l; ny /= l;
     const r = Math.hypot(nx, ny); stickRaw = r; const c = r < .12 ? 0 : Math.pow((r - .12) / .88, 1.35) / (r || 1); setStick(nx * c, ny * c); };
+  if (!CITYC) {
   stickEl.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (stickId !== null) return; stickId = e.pointerId; try { stickEl.setPointerCapture(stickId); } catch {} moveStick(e); });
   stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(n, e => { if (e.pointerId === stickId) { stickId = null; stickRaw = 0; setStick(0, 0); } });
   stickEl.addEventListener('touchcancel', () => { stickId = null; stickRaw = 0; setStick(0, 0); }, { passive: true });
+  }
   const lookEl = $('.look');
   lookEl.addEventListener('pointerdown', e => { if (lookId !== null) return; lookId = e.pointerId; lastX = downX = e.clientX; lastY = downY = e.clientY; downAt = performance.now(); moved = 0; try { lookEl.setPointerCapture(lookId); } catch {} });
-  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return; const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; });
+  lookEl.addEventListener('pointermove', e => { if (e.pointerId !== lookId) return;
+    if (CITYC) { const d = rightYawLook(e.clientX - lastX, e.clientY - lastY, e.pointerType === 'mouse' ? 'mouse' : 'touch'); dYaw -= d.yaw; dPitch += d.pitch; }   // frame() applies -dYaw: finger right = look right, as in the City
+    else { const k = touch ? .0065 : .0045; dYaw += (e.clientX - lastX) * k; dPitch -= (e.clientY - lastY) * k; }
+    moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; });
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) lookEl.addEventListener(n, e => {
     if (e.pointerId !== lookId) return; lookId = null;
     // a tap (not a drag) on a crew member opens the free NPC chat with them
     if (n === 'pointerup' && moved < 10 && performance.now() - downAt < 450) { const npc = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); if (npc && String(npc.id).startsWith('bst-')) talk(npc.id); }
   });
   addEventListener('keydown', e => {
-    if (!active || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (!active || document.getElementById('fwCrate')?.open || e.altKey || e.metaKey || e.ctrlKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (e.code === 'Enter' && e.target.closest?.('#bcBstChip button[data-shipment-reply]')) return;
     if (e.code === 'KeyE' || e.code === 'Enter') { if (!e.repeat) act(); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!KEYS[e.code]) return; keys.add(KEYS[e.code]); e.preventDefault(); e.stopImmediatePropagation();
   }, true);
   addEventListener('keyup', e => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); }, true);
-  const clearInput = () => { keys.clear(); stickId = lookId = null; stickRaw = 0; dYaw = dPitch = 0; setStick(0, 0); };
+  const clearInput = () => { keys.clear(); stickId = lookId = null; stickRaw = 0; dYaw = dPitch = 0; setStick(0, 0); cs?.reset(); };
   addEventListener('blur', clearInput);
   addEventListener('pagehide', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
@@ -215,7 +246,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   function placeChip() {
     const vw = innerWidth, vh = innerHeight; chip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of hud.querySelectorAll('.cap, .tr, .stick')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
+    for (const el of hud.querySelectorAll('.cap, .tr, .stick, .bc-wrun, .shipment-reply')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     for (const el of document.querySelectorAll('#bcNotifyLane > .toast, #npcChat:not([hidden]), #bcSwSheet:not([hidden]) .sh')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     const w = Math.min(300, chip.scrollWidth + 4 || 220);
     const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: () => 42, top: 8, bottom: vh - 8 });
@@ -224,12 +255,20 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   }
   const btn = (label, fn, sub = false) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (sub) b.className = 'sub'; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b; };
   function setPrompt(p) {
-    const key = p ? p.id + ':' + p.label + ':' + (p.crew || '') : '';
+    const key = p ? p.id + ':' + p.label + ':' + (p.crew || '') + ':' + !!p.shipment : '';
     prompt = p;
     if (key !== promptKey) {
       promptKey = key; chip.hidden = !p; chip.replaceChildren();
       if (p?.id === 'lift') for (const s of p.lift.stops) chip.append(btn((s.level > p.lift.level ? '▲ ' : '▼ ') + DECKS[s.level].short, () => ride(s.door)));
-      else if (p?.id === 'crew') { if (p.act !== 'talk') chip.append(btn(p.label, () => act(p))); chip.append(btn(p.act !== 'talk' ? 'Talk' : p.label, () => talk(p.crew), p.act !== 'talk')); }
+      else if (p?.id === 'crew') {
+        if (p.shipment) {
+          const reply = btn('Shipment follow-up', showShipmentReply);
+          reply.dataset.shipmentReply = '1';
+          chip.append(reply);
+        }
+        if (p.act !== 'talk') chip.append(btn(p.label, () => act(p, true)));
+        chip.append(btn(p.act !== 'talk' ? 'Talk' : p.label, () => talk(p.crew), p.act !== 'talk'));
+      }
       else if (p?.id === 'point') chip.append(btn(p.label, () => act(p)));
       else if (p) chip.append(btn(p.label, () => act(p)));
       if (p) placeChip();
@@ -239,7 +278,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (!active || riding || !nav) return null;
     if (window.__npcChatOpen || document.querySelector('#bcSwSheet:not([hidden])')) return null;
     if (window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen()) return null;
-    return promptAt(nav, st, crew, G ? STATION_POINTS : []);
+    const target = promptAt(nav, st, crew, G ? STATION_POINTS : []);
+    return shipmentLine && target?.crew === 'bst-dock-chief' ? { ...target, shipment: true } : target;
   }
   function talk(id) {
     const cm = crew.find(m => m.id === id); if (!cm) return false;
@@ -255,8 +295,9 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     G.ui.openDialogue(node, { onFocus: crewId => { focusId = crewId; }, onClose: () => { focusId = null; }, onEvent: e => { if (e === 'recruited') say('Dax Moreno joined you as a wingman'); if (e === 'companion_left') say('Dax left your wing'); if (e === 'side_offered') say('Dax has something to ask you'); } });
   }
   function openTerm(tab) { if (!G) { say('Trade network is off (?gof=0)'); return; } closeNpcChat(); clearInput(); G.ui.openTerminal('burn-station', { tab }); }
-  function act(p = wanted()) {
+  function act(p = wanted(), preserveAction = false) {
     if (!active || !p) return null;
+    if (p.shipment && !preserveAction) { showShipmentReply(); return p; }
     if (p.id === 'lift') ride(p.stop || p.lift.stops[0].door);
     else if (p.id === 'crew') { if (p.act === 'talk') talk(p.crew); else { closeNpcChat(); if (!openFleet?.(p.act)) say('Space War sheets are off (?spacewar=0)'); } }
     else if (p.id === 'ship') onExit?.('ship');
@@ -349,8 +390,10 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     if (lamp) { lampSaved = { i: lamp.intensity, c: lamp.color.getHex(), d: lamp.distance }; lamp.layers.enable(STATION_LAYER); }
     slots = (c.lightSlots || []).map(l => ({ l, i: l.intensity, c: l.color.getHex(), d: l.distance, p: l.position.clone() }));
     for (const s of slots) s.l.layers.enable(STATION_LAYER);
+    shipmentLine = getShipmentReply?.() || null;
     root.visible = true; st = walkState(SPAWN); bodyYaw = SPAWN.yaw; camDist = 0; headInit = false; clearInput();
     document.body.classList.add('bc-bst'); hud.classList.add('on'); active = true; window.__bstInside = true;
+    berthClock=0; void berth?.update(true,parkedHull());
     gofLoad.then(g => { if (g && active) g.net.op({ op: 'dock', station: 'burn-station' }); });
     window.__cityPaused = true;
     frame(1 / 60);
@@ -359,7 +402,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   }
   function exit() {
     if (!active) return;
-    active = false; window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
+    shipmentLine = null; clearShipmentReply();
+    active = false; berth?.clear(); window.__bstInside = false; root.visible = false; setPrompt(null); clearInput(); closeNpcChat();
     focusId = null; focusK = 0; pad?.setContext(null); try { mmo?.()?.idle?.(); } catch {}
     if (G) { G.ui.closeTerminal(); G.ui.closeDialogue(true); G.net.op({ op: 'undock' }); }
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.up.copy(saved.up); C.updateProjectionMatrix();
@@ -373,6 +417,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   // ---- per frame
   const camW = V(), lookW = V(), focusCam = V(), focusLook = V(); let focusK = 0;
+  let berthClock=0;
   let hemi = null, amb = null, t = 0, capT = 0, lastCap = '', layerT = 0, sheetOpen = false;
   const headS = V(), headT = V(); let headInit = false;   // damped head position: removes collision-slide jitter, no look lag
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
@@ -402,10 +447,15 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     window.__cityPaused = true;
     if (hemi) hemi.intensity = .85; if (amb) amb.intensity = .45;
     if (dYaw || dPitch) { st = look(st, -dYaw, dPitch); dYaw = dPitch = 0; }
-    const chatting = !!(window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
+    const chatting = !!(document.getElementById('fwCrate')?.open || window.__npcChatOpen || window.__stationLogOpen || window.__datapadOpen || G?.ui.terminalOpen() || G?.ui.dialogueOpen() || document.querySelector('#bcSwSheet:not([hidden])'));
     if (chatting !== sheetOpen) { sheetOpen = chatting; hud.classList.toggle('sheet', chatting); if (chatting) clearInput(); }
-    const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stick[0], iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick[1];
-    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || stickRaw > .92 }, dt);
+    const stX = cs ? cs.x : stick[0], stY = cs ? cs.forward : stick[1];
+    const ix = chatting || riding ? 0 : (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stX, iy = chatting || riding ? 0 : (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stY;
+    st = stepWalk(nav, st, { x: ix, y: iy, run: keys.has('run') || (cs ? cs.run : stickRaw > .92) }, dt);
+    if((berthClock-=dt)<=0){berthClock=.35;
+      const near=st.level===0&&Math.hypot(st.x-SHIP_BLOCK.x,st.z-SHIP_BLOCK.z)<55;
+      void berth?.update(near,near?parkedHull():null);
+    }
     // body: faces where it walks, idles facing the camera's way
     const want = headingOf(st.vx, st.vz, bodyYaw); let dy = want - bodyYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); bodyYaw += dy * (1 - Math.exp(-dt * 10));
     phase += dt * st.speed * 1.9;
@@ -451,17 +501,24 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   const api = {
     root, ready, enter, exit, act, ride, talk, layer: STATION_LAYER, error: null,
+    shipmentDeck: () => active && !riding && st.level === 0 ? { floorY: nav.floorY(0), near: Math.hypot(st.x + 7, st.z - 3.45) <= 5 } : null,
     get active() { return active; },
     state: () => ({ active, level: st.level, deck: DECKS[st.level]?.name, area: nav ? areaAt(st.level, st.x, st.z) : '', x: +st.x.toFixed(2), z: +st.z.toFixed(2), yaw: +st.yaw.toFixed(2), pitch: +st.pitch.toFixed(2),
       speed: +st.speed.toFixed(2), bumps: st.bumps, dist: +st.dist.toFixed(1), prompt: wanted(), riding: !!riding, rides, camDist: +camDist.toFixed(2), bodyHidden,
       crew: crew.map(m => ({ id: m.id, level: m.level, x: +m.x.toFixed(2), z: +m.z.toFixed(2), shown: m.shown, ready: !!m.w.userData.defaultAvatar?.ready })),
-      crowd: [...crowdMeshes.values()].reduce((a, m) => a + m.im.count, 0), crowdModels: crowdMeshes.size, ship: !!ship,
+      crowd: [...crowdMeshes.values()].reduce((a, m) => a + m.im.count, 0), crowdModels: crowdMeshes.size, ...(berth?.state()||{ship:false,shipHull:null}),
       doors: doors.map(d => ({ id: d.id, open: +d.frac.toFixed(2) })), calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, fps: Math.round(fps), place: lastPlace, error: api.error || error }),
     // test hooks (city-space passes these through only behind ?stationtest=1 / ?debug=1)
     tp: test ? (level, x, z, yaw = st.yaw, pitch = st.pitch) => { const p = nearestFit(nav, level, x, z) || { x, z }; st = { ...walkState({ level, x: p.x, z: p.z, yaw }), pitch }; bodyYaw = yaw; camDist = 0; headInit = false; return api.state(); } : undefined,
+    shipment: test ? () => {
+      const scene = root.getObjectByName('final-shipment');
+      return scene ? { clinicOpen: scene.getObjectByName('clinic-hatch').getObjectByName('hatch').position.y > 2.9,
+        shuttleOpen: scene.getObjectByName('cold-route-airlock').getObjectByName('hatch').position.y > 2.9,
+        delivered: !scene.getObjectByName('medicine-crate').visible } : null;
+    } : undefined,
     look: test ? (yaw, pitch) => { st = { ...st, yaw, pitch }; return true; } : undefined,
-    stick: test ? (x, y) => { stickRaw = Math.hypot(x, y); setStick(x, y); return true; } : undefined,
-    input: test ? () => ({ keys: [...keys], stick: [...stick], stickId, lookId, sheet: sheetOpen }) : undefined,
+    stick: test ? (x, y) => { if (cs) cs.set(x, -y); else { stickRaw = Math.hypot(x, y); setStick(x, y); } return true; } : undefined,
+    input: test ? () => ({ controls: cs ? 'city' : 'classic', keys: [...keys], stick: cs ? [cs.x, cs.forward] : [...stick], run: cs ? cs.run : null, stickId, lookId, sheet: sheetOpen }) : undefined,
     cam: test ? () => ({ x: C.position.x, y: C.position.y, z: C.position.z }) : undefined,
     term: test ? tab => openTerm(tab) : undefined, focus: () => focusId, pad: () => pad,
     crewAt: test ? id => { const m = crew.find(x => x.id === id); return m && { level: m.level, x: m.x, z: m.z, world: { x: m.x + root.position.x, y: nav.floorY(m.level) + root.position.y + 1, z: m.z + root.position.z } }; } : undefined,

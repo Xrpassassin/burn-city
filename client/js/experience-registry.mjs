@@ -120,6 +120,7 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     launch: estatesLaunch,
     returnTo: 'estates-island-entrance'
   });
+  if(typeof launchers['ember-mine']==='function')registry.register({id:'ember-mine',label:'Ember Mine',description:'Free local mine practice with a return to the city street.',status:'available',launch:launchers['ember-mine'],returnTo:'city'});
   for (const [id, label] of [
     ['orbital-flight', 'CB1 Flight to the ISS'],
     ['cb1-free-flight', 'CB1 Free Flight'],
@@ -128,5 +129,16 @@ export function createBurnCityExperienceRegistry({ launchers = {}, ...options } 
     if (typeof launchers[id] !== 'function') continue;
     registry.register({ id, label, status: 'available', launch: launchers[id], returnTo: 'airport' });
   }
+  if (typeof launchers['golf-practice'] === 'function') registerGolfPractice(registry,launchers['golf-practice']);
   return registry;
+}
+
+// A recognized chain city can register only after its enabled landing and
+// actual scene are known. Reuse the same adapter, not a copied game.
+export function registerGolfPractice(registry,launch){
+  return registry.register({
+    id:'golf-practice',label:'Ember Links · Golf Practice',
+    description:'Free local golf practice. No tokens or payouts.',
+    status:'available',launch,returnTo:'city'
+  });
 }

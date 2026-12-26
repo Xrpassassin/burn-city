@@ -2,6 +2,7 @@
 const {isValidClassicAddress}=require('xrpl');
 const {MARKET_ASSETS}=require('./wallet-city-refresh');
 const {getIndex}=require('./wallet-city-top');
+const {readCache}=require('./read-cache');
 const XrplTo=require('./xrplto');
 const STEP=300000, TTL=10*60*1000, DAY=86400000, STALE=DAY;
 const WINDOWS=Object.freeze({hour:[STEP,12],day:[12*STEP,24],week:[DAY,7]});
@@ -36,7 +37,7 @@ function normalizeCandles(raw,now){
 }
 function createMarketHologram({request=XrplTo.request,publicNodes=()=>[],now=Date.now,env=process.env}={}){
  const fixed=new Map(Object.entries(MARKET_ASSETS).map(([name,[i,c]])=>[i+'-'+c,name]));
- const cache=new Map(),pending=new Map(),attempt=new Map();
+ const cache=readCache(40,512*1024),pending=new Map(),attempt=new Map();
  return async function lookup(issuer,currency){
   if(env.MARKET_HOLOGRAM==='0')return [404,{error:'not_found'}];
   if(typeof issuer!=='string'||!isValidClassicAddress(issuer)||typeof currency!=='string'||!ISSUE.test(currency)||currency==='XRP')return [400,{error:'unknown_asset'}];
@@ -54,7 +55,7 @@ function createMarketHologram({request=XrplTo.request,publicNodes=()=>[],now=Dat
    const route='ohlc/'+encodeURIComponent(issuer+'_'+currency)+'?resolution=5&cb=2020&vs_currency=XRP';
    const raw=await getIndex(route,request), time=now();
    const value=normalizeCandles(raw,time),e={value,at:time};
-   cache.delete(id);cache.set(id,e);if(cache.size>40)cache.delete(cache.keys().next().value);
+   cache.set(id,e);
    return show(e);
   }).catch(()=>empty(503)).finally(()=>pending.delete(id));
   pending.set(id,job);return job;

@@ -44,13 +44,13 @@ async function http(method, pathname, acct, payload = {}, ip = '10.0.0.1') {
   const st = a => J.status(a, J.config(), store).owned;
   assert.deepEqual(st(DERRIK), { city: true, homefront: true }, 'Derrik: both free');
   assert.deepEqual(st(TREASURY), { city: true, homefront: true }, "Derrik's treasury: both free");
-  assert.deepEqual(st(DAD), { city: true, homefront: false }, 'BURN (Derrik\'s dad): free city jetpack only');
+  assert.deepEqual(st(DAD), { city: false, homefront: false }, 'BURN wallet no longer receives a free jetpack');
   assert.deepEqual(st(GNASTY), { city: true, homefront: false }, 'Gnasty: free city jetpack only');
   assert.deepEqual(st(P1), { city: false, homefront: false });
   assert.ok(Rpg.hasItem(store, DERRIK, 'homefront_jetpack'), 'exempt Homefront owner gets the RPG item');
-  assert.equal(J.ownsCity(DAD), true); assert.equal(J.ownsCity(P1), false);
+  assert.equal(J.ownsCity(DAD), false); assert.equal(J.isFreeCity(DAD), false); assert.equal(J.ownsCity(P1), false);
   // Exemption lists are env/config.
-  process.env.JETPACK_FREE_CITY = P3; assert.equal(J.ownsCity(P3), true); assert.equal(J.ownsCity(DAD), false, 'env list replaces the default'); delete process.env.JETPACK_FREE_CITY;
+  process.env.JETPACK_FREE_CITY = P3 + ',' + DAD; assert.equal(J.ownsCity(P3), true); assert.equal(J.ownsCity(DAD), false, 'stale env entry cannot restore the removed exemption'); assert.equal(J.config().freeCity.has(DAD), false); assert.equal(J.isExempt(DAD, 'city', {freeCity: new Set([DAD])}), false); delete process.env.JETPACK_FREE_CITY;
 
   // ---- flag on ----
   process.env.JETPACK_PAYMENTS = '1';
@@ -119,6 +119,13 @@ async function http(method, pathname, acct, payload = {}, ip = '10.0.0.1') {
   process.env.JETPACK_PRICE_CITY_DROPS = '7000000';
   const inv7 = (await http('POST', '/api/jetpack/invoice', P2, { kind: 'city', drops: 1 })).data.invoice; assert.equal(inv7.drops, 7e6);
   delete process.env.JETPACK_PRICE_CITY_DROPS;
+  // The removed free entitlement must not prevent a real purchase or a verified paid grant.
+  const dadInvoice = (await http('POST', '/api/jetpack/invoice', DAD, {kind:'city'})).data.invoice;
+  assert.equal(dadInvoice.drops, 5e6);
+  const dadPaid = await claim(DAD, dadInvoice.id, pay(dadInvoice, DAD));
+  assert.equal(dadPaid.status, 200); assert.ok(dadPaid.data.granted);
+  assert.equal(J.ownsCity(DAD), true); assert.equal(J.status(DAD).exempt.city, false);
+  J = fresh(); mock(); assert.equal(J.ownsCity(DAD), true, 'paid grant survives restart');
   // Flag back off: purchases 409 again, ownership stays.
   delete process.env.JETPACK_PAYMENTS;
   assert.equal((await claim(P2, inv2.id, good)).status, 409);

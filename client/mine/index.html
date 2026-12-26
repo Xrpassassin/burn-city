@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#151c22"><title>Ember Mine · Practice</title><link rel="stylesheet" href="mine.css"></head>
+<body>
+<main id="mine">
+ <header>
+  <div class="title"><h1>Ember Mine</h1><span class="badge">FREE · LOCAL SESSION</span></div>
+  <div class="readouts" aria-label="Mine status">
+   <div><span>Depth</span><strong id="depth">0 m</strong></div>
+   <div><span>Cargo</span><strong id="cargo">0/12</strong></div>
+   <div><span>Credits</span><strong id="credits">0</strong></div>
+   <div><span>Regenerates in</span><strong id="timer">30:00</strong></div>
+  </div>
+  <div class="refinery"><span id="tool">Basic pickaxe</span><button id="sell" disabled>Sell ore</button><button id="upgrade">Upgrade · 24</button></div>
+ </header>
+ <section id="view" aria-label="Three-dimensional practice mine">
+  <canvas id="world" tabindex="0" aria-label="Mine view; drag to aim"></canvas>
+  <div class="reticle" aria-hidden="true"></div>
+  <div id="location" class="location">SAFE HUB</div>
+  <div id="target" class="target">Aim at rock</div>
+  <div class="meter"><progress id="progress" max="1" value="0" aria-label="Mining progress"></progress></div>
+  <div id="message" role="status" aria-live="polite">Ready · drag to look.</div>
+ </section>
+ <nav class="controls" aria-label="Mining controls">
+  <button id="turn-left" aria-label="Turn left">↶ Turn</button>
+  <button id="forward" aria-label="Move forward">↑ Forward</button>
+  <button id="turn-right" aria-label="Turn right">Turn ↷</button>
+  <button id="rise" aria-label="Climb up">⇧ Climb</button>
+  <button id="left" aria-label="Move left">← Left</button>
+  <button id="back" aria-label="Move backward">↓ Back</button>
+  <button id="right" aria-label="Move right">Right →</button>
+  <button id="lower" aria-label="Climb down">⇩ Lower</button>
+  <button id="aim-up" aria-label="Aim up">Aim ↑</button>
+  <button id="dig" class="primary" aria-label="Hold to dig">⛏ Hold to dig</button>
+  <button id="aim-down" aria-label="Aim down">Aim ↓</button>
+  <button id="surface" aria-label="Return to surface">Surface</button>
+ </nav>
+ <footer><a id="city-return" href="../?mode=explore">← Return to City</a><span>WASD · arrows look · Q/E lower/climb · hold Space to dig · R surface</span></footer>
+ <p class="sr-only">Local practice only. Dig in any direction, clear both head and feet before moving, sell at the protected hub, and improve tools with earned practice credits. Terrain resets every thirty minutes without taking your cargo, tool or earned credits. This session is not saved or shared.</p>
+</main>
+<script type="module" src="mine.mjs"></script>
+</body></html>

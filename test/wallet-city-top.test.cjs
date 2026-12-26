@@ -92,3 +92,24 @@ test('ranked district plots 50 holders without turning balances or LP pipes into
  const wrong=topDistrict(other,{...holders,token:other.id},{...lp,token:other.id});
  assert.equal(wrong.pool,null);assert.equal(wrong.report.edges.length,0);
 });
+
+test('recent exits are opt-in, exact-catalog-only, and render separately from verified burns',async()=>{
+ const name=asset.name,wallet=W(90),otherBurner=W(91),when=new Date().toISOString();
+ const graveyard={ledger:60,as_of:when,quote:{ledger:60,xrp_per_token:'2'},wallets:[{wallet,token:'50'},{wallet:otherBurner,token:'20'}]};
+ const burn_scope={quote:graveyard.quote,burners:[{wallet,amount:'100'}]};
+ const top=createTop({env:base,request:async()=>result(response),lifecycle:async v=>{
+  assert.equal(v.id,asset.id);
+  return {ledger:60,graveyard,burn_scope};
+ }});
+ assert.equal((await top(params('lifecycle',asset.id)))[0],404);
+ assert.equal((await top(params('tokens')))[0],200);
+ assert.equal((await top(params('lifecycle','not_catalogued')))[0],404);
+ const [code,box]=await top(params('lifecycle',asset.id));assert.equal(code,200);
+ const {topDistrict}=await import('../client/js/wallet-city-top-view.mjs');
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const holders={token:asset.id,rows:[{address:wallet,rank:1,balance:'100'}]};
+ const get=(opts={})=>{const d=topDistrict(asset,holders,null,{...box,...opts});return cityGraph(d.report,{focus:d.market});};
+ const g=get(),a=g.sites.find(s=>s.key===wallet),b=g.sites.find(s=>s.key===otherBurner);
+ assert.equal(a.sinkhole,false);assert.equal(a.burnTier,3);assert.ok(a.ghostHeight>0);
+ assert.equal(b.sinkhole,true);assert.equal(get({stale:true}).sites.find(s=>s.key===otherBurner),undefined);
+});

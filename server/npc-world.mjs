@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { npcProfile, createNpcMind, learnNpc, saveNpcMind } from '../client/js/npc-life-core.mjs';
 import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
+import { BEACH_VISITORS } from '../client/js/beach-visitor-life.mjs';
 import { npcSuggestionReport } from '../client/js/npc-suggestions.mjs';
 import { STATION_CREW } from '../client/js/burn-station-core.mjs';
 import { VIP_CREW } from '../client/js/penthouse-core.mjs';
@@ -18,6 +19,7 @@ for (const id of JSON.parse(readFileSync(new URL('../client/data/citizens/index.
   seeds.set(id,{name:p.name,personality:p.personality,role:'resident'});schedules.set(id,p.schedule);
 }
 for(const p of DISTRICT_CAST)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.faction==='Precinct 1'?'officer':'gang'});
+for(const p of BEACH_VISITORS)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
 // Burn Station crew (client/js/burn-station-core.mjs): talkable through the same free NPC chat
 for(const p of STATION_CREW)seeds.set(p.id,{name:p.name,personality:p.personality,role:p.role});
 // PYRETHEUM penthouse crew (client/js/penthouse-core.mjs)

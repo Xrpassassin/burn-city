@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, minutesOf, placeOk, budgetFor, sharedResidentRequired, sharedResidentRow, sharedResidentChatAvailable, sharedResidentReceipt, citizenRenderYaw, sharedResidentInteractable } from './citizens-core.mjs';
 const root = new URL('../', import.meta.url);
 const models = JSON.parse(readFileSync(new URL('assets/citizens/models.json', root)));
 const ids = models.models.map(m => m.id);
@@ -65,3 +65,93 @@ const ag = [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 1, z: 0, hidden: true }, { x: 9
 assert.deepEqual(pickNear(ag, 0, 0, 2, 20), [3, 0]); assert.deepEqual(pickNear(ag, 0, 0, 9, 20), [3, 0, 1]);
 assert.ok(budgetFor('medium', true).near <= 8 && budgetFor('high', false).near <= 24 && budgetFor('low', true).near <= 6);
 console.log('citizens-core ok:', ids.length, 'models,', idx.citizens.length, 'life scripts');
+
+// Keep the currently loaded rig when someone briefly crosses the swap boundary.
+{
+  const people=[{x:10.1,z:0,slot:{}},{x:9.5,z:0}];
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[0]);
+  people[0].x=12;
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
+  people[0].hidden=true;
+  assert.deepEqual(pickNear(people,0,0,1,10,()=>true,true),[1]);
+}
+
+// A temporarily missing row is not a signal to turn a server-authoritative
+// resident back into locally controlled scenery. Other NPCs and confirmed
+// flag-off rooms retain the normal interaction path.
+{
+  const id='calloway', actor={authorityBound:true,hidden:false,sharedResidentState:'normal'};
+  const normal=[id,-7,0,54,0,1,8,'normal'];
+  assert.equal(sharedResidentRequired(id,null,undefined),false);
+  assert.equal(sharedResidentRequired(id,null,false),false);
+  assert.equal(sharedResidentChatAvailable(id,{},null,false),true);
+  assert.equal(sharedResidentRequired(id,null,true),true);
+  assert.equal(sharedResidentRequired('dex',null,true),true);
+  assert.equal(sharedResidentChatAvailable('dex',{},null,true),false);
+  assert.equal(sharedResidentRequired('maya',null,true),false);
+  assert.equal(sharedResidentChatAvailable('maya',{},null,true),true);
+  const dex=['dex',4,0,55.8,0,1,9,'normal'];
+  assert.equal(sharedResidentRow([normal,dex],'dex'),dex);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal],true),false);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal,dex],true),true);
+  assert.equal(sharedResidentChatAvailable('dex',actor,[normal,[...dex.slice(0,7),'startled']],true),false);
+  assert.equal(sharedResidentChatAvailable('dex',{},null,false),true);
+  for(const pending of [null,[],[null],[[id,-7,0,54,0,1,undefined,'normal']]]) {
+    assert.equal(sharedResidentRow(pending,id),null);
+    assert.equal(sharedResidentChatAvailable(id,actor,pending,true),false);
+  }
+  assert.equal(sharedResidentRow([normal],id),normal);
+  assert.equal(sharedResidentChatAvailable(id,{...actor,authorityBound:false},[normal],true),false);
+  assert.equal(sharedResidentChatAvailable(id,{...actor,hidden:true},[normal],true),false);
+  assert.equal(sharedResidentChatAvailable(id,actor,[normal],true),true);
+  assert.equal(sharedResidentChatAvailable(id,actor,[[...normal.slice(0,7),'startled']],true),false);
+  assert.equal(sharedResidentChatAvailable(id,actor,null,false),true,'confirmed capability off allows ordinary city again');
+}
+
+// The browser may deliver a room snapshot after emitting offline, before its
+// WebSocket has closed. It is not a fresh playable presence receipt.
+{
+  const rows=[['calloway',-7,0,54,0,1,19,'normal']];
+  assert.deepEqual(sharedResidentReceipt(undefined,rows,true,true),{enabled:true,rows});
+  assert.deepEqual(sharedResidentReceipt(true,rows,false,false),{enabled:true,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,undefined,false,false),{enabled:true,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,rows,false,true),{enabled:true,rows});
+  assert.deepEqual(sharedResidentReceipt(false,undefined,true,false),{enabled:false,rows:null});
+  assert.deepEqual(sharedResidentReceipt(true,undefined,true,true),{enabled:false,rows:null});
+}
+
+{
+  const id='rowan-hale',normal=[id,-3,0,59,0,1,3,'normal'],duty=[id,-3,0,59,-1,0,4,'acknowledging'];
+  assert.equal(sharedResidentRequired(id,null,false),true,'server-only officer never falls back locally');
+  assert.equal(sharedResidentRow([duty],id),duty);
+  assert.equal(sharedResidentRow([[...duty.slice(0,7),'startled']],id),null);
+  assert.equal(sharedResidentRow([['calloway',-9,0,54,0,0,2,'acknowledging']],'calloway'),null);
+  assert.equal(sharedResidentChatAvailable(id,{authorityBound:true,hidden:false},[normal],true),false,'duty-only preview does not invent NPC chat persona');
+}
+
+{
+  const id='calloway',witness=[id,-7,0,54,1.57,0,32,'observing',4],actor={authorityBound:true,hidden:false,sharedResidentState:'observing'};
+  assert.equal(sharedResidentRow([witness],id),witness);
+  assert.equal(sharedResidentInteractable(witness),true);
+  assert.equal(sharedResidentInteractable([...witness.slice(0,7),'startled']),false);
+  assert.equal(citizenRenderYaw({...actor,yaw:witness[4],chatYaw:0}),witness[4],'server facing supersedes client-local chat gaze only during reaction');
+  assert.equal(sharedResidentChatAvailable(id,actor,[witness],true),true,'watching does not suspend normal conversation');
+  for(const malformed of [witness.slice(0,8),[...witness.slice(0,8),0],[...witness.slice(0,8),1.2],[...witness.slice(0,5),1,...witness.slice(6)],[...witness,9]])assert.equal(sharedResidentRow([malformed],id),null,'invalid observing cause or motion');
+  assert.equal(sharedResidentRow([[...witness.slice(0,8),2]],'dex'),null);
+  assert.equal(sharedResidentRow([['rowan-hale',...witness.slice(1)]],'rowan-hale'),null,'officer uses existing duty state only');
+}
+
+{
+  const id='dex',row=[id,4,0,55,1.2,0,47,'reassured',9],actor={authorityBound:true,hidden:false,sharedResidentState:'reassured'};
+  assert.equal(sharedResidentRow([row],id),row);assert.equal(sharedResidentChatAvailable(id,actor,[row],true),true);
+  assert.equal(sharedResidentInteractable(row),true);assert.equal(citizenRenderYaw({...actor,yaw:1.2,chatYaw:0}),1.2);
+  assert.equal(sharedResidentRow([[...row.slice(0,8),-1]],id),null);assert.equal(sharedResidentRow([['rowan-hale',...row.slice(1)]],'rowan-hale'),null);
+}
+
+{
+  const id='rowan-hale',row=[id,-2,0,58,1.2,1,99,'responding',12,'approach'];
+  assert.equal(sharedResidentRow([row],id),row);assert.equal(sharedResidentChatAvailable(id,{authorityBound:true,hidden:false},[row],true),false);
+  assert.equal(sharedResidentRow([[...row.slice(0,9),'return']],id)?.[9],'return');
+  const hold=[...row.slice(0,5),0,...row.slice(6,9),'check'];assert.equal(sharedResidentRow([hold],id),hold);
+  for(const bad of [row.slice(0,9),[...row.slice(0,9),'unknown'],[...row.slice(0,8),0,'approach'],[...row.slice(0,9),'check'],['dex',...row.slice(1)]])assert.equal(sharedResidentRow([bad],bad[0]),null,'invalid municipal visit state');
+}

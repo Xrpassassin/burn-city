@@ -1,0 +1,65 @@
+name: Chain cities shared template
+on:
+  pull_request:
+    paths:
+      - 'client/js/starline-destinations.mjs'
+      - 'client/js/chain-city.mjs'
+      - 'client/js/planet-city.mjs'
+      - 'client/js/planet-entry-policy.mjs'
+      - 'server/city.js'
+      - 'server/city-room.js'
+      - 'test/planet-city-presence.test.cjs'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/game-menu.mjs'
+      - 'client/js/hud-zones.mjs'
+      - 'client/js/app.js'
+      - 'client/js/cityprops.mjs'
+      - 'client/js/chicken-run.mjs'
+      - 'client/js/chicken-arena.mjs'
+      - 'client/js/pirate-party-barge.mjs'
+      - 'client/index.html'
+      - 'scripts/chain-cities-browser.mjs'
+      - 'test/chain-city.test.mjs'
+      - 'test/planet-city.test.mjs'
+      - '.github/workflows/chain-cities.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  all-cities:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: City config and currency hook
+        run: node --test test/chain-city.test.mjs test/planet-city.test.mjs test/universe-transit.test.mjs
+      - name: City presence isolation and retained heap
+        run: node --expose-gc --test test/planet-city-presence.test.cjs
+      - name: Install Chromium
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Static preview
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory client > /tmp/bc-chain-cities.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:8080/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/bc-chain-cities.log
+          exit 1
+      - name: Every chain city mounts the shared Games menu and HUD
+        run: node scripts/chain-cities-browser.mjs http://127.0.0.1:8080
+        env:
+          CHAIN_SHOTS: /tmp/chain-cities
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chain-cities
+          path: /tmp/chain-cities
+          if-no-files-found: ignore

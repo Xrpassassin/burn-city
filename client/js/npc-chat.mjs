@@ -1,12 +1,28 @@
 // Talk to City NPCs: tap/click a citizen (or press E / Tap-here next to one) to open a compact chat sheet.
 // Replies come from POST /api/npcs/chat (server/npc-chat.mjs: Gemini free tier / Anthropic when configured, AION-memory fallback
 // otherwise). Kill switches: ?npcchat=0 here, NPC_CHAT=0 on the server. Test hook: ?npcchattest=1 or ?debug=1.
+import { sharedResidentChatAvailable, sharedResidentRow } from './citizens-core.mjs';
+import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
+import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
+import { creditsPreviewAvailable } from './city-credits-core.mjs';
+import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
+
 const Q = new URLSearchParams(location.search);
+let creditsPreview;
 const OFF = Q.get('npcchat') === '0', EVENTS_OFF = Q.get('npcevents') === '0';
 const TEXT_MAX = 280, HISTORY_MAX = 6;
+// Ordinary conversation is passive-only. Keep the prompt/picker and opener in
+// agreement so a disabled conversation cannot claim the city's USE interaction.
+const conversationAvailable = () => !OFF && !window.__cityWanted?.active;
 let base = '', tokenOf = () => { try { return localStorage.getItem('bcToken') || ''; } catch { return ''; } };
 let sheet = null, current = null, busy = false, histories = new Map();
+let sharedPaused=false, sharedPauseStatus; const interruptedDrafts=new Map();
+let confrontation, confrontationButton, confrontationStatus, confrontationBackOff, warned=false;
+let civicView=null,supportBox,supportButton,supportStatus,supportKey='',supportPending=null,supportResult=null;
 const state = { open: false, npc: null, sent: 0, lastReply: null, lastAi: null };
+
+// Visual attention follows the exact actor selected by the open dialog.
+export function activeNpcChatAgent() { return state.open && !sharedPaused ? current?.agent ?? null : null; }
 
 function guestId() {
   try {
@@ -21,11 +37,11 @@ const roleLabel = r => ({ gang: 'Cinder Crew', officer: 'Officer', cop: 'Police'
 function candidates() {
   const out = [], agents = window.__cityCitizens?.agents || [];
   for (const a of agents) {
-    if (a.hidden || !Number.isFinite(a.x)) continue;
-    const id = a.mind?.profile?.id || a.named?.id; if (!id) continue;
+    if (a.hidden || a.sharedResidentState==='startled' || !Number.isFinite(a.x)) continue;
+    const id = a.mind?.profile?.id || a.named?.id; if (!id || !sharedResidentChatAvailable(id,a,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) continue;
     out.push({ id, name: a.mind?.profile?.name || a.named?.name || 'Citizen', role: a.mind?.profile?.role || 'resident', x: a.x, y: a.y || 0, z: a.z, agent: a });
   }
-  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x)) out.push(c); } catch { /* optional module */ } }
+  for (const f of window.__npcChatSources || []) { try { for (const c of f() || []) if (c && c.id && Number.isFinite(c.x) && sharedResidentChatAvailable(c.id,c.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) out.push(c); } catch { /* optional module */ } }
   return out;
 }
 // Screen-space pick: nearest NPC under the pointer, within a radius scaled by its on-screen height.
@@ -50,37 +66,105 @@ function nearestNpc(p, max = 2.2) {
 }
 
 // ---------- UI ----------
-const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:14px/1.35 system-ui,sans-serif;overscroll-behavior:contain;touch-action:manipulation}
+// Use the city’s bundled Barlow 600 face for all chat text, not system-only typography.
+const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px + var(--npcc-kb,0px));z-index:70;width:min(420px,calc(100vw - 16px));max-height:min(52vh,360px);display:flex;flex-direction:column;background:rgba(12,10,16,.94);border:1px solid #ff9b4a88;border-radius:14px;box-shadow:0 8px 30px #000a;color:#fff;font:600 14px/1.35 "Barlow",system-ui,sans-serif;overflow-y:auto;overscroll-behavior:contain;touch-action:manipulation}
 #npcChat[hidden]{display:none}
 #npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
-#npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-size:14px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#npcChat .npcc-who small{display:block;font-size:11px;color:#ffffffa0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#npcChat .npcc-x{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
+#npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-weight:600;font-size:15px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#npcChat .npcc-who small{display:block;font-size:12px;color:#d9d4cf;overflow-wrap:anywhere}
+#npcChat .npcc-x{flex:none;width:44px;height:44px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
+#npcChat .npcc-cinder{background:#24160e;border:1px solid #a8673d;border-radius:9px;margin:1px 0 6px;padding:0 9px;color:#ffe0c0}
+#npcChat .npcc-cinder summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
+#npcChat .npcc-cinder p{font-size:12px;margin:0 0 6px}
+#npcChat .npcc-cinder ul{list-style:none;margin:0;padding:0}
+#npcChat .npcc-cinder li{border-top:1px solid #a8673d66;padding:6px 0}
+#npcChat .npcc-cinder li span{display:block;color:#dfbfaa;font-size:12px}
+#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
+#npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
+#npcChat .npcc-credits button{display:block;width:100%;min-height:44px;margin:4px 0;border:1px solid var(--bc-ember,#ab7954);border-radius:7px;background:#252234;color:inherit;text-align:left;padding:5px 9px;cursor:pointer}
+#npcChat .npcc-credits button[hidden]{display:none}
+#npcChat .npcc-credits button:focus-visible{outline:2px solid var(--bc-ember-hot,#ffbd73);outline-offset:1px}
+#npcChat .npcc-credits [role=status]{min-height:1.3em;margin:7px 0}
 #npcChat .npcc-log{flex:1;min-height:64px;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
 #npcChat .npcc-m{max-width:84%;padding:6px 9px;border-radius:11px;word-wrap:break-word;white-space:pre-wrap}
 #npcChat .npcc-m.me{align-self:flex-end;background:#ff7a1a33;border:1px solid #ff7a1a66}
 #npcChat .npcc-m.npc{align-self:flex-start;background:#ffffff12;border:1px solid #ffffff22}
-#npcChat .npcc-ev{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;font:700 10px/16px system-ui;color:#1a0d00;background:#ffd24a;vertical-align:1px;white-space:nowrap}
-#npcChat .npcc-m.sys{align-self:center;font-size:11px;color:#ffffff90;background:none;border:0;padding:2px}
+#npcChat .npcc-ev{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;font:600 11px/16px "Barlow",system-ui,sans-serif;color:#1a0d00;background:#ffd24a;vertical-align:1px;white-space:nowrap}
+#npcChat .npcc-m.sys{align-self:center;font-size:12px;color:#d9d4cf;background:none;border:0;padding:2px}
 #npcChat .npcc-typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:#ffe2b8;opacity:.3;animation:npcc-dot 1s infinite}
 #npcChat .npcc-typing span:nth-child(2){animation-delay:.15s}#npcChat .npcc-typing span:nth-child(3){animation-delay:.3s}
 @keyframes npcc-dot{50%{opacity:1;transform:translateY(-2px)}}
+#npcChat .npcc-confront{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-top:1px solid #ffffff1a}
+#npcChat .npcc-confront[hidden],#npcChat .npcc-confront button[hidden]{display:none}
+#npcChat .npcc-confront-hint,#npcChat .npcc-confront [role=status]{flex:1 0 100%;font-size:12px;color:#e5e0d8}
+#npcChat .npcc-confront [role=status]{color:#ffd196}
+#npcChat .npcc-confront .npcc-backoff{border-color:#ffffff50;color:#f0e6d8;background:#ffffff0a}
+#npcChat .npcc-confront button:focus-visible{outline:2px solid #ffbd73;outline-offset:1px}
+#npcChat .npcc-confront button{min-height:44px;max-width:100%;font:600 13px/1.2 "Barlow",system-ui,sans-serif;color:#ffe0c0;background:#281811;border:1px solid #a8673d;border-radius:8px;padding:4px 9px}
+#npcChat .npcc-confront [role=status]:empty{display:none}
+#npcChat .npcc-support{margin:4px 10px 0;padding:6px 9px;border:1px solid #79c4a46b;border-radius:8px;background:#14261f;color:#d9f6e6;font:600 12px/1.4 Barlow,system-ui,sans-serif}
+#npcChat .npcc-support[hidden],#npcChat .npcc-support button[hidden]{display:none}
+#npcChat .npcc-support button{width:100%;min-height:44px;border:1px solid #79c4a4;border-radius:8px;background:#244938;color:#f2fff7;font:600 14px/1.2 Barlow,system-ui,sans-serif;cursor:pointer}
+#npcChat .npcc-support button:focus-visible{outline:2px solid #9ce2bd;outline-offset:2px}
+#npcChat .npcc-support [role=status]{margin-top:4px}
+#npcChat .npcc-support [role=status]:empty{display:none}
 #npcChat form{display:flex;gap:6px;padding:8px;border-top:1px solid #ffffff1a}
-#npcChat input{flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font-size:16px}
-#npcChat button[type=submit]{flex:none;height:38px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font-weight:700;cursor:pointer}
+#npcChat input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid #ffffff2a;background:#0008;color:#fff;padding:0 10px;font:600 16px/1.25 "Barlow",system-ui,sans-serif}
+#npcChat button[type=submit]{flex:none;height:44px;padding:0 14px;border-radius:10px;border:1px solid #ff7a1a;background:#ff7a1a;color:#1a0d00;font:600 14px/1.25 "Barlow",system-ui,sans-serif;cursor:pointer}
 #npcChat button[disabled]{opacity:.5}
-#npcChat .npcc-foot{font-size:10px;color:#ffffff70;text-align:center;padding:0 8px 6px}
-@media (max-height:600px){#npcChat{max-height:min(58vh,300px)}#npcChat .npcc-log{min-height:48px}}`;
+#npcChat .npcc-shared-pause{margin:4px 10px 0;padding:6px 9px;border:1px solid #a8673d;border-radius:8px;background:#2b1c17;color:#ffe2b8;font-size:12px;line-height:1.3}
+#npcChat .npcc-shared-pause[hidden]{display:none}
+#npcChat[data-shared-paused="true"] .npcc-form input:disabled,#npcChat[data-shared-paused="true"] .npcc-form button:disabled{opacity:.75}
+#npcChat .npcc-foot{font-size:11px;color:#d1c8c0;text-align:center;padding:0 8px 6px}
+@media (max-height:600px){#npcChat{max-height:min(70dvh,340px)}#npcChat .npcc-credits{background:#181522;border-color:var(--bc-ember,#a8673d);color:#faf4ff}
+#npcChat .npcc-credits>summary{color:var(--bc-ember-hot,#ffbd73)}
+#npcChat .npcc-credits button{display:block;width:100%;min-height:44px;margin:4px 0;border:1px solid var(--bc-ember,#ab7954);border-radius:7px;background:#252234;color:inherit;text-align:left;padding:5px 9px;cursor:pointer}
+#npcChat .npcc-credits button[hidden]{display:none}
+#npcChat .npcc-credits button:focus-visible{outline:2px solid var(--bc-ember-hot,#ffbd73);outline-offset:1px}
+#npcChat .npcc-credits [role=status]{min-height:1.3em;margin:7px 0}
+#npcChat .npcc-log{min-height:48px}}`;
 
 function build() {
   if (sheet) return sheet;
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
   sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
+  confrontation=document.createElement('div');confrontation.className='npcc-confront';confrontation.hidden=true;
+  const confrontationHint=document.createElement('div');confrontationHint.className='npcc-confront-hint';
+  confrontationHint.textContent='Chat stays passive. Only confirming INFAMOUS opts into PvP.';
+  confrontationStatus=document.createElement('div');confrontationStatus.setAttribute('role','status');
+  confrontationButton=document.createElement('button');confrontationButton.type='button';
+  confrontationBackOff=document.createElement('button');confrontationBackOff.type='button';confrontationBackOff.className='npcc-backoff';
+  confrontationBackOff.textContent='Back off · stay passive';confrontationBackOff.hidden=true;
+  confrontationBackOff.onclick=closeNpcChat;
+  confrontation.append(confrontationHint,confrontationStatus,confrontationButton,confrontationBackOff);
+  const formNode=sheet.querySelector('form');sheet.insertBefore(confrontation,formNode);
+  supportBox=document.createElement('div');supportBox.className='npcc-support';supportBox.hidden=true;
+  supportButton=document.createElement('button');supportButton.type='button';
+  supportStatus=document.createElement('div');supportStatus.setAttribute('role','status');
+  supportBox.append(supportButton,supportStatus);sheet.insertBefore(supportBox,confrontation);
+  supportButton.onclick=()=>{
+    const offer=civicSupportOffer(civicView,current?.id,{passive:window.__cityWanted?.active===false});
+    if(!offer||offer.kind!=='offer'||!supportEligible()||supportPending)return;
+    const layoutV=window.__cityWanted?.layoutV;if(!Number.isInteger(layoutV))return;
+    const pending={npc:current.id,causeSeq:offer.causeSeq,opened:current};supportPending=pending;supportResult=null;renderSupport();
+    window.__citySend?.({t:'civic-support',npc:pending.npc,causeSeq:pending.causeSeq,layoutV});
+    setTimeout(()=>{if(supportPending!==pending)return;supportPending=null;supportResult={npc:pending.npc,causeSeq:pending.causeSeq,text:'No city confirmation. You may check again if still needed.'};renderSupport()},8000);
+  };
+  sharedPauseStatus=document.createElement('div');sharedPauseStatus.className='npcc-shared-pause';
+  sharedPauseStatus.setAttribute('role','status');sharedPauseStatus.hidden=true;sheet.insertBefore(sharedPauseStatus,formNode);
+  confrontationButton.onclick=()=>{
+    if(!current||!currentSharedChatReady())return;
+    if(!window.__cityWanted?.provoke(current,warned)) resetConfrontation('Move closer to this citizen to continue.');
+  };
   document.body.append(sheet);
   const input = sheet.querySelector('input'), form = sheet.querySelector('form');
   // Keys typed here never reach the game (WASD/E/Q/H/V shortcuts); Esc closes.
-  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => { if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); } e.stopPropagation(); });
+  for (const ev of ['keydown', 'keyup', 'keypress']) sheet.addEventListener(ev, e => {
+    if (!state.open) return;
+    if (ev === 'keydown' && e.key === 'Escape') { e.preventDefault(); closeNpcChat(); }
+    e.stopPropagation();
+  });
   for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'wheel']) sheet.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   sheet.querySelector('.npcc-x').addEventListener('click', () => closeNpcChat());
   form.addEventListener('submit', e => { e.preventDefault(); send(input.value); });
@@ -103,32 +187,128 @@ function render() {
   const log = sheet.querySelector('.npcc-log'); log.textContent = '';
   const h = histories.get(current.id) || [];
   if (!h.length) line('sys', `You walk up to ${current.name}.`);
+  if (cinderMarketAvailable(window.__cityScene, Q.get('cinder-market'), current.id)) addCinderMarket(log);
+  if(creditsPreviewAvailable(window.__cityScene,Q.get('city-credits'),current.id)){
+    const mount=document.createElement('div');log.append(mount);
+    (creditsPreview ??= import('./city-credits-preview.mjs')).then(({addCreditsPreview})=>{
+      if(mount.isConnected&&current?.id==='nia')addCreditsPreview(mount);
+    }).catch(()=>{if(mount.isConnected)mount.textContent='City Credits rehearsal unavailable.';});
+  }
   for (const m of h) line(m.role === 'user' ? 'me' : 'npc', m.text, m.ev || null);
 }
+function supportAvailability(){
+  if(!state.open||!current||window.__cityWanted?.active!==false||!conversationAvailable())return 'Check-ins are passive only.';
+  if(!navigator.onLine||document.hidden)return 'Wait for the city connection.';
+  const city=window.__city,pos=city?.P?.pos,row=sharedResidentRow(window.__citySharedResidents,current.id),a=current.agent;
+  if(sharedPaused||row?.[7]==='startled')return `Wait for ${current.name} to recover before checking in.`;
+  if(!row||!a?.authorityBound||a.hidden||!Number.isInteger(window.__cityWanted.layoutV))return 'Wait for the shared city to reconnect.';
+  if(row[7]!=='normal')return `${current.name} is busy for a moment.`;
+  if(city?.getMode()!=='explore'||!city.P.onGround||!pos||Math.abs(pos.y-row[2])>.7)return 'Stand on the ground beside this citizen.';
+  if(Math.hypot(pos.x-row[1],pos.z-row[3])>=2.2||Math.hypot(pos.x-a.x,pos.z-a.z)>=2.2)return `Move closer to ${current.name} to check in.`;
+  return '';
+}
+function supportEligible(){return supportAvailability()==='';}
+function renderSupport(){
+  if(!supportBox)return;
+  const passive=window.__cityWanted?.active===false;
+  const offer=civicSupportOffer(civicView,current?.id,{passive}),pending=supportPending?.opened===current&&supportPending;
+  const result=supportResult?.npc===current?.id&&(!offer||supportResult.causeSeq===offer.causeSeq)&&supportResult;
+  const unavailable=offer?.kind==='offer'?supportAvailability():'';
+  const enabled=offer?.kind==='offer'&&!unavailable&&!pending;
+  const settled=offer?.kind==='settled';
+  const text=settled?`Already checked on · City Pulse event #${offer.seq}.`:pending?'Waiting for the city to confirm…':unavailable||result?.text||'';
+  const hidden=!passive||!state.open||!current||!civicView?.available||(!offer&&!pending&&!result);
+  const label=offer?.kind==='offer'?`Check on ${current.name}`:'';
+  const key=JSON.stringify([hidden,label,enabled,settled,text]);if(key===supportKey)return;supportKey=key;
+  supportBox.hidden=hidden;supportButton.hidden=!label;supportButton.textContent=label;supportButton.disabled=!enabled;supportStatus.textContent=text;
+}
+function resetConfrontation(text='') {
+  warned=false;
+  confrontationButton.textContent='Provoke this citizen';
+  confrontationStatus.textContent=text;
+  confrontationBackOff.hidden=true;
+}
 export function openNpcChat(npc) {
-  if (OFF || !npc?.id) return false;
-  build(); current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
+  if (!conversationAvailable() || !npc?.id || npc.agent?.sharedResidentState==='startled' || !sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) return false;
+  build();
+  if(state.open&&sharedPaused&&current){
+    const draft=sheet.querySelector('input').value;
+    if(draft)interruptedDrafts.set(current.id,draft);
+  }
+  current = { id: npc.id, name: npc.name || 'Citizen', role: npc.role, agent: npc.agent };
   sheet.querySelector('.npcc-who b').textContent = current.name;
   const act = npc.agent?.lifeTarget?.activity || npc.agent?.entry?.activity;
-  sheet.querySelector('.npcc-who small').textContent = roleLabel(current.role) + (act ? ' · ' + act : '');
+  const profile = current.agent?.mind?.profile;
+  const detail = [profile?.job || roleLabel(current.role), profile?.hobby && 'Hobby: ' + profile.hobby, act].filter(Boolean).join(' · ');
+  const bio = sheet.querySelector('.npcc-who small');
+  bio.textContent = detail;
+  bio.title = detail;
   try { window.__stationEvents?.close?.(); window.__flightRelease?.(); } catch { /* optional modules */ }
+  resetConfrontation();
+  confrontation.hidden=!window.__cityWanted?.canProvoke(current);
   render(); sheet.hidden = false; state.open = true; state.npc = current.id; window.__npcChatOpen = true; releaseKeys();
-  const input = sheet.querySelector('input'); input.value = '';
+  const input = sheet.querySelector('input');
+  sharedPaused=false;sheet.dataset.sharedPaused='false';sharedPauseStatus.hidden=true;sharedPauseStatus.textContent='';
+  input.disabled=false;sheet.querySelector('button[type=submit]').disabled=busy;
+  input.value=interruptedDrafts.get(current.id)||'';interruptedDrafts.delete(current.id);
+  supportPending=null;supportResult=null;renderSupport();
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
-  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => input.focus({ preventScroll: true }), 30);
+  const opened = current;
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
+    if (state.open && current === opened && !sharedPaused) input.focus({ preventScroll: true });
+  }, 30);
   return true;
 }
-export function closeNpcChat() {
+export function closeNpcChat({preserveDraft=false}={}) {
   if (!sheet || sheet.hidden) return;
-  sheet.hidden = true; state.open = false; window.__npcChatOpen = false; sheet.querySelector('input').blur(); current = null;
+  if(current&&(preserveDraft||sharedPaused)){
+    const draft=sheet.querySelector('input').value;
+    if(draft)interruptedDrafts.set(current.id,draft);
+  }
+  sharedPaused=false;
+  state.open = false; window.__npcChatOpen = false; current = null;supportPending=null;supportResult=null;renderSupport();
+  // A clicked close/back-off button can retain focus until the next paint.
+  // Release any dialogue control synchronously so the very next native key
+  // reaches the city rather than disappearing into a hidden chat sheet.
+  const focused = document.activeElement;
+  if (sheet.contains(focused)) focused.blur();
+  sheet.hidden = true;
+}
+// Only the exact resident with an existing shared room row can interrupt this
+// conversation. Keep the already-entered text, stop the local gaze overlay,
+// and never accept another chat/provoke action until the normal row returns.
+export function syncSharedNpcChat(agent,row) {
+  if(!state.open||!current||current.agent!==agent)return;
+  if(!row){closeNpcChat({preserveDraft:true});return;}
+  const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
+  const pause=!available;
+  if(sharedPaused===pause){renderSupport();return;}
+  sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
+  const input=sheet.querySelector('input');
+  input.disabled=pause;sheet.querySelector('button[type=submit]').disabled=pause||busy;
+  sharedPauseStatus.textContent=pause?current.name+' was startled. Conversation paused · your draft is kept.':'';
+  sharedPauseStatus.hidden=!pause;
+  resetConfrontation();
+  confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();
+}
+// The room packet can arrive before the next citizen animation frame. Check
+// the same validated availability again at native submit/provoke time.
+function currentSharedChatReady(){
+  if(!current)return false;
+  if(!sharedResidentChatAvailable(current.id,current.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)){
+    syncSharedNpcChat(current.agent,sharedResidentRow(window.__citySharedResidents,current.id));
+    return false;
+  }
+  return !sharedPaused;
 }
 async function send(raw) {
-  const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current) return;
+  const text = String(raw || '').trim().slice(0, TEXT_MAX); if (!text || busy || !current || !currentSharedChatReady()) return;
   const npc = current, input = sheet.querySelector('input'), btn = sheet.querySelector('button[type=submit]');
   const h = histories.get(npc.id) || []; histories.set(npc.id, h);
   const history = h.slice(-HISTORY_MAX).map(m => ({ role: m.role, text: m.text }));
   h.push({ role: 'user', text }); if (h.length > 12) h.splice(0, h.length - 12);
-  if (sheet.querySelector('.npcc-m.sys') && h.length === 1) sheet.querySelector('.npcc-log').textContent = '';
+  if (h.length === 1) sheet.querySelector('.npcc-m.sys')?.remove();
   line('me', text); input.value = ''; busy = true; btn.disabled = true; state.sent++;
   const typing = line('npc npcc-typing', ''); typing.innerHTML = '<span></span><span></span><span></span>'; typing.setAttribute('aria-label', npc.name + ' is typing');
   let reply = null, ai = false, data = null;
@@ -141,24 +321,55 @@ async function send(raw) {
     if (r.ok && j && typeof j.reply === 'string') { reply = j.reply.slice(0, 500); ai = !!j.ai; data = j; }
     else if (j?.error === 'npc_chat_disabled') reply = `${npc.name} nods, but isn't up for talking right now.`;
   } catch { /* offline / timeout */ }
-  typing.remove(); busy = false; btn.disabled = false;
+  typing.remove(); busy = false; btn.disabled = sharedPaused;
   if (!reply) reply = `${npc.name} seems distracted. Try again in a moment.`;
   // conversation-driven events (client/js/station-events.mjs validates + logs them): the line gets a visible tag
   let ev = null;
   for (const f of window.__npcChatOnReply || []) { try { const t = f({ npc, data, text }); if (t) ev = t; } catch { /* optional module */ } }
   if (current?.id === npc.id) line('npc', reply, ev);
   h.push({ role: 'npc', text: reply, ...(ev ? { ev } : {}) }); state.lastReply = reply; state.lastAi = ai; state.lastEvent = ev; state.lastTone = data?.tone || null;
-  if (npc.agent?.bub) { npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply; npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000; npc.agent.next = performance.now() + 12000; }
-  if (current?.id === npc.id && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
+  if (npc.agent?.bub) {
+    // A reply already delivered to the open sheet should not reappear as a
+    // truncated ambient recap on close. Keep the normal speech delay and
+    // the existing late-reply behavior when that conversation has closed.
+    if ((state.open && current?.id === npc.id)||!sharedResidentChatAvailable(npc.id,npc.agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled)) {
+      npc.agent.bub.classList.remove('on'); npc.agent.hideAt = 0;
+    } else {
+      npc.agent.bub.textContent = reply.length > 90 ? reply.slice(0, 88) + '…' : reply;
+      npc.agent.bub.classList.add('on'); npc.agent.hideAt = performance.now() + 6000;
+    }
+    npc.agent.next = performance.now() + 12000;
+  }
+  if (current?.id === npc.id && !sharedPaused && !matchMedia('(pointer:coarse)').matches) input.focus({ preventScroll: true });
 }
 
 // ---------- hooks into app.js ----------
 export function startNpcChat({ server = '', token } = {}) {
   if (OFF || window.__npcChatStarted) return;
+  window.__npcWantedReply = m => {
+    if(!state.open)return;
+    if(m.kind==='joined'){closeNpcChat();return;}
+    if(m.npc!==current?.id||confrontation.hidden)return;
+    if(m.kind==='warning'){
+      warned=true;
+      confrontationStatus.textContent=current.name+': “Back off, or I’m calling the patrol.”';
+      confrontationButton.textContent='Push your luck · opt into PvP';
+      confrontationBackOff.hidden=false;
+    }else if(m.kind==='outside')resetConfrontation('INFAMOUS is only available on the open streets.');
+    else if(m.kind==='expired')resetConfrontation('The confrontation ended. Start again if you want.');
+    else if(m.kind==='full')resetConfrontation('Every patrol slot is full. Try again when one opens.');
+  };
+  if(Q.get('civicsim')==='1'){
+    civicPrecinctChannel.subscribeChronicle(view=>{civicView=view;renderSupport()});
+    window.__npcCivicSupportReply=m=>{
+      const pending=supportPending;if(!pending||pending.opened!==current||m.npc!==pending.npc||m.causeSeq!==pending.causeSeq)return;
+      supportPending=null;supportResult={npc:pending.npc,causeSeq:pending.causeSeq,text:Number.isSafeInteger(m.seq)&&m.seq>pending.causeSeq?`Check-in accepted · City Pulse event #${m.seq}.`:'Not accepted. The shared record may have changed.'};renderSupport();
+    };
+  }
   window.__npcChatStarted = true; base = server || ''; if (token) tokenOf = token;
   // app.js pointerup calls this before tower/sign picking; true = handled.
-  window.__npcChatPick = e => { if (state.open && e.target !== window.__city?.R?.domElement) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
+  window.__npcChatPick = e => { if (!conversationAvailable() || (state.open && e.target !== window.__city?.R?.domElement)) return false; const c = pickNpcAt(e.clientX, e.clientY, e.pointerType === 'touch'); return c ? openNpcChat(c) : false; };
   // Walking right up to someone offers "Talk to …" on the E / Tap-here prompt.
-  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
+  (window.__nearHooks = window.__nearHooks || []).push((p, bd) => { if (state.open || !conversationAvailable()) return null; const n = nearestNpc(p); return n && n.d < bd ? { label: 'Talk to ' + n.npc.name, act: () => openNpcChat(n.npc) } : null; });
   if (Q.get('npcchattest') === '1' || Q.get('debug') === '1') window.__npcChat = { open: openNpcChat, close: closeNpcChat, pick: pickNpcAt, candidates, send: t => send(t), state };
 }

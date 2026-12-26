@@ -4,6 +4,11 @@
 // no paid entry, no rewards. Progression stays on the player's device.
 
 const crypto = require('crypto');
+// Shared Dawnmere foes (server/ithren-foes.js, #842 + #864). ITHREN_FOES=0 (or the content failing to load) turns them
+// off: init then says combat:0 and every client keeps its own local spawner, as before.
+let FoeWorld = null;
+try { if (process.env.ITHREN_FOES !== '0') ({ FoeWorld } = require('./ithren-foes')); }
+catch (e) { console.warn('[ithren] shared foes off:', e && e.message); }
 
 const CHUNK = 128;
 const HALF = 1024;             // Dawnmere is [-1024, 1024] on x/z (see dawnmere-gen.mjs)
@@ -61,6 +66,7 @@ class Shard {
     this.players = new Map();
     this.nextId = 1;
     this.born = Date.now();
+    this.combat = FoeWorld ? new FoeWorld() : null;
   }
   live() { return [...this.players.values()].filter(p => p.ws && p.ws.readyState === 1); }
   get full() { return this.live().length >= CAP; }
@@ -78,7 +84,7 @@ class Shard {
       if (q === p) continue;
       if (inInterest(p, q)) peers.push(this.peerPayload(q));
     }
-    return { t: 'ithren', e: 'snap', n: this.live().length, room: this.id, peers };
+    return { t: 'ithren', e: 'snap', n: this.live().length, room: this.id, peers, ...(p.foes&&this.combat&&{foes:this.combat.snapshot(p)}) };
   }
 }
 
@@ -139,20 +145,24 @@ function applyState(p, m) {
   if (m.g) p.gear = cleanGear(m.g);
   if (m.n != null || m.name != null) p.name = cleanName(m.n || m.name);
   p.seen = Date.now();
+  p.foes = m.coop === 1; p.alive = p.foes && m.alive === true; p.combatSeen = p.seen;
 }
 
 const WORLD_LIM = 1100;
 
 function join(ws, opts = {}) {
   const resume = opts.resume && String(opts.resume);
+  expire(); // A delayed tick must not extend an expired reconnect window.
   const found = findByResume(resume);
   if (found) {
     const { shard, p } = found;
-    if (p.ws && p.ws !== ws && p.ws.readyState === 1) {
-      try { p.ws.close(4001, 'ithren_resumed_elsewhere'); } catch (_) { /* */ }
-    }
+    const prior = p.ws;
     p.ws = ws;
+    if (prior && prior !== ws && prior.readyState === 1) {
+      try { prior.close(4001, 'ithren_resumed_elsewhere'); } catch (_) { /* */ }
+    }
     p.resumeUntil = 0;
+    p.foes = false; p.alive = false; p.combatSeen = 0;
     p.seen = Date.now();
     if (opts.state) applyState(p, opts.state);
     return p;
@@ -165,8 +175,8 @@ function join(ws, opts = {}) {
   return makePlayer(shard, ws, opts.state);
 }
 
-function leave(p) {
-  if (!p || !p.shard) return;
+function leave(p, ws = p?.ws) {
+  if (!p?.shard || !p.ws || p.ws !== ws) return;
   p.ws = null;
   p.resumeUntil = Date.now() + RESUME_MS;
 }
@@ -175,13 +185,13 @@ function expire() {
   const now = Date.now();
   for (const s of shards) {
     for (const [id, p] of s.players) {
-      if (p.ws && p.ws.readyState === 1) continue;
+      if (p.ws) continue; // close handler starts the grace period, even for a CLOSING socket
       if (!p.resumeUntil || now >= p.resumeUntil) s.players.delete(id);
     }
   }
   for (let i = shards.length - 1; i >= 0; i--) {
     const s = shards[i];
-    if (!s.players.size && Date.now() - s.born > 120e3) shards.splice(i, 1);
+    if (!s.players.size) shards.splice(i, 1);
   }
 }
 
@@ -191,6 +201,10 @@ function onMessage(p, raw) {
   catch (_) { return; }
   if (!m || typeof m !== 'object') return;
   if (m.t === 'st' || m.t === 'state') { applyState(p, m); return; }
+  if (m.t === 'foe_hit') {
+    if (p.shard && p.shard.combat) p.shard.combat.hit(p,m,(q,event)=>send(q,{t:'ithren',...event}));
+    return;
+  }
   if (m.t === 'say') {
     const text = String(m.m || m.say || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, SAY_MAX);
     if (!text) return;
@@ -207,8 +221,8 @@ function attach(ws, url) {
   }
   const p = join(ws, { resume: u.searchParams.get('resume') });
   if (!p) return null;
-  const onMsg = data => onMessage(p, data);
-  const onClose = () => leave(p);
+  const onMsg = data => { if (p.ws === ws) onMessage(p, data); };
+  const onClose = () => leave(p, ws);
   if (typeof ws.on === 'function') {
     ws.on('message', onMsg);
     ws.on('close', onClose);
@@ -216,7 +230,7 @@ function attach(ws, url) {
     ws.onmessage = ev => onMsg(ev && ev.data);
     ws.onclose = onClose;
   }
-  send(p, { t: 'ithren', e: 'init', me: p.id, rk: p.rk, room: p.shard.id, cap: CAP, hz: SNAP_HZ });
+  send(p, { t: 'ithren', e: 'init', me: p.id, rk: p.rk, room: p.shard.id, cap: CAP, hz: SNAP_HZ, combat: FoeWorld ? 1 : 0 });
   send(p, p.shard.snapshotFor(p));
   return p;
 }
@@ -224,7 +238,9 @@ function attach(ws, url) {
 function tick() {
   expire();
   for (const s of shards) {
-    for (const p of s.live()) send(p, s.snapshotFor(p));
+    const players=s.live();
+    if (s.combat) s.combat.step(players,(p,event)=>send(p,{t:'ithren',...event}));
+    for (const p of players) send(p, s.snapshotFor(p));
   }
 }
 

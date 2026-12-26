@@ -108,3 +108,21 @@ test('sell-out requires exact positive-to-zero line and no positive balance at t
  assert.deepEqual(graveyard([sale],{map:new Map([[A,'0.01']]),complete:true},tip).wallets,[]);
  assert.equal(graveyard([sale],{map:new Map(),complete:true},tip).wallets[0].xrp,'2');
 });
+
+test('a sinkhole persists only while verified wallet history proves no subsequent token movement',()=>{
+ const {remainsExited}=require('../server/wallet-city-refresh');
+ const [issuer,currency]=names.BURN;
+ const sale={wallet:A,ledger:199,index:1,hash:'A'.repeat(64)};
+ const row=(ledger,index,before,after,hash='B'.repeat(64))=>({
+  hash,validated:true,ledger_index:ledger,meta:{TransactionResult:'tesSUCCESS',TransactionIndex:index,
+   AffectedNodes:[{ModifiedNode:{LedgerEntryType:'RippleState',PreviousFields:{Balance:{value:before}},
+    FinalFields:{LowLimit:{issuer},HighLimit:{issuer:A},Balance:{value:after,currency}}}}]},
+ });
+ const exit=row(199,1,'-5','0',sale.hash),refill=row(199,2,'0','-5'),out=row(200,1,'-5','0');
+ assert.ok(remainsExited(sale,{complete:true,rows:[exit]},names.BURN,201));
+ assert.equal(remainsExited(sale,{complete:true,rows:[out,refill,exit]},names.BURN,201),false);
+ assert.equal(remainsExited(sale,{complete:false,rows:[exit]},names.BURN,201),false);
+ assert.equal(remainsExited(sale,{complete:true,rows:[]},names.BURN,250),false);
+ assert.ok(remainsExited(sale,{complete:true,rows:[]},names.BURN,250,220));
+ assert.equal(remainsExited(sale,{complete:true,rows:[row(230,1,'0','-5')]},names.BURN,250,220),false);
+});

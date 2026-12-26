@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Ground Conquest · BURN City</title>
+<link rel="icon" href="../icons/favicon-32.png">
+<link rel="stylesheet" href="conquest.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.min.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
+<script type="module" src="conquest.mjs"></script>
+</head>
+<body>
+<canvas id="cqView" aria-label="Battlefield"></canvas>
+<div id="cqHud" hidden>
+  <div id="cqTop" role="status" aria-live="off">
+    <span class="tk p"><b id="cqNameP">YOU</b><i id="cqTkP">150</i></span>
+    <span class="posts" id="cqPosts"></span>
+    <span class="tk e"><i id="cqTkE">150</i><b id="cqNameE">FOE</b></span>
+  </div>
+  <div id="cqCap" hidden></div>
+  <div id="cqFeed" aria-live="polite"></div>
+  <div id="cqCross" aria-hidden="true"></div>
+  <div id="cqTicks" aria-hidden="true" hidden><i></i><i></i><i></i><i></i></div>
+  <div id="cqScope" aria-hidden="true" hidden><i class="r"></i></div>
+  <div id="cqHitMark" aria-hidden="true"></div>
+  <div id="cqHit" aria-hidden="true"></div>
+  <div id="cqVit" role="group" aria-label="Player status"><div class="bar" aria-label="Health"><i id="cqHp"></i></div><span id="cqAmmo">30 / 30</span><span id="cqCls"></span><span id="cqAbTxt"></span></div>
+  <div id="cqStick" aria-hidden="true"><i></i></div>
+  <button type="button" id="cqFire" aria-label="Fire (click / hold)">FIRE</button>
+  <button type="button" id="cqZoom" aria-label="Shoulder zoom (Z)" aria-pressed="false">Zoom</button>
+  <button type="button" id="cqBreath" aria-label="Hold breath (Shift)" hidden>◎</button>
+  <button type="button" id="cqReload" aria-label="Reload (R)">⟳</button>
+  <button type="button" id="cqAb" aria-label="Class ability (Q)">★</button>
+  <button type="button" id="cqSwap" class="cqGear" aria-label="Switch weapon (X)" aria-pressed="false" hidden>2</button>
+  <button type="button" id="cqThrow" class="cqGear" aria-label="Throw equipment (G)" hidden>◈ 2</button>
+  <button type="button" id="cqMenu" aria-label="Leave battle">✕</button>
+  <p id="cqKeys">WASD move · drag or right-drag to look · click / Space fire · R reload · Q ability · Z aim down sights · Shift hold breath · C crouch</p>
+</div>
+<section id="cqSpawn" role="dialog" aria-label="Deploy" hidden>
+  <div class="dep">
+    <header class="depTop">
+      <div class="depHead"><h1 id="cqTitle">Ground Conquest</h1><p id="cqBrief"></p><p id="cqSub"></p></div>
+      <div id="cqSideWrap"><div id="cqSides" class="row"></div></div>
+      <a id="cqLeave" href="../?mode=explore&amp;pos=205,-603,0" aria-label="Return to BURN City">✕</a>
+    </header>
+    <div class="depView" id="cqPreview" aria-hidden="true"></div>
+    <div class="depMap">
+      <h2>Spawn <small>tap a post you hold</small></h2>
+      <canvas id="cqMap" aria-label="Tactical map: command posts and your squad"></canvas>
+      <div id="cqSpawns" class="row"></div>
+    </div>
+    <div class="depSide">
+      <h2>Class <span id="cqRenown"></span></h2>
+      <div id="cqClasses" role="listbox" aria-label="Classes" tabindex="0"></div>
+      <div id="cqClassInfo" class="info"></div>
+      <div id="cqLoadout" class="load"></div>
+      <div id="cqTree" class="tree" hidden></div>
+      <details class="opts"><summary>Camera &amp; aim settings</summary>
+        <label class="cqCameraPref" for="cqPerspective">Battle camera<select id="cqPerspective"><option value="third">Third person</option><option value="first">First person</option></select><small>First person uses your equipped optic. Third person zooms over your shoulder without switching views.</small></label>
+        <label class="cqAimPref"><input type="checkbox" id="cqAutoFire"> Auto-fire <small>Fires only at a visible enemy under the reticle and within range.</small></label>
+        <label class="cqAimPref"><input type="checkbox" id="cqAutoMelee"> Auto-melee <small>Strikes nearby enemies in front. Turn off to show the manual melee button on touch.</small></label>
+        <label class="cqAimPref cqGyroPref"><input type="checkbox" id="cqGyro"> Gyro aim while aiming <small>Tilt the phone to fine-tune your aim down sights.</small></label>
+      </details>
+      <button type="button" id="cqDeploy" class="go">Deploy</button>
+      <p id="cqCoop" class="note"></p>
+    </div>
+  </div>
+</section>
+<section id="cqEnd" role="dialog" aria-label="Battle over" hidden>
+  <div class="card">
+    <h1 id="cqEndTitle">Victory</h1>
+    <p id="cqEndSub"></p>
+    <div id="cqMedals"></div>
+    <p id="cqEndWar" class="note"></p>
+    <button type="button" class="go" id="cqOrbit" hidden>Return to Orbit</button>
+    <button type="button" id="cqAgain" class="go">Fight again</button>
+    <a id="cqHome" href="../?mode=explore&amp;pos=205,-603,0">Return to BURN City</a>
+  </div>
+</section>
+<p id="cqLoading">Dropping onto the surface…</p>
+</body>
+</html>

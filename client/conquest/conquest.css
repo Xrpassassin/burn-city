@@ -1,0 +1,219 @@
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0705;color:#ffe3c2;font:600 14px/1.3 system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none;overscroll-behavior:none}
+#cqView{position:fixed;inset:0;width:100%;height:100%;display:block}
+#cqLoading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;margin:0;font:800 16px ui-monospace,monospace;letter-spacing:.1em;color:#ffb35c;background:#0b0705;z-index:50}
+#cqLoading[hidden],#cqHud[hidden],#cqSpawn[hidden],#cqEnd[hidden],#cqCap[hidden]{display:none}
+#cqHud{
+  --hud-top:calc(env(safe-area-inset-top) + 8px);
+  --hud-bottom:calc(env(safe-area-inset-bottom) + 8px);
+  --hud-left:calc(env(safe-area-inset-left) + 8px);
+  --hud-right:calc(env(safe-area-inset-right) + 8px);
+  position:fixed;inset:0;pointer-events:none;z-index:10
+}
+#cqHud button{pointer-events:auto;touch-action:none;min-width:44px;min-height:44px;border-radius:12px;border:1px solid #ff9a4a88;background:#1a0d06cc;color:#ffd79a;font:800 13px ui-monospace,monospace;letter-spacing:.06em;cursor:pointer}
+#cqTop{position:absolute;top:var(--hud-top);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:12px;background:#0b0705c4;border:1px solid #ff9a4a55;white-space:nowrap}
+#cqTop .tk{display:flex;align-items:center;gap:5px;font:800 12px ui-monospace,monospace}
+#cqTop .tk b{color:var(--c,#ffd79a);max-width:62px;overflow:hidden;text-overflow:ellipsis}
+#cqTop .tk i{font-style:normal;font-size:15px;min-width:30px;text-align:center}
+#cqTop .posts{display:flex;gap:4px}
+#cqTop .post{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:900 12px ui-monospace,monospace;color:#0b0705;background:conic-gradient(var(--c) var(--p),#ffffff22 0);border:2px solid var(--b,#ffffff55)}
+#cqCap{position:absolute;top:calc(env(safe-area-inset-top) + 50px);left:50%;transform:translateX(-50%);padding:3px 10px;border-radius:10px;background:#0b0705b0;font:800 12px ui-monospace,monospace;color:#ffd79a;white-space:nowrap}
+#cqFeed{position:absolute;left:var(--hud-left);top:calc(var(--hud-top) + 52px);display:grid;gap:2px;font:700 11px system-ui;color:#ffe3c2;text-shadow:0 1px 2px #000;max-width:46vw}
+#cqCross{position:absolute;left:50%;top:50%;width:4px;height:4px;transform:translate(-50%,-50%);background:#ffffffe6;border-radius:50%;box-shadow:0 0 0 1px #120d0bb3,0 0 2px #120d0b80}
+#cqCross.on{background:#ff985a}
+#cqHit{position:absolute;inset:0;box-shadow:inset 0 0 0 0 #ff2a1a;transition:box-shadow .25s}
+#cqHit.on{box-shadow:inset 0 0 60px 12px #ff2a1a88;transition:none}
+#cqVit{position:absolute;left:50%;transform:translateX(-50%);bottom:var(--hud-bottom);width:144px;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 6px;padding:5px 8px;border-radius:10px;background:#0b0705d9;border:1px solid #ff9a4a55}
+#cqVit .bar{width:100%;height:6px;border-radius:3px;background:#ffffff22;overflow:hidden}#cqVit .bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#ff5d4a,#ffb15c)}
+#cqAmmo{font:800 12px ui-monospace,monospace;white-space:nowrap}#cqCls,#cqAbTxt{grid-column:1/-1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cqCls{font:700 10px system-ui;opacity:.85}
+#cqStick{position:absolute;left:var(--hud-left);bottom:var(--hud-bottom);box-sizing:border-box;width:var(--stick-size);height:var(--stick-size);border-radius:50%;border:2px solid #ffb35c66;background:#0b070566;pointer-events:auto;touch-action:none}
+#cqStick i{position:absolute;left:50%;top:50%;width:32px;height:32px;border-radius:50%;background:#ffb35c55;transform:translate(calc(-50% + var(--sx,0px)),calc(-50% + var(--sy,0px)))}
+#cqFire{position:absolute;right:var(--hud-right);bottom:var(--hud-bottom);width:var(--fire-size);height:var(--fire-size);border-radius:50%!important;background:#5a1a08cc!important;font-size:14px!important}
+#cqFire.on{background:#ff6a2acc!important;color:#1a0b03!important}
+#cqReload{position:absolute;right:var(--hud-right);bottom:calc(var(--hud-bottom) + var(--fire-size) + 6px);width:44px;height:44px;font-size:20px!important}
+#cqMenu{position:absolute;left:var(--hud-left);top:var(--hud-top);width:44px;height:44px}
+#cqKeys{position:absolute;right:var(--hud-right);bottom:var(--hud-bottom);margin:0;font:600 11px system-ui;opacity:.6;max-width:38vw;text-align:right}
+body.touch #cqKeys,body:not(.touch) #cqStick,body:not(.touch) #cqFire,body:not(.touch) #cqReload{display:none}
+#cqEnd{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:#0b0705b0;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom))}
+/* class carousel (Battlefront II spawn screen): scroll-snap track, swipe on phones, ‹ › and ←/→ */
+#cqRenown{font:700 10px system-ui;letter-spacing:0;text-transform:none;color:#ffd79a;margin-left:6px}
+#cqMedals{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+#cqMedals span{padding:4px 8px;border-radius:10px;border:1px solid #ff9a4a77;background:#24140acc;font:700 12px system-ui}
+#cqAb{position:absolute;right:calc(var(--hud-right) + 50px);bottom:calc(var(--hud-bottom) + var(--fire-size) + 6px);width:44px;height:44px;font-size:20px!important}
+#cqAb.cd{opacity:.45}
+#cqAbTxt{font:700 10px ui-monospace,monospace;opacity:.9}
+body:not(.touch) #cqAb{display:none}
+/* Keep the center and upper right free for camera swipes. Only buttons and the stick accept touches. */
+body.touch #cqHud{--stick-size:112px;--fire-size:64px}
+body.touch #cqVit{width:clamp(104px,34vw,148px)}
+#cqSpawn,#cqEnd{padding-right:calc(env(safe-area-inset-right) + 10px);padding-left:calc(env(safe-area-inset-left) + 10px)}
+@media (max-width:380px){
+  body.touch #cqHud{--stick-size:94px;--fire-size:58px}
+  #cqStick i{width:25px;height:25px}
+}
+@media (max-width:660px){
+  #cqTop{left:auto;right:var(--hud-right);transform:none;gap:3px;padding:3px 5px;box-sizing:border-box;max-width:calc(100% - var(--hud-left) - var(--hud-right) - 50px)}
+  #cqTop .tk,#cqTop .tk b{min-width:0}
+  #cqTop .tk b{max-width:40px}
+  #cqTop .tk i{min-width:26px;font-size:14px}
+  #cqTop .post{width:22px;height:22px;font-size:11px}
+}
+@media (orientation:landscape) and (max-height:450px){
+  body.touch #cqHud{--stick-size:104px;--fire-size:58px}
+  body.touch #cqFeed{max-width:calc(34% - var(--hud-left))}
+}
+
+/* Zoom stays at the outside edge, leaving the swipe region and the crosshair clear. */
+#cqZoom{position:absolute;right:var(--hud-right);bottom:calc(var(--hud-bottom) + 58px);padding:0 7px;font-size:11px;min-width:50px}
+body.touch #cqZoom{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px)}
+#cqHud #cqZoom[aria-pressed=true]{border-color:#8edfff;background:#154252;color:#e0faff}
+.cqCameraPref{display:grid;gap:4px;font-size:12px;margin-top:6px}
+.cqCameraPref select{min-height:44px;width:100%;box-sizing:border-box;padding:0 8px;background:#24150e;color:#fff2e5;border:1px solid #9c6130;border-radius:6px;font:inherit}
+.cqCameraPref small{color:#ffdbad}
+.cqAimPref{min-height:38px;box-sizing:border-box;display:grid;grid-template-columns:auto 1fr;align-content:center;align-items:center;gap:0 7px;margin-top:8px;font-size:12px}
+.cqAimPref input{width:16px;height:16px;margin:0;accent-color:#ff9a4a}
+.cqAimPref small{grid-column:2;font-weight:500;color:#ffdbad}
+
+#cqHud .cqGear[hidden]{display:none}
+#cqHud .cqGear{position:absolute;width:44px;height:44px;bottom:calc(var(--hud-bottom) + 58px)}
+#cqSwap{right:calc(var(--hud-right) + 58px)}
+#cqThrow{right:calc(var(--hud-right) + 108px)}
+body.touch #cqHud .cqGear{bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px)}
+body.touch #cqSwap{right:calc(var(--hud-right) + 56px)}
+body.touch #cqThrow{left:var(--hud-left);right:auto}
+#cqHud .cqGear:disabled{opacity:.45}
+
+/* PUBG-style crosshair: four ticks whose gap (--g, px) is the live spread (bloom when moving/firing, tight when still,
+   crouched or aimed); hidden under ACOG/scope overlays. Hit marker X: white body hit, yellow headshot, red kill. */
+#cqTicks{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;--g:12px}
+#cqTicks[hidden],#cqScope[hidden]{display:none}
+#cqTicks i{position:absolute;background:#ffffffd9;box-shadow:0 0 0 1px #120d0b80;transition:transform .05s linear}
+#cqTicks i:nth-child(1),#cqTicks i:nth-child(2){width:2px;height:8px;left:-1px}
+#cqTicks i:nth-child(3),#cqTicks i:nth-child(4){width:8px;height:2px;top:-1px}
+#cqTicks i:nth-child(1){top:0;transform:translateY(calc(-1 * var(--g) - 8px))}
+#cqTicks i:nth-child(2){top:0;transform:translateY(var(--g))}
+#cqTicks i:nth-child(3){left:0;transform:translateX(calc(-1 * var(--g) - 8px))}
+#cqTicks i:nth-child(4){left:0;transform:translateX(var(--g))}
+#cqCross.hide{opacity:0}
+#cqHitMark{position:absolute;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none;opacity:0}
+#cqHitMark::before,#cqHitMark::after{content:'';position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#cqHitMark::before{left:10px;top:0;width:2px;height:22px;clip-path:polygon(0 0,100% 0,100% 30%,0 30%,0 70%,100% 70%,100% 100%,0 100%)}
+#cqHitMark::after{top:10px;left:0;height:2px;width:22px;clip-path:polygon(0 0,30% 0,30% 100%,0 100%,0 0,70% 0,100% 0,100% 100%,70% 100%)}
+#cqHitMark.on{opacity:1}
+#cqHitMark.head::before,#cqHitMark.head::after{background:#ffd23a}
+#cqHitMark.kill{width:28px;height:28px}
+#cqHitMark.kill::before,#cqHitMark.kill::after{background:#ff3a2a}
+#cqHitMark.kill::before{left:13px;height:28px}#cqHitMark.kill::after{top:13px;width:28px}
+/* optics: red dot (a dot on a faint glass ring), ACOG (vignetted glass + illuminated chevron), sniper scope (black overlay,
+   fine crosshair with mil ticks) */
+#cqScope{position:absolute;inset:0;pointer-events:none}
+#cqScope.dot .r{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 6px 2px #ff2a2a99,0 0 0 26px #ffffff08,0 0 0 27px #0000002e}
+#cqScope.acog{background:radial-gradient(circle at 50% 50%,transparent 0 31vmin,#0b0d10e6 33vmin,#050607 40vmin)}
+#cqScope.acog .r{position:absolute;left:50%;top:50%;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:13px solid #ff5a2a;margin:0 0 0 -9px;filter:drop-shadow(0 0 3px #ff5a2acc)}
+#cqScope.acog .r::after{content:'';position:absolute;left:-1px;top:13px;width:2px;height:18vmin;background:#111c}
+#cqScope.scope{background:radial-gradient(circle at 50% 50%,transparent 0 36vmin,#000 36.6vmin)}
+#cqScope.scope .r{position:absolute;inset:0;background:linear-gradient(#000c,#000c) 50% 50%/1.5px 72vmin no-repeat,linear-gradient(#000c,#000c) 50% 50%/72vmin 1.5px no-repeat,
+  repeating-linear-gradient(90deg,transparent 0 calc(4vmin - 1px),#000a calc(4vmin - 1px) 4vmin) 50% 50%/32vmin 8px no-repeat}
+#cqBreath{position:absolute;right:calc(var(--hud-right) + var(--fire-size) + 10px);bottom:var(--hud-bottom);width:52px;height:52px;font-size:22px!important;border-radius:50%!important}
+#cqBreath[hidden]{display:none}
+
+/* ---- Deploy screen (Battlefront II 2005 class view + Battlefield deploy map). The middle cell #cqPreview is left empty:
+   the class soldier is rendered in the 3D view behind it. Portrait: header, preview, loadout, map stacked and scrollable;
+   landscape: map | preview | loadout. Every control >= 44 px. */
+#cqSpawn{position:fixed;inset:0;z-index:30;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));background:linear-gradient(90deg,#0b0705d0,#0b070530 35%,#0b070530 60%,#0b0705d8);overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.dep{display:grid;gap:6px;min-height:100%;grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "view" "side" "map";grid-template-rows:auto 30vh auto auto}
+.dep h2{margin:2px 0 4px;font:800 11px ui-monospace,monospace;letter-spacing:.18em;color:#ff9a4a;text-transform:uppercase}
+.dep h2 small{letter-spacing:.02em;text-transform:none;font:600 10px system-ui;color:#ffdbad;opacity:.85;margin-left:4px}
+.dep button{min-height:44px;border-radius:10px;border:1px solid #ff9a4a77;background:#24140acc;color:#ffd79a;font:800 12px ui-monospace,monospace;cursor:pointer;padding:4px 6px;touch-action:manipulation}
+.dep button small{display:block;font:600 10px system-ui;opacity:.8;margin-top:1px}
+.dep button[aria-pressed=true]{background:#ff9a4a;color:#1a0b03}
+.dep button:disabled{opacity:.4}
+.depTop{grid-area:top;display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:12px;background:#0b0705e0;border:1px solid #ff9a4a55}
+.depHead{flex:1;min-width:0}
+.depHead h1{margin:0;font:800 15px ui-monospace,monospace;letter-spacing:.08em;color:#ffb35c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.depHead p{margin:1px 0 0;font:600 11px system-ui;color:#ffe3c2;opacity:.85;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#cqSideWrap .row{display:flex;gap:4px}#cqSideWrap button{min-width:58px;font-size:11px;padding:2px 6px}
+#cqLeave{flex:0 0 44px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #ff9a4a77;color:#ffd79a;text-decoration:none;font:800 16px system-ui}
+.depView{grid-area:view;pointer-events:none}
+.depMap{grid-area:map;padding:6px;border-radius:12px;background:#0b0705e0;border:1px solid #ff9a4a55;display:grid;gap:6px}
+#cqMap{width:100%;aspect-ratio:1;max-height:62vh;border-radius:8px;display:block;touch-action:manipulation;cursor:pointer}
+.depMap .row{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.depSide>*{flex:none}
+.depSide{grid-area:side;padding:6px 8px;border-radius:12px;background:#0b0705e8;border:1px solid #ff9a4a55;display:flex;flex-direction:column;gap:6px;min-width:0}
+#cqClasses{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;outline:none;padding:1px;touch-action:pan-x}
+#cqClasses::-webkit-scrollbar{display:none}
+#cqClasses .cls{flex:1 1 0;min-width:0;display:grid;justify-items:center;gap:0;padding:3px 4px;min-height:52px}
+#cqClasses .cls i{font-style:normal;font-size:16px;line-height:18px}
+#cqClasses .cls b{font:800 10px ui-monospace,monospace;letter-spacing:.02em;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#cqClasses .cls small{font:700 9px ui-monospace,monospace;margin:0}
+#cqClasses .cls.locked{opacity:.5}
+#cqClasses .cls[aria-selected=true]{border-color:#ffd79a;background:#ff9a4a;color:#1a0b03}
+.info{display:grid;gap:2px;font:600 11px system-ui;color:#ffe3c2}
+.info b{font:800 14px ui-monospace,monospace;color:#ffd79a;letter-spacing:.05em}.info .ab{color:#ffdbad}.info .lock{color:#ffb35c;font-weight:700}
+.load{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px}
+.load .gun{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:3px 8px;align-items:center;font:600 10px ui-monospace,monospace}
+.load .gun>b{grid-row:span 2;font:800 13px ui-monospace,monospace;color:#ffd79a;text-transform:capitalize;max-width:110px}
+.load .bar{display:grid;grid-template-columns:32px 1fr;align-items:center;gap:4px}.load .bar em{font-style:normal;opacity:.75}
+.load .bar i{height:5px;border-radius:3px;background:linear-gradient(90deg,#ff9a4a var(--v),#ffffff1c 0)}
+.load .slot{position:relative;text-align:left;display:grid;gap:0;padding:4px 18px 4px 7px;min-width:0}
+.load .slot em{font:700 9px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;font-style:normal;color:#ff9a4a}
+.load .slot b{font:800 12px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.load .slot small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.load .slot>i{position:absolute;right:6px;top:50%;transform:translateY(-50%);font-style:normal;opacity:.7}
+.load .slot.up{grid-column:1/-1;border-color:#8edfff88}
+.tree{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px}
+.tree .node{text-align:left;padding:4px 7px;display:grid}.tree .node b{font:800 11px ui-monospace,monospace}.tree .node em{font:700 10px ui-monospace,monospace;font-style:normal;color:#8edfff}
+.tree .node.cap,.tree .node.reset{grid-column:1/-1}.tree .node.own{border-color:#8edfff;background:#154252;color:#e0faff}
+.opts summary{min-height:36px;display:flex;align-items:center;font:700 11px ui-monospace,monospace;color:#ffd79a;cursor:pointer}
+#cqDeploy.go{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 12px #0b0705;min-height:56px;font:900 17px ui-monospace,monospace;letter-spacing:.08em;background:#ff6a2a;color:#1a0b03;border-color:#ffd79a;margin-top:auto}
+#cqDeploy.go:disabled{opacity:.55}
+.depSide .note{margin:0;font:600 11px system-ui;opacity:.8}
+@media (orientation:landscape){
+  .dep{height:100%;min-height:0;grid-template-columns:minmax(150px,30%) 1fr minmax(290px,40%);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top top" "map view side"}
+  .depMap{align-content:start;overflow:auto}
+  #cqMap{max-height:none}
+  .depSide{overflow:auto}
+}
+@media (orientation:landscape) and (max-height:450px){
+  .depTop{padding:3px 6px}.depHead p{-webkit-line-clamp:1}
+  .dep{grid-template-columns:minmax(140px,27%) 1fr minmax(300px,44%)}
+  .info span:not(.lock):not(.ab){display:none}
+}
+@media (orientation:landscape) and (max-width:640px){
+  .dep{grid-template-columns:minmax(124px,32%) 0 minmax(0,1fr);gap:6px 4px}
+  .depView{visibility:hidden}
+  .depMap h2 small{display:none}
+}
+/* Halo-style combat (halo-player.mjs): shield bar over health, melee + grenade buttons, pickup prompt, grenade warning */
+#cqVit .bar.sh{grid-column:1/-1;height:5px;background:#8edfff22}
+#cqVit .bar.sh i{background:linear-gradient(90deg,#4ab8ff,#bdf3ff);transition:width .12s linear}
+#cqVit.shCharge .bar.sh i{background:linear-gradient(90deg,#4ab8ff,#ffffff)}
+#cqVit.shLow .bar.sh{animation:cqShLow .5s steps(2) infinite}
+#cqVit.shBroke{border-color:#ff5a4a;box-shadow:0 0 14px #4ab8ffaa}
+@keyframes cqShLow{50%{background:#ff5a4a55}}
+#cqVit.shHit .bar.sh{box-shadow:0 0 0 1px #9af0ff,0 0 7px #56c6ff8c}
+#cqHitMark.sh::before,#cqHitMark.sh::after{background:#8edfff}
+#cqHud .cqHalo{position:absolute;width:46px;height:46px;font-size:18px!important}
+#cqHud .cqHalo[hidden]{display:none}
+#cqHud #cqMelee{font-size:10px!important;letter-spacing:.02em}
+#cqHud .cqHalo:disabled,#cqHud .cqHalo.cd{opacity:.45}
+/* right-thumb cluster: melee joins the reload / ability row, the grenade sits beside ADS */
+#cqMelee{right:calc(var(--hud-right) + 100px);bottom:calc(var(--hud-bottom) + var(--fire-size) + 6px)}
+#cqNade{right:calc(var(--hud-right) + 66px);bottom:calc(var(--hud-bottom) + var(--fire-size) + 56px);font-size:14px!important}
+body.cqLab #cqNade{right:calc(var(--hud-right) + 108px)}
+#cqHud #cqPick{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--hud-bottom) + var(--fire-size) + 110px);width:auto;height:auto;min-height:40px;padding:0 14px;max-width:min(64vw,300px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:#8edfff;background:#0d2a36e6;color:#e0faff;font-size:12px!important}
+body:not(.touch) #cqHud #cqPick{bottom:calc(var(--hud-bottom) + 84px)}
+#cqHud #cqPick[hidden]{display:none}
+#cqNadeWarn{position:absolute;left:0;top:0;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#ff3a2acc;color:#fff;font:900 18px system-ui;box-shadow:0 0 12px #ff3a2a;animation:cqWarn .3s steps(2) infinite}
+#cqNadeWarn[hidden]{display:none}
+@keyframes cqWarn{50%{opacity:.55}}
+/* cutscenes (cinematics.mjs + shared cutscene.mjs): the HUD, deploy screen and end card wait under the letterbox */
+body.bc-cut #cqHud,body.bc-cut #cqSpawn,body.bc-cut #cqEnd{visibility:hidden}
+
+#cqBrief{color:#b8deee;opacity:1}
+#cqSpawns button{min-width:0;white-space:normal;line-height:1.15}
+/* Optional Stonefire practice: reuse the move stick, show only one vehicle action. */
+body.cq-rover-lab :is(#cqTop,#cqFire,#cqReload,#cqAb,#cqZoom,#cqBreath,#cqCross,#cqTicks,#cqVit,#cqMelee,#cqNade,#cqPick){display:none!important}
+#cqRover,#cqRoverHint{position:absolute}
+#cqRover{right:var(--hud-right);bottom:var(--hud-bottom);padding:0 12px;min-width:104px!important}
+#cqRoverHint{right:var(--hud-right);bottom:calc(var(--hud-bottom) + 48px);margin:0;padding:5px 8px;border-radius:6px;background:#100a07d4;font-size:11px;max-width:46vw;text-align:right}
+body.cq-rover-lab #cqKeys{bottom:calc(var(--hud-bottom) + 78px)}

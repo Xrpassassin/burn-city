@@ -32,7 +32,7 @@ assert.equal(lookModel({}), 'human');
 assert.equal(lookModel({ pm: 'g' }), 'human');
 assert.equal(lookModel({ pm: 'm' }), 'hover-mage');
 for (const junk of ['zz', 'gas-mask-guy', '__proto__', 'constructor', 7, { x: 1 }]) assert.equal(lookModel({ pm: junk }), 'human');
-const { WARDROBE } = await import('./wardrobe-catalog.mjs');
+const { WARDROBE, FREE_HUMAN_LOOKS } = await import('./wardrobe-catalog.mjs');
 assert.deepEqual(Object.keys(WIRE_MODELS), ['m', ...WARDROBE.map(look => look.wire)]);
 assert.equal(lookModel({ pm: 'ash' }), 'ashenborn');
 assert.deepEqual(lookNftRef({ nft: { c: '589', i: ID.toLowerCase() } }), { c: '589', i: ID });
@@ -40,6 +40,21 @@ assert.equal(lookNftRef({ nft: { c: 'evil', i: ID } }), null, 'unknown collectio
 assert.equal(lookNftRef({ nft: { c: 'fk', i: 'nope' } }), null, 'bad token id');
 assert.equal(myPmWire('', { getItem: () => null, setItem() {}, removeItem() {} }), 'h', 'the local default sends the basic human');
 assert.equal(myPmWire('?playermodel=gas-mask-guy', null), 'h');
+{
+  const entries = new Map(), storage = { getItem: key => entries.get(key) };
+  for (const { id, wire } of FREE_HUMAN_LOOKS) {
+    entries.set('bc-guest-human-look', id);
+    assert.equal(myPmWire('', storage), wire);
+    assert.equal(lookModel({ pm: wire }), id);
+  }
+  entries.set('bcToken', 'wallet-token');
+  entries.set('bcAcct', 'wallet-account');
+  assert.equal(myPmWire('', storage), 'h', 'guest look does not overwrite wallet look');
+  entries.clear();
+  entries.set('bc-guest-human-look', 'ashenborn');
+  assert.equal(myPmWire('', storage), 'h', 'guest storage accepts only free humans');
+}
+
 
 // ---- 2) NFT art: one fetch per token, shared by every peer wearing it; misses retry later
 { clearNftLookCache(); let calls = 0;

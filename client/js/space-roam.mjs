@@ -5,10 +5,14 @@
 // Draws: sky 1, stars 1, sun 2, Earth 2, Moon 1, Meme Planet 1, belt 1 (instanced), speed lines 1.
 // HUD: speed + nearest destination in the flight bar, one marker per destination (edge arrow when off-screen)
 // and one compact proximity prompt placed with the notify lane's slot picker (never mid-screen).
+import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control-settings.mjs';
+import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
-import { BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
+import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
+import { orbitPalette } from './chain-city.mjs';
+import { flightAudio } from '../space/flight-audio.mjs';
 
 export const SPACE_LAYER = 5;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -61,21 +65,24 @@ float fbm(vec3 p,float oct){float a=.5,s=0.;for(int i=0;i<5;i++){if(float(i)>=oc
 // One program for Earth and the Moon (kind/colours are uniforms, never baked into the shader text).
 function planetMaterial(kind, oct, extra = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) }, ...extra },
+    uniforms: { uSun: { value: SUN }, uKind: { value: kind }, uOct: { value: oct }, uFreq: { value: kind ? 4 : 22 }, uT: { value: 0 }, uCity: { value: V(0, 1, 0) },
+      uOcean: {value:V(.008,.04,.13)}, uShore:{value:V(.02,.13,.3)},
+      uTerrain:{value:V(.1,.22,.07)}, uHigh:{value:V(.4,.33,.2)},
+      uCityLight:{value:V(1.,.6,.25)}, uBeacon:{value:V(1.,.45,.12)}, uBeaconSize:{value:.014}, ...extra },
     vertexShader: `varying vec3 vN;varying vec3 vO;
 void main(){vO=normalize(position);vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity;varying vec3 vN;varying vec3 vO;
+    fragmentShader: `uniform vec3 uSun;uniform float uKind;uniform float uOct;uniform float uFreq;uniform float uT;uniform vec3 uCity,uOcean,uShore,uTerrain,uHigh,uCityLight,uBeacon;uniform float uBeaconSize;varying vec3 vN;varying vec3 vO;
 ${NOISE}
 void main(){vec3 n=normalize(vN),o=vO;float lit=dot(n,uSun),day=smoothstep(-.15,.25,lit),sh=max(lit,0.);vec3 col;
  if(uKind<.5){
   float h=fbm(o*uFreq+vec3(4.2),uOct),land=smoothstep(.5,.535,h);
-  vec3 sea=mix(vec3(.008,.04,.13),vec3(.02,.13,.3),smoothstep(.25,.5,h));
-  vec3 gr=mix(vec3(.1,.22,.07),vec3(.4,.33,.2),smoothstep(.56,.74,h));
+  vec3 sea=mix(uOcean,uShore,smoothstep(.25,.5,h));
+  vec3 gr=mix(uTerrain,uHigh,smoothstep(.56,.74,h));
   col=mix(sea,gr,land);
   float cl=smoothstep(.56,.78,fbm(o*uFreq*1.9+vec3(uT*.002,1.7,0.),uOct));col=mix(col,vec3(.96),cl*.65);
   col*=.03+1.15*sh;
-  float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=vec3(1.,.6,.25)*city*(1.-day)*.8;
-  float burn=smoothstep(.014,0.,distance(o,uCity));col+=vec3(1.,.45,.12)*burn*(1.1-day*.6);
+  float city=smoothstep(.62,.74,n3(o*uFreq*30.))*land*(1.-cl);col+=uCityLight*city*(1.-day)*.8;
+  float burn=1.-smoothstep(0.,uBeaconSize,distance(o,uCity));col+=uBeacon*burn*(1.1-day*.6);
  }else{
   float h=fbm(o*uFreq+vec3(9.1),uOct),cr=smoothstep(.55,.7,n3(o*uFreq*3.5))*.35;
   col=mix(vec3(.26,.25,.24),vec3(.62,.6,.57),h)-cr*.25;col*=.02+1.05*sh;
@@ -136,13 +143,21 @@ function css() {
 #bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation}
 #bcSpPrompt[data-action=scan]{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcSpPrompt small{font-weight:500;opacity:.8;font-size:12px;margin-left:6px}
-#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}`;
+#bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}
+#bcSpFade[data-scene=arrival]{display:grid;place-items:center;text-align:center;box-sizing:border-box;padding:24px;background:radial-gradient(ellipse at 50% 60%,#19394a,#0b1726 42%,#04080f 78%);color:#eefbff;transition-duration:.12s}
+#bcSpFade:not([data-scene=arrival]) .fwArrival,#bcSpFade:not(.on) .fwArrival{visibility:hidden}
+.fwArrival{max-width:100%;display:grid;justify-items:center;gap:clamp(5px,2vmin,16px);font:600 .76rem system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.fwArrival strong{font-size:clamp(1.65rem,8vmin,4.6rem);line-height:1;letter-spacing:.09em}
+.fwArrival span{color:#b1dce9}
+.fwArrival i{width:clamp(34px,13vmin,88px);height:clamp(34px,13vmin,88px);border:1px solid #6aa6b8;border-radius:50%;display:grid;place-items:center;transform:rotate(-24deg)}
+.fwArrival i::before{content:"";width:144%;height:45%;border:1px solid #abe7f0;border-radius:50%}
+@media(prefers-reduced-motion:reduce){#bcSpFade{transition:none!important}}`;
   document.head.append(s);
 }
 
 const WHITE = new THREE.Color(0xffffff);
-export function createSpaceRoam({ city, onAction }) {
-  const c = city, S = c.S, C = c.C, low = c.TIER === 'low';
+export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
+  const c = city, S = c.S, C = c.C, low = c.TIER === 'low', audio = flightAudio(city);
   css();
   const root = new THREE.Group(); root.name = 'space_roam'; root.position.copy(ORIGIN); S.add(root);
   const add = (o, parent = root) => { parent.add(o); return o; };
@@ -195,7 +210,7 @@ export function createSpaceRoam({ city, onAction }) {
   atmo.position.copy(earth.position); atmo.renderOrder = 1;
   const cityBeacon = add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture([[0, '#fff1d0'], [.2, 'rgba(255,140,40,.7)'], [1, 'rgba(255,90,20,0)']]),
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
-  cityBeacon.position.set(0, EARTH.y + EARTH.radius + 30, 0); cityBeacon.scale.setScalar(520);
+  cityBeacon.position.set(BURN_CITY_BEACON.x, BURN_CITY_BEACON.y, BURN_CITY_BEACON.z); cityBeacon.scale.setScalar(520);
   // Moon (same program as Earth, uniforms differ)
   const moonB = BODIES.find(b => b.id === 'moon');
   const moon = add(new THREE.Mesh(new THREE.SphereGeometry(moonB.radius, 48, 32), planetMaterial(1, low ? 3 : 4)));
@@ -245,22 +260,84 @@ export function createSpaceRoam({ city, onAction }) {
   // ---- HUD: destination markers + the proximity prompt
   const hud = document.createElement('div'); hud.id = 'bcSpRoam'; hud.hidden = true; document.body.append(hud);
   const COLORS = { 'memes-planet': '#6ff3ff', iss: '#ffffff', earth: '#ffb067', moon: '#d6d2c8', belt: '#c8a98a', 'burn-station': '#ff8a3a' };
-  const marks = new Map(BODIES.map(b => {
+  const marks = new Map(bodies.map(b => {
     const el = document.createElement('div'); el.className = 'sr-m'; el.style.setProperty('--c', COLORS[b.id] || '#fff');
     el.innerHTML = '<i></i><span></span>'; hud.append(el); return [b.id, { el, label: el.querySelector('span'), last: '' }];
   }));
+  const newPlanets = bodies.filter(b => b.kind === 'civilization');
+  const planetGeo = newPlanets.length ? new THREE.SphereGeometry(1, low ? 16 : 24, low ? 10 : 16) : null;
+  const pilotPlanets = newPlanets.map(b => {
+    const spec=orbitPalette(b.city);
+    const cool=b.city==='sui';
+    const palette=spec?[spec.ocean,spec.shore,spec.terrain,spec.high,spec.cityLight,spec.beacon]:cool?[[.005,.08,.2],[.022,.2,.52],[.08,.19,.35],[.42,.57,.7],[.23,.8,1],[.45,.88,1]]:
+      [[.028,.008,.13],[.11,.016,.3],[.07,.25,.12],[.23,.42,.17],[.5,.98,.45],[.75,.5,1]];
+    const keys=['uOcean','uShore','uTerrain','uHigh','uCityLight','uBeacon'];
+    const color=Object.fromEntries(keys.map((k,i)=>[k,{value:V(...palette[i])}]));
+    const texture=planetMaterial(0,low?2:3,{...color,uFreq:{value:spec?.freq||(cool?12:16)},uCity:{value:V(0,.26,.96).normalize()},uBeaconSize:{value:.1}});
+    const o = add(new THREE.Mesh(planetGeo, texture));
+    o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
+  });
   const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;
   document.body.append(promptEl);
-  let prompt = null, promptKey = '', placedAt = 0, lastPlace = null;
+  const picker = createSpacePromptPicker();
+  const choices = document.createElement('div');
+  choices.id = 'bcSpChoices'; choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
+  choices.style.cssText = 'position:fixed;z-index:49;top:max(env(safe-area-inset-top),8px);left:50%;transform:translateX(-50%);width:min(290px,76vw);max-height:min(58dvh,330px);overflow:auto;padding:8px;border-radius:12px;background:#07101eed;border:1px solid #7ecdf8;color:#edfaff;font:14px system-ui;box-sizing:border-box';
+  const choicesHint = document.createElement('p'); choicesHint.style.cssText='margin:0 0 6px;font-size:12px';
+  const choiceRows = document.createElement('div');
+  choices.append(choicesHint,choiceRows); document.body.append(choices);
+  const buttons = new Map();
+  let promptKey = '', placedAt = 0, lastPlace = null;
+  const touchOnly = () => c.MOBILE && matchMedia('(pointer:coarse)').matches;
+  const run = p => onAction({ ...p });
+  function renderChoices(focus = false) {
+    choices.hidden = !picker.active;
+    if (choices.hidden) return;
+    const hint=touchOnly() ? 'Choose a nearby action' : '↑ / ↓ Choose · ' + keyNames('interact') + ' Confirm · Esc Close';
+    if (choicesHint.textContent!==hint) choicesHint.textContent=hint;
+    const ids = new Set(picker.items.map(promptId));
+    for (const [id,b] of buttons) if (!ids.has(id)) { b.remove(); buttons.delete(id); }
+    for (const [i,p] of picker.items.entries()) {
+      const id=promptId(p); let b=buttons.get(id);
+      if (!b) {
+        b=document.createElement('button'); b.type='button'; buttons.set(id,b);
+        b.style.cssText='display:block;width:100%;min-height:44px;margin:3px 0;border:1px solid #65849b;border-radius:7px;color:inherit;text-align:left;padding:6px 8px;background:#122639;font:inherit;touch-action:manipulation';
+        b.addEventListener('click', e => { e.stopPropagation(); picker.select(id,run); renderChoices(); });
+      }
+      if (choiceRows.children[i] !== b) choiceRows.insertBefore(b,choiceRows.children[i] || null);
+      if (b.textContent !== p.label) b.textContent = p.label;
+      const selected = picker.active===id;
+      if (b.getAttribute('aria-current')!==String(selected)) {
+        b.setAttribute('aria-current',String(selected)); b.style.background=selected?'#1e5674':'#122639';
+      }
+      if (selected && focus) { b.focus({preventScroll:true}); b.scrollIntoView({block:'nearest'}); }
+    }
+  }
+  function activatePrompt() {
+    const before = picker.active;
+    const handled = picker.activate(run);
+    if (!before && picker.active) window.__flightRelease?.();
+    renderChoices(!before && !!picker.active && !touchOnly());
+    return handled;
+  }
+  function actionKey(e) {
+    if (!picker.items.length || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable]')) return false;
+    if (matchesSpaceKey('interact',e.code)) { if (!e.repeat) activatePrompt(); return true; }
+    if (!picker.active) return false;
+    if (e.code==='Escape') { picker.close(); renderChoices(); promptEl.focus({preventScroll:true}); return true; }
+    if (e.code==='ArrowUp'||e.code==='ArrowDown') { picker.step(e.code==='ArrowUp'?-1:1); renderChoices(true); return true; }
+    return false;
+  }
   promptEl.addEventListener('pointerdown', e => e.stopPropagation());
-  promptEl.addEventListener('click', e => { e.stopPropagation(); if (prompt) onAction({ ...prompt }); });
+  promptEl.addEventListener('click', e => { e.stopPropagation(); if (picker.active) { picker.close(); renderChoices(); } else activatePrompt(); });
+  choices.addEventListener('pointerdown', e => e.stopPropagation());
   function placePrompt() {
     const vw = innerWidth, vh = innerHeight;
     promptEl.style.visibility = 'hidden';
     let reserved = [];
     try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    // the flight HUD and any toast already in the lane (the lane container itself spans the screen: use its cards)
-    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #bcNotifyLane > .toast')) {
+    // Keep flight actions clear of the HUD, the mission tracker and visible toast cards.
+    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #fwCrateOpen, #bcNotifyLane > .toast')) {
       if (el.hidden) continue; const r = el.getBoundingClientRect();
       if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
     }
@@ -272,23 +349,44 @@ export function createSpaceRoam({ city, onAction }) {
     promptEl.style.visibility = ''; placedAt = performance.now();
   }
   let promptText = '';
-  function setPrompt(p) {
-    const key = p ? p.id + ':' + p.action : '';
-    prompt = p;
-    const text = p ? p.label + '|' + (p.sub || '') : '';
-    if (text !== promptText) {
-      promptText = text; promptEl.replaceChildren();
-      if (p) { promptEl.append(p.label); if (p.sub) { const s = document.createElement('small'); s.textContent = p.sub; promptEl.append(s); } }
+  function setPrompts(items) {
+    picker.update(items);
+    const p=items[0], several=items.length>1;
+    const key=p?promptId(p)+':'+items.length:'';
+    const prefix=touchOnly()?'':keyNames('interact')+' · ';
+    const text=p?prefix+(several?'Nearby actions ('+items.length+')':p.label):'';
+    const sub=p&&!several?p.sub||'':'';
+    if (text+'|'+sub!==promptText) {
+      promptText=text+'|'+sub; promptEl.replaceChildren();
+      if (p) { promptEl.append(text); if (sub) { const s=document.createElement('small');s.textContent=sub;promptEl.append(s); } }
     }
-    if (key !== promptKey) {
-      promptKey = key; promptEl.hidden = !p; promptEl.dataset.action = p?.action || '';
+    if (key!==promptKey) {
+      promptKey=key; promptEl.hidden=!p; promptEl.dataset.action=several?'choose':p?.action||'';
+      promptEl.setAttribute('aria-haspopup',several?'true':'false');
+      if (p) promptEl.setAttribute('aria-label',several?'Nearby actions ('+items.length+')':p.label);
       if (p) placePrompt();
-    } else if (p && performance.now() - placedAt > 700) placePrompt();
+    } else if (p&&performance.now()-placedAt>700) placePrompt();
+    if (several) promptEl.setAttribute('aria-expanded',String(!!picker.active));
+    else promptEl.removeAttribute('aria-expanded');
+    renderChoices();
   }
+  const setPrompt = p => setPrompts(p ? [p] : []);
+  addEventListener(SPACE_SETTINGS_EVENT,()=>setPrompts(picker.items));
 
-  const fade = document.createElement('div'); fade.id = 'bcSpFade'; document.body.append(fade);
-  const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
-  const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
+  const fade = document.createElement('div'); fade.id = 'bcSpFade'; fade.setAttribute('aria-hidden','true');
+  const arrival = document.createElement('div'); arrival.className = 'fwArrival';
+  const orbit = document.createElement('i');
+  const title = document.createElement('strong'); title.textContent = 'The Far Wake';
+  const status = document.createElement('span'); status.textContent = 'Entering orbit';
+  arrival.append(orbit, title, status); fade.append(arrival); document.body.append(fade);
+  const flash = (ms, scene) => new Promise(r => {
+    fade.dataset.scene = scene === 'arrival' ? 'arrival' : 'plain';
+    fade.setAttribute('aria-hidden', String(scene !== 'arrival'));
+    fade.classList.add('on'); setTimeout(r, ms);
+  });
+  const unflash = () => requestAnimationFrame(() => {
+    fade.classList.remove('on'); fade.setAttribute('aria-hidden','true');
+  });
 
   // ---- enter / leave (camera layer + far plane; the City keeps simulating nothing while paused)
   let active = false, saved = null, pauseHook = false;
@@ -305,7 +403,7 @@ export function createSpaceRoam({ city, onAction }) {
     if (!pauseHook) { pauseHook = true; (window.__preRender = window.__preRender || []).push(() => { if (active) window.__cityPaused = true; }); }
   }
   function exit() {
-    if (!active) return; active = false;
+    if (!active) return; active = false; audio.stop();
     C.layers.mask = saved.mask; C.near = saved.near; C.far = saved.far; C.fov = saved.fov; C.updateProjectionMatrix();
     if (c.bokeh) c.bokeh.enabled = saved.bokeh;
     document.body.classList.remove('bc-space'); hud.hidden = true; setPrompt(null);
@@ -316,8 +414,9 @@ export function createSpaceRoam({ city, onAction }) {
   const tmp = V(), cam = V(), fwd = V(), proj = V();
   let hemi = null, amb = null, hudT = 0;
   for (const o of S.children) { if (o.isHemisphereLight) hemi = o; else if (o.isAmbientLight) amb = o; }
-  function frame(dt, { shipWorld, speed, selected, t }) {
+  function frame(dt, { shipWorld, speed, selected, t, power = null }) {
     if (!active) return;
+    audio.propulsion(power);
     cam.copy(C.position); sky.position.copy(cam);
     // the City's lights keep running their day cycle: give the ship/ISS a steady sunlit look up here (no recompiles: intensity only)
     if (hemi) hemi.intensity = 1.25; if (amb) amb.intensity = .55;
@@ -334,7 +433,7 @@ export function createSpaceRoam({ city, onAction }) {
     const local = { x: shipWorld.x - ORIGIN.x, y: shipWorld.y - ORIGIN.y, z: shipWorld.z - ORIGIN.z };
     C.updateMatrixWorld(); fwd.set(0, 0, -1).applyQuaternion(C.quaternion);
     const vw = innerWidth, vh = innerHeight;
-    for (const d of destinations(local, t)) {
+    for (const d of destinations(local, t, bodies)) {
       const m = marks.get(d.id); if (!m) continue;
       tmp.set(d.point.x + ORIGIN.x, d.point.y + ORIGIN.y, d.point.z + ORIGIN.z).applyMatrix4(C.matrixWorldInverse);
       let e;
@@ -346,19 +445,19 @@ export function createSpaceRoam({ city, onAction }) {
       m.el.classList.toggle('flip', flip);
       m.el.classList.toggle('off', !e.on); m.el.classList.toggle('sel', d.id === selected);
       if (!e.on) m.el.style.setProperty('--a', (-e.angle) + 'rad');
-      const txt = `${BODIES.find(b => b.id === d.id).name} · ${formatRange(d.distance)}`;
+      const txt = `${d.name} · ${formatRange(d.distance)}`;
       if (txt !== m.last) { m.last = txt; m.label.textContent = txt; }
     }
   }
   // Galaxy on Fire systems (client/space/gof.mjs): away from the Burn system the home bodies, their markers and their
   // prompts go away and the sky takes the system's tint (material colour only: no new program).
-  let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt];
+  let home = true; const homeObjs = [earth, atmo, cityBeacon, moon, globe, globeGlow, belt, ...pilotPlanets];
   function setHome(on, tint = 0xffffff) {
     home = !!on; for (const o of homeObjs) o.visible = home; skyMesh.material.color.setHex(home ? 0xffffff : tint); if (skybox.status === 'ready' && !home) skyMesh.material.color.lerp(WHITE, .45);   // the photo sky takes a lighter hue
     for (const m of marks.values()) m.el.style.display = home ? '' : 'none';
   }
-  const api = { root, ready, enter, exit, frame, setPrompt, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
-    skybox, stats: () => ({ skybox: skybox.status, calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: prompt && { ...prompt }, place: lastPlace }) };
+  const api = { root, ready, enter, exit, frame, setPrompt, setPrompts, actionKey, flash, unflash, setHome, get home() { return home; }, get active() { return active; }, layer: SPACE_LAYER,
+    skybox, stats: () => ({ skybox: skybox.status, calls: c.R?.info?.render?.calls, programs: c.R?.info?.programs?.length, rocks: N, prompt: picker.items[0] ? { ...picker.items[0] } : null, place: lastPlace }) };
   return api;
 }
 

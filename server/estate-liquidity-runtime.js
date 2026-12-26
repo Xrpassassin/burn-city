@@ -43,6 +43,7 @@ function estateCashReserve(db){
  n+=require('./estate-upgrade-payouts').routedPrincipalDrops(db); // routed upgrade XRP is estate cash until deposited
  n+=require('./estate-plx-migration').migrationHeldXrpDrops(db); // migration XRP mid-route is estate cash
  n+=require('./estate-pollux-xrp').xrpRewardReserve(db);
+ n+=require('./xc-estates').xrpCashReserve(db); // cross-chain estates: fronted principal + carved income (0 when unused)
  n+=rewardCashReserve(db);if(n<0n)throw Error('capital_reserve_underflow');return n.toString();
 }
 function estateGuardReserve(db){

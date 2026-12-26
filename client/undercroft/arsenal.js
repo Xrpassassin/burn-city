@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TIERS } from './loot.mjs';
+import { approachMotion, carryBlend, gripTarget } from './weapon-motion.mjs';
 const URL_ARSENAL = new URL('assets/models/arsenal.glb', import.meta.url).href;
 
 // Quaternius palette (linear) so procedural pieces match the pack
@@ -87,26 +88,29 @@ export class Rig {
   // hero: Hero; lib: arsenal; o: { model, kind, shield, quiver }
   constructor(hero, lib, o) {
     this.h = hero; this.lib = lib; this.kind = KINDS[o.kind] || KINDS.one; this.kindId = o.kind; this.modelId = o.model; this.M = MODELS[o.model] || {};
-    this.pose = { draw: 0, aim: 0, thrust: 0, two: 0, loaded: 1, nock: 1, carry: 1 }; this.objs = [];
+    this.pose = { draw: 0, aim: 0, thrust: 0, two: 0, loaded: 1, nock: 1, carry: 1 }; this.objs = []; this.materials = [];
     this.w = lib.make(o.model); this.objs.push(this.w);
-    if (o.tint) this.w.traverse(m => { if (m.isMesh && m.material === lib.mat) { m.material = lib.mat.clone(); m.material.emissive = new THREE.Color(o.tint); m.material.emissiveIntensity = .55; hero.mats.push(m.material); } });
+    if (o.tint) this.w.traverse(m => { if (m.isMesh && m.material === lib.mat) { m.material = lib.mat.clone(); m.material.emissive = new THREE.Color(o.tint); m.material.emissiveIntensity = .55; this.ownMaterial(m.material); } });
     // rarity sheen (Dec 5, 2026 polish): Uncommon+ pieces in hand get a faint emissive in their tier colour that breathes slowly
     // on Rare+. Same material type as the arsenal's, so no new shader program: emissive/intensity are uniforms. ?gearglow=0 = off.
     if (!o.tint && o.tier >= 1 && GEARGLOW) this.sheen = [];
     if (this.sheen) { const c = new THREE.Color(TIERS[Math.min(4, o.tier)].col), base = SHEEN[Math.min(4, o.tier)];
-      const dye = obj => obj && obj.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c.clone(); mt.emissiveIntensity = base; mt.userData.e0 = mt.emissive.clone(); mt.userData.ei0 = base; hero.mats.push(mt); this.sheen.push(mt); });
+      const dye = obj => obj && obj.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c.clone(); mt.emissiveIntensity = base; mt.userData.e0 = mt.emissive.clone(); mt.userData.ei0 = base; this.ownMaterial(mt); this.sheen.push(mt); });
       dye(this.w); this.sheenBase = base; this.sheenPulse = o.tier >= 2; }
     if (o.shTier >= 1 && GEARGLOW) this.shTier = o.shTier;
     this.holder = { r: hero.handHolder('r'), l: hero.handHolder('l') };
     this.place('hand');
+    this.carryPos = this.w.position.clone(); this.carryRot = this.w.quaternion.clone();
+    this.support = 1; this.carryMatrix = new THREE.Matrix4(); this.carryQ = new THREE.Quaternion();
     if (o.shield) { this.sh = lib.make(o.shield); this.objs.push(this.sh);
-      if (this.shTier) { const c = new THREE.Color(TIERS[Math.min(4, this.shTier)].col), base = SHEEN[Math.min(4, this.shTier)]; this.sh.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c; mt.emissiveIntensity = base; mt.userData.e0 = c.clone(); mt.userData.ei0 = base; hero.mats.push(mt); }); } this.holder.l.add(this.sh); this.sh.rotation.set(0, -Math.PI / 2, 0); this.sh.position.set(-.075, .03, 0); }
+      if (this.shTier) { const c = new THREE.Color(TIERS[Math.min(4, this.shTier)].col), base = SHEEN[Math.min(4, this.shTier)]; this.sh.traverse(m => { if (!m.isMesh || m.material !== lib.mat) return; const mt = m.material = lib.mat.clone(); mt.emissive = c; mt.emissiveIntensity = base; mt.userData.e0 = c.clone(); mt.userData.ei0 = base; this.ownMaterial(mt); }); } this.holder.l.add(this.sh); this.sh.rotation.set(0, -Math.PI / 2, 0); this.sh.position.set(-.075, .03, 0); }
     if (this.kind.ranged === 'arrow' || o.quiver) { this.qv = lib.make('quiver'); this.objs.push(this.qv); const sp = hero.bone('spine_03'); const hq = hero.boneHolder(sp); hq.add(this.qv); this.qv.position.set(.1, -.18, -.16); this.qv.rotation.set(-.25, 0, -.35); }
     if (this.kind.ranged === 'arrow') { this.ammo = lib.make('arrow'); this.objs.push(this.ammo); hero.root.add(this.ammo); this.ammo.visible = false;
       this.str = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(), V()]), new THREE.LineBasicMaterial({ color: 0xe8e0d0 })); this.str.frustumCulled = false; hero.root.add(this.str); this.objs.push(this.str); }
     if (this.kindId === 'crossbow') { const st = this.w.getObjectByName('string'); if (st) { st.geometry = st.geometry.clone(); this.objs.push({ parent: null }); this._sg = st.geometry; } }
     if (this.kind.ranged === 'bolt') { this.ammo = lib.make('bolt'); this.objs.push(this.ammo); this.w.add(this.ammo); this.ammo.position.set(0, .03, .045); }
   }
+  ownMaterial(m) { this.h.mats.push(m); this.materials.push(m); }
   // hand: weapon parented to the main hand bone (grip point on the palm); proc: weapon placed in body space by pose()
   place(mode) {
     this.mode = mode; const w = this.w, M = this.M;
@@ -114,18 +118,30 @@ export class Rig {
       const side = this.kind.hand; this.holder[side].add(w);
       if (this.kindId === 'bow') { const a = M.a != null ? M.a : .9; w.rotation.set(Math.PI / 2 + a, 0, 0); w.rotateY(M.ry != null ? M.ry : Math.PI / 2); w.position.set(.03, .085, .015); }
       else if (this.kindId === 'crossbow') { const a = M.a != null ? M.a : -.5, g = -.06; w.rotation.set(Math.PI / 2 + a, 0, 0); w.position.set(-.03, .085 + Math.sin(a) * g, .015 - g * Math.cos(a)); }
-      else { const a = this.M.aIdle != null && !this.pose.atk ? this.M.aIdle : this.M.a != null ? this.M.a : .75; this._a = a; w.rotation.set(Math.PI / 2 + a, 0, 0); w.position.set(-.03, .085 - Math.sin(a) * (-(M.g || 0)), .015 - (M.g || 0) * Math.cos(a)); }
+      else this.heldTilt(this._a ?? M.aIdle ?? M.a ?? .75);
     } else this.h.root.add(w);
   }
-  apply() {
+  heldTilt(angle) {
+    this._a = angle;
+    this.w.rotation.set(Math.PI / 2 + angle, 0, 0);
+    const g = this.M.g || 0;
+    this.w.position.set(-.03, .085 + Math.sin(angle) * g, .015 - g * Math.cos(angle));
+  }
+  apply(dt = 0) {
     const h = this.h, p = this.pose, k = this.kind; h.root.updateMatrixWorld(true);
     const wantProc = k.proc && (p.aim > .01 || p.thrust > .01 || k.proc === 'spear');
     if (wantProc && this.mode !== 'proc') this.place('proc'); else if (!wantProc && this.mode !== 'hand') this.place('hand');
-    if (this.mode === 'hand' && this.M.aIdle != null && this._a !== (this.pose.atk ? this.M.a : this.M.aIdle)) this.place('hand');
+    this.support = approachMotion(this.support, gripTarget(h.curName), dt, 18);
+    if (this.mode === 'hand' && this.M.aIdle != null) {
+      this.heldTilt(approachMotion(this._a, p.atk ? this.M.a : this.M.aIdle, dt, 20));
+    }
     if (this.mode === 'proc') this[k.proc]();
     else if ((k.two || p.two > .01) && this.M.g2 != null) { // second hand on the haft
       const w = this.w; w.updateMatrixWorld(true); const t = w.localToWorld(_v1.set(0, this.M.g2, 0)); const ax = _v2.set(0, 1, 0).transformDirection(w.matrixWorld);
-      h.grip('l', t, ax, null, k.two ? 1 : p.two); }
+      h.grip('l', t, ax, null, k.two ? this.support : p.two);
+    }
+    if (this.kindId === 'crossbow') this.crossbowReady();
+    if (this.kindId === 'thrown') this.w.visible = !(p.released || this._stowed);
     if (this.str) this.string();
     if (this.sheenPulse && !(this.h.flash > 0)) { const k = this.sheenBase * (1 + .45 * Math.sin(performance.now() / 650)); for (const m of this.sheen) m.emissiveIntensity = k; }
   }
@@ -145,6 +161,19 @@ export class Rig {
     h.grip('r', this.W(0, this.M.g, 0), ax, V(0, -1, 0).applyQuaternion(h.root.getWorldQuaternion(_q)), 1);
     h.grip('l', this.W(0, this.M.g2, 0), ax, V(0, -1, 0).applyQuaternion(h.root.getWorldQuaternion(_q)), 1);
   }
+  // Match the animated carry pose at the start/end of aim before handing
+  // the prop to IK. At firing readiness this has zero effect on the transform.
+  blendCarry(aim) {
+    const k = carryBlend(aim);
+    if (k) {
+      const hand = this.holder[this.kind.hand];
+      const from = this.carryMatrix.copy(this.h.root.matrixWorld).invert().multiply(hand.matrixWorld);
+      this.w.position.lerp(_v4.copy(this.carryPos).applyMatrix4(from), k);
+      this.carryQ.setFromRotationMatrix(_m.extractRotation(from)).multiply(this.carryRot);
+      this.w.quaternion.slerp(this.carryQ, k);
+    }
+    this.w.updateMatrixWorld(true);
+  }
   bow() {
     const p = this.pose, h = this.h, sL = this.bp('upperarm_l', V()), sR = this.bp('upperarm_r', V()), head = this.bp('Head', V());
     const pitch = p.aimPitch || 0, D = V(0, Math.sin(pitch), Math.cos(pitch)); const arm = h.armLen('l');
@@ -152,7 +181,7 @@ export class Rig {
     const cant = V(.18, 1, 0).normalize(); const towardArcher = D.clone().negate();
     // bow +Y up (canted), +X (string side) towards the archer
     const w = this.w, y = cant.clone().sub(D.clone().multiplyScalar(cant.dot(D))).normalize(), x = towardArcher, z = new THREE.Vector3().crossVectors(x, y);
-    _m.makeBasis(x, y, z); w.quaternion.setFromRotationMatrix(_m); w.position.copy(grip); w.updateMatrixWorld(true);
+    _m.makeBasis(x, y, z); w.quaternion.setFromRotationMatrix(_m); w.position.copy(grip); this.blendCarry(p.aim);
     const rq = h.root.getWorldQuaternion(new THREE.Quaternion()), Dw = D.clone().applyQuaternion(rq), yw = y.clone().applyQuaternion(rq);
     h.grip('l', this.W(0, 0, 0), yw, Dw, p.aim);
     const anchor = head.clone().add(V(-.05, -.07, .1)); const rest = grip.clone().addScaledVector(D, -this.M.str);
@@ -168,9 +197,12 @@ export class Rig {
     const grip = sR.clone().add(V(.1, .07, 0)).addScaledVector(D, .22 * p.aim + .1);
     this.setW(grip, D, V(0, 0, 0).add(V(0, 1, 0))); // +X toward up -> we want +Z up: rotate after
     const w = this.w; const y = D.clone().normalize(), zUp = V(0, 1, 0).sub(y.clone().multiplyScalar(y.y)).normalize(), x = new THREE.Vector3().crossVectors(y, zUp);
-    _m.makeBasis(x, y, zUp); w.quaternion.setFromRotationMatrix(_m); w.position.copy(grip); w.updateMatrixWorld(true);
+    _m.makeBasis(x, y, zUp); w.quaternion.setFromRotationMatrix(_m); w.position.copy(grip); this.blendCarry(p.aim);
     const rq = h.root.getWorldQuaternion(new THREE.Quaternion()), Dw = D.clone().applyQuaternion(rq), down = V(0, -1, 0).applyQuaternion(rq);
     h.grip('r', this.W(0, 0, -.03), Dw, down, p.aim); h.grip('l', this.W(0, this.M.g2, -.03), Dw, down, p.aim);
+  }
+  crossbowReady() {
+    const p = this.pose, w = this.w;
     if (this.ammo) this.ammo.visible = !!p.loaded;
     const s = w.getObjectByName('string'); if (s) { const pa = s.geometry.attributes.position; pa.setXYZ(1, 0, p.loaded ? .16 : .29, p.loaded ? .04 : .01); pa.needsUpdate = true; }
   }
@@ -178,5 +210,10 @@ export class Rig {
     if (this.kindId === 'bow') return { pos: this.h.root.localToWorld(this.S ? this.S.clone() : V()), dir: V(0, 0, 1).applyQuaternion(this.h.root.getWorldQuaternion(new THREE.Quaternion())) };
     const w = this.w; return { pos: w.localToWorld(V(0, .4, .04)), dir: V(0, 1, 0).transformDirection(w.matrixWorld) };
   }
-  dispose() { for (const o of this.objs) { o.parent && o.parent.remove(o); } if (this.str) { this.str.geometry.dispose(); this.str.material.dispose(); } if (this._sg) this._sg.dispose(); }
+  dispose() { for (const o of this.objs) { o.parent && o.parent.remove(o); } if (this.str) { this.str.geometry.dispose(); this.str.material.dispose(); } if (this._sg) this._sg.dispose();
+    for (const mat of this.materials) {
+      const i = this.h.mats.indexOf(mat); if (i >= 0) this.h.mats.splice(i, 1);
+      mat.dispose();
+    }
+  }
 }

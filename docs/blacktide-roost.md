@@ -112,10 +112,7 @@ settings replace the tumble with a small hop.
 
 ## Training yard preview
 
-Open **Chicken training yard** with `?roostpreview=1`. Three free obstacle
-courses improve Speed (Deck Dash), Agility (Crate Slalom), or Stamina (Long
-Haul). Press Space / Up or tap **Jump**. Clean obstacles earn XP after a
-finished run. Levels cap at three and affect only the browser's practice bird.
+Open **Chicken Training Yard** with `?roostpreview=1`. Free drills improve running, swimming, and flying for Chicken Run. Agility and stamina drills remain available. Clean obstacles earn XP after a finished run. Levels cap at three and affect only the browser's practice bird.
 The KYC3-themed grain button is a free cosmetic feed sample; it never reads
 or spends a wallet balance or changes XP. This is not ranked or backed by
 server-owned progression. A ranked release needs authoritative server XP,
@@ -129,3 +126,56 @@ by training, matchmaking, or the fight simulation. The treasury trust
 line and KYC3 issuer/destination and burn policy are not configured by
 this update. House bots fill the local exhibition opponent slot; no
 ranked queue, owned cosmetics, or ranked payouts are enabled.
+## Offline ownership, receipt, and wardrobe work
+
+The internal ownership store binds a first-sale order to the signed-in buyer,
+server catalog, memo, destination tag, account sequence, and finite ledger
+window. The UI timer is not a settlement cutoff. A receipt found after a tab
+close, app restart, or quote timeout still grants the same bird if it landed
+inside the original ledger window. Issuer returns require the exact buyer
+trust-line debit, not just the amount printed on the transaction. Shared claim
+replay and the grant are idempotent; the bird and paid order commit together.
+
+This milestone does not publish a signing link, accept funds, or expose any
+checkout route. Before enabling a separate rollout, verify Xaman preserves
+the pinned sequence and last ledger; add a history-backed reconciler for
+missing callbacks; and test both successful and definitively expired orders.
+Never offer a replacement payment after an elapsed wall-clock timer alone.
+A replacement needs authoritative finality and complete ledger history.
+Label the payment an issuer return, not a verified permanent burn. Resale
+must preserve the bird ID and outfit and is a separate workflow.
+
+See [XRPL reliable submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission)
+and [Payment issuer rules](https://xrpl.org/docs/references/protocol/transactions/types/payment).
+
+The signing adapter only produces a request with `submit: false` and has no
+broadcast method. It accepts a signed blob only for the order's bound Xaman
+payload UUID and exactly matching payment (including sequence, ledger window
+and a capped fee). The draft restricts signing to a single master key; a later
+integration may support other authorized signer types after separate tests.
+The payload UUID and computed hash survive restarts; the bearer signed blob is
+not stored in the database or exposed by a status lookup. Recover it from the
+same Xaman payload and recheck it before use.
+
+The expiration adapter checks the complete validated range and scans bounded
+account history with pagination. A missing page, changed range, outage, or
+ambiguous issuer payment leaves the order unresolved. A candidate payment
+must still pass receipt verification. If history conclusively contains no
+matching payment after ledger expiry, the player can get a fresh quote.
+No real or testnet wallet was used for these fixture tests. A future adapter
+must also verify the ledger connection's network, use the same trusted
+history endpoint for the complete scan, serialize Xaman payload creation,
+and return only a bound sign link to the correct authenticated wallet.
+
+See [Xaman payload lifecycle](https://docs.xaman.dev/concepts/payloads-sign-requests/lifecycle)
+and [XRPL account history](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx).
+
+The ownership store now supports persisted, owner-only wardrobe changes. Each
+write requires the current wardrobe revision and validates the shared Roost
+catalog. Only deluxe owners can select Midnight on an owned bird. Saveable
+fields are name, feather finish, face accessory, and neck accessory. Purchases
+and wardrobe changes do not change racing skills or fighting stats. This is
+backend-only: no wardrobe route, checkout route, Xaman submit path, or resale
+is enabled. An authenticated adapter must use the verified session wallet, not
+an owner field from the client, and pass both live-network integration tests
+and restart/recovery tests before exposing paid checkout.

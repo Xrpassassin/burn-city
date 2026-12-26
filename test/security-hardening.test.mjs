@@ -58,8 +58,8 @@ assert.equal(E.nodes[1].name, 'BURN');
 
 // ---- sinks in app.js use the escaper ----
 const app = readFileSync('client/js/app.js', 'utf8');
-assert.match(app, /const E=neutralizeEcoNames\(window\.ECO\)/, 'ECO names neutralized at ingest');
-for (const re of [/el\.innerHTML=escH\(n\.name\)/, /<h2>\$\{escH\(p\.a\)\} ⇄ \$\{escH\(p\.b\)\}<\/h2><table><tr><td>Forever Rails/, /Live trade'\} · \$\{escH\(p\.a\)\} ⇄ \$\{escH\(p\.b\)\}/,
+assert.match(app, /neutralizeEcoNames\(window\.ECO\)/, 'ECO names neutralized at ingest');
+for (const re of [/el\.innerHTML=escH\(tokenName\(n\)\)/, /<h2>\$\{escH\(p\.a\)\} ⇄ \$\{escH\(p\.b\)\}<\/h2><table><tr><td>Forever Rails/, /Live trade'\} · \$\{escH\(p\.a\)\} ⇄ \$\{escH\(p\.b\)\}/,
   /\$\{ps\.slice\(0,5\)\.map\(p=>`\$\{escH\(p\.a\)\}⇄\$\{escH\(p\.b\)\}/, /LP LOCKED · \$\{escH\(b\.p\.a\)\} ⇄ \$\{escH\(b\.p\.b\)\}/, /evBanner\(`🏗️ \$\{escH\(ticker\)\} BONDED/])
   assert.match(app, re, 'escaped sink ' + re);
 for (const raw of [/el\.innerHTML=n\.name/, /<h2>\$\{p\.a\} ⇄/, /LP LOCKED · \$\{b\.p\.a\}/, /🏗️ \$\{ticker\} BONDED/, /map\(p=>`\$\{p\.a\}⇄/])

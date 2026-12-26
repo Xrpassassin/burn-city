@@ -1,0 +1,29 @@
+name: Burn Station private ship berth
+on:
+  pull_request:
+    paths:
+      - 'client/js/city-space.mjs'
+      - 'client/js/burn-station-interior.mjs'
+      - 'client/js/private-berth*.mjs'
+      - 'client/space/space-ship-models.mjs'
+      - 'scripts/station-private-berth-browser.mjs'
+      - '.github/workflows/station-private-berth.yml'
+permissions:
+  contents: read
+jobs:
+  berth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test client/js/private-berth.test.mjs client/space/ship-orientation.test.mjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8099 --bind 127.0.0.1 --directory client >/tmp/private-berth-http.log 2>&1 &
+          for i in $(seq 1 15); do curl -fsS http://127.0.0.1:8099/ >/dev/null && break; sleep 1; done
+          node scripts/station-private-berth-browser.mjs

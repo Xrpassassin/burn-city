@@ -9,6 +9,13 @@ on:
       - 'client/js/estates-secret-*'
       - 'client/js/app.js'
       - 'scripts/estates-gameplay-browser-preview.mjs'
+      - 'scripts/estates-curb-browser.mjs'
+      - 'scripts/estates-shared-yard-browser.mjs'
+      - 'scripts/estates-yard-copy-browser.mjs'
+      - 'client/js/estates-yard-*.mjs'
+      - 'client/data/estates-yard-zones-v1.json'
+      - 'server/estate-shared-yard*.js'
+      - 'client/js/estates-lot-dressing.mjs'
       - '.github/workflows/estates-gameplay-browser-preview.yml'
   workflow_dispatch:
 permissions:
@@ -44,6 +51,17 @@ jobs:
         env:
           ESTATES_BROWSER: ${{ matrix.browser }}
           ESTATES_GAMEPLAY_OUTPUT: estates-gameplay-preview-output
+      - name: Check owned and unowned street-side progress on desktop and touch
+        if: matrix.browser == 'chromium'
+        run: node scripts/estates-curb-browser.mjs
+        env:
+          ESTATES_CURB_ARTIFACTS: estates-gameplay-preview-output/curb
+      - name: Save on a phone and view as a signed-out Estates visitor
+        if: matrix.browser == 'chromium'
+        run: node scripts/estates-shared-yard-browser.mjs
+      - name: Copy and undo yard props on desktop and touch
+        if: matrix.browser == 'chromium'
+        run: node scripts/estates-yard-copy-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

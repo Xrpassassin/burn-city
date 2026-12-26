@@ -78,6 +78,9 @@ function createEstateMonthlyService({db,pay,config,guard,env=process.env,timers=
      try{await ex.runPolluxBurns();polluxBurnError=null;}
      catch(e){polluxBurnError='pollux_burn_processing_delayed';console.error('[estate-pollux-burn]',e.message);}
     }
+    // Cross-chain estates engine (OFF unless CROSSCHAIN_ESTATES_ENGINE=1); its XRPL sends go through ex._send.
+    const xc=require('./xc-estates').registered();
+    if(xc&&xc.cfg.engineOn){try{last.crossChain=await xc.tick({sendXrpl:(step,tx,ctx)=>ex._send(step,tx,{xc:ctx})});}catch(e){console.error('[xc-estates]',e.message);}}
    }
    if(dueMonthly)lastMonthlyAt=T.now();
    lastError=null;rateLimitStreak=0;

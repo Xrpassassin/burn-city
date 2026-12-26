@@ -2,6 +2,9 @@
 const fs = require('fs'), path = require('path'), os = require('os'), xrpl = require('xrpl');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bcpm-'));
 Object.assign(process.env, { DATA_DIR: DIR, PORT: '0', TOKEN_SECRET: 'pmsecret', XRPL_WSS: 'ws://127.0.0.1:1', TREASURY_ADDRESS: xrpl.Wallet.generate().classicAddress, DRY_RUN: 'true', BURN_JOB_IN_SERVER: 'false' });
+const BURN_WALLET = 'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST';
+const GN = 'rDtUEMFVDi3K7TUQAQLi6xxa1WCer84dcA';
+process.env.JETPACK_FREE_CITY = BURN_WALLET + ',' + GN; // simulate stale deployed allowlist
 const Pay = require('../server/payments');
 const Wardrobe = require('../server/avatar-wardrobe');
 const Jetpack = require('../server/jetpack');
@@ -26,11 +29,15 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   ok(pm(snap, ids[1]) === 'h', 'Guest Hover Mage request resolves to the basic human');
   ok(pm(snap, ids[2]) === 'h', 'Missing model resolves to the basic human');
   ok(pm(snap, ids[3]) === 'h', 'Invalid model resolves to the basic human');
-  ok(snap.p.every(p => p.length === 15 && p[13] === 'skiff'), 'snapshot rows keep the boat class at 13 (pm appended at 14)');
+  ok(snap.p.every(p => p.length === 16 && p[13] === 'skiff' && p[15] === 0), 'snapshot rows keep the boat class at 13 (pm at 14, ship state at 15 = 0 on foot)');
   // switching in Settings mid-session rides the next position update
   conns[0].msgs.length = 0; sendP(conns[0], 'm');
   snap = await until(() => { const s = snapOf(conns[0]); return s && pm(s, ids[0]) === 'h' ? s : null; });
   ok(!!snap, 'A cannot switch to Hover Mage mid-session');
+  sendP(conns[0], 'hf2');
+  ok(!!await until(() => pm(snapOf(conns[3]), ids[0]) === 'hf2'), 'guest free look reaches another City player');
+  sendP(conns[0], 'ash');
+  ok(!!await until(() => pm(snapOf(conns[3]), ids[0]) === 'h'), 'guest cannot equip a premium look');
   const owner = process.env.OWNER_ACCT || Jetpack.DEFAULT_OWNER;
   const token = Pay.sign({ acct: owner, exp: Date.now() + 60e3 });
   ok(Wardrobe.equip(owner, 'hover-mage'), 'owner can equip Hover Mage');
@@ -38,6 +45,22 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   const welcome = await until(() => ownerSocket.msgs.find(m => m.t === 'w'));
   sendP(ownerSocket, 'm');
   ok(!!await until(() => conns[3].msgs.find(m => m.t === 's' && pm(m, welcome?.id) === 'm')), 'players see the authenticated owner as Hover Mage');
+  ok(welcome?.jet === true, 'owner retains free city jetpack');
+  const burnToken = Pay.sign({acct:BURN_WALLET, exp:Date.now()+60000});
+  let burnSocket = open('ws://127.0.0.1:' + port + '/?mode=city&token=' + encodeURIComponent(burnToken), '10.9.0.6');
+  let bw = await until(() => burnSocket.msgs.find(m=>m.t==='w'));
+  ok(bw?.jet === false, 'BURN welcome denies free jetpack despite stale configured list');
+  const jetRow = id => [...conns[3].msgs].reverse().find(m=>m.t==='s'&&m.p.some(r=>r[0]===id))?.p.find(r=>r[0]===id);
+  burnSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'f',j:1}));
+  ok(!!await until(()=>jetRow(bw?.id)?.[10]===0), 'server does not broadcast unowned jetpack');
+  burnSocket.close();
+  Jetpack._db().prepare('INSERT INTO jp_grants VALUES(?,?,?,?,?)').run(BURN_WALLET,'city','paid','A'.repeat(64),Date.now());
+  burnSocket = open('ws://127.0.0.1:' + port + '/?mode=city&token=' + encodeURIComponent(burnToken), '10.9.0.7');
+  bw = await until(()=>burnSocket.msgs.find(m=>m.t==='w'));
+  ok(bw?.jet === true, 'previously paid City jetpack is still allowed');
+  burnSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'f',j:1}));
+  ok(!!await until(()=>jetRow(bw?.id)?.[10]===1),'paid jetpack broadcasts normally');
+  burnSocket.close();
   const PayEmote = require('../server/payments');
   sendP(conns[0], 'h');
   conns[0].send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'h',em:'moonwalk'}));
@@ -48,6 +71,18 @@ const open = (url, ip) => { const w = new WS(url, { headers: { 'fly-client-ip': 
   ok(!!await until(()=>conns[3].msgs.find(m=>m.t==='s'&&m.emotes?.[welcome.id]==='moonwalk')), 'purchased moonwalk broadcasts to other players');
   ownerSocket.send(JSON.stringify({t:'p',x:1,y:0,z:2,r:0,md:'w',pm:'m'}));
   ok(!!await until(()=>[...conns[3].msgs].reverse().find(m=>m.t==='s')?.emotes?.[welcome.id]===undefined), 'stopping clears the emote from presence');
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 1, dest: 'solana' }));
+  ok(!!await until(() => conns[3].msgs.find(m => m.t === 'sl' && m.pid === ids[0] && m.op === 'depart' && m.bay === 1 && m.dest === 'solana')), 'other players see a personal Starline departure');
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'arrive', bay: 1, dest: 'solana' }));
+  ok(!!await until(() => conns[3].msgs.find(m => m.t === 'sl' && m.op === 'arrive' && m.dest === 'solana')), 'other players see a personal Starline arrival');
+  conns[3].msgs.length = 0;
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 9, dest: 'solana' }));
+  conns[0].send(JSON.stringify({ t: 'sl', op: 'zoom', bay: 0, dest: 'solana' }));
+  await wait(200);
+  ok(!conns[3].msgs.some(m => m.t === 'sl'), 'a bad bay or op is not relayed');
+  for (let i = 0; i < 6; i++) conns[0].send(JSON.stringify({ t: 'sl', op: 'depart', bay: 0, dest: 'sui' }));
+  await wait(250);
+  ok(conns[3].msgs.filter(m => m.t === 'sl').length <= 4, 'Starline events are rate limited');
   ownerSocket.close();
   conns.forEach(w => w.close());
 

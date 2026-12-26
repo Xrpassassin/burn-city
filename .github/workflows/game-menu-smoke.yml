@@ -4,6 +4,9 @@ on:
     paths:
       - 'client/js/game-menu.mjs'
       - 'client/js/game-menu.test.mjs'
+      - 'client/js/space-control-settings*.mjs'
+      - 'client/js/city-space*.mjs'
+      - 'client/space/space-combat.mjs'
       - 'client/index.html'
       - 'client/js/fx2.js'
       - 'client/js/aegis.js'
@@ -27,7 +30,7 @@ jobs:
         with:
           node-version: '22'
       - name: Settings menu static checks
-        run: node client/js/game-menu.test.mjs
+        run: node --test client/js/game-menu.test.mjs client/js/space-control-settings.test.mjs
       - name: Install Chromium and browser harness
         timeout-minutes: 10
         run: |

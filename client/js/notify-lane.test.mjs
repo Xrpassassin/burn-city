@@ -56,7 +56,7 @@ import { createNotifyQueue, findLaneSlot, PRIORITY } from './notify-lane.mjs';
 // --- HUD panels are no-go zones (follow-up: toast landed over the City recap on phones)
 {
   const { HUD_PANELS } = await import('./notify-lane.mjs');
-  for (const id of ['#recap', '#info', '#music', '#keysBox', '#rPanel']) assert.ok(HUD_PANELS.includes(id), id + ' reserved');
+  for (const id of ['#recap', '#info', '#music', '#keysBox', '#rPanel', '.bc-wanted-panel[data-active="true"]:not([hidden])']) assert.ok(HUD_PANELS.includes(id), id + ' reserved');
   // phone: HUD rows + recap panel (top 180..390) -> lane goes below the recap, never on it
   const recap = { x: 12, y: 180, width: 366, height: 210 };
   const s = findLaneSlot([{ x: 0, y: 0, width: 390, height: 170 }, recap], { vw: 390, vh: 844, w: 340, h: 48, align: 'center', top: 8, bottom: 844 * .62 });

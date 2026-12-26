@@ -19,9 +19,10 @@ const DERRIK = 'rNbR4Gw9d9JRLdkb4rAhkWDcJyKRk39FoA';            // Derrik (owner
 const TREASURY = 'rwfnp2k2jU8VeFbkK85AJqu2NyAjtiaEpb';          // Derrik's treasury wallet (payments destination)
 const GNASTY = 'rDtUEMFVDi3K7TUQAQLi6xxa1WCer84dcA';            // Gnasty
 const BURN_DAD = 'rpUaH8G4H1o1np8YBDHZMHGYJwyoR6EgST';          // BURN (Derrik's dad, personal wallet; exemption only, not a burn address)
-// Defaults when the env lists are unset. BURN_DAD is ONLY an identity in the free-city list: it is never a
-// burn address, treasury, payout or destination for any tokens or XRP. Nothing in this module sends anything.
-const DEFAULT_FREE_CITY = [DERRIK, TREASURY, GNASTY, BURN_DAD];
+// BURN_DAD is a personal wallet, never a burn destination. Owner removed its free City jetpack
+// exemption on Dec 24; preserve paid grants and independent legacy wardrobe access.
+const DEFAULT_FREE_CITY = [DERRIK, TREASURY, GNASTY];
+const allowsFreeCity = acct => acct !== BURN_DAD;
 const DEFAULT_FREE_HOMEFRONT = [DERRIK, TREASURY];                // Derrik only (his two wallets)
 const KINDS = Object.freeze(['city', 'homefront']);
 const INVOICE_TTL_MS = 24 * 3600e3, REUSE_MS = 9 * 60e3, MAX_OPEN_PER_HOUR = 6;
@@ -34,7 +35,7 @@ function config(env = process.env) {
     enabled: env.JETPACK_PAYMENTS === '1',
     treasury,
     prices: { city: dropsOf(env.JETPACK_PRICE_CITY_DROPS, 5e6), homefront: dropsOf(env.JETPACK_PRICE_HOMEFRONT_DROPS, 30e6) },
-    freeCity: new Set(addrList(env.JETPACK_FREE_CITY, DEFAULT_FREE_CITY)),
+    freeCity: new Set(addrList(env.JETPACK_FREE_CITY, DEFAULT_FREE_CITY).filter(allowsFreeCity)),
     freeHomefront: new Set(addrList(env.JETPACK_FREE_HOMEFRONT, DEFAULT_FREE_HOMEFRONT)),
     wss: env.JETPACK_XRPL_WSS || C.XRPL_WSS,
     network: env.JETPACK_XRPL_NETWORK || C.NETWORK
@@ -70,8 +71,10 @@ function sdk() {
   const { XummSdk } = require('xumm-sdk'); return new XummSdk(C.XUMM_KEY, C.XUMM_SECRET);
 }
 
-const isExempt = (acct, kind, cfg = config()) => !!acct && (kind === 'city' ? cfg.freeCity : cfg.freeHomefront).has(acct);
-const isFreeCity = acct => Boolean(acct && (acct === DERRIK || acct === GNASTY || acct === BURN_DAD || isExempt(acct, 'city')));
+const isExempt = (acct, kind, cfg = config()) => !!acct && (kind !== 'city' || allowsFreeCity(acct)) && (kind === 'city' ? cfg.freeCity : cfg.freeHomefront).has(acct);
+const isFreeCity = acct => Boolean(acct && allowsFreeCity(acct) && (acct === DERRIK || acct === GNASTY || isExempt(acct, 'city')));
+// Existing free wardrobe entitlement is independent of the removed jetpack exemption.
+const isFreeWardrobe = acct => acct === BURN_DAD || isFreeCity(acct);
 const granted = (acct, kind) => !!DB().prepare('SELECT 1 FROM jp_grants WHERE acct=? AND kind=?').get(acct, kind);
 const owns = (acct, kind, cfg = config()) => isExempt(acct, kind, cfg) || granted(acct, kind);
 // city.js hook: the city jetpack is on for JETSET (city.js) plus exemptions + paid grants here.
@@ -206,4 +209,4 @@ async function handle(req, res, url, { json, gate, ip, body, who, store }) {
   } catch (e) { console.error('[jetpack]', e?.message); json(res, 500, { error: 'jetpack_error' }); return true; }
 }
 
-module.exports = { DEFAULT_OWNER: DERRIK, KINDS, config, status, owns, ownsCity, isExempt, isFreeCity, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };
+module.exports = { DEFAULT_OWNER: DERRIK, KINDS, config, status, owns, ownsCity, isExempt, isFreeCity, isFreeWardrobe, allowsFreeCity, createInvoice, claim, checkTx, handle, INVOICE_TTL_MS, _ledger: null, _sdk: null, _db: () => DB() };

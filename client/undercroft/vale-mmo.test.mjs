@@ -8,6 +8,7 @@ import * as MQ from './vale-quests.mjs';
 import * as VL from './vale-life.mjs';
 import * as D from './deeds.mjs';
 import * as R from './rpg-core.mjs';
+import {ATK} from './ithren-foe-attacks.mjs';
 
 assert.equal(W.VALE2, true, 'Dawnmere 2 is on by default');
 // ---------- kill switch: ?vale2=0 restores the original vale exactly (fresh module instance with the query set)
@@ -69,9 +70,8 @@ for (const S of MM.SITES.filter(s => s.type === 'patrol')) for (let t = 0; t < 9
 { const c = MM.poi('crossing'); for (const [dx, dz] of [[-6, 3], [-48, 2], [40, -36], [0, 10]]) assert.ok(!inFoot(c.x + dx, c.z + dz), 'open at ' + dx + ',' + dz); }
 
 // ---------- foes: every kind is a real enemy with drops and attacks, bands are sane
-const actors = readFileSync(new URL('./actors.js', import.meta.url), 'utf8');
 for (const [k, F] of Object.entries(MM.ROSTER)) {
-  assert.ok(R.ENEMY[k], 'ENEMY ' + k); assert.ok(R.DROPS[k], 'DROPS ' + k); assert.match(actors, new RegExp('\\n  ' + k + ': \\[\\{ clip'), 'ATK ' + k);
+  assert.ok(R.ENEMY[k], 'ENEMY ' + k); assert.ok(R.DROPS[k], 'DROPS ' + k); assert.ok(ATK[k]?.length && ATK[k].every(a=>typeof a.clip==='string'), 'ATK ' + k);
   assert.ok(F.band[0] <= F.band[1] && F.aggroR > 8 && F.leash > F.aggroR * 2, k + ' aggro < leash');
   assert.equal(MM.bandLevel(k, 1), F.band[0]); assert.equal(MM.bandLevel(k, 99), F.band[1]); for (const [, id] of R.DROPS[k]) assert.ok(R.ITEMS[id], k + ' drop ' + id);
 }

@@ -115,3 +115,51 @@ test('known XRPL pool gets one floating machine across its two token districts',
  assert.deepEqual(g.wallets.get(p).markets,['BURN','IMM']);
  assert.equal(g.routes.some(t=>t.from===p||t.to===p),false,'a machine does not imply a trade');
 });
+
+test('ghost towers scale with XRP value, not sale proceeds; no quote for a stale or mismatched ledger',async()=>{
+ const {exitAppearance}=await import('../client/js/wallet-city-core.mjs');
+ const at=Date.parse('2026-12-07T08:00:00Z'), time=new Date(at).toISOString();
+ const quote={ledger:20,xrp_per_token:'1.25'};
+ const smaller=exitAppearance({token:'20',xrp:'5000'},quote,20,time,at);
+ const bigger=exitAppearance({token:'200',xrp:'1'},quote,20,time,at);
+ assert.equal(smaller.xrp,25);
+ assert.equal(bigger.xrp,250);
+ assert.ok(bigger.height>smaller.height);
+ assert.equal(exitAppearance({token:'200'},quote,21,time,at).height,0);
+ assert.equal(exitAppearance({token:'200'},quote,20,time,at+86400001).height,0);
+ assert.equal(exitAppearance({ghost_xrp:'4.1'},null,99,time,at).xrp,4.1);
+});
+
+test('verified burn monuments remain solid even when the same wallet also has a verified sell-out',async()=>{
+ const {cityGraph}=await import('../client/js/wallet-city-core.mjs');
+ const report=syntheticReport(),market=report.markets.BURN;
+ const now=new Date().toISOString();
+ report.ledger_index=220;
+ const quote={ledger:220,xrp_per_token:'1'};
+ market.burn_scope={quote,burners:[{wallet:W(1),amount:'1'},{wallet:W(2),amount:'100'}]};
+ market.graveyard={ledger:220,as_of:now,quote,wallets:[1,2,3].map(n=>({wallet:W(n),token:'45'}))};
+ const g=cityGraph(report,{anchors:cityAnchors(),focus:'BURN'});
+ const site=n=>g.sites.find(s=>s.market==='BURN'&&s.key===W(n));
+ for(const n of [1,2]){assert.equal(site(n).soldOut,true);assert.equal(site(n).sinkhole,false);assert.ok(site(n).ghostHeight>0);}
+ assert.equal(site(3).sinkhole,true);
+ assert.ok(site(2).h>site(1).h&&site(1).h>site(3).h);
+});
+
+test('exchange receipts are exact, independent of drawn arrows, and exclude conflicting or inferred movements',async()=>{
+ const {exchangeReceipts}=await import('../client/js/wallet-city-core.mjs');
+ const key=W(7),ex={[key]:'Exchange'};
+ const movement=(h,source,destination,amount,more={})=>({market:'BURN',source,destination,amount,kind:'XRP transfer',
+  unit:'XRP',receipt:'https://xrpscan.com/tx/'+h.repeat(64),...more});
+ const incoming=movement('a',W(1),key,'0.100001',{detail:'Validated 2026-12-08T00:00:00Z · destination tag 0'});
+ const index=exchangeReceipts([incoming,{...incoming,market:'IMM',receipt:incoming.receipt.slice(0,-64)+'A'.repeat(64)},
+  movement('b',W(2),key,'0.2'),movement('c',key,W(3),'1.000001'),
+  movement('d',W(3),key,'90',{kind:'Proceeds traced'}),
+  movement('e',W(3),key,'9'),movement('E',W(3),key,'8'),
+  movement('f',W(4),key,'1',{receipt:'https://other.test/tx/f'}),
+  movement('1',W(4),key,'2',{unit:'IMM'})],ex);
+ const group=index.groups.get(key);
+ assert.equal(index.conflicts,1);assert.equal(group.into,'0.300001');assert.equal(group.out,'1.000001');
+ assert.deepEqual(group.inbound.map(r=>r.hash),['A'.repeat(64),'B'.repeat(64)]);
+ assert.deepEqual([...group.inbound[0].markets],['BURN','IMM']);assert.equal(group.inbound[0].tag,0);
+ assert.equal(group.outbound[0].to,W(3));
+});

@@ -1,0 +1,320 @@
+name: BURN City Wanted preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-wanted-preview.yml'
+      - 'server/city.js'
+      - 'server/city-wanted*'
+      - 'server/city-residents*'
+      - 'client/js/citizens-core*'
+      - 'scripts/city-shared-resident-*.mjs'
+      - 'server/city-pvp-*'
+      - 'server/city-pulse*'
+      - 'client/js/city-pulse*'
+      - 'scripts/city-pulse-browser.mjs'
+      - 'client/js/infamous-combat*'
+      - 'client/js/infamous-ads-core*'
+      - 'scripts/city-infamous-optics-browser.mjs'
+      - 'server/city-lancer.test.js'
+      - 'scripts/city-preview-server.cjs'
+      - 'scripts/city-preview-map.mjs'
+      - 'client/js/city-building-placement*'
+      - 'client/js/walk-in-shop-core*'
+      - 'client/js/citylife.js'
+      - 'server/city-vehicle-claim*'
+      - 'server/city-curb-admission.test.js'
+      - 'client/js/city-curb-fleet.mjs'
+      - 'client/js/city-curb-confirm*'
+      - 'client/js/city-seat-*'
+      - 'client/js/city-loaners.mjs'
+      - 'client/js/city-loaner-hud.mjs'
+      - 'scripts/city-curb-fleet-browser.mjs'
+      - 'scripts/city-shared-seat-browser.mjs'
+      - 'scripts/city-curb-active-browser.mjs'
+      - 'scripts/city-curb-stand-down.mjs'
+      - 'scripts/city-curb-cancel-browser.mjs'
+      - 'client/js/city.js'
+      - 'client/js/city-gear-wheel*.mjs'
+      - 'scripts/city-gear-radial-browser.mjs'
+      - 'scripts/city-settings-gear-hold.mjs'
+      - 'scripts/city-settings-gear-hold.test.mjs'
+      - 'client/js/city-wanted*'
+      - 'client/city-wanted.css'
+      - 'client/city-wanted-hud.css'
+      - 'scripts/city-wanted-browser.mjs'
+      - 'scripts/city-infamous-roaming-browser.mjs'
+      - 'scripts/city-infamous-street-start-browser.mjs'
+      - 'scripts/city-infamous-citizen-prompt-browser.mjs'
+      - 'scripts/city-infamous-stand-down-ui-browser.mjs'
+      - 'client/js/movement-games-menu.js'
+      - 'scripts/city-infamous-rooms.mjs'
+      - 'client/js/app.js'
+      - 'client/js/npc-chat.mjs'
+      - 'client/js/traffic.mjs'
+      - 'scripts/city-infamous-triggers-browser.mjs'
+      - 'server/city-blockers.js'
+      - 'server/city-blockers.test.js'
+      - 'client/js/city-fight-block.mjs'
+      - 'client/js/city-layout-core.mjs'
+      - 'scripts/city-infamous-walls-browser.mjs'
+      - 'scripts/city-infamous-mobile-hud-browser.mjs'
+      - 'client/js/game-menu.mjs'
+permissions:
+  contents: read
+jobs:
+  wanted-legacy-native:
+    runs-on: ubuntu-24.04
+    # Preserve the existing CPU and legacy checkpoint / trigger / isolation gates.
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test client/js/notify-lane.test.mjs scripts/city-settings-gear-hold.test.mjs client/js/city-curb-confirm.test.mjs client/js/citizens-core.test.mjs server/city-residents.test.js server/city-pulse.test.js server/city-lancer.test.js server/city-pvp-shop-cover.test.js client/js/city-building-placement.test.mjs client/js/walk-in-shop-core.test.mjs server/city-wanted.test.js server/city-blockers.test.js client/js/city-gear-wheel.test.mjs server/city-vehicle-claim.test.js server/city-curb-admission.test.js client/js/city-seat-handoff.test.mjs server/amm-nearby-watch.test.js
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 on
+          node scripts/city-wanted-browser.mjs
+          node scripts/city-infamous-triggers-browser.mjs
+          kill "$pid"
+          wait "$pid" || true
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=0 BURN_UNIVERSE_PILOT=1 node server/server.js >/tmp/wanted-disabled.log 2>&1 &
+          pid=$!
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 off
+
+  wanted-citywide-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 off
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+          node scripts/city-infamous-street-start-browser.mjs
+          node scripts/city-infamous-citizen-prompt-browser.mjs
+          node scripts/city-infamous-stand-down-ui-browser.mjs
+          node scripts/city-infamous-roaming-browser.mjs
+          node scripts/city-infamous-walls-browser.mjs
+          node scripts/city-infamous-mobile-hud-browser.mjs
+          node scripts/city-gear-radial-browser.mjs
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  wanted-curb-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 off
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+          node scripts/city-curb-stand-down.mjs
+          node scripts/city-curb-cancel-browser.mjs
+          node scripts/city-curb-fleet-browser.mjs
+          node scripts/city-curb-active-browser.mjs
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  wanted-pulse-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 off
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+          node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
+          PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  # Keep the original required check fail-closed while independently running
+  # fresh fixture groups, avoiding the previous total-job timeout.
+  wanted-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [wanted-legacy-native, wanted-citywide-native, wanted-curb-native, wanted-pulse-native]
+    if: ${{ always() }}
+    steps:
+      - name: Require every original native Wanted group
+        env:
+          LEGACY_RESULT: ${{ needs.wanted-legacy-native.result }}
+          CITYWIDE_RESULT: ${{ needs.wanted-citywide-native.result }}
+          CURB_RESULT: ${{ needs.wanted-curb-native.result }}
+          PULSE_RESULT: ${{ needs.wanted-pulse-native.result }}
+        run: |
+          printf 'Legacy: %s; citywide: %s; curb: %s; pulse: %s\n' "$LEGACY_RESULT" "$CITYWIDE_RESULT" "$CURB_RESULT" "$PULSE_RESULT"
+          test "$LEGACY_RESULT" = success
+          test "$CITYWIDE_RESULT" = success
+          test "$CURB_RESULT" = success
+          test "$PULSE_RESULT" = success
+
+  wanted-lancer-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real phone actor and desktop passive witness
+        shell: bash
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8385 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-lancer-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8385/health && break; sleep .3; done
+          CITY_LANCER_TEST=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8385 2>&1 | tee /tmp/wanted-lancer-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wanted-lancer-native
+          path: |
+            /tmp/wanted-lancer-server.log
+            /tmp/wanted-lancer-browser.log
+
+  wanted-optics-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test client/js/infamous-ads-core.test.mjs client/js/walk-controls.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual scoped city draw, native Fire hold and Aim, touch movement and release
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8386 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-optics-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8386/health && break; sleep .3; done
+          OPTICS_SHOTS=/tmp/wanted-optics-shots node scripts/city-infamous-optics-browser.mjs http://127.0.0.1:8386
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wanted-optics-native
+          path: /tmp/wanted-optics-shots
+          if-no-files-found: ignore
+
+  shared-resident-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify both shared existing residents in isolated preview
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-resident.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 on
+          node scripts/city-shared-resident-browser.mjs http://127.0.0.1:8382
+          RESIDENT_ID=dex node scripts/city-shared-resident-browser.mjs http://127.0.0.1:8382
+      - name: Verify optional shared municipal beat in two native clients
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8383 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-officer.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8383/health && break; sleep .3; done
+          node scripts/city-shared-resident-officer-browser.mjs http://127.0.0.1:8383
+
+
+  shared-seat-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real occupied curb handoff and passive native witness
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/shared-seat.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          CITY_SEAT_SHOTS=artifacts/shared-seat node scripts/city-shared-seat-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shared-seat-native
+          path: |
+            artifacts/shared-seat
+            /tmp/shared-seat.log
+
+  # Keep the original required-check name: all independent suites must pass.
+  # They run in parallel; a failed, skipped, or cancelled suite is not green.
+  wanted-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [wanted-native, wanted-lancer-native, wanted-optics-native, shared-resident-preview, shared-seat-preview]
+    if: ${{ always() }}
+    steps:
+      - name: Require all Wanted preview suites
+        env:
+          WANTED_NATIVE_RESULT: ${{ needs.wanted-native.result }}
+          WANTED_LANCER_RESULT: ${{ needs.wanted-lancer-native.result }}
+          WANTED_OPTICS_RESULT: ${{ needs.wanted-optics-native.result }}
+          SHARED_RESIDENT_RESULT: ${{ needs.shared-resident-preview.result }}
+          SHARED_SEAT_RESULT: ${{ needs.shared-seat-preview.result }}
+        run: |
+          printf 'Wanted native: %s; Lancer pair: %s; optics: %s; shared residents: %s; shared seat: %s\n' "$WANTED_NATIVE_RESULT" "$WANTED_LANCER_RESULT" "$WANTED_OPTICS_RESULT" "$SHARED_RESIDENT_RESULT" "$SHARED_SEAT_RESULT"
+          test "$WANTED_NATIVE_RESULT" = success
+          test "$WANTED_LANCER_RESULT" = success
+          test "$WANTED_OPTICS_RESULT" = success
+          test "$SHARED_RESIDENT_RESULT" = success
+          test "$SHARED_SEAT_RESULT" = success

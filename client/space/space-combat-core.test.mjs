@@ -177,3 +177,24 @@ test('named Orbital Frontier pilots fly with a class from their role', () => {
   for (const p of CREW_ROSTER) { const c = W.crewCombat(p, 2); assert.ok(W.CLASSES[c.cls] && c.dps > 0 && c.maxHull > 0, p.id); }
   assert.ok(W.crewCombat(CREW_ROSTER.find(p => p.grade === 'Veteran')).dps > W.crewCombat(CREW_ROSTER[0]).dps);
 });
+
+test('a player Bolt or Beam can contact the local city beacon without an actor or reward result', () => {
+  const lo = W.playerLoadout(getShipStats(createMarketState()), 'cb1');
+  for (const kind of ['bolt','beam']) {
+    const b = W.createBattle();
+    const p = W.setPlayer(b, flight(), lo);
+    p.wtype = kind; p.cool = 0;
+    const sceneContact = { id:'burn-city-beacon', x:0, y:600, z:-300, radius:50 };
+    let contacts = [];
+    for (let i=0;i<30;i++) contacts.push(...W.stepBattle(b, .016, { fire:i===0, sceneContact }));
+    assert.ok(contacts.some(e=>e.type==='sceneContact' && e.id===sceneContact.id), kind);
+    assert.ok(!contacts.some(e=>['hit','kill','playerDown','wingDown'].includes(e.type)), kind);
+    assert.equal(p.hull,lo.maxHull);
+    assert.equal(p.shield,lo.maxShield);
+    assert.equal(b.rewards.credits,0);
+  }
+  const b = W.createBattle();
+  W.setPlayer(b, flight(0,600,0,Math.PI), lo).cool = 0;
+  const sceneContact = { id:'burn-city-beacon', x:0, y:600, z:-300, radius:50 };
+  for (let i=0;i<30;i++) assert.ok(!W.stepBattle(b,.016,{fire:i===0,sceneContact}).some(e=>e.type==='sceneContact'));
+});

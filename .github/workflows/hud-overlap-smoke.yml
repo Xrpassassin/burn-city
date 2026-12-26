@@ -12,6 +12,7 @@ on:
       - 'client/aegis-news.css'
       - 'client/js/ui.js'
       - 'client/js/ui-forge.mjs'
+      - 'client/js/ui-forge.test.mjs'
       - 'client/js/notify-lane.mjs'
       - 'client/js/fx2.js'
       - 'client/js/retain.js'
@@ -30,7 +31,9 @@ jobs:
         with:
           node-version: '22'
       - name: HUD zones unit test
-        run: node client/js/hud-zones.test.mjs
+        run: |
+          node client/js/hud-zones.test.mjs
+          node client/js/ui-forge.test.mjs
       - name: Install Chromium and browser harness
         timeout-minutes: 10
         run: |

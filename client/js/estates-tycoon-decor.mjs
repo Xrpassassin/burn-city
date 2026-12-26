@@ -3,6 +3,8 @@ import {estateSurfaceProperties,disposeEstateSurfaceMaterial} from './estates-ma
 // Every detail comes from the server-verified unlock list, not local wallet state.
 // Authenticated interiors remain behind the separate private-room scene.
 import {estateUpgradeExteriorParts,estateUpgradeModelSlots,ESTATE_EXTERIOR_ITEM_IDS} from './estates-tycoon-architecture.mjs';
+import {unpackEstateYard} from './estates-yard-zones.mjs';
+import {transformUpgradeParts,transformUpgradeModelSlots} from './estates-yard-upgrades.mjs';
 const COLORS=Object.freeze({
  stone:0x91897d,wood:0x78604b,metal:0x596970,brass:0xbba16d,
  slate:0x35444e,glass:0x86b4bd,warm:0xffc782,green:0x567e4b,flower:0xd98795,
@@ -23,7 +25,7 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
  // to the verified server-backed upgrade list or public ownership state.
  const previewRoot=new THREE.Group();previewRoot.name='estate-tycoon-preview-only';parent.add(previewRoot);
  const lotById=new Map(lots.filter(l=>l.propertyId).map(l=>[l.propertyId,l]));
- let lastKey='',disposed=false,lastMapped=null,installAnim=null,lastProperties=[];
+ let lastKey='',disposed=false,lastMapped=null,installAnim=null,lastProperties=[],yardMovesByLot=new Map(),yardZonesRef=null;
  let loadedModels=models instanceof Map?models:new Map();
  const materials=new Map();
  const material=key=>{
@@ -69,7 +71,7 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
  const box=(group,part)=>{
   const mesh=new THREE.Mesh(partGeometry(part),material(part.mat));
   mesh.name=part.name;mesh.userData={estateUpgradeId:part.id,placement:part.placement};
-  mesh.position.set(part.x,part.y,part.z);group.add(mesh);
+  mesh.position.set(part.x,part.y,part.z);if(part.ry&&mesh.rotation)mesh.rotation.y=part.ry;group.add(mesh);
  };
  function clear(){
   const geometries=new Set();
@@ -118,7 +120,8 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
    const ids=[...new Set(item.unlockedItemIds.filter(id=>typeof id==='string'&&known.has(id)))].sort();
    mapped.set(item.propertyId,ids);
   }
-  const key=[...lotById.keys()].map(id=>id+':'+(mapped.get(id)||[]).join(',')).join('|');
+  const moveKeyFor=id=>{const m=yardMovesByLot.get(id);return m?.length?JSON.stringify(m):'';};
+  const key=[...lotById.keys()].map(id=>id+':'+(mapped.get(id)||[]).join(',')+'@'+moveKeyFor(id)).join('|');
   if(key===lastKey)return false;
   // Only purchases that arrive after the first verified load animate; a fresh
   // page load shows everything already installed.
@@ -133,13 +136,18 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
   for(const [id,items]of mapped){
    if(!items.length)continue;
    const lot=lotById.get(id),hidden=new Set();
-   if(useModels)for(const slot of estateUpgradeModelSlots(lot,items)){
+   const lotMoves=yardMovesByLot.get(id),lotYard=lotMoves?.length&&yardZonesRef?unpackEstateYard(yardZonesRef,id):null;
+   const slots=estateUpgradeModelSlots(lot,items);
+   const movedSlots=lotYard?transformUpgradeModelSlots(slots,lot,lotYard,lotMoves):slots;
+   if(useModels)for(const slot of movedSlots){
     const model=loadedModels.get(slot.model),prims=model?.parts.get(slot.part);
     if(!prims?.length)continue;
     for(const name of slot.replaces)hidden.add(name);
     modelled.push({lot,slot,prims});
    }
-   for(const part of estateUpgradeExteriorParts(lot,items))if(!hidden.has(part.name))upgrades.push({lot,part});
+   const rawParts=estateUpgradeExteriorParts(lot,items);
+   const movedParts=lotYard?transformUpgradeParts(rawParts,lot,lotYard,lotMoves):rawParts;
+   for(const part of movedParts)if(!hidden.has(part.name))upgrades.push({lot,part});
   }
   // Real Three.js can render hundreds of verified facade/yard details in just
   // a few material-batched draw calls. Preserve named meshes for lightweight
@@ -159,10 +167,11 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
     mesh.userData={verifiedUpgrades:true,visibleParts:entries.length};
     entries.forEach(({lot,part},i)=>{
      const isFresh=fresh.has(lot.propertyId+'|'+part.id);
-     if(isFresh){growing.push({mesh,i,x:lot.position.x+part.x,y0:lot.position.y,dy:part.y,z:lot.position.z+part.z,sx:part.w,sy:part.h,sz:part.d,ry:0});sparkLots.add(lot);}
+     const ry=part.ry||0;
+     if(isFresh){growing.push({mesh,i,x:lot.position.x+part.x,y0:lot.position.y,dy:part.y,z:lot.position.z+part.z,sx:part.w,sy:part.h,sz:part.d,ry});sparkLots.add(lot);}
      const k=isFresh?.001:1;
      transform.position.set(lot.position.x+part.x,lot.position.y+part.y,lot.position.z+part.z);
-     transform.rotation.set(0,0,0);transform.scale.set(part.w*k,part.h*k,part.d*k);
+     transform.rotation.set(0,ry,0);transform.scale.set(part.w*k,part.h*k,part.d*k);
      transform.updateMatrix();mesh.setMatrixAt(i,transform.matrix);
     });
     mesh.instanceMatrix.needsUpdate=true;
@@ -218,7 +227,10 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
     if(!items.length)continue;
     const lot=lotById.get(id),group=new THREE.Group();
     group.name='tycoon-'+id;group.position.set(lot.position.x,lot.position.y,lot.position.z);
-    for(const part of estateUpgradeExteriorParts(lot,items))box(group,part);
+    const lotMoves=yardMovesByLot.get(id),lotYard=lotMoves?.length&&yardZonesRef?unpackEstateYard(yardZonesRef,id):null;
+    const rawParts=estateUpgradeExteriorParts(lot,items);
+    const movedParts=lotYard?transformUpgradeParts(rawParts,lot,lotYard,lotMoves):rawParts;
+    for(const part of movedParts)box(group,part);
     root.add(group);
    }
   }
@@ -257,7 +269,17 @@ export function createEstateTycoonDecor({THREE,parent,lots,models=null}={}){
   loadedModels=next;lastKey='';setUpgrades(lastProperties);
   return true;
  }
- return {root,previewRoot,setUpgrades,previewUpgrade,clearUpgradePreview,tick,setModels,get modelCount(){return loadedModels.size;},get animating(){return !!installAnim;},dispose(){
+ function setYardUpgradeMoves(movesByProperty,zones){
+  if(disposed)return false;
+  const next=new Map();
+  if(movesByProperty instanceof Map){for(const [k,v] of movesByProperty)if(typeof k==='string'&&Array.isArray(v)&&v.length)next.set(k,v);}
+  else if(movesByProperty&&typeof movesByProperty==='object'){for(const [k,v] of Object.entries(movesByProperty))if(Array.isArray(v)&&v.length)next.set(k,v);}
+  yardMovesByLot=next;
+  if(zones)yardZonesRef=zones;
+  if(lastProperties.length)return setUpgrades(lastProperties);
+  return false;
+ }
+ return {root,previewRoot,setUpgrades,setYardUpgradeMoves,previewUpgrade,clearUpgradePreview,tick,setModels,get modelCount(){return loadedModels.size;},get animating(){return !!installAnim;},dispose(){
   if(disposed)return false;disposed=true;clear();clearUpgradePreview();
   parent.remove(root);parent.remove(previewRoot);return true;
  }};

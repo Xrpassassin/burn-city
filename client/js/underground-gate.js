@@ -317,7 +317,7 @@ function wrapHooks() {
   // other players: only draw peers in the same realm as me (Glassroot Grove's check keeps working underneath)
   if (window.__peerRealm !== G.pr) { const prev = window.__peerRealm; G.pr = (x, z) => { const q = myPos(); if (inUndercroft(x, z) !== inUndercroft(q.x, q.z)) return false; return prev ? prev(x, z) : true; }; window.__peerRealm = G.pr; }
   // floor heights in the hub (sunken plaza + steps) through the City's deck hook
-  if (window.__deckAt !== G.deck) { const prev = window.__deckAt; G.deck = (x, z) => { if (inUndercroft(x, z)) { const [lx, lz] = toLocal(x, z); return floorLocal(lx, lz); } return prev ? prev(x, z) : null; }; window.__deckAt = G.deck; }
+  if (window.__deckAt !== G.deck) { const prev = window.__deckAt; G.deck = (x, z, maxY) => { if (inUndercroft(x, z)) { const [lx, lz] = toLocal(x, z); return floorLocal(lx, lz); } return prev ? prev(x, z, maxY) : null; }; window.__deckAt = G.deck; }
 }
 function frame(dt, t) {
   const c = C(); if (!c) return; wrapHooks();

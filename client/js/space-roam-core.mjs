@@ -13,6 +13,8 @@ export const ENTRY_ALTITUDE = 1150;          // City y where CB1 leaves the atmo
 export const SPACE_SPEED = Object.freeze({ cruise: 340, boost: 760 });
 export const BOUNDS = Object.freeze({ x: 0, y: 600, z: -4000, soft: 10500, hard: 13000 });
 export const EARTH = Object.freeze({ x: 0, y: -21300, z: 0, radius: 20000 });   // big and close below, so its curve fills the lower view
+// The in-game beacon drawn over BURN City. Cinder uses the same scene prop, never the whole planet.
+export const BURN_CITY_BEACON = Object.freeze({ id:'burn-city-beacon', x:0, y:EARTH.y + EARTH.radius + 30, z:0, radius:100 });
 export const SPAWN = Object.freeze({ x: 0, y: 300, z: 600, pitch: .1 });
 export const ISS_SPACE_ORBIT = Object.freeze({ cx: 700, cz: -1500, r: 420, y: 240, wobble: 35, period: 360 });
 export const SUN_DIR = Object.freeze(norm({ x: -.75, y: .42, z: .3 }));   // from the upper left, a little behind the entry view, so destinations ahead are lit
@@ -65,18 +67,16 @@ export function markerPoint(body, p, t = 0) {
   return c;
 }
 
-// The one prompt to offer at p: the closest landable/dockable body in range wins over a scan-only one.
-export function nearestPrompt(p, t = 0, bodies = BODIES) {
-  let act = null, scan = null;
+// Nearby physical actions first; scans are useful but should not outrank docking or landing.
+export function nearbySpacePrompts(p, t = 0, bodies = BODIES) {
+  const hits = [];
   for (const b of bodies) {
-    const d = surfaceDistance(b, p, t);
-    if (d > b.prompt) continue;
-    const hit = { id: b.id, action: b.action, label: b.label, distance: d, info: b.info || '' };
-    if (b.action === 'scan') { if (!scan || d < scan.distance) scan = hit; }
-    else if (!act || d < act.distance) act = hit;
+    const distance = surfaceDistance(b, p, t);
+    if (distance <= b.prompt) hits.push({ id:b.id, action:b.action, label:b.label, distance, info:b.info || '' });
   }
-  return act || scan;
+  return hits.sort((a,b) => Number(a.action === 'scan') - Number(b.action === 'scan') || a.distance - b.distance);
 }
+export function nearestPrompt(p,t,bodies) { return nearbySpacePrompts(p,t,bodies)[0] || null; }
 
 // Destinations for the HUD (nearest first): name, marker point and surface range.
 export function destinations(p, t = 0, bodies = BODIES) {
@@ -95,12 +95,13 @@ export function boundsPull(p, b = BOUNDS) {
   return r <= b.soft ? 0 : clamp((r - b.soft) / (b.hard - b.soft), 0, 1);
 }
 
-export function advanceSpaceFlight(f, delta, controls = {}, t = 0) {
+export function advanceSpaceFlight(f, delta, controls = {}, t = 0, bodies = BODIES) {
   if (!Number.isFinite(delta) || delta <= 0) return f;
   const dt = Math.min(delta, .05);
   const turn = clamp(controls.x || 0, -1, 1), tilt = clamp(controls.y || 0, -1, 1);
-  let yaw = f.yaw + turn * 1.3 * dt;
-  let pitch = clamp(f.pitch + tilt * 1.1 * dt, -1.35, 1.35);
+  const agile = clamp(controls.turnScale ?? 1, .6, 1.5);   // hull handling + maneuvering thrusters (gof-hangar-core)
+  let yaw = f.yaw + turn * 1.3 * agile * dt;
+  let pitch = clamp(f.pitch + tilt * 1.1 * agile * dt, -1.35, 1.35);
   const roll = blend(f.roll, clamp(turn * .55 + (controls.roll || 0) * .8, -1, 1), 5, dt);
   const throttle = clamp(controls.throttle ?? 0, 0, 1);
   const targetSpeed = controls.brake ? 0 : controls.boost ? SPACE_SPEED.boost * clamp(controls.boostScale ?? 1, .8, 1.6) : throttle * SPACE_SPEED.cruise;
@@ -118,7 +119,7 @@ export function advanceSpaceFlight(f, delta, controls = {}, t = 0) {
   if (r > BOUNDS.hard) { const s = BOUNDS.hard / r; x = BOUNDS.x + (x - BOUNDS.x) * s; y = BOUNDS.y + (y - BOUNDS.y) * s; z = BOUNDS.z + (z - BOUNDS.z) * s; }
   // never fly into a planet: slide along it at radius + margin, nose lifted away from the surface
   let bumped = false;
-  for (const b of BODIES) {
+  for (const b of bodies) {
     if (!b.margin) continue;
     const dx = x - b.x, dy = y - b.y, dz = z - b.z, d = Math.hypot(dx, dy, dz), min = b.radius + b.margin;
     if (d >= min) continue;

@@ -16,16 +16,70 @@ export const PIER_START = -6;
 const PIER_FLAT = 4;                        // level boardwalk on the beach before the climb
 const MIN_RUN_PER_RISE = 2.8;               // gangway no steeper than ~20 degrees
 
-// Deck height (model y) along the ship: quarterdeck, stairs, main deck, stairs, forecastle.
-export function shipDeckModelY(f) {
-  const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
-  if (f < -3.25) return 1.9;
-  if (f < -2.5) return lerp(1.9, 1.0, (f + 3.25) / .75);
-  if (f < 1.5) return 1.0;
-  if (f < 2.25) return lerp(1.0, 1.5, (f - 1.5) / .75);
+// Staged visual treatment only. It intentionally cannot alter berth selection,
+// deck height/support, the boat blocking predicate or any other chain.
+export function emberGangwayEnabled(query, city) {
+  return city === 'xrpl' && query.get('embervista') === '1' &&
+    query.get('emberharbor') === '1' && query.get('embergangway') === '1';
+}
+const GANGWAY_TIMBER = [0xa58b69, 0xaf9776, 0x987e5e, 0xb09a7a, 0x9c8568, 0xa99270];
+export const GANGWAY_EDGE_COLOR = 0x887054;
+// Narrow crosswise weathered planks, with a painted seam, lie on the exact
+// existing ramp face. Bands tile the whole original section (no gaps).
+export function gangwayTimberBands(span, sectionIndex, startEdge = false, endEdge = false) {
+  // The original box sides overlap by 5cm, but the visible top boards butt
+  // together at section boundaries to avoid coplanar contrasting paint.
+  const lo = -span / 2 - (startEdge ? .025 : 0), hi = span / 2 + (endEdge ? .025 : 0);
+  const count = Math.max(1, Math.round(span / .34));
+  const width = (hi - lo) / count, seam = Math.min(.018, width * .08);
+  const bands = [];
+  for (let i = 0; i < count; i++) {
+    const start = lo + i * width;
+    const end = i === count - 1 ? hi : start + width;
+    const shade = GANGWAY_TIMBER[(sectionIndex * 3 + i * 5) % GANGWAY_TIMBER.length];
+    bands.push([start, i === count - 1 ? end : end - seam, shade]);
+    if (i !== count - 1) bands.push([end - seam, end, 0x64513e]);
+  }
+  return bands;
+}
+// Marine lantern panes and slim housing components fit within the former
+// glowing block. Radiance remains a material cue; no extra real-time lights.
+export function gangwayLanternParts(w, h, d) {
+  const rim = Math.min(.06, h * .18), rib = Math.min(.035, w * .12, d * .12);
+  const parts = [
+    [w - rib * 2, h - rim * 2, d - rib * 2, 0, 0, 0, 'light'],
+    [w, rim, d, 0, (h - rim) / 2, 0, 'frame'],
+    [w, rim, d, 0, -(h - rim) / 2, 0, 'frame'],
+  ];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1])
+    parts.push([rib, h - rim * 2, rib, sx * (w - rib) / 2, 0, sz * (d - rib) / 2, 'frame']);
+  return parts;
+}
+
+
+// Walk surfaces measured from the bundled Ship_Large mesh in model units.
+// The aft cabin face is blocked except at its two side staircases.
+const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
+export function shipDeckModelY(f, u = 0) {
+  const across = Math.abs(u);
+  if (f <= -3.38) return 1.91;
+  if (f < -2.03 && across >= .61) return lerp(1.91, 1.01, (f + 3.38) / 1.35);
+  if (f < 1.52) return 1.0;
+  if (f < 2.24) return lerp(1.0, 1.51, (f - 1.52) / .72);
   return 1.5;
 }
-export const shipDeckY = (f, scale) => (shipDeckModelY(f) - SHIP_MODEL.waterY) * scale;
+export function supportedShipDeck(f, u) {
+  const across = Math.abs(u);
+  if (f < -5.42 || f > 6.23) return false;
+  let half = 1.73;
+  if (f < -4.9) half = lerp(1.04, 1.53, (f + 5.42) / .52);
+  else if (f < -3.38) half = 1.53;
+  else if (f > 4.45) half = lerp(1.63, .54, (f - 4.45) / 1.78);
+  if (across >= half) return false;
+  if (f > -3.38 && f < -3.17 && across < .61) return false;
+  return true;
+}
+export const shipDeckY = (f, scale, u = 0) => (shipDeckModelY(f, u) - SHIP_MODEL.waterY) * scale;
 export const mainDeckY = scale => shipDeckY(SHIP_MODEL.boardF, scale);
 
 export function findPartyBargeBerth({ shoreAt, inLake, dir, side, decks, colliders }) {
@@ -72,10 +126,11 @@ export function findPartyBargeBerth({ shoreAt, inLake, dir, side, decks, collide
           scale, deckY, site, shore, origin, fwd, offset, pierEnd, pierHeight,
           yaw: Math.atan2(dir.x, dir.z), shipYaw: Math.atan2(fwd.x, fwd.z),
           decks: [
-            { base: shore, dir, side, v0: PIER_START, v1: pierEnd, hw: 2.2, heightAt: pierHeight },
-            { ...deckAt, v0: -5.5 * scale, v1: 4.5 * scale, hw: SHIP_MODEL.deckHalf * scale,
-              heightAt: v => shipDeckY(v / scale, scale) },
-            { ...deckAt, v0: 4.5 * scale, v1: 6.3 * scale, hw: 1.05 * scale, heightAt: v => shipDeckY(v / scale, scale) },
+            // Match the 4 m planks. Half-size allows the capsule to stay inside the visible rails.
+            { base: shore, dir, side, v0: PIER_START, v1: pierEnd, hw: 1.78, heightAt: pierHeight },
+            { ...deckAt, v0: -5.42 * scale, v1: 6.23 * scale, hw: SHIP_MODEL.deckHalf * scale,
+              containsAt: (v, u) => supportedShipDeck(v / scale, u / scale),
+              heightAt: (v, u = 0) => shipDeckY(v / scale, scale, u / scale) },
           ],
         };
       }

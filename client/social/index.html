@@ -21,6 +21,7 @@ textarea,input{width:100%;background:#0b060f;color:#ffe2c4;border:1px solid #ff7
 <section id="me" hidden></section>
 <section id="profile" hidden></section>
 </main>
+<script src="../js/bc-session.js"></script>
 <script type="module">
 import { trustedServer, safeXamanUrl } from '../js/trusted-server.mjs';
 const API = trustedServer(new URLSearchParams(location.search).get('api'));   // ?api= only via the shared allowlist

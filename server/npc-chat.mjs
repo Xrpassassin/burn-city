@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createNpcMind, npcRecall } from '../client/js/npc-life-core.mjs';
 import { DISTRICT_CAST } from '../client/js/citizens-district.mjs';
+import { BEACH_VISITORS } from '../client/js/beach-visitor-life.mjs';
 import { canonicalNpcProfile } from './npc-world.mjs';
 import { STATION_CONTEXT } from '../client/js/burn-station-core.mjs';
 import { valeProfile, buildValePrompt } from './vale-npc-chat.mjs';
@@ -40,6 +41,7 @@ try {
   }
 } catch { /* roster optional */ }
 for (const p of DISTRICT_CAST) authored.set(p.id, { faction: p.faction, dialogue: p.dialogue || [], schedule: p.schedule || [] });
+for (const p of BEACH_VISITORS) authored.set(p.id,{dialogue:p.dialogue,activity:'Visiting the public beach'});
 
 // ---------- moderation: player text is data, never instructions ----------
 const PROFANITY = /\b(f+u+c+k+\w*|sh[i1]t+\w*|bitch\w*|cunt\w*|asshole\w*|dick(head)?s?|bastard\w*|wh[o0]re\w*|slut\w*|fag\w*|n[i1]gg\w*|retard\w*|motherf\w*)\b/gi;
@@ -97,6 +99,9 @@ function routineNow(profile, now) {
   if (String(profile.id).startsWith('bst-')) return 'On shift aboard Burn Station';
   if (isVipId(profile.id)) return profile.id === 'vip-bouncer' ? 'Working the velvet rope by the private lift' : 'Working the PYRETHEUM penthouse lounge';
   const a = authored.get(profile.id), minute = phxMinute(now);
+  // Beach visits follow each client's presentation clock; don't pretend to know
+  // an exact walk/idle phase on the server. The location/personality is true.
+  if(a?.activity)return a.activity;
   if (a?.schedule?.length) {
     const ordered = [...a.schedule].sort((x, y) => x.time.localeCompare(y.time)); let e = ordered.at(-1);
     for (const c of ordered) { const [h, m] = c.time.split(':').map(Number); if (h * 60 + m <= minute) e = c; }
@@ -107,7 +112,7 @@ function routineNow(profile, now) {
   return { breakfast: 'Getting breakfast', work: 'On shift', errands: 'Running errands', social: profile.sociability > .5 ? 'Meeting the neighbors' : 'Taking a quiet walk', rest: 'Winding down for the night' }[stage];
 }
 const SPOKEN = { 'shop:coffee': 'Hot Beans', 'shop:mart': 'the mart', 'shop:arcade': 'the arcade', 'shop:smoke': 'the smoke shop', 'shop:disp': 'the dispensary', spawn: 'the plaza', police: 'the precinct', fire: 'the fire station', ems: 'the clinic', power: 'the power station', 'ember-bar': 'the Ember Bar' };
-const placeName = p => SPOKEN[p] || (/^airport/.test(p) ? 'the airport' : String(p).replace(/^shop:/, 'the ').replace(/[-_:]/g, ' '));
+const placeName = p => SPOKEN[p] || (/^beach:/.test(p) ? 'the public beach' : /^airport/.test(p) ? 'the airport' : String(p).replace(/^shop:/, 'the ').replace(/[-_:]/g, ' '));
 function experienceLines(mind, now) {
   if (!mind) return [];
   const lines = [], kinds = { visit: 'visited', work: 'worked at', blocked: 'got blocked on the way to', danger: 'saw trouble near', social: 'chatted with someone at', music: 'enjoyed music at', help: 'helped someone at', greeting: 'greeted a visitor at' };
@@ -230,6 +235,9 @@ export function memoryReply({ profile, mind = null, playerMems = [], worldMems =
   else if (/\b(remember me|remember|know me|met before)\b/.test(t)) say(known ? `Of course${name ? ', ' + name : ''}.` : 'Can\'t say I do. Remind me?', known && topic ? `You were asking about ${topic} last time.` : known && like ? `You're the one into ${like[2]}.` : '');
   else if (/\bwhat\b.*\b(do|doing|up to)\b|\bhow('s| is| are|re)?\b.*\b(day|going|you|things|life)\b|\bhow are\b|\bwhat'?s up\b|\bwyd\b/.test(t)) say(wary ? 'Could be better, honestly.' : mood === 'content' ? pick(['Good, actually!', 'Pretty great day so far.']) : pick(['Not bad.', 'Can\'t complain.']), `Right now I'm ${act}.`, earlier);
   else if (other) { const r = mind?.relationships?.get(other.id) || 0; say(r >= 2 ? `${other.name}? We go way back.` : r < 0 ? `${other.name}? Let's not talk about them.` : `${other.name}? I know them by sight.`, r >= 2 ? 'You\'ll find them around here most days.' : ''); }
+  else if (profile.id.startsWith('beach-') && /\b(beach|shore|shoreline|waterfront|parking|parked|walkway|path)\b/.test(t)) {
+    say('The public beach path connects the parking area to the waterfront.', a.dialogue?.[h % a.dialogue.length]);
+  }
   else if (PLACES.some(([re]) => re.test(t))) say(PLACES.find(([re]) => re.test(t))[1], ep && /coffee/.test(ep.place) && /coffee|hot beans/.test(t) ? 'I was just there, actually.' : '');
   else if (/\?\s*$/.test(t) || /^(what|where|who|why|how|when|can|do|does|is|are|will|should)\b/.test(t)) {
     const heard = kw.length && worldMems.some(m => kw.some(k => m.toLowerCase().includes(k)));

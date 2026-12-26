@@ -2,90 +2,55 @@
 // Performance-minded procedural architecture: merged geometry and one shader water surface; no external model or texture downloads.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createEstatesCityLakeGeometry, CITY_LAKE_DIMENSIONS } from './estates-city-lake-geometry.mjs';
-import {buildBeachAccessRoute,followBeachRoute,beachTrafficAdvance} from './beach-traffic-route.mjs';
+import { CITY_LAKE_DIMENSIONS } from './estates-city-lake-geometry.mjs';
+import { beachLakeFrame, buildBeachLayout, beachRect } from './beach-layout-core.mjs';
+import {followBeachRoute,beachTrafficAdvance} from './beach-traffic-route.mjs';
 import {beachVisitState} from './beach-visit-cycle.mjs';
+import {createBeachVisitorWorld} from './beach-visitor-life.mjs';
+import {BEACH_DISPLAY,certifyBeachDisplayClearance} from './beach-vehicle-clearance.mjs';
+import {loadStreetFleetData} from './traffic-art.mjs';
+import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
+import {emberShoreEnabled,colorShoreBand} from './beach-shore-art.mjs';
+import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
+import {beachPaversEnabled,makeBeachPaverMap,projectBeachPaverUV} from './beach-paver-art.mjs';
+import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
-// lake frame: depends only on the district nodes (+ avoid points), so the city layout can test it before the Estates are built
-function lakeFrame(nodes, avoid = []) {
-  // pick the emptiest direction: farthest (in angle) from every district tower and gate
-  const pts = nodes.filter(n => n.pos && n.pos.length() > 60).map(n => Math.atan2(n.pos.z, n.pos.x)).concat(avoid.map(p => Math.atan2(p.z, p.x)));
-  let best = 0, bestD = -1; for (let k = 0; k < 144; k++) { const a = k / 144 * Math.PI * 2 - Math.PI; let d = 9; for (const b of pts) d = Math.min(d, Math.abs(((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI)); const back = window.__lakePref ?? -1.1, off = Math.abs(((a - back + Math.PI * 3) % (Math.PI * 2)) - Math.PI); if (off > 0.7) continue; d -= off * 0.15; if (d > bestD) { bestD = d; best = a; } }
-  best = window.__lakePref ?? 0.35;
-  const maxR = Math.max(0, ...nodes.filter(n => n.pos).map(n => n.pos.length() + (n.w || 6) * 2));
-  const dir = new THREE.Vector3(Math.cos(best), 0, Math.sin(best)), side = new THREE.Vector3(-dir.z, 0, dir.x), yaw = Math.atan2(dir.x, dir.z);
-  // on-ramp: starts ON the outer ring street of the district that faces the lake, then runs straight out (parallel to dir)
-  const hub = nodes.filter(n => n.pos && !n.minor && n.distR).sort((a, b) => b.pos.dot(dir) - a.pos.dot(dir))[0];
-  const cityEdge = hub ? hub.pos.clone().setY(0).addScaledVector(dir, hub.distR * 0.98) : dir.clone().multiplyScalar(maxR);
-  // organic lake, long across the city->Estates axis: city shore on one side, Estates on the other
-  const D = CITY_LAKE_DIMENSIONS.depthRadius, Wd = CITY_LAKE_DIMENSIONS.widthRadius, rho = a => 1 + 0.12 * Math.sin(3 * a + 1.3) + 0.07 * Math.sin(5 * a + 0.4) + 0.035 * Math.sin(9 * a + 2.1);
-  const loc = (x, z, c) => { const dx = x - c.x, dz = z - c.z; return [dx * side.x + dz * side.z, dx * dir.x + dz * dir.z]; };
-  const inside = (x, z, c, pad = 0) => { const [u, v] = loc(x, z, c), a = Math.atan2(v / D, u / Wd); return Math.hypot(u / (Wd + pad), v / (D + pad)) < rho(a); };
-  const blockers = nodes.filter(n => n.pos).map(n => [n.pos.x, n.pos.z, (n.distR || n.w * 2 || 10) + 6]).concat(avoid.map(p => [p.x, p.z, 40]));
-  let k0 = 6; for (; k0 < 400; k0 += 4) { const c = cityEdge.clone().addScaledVector(dir, k0 + D); if (!blockers.some(([x, z, r]) => inside(x, z, c, r))) break; }
-  // Small additional city-side setback for a public beach arrival / parking strip.
-  k0 += 24;
-  const lakeC = cityEdge.clone().addScaledVector(dir, k0 + D), nearV = D * rho(-Math.PI / 2), farV = D * rho(Math.PI / 2);
-  return { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV };
-}
-export function estateLake(nodes, avoid = []) { const f = lakeFrame(nodes, avoid); return (x, z, pad = 0) => f.inside(x, z, f.lakeC, pad); }
-export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null }) {
-  const { best, maxR, dir, side, yaw, hub, cityEdge, D, Wd, rho, loc, inside, k0, lakeC, nearV, farV } = lakeFrame(nodes, avoid);
-  // The small city-view island is a visual proxy. The playable community is reached
-  // only through the separate Estates entry; its footprint is excluded from water.
-  const cityIsland = createEstatesCityLakeGeometry({islandRadiusX:CITY_LAKE_DIMENSIONS.islandRadiusX,islandRadiusZ:CITY_LAKE_DIMENSIONS.islandRadiusZ,waterWidth:20});
-  const inCityIsland = (x,z) => {const [u,v]=loc(x,z,lakeC);return cityIsland.isIsland(u,v);};
-  const toNear = k0 + D - nearV, toFar = k0 + D + farV, lotC = cityEdge.clone().addScaledVector(dir, toFar + 26 + 65), WW = toFar - toNear, LR = Wd;
-  // highway origin: shifted sideways (away from the docks) so it clears the hub district by >= 20 m, then traced back to the nearest ring street
-  let HW_OFF = 0, roadO = cityEdge.clone(), hwJoin = null;
-  if (hub) { const rings = nodes.filter(n => n.pos && !n.minor && n.distR && n !== hub).flatMap(n => (n.name === 'XRP' ? [40, 62] : [n.distR * 0.98, n.distR * 0.62]).map(r => [n, r]));
-    const endA = lotC.clone().sub(cityEdge).dot(dir) - 70, near = cl => cl.r > 0 && Math.hypot(cl.x - hub.pos.x, cl.z - hub.pos.z) < hub.distR * 2.2;
-    const clear = (o, z0) => { for (let z = z0; z < endA; z += 2) { const x = o.x + dir.x * z, y = o.z + dir.z * z; if (Math.hypot(x - hub.pos.x, y - hub.pos.z) < hub.distR + 22) return false; for (const cl of colliders) if (cl.r > 0 && Math.hypot(x - cl.x, y - cl.z) < cl.r + (near(cl) ? 22 : 8)) return false; } return true; };
-    search: for (let L = hub.distR + 24; L < hub.distR + 120; L += 4) { const o = cityEdge.clone().addScaledVector(side, L);
-      for (let b = 0; b <= 90; b += 0.5) { const q = o.clone().addScaledVector(dir, -b); for (const [n, r] of rings) if (Math.abs(Math.hypot(q.x - n.pos.x, q.z - n.pos.z) - r) < 0.6 && clear(o, -b)) { HW_OFF = L; roadO = q; hwJoin = n.name; break search; } } }
-    if (!hwJoin) { HW_OFF = hub.distR + 26; roadO = cityEdge.clone().addScaledVector(side, HW_OFF); } }
+// Geometry shared with renderer-free beach access tests. Mesh construction below
+// retains the original Three.js curves, materials, transforms and all gameplay hooks.
+export function estateLake(nodes, avoid = []) { const f = beachLakeFrame(nodes, avoid, window.__lakePref); return (x, z, pad = 0) => f.inside(x, z, f.lakeC, pad); }
+export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], colliders = [], streetMat = null, STRIP = null, cityGround = null, emberWater = false }) {
+  const geometry=buildBeachLayout({nodes,avoid,colliders,lakePref:window.__lakePref});
+  const {best,maxR,yaw,hub,D,Wd,rho,loc,inside,k0,nearV,farV,cityIsland,inCityIsland,isDry:dryBeachPoint,hwJoin,hwOff:HW_OFF,placementFound:beachPlacementFound}=geometry;
+  const vector=p=>new THREE.Vector3(p.x,p.y,p.z);
+  const dir=vector(geometry.dir),side=vector(geometry.side),cityEdge=vector(geometry.cityEdge),lakeC=vector(geometry.lakeC),lotC=vector(geometry.lotC),roadO=vector(geometry.roadO);
+  const toNear=k0+D-nearV,toFar=k0+D+farV,WW=toFar-toNear,LR=Wd;
   const G = new THREE.Group(); S.add(G);
-  // Public beach access on the city bank: a compact car park plus strolling visitors.
-  // All placement is derived from lakeFrame; bridge, fishing and estates follow the shifted lake.
   const beachPark=new THREE.Group();beachPark.name='city-beach-parking';
-  const beachRoadJunction=roadO.clone().addScaledVector(dir,Math.max(12,k0-34));
-  let parkOrigin=beachRoadJunction.clone().addScaledVector(side,33);
-  const dryBeachPoint=(x,z)=>!inside(x,z,lakeC,0)&&!inCityIsland(x,z);
-  const inBeachRect=(p,c,halfW,minZ,maxZ,pad=0)=>{
-    const dx=p.x-c.x,dz=p.z-c.z,u=dx*side.x+dz*side.z,v=dx*dir.x+dz*dir.z;
-    return Math.hypot(Math.max(0,Math.abs(u)-halfW),Math.max(0,minZ-v,v-maxZ))<pad;
-  };
-  let beachPlacementFound=false;
-  // Keep the parking surface clear of existing city poles/buildings and out of water.
-  parkingPlacement:for(const shift of [0,12,-12,24,-24,36,-36])for(const across of [33,-33,45,-45,57,-57,69,-69,81,-81,105,-105,129,-129,153,-153])for(const along of [0,6,12,18,24,30,36,42,-6,-12,-18,-24,-30,-36,-42]){
-    const candidateJunction=beachRoadJunction.clone().addScaledVector(dir,shift);
-    const candidate=candidateJunction.clone().addScaledVector(side,across).addScaledVector(dir,along);
-    const blocked=colliders.some(c=>c.r>0&&(inBeachRect(c,candidate,21,-10.5,10.5,c.r+.75)||inBeachRect(c,candidate,2,2,26,c.r+.75)));
-    if(blocked)continue;
-    let dry=true;
-    for(const x of [-21,-10,0,10,21])for(const z of [-10.5,0,10.5,26]){
-      if(!dryBeachPoint(candidate.x+side.x*x+dir.x*z,candidate.z+side.z*x+dir.z*z))dry=false;
-    }
-    if(!dry)continue;
-    const trial=buildBeachAccessRoute({junction:candidateJunction,parking:candidate,dir,side});
-    const samples=new THREE.CatmullRomCurve3(trial.map(p=>new THREE.Vector3(p.x,0,p.z)),false,'centripetal').getPoints(36);
-    if(samples.some(p=>!dryBeachPoint(p.x,p.z)||colliders.some(c=>c.r>0&&Math.hypot(p.x-c.x,p.z-c.z)<c.r+4.5)))continue;
-    parkOrigin=candidate;beachRoadJunction.copy(candidateJunction);beachPlacementFound=true;break parkingPlacement;
-  }
+  const beachRoadJunction=vector(geometry.junction),parkOrigin=vector(geometry.origin);
+  const inBeachRect=(p,c,halfW,minZ,maxZ,pad=0)=>beachRect(p,c,dir,side,halfW,minZ,maxZ,pad);
   beachPark.position.copy(parkOrigin);beachPark.rotation.y=yaw;
   G.add(beachPark);
-  const asphalt=new THREE.MeshLambertMaterial({color:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
+  const beachQuery=new URLSearchParams(globalThis.location?.search||'');
+  const beachFleetArt=emberBeachFleetEnabled(beachQuery,window.__cityScene);
+  const parkingPreview=beachPlacementFound&&beachParkingEnabled(beachQuery,window.__cityScene);
+  const walkEnd=parkingPreview?safeBeachWalkEnd((x,z)=>{
+    const p=parkOrigin.clone().addScaledVector(side,x).addScaledVector(dir,z);
+    return dryBeachPoint(p.x,p.z)&&!colliders.some(c=>c.r>0&&Math.hypot(p.x-c.x,p.z-c.z)<c.r+.75);
+  }):26;
+  const localBeach=p=>beachParkingLocal(p,parkOrigin,dir,side);
+  // Muted tarmac and painted lane ends instead of glowing lines in this preview.
+  const AsphaltMaterial=parkingPreview?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial;
+  const asphalt=new AsphaltMaterial({color:parkingPreview?0x383d41:beachFleetArt?0x4c5052:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:beachFleetArt?0x949187:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
   const walkway=new THREE.MeshLambertMaterial({color:0xafa287,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),carPaint=[0x36546b,0x9b4638,0xb9b9ad,0x526656].map(color=>new THREE.MeshLambertMaterial({color}));
-  const visitorMat=new THREE.MeshLambertMaterial({color:0x426577});
   // Follow the same route that the animated arrival car uses. A broad tapered
   // entrance avoids a disconnected asphalt strip or a sharp 90-degree corner.
-  const beachArrivalRoute=buildBeachAccessRoute({junction:beachRoadJunction,parking:parkOrigin,dir,side});
+  const beachArrivalRoute=geometry.controlPoints,displayClearance=beachPlacementFound?certifyBeachDisplayClearance(geometry):null;
   let beachDrivePath=beachArrivalRoute;
   if(beachArrivalRoute.length>1){
     const roadPts=beachArrivalRoute.map(p=>new THREE.Vector3(p.x,.12,p.z));
     const curve=new THREE.CatmullRomCurve3(roadPts,false,'centripetal');
     const roadShape=new THREE.BufferGeometry(),verts=[],inds=[],steps=36;
-    beachDrivePath=curve.getPoints(steps).map(p=>({x:p.x,z:p.z}));
+    beachDrivePath=geometry.route;
     for(let i=0;i<=steps;i++){
       const t=i/steps,p=curve.getPoint(t),d=curve.getTangent(t).normalize();
       const sideways=new THREE.Vector3(-d.z,0,d.x),width=3.7;
@@ -100,6 +65,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     const centerline=new THREE.BufferGeometry(),markVerts=[],markIndices=[];
     for(let i=2;i<steps-2;i+=5){
       const t0=i/steps,t1=Math.min((i+2)/steps,1),p0=curve.getPoint(t0),p1=curve.getPoint(t1);
+      if(parkingPreview&&!approachMarkOutsideLot(localBeach(p0),localBeach(p1)))continue;
       const tangent=curve.getTangent((t0+t1)/2).normalize();
       const normal=new THREE.Vector3(-tangent.z,0,tangent.x).multiplyScalar(.085);
       const k=markVerts.length/3;
@@ -112,7 +78,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   }
   const inBeach=(x,z,pad=0)=>{
     const point={x,z},margin=Math.max(.01,pad);
-    if(inBeachRect(point,parkOrigin,21,-10.5,10.5,margin)||inBeachRect(point,parkOrigin,2,2,26,margin))return true;
+    if(inBeachRect(point,parkOrigin,21,-10.5,10.5,margin)||inBeachRect(point,parkOrigin,2,2,walkEnd,margin))return true;
     for(let i=1;i<beachDrivePath.length;i++){
       const a=beachDrivePath[i-1],b=beachDrivePath[i],dx=b.x-a.x,dz=b.z-a.z;
       const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));
@@ -125,20 +91,45 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   // The curve terminates at the parking center. Match the apron to that endpoint.
   apron.position.set(0,.105,0);beachPark.add(apron);
   // Keep a clear pedestrian boundary: cars stop at painted parking-end bars.
-  for(let i=0;i<6;i++){
+  if(!parkingPreview)for(let i=0;i<6;i++){
     const x=(i-2.5)*6.2;
     const stopBar=new THREE.Mesh(new THREE.BoxGeometry(4.6,.018,.16),stripe);
     stopBar.position.set(x,.106,1.25);beachPark.add(stopBar);
   }
   const parkingSlab=new THREE.Mesh(new THREE.BoxGeometry(42,.12,21),asphalt);parkingSlab.position.set(0,.02,0);beachPark.add(parkingSlab);
-  const path=new THREE.Mesh(new THREE.BoxGeometry(4,.10,24),walkway);path.position.set(0,.065,14);beachPark.add(path);
+  let paverMaterial=null;
+  if(parkingPreview){
+    const plan=beachParkingPlan(localBeach(beachRoadJunction).x,walkEnd);
+    const materials={
+      paint:new THREE.MeshBasicMaterial({color:0xa9aaa3,polygonOffset:true,polygonOffsetFactor:-6,polygonOffsetUnits:-6}),
+      hatch:new THREE.MeshBasicMaterial({color:0x918365,polygonOffset:true,polygonOffsetFactor:-6,polygonOffsetUnits:-6}),
+      lane:new THREE.MeshBasicMaterial({color:0x858781,polygonOffset:true,polygonOffsetFactor:-6,polygonOffsetUnits:-6}),
+      walk:new THREE.MeshBasicMaterial({color:0x6e7373,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
+      curb:new THREE.MeshBasicMaterial({color:0x7e8181,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),
+    };
+    if(beachPaversEnabled(beachQuery,window.__cityScene,parkingPreview)){
+      paverMaterial=materials.walk;paverMaterial.map=makeBeachPaverMap(THREE);
+    }
+    // Keep all new shapes in the existing stationary mesh batching pass.
+    for(const m of plan.marks){
+      const solid=m.kind==='walk'||m.kind==='curb';
+      const h=solid?.07:.012,y=solid?.115:.138;
+      const geometry=box(m.w,h,m.d,m.x,y,m.z,m.rotation);
+      if(paverMaterial&&m.kind==='walk')projectBeachPaverUV(geometry);
+      const mesh=new THREE.Mesh(geometry,materials[m.kind]);
+      beachPark.add(mesh);
+    }
+  }else{
+    const path=new THREE.Mesh(new THREE.BoxGeometry(4,.10,24),walkway);path.position.set(0,.065,14);beachPark.add(path);
+  }
+  const parkedSlots=new Map(beachFleetSlots().map(slot=>[slot.slot,slot]));
   for(let i=0;i<6;i++){
     const x=(i-2.5)*6.2;
-    const line=new THREE.Mesh(new THREE.BoxGeometry(.12,.025,9),stripe);line.position.set(x-2.9,.10,-4);beachPark.add(line);
-    if(i===2)continue; // open parking bay
-    const car=new THREE.Group();car.position.set(x,.16,-4);
-    const body=new THREE.Mesh(new THREE.BoxGeometry(2.5,.65,4.4),carPaint[i%carPaint.length]);body.position.y=.5;car.add(body);
-    const cab=new THREE.Mesh(new THREE.BoxGeometry(2.05,.6,2.15),carPaint[i%carPaint.length]);cab.position.set(0,1.08,-.2);car.add(cab);
+    if(!parkingPreview){const line=new THREE.Mesh(new THREE.BoxGeometry(.12,.025,9),stripe);line.position.set(x-2.9,.10,-4);beachPark.add(line);}
+    const slot=parkedSlots.get(i);if(!slot||!displayClearance?.parkedClear)continue; // open bay / unsafe future placement
+    const car=new THREE.Group();car.position.set(slot.x,.16,slot.z);
+    const body=new THREE.Mesh(new THREE.BoxGeometry(BEACH_DISPLAY.parked.width,.65,BEACH_DISPLAY.parked.len),carPaint[slot.paintIndex]);body.position.y=.5;car.add(body);
+    const cab=new THREE.Mesh(new THREE.BoxGeometry(2.05,.6,2.15),carPaint[slot.paintIndex]);cab.position.set(0,1.08,-.2);car.add(cab);
     beachPark.add(car);
   }
   // Batch stationary beach geometry by material to keep mobile draw calls bounded.
@@ -152,15 +143,22 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     object.geometry.dispose();
   });
   beachPark.clear();
+  const parkedBlocks=[];
   for(const [material,parts] of beachBatches){
-    beachPark.add(new THREE.Mesh(mergeGeometries(parts),material));
+    const mesh=new THREE.Mesh(mergeGeometries(parts),material);beachPark.add(mesh);
+    if(material===paverMaterial)mesh.name='beach-pavers-preview';
+    if(carPaint.includes(material))parkedBlocks.push(mesh);
     parts.forEach(geometry=>geometry.dispose());
   }
+  if(beachWayfindingEnabled(beachQuery,window.__cityScene,parkingPreview)){
+    const sign=makeBeachWayfinding(THREE,walkEnd);if(sign)beachPark.add(sign);
+  }
+  let arrivingCar=null;
   // A lightweight visitor vehicle follows the road-to-parking route instead of teleporting.
   // Decorative traffic only: does not interact with city traffic authority.
-  if(!low&&beachArrivalRoute.length&&Array.isArray(anim)){
-    const arrivingCar=new THREE.Group();
-    const body=new THREE.Mesh(new THREE.BoxGeometry(2.2,.65,4),carPaint[0]);body.position.y=.48;arrivingCar.add(body);
+  if(!low&&beachArrivalRoute.length&&displayClearance?.arrivalClear&&Array.isArray(anim)){
+    arrivingCar=new THREE.Group();arrivingCar.name='beach-arrival-car';
+    const body=new THREE.Mesh(new THREE.BoxGeometry(BEACH_DISPLAY.arrival.width,.65,BEACH_DISPLAY.arrival.len),carPaint[0]);body.position.y=.48;arrivingCar.add(body);
     const roof=new THREE.Mesh(new THREE.BoxGeometry(1.9,.55,2),carPaint[0]);roof.position.set(0,1,-.2);arrivingCar.add(roof);
     G.add(arrivingCar);
     anim.push(t=>{const state=beachVisitState(t);if(!state)return;
@@ -168,30 +166,42 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
       if(p){arrivingCar.position.set(p.x,.17,p.z);arrivingCar.rotation.y=p.yaw+(state.stage==='depart'?Math.PI:0);}
     });
   }
-  // Cosmetic visitors travel between parked cars and the beach; no collision or transactions.
-  if(!low && Array.isArray(anim)){
-    const visitors=Array.from({length:3},(_,i)=>{
-      const npc=new THREE.Group();
-      const legs=new THREE.Mesh(new THREE.BoxGeometry(.5,1,.4),visitorMat);legs.position.y=.52;npc.add(legs);
-      const torso=new THREE.Mesh(new THREE.BoxGeometry(.85,.85,.45),visitorMat);torso.position.y=1.44;npc.add(torso);
-      const head=new THREE.Mesh(new THREE.SphereGeometry(.3,6,4),new THREE.MeshLambertMaterial({color:0xb68c71}));head.position.y=2.12;npc.add(head);
-      beachPark.add(npc);return npc;
-    });
-    anim.push(t=>{const visit=beachVisitState(t);if(!visit)return;visitors.forEach((npc,i)=>{const phase=t*.10+i*2.09;if(i===0){const walk=visit.visitor;npc.position.set(0,.12,2+walk*19);npc.rotation.y=visit.stage==='return'?Math.PI:0;npc.visible=visit.stage==='exit'||visit.stage==='beach'||visit.stage==='return';}else{npc.position.set((i-1)*1.1,.12,14+Math.sin(phase)*10);npc.rotation.y=Math.cos(phase)>=0?0:Math.PI;}});});
-  }
+  // Keep the old authored display cars as fallback until every mesh is built.
+  // Reuse the exact existing fleet asset request, paint palette and coordinates.
+  // These are scenery/visitor cars, not player-selectable street vehicles.
+  if(beachFleetArt&&displayClearance?.parkedClear)void loadStreetFleetData().then(parts=>{
+    const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.53,metalness:.31});
+    const painted=beachFleetSlots().map(slot=>buildBeachFleetGeometry(THREE,parts[slot.type],carPaint[slot.paintIndex].color)
+      .translate(slot.x,.085,slot.z));
+    const merged=mergeGeometries(painted);painted.forEach(g=>g.dispose());
+    if(!merged)throw Error('Beach fleet geometry unavailable');
+    const fleet=new THREE.Mesh(merged,material);fleet.name='beach-fleet-preview';
+    const arriving=arrivingCar?new THREE.Mesh(buildBeachFleetGeometry(THREE,parts[0],carPaint[0].color,{maxWidth:BEACH_DISPLAY.arrival.width,maxHeight:BEACH_DISPLAY.arrival.height,maxDepth:BEACH_DISPLAY.arrival.len}),material):null;
+    // New geometry is complete before disposal of any fallback, no simulation/route changes.
+    beachPark.add(fleet);
+    parkedBlocks.forEach(mesh=>{beachPark.remove(mesh);mesh.geometry.dispose();});
+    if(arriving){arriving.name='beach-arrival-preview';for(const mesh of arrivingCar.children.slice()){arrivingCar.remove(mesh);mesh.geometry.dispose();}arrivingCar.add(arriving);}
+  }).catch(()=>{}); // fallback remains on missing or malformed assets
+  // Visitors are drawn only by the shared city citizen LOD pool. Keep the
+  // parking geometry anonymous and hand the actual dry walkway to that pool.
+  // Match the visitor car's actual animation clock, not a shader uniform.
+  // Both visitors and car pause when the city animation loop pauses.
+  let visitorClock=0;
+  if(beachPlacementFound&&Array.isArray(anim))anim.push(t=>{visitorClock=t;});
+  const visitorWorld=beachPlacementFound?createBeachVisitorWorld({origin:parkOrigin,dir,side,isDry:dryBeachPoint,colliders,clock:()=>visitorClock}):null;
 
   // ---------- lake: animated shader, fake shimmer + streaks of city light ----------
   // tower reflections: the NT towers that matter most from the lake, as vertical glowing columns the reflected ray can hit (no reflection render pass)
   const NT = low ? 0 : 10, NR = 8, NF = 6, V4 = () => new THREE.Vector4(0, 0, -99, 0);
   const TW = Array.from({ length: Math.max(1, NT) }, V4), TC = Array.from({ length: Math.max(1, NT) }, () => new THREE.Color(0, 0, 0)), RP = Array.from({ length: NR }, () => new THREE.Vector4(0, 0, -99, 0)), FS = Array.from({ length: NF }, () => new THREE.Vector4(0, 0, 0, 0));
-  const water = new THREE.ShaderMaterial({ fog: true, transparent: true, depthWrite: false, defines: { NT, NR, NF }, uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), t: U.t, day: U.day, wet: U.wet, storm: U.storm || { value: 0 }, cdir: { value: new THREE.Vector2(-dir.x, -dir.z) }, lc: { value: new THREE.Vector2(lakeC.x, lakeC.z) }, ls: { value: new THREE.Vector2(side.x, side.z) }, ld: { value: new THREE.Vector2(dir.x, dir.z) },
+  const water = new THREE.ShaderMaterial({ fog: true, transparent: true, depthWrite: false, defines: { NT, NR, NF, ...(emberWater ? { EMBER_WATER: '' } : {}) }, uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), t: U.t, day: U.day, wet: U.wet, storm: U.storm || { value: 0 }, emberGrade: U.emberVista || { value: 0 }, sunD: U.sunD || { value: new THREE.Vector3(.55,.3,-.78).normalize() }, cdir: { value: new THREE.Vector2(-dir.x, -dir.z) }, lc: { value: new THREE.Vector2(lakeC.x, lakeC.z) }, ls: { value: new THREE.Vector2(side.x, side.z) }, ld: { value: new THREE.Vector2(dir.x, dir.z) },
       tw: { value: TW }, tcl: { value: TC }, rp: { value: RP }, fs: { value: FS }, mdir: { value: new THREE.Vector3(-300, 400, -500).normalize() } },
     vertexShader: `varying vec3 vW;
 #include <fog_pars_vertex>
 void main(){ vec4 mvPosition=modelViewMatrix*vec4(position,1.); vW=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*mvPosition;
 #include <fog_vertex>
 }`,
-    fragmentShader: `uniform float t,day,wet,storm; uniform vec2 cdir,lc,ls,ld; uniform vec3 mdir; uniform vec4 rp[NR]; uniform vec4 fs[NF];
+    fragmentShader: `uniform float t,day,wet,storm,emberGrade; uniform vec2 cdir,lc,ls,ld; uniform vec3 mdir,sunD; uniform vec4 rp[NR]; uniform vec4 fs[NF];
 #if NT>0
 uniform vec4 tw[NT]; uniform vec3 tcl[NT];
 #endif
@@ -201,22 +211,42 @@ float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 vec2 wv(vec2 d,float k,float a,float s,vec2 p){return d*k*a*cos(dot(d,p)*k+t*s);}
 void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/${D.toFixed(1)}, aa=atan(vv,uu); float r=length(vec2(uu,vv))/(1.+.12*sin(3.*aa+1.3)+.07*sin(5.*aa+.4)+.035*sin(9.*aa+2.1)); vec2 p=vW.xz*.08;
-  float w=n(p+vec2(t*.25,t*.18))*.6+n(p*2.3-vec2(t*.4,-t*.3))*.4;
+  // Ground footprint of a screen pixel. At grazing angles the short waves and
+  // pinprick glints cover less than a pixel and otherwise crawl as the camera moves.
+  float pixel=max(length(dFdx(vW.xz)),length(dFdy(vW.xz)));
+  float detail=1.-smoothstep(.35,2.2,pixel);
+  float broad=1.-smoothstep(1.1,5.5,pixel);
+  float w=mix(.5,n(p+vec2(t*.25,t*.18))*.6+n(p*2.3-vec2(t*.4,-t*.3))*.4,broad);
   // surface slope: a few travelling waves (choppier in storms) + ripple rings from casts, bites, splashes and boat wakes + rain
   float ch=1.+storm*1.6+wet*.5; vec2 P=vW.xz, g=vec2(0);
-  g+=wv(normalize(vec2(1.,.35)),.55,.05*ch,1.3,P); g+=wv(normalize(vec2(-.4,1.)),.9,.03*ch,1.9,P); g+=wv(normalize(vec2(.8,-.6)),1.7,.014*ch,2.7,P); g+=wv(normalize(vec2(-.9,-.2)),3.1,.007*ch,3.6,P);
-  g+=(vec2(n(p*3.+t*.5),n(p*3.+vec2(5.2,1.3)-t*.45))-.5)*.08*ch;
-  for(int i=0;i<NR;i++){ vec2 d=P-rp[i].xy; float rr=length(d), age=t-rp[i].z; if(age<0.||age>4.5) continue; float ph=rr-age*3.2; float env=exp(-ph*ph*.8)*exp(-age*.75)*rp[i].w; g+=d/max(rr,.05)*sin(ph*5.)*env*.9; }
-  if(wet>.02){ vec2 gg=P*.45, ci=floor(gg), cf=fract(gg)-.5-(vec2(h(ci+3.1),h(ci+7.7))-.5)*.5; float ph=fract(t*1.1+h(ci)), d=length(cf); g+=cf/max(d,.01)*sin((d-ph*.45)*45.)*exp(-ph*4.)*(1.-smoothstep(0.,.12,abs(d-ph*.45)))*wet*.5; }
+  g+=(wv(normalize(vec2(1.,.35)),.55,.05*ch,1.3,P)+wv(normalize(vec2(-.4,1.)),.9,.03*ch,1.9,P))*broad;
+  g+=(wv(normalize(vec2(.8,-.6)),1.7,.014*ch,2.7,P)+wv(normalize(vec2(-.9,-.2)),3.1,.007*ch,3.6,P))*detail;
+  g+=(vec2(n(p*3.+t*.5),n(p*3.+vec2(5.2,1.3)-t*.45))-.5)*.08*ch*detail;
+  for(int i=0;i<NR;i++){ vec2 d=P-rp[i].xy; float rr=length(d), age=t-rp[i].z; if(age<0.||age>4.5) continue; float ph=rr-age*3.2; float env=exp(-ph*ph*.8)*exp(-age*.75)*rp[i].w; g+=d/max(rr,.05)*sin(ph*5.)*env*.9*detail; }
+  if(wet>.02){ vec2 gg=P*.45, ci=floor(gg), cf=fract(gg)-.5-(vec2(h(ci+3.1),h(ci+7.7))-.5)*.5; float ph=fract(t*1.1+h(ci)), d=length(cf); g+=cf/max(d,.01)*sin((d-ph*.45)*45.)*exp(-ph*4.)*(1.-smoothstep(0.,.12,abs(d-ph*.45)))*wet*.5*detail; }
   vec3 N=normalize(vec3(-g.x,1.,-g.y)), V=normalize(vW-cameraPosition), R=reflect(V,N); R.y=abs(R.y)+.02;
   float fr=.03+.97*pow(1.-max(dot(-V,N),0.),5.);
-  vec3 deep=mix(vec3(.04,.2,.36),vec3(.1,.4,.6),day), col=(deep+vec3(.04,.12,.16)*w)*mix(.42,.72,day);
+  vec3 deep=mix(vec3(.04,.2,.36),vec3(.1,.4,.6),day);
+  #ifdef EMBER_WATER
+  // Dark blue water body at twilight, vivid enough to distinguish it from
+  // the pavement. Same waves, fish masks, reflection rays and shoreline.
+  deep=mix(deep,vec3(.045,.145,.245),emberGrade);
+  #endif
+  vec3 col=(deep+vec3(.04,.12,.16)*w)*mix(.42,.72,day);
   // fish shadows under the surface (driven by the fishing game)
   for(int i=0;i<NF;i++){ if(fs[i].w<=0.) continue; vec2 d=P-fs[i].xy; float c=cos(fs[i].z),s=sin(fs[i].z); vec2 l=vec2(c*d.x+s*d.y,-s*d.x+c*d.y)/fs[i].w; float b=length(vec2(l.x*1.,l.y*2.6)); col*=1.-.55*(1.-smoothstep(.35,1.,b))*(1.-fr); }
   float across=dot(vW.xz,vec2(-cdir.y,cdir.x));
   vec3 lights=vec3(1.,.55,.2)*pow(max(0.,sin(across*.35+w*3.)),18.)*smoothstep(.2,1.,w)*.4 + vec3(.3,.6,1.)*pow(max(0.,sin(across*.21+1.7+w*2.)),24.)*.25;
   // reflected sky (fog colour is the horizon), moon glint, and the city's towers
   vec3 sky=mix(fogColor*1.35+vec3(.01,.02,.05),fogColor*.5+vec3(.0,.01,.03)*(1.-day),clamp(R.y*1.8,0.,1.));
+  #ifdef EMBER_WATER
+  // The established Fresnel term does the viewing-angle work: cool sky above
+  // and a restrained amber horizon facing the existing sun direction.
+  float horizon=1.-clamp(R.y*1.8,0.,1.);
+  float sunSide=max(dot(R.xz,sunD.xz),0.);
+  sky=mix(sky,sky*vec3(.63,.78,1.)+vec3(.17,.09,.036)*horizon*sunSide*sunSide,emberGrade);
+  lights*=mix(1.,.55,emberGrade);
+  #endif
   vec3 refl=sky+vec3(.75,.85,1.)*(pow(max(dot(R,mdir),0.),400.)*1.4+pow(max(dot(R,mdir),0.),40.)*.035)*(1.-day*.8)*(1.-storm*.7);
 #if NT>0
   vec2 Rx=R.xz; float rl=max(dot(Rx,Rx),1e-4);
@@ -224,9 +254,18 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
     float m=(1.-smoothstep(rad*.3,rad,dd))*smoothstep(-1.,4.,y)*(1.-smoothstep(hh*.7,hh,y))/(1.+s*.004); refl+=tcl[i]*m*(.75+.25*sin(y*.9+t*1.5+float(i)))*1.7*(1.-day*.55); }
 #endif
   refl=min(refl,vec3(.95));
-  col=mix(col,refl,clamp(fr*1.2+.12,0.,.9))+lights*.6*(1.-day*.7)*(1.-fr*.5);
-  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25;col=min(col,vec3(1.1));
-  col=mix(col,vec3(.12,.45,.55),smoothstep(.92,1.,r)*.5); gl_FragColor=vec4(col,1.);
+  col=mix(col,refl,clamp(fr*1.2+.12,0.,.9))+lights*.6*(1.-day*.7)*(1.-fr*.5)*broad;
+  float sparkleGain=1.;vec3 shoreTint=vec3(.12,.45,.55);
+  #ifdef EMBER_WATER
+  sparkleGain=mix(1.,.5,emberGrade);
+  shoreTint=mix(shoreTint,vec3(.16,.29,.33),emberGrade);
+  #endif
+  col+=vec3(.6,.8,1.)*pow(n(p*6.+t*.6),12.)*.25*detail*sparkleGain;col=min(col,vec3(1.1));
+  col=mix(col,shoreTint,smoothstep(.92,1.,r)*.5);
+  // Keep the surf tint on the water itself rather than depth-testing a second
+  // surface a few centimeters higher. Fade the narrow lip before it aliases.
+  col=mix(col,vec3(.27,.39,.39),smoothstep(.982,.998,r)*.22*broad);
+  gl_FragColor=vec4(col,1.);
 #include <fog_fragment>
  gl_FragColor.rgb=mix(gl_FragColor.rgb,col,.9);
 }` });
@@ -239,39 +278,66 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   window.__lakeFish = FS; window.__water = water;
   const NS = low ? 64 : 120, ring = (k, sc = 1) => { const pts = []; for (let i = 0; i < NS; i++) { const a = i / NS * Math.PI * 2, rr = rho(a) * sc; pts.push(new THREE.Vector2(Math.cos(a) * Wd * rr + Math.sign(Math.cos(a)) * k, Math.sin(a) * D * rr + Math.sign(Math.sin(a)) * k)); } return pts; };
   const toWorld = g => { const P = g.attributes.position; for (let i = 0; i < P.count; i++) { const u = P.getX(i), v = P.getY(i); P.setXYZ(i, lakeC.x + side.x * u + dir.x * v, 0, lakeC.z + side.z * u + dir.z * v); } g.computeBoundingSphere(); return g; };
-  const lakeShape = new THREE.Shape(ring(0)), shoreShape = new THREE.Shape(ring(11)), edgeShape = new THREE.Shape(ring(1.2)); edgeShape.holes.push(new THREE.Path(ring(-0.6)));
+  const lakeShape = new THREE.Shape(ring(0)), shoreShape = new THREE.Shape(ring(11));
+  if (cityGround) {
+    // The city's depth-biased pavement must not extend under the lake/island:
+    // at distance that nearly flat sheet can draw over the grass and shore.
+    const {radius, segments}=cityGround.geometry.parameters;
+    const circle=Array.from({length:segments},(_,i)=>{
+      const a=i/segments*Math.PI*2;return new THREE.Vector2(Math.cos(a)*radius,Math.sin(a)*radius);
+    });
+    const pavement=new THREE.Shape(circle);
+    pavement.holes.push(new THREE.Path(ring(0,.985).map(({x:u,y:v})=>
+      new THREE.Vector2(lakeC.x+side.x*u+dir.x*v,-(lakeC.z+side.z*u+dir.z*v)))));
+    cityGround.geometry.dispose();
+    cityGround.geometry=new THREE.ShapeGeometry(pavement);
+  }
   const islandHole=[];for(let i=0;i<96;i++){const a=-i/96*Math.PI*2;islandHole.push(new THREE.Vector2(Math.cos(a)*cityIsland.islandRadiusX,Math.sin(a)*cityIsland.islandRadiusZ));}
   lakeShape.holes.push(new THREE.Path(islandHole));
-  const lake = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(lakeShape)), water); lake.position.y = 0.22; lake.renderOrder = 2; G.add(lake);
-  const shore = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(shoreShape)), new THREE.MeshBasicMaterial({ color: 0xc8b68d, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false })); shore.position.y = 0.18; shore.renderOrder = 1; G.add(shore);
+  shoreShape.holes.push(new THREE.Path(islandHole));
+  const lake = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(lakeShape)), water); lake.name='estates-city-lake-water'; lake.position.y = 0.22; lake.renderOrder = 2; G.add(lake);
+  const shore = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(shoreShape)), new THREE.MeshBasicMaterial({ color: 0xc8b68d, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false })); shore.name='estates-city-lake-sand'; shore.position.y = 0.18; shore.renderOrder = 1; G.add(shore);
   // Thin sand transition outside the water boundary, without changing swimming/fishing geometry.
   // Graded concentric beach shelves: water-adjacent wet sand transitions into dry sand,
   // then muted ground. Geometry is decorative; the authoritative water boundary stays unchanged.
+  const shoreArt=emberShoreEnabled(beachQuery,window.__cityScene);
   for(const [inner,outer,color,y] of [
     [0,4,0xb8b1a0,.19],
     [4,11,0xd0c1a0,.187],
     [11,20,0xc1b08b,.184],
     [20,25,0x938d70,.178]
   ]){
-    const bandShape=new THREE.Shape(ring(outer));
-    bandShape.holes.push(new THREE.Path(ring(inner)));
-    const band=new THREE.Mesh(toWorld(new THREE.ShapeGeometry(bandShape)),new THREE.MeshBasicMaterial({color,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
+    const outerPoints=ring(outer),innerPoints=ring(inner);
+    const bandShape=new THREE.Shape(outerPoints);
+    bandShape.holes.push(new THREE.Path(innerPoints));
+    const geometry=new THREE.ShapeGeometry(bandShape);
+    const colored=shoreArt&&colorShoreBand(THREE,geometry,inner,outer,innerPoints,outerPoints,Wd,D);
+    const band=new THREE.Mesh(toWorld(geometry),new THREE.MeshBasicMaterial({color:colored?0xffffff:color,vertexColors:colored,side:THREE.DoubleSide,transparent:true,depthWrite:false}));
+    band.name='estates-city-shore-band-'+inner+'-'+outer;
+    // Equivalent white vertex-colour materials otherwise coalesce at boot.
+    // Keep the original four separately sorted transparent band draws.
+    if(colored)band.userData.noBatch=1;
     band.position.y=y;band.renderOrder=1;G.add(band);
   }
-  // A subdued translucent surf lip replaces the previously bright hard outline.
-  const edge = new THREE.Mesh(toWorld(new THREE.ShapeGeometry(edgeShape)), new THREE.MeshBasicMaterial({ color: 0xc6d9ce, transparent: true, opacity: 0.28, fog: false, side: THREE.DoubleSide })); edge.position.y = 0.26; G.add(edge);
   lake.material.side = THREE.DoubleSide;
   // A compact neighborhood silhouette makes the gateway visible from the city.
-  const proxy=new THREE.Group();proxy.position.copy(lakeC);proxy.rotation.y=yaw;G.add(proxy);
+  const proxy=new THREE.Group();proxy.name='estates-city-island-proxy';proxy.position.copy(lakeC);proxy.rotation.y=yaw;G.add(proxy);
   // The city ground (app.js, y .02) is transparent with polygonOffset -2 so it never z-fights the street
   // layers; at a few hundred metres that offset outran the island's 28 cm height and the paved ground
   // painted over the whole island, flickering as the camera moved. A stronger offset on this opaque
   // disc keeps it in front (same slope, larger pull), with no extra draw or program. Standard, not
   // Lambert, so it is lit like the City's other props instead of reading near-black.
-  const islandGround=new THREE.Mesh(new THREE.CircleGeometry(1,96),new THREE.MeshStandardMaterial({color:0x526d3b,roughness:.95,metalness:0,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}));
-  islandGround.rotation.x=-Math.PI/2;islandGround.scale.set(cityIsland.islandRadiusX,cityIsland.islandRadiusZ,1);islandGround.position.y=.3;proxy.add(islandGround);
+  // Use a closed, opaque shore instead of a paper-thin disk above another
+  // sheet of sand. Its bank overlaps the water cutout slightly at water level,
+  // so a shallow camera cannot see the city ground through the join.
+  // #814 kept: Standard materials lit like the City's other props, with the island's
+  // stronger polygon offset (-4) so the depth-biased city ground can never paint over it.
+  const bank=new THREE.MeshStandardMaterial({color:0x807153,roughness:.95,metalness:0,emissive:0x18140f,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
+  const islandGround=new THREE.Mesh(new THREE.CylinderGeometry(.96,1.015,.66,96),[bank,new THREE.MeshStandardMaterial({color:0x526d3b,roughness:.95,metalness:0,emissive:0x18221a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),bank]);
+  islandGround.name='estates-city-island-bank';
+  islandGround.scale.set(cityIsland.islandRadiusX,1,cityIsland.islandRadiusZ);islandGround.position.y=.44;proxy.add(islandGround);
   const proxyWall=new THREE.MeshStandardMaterial({color:0xb4ad98,roughness:.85,metalness:0}),proxyRoof=new THREE.MeshStandardMaterial({color:0x50423a,roughness:.8,metalness:0});
-  const neighborhood=new THREE.Group();neighborhood.scale.set(2,1.5,1.8);proxy.add(neighborhood);
+  const neighborhood=new THREE.Group();neighborhood.scale.set(2,1.5,1.8);neighborhood.position.y=.33;proxy.add(neighborhood);
   for(const [x,z,w,h,d] of [[-20,-3,9,5,7],[0,4,11,7,8],[19,-2,9,5,7],[-8,-10,6,4,5],[12,10,6,4,5]]){
     const house=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),proxyWall);house.position.set(x,h/2+.3,z);neighborhood.add(house);
     const roof=new THREE.Mesh(new THREE.ConeGeometry(Math.max(w,d)*.7,2.1,4),proxyRoof);roof.rotation.y=Math.PI/4;roof.position.set(x,h+1.3,z);neighborhood.add(roof);
@@ -287,7 +353,7 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
   const beam=new THREE.Mesh(new THREE.BoxGeometry(9.7,.65,.8),lightMat);beam.position.y=6;gateway.add(beam);
   const signCanvas=document.createElement('canvas');signCanvas.width=1024;signCanvas.height=256;const sx=signCanvas.getContext('2d');
   sx.fillStyle='#101b24';sx.fillRect(0,0,1024,256);sx.textAlign='center';sx.fillStyle='#ffe0a2';sx.font='900 76px system-ui,sans-serif';sx.fillText('ESTATES ISLAND',512,105);sx.font='700 48px system-ui,sans-serif';sx.fillText('ENTER HERE',512,185);
-  const gateSign=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),side:THREE.DoubleSide,toneMapped:false}));gateSign.position.set(0,8,0);gateway.add(gateSign);
+  const gateSign=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(signCanvas),toneMapped:false}));gateSign.name='estates-city-entry-sign';gateSign.position.set(0,8,0);gateSign.rotation.y=Math.PI;gateway.add(gateSign);
   const gateHit=new THREE.Mesh(new THREE.BoxGeometry(12,8,2),new THREE.MeshBasicMaterial({visible:false}));gateHit.position.set(0,4,0);gateHit.userData={kind:'estate',label:'Enter Estates Island'};gateway.add(gateHit);pick.push(gateHit);
   const proxyBridge=new THREE.Mesh(new THREE.BoxGeometry(8,.5,bridgeLength),postMat);proxyBridge.position.set(0,.55,0);gateway.add(proxyBridge);
   const railMat=new THREE.MeshStandardMaterial({color:0x83969b,metalness:.65,roughness:.35});
@@ -869,7 +935,7 @@ void main(){ vec2 q=vW.xz-lc; float uu=dot(q,ls)/${Wd.toFixed(1)}, vv=dot(q,ld)/
     return best;
   });
   const deepC=lakeC.clone().addScaledVector(side,CITY_LAKE_DIMENSIONS.deepOffset);
-  return { beach:{placementFound:beachPlacementFound,origin:parkOrigin,junction:beachRoadJunction,route:beachDrivePath,contains:inBeach}, lakeC, deepC, lotC, islandEntrance, bridgeStart, bridgeLength, cityIsland, inCityIsland, maxR, dir, side, D, Wd, rho, inLake: (x, z, pad = 0) => inside(x, z, lakeC, pad) && !inCityIsland(x,z), cityEdge, yaw, toNear, toFar, roadO, roadLen, hwJoin, hwOff: HW_OFF };
+  return { beach:{placementFound:beachPlacementFound,origin:parkOrigin,junction:beachRoadJunction,route:beachDrivePath,contains:inBeach,walkEnd,parkingPreview,visitorWorld,displayClearance}, lakeC, deepC, lotC, islandEntrance, bridgeStart, bridgeLength, cityIsland, inCityIsland, maxR, dir, side, D, Wd, rho, inLake: (x, z, pad = 0) => inside(x, z, lakeC, pad) && !inCityIsland(x,z), cityEdge, yaw, toNear, toFar, roadO, roadLen, hwJoin, hwOff: HW_OFF };
 }
 const ESTATE_TIER_INFO = { trailer:{label:'Trailer Home',units:1}, apartment:{label:'Apartment Unit',units:2}, starter:{label:'Two-Bedroom Starter Home',units:3}, family:{label:'Four-Bedroom Family Home',units:5}, mansion:{label:'Luxury Lakefront Mansion',units:10} };
 const ESTATE_PLOTS = [{id:'trailer-01',tier:'trailer',address:'Estates Row 01'},{id:'trailer-02',tier:'trailer',address:'Estates Row 02'},{id:'apartment-01',tier:'apartment',address:'Lakeview Apartments'},{id:'starter-01',tier:'starter',address:'Starter Lane 01'},{id:'starter-02',tier:'starter',address:'Starter Lane 02'},{id:'family-01',tier:'family',address:'Family Crescent 01'},{id:'family-02',tier:'family',address:'Family Crescent 02'},{id:'mansion-01',tier:'mansion',address:'Lakefront Estate 01'},{id:'mansion-02',tier:'mansion',address:'Lakefront Estate 02'}];

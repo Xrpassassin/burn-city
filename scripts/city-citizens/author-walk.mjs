@@ -277,7 +277,27 @@ export function authorWalk(c) {
       const chestQ = wq(B('chest')), chestRest = new Quaternion().setFromRotationMatrix(W[c.node('chest')]);
       const toChest = chestQ.clone().multiply(chestRest.clone().invert());   // how far the chest has turned from rest
       const restUp = posOf(W[c.node('forearm.' + s)]).sub(posOf(W[c.node('upperarm.' + s)])).normalize();
-      if (G.hold === s) {   // hand in a pocket / holding something: ride the chest with a little sway
+      if (id === 'casual-m-b' && s === 'R') {
+        // This scan's right hand actually touches the trouser pocket. Move its
+        // wrist with the upper thigh, not with the turning chest. Solve the
+        // elbow so both limbs keep their lengths and nothing stretches.
+        const pocket = B('thigh.R'), pocketRest = W[c.node('thigh.R')];
+        const q0 = n => new Quaternion().setFromRotationMatrix(W[c.node(n)]);
+        const sh0 = posOf(W[c.node('upperarm.R')]), elbow0 = posOf(W[c.node('forearm.R')]), wrist0 = posOf(W[c.node('hand.R')]);
+        const sh = wpos(ua), wrist = pocket.localToWorld(wrist0.clone().applyMatrix4(pocketRest.clone().invert()));
+        const line = wrist.clone().sub(sh), u = sh0.distanceTo(elbow0), l = elbow0.distanceTo(wrist0);
+        const reach = Math.max(Math.abs(u-l)+.0001,Math.min(line.length(),u+l-.0001));
+        const d = line.normalize();
+        const bend = elbow0.clone().sub(sh0).applyQuaternion(toChest);
+        bend.addScaledVector(d,-bend.dot(d)).normalize();
+        const along = (u*u-l*l+reach*reach)/(2*reach);
+        const elbow = sh.clone().addScaledVector(d,along).addScaledVector(bend,Math.sqrt(Math.max(0,u*u-along*along)));
+        aim(ua,fa,elbow.clone().sub(sh));
+        aim(fa,hd,sh.clone().addScaledVector(d,reach).sub(wpos(fa)));
+        setWorldQ(hd,wq(pocket).multiply(q0('thigh.R').invert()).multiply(q0('hand.R')));
+        continue;
+      }
+      if (G.hold === s) {   // hand holding a prop keeps its scanned grip
         setWorldQ(ua, toChest.clone().multiply(new Quaternion().setFromRotationMatrix(W[c.node('upperarm.' + s)])));
         rotWorld(ua, qAxis(X, -2 * D * Math.cos(TAU * (p - .05))));
         setWorldQ(fa, wq(ua).multiply(new Quaternion().setFromRotationMatrix(W[c.node('upperarm.' + s)]).invert()).multiply(new Quaternion().setFromRotationMatrix(W[c.node('forearm.' + s)])));

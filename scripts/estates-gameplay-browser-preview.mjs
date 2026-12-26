@@ -23,11 +23,60 @@ try{
   assert.equal(response?.status(),200);
   await page.waitForFunction(()=>window.__ready&&window.__city?.S&&window.__city?.R&&window.__estatesIslandLive?.manifest,null,{timeout:60000});
   // Real island admission and return, not synthetic wallet or entitlements.
-  assert.equal(await page.evaluate(()=>window.__estatesIslandLive.enterFromCity()),true);
+  const before=await page.evaluate(()=>{
+   const c=window.__city,a=window.__estatesIslandLive;
+   const state={position:c.P.pos.toArray(),active:a.active,
+    island:c.S.getObjectByName('burn-city-estates-island').visible,burn:c.N.BURN.group.visible};
+   return {...state,accepted:a.enterFromCity()};
+  });
+  assert.equal(before.accepted,true);
+  assert.equal(before.active,false);
+  assert.equal(before.island,false);
+  assert.equal(before.burn,true);
   await page.waitForFunction(()=>window.__estatesIslandLive?.active,null,{timeout:15000});
-  assert.equal(await page.evaluate(()=>window.__estatesIslandLive.returnToCity()),true);
-  await page.waitForFunction(()=>!window.__estatesIslandLive?.active,null,{timeout:5000});
+  // returnToCity() releases this public session and restores the city
+  // synchronously. Assert the real state in that same browser task, not
+  // a second rAF poll that can time out in the expensive first city frame.
+  const returned=await page.evaluate(()=>{
+   const c=window.__city,a=window.__estatesIslandLive;
+   const island=c.S.getObjectByName('burn-city-estates-island');
+   const entered={active:a.active,island:island.visible,burn:c.N.BURN.group.visible,
+    paused:window.__estatesCityPresencePaused,controls:document.body.classList.contains('bc-estates-active')};
+   const accepted=a.returnToCity();
+   return {entered,accepted,active:a.active,island:island.visible,burn:c.N.BURN.group.visible,
+    position:c.P.pos.toArray(),paused:window.__estatesCityPresencePaused,
+    controls:document.body.classList.contains('bc-estates-active'),
+    exitHidden:getComputedStyle(document.getElementById('bcEstatesExit')).display==='none',
+    frame:c.R.info.render.frame};
+  });
+  assert.deepEqual(returned.entered,{active:true,island:true,burn:false,paused:true,controls:true});
+  assert.equal(returned.accepted,true);
+  assert.equal(returned.active,false);
+  assert.equal(returned.island,false);
+  assert.equal(returned.burn,true);
+  assert.deepEqual(returned.position,before.position,'return restores the actual saved public City position');
+  assert.equal(returned.paused,false);
+  assert.equal(returned.controls,false);
+  assert.equal(returned.exitHidden,true);
+  // Separately prove the normal City simulation and renderer actually resume.
+  // Two distinct completed public renderer updates, not injected draw calls,
+  // while the same island remains hidden and the public city stays visible.
+  const cityFrames=[];
+  let cursor=returned.frame;
+  for(let i=0;i<2;i++){
+   const frame=await page.waitForFunction(frame=>{
+    const c=window.__city,a=window.__estatesIslandLive,R=c.R,style=getComputedStyle(R.domElement);
+    return a.active===false&&c.S.getObjectByName('burn-city-estates-island')?.visible===false&&
+     c.N.BURN.group.visible&&window.__estatesCityPresencePaused===false&&
+     c.comp.passes[0].scene===c.S&&R.domElement.isConnected&&style.visibility==='visible'&&style.display!=='none'&&
+     R.info.render.frame>frame&&R.info.render.calls>0?
+     {frame:R.info.render.frame,calls:R.info.render.calls,observedAt:performance.now()}:false;
+   },cursor,{timeout:30000,polling:100}).then(h=>h.jsonValue());
+   cityFrames.push(frame);cursor=frame.frame;
+  }
+  console.log('actual Estates public City return',engine,label,JSON.stringify({before,returned,cityFrames}));
   const setup=await page.evaluate(async()=>{
+   if(window.__estatesIslandLive?.active!==false)throw Error('estate_public_city_return_not_retained');
    const THREE=await import('three');
    const {renderEstateHouses,estateHouseParts}=await import('./js/estates-house-design.mjs');
    const {createEstateTycoonDecor}=await import('./js/estates-tycoon-decor.mjs');
@@ -196,7 +245,7 @@ try{
   // report, but reject every actual exception or unknown browser failure.
   const sceneErrors=pageErrors.filter(e=>!baselineNetworkWarnings.includes(e)&&!observerWarnings.includes(e));
   assert.deepEqual(sceneErrors,[],'no unhandled Estates or other JavaScript exceptions in browser');
-  outcomes.push({label,...setup,...final,sceneErrors,baselineNetworkWarnings,observerWarnings});
+  outcomes.push({label,cityReturn:{before,returned,cityFrames},...setup,...final,sceneErrors,baselineNetworkWarnings,observerWarnings});
   await page.evaluate(()=>{
    const qa=window.__estatesGameplayQA;
    qa.decor.dispose();qa.heli.dispose();qa.privateRoom.dispose();

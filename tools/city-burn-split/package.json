@@ -1,0 +1,16 @@
+{
+  "name": "city-burn-split-chain-rehearsal",
+  "private": true,
+  "description": "Manual chain rehearsals for server/city-burn-split.js (local validators / devnet / testnet only). Not installed by the game or CI.",
+  "type": "module",
+  "scripts": {
+    "solana": "node solana.mjs",
+    "sui": "node sui.mjs"
+  },
+  "dependencies": {
+    "@mysten/sui": "3.1.2",
+    "@solana/spl-token": "0.4.15",
+    "@solana/web3.js": "1.99.0",
+    "litesvm": "0.8.0"
+  }
+}

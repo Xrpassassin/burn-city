@@ -1,0 +1,141 @@
+name: Ember Mine local sandbox
+on:
+  pull_request:
+    paths:
+      - 'client/mine/**'
+      - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-hub-fitout-browser.mjs'
+      - 'scripts/mine-visual-defaults-browser.mjs'
+      - 'scripts/mine-pickaxe-browser.mjs'
+      - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/mine-entrance*.mjs'
+      - 'client/js/mine-rock-facade*.mjs'
+      - 'scripts/ember-mine-entrance-browser.mjs'
+      - 'client/js/app.js'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/experience-registry.mjs'
+      - 'client/js/city-wanted.mjs'
+      - '.github/workflows/ember-mine-preview.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'client/mine/**'
+      - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-hub-fitout-browser.mjs'
+      - 'scripts/mine-visual-defaults-browser.mjs'
+      - 'scripts/mine-pickaxe-browser.mjs'
+      - 'scripts/ember-mine-city-browser.mjs'
+      - 'client/js/mine-entrance*.mjs'
+      - 'client/js/mine-rock-facade*.mjs'
+      - 'scripts/ember-mine-entrance-browser.mjs'
+      - 'client/js/app.js'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/experience-registry.mjs'
+      - 'client/js/city-wanted.mjs'
+      - '.github/workflows/ember-mine-preview.yml'
+jobs:
+  local-mine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Mine mechanics and geometry
+        run: |
+          node --check client/mine/mine.mjs
+          node --check scripts/ember-mine-browser.mjs
+          node client/mine/core.test.mjs
+          node client/mine/rock-texture.test.mjs
+          node client/mine/hub-fitout.test.mjs
+          node client/mine/visual-settings.test.mjs
+          node --check scripts/mine-visual-defaults-browser.mjs
+          node --check scripts/mine-hub-fitout-browser.mjs
+          node client/mine/pickaxe-viewmodel.test.mjs
+          node --check scripts/mine-pickaxe-browser.mjs
+          node --check scripts/mine-stone-browser.mjs
+          node client/mine/city-return.test.mjs
+          node --check scripts/ember-mine-city-browser.mjs
+          node client/js/mine-entrance-core.test.mjs
+          node client/js/mine-rock-facade.test.mjs
+          node --check client/js/mine-entrance.mjs
+          node --check scripts/ember-mine-entrance-browser.mjs
+          node --test client/js/experience-registry.test.mjs
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual isolated game server
+        run: |
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 PORT=8381 DATA_DIR=$(mktemp -d) node scripts/city-preview-server.cjs >/tmp/ember-mine.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          tail -n 100 /tmp/ember-mine.log
+          exit 1
+      - name: Actual WebGL desktop and compact touch mine
+        run: node scripts/ember-mine-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Native city launcher and exact return
+        run: node scripts/ember-mine-city-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Native physical mine entrance and return
+        run: node scripts/ember-mine-entrance-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Actual matched safe-hub fitout and dig parity
+        run: node scripts/mine-hub-fitout-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Actual matched stone material and dig parity
+        run: node scripts/mine-stone-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Actual matched held tools and earned tier upgrade
+        run: node scripts/mine-pickaxe-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ember-mine-native-preview
+          path: ember-mine-preview-output/
+          if-no-files-found: ignore
+
+  # Independent visual matrix: the existing native mine suite already takes
+  # most of its 20-minute budget. Preserve every original test and use an
+  # isolated runner/server for the additional 21 real rounds.
+  mine-visual-defaults-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual ordinary visuals and independent rollbacks
+        run: |
+          out=$(mktemp -d)
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 PORT=8381 DATA_DIR="$out" node scripts/city-preview-server.cjs >/tmp/ember-mine-visual-defaults.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$out"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8381/mine/ >/dev/null
+          MINE_SHOTS=ember-mine-visual-defaults-output node scripts/mine-visual-defaults-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ember-mine-visual-defaults-native
+          path: |
+            ember-mine-visual-defaults-output/
+            /tmp/ember-mine-visual-defaults.log
+          if-no-files-found: ignore

@@ -31,6 +31,17 @@ for (const id of models) {
   for (const t of clip.tracks) assert.ok(t.values.every(Number.isFinite) && t.times.every(Number.isFinite), id + ': no NaN in ' + t.name);
   const mixer = new THREE.AnimationMixer(g.scene), act = mixer.clipAction(clip); act.play();
   const pose = ph => { act.time = ph; mixer.update(0); g.scene.updateMatrixWorld(true); };
+  if(id==='casual-m-b'){
+    g.scene.updateMatrixWorld(true);
+    const anchor = B.thighR.worldToLocal(B.handR.getWorldPosition(v3()));
+    let error = 0;
+    for (let f=0; f<N; f++) {
+      pose(f/N);
+      error=Math.max(error, B.thighR.worldToLocal(B.handR.getWorldPosition(v3())).distanceTo(anchor));
+    }
+    console.log('Pocket max wrist excursion:',error.toFixed(4),'meters');
+    assert.ok(error<.015,'pocketed wrist stays within 1.5 cm of its original anchor');
+  }
     const si = mesh.geometry.attributes.skinIndex, sw = mesh.geometry.attributes.skinWeight, bones = mesh.skeleton.bones.map(b => b.name), feet = { L: [], R: [] };
   // each leg's shoe + ankle: vertices low in the bind pose and mostly skinned to that leg (foot, shin or thigh)
   const pos0 = mesh.geometry.attributes.position, Hgt = Math.max(...Array.from({ length: pos0.count }, (_, i) => pos0.getY(i)));

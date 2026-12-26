@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import * as THREE from '../vendor/three/build/three.module.min.js';
 import {MOTION} from './player-motion.mjs';
+import {stopAtShopWalls,guardShopCamera} from './walk-in-shop-core.mjs';
 
 const src=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const section=(start,end)=>{
@@ -17,7 +18,7 @@ function scenario({touch=false,start=4,step=false}={}){
  const P={pos:vec(0,0,start),vel:vec(),onGround:true,fp:true,walk:0,district:''};
  const keys={KeyW:!touch,ShiftLeft:!touch},joy={x:0,y:touch?-1:0},tb={run:touch};
  const poses=[],peer=[];
- const ctx={P,keys,joy,tb,MOTION,THREE,window:{},colliders:[collider],yp:{yaw:0},moonwalk:{active:false},WEB:{mom:vec()},JET:{},
+ const ctx={stopAtShopWalls,guardShopCamera,walkShopPrevious:vec(),P,keys,joy,tb,MOTION,THREE,window:{},colliders:[collider],yp:{yaw:0},moonwalk:{active:false},WEB:{mom:vec()},JET:{},
   speedFor:()=>6,avatar:{position:vec(),rotation:{y:0},userData:{}},C:{position:vec(),lookAt(){}},
   me:{set(...r){peer.push(r[2])}},E:{nodes:[]},turnToward:(_,angle)=>angle,webStep:()=>false,jetStep:()=>false,
   poseMe:(...r)=>poses.push(r[4]),webPose(){},dirOf:()=>vec(0,0,-1),nearestInteract:()=>null,

@@ -1,0 +1,157 @@
+name: Ember Links free golf practice
+on:
+  pull_request:
+    paths:
+      - 'client/golf/**'
+      - 'client/js/experience-registry*'
+      - 'client/js/movement-games-menu.js'
+      - 'client/js/app.js'
+      - 'scripts/golf-*'
+      - '.github/workflows/golf-practice-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  golf-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test client/golf/physics.test.mjs client/golf/swing.test.mjs client/golf/course-art.test.mjs client/golf/frame-viewport.test.mjs client/golf/round.test.mjs client/golf/return.test.mjs client/js/experience-registry.test.mjs
+      - run: node scripts/golf-rig-test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual desktop and 320px touch practice
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-preview.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-practice-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-swing-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-course-art-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-compact-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-round-browser.mjs http://127.0.0.1:8382
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-native-shots
+          path: /tmp/golf-shots
+          if-no-files-found: ignore
+
+  golf-cross-city:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual Solara and Suiren Destinations and city-bound return
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8383 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-chain-preview.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8383/health && break; sleep .3; done
+          GOLF_SHOTS=/tmp/golf-chain-shots node scripts/golf-chain-return-browser.mjs http://127.0.0.1:8383
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-cross-city-native-shots
+          path: /tmp/golf-chain-shots
+          if-no-files-found: ignore
+
+
+  # Keep the longer four-hole native proof independent so the original
+  # three-hole desktop/portrait/landscape gate retains its existing budget.
+  golf-four-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual Copper Ridge desktop, portrait and landscape round
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8386 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-four-preview.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8386/health && break; sleep .3; done
+          GOLF_ROUND_SIZE=4 GOLF_SHOTS=/tmp/golf-four-shots node scripts/golf-round-browser.mjs http://127.0.0.1:8386
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-four-native-shots
+          path: |
+            /tmp/golf-four-shots
+            /tmp/golf-four-preview.log
+          if-no-files-found: ignore
+
+  # The fifth-hole playthrough has its own budget, so the proven three- and
+  # four-hole suites above keep their original commands and coverage.
+  golf-five-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual Cypress Hollow desktop, portrait and landscape round
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-five-preview.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          GOLF_ROUND_SIZE=5 GOLF_SHOTS=/tmp/golf-five-shots node scripts/golf-round-browser.mjs http://127.0.0.1:8387
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-five-native-shots
+          path: |
+            /tmp/golf-five-shots
+            /tmp/golf-five-preview.log
+          if-no-files-found: ignore
+
+  # Paired fifth-hole visual proof independently exercises all actual shots
+  # with rollback and default; the original native playthroughs stay intact.
+  golf-cypress-grove-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Matched Cypress grove on desktop and touch after real round play
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8388 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-cypress-grove.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8388/health && break; sleep .3; done
+          GOLF_SHOTS=/tmp/golf-cypress-grove-shots node scripts/golf-cypress-grove-browser.mjs http://127.0.0.1:8388
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-cypress-grove-native
+          path: |
+            /tmp/golf-cypress-grove-shots
+            /tmp/golf-cypress-grove.log
+          if-no-files-found: ignore

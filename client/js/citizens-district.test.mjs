@@ -104,3 +104,26 @@ assert.equal(interrupted.recall('skye'), null);
 interrupted.tick(45, arrived);
 assert.equal(interrupted.phase, 'gathering');
 console.log('AION living district: cast, autonomous incident, witness memories, closure and patrol passed');
+
+const { cinderShift, cinderMarketAvailable, CINDER_GEAR } = await import('./npc-cinder-enterprise.mjs');
+assert.equal(cinderShift('roe', 680), null);
+assert.equal(cinderShift('constructor', 680), null);
+assert.notEqual(cinderShift('jax', 680), cinderShift('jax', 820));
+assert.notEqual(cinderShift('jax', 820).place, cinderShift('nia', 820).place);
+assert.equal(cinderShift('nia', 1500), cinderShift('nia', 60));
+const cinderDistrict = makeDistrict(storage);
+assert.equal(cinderDistrict.assignment('jax', 820).activity, 'Playing friendly matches at Pixel Arcade');
+cinderDistrict.tick(20, arrived);
+assert.equal(cinderDistrict.assignment('jax', 820), cinderShift('jax', 820));
+assert.equal(cinderDistrict.assignment('nia', 820), cinderShift('nia', 820));
+assert.equal(cinderDistrict.assignment('jax').activity, 'Waiting for a free arcade cabinet');
+cinderDistrict.tick(20, arrived);
+assert.equal(cinderDistrict.assignment('jax', 820).activity, 'Playing friendly matches at Pixel Arcade');
+assert.equal(cinderMarketAvailable('xrpl', '1', 'nia'), true);
+assert.equal(cinderMarketAvailable('xrpl', '1', 'jax'), false);
+assert.equal(cinderMarketAvailable('xrpl', null, 'nia'), false);
+assert.equal(cinderMarketAvailable('sui', '1', 'nia'), false);
+assert.equal(new Set(CINDER_GEAR.map(item => item.category)).size, 8);
+for (const item of CINDER_GEAR) if (item.existingModel) {
+  assert.ok(readFileSync(new URL('../assets/guns/' + item.existingModel + '-lo.glb', import.meta.url)).length > 0);
+}

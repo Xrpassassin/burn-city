@@ -1,6 +1,7 @@
 // Lake motorboats: walk up to the boat dock, board, drive with walk controls (WASD / joystick), exit at a dock.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { emberHarborEnabled, paintDockTimber } from './dock-timber.mjs';
 import { boatById } from './fishing-rules.mjs';
 import { createFishingBoat } from './fishing-boat-models.mjs';
 const W = () => window.__city;
@@ -41,8 +42,14 @@ function syncFleetBoat() {
 }
 function build() {
   const c = W(), e = window.__estate, f = window.__fishWorld, base = f.shoreAt(-95), { dir, side } = f.dock, yaw = Math.atan2(dir.x, dir.z);
-  const g = []; for (let z = -2; z < 16; z += 1.1) g.push(new THREE.BoxGeometry(3.6, 0.18, 0.9).translate(0, 1.1, z)); for (let z = 0; z < 16; z += 5) for (const x of [-1.6, 1.6]) g.push(new THREE.BoxGeometry(0.35, 2.2, 0.35).translate(x, 0.3, z));
-  const dm = new THREE.Mesh(mergeGeometries(g), new THREE.MeshLambertMaterial({ color: 0x7a5636 })); dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
+  const g = [], harborArt=emberHarborEnabled(new URLSearchParams(location.search),window.__cityScene);
+  const P=(w,h,d,x,y,z,role,index=0)=>{
+    const geo=new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+    g.push(harborArt?paintDockTimber(THREE,geo,role,index):geo);
+  };
+  for(let z=-2,i=0;z<16;z+=1.1,i++)P(3.6,.18,.9,0,1.1,z,'plank',i);
+  for(let z=0;z<16;z+=5)for(const x of [-1.6,1.6])P(.35,2.2,.35,x,.3,z,'pile');
+  const dm = new THREE.Mesh(mergeGeometries(g), new THREE.MeshLambertMaterial(harborArt?{color:0xffffff,vertexColors:true}:{color:0x7a5636})); dm.name='city-motorboat-pier';dm.position.copy(base).setY(0); dm.rotation.y = yaw; c.S.add(dm);
   docks = [{ base, tip: base.clone().addScaledVector(dir, 14) }, { base: f.dock.base, tip: f.dock.tip.clone().setY(0) }];
   B.privateDock = { base, dir, side, yaw }; B.dockPos = base;
   spawnFleetBoat(fleetProfile().selectedBoat || 'skiff');
@@ -63,7 +70,7 @@ let near = null;
 function board() { if (!near) return; B.cur = near; B.active = true; B.pos.copy(near.m.position) }
 function leave() { const d = nearDock(); if (!d) return; const c = W(), b = B.cur; B.active = false; b.v = 0; c.P.pos.copy(d.base).addScaledVector(window.__fishWorld.dock.dir, 3).setY(1.2); c.P.vel.set(0, 0, 0); B.cur = null }
 const nearDock = () => docks.find(d => { const p = B.pos; for (let k = 0; k <= 4; k++) { const q = d.base.clone().lerp(d.tip, k / 4); if (Math.hypot(q.x - p.x, q.z - p.z) < 9) return true } return false });
-const inside = (x, z) => window.__estate.inLake(x, z) && !window.__cityProps?.partyBarge?.blocksBoat(x, z);
+const inside = (x, z) => window.__estate.inLake(x, z) && !window.__cityProps?.partyBarge?.blocksBoat(x, z) && !window.__cityProps?.chickenWaterfront?.blocksBoat(x, z);
 // called from updExplore while active: f throttle, s steer
 B.drive = (dt, f, s) => { const b = B.cur, c = W(), t = performance.now() / 1000; const power = b.boat?.speed || 1; b.v += f * 14 * power * dt; b.v *= Math.pow(0.55, dt); b.v = Math.max(-4, Math.min(14 * power, b.v));
   b.h -= s * dt * (0.4 + Math.min(1.4, Math.abs(b.v) * 0.18)) * Math.sign(b.v || 1);

@@ -1,0 +1,289 @@
+/* Server-gated Wanted preview. Ordinary city browsing gets no combat controls. */
+.bc-wanted-panel{position:fixed;top:max(4rem,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:8;background:#0c121ceb;color:#f4eadf;border:1px solid #bf7555;border-radius:.65rem;padding:.5rem;max-width:min(90vw,22rem);text-align:center;font:500 .8rem system-ui;box-shadow:0 .4rem 1rem #0008}
+.bc-wanted-panel button{margin:.15rem;min-height:44px;background:#281811;color:#fff0dd;border:1px solid #bf7555;border-radius:.4rem;padding:.35rem .5rem}
+.bc-wanted-panel button:disabled{opacity:.48}
+.bc-wanted-panel [hidden],.bc-wanted-panel[hidden]{display:none!important}
+.bc-wanted-gauges{display:grid;grid-template-columns:auto minmax(4rem,10rem);align-items:center;gap:.1rem .4rem;margin:.35rem}
+.bc-wanted-gauges progress{width:100%;height:.6rem;accent-color:#e87555}
+.bc-wanted-gauges progress:last-child{accent-color:#74c7f4}
+.bc-wanted-badge{margin-right:.35em;padding:.1em .3em;border-radius:.2em;background:#a63a28;color:#fff6d6;font-weight:900;letter-spacing:.04em}
+
+.bc-gear-wheel{color:#f4eadf;background:#111923;border:1px solid #bf7555;border-radius:.8rem;width:min(86vw,24rem);max-height:88dvh;overflow:auto;padding:.85rem;font:500 .9rem system-ui;text-align:center}
+.bc-gear-wheel::backdrop{background:#080b13bc}
+.bc-gear-wheel header{display:flex;justify-content:space-between;align-items:center;gap:1rem;text-align:left}
+.bc-gear-wheel h2{margin:0;font-size:1.25rem}
+.bc-gear-wheel button{min-height:44px;padding:.25rem .55rem;border:1px solid #bf7555;border-radius:.45rem;color:#fff0dd;background:#281811;cursor:pointer}
+.bc-gear-wheel button:focus-visible{outline:2px solid #a8dcff;outline-offset:2px}
+.bc-gear-wheel button[aria-pressed="true"]{background:#64301e;border-color:#ffd294}
+.bc-gear-ring{position:relative;min-height:134px;margin:0 0 .7rem;background:radial-gradient(ellipse,#242f3f 0%,#171e28 62%,transparent 65%)}
+.bc-gear-ring button{position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);max-width:38%}
+.bc-gear-ring:not([data-slots="0"]):not([data-slots="1"]){min-height:min(235px,43vh)}
+.bc-gear-ring:not([data-slots="1"]) button{width:29%;white-space:normal;overflow-wrap:anywhere}
+.bc-wanted-panel button[title^="Open gear"]{touch-action:none;user-select:none;-webkit-touch-callout:none}
+.bc-gear-wheel button[data-drag-target]{outline:2px solid #a8dcff;outline-offset:3px;background:#16364a}
+.bc-gear-hint{font-size:.75rem;margin:.2rem 0}
+@media(pointer:fine){.bc-gear-hint{display:none}}
+/* One compact, static indicator: filled silhouettes plus a text readout for the driver. */
+.bc-wanted-heat,.bc-wanted-badge{display:inline-flex;align-items:center;gap:.22rem}
+.bc-wanted-heat{margin:.25rem 0 .1rem;font-weight:700}
+.bc-wanted-badge{vertical-align:middle;background:#29170f;padding:.19em .3em}
+.bc-heat-count{margin-right:.28rem}
+.bc-flame{display:inline-block;width:.86em;height:1.08em;background:#988178;clip-path:polygon(50% 0,63% 17%,63% 32%,76% 25%,92% 50%,98% 71%,89% 87%,72% 97%,50% 100%,27% 96%,10% 85%,2% 70%,9% 53%,28% 35%,36% 14%)}
+.bc-flame-lit{background:#ffb149}
+@media(forced-colors:active){.bc-flame{forced-color-adjust:none;background:GrayText}.bc-flame-lit{background:CanvasText}}
+
+.bc-infamous-title{display:flex;justify-content:center;gap:.08em;margin:.02rem 0 .14rem;font-weight:900;font-size:clamp(1rem,4vw,1.25rem);letter-spacing:.07em;color:#e2d3c6}
+.bc-infamous-title .bc-infamous-lit{color:#ffc26a;text-shadow:0 -2px 6px #e65d27,0 -6px 16px #c94221;animation:bc-infamous-ember 1.7s ease-in-out alternate infinite;}
+.bc-infamous-title .bc-infamous-lit:nth-child(even){animation-delay:-.85s}
+@keyframes bc-infamous-ember{to{text-shadow:0 -2px 3px #ec7745,0 -6px 10px #c94221}}
+@media(prefers-reduced-motion:reduce){.bc-infamous-title .bc-infamous-lit{animation:none}}
+
+.bc-gear-drag-preview{position:fixed;inset:0;margin:auto;height:max-content;z-index:999;pointer-events:none;text-align:center}
+
+/* Keep the camera center, steering stick and bottom-right thumb controls clear. */
+@media (max-width:600px), (pointer:coarse){
+  .bc-wanted-panel{
+    top:calc(env(safe-area-inset-top,0px) + 52px);
+    left:calc(env(safe-area-inset-left,0px) + 8px);
+    right:auto;transform:none;box-sizing:border-box;
+    width:max-content;max-width:min(216px,calc(100vw - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+    padding:4px;border-radius:8px;text-align:left;line-height:1.12;font-size:.72rem;
+    display:flex;flex-wrap:wrap;align-items:center;gap:3px;
+    box-shadow:0 2px 8px #0006;pointer-events:none;
+  }
+  .bc-wanted-panel button{
+    min-width:44px;min-height:44px;margin:0;padding:3px 5px;
+    font-size:inherit;box-shadow:none;pointer-events:auto;
+  }
+  .bc-wanted-panel .bc-infamous-title{
+    display:none;margin:0;justify-content:flex-start;font-size:.85rem;
+  }
+  .bc-wanted-panel:has(.bc-wanted-gauges:not([hidden])) .bc-infamous-title{display:flex}
+  .bc-wanted-panel .bc-wanted-status:not(.bc-wanted-feedback){display:none}
+  .bc-wanted-panel .bc-wanted-status{order:4;flex:1 0 100%;max-width:100%;overflow-wrap:anywhere}
+  .bc-wanted-panel .bc-wanted-heat{margin:0 0 0 auto;gap:2px}
+  .bc-wanted-panel .bc-heat-count{display:none}
+  .bc-wanted-panel .bc-wanted-gauges{
+    flex:1 0 100%;grid-template-columns:repeat(3,auto minmax(0,1fr));
+    gap:0 2px;margin:0;font-size:.62rem;
+  }
+  .bc-wanted-panel .bc-wanted-gauges progress{height:5px}
+  .bc-wanted-panel .bc-wanted-action{flex:1 1 auto}
+
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bc-wanted-panel{
+    left:auto;right:calc(env(safe-area-inset-right,0px) + 8px);
+    top:calc(env(safe-area-inset-top,0px) + 50px);
+  }
+}
+
+@media (pointer:coarse){
+  /* Contest movement is walk-only. Trade the idle city controls for one thumb action. */
+  html:has(.bc-wanted-panel[data-active="true"]:not([data-roam="true"]):not([hidden])) #touch.on :is(#tUse,#tJump,#tRun){visibility:hidden}
+  .bc-wanted-panel[data-active="true"]{transform:none}
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike{
+    position:fixed;box-sizing:border-box;
+    right:calc(env(safe-area-inset-right,0px) + 22px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 24px);
+    width:64px;height:64px;padding:4px;border-radius:50%;
+    border:2px solid #ff9c57;background:#542513;color:#fff0dc;
+    font:800 .8rem system-ui;
+    touch-action:manipulation;pointer-events:auto;
+  }
+  /* Roaming needs USE and combat at the same time. Give combat its own
+     thumb target above Run, regardless of which NPC or object is nearby. */
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    bottom:calc(env(safe-area-inset-bottom,0px) + 184px);
+    width:58px;height:58px;
+  }
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike:disabled{opacity:.68;background:#211b1a;border-color:#927769}
+  .bc-wanted-panel[data-active="true"] .bc-wanted-strike:active:not(:disabled){background:#ffb46d;color:#2b1407}
+}
+
+/* The city puts its portrait navigation in a second left-aligned row. */
+@media (max-width:700px) and (min-height:501px){
+  html.hz .bc-wanted-panel{
+    top:max(calc(env(safe-area-inset-top,0px) + 104px),calc(var(--hz-tr-b,96px) + 6px));
+    left:var(--left,8px);
+  }
+}
+/* Short landscape: Board/Web sit in a left column under the brand, so the panel
+   moves beside that column (and under a skate gear button) instead of on top of it. */
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  html.hz .bc-wanted-panel{
+    left:calc(var(--left,8px) + 104px + var(--bc-wanted-skate,0px));right:auto;
+    top:calc(env(safe-area-inset-top,0px) + 58px);
+    max-width:min(216px,calc(100vw - var(--left,8px) - 112px - env(safe-area-inset-right,0px) - var(--bc-wanted-skate,0px)));
+  }
+  /* The wallet chip occupies the upper-right slot in short landscape. */
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    bottom:calc(env(safe-area-inset-bottom,0px) + 104px);
+    right:calc(env(safe-area-inset-right,0px) + 104px);
+  }
+  html:has(#tSkate) .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-strike{
+    right:calc(env(safe-area-inset-right,0px) + 176px);
+  }
+  html.hz:has(#skGearBtn) .bc-wanted-panel{--bc-wanted-skate:52px}
+}
+
+/* Outside the Plaza, patrol feedback should not shift the Stand down target. */
+@media (min-width:601px) and (pointer:fine){
+  .bc-wanted-panel[data-active="true"][data-roam="true"]{width:min(22rem,90vw);box-sizing:border-box}
+}
+
+.bc-wanted-panel .bc-wanted-ammo{font:700 .82rem system-ui;font-variant-numeric:tabular-nums;align-self:center;color:#ffdfa5}
+.bc-wanted-panel .bc-wanted-ammo[hidden]{display:none}
+
+/* City HUD typography uses the bundled faces already loaded by the city shell.
+   Keep the active state legible even after a transient patrol notice expires. */
+.bc-wanted-panel,.bc-wanted-panel button,.bc-gear-wheel,.bc-gear-wheel button,
+.bc-wanted-panel .bc-wanted-heat{font-family:"Barlow",system-ui,sans-serif;font-weight:600}
+.bc-wanted-panel .bc-infamous-title,.bc-wanted-panel[data-active="true"] .bc-wanted-strike,
+.bc-wanted-panel .bc-wanted-ammo,.bc-wanted-badge{font-family:"Barlow Condensed",system-ui,sans-serif;font-weight:800}
+@media (max-width:600px), (pointer:coarse){
+  .bc-wanted-panel[data-active="true"] .bc-wanted-status:not(.bc-wanted-feedback){display:block}
+  .bc-wanted-panel .bc-wanted-status{font-size:.7rem;line-height:1.16}
+}
+
+/* INFAMOUS attack responsiveness: Attack stays pressable (swing/fire feedback) even with no rival in range;
+   data-ready marks whether a hit can land. Aim/sight buttons reuse the ground-battle optics. */
+.bc-wanted-panel .bc-wanted-strike[data-ready="false"]:not(:disabled){opacity:.8}
+.bc-wanted-panel .bc-wanted-strike{touch-action:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.bc-wanted-panel .bc-wanted-strike.bc-wanted-swing{animation:bcWantedSwing .18s ease-out}
+@keyframes bcWantedSwing{0%{transform:scale(1)}40%{transform:scale(.9)}100%{transform:scale(1)}}
+.bc-wanted-panel .bc-wanted-aim[aria-pressed="true"]{background:#ffb46d;color:#2b1407}
+@media (pointer:coarse){
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-aim{
+    position:fixed;box-sizing:border-box;right:calc(env(safe-area-inset-right,0px) + 22px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 250px);width:52px;height:46px;min-height:44px;border-radius:23px;
+  }
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-sight{
+    position:fixed;box-sizing:border-box;right:calc(env(safe-area-inset-right,0px) + 80px);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 250px);width:52px;height:46px;min-height:44px;border-radius:23px;
+  }
+}
+@media (pointer:coarse) and (orientation:landscape) and (max-height:520px){
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-aim{
+    right:calc(env(safe-area-inset-right,0px) + 104px);bottom:calc(env(safe-area-inset-bottom,0px) + 170px);
+  }
+  .bc-wanted-panel[data-active="true"][data-roam="true"] .bc-wanted-sight{
+    right:calc(env(safe-area-inset-right,0px) + 162px);bottom:calc(env(safe-area-inset-bottom,0px) + 170px);
+  }
+}
+
+/* INFAMOUS combat gear: armor gauge sits in the gauges grid; gear-wheel actions (armor plate, ammo pack, vehicles). */
+.bc-wanted-gauges progress.bc-wanted-armor{accent-color:#9fb4c9}
+.bc-wanted-gauges progress.bc-wanted-armor.bc-wanted-armor-broke{accent-color:#ff3b3b;filter:drop-shadow(0 0 4px #ff3b3b)}
+.bc-gear-extras{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem;margin:.2rem 0 .5rem;padding-top:.45rem;border-top:1px solid #bf755566}
+.bc-gear-extras[hidden]{display:none}
+.bc-gear-extras button{font-size:.82rem}
+
+/* True circular INFAMOUS wheel. Keep the shared start dialog unchanged.
+   The scene stays visible between sectors and through the thin glass. */
+.bc-gear-picker[open]{
+  --wheel-size:min(350px,calc(100vw - 18px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 66px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+  position:fixed;inset:0;margin:auto;display:block;box-sizing:border-box;
+  width:var(--wheel-size);height:calc(var(--wheel-size) + 48px);max-width:none;max-height:none;
+  overflow:visible;padding:0;background:transparent;border:0;border-radius:0;
+  color:#fff0dd;box-shadow:none;text-align:center;
+}
+/* Small category tabs and Close stay within the same translucent overlay. */
+.bc-gear-stage{position:absolute;top:48px;left:0;width:var(--wheel-size);height:var(--wheel-size);}
+.bc-gear-tabs{position:absolute;top:0;left:0;width:calc(100% - 50px);height:44px;display:flex;gap:6px;justify-content:center;}
+.bc-gear-picker .bc-gear-tabs button{
+  min-height:44px;min-width:44px;height:44px;flex:1 1 0;max-width:140px;padding:3px 6px;
+  border:1px solid #a0b1bd8c;border-radius:22px;background:rgba(12,21,31,.78);
+  color:#d6e6ec;font:700 13px "Barlow Condensed",system-ui,sans-serif;white-space:nowrap;
+}
+.bc-gear-picker .bc-gear-tabs button[aria-selected="true"]{border-color:#ffc67d;background:rgba(92,49,25,.85);color:#ffe1ab}
+.bc-gear-picker .bc-gear-tabs button:disabled{opacity:.45}
+.bc-gear-picker .bc-gear-tabs button:focus-visible{outline:2px solid #ffd397;outline-offset:0}
+.bc-gear-picker::backdrop{background:rgba(9,13,22,.16)}
+/* The live HUD stays in place but recedes underneath the temporary wheel. */
+html:has(.bc-gear-picker[open]) .bc-wanted-panel{opacity:.18;}
+html:has(.bc-gear-picker[open]) :is(#btns,#touch,#bcMenuGear,#bcWalletChip){opacity:.35;}
+.bc-gear-picker .bc-gear-ring{
+  position:absolute;inset:0;width:100%;height:100%;min-height:0!important;
+  margin:0;background:none;border-radius:50%;
+}
+.bc-gear-sectors{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;filter:drop-shadow(0 1px 3px #0007)}
+.bc-gear-sector{fill:rgba(13,20,29,.58);stroke:rgba(204,218,226,.5);stroke-width:.42;stroke-linejoin:round}
+.bc-gear-sector[data-equipped]{fill:rgba(102,56,29,.56);stroke:#d89b63;stroke-width:.7}
+.bc-gear-sector[data-highlight]{fill:rgba(111,61,28,.82);stroke:#ffc67d;stroke-width:1.05}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot,
+.bc-gear-picker .bc-gear-kit-slot{
+  position:absolute;left:var(--gear-x);top:var(--gear-y);transform:translate(-50%,-50%);
+  box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:44px;min-height:44px;width:24%;max-width:85px;height:18%;padding:3px;
+  border:0;border-radius:50%;background:transparent;color:#f6e8d4;
+  font:700 clamp(10px,2.6vw,12px)/1.04 "Barlow",system-ui,sans-serif;
+  text-align:center;text-shadow:0 1px 3px #000,0 1px 5px #04070d;box-shadow:none;
+  touch-action:manipulation;white-space:normal;overflow-wrap:normal;
+}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[aria-pressed="true"],
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[data-highlight],
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot[data-drag-target]{background:transparent;color:#ffe0a4;outline:none}
+.bc-gear-picker .bc-gear-ring .bc-gear-weapon-slot:focus-visible{outline:2px solid #ffd397;outline-offset:0}
+.bc-gear-glyph{width:25px;height:25px;flex:none;display:block}
+.bc-gear-slot-label{display:block;max-width:100%;font-size:inherit;line-height:1.02}
+.bc-gear-picker .bc-gear-ring:is([data-slots="5"],[data-slots="6"],[data-slots="7"],[data-slots="8"],[data-slots="9"]) .bc-gear-weapon-slot{
+  width:17%;height:15%;max-width:64px;font-size:9px;
+}
+.bc-gear-picker .bc-gear-extras{
+  display:block;position:absolute;inset:0;margin:0;padding:0;border:0;pointer-events:none;
+}
+.bc-gear-picker .bc-gear-extras[hidden]{display:none}
+.bc-gear-picker .bc-gear-kit-slot{
+  width:21%;max-width:74px;height:15.5%;min-height:44px;min-width:44px;
+  border:1px solid #758997a0;background:rgba(21,35,44,.68);color:#c4e4ed;
+  font-size:clamp(9px,2.3vw,11px);pointer-events:auto;
+}
+.bc-gear-picker .bc-gear-kit-slot .bc-gear-glyph{width:20px;height:20px}
+.bc-gear-picker .bc-gear-kit-slot[aria-pressed="true"]{background:rgba(33,67,72,.74);border-color:#abd6d6}
+.bc-gear-picker .bc-gear-kit-slot[data-highlight],.bc-gear-picker .bc-gear-kit-slot:focus-visible{
+  background:rgba(24,64,81,.82);border-color:#9ee3f1;color:#efffff;outline:1px solid #9ee3f1;outline-offset:0;
+}
+.bc-gear-picker .bc-gear-kit-slot:disabled{opacity:.55}
+.bc-gear-center{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;
+  width:45%;height:45%;border-radius:50%;border:1px solid #c1b6a16e;
+  background:rgba(10,17,25,.64);display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:2px;padding:3px;text-shadow:0 1px 4px #000;color:#fff0dd;
+}
+.bc-gear-picker .bc-gear-center h2{
+  font:800 clamp(9px,2.5vw,11px)/1 "Barlow Condensed",system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#e4c3a0;margin:0;
+}
+.bc-gear-center-icon,.bc-gear-center-icon .bc-gear-glyph{width:25px;height:25px;color:#ffd394}
+.bc-gear-center-name{font:800 clamp(11px,3vw,15px)/1.02 "Barlow Condensed",system-ui,sans-serif;max-width:90%;overflow-wrap:anywhere}
+.bc-gear-center-detail{font:600 clamp(9px,2.1vw,11px)/1.04 "Barlow",system-ui,sans-serif;color:#d5e1e6;max-width:92%;font-variant-numeric:tabular-nums}
+.bc-gear-picker .bc-gear-close{
+  position:absolute;top:0;right:0;
+  min-width:44px;min-height:44px;width:44px;height:44px;padding:0;border-radius:50%;
+  color:#e9e5dd;background:rgba(30,39,48,.55);border:1px solid #a2aab16e;
+  font:700 11px "Barlow",system-ui,sans-serif;box-shadow:none;
+}
+.bc-gear-picker .bc-gear-close:focus-visible{outline:2px solid #ffcb8b;outline-offset:0}
+.bc-gear-picker[data-gear-tab="vehicles"] .bc-gear-center{width:48%;height:48%}
+.bc-gear-picker[data-gear-tab="vehicles"] .bc-gear-ring .bc-gear-weapon-slot{width:19%;height:16%;font-size:clamp(10px,2.4vw,12px)}
+.bc-gear-picker .bc-gear-preview-actions{display:flex;gap:3px;justify-content:center;align-items:center;}
+.bc-gear-picker .bc-gear-preview-actions[hidden],.bc-gear-picker .bc-gear-preview-actions button[hidden]{display:none!important}
+.bc-gear-picker .bc-gear-preview-actions button{
+  min-width:44px;min-height:44px;padding:3px 5px;border:1px solid #c6a16c;border-radius:18px;
+  color:#ffebce;background:rgba(66,45,29,.9);font:700 11px "Barlow",system-ui,sans-serif;
+}
+.bc-gear-picker .bc-gear-preview-actions button+button{background:rgba(26,44,53,.86);border-color:#8fafb8;color:#d4f0f0}
+.bc-gear-picker .bc-gear-preview-actions button:disabled{opacity:.5}
+@media(orientation:landscape) and (max-height:420px){
+  .bc-gear-picker[open]{
+    --wheel-size:min(350px,calc(100vw - 158px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)),calc(100dvh - 18px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+    width:calc(var(--wheel-size) + 140px);height:var(--wheel-size);
+  }
+  .bc-gear-stage{top:0;left:70px}
+  .bc-gear-tabs{top:50%;left:0;transform:translateY(-50%);width:66px;height:auto;display:grid;gap:5px;}
+  .bc-gear-picker .bc-gear-tabs button{width:66px;max-width:none;font-size:12px}
+  .bc-gear-picker .bc-gear-close{top:50%;right:12px;transform:translateY(-50%)}
+}
+.bc-gear-picker.bc-gear-drag-preview,.bc-gear-picker.bc-gear-drag-preview *{pointer-events:none!important}
+.bc-gear-sr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+@media(prefers-reduced-motion:reduce){.bc-gear-picker *{transition:none!important}}

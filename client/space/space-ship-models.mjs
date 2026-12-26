@@ -65,3 +65,46 @@ export function loadShipModels({ lo = false } = {}) {
   pending.catch(() => { pending = null; });
   return pending;
 }
+
+// ---- nose registry (ship-orientation audit, Dec 8 2026). Every pose path (your own hull in the City sky and open space,
+// space + City peers, wingmen) builds the ship's rotation with shipQuat(): the flight convention (yaw = atan2(dx, -dz),
+// pitch = asin(dy), Euler 'YXZ' (pitch, -yaw, -roll)) times this per-model offset, so a hull whose GLB nose is not −Z can
+// be corrected here without touching the GLB. Audit result: every pilotable hull (cb1 + HULL_MODEL) and every wingman
+// (ALLY_MODEL) already points −Z in its GLB, so all offsets are 0 (see HANDOFF "Ship orientation audit").
+// Values are [yaw, pitch] in radians, applied in model space before the flight rotation.
+export const NOSE_OFFSET = Object.freeze(Object.fromEntries(['cb1', ...Object.values(HULL_MODEL), ...Object.values(ALLY_MODEL)].map(id => [id, Object.freeze([0, 0])])));
+const _E = new THREE.Euler(), _Q = new THREE.Quaternion(), _noseQ = new Map();
+export function noseQuat(id) {
+  let q = _noseQ.get(id); if (q !== undefined) return q;
+  const o = NOSE_OFFSET[id]; q = o && (o[0] || o[1]) ? new THREE.Quaternion().setFromEuler(new THREE.Euler(o[1], o[0], 0, 'YXZ')) : null;
+  _noseQ.set(id, q); return q;
+}
+// NPC race / convoy GLBs (race-models.mjs RACE_MODELS), same [yaw, pitch] convention. These are NOT applied at pose time:
+// race-models.mjs alignRaceGeometry() turns the loaded race GLB once, because a missing race GLB falls back to a pack hull
+// (resolveModel) that must not turn with it, and every race pose path (space-races fleets/convoys, space-combat foes) then
+// sees a −Z nose. Audit (Dec 8 2026, top/side/front/back renders + each source's Sketchfab reference, HANDOFF "Ship
+// orientation audit"): lattice-capital's nose is +Z (pointed prow + cockpit dome lead in its reference shot) → [π, 0];
+// frt-rigger is the G9 "Twilight" layout (one long side wing + one ventral wing, engine bells glow at +Z) and already
+// flies −Z upright; lattice-sentinel is a forward-swept V (gun muzzles at −Z, cyan exhausts at +Z), also already −Z.
+export const RACE_NOSE_OFFSET = Object.freeze(Object.fromEntries(['vorr-stinger', 'vorr-reaver', 'vorr-hive', 'lattice-drone', 'lattice-sentinel', 'lattice-capital',
+  'frt-star', 'frt-bulk', 'frt-felipe', 'frt-old', 'frt-flatbed', 'frt-rigger'].map(id => [id, Object.freeze(id === 'lattice-capital' ? [Math.PI, 0] : [0, 0])])));
+export function raceNoseQuat(id) {
+  const o = RACE_NOSE_OFFSET[id]; return o && (o[0] || o[1]) ? new THREE.Quaternion().setFromEuler(new THREE.Euler(o[1], o[0], 0, 'YXZ')) : null;
+}
+// rotation for a ship of model `id` flying along spaceDirection(yaw, pitch) with bank `roll` → out (a THREE.Quaternion)
+export function shipQuat(id, yaw, pitch, roll = 0, out = new THREE.Quaternion()) {
+  out.setFromEuler(_E.set(pitch, -yaw, -roll, 'YXZ')); const n = noseQuat(id); if (n) out.multiply(n); return out;
+}
+// Your own hull in open space (pilot-game) and any other pose with yaw/pitch/roll: ONE place builds the rotation (shipQuat,
+// with the model's nose offset) and sets the position. Never Object3D.lookAt a LOCAL target for an object under the space
+// root (60 km up): lookAt takes a world target, so it aimed every custom hull at the ground in free flight (Dec 9 fix).
+// The parent must be translated only (space_roam root, orbital_frontier group). ?shipfacing=0 = the old lookAt path.
+export const SHIP_FACING_ON = (() => { try { return new URLSearchParams(location.search).get('shipfacing') !== '0'; } catch { return true; } })();
+export function poseShip(obj, id, x, y, z, yaw, pitch, roll = 0) { obj.position.set(x, y, z); shipQuat(id, yaw, pitch, roll, obj.quaternion); return obj; }
+// apply the model offset to a rotation already pointing −Z along the flight line (lookAt-based paths: wingmen, your hull)
+export function applyNose(id, q) { const n = noseQuat(id); if (n) q.multiply(n); return q; }
+export function applyNoseM(id, m) { const n = noseQuat(id); if (n) m.multiply(new THREE.Matrix4().makeRotationFromQuaternion(n)); return m; }
+// world nose of model `id` under rotation q (model nose −Z with its offset undone): what the audit test checks
+export function noseDir(id, q, out = new THREE.Vector3()) {
+  const n = noseQuat(id); out.set(0, 0, -1); if (n) out.applyQuaternion(_Q.copy(n).invert()); return out.applyQuaternion(q);
+}

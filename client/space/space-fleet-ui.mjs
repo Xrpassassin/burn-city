@@ -2,8 +2,10 @@
 // In-game credits only (the Orbital Frontier save); no wallet, no real payments.
 import * as W from './space-combat-core.mjs';
 import { ITEMS, fitItem } from './pilot-market.mjs';
+import { chooseShip } from '../js/space-last-ship.mjs';
 import { CREW_ROSTER, pilotProgress } from './pilot-crew.mjs';
 import { SHIP_MODELS_ON, thumbStyle } from './space-ship-models.mjs';
+import { GOF_HANGAR_ON } from './gof-hangar-core.mjs';
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const ICON = { fighter: '▲', interceptor: '➤', gunship: '■', support: '✚' };
@@ -43,7 +45,7 @@ export function createFleetUi(ctx) {
   let tab = 'hangar', open = false;
   root.querySelector('.x').addEventListener('click', () => api.close());
   root.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.t; msg.textContent = ''; render(); }));
-  addEventListener('keydown', e => { if (open && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); api.close(); } }, true);
+  addEventListener('keydown', e => { if (open && e.key === 'Escape' && !document.body.classList.contains('bc-gof-hangar')) { e.preventDefault(); e.stopImmediatePropagation(); api.close(); } }, true);
   const F = ctx.frontier;
   const credits = () => F.market.credits;
   const setCredits = n => F.setMarket({ ...F.market, credits: n });
@@ -63,6 +65,11 @@ export function createFleetUi(ctx) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.disabled = disabled;
     b.addEventListener('click', () => { fn(); render(); }); return b;
   }
+  // Outfitting bay (gof-hangar.mjs, lazy): opens over this sheet; closing it re-renders the hangar list
+  function outfit(hull) {
+    import('./gof-hangar.mjs').then(H => H.openHangar({ frontier: F, onShipChange: () => ctx.onShipChange?.(), onClose: () => { if (open) render(); } }, { hull }))
+      .catch(e => { msg.textContent = 'Outfitting bay unavailable: ' + (e?.message || e); });
+  }
   const note = t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; list.append(p); };
   const hexc = c => '#' + c.toString(16).padStart(6, '0');
   function render() {
@@ -78,15 +85,17 @@ export function createFleetUi(ctx) {
           : owned ? [btn('Fly', () => {
             if (it.wingSlots < crewCount()) { msg.textContent = 'Release a named pilot first: this hull has fewer wing slots.'; return; }
             const r = fitItem(m, id); if (!r.ok) { msg.textContent = r.reason; return; }
-            F.setMarket(r.state); msg.textContent = `${it.name} ready. Systems at full.`; ctx.onShipChange?.();
+            F.setMarket(r.state); chooseShip(localStorage, id); msg.textContent = `${it.name} ready. Systems at full.`; ctx.onShipChange?.();
           })]
             : [btn(`Buy · ${fmt(it.price)}`, () => {
               if (credits() < it.price) { msg.textContent = ERR['insufficient-credits']; return; }
               F.setMarket({ ...m, credits: m.credits - it.price, inventory: { ...m.inventory, [id]: 1 } }); msg.textContent = `${it.name} bought. Tap Fly to switch.`;
             }, credits() < it.price)];
+        if (GOF_HANGAR_ON && owned) acts.push(btn('Outfit', () => outfit(id)));
         row(ICON[c.id], hexc(c.color), it.name, `${c.name} · ${it.hull} hull · ${it.wingSlots} wings · ${SPECIAL[c.special]}`, acts, null, SHIP_MODELS_ON ? thumbStyle(id) : null);
       }
-      note('Weapons, shields and boosters are fitted at the Orbital Frontier stations (Outfit).');
+      if (GOF_HANGAR_ON) { const r = document.createElement('div'); r.className = 'row'; r.append(btn('Open outfitting bay · armor, shields, boosters, drones…', () => outfit())); r.firstChild.style.flex = '1'; list.prepend(r); }
+      else note('Weapons, shields and boosters are fitted at the Orbital Frontier stations (Outfit).');
     } else if (tab === 'tavern') {
       const full = save.troops.length + crewCount() >= cap;
       if (full) note(`Squadron full (${cap}). Every 3 levels adds a seat, up to 6.`);

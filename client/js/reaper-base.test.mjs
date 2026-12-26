@@ -122,7 +122,10 @@ for (const key of ['589', 'fk', 'racc']) {
   assert.match(city, /model:playerModelOr\(p\.pm\)\}\);p\.g\.add\(p\.nc\)/, 'remote NFT looks use their body choice');
   assert.match(city, /addEventListener\('bc-player-model',applyMine\)/); }
 assert.match(read('./wardrobe-state.mjs'), /dispatchEvent\(new Event\('bc-player-model'\)\)/, 'Settings > Player rebuilds the NFT look');
-assert.match(read('./app.js'), /hideFor!==m&&!avatar\.userData\.nftCharacter/, 'jetpack box stays hidden under an NFT look');
+assert.doesNotMatch(read('./app.js'), /userData\.pack=\[bp,thr\]|BoxGeometry\(\.32,\.46,\.16\)/, 'no permanent fake backpack under any city look, NFT or not');
+assert.match(read('./city-jetpack-visual.mjs'), /pack\.name='city-jetpack'/, 'actual city jetpack remains a separate group');
+assert.match(read('./app.js'), /pack\.visible=ok&&JET\.on/, 'actual jetpack visual is gated by entitlement and explicit equip');
+assert.match(read('./app.js'), /jetVisual\.update\(JET\.thr,up,dt\)/, 'only actual flames follow thrust, independent of nozzle batching');
 assert.match(read('../arena/fx.js'), /buildNftChar\(n, \{ srv, card: !low, model: pm \}\)/, 'Zombies NFT looks use their body');
 assert.match(read('../arena/index.html'),  /panel: false, model \}\)/, 'Tron NFT riders use the verified roster model');
 { const hf = read('../arena/homefront-community-art.mjs');

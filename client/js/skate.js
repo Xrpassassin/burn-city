@@ -1,3 +1,4 @@
+import {XRPL_SKATEPARK} from './city-fixed-geography.mjs';
 // BURN City skateboarding: a ride mode on top of the normal explore controller (same pattern as the boat).
 // - Skate pieces live in one registry (box/ledge, ramp/bank, quarter pipe, stairs, rail). Each piece feeds the
 //   board's height field and grind lines, so the same pieces can later be placed across the whole city.
@@ -80,7 +81,7 @@ function solidAbove(x, z, y, ox, oz) {   // a wall: some surface here rises more
     }
     return true;
   }
-  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
+  if(!window.__estatesIslandLive?.active)for (const o of C().colliders) { if(o.mineRock){if(o.mineRock.blocks(x,z,y+STEP_UP,.3))return true;continue;} if (o.r > 0 && o.h > y + STEP_UP && Math.hypot(x - o.x, z - o.z) < o.r + .3) return true; }
   return false;
 }
 
@@ -301,6 +302,7 @@ function moveXZ(dt) {
 }
 function pushOut(p) {
   for (const o of C().colliders) {
+    if(o.mineRock){o.mineRock.pushOut(p);continue;}
     if (!(o.r > 0) || p.y >= o.h - .05) continue; const dx = p.x - o.x, dz = p.z - o.z, m = o.r + .38;
     if (Math.abs(dx) > m || Math.abs(dz) > m) continue; const d = Math.hypot(dx, dz); if (d < m) { const k = (m - d) / (d || 1); p.x += dx * k; p.z += dz * k; }
   }
@@ -439,8 +441,8 @@ function build() {
 }
 
 // Ember Yard: one compact park. Everything is a registry piece, so the same pieces can dress streets later.
-const PARK = { x: -106, z: 54, yaw: 0 };
-SK.parkArea = { x: PARK.x, z: PARK.z, hx: 24, hz: 21 };   // keep-out footprint for city placement (the park itself is built lazily on first skate)
+const PARK = { x: XRPL_SKATEPARK.x, z: XRPL_SKATEPARK.z, yaw: XRPL_SKATEPARK.yaw };
+SK.parkArea = { x: PARK.x, z: PARK.z, hx: XRPL_SKATEPARK.hx, hz: XRPL_SKATEPARK.hz };   // keep-out footprint for city placement (the park itself is built lazily on first skate)
 function buildPark(c) {
   const cx = PARK.x, cz = PARK.z;
   const geo = { con: [], steel: [], ember: [], dark: [] };

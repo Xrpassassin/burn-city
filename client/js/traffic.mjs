@@ -7,10 +7,17 @@ import { npcLife, npcObserve } from './npc-life.mjs';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
+import { installPedSignals } from './city-ped-signals-render.mjs';
+import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase, sharedCourierNameplate, sharedCourierNameplateAnchor } from './city-shared-traffic-core.mjs';
+import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
+import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
+import {fleetWearSurface} from './city-vehicle-wear.mjs';
 import { planLink as TC_planLink, BLVD } from './market-boulevard-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const CLASSIC = Q.get('traffic') === 'classic';
+const LOANER_PREVIEW = Q.get('garage') === 'preview';
+const WEAR_PREVIEW=LOANER_PREVIEW&&Q.get('vehicle-wear')==='1';
 const TEST = Q.has('traffictest') || Q.get('debug') === '1';
 const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error: null, update: null, ped: null, stats: () => ({ on: false, classic: CLASSIC }) };
 
@@ -18,13 +25,16 @@ const TR = window.__traffic = { on: false, ready: false, classic: CLASSIC, error
 function part(g, col, vt) {
   g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, c = new THREE.Color(col), a = new Float32Array(n * 3), t = new Float32Array(n).fill(vt);
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.setAttribute('vt', new THREE.BufferAttribute(t, 1)); if (g.attributes.uv) g.deleteAttribute('uv'); return g;
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.setAttribute('vt', new THREE.BufferAttribute(t, 1));
+  if(WEAR_PREVIEW)g.setAttribute('wearSurface',new THREE.Uint8BufferAttribute(new Uint8Array(n).fill(col===GLASS?1:col===TYRE?2:0),1)); if (g.attributes.uv) g.deleteAttribute('uv'); return g;
 }
+// Lazily reused by the authored INFAMOUS parking bay; no traffic agent or simulation.
+TR.makeParkedSedan=()=>new THREE.Mesh(vehicleGeo(0),new THREE.MeshStandardMaterial({vertexColors:true,color:0x849bac,roughness:.51,metalness:.24}));
 const PAINT = 0xffffff, GLASS = 0x0b0f16, TYRE = 0x0a0a0c, TRIM = 0x22252b, CHROME = 0x8a9098;
-function vehicleGeo() {
+function vehicleGeo(only = -1) {
   const all = [];
-  const B = (vt, w, h, d, x, y, z, col) => all.push(part(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col, vt));
-  const wheels = (vt, xs, zs, r = .34) => { for (const x of xs) for (const z of zs) all.push(part(new THREE.CylinderGeometry(r, r, .26, 8).rotateZ(Math.PI / 2).translate(x, r, z), TYRE, vt)); };
+  const B = (vt, w, h, d, x, y, z, col) => { if(only<0||only===vt)all.push(part(new THREE.BoxGeometry(w, h, d).translate(x, y, z), col, vt)); };
+  const wheels = (vt, xs, zs, r = .34) => { if(only>=0&&only!==vt)return; for (const x of xs) for (const z of zs) all.push(part(new THREE.CylinderGeometry(r, r, .26, 8).rotateZ(Math.PI / 2).translate(x, r, z), TYRE, vt)); };
   // 0 sedan
   B(0, 1.8, .52, 4.3, 0, .56, 0, PAINT); B(0, 1.56, .46, 2.0, 0, 1.03, -.2, GLASS); B(0, 1.5, .06, 1.8, 0, 1.28, -.25, PAINT); B(0, 1.82, .16, .2, 0, .42, 2.12, TRIM); B(0, 1.82, .16, .2, 0, .42, -2.12, TRIM); wheels(0, [-.86, .86], [1.32, -1.32]);
   // 1 hatchback
@@ -47,12 +57,73 @@ function vehicleGeo() {
 // head / tail / indicator points per type: [x, y, zFront, zRear]
 const LIGHT = [[.62, .62, 2.16, -2.16], [.6, .62, 1.86, -1.86], [.68, .86, 2.31, -2.31], [.7, .86, 2.5, -2.58], [.72, .9, 2.5, -2.46], [.62, .62, 2.16, -2.16], [.85, 1.0, 3.36, -3.17], [.95, .9, 4.51, -4.51]];
 
-function vehicleMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .55, roughness: .35, envMapIntensity: 1 });
+function vehicleMaterial(preview, streetFleet=false,courierWindow=false) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: streetFleet ? .31 : .55, roughness:streetFleet ? .53 : .35, envMapIntensity: 1 });
   m.onBeforeCompile = sh => {
+    if(streetFleet){
+      const color=THREE.ShaderChunk.color_vertex.replace('vColor.xyz *= instanceColor.xyz;','vColor.xyz *= mix(vec3(1.0), instanceColor.xyz, paintMask);');
+      sh.vertexShader='attribute float paintMask;\n'+sh.vertexShader.replace('#include <color_vertex>',color);
+      if(courierWindow){
+        sh.vertexShader='attribute float courierGlass;\nattribute float iCourierWindow;\nvarying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCourierOpen=max(courierGlass,paintMask)*iCourierWindow;vCourierLocal=position;');
+        sh.fragmentShader='varying float vCourierOpen;\nvarying vec3 vCourierLocal;\n'+sh.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>\nif(vCourierOpen>.5&&${courierWindowGLSL})discard;`);
+      }
+      return;
+    }
     sh.vertexShader = 'attribute float vt;\nattribute float iType;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nif (abs(vt - iType) > .5) transformed = vec3(0.);');
   };
-  m.customProgramCacheKey = () => 'bc-traffic-veh-1'; return m;
+  if(preview){
+    const original=m.onBeforeCompile;
+    m.onBeforeCompile=sh=>{
+      original(sh);
+      sh.vertexShader='attribute vec4 iCrash;\nattribute vec2 iFootprint;\n'+sh.vertexShader.replace(
+        '#include <begin_vertex>',`#include <begin_vertex>
+        float forward = transformed.z / max(iFootprint.y, 0.1);
+        float side = transformed.x / max(iFootprint.x, 0.1);
+        float nose = iCrash.x * smoothstep(0.43, 1.0, forward);
+        float rear = iCrash.y * smoothstep(0.43, 1.0, -forward);
+        float rightHit = iCrash.z * smoothstep(0.64, 1.0, side);
+        float leftHit = iCrash.w * smoothstep(0.64, 1.0, -side);
+        transformed.z += 0.28 * (rear-nose);
+        transformed.x += 0.16 * (leftHit-rightHit);
+        transformed.y -= 0.09 * max(max(nose,rear),max(rightHit,leftHit));
+        #if defined(USE_COLOR) || defined(USE_INSTANCING_COLOR)
+          vColor.rgb *= 1.0 - 0.52 * max(max(nose,rear),max(rightHit,leftHit));
+        #endif
+      `);
+    };
+  }
+  if(WEAR_PREVIEW){
+    const prior=m.onBeforeCompile;
+    m.onBeforeCompile=sh=>{
+      prior(sh);
+      sh.vertexShader=`attribute float wearSurface;
+attribute float iGlassDamage;
+attribute vec4 iFlatTires;
+varying float vGlassDamage;
+varying vec3 vWearLocal;
+`+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+vWearLocal=position;
+vGlassDamage=wearSurface==1.0?iGlassDamage:0.0;
+if(wearSurface==2.0){
+ float deflate=position.z>=0.0?(position.x>=0.0?iFlatTires.x:iFlatTires.y):(position.x>=0.0?iFlatTires.z:iFlatTires.w);
+ transformed.y *= 1.0-.26*deflate;
+ transformed.x *= 1.0+.095*deflate*(1.0-smoothstep(.06,.45,position.y));
+}`);
+      sh.fragmentShader=`varying float vGlassDamage;
+varying vec3 vWearLocal;
+`+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+if(vGlassDamage>.5){
+ vec2 glass=vec2(vWearLocal.x+vWearLocal.z*.66,vWearLocal.y);
+ vec2 h=glass*vec2(17.,24.);
+ float chip=fract(sin(dot(floor(h),vec2(12.9898,78.233)))*43758.5453);
+ if(vGlassDamage>1.5 && chip>.29) discard;
+ float edge=abs(fract(h.x+h.y*.31)-.5);
+ float cracks=1.-smoothstep(.014,.054,edge);
+ diffuseColor.rgb=mix(diffuseColor.rgb*.74,vec3(.58,.71,.75),cracks*.82);
+}`);
+    };
+  }
+  m.customProgramCacheKey = () => (WEAR_PREVIEW?'wear-':'')+(streetFleet?'street-':'classic-')+(courierWindow?'courier-window-':'')+(preview?'bc-traffic-veh-impact':'bc-traffic-veh-1'); return m;
 }
 function spriteTex() { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(cv); return t; }
 
@@ -72,23 +143,103 @@ function arrowAtlas() {
 
 // ------------------------------------------------------------ main
 function build() {
+  // app.js establishes the city identity after module import, before traffic build.
+  const CURB_FLEET=window.__cityScene==='xrpl';
+  const VEHICLE_DAMAGE=LOANER_PREVIEW||CURB_FLEET;
+  const STREET_FLEET = streetFleetEnabled(Q.get('street-fleet'),window.__cityScene);
   const c = window.__city, L = window.__cityLife, S = c.S, tier = c.TIER || 'medium', LOW = tier === 'low';
   const st = c.streets, sIdx = s => st.indexOf(s);
   const junctions = (L.signals || []).map(p => ({ x: p.x, z: p.z, s: p.s.map(sIdx), off: p.off, signal: true, ref: p }));
   const cap = Q.get('traffic') && isFinite(+Q.get('traffic')) ? +Q.get('traffic') : LOW ? 64 : tier === 'medium' ? 150 : 260;
-  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
+  const base = st.map(s => s.type === 'ring' ? { type: 'ring', c: { x: s.c.x, z: s.c.z }, r: s.r } : { type: 'line', kind: s.kind, a: { x: s.a.x, z: s.a.z }, b: { x: s.b.x, z: s.b.z } });
   let sim = TC.createSim({ streets: base, junctions, cap, seed: 11 });
   const grp = new THREE.Group(); grp.name = 'traffic'; S.add(grp);
+  // Paired pedestrian signals at existing signalised zebra crossings, driven by the same traffic clock and
+  // crossing phase the pedestrians use. Visual only. Placed after the street furniture exists so the poles
+  // avoid it, and they never move or displace any existing prop, route or collider.
+  let pedSignals = null;
+  if (!Q.has('nopedheads')) {
+    let tries = 0;
+    const placePedSignals = () => {
+      const SP = window.__streetProps;
+      if (!SP && !Q.has('noprops') && tries++ < 50) { setTimeout(placePedSignals, 300); return; }
+      try {
+        const lampPosts = window.__props?.lights ?? [], props = SP?.taken ?? [];
+        pedSignals = installPedSignals({ scene: grp, graph: sim.G, tier, free: (x, z, r) =>
+          !c.colliders.some(o => o.r > 0 && Math.hypot(x - o.x, z - o.z) < o.r + r + .35) &&
+          !(L.taken || []).some(o => Math.hypot(x - o.x, z - o.z) < o.r + r + .8) &&
+          !props.some(o => Math.hypot(x - o.x, z - o.z) < o.r + r + .6) &&
+          !lampPosts.some(([a, b]) => Math.hypot(x - a, z - b) < .9) &&
+          !window.__estate?.beach?.contains(x, z, r) &&
+          !window.__estate?.inLake?.(x, z, r) && Math.abs(c.groundAt(x, z, 3)) < .18
+        });
+        // No new colliders: the poles stand outside the sidewalk edge, and leaving the collider list untouched keeps
+        // later road planning (Market Street link), NPC avoidance and every existing collision exactly as on main.
+      } catch (e) { console.warn('pedestrian signals', e); }
+      TR.pedSignals = pedSignals;
+    };
+    placePedSignals();
+  }
 
   // vehicles: one instanced draw; per-instance type + paint; packed so only visible cars are submitted
-  const N = cap, geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
-  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
+  const N = cap + (LOANER_PREVIEW ? 8 : 0) + (CURB_FLEET ? CITY_CURB_FLEET.length + 1 : 0), geo = vehicleGeo(), iType = new THREE.InstancedBufferAttribute(new Float32Array(N), 1); iType.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iType', iType);
+  const impact = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage) : null;
+  const footprint = VEHICLE_DAMAGE ? new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage) : null;
+  if(impact){geo.setAttribute('iCrash',impact);geo.setAttribute('iFootprint',footprint);}
+  const wearBuffers=g=>{
+    if(!WEAR_PREVIEW)return null;
+    const glass=new THREE.InstancedBufferAttribute(new Float32Array(N),1).setUsage(THREE.DynamicDrawUsage);
+    const tires=new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('iGlassDamage',glass);g.setAttribute('iFlatTires',tires);
+    return {glass,tires};
+  };
+  const legacyWear=wearBuffers(geo);
+  const veh = new THREE.InstancedMesh(geo, vehicleMaterial(VEHICLE_DAMAGE), N); veh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); veh.frustumCulled = false; veh.count = 0; veh.name = 'traffic-vehicles'; veh.userData.traffic = true;
   veh.setColorAt(0, new THREE.Color(1, 1, 1)); grp.add(veh);
+  let fleet=null, fleetFailed=false;
+  if(STREET_FLEET)void loadStreetFleetData()
+    .then(decoded=>{
+      const shared=vehicleMaterial(VEHICLE_DAMAGE,true),glassMask=courierWindowMask(decoded[0]);
+      const courierMaterial=glassMask?vehicleMaterial(VEHICLE_DAMAGE,true,true):null;
+      fleet=decoded.map((part,type)=>{
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position',new THREE.Float32BufferAttribute(part.positions,3));
+        g.setAttribute('normal',new THREE.Int8BufferAttribute(part.normals,3,true));
+        g.setAttribute('color',new THREE.Uint8BufferAttribute(part.color,3,true));
+        g.setAttribute('paintMask',new THREE.Uint8BufferAttribute(part.paint,1,true));
+        g.setIndex(new THREE.Uint16BufferAttribute(part.indices,1));
+        if(WEAR_PREVIEW)g.setAttribute('wearSurface',new THREE.Uint8BufferAttribute(part.paint.map((v,i)=>fleetWearSurface(...part.color.slice(i*3,i*3+3),v)),1));
+        const wear=wearBuffers(g);
+        const dents=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*4),4).setUsage(THREE.DynamicDrawUsage):null;
+        const size=VEHICLE_DAMAGE?new THREE.InstancedBufferAttribute(new Float32Array(N*2),2).setUsage(THREE.DynamicDrawUsage):null;
+        if(dents){g.setAttribute('iCrash',dents);g.setAttribute('iFootprint',size);}
+        const window=type===0&&glassMask?new THREE.InstancedBufferAttribute(new Float32Array(N),1).setUsage(THREE.DynamicDrawUsage):null;
+        if(window){g.setAttribute('courierGlass',new THREE.Uint8BufferAttribute(glassMask,1,true));g.setAttribute('iCourierWindow',window);}
+        const mesh=new THREE.InstancedMesh(g,window?courierMaterial:shared,N);
+        mesh.setColorAt(0,new THREE.Color(1,1,1));
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.count=0;mesh.frustumCulled=false;mesh.name='street-fleet-'+type;mesh.userData.traffic=true;grp.add(mesh);
+        return {mesh,dents,size,wear,window,lamps:part.lamps,count:0};
+      });
+      veh.visible=false;veh.count=0;
+    }).catch(()=>{fleetFailed=true;});
   // lights: 6 points per car (2 head, 2 tail/brake, 2 indicators), additive sprites, one draw
-  const lp = new Float32Array(N * 6 * 3), lc = new Float32Array(N * 6 * 3), lg = new THREE.BufferGeometry();
+  const lp = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lc = new Float32Array((N * 6 + (LOANER_PREVIEW ? 8 : 0)) * 3), lg = new THREE.BufferGeometry();
   lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3).setUsage(THREE.DynamicDrawUsage)); lg.setDrawRange(0, 0);
   const lights = new THREE.Points(lg, new THREE.PointsMaterial({ size: 1.1, map: spriteTex(), vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: true, toneMapped: false }));
   lights.frustumCulled = false; lights.name = 'traffic-lights'; grp.add(lights);
+  // One small, non-additive, near-car batch. Healthy traffic gets no extra draw.
+  // Same sprite texture as lamp glows; alpha and colour are render-only.
+  const vapour=VEHICLE_DAMAGE?new THREE.BufferGeometry():null;
+  let vapourMesh=null;
+  if(vapour){
+    vapour.setAttribute('position',new THREE.BufferAttribute(new Float32Array(32*3),3).setUsage(THREE.DynamicDrawUsage));
+    vapour.setAttribute('color',new THREE.BufferAttribute(new Float32Array(32*4),4).setUsage(THREE.DynamicDrawUsage));
+    vapour.setDrawRange(0,0);
+    const material=new THREE.PointsMaterial({size:1.35,map:lights.material.map,vertexColors:true,transparent:true,depthWrite:false,sizeAttenuation:true});
+    vapourMesh=new THREE.Points(vapour,material);
+    vapourMesh.frustumCulled=false;vapourMesh.visible=false;vapourMesh.name='traffic-condition-vapour';grp.add(vapourMesh);
+  }
 
   // turn arrows + STOP legends painted in the approach lanes (one instanced draw, atlas cells by instance attribute)
   const arrowMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, uniforms: { map: { value: arrowAtlas() }, day: c.U.day },
@@ -271,18 +422,20 @@ function build() {
   if (!Q.has('nomarkettraffic')) { const poll = () => { if (!tryMarket()) setTimeout(poll, 1500); }; setTimeout(poll, 1500); }
 
   // ---------------- per frame (called from app.js updGround while traffic is on)
-  const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1), vv = new THREE.Vector3(), col = new THREE.Color();
+  const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1), vv = new THREE.Vector3(), col = new THREE.Color(), damagedPaint=new THREE.Color(0x4c4540);
   const frus = new THREE.Frustum(), pv = new THREE.Matrix4(), sph = new THREE.Sphere();
   const LOD = Q.get('trafficlod') ? +Q.get('trafficlod') : LOW ? 170 : tier === 'medium' ? 280 : 420;
   const realtime = () => { try { return localStorage.getItem('bc_f_realtime') !== '0' && !Q.has('tod'); } catch (e) { return false; } };
   const hourQ = Q.get('traffichour');
   let hour = 12, hourT = 0, visN = 0, tAcc = 0;
   const npcWalkers=new Map();
+  const blocksNpcStep=(car,to)=>{if(!car?.on)return false;const dx=to.x-car.x,dz=to.z-car.z,forward=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx);
+    return side<2.1&&forward>-car.len/2-1&&forward<car.len/2+Math.max(.75,car.v*2.5);};
   TR.canNpcStep=(id,from,to)=>{
     npcWalkers.set(id,{x:from.x,z:from.z,at:performance.now()});
     if(!window.__onRoad?.(to.x,to.z,.2))return true;
-    for(const car of sim.cars){if(!car.on)continue;const dx=to.x-car.x,dz=to.z-car.z,forward=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx);
-      if(side<2.1&&forward>-car.len/2-1&&forward<car.len/2+Math.max(.75,car.v*2.5))return false;}
+    for(const car of sim.cars)if(blocksNpcStep(car,to))return false;
+    if(blocksNpcStep(baseSharedObstacle(),to))return false;
     for(const J of sim.G.juncs){if(Math.hypot(to.x-J.x,to.z-J.z)>14)continue;for(const [si,group] of J.grp){
       const road=base[si]||st[si]; if(!road||TC.distToStreet(road,to.x,to.z)>3)continue;
       const crossing=window.__onRoad?.(from.x,from.z,0);
@@ -292,41 +445,205 @@ function build() {
   };
   const npcBuckets=new Map(),npcCell=(x,z)=>Math.floor(x/16)+','+Math.floor(z/16);
   const npcNear=(x,z)=>{const found=[],cx=Math.floor(x/16),cz=Math.floor(z/16);for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(const p of npcBuckets.get((cx+dx)+','+(cz+dz))||[])if(Math.abs(p.x-x)<16&&Math.abs(p.z-z)<16)found.push(p);return found;};
+  function openVehicles(){
+   if(TR.loaners||openVehicles.started||(!LOANER_PREVIEW&&!(CURB_FLEET&&window.__cityCurbCars?.enabled)))return;
+   openVehicles.started=true;
+   void import('./city-loaners.mjs').then(({createCityLoaners})=>{
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,sharedObstacle:baseSharedObstacle,wear:WEAR_PREVIEW,preview:LOANER_PREVIEW,curb:CURB_FLEET});
+   }).catch(error=>console.warn('Vehicle preview unavailable',error));
+  }
+  openVehicles();
+  if(CURB_FLEET)addEventListener('bc-curb-vehicles',openVehicles);
+  // Dedicated read-only renderer actor, never part of sim.cars/loaners.
+  const sharedCar={id:SHARED_TRAFFIC.id,sharedTraffic:true,type:SHARED_TRAFFIC.type,len:SHARED_TRAFFIC.len,w:SHARED_TRAFFIC.width,col:SHARED_TRAFFIC.color,on:false,brake:0,blink:0,v:SHARED_TRAFFIC.speed};
+  let sharedVisual=null,sharedRow=null,sharedDraw=null,sharedRouteOK,sharedGraph=null,sharedVisualAt=0;
+  function baseSharedObstacle(){return sharedCar.on&&['rolling-passive','holding-passive'].includes(sharedVisual?.phase)?sharedCar:null;}
+  // The actual shared route owns one seated named driver, never an ambient
+  // pedestrian slot, second car, local ownership or combat participant.
+  const driverSpec={width:SHARED_TRAFFIC.width,len:SHARED_TRAFFIC.len,color:SHARED_TRAFFIC.color};
+  const driverLOD=c.MOBILE?14:18,driverGroup='NPC courier driver';
+  let driverScene=null,driverLoading=null,driverLabel=null,driverMounted=false;
+  function makeDriverLabel(){
+    const canvas=document.createElement('canvas');canvas.width=384;canvas.height=96;
+    const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
+    const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false}));
+    label.name='courier-driver-name';label.scale.set(2.4,.6,1);label.visible=false;grp.add(label);return label;
+  }
+  function paintDriverLabel(label,detail){
+    if(label.userData.courierDetail===detail)return;
+    const tex=label.material.map,canvas=tex.image,ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='rgba(17,25,31,.88)';ctx.fillRect(0,0,384,96);ctx.strokeStyle='#c8a56a';ctx.lineWidth=3;ctx.strokeRect(3,3,378,90);
+    ctx.fillStyle='#ffebca';ctx.font='bold 32px system-ui';ctx.textAlign='center';ctx.fillText(SHARED_COURIER_DRIVER.name,192,38);
+    ctx.fillStyle='#a8b9bf';ctx.font='24px system-ui';ctx.fillText(detail,192,72);
+    label.userData.courierDetail=detail;tex.needsUpdate=true;
+  }
+  function mountSharedDriver(car,yaw,near,art){
+    if(!art?.window||!near||sharedVisual?.driver!==SHARED_COURIER_DRIVER.id)return false;
+    driverLoading??=import('./city-seat-scene.mjs').then(({citySeatScene})=>{driverScene=citySeatScene(c,{groupName:driverGroup});}).catch(()=>{});
+    if(!driverScene)return false;
+    driverScene.approach({...car,yaw,spec:driverSpec},true);
+    if(!driverScene.ready)return false;
+    const detail=sharedCourierNameplate(sharedVisual),anchor=sharedCourierNameplateAnchor(sharedVisual);
+    if(detail&&anchor){
+      driverLabel??=makeDriverLabel();paintDriverLabel(driverLabel,detail);driverLabel.visible=true;
+      // Same existing world nameplate, slightly narrower on a portrait hold.
+      // Do not add HUD elements or alter the shared route/camera/driver pose.
+      const narrow=c.MOBILE&&sharedVisual.phase==='holding-passive';
+      driverLabel.scale.set(narrow?2:2.4,narrow ? .5 : .6,1);driverLabel.position.set(anchor.x,anchor.y,anchor.z);
+    }
+    return true;
+  }
+  function localSharedLane(){
+    if(!CURB_FLEET||!fleet||window.__cityMovingTrafficEnabled!==true)return null;
+    const lane=sharedTrafficLane(sim.G);
+    if(!lane)return null;
+    if(sharedGraph!==sim.G){
+      sharedGraph=sim.G;sharedRouteOK=true;
+      // Static render-scene check only, once on opt-in, not a physics rule.
+      for(let i=0;i<128&&sharedRouteOK;i++)for(const p of sharedTrafficFootprint(i*Math.PI*2/128)){
+        if(c.groundAt?.(p.x,p.z,0)>.05||c.isCitySurfaceWet?.(p.x,p.z)||c.colliders.some(o=>o.r>0&&o.h>.05&&Math.hypot(p.x-o.x,p.z-o.z)<o.r)){sharedRouteOK=false;break;}
+      }
+    }
+    return sharedRouteOK?lane:null;
+  }
+  TR.sharedCourierPhase=p=>sharedCourierNearbyPhase(p,window.__cityMovingTraffic,sharedVisual,!!(sharedCar.on&&sharedDraw));
+  TR.sharedCourierNear=(p,bd)=>{
+    const r=window.__cityMovingTraffic;
+    if(!p||r?.[5]!=='rolling'||sharedVisual?.phase!=='rolling'||!sharedCar.on||!sharedDraw||Math.abs(p.y)>.7)return null;
+    const d=Math.hypot(p.x-r[1],p.z-r[2]);
+    return d<Math.min(4.8,bd)&&Math.hypot(p.x-sharedCar.x,p.z-sharedCar.z)<4.8?{id:sharedCar.id,pos:{x:r[1],y:0,z:r[2]}}:null;
+  };
+  if(TEST){
+    TR.sharedMovingActor=sharedCar;
+    TR.sharedMoving=()=>({id:sharedCar.id,on:sharedCar.on,revision:sharedVisual?.revision??null,row:sharedVisual?sharedRow:null,x:sharedCar.x??null,z:sharedCar.z??null,yaw:sharedVisual?.yaw??null,routeOK:sharedRouteOK,phase:sharedVisual?.phase??null,brake:sharedCar.brake,draw:sharedDraw&&{mesh:sharedDraw.mesh.name,slot:sharedDraw.slot},driver:driverMounted?{id:sharedVisual.driver,group:driverGroup,revision:sharedVisual.revision,label:driverLabel?.visible===true,lod:driverLOD}:null,ambientOnReserved:sim.cars.filter(a=>a.on&&a.lane===sharedTrafficLane(sim.G)).length});
+  }
+  let lastPedTick = -1;
   TR.update = dt => {
     dt = Math.min(dt, .1); tSig = now(); tAcc += dt;
+    const pedTick = Math.floor(tSig * 10);
+    if (pedSignals && pedTick !== lastPedTick) {
+      lastPedTick = pedTick; pedSignals.update(tSig);
+      if (pedSignals.root) pedSignals.root.visible = c.C.position.y < 86;
+    }
     if ((hourT -= dt) <= 0) { hourT = 2; hour = TC.cityHour({ day: c.U.day.value, realtime: realtime(), override: hourQ != null ? +hourQ : null }); }
+    TR.loaners?.syncShowroom();
     const cam = c.C.position, mode = c.getMode && c.getMode(), pl = mode === 'explore' && c.P && c.P.pos ? { x: c.P.pos.x, z: c.P.pos.z } : null;
     for(const [id,p] of npcWalkers)if(performance.now()-p.at>2000)npcWalkers.delete(id);
     npcBuckets.clear();for(const p of npcWalkers.values()){const k=npcCell(p.x,p.z);if(!npcBuckets.has(k))npcBuckets.set(k,[]);npcBuckets.get(k).push(p);}
     const EV = window.__cityEvents, units = EV && EV.units ? EV.units() : null;
+    const reserved=localSharedLane();
+    // Reserve only the isolated authored lane from local scenery simulation,
+    // not any player/curb car; no overlapping or invisible ambient collider.
+    sim.reservePreviewLoop(reserved);
+    // The game physics dt is capped at 50ms, even when a frame took seconds.
+    // Use elapsed wall time for this server pose only, never for local physics.
+    const elapsed=sharedVisualAt?tSig-sharedVisualAt:0;sharedVisualAt=tSig;
+    sharedRow=reserved?window.__cityMovingTraffic:null;
+    sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
+    sharedCar.on=!!sharedVisual;sharedDraw=null;driverMounted=false;if(driverLabel)driverLabel.visible=false;
+    sharedCar.brake=Number(['braking','stopped','service-stop','holding-passive'].includes(sharedVisual?.phase));
+    sharedCar.v=sharedVisual?.phase==='holding-passive'?0:SHARED_TRAFFIC.speed;
+    if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);
     const day = c.U.day.value, night = 1 - Math.min(1, Math.max(0, (day - .15) / .45)), blinkOn = (tSig * 1.6) % 1 < .5;
-    const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0;
-    for (const car of sim.cars) {
-      if (!car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
+    const P = lg.attributes.position.array, C = lg.attributes.color.array; let k = 0, vapourCount=0;
+    if(fleet){
+      for(const part of fleet)part.count=0;
+      lights.material.size=.61;
+    }
+    const drawCars=TR.loaners?sim.cars.concat(TR.loaners.cars):sim.cars;
+    for (const car of sharedCar.on?drawCars.concat(sharedCar):drawCars) {
+      if (!car.sharedTraffic&&!car.spec && !car.mind) { car.mind=npcLife('traffic-driver-'+car.i,{role:'driver'}); if(car.mind)car.drv=.86+car.mind.profile.patience*.16; }
       if(car.on&&car.lane&&car.mind){const road='road:'+car.lane.id;if(car.aionRoad!==road){npcObserve(car.mind,'visit',road);car.aionRoad=road;}if(car.wait>25)npcObserve(car.mind,'blocked',road);}
       if (!car.on) continue; const dx = car.x - cam.x, dz = car.z - cam.z; if (dx * dx + dz * dz > LOD * LOD) continue;
-      sph.center.set(car.x, 1, car.z); sph.radius = car.len * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
-      qq.setFromAxisAngle(UP, Math.atan2(car.hx, car.hz)); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); veh.setMatrixAt(k, m4); col.setHex(car.col); veh.setColorAt(k, col); iType.array[k] = car.type;
-      const Lt = LIGHT[car.type], fx = car.hx, fz = car.hz, rx = -fz, rz = fx, o = k * 18;
-      const head = .35 + 1.4 * night, tail = car.brake ? 2.2 : .25 + .75 * night, ind = car.blink && blinkOn ? 2.2 : 0;
+      sph.center.set(car.x, 1, car.z); sph.radius = (car.spec?.len??car.len) * .6 + 1; if (!frus.intersectsSphere(sph)) continue;
+      const yaw=car.spec ? car.yaw : Math.atan2(car.hx,car.hz);
+      qq.setFromAxisAngle(UP,yaw); m4.compose(vv.set(car.x, .02, car.z), qq, ONE); col.setHex(car.col);
+      const art=fleet?.[streetFleetStyle(car)], mesh=art?.mesh??veh, slot=art?art.count++:k;
+      mesh.setMatrixAt(slot,m4);
+      if(car.sharedTraffic){
+        sharedDraw={mesh,slot};
+        driverMounted=mountSharedDriver(car,yaw,dx*dx+dz*dz<driverLOD*driverLOD,art);
+      }
+      if(art?.window)art.window.setX(slot,car.sharedTraffic&&driverMounted?1:0);
+      if(car.spec)col.lerp(damagedPaint,.7*(1-car.body/car.spec.body));
+      mesh.setColorAt(slot,col); if(!art)iType.array[k]=car.type;
+      const zones=car.damageZones;
+      if(vapour&&vapourCount<32&&car.spec&&dx*dx+dz*dz<40*40)
+        vapourCount+=writeConditionVapour(vapour.attributes.position.array,vapour.attributes.color.array,vapourCount,car,tSig,night);
+      const worn=art?art.wear:legacyWear;
+      if(worn){
+        const flats=car.wear?.flats;
+        worn.glass.setX(slot,car.wear?.glass??0);
+        worn.tires.setXYZW(slot,flats?.[0]??0,flats?.[1]??0,flats?.[2]??0,flats?.[3]??0);
+      }
+      if(impact){
+        (art?.dents??impact).setXYZW(slot,zones?.[0]||0,zones?.[1]||0,zones?.[2]||0,zones?.[3]||0);
+        (art?.size??footprint).setXY(slot,(car.spec?.width??2)/2,(car.spec?.len??4)/2);
+      }
+      const Lt = LIGHT[car.type], fx = car.spec ? Math.sin(yaw) : car.hx, fz = car.spec ? Math.cos(yaw) : car.hz, rx = -fz, rz = fx, o = k * 18;
+      const head = art ? .12+1.35*night : .35+1.4*night, tail = car.brake ? 2.2 : .25+.75*night, ind = car.blink && blinkOn ? 2.2 : 0;
       const put = (j, lx, y, lz, r, g, b) => { P[o + j * 3] = car.x + rx * lx + fx * lz; P[o + j * 3 + 1] = y; P[o + j * 3 + 2] = car.z + rz * lx + fz * lz; C[o + j * 3] = r; C[o + j * 3 + 1] = g; C[o + j * 3 + 2] = b; };
-      put(0, Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8); put(1, -Lt[0], Lt[1], Lt[2] + .05, head, head * .95, head * .8);
-      put(2, Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05); put(3, -Lt[0], Lt[1] + .04, Lt[3] - .05, tail, tail * .08, tail * .05);
-      const sx = car.blink > 0 ? Lt[0] + .08 : -Lt[0] - .08;   // indicator on the turning side, front + rear
-      put(4, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[2] - .1, ind, ind * .55, 0); put(5, ind ? sx : 0, ind ? Lt[1] + .1 : -50, Lt[3] + .1, ind, ind * .55, 0);
+      const [lx,ly,lz,bx,by,bz]=art?.lamps??[Lt[0],Lt[1],Lt[2],Lt[0],Lt[1]+.04,Lt[3]];
+      put(0,lx,ly,lz+.04,head,head*.95,head*.8); put(1,-lx,ly,lz+.04,head,head*.95,head*.8);
+      put(2,bx,by,bz-.04,tail,tail*.08,tail*.05); put(3,-bx,by,bz-.04,tail,tail*.08,tail*.05);
+      // A severe hit can knock out the lamp nearest the damaged quarter.
+      for(let j=0;j<4;j++){
+        const zone=j<2?0:1,sideZone=j%2?2:3;
+        if(car.body<=0||(zones?.[zone]??0)>.91||(zones?.[sideZone]??0)>.77){
+          C[o+j*3]=C[o+j*3+1]=C[o+j*3+2]=0;
+        }
+      }
+      const sign=car.blink>0?1:-1;   // indicator on the turning side, front + rear
+      put(4, ind?sign*(lx+.08):0, ind?ly+.1:-50, lz-.1, ind, ind*.55, 0);
+      put(5, ind?sign*(bx+.08):0, ind?by+.1:-50, bz+.1, ind, ind*.55, 0);
       k++;
     }
-    veh.count = k; visN = k; veh.instanceMatrix.needsUpdate = true; if (veh.instanceColor) veh.instanceColor.needsUpdate = true; iType.needsUpdate = true;
-    lg.setDrawRange(0, k * 6); lg.attributes.position.needsUpdate = true; lg.attributes.color.needsUpdate = true;
+    if(!driverMounted)driverScene?.approach(null,false);
+    visN=k;
+    if(vapourMesh){
+      vapourMesh.visible=vapourCount>0;vapour.setDrawRange(0,vapourCount);
+      if(vapourCount){vapour.attributes.position.needsUpdate=true;vapour.attributes.color.needsUpdate=true;}
+    }
+    if(fleet){
+      for(const a of fleet){
+        a.mesh.count=a.count;if(!a.count)continue;
+        a.mesh.instanceMatrix.needsUpdate=true;a.mesh.instanceColor.needsUpdate=true;
+        if(a.dents){a.dents.needsUpdate=true;a.size.needsUpdate=true;}
+        if(a.wear){a.wear.glass.needsUpdate=true;a.wear.tires.needsUpdate=true;}
+        if(a.window)a.window.needsUpdate=true;
+      }
+    }else{
+      veh.count=k;veh.instanceMatrix.needsUpdate=true;veh.instanceColor.needsUpdate=true;iType.needsUpdate=true;
+      if(impact){impact.needsUpdate=true;footprint.needsUpdate=true;}
+      if(legacyWear){legacyWear.glass.needsUpdate=true;legacyWear.tires.needsUpdate=true;}
+    }
+    let sparks=0;
+    const fxImpact=TR.loaners?.effect;
+    if(fxImpact){
+      const age=(performance.now()-fxImpact.at)/1000;
+      if(age>=0&&age<.24&&Math.abs(fxImpact.x-cam.x)<40&&Math.abs(fxImpact.z-cam.z)<40){
+        sparks=fxImpact.kind==='crash'?8:3;
+        for(let j=0;j<sparks;j++){
+          const side=(j-(sparks-1)/2)*.7, push=(1+j%3)*age, o=(k*6+j)*3;
+          P[o]=fxImpact.x+age*side*fxImpact.nz+push*fxImpact.nx;
+          P[o+1]=.43+age*(1.4+j%3)-age*age*5;
+          P[o+2]=fxImpact.z-age*side*fxImpact.nx+push*fxImpact.nz;
+          const glow=(1-age/.24)*.89;
+          C[o]=glow;C[o+1]=glow*.4;C[o+2]=glow*.1;
+        }
+      }
+    }
+    lg.setDrawRange(0, k * 6 + sparks); lg.attributes.position.needsUpdate = true; lg.attributes.color.needsUpdate = true;
     // shops: hours + windows; the whole shop dressing is culled past 260 m
     shopTick(hour, day); shopGrp.visible = Math.hypot(cam.x - shopC.x, cam.z - shopC.z) < (LOW ? 200 : 300);
     if (arrows) arrows.visible = cam.y < (LOW ? 90 : 160);
   };
 
-  TR.stats = () => ({ on: TR.on, classic: false, tier, cap, active: sim.st.active, target: sim.st.target, visible: visN, hour: +hour.toFixed(2), demand: +TC.demand(hour).toFixed(2), lanes: sim.G.lanes.length, junctions: sim.G.juncs.length,
+  TR.stats = () => ({ on: TR.on, classic: false, tier, cap, active: sim.st.active, target: sim.st.target, visible: visN, streetFleet:fleet?'ready':fleetFailed?'fallback':STREET_FLEET?'loading':'off', hour: +hour.toFixed(2), demand: +TC.demand(hour).toFixed(2), lanes: sim.G.lanes.length, junctions: sim.G.juncs.length,
     entries: sim.st.entries, redRuns: sim.st.redRuns, rtor: sim.st.rtor, laneChanges: sim.st.laneChanges, lcGiveUp: sim.st.lcGiveUp, longTurns: sim.st.longTurns, thruLinks: sim.st.thru, reroutes: sim.st.reroutes || 0, flashJ: flashRef.size, avenueXings: TR.avX || 0, pedYields: sim.st.pedYields, pullovers: sim.st.pullovers, cleared: sim.st.cleared || 0, arrows: TR.arrowCount || 0, market, shopsOpen: TR.shopsOpen, lod: LOD,
     avgSpeed: +(sim.cars.filter(c => c.on).reduce((a, c) => a + c.v, 0) / Math.max(1, sim.st.active)).toFixed(2), types: sim.cars.filter(c => c.on).reduce((o, c) => (o[c.T.id] = (o[c.T.id] || 0) + 1, o), {}) });
   if (TEST) TR.sim = () => sim;

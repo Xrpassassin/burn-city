@@ -122,7 +122,7 @@ try {
       await click(page, '#bcMenuGear'); await page.waitForTimeout(600);
       if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'gear did not open the menu');
       if (!await page.evaluate(() => !!window.__cityPaused)) fail(v, 'world not paused behind the menu');
-      for (const t of ['game', 'graphics', 'audio', 'controls', 'account', 'help']) {
+      for (const t of ['game', 'graphics', 'audio', 'controls', 'space', 'account', 'help']) {
         const shown = await page.evaluate(t => { const b = document.getElementById('gmTab-' + t); if (!b || b.hidden) return false; b.click(); return true; }, t);
         if (!shown) { if (t !== 'audio' && t !== 'account') fail(v, `tab ${t} missing`); continue; }
         await page.waitForTimeout(250);
@@ -158,9 +158,43 @@ try {
         M.setTab('graphics'); const q = document.getElementById('quality'), q0 = q.value; q.closest('.gm-row').querySelectorAll('.gm-step')[1].click(); await wait(80);
         if (!q.closest('.gm-row').classList.contains('pending')) out.push('quality › did not ask for Apply');
         M.close({ instant: true }); await wait(50); if (q.value !== q0) out.push('quality pick not dropped on close');
+        // A native select change must use the same pending/Apply path as ›.
+        M.open(); M.setTab('graphics'); const saved = localStorage.getItem('bc_quality');
+        q.selectedIndex = (q.selectedIndex + 1) % q.options.length; q.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!q.closest('.gm-row').classList.contains('pending') || localStorage.getItem('bc_quality') !== saved) out.push('direct quality pick bypassed Apply');
+        M.close({ instant: true }); if (q.value !== q0) out.push('direct quality pick not dropped on close');
         M.open(); return out;
       });
       for (const r of res) fail(v, r);
+      // Audio is still the original toolbar action. Hold its native resume
+      // promise, never actually resume sound in this mock, then reject. A
+      // rejected start must not display/persist On or leak an error.
+      const audioState = await page.evaluate(async () => {
+        const M=window.__bcMenu,A=window.AudioContext||window.webkitAudioContext, wait=ms=>new Promise(r=>setTimeout(r,ms));
+        if(!A||!document.getElementById('gm_audio'))return null;
+        const native=A.prototype.resume;let reject;
+        try{
+          A.prototype.resume=()=>new Promise((_,r)=>reject=r);
+          M.setTab('audio');const cb=document.getElementById('gm_audio'),row=cb.closest('.gm-row'),real=document.getElementById('audio');
+          const read=()=>({checked:cb.checked,on:!!window.__city.audio().on,pressed:real.getAttribute('aria-pressed'),status:row.dataset.audioState,stored:localStorage.getItem('bc_sound')});
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          const starting=read();if(!reject)return {starting,error:'resume not called'};
+          reject(new DOMException('Controlled audio rejection','NotAllowedError'));
+          for(let i=0;i<20&&row.dataset.audioState!=='unavailable';i++)await wait(50);
+          const rejected=read();
+          // Reset a second pending start; its eventual rejection must not
+          // overwrite the explicitly reset Off state or leave a stale On.
+          cb.click();for(let i=0;i<20&&row.dataset.audioState!=='starting';i++)await wait(50);
+          document.getElementById('gmReset').click();document.getElementById('gmReset').click();
+          for(let i=0;i<20&&row.dataset.audioState!=='off';i++)await wait(50);
+          const reset=read();if(reject)reject(new DOMException('Late audio rejection','NotAllowedError'));await wait(80);
+          return {starting,rejected,reset,late:read()};
+        }finally{A.prototype.resume=native;}
+      });
+      if(audioState){
+        const muted=s=>s&&!s.checked&&!s.on&&s.pressed==='false'&&s.stored!=='1';
+        if(audioState.error||audioState.starting?.status!=='starting'||!muted(audioState.starting)||audioState.rejected?.status!=='unavailable'||!muted(audioState.rejected)||audioState.reset?.status!=='off'||!muted(audioState.reset)||audioState.late?.status!=='off'||!muted(audioState.late))fail(v,'Audio rejected/pending-reset state '+JSON.stringify(audioState));
+      }
       // keyboard: arrows, Enter, Q/E, Esc
       await page.evaluate(() => window.__bcMenu.setTab('graphics'));
       const k0 = await page.evaluate(() => window.__bcMenu.sel());

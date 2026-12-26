@@ -59,3 +59,64 @@
 .chicken-arena-card .roost-style label { display:grid; grid-template-columns:minmax(80px,1fr) minmax(66px,1fr) 85px; align-items:center; gap:3px; font-size:.72rem; min-height:36px; }
 .chicken-arena-card .roost-style input { width:100%; margin:0; accent-color:#ffc77b; }
 .chicken-arena-card .roost-style output { text-align:right; color:#ffc77b; }
+
+.roost-run-lane[data-terrain=climbing] {
+  background: repeating-linear-gradient(145deg, transparent 0 8px,#825d3b 9px 10px),linear-gradient(#4a3526,#2a2019);
+}
+.roost-run-lane[data-terrain=climbing] .roost-run-crate {bottom:40px;height:7px;background:#e4b371}
+
+.chicken-arena-card .roost-skill-upgrade { margin:10px 0; min-width:0; border:1px solid #99734f; border-radius:8px; }
+.chicken-arena-card .roost-skill-upgrade legend { color:#ffd29f; }
+.chicken-arena-card .roost-skill-row { display:grid; grid-template-columns:minmax(61px, .75fr) minmax(92px, 1.5fr) minmax(70px,.75fr); align-items:center; gap:7px; min-height:54px; font-size:.78rem; }
+.chicken-arena-card .roost-skill-row input { width:100%; min-height:32px; display:block; margin:0; accent-color:#ffbd72; }
+.chicken-arena-card .roost-skill-row output { color:#ffc88d; text-align:right; }
+.chicken-arena-card .roost-skill-ticks { display:flex; justify-content:space-between; color:#cfaf8d; font-size:.63rem; padding:0 7px; }
+.chicken-arena-card .roost-skill-total { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-top:8px; }
+.chicken-arena-card .roost-skill-total output { font-weight:800; color:#ffd59c; }
+.chicken-arena-card [data-skill-progress] { flex-wrap:wrap; }
+.chicken-arena-card [data-skill-order-summary] { flex-basis:100%; color:#ffd59c; }
+.chicken-arena-card [data-skill-upgrade][hidden], .chicken-arena-card [data-skill-progress][hidden] { display:none; }
+
+/* Roost shop: loadout tabs, live 3D stage, buy cards, look chips */
+.chicken-arena-card:has([data-roost-flock]) { width: min(calc(100vw - 16px), 860px); }
+.chicken-arena-card .roost-loadouts { display:flex; gap:6px; overflow-x:auto; padding:4px 0 8px; scrollbar-width:thin; }
+.chicken-arena-card .roost-loadout-tab { flex:0 0 auto; display:flex; align-items:center; gap:7px; min-height:48px; padding:5px 10px; text-align:left; border-radius:8px; background:#241a22; border:1px solid #6d5038; }
+.chicken-arena-card .roost-loadout-tab[aria-selected=true] { border-color:#ffc77b; background:#3b2a24; box-shadow:0 0 0 1px #ffc77b inset; }
+.chicken-arena-card .roost-loadout-tab[data-kind=buy] { border-style:dashed; color:#ffd9a0; }
+.chicken-arena-card .roost-loadout-tab span { display:grid; line-height:1.15; }
+.chicken-arena-card .roost-loadout-tab small { font-size:.64rem; letter-spacing:.04em; text-transform:uppercase; color:#e2c29e; }
+.chicken-arena-card .roost-loadout-tab strong { font-size:.82rem; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chicken-arena-card .roost-loadout-tab em { font-style:normal; font-size:.62rem; padding:1px 5px; border-radius:4px; background:#4a3526; color:#ffd9a0; }
+.chicken-arena-card .roost-loadout-tab em[data-sku=deluxe] { background:#293048; color:#cfd8ff; }
+.chicken-arena-card .roost-swatch, .chicken-arena-card .roost-chip i, .chicken-arena-card .roost-sku-card i { display:inline-block; width:16px; height:16px; border-radius:50%; background:var(--swatch,#e9c68d); border:1px solid #ffffff55; flex:0 0 auto; }
+.chicken-arena-card .roost-shop-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+@media (min-width:700px) { .chicken-arena-card .roost-shop-grid { grid-template-columns:minmax(260px, 42%) minmax(0,1fr); align-items:start; } .chicken-arena-card .roost-stage { position:sticky; top:0; } }
+.chicken-arena-card .roost-stage { position:relative; height:320px; padding-bottom:34px; box-sizing:border-box; border-radius:10px; overflow:hidden; border:1px solid #7a573a; background:radial-gradient(ellipse at 50% 35%, #6b452c 0%, #3a251b 55%, #1d1310 100%); }
+.chicken-arena-card .roost-stage-canvas { position:absolute; inset:0 0 34px 0; height:calc(100% - 34px); width:100%; display:block; cursor:grab; }
+.chicken-arena-card .roost-stage-caption { position:absolute; left:10px; top:8px; display:grid; pointer-events:none; text-shadow:0 1px 3px #000; }
+.chicken-arena-card .roost-stage-caption strong { font-size:.95rem; }
+.chicken-arena-card .roost-stage-caption span { font-size:.72rem; color:#f3d3a8; }
+.chicken-arena-card .roost-stage-badges { position:absolute; left:6px; right:6px; bottom:3px; height:28px; overflow:hidden; align-content:center; justify-content:center; display:flex; flex-wrap:wrap; gap:4px; pointer-events:none; }
+.chicken-arena-card .roost-stage-badges span { font-size:.6rem; padding:1px 5px; border-radius:999px; background:#120c10cc; border:1px solid #9c734c; color:#ffe2b8; }
+.chicken-arena-card .roost-stage-hint { position:absolute; right:8px; top:8px; font-size:.62rem; color:#e2c29e; pointer-events:none; }
+.chicken-arena-card .roost-stage[data-stage-error] canvas { display:none; }
+.chicken-arena-card .roost-sr-select { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.chicken-arena-card .roost-steps { display:flex; gap:6px; list-style:none; padding:0; margin:0 0 8px; counter-reset:step; }
+.chicken-arena-card .roost-steps li { flex:1; text-align:center; font-size:.72rem; padding:6px 4px; border-radius:6px; background:#241a22; border:1px solid #5d4533; color:#d8bb98; counter-increment:step; }
+.chicken-arena-card .roost-steps li::before { content:counter(step) ' · '; }
+.chicken-arena-card .roost-steps li[data-active=true] { border-color:#ffc77b; color:#fff0d7; background:#3b2a24; }
+.chicken-arena-card .roost-sku-cards { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
+.chicken-arena-card .roost-sku-card { display:grid; grid-template-columns:auto 1fr; column-gap:8px; align-items:center; text-align:left; min-height:58px; }
+.chicken-arena-card .roost-sku-card i { grid-row:span 2; width:26px; height:26px; }
+.chicken-arena-card .roost-sku-card span { font-size:.7rem; color:#e2c29e; }
+.chicken-arena-card .roost-sku-card[aria-checked=true] { border-color:#ffc77b; box-shadow:0 0 0 1px #ffc77b inset; background:#3b2a24; }
+.chicken-arena-card .roost-buy-hidden-by-tab { display:none !important; }
+.chicken-arena-card .roost-look-editor, .chicken-arena-card .roost-attach { margin-top:8px; border:1px solid #664a37; border-radius:8px; padding:6px 8px; }
+.chicken-arena-card .roost-chip-row { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin:4px 0; }
+.chicken-arena-card .roost-chip-label { flex:0 0 62px; font-size:.74rem; color:#e2c29e; }
+.chicken-arena-card .roost-chip { display:inline-flex; align-items:center; gap:5px; min-height:38px; padding:4px 9px; font-size:.76rem; }
+.chicken-arena-card .roost-chip[aria-pressed=true] { border-color:#ffc77b; background:#4a3326; }
+.chicken-arena-card .roost-look-note, .chicken-arena-card .roost-cyber-note { font-size:.72rem; color:#d8bb98; margin:4px 0 0; }
+.chicken-arena-card .roost-toggle { display:flex; gap:8px; align-items:flex-start; font-size:.76rem; cursor:pointer; }
+.chicken-arena-card .roost-toggle input { width:20px; height:20px; margin-top:2px; accent-color:#ff6b5b; flex:0 0 auto; }
+.chicken-arena-card [data-look-editor][hidden], .chicken-arena-card [data-attach][hidden], .chicken-arena-card [data-buy-panel][hidden] { display:none; }

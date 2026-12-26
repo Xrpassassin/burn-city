@@ -231,10 +231,10 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
   const upgradeModels=typeof window!=='undefined'&&typeof fetch==='function'
     ?loadEstateUpgradeModels(THREE).then(m=>{if(!disposed)tycoonDecor.setModels?.(m);return m;},()=>new Map())
     :Promise.resolve(new Map());
-  let disposed=false,appearanceKey=null,lastAppearance=[],ownedMap=new Map(),upgradeMap=new Map();
+  let disposed=false,appearanceKey=null,lastAppearance=[],ownedMap=new Map(),upgradeMap=new Map(),yardLevelMap=new Map();
   function applyYardPresentation(){
     const owned=new Set(ownedMap.keys());
-    lotDressing.setPresentation?.({owned,upgrades:upgradeMap});
+    lotDressing.setPresentation?.({owned,upgrades:upgradeMap,levels:yardLevelMap});
     ownerMarkers.setOwners?.([...ownedMap.entries()].map(([propertyId,v])=>({propertyId,owner:v.owner})),{upgradeIdsByLot:upgradeMap});
   }
   function setOwnership(properties=[]){
@@ -288,6 +288,13 @@ export function createEstatesIslandRenderer({THREE,scene,manifest,onInteract=()=
       applyYardPresentation();
       return result;
     },
+    // Use confirmed server appearance records, never a local purchase preview.
+    setYardLevels:properties=>{
+      if(disposed)return false;
+      yardLevelMap=new Map((Array.isArray(properties)?properties:[]).filter(p=>typeof p?.propertyId==='string').map(p=>[p.propertyId,p.level]));
+      return lotDressing.setPresentation({levels:yardLevelMap});
+    },
+    setYardUpgradeMoves:tycoonDecor.setYardUpgradeMoves,
     previewUpgrade:tycoonDecor.previewUpgrade,
     clearUpgradePreview:tycoonDecor.clearUpgradePreview,
     tickUpgrades:dt=>tycoonDecor.tick?.(dt),

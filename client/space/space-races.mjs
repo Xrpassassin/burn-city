@@ -11,6 +11,7 @@ import { RACES, FLEETS, BORDERS, CONVOYS, RAID, fleetAt, convoyAt, isHostile } f
 import { FACTIONS } from './gof-core.mjs';
 import { RACE_MODELS, loadRaceModels, resolveModel } from './race-models.mjs';
 import { loadShipModels } from './space-ship-models.mjs';
+import { setFlightEuler, fleetFormationOffset } from './ship-facing.mjs';
 import { formatRange } from '../js/space-roam-core.mjs';
 import { why } from './gof-net.mjs';
 
@@ -63,11 +64,10 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
   let engaged = new Set(), raid = null, autoCd = 0, escortCd = 0, lastSys = null;
   const alive = id => (world && worldSys === system() ? world.fleets.find(f => f.id === id)?.alive : null) ?? FLEETS.find(f => f.id === id).max;
   const raided = id => !!(world && worldSys === system() && world.convoys.find(x => x.id === id)?.raided);
-  function place(list, id, x, y, z, yaw, tint) {
-    const o = meshes.get(id); if (!o || o.count >= o.instanceMatrix.count) return; E.set(0, yaw, 0); Qn.setFromEuler(E); M4.compose(V.set(x, y, z), Qn, S1);
+  function place(list, id, x, y, z, yaw, tint, pitch = 0) {
+    const o = meshes.get(id); if (!o || o.count >= o.instanceMatrix.count) return; setFlightEuler(E, yaw, pitch); Qn.setFromEuler(E); M4.compose(V.set(x, y, z), Qn, S1);
     o.setMatrixAt(o.count, M4); COL.set(tint || 0xffffff); o.setColorAt(o.count, COL); o.count++; list.push({ id, x, y, z });
   }
-  function formation(i, yaw, spread) { const side = i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2), back = Math.ceil(i / 2); const ox = side * spread, oz = back * spread * 1.2; return { x: ox * Math.cos(yaw) + oz * Math.sin(yaw), z: -ox * Math.sin(yaw) + oz * Math.cos(yaw) }; }
   function layout(f, t) {
     for (const o of meshes.values()) o.count = 0;
     shipsNow.clear(); const sys = system();
@@ -75,13 +75,13 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
     for (const fl of FLEETS) {
       if (fl.system !== sys || engaged.has('fleet:' + fl.id)) continue; const p = fleetAt(fl, t); if (d3(p, f) > SHOW_R) continue;
       const n = Math.min(fl.ships.length, alive(fl.id)), l = [];
-      for (let i = 0; i < n; i++) { const o = formation(i, p.yaw, fl.race === 'vorr' ? 34 : 46); place(l, fl.ships[i], p.x + o.x, p.y + Math.sin(t * .7 + i) * 6, p.z + o.z, p.yaw, null); }
+      for (let i = 0; i < n; i++) { const o = fleetFormationOffset(i, p.yaw, p.pitch, fl.race === 'vorr' ? 34 : 46); place(l, fl.ships[i], p.x + o.x, p.y + o.y + Math.sin(t * .7 + i) * 6, p.z + o.z, p.yaw, null, p.pitch); }
       shipsNow.set('fleet:' + fl.id, l);
     }
     for (const cv of CONVOYS) {
       const p = convoyAt(cv, t); if (p.system !== sys || (raid && raid.cv === cv.id) || d3(p, f) > SHOW_R) continue;
-      const l = [], dock = p.docked ? 260 : 0; place(l, cv.freighter, p.x + dock, p.y + (p.docked ? 40 : 0), p.z, p.yaw, null);
-      if (!raided(cv.id)) cv.escorts.forEach((e, i) => { const o = formation(i + 1, p.yaw, 70); place(l, e, p.x + dock + o.x, p.y + 25, p.z + o.z, p.yaw, null); });
+      const l = [], dock = p.docked ? 260 : 0; place(l, cv.freighter, p.x + dock, p.y + (p.docked ? 40 : 0), p.z, p.yaw, null, p.pitch);
+      if (!raided(cv.id)) cv.escorts.forEach((e, i) => { const o = fleetFormationOffset(i + 1, p.yaw, p.pitch, 70); place(l, e, p.x + dock + o.x, p.y + 25 + o.y, p.z + o.z, p.yaw, null, p.pitch); });
       shipsNow.set('cv:' + cv.id, l);
     }
     for (const o of meshes.values()) { o.visible = o.count > 0; if (o.count) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; } }
@@ -109,8 +109,20 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
   function engage(fl, auto = false) {
     const tag = 'fleet:' + fl.id, l = shipsNow.get(tag); if (!war?.ev?.spawnTypes || !l?.length) return 0;
     const p = fleetAt(fl, tNow()), n = war.ev.spawnTypes(l.map(s => s.id), { x: p.x, y: p.y, z: p.z }, tag);
-    if (n) { engaged.add(tag); say(`${auto ? '⚠ ' : ''}${RACES[fl.race].short} patrol ${auto ? 'attacking!' : 'engaged'} · ${n} ships`, 'races'); }
+    if (n) { engaged.add(tag); say(`⚠ ${RACES[fl.race].short} patrol ${auto === true ? 'attacking!' : 'now hostile'} · ${n} ships`, 'races'); }
     return n;
+  }
+  // lock-on-and-fire (replaces the old "Engage patrol" prompt): fire with your nose on a fleet ship within range and it turns on you
+  const FIRE_ENGAGE_M = 900, FIRE_ENGAGE_COS = .94;
+  function fireEngage(f, sys) {
+    if (!war?.ev?.firing?.() || !war.ev.flying) return null;
+    const d = war.ev.aim?.(); if (!d) return null;
+    for (const fl of FLEETS) {
+      if (fl.system !== sys || engaged.has('fleet:' + fl.id)) continue;
+      const l = shipsNow.get('fleet:' + fl.id); if (!l?.length) continue;
+      if (l.some(s => { const dx = s.x - f.x, dy = s.y - f.y, dz = s.z - f.z, L = Math.hypot(dx, dy, dz) || 1; return L < FIRE_ENGAGE_M && (dx * d.x + dy * d.y + dz * d.z) / L > FIRE_ENGAGE_COS; })) return engage(fl, 'fire') ? fl.id : null;
+    }
+    return null;
   }
   async function startRaid(cv, f) {
     if (raid || !war?.ev?.spawnTypes) return;
@@ -138,7 +150,7 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
       return null;
     }
     let best = null, bd = 1e9; const t = tNow(), sys = system();
-    for (const fl of FLEETS) { if (fl.system !== sys || engaged.has('fleet:' + fl.id) || !shipsNow.get('fleet:' + fl.id)?.length) continue; const d = d3(fleetAt(fl, t), f); if (d < 900 && d < bd) { bd = d; best = { id: 'fleet:' + fl.id, action: 'gof-races-engage', fleet: fl.id, label: `Engage ${RACES[fl.race].short} patrol (${shipsNow.get('fleet:' + fl.id).length})`, sub: formatRange(d) }; } }
+    // race patrols have no engage prompt any more: lock on and fire (fireEngage)
     for (const cv of CONVOYS) { const p = convoyAt(cv, t); if (p.system !== sys || p.docked || raided(cv.id)) continue; const d = d3(p, f); if (d < 1200 && d < bd) { bd = d; best = { id: 'cv:' + cv.id, action: 'gof-races-raid', convoy: cv.id, label: `Raid the ${cv.name}`, sub: `${OWNER_NAME(cv.owner)} · ${cv.escorts.length} escorts · ${formatRange(d)}` }; } }
     return best;
   }
@@ -155,7 +167,7 @@ export function createRaces({ city, war, layer, parent, system, say, op, view })
     if (sys !== lastSys) { lastSys = sys; world = null; fetchIn = 0; for (const tag of engaged) war?.ev?.despawn?.(tag); engaged.clear(); if (raid) { war?.ev?.despawn?.(raid.tag); raid = null; } }
     if ((fetchIn -= dt) <= 0) { fetchIn = 20; pull(sys); }
     if (status !== 'ready') return;
-    const t = tNow(); layout(f, t); borderFire(f, t);
+    const t = tNow(); layout(f, t); borderFire(f, t); fireEngage(f, sys);
     for (const tag of [...engaged]) if ((war?.ev?.alive?.(tag) || 0) === 0) { engaged.delete(tag); fetchIn = Math.min(fetchIn, 2); }
     if (raid && !raid.done && performance.now() >= raid.retryAt && (raid.killed || (war?.ev?.alive?.(raid.tag) || 0) === 0)) finishRaid('destroy');
     // hostile patrols and escorts attack on sight (Vorr by default; Lattice / convoy owners once you are hostile to them)

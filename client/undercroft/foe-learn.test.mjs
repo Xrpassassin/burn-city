@@ -95,6 +95,12 @@ const R = await import('./rpg-core.mjs');
 
 // ---------- runtime with mock foes (foe-learn.js + foe-ai.mjs tick; actors.js ATK)
 const { createFoeLearn } = await import('./foe-learn.js');
+// The runtime seeds itself from the clock. Use one known encounter and tempo sequence in CI.
+function seededFoeLearn(G) {
+  const realNow = Date.now;
+  try { Date.now = () => 1700000000000; return createFoeLearn(G); }
+  finally { Date.now = realNow; }
+}
 const ATKS = (await import('./actors.js')).ATK;
 class Foe { constructor(k, x, z, o = {}) { Object.assign(this, { k, x, z, hp: 60, max: 60, state: 'chase', aggro: true, called: true, alive: true, st: { spd: 4, reach: 2.1, dmg: 10, guard: k === 'brigand' ? 1 : 0 }, cd: 0, yaw: 0, r: .45, guard: 0, a: { curName: '', play(n) { this.curName = n; } } }, o); this.aiHome = [x, z]; }
   moveToward(tx, tz, dt, spd) { const dx = tx - this.x, dz = tz - this.z, l = Math.hypot(dx, dz); if (l < 1e-6) return; const s = Math.min(l, spd * dt); this.x += dx / l * s; this.z += dz / l * s; }
@@ -106,7 +112,7 @@ function run(G, secs, dt = 1 / 30, after) { for (let i = 0; i < secs / dt; i++) 
     const d = Math.hypot(e.x - G.player.x, e.z - G.player.z); e.cd -= dt; if (!FA.tick(e, dt, d) && e.state === 'chase' && d > e.st.reach * .85) e.moveToward(G.player.x, G.player.z, dt, e.st.spd); }
   if (after) after(G); } }
 { // windows open on engagement, close + learn on death; damage is credited to the foe that dealt it
-  const es = [new Foe('brigand', 8, 0), new Foe('wolf', -8, 1)], G = world(es); G.foeLearn = createFoeLearn(G); assert.ok(G.foeLearn && G.foeLearn.on);
+  const es = [new Foe('brigand', 8, 0), new Foe('wolf', -8, 1)], G = world(es); G.foeLearn = seededFoeLearn(G); assert.ok(G.foeLearn && G.foeLearn.on);
   run(G, 3); const inf = G.foeLearn.info(); assert.equal(inf.active.length, 2, 'both foes have a tactic: ' + JSON.stringify(inf.active));
   assert.ok(FL.TACTICS.redcap.includes(es[0].lrn.tac) && FL.TACTICS.beast.includes(es[1].lrn.tac));
   run(G, 6); assert.ok(G.player.hp < 100, 'foes fought'); es[0].hp = 0; es[0].alive = false; run(G, .1);
@@ -115,22 +121,22 @@ function run(G, secs, dt = 1 / 30, after) { for (let i = 0; i < secs / dt; i++) 
   // the hero dies: windows close with the kill, the director records a death
   G.player.alive = false; run(G, .3); assert.equal(G.save.learn.d.deaths, 1); G.foeLearn.dispose(); }
 { // Thornmother tempo hook + pounce share
-  const tm = new Foe('thornmother', 3, 0), G = world([tm]); G.foeLearn = createFoeLearn(G); const seen = new Set();
+  const tm = new Foe('thornmother', 3, 0), G = world([tm]); G.foeLearn = seededFoeLearn(G); const seen = new Set();
   for (let i = 0; i < 200; i++) { const a = ATKS.thornmother[i % 2], m = G.foeLearn.tempo(tm, a); seen.add(m); assert.ok(a.wind / m >= FL.T.minWind - 1e-9); G.enemyStrike(tm, { dmg: 5, name: a.n }); }
   assert.ok(seen.size >= 2, 'tries different timings'); G.foeLearn.update(.3); assert.ok(tm.aiPounceP >= .2 && tm.aiPounceP <= .5); assert.equal(G.foeLearn.tempo(new Foe('brigand', 0, 0), ATKS.brigand[0]), 1, 'only the Thornmother varies timing'); }
 // Adaptive off and ?learnai=0 leave the #774 foe AI exactly as it was
 function trace(mk) { const es = [new Foe('brigand', 12, .5), new Foe('brigand', 12.5, 0), new Foe('wolf', 11, -2), new Foe('skeleton', -9, 3)], G = world(es, mk === 'off' ? { adaptive: false } : {}); for (const e of es) { e.cd = 9; e.aiSeed = 5; }
-  if (mk !== 'none') G.foeLearn = createFoeLearn(G); const out = []; run(G, 4, 1 / 30, g => out.push(g.enemies.map(e => e.x.toFixed(6) + ',' + e.z.toFixed(6) + ',' + e.state).join(';'))); return { out, G }; }
+  if (mk !== 'none') G.foeLearn = seededFoeLearn(G); const out = []; run(G, 4, 1 / 30, g => out.push(g.enemies.map(e => e.x.toFixed(6) + ',' + e.z.toFixed(6) + ',' + e.state).join(';'))); return { out, G }; }
 { const base = trace('none'), off = trace('off'); assert.equal(off.G.foeLearn.on, false); assert.deepEqual(off.out, base.out, 'Adaptive foes off = #774 behaviour, frame for frame');
   assert.equal(off.G.foeLearn.tempo(new Foe('thornmother', 0, 0), ATKS.thornmother[0]), 1); off.G.foeLearn.update(.3); assert.equal(off.G.enemies.some(e => e.lrn), false);
   const on = trace('on'); assert.notDeepEqual(on.out, base.out, 'with Adaptive foes on, the same fight plays out differently'); }
 { globalThis.location = { search: '?entry=vale&learnai=0' }; const off = await import('./foe-learn.mjs?killswitch'); assert.equal(off.LEARNAI, false);
   assert.match(read('./foe-learn.js'), /if \(!FL\.LEARNAI\) return null;/, 'runtime is not created with ?learnai=0 (so G.foeLearn is false and every hook falls through)'); globalThis.location = undefined; }
 { // toggling at runtime
-  const es = [new Foe('brigand', 5, 0)], G = world(es); G.foeLearn = createFoeLearn(G); run(G, 1); assert.ok(es[0].lrn); G.foeLearn.setOn(false); assert.equal(es[0].lrn, null); assert.equal(G.foeLearn.steer(es[0], .03, 5), false); G.foeLearn.setOn(true); assert.equal(G.foeLearn.on, true); }
+  const es = [new Foe('brigand', 5, 0)], G = world(es); G.foeLearn = seededFoeLearn(G); run(G, 1); assert.ok(es[0].lrn); G.foeLearn.setOn(false); assert.equal(es[0].lrn, null); assert.equal(G.foeLearn.steer(es[0], .03, 5), false); G.foeLearn.setOn(true); assert.equal(G.foeLearn.on, true); }
 
 // ---------- cost: steering + decisions for 12 engaged foes
-{ const es = Array.from({ length: 12 }, (_, i) => new Foe(['brigand', 'wolf', 'spider', 'skeleton', 'cutthroat'][i % 5], Math.sin(i) * 9, Math.cos(i) * 9)), G = world(es); G.foeLearn = createFoeLearn(G); G.player.hp = 1e9;
+{ const es = Array.from({ length: 12 }, (_, i) => new Foe(['brigand', 'wolf', 'spider', 'skeleton', 'cutthroat'][i % 5], Math.sin(i) * 9, Math.cos(i) * 9)), G = world(es); G.foeLearn = seededFoeLearn(G); G.player.hp = 1e9;
   run(G, 2); const t1 = performance.now(), frames = 900; run(G, frames / 30); const per = (performance.now() - t1) / frames / es.length;
   assert.ok(per < .05, 'per foe per frame ' + per.toFixed(4) + ' ms (incl. the foe-ai tick and the mock sim)'); summary.push(`cost: ${(per * 1000).toFixed(1)} µs per foe per frame in node (foe-ai tick + learner + mock)`); }
 

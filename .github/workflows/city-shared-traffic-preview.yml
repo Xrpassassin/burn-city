@@ -86,3 +86,31 @@ jobs:
           path: |
             artifacts/named-courier
             /tmp/named-courier.log
+
+  scheduled-courier-stop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Native shared scheduled service loop
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8384 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_TRAFFIC=1 CITY_SHARED_TRAFFIC_CONTACT=1 CITY_SHARED_TRAFFIC_DRIVER=1 CITY_SHARED_TRAFFIC_SCHEDULE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/scheduled-courier.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8384/health && break; sleep .3; done
+          node scripts/city-shared-traffic-schedule-rooms.mjs http://127.0.0.1:8384
+          COURIER_SHOTS=artifacts/scheduled-courier node scripts/city-shared-traffic-schedule-browser.mjs http://127.0.0.1:8384
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-courier-native
+          path: |
+            artifacts/scheduled-courier
+            /tmp/scheduled-courier.log

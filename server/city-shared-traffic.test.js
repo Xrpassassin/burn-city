@@ -76,3 +76,19 @@ test('one opt-in named driver remains seated on same authored rolling, stopped a
  a.tick(13700);assert.ok(check('departing')[4]>stop[4]);
  a.tick(14400);assert.ok(check('rolling')[4]>stop[4]);
 });
+
+test('scheduled service stop is one driver and one real sedan, stable for a nine-second dwell and resumes around the same loop',()=>{
+ const {SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficRow}=require('../client/js/city-shared-traffic-core.mjs');
+ const opts={now:1000,interaction:true,driver:true,schedule:true};
+ const a=makeSharedTraffic(()=>{},opts),legacy=makeSharedTraffic(()=>{},{...opts,schedule:false});
+ const south=Math.PI*SHARED_TRAFFIC.radius/2, arrive=1000+((south-8)/5+8/.85)*1000;
+ a.tick(arrive+100);legacy.tick(arrive+100);
+ const stop=a.snapshot()[0];assert.equal(stop[5],'service-stop');assert.equal(stop[6],SHARED_COURIER_DRIVER.id);assert.equal(sharedTrafficRow([stop]),stop);
+ assert.equal(legacy.snapshot()[0][5],'rolling');
+ assert.ok(Math.hypot(stop[1],stop[2]-SHARED_TRAFFIC.radius)<.1);
+ a.tick(arrive+8000);assert.deepEqual(a.snapshot(),[stop],'fresh watcher receives same stopped authoritative row');
+ assert.equal(a.contact(SHARED_TRAFFIC.id,{x:0,y:0,z:42},arrive+8100),'busy');
+ a.tick(arrive+9500);const moving=a.snapshot()[0];assert.equal(moving[5],'rolling');assert.ok(moving[4]>stop[4]);assert.ok(Math.hypot(moving[1]-stop[1],moving[2]-stop[2])<1);
+ a.tick(arrive+9500+86400000);assert.ok(sharedTrafficRow(a.snapshot()),'bounded large elapsed clock jump');
+ const disabled=makeSharedTraffic(()=>{},{...opts,driver:false});disabled.tick(arrive+100);assert.equal(disabled.snapshot()[0][5],'rolling');
+});

@@ -476,7 +476,7 @@ function build() {
     if(!driverScene)return false;
     driverScene.approach({...car,yaw,spec:driverSpec},true);
     if(!driverScene.ready)return false;
-    driverLabel??=makeDriverLabel();driverLabel.visible=sharedVisual.phase==='stopped';
+    driverLabel??=makeDriverLabel();driverLabel.visible=['stopped','service-stop'].includes(sharedVisual.phase);
     if(driverLabel.visible)driverLabel.position.set(car.x,1.9,car.z);
     return true;
   }
@@ -528,7 +528,7 @@ function build() {
     sharedRow=reserved?window.__cityMovingTraffic:null;
     sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
     sharedCar.on=!!sharedVisual;sharedDraw=null;driverMounted=false;if(driverLabel)driverLabel.visible=false;
-    sharedCar.brake=Number(sharedVisual?.phase==='braking'||sharedVisual?.phase==='stopped');
+    sharedCar.brake=Number(['braking','stopped','service-stop'].includes(sharedVisual?.phase));
     if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer

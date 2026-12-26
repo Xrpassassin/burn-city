@@ -89,3 +89,14 @@ test('actual baked sedan side-window mask selects exactly 24 complete authored g
  assert.equal(courierWindowMask({...sedan,color:[...sedan.color].map(()=>0)}),null,'future missing pane fails closed');
  for(const other of fleet.slice(1))assert.equal(courierWindowMask(other),null);
 });
+
+test('scheduled stop requires a named driver, uses same validated pose and cannot become another car',async()=>{
+ const {SHARED_COURIER_DRIVER}=await import('./city-shared-traffic-core.mjs');
+ const stop=[...sharedTrafficWire(Math.PI*SHARED_TRAFFIC.radius/2,4),'service-stop',SHARED_COURIER_DRIVER.id];
+ assert.equal(sharedTrafficRow([stop]),stop);
+ assert.equal(sharedTrafficRow([stop.slice(0,6)]),null);
+ const v=sharedTrafficVisual(null,stop,.1);assert.equal(v.phase,'service-stop');assert.equal(v.driver,SHARED_COURIER_DRIVER.id);
+ assert.equal(sharedCourierNearbyPhase({x:0,y:0,z:42},stop,v,true),'service-stop');
+ assert.equal(sharedCourierNearbyPhase({x:0,y:0,z:42},stop,v,false),null);
+ assert.equal(sharedTrafficReceipt(true,stop,[[...stop.slice(0,5),'service-stop','fake']],false,true).row,null);
+});

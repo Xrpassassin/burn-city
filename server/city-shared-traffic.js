@@ -30,15 +30,20 @@ function checkedMovingRoute(full=ensure().full){
 // remain unchanged. Piecewise distance-to-time mapping avoids frame/tick drift.
 const L=2*Math.PI*SHARED_TRAFFIC.radius, A=L/4-8, B=L/4+8, crawl=.85, cruise=SHARED_TRAFFIC.speed;
 const approachAt=A/cruise, exitAt=approachAt+(B-A)/crawl, lapTime=exitAt+(L-B)/cruise;
-function serviceCruise(distance,seconds){
+function serviceTime(distance){
   const n=Math.floor(distance/L),d=distance-n*L;
-  const t=n*lapTime+(d<A?d/cruise:d<B?approachAt+(d-A)/crawl:exitAt+(d-B)/cruise)+seconds;
+  return n*lapTime+(d<A?d/cruise:d<B?approachAt+(d-A)/crawl:exitAt+(d-B)/cruise);
+}
+function serviceCruise(distance,seconds){
+  const t=serviceTime(distance)+seconds;
   const laps=Math.floor(t/lapTime),r=t-laps*lapTime;
   return laps*L+(r<approachAt?r*cruise:r<exitAt?A+(r-approachAt)*crawl:B+(r-exitAt)*cruise);
 }
 function serviceSpeed(distance){const d=distance%L;return d>=A&&d<B?crawl:cruise;}
-function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false,driver=false}={}){
-  const seated=interaction&&driver===true;
+function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false,driver=false,schedule=false}={}){
+  const seated=interaction&&driver===true, scheduled=seated&&schedule===true;
+  const dwellSeconds=9;
+  let nextStop=L/4, dwell=0;
   let layout=null,valid=false,key='',row=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed;
   const {brakeMs,holdMs,departMs,range}=COURIER_CONTACT, total=brakeMs+holdMs+departMs;
   // Integrate an authored cinematic brake / passenger-side conversation pause /
@@ -48,15 +53,38 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     const d=Math.min(departMs,Math.max(0,ms-brakeMs-holdMs));
     return exchangeSpeed*(b-b*b/(2*brakeMs)+d*d/(2*departMs))/1000;
   }
+  // The actual authored road is an isolated loop. Stop at its checked south
+  // service approach; do not call it a parking bay or invent a connection.
+  // Large clock jumps skip whole complete cycles analytically.
+  function scheduleAdvance(seconds){
+    while(seconds>0){
+      if(dwell>0){
+        const used=Math.min(dwell,seconds);
+        dwell-=used;seconds-=used;
+      }else{
+        // A manual roadside exchange can carry the sedan just past the stop.
+        if(travel>nextStop)nextStop+=L*Math.ceil((travel-nextStop)/L);
+        const laps=Math.floor(seconds/(lapTime+dwellSeconds));
+        if(laps>0){travel+=laps*L;nextStop+=laps*L;seconds-=laps*(lapTime+dwellSeconds);}
+        const due=Math.max(0,serviceTime(nextStop)-serviceTime(travel));
+        if(seconds<due){travel=serviceCruise(travel,seconds);seconds=0;}
+        else{travel=nextStop;nextStop+=L;seconds-=due;dwell=dwellSeconds;}
+      }
+    }
+  }
+  function moveRoute(seconds){
+    if(scheduled)scheduleAdvance(seconds);
+    else travel=interaction?serviceCruise(travel,seconds):travel+seconds*SHARED_TRAFFIC.speed;
+  }
   function tick(at){
     const previous=t;t=Math.max(t,at);
     const next=view();
     if(next!==layout){layout=next;valid=validate(layout);}
     if(exchange!==null){
       travel+=travelDuring(t-exchange)-travelDuring(previous-exchange);
-      if(t-exchange>=total){travel=serviceCruise(travel,Math.max(0,t-exchange-total)/1000);exchange=null;}
-    }else travel=interaction?serviceCruise(travel,(t-previous)/1000):travel+(t-previous)*SHARED_TRAFFIC.speed/1000;
-    const phase=exchange===null?'rolling':t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
+      if(t-exchange>=total){moveRoute(Math.max(0,t-exchange-total)/1000);exchange=null;}
+    }else moveRoute((t-previous)/1000);
+    const phase=exchange===null?(dwell>0?'service-stop':'rolling'):t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
     const wire=valid?sharedTrafficWire(travel,revision):null;
     const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null);
     if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null;mark();}
@@ -66,7 +94,7 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     if(!interaction||id!==SHARED_TRAFFIC.id||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.y)>.7)return 'unavailable';
     tick(at);
     if(!row||Math.hypot(pos.x-row[1],pos.z-row[2])>range||!clear(pos,{x:row[1],y:0,z:row[2]}))return 'unavailable';
-    if(exchange!==null)return 'busy';
+    if(exchange!==null||dwell>0)return 'busy';
     exchangeSpeed=serviceSpeed(travel);exchange=t;tick(t);return 'accepted';
   }
   return {tick,contact,interaction,snapshot:()=>row?[row.slice()]:[]};

@@ -14,6 +14,19 @@ try{
   const press=el=>touch?el.tap():el.click();
   const read=()=>page.evaluate(()=>window.__golfDebug());
   const pad=page.locator('#swingPad'),ball=page.locator('#trackball');
+  async function verifyShotFeedback(s){
+   const shot=s.state.shot,ball=s.state.ball,d=q=>Math.hypot(q.x-shot.origin.x,q.z-shot.origin.z);
+   const fmt=n=>n<10?n.toFixed(1):String(Math.round(n));
+   const message=page.locator('#message');
+   if(shot.outOfBounds)assert.match(await message.textContent(),/Out of bounds/);
+   else{
+    const lie=s.state.phase==='holed'?'Holed':await page.locator('#lie').textContent();
+    assert.equal(await message.textContent(),'Carry '+fmt(d(shot.firstLanding))+' m · Total '+fmt(d(ball))+' m · '+lie);
+   }
+   assert.ok(await message.evaluate(el=>{const r=el.getBoundingClientRect(),field=document.querySelector('#field').getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=field.bottom-.1&&r.bottom<=innerHeight+1&&r.left>=0&&r.right<=innerWidth+1&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el}),'actual shot result stays visible inside the dock');
+   console.log('actual measured shot feedback',width+'x'+height,await message.textContent());
+  }
+
   const art=()=>ball.evaluate(el=>el.toDataURL());
   async function drag(points){
    const r=await ball.boundingBox();assert.ok(r&&r.width>=74&&Math.abs(r.width-r.height)<1);
@@ -59,12 +72,12 @@ try{
    await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});
    let s=await read();assert.equal(s.state.shot.spin,'backspin');assert.deepEqual(s.state.shot.wind,initialWind);assert.ok(s.state.shot.shape>0.08&&s.state.shot.power>1&&s.state.shot.power<=100,JSON.stringify(s.state.shot));
    await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
-   s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
+   s=await read();assert.equal(s.state.contactCount,1);assert.ok(s.state.shot.firstLanding);await verifyShotFeedback(s);if(shots)await page.screenshot({path:shots+'/gesture-rest-'+width+'.png'});
    await press(page.locator('#restart'));const secondWind=(await read()).state.wind;assert.notDeepEqual(secondWind,initialWind);await page.locator('#spinMode').selectOption('roll');
    await drag([[.5,.34],[.5,.90],[.5,.65],[.5,.36],[.5,.12]]);
    await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});s=await read();assert.equal(s.state.shot.spin,'roll');assert.deepEqual(s.state.shot.wind,secondWind);assert.ok(Math.abs(s.state.shot.shape)<.05);
    await page.waitForFunction(()=>['ready','holed'].includes(window.__golfDebug().state.phase),null,{timeout:90000});
-   await press(page.locator('#restart'));await press(page.locator('#swingMode'));assert.equal(await pad.isVisible(),false);assert.equal(await page.locator('#swing').isVisible(),true);
+   await verifyShotFeedback(await read());await press(page.locator('#restart'));assert.match(await page.locator('#message').textContent(),/Select a club/);await press(page.locator('#swingMode'));assert.equal(await pad.isVisible(),false);assert.equal(await page.locator('#swing').isVisible(),true);
    assert.deepEqual(faults,[]);console.log(width+'x'+height,'native pull/flick; no accidental stroke; spin, curved shot, accessible controls',JSON.stringify(layout));
   }finally{await cdp?.detach();await ctx.close()}
  }

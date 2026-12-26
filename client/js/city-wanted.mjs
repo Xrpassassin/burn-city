@@ -13,7 +13,7 @@ import { makeInfamousGearFx } from './infamous-gear-fx.mjs';
 import { INFAMOUS_VEHICLES } from './infamous-vehicle-catalog.mjs';
 import { spawnInfamousVehicle } from './infamous-vehicles.mjs';
 
-const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier stopped',departing:'Courier departing'});
+const COURIER_LABELS=Object.freeze({braking:'Courier braking',stopped:'Courier stopped',departing:'Courier departing','service-stop':'Courier scheduled stop'});
 const LEAVE_CONFIRM_MS=4000;
 const LOANER = 'marshal-baton';
 const GRENADE = GRENADES.id;

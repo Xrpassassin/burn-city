@@ -21,6 +21,19 @@ export function recommend(ball,course=COURSE){
   return choices.reduce((a,b)=>Math.abs(b.carry-d)<Math.abs(a.carry-d)?b:a).id;
 }
 export const WINDS=Object.freeze([{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5}].map(Object.freeze));
+// Measured horizontal shot displacement, not club-rated carry or distance to pin.
+// Keep penalty/cancel messages intact: a ball reset must never report a fake 0 m shot.
+export function shotFeedback(state,course=COURSE){
+  const shot=state?.shot;
+  if(!shot||!['ready','holed'].includes(state.phase)||shot.outOfBounds||!shot.origin)return null;
+  const total=distance(shot.origin,state.ball);
+  const carry=shot.firstLanding?distance(shot.origin,shot.firstLanding):null;
+  if(!Number.isFinite(total)||(carry!==null&&!Number.isFinite(carry)))return null;
+  const metres=n=>n<10?n.toFixed(1):String(Math.round(n));
+  const destination=state.phase==='holed'?'Holed':modelFor(course).surfaceAt(state.ball.x,state.ball.z);
+  const detail=shot.id==='putter'?'Putt '+metres(total)+' m':carry===null?'Total '+metres(total)+' m':'Carry '+metres(carry)+' m · Total '+metres(total)+' m';
+  return detail+' · '+destination[0].toUpperCase()+destination.slice(1);
+}
 export function createPractice({wind={x:0,z:0},course=COURSE}={}){
   const {heightAt,slopeAt,surfaceAt,inside}=modelFor(course);
   // A round's steady breeze, in metres per second, never a random force per frame.
@@ -50,6 +63,7 @@ export function createPractice({wind={x:0,z:0},course=COURSE}={}){
     state.message=message||'Ball at rest. Choose your next shot.';
   }
   function out(){
+    state.shot.outOfBounds=true;
     state.penalties++;state.strokes++;Object.assign(state.ball,state.lastLie);rest('Out of bounds. One penalty stroke; ball returned to previous lie.');
   }
   function physics(dt){

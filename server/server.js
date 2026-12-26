@@ -88,7 +88,7 @@ const homefrontOverworld = require('./homefront-overworld').createOverworld({ st
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
-const Wardrobe = require('./avatar-wardrobe');
+const Wardrobe = require('./avatar-wardrobe'), RaccoonCompanion = require('./raccoon-companion');
 const RoostFeed = require('./roost-feed');
 const ChickenRun = require('./chicken-run');   // Chicken Academy: server-saved chickens, drills, races, seed shop
 const ProgressSync = require('./progress-sync');   // wallet cloud saves + device sessions (auth-sessions.js)
@@ -334,6 +334,18 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/wardrobe' && req.method === 'GET') {
       const u = who();
       return json(res, 200, { ...Wardrobe.state(u?.acct), payments: !!(C.XUMM_KEY && C.TREASURY) });
+    }
+    if (url.pathname === '/api/wardrobe/companion') {   // optional RACC-holder Raccoon Companion (ledger-verified)
+      const u = who();
+      if (req.method === 'GET') return json(res, 200, u ? await RaccoonCompanion.status(u.acct, url.searchParams.get('fresh') === '1') : { holder: false, enabled: false });
+      if (req.method === 'POST') {
+        if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+        if (limited(ip)) return json(res, 429, { error: 'slow_down' });
+        const { enabled } = await body();
+        const r = await RaccoonCompanion.setEnabled(u.acct, enabled === true || enabled === 1);
+        return json(res, r.ok ? 200 : 403, r.ok ? r : { ...r, error: 'racc_nft_required' });
+      }
+      return json(res, 405, { error: 'method' });
     }
     if (url.pathname === '/api/wardrobe/emote' && req.method === 'POST') {
       const u = who(); if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });

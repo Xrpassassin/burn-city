@@ -67,7 +67,7 @@ assert.match(app, /setWalkerModel\(avatar,getPlayerModel\(\)\)/);
 assert.match(html, /id="playerModel"/);
 { const city = read('./city.js');
   assert.match(city, /pm=modelToWire\(getPlayerModel\(\)\)/, 'presence sends my model');
-  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)(,\.\.\.\(sh\?\{sh\}:\{\}\))?(,\.\.\.\(cv\?\{cv\}:\{\}\))?(,\.\.\.\(layoutV!=null\?\{layoutV\}:\{\}\))?\}\)/, 'pm rides the existing p message (no new traffic)');
+  assert.match(city, /,md,j:jt,pm,\.\.\.\(em\?\{em\}:\{\}\)(,\.\.\.\(sh\?\{sh\}:\{\}\))?(,\.\.\.\(cv\?\{cv\}:\{\}\))?(,\.\.\.\(layoutV!=null\?\{layoutV\}:\{\}\))?(,\.\.\.\(companionWire\(\)\?\{rc:1\}:\{\}\))?\}\)/, 'pm rides the existing p message (no new traffic)');
   assert.match(city, /\[id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm(,sh)?\] of m\.p/, 'snapshot index 14 = pm');
   assert.match(city, /model:p\.pm\}\)/, 'remote walkers build with their model');
   assert.match(city, /setWalkerModel\(p\.wk,p\.pm\)/, 'and swap when it changes'); }

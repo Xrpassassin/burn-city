@@ -3,6 +3,7 @@ import { WARDROBE, OWNER_LOOK, FREE_HUMAN_LOOKS, HUMAN_BODIES, HUMAN_SKIN_TONES,
 import { equipGuestHuman, getWardrobeModel, login, refreshWardrobe, rememberWardrobe, wardrobeRequest } from './wardrobe-state.mjs';
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
 import { wardrobePreview } from './wardrobe-preview.mjs';
+import { companionStatus, refreshCompanion, setCompanion } from './raccoon-companion.mjs';
 
 function walletLink(raw) {
   try {
@@ -150,6 +151,31 @@ export async function openWardrobe() {
     play.setAttribute('aria-label', (owned ? 'Play ' : 'Unlock ') + MOONWALK.label);
     row.append(el('span', 'Moonwalk emote'), play);
     list.append(row);
+    // Optional Raccoon Companion: free for verified RACC NFT holders, never a purchase.
+    {
+      const cs = companionStatus();
+      const row = el('div'); row.className = 'wardrobe-companion'; row.dataset.raccCompanion = cs.holder ? (cs.on ? 'on' : 'off') : 'locked';
+      const text = el('span', 'Raccoon Companion');
+      const note = el('small', cs.holder ? 'Follows you around the city. Free for RACC NFT holders.' : cs.signedIn ? 'Hold a RACC NFT to unlock' : 'Sign in with a wallet that holds a RACC NFT to unlock');
+      note.className = 'wardrobe-companion-note'; note.style.cssText = 'display:block;opacity:.75;font-size:12px';
+      text.append(note);
+      const label = !cs.holder ? '🔒 Locked' : cs.on ? 'On · turn off' : 'Off · turn on';
+      const toggle = button(label, async () => {
+        if (!companionStatus().holder) return;
+        toggle.disabled = true;
+        const next = !companionStatus().on;
+        await setCompanion(next);
+        if (!dialog.open) return;
+        const after = companionStatus();
+        say(after.on ? 'Raccoon Companion is following you.' : after.holder ? 'Raccoon Companion turned off.' : 'Hold a RACC NFT to unlock the Raccoon Companion.');
+        render();
+      });
+      toggle.disabled = busy || !cs.holder;
+      toggle.setAttribute('aria-pressed', String(cs.holder && cs.on));
+      toggle.setAttribute('aria-label', cs.holder ? (cs.on ? 'Turn off Raccoon Companion' : 'Turn on Raccoon Companion') : 'Raccoon Companion locked. Hold a RACC NFT to unlock');
+      row.append(text, toggle);
+      list.append(row);
+    }
   }
   async function choose(look, owned, emote = false) {
     if (busy) return;
@@ -210,6 +236,7 @@ export async function openWardrobe() {
   }
   renderBasics();
   say('Loading premium items…');
+  void refreshCompanion().then(() => { if (dialog.open) render(); });
   try {
     state = await refreshWardrobe();
     if (!dialog.open) return;

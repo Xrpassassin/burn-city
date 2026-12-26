@@ -203,4 +203,6 @@ function image(req, res, p) {                       // GET /nftimg/<ID>.webp|jpg
   res.writeHead(200, { 'content-type': m[2] === 'webp' ? 'image/webp' : 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin', 'x-content-type-options': 'nosniff' });
   fs.createReadStream(f).pipe(res); return true;
 }
-module.exports = { mainLedger, COLS, mine, select, charFor, publicChar, start, image, holdings, ACCT };
+// Last verified inventory without touching the ledger (null when never scanned): used by the RACC companion gate.
+function cachedHoldings(acct) { const o = acct && owned.get(acct); return o ? { t: o.t, list: o.list } : null; }
+module.exports = { mainLedger, COLS, mine, select, charFor, publicChar, start, image, holdings, cachedHoldings, ACCT };

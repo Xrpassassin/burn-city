@@ -32,7 +32,8 @@ form{margin:0 auto;width:min(100%,900px);display:grid;gap:5px;padding:8px 12px;b
 
 #windCue{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:5px;pointer-events:none;background:#122b23e6;border:1px solid #a2bf995f;border-radius:6px;color:#e0ead7;padding:4px 7px;font-size:10px;white-space:nowrap}
 #windArrow{display:inline-block;color:#edc77e;font-size:15px;line-height:1}
-#windSpeed{font-weight:600;color:#fff}
+#windSpeed,#greenRead{font-weight:600;color:#fff}
+#windCue[hidden],#windCue [hidden]{display:none}
 /* Compact landscape: maintain the actual course viewport and two control rows.
    The thumb target stays next to, not above, its feedback. */
 @media(max-height:500px) and (min-width:500px){

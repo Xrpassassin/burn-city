@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback} from './physics.mjs';
+import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback,greenRead,greenReadText} from './physics.mjs';
 import {HOLES,FOUR_HOLES,modelFor} from './course.mjs';
 import {createRound,readRoundBest,saveRoundBest} from './round.mjs';
 import {makeScene} from './scene.mjs';
@@ -19,7 +19,7 @@ try{
   $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);$('roundFormat').disabled=true;throw new Error('Golf WebGL unavailable');
 }
 const params=new URLSearchParams(location.search),round4=params.get('round')==='4',roundPreview=params.get('round')==='1'||round4,debug=params.has('debug');
-const gesturePreview=params.get('swing')==='1'||roundPreview;
+const gesturePreview=params.get('swing')==='1'||roundPreview,greenReadEnabled=params.get('greenread')!=='0';
 const compactPreview=gesturePreview&&(params.get('compact')==='1'||roundPreview&&params.get('compact')!=='0');
 const artPreview=params.get('courseart')==='1'||roundPreview&&params.get('courseart')!=='0';
 const roundHoles=round4?FOUR_HOLES:HOLES,roundOpts={extended:round4};
@@ -78,8 +78,9 @@ function takeShot(aim,power,shape=0){
     shotOrigin={x:b.x,z:b.z};updateUI(true);return true;
   }return false;
 }
+const windCue=document.createElement('div');windCue.id='windCue';windCue.hidden=!gesturePreview;
+windCue.innerHTML='<span id="windLabel">Wind</span> <b id="windArrow" aria-hidden="true">↑</b> <strong id="windSpeed"></strong><strong id="greenRead" hidden></strong>';if(gesturePreview||greenReadEnabled)field.append(windCue);
 if(gesturePreview){
-  const windCue=document.createElement('div');windCue.id='windCue';windCue.innerHTML='<span>Wind</span> <b id="windArrow" aria-hidden="true">↑</b> <strong id="windSpeed"></strong>';field.append(windCue);
   const form=$('controls'),row=document.createElement('div');row.className='swing-mode-row';
   row.innerHTML='<button type="button" id="swingMode" aria-pressed="true">Gesture swing</button><label>Landing spin<select id="spinMode" aria-label="Landing spin"><option value="neutral">Natural</option><option value="check">Check</option><option value="backspin">Backspin</option><option value="roll">Forward roll</option></select></label>';
   form.querySelector('.club').after(row);spinChoice=$('spinMode');
@@ -219,12 +220,24 @@ function resize(){const {width,height}=field.getBoundingClientRect();viewport.qu
 new ResizeObserver(resize).observe(field);resize();
 const target=new THREE.Vector3(),pos=new THREE.Vector3();
 function updateWind(angle){
+  if(!gesturePreview&&!greenReadEnabled)return;
+  const cue=$('windCue'),green=$('greenRead'),read=greenReadEnabled?greenReadText(greenRead(game.state,$club.value,angle,course)):null;
+  const hidden=!read&&!gesturePreview;if(cue.hidden!==hidden)cue.hidden=hidden;
+  for(const id of ['windLabel','windArrow','windSpeed'])if($(id).hidden!==!!read)$(id).hidden=!!read;
+  if(green.hidden!==!read)green.hidden=!read;
+  if(read){
+    if(green.textContent!==read)green.textContent=read;
+    const label='Green near ball, relative to aim: '+read;
+    if(cue.getAttribute('aria-label')!==label)cue.setAttribute('aria-label',label);
+    return;
+  }
   if(!gesturePreview)return;
   const w=game.state.wind,deg=Math.atan2(w.x,w.z)*180/Math.PI-angle;
-  const arrow=$('windArrow'),speed=$('windSpeed'),cue=$('windCue');
+  const arrow=$('windArrow'),speed=$('windSpeed');
   arrow.style.transform='rotate('+deg+'deg)';
   const text=Math.hypot(w.x,w.z).toFixed(1)+' m/s'+($club.value==='putter'?' · no effect on putts':'');
-  if(speed.textContent!==text){speed.textContent=text;cue.setAttribute('aria-label','Wind '+text);}
+  if(speed.textContent!==text)speed.textContent=text;
+  const label='Wind '+text;if(cue.getAttribute('aria-label')!==label)cue.setAttribute('aria-label',label);
 }
 function frame(now){
   requestAnimationFrame(frame);

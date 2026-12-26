@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {mkdir} from 'node:fs/promises';
+import {COURSE,bearing} from '../client/golf/course.mjs';
+import {greenRead,greenReadText} from '../client/golf/physics.mjs';
 const base=process.argv[2]||'http://127.0.0.1:8382';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const shots=process.env.GOLF_SHOTS;
@@ -79,8 +81,15 @@ try{
    // Camera and rig reframe at new actual lie after flight, including compact screen.
    await page.waitForFunction(()=>{const v=window.__golfDebug();return [v.ball,v.head,...v.feet].every(p=>document.elementFromPoint(p.x,p.y)?.id==='course')},null,{timeout:15000});
    await layout();await shoot('green');
-   await typeNumber('#fineAim',-1.5);await typeNumber('#finePower',41);await press(page.locator('#swing'));
+   const cue=page.locator('#greenRead');await cue.waitFor({state:'visible'});
+   await typeNumber('#fineAim',-1.5);await typeNumber('#finePower',41);
+   const expected=greenReadText(greenRead(s.state,'putter',bearing(s.state.ball,COURSE.pin)-1.5,COURSE));
+   assert.ok(expected);await page.waitForFunction(v=>document.querySelector('#greenRead')?.textContent===v,expected);
+   const box=await cue.boundingBox(),field=await page.locator('#field').boundingBox();
+   assert.ok(box.x>=field.x&&box.y>=field.y&&box.x+box.width<=field.x+field.width+1&&box.y+box.height<=field.y+field.height+1);
+   await press(page.locator('#swing'));
    await page.waitForFunction(()=>window.__golfDebug().state.phase==='holed',null,{timeout:90000});
+   await cue.waitFor({state:'hidden'});
    s=await snapshot();assert.equal(s.state.strokes,2);assert.equal(s.state.contactCount,2);assert.match(await page.locator('#result').textContent(),/Birdie/);assert.equal(await page.locator('#best').textContent(),'2');await shoot('birdie');
    await press(page.locator('#restart'));assert.equal((await snapshot()).state.strokes,0);assert.equal(await page.locator('#best').textContent(),'2');
    await page.reload({waitUntil:'domcontentloaded'});await visibleField();assert.equal(await page.locator('#best').textContent(),'2');
@@ -95,5 +104,15 @@ try{
    await c.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    const p=await c.newPage();await p.goto(base+'/?q=low&noguide=1',{waitUntil:'domcontentloaded'});await p.locator('#bcMoveGamesOpen').waitFor({timeout:120000});
    assert.equal(await p.locator('[data-game="golf-practice"]').count(),0);
+   // Explicit green-read rollback preserves the old wind cue on the actual green.
+   await p.goto(base+'/golf/?swing=1&greenread=0&debug=1',{waitUntil:'domcontentloaded'});
+   await p.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().renderCount>5,null,{timeout:60000});
+   await p.locator('#swingMode').click();await p.locator('#spinMode').selectOption('roll');
+   await p.locator('#finePower').fill('95');await p.locator('#finePower').press('Tab');
+   await p.locator('#swing').click();
+   await p.waitForFunction(()=>window.__golfDebug().state.phase==='ready'&&window.__golfDebug().state.strokes===1&&document.querySelector('#club').value==='putter',null,{timeout:90000});
+   assert.match(await p.locator('#windSpeed').textContent(),/no effect on putts/);
+   assert.equal(await p.locator('#greenRead').isVisible(),false);
+   console.log('green read rollback on actual green preserves old wind cue');
  }finally{await c.close()}
 }finally{await browser.close()}

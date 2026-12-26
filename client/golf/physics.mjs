@@ -21,6 +21,21 @@ export function recommend(ball,course=COURSE){
   return choices.reduce((a,b)=>Math.abs(b.carry-d)<Math.abs(a.carry-d)?b:a).id;
 }
 export const WINDS=Object.freeze([{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5}].map(Object.freeze));
+// Advisory terrain readout, relative to selected aim, not a predicted putt.
+export function greenRead(state,clubId,angle,course=COURSE){
+  const b=state?.ball;
+  if(state?.phase!=='ready'||clubId!=='putter'||!b||![b.x,b.z,angle].every(Number.isFinite))return null;
+  const m=modelFor(course);if(m.surfaceAt(b.x,b.z)!=='green')return null;
+  const a=angle*Math.PI/180,[sx,sz]=m.slopeAt(b.x,b.z);
+  return {pinRiseCm:100*(m.heightAt(course.pin.x,course.pin.z)-m.heightAt(b.x,b.z)),fallRightPct:100*(-sx*Math.cos(a)+sz*Math.sin(a))};
+}
+export function greenReadText(read){
+  if(!read)return null;
+  const n=Math.round(read.pinRiseCm),f=Math.abs(read.fallRightPct).toFixed(1);
+  const pin=n===0?'Pin level':'Pin '+(n>0?'+':'−')+Math.abs(n)+' cm';
+  const side=Number(f)===0?'Fall level':'Fall '+(read.fallRightPct>0?'right':'left')+' '+f+'%';
+  return pin+' · '+side;
+}
 // Measured horizontal shot displacement, not club-rated carry or distance to pin.
 // Keep penalty/cancel messages intact: a ball reset must never report a fake 0 m shot.
 export function shotFeedback(state,course=COURSE){

@@ -59,6 +59,7 @@ import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City 
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
 import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip,mineCityEnabled,minePortalEnabled} from '../mine/city-return.mjs';
+import {copyMineVisualFlags} from '../mine/visual-settings.mjs';
 import {installMineEntrance} from './mine-entrance.mjs';
 import {canonicalMineSite,reserveMineSite,releaseMineReservations} from './mine-entrance-core.mjs';
 import { createBurnCityExperienceRegistry, registerGolfPractice } from './experience-registry.mjs';
@@ -157,7 +158,7 @@ function launchEmberMine(){
  const ticket=crypto.randomUUID(),v=tripFor(location.href,pose,ticket);
  if(!v)throw Error('Could not preserve your city position.');
  try{sessionStorage.setItem(MINE_TRIP,JSON.stringify(v));}catch{throw Error('This browser cannot preserve your city position.');}
- const target=new URL('../mine/',import.meta.url);target.searchParams.set('trip',ticket);
+ const target=new URL('../mine/',import.meta.url);target.searchParams.set('trip',ticket);copyMineVisualFlags(Q,target.searchParams);
  if(Q.get('debug')==='1')target.searchParams.set('debug','1');
  location.assign(target.href);return {navigating:true};
 }

@@ -1,6 +1,7 @@
 // Local navigation checkpoint only. No wallet, payments or server state.
 // Session-scoped ticket binds the return to the same tab and exact city launch.
 // A bare /mine/ visit has no ticket and never consumes a city's checkpoint.
+import {copyMineVisualFlags} from './visual-settings.mjs';
 export const MINE_TRIP='bc_mine_trip_v1';
 const MAX_AGE=12*60*60*1000, ticketOk=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
@@ -42,6 +43,7 @@ export function readTrip(storage,ticket,now=Date.now()){
 export function mineReturnURL(href,storage,now=Date.now()){
  const mine=new URL(href),v=readTrip(storage,mine.searchParams.get('trip'),now),city=new URL('../',mine);
  city.search=v?v.query:'?mode=explore';
+ if(!v)copyMineVisualFlags(mine.searchParams,city.searchParams);
  return city.href;
 }
 export function takeCityTrip(storage,search,now=Date.now()){

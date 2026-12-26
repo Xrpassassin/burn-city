@@ -41,3 +41,14 @@ for(const flag of ['', '&mineportal=0']){
  assert.deepEqual(takeCityTrip(store,returnURL.search,now),pose);assert.equal(takeCityTrip(store,returnURL.search,now),null);
 }
 for(const q of ['mine=0','city=solana','city=sui&mine=1','planetary=1'])assert.equal(tripFor('https://city.test/?'+q,pose,ticket,now),null);
+
+// An explicit visual rollback binds to the origin trip; a forged mine URL
+// cannot override the stored city query or consume its checkpoint.
+const visualTrip=tripFor('https://city.test/game/?stone=0&pickaxe=1&hubfit=0&mode=explore',pose,ticket,now);
+data.set(MINE_TRIP,JSON.stringify(visualTrip));
+const visualReturn=new URL(mineReturnURL('https://city.test/game/mine/?trip='+ticket+'&stone=1&pickaxe=0',store,now));
+assert.equal(visualReturn.searchParams.get('stone'),'0');assert.equal(visualReturn.searchParams.get('pickaxe'),'1');assert.equal(visualReturn.searchParams.get('hubfit'),'0');
+assert.deepEqual(takeCityTrip(store,visualReturn.search,now),pose);assert.equal(takeCityTrip(store,visualReturn.search,now),null);
+data.set(MINE_TRIP,JSON.stringify(visualTrip));
+const standaloneRollback=new URL(mineReturnURL('https://city.test/game/mine/?stone=0&pickaxe=0&hubfit=0&city=sui&mode=fly&wallet=fake',store,now));
+assert.equal(standaloneRollback.href,'https://city.test/game/?mode=explore&stone=0&pickaxe=0&hubfit=0');assert.ok(data.has(MINE_TRIP));

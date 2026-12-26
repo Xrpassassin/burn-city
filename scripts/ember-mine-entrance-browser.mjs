@@ -98,7 +98,8 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  await page.waitForFunction(()=>window.__mineDebug?.snapshot().draws>0,null,{timeout:30000});
  const saved=await page.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),MINE_TRIP);
  assert.ok(Math.hypot(...before.pos.map((n,i)=>n-saved.pose.pos[i]))<.15,'captured actual walking pose');
- const mine=await page.evaluate(()=>window.__mineDebug.snapshot());assert.equal(mine.bag,0);assert.equal(mine.credits,0);assert.equal(mine.tier,0);
+ const mine=await page.evaluate(()=>window.__mineDebug.snapshot());assert.equal(mine.bag,0);assert.equal(mine.credits,0);assert.equal(mine.tier,0);assert.deepEqual(mine.visuals,{stone:true,pickaxe:true,hubfit:true});assert.equal(mine.pickaxe?.tier,0);assert.equal(mine.renderTextures,1);
+ for(const key of ['stone','pickaxe','hubfit'])assert.equal(new URL(page.url()).searchParams.has(key),false,'ordinary physical launch needs no visual flags');
  await Promise.all([page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('mineportal')&&!u.searchParams.has('mine'),{timeout:30000}),mobile?page.locator('#city-return').tap():page.locator('#city-return').click()]);
  await ready();const after=await capture();assert.ok(Math.hypot(...saved.pose.pos.map((n,i)=>n-after.pos[i]))<.12);assert.ok(Math.abs(Math.atan2(Math.sin(saved.pose.yaw-after.yaw),Math.cos(saved.pose.yaw-after.yaw)))<.01);
  assert.ok(Math.abs(saved.pose.pitch-after.pitch)<.01);assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);assert.equal(new URL(page.url()).searchParams.has('mineReturn'),false);

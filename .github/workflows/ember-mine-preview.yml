@@ -6,6 +6,7 @@ on:
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-hub-fitout-browser.mjs'
+      - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
@@ -23,6 +24,7 @@ on:
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-hub-fitout-browser.mjs'
+      - 'scripts/mine-visual-defaults-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
@@ -48,6 +50,8 @@ jobs:
           node client/mine/core.test.mjs
           node client/mine/rock-texture.test.mjs
           node client/mine/hub-fitout.test.mjs
+          node client/mine/visual-settings.test.mjs
+          node --check scripts/mine-visual-defaults-browser.mjs
           node --check scripts/mine-hub-fitout-browser.mjs
           node client/mine/pickaxe-viewmodel.test.mjs
           node --check scripts/mine-pickaxe-browser.mjs
@@ -100,4 +104,38 @@ jobs:
         with:
           name: ember-mine-native-preview
           path: ember-mine-preview-output/
+          if-no-files-found: ignore
+
+  # Independent visual matrix: the existing native mine suite already takes
+  # most of its 20-minute budget. Preserve every original test and use an
+  # isolated runner/server for the additional 21 real rounds.
+  mine-visual-defaults-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual ordinary visuals and independent rollbacks
+        run: |
+          out=$(mktemp -d)
+          DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 PORT=8381 DATA_DIR="$out" node scripts/city-preview-server.cjs >/tmp/ember-mine-visual-defaults.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$out"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8381/mine/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8381/mine/ >/dev/null
+          MINE_SHOTS=ember-mine-visual-defaults-output node scripts/mine-visual-defaults-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ember-mine-visual-defaults-native
+          path: |
+            ember-mine-visual-defaults-output/
+            /tmp/ember-mine-visual-defaults.log
           if-no-files-found: ignore

@@ -55,10 +55,9 @@ async function auditControls(o){
  if(o.touch){assert.ok(r.some(a=>a.id==='#joy')&&r.some(a=>a.id==='#tUse')&&r.some(a=>a.id==='.bc-wanted-strike'));assert.ok(r.every(a=>a.hit),'native touch controls unobstructed '+JSON.stringify(r));}
  return r;
 }
-// The actual active phone cannot block its normal heartbeat for a long
-// benchmark. Sample fixed, balanced pairs on the real moving orbit. Each
-// old/new pair is a frozen actual scene, but between pairs the game runs
-// normally and we require genuine subsequent walking and server receipts.
+// Keep the real active lifecycle short and the actual renderer benchmark
+// independent. The benchmark phone is passive; the genuine desktop actor
+// continues normal movement heartbeats and ordinary patrol damage.
 async function freshWalkingReceipt(o,id,after){
  const until=Date.now()+6000;
  while(Date.now()<until){
@@ -68,25 +67,35 @@ async function freshWalkingReceipt(o,id,after){
  }
  throw Error('no fresh actual active walking and wanted receipt between renderer pairs');
 }
-async function activePhoneCost(o,id){
+async function freshPeerReceipt(driver,phone,id,after){
+ const receipt=await freshWalkingReceipt(driver,id,after),until=Date.now()+6000;
+ while(Date.now()<until){
+  const roster=phone.rosters.findLast(r=>r.at>after&&r.wanted.some(w=>w[0]===id));
+  if(roster)return {...receipt,passiveRosterAt:roster.at};
+  await delay(50);
+ }
+ throw Error('no actual passive wanted receipt between renderer pairs');
+}
+async function passiveRendererCost(o,driver,id,first){
  const p=o.p;
  await p.evaluate(async()=>{
   const THREE=await import('three'),c=window.__city,m=c.S.getObjectByName('wanted-patrol-drones');
-  if(!window.__cityWanted.active||m?.count!==1)throw Error('active phone cost requires real visible patrol');
+  if(window.__cityWanted.active||m?.count!==1)throw Error('passive renderer cost requires real visible peer patrol');
   window.__patrolCost={THREE,m,actual:m.geometry,actualMat:m.material,
    old:new THREE.OctahedronGeometry(.46),oldMat:new THREE.MeshBasicMaterial({color:0xff754d})};
  });
  const samples=[],receipts=[];
  try{
-  receipts.push(await freshWalkingReceipt(o,id,Date.now()));
-  // First pair is warm-up only. The six measured pairs use both orders
-  // exactly three times. Never filter, retry, or pick fast samples.
-  for(let i=-1;i<6;i++){
-   const order=i<0||i%2===0?[false,true]:[true,false];
+  receipts.push(await freshPeerReceipt(driver,o,id,Date.now()));
+  // Each real admission warms once, then measures three pairs. Across
+  // two admissions both orders occur exactly three times. No discarded
+  // measured samples, retries or artificial health/clock changes.
+  for(let i=-1;i<3;i++){
+   const order=i<0||(first+i)%2===0?[false,true]:[true,false];
    const pair=await p.evaluate(async order=>{
     const {THREE,m,actual,actualMat,old,oldMat}=window.__patrolCost,c=window.__city,gl=c.R.getContext(),
      mat=new THREE.Matrix4(),buf=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
-    const view=()=>{if(!window.__cityWanted.active||m.count!==1||!m.visible||m.geometry!==actual||m.material!==actualMat)return null;
+    const view=()=>{if(window.__cityWanted.active||m.count!==1||!m.visible||m.geometry!==actual||m.material!==actualMat)return null;
      m.getMatrixAt(0,mat);const q=new THREE.Vector3().setFromMatrixPosition(mat).project(c.C);
      if(q.z<=-1||q.z>=1||Math.abs(q.x)>=.65||Math.abs(q.y)>=.65)return null;
      return {project:q.toArray(),matrix:mat.toArray(),camera:c.C.matrixWorld.toArray(),projection:c.C.projectionMatrix.toArray()};};
@@ -106,16 +115,47 @@ async function activePhoneCost(o,id){
    },order);
    assert.deepEqual(pair.results.map(r=>r.on),order);assert.ok(pair.results.every(r=>r.drawn===1&&Number.isFinite(r.ms)&&r.ms>0));
    if(i>=0){const a=pair.results.find(r=>!r.on),b=pair.results.find(r=>r.on);assert.equal(a.calls,b.calls);assert.equal(b.tris-a.tris,154);assert.equal(a.geo,b.geo);assert.equal(a.tex,b.tex);samples.push(pair);}
-   receipts.push(await freshWalkingReceipt(o,id,Date.now()));
+   receipts.push(await freshPeerReceipt(driver,o,id,Date.now()));
   }
  }finally{await p.evaluate(()=>{const s=window.__patrolCost;if(s){s.m.geometry=s.actual;s.m.material=s.actualMat;s.old.dispose();s.oldMat.dispose();delete window.__patrolCost;} });}
- const costs=samples.flatMap(p=>p.results),warmOldMs=median(costs.filter(x=>!x.on).map(x=>x.ms)),warmNewMs=median(costs.filter(x=>x.on).map(x=>x.ms));
- assert.equal(samples.length,6);assert.equal(receipts.length,8);
- console.log('active phone true renderer pairs',JSON.stringify({samples,receipts,warmOldMs,warmNewMs}));
- assert.ok(warmNewMs<=warmOldMs*1.25+20,'bounded warmed actual phone renderer cost '+JSON.stringify({warmOldMs,warmNewMs}));
- return {samples,receipts,warmOldMs,warmNewMs};
+ assert.equal(samples.length,3);assert.equal(receipts.length,5);
+ return {samples,receipts};
 }
-async function capture(o,actorId,activeCost=null){
+// Capture the real active phone's next ordinarily rendered composed frame.
+// Never force an extra scene render or hold its simulation for A/B draws.
+async function captureLiveActive(o){
+ await o.p.bringToFront();
+ const r=await o.p.evaluate(async()=>{
+  const THREE=await import('three'),c=window.__city,m=c.S.getObjectByName('wanted-patrol-drones');
+  if(!window.__cityWanted.active||m?.count!==1)throw Error('ordinary active capture requires actual visible scout');
+  return new Promise((resolve,reject)=>{
+   const comp=c.comp,render=comp.render,hook=m.onAfterRender,mat=new THREE.Matrix4();
+   let drawn=0,finished=false,timer;
+   function cleanup(){if(finished)return;finished=true;clearTimeout(timer);comp.render=render;m.onAfterRender=hook;}
+   m.onAfterRender=function(...a){if(a[1]===c.S&&a[2]===c.C)drawn++;return hook.apply(this,a);};
+   comp.render=function(...a){
+    drawn=0;const result=render.apply(this,a);
+    if(finished||drawn!==1||!window.__cityWanted.active||m.count!==1||!m.visible)return result;
+    m.getMatrixAt(0,mat);const center=new THREE.Vector3().setFromMatrixPosition(mat),project=center.clone().project(c.C);
+    if(project.z<=-1||project.z>=1||Math.abs(project.x)>=.65||Math.abs(project.y)>=.65)return result;
+    try{const actual={drawn,center:center.toArray(),mob:c.P.pos.toArray(),project:project.toArray(),count:m.count,cull:m.frustumCulled,
+     triangles:(m.geometry.index?.count??m.geometry.attributes.position.count)/3,w:c.R.domElement.width,h:c.R.domElement.height,
+     png:c.R.domElement.toDataURL('image/png').split(',')[1]};
+     cleanup();resolve(actual);
+    }catch(e){cleanup();reject(e);}
+    return result;
+   };
+   timer=setTimeout(()=>{cleanup();reject(Error('no ordinary composed active patrol frame'));},12000);
+  });
+ });
+ if(shots)writeFileSync(shots+'/phone-live-active.png',Buffer.from(r.png,'base64'));delete r.png;
+ const radius=Math.hypot(r.center[0]-r.mob[0],r.center[2]-r.mob[2]),height=r.center[1]-r.mob[1];
+ assert.ok(Math.abs(radius-1.6)<.02&&height>=3.27&&height<=3.73,'actual ordinary live patrol orbit');
+ assert.equal(r.drawn,1);assert.equal(r.count,1);assert.equal(r.cull,false);assert.equal(r.triangles,baseline||rollback?8:162);
+ assert.ok(r.w>0&&r.h>0);
+ console.log('actual active phone ordinary composed frame',JSON.stringify(r));
+}
+async function capture(o,actorId){
  const p=o.p;
  await p.evaluate(async id=>{
   const THREE=await import('three');
@@ -200,11 +240,6 @@ async function capture(o,actorId,activeCost=null){
    const repeatNew=draw(actual,actualMat,true,false,false),repeatOld=old===actual?repeatNew:draw(old,oldMat,true,false,false),repeatHidden=draw(actual,actualMat,false,false,false);
    const a=difference(legacy.pixels,hidden.pixels),b=difference(candidate.pixels,hidden.pixels),diff=difference(candidate.pixels,legacy.pixels);
    const perf=[{on:false,ms:unmodified.ms},{on:true,ms:unmodifiedNew.ms},{on:true,ms:repeatNew.ms},{on:false,ms:repeatOld.ms}];
-   // Only the passive browser can do extra frozen measurements; keep the
-   // active player's normal real heartbeat free for the actual stand-down.
-   if(!baseline&&!rollback&&!window.__cityWanted.active)for(const on of [false,true,true,false]){
-    const d=draw(on?actual:old,on?actualMat:oldMat,true,false,false);perf.push({on,ms:d.ms,calls:d.calls,tris:d.tris});
-   }
    const geometryOnly={a:difference(legacy.rawPixels,hidden.rawPixels),b:difference(candidate.rawPixels,hidden.rawPixels),
     hashes:[hidden.rawHash,hidden.rawRepeatHash,legacy.rawHash,legacy.rawRepeatHash,candidate.rawHash,candidate.rawRepeatHash],bloomBefore:bloomFlag,bloomAfter:bloom.enabled};
    for(const d of [legacy,candidate,hidden,repeatNew,repeatOld,repeatHidden]){delete d.pixels;delete d.rawPixels;}
@@ -228,17 +263,9 @@ async function capture(o,actorId,activeCost=null){
   assert.ok(r.b.changed<=r.a.changed*.75&&r.b.brightOrange<=r.a.brightOrange*.25,'less screen obstruction and restrained contrast '+JSON.stringify([r.a,r.b]));
   assert.ok(r.actualTriangles<=180);assert.equal(r.legacy.calls,r.candidate.calls);assert.equal(r.candidate.tris-r.legacy.tris,r.actualTriangles-r.oldTriangles);
   assert.equal(r.legacy.tex,r.candidate.tex);assert.equal(r.legacy.geo,r.candidate.geo);
-  // The active phone's screenshot-only repeat is a single noisy sample;
-  // use the separate real six-pair benchmark, never the cold first draw.
-  const costSamples=activeCost?activeCost.samples.flatMap(p=>p.results):r.perf;
-  const oldMs=median(costSamples.filter(x=>!x.on).map(x=>x.ms)),newMs=median(costSamples.filter(x=>x.on).map(x=>x.ms));
-  assert.ok(newMs<=oldMs*1.25+20,'bounded actual frozen software renderer cost '+JSON.stringify({oldMs,newMs}));
-  // Ignore the first, potentially cold, true draws as a second budget
-  // check; these warmed uninstrumented captures cannot hide a regression
-  // behind either diagnostic readback or first-material upload.
-  const warmed=activeCost?costSamples:r.perf.slice(2),warmOldMs=median(warmed.filter(x=>!x.on).map(x=>x.ms)),warmNewMs=median(warmed.filter(x=>x.on).map(x=>x.ms));
-  assert.ok(warmNewMs<=warmOldMs*1.25+20,'bounded warmed actual renderer cost '+JSON.stringify({warmOldMs,warmNewMs}));
-  r.oldMs=oldMs;r.newMs=newMs;r.warmOldMs=warmOldMs;r.warmNewMs=warmNewMs;
+  // Timing from this frozen image includes cold upload and GPU queue
+  // noise. Both viewports must separately pass the mandatory balanced
+  // uninstrumented warmed benchmark below, with the unchanged margin.
  }
  console.log('actual patrol visual',JSON.stringify({touch:o.touch,baseline,rollback,...r}));
  return r;
@@ -257,15 +284,13 @@ try{
  assert.ok(actor.rosters.some(r=>r.wanted.some(w=>w[0]===actorId))||actor.events.some(m=>m.id===actorId&&m.active));
  assert.ok(observer.rosters.some(r=>r.wanted.some(w=>w[0]===actorId))||observer.events.some(m=>m.id===actorId&&m.active));
  console.log('active native controls',JSON.stringify(await auditControls(actor)));
- // Draw the passive comparison first while the real actor continues its
- // normal ground heartbeats. The active phone's frozen ABBA then gets
- // immediate native Stand down; don't block it with a second screenshot.
- const phoneCost=baseline||rollback?null:await activePhoneCost(actor,actorId);
+ // Passive desktop A/B, then the active phone's ordinary live composed
+ // frame and immediate trusted Stand down. No active frozen render batch.
  await capture(observer,actorId);
  if(shots)await observer.p.screenshot({path:shots+'/desktop-live.png'});
  assert.equal(await actor.p.evaluate(()=>window.__cityWanted.active),true);
  await freshWalkingReceipt(actor,actorId,Date.now());
- await capture(actor,actorId,phoneCost);
+ await captureLiveActive(actor);
  const leave=actor.p.getByRole('button',{name:'Stand down',exact:true});await press(actor,leave);
  await Promise.all(clients.map(c=>c.p.waitForFunction(()=>!window.__cityWanted.active&&window.__city.S.getObjectByName('wanted-patrol-drones')?.count===0,null,{timeout:30000})));
  assert.equal(actor.requests.filter(m=>m.op==='street-start').length,1);assert.equal(actor.requests.filter(m=>m.op==='leave').length,1);
@@ -273,5 +298,50 @@ try{
  assert.ok(!observer.events.some(m=>m.id===observer.welcomes.at(-1).id&&m.active));assert.equal(observer.requests.filter(m=>m.op==='street-start').length,0);
  for(const c of clients){const after=await c.p.evaluate(()=>({pos:window.__city.P.pos.toArray(),mode:window.__burnMode(),active:!!window.__cityWanted.active}));assert.ok(Math.hypot(after.pos[0]-c.before.pos[0],after.pos[2]-c.before.pos[2])<.25);assert.equal(after.mode,c.before.mode);assert.equal(after.active,false);assert.deepEqual(c.errors,[]);}
  console.log('actual admission and standdown paired',JSON.stringify({actorId,oneAdmitted:true,oneLeave:true,passive:true}));
+ // The completed primary lifecycle above is independent of this benchmark.
+ // Reverse roles using genuine native desktop admissions. The now-passive
+ // phone renders the same real scout at the same quality and viewport.
+ const beginRun=async(driver,viewer,id)=>{
+  const count=driver.events.filter(m=>m.id===id&&m.active&&m.why==='street-start').length;
+  await activate(driver);
+  await Promise.all(clients.map(c=>c.p.waitForFunction(()=>window.__city.S.getObjectByName('wanted-patrol-drones')?.count===1,null,{timeout:12000})));
+  assert.equal(driver.events.filter(m=>m.id===id&&m.active&&m.why==='street-start').length,count+1);
+  assert.equal(await viewer.p.evaluate(()=>window.__cityWanted.active),false);
+  await freshPeerReceipt(driver,viewer,id,Date.now());
+ };
+ const endRun=async(driver,id)=>{
+  const count=driver.events.filter(m=>m.id===id&&!m.active&&m.why==='leave').length;
+  await driver.p.bringToFront();await press(driver,driver.p.getByRole('button',{name:'Stand down',exact:true}));
+  await Promise.all(clients.map(c=>c.p.waitForFunction(()=>!window.__cityWanted.active&&window.__city.S.getObjectByName('wanted-patrol-drones')?.count===0,null,{timeout:30000})));
+  assert.equal(driver.events.filter(m=>m.id===id&&!m.active&&m.why==='leave').length,count+1);
+ };
+ await beginRun(observer,actor,observerId);
+ await actor.p.bringToFront();
+ await capture(actor,observerId); // full native phone A/B, actual passive peer
+ await endRun(observer,observerId);
+ if(!baseline&&!rollback){
+  for(const [viewer,driver,id] of [[actor,observer,observerId],[observer,actor,actorId]]){
+   const groups=[];
+   for(const first of [0,3]){
+    await beginRun(driver,viewer,id);await viewer.p.bringToFront();
+    groups.push(await passiveRendererCost(viewer,driver,id,first));
+    await endRun(driver,id);
+   }
+   const samples=groups.flatMap(g=>g.samples),costs=samples.flatMap(p=>p.results),receipts=groups.flatMap(g=>g.receipts);
+   const warmOldMs=median(costs.filter(x=>!x.on).map(x=>x.ms)),warmNewMs=median(costs.filter(x=>x.on).map(x=>x.ms));
+   assert.equal(samples.length,6);assert.deepEqual(samples.map(p=>p.order),[[false,true],[true,false],[false,true],[true,false],[false,true],[true,false]]);
+   assert.equal(receipts.length,10);
+   console.log('passive native true renderer pairs',JSON.stringify({touch:viewer.touch,samples,receipts,warmOldMs,warmNewMs}));
+   assert.ok(warmNewMs<=warmOldMs*1.25+20,'bounded warmed actual renderer cost '+JSON.stringify({touch:viewer.touch,warmOldMs,warmNewMs}));
+  }
+ }
+ const desktopRuns=baseline||rollback?1:3,phoneRuns=baseline||rollback?1:3;
+ for(const [c,id,runs] of [[observer,observerId,desktopRuns],[actor,actorId,phoneRuns]]){
+  assert.equal(c.requests.filter(m=>m.op==='street-start').length,runs);assert.equal(c.requests.filter(m=>m.op==='leave').length,runs);
+  assert.equal(c.events.filter(m=>m.id===id&&m.active&&m.why==='street-start').length,runs);
+  assert.equal(c.events.filter(m=>m.id===id&&!m.active&&m.why==='leave').length,runs);
+ }
+ for(const c of clients){const after=await c.p.evaluate(()=>({pos:window.__city.P.pos.toArray(),mode:window.__burnMode(),active:!!window.__cityWanted.active}));assert.ok(Math.hypot(after.pos[0]-c.before.pos[0],after.pos[2]-c.before.pos[2])<.25);assert.equal(after.mode,c.before.mode);assert.equal(after.active,false);assert.deepEqual(c.errors,[]);}
+ console.log('actual independent passive renderer proof complete',JSON.stringify({desktopRuns,phoneRuns,primarySingleAdmission:true}));
 }catch(e){for(const c of clients){console.log('patrol native diagnostics',JSON.stringify({touch:c.touch,errors:c.errors,events:c.events.slice(-8),rosters:c.rosters.filter(r=>r.wanted?.length).slice(-12),lastRoster:c.rosters.at(-1),requests:c.requests,view:await c.p.evaluate(()=>({patrol:window.__patrolView?.(),mesh:window.__city?.S.getObjectByName('wanted-patrol-drones')?.count,peers:[...(window.__peers?.entries()||[])].map(([id,p])=>[id,p.g.position.toArray()]),active:window.__cityWanted?.active})).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/'+(c.touch?'phone':'desktop')+'-failed.png'}).catch(()=>{})}throw e}
 finally{for(const c of clients)await c.c.close();for(const b of browsers)await b.close()}

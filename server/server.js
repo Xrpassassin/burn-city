@@ -88,7 +88,7 @@ const homefrontOverworld = require('./homefront-overworld').createOverworld({ st
 const homefrontGuests = HomefrontGuest.createGuestHandler({ overworld: homefrontOverworld });
 setInterval(() => homefrontGuests.sweep(), 60000).unref();
 const Jetpack = require('./jetpack');
-const Wardrobe = require('./avatar-wardrobe'), RaccoonCompanion = require('./raccoon-companion');
+const Wardrobe = require('./avatar-wardrobe'), RaccoonCompanion = require('./raccoon-companion'), ChickenCompanion = require('./chicken-companion');
 const RoostFeed = require('./roost-feed');
 const ChickenRun = require('./chicken-run');   // Chicken Academy: server-saved chickens, drills, races, seed shop
 const ProgressSync = require('./progress-sync');   // wallet cloud saves + device sessions (auth-sessions.js)
@@ -344,6 +344,18 @@ const server = http.createServer(async (req, res) => {
         const { enabled } = await body();
         const r = await RaccoonCompanion.setEnabled(u.acct, enabled === true || enabled === 1);
         return json(res, r.ok ? 200 : 403, r.ok ? r : { ...r, error: 'racc_nft_required' });
+      }
+      return json(res, 405, { error: 'method' });
+    }
+    if (url.pathname === '/api/wardrobe/chicken-companion') {   // optional Chicken Run companion (Roost ownership verified server-side)
+      const u = who();
+      if (req.method === 'GET') return json(res, 200, u ? ChickenCompanion.status(u.acct) : { owner: false, enabled: false, count: 0, finishes: [] });
+      if (req.method === 'POST') {
+        if (!u) return json(res, 401, { error: 'sign_in_with_xaman' });
+        if (limited(ip)) return json(res, 429, { error: 'slow_down' });
+        const { enabled } = await body();
+        const r = ChickenCompanion.setEnabled(u.acct, enabled === true || enabled === 1);
+        return json(res, r.ok ? 200 : 403, r.ok ? r : { ...r, error: 'chicken_run_chicken_required' });
       }
       return json(res, 405, { error: 'method' });
     }

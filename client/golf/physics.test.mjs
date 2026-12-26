@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPractice,CLUBS,COURSE,heightAt,surfaceAt,distance,bearing,recommend,readBest,saveBest,IMPACT_TIME} from './physics.mjs';
+import {createPractice,CLUBS,COURSE,heightAt,surfaceAt,distance,bearing,recommend,readBest,saveBest,IMPACT_TIME,shotFeedback} from './physics.mjs';
 import {cityReturnFrom,commitCityReturn,RETURN_KEY} from './return.mjs';
 function settle(g,step=1/60){
   for(let n=0;n<5000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(step);
@@ -41,4 +41,19 @@ test('score local-only and safe city return',()=>{
  const target=commitCityReturn(storage,base);assert.equal(target,base+'?golf=1&q=low');assert.deepEqual(JSON.parse(storage.getItem('bc_ret')),pose);assert.equal(storage.getItem(RETURN_KEY),undefined);
  storage.setItem(RETURN_KEY,JSON.stringify({href:'https://other.test/a',pose}));assert.equal(cityReturnFrom(storage,base).pose,null);assert.equal(cityReturnFrom(storage,base).href,base+'?golf=1');
  storage.setItem(RETURN_KEY,JSON.stringify({href,pose:{...pose,p:[1,'0',2]}}));assert.equal(cityReturnFrom(storage,base).pose,null);
+});
+
+
+test('measured shot report uses actual carry and final lie, handles putt, cancel and penalty',()=>{
+  const g=createPractice();assert.equal(shotFeedback(g.state),null);
+  g.start('5i',edge,95);assert.equal(shotFeedback(g.state),null);
+  g.advance(.25);assert.equal(g.cancel(),true);assert.equal(shotFeedback(g.state),null);
+  g.start('5i',edge,95);g.advance(.25);assert.equal(shotFeedback(g.state),null);settle(g);
+  const shot=g.state.shot,carry=distance(shot.origin,shot.firstLanding),total=distance(shot.origin,g.state.ball);
+  assert.equal(shotFeedback(g.state),'Carry '+Math.round(carry)+' m · Total '+Math.round(total)+' m · Green');
+  assert.ok(carry>0&&total>0);
+  g.start('putter',bearing(g.state.ball,COURSE.pin)-1.5,41);settle(g);
+  assert.equal(g.state.phase,'holed');assert.equal(shotFeedback(g.state),'Putt '+distance(g.state.shot.origin,g.state.ball).toFixed(1)+' m · Holed');
+  const out=createPractice();out.start('driver',edge,100);settle(out);
+  assert.equal(out.state.penalties,1);assert.equal(shotFeedback(out.state),null);assert.match(out.state.message,/Out of bounds/);
 });

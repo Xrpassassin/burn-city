@@ -5,7 +5,7 @@ import {MINE_TRIP} from '../client/mine/city-return.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin;
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const shots=process.env.MINE_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
-const query='q=low&noguide=1&citysrv='+encodeURIComponent(base)+'&debug=1&mode=explore&pos=104,5,.4&mine=1';
+const query='q=low&noguide=1&citysrv='+encodeURIComponent(base)+'&debug=1&mode=explore&pos=104,5,.4&mine=1&tod=0.03';
 let canonicalSite=null;
 try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,true]]){
  const ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
@@ -20,10 +20,31 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  assert.equal(await page.evaluate(()=>window.__city.TIER),mobile?'low':'medium');
  if(canonicalSite)assert.deepEqual(site,canonicalSite,'same site on desktop medium and touch low');else canonicalSite=site;
  const state=await page.evaluate(()=>{const s=window.__mineEntranceSite,c=window.__city,root=c.S.getObjectByName('ember-mine-entrance');
- return {visible:root?.visible,children:root?.children.length,road:window.__onRoad(s.road.x,s.road.z),collisions:c.colliders.filter(o=>o.x===s.center.x&&o.z===s.center.z&&o.h>0).map(o=>({r:o.r,h:o.h})),
+ const rock=root?.getObjectByName('ember-mine-mountain'),material=rock?.material,attr=rock?.geometry.attributes;
+ let triangles=0,meshes=0;root?.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?.count||o.geometry.attributes.position.count)/3*(o.isInstancedMesh?o.count:1);}});
+ return {triangles,meshes,rockTriangles:rock?.geometry.index.count/3,normals:attr?.normal.count===attr?.position.count,uvs:attr?.uv.count===attr?.position.count,
+ texture:material?.map?.image.width,oneTile:material?.map===material?.bumpMap&&material?.map===material?.emissiveMap,emissive:material?.emissiveIntensity,
+ visible:root?.visible,children:root?.children.length,road:window.__onRoad(s.road.x,s.road.z),collisions:c.colliders.filter(o=>o.x===s.center.x&&o.z===s.center.z&&o.h>0).map(o=>({r:o.r,h:o.h})),
  roadClear:!window.__onRoad(s.center.x,s.center.z,s.radius),pathClear:s.path.every(p=>!window.__onRoad(p.x,p.z,p.r))};});
  assert.ok(state.visible&&state.children>=7&&state.road&&state.roadClear&&state.pathClear);
  assert.equal(state.collisions.length,3);
+ assert.deepEqual(state.collisions,[{r:site.radius,h:3.6},{r:site.radius*.73,h:9},{r:site.radius*.45,h:16.5}]);
+ assert.equal(state.meshes,7);assert.equal(state.triangles,2354);assert.equal(state.rockTriangles,2016);
+ assert.ok(state.normals&&state.uvs&&state.oneTile&&state.texture===256&&state.emissive===.27);
+ // Matching actual view from the opposite side of the connected road, in
+ // night and daylight. Pure visual camera fixture; native walking below
+ // still starts on the original connected street edge.
+ await page.evaluate(()=>{const s=window.__mineEntranceSite,c=window.__city;const x=s.road.x+s.front.x*4.3,z=s.road.z+s.front.z*4.3;
+ if(!window.__walkTo(x,z,s.center))throw Error('street view fixture');c.input.yp.pitch=.12;});
+ const sample=()=>page.evaluate(()=>new Promise(resolve=>{const hooks=window.__preRender||(window.__preRender=[]),ms=[];let prev=performance.now();
+ const f=()=>{const n=performance.now();ms.push(n-prev);prev=n;if(ms.length===10){hooks.splice(hooks.indexOf(f),1);const c=window.__city,s=window.__mineEntranceSite;
+ const v=c.P.pos.clone().set(s.center.x,7,s.center.z).project(c.C);resolve({ms:ms.slice(3).sort((a,b)=>a-b)[3],render:{...window.__info},day:c.U.day.value,projection:v.toArray(),camera:c.C.position.toArray()});}};hooks.push(f);}));
+ const night=await sample();assert.ok(Math.abs(night.day-.03)<.001&&Number.isFinite(night.ms)&&night.ms>0&&night.render.calls>0);assert.ok(night.projection.every(Number.isFinite)&&Math.abs(night.projection[0])<.9&&Math.abs(night.projection[1])<.95,'facade is actually visible in road view');
+ if(shots)await page.screenshot({path:shots+'/'+name+'-mine-road-night.png'});
+ await page.evaluate(()=>{document.querySelector('#tod').value='0.65';});const day=await sample();assert.ok(Math.abs(day.day-.65)<.001&&Number.isFinite(day.ms)&&day.ms>0&&day.render.calls>0);assert.ok(Math.hypot(...night.camera.map((v,i)=>v-day.camera[i]))<.15,'matched actual night and day camera');
+ if(shots)await page.screenshot({path:shots+'/'+name+'-mine-road-day.png'});
+ await page.evaluate(()=>{document.querySelector('#tod').value='0.03';window.__city.input.yp.pitch=0;});
+ console.log(name,'matched road facade night/day',JSON.stringify({night,day,state}));
  // Native walking starts on the connected street edge, never at the entrance.
  await page.evaluate(()=>{const s=window.__mineEntranceSite;if(!window.__walkTo(s.walkStart.x,s.walkStart.z,s.approach))throw Error('street starting fixture');});
  await page.waitForFunction(()=>window.__city.P.onGround&&!window.__exploreLock?.());

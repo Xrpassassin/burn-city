@@ -8,6 +8,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
+      - 'client/js/mine-rock-facade*.mjs'
       - 'scripts/ember-mine-entrance-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
@@ -23,6 +24,7 @@ on:
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
+      - 'client/js/mine-rock-facade*.mjs'
       - 'scripts/ember-mine-entrance-browser.mjs'
       - 'client/js/app.js'
       - 'client/js/movement-games-menu.js'
@@ -49,6 +51,7 @@ jobs:
           node client/mine/city-return.test.mjs
           node --check scripts/ember-mine-city-browser.mjs
           node client/js/mine-entrance-core.test.mjs
+          node client/js/mine-rock-facade.test.mjs
           node --check client/js/mine-entrance.mjs
           node --check scripts/ember-mine-entrance-browser.mjs
           node --test client/js/experience-registry.test.mjs

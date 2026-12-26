@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION} from './physics.mjs';
+import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback} from './physics.mjs';
 import {HOLES,modelFor} from './course.mjs';
 import {createRound,readRoundBest,saveRoundBest} from './round.mjs';
 import {makeScene} from './scene.mjs';
@@ -182,7 +182,7 @@ function updateUI(force=false){
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
   lastPhase=s.phase;lastStrokes=s.strokes;
   $('strokes').textContent=s.strokes;$('lie').textContent=model.surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
-  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=s.message;
+  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??s.message;
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
   if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);

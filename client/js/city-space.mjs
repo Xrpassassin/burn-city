@@ -148,11 +148,11 @@ function css() {
 #bcSpaceHud #bcSpCue{background:#04121ddd;border-radius:7px;padding:4px 8px;text-align:center}
 #bcSpaceHud .pilot-steer,#bcSpaceHud .pilot-power{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 78px);display:grid;gap:5px}
 #bcSpaceHud .pilot-steer{left:max(12px,env(safe-area-inset-left));text-align:center}
-#bcSpaceHud .pilot-power{right:max(12px,env(safe-area-inset-right));width:min(155px,42vw)}
+#bcSpaceHud .pilot-power{right:max(12px,env(safe-area-inset-right));width:min(170px,45vw)}
 #bcSpaceHud .pilot-power input{width:100%;min-height:34px;pointer-events:auto;accent-color:#43eaff}
 #bcSpaceHud .pilot-power input{min-width:0;margin:0}
 #bcSpaceHud .pilot-power div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
-#bcSpaceHud .pilot-power div button{min-width:0;padding:8px 2px;font-size:13px}
+#bcSpaceHud .pilot-power div button{min-width:0;min-height:44px;padding:8px 2px;font-size:13px}@media (max-width:360px){#bcSpaceHud .pilot-power div button{font-size:12px}}
 #bcSpaceHud #bcSpStick{display:grid;place-items:center;padding:0;width:clamp(84px,19vw,118px);height:clamp(84px,19vw,118px);border-radius:50%;touch-action:none;pointer-events:auto;user-select:none;background:#082433bd;border:1px solid #43eaff}
 #bcSpaceHud #bcSpStick i{width:43%;height:43%;border-radius:50%;background:#65dfff88;border:1px solid #a2f0ff;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}
 #bcSpaceHud .pilot label,#bcSpaceHud .pilot-steer>span{background:#04121ddd;border-radius:6px;padding:3px 7px}

@@ -62,9 +62,9 @@ on:
 permissions:
   contents: read
 jobs:
-  wanted-native:
+  wanted-legacy-native:
     runs-on: ubuntu-24.04
-    # Retain the character/current-main whole-job budget and all per-action gates.
+    # Preserve the existing CPU and legacy checkpoint / trigger / isolation gates.
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
@@ -90,6 +90,17 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           node scripts/city-infamous-rooms.mjs http://127.0.0.1:8382 off
 
+  wanted-citywide-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
       - run: |
           DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
           pid=$!
@@ -104,13 +115,74 @@ jobs:
           node scripts/city-infamous-walls-browser.mjs
           node scripts/city-infamous-mobile-hud-browser.mjs
           node scripts/city-gear-radial-browser.mjs
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  wanted-curb-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 off
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
           node scripts/city-curb-stand-down.mjs
           node scripts/city-curb-cancel-browser.mjs
           node scripts/city-curb-fleet-browser.mjs
           node scripts/city-curb-active-browser.mjs
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  wanted-pulse-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/wanted-citywide.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          node scripts/city-shared-resident-rooms.mjs http://127.0.0.1:8382 off
+          node scripts/city-preview-map.mjs http://127.0.0.1:8382
           node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           PULSE_DESKTOP=1 node scripts/city-pulse-browser.mjs http://127.0.0.1:8382
           node scripts/city-preview-map.mjs http://127.0.0.1:8382
+
+  # Keep the original required check fail-closed while independently running
+  # fresh fixture groups, avoiding the previous total-job timeout.
+  wanted-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [wanted-legacy-native, wanted-citywide-native, wanted-curb-native, wanted-pulse-native]
+    if: ${{ always() }}
+    steps:
+      - name: Require every original native Wanted group
+        env:
+          LEGACY_RESULT: ${{ needs.wanted-legacy-native.result }}
+          CITYWIDE_RESULT: ${{ needs.wanted-citywide-native.result }}
+          CURB_RESULT: ${{ needs.wanted-curb-native.result }}
+          PULSE_RESULT: ${{ needs.wanted-pulse-native.result }}
+        run: |
+          printf 'Legacy: %s; citywide: %s; curb: %s; pulse: %s\n' "$LEGACY_RESULT" "$CITYWIDE_RESULT" "$CURB_RESULT" "$PULSE_RESULT"
+          test "$LEGACY_RESULT" = success
+          test "$CITYWIDE_RESULT" = success
+          test "$CURB_RESULT" = success
+          test "$PULSE_RESULT" = success
 
   wanted-lancer-native:
     runs-on: ubuntu-24.04

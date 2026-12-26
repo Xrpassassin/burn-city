@@ -1,5 +1,5 @@
-// Original classical landmark preview. Match the complete issued-currency
-// identity, never a ticker alone. Separate opt-in flags for each landmark.
+// Original classical landmarks. Match the complete issued-currency identity,
+// never a ticker alone. BURN is the adopted default; companions remain opt-in.
 export const MAUSOLEUM_KEYS=Object.freeze({
  BURN:'rwgNTwrsZKPe7xYCy4emjFAYpgnuioHSkd-4255524E00000000000000000000000000000000',
  IMM:'rH1znLFaK7wtmDGRSu4WPEqHCuofuJHdHP-IMM',
@@ -10,12 +10,18 @@ export const MAUSOLEUM_PROFILES=Object.freeze({
  [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true}),
  [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true}),
 });
-// Separate sub-preview of the existing BURN temple, not a new tower model.
-// The other memorials and the rollback retain their original material.
+// The adopted BURN ashlar finish is independently reversible, not a new tower
+// model. Other memorials and the rollback retain their original material.
 const BURN_ASHLAR_PROFILE=Object.freeze({...MAUSOLEUM_PROFILES[MAUSOLEUM_KEYS.BURN],ashlar:true});
+// Only an absent flag adopts the default. Explicit 0 or any malformed flag
+// fails closed, and exact issuer/currency identity remains mandatory.
+const flagEnabled=(query,flag,defaultOn=false)=>{
+ const value=query.get(flag);return value===null?defaultOn:value==='1';
+};
 export function mausoleumProfile(node,query,planet){
- const p=MAUSOLEUM_PROFILES[node?.key];if(planet||!p?.enabled||query.get(p.flag)!=='1'||node.name!==p.name)return null;
- return node.key===MAUSOLEUM_KEYS.BURN&&query.get('burnashlar')==='1'?BURN_ASHLAR_PROFILE:p;
+ const p=MAUSOLEUM_PROFILES[node?.key],burn=node?.key===MAUSOLEUM_KEYS.BURN;
+ if(planet||!p?.enabled||!flagEnabled(query,p.flag,burn)||node.name!==p.name)return null;
+ return burn&&flagEnabled(query,'burnashlar',true)?BURN_ASHLAR_PROFILE:p;
 }
 
 // Retain original rib count. Each original base rib becomes a classical
@@ -139,7 +145,7 @@ void main(){float u=vStone.x,y=vStone.y,entrance=step(.5,vEntrance);vec2 uv=vSto
 // Original BURN-only ceremonial relief above the *existing* bronze entry
 // and inscription. Separate review flag; no new door, ground or collider.
 export function burnPedimentEnabled(node,query,planet){
- return !!mausoleumProfile(node,query,planet)&&node.key===MAUSOLEUM_KEYS.BURN&&query.get('burnpediment')==='1';
+ return !!mausoleumProfile(node,query,planet)&&node.key===MAUSOLEUM_KEYS.BURN&&flagEnabled(query,'burnpediment',true);
 }
 export function burnPedimentPlan(seg0,sides){
  const w=seg0?.cw,h=seg0?.sh,top=seg0?.top;

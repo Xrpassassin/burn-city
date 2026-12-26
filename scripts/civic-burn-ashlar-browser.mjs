@@ -91,11 +91,12 @@ try{
  for(const config of configs){
   const [name,w,h,mobile]=config;let baseline;
   for(const enabled of [false,true]){
-   const {p,ctx,faults,assetRequests}=await boot(config,{civicground:'1',mausoleum:'1',burnpediment:'1',burnashlar:enabled?'1':'0'});
+   const {p,ctx,faults,assetRequests}=await boot(config,{civicground:'1',...(enabled?{}:{burnashlar:'0'})});
    try{
     const state=await p.evaluate(worldSig),material=await p.evaluate(()=>{const n=window.__city.N.BURN,m=n.mausoleumMat;
      return {defines:m.defines,body:n.group.children.filter(o=>o.material===m).length,other:window.__city.E.nodes.filter(o=>o!==n&&o.mausoleumMat).length};});
     assert.deepEqual(material.defines,enabled?{BURN_ASHLAR:''}:{});assert.equal(material.body,4);assert.equal(material.other,0);
+    if(enabled){const q=new URL(p.url()).searchParams;assert.ok(['mausoleum','burnpediment','burnashlar'].every(flag=>!q.has(flag)),'native adopted BURN has no preview flags');}
     assert.deepEqual([...assetRequests].sort(),['/assets/mausoleum/marble003-color.webp','/assets/mausoleum/marble006-color.webp']);
     if(!enabled){baseline=state;}else{
      assert.deepEqual(state,baseline,'actual token values, whole BURN/other hero geometry, rails, roads, ground masks, collider and render pass parity');

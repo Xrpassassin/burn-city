@@ -13,6 +13,8 @@ on:
       - 'client/js/npc-life-core.mjs'
       - 'client/data/citizens/*.json'
       - 'scripts/city-shared-resident-routine-*.mjs'
+      - 'scripts/city-resident-default-*.mjs'
+      - 'scripts/city-resident-default-preview-server.cjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,6 +56,64 @@ jobs:
         with:
           name: aion-named-resident-native
           path: /tmp/aion-routine-shots
+          if-no-files-found: ignore
+  named-aion-default:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test server/city-residents-policy.test.js server/city-residents-routine.test.js server/city-resident-social.test.js
+      - name: Actual normal room defaults and independent rollback
+        run: |
+          for mode in default routine-off resident-off civic-off; do
+            flags=()
+            if [ "$mode" = routine-off ]; then flags+=(CITY_SHARED_RESIDENT_ROUTINE=0); fi
+            if [ "$mode" = resident-off ]; then flags+=(CITY_SHARED_RESIDENT=0); fi
+            if [ "$mode" = civic-off ]; then flags+=(CITY_CIVIC_SIM=0); fi
+            data=$(mktemp -d)
+            env "${flags[@]}" DATA_DIR="$data" PORT=8386 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 BURN_UNIVERSE_PILOT=1 node scripts/city-resident-default-preview-server.cjs >"/tmp/aion-default-$mode.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in {1..40}; do curl -fsS http://127.0.0.1:8386/health && break; sleep .3; done
+            node scripts/city-resident-default-rollback-rooms.mjs http://127.0.0.1:8386 "$mode"
+            if [ "$mode" = default ]; then node scripts/city-shared-resident-routine-rooms.mjs http://127.0.0.1:8386 on; fi
+            test ! -e "$data/npc-city-routines.db"
+            kill "$pid"
+            wait "$pid" || true
+            trap - EXIT
+          done
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8386 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/aion-default-nonproduction.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8386/health && break; sleep .3; done
+          node scripts/city-resident-default-rollback-rooms.mjs http://127.0.0.1:8386 resident-off
+          test ! -e "$data/npc-city-routines.db"
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Native root entry and ordinary phone/desktop shared decision
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8386 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 BURN_UNIVERSE_PILOT=1 node scripts/city-resident-default-preview-server.cjs >/tmp/aion-default-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8386/health && break; sleep .3; done
+          ROUTINE_DEFAULT_TEST=1 ROUTINE_SHOTS=/tmp/aion-default-native-shots node scripts/city-shared-resident-routine-browser.mjs http://127.0.0.1:8386
+          test ! -e "$data/npc-city-routines.db"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-named-default-native
+          path: |
+            /tmp/aion-default-native-shots
+            /tmp/aion-default-*.log
           if-no-files-found: ignore
   routine-persistence:
     runs-on: ubuntu-24.04

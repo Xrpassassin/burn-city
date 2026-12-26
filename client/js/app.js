@@ -511,8 +511,8 @@ const matCache={};const towerMat=c=>matCache[c]||(matCache[c]=bMat(c,1.15));
 const stdCache={};const neonStd=(c,k)=>stdCache[c+'_'+k]||(stdCache[c+'_'+k]=new THREE.MeshStandardMaterial({color:0x0b1020,emissive:c,emissiveIntensity:k,metalness:.9,roughness:.3}));
 
 await stage(0.3,'Raising towers');
-// The optional landmark loads just two small local albedos. Ordinary city
-// entry never fetches them; on failure the original profile falls back safely.
+// Classical landmarks share two small local albedos. BURN uses them by
+// default; on failure the original profile falls back safely.
 const MAUSOLEUM_PROFILES_ACTIVE=E.nodes.map(n=>mausoleumProfile(n,Q,planet)).filter(Boolean);
 const MAUSOLEUM_TEXTURES=MAUSOLEUM_PROFILES_ACTIVE.length?await loadMausoleumTextures(THREE,R):null;
 const MAUSOLEUM_ARTS=new Map();

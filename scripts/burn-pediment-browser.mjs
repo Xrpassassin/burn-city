@@ -254,7 +254,7 @@ async function enter(p,ctx,mobile,w,h,shot){
 try{for(const config of configs){
  const [name,w,h,mobile]=config;let prior,dayProof;const views=new Map();
  for(const enabled of [false,true]){
-  const {p,ctx,faults,assetRequests}=await boot(config,{civicground:'1',mausoleum:'1',...(enabled||mobile?{burnpediment:enabled?'1':'0'}:{})});
+  const {p,ctx,faults,assetRequests}=await boot(config,{civicground:'1',burnashlar:'0',...(enabled?{}:{burnpediment:'0'})});
   try{
     const state=await p.evaluate(worldSig),art=await artState(p);
     assert.deepEqual([...assetRequests].sort(),['/assets/mausoleum/marble003-color.webp','/assets/mausoleum/marble006-color.webp']);

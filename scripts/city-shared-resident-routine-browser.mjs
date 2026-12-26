@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 assert.equal(new URL(origin).hostname,'127.0.0.1');
 const shots=process.env.ROUTINE_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
-const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const browser=await chromium.launch({...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{}),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const clients=[],wait=120000,delay=ms=>new Promise(r=>setTimeout(r,ms));
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const press=({touch},loc)=>touch?loc.tap():loc.click();
@@ -31,7 +31,7 @@ async function open(touch){
       if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift();}
     }catch{}});
   });
-  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.8,55.8,-0.82':'3,52.5,-2.08',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,civicsim:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
+  await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'2.8,55.8,-0.82':'3,52.5,-2.08',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,...(process.env.ROUTINE_DEFAULT_TEST==='1'?{}:{civicsim:'1'})}),{waitUntil:'domcontentloaded',timeout:wait});
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&
     window.__citySharedResidents.every(r=>r[8]==='aion-routine')&&window.__citySharedResidents.every(r=>window.__cityCitizens.agents.some(a=>a.named?.id===r[0]&&a.authorityBound))&&
@@ -126,6 +126,31 @@ async function selected(client,seq,start){
     f.activity?.match(/quieter spot|after disturbance/)&&f.tag?.includes('Dex'))||false,{seq,start},{timeout:35000}).then(h=>h.jsonValue());
 }
 const persistence=process.env.ROUTINE_PERSISTENCE_TEST==='1';
+async function ordinaryDefaultEntry(){
+  // Same root page players use, no game/preview query parameters. The only
+  // query picks this isolated loopback server (existing trusted local dev
+  // behavior); low graphics is a saved player setting, not feature gating.
+  const c=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:.6,serviceWorkers:'block'});
+  try{
+    await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
+    await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await c.addInitScript(()=>localStorage.setItem('bc_quality','low'));
+    const p=await c.newPage(),welcomes=[],errors=[];
+    p.on('pageerror',e=>errors.push(e.message));
+    p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')==='city')ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='w')welcomes.push(m)}catch{}})});
+    await p.goto(origin+'/?citysrv='+encodeURIComponent(origin),{waitUntil:'domcontentloaded',timeout:wait});
+    await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&
+      window.__citySharedResidents.every(r=>r[8]==='aion-routine')&&window.__citySharedResidents.every(r=>window.__cityCitizens.agents.filter(a=>a.named?.id===r[0]&&a.authorityBound&&!a.hidden).length===1)&&
+      !window.__cityWanted.active&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
+    assert.deepEqual([...new URL(p.url()).searchParams.keys()],['citysrv']);
+    assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(welcomes.at(-1)?.civic);
+    assert.deepEqual(welcomes.at(-1)?.residents.map(r=>r[0]),['calloway','dex']);
+    const data=await p.evaluate(()=>({rows:window.__citySharedResidents,actors:window.__cityCitizens.agents.filter(a=>['calloway','dex'].includes(a.named?.id)).map(a=>({id:a.named.id,activity:a.sharedLifeActivity,authorityBound:a.authorityBound})),active:!!window.__cityWanted.active}));
+    assert.equal(data.active,false);assert.ok(data.actors.every(a=>a.authorityBound&&a.activity));
+    assert.deepEqual(errors,[]);
+    console.log('ordinary root page • no feature query',JSON.stringify(data));
+  } finally{await c.close();}
+}
 async function reopenRoom(cause,before){
   // Exercise the real application's presence-pause/resume lifecycle.
   // No server pose, actor, motion or decision override. Both original pages
@@ -168,6 +193,7 @@ async function reopenRoom(cause,before){
   if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/routine-persistent-'+(c.touch?'phone':'desktop')+'.png'});
 }
 try{
+  if(process.env.ROUTINE_DEFAULT_TEST==='1')await ordinaryDefaultEntry();
   const actor=await open(true),freeze=await actor.c.newCDPSession(actor.p);let observer;
   await freeze.send('Page.setWebLifecycleState',{state:'frozen'});
   try{observer=await open(false);}finally{await freeze.send('Page.setWebLifecycleState',{state:'active'});await freeze.detach();}

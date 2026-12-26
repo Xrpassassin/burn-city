@@ -1,4 +1,5 @@
 import { visitSharedWorld } from './planet-entry-policy.mjs';
+import {mineCityEnabled} from '../mine/city-return.mjs';
 import {golfCityEnabled} from '../golf/return.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
@@ -52,6 +53,7 @@ body.wl-travel #bcMoveGamesPanel [data-move=estates],body.wl-travel #bcMoveGames
 #bcMoveGamesPanel .bc-mg-games [data-game]:focus-visible{outline:2px solid #ffe6ae;outline-offset:2px}
 #bcMoveGamesPanel .bc-mg-games [data-game]:hover{box-shadow:inset 0 0 0 1px #ffc67b88}
 #bcMoveGamesPanel .bc-mg-cover{height:54px;width:100%;border-radius:5px;object-fit:cover;background:linear-gradient(150deg,#562d36,#192336);border:1px solid #ffc38638;box-sizing:border-box}
+#bcMoveGamesPanel [data-game=ember-mine] .bc-mg-icon{display:grid;place-items:center;width:100%;height:54px;border-radius:5px;background:linear-gradient(150deg,#553b27,#222329);border:1px solid #ffc38638;box-sizing:border-box;font-size:28px;color:#ffd6a1}
 #bcMoveGamesPanel [data-game=arena] .bc-mg-cover{object-fit:contain;background:linear-gradient(125deg,#283927,#101713)}
 #bcMoveGamesPanel .bc-mg-games [data-game] small{color:#ddd0c9;line-height:1.3}
 #bcMoveGamesPanel .bc-mg-foot{margin:12px 2px 0;color:#89888f;font:11px/1.45 var(--f-ui,system-ui)}
@@ -141,7 +143,7 @@ panel.innerHTML = `
    <p class="bc-mg-foot">This menu is the complete directory for travel and play. <a href="city-credits.html" target="_blank" rel="noopener" style="color:#ffbd84">City artists &amp; licenses</a></p>
   </section>
  </section>`;
-if(Q.get('mine')==='1'&&Q.get('planetary')!=='1'&&(!Q.has('city')||Q.get('city')==='xrpl'))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
+if(mineCityEnabled(Q))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon" aria-hidden="true">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
 const bar=document.getElementById('btns');
 if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);

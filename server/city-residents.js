@@ -6,6 +6,7 @@ const REACTION_MS=3500, OBSERVE_MS=7000, OBSERVE_RADIUS=16, SUPPORT_MS=7000;
 const DUTY_WALK=1.15, DUTY_HOLD_MS=3000, DUTY_CLEARANCE=1.8;
 const { SHARED_OFFICER }=require('../client/js/citizens-core.mjs');
 const {createRoutine,stepRoutine,recordRoutineDisturbance}=require('./city-residents-routine');
+const {createOfficerRoutine,stepOfficerRoutine,recordOfficerReport}=require('./city-officer-routine');
 const OFFICER_ROUTE=Object.freeze({id:SHARED_OFFICER.id,x0:-3,z0:59,x1:1,z1:59,leg:5000,rest:2000});
 const ROUTES=Object.freeze([
   Object.freeze({id:'calloway',x0:-9,z0:54,x1:-6,z1:54,leg:3750,rest:2300}),
@@ -46,9 +47,9 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1'}={}) {
   let version=null,revision=0,t=now;
-  const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null}));
+  const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null,officerMind:route===OFFICER_ROUTE&&officerDecisions?createOfficerRoutine(route,now):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
   const socialModule=social?require('./city-resident-social'):null;
@@ -81,9 +82,10 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         a.valid=checkedRoute({route:r,map,blocked});
         if(a.reaction?.state==='responding')a.reaction.valid=checkedRoute({route:a.reaction.route,map,blocked});
       }
-      if(a.reaction && t>=a.reaction.until){a.paused+=a.reaction.until-a.reaction.at;a.reaction=null;if(a.routine)a.routine.last=t;}
+      if(a.reaction && t>=a.reaction.until){a.paused+=a.reaction.until-a.reaction.at;a.reaction=null;if(a.routine)a.routine.last=t;if(a.officerMind)a.officerMind.last=t;}
       let row=null,phaseName=null,routineFrame=null;
       if(a.routine)routineFrame=stepRoutine(a.routine,t,!!a.reaction,a.valid);
+      else if(a.officerMind)routineFrame=stepOfficerRoutine(a.officerMind,t,!!a.reaction,a.valid);
       if(a.valid&&a.reaction?.state==='responding'){
         // A changed/blocked layout cannot leak a path through geometry. Hide
         // this one authority row while invalid; no substitute local actor.
@@ -102,7 +104,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         const yaw=forward?Math.atan2(r.x1-r.x0,r.z1-r.z0):Math.atan2(r.x0-r.x1,r.z0-r.z1);
         row=[r.id,x,0,z,a.reaction?a.reaction.yaw:yaw,a.reaction?0:leg<r.leg?1:0];
       }
-      const routineMeta=!a.reaction&&routineFrame?.reason?['aion-routine',routineFrame.goal,routineFrame.reason,...(routineFrame.causeSeq?[routineFrame.causeSeq]:[])]:[];
+      const routineMeta=!a.reaction&&routineFrame?.reason?[a.officerMind?'aion-duty':'aion-routine',routineFrame.goal,routineFrame.reason,...(routineFrame.causeSeq?[routineFrame.causeSeq]:[])]:[];
       const next=JSON.stringify([row,a.reaction?.state||'normal',a.reaction?.seq??null,phaseName,a.reaction?.npcHelper??null,routineMeta]);
       if(next!==a.key){a.key=next;a.row=row?[...row,++revision,a.reaction?.state||'normal',...(['observing','reassured'].includes(a.reaction?.state)?[a.reaction.seq,...(a.reaction.npcHelper?['npc-help',a.reaction.npcHelper]:[])]:a.reaction?.state==='responding'?[a.reaction.seq,phaseName]:routineMeta)]:null;dirty=true;}
     }
@@ -159,6 +161,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     if(!r||source.reaction?.state!=='startled'||source.reaction.at!==t||!o||duty.reaction?.state!=='acknowledging'||duty.reaction.at!==t)return false;
     const route=dutyRoute(r,o);if(!route||!checkedRoute({route,map,blocked}))return false;
     const leg=Math.ceil(1000*Math.hypot(route.x1-route.x0,route.z1-route.z0)/DUTY_WALK);
+    recordOfficerReport(duty.officerMind,seq,id,t);
     duty.reaction={at:t,until:t+2*leg+DUTY_HOLD_MS,state:'responding',seq,target:id,incident:p(r[1],r[3]),route,leg,valid:true};
     tick(t);return true;
   }

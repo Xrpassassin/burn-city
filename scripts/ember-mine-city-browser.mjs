@@ -18,10 +18,10 @@ try{
   const ready=()=>page.waitForFunction(()=>window.__ready&&window.__cityWanted?.citywide&&window.__city?.P?.onGround&&window.__bcMenu&&document.body.classList.contains('bc-destinations-ready'),null,{timeout:120000});
   const open=async()=>{await press(page.getByRole('button',{name:'Settings',exact:true}));await press(page.getByRole('tab',{name:'Destinations',exact:true}));};
   if(!mobile){
-   await page.goto(base+'/?'+cityQuery,{waitUntil:'domcontentloaded'});await ready();await open();
-   assert.equal(await card.count(),0,'default-off actual settings directory');
+   await page.goto(base+'/?'+cityQuery+'&mine=0',{waitUntil:'domcontentloaded'});await ready();await open();
+   assert.equal(await card.count(),0,'explicit rollback actual settings directory');
   }
-  await page.goto(base+'/?'+cityQuery+'&mine=1&golf=1',{waitUntil:'domcontentloaded'});await ready();
+  await page.goto(base+'/?'+cityQuery+'&golf=1',{waitUntil:'domcontentloaded'});await ready();
   await open();await card.scrollIntoViewIfNeeded();assert.match(await card.innerText(),/Free local practice.*No payments/s);
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-launcher.png'});
   // Guard a real server-authorized pursuit; the native UI does not leave
@@ -42,7 +42,7 @@ try{
   // Real surface action does not change the city return checkpoint.
   await press(page.locator('#surface'));assert.equal(await page.locator('#location').innerText(),'SAFE HUB');
   if(shots)await page.screenshot({path:shots+'/'+name+'-mine-surface.png'});
-  await Promise.all([page.waitForURL(u=>u.pathname==='/'&&u.searchParams.get('mine')==='1',{timeout:30000}),press(page.locator('#city-return'))]);
+  await Promise.all([page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('mine'),{timeout:30000}),press(page.locator('#city-return'))]);
   await ready();
   const after=await capture();
   assert.ok(Math.hypot(...saved.pose.pos.map((n,i)=>n-after.pos[i]))<.12,'exact returned grounded city position within simulation tolerance');
@@ -55,4 +55,28 @@ try{
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-return.png'});
   assert.deepEqual(faults,[]);console.log(name,'real settings card, active pursuit refusal and exact grounded return',JSON.stringify({before,saved:saved.pose,after}));await ctx.close();
  }
+ // Actual non-XRPL city scenes; only their market/route discovery is fixture-backed.
+ const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});
+ await ctx.route('**/*',r=>{
+  const u=new URL(r.request().url());if(u.origin!==base)return r.abort();
+  if(u.pathname==='/api/universe/routes')return r.fulfill({json:{landingCities:['solana','sui'],railCities:['xrpl','solana','sui'],fullCityPreview:['solana','sui']}});
+  if(u.pathname==='/api/universe/market'){
+   const chain=u.searchParams.get('city'),sym=chain==='sui'?'SUI':'SOL';
+   const native={id:chain,name:sym,symbol:sym,marketCapUsd:5e9,liquidityUsd:400000,priceUsd:12};
+   const projects=Array.from({length:8},(_,i)=>({id:chain+'-token'+i,name:sym+' project '+(i+1),symbol:sym+(i+1),marketCapUsd:5e8-i*1e6,liquidityUsd:57000,priceUsd:1}));
+   const pools=projects.map((x,i)=>({id:chain+'-pool'+i,a:chain,b:x.id,liquidityUsd:500000,volume24hUsd:3000+i}));
+   return r.fulfill({json:{chain,native,projects,pools,rankBasis:'catalog',asOf:Date.now()}});
+  }return r.continue();
+ });
+ await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());
+ const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));
+ for(const id of ['solana','sui']){
+  await page.goto(base+'/?'+cityQuery+'&city='+id+(id==='sui'?'&mine=1&mineportal=1':''),{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(id=>window.__ready&&window.__cityScene===id&&document.querySelector('#loader.done')&&document.body.classList.contains('bc-destinations-ready'),id,{timeout:130000});
+  assert.equal(await page.evaluate(()=>!!window.__burnExperienceRegistry.get('ember-mine')||!!window.__city.S.getObjectByName('ember-mine-entrance')||window.__city.colliders.some(c=>c.mineRock)),false,id+' has no mine registry, mesh or collider');
+  assert.equal(await page.locator('[data-game="ember-mine"]').count(),0,id+' has no mine menu');
+  assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);
+  console.log(id,'actual rendered city excludes mine even with old XRPL opt-in links');
+ }
+ assert.deepEqual(faults,[]);await ctx.close();
 }finally{await browser.close();}

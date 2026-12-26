@@ -1,0 +1,40 @@
+name: AION municipal choice
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-officer-choice-preview.yml'
+      - 'server/city-officer-routine*.js'
+      - 'server/city-residents*.js'
+      - 'server/city-civic-bridge.js'
+      - 'server/city.js'
+      - 'client/js/citizens*.mjs'
+      - 'scripts/civic-officer-visit-browser.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  municipal-choice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test server/city-officer-routine.test.js server/city-residents.test.js server/city-residents-routine.test.js client/js/citizens-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Native trusted incident, checked response and independent later duty choice
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_SHARED_RESIDENT_OFFICER_DECISIONS=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/aion-municipal-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          OFFICER_CHOICES_TEST=1 CIVIC_SHOTS=/tmp/aion-municipal-shots node scripts/civic-officer-visit-browser.mjs http://127.0.0.1:8382
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-municipal-native
+          path: /tmp/aion-municipal-shots
+          if-no-files-found: ignore

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {MINE_TRIP,validPose,canLaunchMine,tripFor,readTrip,mineReturnURL,takeCityTrip} from './city-return.mjs';
+import {MINE_TRIP,mineCityEnabled,minePortalEnabled,validPose,canLaunchMine,tripFor,readTrip,mineReturnURL,takeCityTrip} from './city-return.mjs';
 const pose={pos:[104,0,5],yaw:.4,pitch:-.12,zoom:6.5,fp:false},ticket='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',now=1780000000000;
 const state={preview:true,ready:true,xrpl:true,mode:'explore',grounded:true,passive:true,blocked:false,safeGround:true,pose};
 assert.ok(validPose(pose));assert.ok(canLaunchMine(state));
@@ -30,3 +30,14 @@ assert.equal(createBurnCityExperienceRegistry().get('ember-mine'),null);
 const reg=createBurnCityExperienceRegistry({launchers:{'ember-mine':()=>({navigating:true})}});
 assert.equal(reg.get('ember-mine').available,true);
 assert.equal((await reg.enter('ember-mine')).result.navigating,true);
+
+for(const query of ['', '?city=xrpl', '?mine=1&mineportal=1']){assert.ok(mineCityEnabled(query));assert.ok(minePortalEnabled(query));}
+for(const query of ['?mine=0','?mine=0&mineportal=1','?mine=unknown','?city=solana','?city=sui&mine=1&mineportal=1','?planetary=1','?city=base&mine=1']){assert.equal(mineCityEnabled(query),false,query);assert.equal(minePortalEnabled(query),false,query);}
+assert.ok(mineCityEnabled('?mineportal=0'));assert.equal(minePortalEnabled('?mineportal=0'),false);
+for(const flag of ['', '&mineportal=0']){
+ const normal=tripFor('https://city.test/game/?q=low'+flag,pose,ticket,now);assert.ok(normal);
+ data.set(MINE_TRIP,JSON.stringify(normal));const returnURL=new URL(mineReturnURL('https://city.test/game/mine/?trip='+ticket,store,now));
+ assert.equal(returnURL.searchParams.has('mine'),false);assert.equal(returnURL.searchParams.get('mineportal'),flag?'0':null);
+ assert.deepEqual(takeCityTrip(store,returnURL.search,now),pose);assert.equal(takeCityTrip(store,returnURL.search,now),null);
+}
+for(const q of ['mine=0','city=solana','city=sui&mine=1','planetary=1'])assert.equal(tripFor('https://city.test/?'+q,pose,ticket,now),null);

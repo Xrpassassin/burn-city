@@ -102,3 +102,8 @@ test('five-hole launch and one-use City return preserve explicit preview and rea
  const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'5');
  assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
 });
+
+test('Cypress visual rollback is independently preserved without carrying other city parameters',()=>{
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=5&cypressgrove=0&mode=explore'),base+'golf/?round=5&cypressgrove=0');
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=5&cypressgrove=invalid'),base+'golf/?round=5');
+});

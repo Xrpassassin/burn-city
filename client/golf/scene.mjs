@@ -1,7 +1,7 @@
 // A lightweight authored golf landscape. Shared metre-based elevation and lies from course.mjs.
 import * as THREE from 'three';
-import {COURSE,modelFor,BALL_RADIUS} from './course.mjs';
-import {courseGroundArt,artTreeProfile,crownRadius} from './course-art.mjs';
+import {COURSE,CYPRESS_HOLLOW,modelFor,BALL_RADIUS} from './course.mjs';
+import {courseGroundArt,artTreeProfile,crownRadius,cypressTreeProfile,cypressCrownVertex} from './course-art.mjs';
 const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
 const colors={tee:0x739452,fairway:0x528c47,green:0x77a95d,rough:0x536747,sand:0xc8b38a};
@@ -31,16 +31,23 @@ function terrain(art,model,rand){
   }
   const mesh=new THREE.Mesh(geo,material);mesh.name='golf-terrain';return mesh;
 }
-function crownGeometry(detail,art,secondary=false){
+function crownGeometry(detail,art,secondary=false,cypress=false){
   const geo=new THREE.IcosahedronGeometry(1,detail);
-  if(art){
+  if(cypress){
+    const p=geo.attributes.position,n=geo.attributes.normal,colors=new Float32Array(p.count*3);
+    for(let i=0;i<p.count;i++){
+      const v=cypressCrownVertex(p.getX(i),p.getY(i),p.getZ(i),secondary);
+      p.setXYZ(i,...v.position);n.setXYZ(i,...v.normal);colors.fill(v.shade,i*3,i*3+3);
+    }
+    p.needsUpdate=true;n.needsUpdate=true;geo.setAttribute('color',new THREE.BufferAttribute(colors,3));geo.computeBoundingSphere();
+  }else if(art){
     const p=geo.attributes.position;
     for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),r=crownRadius(x,y,z,secondary);p.setXYZ(i,x*r,y*r,z*r);}
     p.needsUpdate=true;geo.computeBoundingSphere();
   }
   return geo;
 }
-function trees(scene,art,model,rand){
+function trees(scene,art,model,rand,cypress=false){
   const {course,heightAt,surfaceAt}=model;
   const trunks=[],canopies=[];
   const bounds=course.bounds,legacy=course===COURSE;
@@ -54,14 +61,16 @@ function trees(scene,art,model,rand){
     canopies.push({x,y:y+h*.74,z,h,s,color:new THREE.Color().setHSL(.22+rand()*.065,.30+rand()*.17,.23+rand()*.10)});
   }
   const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.13,.25,1,7),mat(0x5a4931),trunks.length);
-  const leaf=new THREE.InstancedMesh(crownGeometry(2,art),mat(0xffffff),canopies.length);
-  const leaf2=new THREE.InstancedMesh(crownGeometry(1,art,true),mat(art?0xb7c3a8:0x839374),canopies.length);
+  const leafMaterial=mat(0xffffff),upperMaterial=mat(art?0xb7c3a8:0x839374);
+  if(cypress){leafMaterial.vertexColors=true;upperMaterial.vertexColors=true;}
+  const leaf=new THREE.InstancedMesh(crownGeometry(2,art,false,cypress),leafMaterial,canopies.length);
+  const leaf2=new THREE.InstancedMesh(crownGeometry(1,art,true,cypress),upperMaterial,canopies.length);
   const d=new THREE.Object3D();
   trunk.name='golf-trunks';leaf.name='golf-foliage';leaf2.name='golf-foliage-upper';
   trunks.forEach((p,i)=>{d.position.set(p.x,p.y,p.z);d.scale.set(p.s,p.h*.7,p.s);d.rotation.set(0,0,0);d.updateMatrix();trunk.setMatrixAt(i,d.matrix)});
   canopies.forEach((p,i)=>{
     const yaw=rand()*6.28; // preserve the original seeded sequence and hills.
-    const a=art?artTreeProfile(i):null;if(course.drop&&a&&i>=54){a.width*=.73;a.depth*=.73;a.height*=1.25;}const color=art?new THREE.Color().setHSL(a.hue,a.saturation,a.lightness):p.color;
+    const a=art?(cypress?cypressTreeProfile(i):artTreeProfile(i)):null;if(!cypress&&course.drop&&a&&i>=54){a.width*=.73;a.depth*=.73;a.height*=1.25;}const color=art?new THREE.Color().setHSL(a.hue,a.saturation,a.lightness):p.color;
     d.position.set(p.x,art?p.y+p.h*(a.crownOffset-.74):p.y,p.z);
     d.scale.set(p.h*(a?.width??.32),p.h*(a?.height??.43),p.h*(a?.depth??.28));d.rotation.set(0,yaw,a?.lean??.1);d.updateMatrix();leaf.setMatrixAt(i,d.matrix);leaf.setColorAt(i,color);
     if(art){d.position.x+=p.h*a.secondX*Math.cos(yaw);d.position.z+=p.h*a.secondX*Math.sin(yaw);d.position.y+=p.h*a.secondY;d.scale.multiplyScalar(a.secondScale);d.rotation.y+=.83}
@@ -72,12 +81,12 @@ function trees(scene,art,model,rand){
   return {trunk,leaf,leaf2};
 }
 function addMesh(scene,g,m,p){const o=new THREE.Mesh(g,m);o.position.set(...p);scene.add(o);return o}
-export function makeScene({art=false,course=COURSE}={}){
+export function makeScene({art=false,course=COURSE,cypressGrove=true}={}){
   const model=modelFor(course),{heightAt}=model,rand=seeded(course.seed??8301);
   const scene=new THREE.Scene();scene.background=new THREE.Color(0xabc5cc);scene.fog=new THREE.Fog(0xabc5cc,120,410);
   scene.add(new THREE.HemisphereLight(0xe4f0ff,0xa99c7d,2.35));const sun=new THREE.DirectionalLight(0xffe1b6,2.4);sun.position.set(-40,55,-26);scene.add(sun);
   const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,course.baseY??-.9,course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2);scene.add(base);
-  const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand);
+  const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand,art&&course===CYPRESS_HOLLOW&&cypressGrove);
   const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(0x687c77),17),d=new THREE.Object3D();
   for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,(course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2)+Math.sin(angle)*190);d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);
   const pin=course.pin,py=heightAt(pin.x,pin.z);

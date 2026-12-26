@@ -1,12 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createPractice,CLUBS,COURSE,heightAt,surfaceAt,distance,bearing,recommend,readBest,saveBest,IMPACT_TIME,shotFeedback} from './physics.mjs';
+import {createPractice,CLUBS,COURSE,heightAt,surfaceAt,distance,bearing,recommend,readBest,saveBest,IMPACT_TIME,shotFeedback,greenRead,greenReadText} from './physics.mjs';
 import {cityReturnFrom,commitCityReturn,RETURN_KEY} from './return.mjs';
+import {FOUR_HOLES} from './course.mjs';
 function settle(g,step=1/60){
   for(let n=0;n<5000&&!['ready','holed'].includes(g.state.phase);n++)g.advance(step);
   assert.ok(['ready','holed'].includes(g.state.phase),'all actual shots stop or hole');
 }
 const edge=bearing(COURSE.tee,COURSE.pin);
+test('green read is actual pin rise and local fall relative to aim, never a shot mutation',()=>{
+  for(const [i,c] of FOUR_HOLES.entries()){
+    const s={phase:'ready',ball:{x:c.pin.x,z:c.pin.z-3}},before=JSON.stringify(s);
+    const r=greenRead(s,'putter',0,c);
+    assert.ok(Math.abs(r.pinRiseCm-(i===3?4.2:.6))<1e-9);
+    assert.ok(Math.abs(r.fallRightPct-(i===3?-.4:-.3))<1e-9);
+    assert.ok(Math.abs(greenRead(s,'putter',180,c).fallRightPct+r.fallRightPct)<1e-9);
+    assert.ok(greenRead({...s,ball:{x:c.pin.x,z:c.pin.z+3}},'putter',0,c).pinRiseCm<0);
+    assert.equal(greenRead(s,'driver',0,c),null);
+    assert.equal(greenRead(s,'putter',NaN,c),null);
+    assert.equal(greenRead({...s,phase:'moving'},'putter',0,c),null);
+    assert.equal(greenRead({...s,ball:c.tee},'putter',0,c),null);
+    assert.equal(JSON.stringify(s),before);
+  }
+  assert.equal(greenReadText({pinRiseCm:0,fallRightPct:0}),'Pin level · Fall level');
+});
 test('17 clubs and shared course surfaces',()=>{
   assert.equal(CLUBS.length,17);assert.equal(new Set(CLUBS.map(c=>c.id)).size,17);
   assert.equal(surfaceAt(0,0),'tee');assert.equal(surfaceAt(1,80),'fairway');assert.equal(surfaceAt(32,80),'rough');assert.equal(surfaceAt(18,125),'sand');assert.equal(surfaceAt(5,132),'green');

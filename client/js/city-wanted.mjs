@@ -1,5 +1,6 @@
 import { sharedResidentRow, sharedResidentInteractable, SHARED_RESIDENT_IDS } from './citizens-core.mjs';
 import * as THREE from 'three';
+import {buildPatrolArt,useCivicScoutArt} from './civic-scout-art.mjs';
 import { CITY_PULSE as PULSE, CITY_LANCER as LANCER } from './city-pulse-spec.mjs';
 import { cityPulseVisual } from './city-pulse-visual.mjs';
 import { buildPlayerWalker } from './walker.js';
@@ -25,6 +26,7 @@ export function makeCityWanted({ world, peers, send, self }) {
   let enabled=false, citywide=false, fightLayout=null, panel, post, patrol, css, armed=false, own, eventText='', eventUntil=0;
   let gearWheel, entryDialog, equipped=null, predicted, intentAt=0, parkedCar, carArmed=false;
   const wanted=new Map();
+  const patrolArtRollback=new URLSearchParams(location.search).get('patrolart')==='0';
   const combat=makeInfamousCombat();
   const gearFx=makeInfamousGearFx();
   let gear=null,spawnedVehicle=null,selectedVehicleSku=INFAMOUS_VEHICLES[0]?.sku,previewPending=false,previewGeneration=0,armorFlashUntil=0;
@@ -402,11 +404,21 @@ export function makeCityWanted({ world, peers, send, self }) {
       post.name='wanted-plaza-marshal';
       w.S.add(post);
     }
+    const scout=useCivicScoutArt(citywide,patrolArtRollback);
     if (!patrol&&wanted.size) {
-      patrol=new THREE.InstancedMesh(new THREE.OctahedronGeometry(.46),new THREE.MeshBasicMaterial({color:0xff754d}),60);
+      const art=buildPatrolArt(THREE,scout);
+      patrol=new THREE.InstancedMesh(art.geometry,art.material,60);
       patrol.name='wanted-patrol-drones';
+      patrol.userData.civicScout=scout;
       patrol.count=0;patrol.frustumCulled=false;
       world().S.add(patrol);
+    } else if(patrol&&patrol.userData.civicScout!==scout) {
+      // A fresh room capability can change on reconnect. Preserve the one
+      // existing instance object and its original motion/count/cull policy,
+      // but restore the legacy art if the new room uses checkpoint Wanted.
+      const art=buildPatrolArt(THREE,scout);
+      patrol.geometry.dispose();patrol.material.dispose();
+      patrol.geometry=art.geometry;patrol.material=art.material;patrol.userData.civicScout=scout;
     }
   }
   const matrix=new THREE.Matrix4();

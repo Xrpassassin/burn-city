@@ -11,3 +11,8 @@ export const ROUND_TOTAL=7;
 // measured driver lay-up, backspun approach, then a slope-aware short putt.
 export const ROUND4_PLAN=[...ROUND_PLAN,[['driver',-10,88,'neutral'],['8i',0,90,'backspin'],['putter',0,28,'neutral']]];
 export const ROUND4_TOTAL=10;
+
+// Downhill first landing on the narrow fairway, an actual roll between the
+// flank bunkers, then a slope-aware putt across the green.
+export const ROUND5_PLAN=[...ROUND4_PLAN,[['4h',.5,94,'neutral'],['putter',1,40,'neutral']]];
+export const ROUND5_TOTAL=12;

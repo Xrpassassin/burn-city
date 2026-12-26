@@ -94,3 +94,11 @@ test('four-hole launch and one-use City return preserve explicit preview and rea
  const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'4');
  assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
 });
+
+test('five-hole launch and one-use City return preserve explicit preview and real pose',()=>{
+ const storage=memory(),a=prepareGolfLaunch(base+'?golf=1&round=5&q=low',geo,'xrpl',null,tripA);
+ assert.ok(a);assert.equal(new URL(a.target).searchParams.get('round'),'5');assert.equal(new URL(a.target).searchParams.get('golfTrip'),tripA);
+ storage.setItem(RETURN_KEY,JSON.stringify(a.record));
+ const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'5');
+ assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
+});

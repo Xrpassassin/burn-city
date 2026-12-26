@@ -66,11 +66,21 @@ export const COPPER_RIDGE=Object.freeze({
   split:true,baseY:-1.5,greenSlope:Object.freeze({x:.004,z:.014})
 });
 export const FOUR_HOLES=Object.freeze([...HOLES,COPPER_RIDGE]);
+// Fifth original practice hole: elevated tee above a wooded hollow, with a
+// narrow fairway and mapped bunkers guarding the actual sloping green.
+export const CYPRESS_HOLLOW=Object.freeze({
+  ...authoredHole({id:'ember-links-cypresshollow',name:'Cypress Hollow',hole:5,par:3,
+    tee:{x:10,z:0},pin:{x:-9,z:155},bounds:{minX:-48,maxX:48,minZ:-12,maxZ:182},
+    bunkers:[{x:-20,z:129,rx:10,rz:13},{x:5,z:136,rx:9,rz:11},{x:-9,z:173,rx:8,rz:5}],
+    green:{rx:11,rz:10.5},apron:{rx:15,rz:14},fairwayWidth:9,bend:7,relief:.6,seed:40511}),
+  drop:4.8,baseY:-1.8,greenSlope:Object.freeze({x:-.012,z:.006})
+});
+export const FIVE_HOLES=Object.freeze([...FOUR_HOLES,CYPRESS_HOLLOW]);
 // Isolated samplers: no mutable active-course global, so independent rounds
 // can be simulated concurrently. Hole 1 keeps its exact original functions.
 export function modelFor(course=COURSE){
   if(course===COURSE)return {course,surfaceAt,heightAt,slopeAt,inside};
-  if(!FOUR_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
+  if(!FIVE_HOLES.includes(course))throw new TypeError('Unknown authored golf hole');
   const {tee,pin,bounds,bunkers}=course, g={...pin,...course.green},a={...pin,...course.apron};
   const teeShape={...tee,rx:5,rz:7},teeSlope={...tee,rx:8,rz:12};
   const progress=z=>clamp((z-tee.z)/(pin.z-tee.z),0,1);
@@ -97,6 +107,7 @@ export function modelFor(course=COURSE){
     const t=progress(z);
     let y=(.28*Math.sin(z*.047)+.25*Math.sin(x*.093+z*.036)+.16*Math.cos(x*.17-z*.071)+course.relief*Math.sin(Math.PI*t))*greenWeight*teeWeight;
     y+=(1-greenWeight)*((course.greenSlope?.x??.003)*(x-pin.x)+(course.greenSlope?.z??.002)*(z-pin.z));
+    if(course.drop)y+=course.drop*(1-smooth(t));
     for(const b of bunkers){const q=ell(x,z,b);if(q<1)y-=.42*Math.pow(1-q,2);}
     return y;
   }

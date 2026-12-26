@@ -47,6 +47,7 @@ function trees(scene,art,model,rand){
   for(let i=0;i<84;i++){let sign=i%2===0?1:-1,x=sign*(27+rand()*15),z=-7+rand()*160,h=3.3+rand()*5;
     if(!legacy){x=sign>0?bounds.maxX-3-(x-27):bounds.minX+3-(x+27);z=bounds.minZ+5+(z+7)/160*(bounds.maxZ-bounds.minZ-10);}
     if(i>72){x=-34+rand()*68;z=151+rand()*5;if(!legacy){x=(bounds.minX+bounds.maxX)/2+x/68*(bounds.maxX-bounds.minX-10);z=bounds.maxZ-7+z-151;}}
+    if(course.drop&&i>=64&&i<73){x=(i%2===0?-1:1)*(28+rand()*5);z=113+(i-64)*4.2;}
     if(surfaceAt(x,z)!=='rough')continue;
     const y=heightAt(x,z),s=.85+rand()*.6;
     trunks.push({x,y:y+h*.35,z,s,h});
@@ -60,7 +61,7 @@ function trees(scene,art,model,rand){
   trunks.forEach((p,i)=>{d.position.set(p.x,p.y,p.z);d.scale.set(p.s,p.h*.7,p.s);d.rotation.set(0,0,0);d.updateMatrix();trunk.setMatrixAt(i,d.matrix)});
   canopies.forEach((p,i)=>{
     const yaw=rand()*6.28; // preserve the original seeded sequence and hills.
-    const a=art?artTreeProfile(i):null,color=art?new THREE.Color().setHSL(a.hue,a.saturation,a.lightness):p.color;
+    const a=art?artTreeProfile(i):null;if(course.drop&&a&&i>=54){a.width*=.73;a.depth*=.73;a.height*=1.25;}const color=art?new THREE.Color().setHSL(a.hue,a.saturation,a.lightness):p.color;
     d.position.set(p.x,art?p.y+p.h*(a.crownOffset-.74):p.y,p.z);
     d.scale.set(p.h*(a?.width??.32),p.h*(a?.height??.43),p.h*(a?.depth??.28));d.rotation.set(0,yaw,a?.lean??.1);d.updateMatrix();leaf.setMatrixAt(i,d.matrix);leaf.setColorAt(i,color);
     if(art){d.position.x+=p.h*a.secondX*Math.cos(yaw);d.position.z+=p.h*a.secondX*Math.sin(yaw);d.position.y+=p.h*a.secondY;d.scale.multiplyScalar(a.secondScale);d.rotation.y+=.83}

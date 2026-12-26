@@ -47,7 +47,7 @@ export function courseGroundArt(course=COURSE){
   // Copper Ridge's narrower second mowing pattern catches slightly more
   // sun; mapped sand has a shallow darker lip at the real lie boundary.
   // The entire effect lives in the existing single terrain texture.
-  if(course.split){
+  if(course.split||course.drop){
    if(lie==='fairway'&&fairwayRoute?.(x,z)==='right')light+=.045;
    if(lie==='sand'){
     let edge=0;for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){

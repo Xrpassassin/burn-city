@@ -135,6 +135,7 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
 .round-scorecard span{padding:3px 5px;border-radius:4px;background:#0e251c;border:1px solid #ffffff36;font-size:11px;white-space:nowrap}
 
 .golf-round-four .round-scorecard{grid-template-columns:repeat(4,minmax(0,1fr))}
+.golf-round-five .round-scorecard{grid-template-columns:repeat(5,minmax(0,1fr))}
 
 /* Same header row on phones: free practice formats are discoverable without
    a private URL, while the City button and the complete course/dock remain. */

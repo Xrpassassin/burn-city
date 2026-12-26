@@ -23,7 +23,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
  // Keep the private showroom's stable ordering and eight-car roster; room vehicles
  // are appended only while the server advertises the XRPL fleet.
  let curbMounted=false;
- let pending=null,seatScene=null,observedSeat=null;
+ let pending=null,seatScene=null,observedSeat=null,heartbeatBlocked=false;
  const confirmation=makeCurbConfirmation();
  if(curb){document.addEventListener('visibilitychange',confirmation.clear);window.addEventListener('blur',confirmation.clear);}
  const feedback=text=>{instruments.feedback(text);hitLabel=1.8;};
@@ -221,6 +221,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
  }
  let entry=null;
  const takePublic=q=>{
+  heartbeatBlocked=false;
   active=q;pending=null;c.P.near=null;
   cPos.set(q.x,0,q.z);c.P.vel.set(0,0,0);
  };
@@ -245,6 +246,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
   // Stop only the visual handoff while Stand down is in flight. The
   // server remains the sole authority for wanted state and vehicle ownership.
   noteLeaveIntent(){
+   if(isPublic(active))heartbeatBlocked=true;
    if(!pending||pending.leaving)return;
    pending.leaving=true;seatScene?.reset();restoreCurb(pending);
   },
@@ -254,6 +256,7 @@ export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=fals
   get pendingClaimQueued(){return !!pending&&pending.submitted===null&&!pending.leaving;},
   acceptsPublic:()=>isPublic(active)||isPublic(getNear())||!!pending,
   get publicDrive(){return isPublic(active)?[active.x,active.z,active.yaw]:null;},
+  get publicHeartbeatId(){return !heartbeatBlocked&&!pending&&isPublic(active)&&publicOn()&&accessible()&&active.driver===window.__cityCurbCars?.self?active.publicId:null;},
   reply(m){
    if(m.op==='correct'&&isPublic(active)&&m.id===active.publicId&&Array.isArray(m.pose)){
     const [x,z,yaw]=m.pose;Object.assign(active,{x,z,yaw,speed:0});return;

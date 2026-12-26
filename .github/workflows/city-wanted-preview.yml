@@ -31,6 +31,7 @@ on:
       - 'scripts/city-curb-fleet-browser.mjs'
       - 'scripts/city-shared-seat-browser.mjs'
       - 'scripts/city-curb-active-browser.mjs'
+      - 'scripts/city-curb-heartbeat-browser.mjs'
       - 'scripts/city-curb-stand-down.mjs'
       - 'scripts/city-curb-cancel-browser.mjs'
       - 'client/js/city.js'
@@ -296,12 +297,41 @@ jobs:
             artifacts/shared-seat
             /tmp/shared-seat.log
 
+  curb-heartbeat-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test client/js/city-curb-confirm.test.mjs server/city-vehicle-claim.test.js server/city-curb-admission.test.js
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real foreground curb lease across sparse rendering, release and disconnect
+        shell: bash
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/curb-heartbeat-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          node scripts/city-curb-heartbeat-browser.mjs http://127.0.0.1:8387 2>&1 | tee /tmp/curb-heartbeat-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: curb-heartbeat-native
+          path: |
+            /tmp/curb-heartbeat-server.log
+            /tmp/curb-heartbeat-browser.log
+
   # Keep the original required-check name: all independent suites must pass.
   # They run in parallel; a failed, skipped, or cancelled suite is not green.
   wanted-preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [wanted-native, wanted-lancer-native, wanted-optics-native, shared-resident-preview, shared-seat-preview]
+    needs: [wanted-native, wanted-lancer-native, wanted-optics-native, shared-resident-preview, shared-seat-preview, curb-heartbeat-native]
     if: ${{ always() }}
     steps:
       - name: Require all Wanted preview suites
@@ -311,6 +341,7 @@ jobs:
           WANTED_OPTICS_RESULT: ${{ needs.wanted-optics-native.result }}
           SHARED_RESIDENT_RESULT: ${{ needs.shared-resident-preview.result }}
           SHARED_SEAT_RESULT: ${{ needs.shared-seat-preview.result }}
+          CURB_HEARTBEAT_RESULT: ${{ needs.curb-heartbeat-native.result }}
         run: |
           printf 'Wanted native: %s; Lancer pair: %s; optics: %s; shared residents: %s; shared seat: %s\n' "$WANTED_NATIVE_RESULT" "$WANTED_LANCER_RESULT" "$WANTED_OPTICS_RESULT" "$SHARED_RESIDENT_RESULT" "$SHARED_SEAT_RESULT"
           test "$WANTED_NATIVE_RESULT" = success
@@ -318,3 +349,4 @@ jobs:
           test "$WANTED_OPTICS_RESULT" = success
           test "$SHARED_RESIDENT_RESULT" = success
           test "$SHARED_SEAT_RESULT" = success
+          test "$CURB_HEARTBEAT_RESULT" = success

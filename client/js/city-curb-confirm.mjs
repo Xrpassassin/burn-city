@@ -65,3 +65,23 @@ export function queuedCurbClaimStatus(pending,ctx,now){
    ctx.visible!==true||ctx.online!==true||ctx.accessible!==true||ctx.ground!==true||ctx.target!==true||ctx.wanted!==true||ctx.movement!==false||!Number.isFinite(now)||!Number.isFinite(pending.requested)||now<pending.requested)return 'cancel';
  return now-pending.requested>CURB_LOCAL_QUEUE_MS?'expired':'ready';
 }
+
+// A render pause must not by itself drop a legitimately occupied, foreground
+// public curb seat. This permits only a normal truthful pose heartbeat; it
+// never grants/extends a server lease or retries a claim. The existing
+// server inactivity expiry remains authoritative.
+export function curbDriveHeartbeatReady(ctx,now){
+ if(!ctx||ctx.visible!==true||ctx.online!==true||ctx.socketReady!==true||
+   ctx.accessible!==true||ctx.wanted!==true||ctx.room!=='xrpl'||ctx.budget!==true||
+   !Number.isSafeInteger(ctx.self)||ctx.self<=0||typeof ctx.id!=='string'||!ctx.id||
+   !Array.isArray(ctx.pose)||ctx.pose.length!==3||!ctx.pose.every(Number.isFinite)||
+   !Number.isFinite(now)||!Number.isFinite(ctx.lastSend)||ctx.lastSend<=0||
+   now-ctx.lastSend<1000||now-ctx.lastSend>=3500)return false;
+ const s=ctx.snapshot;
+ if(!s||s.enabled!==true||s.seatReady!==true||s.seatAwaitWelcome===true||s.self!==ctx.self||
+   !Number.isFinite(s.receivedAt)||now<s.receivedAt||now-s.receivedAt>2500||
+   !Array.isArray(s.rows))return false;
+ // Exact public car and existing accepted owner, not mere local prediction.
+ const rows=s.rows.filter(row=>Array.isArray(row)&&row[0]===ctx.id);
+ const row=rows[0];return rows.length===1&&[6,7].includes(row.length)&&row[1]===ctx.self&&row[5]===1&&row.slice(2,5).every(Number.isFinite);
+}

@@ -47,8 +47,8 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1'}={}) {
-  let version=null,revision=0,t=now;
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1',economy=null}={}) {
+  let version=null,revision=0,t=now,economyWarning=false;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null,officerMind:route===OFFICER_ROUTE&&officerDecisions?createOfficerRoutine(route,now):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
@@ -80,9 +80,23 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
       const {route:r}=a;
       if(changed){
         a.valid=checkedRoute({route:r,map,blocked});
-        if(a.reaction?.state==='responding')a.reaction.valid=checkedRoute({route:a.reaction.route,map,blocked});
+        if(a.reaction?.state==='responding'){
+          a.reaction.valid=checkedRoute({route:a.reaction.route,map,blocked});
+          if(a.reaction.work&&(!a.reaction.valid||!a.valid))a.reaction.work.invalid=true;
+        }
       }
-      if(a.reaction && t>=a.reaction.until){a.paused+=a.reaction.until-a.reaction.at;a.reaction=null;if(a.routine)a.routine.last=t;if(a.officerMind)a.officerMind.last=t;}
+      if(a.reaction && t>=a.reaction.until){
+        const duty=a.reaction,work=duty.work;
+        // Pay only the actual accepted, observed complete municipal shift.
+        // No fabricated offline work, no payout on a missing/blocked phase,
+        // and no clock catch-up after the physical return window was missed.
+        if(work&&!work.invalid&&work.approach&&work.check&&Number.isSafeInteger(work.lastReturn)&&
+          t-work.lastReturn<=1000&&t-duty.until<=1000&&a.valid&&duty.valid&&checkedRoute({route:duty.route,map,blocked})){
+          try{economy.completedDuty({npc:r.id,seq:duty.seq,target:duty.target,startedAt:duty.at,completedAt:t});}
+          catch{if(!economyWarning){economyWarning=true;console.warn('[city-aion] NPC work ledger unavailable');}}
+        }
+        a.paused+=duty.until-duty.at;a.reaction=null;if(a.routine)a.routine.last=t;if(a.officerMind)a.officerMind.last=t;
+      }
       let row=null,phaseName=null,routineFrame=null;
       const withdrawing=a.reaction?.state==='withdrawing';
       if(a.routine)routineFrame=stepRoutine(a.routine,t,!!a.reaction&&(!withdrawing||a.routine.progress===a.routine.goal),a.valid);
@@ -93,6 +107,16 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
         if(a.reaction.valid){
           const source=actors.find(s=>s.route.id===a.reaction.target)?.row;
           const f=dutyFrame(a.reaction,t,source,blocked);phaseName=f.phase;
+          const work=a.reaction.work;
+          if(work){
+            // The already-certified route must actually be observed at
+            // normal room ticks all the way through check and return.
+            if(t-work.lastAt>1200)work.invalid=true;
+            work.lastAt=t;
+            if(f.phase==='approach')work.approach=true;
+            if(f.phase==='check'&&work.approach)work.check=true;
+            if(f.phase==='return'&&work.check)work.lastReturn=t;
+          }
           row=[r.id,Math.round(f.x*10)/10,0,Math.round(f.z*10)/10,f.yaw,f.moving];
         }
       }else if(a.valid&&routineFrame){
@@ -172,7 +196,8 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     const route=dutyRoute(r,o);if(!route||!checkedRoute({route,map,blocked}))return false;
     const leg=Math.ceil(1000*Math.hypot(route.x1-route.x0,route.z1-route.z0)/DUTY_WALK);
     recordOfficerReport(duty.officerMind,seq,id,t);
-    duty.reaction={at:t,until:t+2*leg+DUTY_HOLD_MS,state:'responding',seq,target:id,incident:p(r[1],r[3]),route,leg,valid:true};
+    duty.reaction={at:t,until:t+2*leg+DUTY_HOLD_MS,state:'responding',seq,target:id,incident:p(r[1],r[3]),route,leg,valid:true,
+      ...(economy?{work:{approach:false,check:false,lastReturn:null,lastAt:t,invalid:false}}:{})};
     tick(t);return true;
   }
   // Existing named, currently recovered resident only. Commit the district

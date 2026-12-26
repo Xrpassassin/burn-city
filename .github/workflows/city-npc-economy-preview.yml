@@ -1,0 +1,55 @@
+name: AION fictional NPC payroll preview
+on:
+  pull_request:
+    paths:
+      - 'server/city-npc-economy*'
+      - 'server/city-residents.js'
+      - 'server/city.js'
+      - 'client/js/city-npc-economy-core.mjs'
+      - 'client/js/city.js'
+      - 'scripts/civic-officer-visit-browser.mjs'
+      - 'scripts/city-npc-economy-disabled-rooms.mjs'
+      - '.github/workflows/city-npc-economy-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  npc-economy-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: node --test server/city-npc-economy.test.js server/city-residents.test.js server/city-civic-sim.test.js server/city-civic-bridge.test.js
+      - run: npm ci --ignore-scripts
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Actual completed officer duty pays once, shared with two native players; default/rollback absent
+        run: |
+          out=$(mktemp -d)
+          pid=''
+          trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; rm -rf "$out"' EXIT
+          for mode in default rollback preview; do
+            data=$(mktemp -d "$out/XXXX")
+            unset CITY_AION_ECONOMY
+            [ "$mode" != rollback ] || export CITY_AION_ECONOMY=0
+            [ "$mode" != preview ] || export CITY_AION_ECONOMY=1
+            DATA_DIR="$data" PORT=8399 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >"/tmp/npc-economy-$mode.log" 2>&1 &
+            pid=$!
+            for i in {1..40}; do curl -fsS http://127.0.0.1:8399/health && break; sleep .3; done
+            if [ "$mode" = preview ]; then
+              NPC_ECONOMY_TEST=1 CIVIC_SHOTS=npc-economy-output node scripts/civic-officer-visit-browser.mjs http://127.0.0.1:8399
+            else
+              node scripts/city-npc-economy-disabled-rooms.mjs http://127.0.0.1:8399 "$data"
+            fi
+            kill "$pid"
+            wait "$pid" || true
+            pid=''
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-npc-economy-native
+          path: npc-economy-output/
+          if-no-files-found: ignore

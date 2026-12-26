@@ -11,6 +11,13 @@ const sub=(a,b)=>point(a.x-b.x,a.y-b.y,a.z-b.z);
 const dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z;
 const length=p=>Math.sqrt(dot(p,p));
 const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&(p.y==null||Number.isFinite(p.y));
+// The lake radial multiplier is the sum of these exact three sinusoidal
+// terms. Keep the arithmetic order of the existing geometry, and expose
+// the derivative upper bound from the same amplitudes/frequencies.
+const RHO_TERMS=Object.freeze([Object.freeze([.12,3,1.3]),Object.freeze([.07,5,.4]),Object.freeze([.035,9,2.1])]);
+const lakeRho=a=>1+RHO_TERMS[0][0]*Math.sin(RHO_TERMS[0][1]*a+RHO_TERMS[0][2])+RHO_TERMS[1][0]*Math.sin(RHO_TERMS[1][1]*a+RHO_TERMS[1][2])+RHO_TERMS[2][0]*Math.sin(RHO_TERMS[2][1]*a+RHO_TERMS[2][2]);
+export const BEACH_LAKE_RHO_DERIVATIVE_BOUND=RHO_TERMS.reduce((sum,[amp,freq])=>sum+amp*freq,0);
+
 // The centripetal non-uniform cubic used in the bundled Three.js CatmullRomCurve3
 // (Three.js MIT license: client/vendor/three/LICENSE). Preserve exact order of
 // arithmetic, end extrapolation and division sampling, but no renderer dependency.
@@ -33,7 +40,7 @@ export function beachLakeFrame(nodes,avoid=[],lakePref){
   const dir=point(Math.cos(best),0,Math.sin(best)),side=point(-dir.z,0,dir.x),yaw=Math.atan2(dir.x,dir.z);
   const hub=nodes.filter(n=>n.pos&&!n.minor&&n.distR).sort((a,b)=>dot(xyz(b.pos),dir)-dot(xyz(a.pos),dir))[0];
   const cityEdge=hub?add(point(hub.pos.x,0,hub.pos.z),dir,hub.distR*.98):point(dir.x*maxR,dir.y*maxR,dir.z*maxR);
-  const D=CITY_LAKE_DIMENSIONS.depthRadius,Wd=CITY_LAKE_DIMENSIONS.widthRadius,rho=a=>1+.12*Math.sin(3*a+1.3)+.07*Math.sin(5*a+.4)+.035*Math.sin(9*a+2.1);
+  const D=CITY_LAKE_DIMENSIONS.depthRadius,Wd=CITY_LAKE_DIMENSIONS.widthRadius,rho=lakeRho;
   const loc=(x,z,c)=>{const dx=x-c.x,dz=z-c.z;return [dx*side.x+dz*side.z,dx*dir.x+dz*dir.z];};
   const inside=(x,z,c,pad=0)=>{const [u,v]=loc(x,z,c),a=Math.atan2(v/D,u/Wd);return Math.hypot(u/(Wd+pad),v/(D+pad))<rho(a);};
   const blockers=nodes.filter(n=>n.pos).map(n=>[n.pos.x,n.pos.z,(n.distR||n.w*2||10)+6]).concat(avoid.map(p=>[p.x,p.z,40]));

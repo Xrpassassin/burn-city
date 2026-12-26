@@ -1,3 +1,4 @@
+import { createRoostBirdVisual } from './roost-bird-visual.mjs';
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { FINISH, LANES, laneX, manualAction, newRace, raceOrder, segmentAt, tickRace } from './chicken-run-core.mjs';
@@ -90,6 +91,9 @@ export function buildRaceFigures(root,asset,bird={},count=COLORS.length){
       mesh.material=Array.isArray(mesh.material)?mesh.material.map(adjust):adjust(mesh.material);
     });
     const motions=Object.fromEntries(asset.animations.map(clip=>[clip.name,mixer.clipAction(clip)]));
+    if(i===0&&(bird.outfit||bird.visualLevels||bird.laser)){
+      createRoostBirdVisual(position,figure)({outfit:bird.outfit,look:bird.look,levels:bird.visualLevels,laser:!!bird.laser,tint:false});
+    }
     const ringGeometry=own(new THREE.RingGeometry(.38,.43,28));
     const disc=own(new THREE.MeshBasicMaterial({color:i===0?0xffce61:0xb7dbe2,side:THREE.DoubleSide,transparent:true,opacity:i===0?.85:.25,depthWrite:false}));
     const marker=new THREE.Mesh(ringGeometry,disc);

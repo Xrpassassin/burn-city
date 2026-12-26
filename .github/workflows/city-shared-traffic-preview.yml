@@ -119,7 +119,8 @@ jobs:
             artifacts/scheduled-courier
             /tmp/scheduled-courier.log
 
-  base-city-traffic:
+  # Isolate the native GPU-heavy checks rather than cannibalizing a shared timeout.
+  base-city-traffic-rooms:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -141,6 +142,31 @@ jobs:
             node scripts/city-base-traffic-rooms.mjs http://127.0.0.1:8387 "$mode"
             kill "$pid"; wait "$pid" || true; rm -rf "$data"; trap - EXIT
           done
+      - name: Empty base room drops all leases but retains one process-local courier
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/base-traffic-continuity-rooms.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          node scripts/city-base-traffic-rooms.mjs http://127.0.0.1:8387 continuity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-city-traffic-rooms
+          path: |
+            /tmp/base-traffic-no-wanted.log
+            /tmp/base-traffic-off.log
+            /tmp/base-traffic-continuity-rooms.log
+
+  base-city-traffic-visible-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Visible named base traffic, same active and passive city, known lease yields
@@ -151,14 +177,24 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
           for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
           COURIER_SHOTS=artifacts/base-traffic node scripts/city-base-traffic-browser.mjs http://127.0.0.1:8387
-      - name: Empty base room drops all leases but retains one process-local courier
-        run: |
-          data=$(mktemp -d)
-          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_TRAFFIC_BASE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/base-traffic-continuity-rooms.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
-          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
-          node scripts/city-base-traffic-rooms.mjs http://127.0.0.1:8387 continuity
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: base-city-traffic-native
+          path: |
+            artifacts/base-traffic
+            /tmp/base-traffic-native.log
+
+  base-city-traffic-continuity-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
       - name: Actual desktop and phone leave city, return to same continuing actor
         run: |
           data=$(mktemp -d)
@@ -170,10 +206,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: base-city-traffic-native
+          name: base-city-traffic-continuity-native
           path: |
-            artifacts/base-traffic
-            /tmp/base-traffic-native.log
             artifacts/base-traffic-continuity
-            /tmp/base-traffic-continuity-rooms.log
             /tmp/base-traffic-continuity-native.log
+
+  # Keep the original check name and fail closed if any required part fails or is skipped.
+  base-city-traffic:
+    runs-on: ubuntu-24.04
+    needs: [base-city-traffic-rooms, base-city-traffic-visible-native, base-city-traffic-continuity-native]
+    if: always()
+    timeout-minutes: 2
+    steps:
+      - name: Require every base traffic check
+        env:
+          ROOMS: ${{ needs.base-city-traffic-rooms.result }}
+          VISIBLE: ${{ needs.base-city-traffic-visible-native.result }}
+          CONTINUITY: ${{ needs.base-city-traffic-continuity-native.result }}
+        run: |
+          test "$ROOMS" = success && test "$VISIBLE" = success && test "$CONTINUITY" = success

@@ -4,6 +4,8 @@
 // small flock of up to four, each in its saved Roost finish. Other players see the same flock via the
 // server snapshot map cc (server only lists verified owners who opted in).
 import * as THREE from 'three';
+import { createRoostBirdVisual, paletteForFinish } from './roost-bird-visual.mjs';
+import { readLaserPref, laserEquipped, laserPowered, laserShot, LASER_BEAM_MS } from './roost-laser-core.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import {
@@ -123,6 +125,8 @@ function makeBird(scene, finish) {
     m.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
     tint(m, finish);
     f.model = m; f.root.add(m);
+    f.visual = createRoostBirdVisual(f.root, m);
+    f.visualKey = '';
     f.mixer = new THREE.AnimationMixer(m);
     const clip = n => g.animations.find(c => c.name === n);
     const act = n => { const c = clip(n); return c ? f.mixer.clipAction(c) : null; };
@@ -173,6 +177,34 @@ function place(f, ground, dt, show) {
 
 function dropFlock(scene, flock) { if (!flock) return; for (const f of flock.birds) { f.disposed = true; scene.remove(f.root); } }
 
+
+// ---- shared Roost visuals (finish outfit, skill gear, cybernetics, INFAMOUS laser) -------------
+const FINISH_IDS = ['natural', 'midnight', 'copper', 'ember'];
+function visualSnapshot() {
+  const acct = account();
+  if (!acct) return [];
+  try { const v = JSON.parse(localStorage.getItem('bc.roost.visual.' + acct)); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function dressBird(b, i, now) {
+  if (!b.visual) return;
+  const snap = visualSnapshot()[i] || {};
+  const pref = readLaserPref(null, account());
+  const equipped = laserEquipped({ owner: state.owner && state.checkedFor === account(), companionActive: isActive(), pref }) && i === 0;
+  const powered = laserPowered({ equipped, infamous: !!window.__cityWanted?.active });
+  const key = JSON.stringify([snap, equipped, powered, b.finish]);
+  if (key === b.visualKey) return;
+  b.visualKey = key;
+  const finishId = snap.finish || FINISH_IDS[b.finish] || 'natural';
+  b.visual({
+    outfit: { face: snap.face, neck: snap.neck },
+    levels: snap.levels,
+    laser: equipped,
+    laserPowered: powered,
+    tint: false,
+  });
+  b.laserEquipped = equipped;
+}
+
 // ---- runtime --------------------------------------------------------------------------------------
 let started = false;
 export function startChickenCompanions() {
@@ -218,7 +250,46 @@ export function startChickenCompanions() {
       if (b.follow.snapped) b.baseY = target.py ?? b.baseY;
       animate(b, dt, now, i);
       place(b, ground, dt, !hidden);
+      if (key === 'me') dressBird(b, i, now);
     });
+  }
+
+
+  // Cosmetic INFAMOUS laser: visual beams only, never combat, never aimed at passive players.
+  const beams = [];
+  let lastShot = -Infinity;
+  const beamMat = new THREE.MeshBasicMaterial({ color: 0xff3a3a, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false });
+  function hostilePeers() {
+    const out = [];
+    const peers = window.__peers;
+    if (!peers || typeof peers.forEach !== 'function') return out;
+    peers.forEach((p, id) => {
+      if (!p?.g) return;
+      const wanted = !!p.tag?.querySelector?.('.bc-wanted-badge');
+      out.push({ id, x: p.g.position.x, y: p.g.position.y, z: p.g.position.z, wanted, passive: !wanted });
+    });
+    return out;
+  }
+  function updateLaser(scene, flock, me, now) {
+    for (let i = beams.length - 1; i >= 0; i--) {
+      if (now - beams[i].at > LASER_BEAM_MS) { scene.remove(beams[i].mesh); beams[i].mesh.geometry.dispose(); beams.splice(i, 1); }
+    }
+    const bird = flock?.birds?.[0];
+    if (!bird?.laserEquipped || !bird.root.visible || !me) return;
+    const from = { x: bird.root.position.x, z: bird.root.position.z };
+    const shot = laserShot({ equipped: true, infamous: !!window.__cityWanted?.active, now, lastShot, from, yaw: bird.root.rotation.y, peers: hostilePeers() });
+    if (!shot) return;
+    lastShot = now;
+    const y0 = bird.root.position.y + 0.22;
+    const y1 = shot.target ? (shot.target.y ?? me.py ?? 0) + 1.0 : y0;
+    const a = new THREE.Vector3(from.x, y0, from.z), b = new THREE.Vector3(shot.to.x, y1, shot.to.z);
+    const len = a.distanceTo(b);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, len, 6, 1, true), beamMat);
+    mesh.position.copy(a).add(b).multiplyScalar(.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    mesh.name = 'chicken-laser-beam';
+    scene.add(mesh);
+    beams.push({ mesh, at: now });
   }
 
   function tick(now) {
@@ -232,6 +303,7 @@ export function startChickenCompanions() {
     const me = localTarget();
     if (isActive() && me) syncFlock(scene, 'me', state.finishes.length ? state.finishes : [0], me, dt, now, ground, me.hidden);
     else if (flocks.has('me')) { dropFlock(scene, flocks.get('me')); flocks.delete('me'); }
+    updateLaser(scene, flocks.get('me'), me, now);
 
     // remote players (server only lists verified owners who opted in, with their finishes)
     const peers = window.__peers;

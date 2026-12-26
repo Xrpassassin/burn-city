@@ -10,6 +10,9 @@ import {fileURLToPath} from 'node:url';
 import {SHARED_TRAFFIC,SHARED_COURIER_DRIVER} from '../client/js/city-shared-traffic-core.mjs';
 const origin=process.argv[2],browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const clients=[];let probe=null,probeResult=null;
+// A tiny conservative route settle is still the same visible held actor.
+// Only capture exact common wire revisions, never a mixed pair.
+const sameHeld=(a,b)=>a?.[0]===b?.[0]&&a?.[6]===b?.[6]&&a?.[5]==='holding-passive'&&b?.[5]==='holding-passive'&&Math.hypot(a[1]-b[1],a[2]-b[2])<=.25;
 async function open(touch){
  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},deviceScaleFactor:.65,hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),s=>s.close());
@@ -89,10 +92,12 @@ async function open(touch){
 }
 async function shotWhileHeld(client,s){
  const {p}=client;
- const verify=()=>p.evaluate(({rev,active})=>{
+ const verify=()=>p.evaluate(({rev,active,lease})=>{
    const now=window.__traffic.sharedMoving(),a=window.__baseTrafficAudit;
+   const currentLease=window.__cityCurbCars?.rows?.find(v=>v[0]===lease[0]);
+   if(JSON.stringify(currentLease?.slice(0,6))!==JSON.stringify(lease))return null;
    return now.row?.[4]===rev&&now.phase==='holding-passive'&&now.on&&now.draw&&now.driver&&window.__cityWanted.active===active&&a.rows.some(r=>r.r[4]===rev&&r.active===active&&r.drawn&&r.rigDrawn)?now.row:null;
- },{rev:s.r[4],active:s.active});
+ },{rev:s.r[4],active:s.active,lease:s.blockedLease});
  const before=await verify();if(!before)return null;
  const png=await p.screenshot();const after=await verify();if(!after)return null;
  assert.deepEqual(before,s.r);assert.deepEqual(after,s.r);
@@ -115,7 +120,7 @@ async function frameHeldPhone(client,s){
  // real cars in the portrait viewport. No movement or synthetic game state.
  const dx=Math.round(-delta/.005);assert.ok(Math.abs(dx)<=100,'bounded legitimate look gesture');
  const before=await p.evaluate(()=>({row:window.__traffic.sharedMoving().row,pose:window.__city.P.pos.toArray(),yaw:window.__city.input.yp.yaw,camera:window.__city.C.position.toArray()}));
- assert.deepEqual(before.row,s.r);
+ if(!sameHeld(before.row,s.r))return false;assert.deepEqual(before.row,client.rows.get(before.row[4]));
  const pos=await p.evaluate(dx=>{
    const c=window.__city.R.domElement,w=innerWidth;
    for(const y of [330,380,420,470,520,280]){
@@ -135,10 +140,10 @@ async function frameHeldPhone(client,s){
    for(let i=1;i<=4;i++){const d=Math.round(35*i/4);await touch('touchMove',[{x:left+d,y,id:1},{x:right-d,y,id:2}]);await new Promise(r=>setTimeout(r,45));}
    await touch('touchEnd',[]);
  }finally{await dev.detach();}
- await p.waitForFunction(({yaw,rev})=>window.__traffic.sharedMoving().row?.[4]===rev&&Math.abs(Math.atan2(Math.sin(window.__city.input.yp.yaw-yaw),Math.cos(window.__city.input.yp.yaw-yaw)))<.06,{yaw:targetYaw,rev},{timeout:5000,polling:100});
+ await p.waitForFunction(({yaw,id})=>window.__traffic.sharedMoving().row?.[0]===id&&window.__traffic.sharedMoving().phase==='holding-passive'&&Math.abs(Math.atan2(Math.sin(window.__city.input.yp.yaw-yaw),Math.cos(window.__city.input.yp.yaw-yaw)))<.06,{yaw:targetYaw,id:s.r[0]},{timeout:5000,polling:100});
  const after=await p.evaluate(()=>({row:window.__traffic.sharedMoving().row,pose:window.__city.P.pos.toArray(),yaw:window.__city.input.yp.yaw,camera:window.__city.C.position.toArray()}));
- assert.deepEqual(after.row,before.row);assert.ok(Math.hypot(after.pose[0]-before.pose[0],after.pose[2]-before.pose[2])<.25);assert.ok(Math.abs(after.yaw-before.yaw)>.08,'actual native camera turned');
- console.log('Actual native phone view correction, no player movement or server revision change',JSON.stringify({before,after,dragPixels:dx}));
+ assert.ok(sameHeld(after.row,before.row),'same authoritative held actor despite bounded clearance settle');assert.deepEqual(after.row,client.rows.get(after.row[4]));assert.ok(Math.hypot(after.pose[0]-before.pose[0],after.pose[2]-before.pose[2])<.25);assert.ok(Math.abs(after.yaw-before.yaw)>.08,'actual native camera turned');
+ console.log('Actual native phone view correction, no player movement or actor replacement',JSON.stringify({before,after,dragPixels:dx}));return true;
 }
 async function enter(client){
  const {p,touch}=client,press=l=>touch?l.tap():l.click();
@@ -156,42 +161,62 @@ try{
  if(!initial)console.log('initial native draw diagnostics',JSON.stringify(await get()));
  assert.ok(initial,'both ordinary passive browsers rendered real seated moving actor');
  for(const v of clients)assert.equal(v.requests.some(m=>m.op==='street-start'),false,'no automatic entry when observing traffic');
- probe=spawn(process.execPath,[fileURLToPath(new URL('./city-base-traffic-rooms.mjs',import.meta.url)),origin,'base'],{stdio:['ignore','pipe','pipe']});
+ probe=spawn(process.execPath,[fileURLToPath(new URL('./city-base-traffic-rooms.mjs',import.meta.url)),origin,'base'],{stdio:['ignore','pipe','pipe','ipc']});
  let trace='';probe.stdout.on('data',v=>{trace+=v;process.stdout.write(v)});probe.stderr.on('data',v=>{trace+=v;process.stderr.write(v)});
  probeResult=new Promise(resolve=>probe.once('exit',code=>resolve({code,trace})));
- const deadline=Date.now()+110000;let chosen,heldCapture,heldRevision,framingDone=false,entered=false,desktopHeld,desktopShot,passivePhone;
+ let deadline=Date.now()+75000;let chosen,heldCapture,heldRevision,framingDone=false,entered=false,pendingShot=null,latest=null,confirmed=null,stale=null;
+ probe.on('message',m=>{
+  if(m?.op==='held-row'){if(!latest)deadline=Date.now()+50000;latest=m.row;heldRevision=latest[4];}
+  if(m?.op==='capture-confirmed')confirmed=m.revision;
+  if(m?.op==='capture-stale')stale=m.revision;
+ });
  while(Date.now()<deadline){const state=await get();
-  if(!heldRevision){
-   const y=state[1].rows.filter(r=>r.drawn&&r.rigDrawn&&!r.active&&r.r[5]==='holding-passive').at(-1);
-   const phoneCandidates=y&&state[0].heldCandidates.filter(r=>r.r[4]===y.r[4]&&!r.active);
-   if(phoneCandidates?.length){
-    const prior=phoneCandidates.at(-1);heldRevision=y.r[4];desktopHeld=y;
-    console.log('Original ordinary portrait held view diagnostic',JSON.stringify({revision:heldRevision,candidates:phoneCandidates.length,actualPair:state[0].rows.some(r=>r.r[4]===heldRevision&&!r.active),view:prior.view}));
-    passivePhone=state[0].rows.find(r=>r.r[4]===heldRevision&&!r.active);
-    if(!passivePhone){await frameHeldPhone(phone,prior);framingDone=true;}
+  if(latest&&!entered){
+   const rev=latest[4],row=latest;
+   const y=state[1].rows.find(r=>r.r[4]===rev&&!r.active&&r.drawn&&r.rigDrawn);
+   const phoneCandidates=state[0].heldCandidates.filter(r=>r.r[4]===rev&&!r.active);
+   const x=state[0].rows.find(r=>r.r[4]===rev&&!r.active&&r.drawn&&r.rigDrawn);
+   if(y&&phoneCandidates.length&&!x&&!framingDone){
+    const prior=phoneCandidates.at(-1);assert.deepEqual(y.r,row);assert.deepEqual(prior.r,row);
+    console.log('Original ordinary portrait held view diagnostic',JSON.stringify({revision:rev,candidates:phoneCandidates.length,view:prior.view}));
+    framingDone=await frameHeldPhone(phone,prior);
    }
-  }
-  if(heldRevision&&!entered){
-   passivePhone=state[0].rows.find(r=>r.r[4]===heldRevision&&!r.active&&r.drawn&&r.rigDrawn)||passivePhone;
-   if(passivePhone){
-    console.log('Matched actual passive held portrait and desktop before INFAMOUS',JSON.stringify({revision:heldRevision,framingDone,phone:passivePhone.view,desktop:desktopHeld.view}));
-    desktopShot=await shotWhileHeld(desktop,desktopHeld);assert.ok(desktopShot,'actual desktop screenshot while same held row');
+   if(x&&y){
+    assert.deepEqual(x.r,row);assert.deepEqual(y.r,row);assert.deepEqual(x.blockedLease,y.blockedLease);assert.ok(x.blockedLease[1]>0);
     const before=await phone.p.evaluate(()=>({row:window.__traffic.sharedMoving().row,pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active}));
-    assert.deepEqual(before.row,passivePhone.r);assert.equal(before.active,false);
-    await enter(phone);entered=true;
-    const after=await phone.p.evaluate(()=>({row:window.__traffic.sharedMoving().row,pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active}));
-    assert.deepEqual(after.row,before.row);assert.ok(Math.hypot(after.pose[0]-before.pose[0],after.pose[2]-before.pose[2])<.25);assert.equal(after.active,true);
-    assert.ok(phone.events.some(e=>e.id===phone.self&&e.active&&e.why==='street-start'),'actual own street-start receipt');
-    assert.equal(await desktop.p.evaluate(()=>window.__cityWanted.active),false);
-    console.log('Native INFAMOUS activated during same stable held row',JSON.stringify({before,after,self:phone.self,events:phone.events.filter(e=>e.id===phone.self).map(e=>({active:e.active,why:e.why,health:e.health}))}));
+    if(sameHeld(before.row,row)&&!before.active){
+     assert.deepEqual(before.row,phone.rows.get(before.row[4]));
+     console.log('Matched actual passive held portrait and desktop before INFAMOUS',JSON.stringify({revision:rev,framingDone,phone:x.view,desktop:y.view}));
+     await enter(phone);entered=true;
+     const after=await phone.p.evaluate(()=>({row:window.__traffic.sharedMoving().row,pose:window.__city.P.pos.toArray(),active:window.__cityWanted.active}));
+     assert.ok(sameHeld(after.row,before.row),'same held actor after actual street-start (small authoritative clearance settle permitted)');assert.deepEqual(after.row,phone.rows.get(after.row[4]));
+     assert.ok(Math.hypot(after.pose[0]-before.pose[0],after.pose[2]-before.pose[2])<.25);assert.equal(after.active,true);
+     assert.ok(phone.events.some(e=>e.id===phone.self&&e.active&&e.why==='street-start'),'actual own street-start receipt');
+     assert.equal(await desktop.p.evaluate(()=>window.__cityWanted.active),false);
+     console.log('Native INFAMOUS activated in place during same authoritative held actor',JSON.stringify({before,after,self:phone.self,events:phone.events.filter(e=>e.id===phone.self).map(e=>({active:e.active,why:e.why,health:e.health}))}));
+    }
    }
   }
-  if(entered&&!heldCapture){
-   const x=state[0].rows.find(r=>r.r[4]===heldRevision&&r.active&&r.drawn&&r.rigDrawn);
-   if(x){const a=await shotWhileHeld(phone,x);if(a){
-    const desktopNow=await desktop.p.evaluate(()=>({row:window.__traffic.sharedMoving().row,active:window.__cityWanted.active}));assert.deepEqual(desktopNow.row,desktopHeld.r);assert.equal(desktopNow.active,false);
-    heldCapture={x,y:desktopHeld,shots:[a,desktopShot]};console.log('Matched actual native held screenshot revision',JSON.stringify({rev:x.r[4],colors:[a.colors,desktopShot.colors]}));
-   }}
+  if(entered&&!heldCapture&&!pendingShot&&latest){
+   const row=latest,rev=row[4];
+   const x=state[0].rows.find(r=>r.r[4]===rev&&r.active&&r.drawn&&r.rigDrawn);
+   const y=state[1].rows.find(r=>r.r[4]===rev&&!r.active&&r.drawn&&r.rigDrawn);
+   if(x&&y){
+    assert.deepEqual(x.r,row);assert.deepEqual(y.r,row);assert.deepEqual(x.blockedLease,y.blockedLease);assert.ok(x.blockedLease[1]>0,'real occupied lease throughout both renders');
+    const [a,b]=await Promise.all([shotWhileHeld(phone,x),shotWhileHeld(desktop,y)]);
+    if(a&&b&&latest[4]===rev){
+     const live=await Promise.all(clients.map(v=>v.p.evaluate(()=>({row:window.__traffic.sharedMoving().row,active:window.__cityWanted.active,lease:window.__cityCurbCars?.rows?.find(r=>r[0]==='curb-0')?.slice(0,6)}))));
+     if(live.every((v,i)=>v.row?.[4]===rev&&v.active===(i===0)&&JSON.stringify(v.lease)===JSON.stringify(x.blockedLease))){
+      assert.deepEqual(live.map(v=>v.row),[row,row]);pendingShot={x,y,shots:[a,b]};
+      assert.ok(probe.connected);await new Promise((resolve,reject)=>probe.send({op:'captured-held',revision:rev},err=>err?reject(err):resolve()));
+     }
+    }
+   }
+  }
+  if(pendingShot&&stale===pendingShot.x.r[4]){pendingShot=null;stale=null;}
+  if(pendingShot&&confirmed===pendingShot.x.r[4]){
+   heldCapture=pendingShot;pendingShot=null;deadline=Date.now()+55000;
+   console.log('Matched actual native held screenshot revision acknowledged by occupied raw fixture',JSON.stringify({rev:heldCapture.x.r[4],colors:heldCapture.shots.map(v=>v.colors)}));
   }
   if(heldCapture&&state.every(c=>c.rows.some(r=>r.drawn&&r.rigDrawn&&r.r[4]>heldCapture.x.r[4]&&r.r[5]==='rolling-passive'))){chosen={state,...heldCapture};break;}
   if(probe.exitCode!==null&&probe.exitCode!==0)assert.fail(trace);await new Promise(r=>setTimeout(r,200));

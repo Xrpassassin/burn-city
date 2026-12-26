@@ -66,3 +66,34 @@ test('existing exclusive lease cannot drive through the same shared car; known c
  assert.equal(clearLeaseSweep('garage-0',v,clear,[courier]),false);
  assert.equal(clearLeaseSweep(b.id,v,clear,[['other']]),false);
 });
+
+test('mixed room ticks and ordinary lease heartbeats preserve brake phase without changing clearance travel',()=>{
+ const bay=CITY_CURB_FLEET[0],occupied=[bay.id,1,-1.28,38.75,-1.6,1];
+ let rows=[occupied],travel=0,last=0,reads=0;
+ const a=makeSharedTraffic(()=>{},{now:0,baseDriver:true,leaseRows:()=>{reads++;return rows;}});
+ const tick=at=>{
+  if(at>last)travel=advanceClear(travel,travel+(at-last)*SHARED_TRAFFIC.speed/1000,rows);
+  const before=reads;a.tick(at);const row=a.snapshot()[0];
+  assert.equal(reads-before,at>last?1:0,'one actual occupancy snapshot per positive tick');
+  assert.deepEqual(row.slice(0,4),sharedTrafficWire(travel,row[4]).slice(0,4),'classification adds no motion or position correction');
+  last=Math.max(last,at);return row;
+ };
+ let t=0,held;for(;t<20000;t+=333){const row=tick(t);if(row[5]==='holding-passive'){held=row;break;}}
+ assert.ok(held,'real canonical route blocked by known occupied lease');assert.equal(t,11655);
+ for(const dt of [333,1,1,10,5,30,1,100,1,2,333,3,4]){
+  t+=dt;const row=tick(t);assert.equal(row[5],'holding-passive','no brake flicker on short permitted settle');
+  assert.equal(footprintsOverlap(leaseFootprints(rows)[0],{x:row[1],z:row[2],yaw:row[3],len:SHARED_TRAFFIC.len,width:SHARED_TRAFFIC.width}),false);
+ }
+ rows=[[...occupied.slice(0,1),0,...occupied.slice(2)]];assert.equal(tick(t+=1)[5],'holding-passive','parked released car still occupies road');
+ // A real cleared/moved away lease resumes even on a tiny next positive tick,
+ // while actual travel remains the same as the unchanged clearance algorithm.
+ rows=[[bay.id,1,bay.x,bay.z,bay.yaw,1]];assert.equal(tick(t+=1)[5],'rolling-passive');
+ rows=[];assert.equal(tick(t+=1000)[5],'rolling-passive');
+ assert.equal(tick(1e12)[5],'rolling-passive','long empty clock gap advances analytically without stale held phase');
+ // Recreate the same actual obstruction, then clear it across an enormous
+ // elapsed interval directly from held. No stale brake, bounded catch-up.
+ let otherRows=[occupied];const b=makeSharedTraffic(()=>{},{now:0,baseDriver:true,leaseRows:()=>otherRows});b.tick(14000);const stopped=b.snapshot()[0];assert.equal(stopped[5],'holding-passive');
+ const travelAtStop=advanceClear(0,14*SHARED_TRAFFIC.speed,otherRows);
+ otherRows=[];b.tick(1e12);const later=b.snapshot()[0];assert.equal(later[5],'rolling-passive');assert.deepEqual(later.slice(0,4),sharedTrafficWire(travelAtStop+(1e12-14000)*SHARED_TRAFFIC.speed/1000,later[4]).slice(0,4),'large cleared interval retains exact original analytical motion');
+ otherRows=[['unrecognized',...occupied.slice(1)]];b.tick(1e12+1);assert.equal(b.snapshot()[0][5],'holding-passive','unknown occupancy still fails closed');
+});

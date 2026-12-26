@@ -89,9 +89,15 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
   function moveRoute(seconds){
     if(passiveSeat){
       if(seconds<=0)return;
-      const expected=travel+seconds*SHARED_TRAFFIC.speed;
-      const next=advanceClear(travel,expected,leaseRows(t));
-      held=next<expected-1e-6;travel=next;
+      const expected=travel+seconds*SHARED_TRAFFIC.speed,rows=leaseRows(t);
+      const next=advanceClear(travel,expected,rows);
+      // A previously obstructed car can make a sub-step of clearance when a
+      // lease heartbeat lands just after the room tick. Keep its brake/phase
+      // held while the existing 0.2m occupancy step ahead remains blocked.
+      // This is only presentation classification: actual motion is still
+      // exactly next, and neither lease admission nor collision is changed.
+      held=next<expected-1e-6||(held&&advanceClear(next,next+.2,rows)<next+.2-1e-6);
+      travel=next;
     }else if(scheduled)scheduleAdvance(seconds);
     else travel=interaction?serviceCruise(travel,seconds):travel+seconds*SHARED_TRAFFIC.speed;
   }

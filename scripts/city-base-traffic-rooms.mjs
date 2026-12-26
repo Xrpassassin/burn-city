@@ -6,6 +6,8 @@ import {SHARED_TRAFFIC,SHARED_COURIER_DRIVER,sharedTrafficRow} from '../client/j
 import {CITY_CURB_FLEET} from '../client/js/city-curb-fleet.mjs';
 const [origin,mode]=process.argv.slice(2);assert.ok(origin&&['base','continuity','no-wanted','off'].includes(mode));
 const enabled=mode!=='off',wanted=mode==='base'||mode==='continuity',clients=[];
+const captureIPC=mode==='base'&&process.connected;let requestedCapture=null;
+if(captureIPC)process.on('message',m=>{if(m?.op==='captured-held'&&Number.isInteger(m.revision))requestedCapture=m.revision;});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function wait(fn,why,ms=12000){const limit=Date.now()+ms;while(Date.now()<limit){const v=fn();if(v)return v;await sleep(25);}assert.fail(why);}
 const send=(c,m)=>c.ws.send(JSON.stringify(m));
@@ -17,7 +19,7 @@ function open(key='xrpl'){
    assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),enabled&&key==='xrpl');
    if(enabled&&key==='xrpl'){const r=sharedTrafficRow(m.movingTraffic);assert.ok(r);assert.equal(r[6],SHARED_COURIER_DRIVER.id);assert.ok(['rolling-passive','holding-passive'].includes(r[5]));assert.ok(!m.cv?.some(v=>v[0]===r[0]));c.rows.set(r[4],r);}
   }
-  if(['cv','wanted','wanted-dialog','wanted-correct'].includes(m.t))c.events.push(m);
+  if(['cv','wanted','wanted-dialog','wanted-correct'].includes(m.t)){c.events.push(m);if(captureIPC&&c===clients[0]&&(m.t==='wanted'&&m.id===c.w?.id||m.t==='cv'))console.log('raw owner receipt',JSON.stringify({at:Date.now(),t:m.t,op:m.op,active:m.active,why:m.why,health:m.health,shield:m.shield,pose:m.pose}));}
  });return c;
 }
 const ground=(c,x=0,z=44)=>({t:'p',x,y:0,z,r:0,md:'w',layoutV:c.w?.fightLayout?.v});
@@ -34,6 +36,13 @@ try{
   // or activate passive observers. Actual public curb identity remains exclusive.
   for(const id of [SHARED_TRAFFIC.id,'traffic-0','loaner-0','owned-0']){send(b,{t:'cv',op:'claim',id});await sleep(400);await wait(()=>b.events.some(e=>e.t==='cv'&&e.id===id&&e.op==='denied'),'unknown lease denied');}
   const bay=CITY_CURB_FLEET[0],p=ground(a,bay.x+2.15*Math.cos(bay.yaw),bay.z-2.15*Math.sin(bay.yaw));
+  if(captureIPC){
+   // Admit the real driver just ahead of the approaching courier, not at a
+   // random lap phase. At 5m/s, 45–60m provides time for the normal claim/
+   // handoff and two accepted driving steps before the car reaches the ring.
+   const approaching=await wait(()=>{const r=b.s?.movingTraffic?.[0];if(r?.[5]!=='rolling-passive')return null;const remaining=((1.48-Math.atan2(r[2],r[1])+2*Math.PI)%(2*Math.PI))*SHARED_TRAFFIC.radius;return remaining>=45&&remaining<=60?{r,remaining}:null;},'actual courier approaching occupied bay',50000);
+   console.log('Actual approach-phase raw admission',JSON.stringify(approaching));
+  }
   send(a,p);await sleep(400);send(a,{t:'wanted',op:'street-start',origin:{x:p.x,y:p.y,z:p.z},layoutV:p.layoutV});
   await wait(()=>a.events.some(e=>e.t==='wanted'&&e.active&&e.id===a.w.id),'actual active street overlay');
   send(a,p);await sleep(400);send(a,{t:'cv',op:'claim-active',id:bay.id});
@@ -62,6 +71,29 @@ try{
   drive(held[1],held[2],bay.yaw);
   await wait(()=>a.events.slice(eventCount).some(e=>e.t==='cv'&&e.op==='correct'&&e.id===bay.id),'actual server rejects moving lease into courier');
   assert.deepEqual(lease(b,bay.id).slice(0,6),before,'collision preserves exclusive lease and prior clear pose');
+  if(captureIPC){
+   // Negotiate the newest genuine held revision. A conservative clearance
+   // step can settle farther after first hold, so do not pin the first wire
+   // row forever. Owner and lease pose must remain exactly unchanged.
+   let announced=null,matched=false;const deadline=Date.now()+50000;
+   while(!matched&&Date.now()<deadline&&process.connected){
+    const row=b.s?.movingTraffic?.[0],live=lease(b,bay.id);
+    assert.deepEqual(live?.slice(0,6),before,'real occupied lease unchanged throughout capture');
+    assert.equal(row?.[5],'holding-passive');assert.equal(row[0],held[0]);assert.equal(row[6],held[6]);
+    if(a.s?.movingTraffic?.[0]?.[4]===row[4]&&a.rows.has(row[4])){
+     assert.deepEqual(a.s.movingTraffic[0],row);assert.deepEqual(a.rows.get(row[4]),row);
+     if(announced!==row[4]){announced=row[4];process.send({op:'held-row',row});}
+     if(requestedCapture!==null){
+      if(requestedCapture===row[4]){held=row;matched=true;process.send({op:'capture-confirmed',revision:held[4]});break;}
+      process.send({op:'capture-stale',revision:requestedCapture,current:row[4]});requestedCapture=null;
+     }
+    }
+    drive(bay.x,SHARED_TRAFFIC.radius,bay.yaw);await sleep(250);
+   }
+   assert.ok(matched,'parent acknowledged actual current held row while lease occupied');
+   assert.deepEqual(lease(b,bay.id).slice(0,6),before);
+   console.log('Actual common capture acknowledged before real lease release',JSON.stringify({held,lease:before}));
+  }
   send(a,{t:'cv',op:'release',id:bay.id});
   await wait(()=>lease(b,bay.id)?.[1]===0,'released car remains actual occupancy');
   await wait(()=>b.s?.movingTraffic?.[0]?.[5]==='holding-passive','released car still blocks same route');
@@ -97,4 +129,4 @@ try{
  }
  for(const c of [sol,sui])assert.equal(Object.hasOwn(c.w,'movingTraffic'),false);
  console.log('Base traffic '+mode+' ordinary room authority, cross-chain isolation and passive safety passed');
-}finally{clients.forEach(c=>c.ws.close());}
+}finally{clients.forEach(c=>c.ws.close());if(process.connected)process.disconnect();}

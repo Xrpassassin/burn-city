@@ -6,13 +6,15 @@ export const MAUSOLEUM_KEYS=Object.freeze({
  PYRO:'rHqQ84DqPBbd5dRmhGAHrQ7eW3DCkbR9va-58525079726F0000000000000000000000000000',
 });
 export const MAUSOLEUM_PROFILES=Object.freeze({
- [MAUSOLEUM_KEYS.BURN]:Object.freeze({name:'BURN',title:'PYRETHEUM',accent:0xff8a35,stone:0xd2c0a5,shadow:0x786759,flag:'mausoleum',order:'burn',enabled:true}),
+ [MAUSOLEUM_KEYS.BURN]:Object.freeze({name:'BURN',title:'PYRETHEUM',accent:0xff8a35,stone:0xd2c0a5,shadow:0x786759,flag:'mausoleum',order:'burn',enabled:true,entryDetail:true}),
  [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true}),
  [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true}),
 });
 // The adopted BURN ashlar finish is independently reversible, not a new tower
 // model. Other memorials and the rollback retain their original material.
 const BURN_ASHLAR_PROFILE=Object.freeze({...MAUSOLEUM_PROFILES[MAUSOLEUM_KEYS.BURN],ashlar:true});
+const BURN_PLAIN_DOOR=Object.freeze({...MAUSOLEUM_PROFILES[MAUSOLEUM_KEYS.BURN],entryDetail:false});
+const BURN_ASHLAR_PLAIN_DOOR=Object.freeze({...BURN_ASHLAR_PROFILE,entryDetail:false});
 // Only an absent flag adopts the default. Explicit 0 or any malformed flag
 // fails closed, and exact issuer/currency identity remains mandatory.
 const flagEnabled=(query,flag,defaultOn=false)=>{
@@ -21,7 +23,9 @@ const flagEnabled=(query,flag,defaultOn=false)=>{
 export function mausoleumProfile(node,query,planet){
  const p=MAUSOLEUM_PROFILES[node?.key],burn=node?.key===MAUSOLEUM_KEYS.BURN;
  if(planet||!p?.enabled||!flagEnabled(query,p.flag,burn)||node.name!==p.name)return null;
- return burn&&flagEnabled(query,'burnashlar',true)?BURN_ASHLAR_PROFILE:p;
+ if(!burn)return p;
+ const ashlar=flagEnabled(query,'burnashlar',true),entry=flagEnabled(query,'burndoor',true);
+ return ashlar?(entry?BURN_ASHLAR_PROFILE:BURN_ASHLAR_PLAIN_DOOR):(entry?p:BURN_PLAIN_DOOR);
 }
 
 // Retain original rib count. Each original base rib becomes a classical
@@ -55,17 +59,56 @@ export async function loadMausoleumTextures(THREE,renderer){
  const [white,dark]=await Promise.all([tex('/assets/mausoleum/marble003-color.webp',0xbcb6ad),tex('/assets/mausoleum/marble006-color.webp',0x323030)]);
  return {white,dark,loaded};
 }
+// Generated local bronze relief mask in normalized diameter/height units.
+// A tiny mipmapped linear-RGBA texture, no downloaded model or material.
+// Each of the two inset panels has independently dressed bevels rather than
+// a flat horizontal line. Colors are linear and pick up the real day/fog.
+export function burnDoorReliefPixels(){
+ const width=128,height=256,pixels=new Uint8Array(width*height*4);
+ const smooth=(a,b,x)=>{const f=Math.max(0,Math.min(1,(x-a)/(b-a)));return f*f*(3-2*f);};
+ for(let j=0;j<height;j++)for(let i=0;i<width;i++){
+  const u=(i+.5)/width*2-1,y=(j+.5)/height*3.2,x=Math.abs(u);
+  let rgba=[0,0,0,0];
+  const paint=(color,alpha)=>{
+   const a=alpha+rgba[3]*(1-alpha);if(a<=0)return;
+   rgba=[...color.map((c,k)=>(c*alpha+rgba[k]*rgba[3]*(1-alpha))/a),a];
+  };
+  const rail=Math.max(Math.abs(x-.50)-.455,Math.abs(y-1.23)-.985);
+  paint([.121,.069,.030],(1-smooth(.012,.027,Math.abs(rail)))*.57);
+  const center=y<1.22?.75:1.69,dx=x-.50,dy=y-center;
+  const sx=Math.abs(dx)-.31,sy=Math.abs(dy)-.34,d=Math.max(sx,sy);
+  paint([.035,.018,.009],(1-smooth(-.04,.012,d))*.53);
+  const edge=smooth(-.066,-.045,d)-smooth(-.013,.009,d);
+  // Edge normal fixes the former abrupt split across each side moulding.
+  const facing=sy>sx?(dy>0?1:0):(Math.sign(u)*dx<0?.68:.22);
+  paint([.036+.115*facing,.022+.064*facing,.010+.028*facing],edge*.92);
+  const line=Math.max(sx,sy)+.075;
+  paint([.018,.012,.007],(1-smooth(.004,.017,Math.abs(line)))*.37);
+  const handle=Math.hypot(x-.115,Math.max(0,Math.abs(y-.96)-.062))-.018;
+  paint([.25,.145,.056],(1-smooth(-.008,.012,handle))*.88);
+  for(let k=0;k<4;k++)pixels[(j*width+i)*4+k]=Math.round(Math.max(0,Math.min(1,rgba[k]))*255);
+ }
+ return {width,height,pixels};
+}
+function burnDoorReliefTexture(THREE){
+ const {width,height,pixels}=burnDoorReliefPixels(),t=new THREE.DataTexture(pixels,width,height,THREE.RGBAFormat);
+ t.generateMipmaps=true;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.needsUpdate=true;return t;
+}
 export async function loadMausoleumArt(THREE,doc,renderer,shared=null){
  const {white,dark,loaded}=shared??await loadMausoleumTextures(THREE,renderer);
  const canvas=doc.createElement('canvas');canvas.width=512;canvas.height=128;const ctx=canvas.getContext('2d');
  ctx.fillStyle='#211a17';ctx.fillRect(0,0,512,128);ctx.strokeStyle='#af8551';ctx.lineWidth=4;ctx.strokeRect(7,7,498,114);ctx.lineWidth=1;ctx.strokeRect(15,15,482,98);ctx.fillStyle='#e1c18a';ctx.textAlign='center';ctx.font='bold 61px Georgia,serif';ctx.fillText('BURN',256,69);ctx.font='bold 19px Georgia,serif';ctx.fillText('P Y R E T H E U M',256,99);
  const plaque=new THREE.CanvasTexture(canvas);plaque.colorSpace=THREE.SRGBColorSpace;plaque.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
- return {white,dark,plaque,loaded,stone:new THREE.MeshStandardMaterial({color:0xe2d1b9,map:white,metalness:.04,roughness:.7,emissive:0xe2caaa,emissiveMap:white,emissiveIntensity:.55}),darkStone:new THREE.MeshStandardMaterial({color:0x99918d,map:dark,metalness:.08,roughness:.58}),cornice:new THREE.MeshStandardMaterial({color:0xd8c7ab,map:white,metalness:.1,roughness:.56,emissive:0xe4c29a,emissiveMap:white,emissiveIntensity:.42})};
+ const entryRelief=burnDoorReliefTexture(THREE),view=doc.defaultView;
+ // The single BURN art owns this one local texture for the page. Retain it
+ // for back-forward cache restores and release on actual page teardown.
+ if(view){const release=e=>{if(!e.persisted){entryRelief.dispose();view.removeEventListener('pagehide',release);}};view.addEventListener('pagehide',release);}
+ return {white,dark,plaque,entryRelief,loaded,stone:new THREE.MeshStandardMaterial({color:0xe2d1b9,map:white,metalness:.04,roughness:.7,emissive:0xe2caaa,emissiveMap:white,emissiveIntensity:.55}),darkStone:new THREE.MeshStandardMaterial({color:0x99918d,map:dark,metalness:.08,roughness:.58}),cornice:new THREE.MeshStandardMaterial({color:0xd8c7ab,map:white,metalness:.1,roughness:.56,emissive:0xe4c29a,emissiveMap:white,emissiveIntensity:.42})};
 }
 export function mausoleumBodyMaterial(THREE,{art,node,profile,sides,silhouette,U,fogU,FOGV,TAIL}){
- return new THREE.ShaderMaterial({fog:true,defines:profile.ashlar?{BURN_ASHLAR:''}:{},uniforms:{...fogU(),whiteStone:{value:art.white},darkStone:{value:art.dark},plaque:{value:art.plaque},origin:{value:node.pos.clone()},radius:{value:node.w},baseH:{value:node.h*.42},height:{value:node.h},facets:{value:sides},silhouette:{value:silhouette},entranceDir:{value:new THREE.Vector2(...mausoleumEntranceDirection(sides))},artScale:{value:new THREE.Vector2(1,1)},accent:{value:new THREE.Color(profile.accent)},day:U.day,flash:U.flash},
+ return new THREE.ShaderMaterial({fog:true,defines:profile.ashlar?{BURN_ASHLAR:''}:{},uniforms:{...fogU(),whiteStone:{value:art.white},darkStone:{value:art.dark},plaque:{value:art.plaque},origin:{value:node.pos.clone()},radius:{value:node.w},baseH:{value:node.h*.42},height:{value:node.h},facets:{value:sides},silhouette:{value:silhouette},entranceDir:{value:new THREE.Vector2(...mausoleumEntranceDirection(sides))},artScale:{value:new THREE.Vector2(1,1)},accent:{value:new THREE.Color(profile.accent)},day:U.day,flash:U.flash,entryDetail:{value:profile.entryDetail?1:0},entryRelief:{value:art.entryRelief}},
  vertexShader:`uniform vec3 origin;uniform vec2 artScale,entranceDir;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n${FOGV}\nvoid main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;vec3 n=normalize(transpose(inverse(mat3(modelMatrix)))*normal);vec3 p=(wp-origin)/vec3(max(.01,artScale.x),max(.01,artScale.y),max(.01,artScale.x));vec2 face=n.xz/max(.0001,length(n.xz));vStone=vec2(dot(p.xz,vec2(face.y,-face.x)),max(0.,p.y));vEntrance=step(.98,dot(face,entranceDir));vKey=.56+.44*max(0.,dot(n,vec3(-.3665,.733,.576)));vCap=step(.6,abs(n.y));vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
- fragmentShader:`uniform sampler2D whiteStone,darkStone,plaque;uniform vec3 origin,accent;uniform vec2 artScale;uniform float radius,baseH,day,flash;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n#include <fog_pars_fragment>\n#ifdef BURN_ASHLAR
+ fragmentShader:`uniform sampler2D whiteStone,darkStone,plaque,entryRelief;uniform vec3 origin,accent;uniform vec2 artScale;uniform float radius,baseH,day,flash,entryDetail;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n#include <fog_pars_fragment>\n#ifdef BURN_ASHLAR
 // World-metre ashlar coordinates, consistent horizontal courses from the
 // plinth upward; regular half-bond seams with softly dressed stone edges.
 // Derivative and distance fades avoid glimmer or crawling seams on phones.
@@ -108,7 +151,14 @@ void main(){float u=vStone.x,y=vStone.y,entrance=step(.5,vEntrance);vec2 uv=vSto
  float door=(1.-smoothstep(-.055,.065,sd))*smoothstep(.35,.48,y)*lower;
  float surround=smoothstep(-.09,.015,sd)*(1.-smoothstep(.23,.34,sd))*smoothstep(.28,.4,y)*lower;
  vec3 doorCol=vec3(.025,.018,.013)+accent*.10*(1.-day*.55);float seam=1.-smoothstep(.015,.036,abs(u));doorCol=mix(doorCol,vec3(.010,.008,.007),seam);
- float panel=1.-smoothstep(.018,.045,abs(fract(y/.86)-.5));doorCol*=1.-panel*.25;
+ vec3 originalDoor=doorCol;float panel=1.-smoothstep(.018,.045,abs(fract(y/.86)-.5));originalDoor*=1.-panel*.25;
+ float entryFootprint=max(fwidth(u),fwidth(y));
+ // Only the city-facing bronze door gets dressed; all other arches remain stone.
+ if(entryDetail>.5&&entrance>.5&&door>.01&&entryFootprint<.22&&detail>.001){
+  vec4 relief=texture2D(entryRelief,vec2(u/(2.*doorR)+.5,y/(3.2*doorR)));
+  vec3 dressed=mix(doorCol,relief.rgb,relief.a);
+  doorCol=mix(originalDoor,dressed,detail*(1.-smoothstep(.07,.22,entryFootprint)));
+ }else doorCol=originalDoor;
  // The single city-facing ceremonial entrance is accented; the other faces
  // have blind stone arches, not eight repeated entry doors or billboards.
  vec3 niche=dark*.65+vec3(.012,.009,.007);

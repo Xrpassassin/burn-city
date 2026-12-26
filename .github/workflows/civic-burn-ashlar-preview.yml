@@ -5,6 +5,7 @@ on:
       - 'client/js/civic-mausoleum.mjs'
       - 'client/js/civic-mausoleum.test.mjs'
       - 'scripts/civic-burn-ashlar-browser.mjs'
+      - 'scripts/civic-burn-door-browser.mjs'
       - '.github/workflows/civic-burn-ashlar-preview.yml'
 jobs:
   burn-ashlar:
@@ -29,4 +30,27 @@ jobs:
         with:
           name: burn-ashlar-day-night-native
           path: artifacts/burn-ashlar
+          if-no-files-found: ignore
+
+  burn-bronze-entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8383 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          BURN_DOOR_SHOTS=artifacts/burn-bronze-entry node scripts/civic-burn-door-browser.mjs http://127.0.0.1:8383
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: burn-bronze-entry-day-night-native
+          path: artifacts/burn-bronze-entry
           if-no-files-found: ignore

@@ -126,3 +126,32 @@ jobs:
             /tmp/golf-five-shots
             /tmp/golf-five-preview.log
           if-no-files-found: ignore
+
+  # Paired fifth-hole visual proof independently exercises all actual shots
+  # with rollback and default; the original native playthroughs stay intact.
+  golf-cypress-grove-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Matched Cypress grove on desktop and touch after real round play
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8388 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/golf-cypress-grove.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:8388/health && break; sleep .3; done
+          GOLF_SHOTS=/tmp/golf-cypress-grove-shots node scripts/golf-cypress-grove-browser.mjs http://127.0.0.1:8388
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golf-cypress-grove-native
+          path: |
+            /tmp/golf-cypress-grove-shots
+            /tmp/golf-cypress-grove.log
+          if-no-files-found: ignore

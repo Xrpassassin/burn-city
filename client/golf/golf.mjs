@@ -22,6 +22,7 @@ const params=new URLSearchParams(location.search),round4=params.get('round')==='
 const gesturePreview=params.get('swing')==='1'||roundPreview,greenReadEnabled=params.get('greenread')!=='0';
 const compactPreview=gesturePreview&&(params.get('compact')==='1'||roundPreview&&params.get('compact')!=='0');
 const artPreview=params.get('courseart')==='1'||roundPreview&&params.get('courseart')!=='0';
+const cypressGrove=!params.has('cypressgrove')||params.get('cypressgrove')==='1';
 const roundHoles=round5?FIVE_HOLES:round4?FOUR_HOLES:HOLES,roundOpts={extended:round4,five:round5};
 let round=0,activeRound=roundPreview?createRound(roundOpts):null;
 const newPractice=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
@@ -41,7 +42,7 @@ format.addEventListener('change',()=>{
  if(choice==='0')next.searchParams.delete('round');else next.searchParams.set('round',choice);
  location.replace(next.href);
 });
-let world=makeScene({art:artPreview,course});const golfer=makeGolfer(world.scene);
+let world=makeScene({art:artPreview,course,cypressGrove});const golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 let courseArt=debug?world.artSignature():null,cameraReset=false,lastRoundAction=-Infinity;
 let lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
@@ -151,7 +152,7 @@ function switchRoundHole(){
   if(next!==course){
     // Create one new local hole, carry the existing real rig and club across,
     // then dispose the old terrain, materials and texture. No growing scenes.
-    const replacement=makeScene({art:artPreview,course:next});
+    const replacement=makeScene({art:artPreview,course:next,cypressGrove});
     world.scene.remove(golfer.holder,golfer.club);replacement.scene.add(golfer.holder,golfer.club);
     world.dispose();world=replacement;course=next;model=modelFor(course);
     if(debug)courseArt=world.artSignature();

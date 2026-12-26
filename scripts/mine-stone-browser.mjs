@@ -25,7 +25,7 @@ try {
   const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text())});
   let baseline;
   for(const stone of [false,true]){
-   await page.goto(base+'/mine/?debug=1'+(stone?'&stone=1':''),{waitUntil:'domcontentloaded'});
+   await page.goto(base+'/mine/?debug=1'+(stone?'&stone=1':'&stone=0'),{waitUntil:'domcontentloaded'});
    await wait(page,()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
    const s=await snap(page);
    const bytes=await page.locator('#world').screenshot();

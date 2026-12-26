@@ -21,7 +21,9 @@ try{
    await page.goto(base+'/?'+cityQuery+'&mine=0',{waitUntil:'domcontentloaded'});await ready();await open();
    assert.equal(await card.count(),0,'explicit rollback actual settings directory');
   }
-  await page.goto(base+'/?'+cityQuery+'&golf=1',{waitUntil:'domcontentloaded'});await ready();
+  const artQuery=mobile?'&stone=0&pickaxe=1&hubfit=0':'';
+  const artFlags=mobile?{stone:'0',pickaxe:'1',hubfit:'0'}:{stone:null,pickaxe:null,hubfit:null};
+  await page.goto(base+'/?'+cityQuery+'&golf=1'+artQuery,{waitUntil:'domcontentloaded'});await ready();
   await open();await card.scrollIntoViewIfNeeded();assert.match(await card.innerText(),/Free local practice.*No payments/s);
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-launcher.png'});
   // Guard a real server-authorized pursuit; the native UI does not leave
@@ -37,6 +39,10 @@ try{
   const before=await capture();
   await open();await Promise.all([page.waitForURL(u=>u.pathname==='/mine/'&&u.searchParams.has('trip'),{timeout:30000}),press(card)]);
   await page.waitForFunction(()=>window.__mineDebug?.snapshot().draws>0,null,{timeout:20000});
+  const artwork=await page.evaluate(()=>window.__mineDebug.snapshot());
+  assert.deepEqual(artwork.visuals,mobile?{stone:false,pickaxe:true,hubfit:false}:{stone:true,pickaxe:true,hubfit:true});
+  assert.equal(artwork.renderTextures,mobile?0:1);assert.equal(artwork.pickaxe?.tier,0);
+  for(const [key,val] of Object.entries(artFlags))assert.equal(new URL(page.url()).searchParams.get(key),val);
   const saved=await page.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),MINE_TRIP);
   assert.ok(Math.hypot(...before.pos.map((n,i)=>n-saved.pose.pos[i]))<.12,'actual captured local street position');
   // Real surface action does not change the city return checkpoint.
@@ -44,6 +50,7 @@ try{
   if(shots)await page.screenshot({path:shots+'/'+name+'-mine-surface.png'});
   await Promise.all([page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('mine'),{timeout:30000}),press(page.locator('#city-return'))]);
   await ready();
+  for(const [key,val] of Object.entries(artFlags))assert.equal(new URL(page.url()).searchParams.get(key),val,'visual choice survives origin return');
   const after=await capture();
   assert.ok(Math.hypot(...saved.pose.pos.map((n,i)=>n-after.pos[i]))<.12,'exact returned grounded city position within simulation tolerance');
   assert.ok(Math.abs(Math.atan2(Math.sin(saved.pose.yaw-after.yaw),Math.cos(saved.pose.yaw-after.yaw)))<.01);
@@ -53,7 +60,7 @@ try{
   assert.ok(await page.evaluate(()=>window.__burnExperienceRegistry.get('ember-mine')?.available&&window.__burnExperienceRegistry.get('golf-practice')?.available),'both local practice destinations retained on exact XRPL return');
   await open();assert.equal(await card.count(),1);assert.equal(await page.locator('[data-game="golf-practice"]').count(),1);
   if(shots)await page.screenshot({path:shots+'/'+name+'-city-return.png'});
-  assert.deepEqual(faults,[]);console.log(name,'real settings card, active pursuit refusal and exact grounded return',JSON.stringify({before,saved:saved.pose,after}));await ctx.close();
+  assert.deepEqual(faults,[]);console.log(name,'real settings card, active pursuit refusal and exact grounded return',JSON.stringify({before,saved:saved.pose,after,visuals:artwork.visuals}));await ctx.close();
  }
  // Actual non-XRPL city scenes; only their market/route discovery is fixture-backed.
  const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true,serviceWorkers:'block'});

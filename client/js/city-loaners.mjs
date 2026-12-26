@@ -8,7 +8,7 @@ import {sharedSeatReceipt,sharedSeatFrame} from './city-seat-handoff.mjs';
 import {CURB_CONFIRM_LABEL,makeCurbConfirmation,submitCurbClaim,queuedCurbClaimStatus} from './city-curb-confirm.mjs';
 
 // The garage remains a private local preview. Curb cars use separate room-owned identities.
-export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,curb=false}) {
+export function createCityLoaners(c,sim,{wet,peopleNear,sharedObstacle,wear=false,preview=true,curb=false}) {
  const anchor={x:0,z:52}, available=[], cPos=c.P.pos;
  let effect=null, active=null, selected=null, lastCall=-Infinity, cooldown=0, hitLabel=0, msg='';
  const hud=document.createElement('div');
@@ -55,12 +55,15 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
     ||c.colliders.some(q=>q.r>0&&q.h>.22&&overlap(x,z,r,q,q.r));
  }
  function vehicleContact(q,x,z,r) {
-  const fx=q.hx??Math.sin(q.yaw),fz=q.hz??Math.cos(q.yaw),w=q.spec?.width??q.T.w,length=q.spec?.len??q.len;
+  const fx=q.hx??Math.sin(q.yaw),fz=q.hz??Math.cos(q.yaw),w=q.spec?.width??q.w??q.T?.w,length=q.spec?.len??q.len;
   const dx=x-q.x,dz=z-q.z;
   if(Math.abs(dx)>length*.5+r+1.5||Math.abs(dz)>length*.5+r+1.5)return null;
   const contact=boxContact(dx,dz,fx,fz,w,length,r);
   if(contact&&q.v){contact.vx=fx*q.v;contact.vz=fz*q.v;}
   return contact;
+ }
+ function sharedVehicleContact(x,z,r){
+  const q=sharedObstacle?.();return q?.on?vehicleContact(q,x,z,r):null;
  }
  function driveContact(x,z,r,self) {
   // A road-limit stop isn't a crash into an invisible object.
@@ -79,12 +82,14 @@ export function createCityLoaners(c,sim,{wet,peopleNear,wear=false,preview=true,
    if(!q.on)continue;
    const contact=vehicleContact(q,x,z,r);if(contact)return contact;
   }
+  const shared=sharedVehicleContact(x,z,r);if(shared)return shared;
   return (!nearRoad(x,z)||(!isPublic(self)&&Math.hypot(x-anchor.x,z-anchor.z)>118))?{boundary:true}:null;
  }
  function nearRoad(x,z) {return c.streets.some(q=>distToStreet(q,x,z)<5.9);}
  function hit(x,z,r,except=null) {
   return solid(x,z,r)||available.some(q=>q.on&&q!==except&&vehicleContact(q,x,z,r))
-    ||getSim().cars.some(q=>q.on&&vehicleContact(q,x,z,r));
+    ||getSim().cars.some(q=>q.on&&vehicleContact(q,x,z,r))
+    ||!!sharedVehicleContact(x,z,r);
  }
  const accessible=()=>c.getMode()==='explore'&&!window.__cityPaused&&!window.__burnTowerOpen&&!window.__estatesIslandLive?.active
    &&!window.__skate?.active&&!window.__boat?.active&&!window.__exploreLock?.()&&!window.__wildsTravelLocked?.();

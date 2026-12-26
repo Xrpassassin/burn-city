@@ -1,5 +1,5 @@
 'use strict';
-// One moving scenery identity. Optional roadside exchange is bounded and
+// One moving base-city scenery identity. Optional roadside exchange is bounded and
 // server-controlled; no ownership, damage, vehicle lease or driving.
 const { ensure, cityBlocked } = require('./city-blockers');
 const { isMapped, segmentBlocked } = require('../client/js/city-layout-core.mjs');
@@ -7,6 +7,7 @@ const { shopOccludes, makeWalkInShop } = require('../client/js/walk-in-shop-core
 const { findJunctions } = require('../client/js/traffic-core.mjs');
 const { CITY_CURB_FLEET } = require('../client/js/city-curb-fleet.mjs');
 const { LOANERS } = require('../client/js/city-loaner-core.mjs');
+const {advanceClear,clearLeaseSweep}=require('./city-traffic-occupancy');
 const { COURIER_CONTACT, SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficRing, sharedTrafficFootprint, sharedTrafficWire } = require('../client/js/city-shared-traffic-core.mjs');
 function checkedMovingRoute(full=ensure().full){
   const i=sharedTrafficRing(full?.streets);
@@ -40,11 +41,24 @@ function serviceCruise(distance,seconds){
   return laps*L+(r<approachAt?r*cruise:r<exitAt?A+(r-approachAt)*crawl:B+(r-exitAt)*cruise);
 }
 function serviceSpeed(distance){const d=distance%L;return d>=A&&d<B?crawl:cruise;}
-function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false,driver=false,schedule=false}={}){
+// A base-city presence preview is independent of Wanted. Preserve
+// every explicitly enabled legacy preview's capability and timing, including
+// the old citywide admission. No implicit contact, schedule or ownership.
+// Keep this off by default until every dynamic city actor has shared custody.
+function sharedTrafficPolicy(room,citywide,env=process.env){
+  if(room!=='xrpl')return null;
+  if(env.CITY_SHARED_TRAFFIC!==undefined){
+    if(env.CITY_SHARED_TRAFFIC!=='1'||citywide!==true)return null;
+    return {interaction:env.CITY_SHARED_TRAFFIC_CONTACT==='1',driver:env.CITY_SHARED_TRAFFIC_DRIVER==='1',schedule:env.CITY_SHARED_TRAFFIC_SCHEDULE==='1'};
+  }
+  return env.CITY_SHARED_TRAFFIC_BASE==='1'&&env.CITY_SHARED_TRAFFIC_DRIVER!=='0'?{baseDriver:true}:null;
+}
+function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRoute,clear=(a,b)=>!cityBlocked(a,b),now=Date.now(),interaction=false,driver=false,schedule=false,baseDriver=false,leaseRows=()=>[]}={}){
   const seated=interaction&&driver===true, scheduled=seated&&schedule===true;
+  const passiveSeat=baseDriver===true&&!interaction, namedSeat=seated||passiveSeat;
   const dwellSeconds=9;
   let nextStop=L/4, dwell=0;
-  let layout=null,valid=false,key='',row=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed;
+  let layout=null,valid=false,key='',row=null,revision=0,t=now,travel=0,exchange=null,exchangeSpeed=SHARED_TRAFFIC.speed,held=false;
   const {brakeMs,holdMs,departMs,range}=COURIER_CONTACT, total=brakeMs+holdMs+departMs;
   // Integrate an authored cinematic brake / passenger-side conversation pause /
   // departure from server time, never from an input or client frame rate.
@@ -73,7 +87,18 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     }
   }
   function moveRoute(seconds){
-    if(scheduled)scheduleAdvance(seconds);
+    if(passiveSeat){
+      if(seconds<=0)return;
+      const expected=travel+seconds*SHARED_TRAFFIC.speed,rows=leaseRows(t);
+      const next=advanceClear(travel,expected,rows);
+      // A previously obstructed car can make a sub-step of clearance when a
+      // lease heartbeat lands just after the room tick. Keep its brake/phase
+      // held while the existing 0.2m occupancy step ahead remains blocked.
+      // This is only presentation classification: actual motion is still
+      // exactly next, and neither lease admission nor collision is changed.
+      held=next<expected-1e-6||(held&&advanceClear(next,next+.2,rows)<next+.2-1e-6);
+      travel=next;
+    }else if(scheduled)scheduleAdvance(seconds);
     else travel=interaction?serviceCruise(travel,seconds):travel+seconds*SHARED_TRAFFIC.speed;
   }
   function tick(at){
@@ -84,10 +109,10 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
       travel+=travelDuring(t-exchange)-travelDuring(previous-exchange);
       if(t-exchange>=total){moveRoute(Math.max(0,t-exchange-total)/1000);exchange=null;}
     }else moveRoute((t-previous)/1000);
-    const phase=exchange===null?(dwell>0?'service-stop':'rolling'):t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
+    const phase=passiveSeat?(held?'holding-passive':'rolling-passive'):exchange===null?(dwell>0?'service-stop':'rolling'):t-exchange<brakeMs?'braking':t-exchange<brakeMs+holdMs?'stopped':'departing';
     const wire=valid?sharedTrafficWire(travel,revision):null;
-    const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null);
-    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction?[phase]:[]),...(seated?[SHARED_COURIER_DRIVER.id]:[])]:null;mark();}
+    const k=JSON.stringify(wire?[...wire.slice(0,4),...(interaction||passiveSeat?[phase]:[]),...(namedSeat?[SHARED_COURIER_DRIVER.id]:[])]:null);
+    if(k!==key){key=k;row=wire?[...wire.slice(0,4),++revision,...(interaction||passiveSeat?[phase]:[]),...(namedSeat?[SHARED_COURIER_DRIVER.id]:[])]:null;mark();}
   }
   tick(now);
   function contact(id,pos,at){
@@ -97,6 +122,33 @@ function makeSharedTraffic(mark,{view=()=>ensure().full,validate=checkedMovingRo
     if(exchange!==null||dwell>0)return 'busy';
     exchangeSpeed=serviceSpeed(travel);exchange=t;tick(t);return 'accepted';
   }
-  return {tick,contact,interaction,snapshot:()=>row?[row.slice()]:[]};
+  return {tick,contact,interaction,baseDriver:passiveSeat,clearLeaseMove:(id,from,to,at)=>{
+    if(!passiveSeat)return true;
+    tick(at);return !valid||clearLeaseSweep(id,from,to,row?[row]:[]);
+  },snapshot:()=>row?[row.slice()]:[]};
 }
-module.exports={makeSharedTraffic,checkedMovingRoute,serviceCruise,serviceSpeed};
+// One optional base-city actor lives for the life of this server process, not
+// the life of a viewer's room. No timer, database, player record or retained
+// room/lease reference while empty. On the next real welcome, elapsed travel
+// is advanced analytically by makeSharedTraffic/advanceClear with no blockers.
+// Existing legacy contact/schedule modes still use independent room actors.
+function createBaseTrafficContinuity(){
+  let room=null,actor=null;
+  function attach(next,at){
+    if(next?.key!=='xrpl'||!Number.isFinite(at)||room&&room!==next)return null;
+    room=next;
+    if(!actor)actor=makeSharedTraffic(()=>{if(room)room.dirty=true;},{baseDriver:true,now:at,leaseRows:n=>room?.vehicles?.snapshot(n)||[]});
+    else actor.tick(at);
+    return actor;
+  }
+  function detach(previous,at){
+    if(!room||room!==previous||room.clients?.size>0)return false;
+    // Finish the occupied interval against its last actual lease footprints.
+    // After detachment the new empty-room interval has no destroyed leases.
+    if(Number.isFinite(at))actor.tick(at);
+    room=null;
+    return true;
+  }
+  return {attach,detach};
+}
+module.exports={makeSharedTraffic,checkedMovingRoute,serviceCruise,serviceSpeed,sharedTrafficPolicy,createBaseTrafficContinuity};

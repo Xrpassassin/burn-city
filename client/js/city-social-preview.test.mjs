@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {lowStreetWalkerCounts,socialResidentSlots,sharedSocialReceipt,sharedSocialPair,sharedSocialActivity,sharedResidentRequired,sharedResidentRow,sharedResidentChatAvailable,pickNear,sharedSocialRows,preserveSocialLocal,restoreSocialLocal} from './citizens-core.mjs';
 import {npcProfile} from './npc-life-core.mjs';
+import {makeSharedHelpPresentation} from './shared-help-presentation.mjs';
+import {stepSharedSocialMotion} from './citizens-motion.mjs';
 const ids=['resident-19','resident-123'];
 const calm=[
  ['resident-19',7,0,54,0,0,2,'normal','rest','idle'],
@@ -125,4 +127,57 @@ test('NPC help receipts admit only exact helper, target and phase; ordinary and 
  assert.equal(sharedResidentRow([someone.map((v,i)=>i===10?'resident-123':v)],'dex'),null);
  assert.equal(sharedResidentRow([someone.map((v,i)=>i===9?'fake':v)],'dex'),null);
  assert.equal(sharedResidentRow([someone.slice(0,9)],'dex')[7],'reassured','existing player support stays valid');
+});
+
+const returnFixture=(phase,rev,x=7,seq=2,stage='rest')=>phase.startsWith('help-')?
+ ['resident-19',x,0,54,Math.PI/2,phase==='help-check'?0:1,rev,'normal',stage,phase,seq,'dex','learned-help']:
+ ['resident-19',x,0,54,Math.PI/2,phase==='walking'?1:0,rev,'normal',stage,phase];
+const returnPair=(h,dexState='normal')=>[h,calm[1],['dex',4,0,54,0,0,10,dexState,...(dexState==='startled'?[99]:[])]];
+function realReturnLatch(){
+ const b=makeSharedHelpPresentation(),opts={enabled:true};
+ const h=returnFixture('help-check',20,5.8);
+ b.offer(returnPair(h),100,opts);
+ assert.equal(b.activity(h,5.8,5.8,100),null);
+ b.offer(returnPair(returnFixture('help-return',21,6.1)),200,opts);
+ b.offer(returnPair(returnFixture('help-return',22,6.8)),202,opts);
+ const endpoint=returnFixture('idle',23,7);
+ b.offer(returnPair(endpoint),205,opts);
+ return {b,opts,endpoint};
+}
+test('real coalesced return keeps only its activity while original physical easing and authoritative revision stay identical',()=>{
+ const {b,endpoint}=realReturnLatch(),a={x:5.8,z:54},control={...a},receipt=JSON.stringify(endpoint);
+ const heard=[];
+ for(const [i,dt] of [.033,.35,.267,.4,.42].entries()){
+  const old=a.x;stepSharedSocialMotion(a,endpoint[1],endpoint[3],dt);stepSharedSocialMotion(control,endpoint[1],endpoint[3],dt);
+  const v=b.activity(endpoint,old,a.x,205+i*300);
+  assert.deepEqual(a,control);assert.equal(JSON.stringify(endpoint),receipt);
+  assert.ok(a.x-old<=1.8*dt+1e-9);if(v)heard.push(v);
+ }
+ assert.ok(heard.length>=2);assert.ok(heard.every(v=>v.revision===22&&v.seq===2));
+ assert.equal(b.activity(endpoint,7,7,1500),null);
+});
+test('visual return requires a genuine same-event check and real movement, expires, and resets/rejects stale or new incident',()=>{
+ const {b,opts,endpoint}=realReturnLatch();
+ assert.equal(b.activity(endpoint,5.8,5.8,206),null);
+ assert.equal(b.activity(endpoint,5.8,6,2200),null);
+ for(const disrupt of [
+  x=>x.offer(null,206,opts),
+  x=>x.offer(returnPair(endpoint),206,{enabled:false}),
+  x=>x.offer(returnPair(endpoint),206,{enabled:true,welcome:true}),
+  x=>x.offer(returnPair(returnFixture('idle',19)),206,opts),
+  x=>x.offer(returnPair(returnFixture('help-approach',24,7,3)),206,opts),
+  x=>x.offer(returnPair(endpoint,'startled'),206,opts),
+  x=>x.offer(returnPair(returnFixture('idle',24,7,'unused','work')),206,opts),
+  x=>x.offer(returnPair(returnFixture('idle',24,6.7)),206,opts),
+ ]){
+  const {b,endpoint}=realReturnLatch();disrupt(b);assert.equal(b.activity(endpoint,5.8,6.1,207),null);
+ }
+ const stale=realReturnLatch();stale.b.offer(returnPair(returnFixture('help-check',20,5.8)),206,opts);
+ stale.b.activity(returnFixture('help-check',20,5.8),5.8,5.8,206);
+ stale.b.offer(returnPair(returnFixture('help-return',22,6.8)),207,opts);stale.b.offer(returnPair(endpoint),208,opts);
+ assert.equal(stale.b.activity(endpoint,5.8,6.1,209),null,'repeated lower revisions cannot re-arm after a stale receipt');
+ const same=realReturnLatch();same.b.offer(returnPair(returnFixture('idle',23,7.1)),206,opts);
+ assert.equal(same.b.activity(endpoint,5.8,6.1,207),null,'conflicting same revision fails closed');
+ const fresh=makeSharedHelpPresentation();fresh.offer(returnPair(returnFixture('help-return',22,6.8)),202,opts);
+ fresh.offer(returnPair(endpoint),205,opts);assert.equal(fresh.activity(endpoint,5.8,6.1,207),null);
 });

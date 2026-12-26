@@ -100,3 +100,13 @@ test('scheduled stop requires a named driver, uses same validated pose and canno
  assert.equal(sharedCourierNearbyPhase({x:0,y:0,z:42},stop,v,false),null);
  assert.equal(sharedTrafficReceipt(true,stop,[[...stop.slice(0,5),'service-stop','fake']],false,true).row,null);
 });
+
+test('base traffic requires actual named driver and never offers legacy roadside phase cues',async()=>{
+ const {SHARED_COURIER_DRIVER}=await import('./city-shared-traffic-core.mjs');
+ for(const phase of ['rolling-passive','holding-passive']){
+  const row=[...sharedTrafficWire(0,6),phase,SHARED_COURIER_DRIVER.id];
+  assert.equal(sharedTrafficRow([row]),row);assert.equal(sharedTrafficRow([row.slice(0,6)]),null);
+  const visual=sharedTrafficVisual(null,row,.1);assert.equal(visual.phase,phase);assert.equal(visual.driver,SHARED_COURIER_DRIVER.id);
+  assert.equal(sharedCourierNearbyPhase({x:38.75,y:0,z:2},row,visual,true),null);
+ }
+});

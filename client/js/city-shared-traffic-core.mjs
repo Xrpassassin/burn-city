@@ -1,11 +1,11 @@
-// Bounded moving-traffic preview: one dedicated sedan, not an ambient,
+// Bounded shared moving traffic: one dedicated sedan, not an ambient,
 // curb, or privately owned car. Wire pose is authoritative; no drive/claim.
 // Optional bounded fictional roadside exchange, separate from any driving.
 import { LANE, VEHICLES } from './traffic-core.mjs';
 export const SHARED_TRAFFIC=Object.freeze({id:'xrp-courier-1',type:0,color:0xb65f39,streetRadius:40,radius:40-LANE,speed:5,len:VEHICLES[0].len,width:VEHICLES[0].w});
 export const SHARED_COURIER_DRIVER=Object.freeze({id:'xrp-courier-elias-mercer',name:'Elias Mercer',role:'City courier'});
 export const COURIER_CONTACT=Object.freeze({range:5.5,brakeMs:700,holdMs:12000,departMs:700});
-const COURIER_PHASES=['rolling','braking','stopped','departing','service-stop'];
+const COURIER_PHASES=['rolling','braking','stopped','departing','service-stop','rolling-passive','holding-passive'];
 const TAU=Math.PI*2,wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 export function sharedTrafficRing(streets){
   return (streets||[]).findIndex(s=>s.type==='ring'&&Math.abs(s.r-SHARED_TRAFFIC.streetRadius)<.01&&Math.hypot(s.c.x,s.c.z)<.01);
@@ -28,7 +28,7 @@ export function sharedTrafficWire(distance,revision){
 export function sharedTrafficRow(rows){
   if(!Array.isArray(rows)||rows.length!==1)return null;
   const r=rows[0];
-  if(!Array.isArray(r)||![5,6,7].includes(r.length)||r.length>=6&&!COURIER_PHASES.includes(r[5])||r.length===7&&r[6]!==SHARED_COURIER_DRIVER.id||r[5]==='service-stop'&&r.length!==7||r[0]!==SHARED_TRAFFIC.id||!r.slice(1,4).every(Number.isFinite)||!Number.isSafeInteger(r[4])||r[4]<1)return null;
+  if(!Array.isArray(r)||![5,6,7].includes(r.length)||r.length>=6&&!COURIER_PHASES.includes(r[5])||r.length===7&&r[6]!==SHARED_COURIER_DRIVER.id||['service-stop','rolling-passive','holding-passive'].includes(r[5])&&r.length!==7||r[0]!==SHARED_TRAFFIC.id||!r.slice(1,4).every(Number.isFinite)||!Number.isSafeInteger(r[4])||r[4]<1)return null;
   const [,x,z,yaw]=r;
   if(Math.abs(Math.hypot(x,z)-SHARED_TRAFFIC.radius)>.15||Math.abs(yaw)>Math.PI+.001||Math.abs(wrap(yaw+Math.atan2(z,x)))>.015)return null;
   return r;

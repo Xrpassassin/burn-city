@@ -39,7 +39,8 @@ const { useEco } = require('./city-blockers');
 useEco(() => { try { return Eco.data(); } catch { return null; } });
 const { makeCityVehicles } = require('./city-vehicle-claim');
 const { makeResidents } = require('./city-residents');
-const { makeSharedTraffic } = require('./city-shared-traffic');
+const { makeSharedTraffic, sharedTrafficPolicy, createBaseTrafficContinuity } = require('./city-shared-traffic');
+const BaseTraffic = createBaseTrafficContinuity();
 // Optional fictional civic receipt, shared beyond an empty room's lifetime.
 const { createCivicRoomBridge } = require('./city-civic-bridge');
 // Additional opt-in for the two named AION routines only. Existing NPC world
@@ -82,7 +83,11 @@ function roomOf(key) {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
     if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents) room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore});
-    if(key==='xrpl' && room.wanted?.citywide && process.env.CITY_SHARED_TRAFFIC==='1') room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{interaction:process.env.CITY_SHARED_TRAFFIC_CONTACT==='1',driver:process.env.CITY_SHARED_TRAFFIC_DRIVER==='1',schedule:process.env.CITY_SHARED_TRAFFIC_SCHEDULE==='1'});
+    // Base street presence is independent of Wanted; only the existing explicit
+    // interaction preview still needs a citywide Wanted authority.
+    const trafficPolicy=sharedTrafficPolicy(key,!!room.wanted?.citywide,process.env);
+    if(trafficPolicy?.baseDriver) room.movingTraffic=BaseTraffic.attach(room,Date.now());
+    else if(trafficPolicy) room.movingTraffic=makeSharedTraffic(()=>{room.dirty=true;},{...trafficPolicy,leaseRows:at=>room.vehicles?.snapshot(at)||[]});
     rooms.set(key, room);
   }
   return room;
@@ -133,8 +138,10 @@ function attach(ws, url, pass, ip, routes) {
       // The door/step-out animation moves the local avatar only. Until the first
       // accepted drive pose, Stand down must use the original curb position.
       if(m.cv===undefined || m.sh || m.b || m.j || m.md!=='w')return;
-      const v=room.vehicles.move(c,m.cv,n,({x,z})=>
-        room.wanted.roam(c,{...m,x,y:0,z,md:'w'},n)!==false);
+      const existing=room.vehicles.driver(id);
+      const v=room.vehicles.move(c,m.cv,n,pose=>
+        (!room.movingTraffic||room.movingTraffic.clearLeaseMove(existing.bay.id,existing,pose,n))&&
+        room.wanted.roam(c,{...m,x:pose.x,y:0,z:pose.z,md:'w'},n)!==false);
       if(!v){
         const q=room.vehicles.driver(id);
         // Only reconcile a connected driver's own predicted visual; never an observer.
@@ -185,7 +192,7 @@ function attach(ws, url, pass, ip, routes) {
       bcast({ t: 'c', id: mid, pid: id, acct: c.acct, name: p.name, b: text, ts: n });
     }
   });
-  ws.on('close', () => { Fleet.release(c); room.vehicles?.release(id,Date.now(),true); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size) rooms.delete(room.key); else mark(); });
+  ws.on('close', () => { Fleet.release(c); const now=Date.now(); room.vehicles?.release(id,now,true); room.wanted?.disconnect(id); Nearby?.remove(c); clients.delete(id); if (!clients.size && rooms.get(room.key)===room) { BaseTraffic.detach(room,now); rooms.delete(room.key); } else mark(); });
 }
 setInterval(() => {
   for (const room of rooms.values()) {

@@ -76,7 +76,7 @@ export function mountRoostPreview(host, { asset = null } = {}) {
   function frame() {
     const box = new THREE.Box3().setFromObject(pivot);
     const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(size.y, size.x, size.z) * .62;
+    const radius = Math.max(size.y, size.x, size.z) * .68;
     const dist = radius / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1 / Math.max(.55, camera.aspect) : 1);
     camera.position.set(0, center.y + dist * .22, dist * 1.02);
     camera.lookAt(0, center.y * .92, 0);
@@ -97,6 +97,8 @@ export function mountRoostPreview(host, { asset = null } = {}) {
     });
     host.dataset.finish = next.finish || 'natural';
     host.dataset.laser = next.laser ? 'on' : 'off';
+    // Reframe so a maxed 1.40x apex chicken (plus tail fan, crest and crown) fits without cropping.
+    if (loaded) { frame(); if (!running) renderOnce(); }
   }
 
   const ready = (asset ? Promise.resolve(asset) : loadHenAsset()).then(gltf => {

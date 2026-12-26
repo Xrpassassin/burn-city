@@ -55,6 +55,181 @@ function tube(points, radius, tubular = 18, radial = 8) {
   return new THREE.TubeGeometry(curve, tubular, radius, radial, false);
 }
 
+
+// ---- upgrade growth -------------------------------------------------------------------------
+// Chickens get bigger and more decked out as their skill upgrades rise. upgradeScale() maps the
+// total visual skill levels (0..12) plus the cybernetic tier (0..3) onto 1.00x (starter hen) ..
+// 1.40x (maxed apex). Scaling is applied about the ground plane (y = 0) so the feet stay planted.
+export const UPGRADE_SCALE_MAX = 1.40;
+const levelOf = v => Math.max(0, Math.min(3, Math.floor(Number(v) || 0)));
+export function upgradeTotal(levels) {
+  return VISUAL_SKILLS.reduce((sum, k) => sum + levelOf(levels?.[k]), 0);
+}
+export function upgradeProgress(levels, cyber) {
+  const tier = Math.max(0, Math.min(3, Math.floor(Number(cyber ?? cyberTierForLevels(levels)) || 0)));
+  return Math.max(0, Math.min(1, (upgradeTotal(levels) + tier) / 15));
+}
+export function upgradeScale(levels, cyber) {
+  return 1 + (UPGRADE_SCALE_MAX - 1) * upgradeProgress(levels, cyber);
+}
+
+// ---- open-source apparel (Sketchfab, CC BY 4.0; see client/assets/chicken-apparel/SOURCES.txt) ----
+// Each model is fetched once and cached. Until it arrives (or in headless Node tests, where nothing
+// is fetched) the original procedural gear stays visible as the fallback.
+export const CHICKEN_APPAREL_ASSETS = Object.freeze({
+  'face:brass': Object.freeze({ file: 'aviator-goggles.glb', title: 'Aviation Goggles Revised', author: 'Jayie', license: 'CC BY 4.0' }),
+  'face:smoked': Object.freeze({ file: 'aviator-sunglasses.glb', title: 'Sunglasses_Free', author: 'alvawong06', license: 'CC BY 4.0' }),
+  'neck:captain': Object.freeze({ file: 'bandana.glb', title: 'Bandana Mask', author: 'Tactical_Beard', license: 'CC BY 4.0' }),
+  'neck:tide': Object.freeze({ file: 'spiked-collar.glb', title: 'Spiked collar', author: 'strakacher21', license: 'CC BY 4.0' }),
+  crown: Object.freeze({ file: 'gold-crown.glb', title: 'Crown rich (gold)', author: 'Mister-Smash', license: 'CC BY 4.0' }),
+});
+const apparelCache = new Map();
+export function loadChickenApparel(key) {
+  if (typeof document === 'undefined' || typeof fetch === 'undefined') return Promise.resolve(null);
+  const asset = CHICKEN_APPAREL_ASSETS[key];
+  if (!asset) return Promise.resolve(null);
+  if (!apparelCache.has(key)) {
+    const url = new URL('../assets/chicken-apparel/' + asset.file, import.meta.url).href;
+    const p = import('three/addons/loaders/GLTFLoader.js')
+      .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(url))
+      .then(g => g.scene)
+      .catch(() => { apparelCache.delete(key); return null; });
+    apparelCache.set(key, p);
+  }
+  return apparelCache.get(key);
+}
+
+// Bake a loaded GLB into one mesh per material, in the model's world space, with the bounding box
+// centred on the origin and the largest dimension scaled to 1. Callers then scale/rotate/position.
+function normalizeApparel(scene) {
+  scene.updateMatrixWorld(true);
+  const byMat = new Map();
+  scene.traverse(o => {
+    if (!o.isMesh || !o.geometry?.attributes?.position) return;
+    const geo = o.geometry.clone();
+    for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
+    geo.applyMatrix4(o.matrixWorld);
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const list = byMat.get(mats[0]) || [];
+    list.push(geo.index ? geo.toNonIndexed() : geo);
+    byMat.set(mats[0], list);
+  });
+  const group = new THREE.Group();
+  const inner = new THREE.Group();
+  group.add(inner);
+  for (const [mat, geos] of byMat) {
+    // merge manually (avoid addon import so Node tests can load this module)
+    let total = 0; for (const g of geos) total += g.attributes.position.count;
+    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2);
+    let off = 0;
+    for (const g of geos) {
+      pos.set(g.attributes.position.array.subarray(0, g.attributes.position.count * 3), off * 3);
+      if (g.attributes.normal) nor.set(g.attributes.normal.array.subarray(0, g.attributes.position.count * 3), off * 3);
+      if (g.attributes.uv) uv.set(g.attributes.uv.array.subarray(0, g.attributes.position.count * 2), off * 2);
+      off += g.attributes.position.count;
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const m = mat ? mat.clone() : new THREE.MeshStandardMaterial({ color: 0x888888 });
+    if (m.isMeshStandardMaterial) { m.side = THREE.DoubleSide; }
+    const mesh = new THREE.Mesh(merged, m);
+    mesh.castShadow = true;
+    inner.add(mesh);
+  }
+  inner.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(inner);
+  const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const k = 1 / Math.max(size.x, size.y, size.z, 1e-6);
+  inner.scale.setScalar(k);
+  inner.position.copy(center).multiplyScalar(-k);
+  group.userData.size = size.multiplyScalar(k);   // normalized extents
+  return group;
+}
+
+// ---- layered 3D feather cards -------------------------------------------------------------------
+// One canvas paints a feather vane: pointed quill base, rounded tip, central rachis and fine barbs,
+// with a soft feathered edge in the alpha channel. Cards use alphaTest so they depth-sort cleanly.
+let vaneTex = null;
+export function featherVaneTexture() {
+  if (vaneTex) return vaneTex;
+  if (typeof document === 'undefined') return null;
+  const W = 128, H = 256;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.clearRect(0, 0, W, H);
+  // canvas y=0 is the tip (v=1), y=H the quill base (v=0) with flipY default
+  const halfWidth = t => {           // t: 0 at base .. 1 at tip
+    const base = Math.min(1, t / 0.18);
+    const tip = t > 0.72 ? Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.72) / 0.28, 2))) : 1;
+    return (W * 0.46) * base * tip * (0.92 + 0.08 * Math.sin(t * 9));
+  };
+  g.beginPath();
+  for (let i = 0; i <= 64; i++) { const t = 1 - i / 64; const y = (1 - t) * H; const x = W / 2 - halfWidth(t); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  for (let i = 0; i <= 64; i++) { const t = i / 64; const y = (1 - t) * H; g.lineTo(W / 2 + halfWidth(t), y); }
+  g.closePath();
+  const grad = g.createLinearGradient(0, H, 0, 0);
+  grad.addColorStop(0, '#b9b9b9'); grad.addColorStop(0.35, '#f2f2f2'); grad.addColorStop(0.85, '#e4e4e4'); grad.addColorStop(1, '#c8c8c8');
+  g.fillStyle = grad; g.fill();
+  g.save(); g.clip();
+  // barbs: fine diagonal strokes from the rachis toward the edges, angled toward the tip
+  for (let y = H; y > 0; y -= 2.2) {
+    const t = 1 - y / H;
+    const hw = halfWidth(t) + 2;
+    const tone = 70 + Math.round(40 * Math.sin(y * 0.37) ** 2);
+    g.strokeStyle = `rgba(${tone},${tone},${tone},0.38)`; g.lineWidth = 0.9;
+    g.beginPath(); g.moveTo(W / 2, y); g.lineTo(W / 2 - hw, y - hw * 0.55); g.stroke();
+    g.beginPath(); g.moveTo(W / 2, y); g.lineTo(W / 2 + hw, y - hw * 0.55); g.stroke();
+  }
+  // soft darker edge
+  g.strokeStyle = 'rgba(60,60,60,.35)'; g.lineWidth = 3; g.stroke();
+  // rachis
+  g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3.2;
+  g.beginPath(); g.moveTo(W / 2, H); g.quadraticCurveTo(W / 2 + 1, H * 0.5, W / 2, 2); g.stroke();
+  g.strokeStyle = 'rgba(90,90,90,.35)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(W / 2 + 2, H); g.quadraticCurveTo(W / 2 + 3, H * 0.5, W / 2 + 2, 2); g.stroke();
+  g.restore();
+  // feathered, slightly ragged edge alpha
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  vaneTex = tex;
+  return tex;
+}
+
+// Unit feather card: base at origin, tip at +Y (length 1), width 1 across X, gently curved and
+// cupped across its width so it catches light like a real vane.
+let cardGeo = null;
+function featherCardGeometry() {
+  if (cardGeo) return cardGeo;
+  const NU = 4, NV = 10;
+  const pos = [], uv = [], idx = [];
+  for (let j = 0; j <= NV; j++) {
+    const v = j / NV;
+    for (let i = 0; i <= NU; i++) {
+      const u = i / NU * 2 - 1;
+      const cup = 0.10 * u * u * Math.sin(Math.PI * Math.min(1, v * 1.1));
+      const bend = -0.16 * v * v;          // tip curves back
+      pos.push(u * 0.5, v, cup + bend);
+      uv.push(i / NU, v);
+    }
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+    const a = j * (NU + 1) + i, b = a + 1, c = a + NU + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  cardGeo = geo;
+  return geo;
+}
+
 export const SKILL_GEAR_NAMES = Object.freeze({
   speed: 'Running anklets', swimming: 'Swimming float collar', flying: 'Flying wing plumes', climbing: 'Climbing spur wraps',
 });
@@ -721,7 +896,7 @@ export function createRoostBirdVisual(bind, figure) {
       const id = Object.hasOwn(ROOST_ACCESSORIES[slot], outfit?.[slot]) ? outfit[slot] : 'none';
       if (active[slot]) active[slot].visible = false;
       active[slot] = id === 'none' ? null : (items[slot + id] ??= build(slot, id));
-      if (active[slot]) active[slot].visible = true;
+      if (active[slot]) { active[slot].visible = true; swapInApparel(slot, id, active[slot]); }
     }
   }
 
@@ -741,6 +916,199 @@ export function createRoostBirdVisual(bind, figure) {
     setSkillVisible(cyberActive, true);
   }
 
+
+  // ---- layered plumage: tail fan, wing rows, neck ruff, crest ---------------------------------
+  const plumage = new THREE.Group(); plumage.name = 'roost-plumage';
+  const plumeTail = new THREE.Group(); plumeTail.name = 'roost-plumage-tail';
+  const plumeWings = new THREE.Group(); plumeWings.name = 'roost-plumage-wings';
+  const plumeRuff = new THREE.Group(); plumeRuff.name = 'roost-plumage-ruff';
+  const plumeCrest = new THREE.Group(); plumeCrest.name = 'roost-plumage-crest';
+  plumage.add(plumeTail, plumeWings, plumeRuff, plumeCrest);
+  const vane = featherVaneTexture();
+  const plumeMat = new THREE.MeshPhysicalMaterial({ color: 0xe9c68d, map: vane, alphaMap: vane, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.72, metalness: 0.02 });
+  const plumeShadeMat = plumeMat.clone();   // under-layers, slightly darker for depth
+  const plumeAccentMat = plumeMat.clone();  // tail sickle / crest accents
+  const UP = new THREE.Vector3(0, 1, 0);
+  function feather(parent, base, dir, normal, length, width, mat) {
+    const mesh = new THREE.Mesh(featherCardGeometry(), mat);
+    mesh.name = 'roost-feather';
+    mesh.scale.set(width, length, Math.max(width, length * 0.5));
+    const y = new THREE.Vector3(...dir).normalize();
+    const z = new THREE.Vector3(...normal);
+    z.addScaledVector(y, -z.dot(y));
+    if (z.lengthSq() < 1e-6) z.set(0, 0, 1);
+    z.normalize();
+    const x = new THREE.Vector3().crossVectors(y, z).normalize();
+    z.crossVectors(x, y).normalize();
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    mesh.position.set(...base);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  const clearGroup = g => { for (const c of [...g.children]) g.remove(c); };
+  let plumageKey = '';
+  function buildPlumage(p) {
+    clearGroup(plumeTail); clearGroup(plumeWings); clearGroup(plumeRuff); clearGroup(plumeCrest);
+    // Tail plume fan: layered sickle feathers rooted at the rear tail base, sweeping up and back.
+    // Longer, fuller and more spread with upgrades.
+    const tailN = 5 + Math.round(p * 6);                 // 5 .. 11
+    const tailLen = 0.30 + p * 0.36;                     // 0.30 .. 0.66
+    const layers = p > 0.55 ? 3 : 2;
+    for (let L = 0; L < layers; L++) {
+      const n = tailN - L * 2;
+      for (let i = 0; i < n; i++) {
+        const t = n === 1 ? 0 : (i / (n - 1)) * 2 - 1;    // -1..1 across the fan
+        const spread = 0.42 + p * 0.55;
+        const back = 0.55 + 0.25 * (1 - Math.abs(t)) + L * 0.08;
+        const dir = [t * spread, 1.0 - L * 0.12 - Math.abs(t) * 0.18, -back + Math.abs(t) * 0.1];
+        const len = tailLen * (1 - Math.abs(t) * 0.28) * (1 - L * 0.2);
+        const base = [t * 0.035, 0.93 + L * 0.035, -0.47 - L * 0.012];
+        feather(plumeTail, base, dir, [t * 0.6, 0.15, -1], len, len * 0.30, L === 0 ? plumeAccentMat : plumeShadeMat);
+      }
+    }
+    // Wing primary & secondary rows: swept feathers lying along each wing flank, trailing backward.
+    const rows = p > 0.45 ? 3 : 2;
+    const perRow = 4 + Math.round(p * 2);
+    for (const side of [-1, 1]) {
+      for (let r = 0; r < rows; r++) {
+        for (let i = 0; i < perRow; i++) {
+          const u = i / (perRow - 1);
+          const z = 0.02 - u * 0.34 - r * 0.02;
+          const y = 0.66 - r * 0.075 - u * 0.05;
+          const x = side * (flankX(y, z) + 0.006 + r * 0.004);
+          const len = (0.17 + p * 0.13) * (0.8 + u * 0.45) * (1 - r * 0.12);
+          const dir = [side * (0.10 + r * 0.06 + p * 0.08), -0.55 - r * 0.12, -0.85 - u * 0.2];
+          feather(plumeWings, [x, y, z], dir, [side, 0.1, 0], len, len * 0.34, r === 0 ? plumeMat : plumeShadeMat);
+        }
+      }
+    }
+    // Neck hackle ruff: layered feathered ruff around the neck and shoulders.
+    const ruffN = 9 + Math.round(p * 7);
+    for (let layer = 0; layer < 2; layer++) {
+      for (let i = 0; i < ruffN; i++) {
+        const a = -Math.PI + ((i + layer * 0.5) / ruffN) * Math.PI * 2;
+        const rr = 0.205 + layer * 0.016 + p * 0.02;
+        const x = Math.sin(a) * rr, z = 0.30 + Math.cos(a) * (rr + 0.035);
+        const y = 1.19 - layer * 0.06 - (Math.cos(a) > 0.3 ? 0.02 : 0);
+        const len = (0.14 + p * 0.11) * (layer ? 0.85 : 1);
+        const dir = [Math.sin(a) * 0.85, -1, Math.cos(a) * 0.85];
+        feather(plumeRuff, [x, y, z], dir, [Math.sin(a), 0.2, Math.cos(a)], len, len * 0.42, layer ? plumeShadeMat : plumeMat);
+      }
+    }
+    // Head crest: feathers behind the comb, growing into a prominent crest at high upgrades.
+    const crestN = 2 + Math.round(p * 4);
+    for (let i = 0; i < crestN; i++) {
+      const t = crestN === 1 ? 0 : (i / (crestN - 1)) * 2 - 1;
+      const len = 0.07 + p * 0.11;
+      const base = [t * 0.022, 1.575, 0.345 - i * 0.004];
+      feather(plumeCrest, base, [t * (0.25 + p * 0.35), 0.75, -0.62], [t * 0.5, 0.3, -1], len, len * 0.36, plumeAccentMat);
+    }
+  }
+  attach(plumeTail, 'body'); attach(plumeWings, 'body'); attach(plumeRuff, 'neck'); attach(plumeCrest, 'face');
+  bind.add(plumage);
+
+  // ---- open-source apparel swap-in -------------------------------------------------------------
+  const ossLoaded = {};
+  function swapInApparel(slot, id, group) {
+    const key = slot + ':' + id;
+    if (!CHICKEN_APPAREL_ASSETS[key] || ossLoaded[key]) return;
+    ossLoaded[key] = true;
+    loadChickenApparel(key).then(scene => {
+      if (!scene) return;
+      const model = normalizeApparel(scene);
+      model.name = 'roost-oss-' + slot + '-' + id;
+      fitApparel(model, slot, id);
+      for (const child of group.children) child.visible = false;
+      group.userData.procedural = [...group.children];
+      group.add(model);
+      group.userData.oss = model;
+    });
+  }
+  // Place normalized models (largest extent = 1, centred) onto the measured hen landmarks.
+  function fitApparel(model, slot, id) {
+    const s = model.userData.size;
+    if (slot === 'face') {
+      // Goggles / sunglasses: lenses face +Z in the source. Scale so the frame spans the head
+      // (eye centres at x ±0.057, head half-width ~0.072) and seat the lens plane just in front of
+      // the eyes, with the strap running back around the skull.
+      const targetW = id === 'brass' ? 0.205 : 0.215;
+      const k = targetW / s.x;
+      model.scale.setScalar(k);
+      // front of lenses sits at z ~ .455 (just ahead of the eye surface / beside the beak base)
+      const frontZ = id === 'brass' ? 0.47 : 0.485;
+      model.position.set(0, id === 'brass' ? 1.542 : 1.540, frontZ - (s.z * k) / 2);
+    } else if (id === 'captain') {
+      // Bandana: source is a loop in XZ with the point hanging toward -Z. Turn the point to the
+      // front (+Z) and wrap it around the neck (half-width ~0.16, centre z ~0.30).
+      // Scaled so the loop clears the neck surface (half-width ~0.18 at y 1.18) and the hanging
+      // point drapes down the front of the chest instead of being buried inside the neck.
+      const k = 0.66 / Math.max(s.x, s.z);
+      model.scale.setScalar(k);
+      model.rotation.y = 0;
+      model.position.set(0, 1.20, 0.30);
+    } else {
+      // Spiked collar: ring lies in XZ. Fit around the neck.
+      // Scaled so the band and spikes sit outside the neck surface and the hackle ruff.
+      const k = 0.56 / Math.max(s.x, s.z);
+      model.scale.setScalar(k);
+      model.position.set(0, 1.17, 0.30);
+    }
+  }
+
+  // Apex crown (open-source) for highly upgraded chickens, sitting behind the comb.
+  let crown = null, crownRequested = false;
+  function applyCrown(p) {
+    const want = p >= 0.72;
+    if (want && !crownRequested) {
+      crownRequested = true;
+      loadChickenApparel('crown').then(scene => {
+        if (!scene) return;
+        crown = normalizeApparel(scene);
+        crown.name = 'roost-oss-crown';
+        const s = crown.userData.size;
+        const k = 0.15 / Math.max(s.x, s.z);
+        crown.scale.setScalar(k);
+        crown.position.set(0, 1.60, 0.33);
+        attach(crown, 'face');
+        crown.visible = crownWanted;
+      });
+    }
+    crownWanted = want;
+    if (crown) crown.visible = want;
+  }
+  let crownWanted = false;
+
+  // Growth: scale the bind group about y = 0 (ground) so feet stay planted.
+  let currentScale = 1, currentProgress = 0;
+  function applyGrowth(levels, cyber) {
+    const p = upgradeProgress(levels, cyber);
+    currentProgress = p;
+    currentScale = upgradeScale(levels, cyber);
+    bind.scale.setScalar(currentScale);
+    const key = p.toFixed(3);
+    if (key !== plumageKey) { plumageKey = key; buildPlumage(p); }
+    // finish-matched plumage with a little metallic sheen and iridescence on higher tiers
+    plumeMat.metalness = 0.02 + p * 0.25;
+    plumeMat.roughness = 0.72 - p * 0.22;
+    for (const m of [plumeMat, plumeShadeMat, plumeAccentMat]) {
+      m.metalness = plumeMat.metalness; m.roughness = plumeMat.roughness;
+      if ('iridescence' in m) { m.iridescence = p > 0.5 ? (p - 0.5) * 1.2 : 0; m.iridescenceIOR = 1.3; }
+    }
+    applyCrown(p);
+  }
+  function tintPlumage(state) {
+    const feathers = new THREE.Color(state.palette?.feathers ?? state.mutation?.color ?? 0xe9c68d);
+    const look = state.look;
+    if (look) {
+      const strength = (look.intensity ?? 0) / 100;
+      feathers.lerp(new THREE.Color(look.alignment < 0 ? 0x4b2539 : 0xf8ddb2), Math.abs(look.alignment) * strength * .0058);
+    }
+    plumeMat.color.copy(feathers);
+    plumeShadeMat.color.copy(feathers).multiplyScalar(0.82);
+    plumeAccentMat.color.copy(feathers).lerp(new THREE.Color(0x2f6f5e), 0.18 + currentProgress * 0.32);
+  }
+
   // apply({ outfit, look, levels, palette, mutation, cyber, laser, laserPowered })
   const apply = (state = {}) => {
     applyGear(state.outfit);
@@ -748,12 +1116,17 @@ export function createRoostBirdVisual(bind, figure) {
     applySkills(state.levels);
     applyCyber(state.cyber ?? cyberTierForLevels(state.levels));
     applyLaser(!!state.laser, !!state.laserPowered);
+    applyGrowth(state.levels, state.cyber);
     if (state.tint !== false && (state.palette || state.mutation || state.look)) {
       mats ??= prepareBirdMaterials(figure);
       applyBirdFinish(mats, state);
     }
+    tintPlumage(state);
   };
+  apply.upgradeScale = () => currentScale;
+  apply.upgradeProgress = () => currentProgress;
   apply.visibleSkills = () => VISUAL_SKILLS.filter(s => skillActive[s]);
+  applyGrowth(null, 0);   // starter plumage even before the first apply()
   apply.characterCues = () => characterCues(apply.lastLook);
   return apply;
 }

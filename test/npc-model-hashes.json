@@ -391,7 +391,12 @@
   "client/undercroft/assets/models/folk/folk_anims.glb": "ae368633002f0c9a7e93d3ff970868f143ce7285f2bd13540bb73474d0a709bd",
   "client/undercroft/assets/models/folk/folk_f.glb": "3ef6d2251e547e39885a777640882b2eb83767287a637fa1a66bf83ef63bec9e",
   "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2",
-  "client/assets/players/racc-companion.glb": "5e63105b536d28d90ba57a1a7d657e7c0690c6b01facc538ae2deda4eb46b6d5"
+  "client/assets/players/racc-companion.glb": "5e63105b536d28d90ba57a1a7d657e7c0690c6b01facc538ae2deda4eb46b6d5",
+  "client/assets/chicken-apparel/aviator-goggles.glb": "ec12015a9fcfa13fe05b256f4a0a7d9f16794909f347cf33a882f6dd69b2c54d",
+  "client/assets/chicken-apparel/aviator-sunglasses.glb": "45880d80dbcfcbe19b8aa121dfcc49c3c1bc24e2b831a4304f42e5323008f75b",
+  "client/assets/chicken-apparel/bandana.glb": "340118d915643c9169bd98f0b56d9991e3c817c6bca21c0f6ec074319358e147",
+  "client/assets/chicken-apparel/gold-crown.glb": "4a650542d2a8b73d9e0e490dac80a2b41e56f2ac4542bd3cd5dc21e5bfd1ea1b",
+  "client/assets/chicken-apparel/spiked-collar.glb": "b8e8e08ef0a93544bc91ad7bacb6e5071aff0c074adf713e0271db3ab0fd7881"
  },
  "masked": {}
 }

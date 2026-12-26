@@ -1,0 +1,33 @@
+Open-source chicken apparel used by the Roost chicken visual (client/js/roost-bird-visual.mjs).
+All five models are from Sketchfab and licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Each was optimized (mesh decimation / texture resize, glTF-Transform) and is fitted onto the hen at runtime.
+
+aviator-goggles.glb
+Source: "Aviation Goggles Revised" by Jayie (https://sketchfab.com/Jayie)
+https://sketchfab.com/3d-models/aviation-goggles-revised-527125e118f9490191fea19f6da71553
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Used for: Brass eyewear (face: brass).
+
+aviator-sunglasses.glb
+Source: "Sunglasses_Free" by AlvaWong (https://sketchfab.com/alvawong06)
+https://sketchfab.com/3d-models/sunglasses-free-deeb41e3f5f1480bb6f79f474c9f7ef5
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Used for: Smoked eyewear (face: smoked).
+
+bandana.glb
+Source: "Bandana Mask" by Tactical_Gamer (https://sketchfab.com/Tactical_Beard)
+https://sketchfab.com/3d-models/bandana-mask-1d39e7ae6b5748acb2ffddf420893f5a
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Used for: Captain neckwear (neck: captain).
+
+spiked-collar.glb
+Source: "Spiked collar" by strakacher21 (https://sketchfab.com/strakacher21)
+https://sketchfab.com/3d-models/spiked-collar-15d2eb02ee8d43f0b40f807d2d0f33a0
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Used for: Tide neckwear (neck: tide).
+
+gold-crown.glb
+Source: "Crown rich (gold)" by Mister-Smash (https://sketchfab.com/Mister-Smash)
+https://sketchfab.com/3d-models/crown-rich-gold-a01505c752944647956037757a1a93f7
+License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Used for: Apex crown on highly upgraded chickens.

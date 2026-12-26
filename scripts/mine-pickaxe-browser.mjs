@@ -68,7 +68,7 @@ try{
   let baseline;
   try{
    for(const enabled of [false,true]){
-    await page.goto(base+'/mine/?debug=1&stone=1'+(enabled?'&pickaxe=1':''),{waitUntil:'domcontentloaded',timeout:45000});
+    await page.goto(base+'/mine/?debug=1&stone=1'+(enabled?'&pickaxe=1':'&pickaxe=0'),{waitUntil:'domcontentloaded',timeout:45000});
     await wait(page,()=>window.__mineDebug?.snapshot().frames>3&&window.__mineDebug.snapshot().draws>0);
     const contextAttributes=await page.evaluate(()=>document.getElementById('world').__mineRasterEvidenceAttributes?.());
     assert.equal(contextAttributes?.preserveDrawingBuffer,true,'actual game WebGL context retains evidence pixels in both variants');

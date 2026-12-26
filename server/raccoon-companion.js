@@ -3,12 +3,18 @@
 // The preference is stored per signed XRPL account; enabling it requires a ledger-verified RACC NFT
 // (server/nft.js holdings, the same ownership scan the NFT character picker uses). City presence only
 // re-broadcasts the companion for accounts that opted in AND still hold a RACC NFT in the last verified scan.
-const Pay = require('./payments');
-const Nft = require('./nft');
-
-Pay.sdb.exec('CREATE TABLE IF NOT EXISTS raccoon_companion(acct TEXT PRIMARY KEY, enabled INTEGER NOT NULL, updated INTEGER NOT NULL)');
-const read = Pay.sdb.prepare('SELECT enabled FROM raccoon_companion WHERE acct=?');
-const save = Pay.sdb.prepare('INSERT INTO raccoon_companion VALUES(?,?,?) ON CONFLICT(acct) DO UPDATE SET enabled=excluded.enabled, updated=excluded.updated');
+// payments/nft (and xrpl) load lazily: isolated city.js tests stub city.js's own requires and run without
+// node_modules, so merely loading city.js must not pull them in.
+let Pay = null, Nft = null, read = null, save = null;
+const pay = () => (Pay ||= require('./payments'));
+const nft = () => (Nft ||= require('./nft'));
+function db() {
+  if (read) return;
+  const sdb = pay().sdb;
+  sdb.exec('CREATE TABLE IF NOT EXISTS raccoon_companion(acct TEXT PRIMARY KEY, enabled INTEGER NOT NULL, updated INTEGER NOT NULL)');
+  read = sdb.prepare('SELECT enabled FROM raccoon_companion WHERE acct=?');
+  save = sdb.prepare('INSERT INTO raccoon_companion VALUES(?,?,?) ON CONFLICT(acct) DO UPDATE SET enabled=excluded.enabled, updated=excluded.updated');
+}
 
 const FRESH_MS = 30 * 60e3;       // a verified scan this recent counts for presence
 const RECHECK_MS = 5 * 60e3;
@@ -17,12 +23,12 @@ const pending = new Map();
 const valid = acct => typeof acct === 'string' && /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(acct);
 const hasRacc = list => Array.isArray(list) && list.some(n => n && n.key === 'racc');
 
-function enabled(acct) { return valid(acct) && read.get(acct)?.enabled === 1; }
+function enabled(acct) { if (!valid(acct)) return false; db(); return read.get(acct)?.enabled === 1; }
 
 async function holder(acct, fresh = false) {
   if (!valid(acct)) return false;
-  try { return hasRacc(await Nft.holdings(acct, Nft.mainLedger, fresh)); } catch { 
-    const c = Nft.cachedHoldings(acct); return !!(c && hasRacc(c.list));
+  try { const N = nft(); return hasRacc(await N.holdings(acct, N.mainLedger, fresh)); } catch { 
+    const c = nft().cachedHoldings(acct); return !!(c && hasRacc(c.list));
   }
 }
 
@@ -34,9 +40,9 @@ async function status(acct, fresh = false) {
 
 async function setEnabled(acct, on) {
   if (!valid(acct)) return { ok: false, holder: false, enabled: false };
-  if (!on) { save.run(acct, 0, Date.now()); return { ok: true, ...(await status(acct)) , enabled: false }; }
+  if (!on) { db(); save.run(acct, 0, Date.now()); return { ok: true, ...(await status(acct)) , enabled: false }; }
   const h = await holder(acct, true);
-  if (!h) { save.run(acct, 0, Date.now()); return { ok: false, holder: false, enabled: false }; }
+  db(); if (!h) { save.run(acct, 0, Date.now()); return { ok: false, holder: false, enabled: false }; }
   save.run(acct, 1, Date.now());
   return { ok: true, holder: true, enabled: true };
 }
@@ -44,13 +50,13 @@ async function setEnabled(acct, on) {
 function refresh(acct) {
   if (pending.has(acct)) return;
   pending.set(acct, Date.now());
-  Promise.resolve().then(() => Nft.holdings(acct, Nft.mainLedger, true)).catch(() => {}).finally(() => pending.delete(acct));
+  Promise.resolve().then(() => nft().holdings(acct, nft().mainLedger, true)).catch(() => {}).finally(() => pending.delete(acct));
 }
 
 // Synchronous presence check (city snapshot, 3 Hz): opted in + verified RACC holder.
 function showsCompanion(acct, now = Date.now()) {
   if (!enabled(acct)) return false;
-  const c = Nft.cachedHoldings(acct);
+  const c = nft().cachedHoldings(acct);
   if (!c || now - c.t > RECHECK_MS) refresh(acct);
   return !!(c && now - c.t <= FRESH_MS && hasRacc(c.list));
 }

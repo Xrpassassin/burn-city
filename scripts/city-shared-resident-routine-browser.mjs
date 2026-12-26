@@ -21,7 +21,10 @@ async function open(touch){
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);
-      for(const r of m.residents||[])rows.set(r[6],r);
+      for(const r of m.residents||[]){
+        rows.set(r[6],r);
+        if(r[0]==='dex'&&(!o.dexWindow||r[6]>o.dexWindow.row[6]))o.dexWindow={row:r,receivedAt:performance.now()};
+      }
       if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);
@@ -87,12 +90,31 @@ async function useFreshDex(actor){
       document.addEventListener('touchstart',e=>{if(window.__routineTouches.length<3)window.__routineTouches.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,...read()});},{capture:true,passive:true});
     });
     const hit=await p.waitForFunction(()=>{const ready=window.__routineRead();return ready.ready&&ready;},null,{timeout:30000}).then(h=>h.jsonValue());
-    // Dispatch exactly one actual native touch after real DOM hit-test and
-    // current authority/geometry admission, not a synthetic game command.
+    // A stationary role-preference receipt can be the final instant before
+    // route-interest turns Dex away. A slow native frame then admits the
+    // interaction but invalidates the intended causal choice precondition.
+    // Keep the real DOM/geometry preflight above and the trusted-touch
+    // readiness audit below. Wait for a NEW northbound role-preference
+    // receipt near the far endpoint, with approach + first hold remaining.
+    const gateStarted=performance.now(),gateDeadline=gateStarted+22000;let gate;
+    while(performance.now()<gateDeadline){
+      const w=actor.dexWindow,r=w?.row;
+      if(w?.receivedAt>=gateStarted&&performance.now()-w.receivedAt<=250&&r[6]>hit.row[6]&&
+        r[0]==='dex'&&r[1]===4&&r[2]===0&&r[3]>=56.7&&r[3]<=57.1&&r[5]===1&&Math.cos(r[4])>.99&&
+        r[7]==='normal'&&r[8]==='aion-routine'&&r[9]===1&&r[10]==='role-preference'&&r.length===11){
+        gate=w;break;
+      }
+      await delay(25);
+    }
+    assert.ok(gate,'fresh actual northbound role-preference receipt before the far-end hold');
+    console.log('native routine fresh admission gate',JSON.stringify({preflight:hit,gate}));
+    // Dispatch exactly one actual native touch, with no intervening renderer
+    // round trip. No synthetic game command or actor position modification.
     await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:hit.x,y:hit.y,id:1}]});
     await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     const touches=await p.evaluate(()=>window.__routineTouches);
     assert.equal(touches.length,1);assert.equal(touches[0].trusted,true);assert.equal(touches[0].target,'tUse');assert.equal(touches[0].ready,true);
+    assert.deepEqual(actor.rows.get(touches[0].row[6]),touches[0].row,'real authority receipt at trusted touch');
     console.log('actual phone USE admission',JSON.stringify(touches[0]));
     return touches[0].row;
   }finally{await dev.detach();}

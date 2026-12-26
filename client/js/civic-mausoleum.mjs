@@ -10,7 +10,14 @@ export const MAUSOLEUM_PROFILES=Object.freeze({
  [MAUSOLEUM_KEYS.IMM]:Object.freeze({name:'IMM',title:'MARBLE MEMORIAL',accent:0x74bfff,stone:0xe0e6e9,shadow:0x9daebd,flag:'immmausoleum',order:'ionic',enabled:true}),
  [MAUSOLEUM_KEYS.PYRO]:Object.freeze({name:'XRPyro',title:'VOLCANIC MEMORIAL',accent:0xff471d,stone:0x705753,shadow:0x382b2b,flag:'pyromausoleum',order:'doric',enabled:true}),
 });
-export function mausoleumProfile(node,query,planet){const p=MAUSOLEUM_PROFILES[node?.key];return !planet&&p?.enabled&&query.get(p.flag)==='1'&&node.name===p.name?p:null;}
+// Separate sub-preview of the existing BURN temple, not a new tower model.
+// The other memorials and the rollback retain their original material.
+const BURN_ASHLAR_PROFILE=Object.freeze({...MAUSOLEUM_PROFILES[MAUSOLEUM_KEYS.BURN],ashlar:true});
+export function mausoleumProfile(node,query,planet){
+ const p=MAUSOLEUM_PROFILES[node?.key];if(planet||!p?.enabled||query.get(p.flag)!=='1'||node.name!==p.name)return null;
+ return node.key===MAUSOLEUM_KEYS.BURN&&query.get('burnashlar')==='1'?BURN_ASHLAR_PROFILE:p;
+}
+
 // Retain original rib count. Each original base rib becomes a classical
 // giant-order pilaster/column, bounded INSIDE the original tower collider.
 export function columnPlan(width,height,sides){const radius=Math.min(width*.105,.82),center=width*.91;return {radius,center,height:height*.94,foot:height*.025,sides,radialSegments:16};}
@@ -50,11 +57,45 @@ export async function loadMausoleumArt(THREE,doc,renderer,shared=null){
  return {white,dark,plaque,loaded,stone:new THREE.MeshStandardMaterial({color:0xe2d1b9,map:white,metalness:.04,roughness:.7,emissive:0xe2caaa,emissiveMap:white,emissiveIntensity:.55}),darkStone:new THREE.MeshStandardMaterial({color:0x99918d,map:dark,metalness:.08,roughness:.58}),cornice:new THREE.MeshStandardMaterial({color:0xd8c7ab,map:white,metalness:.1,roughness:.56,emissive:0xe4c29a,emissiveMap:white,emissiveIntensity:.42})};
 }
 export function mausoleumBodyMaterial(THREE,{art,node,profile,sides,silhouette,U,fogU,FOGV,TAIL}){
- return new THREE.ShaderMaterial({fog:true,uniforms:{...fogU(),whiteStone:{value:art.white},darkStone:{value:art.dark},plaque:{value:art.plaque},origin:{value:node.pos.clone()},radius:{value:node.w},baseH:{value:node.h*.42},height:{value:node.h},facets:{value:sides},silhouette:{value:silhouette},entranceDir:{value:new THREE.Vector2(...mausoleumEntranceDirection(sides))},artScale:{value:new THREE.Vector2(1,1)},accent:{value:new THREE.Color(profile.accent)},day:U.day,flash:U.flash},
+ return new THREE.ShaderMaterial({fog:true,defines:profile.ashlar?{BURN_ASHLAR:''}:{},uniforms:{...fogU(),whiteStone:{value:art.white},darkStone:{value:art.dark},plaque:{value:art.plaque},origin:{value:node.pos.clone()},radius:{value:node.w},baseH:{value:node.h*.42},height:{value:node.h},facets:{value:sides},silhouette:{value:silhouette},entranceDir:{value:new THREE.Vector2(...mausoleumEntranceDirection(sides))},artScale:{value:new THREE.Vector2(1,1)},accent:{value:new THREE.Color(profile.accent)},day:U.day,flash:U.flash},
  vertexShader:`uniform vec3 origin;uniform vec2 artScale,entranceDir;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n${FOGV}\nvoid main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;vec3 n=normalize(transpose(inverse(mat3(modelMatrix)))*normal);vec3 p=(wp-origin)/vec3(max(.01,artScale.x),max(.01,artScale.y),max(.01,artScale.x));vec2 face=n.xz/max(.0001,length(n.xz));vStone=vec2(dot(p.xz,vec2(face.y,-face.x)),max(0.,p.y));vEntrance=step(.98,dot(face,entranceDir));vKey=.56+.44*max(0.,dot(n,vec3(-.3665,.733,.576)));vCap=step(.6,abs(n.y));vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
- fragmentShader:`uniform sampler2D whiteStone,darkStone,plaque;uniform vec3 origin,accent;uniform vec2 artScale;uniform float radius,baseH,day,flash;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n#include <fog_pars_fragment>\nvoid main(){float u=vStone.x,y=vStone.y,entrance=step(.5,vEntrance);vec2 uv=vStone/3.4;if(vCap>.5)uv=(wp-origin).xz/(max(.01,artScale.x)*3.4);
+ fragmentShader:`uniform sampler2D whiteStone,darkStone,plaque;uniform vec3 origin,accent;uniform vec2 artScale;uniform float radius,baseH,day,flash;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n#include <fog_pars_fragment>\n#ifdef BURN_ASHLAR
+// World-metre ashlar coordinates, consistent horizontal courses from the
+// plinth upward; regular half-bond seams with softly dressed stone edges.
+// Derivative and distance fades avoid glimmer or crawling seams on phones.
+float stoneEdge(float d,float aa){return 1.-smoothstep(.014-aa,.030+aa,d);}
+vec3 dressAshlar(vec3 slab,vec2 p,float fade,float aa,float lower){
+ vec2 size=vec2(1.62,.76);vec2 b=p/size;float row=floor(b.y);b.x+=.5*mod(row,2.);
+ vec2 f=fract(b)*size;vec2 ed=min(f,size-f);
+ float joint=stoneEdge(min(ed.x,ed.y),aa)*fade;
+ // A gentle upper/left bevel and a darker lower/right reveal. This shading
+ // follows the same level courses on every planar facet; no extra texture.
+ float bevelUp=(1.-smoothstep(.030+aa,.073+aa,min(f.x,size.y-f.y)))*(1.-joint)*fade;
+ float bevelDown=(1.-smoothstep(.030+aa,.073+aa,min(size.x-f.x,f.y)))*(1.-joint)*fade;
+ float tone=(mod(floor(b.x)*7.+row*3.,9.)-4.)*.019*fade;
+ slab*=1.+tone+.12*bevelUp-.16*bevelDown;
+ vec3 grout=mix(vec3(.044,.042,.041),vec3(.040,.035,.032),lower);
+ return mix(slab,grout,joint*.72);
+}
+float archJoint(float u,float y,float top,float r,float aa){
+ // Eleven symmetric wedge stones over the rounded arch; aligned block
+ // jambs below. The bronze entry itself and memorial plaque remain intact.
+ float dy=y-top;
+ float a=atan(max(.0001,dy),u);
+ float f=fract(a*(11./3.14159265359));float arc=min(f,1.-f)*3.14159265359/11.*max(.01,r);
+ float b=fract(dy/.76);float jamb=min(b,1.-b)*.76;
+ return stoneEdge(dy>0.?arc:jamb,aa);
+}
+#endif
+void main(){float u=vStone.x,y=vStone.y,entrance=step(.5,vEntrance);vec2 uv=vStone/3.4;if(vCap>.5)uv=(wp-origin).xz/(max(.01,artScale.x)*3.4);
  vec3 white=texture2D(whiteStone,uv).rgb*vec3(.92,.86,.76),dark=texture2D(darkStone,uv*.86).rgb*1.08+vec3(.043,.036,.030);
- float lower=1.-smoothstep(baseH-.15,baseH+.15,y);float course=1.-smoothstep(.025,.065,abs(fract(y/1.55)-.5));float dist=length(cameraPosition-wp),detail=1.-smoothstep(80.,180.,dist);vec3 stone=mix(white*.82,dark,lower)*(1.-course*.10*detail);
+ float lower=1.-smoothstep(baseH-.15,baseH+.15,y);float course=1.-smoothstep(.025,.065,abs(fract(y/1.55)-.5));float dist=length(cameraPosition-wp),detail=1.-smoothstep(80.,180.,dist);vec3 stone=mix(white*.82,dark,lower);
+#ifdef BURN_ASHLAR
+ float footprint=max(fwidth(u),fwidth(y));float ashlarFade=(1.-smoothstep(.08,.32,footprint))*detail*(1.-vCap);
+ float aa=min(.026,footprint*.45);stone=dressAshlar(stone,vStone,ashlarFade,aa,lower);
+#else
+ stone*=1.-course*.10*detail;
+#endif
  // Giant-order base: black marble cella, pale arched surrounds, bronze doors,
  // upright grain and an entablature at the original first-segment shoulder.
  float doorR=radius*.225,doorTop=doorR*2.2,sd=length(vec2(u,max(0.,y-doorTop)))-doorR;
@@ -65,7 +106,19 @@ export function mausoleumBodyMaterial(THREE,{art,node,profile,sides,silhouette,U
  // The single city-facing ceremonial entrance is accented; the other faces
  // have blind stone arches, not eight repeated entry doors or billboards.
  vec3 niche=dark*.65+vec3(.012,.009,.007);
- stone=mix(stone,mix(niche,doorCol,entrance),door);stone=mix(stone,white*.94,surround);
+ stone=mix(stone,mix(niche,doorCol,entrance),door);
+#ifdef BURN_ASHLAR
+ // Shallow wedge/jamb reveals on the genuine pale stone arch surround.
+ // Keep both the plaque and frieze after this layer, so inscription and
+ // entablature never pick up seams or spurious light.
+ float joints=archJoint(u,y,doorTop,doorR+.12,aa)*ashlarFade;
+ float reveal=(smoothstep(.015,.078,sd)-smoothstep(.205,.265,sd))*ashlarFade;
+ vec3 dressedArch=white*(.88+.11*reveal);
+ dressedArch=mix(dressedArch,white*.32,joints*.78);
+ stone=mix(stone,dressedArch,surround);
+#else
+ stone=mix(stone,white*.94,surround);
+#endif
  float dado=(1.-smoothstep(.48,.65,y))*lower;stone=mix(stone,white*.72,dado);
  float frieze=smoothstep(baseH*.78,baseH*.79,y)*(1.-smoothstep(baseH*.94,baseH*.95,y));stone=mix(stone,white*.78,frieze);
  float triglyph=(1.-smoothstep(.14,.20,abs(fract(u/.72)-.5)))*frieze;stone=mix(stone,white*.46,triglyph);

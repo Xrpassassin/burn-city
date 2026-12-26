@@ -24,7 +24,12 @@ async function open(touch){
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);
-      for(const row of m.residents||[])if(row[0]==='resident-19'||row[0]==='dex')rows.set(row[6],row);if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
+      for(const row of m.residents||[])if(row[0]==='resident-19'||row[0]==='dex')rows.set(row[6],row);
+      if(m.t==='s'&&m.room==='xrpl'){
+        const dex=m.residents?.find(r=>r[0]==='dex'),helper=m.residents?.find(r=>r[0]==='resident-19');
+        if(dex&&helper&&dex[6]!==client.helpWindow?.dex[6])client.helpWindow={dex,helper,receivedAt:performance.now()};
+      }
+      if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift()}}catch{}});
   });
@@ -98,16 +103,39 @@ async function useFreshDex(actor,sent){
   // The HUD button has already passed hit-testing on the live renderer.
   // Locator.tap performs extra actionability frames; on SwiftShader that
   // delayed input 2.5s, beyond the naturally moving eligible pair. Dispatch
-  // the trusted browser touch immediately, and still audit its actual state.
+  // a trusted browser touch instead and audit its actual state after the
+  // fresh room receipt timing gate below.
   const beforeHandle=await p.waitForFunction(point=>{const s=window.__witnessUseRead();return s.launchReady&&Math.abs(s.rect[0]+s.rect[2]/2-point.x)<1&&Math.abs(s.rect[1]+s.rect[3]/2-point.y)<1?s:false},point,{timeout:30000});
-  await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
-  await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   const before=await beforeHandle.jsonValue();
   await beforeHandle.dispose();
+  // A stationary south-end row says nothing about how much of Dex's
+  // 1700ms rest is left. On a slow renderer the old rAF preflight can
+  // return a valid but late-rest row, then the real touch happens after
+  // he has left the helper's checked lane. Keep the exact DOM/geometry
+  // preflight above and actual trusted-touch audit below; time the single
+  // touch from a NEW actual room receipt, moving south toward the rest.
+  // At z54.2..54.8 inbound, the remaining approach + rest + outward
+  // travel to z55 is over 3 seconds. No extra clock advance, actor pose
+  // or synthetic server action is used.
+  let gate=null;const gateStarted=performance.now(),gateDeadline=gateStarted+18000;
+  while(performance.now()<gateDeadline){
+    const w=actor.helpWindow,d=w?.dex,h=w?.helper;
+    if(w?.receivedAt>=gateStarted&&performance.now()-w.receivedAt<=250&&d[7]==='normal'&&
+      d[1]===4&&d[2]===0&&d[3]>=54.2&&d[3]<=54.8&&d[5]===1&&Math.cos(d[4])<-.99&&
+      h[1]===7&&h[2]===0&&h[3]===54&&h[5]===0&&h[7]==='normal'&&h[8]==='rest'&&h[9]==='idle'&&h.length===10){
+      gate=w;break;
+    }
+    await delay(25);
+  }
+  assert.ok(gate,'fresh actual southbound room receipt with helper at real rest endpoint');
+  // No renderer round trip between this fresh receipt and the native
+  // dispatch. The capture listener still verifies exact live eligibility.
+  await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1}]});
+  await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   const deadline=Date.now()+8000;
   while(Date.now()<deadline&&actor.requests.filter(m=>m.op==='resident-confront').length===sent)await delay(100);
   const audit=await p.evaluate(()=>({touches:window.__witnessUseTrace,current:window.__witnessUseRead()}));
-  console.log('native help USE admission',JSON.stringify({before,...audit,requests:actor.requests.slice(-3)}));
+  console.log('native help USE admission',JSON.stringify({before,gate,...audit,requests:actor.requests.slice(-3)}));
   assert.equal(audit.touches.length,1,'exactly one native touch, not retries');
   assert.equal(audit.touches[0].trusted,true,'real phone touchstart');
   assert.equal(audit.touches[0].target,'tUse','actual button received touchstart');

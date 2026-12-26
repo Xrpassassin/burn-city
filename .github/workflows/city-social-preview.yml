@@ -9,6 +9,7 @@ on:
       - 'client/js/npc-chat.mjs'
       - 'client/js/npc-city-routines.mjs'
       - 'client/js/city-social-preview.test.mjs'
+      - 'client/js/shared-help-presentation.mjs'
       - 'scripts/city-social-*.mjs'
       - 'scripts/city-social-preview-server.cjs'
       - '.github/workflows/city-social-preview.yml'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'server/city-resident*.js'
       - 'client/js/city-social-preview.test.mjs'
+      - 'client/js/shared-help-presentation.mjs'
       - '.github/workflows/city-social-preview.yml'
 permissions:
   contents: read

@@ -1,3 +1,4 @@
+import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 // City citizens: replaces the capsule pedestrians (app.js peds + citylife shoppers) with CC BY 3D people.
 //  * FAR LOD: ~1.2k-tri mesh per model, walk cycle baked into a vertex-animation texture, drawn as ONE InstancedMesh
 //    per model (4 draw calls for the whole crowd). The capsule simulations keep moving the crowd; we only read
@@ -300,7 +301,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
           // Keep the same actor hidden while awaiting a server receipt. Do
           // not swap in a cosmetic local resident on visibility/reconnect.
           a.hidden=true;a.walkWeight=0;a.authorityBound=false;a.sharedLifeActivity='';
-          delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
+          delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;
           clearSharedWitnessGesture(a);
           a.sharedResidentMissing=true;a.sharedSocial=social;a.sharedSocialMeeting=false;
           a.tag?.classList.remove('czSharedStartled');
@@ -341,7 +342,10 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         a.sharedObserveW=(a.sharedObserveW||0)+((state==='observing'?1:0)-(a.sharedObserveW||0))*(1-Math.exp(-8*receiptDt));
         if(state==='observing'||a.sharedWitnessW>0)stepSharedWitnessGesture(a,state,row[8],receiptDt);
         a.sharedSupportW=(a.sharedSupportW||0)+((state==='reassured'?1:0)-(a.sharedSupportW||0))*(1-Math.exp(-8*receiptDt));
-        a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
+        const returnVisual=social&&sharedId==='resident-19'?sharedHelpPresentation.activity(row,oldX,a.x,now):null;
+        if(returnVisual){a.sharedHelpReturnRevision=returnVisual.revision;a.sharedHelpReturnSeq=returnVisual.seq;}
+        else{delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;}
+        a.sharedLifeActivity=social?(returnVisual?'Returning to plaza':sharedSocialActivity(row,sharedId)):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
         // A held server row can still be approaching on a slow display.
         // Advance real gait by covered distance until the visible body arrives.
         const moved=Math.hypot(a.x-oldX,a.z-oldZ);
@@ -360,7 +364,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       if (a.authorityBound || a.sharedLifeActivity || a.sharedResidentMissing) {
         syncSharedNpcChat(a,null);a.tag?.classList.remove('czSharedStartled');
         a.authorityBound=false;a.sharedSocial=false;a.sharedSocialMeeting=false;a.hidden=false;a.init=false;a.ptx=undefined;a.ptz=undefined;
-        delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
+        delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;delete a.sharedResidentRevision;delete a.sharedReactionW;delete a.sharedDutyW;delete a.sharedIncidentW;delete a.sharedObserveW;delete a.sharedSupportW;delete a.sharedResidentState;delete a.sharedLifeActivity;delete a.sharedResidentMissing;a.entry=null;a.place=null;
         clearSharedWitnessGesture(a);delete a.sharedWitnessSeq;
         restoreSocialLocal(a);
       }

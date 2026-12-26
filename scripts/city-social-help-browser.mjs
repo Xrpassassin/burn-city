@@ -23,8 +23,8 @@ async function open(touch){
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const p=await c.newPage(),rows=new Map(),events=[],requests=[],civic=[],poses=[],errors=[],welcomes=[];
-  const receivedPairs=new Map();
-  const client={p,c,touch,rows,events,requests,civic,poses,errors,welcomes,receivedPairs};clients.push(client);
+  const receivedPairs=new Map(),receiptTimes=[];
+  const client={p,c,touch,rows,events,requests,civic,poses,errors,welcomes,receivedPairs,receiptTimes};clients.push(client);
   p.on('pageerror',e=>errors.push(e.message));
   p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error|^citylife /i.test(m.text()))errors.push(m.text())});
   p.on('websocket',ws=>{
@@ -36,7 +36,7 @@ async function open(touch){
         if(dex&&helper){
           // JSON-parsed rows are immutable receipt evidence, not mutable
           // client objects. Keep the exact pair from one server snapshot.
-          receivedPairs.set(helper[6]+':'+dex[6],[helper,dex]);
+          receivedPairs.set(helper[6]+':'+dex[6],[helper,dex]);receiptTimes.push({at:performance.now(),helper:helper.slice(),dex:dex.slice()});if(receiptTimes.length>2048)receiptTimes.shift();
           if(receivedPairs.size>2048)receivedPairs.delete(receivedPairs.keys().next().value);
           if(dex[6]!==client.helpWindow?.dex[6])client.helpWindow={dex,helper,receivedAt:performance.now()};
         }
@@ -158,9 +158,12 @@ async function useFreshDex(actor,sent){
 }
 
 async function armAudit(client){
-  await client.p.evaluate(()=>{
+  await client.p.evaluate(slow=>{
     const trace=window.__helpFrames=[],until=performance.now()+45000;
     const city=window.__city,composer=city.comp,render=composer.render;
+    const longTasks=window.__helpLongTasks=[],stallLog=window.__helpStall=[];
+    try{new PerformanceObserver(list=>{for(const e of list.getEntries())if(longTasks.length<1000)longTasks.push({start:e.startTime,duration:e.duration})}).observe({type:'longtask',buffered:false})}catch{}
+    let stalled=false;
     // Measure completed actual city draws, not an independent RAF which
     // can observe updated state before it renders or miss a short phase.
     // Preserve every original mesh callback and the compositor itself.
@@ -180,13 +183,19 @@ async function armAudit(client){
       try{result=render.apply(this,args)}finally{for(const r of restore)r()}
       const actors=a.map((q,i)=>{const s=q.slot,b=s?.bones?.neck,delta=b&&s.saved?.has(b)?b.quaternion.angleTo(s.saved.get(b)):0;
         return {id:rows[i][0],revision:q.sharedResidentRevision,xyz:[q.x,q.y,q.z],root:s?.root.position.toArray()||null,rig:!!s?.root.visible&&!!s.root.getObjectByProperty('isSkinnedMesh',true)&&drawn[i],
-          tag:q.tag?.style.display!=='none'?q.tag?.textContent:null,support:q.sharedSupportW||0,neck:delta};
+          tag:q.tag?.style.display!=='none'?q.tag?.textContent:null,support:q.sharedSupportW||0,neck:delta,
+          returnVisual:q.sharedHelpReturnRevision?{revision:q.sharedHelpReturnRevision,seq:q.sharedHelpReturnSeq}:null};
       });
-      trace.push({at:cc.socialFrameAt,rows,actors,active:!!window.__cityWanted?.active,player:city.P.pos.toArray()});
+      trace.push({at:cc.socialFrameAt,completedAt:performance.now(),rows,actors,active:!!window.__cityWanted?.active,player:city.P.pos.toArray()});
+      if(slow&&!stalled&&drawn[0]&&rows[0][9]==='help-check'&&actors[0].revision===rows[0][6]){
+        // Optional regression reproducer: a real slow main thread across
+        // the short authoritative return, never changed clocks or state.
+        stalled=true;setTimeout(()=>{const start=performance.now();while(performance.now()-start<1900){};stallLog.push({start,end:performance.now()});},1450);
+      }
       return result;
     };
 
-  });
+  },client.touch&&process.env.SOCIAL_SLOW_RENDER==='1');
 }
 // The citizen tick and composer draw are independent of socket delivery.
 // A newer wire snapshot can arrive between them. Match the two actual
@@ -196,7 +205,10 @@ function renderedPairs(client,trace){
   return trace.flatMap(f=>{
     const rows=client.receivedPairs.get(f.actors.map(q=>q.revision).join(':'));
     if(!rows||!rows.every((r,i)=>r[0]===f.actors[i].id&&r[6]===f.actors[i].revision))return [];
-    return [{...f,wireRows:f.rows,rows}];
+    const q=f.actors[0],visual=q.returnVisual,r=visual&&client.rows.get(visual.revision);
+    const returnSource=r?.[0]==='resident-19'&&r[9]==='help-return'&&r[10]===visual.seq&&
+      r[6]===visual.revision&&r[6]<=q.revision&&[...client.receivedPairs.values()].some(pair=>pair[0][6]===r[6])?r:null;
+    return [{...f,wireRows:f.rows,rows,returnSource}];
   });
 }
 function currentCheck(trace,seq){
@@ -211,9 +223,15 @@ async function recoverAndRead(client){
   await client.p.waitForFunction(()=>{
     const rows=window.__citySharedResidents,a=rows?.find(r=>r[0]==='resident-19'),d=rows?.find(r=>r[0]==='dex');
     return a?.length===10&&a[8]==='rest'&&a[9]==='idle'&&a[1]===7&&a[5]===0&&d?.[7]==='normal'&&
-      window.__helpFrames.some(f=>f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza'));
+      window.__helpFrames.some(f=>f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza'))&&
+      window.__helpFrames.some(f=>f.actors[0].rig&&f.actors[0].revision===a[6]&&Math.abs(f.actors[0].xyz[0]-a[1])<.04&&f.actors[0].tag?.includes('Resting · plaza'));
   },null,{timeout:30000});
-  return renderedPairs(client,await client.p.evaluate(()=>window.__helpFrames));
+  const trace=await client.p.evaluate(()=>({frames:window.__helpFrames,longTasks:window.__helpLongTasks,stall:window.__helpStall}));
+  if(process.env.SOCIAL_SLOW_RENDER==='1'){
+    console.log('full help evidence',JSON.stringify({touch:client.touch,trace,receipts:client.receiptTimes.filter(r=>r.helper[10]>0)}));
+    if(client.touch){assert.ok(trace.stall.some(s=>s.end-s.start>=1800),'actual main-thread render stall');assert.ok(trace.longTasks.some(t=>t.duration>=1800),'actual observed long task');}
+  }
+  return renderedPairs(client,trace.frames);
 }
 
 try{
@@ -257,12 +275,16 @@ try{
   assert.ok(f.actors.every((q,j)=>dist(q.xyz,q.root)<.1&&Math.abs(q.xyz[2]-f.rows[j][3])<.5));
   assert.ok(c.civic.some(m=>m.history?.some(e=>e.seq===seq&&e.kind==='resident-confront'&&e.target==='dex')));
   for(const r of f.rows)assert.deepEqual(c.rows.get(r[6]),r);
-  const visit=traces[i].filter(f=>f.rows[0][10]===seq);
+  const visit=traces[i].filter(f=>f.rows[0][10]===seq||f.returnSource?.[10]===seq);
   console.log('native actual help visit frames',JSON.stringify({touch:c.touch,seq,visit}));
   assert.ok(visit.some(f=>f.rows[0][9]==='help-approach'&&f.actors[0].rig&&f.actors[0].tag?.includes('Going to check on Dex')),'actual visible helper approaching');
-  assert.ok(visit.some(f=>f.rows[0][9]==='help-return'&&f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza')),'actual visible helper returning');
+  assert.ok(visit.some(f=>f.returnSource?.[10]===seq&&f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza')&&f.actors[0].xyz[0]>5.84),'actual visible moving helper returning from a genuine received return row');
+  if(c.touch&&process.env.SOCIAL_SLOW_RENDER==='1')assert.ok(visit.some(f=>f.returnSource?.[10]===seq&&f.rows[0][9]==='idle'&&f.rows[0][6]>f.returnSource[6]&&f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza')&&f.actors[0].xyz[0]>5.84),'real delayed moving return shows its accepted activity without replacing latest idle authority');
   for(let k=1;k<visit.length;k++)assert.ok(dist(visit[k-1].actors[0].xyz,visit[k].actors[0].xyz)<=1.8*(visit[k].at-visit[k-1].at)/1000+.05,'actual completed-frame speed cap');
   assert.ok(visit.every(f=>f.actors[0].xyz[0]>=5.79&&f.actors[0].xyz[0]<=8.51&&Math.abs(f.actors[0].xyz[2]-54)<.01));
+  const rest=traces[i].findLast(f=>f.rows[0][9]==='idle'&&f.rows[0][1]===7&&f.actors[0].rig&&f.actors[0].tag?.includes('Resting · plaza')&&Math.abs(f.actors[0].xyz[0]-7)<.04);
+  assert.ok(rest&&rest.at>visit.at(-1).at,'actual completed rest frame after returning');
+  assert.ok(dist(visit.at(-1).actors[0].xyz,rest.actors[0].xyz)<=1.8*(rest.at-visit.at(-1).at)/1000+.05,'bounded final physical settlement');
   const after=await c.p.evaluate(()=>({player:window.__city.P.pos.toArray(),count:window.__cityCitizens.agents.length,street:window.__city.pedMesh.count}));
   assert.ok(dist(after.player,before[i].player)<.25);assert.equal(after.count,before[i].count);assert.equal(after.street,before[i].street);
   assert.deepEqual(c.errors,[]);
@@ -273,5 +295,5 @@ try{
  // Visual artifact is explicitly post-recovery; exact check and return are
  // the already-captured native frame measurements above, never a reenactment.
  if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/npc-help-recovered-'+(c.touch?'phone':'desktop')+'.png'});
-}catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),trace:await c.p.evaluate(()=>({recent:window.__helpFrames?.slice(-12),causal:window.__helpFrames?.filter(f=>f.rows[0].length===13)})).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
+}catch(e){for(const c of clients){console.log('native help diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-12),receiptTimes:c.receiptTimes.filter(r=>r.helper[10]>0),trace:await c.p.evaluate(()=>({frames:window.__helpFrames,stall:window.__helpStall,longTasks:window.__helpLongTasks,recent:window.__helpFrames?.slice(-12),causal:window.__helpFrames?.filter(f=>f.rows[0].length===13)})).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/npc-help-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{});}throw e;}
 finally{for(const c of contexts)await c.close();for(const b of browsers)await b.close();}

@@ -94,7 +94,7 @@ ok('multiplayer cc sync round-trip');
 
 // ---- server ownership from the real Roost store schema ----
 const CC = require('../server/chicken-companion.js');
-assert.deepEqual(CC.status(OWNER), { owner: false, enabled: false, count: 0, finishes: [] }, 'no store file yet');
+assert.deepEqual(CC.status(OWNER), { owner: false, enabled: false, count: 0, finishes: [], looks: [] }, 'no store file yet');
 assert.equal(fs.existsSync(path.join(dir, 'roost-owned-birds.db')), false, 'status never creates the Roost store');
 
 const roost = new DatabaseSync(path.join(dir, 'roost-owned-birds.db'));
@@ -104,8 +104,8 @@ add.run('RC1', OWNER, 'starter', 'midnight', 10);
 for (let i = 0; i < 5; i++) add.run('RCF' + i, FLOCK, 'deluxe', ['natural', 'copper', 'ember', 'midnight', 'natural'][i], 20 + i);
 roost.close();
 
-assert.deepEqual(CC.status(OWNER), { owner: true, enabled: false, count: 1, finishes: [1] }, 'owner, off by default');
-assert.deepEqual(CC.status(OTHER), { owner: false, enabled: false, count: 0, finishes: [] });
+assert.deepEqual(CC.status(OWNER), { owner: true, enabled: false, count: 1, finishes: [1], looks: [{ id: 'RC1', finish: 'midnight', face: 'none', neck: 'none', look: { alignment: 0, temperament: 0, fear: 0, intensity: 60 }, laser: false }] }, 'owner, off by default');
+assert.deepEqual(CC.status(OTHER), { owner: false, enabled: false, count: 0, finishes: [], looks: [] });
 assert.equal(CC.status(FLOCK).count, 4, 'flock capped at four');
 assert.deepEqual(CC.status(FLOCK).finishes, [0, 2, 3, 1]);
 assert.equal(CC.status(null).owner, false);
@@ -168,6 +168,55 @@ assert.match(server, /url\.pathname === '\/api\/wardrobe\/companion'/);
 const pkg = fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8');
 assert.match(pkg, /node test\/chicken-companion\.test\.mjs/);
 ok('wiring present alongside Raccoon Companion');
+
+
+// ---- per-bird look saves are independent across owned birdIds ----
+{
+  const { openOwnership } = require('../server/chicken-arena-ownership.js');
+  const file = path.join(dir, 'roost-owned-birds.db');
+  const A = 'RC' + 'A'.repeat(24), B = 'RC' + 'B'.repeat(24);
+  const own = openOwnership({ file, network: 'mainnet', lookupValidatedTx: async () => null });
+  own.close();
+  const d = new DatabaseSync(file);
+  d.exec('PRAGMA foreign_keys=OFF'); d.prepare('DELETE FROM roost_birds WHERE owner=?').run(FLOCK);
+  for (const c of ['face', 'neck']) { try { d.exec(`ALTER TABLE roost_birds ADD COLUMN ${c} TEXT NOT NULL DEFAULT 'none'`); } catch {} }
+  const ins = d.prepare('INSERT INTO roost_birds (id, owner, sku, finish, acquired_at) VALUES (?,?,?,?,?)');
+  ins.run(A, FLOCK, 'starter', 'ember', 100); ins.run(B, FLOCK, 'deluxe', 'midnight', 101);
+  d.close();
+  const store = openOwnership({ file, network: 'mainnet', lookupValidatedTx: async () => null });
+  const rev = id => store.birdsFor(FLOCK).find(b => b.id === id).wardrobe_revision;
+  assert.equal(store.setWardrobe(FLOCK, A, { look_alignment: 90, look_temperament: -70, look_fear: -20, look_intensity: 100, face: 'brass', laser: 1 }, rev(A)).status, 'saved');
+  assert.equal(store.setWardrobe(FLOCK, B, { look_alignment: -80, look_temperament: 60, look_fear: 50, look_intensity: 40, neck: 'tide' }, rev(B)).status, 'saved');
+  const birds = Object.fromEntries(store.birdsFor(FLOCK).map(b => [b.id, b]));
+  assert.equal(birds[A].look_alignment, 90); assert.equal(birds[A].look_temperament, -70); assert.equal(birds[A].laser, 1);
+  assert.equal(birds[B].look_alignment, -80); assert.equal(birds[B].look_temperament, 60); assert.equal(birds[B].laser, 0, 'saving bird A does not change bird B');
+  assert.equal(birds[B].face, 'none'); assert.equal(birds[A].neck, 'none');
+  // change only B again; A stays as saved
+  assert.equal(store.setWardrobe(FLOCK, B, { look_fear: 10 }, rev(B)).status, 'saved');
+  const again = Object.fromEntries(store.birdsFor(FLOCK).map(b => [b.id, b]));
+  assert.equal(again[A].look_alignment, 90); assert.equal(again[A].look_fear, -20); assert.equal(again[B].look_fear, 10); assert.equal(again[B].look_alignment, -80);
+  store.close();
+  const looks = Object.fromEntries(CC.ownedLooks(FLOCK).map(l => [l.id, l]));
+  assert.deepEqual(looks[A].look, { alignment: 90, temperament: -70, fear: -20, intensity: 100 });
+  assert.equal(looks[A].laser, true); assert.equal(looks[A].face, 'brass');
+  assert.deepEqual(looks[B].look, { alignment: -80, temperament: 60, fear: 10, intensity: 40 });
+  assert.equal(looks[B].laser, false); assert.equal(looks[B].neck, 'tide');
+}
+ok('per-bird look saves stay independent across owned birdIds');
+
+// ---- companion reload auto-restore on init, bc:wallet-changed, and late session ----
+for (const [file, refresh] of [['chicken-companion.mjs', 'refreshChicken'], ['raccoon-companion.mjs', 'refreshCompanion']]) {
+  const src = fs.readFileSync(new URL('../client/js/' + file, import.meta.url), 'utf8');
+  const start = src.slice(src.indexOf("addEventListener('bc:wallet-changed'"));
+  assert.match(start, /addEventListener\('bc:wallet-changed', walletChanged\)/, file + ' restores on wallet change');
+  assert.match(start, /walletChanged\(\);/, file + ' restores on init');
+  assert.match(src, /function walletChanged\(\)[\s\S]*?if \(acct\) void refresh/, file + ' wallet change re-fetches saved state');
+  assert.match(start, /setTimeout\(lateRestore, 1500\)/, file + ' re-checks shortly after init');
+  assert.match(start, /visibilitychange/, file + ' re-checks when the tab is shown again');
+  assert.ok(start.includes(refresh), file + ' late re-check asks the server');
+  assert.match(src, /^start(Chicken|Raccoon)Companions\(\);/m, file + ' starts itself on load');
+}
+ok('companion reload auto-restore on init, bc:wallet-changed and late session');
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('chicken-companion: ' + n + ' checks passed');

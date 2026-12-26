@@ -1,7 +1,7 @@
 import { ROOST_ACCESSORIES } from './chicken-arena-core.mjs';
 import { BUY_TAB, loadoutTabs, previewLook, wardrobePatch, finishChoices, finishAllowed, buyStep, cleanSku, FINISH_SWATCH } from './roost-shop-core.mjs';
 import { cyberTierForLevels } from './roost-bird-visual.mjs';
-import { readLaserPref, writeLaserPref } from './roost-laser-core.mjs';
+import { birdLaser, cleanLookValue, LOOK_FIELDS } from './roost-shop-core.mjs';
 
 const API='/api/roost-flock';
 const ORD=/^RC[0-9A-F]{24}$/;
@@ -63,6 +63,13 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
    <div class="roost-chip-row" data-chip-row="finish"><span class="roost-chip-label">Feathers</span></div>
    <div class="roost-chip-row" data-chip-row="face"><span class="roost-chip-label">Eyewear</span></div>
    <div class="roost-chip-row" data-chip-row="neck"><span class="roost-chip-label">Neckwear</span></div>
+   <fieldset class="roost-style roost-look-style" data-look-style>
+    <legend>Character look · saved for this chicken</legend>
+    <label><span>Evil ↔ Good</span><input type="range" min="-100" max="100" step="1" value="0" data-look-slider="look_alignment"><output>Neutral</output></label>
+    <label><span>Angry ↔ Nice</span><input type="range" min="-100" max="100" step="1" value="0" data-look-slider="look_temperament"><output>Neutral</output></label>
+    <label><span>Not scary ↔ Scary</span><input type="range" min="-100" max="100" step="1" value="0" data-look-slider="look_fear"><output>Neutral</output></label>
+    <label><span>Style intensity</span><input type="range" min="0" max="100" step="1" value="60" data-look-slider="look_intensity"><output>60%</output></label>
+   </fieldset>
    <div class="actions"><button type="button" data-look-save disabled>Save look</button><button type="button" data-look-reset disabled>Undo changes</button></div>
    <p class="roost-look-note" data-look-note>Tap or hover a chip to preview it live. Looks are cosmetic only.</p>
  </section>
@@ -119,7 +126,7 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   const xp=getXp(),next=current?.id??null;
   try{const a=acctNow();if(a&&birds.length){const k='bc.roost.preview.training.1:'+a+':';const snap=birds.map(b=>{let earned={};try{earned=JSON.parse(localStorage.getItem(k+b.id))||{};}catch{}
    const lv={};for(const key of ['speed','swimming','flying','climbing']){const n=Math.max(0,Math.min(24,(Number(earned?.[key])||0)+(Number(b.skillXp?.[key])||0)));lv[key]=Math.floor(n/8);}
-   return {finish:b.finish||'natural',face:b.face||'none',neck:b.neck||'none',levels:lv};});
+   return {id:b.id,finish:b.finish||'natural',face:b.face||'none',neck:b.neck||'none',levels:lv,look_alignment:b.look_alignment??0,look_temperament:b.look_temperament??0,look_fear:b.look_fear??0,look_intensity:b.look_intensity??60,laser:b.laser?1:0};});
    localStorage.setItem('bc.roost.visual.'+a,JSON.stringify(snap));dispatchEvent(new Event('bc-roost-visual'));}}catch{}
   unitPrice=Number.isSafeInteger(Number(skills.price))&&Number(skills.price)>0&&Number(skills.price)<=Math.floor(Number.MAX_SAFE_INTEGER/12)?Number(skills.price):0;
   for(const row of rows){
@@ -225,6 +232,21 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   face:()=>Object.entries(ROOST_ACCESSORIES.face).map(([id,label])=>({id,label})),
   neck:()=>Object.entries(ROOST_ACCESSORIES.neck).map(([id,label])=>({id,label})),
  };
+ const styleLabels={look_alignment:['Evil','Good'],look_temperament:['Angry','Nice'],look_fear:['Not scary','Scary']};
+ function paintLookSliders(){
+  for(const input of host.querySelectorAll('[data-look-slider]')){
+   const key=input.dataset.lookSlider;
+   const saved=cleanLookValue(key,current?.[key]??LOOK_FIELDS[key][2]);
+   const n=cleanLookValue(key,draft[key]??saved);
+   if(document.activeElement!==input)input.value=String(n);
+   input.disabled=!current||buyMode;
+   input.nextElementSibling.textContent=key==='look_intensity'?`${n}%`:n===0?'Neutral':`${styleLabels[key][Number(n>0)]} ${Math.abs(n)}%`;
+  }
+ }
+ function syncLookSave(){
+  const patch=wardrobePatch(current,draft);
+  lookSave.disabled=!patch||busy;lookReset.disabled=!patch;
+ }
  function paintChips(){
   for(const slot of ['finish','face','neck']){
    const row=q('[data-chip-row="'+slot+'"]');
@@ -282,8 +304,7 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   const xp=current?getXp():null;
   const look=previewLook({mode,bird:current,draft,buySku,xp,pending:current&&!buyMode?pending:null,hover});
   look.cyber=cyberTierForLevels(look.levels);
-  const pref=readLaserPref(null,acctNow());
-  look.laser=mode==='owned'&&pref;
+  look.laser=mode==='owned'&&!!look.birdLaser;
   look.laserPowered=look.laser&&!!window.__cityWanted?.active;
   if(hover?.laser)look.laser=true;
   if(hover?.cyber)look.cyber=hover.cyber;
@@ -315,7 +336,9 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   const editing=!!current&&!buyMode;
   lookEditor.hidden=!editing;
   attach.hidden=buyMode||!birds.length;
-  laserToggle.checked=readLaserPref(null,acctNow());
+  laserToggle.checked=birdLaser(current,draft);
+  laserToggle.disabled=!editing;
+  paintLookSliders();
   if(editing){
    paintChips();
    const patch=wardrobePatch(current,draft);
@@ -343,7 +366,11 @@ export function mountRoostFlock({host,onSelect,getXp=()=>({})}){
   if(patch.finish&&!finishAllowed(patch.finish,current.sku)){lookNote.textContent='Midnight feathers are a Deluxe finish.';return;}
   void act('wardrobe',{id:current.id,revision:current.wardrobe_revision,patch}).then(()=>{draft={};paintShop();});
  });
- laserToggle.addEventListener('change',()=>{writeLaserPref(null,acctNow(),laserToggle.checked);try{dispatchEvent(new Event('bc-roost-laser'));}catch{}paintStage();});
+ laserToggle.addEventListener('change',()=>{if(!current||buyMode)return;draft={...draft,laser:laserToggle.checked?1:0};paintShop();});
+ for(const input of host.querySelectorAll('[data-look-slider]')){
+  input.addEventListener('input',()=>{if(!current||buyMode)return;draft={...draft,[input.dataset.lookSlider]:Number(input.value)};paintLookSliders();paintStage();syncLookSave();});
+  input.addEventListener('change',()=>{if(!current||buyMode)return;draft={...draft,[input.dataset.lookSlider]:Number(input.value)};paintShop();});
+ }
  host.addEventListener('toggle',syncStageRun);
  return {refresh,snapshot:()=>auth===session()?current:null};
 }

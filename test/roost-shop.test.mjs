@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadoutTabs, previewLook, wardrobePatch, finishChoices, visualLevels, buyStep, BUY_TAB, cyberTierForLevels } from '../client/js/roost-shop-core.mjs';
@@ -95,4 +96,45 @@ test('laser attachment state and INFAMOUS firing gate with passive immunity', ()
   assert.equal(readLaserPref(storage, 'rABC'), true);
   assert.equal(readLaserPref(storage, 'rOTHER'), false);
   assert.equal(readLaserPref(storage, ''), false);
+});
+
+import { birdCharacterLook, cleanLookValue } from '../client/js/roost-shop-core.mjs';
+import { roostLook } from '../client/js/chicken-arena-core.mjs';
+
+// characterCues lives in roost-bird-visual.mjs, which imports the bare 'three' specifier; load it with the vendored build.
+const { register } = await import('node:module');
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) { if (s === 'three') return { url: new URL('./client/vendor/three/build/three.module.min.js', '${new URL('../', import.meta.url).href}').href, shortCircuit: true }; return next(s, c); }`));
+const { characterCues } = await import('../client/js/roost-bird-visual.mjs');
+
+test('character sliders map to halo / horns, angry / nice, scary / not-scary cues scaled by intensity', () => {
+  const good = characterCues({ alignment: 100, temperament: 0, fear: 0, intensity: 100 });
+  assert.equal(good.good, 1); assert.equal(good.evil, 0);
+  const evil = characterCues({ alignment: -100, temperament: 0, fear: 0, intensity: 100 });
+  assert.equal(evil.evil, 1); assert.equal(evil.good, 0);
+  const angry = characterCues({ alignment: 0, temperament: -100, fear: 0, intensity: 100 });
+  assert.equal(angry.angry, 1); assert.equal(angry.nice, 0);
+  const nice = characterCues({ alignment: 0, temperament: 80, fear: 0, intensity: 100 });
+  assert.ok(Math.abs(nice.nice - 0.8) < 1e-9); assert.equal(nice.angry, 0);
+  const scary = characterCues({ alignment: 0, temperament: 0, fear: 100, intensity: 50 });
+  assert.equal(scary.scary, 0.5); assert.equal(scary.calm, 0);
+  const calm = characterCues({ alignment: 0, temperament: 0, fear: -60, intensity: 100 });
+  assert.ok(Math.abs(calm.calm - 0.6) < 1e-9); assert.equal(calm.scary, 0);
+  const off = characterCues({ alignment: 100, temperament: -100, fear: 100, intensity: 0 });
+  assert.deepEqual([off.good, off.angry, off.scary], [0, 0, 0], 'zero intensity hides every cue');
+  const none = characterCues(null);
+  assert.equal(none.intensity, 0);
+  assert.deepEqual(roostLook({ alignment: 250, fear: -400, intensity: 140 }), { intensity: 100, alignment: 100, temperament: 0, fear: -100 });
+  assert.equal(cleanLookValue('look_alignment', 140), 100);
+  assert.equal(cleanLookValue('look_intensity', -5), 0);
+  assert.deepEqual(birdCharacterLook({ look_alignment: 40, look_fear: 15 }, { look_alignment: -10 }), { alignment: -10, temperament: 0, fear: 15, intensity: 60 });
+  const visual = fs.readFileSync(new URL('../client/js/roost-bird-visual.mjs', import.meta.url), 'utf8');
+  assert.match(visual, /roost-cue-halo/); assert.match(visual, /roost-cue-horns/);
+  assert.match(visual, /show\(character\.halo, cues\.good/); assert.match(visual, /show\(character\.horns, cues\.evil/);
+});
+
+test('per-bird look drafts only patch the selected bird', () => {
+  const a = { ...birds[0], look_alignment: 10 }, b = { ...birds[1], look_alignment: -30 };
+  assert.deepEqual(wardrobePatch(a, { look_alignment: 70 }), { look_alignment: 70 });
+  assert.equal(wardrobePatch(b, { look_alignment: -30 }), null, 'unchanged bird B produces no patch');
+  assert.equal(b.look_alignment, -30);
 });

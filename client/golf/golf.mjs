@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {COURSE,CLUBS,createPractice,WINDS,readBest,saveBest,recommend,bearing,distance,clamp,SWING_DURATION,shotFeedback} from './physics.mjs';
-import {HOLES,modelFor} from './course.mjs';
+import {HOLES,FOUR_HOLES,modelFor} from './course.mjs';
 import {createRound,readRoundBest,saveRoundBest} from './round.mjs';
 import {makeScene} from './scene.mjs';
 import {makeGolfer} from './avatar.mjs';
@@ -16,21 +16,38 @@ try{
   renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(1.5,devicePixelRatio||1));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
 }catch{
-  $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);throw new Error('Golf WebGL unavailable');
+  $('message').textContent='Golf needs WebGL. Your city position is saved; use City to return.';$('controls').querySelectorAll('input,button,select').forEach(e=>e.disabled=true);$('roundFormat').disabled=true;throw new Error('Golf WebGL unavailable');
 }
-const params=new URLSearchParams(location.search),roundPreview=params.get('round')==='1',debug=params.has('debug');
+const params=new URLSearchParams(location.search),round4=params.get('round')==='4',roundPreview=params.get('round')==='1'||round4,debug=params.has('debug');
 const gesturePreview=params.get('swing')==='1'||roundPreview;
 const compactPreview=gesturePreview&&(params.get('compact')==='1'||roundPreview&&params.get('compact')!=='0');
 const artPreview=params.get('courseart')==='1'||roundPreview&&params.get('courseart')!=='0';
-let round=0,activeRound=roundPreview?createRound():null;
+const roundHoles=round4?FOUR_HOLES:HOLES,roundOpts={extended:round4};
+let round=0,activeRound=roundPreview?createRound(roundOpts):null;
 const newPractice=()=>createPractice(gesturePreview?{wind:WINDS[round%WINDS.length]}:{});
 let course=activeRound?.course??COURSE,model=modelFor(course),game=activeRound?.game??newPractice();
+const format=$('roundFormat'),currentFormat=round4?'4':roundPreview?'1':'0';
+format.value=currentFormat;
+function canChangeFormat(){
+ const state=game.state,score=activeRound?.snapshot();
+ return state.phase==='holed'&&(!score||score.complete)||state.phase==='ready'&&state.strokes===0&&(!score||score.holes.length===0);
+}
+format.addEventListener('change',()=>{
+ const choice=format.value;
+ if(!canChangeFormat()||!['0','1','4'].includes(choice)||choice===currentFormat){format.value=currentFormat;return}
+ // Replace this golf history entry; retain the exact city-bound trip marker.
+ // The owner's original City history entry and return ticket are never edited.
+ const next=new URL(location.href);
+ if(choice==='0')next.searchParams.delete('round');else next.searchParams.set('round',choice);
+ location.replace(next.href);
+});
 let world=makeScene({art:artPreview,course});const golfer=makeGolfer(world.scene);
 const camera=new THREE.PerspectiveCamera(58,1,.04,500);
 let courseArt=debug?world.artSignature():null,cameraReset=false,lastRoundAction=-Infinity;
 let lastPhase='',lastStrokes=-1,previousReady=false,last=performance.now(),renderCount=0,shotOrigin=null;
 if(roundPreview){
   document.body.classList.add('golf-round');
+  if(round4)document.body.classList.add('golf-round-four');
   $('best').parentElement.firstChild.textContent='Round best';
   $('result').setAttribute('role','status');
 }
@@ -149,7 +166,7 @@ $('restart').addEventListener('click',()=>{
     // an accidental replacement of the already completed holes.
     if(performance.now()-lastRoundAction<500)return;
     if(game.state.phase==='holed'&&!activeRound.snapshot().complete){if(activeRound.next()){switchRoundHole();lastRoundAction=performance.now()}return}
-    round++;activeRound=createRound({windOffset:round});switchRoundHole();lastRoundAction=performance.now();return;
+    round++;activeRound=createRound({...roundOpts,windOffset:round});switchRoundHole();lastRoundAction=performance.now();return;
   }
   round++;game=newPractice();shotOrigin=null;previousReady=false;resetInputs();updateUI(true);
 });
@@ -159,30 +176,30 @@ function roundHUD(s){
   // Record exactly once from an actual holed state; never store a partial round.
   if(s.phase==='holed')activeRound.capture();
   const score=activeRound.snapshot();
-  if(score.complete)saveRoundBest(getStorage(),score);
-  document.querySelector('header h1 span').textContent='Hole '+course.hole+'/'+HOLES.length+' · Par '+course.par+' · Total '+score.total;
+  if(score.complete)saveRoundBest(getStorage(),score,roundOpts);
+  document.querySelector('header h1 span').textContent='Hole '+course.hole+'/'+roundHoles.length+' · Par '+course.par+' · Total '+score.total;
   $('course-label').textContent='EMBER LINKS · '+(course===COURSE?'CINDER GREEN':course.name.toUpperCase());
-  $('best').textContent=readRoundBest(getStorage())??'—';
+  $('best').textContent=readRoundBest(getStorage(),roundOpts)??'—';
   $('restart').textContent=s.phase==='holed'?(score.complete?'New round':'Next hole'):'Restart';
-  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new three-hole round':'Continue to hole '+(course.hole+1)):'Restart three-hole round');
+  $('restart').setAttribute('aria-label',s.phase==='holed'?(score.complete?'Start new '+(round4?'four':'three')+'-hole round':'Continue to hole '+(course.hole+1)):'Restart '+(round4?'four':'three')+'-hole round');
   if(s.phase!=='holed')return;
   const result=$('result'),title=document.createElement('strong'),summary=document.createElement('small'),card=document.createElement('div');
   title.textContent=score.complete?'Round complete · '+score.total+' strokes':'Hole '+course.hole+' · '+s.strokes+' strokes · '+scoreName(s.strokes-course.par);
   summary.textContent=(score.complete?'Par '+score.par:'Total '+score.total+' · through par '+score.playedPar)+' · '+signedScore(score.finishedTotal-score.playedPar);
   card.className='round-scorecard';card.setAttribute('aria-label','Hole scorecard');
-  for(const h of HOLES){
+  for(const h of roundHoles){
     const row=score.holes.find(x=>x.id===h.id),cell=document.createElement('span');
     cell.dataset.hole=String(h.hole);cell.textContent='H'+h.hole+' · '+(row?row.strokes:'—');cell.setAttribute('aria-label','Hole '+h.hole+', par '+h.par+', '+(row?row.strokes+' strokes':'not played'));card.append(cell);
   }
   result.replaceChildren(title,summary,card);
-  if(score.complete){const best=document.createElement('small');best.textContent='Round best '+(readRoundBest(getStorage())??'—')+' · Return to City or play again';result.append(best)}
+  if(score.complete){const best=document.createElement('small');best.textContent='Round best '+(readRoundBest(getStorage(),roundOpts)??'—')+' · Return to City or play again';result.append(best)}
 }
 function updateUI(force=false){
   const s=game.state,ready=s.phase==='ready',canCancel=s.phase==='swing';
   if(!force&&s.phase===lastPhase&&s.strokes===lastStrokes)return;
   lastPhase=s.phase;lastStrokes=s.strokes;
   $('strokes').textContent=s.strokes;$('lie').textContent=model.surfaceAt(s.ball.x,s.ball.z).replace(/^./,x=>x.toUpperCase());
-  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??s.message;
+  if(!roundPreview)$('best').textContent=readBest(getStorage())??'—';$('message').textContent=shotFeedback(s,course)??(course.split&&ready&&s.strokes===0&&!s.shot&&!s.message.includes('cancelled')?'Broad left fairway · narrow right crosses sand.':s.message);
   for(const e of [$club,$aim,$power,$fineAim,$finePower,$('swing')])e.disabled=!ready;
   if(pad){pad.setAttribute('aria-disabled',String(!ready));ballControl.setAttribute('aria-disabled',String(!ready));$('swingMode').disabled=!ready;spinChoice.disabled=!ready||$club.value==='putter';if($club.value==='putter')spinChoice.value='neutral';}
   $('cancel').disabled=!canCancel;$('restart').disabled=!['ready','holed'].includes(s.phase);
@@ -194,6 +211,7 @@ function updateUI(force=false){
     const d=s.strokes-course.par;$('result').textContent=s.strokes+' strokes · '+scoreName(d);
   }
   if(ready&&!previousReady&&s.strokes>0&&!force){resetInputs();shotOrigin=null}
+  format.disabled=!canChangeFormat();
   previousReady=ready;
 }
 const viewport=createFrameViewport(renderer,camera);

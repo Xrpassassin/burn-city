@@ -3,11 +3,14 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {mkdir} from 'node:fs/promises';
-import {ROUND_PLAN,ROUND_TOTAL} from './golf-round-test-plan.mjs';
+import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL} from './golf-round-test-plan.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,shots=process.env.GOLF_SHOTS;
 if(shots)await mkdir(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const expectedClubs=['5i','8i','3w'],expectedWinds=[{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5}];
+const extended=process.env.GOLF_ROUND_SIZE==='4',roundFlag=extended?'4':'1';
+const plan=extended?ROUND4_PLAN:ROUND_PLAN,expectedTotal=extended?ROUND4_TOTAL:ROUND_TOTAL;
+const bestKey=extended?'bc-golf-round-ember-v2-four':'bc-golf-round-ember-v1';
+const expectedClubs=['5i','8i','3w','driver'],expectedWinds=[{x:2.3,z:-1.4},{x:-2.2,z:1.5},{x:1.2,z:2.5},{x:2.3,z:-1.4}];
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 try{
  for(const [width,height,touch] of [[960,640,false],[320,568,true],[568,320,true]]){
@@ -20,7 +23,7 @@ try{
   const cdp=touch?await ctx.newCDPSession(page):null;
   const press=e=>touch?e.tap():e.click();
   const snap=()=>page.evaluate(()=>window.__golfDebug());
-  const ball=page.locator('#trackball'),pad=page.locator('#swingPad'),toggle=page.locator('#swingMode'),next=page.locator('#restart');
+  const ball=page.locator('#trackball'),pad=page.locator('#swingPad'),toggle=page.locator('#swingMode'),next=page.locator('#restart'),format=page.locator('#roundFormat');
   async function readyCity(){
    await page.waitForFunction(()=>window.__ready&&window.__city?.P?.onGround&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
    return page.evaluate(()=>({p:window.__city.P.pos.toArray(),yaw:window.__city.input.yp.yaw,mode:window.__city.getMode()}));
@@ -44,7 +47,7 @@ try{
    assert.ok(v.wind.x>=v.field.x&&v.wind.right<=v.field.right+1&&v.wind.y>=v.field.y&&v.wind.bottom<=v.field.bottom+1);
    if(gesture)assert.ok(v.field.h>=height*.45&&v.ball.w>=82&&Math.abs(v.ball.w-v.ball.h)<.1,'native compact field and trackball');
    else assert.ok(v.field.h>=120,'visible course with fine controls');
-   for(const el of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible,#return').all()){
+   for(const el of await page.locator('#controls button:visible,#controls select:visible,#controls input:visible,#return,#roundFormat').all()){
     const r=await el.boundingBox();assert.ok(r&&r.width>=44&&r.height>=44&&r.x>=-.1&&r.y>=-.1&&r.x+r.width<=width+1&&r.y+r.height<=height+1,'round 44px control fits '+JSON.stringify({id:await el.getAttribute('id'),r}));
     assert.ok(await el.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}),'round control hittable');
    }
@@ -81,18 +84,26 @@ try{
   try{
    let start=null;
    if(width===320){
-    await page.goto(base+'/?'+new URLSearchParams({golf:'1',round:'1',debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});start=await readyCity();
+    await page.goto(base+'/?'+new URLSearchParams({golf:'1',...(extended?{}:{round:roundFlag}),debug:'1',mode:'explore',pos:'104,5,.7',q:'low',noguide:'1',citysrv:base}),{waitUntil:'domcontentloaded'});start=await readyCity();
     assert.equal(start.mode,'explore');assert.ok(Math.hypot(start.p[0]-104,start.p[2]-5)<.05);
-    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL(u=>u.pathname.endsWith('/golf/')&&u.searchParams.get('round')==='1',{timeout:60000});
+    await press(page.locator('#bcMoveGamesOpen'));const entry=page.locator('[data-game="golf-practice"]');await entry.waitFor({state:'visible'});await entry.scrollIntoViewIfNeeded();await press(entry);await page.waitForURL(u=>u.pathname.endsWith('/golf/')&&u.searchParams.get('round')===(extended?null:roundFlag),{timeout:60000});
     const ticket=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('bc_golf_return_v1')));assert.equal(ticket.city,'xrpl');
-    assert.equal(new URL(ticket.href).searchParams.get('round'),'1');assert.equal(new URL(page.url()).searchParams.get('golfTrip'),ticket.trip);
-   }else await page.goto(base+'/golf/?round=1&debug=1',{waitUntil:'domcontentloaded'});
+    assert.equal(new URL(ticket.href).searchParams.get('round'),extended?null:roundFlag);assert.equal(new URL(page.url()).searchParams.get('golfTrip'),ticket.trip);
+   }else await page.goto(base+'/golf/?'+(extended?'':'round='+roundFlag+'&')+'debug=1',{waitUntil:'domcontentloaded'});
+   if(extended){
+    await page.waitForFunction(()=>window.__golfDebug?.().rig==='ready'&&window.__golfDebug().round===null&&window.__golfDebug().state.phase==='ready',null,{timeout:60000});
+    const trip=new URL(page.url()).searchParams.get('golfTrip');
+    assert.deepEqual(await format.locator('option').allTextContents(),['1 hole (free)','3 holes (free)','4 holes (free)']);
+    assert.ok(await format.isEnabled());
+    await format.selectOption('4');await page.waitForURL(u=>u.searchParams.get('round')==='4'&&u.searchParams.get('golfTrip')===trip,{timeout:60000});
+    console.log('actual visible free format entry',width,JSON.stringify({tripBound:!!trip,urlRound:4}));
+   }
    let total=0,lastFrame=0,initialMemory=null;const terrainHashes=[],holeIds=[],evidence=[];
    // The prior one-hole PB must remain unchanged throughout the free round.
-   await page.evaluate(()=>localStorage.setItem('bc-golf-practice-v1',JSON.stringify({'ember-links':2})));
-   for(let i=0;i<3;i++){
+   await page.evaluate(({extended})=>{localStorage.setItem('bc-golf-practice-v1',JSON.stringify({'ember-links':2}));if(extended)localStorage.setItem('bc-golf-round-ember-v1','7')},{extended});
+   for(let i=0;i<plan.length;i++){
     const v=await readyHole(i+1,lastFrame);
-    assert.equal(v.round.index,i);assert.equal(v.round.holes.length,i);assert.equal(v.round.total,total);
+    assert.equal(v.round.par,extended?14:10);assert.equal(v.round.index,i);assert.equal(v.round.holes.length,i);assert.equal(v.round.total,total);
     assert.equal(v.state.strokes,0);assert.equal(v.state.contactCount,0);assert.equal(v.state.penalties,0);assert.equal(v.state.shot,null);
     assert.equal(v.state.ball.x,v.course.tee.x);assert.equal(v.state.ball.z,v.course.tee.z);
     assert.equal(v.courseArt.courseId,v.course.id);assert.equal(v.courseArt.textureBytes,524288);
@@ -107,47 +118,50 @@ try{
     const art=await ball.evaluate(e=>e.toDataURL());
     await drag([[.5,.34],[.5,.86]],touch);assert.equal((await snap()).state.strokes,0);assert.notEqual(await ball.evaluate(e=>e.toDataURL()),art,'native spinner movement without accidental shot');
     const beforeMore=await snap();await press(toggle);await readyHole(i+1,beforeMore.renderCount);await layout(false);
-    for(let j=0;j<ROUND_PLAN[i].length;j++){
-     const [id,angle,power,spin]=ROUND_PLAN[i][j];
+    for(let j=0;j<plan[i].length;j++){
+     const [id,angle,power,spin]=plan[i][j];
      await page.locator('#club').selectOption(id);if(id!=='putter')await page.locator('#spinMode').selectOption(spin);
      await page.locator('#fineAim').fill(String(angle));await page.locator('#fineAim').press('Tab');
      await page.locator('#finePower').fill(String(power));await page.locator('#finePower').press('Tab');
      if(touch)await press(page.locator('#swing'));else await page.locator('#swing').press('Enter');
      await page.waitForFunction(n=>window.__golfDebug().state.contactCount===n,j+1,{timeout:30000});
-     let state=await snap();assert.equal(state.state.shot.id,id);assert.equal(state.state.shot.power,power);assert.equal(state.state.shot.spin,spin);
-     const final=j===ROUND_PLAN[i].length-1;
+     let state=await snap();assert.equal(state.state.shot.id,id);if(state.state.phase!=='holed'||!state.round.complete)assert.ok(await format.isDisabled(),'cannot discard an in-progress shot or round');assert.equal(state.state.shot.power,power);assert.equal(state.state.shot.spin,spin);
+     const final=j===plan[i].length-1;
      await page.waitForFunction(({n,phase})=>window.__golfDebug().state.phase===phase&&window.__golfDebug().state.strokes===n,{n:j+1,phase:final?'holed':'ready'},{timeout:90000});
      state=await snap();assert.equal(state.state.penalties,0);
      if(!final)assert.equal(state.round.holes.length,i,'partial hole not yet recorded');
+     if(i===3&&j===0){assert.equal(state.state.shot.firstLanding.lie,'fairway');assert.match(await page.locator('#message').textContent(),/Carry.*Total.*Fairway/);assert.ok(state.state.ball.x<0&&state.state.ball.z>160);}
+     if(i===3&&j===1){assert.equal(state.state.shot.firstLanding.lie,'green');assert.match(await page.locator('#message').textContent(),/Carry.*Total.*Green/);assert.ok(Math.hypot(state.state.ball.x-state.course.pin.x,state.state.ball.z-state.course.pin.z)<1.1);}
+     if(i===3&&j<2&&shots)await page.screenshot({path:shots+'/copper-ridge-approach-'+j+'-'+width+'.png'});
     }
-    total+=ROUND_PLAN[i].length;
-    const scored=await snap();assert.equal(scored.round.total,total);assert.equal(scored.round.holes.length,i+1);assert.equal(scored.round.holes[i].strokes,ROUND_PLAN[i].length);
+    total+=plan[i].length;
+    const scored=await snap();assert.equal(scored.round.total,total);assert.equal(scored.round.holes.length,i+1);assert.equal(scored.round.holes[i].strokes,plan[i].length);
     assert.equal(scored.state.ball.x,scored.course.pin.x);assert.equal(scored.state.ball.z,scored.course.pin.z);
-    assert.match(await page.locator('#result').textContent(),i===2?/Round complete.*7 strokes/:/Hole [12].*2 strokes/);
-    assert.equal(await page.locator('#result .round-scorecard span').count(),3);
+    assert.match(await page.locator('#result').textContent(),i===plan.length-1?new RegExp('Round complete.*'+expectedTotal+' strokes'):new RegExp('Hole '+(i+1)+'.*'+plan[i].length+' strokes'));
+    assert.equal(await page.locator('#result .round-scorecard span').count(),plan.length);
     const rows=await page.locator('#result .round-scorecard span').allTextContents();
-    assert.deepEqual(rows,ROUND_PLAN.map((p,k)=>'H'+(k+1)+' · '+(k<=i?p.length:'—')));
+    assert.deepEqual(rows,plan.map((p,k)=>'H'+(k+1)+' · '+(k<=i?p.length:'—')));
     const card=await page.locator('#result').boundingBox(),field=await page.locator('#field').boundingBox();
     assert.ok(card.x>=field.x&&card.y>=field.y&&card.x+card.width<=field.x+field.width+1&&card.y+card.height<=field.y+field.height+1,'scorecard within stopped course');
     if(shots)await page.screenshot({path:shots+'/round-hole-'+(i+1)+'-score-'+width+'.png'});
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('bc-golf-practice-v1'))['ember-links']),2);
-    if(i<2){
-     assert.equal(await page.locator('#best').textContent(),'—');assert.equal(await next.textContent(),'Next hole');
-     assert.equal(await page.evaluate(()=>localStorage.getItem('bc-golf-round-ember-v1')),null);
+    if(i<plan.length-1){
+     assert.equal(await page.locator('#best').textContent(),'—');assert.equal(await next.textContent(),'Next hole');assert.ok(await format.isDisabled(),'cannot silently discard a partial round');
+     assert.equal(await page.evaluate(key=>localStorage.getItem(key),bestKey),null);
      lastFrame=scored.renderCount;
      if(i===0)await doubleNext();else await press(next);
     }else{
-     assert.equal(scored.round.complete,true);assert.equal(total,ROUND_TOTAL);assert.equal(await next.textContent(),'New round');
-     assert.equal(await page.locator('#best').textContent(),String(ROUND_TOTAL));
-     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('bc-golf-round-ember-v1'))),ROUND_TOTAL);
+     assert.equal(scored.round.complete,true);assert.equal(total,expectedTotal);assert.equal(await next.textContent(),'New round');assert.ok(await format.isEnabled(),'finished round can choose another format');
+     assert.equal(await page.locator('#best').textContent(),String(expectedTotal));
+     assert.equal(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),bestKey),expectedTotal);
     }
    }
-   assert.equal(new Set(holeIds).size,3);assert.equal(new Set(terrainHashes).size,3,'three genuinely different native terrain geometries');
+   assert.equal(new Set(holeIds).size,plan.length);assert.equal(new Set(terrainHashes).size,plan.length,'genuinely different native terrain geometries');if(extended)assert.equal(await page.evaluate(()=>localStorage.getItem('bc-golf-round-ember-v1')),'7','separate four-hole record leaves original mini-round PB untouched');
    if(width===960){
     // Start fresh, retain PB and old one-hole PB, and deliver a real trackball
     // shot in round mode. The new tee restarts wind and never reuses a score.
     const done=await snap();await press(next);const restarted=await readyHole(1,done.renderCount);
-    assert.equal(restarted.round.total,0);assert.equal(restarted.round.holes.length,0);assert.equal(await page.locator('#best').textContent(),String(ROUND_TOTAL));
+    assert.equal(restarted.round.total,0);assert.equal(restarted.round.holes.length,0);assert.equal(await page.locator('#best').textContent(),String(expectedTotal));
     assert.deepEqual(restarted.state.wind,expectedWinds[1]);
     if(!await ball.isVisible()){await press(toggle);await readyHole(1,restarted.renderCount)}
     await page.locator('#spinMode').selectOption('backspin');
@@ -155,12 +169,23 @@ try{
     await page.waitForFunction(()=>window.__golfDebug().state.contactCount===1,null,{timeout:30000});
     const swing=await snap();assert.equal(swing.state.shot.spin,'backspin');assert.ok(swing.state.shot.shape>.08);assert.deepEqual(swing.state.shot.wind,expectedWinds[1]);
    }
+   if(extended&&touch){
+    // The actual same bound native selector exposes both earlier formats and
+    // their independent PBs; switching pages cannot consume the city trip.
+    const trip=new URL(page.url()).searchParams.get('golfTrip');
+    await format.selectOption('0');await page.waitForURL(u=>!u.searchParams.has('round')&&u.searchParams.get('golfTrip')===trip,{timeout:60000});
+    await page.waitForFunction(()=>window.__golfDebug?.().round===null&&window.__golfDebug().rig==='ready'&&document.querySelector('#best').textContent==='2',null,{timeout:60000});
+    await format.selectOption('1');await page.waitForURL(u=>u.searchParams.get('round')==='1'&&u.searchParams.get('golfTrip')===trip,{timeout:60000});
+    await readyHole(1);assert.equal(await page.locator('#best').textContent(),String(ROUND_TOTAL));
+    assert.equal(await page.evaluate(()=>localStorage.getItem('bc-golf-round-ember-v2-four')),String(expectedTotal));
+    console.log('actual native format switching preserves all three PB records and City trip',width);
+   }
    // Returning directly from the final round card preserves the original City
    // location for the actual native small-phone entry.
    await press(page.locator('#return'));await page.waitForURL(u=>u.origin===base&&(u.pathname==='/'||u.pathname==='/index.html'),{timeout:120000});
    if(start){const ret=await readyCity();assert.equal(ret.mode,'explore');assert.ok(Math.hypot(...ret.p.map((v,i)=>v-start.p[i]))<.05);assert.ok(Math.abs(ret.yaw-start.yaw)<.01)}
    assert.deepEqual(errors,[]);
-   console.log('round '+width+'x'+height,JSON.stringify({total,evidence,terrainHashes,exactCityReturn:!!start}));
+   console.log('round '+roundFlag+' '+width+'x'+height,JSON.stringify({total,evidence,terrainHashes,exactCityReturn:!!start}));
   }finally{await cdp?.detach();await ctx.close()}
  }
 }finally{await browser.close()}

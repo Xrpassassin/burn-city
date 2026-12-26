@@ -1,17 +1,21 @@
-// Local-only three-hole practice session. This never touches wallet, server,
+// Local-only practice session. This never touches wallet, server,
 // ownership or token storage. The fixed-step practice engine scores every hole.
-import {HOLES} from './course.mjs';
+import {HOLES,FOUR_HOLES} from './course.mjs';
 import {createPractice,WINDS} from './physics.mjs';
 export const ROUND_BEST_KEY='bc-golf-round-ember-v1';
 export const ROUND_PAR=HOLES.reduce((n,h)=>n+h.par,0);
+export const ROUND4_BEST_KEY='bc-golf-round-ember-v2-four';
+const coursesFor=extended=>extended===true?FOUR_HOLES:HOLES;
+const bestKey=extended=>extended===true?ROUND4_BEST_KEY:ROUND_BEST_KEY;
 const sum=(rows,k)=>rows.reduce((n,row)=>n+row[k],0);
-export function createRound({windOffset=0}={}){
+export function createRound({windOffset=0,extended=false}={}){
+  const courses=coursesFor(extended);
   let index=0,game;
   const holes=[],offset=Number.isSafeInteger(windOffset)?((windOffset%WINDS.length)+WINDS.length)%WINDS.length:0;
-  const newGame=()=>createPractice({course:HOLES[index],wind:WINDS[(index+offset)%WINDS.length]});
+  const newGame=()=>createPractice({course:courses[index],wind:WINDS[(index+offset)%WINDS.length]});
   game=newGame();
   function capture(){
-    const s=game.state,h=HOLES[index];
+    const s=game.state,h=courses[index];
     if(s.phase!=='holed'||holes.length!==index||!Number.isSafeInteger(s.strokes)||s.strokes<1)return false;
     holes.push(Object.freeze({id:h.id,hole:h.hole,par:h.par,strokes:s.strokes,penalties:s.penalties}));return true;
   }
@@ -19,24 +23,26 @@ export function createRound({windOffset=0}={}){
     // A premature/double next cannot skip an untouched hole. Recording occurs
     // only after a real cup collision in the current physics engine.
     capture();
-    if(game.state.phase!=='holed'||holes.length!==index+1||index===HOLES.length-1)return false;
+    if(game.state.phase!=='holed'||holes.length!==index+1||index===courses.length-1)return false;
     index++;game=newGame();return true;
   }
   function snapshot(){
-    const complete=holes.length===HOLES.length;
+    const complete=holes.length===courses.length;
     const finishedTotal=sum(holes,'strokes'),playedPar=sum(holes,'par');
     const total=finishedTotal+(holes.length===index?game.state.strokes:0);
-    return {index,hole:HOLES[index].hole,par:ROUND_PAR,holes:holes.map(h=>({...h})),total,finishedTotal,playedPar,complete};
+    return {index,hole:courses[index].hole,par:sum(courses,'par'),holes:holes.map(h=>({...h})),total,finishedTotal,playedPar,complete};
   }
-  return Object.freeze({get game(){return game},get course(){return HOLES[index]},capture,next,snapshot});
+  return Object.freeze({get game(){return game},get course(){return courses[index]},capture,next,snapshot});
 }
-export function readRoundBest(storage){
-  try{const n=JSON.parse(storage?.getItem(ROUND_BEST_KEY)||'null');return Number.isSafeInteger(n)&&n>=HOLES.length?n:null}catch{return null}
+export function readRoundBest(storage,{extended=false}={}){
+  const courses=coursesFor(extended);
+  try{const n=JSON.parse(storage?.getItem(bestKey(extended))||'null');return Number.isSafeInteger(n)&&n>=courses.length?n:null}catch{return null}
 }
-export function saveRoundBest(storage,score){
+export function saveRoundBest(storage,score,{extended=false}={}){
+  const courses=coursesFor(extended);
   const rows=score?.holes;
-  if(!score?.complete||!Array.isArray(rows)||rows.length!==HOLES.length||!rows.every((r,i)=>r.id===HOLES[i].id&&r.par===HOLES[i].par&&Number.isSafeInteger(r.strokes)&&r.strokes>0&&Number.isSafeInteger(r.penalties)&&r.penalties>=0&&r.penalties<r.strokes))return false;
+  if(!score?.complete||!Array.isArray(rows)||rows.length!==courses.length||!rows.every((r,i)=>r.id===courses[i].id&&r.par===courses[i].par&&Number.isSafeInteger(r.strokes)&&r.strokes>0&&Number.isSafeInteger(r.penalties)&&r.penalties>=0&&r.penalties<r.strokes))return false;
   const total=sum(rows,'strokes');
   if(!Number.isSafeInteger(total)||score.total!==total)return false;
-  try{const old=readRoundBest(storage);if(old!==null&&old<=total)return false;storage.setItem(ROUND_BEST_KEY,JSON.stringify(total));return true}catch{return false}
+  try{const old=readRoundBest(storage,{extended});if(old!==null&&old<=total)return false;storage.setItem(bestKey(extended),JSON.stringify(total));return true}catch{return false}
 }

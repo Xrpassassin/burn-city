@@ -75,7 +75,7 @@ export function makeScene({art=false,course=COURSE}={}){
   const model=modelFor(course),{heightAt}=model,rand=seeded(course.seed??8301);
   const scene=new THREE.Scene();scene.background=new THREE.Color(0xabc5cc);scene.fog=new THREE.Fog(0xabc5cc,120,410);
   scene.add(new THREE.HemisphereLight(0xe4f0ff,0xa99c7d,2.35));const sun=new THREE.DirectionalLight(0xffe1b6,2.4);sun.position.set(-40,55,-26);scene.add(sun);
-  const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,-.9,course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2);scene.add(base);
+  const base=new THREE.Mesh(new THREE.PlaneGeometry(640,650),mat(0x516b4b));base.rotation.x=-Math.PI/2;base.position.set(0,course.baseY??-.9,course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2);scene.add(base);
   const ground=terrain(art,model,rand);scene.add(ground);const foliage=trees(scene,art,model,rand);
   const hills=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),mat(0x687c77),17),d=new THREE.Object3D();
   for(let i=0;i<17;i++){const angle=(i/17)*Math.PI*2;d.position.set(Math.cos(angle)*190,-12,(course===COURSE?70:(course.bounds.minZ+course.bounds.maxZ)/2)+Math.sin(angle)*190);d.scale.set(42+rand()*42,23+rand()*27,38+rand()*22);d.rotation.y=rand()*Math.PI;d.updateMatrix();hills.setMatrixAt(i,d.matrix)}scene.add(hills);

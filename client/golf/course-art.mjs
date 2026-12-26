@@ -13,7 +13,7 @@ function hash(x,z){
 // Distance transform on the exact authored lie mask: no duplicated ellipse,
 // fairway curve, bunker priority or tee formula. Both sweeps include diagonals.
 export function courseGroundArt(course=COURSE){
- const {surfaceAt}=modelFor(course);
+ const {surfaceAt,fairwayRoute}=modelFor(course);
  const width=ART_WIDTH,height=ART_HEIGHT,b=course.bounds,dx=(b.maxX-b.minX)/width,dz=(b.maxZ-b.minZ)/height;
  const n=width*height,lies=new Uint8Array(n),dist=new Float32Array(n),diag=Math.hypot(dx,dz);
  for(let j=0;j<height;j++)for(let i=0;i<width;i++){
@@ -43,7 +43,19 @@ export function courseGroundArt(course=COURSE){
   // green/tee, subtle natural rough mottling, authentic fine sandy grain.
   const stripe=lie==='fairway'?mow((z+x*.24)/10)*.075:lie==='green'?mow((x-z*.24)/6.3)*.035:lie==='tee'?mow((x+z*.3)/5)*.04:0;
   const broad=lie==='rough'?.105:lie==='sand'?.045:.035;
-  const light=1+stripe+coarse*broad+grain*(lie==='sand'?.06:lie==='rough'?.035:.02);
+  let light=1+stripe+coarse*broad+grain*(lie==='sand'?.06:lie==='rough'?.035:.02);
+  // Copper Ridge's narrower second mowing pattern catches slightly more
+  // sun; mapped sand has a shallow darker lip at the real lie boundary.
+  // The entire effect lives in the existing single terrain texture.
+  if(course.split){
+   if(lie==='fairway'&&fairwayRoute?.(x,z)==='right')light+=.045;
+   if(lie==='sand'){
+    let edge=0;for(const [di,dj] of [[-1,0],[1,0],[0,-1],[0,1],[-2,0],[2,0],[0,-2],[0,2]]){
+     const a=i+di,b=j+dj;if(a<0||a>=width||b<0||b>=height||lies[b*width+a]!==4)edge++;
+    }
+    light-=edge*.022;
+   }
+  }
   const c=colors[lie]||colors.rough;
   for(let k0=0;k0<3;k0++)pixels[k*4+k0]=Math.round(Math.max(0,Math.min(255,mix(c[k0],colors.firstCut[k0],cut)*light)));
   pixels[k*4+3]=255;

@@ -1,0 +1,75 @@
+'use strict';
+// The two existing named plaza lanes are already authoritative. This optional
+// AION slice replaces their clock-only ping-pong with individual bounded goals.
+// Every destination is one endpoint of that same checked lane, not a fabricated
+// home, shop, job, incident, or client-provided destination.
+const {npcProfile,createNpcMind,learnNpc}=require('../client/js/npc-life-core.mjs');
+const PEOPLE={calloway:require('../client/data/citizens/calloway.json'),dex:require('../client/data/citizens/dex.json')};
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+const DANGER_MS=45000;
+function createRoutine(route,now){
+  const person=PEOPLE[route.id];
+  if(!person)return null;
+  const mind=createNpcMind(npcProfile(route.id,person));
+  return {route,mind,progress:0,goal:null,reason:null,yaw:0,last:now,fatigue:0,stationary:0,
+    decideAt:now,danger:null,lastSeq:0};
+}
+function place(a,i){return a.route.id+'-plaza-'+i;}
+function nearest(a){return a.progress<.5?0:1;}
+function point(a,i){
+  const r=a.route;
+  return {x:r.x0+(r.x1-r.x0)*i,z:r.z0+(r.z1-r.z0)*i};
+}
+// Brisk executive prefers the quiet end; the trail mapper prefers surveying
+// the other end. Needs and physically completed visits alter these stable
+// preferences. Danger is accepted observation memory, never a player claim.
+function utility(a,i,t,includeDanger){
+  const p=a.mind.profile,m=a.mind.places.get(place(a,i)),distance=Math.abs(i-a.progress);
+  const preference=a.route.id==='calloway'?(i===0?1.4:0):(i===1?1.4:0);
+  const movement=(Math.min(9,a.stationary)*(.25+.12*p.curiosity)-3.4*a.fatigue)*distance;
+  const familiar=.4*(m?.value||0)+Math.min(3,m?.visits||0)*.06*(1-p.curiosity);
+  const hazard=includeDanger&&a.danger?.index===i&&t<a.danger.until
+    ? (3.5+1.5*(1-p.courage))*((a.danger.until-t)/DANGER_MS) : 0;
+  return preference+movement+familiar-hazard;
+}
+function choose(a,t){
+  const ordinary=utility(a,1,t,false)>utility(a,0,t,false)?1:0;
+  const goal=utility(a,1,t,true)>utility(a,0,t,true)?1:0;
+  const reason=goal!==ordinary?'recent-disturbance':goal===nearest(a)&&a.fatigue>.25?'rest-need':
+    goal!==nearest(a)&&a.stationary>3?'route-interest':'role-preference';
+  a.goal=goal;a.reason=reason;a.causeSeq=reason==='recent-disturbance'?a.danger.seq:null;
+  a.decideAt=t+Math.round(2200+1600*a.mind.profile.patience);
+}
+function recordRoutineDisturbance(a,seq,t){
+  if(!a||!Number.isSafeInteger(seq)||seq<=a.lastSeq||t!==a.last)return false;
+  const index=nearest(a);a.lastSeq=seq;
+  learnNpc(a.mind,'danger',place(a,index),t);
+  a.danger={index,until:t+DANGER_MS,seq};
+  // The resident must finish their real current reaction, then reconsider the
+  // goal from that exact physical position instead of resuming a stale plan.
+  a.goal=null;a.decideAt=t;
+  return true;
+}
+function stepRoutine(a,t,paused=false,valid=true){
+  if(!Number.isFinite(t)||t<a.last)return {...point(a,a.progress),yaw:a.yaw,moving:0,goal:a.goal,reason:a.reason,causeSeq:a.causeSeq};
+  const dt=clamp((t-a.last)/1000,0,.5);a.last=t;
+  if(!valid||paused)return {...point(a,a.progress),yaw:a.yaw,moving:0,goal:a.goal,reason:a.reason,causeSeq:a.causeSeq};
+  const r=a.route,len=Math.hypot(r.x1-r.x0,r.z1-r.z0);
+  if(a.goal===null||(a.progress===a.goal&&t>=a.decideAt))choose(a,t);
+  const delta=a.goal-a.progress;
+  const k=Math.min(Math.abs(delta),dt*a.mind.profile.pace/len);
+  if(k>0){
+    a.progress=k>=Math.abs(delta)?a.goal:a.progress+Math.sign(delta)*k;
+    a.yaw=Math.atan2((r.x1-r.x0)*Math.sign(delta),(r.z1-r.z0)*Math.sign(delta));
+    a.stationary=0;a.fatigue=clamp(a.fatigue+dt*.19,0,1);
+    if(a.progress===a.goal){
+      learnNpc(a.mind,'visit',place(a,a.goal),t);
+      a.decideAt=t+Math.round(2200+1600*a.mind.profile.patience);
+    }
+  }else{
+    a.stationary=clamp(a.stationary+dt,0,9);
+    a.fatigue=clamp(a.fatigue-dt*.17,0,1);
+  }
+  return {...point(a,a.progress),yaw:a.yaw,moving:a.progress===a.goal?0:1,goal:a.goal,reason:a.reason,causeSeq:a.causeSeq};
+}
+module.exports={createRoutine,stepRoutine,recordRoutineDisturbance};

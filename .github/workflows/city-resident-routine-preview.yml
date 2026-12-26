@@ -1,0 +1,54 @@
+name: AION named resident choices
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-resident-routine-preview.yml'
+      - 'server/city-residents*.js'
+      - 'server/city-civic-bridge.js'
+      - 'server/city.js'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/npc-life-core.mjs'
+      - 'client/data/citizens/*.json'
+      - 'scripts/city-shared-resident-routine-*.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  named-aion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node --test server/city-residents-routine.test.js server/city-residents.test.js server/city-resident-social.test.js client/js/citizens-core.test.mjs client/js/city-social-preview.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Real flag-off and flag-on room receipts
+        run: |
+          for mode in off on; do
+            routine=0; if [ "$mode" = on ]; then routine=1; fi
+            DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE="$routine" CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >"/tmp/aion-routine-$mode.log" 2>&1 &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in {1..40}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+            node scripts/city-shared-resident-routine-rooms.mjs http://127.0.0.1:8382 "$mode"
+            kill "$pid"
+            wait "$pid" || true
+            trap - EXIT
+          done
+      - name: Native phone action and desktop passive witness
+        run: |
+          DATA_DIR=$(mktemp -d) PORT=8382 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_ROUTINE=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/aion-routine-native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
+          ROUTINE_SHOTS=/tmp/aion-routine-shots node scripts/city-shared-resident-routine-browser.mjs http://127.0.0.1:8382
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-named-resident-native
+          path: /tmp/aion-routine-shots
+          if-no-files-found: ignore

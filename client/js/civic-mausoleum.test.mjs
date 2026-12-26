@@ -62,3 +62,15 @@ test('layered contrast retains three existing marble material roles and all 168 
  assert.equal(Object.values(parts).reduce((n,g)=>n+g.attributes.position.count/3,0),168);
  for(const g of Object.values(parts)){assert.ok(g.attributes.position.count>0);g.dispose();}
 });
+
+test('ashlar attachment is a separate immutable preview for the exact BURN identity',()=>{
+ const b={name:'BURN',key:MAUSOLEUM_KEYS.BURN},q=s=>new URLSearchParams(s);
+ const original=MAUSOLEUM_PROFILES[b.key],candidate=mausoleumProfile(b,q('mausoleum=1&burnashlar=1'),null);
+ assert.notEqual(candidate,original);assert.deepEqual(candidate,{...original,ashlar:true});assert.ok(Object.isFrozen(candidate));
+ for(const f of ['mausoleum=1','mausoleum=1&burnashlar=0','mausoleum=1&burnashlar=anything'])assert.equal(mausoleumProfile(b,q(f),null),original);
+ assert.equal(original.ashlar,undefined);
+ assert.equal(mausoleumProfile(b,q('burnashlar=1'),null),null);
+ assert.equal(mausoleumProfile({...b,key:'rFAKE-BURN'},q('mausoleum=1&burnashlar=1'),null),null);
+ assert.equal(mausoleumProfile(b,q('mausoleum=1&burnashlar=1'),{id:'sui'}),null);
+ for(const key of [MAUSOLEUM_KEYS.IMM,MAUSOLEUM_KEYS.PYRO]){const p=MAUSOLEUM_PROFILES[key];assert.equal(mausoleumProfile({key,name:p.name},q(p.flag+'=1&burnashlar=1'),null),p);}
+});

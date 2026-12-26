@@ -36,12 +36,26 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  // still starts on the original connected street edge.
  await page.evaluate(()=>{const s=window.__mineEntranceSite,c=window.__city;const x=s.road.x+s.front.x*4.3,z=s.road.z+s.front.z*4.3;
  if(!window.__walkTo(x,z,s.center))throw Error('street view fixture');c.input.yp.pitch=.12;});
+ // The actual explore camera eases toward its new pose after __walkTo. Do
+ // not compare two different points along that easing curve under slow WebGL.
+ // Wait for measured camera position and orientation to settle, without
+ // resetting the game camera or changing the rendering path.
+ const settleCamera=async()=>{
+  await page.evaluate(()=>{window.__mineCameraSettled=null;});
+  await page.waitForFunction(()=>{
+   const c=window.__city;if(!c?.P?.onGround||window.__exploreLock?.())return false;
+   const pose=[...c.C.position.toArray(),...c.C.quaternion.toArray(),...c.P.pos.toArray()];
+   const prev=window.__mineCameraSettled,delta=prev?Math.hypot(...pose.map((v,i)=>v-prev.pose[i])):Infinity;
+   const streak=Number.isFinite(delta)&&delta<.002?(prev?.streak||0)+1:0;
+   window.__mineCameraSettled={pose,streak};return streak>=6;
+  },null,{timeout:60000,polling:'raf'});
+ };
  const sample=()=>page.evaluate(()=>new Promise(resolve=>{const hooks=window.__preRender||(window.__preRender=[]),ms=[];let prev=performance.now();
  const f=()=>{const n=performance.now();ms.push(n-prev);prev=n;if(ms.length===10){hooks.splice(hooks.indexOf(f),1);const c=window.__city,s=window.__mineEntranceSite;
- const v=c.P.pos.clone().set(s.center.x,7,s.center.z).project(c.C);resolve({ms:ms.slice(3).sort((a,b)=>a-b)[3],render:{...window.__info},day:c.U.day.value,projection:v.toArray(),camera:c.C.position.toArray()});}};hooks.push(f);}));
- const night=await sample();assert.ok(Math.abs(night.day-.03)<.001&&Number.isFinite(night.ms)&&night.ms>0&&night.render.calls>0);assert.ok(night.projection.every(Number.isFinite)&&Math.abs(night.projection[0])<.9&&Math.abs(night.projection[1])<.95,'facade is actually visible in road view');
+ const v=c.P.pos.clone().set(s.center.x,7,s.center.z).project(c.C);resolve({ms:ms.slice(3).sort((a,b)=>a-b)[3],render:{...window.__info},day:c.U.day.value,projection:v.toArray(),camera:c.C.position.toArray(),orientation:c.C.quaternion.toArray(),player:c.P.pos.toArray()});}};hooks.push(f);}));
+ await settleCamera();const night=await sample();assert.ok(Math.abs(night.day-.03)<.001&&Number.isFinite(night.ms)&&night.ms>0&&night.render.calls>0);assert.ok(night.projection.every(Number.isFinite)&&Math.abs(night.projection[0])<.9&&Math.abs(night.projection[1])<.95,'facade is actually visible in road view');
  if(shots)await page.screenshot({path:shots+'/'+name+'-mine-road-night.png'});
- await page.evaluate(()=>{document.querySelector('#tod').value='0.65';});const day=await sample();assert.ok(Math.abs(day.day-.65)<.001&&Number.isFinite(day.ms)&&day.ms>0&&day.render.calls>0);assert.ok(Math.hypot(...night.camera.map((v,i)=>v-day.camera[i]))<.15,'matched actual night and day camera');
+ await page.evaluate(()=>{document.querySelector('#tod').value='0.65';});await settleCamera();const day=await sample();assert.ok(Math.abs(day.day-.65)<.001&&Number.isFinite(day.ms)&&day.ms>0&&day.render.calls>0);assert.ok(Math.hypot(...night.camera.map((v,i)=>v-day.camera[i]))<.15&&Math.min(Math.hypot(...night.orientation.map((v,i)=>v-day.orientation[i])),Math.hypot(...night.orientation.map((v,i)=>v+day.orientation[i])))<.005&&Math.hypot(...night.player.map((v,i)=>v-day.player[i]))<.02,'matched actual night and day camera/pose: '+JSON.stringify({night,day}));
  if(shots)await page.screenshot({path:shots+'/'+name+'-mine-road-day.png'});
  await page.evaluate(()=>{document.querySelector('#tod').value='0.03';window.__city.input.yp.pitch=0;});
  console.log(name,'matched road facade night/day',JSON.stringify({night,day,state}));

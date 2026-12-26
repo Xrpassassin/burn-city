@@ -10,7 +10,7 @@ const CAP = 16;
 const SNAP_HZ = 5;
 const NAME_MAX = 16;
 const ZONES = new Set(['sys:burn', 'sys:ashfall', 'sys:crimson', 'bst']);
-const SHIPS = new Set(['cb1', 'talon', 'prospector', 'raptor', 'warden', 'mender', 'vanguard']);
+const SHIPS = new Set(['cb1', 'talon', 'prospector', 'raptor', 'warden', 'mender', 'vanguard', 'striker', 'zenith']);
 const LIM = { 'bst': 80, sys: 14000 };
 const MSG_PER_SEC = 12, EMPTY_PATROL_MS=120000;
 // Squadron wingmen in presence (Dec 9 2026): `wg` = up to 6 × [x, y, z, yaw, pitch, cls 0..3, shared ship id it fires at, dps].
@@ -54,11 +54,14 @@ function setZone(p, zone) {
   p.war=false;p.trigger=false;p.special=false;
   p.zone = zone; p.shard = zone ? shardFor(zone) : null;
   if (p.shard) {
-    p.shard.emptySince = null; p.shard.players.add(p);
+    p.shard.emptySince = null; p.shard.players.add(p); p.fresh = true; p.needAll = true;
     if (!timer) { timer = setInterval(tick, 1000 / SNAP_HZ); timer.unref(); }
   }
 }
 function send(p, o) { const ws = p.ws; if (!ws || ws.readyState !== 1 || ws.bufferedAmount > 64e3) return; try { ws.send(JSON.stringify(o)); } catch (_) {} }
+function sendRaw(p, str) { const ws = p.ws; if (!ws || ws.readyState !== 1 || ws.bufferedAmount > 64e3) return; try { ws.send(str); } catch (_) {} }
+const FASTSNAP = () => process.env.SPACE_FASTSNAP !== '0';
+const KEY_EVERY = 10;   // v2 clients: name/tag/flair keyframe every 2 s (and on change / for a new peer)
 
 function expireEmptyShards(now = Date.now()) {
   for (const [zone, list] of shards) {
@@ -80,22 +83,60 @@ function tick() {
       if(all.some(p=>p.war)&&!s.patrol)s.patrol=patrol.createPatrol();
       if(s.patrol)patrol.tickPatrol(s.patrol,all,now,send);
     }
-    const foes=patrol.snapshot(s.patrol), tracers=patrol.tracerSnapshot(s.patrol), tk=patrol.tracerKinds(s.patrol), bm=patrol.beamSnapshot(s.patrol), wingTick=(s.wingTick=(s.wingTick|0)+1)%2===0;
+    const burn = all[0]?.zone === 'sys:burn' && patrol.ON(), wingTick = (s.wingTick = (s.wingTick | 0) + 1) % 2 === 0;
+    if (!FASTSNAP()) { legacySnap(s, all, burn, wingTick); continue; }
+    // Dec 26 2026 smoothness pass: every peer entry and the shared patrol part are serialised ONCE per shard tick, then
+    // spliced per recipient (it was N objects + N JSON.stringify of the same patrol per recipient: ~38 % of the tick).
+    // v2 clients (st.v ≥ 2) get name/tag/flair only on keyframes (every KEY_EVERY snapshots) or when they change; flight
+    // zones drop lv/a (deck/anim, station only). Old clients keep the full v1 shape.
+    const key = (s.snapN = (s.snapN | 0) + 1) % KEY_EVERY === 1;
+    const base = new Map(), slim = new Map(), full = new Map(), wgs = new Map(), bst = all[0]?.zone === 'bst';
+    for (const q of all) {
+      const pose = `"id":${q.id},"x":${+q.x.toFixed(1)},"y":${+q.y.toFixed(1)},"z":${+q.z.toFixed(1)},"yaw":${+q.yaw.toFixed(3)},"pitch":${+q.pitch.toFixed(3)}`;
+      const who = `"n":${JSON.stringify(q.name)},"tag":${JSON.stringify(q.tag)}${q.fl ? `,"fl":${q.fl}` : ''}`;
+      const idk = q.name + '|' + q.tag + '|' + (q.fl | 0), changed = q.idk !== idk; q.idk = idk;
+      base.set(q, `${pose},"lv":${q.lv},"a":${q.a},"ship":${JSON.stringify(q.ship)},${who}`);
+      const sl = `${pose}${bst ? `,"lv":${q.lv},"a":${q.a}` : ''},"ship":${JSON.stringify(q.ship)}`;
+      slim.set(q, sl + (key || changed || q.fresh ? ',' + who : '')); full.set(q, sl + ',' + who);
+      q.fresh = false;
+      if (wingTick && q.wg) wgs.set(q, `,"wg":${JSON.stringify(q.wg.map(w => [w.x, w.y, w.z, +w.yaw.toFixed(2), +w.pitch.toFixed(2), w.c]))}`);
+    }
+    const head = `{"t":"space","e":"snap","zone":${JSON.stringify(all[0]?.zone || null)},"room":${s.id},"n":${all.length},"cap":${CAP}`;
+    let shared = wingTick ? ',"wt":1' : '';
+    if (burn) {
+      const foes = patrol.snapshot(s.patrol), tracers = patrol.tracerSnapshot(s.patrol), tk = patrol.tracerKinds(s.patrol), bm = patrol.beamSnapshot(s.patrol);
+      shared += `,"patrol":${JSON.stringify(foes)},"tracers":${JSON.stringify(tracers)}${tk.some(Boolean) ? `,"tk":${JSON.stringify(tk)}` : ''}${bm.length ? `,"bm":${JSON.stringify(bm)}` : ''},"patrolEpoch":${JSON.stringify(s.patrol?.epoch || null)}`;
+    }
     for (const p of all) {
-      const peers = [];
-      for (const q of all) if (q !== p) peers.push({ id: q.id, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), yaw: +q.yaw.toFixed(3), pitch: +q.pitch.toFixed(3),
-        lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag,
-        ...(wingTick && q.wg && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < WING_SEE && { wg: q.wg.map(w => [w.x, w.y, w.z, +w.yaw.toFixed(2), +w.pitch.toFixed(2), w.c]) }) });
-      send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers, ...(wingTick && { wt: 1 }),
-        ...(p.zone==='sys:burn'&&patrol.ON()&&{patrol:foes,tracers,...(tk.some(Boolean)&&{tk}),...(bm.length&&{bm}),patrolEpoch:s.patrol?.epoch||null,hg:patrol.hostileTo(s.patrol,p),...patrol.feedback(p)}) });
+      // a recipient that just joined this shard gets every peer's name/tag/flair at once (not up to 2 s of "Pilot")
+      const parts = [], v2 = p.v >= 2, pick = !v2 ? base : p.needAll ? full : slim; p.needAll = false;
+      for (const q of all) if (q !== p) parts.push('{' + pick.get(q) + (wgs.has(q) && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < WING_SEE ? wgs.get(q) : '') + '}');
+      let msg = head + `,"peers":[${parts.join(',')}]` + shared;
+      if (burn) { const fb = patrol.feedback(p); msg += `,"hg":${JSON.stringify(patrol.hostileTo(s.patrol, p))}`; for (const k in fb) msg += `,"${k}":${JSON.stringify(fb[k])}`; }
+      sendRaw(p, msg + '}');
     }
   }
 }
+// the v1 snapshot exactly as before (SPACE_FASTSNAP=0)
+function legacySnap(s, all, burn, wingTick) {
+  const foes=patrol.snapshot(s.patrol), tracers=patrol.tracerSnapshot(s.patrol), tk=patrol.tracerKinds(s.patrol), bm=patrol.beamSnapshot(s.patrol);
+  for (const p of all) {
+    const peers = [];
+    for (const q of all) if (q !== p) peers.push({ id: q.id, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), yaw: +q.yaw.toFixed(3), pitch: +q.pitch.toFixed(3),
+      lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag, ...(q.fl && { fl: q.fl }),
+      ...(wingTick && q.wg && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < WING_SEE && { wg: q.wg.map(w => [w.x, w.y, w.z, +w.yaw.toFixed(2), +w.pitch.toFixed(2), w.c]) }) });
+    send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers, ...(wingTick && { wt: 1 }),
+      ...(burn&&{patrol:foes,tracers,...(tk.some(Boolean)&&{tk}),...(bm.length&&{bm}),patrolEpoch:s.patrol?.epoch||null,hg:patrol.hostileTo(s.patrol,p),...patrol.feedback(p)}) });
+  }
+}
 
-function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
+function attach(ws, url, { tagOf = () => '', flairOf = null, ident = {}, pvp = null } = {}) {
   if (process.env.SPACE_MMO === '0') { try { ws.close(4003, 'space_mmo_off'); } catch (_) {} return null; }
-  const p = { id: nextId++, ws, zone: null, shard: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lv: 0, a: 0, ship: 'cb1', name: '', tag: '', seen: 0, msgs: [], tagAt: 0 };
-  const refreshTag = () => { try { Promise.resolve(tagOf(ident)).then(t => { p.tag = String(t || '').slice(0, 32); }).catch(() => {}); } catch (_) {} p.tagAt = Date.now(); };
+  const p = { id: nextId++, ws, zone: null, shard: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lv: 0, a: 0, ship: 'cb1', name: '', tag: '', fl: 0, v: 1, fresh: true, seen: 0, msgs: [], tagAt: 0 };
+  // holder flair (server/flair.js BURN tier 0..3, signed-in wallets only; never from the client) rides peers as `fl`
+  const setFl = v => { p.fl = Math.max(0, Math.min(3, v | 0)); };
+  const refreshTag = () => { try { Promise.resolve(tagOf(ident)).then(t => { p.tag = String(t || '').slice(0, 32); }).catch(() => {}); } catch (_) {}
+    if (flairOf && process.env.SPACE_FLAIR !== '0') try { setFl(flairOf(ident, setFl)); } catch (_) {} p.tagAt = Date.now(); };
   refreshTag();
   send(p, { t: 'space', e: 'hello', id: p.id, cap: CAP });
   ws.on('message', raw => {
@@ -113,6 +154,7 @@ function attach(ws, url, { tagOf = () => '', ident = {}, pvp = null } = {}) {
     if (SHIPS.has(m.ship)) p.ship = m.ship;
     p.gun = typeof m.gun === 'string' && patrol.GUNS.has(m.gun) ? m.gun : null;   // fitted weapon item (shared battle damage; capped)
     if (m.n != null) p.name = cleanName(m.n);
+    if (m.v === 2) p.v = 2;   // client keeps names between keyframes (space-mmo.mjs, Dec 26 2026)
     p.war=zone==='sys:burn'&&m.war===1;
     p.trigger=p.war&&m.trigger===1;
     p.special=p.war&&(m.special===1||p.special===true);

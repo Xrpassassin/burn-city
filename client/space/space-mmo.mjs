@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { buildPlayerWalker, poseWalker } from '../js/walker.js';
 import { guestId } from './gof-net.mjs';
 import { loadShipModels, HULL_MODEL, SHIP_MODELS_ON, shipQuat } from './space-ship-models.mjs';
+import { ingest as smoothIngest, advance as smoothAdvance } from './peer-smooth.mjs';
+import { PLAYER_TAGS_ON, PLAYER_COLOR, FLAIR, planTags, centreKeepout } from './space-player-tags-core.mjs';
 
 const SEND_MS = 200, IDLE_CLOSE_MS = 20000, MAX_SHIPS = 15, MAX_WALKERS = 8, LABELS = 6;
 // other pilots' squadron wingmen (presence `wg`, relayed by server/space-mmo.js at 2.5 Hz): drawn with their class hull
@@ -51,7 +53,10 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     for (const p of m.peers || []) {
       seen.add(p.id); let q = peers.get(p.id);
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
-      Object.assign(q, { n: p.n || 'Pilot', tag: p.tag || '', ship: p.ship, lv: p.lv | 0, a: p.a | 0, tgt: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }, seen: now });
+      // v2 snapshots carry name/tag/flair only on keyframes or changes (server/space-mmo.js): keep the last ones between
+      const who = p.n !== undefined;
+      Object.assign(q, { n: who ? p.n || 'Pilot' : q.n || 'Pilot', tag: who ? p.tag || '' : q.tag || '', fl: who ? Math.max(0, Math.min(3, p.fl | 0)) : q.fl | 0, ship: p.ship, lv: p.lv | 0, a: p.a | 0, seen: now });
+      if (zone === 'bst') q.tgt = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }; else smoothIngest(q, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }, now / 1000);   // flight: velocity-led (peer-smooth.mjs)
       if (m.wt && WING_SHARE) {   // wing frames: every other snapshot; no `wg` on one = that pilot has no wingmen out
         const list = Array.isArray(p.wg) ? p.wg.slice(0, 6).filter(w => Array.isArray(w) && w.length >= 6 && w.slice(0, 6).every(Number.isFinite)) : [];
         q.wg = list.map((w, i) => { const o = q.wg?.[i], t = { x: w[0], y: w[1], z: w[2], yaw: w[3], pitch: w[4] };
@@ -69,7 +74,8 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   }
   // ---- smoothing: exponential approach to the latest snapshot (snapshots are 200 ms apart)
   const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-  function smooth(q, dt) { const k = 1 - Math.exp(-dt * 6), t = q.tgt; if (!t) return; const cu = q.cur;
+  function smooth(q, dt) { if (zone !== 'bst') { smoothAdvance(q, dt, performance.now() / 1000); return; }
+    const k = 1 - Math.exp(-dt * 6), t = q.tgt; if (!t) return; const cu = q.cur;
     if (Math.hypot(t.x - cu.x, t.y - cu.y, t.z - cu.z) > (zone === 'bst' ? 6 : 1500)) Object.assign(cu, t);   // teleport/jump: snap
     cu.x += (t.x - cu.x) * k; cu.y += (t.y - cu.y) * k; cu.z += (t.z - cu.z) * k; cu.yaw += wrap(t.yaw - cu.yaw) * k; cu.pitch += (t.pitch - cu.pitch) * k; }
 
@@ -117,15 +123,55 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   const TAGC = { LEAGUE: 0xffb35c, CORSAIR: 0xff6a5a, EMBER: 0xc9f27a }, col = new THREE.Color(), M = new THREE.Matrix4(), Qt = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), P = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1);
   // ---- labels (name + tag)
   const css = document.createElement('style'); css.textContent = `.bcMmoTag{position:fixed;left:0;top:0;z-index:39;pointer-events:none;transform-origin:0 0;font:700 11px/1.15 system-ui;color:#fff;text-shadow:0 1px 2px #000,0 0 4px #000;text-align:center;white-space:nowrap}
-.bcMmoTag small{display:block;font:800 9.5px/1.2 system-ui;letter-spacing:.06em;color:var(--c,#ffd79a)}body.bc-sw-fight .bcMmoTag{opacity:.55}`; document.head.append(css);
+.bcMmoTag small{display:block;font:800 9.5px/1.2 system-ui;letter-spacing:.06em;color:var(--c,#ffd79a)}body.bc-sw-fight .bcMmoTag{opacity:.55}
+.bcMmoTag.pl{display:flex;flex-direction:column;align-items:center;gap:1px;text-shadow:0 1px 2px #000,0 0 3px #000}
+.bcMmoTag.pl .pn{display:flex;align-items:center;gap:4px;max-width:118px;padding:1px 6px 1px 4px;border-radius:9px;background:#03161acc;border:1px solid ${PLAYER_COLOR}99;font:700 11px/1.3 system-ui}
+.bcMmoTag.pl .pn b{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bcMmoTag.pl .pn i,.bcMmoTag.pl .dm{flex:none;display:block;width:9px;height:7px;clip-path:polygon(0 0,100% 0,50% 100%);background:${PLAYER_COLOR}}
+.bcMmoTag.pl .pn em{font-style:normal;color:#ffc95a;font-size:10px}.bcMmoTag.pl[data-d=full] .pn em{display:none}
+.bcMmoTag.pl .fx{font:800 9px/1.2 system-ui;letter-spacing:.05em;text-transform:uppercase;color:#ffc95a}
+.bcMmoTag.pl small{font-size:9px}.bcMmoTag.pl .ds{font:700 10px/1.1 ui-monospace,monospace;color:${PLAYER_COLOR}}
+.bcMmoTag.pl .dm{order:2;margin:1px 0 0;width:12px;height:9px;filter:drop-shadow(0 0 3px ${PLAYER_COLOR})}.bcMmoTag.pl .ds{order:1}
+.bcMmoTag.pl[data-d=full] .dm,.bcMmoTag.pl[data-d=name] .dm,.bcMmoTag.pl[data-d=name] small,.bcMmoTag.pl[data-d=name] .fx,.bcMmoTag.pl[data-d=dot] .pn,.bcMmoTag.pl[data-d=dot] small,.bcMmoTag.pl[data-d=dot] .fx{display:none}
+body.bc-sw-fight .bcMmoTag.pl{opacity:1}`; document.head.append(css);
   const labels = Array.from({ length: LABELS }, () => { const d = document.createElement('div'); d.className = 'bcMmoTag'; d.hidden = true; d.innerHTML = '<span></span><small></small>'; document.body.append(d); return d; });
   function label(i, q, wp, lift) {
-    const d = labels[i]; P.copy(wp); P.y += lift; P.project(C);
+    const d = labels[i]; plainLabel(d); P.copy(wp); P.y += lift; P.project(C);
     if (P.z > 1 || Math.abs(P.x) > 1.05 || Math.abs(P.y) > 1.05) { d.hidden = true; return; }
     d.hidden = false; const x = (P.x + 1) / 2 * innerWidth, y = (1 - P.y) / 2 * innerHeight;
     d.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
     if (d.dataset.k !== q.n + q.tag) { d.dataset.k = q.n + q.tag; d.firstChild.textContent = q.n; d.lastChild.textContent = q.tag; d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
   }
+  // ---- real-player tags in flight (space-player-tags-core.mjs): teal diamond + name + holder flair + distance, fading
+  // and collapsing to the diamond with range, decluttered against each other and the notify-lane centre keep-out
+  const tagInfo = []; let obs = [], obsAt = 0;
+  // nav markers (space-roam .sr-m labels) as obstacles, re-read 4x a second (they move with the camera, cheap to measure)
+  function navObstacles() { const t = performance.now(); if (t - obsAt < 250) return obs; obsAt = t;
+    obs = [...document.querySelectorAll('#bcSpRoam .sr-m:not(.off)')].map(e => e.getBoundingClientRect()).filter(r => r.width > 2).map(r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height })); return obs; }
+  function playerTags(list, camL) {
+    const items = [], vw = innerWidth, vh = innerHeight;
+    for (const q of list.slice(0, 12)) {
+      const d = Math.hypot(q.cur.x - camL.x, q.cur.y - camL.y, q.cur.z - camL.z);
+      P.set(q.cur.x, q.cur.y + 14, q.cur.z).add(root.position).project(C);
+      const on = P.z <= 1 && Math.abs(P.x) <= 1.02 && Math.abs(P.y) <= 1.02;
+      items.push({ id: q.id, q, d, x: on ? (P.x + 1) / 2 * vw : null, y: on ? (1 - P.y) / 2 * vh : null });
+    }
+    const plan = planTags(items, { vw, vh, fight: document.body.classList.contains('bc-sw-fight'), keepout: centreKeepout(vw, vh), obstacles: navObstacles() });
+    tagInfo.length = 0; let li = 0;
+    for (const it of items.sort((a, b) => a.d - b.d)) {
+      const pl = plan.get(it.id); if (!pl?.show || li >= LABELS) continue;
+      const d = labels[li++], q = it.q;
+      if (!d.classList.contains('pl')) { d.className = 'bcMmoTag pl'; d.innerHTML = '<span class="pn"><i></i><b></b><em hidden>◈</em></span><span class="fx"></span><small></small><i class="dm"></i><span class="ds"></span>'; d.dataset.k = ''; }
+      const k = q.n + '|' + q.tag + '|' + q.fl;
+      if (d.dataset.k !== k) { d.dataset.k = k; d.querySelector('.pn b').textContent = q.n; d.querySelector('.fx').textContent = FLAIR[q.fl] ? '◈ ' + FLAIR[q.fl] : ''; d.querySelector('.pn em').hidden = !FLAIR[q.fl]; d.querySelector('small').textContent = q.tag;
+        d.style.setProperty('--c', '#' + new THREE.Color(TAGC[q.tag.split(' ')[0]] || 0xffd79a).getHexString()); }
+      d.dataset.d = pl.detail; d.querySelector('.ds').textContent = pl.dist; d.style.opacity = pl.opacity; d.hidden = false;
+      d.style.transform = pl.below ? `translate(${Math.round(pl.x)}px,${Math.round(pl.y + 22)}px) translate(-50%,0)` : `translate(${Math.round(pl.x)}px,${Math.round(pl.y)}px) translate(-50%,-100%)`;
+      tagInfo.push({ id: q.id, n: q.n, fl: q.fl, detail: pl.detail, below: pl.below, dist: pl.dist, opacity: pl.opacity, x: Math.round(pl.x), y: Math.round(pl.y) });
+    }
+    for (; li < LABELS; li++) labels[li].hidden = true;
+  }
+  function plainLabel(d) { if (d.classList.contains('pl')) { d.className = 'bcMmoTag'; d.innerHTML = '<span></span><small></small>'; d.dataset.k = ''; d.style.opacity = ''; } }
   let wingDraws = 0, lastSend = -1e9, sent = 0;
   // Presence goes out every SEND_MS of WALL clock. It used to count the frame dt, which the City clamps to 50 ms, so below
   // 20 fps it slowed down (2 fps → one frame per 2 s) and the shared battle (server/space-patrol.js, 1.6 s staleness)
@@ -135,10 +181,10 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     use('sys:' + (system || 'burn'));
     if (due()) { const wg = WING_SHARE && typeof wings === 'function' ? wings() : null;
       const gun = patrolEnabled ? getGun() : null;
-      send({ t: 'st', zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), ...(gun&&{gun}), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}), ...(wg&&{wg}) }); trigger=false;special=false; }
-    const list = [...peers.values()].slice(0, MAX_SHIPS); let n = 0;
-    const camL = P.copy(C.position).sub(root.position).clone();
-    list.sort((a, b) => Math.hypot(a.cur.x - camL.x, a.cur.y - camL.y, a.cur.z - camL.z) - Math.hypot(b.cur.x - camL.x, b.cur.y - camL.y, b.cur.z - camL.z));
+      send({ t: 'st', v: 2, zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), ...(gun&&{gun}), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}), ...(wg&&{wg}) }); trigger=false;special=false; }
+    // nearest MAX_SHIPS (sorted BEFORE the cut: it used to cut first, so a 16-pilot shard could hide the pilot right next to you)
+    const camL = P.copy(C.position).sub(root.position).clone(), dist2 = q => (q.cur.x - camL.x) ** 2 + (q.cur.y - camL.y) ** 2 + (q.cur.z - camL.z) ** 2;
+    const list = [...peers.values()].sort((a, b) => dist2(a) - dist2(b)).slice(0, MAX_SHIPS); let n = 0;
     for (const o of real.values()) o.count = 0;
     for (const q of list) {
       smooth(q, dt); const o = realMesh(q.ship); shipQuat(o?.userData.hull ?? 'cb1', q.cur.yaw, q.cur.pitch, 0, Qt);
@@ -158,7 +204,8 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     for (const o of real.values()) { o.visible = o.count > 0; if (o.count) o.instanceMatrix.needsUpdate = true; }
     ships.count = n; ships.instanceMatrix.needsUpdate = true; if (ships.instanceColor) ships.instanceColor.needsUpdate = true;
     const wp = new THREE.Vector3();
-    for (let i = 0; i < LABELS; i++) { const q = list[i]; if (!q) { labels[i].hidden = true; continue; } wp.set(q.cur.x, q.cur.y, q.cur.z).add(root.position); label(i, q, wp, 14); }
+    if (PLAYER_TAGS_ON) playerTags(list, camL);
+    else for (let i = 0; i < LABELS; i++) { const q = list[i]; if (!q) { labels[i].hidden = true; continue; } wp.set(q.cur.x, q.cur.y, q.cur.z).add(root.position); label(i, q, wp, 14); }
   }
   // ---- station peers: posed walker bodies (lite), only on your deck
   const pool = [];
@@ -171,7 +218,7 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
   let layerT = 0;
   function walk(dt, pose, { root: sroot, floorY }) {
     use('bst');
-    if (due()) { send({ t: 'st', zone, x: pose.x, y: floorY(pose.level), z: pose.z, yaw: pose.yaw, lv: pose.level, a: pose.moving ? 1 : 0, n: myName() }); }
+    if (due()) { send({ t: 'st', v: 2, zone, x: pose.x, y: floorY(pose.level), z: pose.z, yaw: pose.yaw, lv: pose.level, a: pose.moving ? 1 : 0, n: myName() }); }
     const now = performance.now() / 1000, wp = new THREE.Vector3(); let li = 0;
     if ((layerT -= dt) <= 0) { layerT = .5; for (const q of peers.values()) q.w?.traverse(o => o.layers.set(11)); }   // models mount asynchronously
     for (const q of peers.values()) {
@@ -192,7 +239,8 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
     drainPatrol: () => patrolEvents.splice(0),
     engagePatrol: site => { if(!api.patrol())return false;send({t:'engage',site});return true; },
     stats: () => ({ open, zone, room, roomN, peers: peers.size, snaps, sent, ships: ships.count, peerWings: wingDraws, real: Object.fromEntries([...real].map(([k, o]) => [k, o.ready ? o.count : 'warming'])), walkers: [...peers.values()].filter(q => q.w).length, myId }) };
-  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w,
+  if (test) api.tags = () => tagInfo.map(t => ({ ...t }));
+  if (test) api.peers = () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag, fl: q.fl, ship: q.ship, lv: q.lv, x: +q.cur.x.toFixed(1), z: +q.cur.z.toFixed(1), body: !!q.w,
     wings: (q.wg || []).map(w => ({ c: w.c, hull: WING_HULL[w.c], x: Math.round(w.cur.x), y: Math.round(w.cur.y), z: Math.round(w.cur.z) })) }));
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();

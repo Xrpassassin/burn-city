@@ -50,7 +50,11 @@ const sites = new Map(SITES.filter(s => Object.hasOwn(W.SITE_ZONE,s.id)).map(s =
 // the pilot's fitted gun (presence `gun`, a weapon item id) sets the shared shell's damage; before Dec 9 2026 every pilot fired
 // the default Pulse emitter here (14 dps) whatever they had bought, so a Plasma lance did a third of its damage on shared ships
 const GUNS = new Set(Object.values(ITEMS).filter(i => i.slot === 'weapon').map(i => i.id));
-const statsFor = (ship,gun) => { const m={...createMarketState(null),ship}; if(gun&&GUNS.has(gun))m.fitted={...m.fitted,weapon:gun},m.inventory={...m.inventory,[gun]:1}; return W.playerLoadout(getShipStats(m),ship); };
+const statsRaw = (ship,gun) => { const m={...createMarketState(null),ship}; if(gun&&GUNS.has(gun))m.fitted={...m.fitted,weapon:gun},m.inventory={...m.inventory,[gun]:1}; return W.playerLoadout(getShipStats(m),ship); };
+// Dec 26 2026 smoothness pass: the loadout only depends on (hull, gun), but was rebuilt (a whole market state + stats) for
+// every pilot on every 200 ms tick. Cached per pair (≤ 9 hulls × 10 guns); returns a fresh copy so callers may mutate it.
+const statsCache = new Map();
+const statsFor = (ship,gun) => { const k=ship+'|'+(gun||''); let v=statsCache.get(k); if(!v){v=statsRaw(ship,gun);statsCache.set(k,v);} return {...v}; };
 const angle = (v,n=1) => +v.toFixed(n);
 const near = (p,e) => W.dist(p,e) <= 5000;
 const dirOf = p => ({x:Math.sin(p.yaw)*Math.cos(p.pitch),y:Math.sin(p.pitch),z:-Math.cos(p.yaw)*Math.cos(p.pitch)});
@@ -98,9 +102,9 @@ function join(world,g,p,why,send){
   send(p,{t:'space',e:'patrolJoin',zone:p.zone,epoch:world.epoch,g:g.gid,faction:g.faction,why});
   return true;
 }
-function playerShell(p,b) {
+function playerShell(p,b,byUid) {
   const l=statsFor(p.ship,p.gun);
-  let s=b.ships.find(o=>o.uid===-p.id);
+  let s=byUid?byUid.get(-p.id):b.ships.find(o=>o.uid===-p.id);
   if(!s){
     s=W.setPlayer(W.createBattle(),p,l);
     s.uid=-p.id;b.ships.push(s);
@@ -113,18 +117,18 @@ function playerShell(p,b) {
   return s;
 }
 // the pilot's wingmen as shells (no AI: pose from presence); returns [[shell, target-or-null], …]
-function wingShells(p,b){
+function wingShells(p,b,byUid){
   const want=WINGS_ON()&&Array.isArray(p.wg)?p.wg.slice(0,CAPS.wings):[], out=[], keep=new Set();
   want.forEach((w,i)=>{
     if(W.dist(p,w)>CAPS.wingLeash)return;
     const uid=wingUid(p,i), cls=WING_CLS[w.c]||'fighter', c=W.CLASSES[cls];
-    let s=b.ships.find(o=>o.uid===uid);
+    let s=byUid?byUid.get(uid):b.ships.find(o=>o.uid===uid);
     if(!s){s={uid,kind:'wing',team:'ally',shell:true,vel:{x:0,y:0,z:0},dir:{x:0,y:0,z:-1},cool:0,lastHit:99,evade:0,specialCd:99,over:0};b.ships.push(s);}
     const d=dirOf(w);
     Object.assign(s,{cls,x:w.x,y:w.y,z:w.z,dir:d,rate:Math.max(2,c.rate-2),dps:Math.min(CAPS.wingDps,Math.max(0,w.dps)||0),range:Math.min(c.range*.85,CAPS.reach),
       radius:11,hull:HULL_PROXY,maxHull:HULL_PROXY,shield:0,maxShield:0,pid:p.id,wi:i,hullId:null});
     keep.add(uid);
-    const t=w.t?b.ships.find(o=>o.uid===w.t&&o.kind==='enemy'&&o.hull>0):null;
+    const t0=w.t?(byUid?byUid.get(w.t):b.ships.find(o=>o.uid===w.t)):null, t=t0&&t0.kind==='enemy'&&t0.hull>0?t0:null;
     out.push([s,t&&W.dist(s,t)<=s.range*1.2&&W.dot(d,W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>=CAPS.wingCone?t:null]);
   });
   b.ships=b.ships.filter(o=>!(o.shell&&o.pid===p.id)||keep.has(o.uid));
@@ -166,13 +170,15 @@ function tickPatrol(world,players,now,send) {
     for(const site of sites.values())if(W.dist(p,site)<=site.range+250)spawnSite(world,site,now);
   }
   skirmish(world,active,now);
-  const shells=active.map(p=>[p,playerShell(p,b)]);
-  const wings=active.map(p=>[p,wingShells(p,b)]);
+  // one uid → ship index per tick (the shell/target lookups were a linear find per pilot and per wingman: 16 pilots × 7 shells × ~130 ships)
+  const byUid=new Map();for(const o of b.ships)byUid.set(o.uid,o);
+  const shells=active.map(p=>[p,playerShell(p,b,byUid)]);
+  const wings=active.map(p=>[p,wingShells(p,b,byUid)]);
   for(const [p,list] of wings)for(const [s] of list)owners.set(s.uid,p);   // wing bolts credit (and join) their pilot
   // joins: lock-and-fire, or pirates spotting you
   for(const [p,s] of shells){
     if(p.trigger&&p.lock){
-      const t=b.ships.find(o=>o.uid===p.lock&&o.kind==='enemy'&&o.hull>0), g=t&&world.groups.get(t.group);
+      const t0=byUid.get(p.lock), t=t0&&t0.kind==='enemy'&&t0.hull>0?t0:null, g=t&&world.groups.get(t.group);
       if(g&&W.dist(s,t)<=CAPS.lock&&W.dot(dirOf(p),W.norm({x:t.x-s.x,y:t.y-s.y,z:t.z-s.z}))>=CAPS.lockCone){join(world,g,p,'lock',send);s.lockOn=t;}
       else s.lockOn=null;
     } else s.lockOn=null;

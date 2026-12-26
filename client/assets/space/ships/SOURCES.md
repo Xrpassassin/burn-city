@@ -1,8 +1,8 @@
 # Space War ship models — sources and licences
 
 Baked by `scripts/space-ships/bake.mjs` (gltf-transform 4.5 + meshoptimizer 1.3 + sharp) into `ships.glb` (desktop) and
-`ships-lo.glb` (phones / low tier); `hull-thumbs.webp` is rendered from the same models (128 px per hull: cb1, talon, raptor,
-prospector, warden, mender, vanguard). Acquired Dec 6, 2026.
+`ships-lo.glb` (phones / low tier); `hull-thumbs.webp` is the fallback strip (?shipportraits=0) captured from client/space/ship-portraits.mjs
+(128 px per hull, THUMB_ORDER in space-ship-models.mjs); live portraits are rendered in the browser from these GLBs. Acquired Dec 6, 2026.
 
 | Game id | Role | Source model | Licence |
 |---|---|---|---|
@@ -12,6 +12,8 @@ prospector, warden, mender, vanguard). Acquired Dec 6, 2026.
 | warden | Warden Gunship (gunship wingmen) | Quaternius Insurgent (Blue) | CC0 1.0 |
 | mender | Mender Support (support wingmen) | "Space Ship" by yacinebel | CC-BY-4.0 |
 | vanguard | Vanguard Carrier | Quaternius Pancake (Green) | CC0 1.0 |
+| striker | Striker Heavy Fighter (tier III fighter line, added Dec 26 2026) | Quaternius Striker (Blue) | CC0 1.0 |
+| zenith | Zenith Battlecruiser (tier II gunship line, added Dec 26 2026) | Quaternius Zenith (Blue) | CC0 1.0 |
 | cor-skiff / cor-brute | Rust Corsairs | Quaternius Bob / Spitfire (Red) | CC0 1.0 |
 | rai-dart / rai-hex | Veil Raiders | Quaternius Dispatcher / Omen (Purple) | CC0 1.0 |
 | syn-lancer / syn-dread | Iron Syndicate | Quaternius Challenger / Executioner (Orange) | CC0 1.0 |

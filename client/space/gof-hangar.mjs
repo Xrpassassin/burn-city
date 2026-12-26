@@ -11,6 +11,8 @@ import { HULL_SPECS, HULL_IDS, CLASSES, CATEGORIES, CATEGORY_IDS, MODULES, CORE,
   cleanHangar, storedHangar, saveHangar, baysOf, spare, bonusFor, buyModule, sellModule, fitModule, bayFor, buyCore, card, coreTier, sellPrice } from './gof-hangar-core.mjs';
 import { createShipFx } from './gof-hangar-fx.mjs';
 import { loadShipModels, HULL_MODEL } from './space-ship-models.mjs';
+import { paintPortrait, shipLoTier } from './ship-portraits.mjs';
+import { SHIPYARD_ON, LINES, YARD_HULLS, yardEntry, upgradePath, specLine, tierLabel, buyHull } from './ship-yard-core.mjs';
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const TEST = (() => { try { const q = new URLSearchParams(location.search); return q.get('gofhangartest') === '1' || q.get('debug') === '1'; } catch { return false; } })();
@@ -50,6 +52,22 @@ const CSS = `
 #bcGofHangar .ac{display:flex;gap:5px;flex:none}
 #bcGofHangar .cats{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}#bcGofHangar .cats button{flex:none;font-size:12px}#bcGofHangar .cats button[aria-pressed=true]{background:#1d4e66;border-color:#9fe6ff}
 #bcGofHangar .note{color:#9cc6d8;font-size:12px;padding:2px 2px}
+#bcGofHangar .hulls button{display:flex;align-items:center;gap:5px;padding:2px 9px 2px 3px}#bcGofHangar .hulls .pt{width:44px;height:28px}
+#bcGofHangar .pt{flex:none;display:block;border-radius:6px;background-color:#0a1824}
+#bcGofHangar .yline{margin:6px 2px 0;font:800 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#7fb8cc;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}#bcGofHangar .yline small{font:500 11px system-ui;letter-spacing:0;text-transform:none;color:#8fb0bd}
+#bcGofHangar .yard{display:flex;align-items:center;gap:8px;padding:5px 8px 5px 5px;border-radius:10px;background:#0e1f2c;border:1px solid #1c3b4c;min-height:56px}
+#bcGofHangar .yard[aria-selected=true]{border-color:#9fe6ff;background:#12293a}#bcGofHangar .yard .pt{width:78px;height:48px}
+#bcGofHangar .yard .tx small i{font-style:normal}#bcGofHangar .yard .tx small i.up{color:#7dff9e}#bcGofHangar .yard .tx small i.dn{color:#ff9b8b}
+#bcGofHangar .tier{display:inline-block;margin-left:5px;padding:0 5px;border-radius:5px;font:800 10px/1.6 system-ui;color:#061018;background:#9fe6ff}
+#bcGofHangar .trk{padding:6px 8px;border-radius:10px;background:#0e1f2c;border:1px solid #1c3b4c;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center}
+#bcGofHangar .trk b{font-size:12.5px}#bcGofHangar .trk small{display:block;color:#9cc6d8;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bcGofHangar .pips{grid-column:1/-1;display:flex;gap:3px}#bcGofHangar .pips i{flex:1;height:5px;border-radius:3px;background:#ffffff18}#bcGofHangar .pips i.on{background:linear-gradient(90deg,#3fa9d6,#8fe8ff)}#bcGofHangar .pips i.gap{flex:none;width:6px;background:none}
+#bcGofHangar .tabs button{padding:4px 2px;min-width:0;white-space:nowrap;font-size:12px}
+@media (max-width:360px){#bcGofHangar .tabs{gap:4px}#bcGofHangar .tabs button{font-size:11px;padding:4px 1px}}
+/* Ships / Upgrade tabs on a phone: shorter preview + 4-up bars so the list gets the room */
+#bcGofHangar[data-tab=yard] .pv,#bcGofHangar[data-tab=path] .pv{height:clamp(104px,17dvh,190px)}
+#bcGofHangar[data-tab=yard] .bars,#bcGofHangar[data-tab=path] .bars{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 8px;font-size:10.5px}
+#bcGofHangar[data-tab=yard] .st p,#bcGofHangar[data-tab=path] .st p{flex-direction:column;gap:0}#bcGofHangar[data-tab=yard] .st em,#bcGofHangar[data-tab=path] .st em{font-size:11px}
 #bcGofHangar .msg{flex:none;min-height:18px;padding:2px 14px 6px;color:#ffd38a;font-size:12.5px}
 @media (max-height:640px){#bcGofHangar .pv{height:clamp(110px,21dvh,150px)}#bcGofHangar .bars{gap:2px 12px}#bcGofHangar .hulls{padding-top:6px}}
 @media (prefers-reduced-motion:reduce){#bcGofHangar .gh{transition:none}}
@@ -60,20 +78,20 @@ export function hangarOpen() { return !!ui?.open; }
 export function closeHangar() { ui?.close(); }
 
 // ctx = { frontier (pilot-game api: market, setMarket, wing), onShipChange?, onClose? }
-export function openHangar(ctx, { hull = null } = {}) {
+export function openHangar(ctx, { hull = null, tab = null } = {}) {
   if (!GOF_HANGAR_ON) return null;
   if (!ui) ui = build();
-  ui.show(ctx, hull);
+  ui.show(ctx, hull, tab);
   return ui.api;
 }
 
 function build() {
   const st = document.createElement('style'); st.id = 'bcGofHangarCss'; st.textContent = CSS; document.head.append(st);
   const root = document.createElement('div'); root.id = 'bcGofHangar'; root.hidden = true;
-  root.innerHTML = `<section class="gh" role="dialog" aria-modal="true" aria-labelledby="bcGhTitle"><header><h2 id="bcGhTitle">Outfitting bay</h2><span class="cr"></span><button type="button" class="x" aria-label="Close outfitting bay">Close</button></header>
+  root.innerHTML = `<section class="gh" role="dialog" aria-modal="true" aria-labelledby="bcGhTitle"><header><h2 id="bcGhTitle">Hangar</h2><span class="cr"></span><button type="button" class="x" aria-label="Close outfitting bay">Close</button></header>
 <div class="pv"><canvas aria-label="Ship preview (drag to turn)"></canvas><div class="lbl"><b></b><small></small></div><span class="fly"></span></div>
 <div class="hulls" role="toolbar" aria-label="Your hulls"></div><div class="bars" aria-label="Ship stats"></div>
-<div class="tabs"><button type="button" data-t="bays">Equipment</button><button type="button" data-t="core">Systems</button><button type="button" data-t="shop">Shop</button></div>
+<div class="tabs">${SHIPYARD_ON ? '<button type="button" data-t="yard">Ships</button><button type="button" data-t="path">Upgrade</button>' : ''}<button type="button" data-t="bays">Bays</button><button type="button" data-t="core">Systems</button><button type="button" data-t="shop">Shop</button></div>
 <div class="list"></div><p class="msg" role="status"></p></section>`;
   document.body.append(root);
   for (const ev of ['pointerdown', 'touchstart', 'click', 'keydown', 'wheel']) root.addEventListener(ev, e => e.stopPropagation());
@@ -119,23 +137,94 @@ function build() {
     }
     return c;
   }
+  const owns = id => market().inventory[id] === 1;
+  // buy a hull here (Ships tab / preview button); same rules as the ISS list (tier-III hulls need the hull before them)
+  function buyThis(id) {
+    const r = buyHull(market(), id); if (!r.ok) { say(r.reason); render(); return; }
+    F().setMarket(r.market); ctx.onShipChange?.(); say(`${ITEMS[id].name} bought for ${fmt(r.total)} cr. Tap Fly this to launch in it.`); render();
+  }
+  function flyThis(id) {
+    const m = market(), it = ITEMS[id];
+    if (it.wingSlots < (F().wing?.pilots?.length || 0)) { say('Release a named pilot first: this hull has fewer wing slots.'); return; }
+    const r = fitItem(m, id); if (!r.ok) { say(r.reason); return; }
+    F().setMarket(r.state); chooseShip(localStorage, id); ctx.onShipChange?.(); say(`${it.name} ready. Systems at full.`); render();
+  }
   function render() {
     if (!open) return;
-    const m = market(), h = hangar(), spec = HULL_SPECS[hull], it = ITEMS[hull];
+    const m = market(), h = hangar(), spec = HULL_SPECS[hull], it = ITEMS[hull], mine = owns(hull);
     crEl.textContent = `${fmt(m.credits)} cr`;
-    lbl.textContent = it.name; lblS.textContent = `${spec.role} · ${spec.hardpoints} hardpoint${spec.hardpoints > 1 ? 's' : ''} · ${spec.bays} bays · armor +${spec.armor}`;
-    flyEl.replaceChildren(m.ship === hull ? el('button', '', 'Flying') : btn('Fly this', () => {
-      if (it.wingSlots < (F().wing?.pilots?.length || 0)) { say('Release a named pilot first: this hull has fewer wing slots.'); return; }
-      const r = fitItem(m, hull); if (!r.ok) { say(r.reason); return; }
-      F().setMarket(r.state); chooseShip(localStorage, hull); ctx.onShipChange?.(); say(`${it.name} ready. Systems at full.`); render();
-    }));
-    if (m.ship === hull) flyEl.firstChild.disabled = true;
-    hullsEl.replaceChildren(...ownedHulls().map(id => { const b = btn(ITEMS[id].name.split(' ')[0] + (m.ship === id ? ' ●' : ''), () => { hull = id; pick = null; pickBay = -1; say(''); render(); }, { label: ITEMS[id].name + (m.ship === id ? ' (flying)' : '') }); b.setAttribute('aria-pressed', String(id === hull)); return b; }));
-    root.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === tab)));
+    lbl.textContent = it.name; lblS.textContent = SHIPYARD_ON ? specLine(hull) : `${spec.role} · ${spec.hardpoints} hardpoint${spec.hardpoints > 1 ? 's' : ''} · ${spec.bays} bays · armor +${spec.armor}`;
+    if (m.ship === hull) { flyEl.replaceChildren(el('button', '', 'Flying')); flyEl.firstChild.disabled = true; }
+    else if (mine) flyEl.replaceChildren(btn('Fly this', () => flyThis(hull), { cls: 'pri' }));
+    else { const e = yardEntry(m, h, hull); flyEl.replaceChildren(btn(e.unlocked ? `Buy ${fmt(e.price)}` : `Needs ${e.requiresName.split(' ')[0]}`, () => buyThis(hull), { cls: 'pri', disabled: !e.canBuy })); }
+    hullsEl.replaceChildren(...ownedHulls().map(id => {
+      const b = btn('', () => { hull = id; pick = null; pickBay = -1; say(''); render(); }, { label: ITEMS[id].name + (m.ship === id ? ' (flying)' : '') });
+      const pt = el('span', 'pt'); paintPortrait(pt, id); b.append(pt, document.createTextNode(ITEMS[id].name.split(' ')[0] + (m.ship === id ? ' ●' : '')));
+      b.setAttribute('aria-pressed', String(id === hull)); return b; }));
+    root.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === tab))); root.dataset.tab = tab;
     renderBars();
     list.replaceChildren();
-    if (tab === 'bays') renderBays(h); else if (tab === 'core') renderCore(m); else renderShop(m, h);
+    if (tab === 'yard') renderYard(m, h);
+    else if (!mine) { list.append(el('p', 'note', `You don't own the ${it.name} yet. Buy it on the Ships tab (or above) to fit and upgrade it.`)); }
+    else if (tab === 'path') renderPath(m, h);
+    else if (tab === 'bays') renderBays(h); else if (tab === 'core') renderCore(m); else renderShop(m, h);
     preview.update();
+  }
+  // ---------- Ships tab: every hull by line (tier ladder), real-model portraits, compare with what you fly, buy / fly
+  function renderYard(m, h) {
+    for (const L of LINES) {
+      const head = el('p', 'yline', L.name); head.append(el('small', '', L.hulls.map(id => ITEMS[id].name.split(' ')[0]).join(' → ') + ' · ' + L.blurb)); list.append(head);
+      for (const id of L.hulls) {
+        const e = yardEntry(m, h, id), r = el('div', 'yard'); r.dataset.hull = id; r.setAttribute('aria-selected', String(id === hull));
+        const pt = el('span', 'pt'); paintPortrait(pt, id); r.append(pt);
+        const tx = el('div', 'tx'), b = el('b', '', e.name); b.append(el('span', 'tier', 'T' + ['', 'I', 'II', 'III'][e.tier])); tx.append(b);
+        const sm = el('small'), d = (v, k) => { if (!v || e.flying) return; const i = el('i', v > 0 ? 'up' : 'dn', ` ${v > 0 ? '+' : ''}${k === 'handling' ? v.toFixed(2) : fmt(v)}`); sm.append(i); };
+        sm.append(`${e.clsName} · hull ${fmt(e.stats.hull)}`); d(e.delta.hull); sm.append(` · cargo ${fmt(e.stats.cargo)}`); d(e.delta.cargo); sm.append(` · ${e.hardpoints} guns · ${e.wings} wings`);
+        tx.append(sm);
+        if (!e.owned && !e.unlocked) tx.append(el('small', '', `Unlock: own the ${e.requiresName}`));
+        r.append(tx);
+        const ac = el('div', 'ac');
+        if (e.flying) { ac.append(el('button', '', 'Flying')); ac.lastChild.disabled = true; }
+        else if (e.owned) ac.append(btn('Fly', () => flyThis(id)));
+        else ac.append(btn(e.unlocked ? fmt(e.price) : 'Locked', () => buyThis(id), { cls: 'pri', disabled: !e.canBuy, label: e.unlocked ? `Buy ${e.name} for ${fmt(e.price)} credits` : `${e.name} locked` }));
+        r.append(ac);
+        r.addEventListener('click', ev => { if (ev.target.closest('button')) return; hull = id; pick = null; say(''); render(); });
+        list.append(r);
+      }
+    }
+    list.append(el('p', 'note', 'Tap a ship to inspect it in 3D. Bars compare it with your current systems; bay modules stay with each hull.'));
+  }
+  // ---------- Upgrades tab: per-system tracks (Hull, Shields, Engines, Weapons, Cargo) with one-tap next tier
+  function renderPath(m, h) {
+    list.append(el('p', 'note', `${ITEMS[hull].name}: upgrade one system at a time. Systems (generator, booster, gun) move with you; bay modules stay on this hull.`));
+    for (const t of upgradePath(m, h, hull)) {
+      const r = el('div', 'trk'); r.dataset.track = t.id;
+      const tx = el('div', 'tx'), fitted = t.tiers.filter(x => x.fitted).map(x => x.name).join(' + ') || 'stock';
+      tx.append(el('b', '', `${t.icon} ${t.name} · ${t.level}/${t.max}`), el('small', '', fitted)); r.append(tx);
+      const ac = el('div', 'ac'), n = t.next;
+      if (!n) ac.append(Object.assign(el('button', '', 'Maxed'), { disabled: true }));
+      else if (n.blocked) ac.append(Object.assign(el('button', '', 'Bays full'), { disabled: true, title: 'Free a bay on the Bays tab' }));
+      else ac.append(btn(n.owned ? `Fit ${n.name.split(' ')[0]}` : `${n.name.split(' ')[0]} · ${fmt(n.price)}`, () => upgradeStep(n), { cls: 'pri', disabled: !n.owned && m.credits < n.price, label: `${n.owned ? 'Fit' : 'Buy and fit'} ${n.name}` }));
+      r.append(ac);
+      const pips = el('div', 'pips'); let prevKind = null;
+      t.tiers.forEach((x, i) => { const key = x.kind + (x.slot || x.cat); if (prevKind && prevKind !== key) pips.append(el('i', 'gap')); prevKind = key;
+        const fittedAt = t.tiers.findIndex((y, j) => y.fitted && (y.kind + (y.slot || y.cat)) === key && j >= i); pips.append(el('i', fittedAt >= 0 ? 'on' : '')); });
+      r.append(pips);
+      r.addEventListener('click', ev => { if (ev.target.closest('button') || !n) return; pick = n.kind === 'core' ? { item: n.id } : { module: n.id }; renderBars(); });
+      list.append(r);
+    }
+  }
+  function upgradeStep(n) {
+    const m = market(), h = hangar();
+    if (n.kind === 'core') {
+      if (n.owned) { const x = fitItem(m, n.id); commit(x.ok ? { ok: true, market: x.state } : x, `${n.name} fitted.`); return; }
+      const x = buyCore(m, ITEMS[n.id]); if (!x.ok) { say(x.reason); return; }
+      const y = fitItem(x.market, n.id); commit({ ok: true, market: y.ok ? y.state : x.market }, `Bought and fitted ${n.name} for ${fmt(n.price)} cr.`); return;
+    }
+    let base = { hangar: h, market: m };
+    if (!n.owned) { const r1 = buyModule(h, m, n.id); if (!r1.ok) { say(r1.reason); return; } base = r1; }
+    const r2 = fitModule(base.hangar, base.market, hull, n.bay, n.id);
+    commit(r2.ok ? { ...r2, market: base.market } : r2, `${n.owned ? 'Fitted' : 'Bought and fitted'} ${n.name}.`);
   }
   function moduleRow(id, { inBay = -1 } = {}) {
     const mo = MODULES[id], c = CATEGORIES[mo.cat], h = hangar(), m = market(), have = spare(h, id), cur = baysOf(h, hull)[inBay >= 0 ? inBay : bayFor(h, hull, mo.cat)];
@@ -218,7 +307,7 @@ function build() {
     let R = null, scene, cam, holder, fx, raf = 0, yaw = .6, drag = null, shown = '', models = null, cb1 = null, last = 0, lo = false;
     function start() {
       if (R) return;
-      lo = !!(globalThis.__city?.MOBILE || globalThis.__city?.TIER === 'low' || matchMedia?.('(pointer:coarse)').matches);
+      lo = shipLoTier();   // the flight's own tier test (a touch laptop used to preview the phone mesh while flying the desktop one)
       try { R = new THREE.WebGLRenderer({ canvas, antialias: !lo, alpha: true, powerPreference: 'low-power' }); } catch { R = null; return; }
       R.setPixelRatio(Math.min(devicePixelRatio || 1, lo ? 1.5 : 2));
       R.outputColorSpace = THREE.SRGBColorSpace;
@@ -244,7 +333,7 @@ function build() {
     }
     function hullObject(id) {
       if (id === 'cb1') {
-        if (!cb1) { cb1 = 'loading'; import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().loadAsync(new URL('../assets/space/cb1-lod.gltf', import.meta.url).href))
+        if (!cb1) { cb1 = 'loading'; import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => { const mg = new THREE.LoadingManager(); if (lo) mg.setURLModifier(u => u.replace(/-tex\//, '-tex-512/')); return new GLTFLoader(mg).loadAsync(new URL('../assets/space/cb1.gltf', import.meta.url).href); })
           .then(g => { cb1 = g.scene; const b = new THREE.Box3().setFromObject(cb1), c = b.getCenter(new THREE.Vector3()); cb1.position.sub(c); const w = new THREE.Group(); w.add(cb1); cb1 = w; cb1.userData.len = b.max.z - b.min.z; shown = ''; update(); })
           .catch(() => { cb1 = null; }); }
         return cb1 && cb1 !== 'loading' ? cb1 : null;
@@ -285,16 +374,17 @@ function build() {
     close() { if (!open) return; open = false; root.hidden = true; preview.stop(); document.body.classList.remove('bc-gof-hangar'); const cb = ctx?.onClose; cb?.(); },
     render,
     state: () => ({ open, hull, tab, cat, pick, market: market(), hangar: hangar(), bonus: bonusFor(hangar(), hull), stats: getShipStats({ ...market(), ship: hull }), preview: preview.info() }),
-    select(id) { if (market().inventory[id] === 1) { hull = id; pick = null; render(); } return hull; },
+    select(id) { if (market().inventory[id] === 1 || (SHIPYARD_ON && YARD_HULLS.includes(id))) { hull = id; pick = null; render(); } return hull; },
     tab(t) { tab = t; pick = null; pickBay = -1; render(); },
     browse(bay, k) { tab = 'bays'; pickBay = bay; if (k) cat = k; render(); },
     pick(p) { pick = p; render(); },
   };
   return {
     api, get open() { return open; }, close: api.close,
-    show(c, h) {
+    show(c, h, t) {
       ctx = c; open = true; root.hidden = false; document.body.classList.add('bc-gof-hangar');
-      const owned = ownedHulls(); hull = h && owned.includes(h) ? h : owned.includes(market().ship) ? market().ship : owned[0] || 'cb1';
+      const owned = ownedHulls(); hull = h && (owned.includes(h) || (SHIPYARD_ON && YARD_HULLS.includes(h))) ? h : owned.includes(market().ship) ? market().ship : owned[0] || 'cb1';
+      if (t && (SHIPYARD_ON || !['yard', 'path'].includes(t))) tab = t; else if (tab === 'yard' && !owns(hull)) tab = 'yard'; else if (['yard', 'path'].includes(tab) && !SHIPYARD_ON) tab = 'bays';
       say(''); pick = null; pickBay = -1; preview.start(); render();
       if (TEST) window.__gofHangar = api;
       $('.x').focus({ preventScroll: true });

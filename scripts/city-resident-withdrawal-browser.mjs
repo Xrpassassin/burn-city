@@ -1,0 +1,187 @@
+// Real opt-in player and passive observer in the same ordinary XRPL city.
+// Two actual accepted USE actions, same resident, different utility state.
+// No injected game packets, actor state, clock, or runtime position changes.
+import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
+import {chromium} from 'playwright';
+const origin=new URL(process.argv[2]||'http://127.0.0.1:8387').origin;
+assert.equal(new URL(origin).hostname,'127.0.0.1');
+const shots=process.env.WITHDRAW_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
+const clients=[],browsers=[],delay=ms=>new Promise(r=>setTimeout(r,ms)),wait=120000;
+const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+const press=({touch},l)=>touch?l.tap():l.click();
+async function open(touch){
+ const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});browsers.push(browser);
+ const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});
+ await c.routeWebSocket(u=>u.origin!==origin.replace(/^http/,'ws'),s=>s.close());
+ await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ const p=await c.newPage(),rows=new Map(),events=[],requests=[],civic=[],poses=[],welcomes=[],errors=[],receipts=[];
+ const o={p,c,touch,rows,events,requests,civic,poses,welcomes,errors,receipts};clients.push(o);
+ p.on('pageerror',e=>errors.push(e.message));
+ p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text())});
+ p.on('websocket',ws=>{
+  if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
+  ws.on('framereceived',({payload})=>{try{
+   const m=JSON.parse(payload);
+   if(m.t==='s'&&m.room==='xrpl'||m.t==='w'&&m.room==='xrpl')for(const r of m.residents||[])if(r[0]==='calloway'){
+    if(!rows.has(r[6])){rows.set(r[6],r);const rr={row:r,at:performance.now()};receipts.push(rr);o.latest=rr;}
+   }
+   if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
+  }catch{}});
+  ws.on('framesent',({payload})=>{try {const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift()}}catch{}});
+ });
+ // Ordinary Explore entry on the real mapped plaza lane. Both endpoints
+ // remain inside the native interaction radius without moving the player.
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'-7.5,55.2,0':'-7.5,58,0',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin}),{waitUntil:'domcontentloaded',timeout:wait});
+ await p.bringToFront();
+ await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===2&&
+   window.__citySharedResidents.every(r=>r[8]==='aion-routine')&&
+   window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway'&&a.authorityBound&&!a.hidden).length===1&&
+   getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
+ assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(welcomes.at(-1)?.civic);assert.ok(civic.length);
+ const before=await p.evaluate(()=>({pos:window.__city.P.pos.toArray(),n:window.__cityCitizens.agents.length,street:window.__city.pedMesh.count,active:!!window.__cityWanted.active,
+  w:innerWidth,h:innerHeight,dpr:window.__city.R.getPixelRatio()}));
+ assert.equal(before.street,40);assert.equal(before.active,false);assert.ok(before.dpr>=.59&&before.dpr<=.61);assert.equal(before.w,touch?390:960);assert.equal(before.h,touch?844:640);
+ o.before=before;return o;
+}
+async function activate(o){
+ const p=o.p;await p.bringToFront();
+ const settings=p.getByRole('button',{name:'Settings',exact:true});
+ if(await settings.isVisible()){await press(o,settings);await press(o,p.getByRole('tab',{name:'Destinations',exact:true}))}
+ else await press(o,p.getByRole('button',{name:'Movement and games',exact:true}));
+ await press(o,p.locator('[data-city-action="infamous"]'));
+ await p.getByRole('dialog',{name:'Start INFAMOUS'}).waitFor();
+ const deadline=Date.now()+15000;
+ while(Date.now()<deadline&&(!o.poses.length||Date.now()-o.poses.at(-1).at>1200||o.poses.at(-1).md!=='w'))await delay(100);
+ assert.ok(o.poses.at(-1)?.md==='w'&&Date.now()-o.poses.at(-1).at<=1200);
+ await press(o,p.getByRole('button',{name:'Become INFAMOUS',exact:true}));
+ await p.waitForFunction(()=>window.__cityWanted.active,null,{timeout:30000});
+}
+async function arm(o){
+ await o.p.evaluate(()=>{
+  const city=window.__city,cc=window.__cityCitizens,comp=city.comp,render=comp.render,trace=window.__withdrawFrames=[],until=performance.now()+75000;
+  comp.render=function(...args){
+   if(performance.now()>until){comp.render=render;return render.apply(this,args)}
+   const a=cc.agents.find(q=>q.named?.id==='calloway'),slot=a?.slot,at=cc.socialFrameAt;
+   if(!a?.authorityBound||a.hidden||!slot?.root.visible||!Number.isFinite(at)||trace.at(-1)?.at===at||trace.length>=1200)return render.apply(this,args);
+   let rig=false;const restore=[];
+   slot.root.traverse(m=>{
+    if(!m.isSkinnedMesh)return;const fn=m.onAfterRender;
+    m.onAfterRender=function(...a){if(a[1]===city.S&&a[2]===city.C)rig=true;return fn.apply(this,a)};restore.push(()=>{m.onAfterRender=fn});
+   });
+   let result;try{result=render.apply(this,args)}finally{for(const r of restore)r()}
+   trace.push({at,completedAt:performance.now(),revision:a.sharedResidentRevision,state:a.sharedResidentState,xyz:[a.x,a.y,a.z],root:slot.root.position.toArray(),rig,
+    tag:a.tag?.style.display!=='none'?a.tag?.textContent:null,activity:a.sharedLifeActivity,walk:a.walkWeight,player:city.P.pos.toArray(),active:!!window.__cityWanted.active});
+   return result;
+  };
+ });
+}
+async function readSetup(o){
+ await o.p.evaluate(()=>{
+  const button=document.getElementById('tUse');
+  function read(){
+   const city=window.__city,pos=city.P.pos,row=window.__citySharedResidents?.find(r=>r[0]==='calloway'),a=window.__cityCitizens.agents.find(q=>q.named?.id==='calloway');
+   const q=button.getBoundingClientRect(),x=q.x+q.width/2,y=q.y+q.height/2,hit=document.elementFromPoint(x,y),style=getComputedStyle(button);
+   const wireDist=row?Math.hypot(pos.x-row[1],pos.z-row[3]):Infinity,renderDist=a?Math.hypot(pos.x-a.x,pos.z-a.z):Infinity;
+   const ready=window.__cityWanted.active===true&&city.P.onGround&&!window.__exploreLock?.()&&navigator.onLine&&!document.hidden&&
+    city.P.near?.label==='Confront Mr. Calloway'&&button.classList.contains('hot')&&style.display!=='none'&&style.visibility==='visible'&&style.pointerEvents!=='none'&&
+    (hit===button||button.contains(hit))&&row?.[7]==='normal'&&a?.authorityBound&&!a.hidden&&wireDist<2.2&&renderDist<2.2;
+   return {ready,row,x,y,wireDist,renderDist,label:city.P.near?.label,hit:hit?.id||hit?.tagName};
+  }
+  window.__withdrawRead=read;window.__withdrawTouches=[];
+  document.addEventListener('touchstart',e=>{if(window.__withdrawTouches.length<4)window.__withdrawTouches.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,...read()})},{capture:true,passive:true});
+ });
+}
+const firstWindow=r=>r?.[7]==='normal'&&r[8]==='aion-routine'&&r[9]===0&&r[1]>=-8.85&&r[1]<=-8.35&&r[5]===1&&Math.sin(r[4])<-.99;
+const secondWindow=(r,seq)=>r?.[7]==='normal'&&r[8]==='aion-routine'&&r[9]===1&&r[10]==='recent-disturbance'&&r[11]===seq&&r[1]===-6&&r[5]===0;
+async function input(o,which,seq=0){
+ const p=o.p;await p.bringToFront();
+ const dev=await o.c.newCDPSession(p);
+ try{
+  const before=await p.waitForFunction(()=>{const s=window.__withdrawRead();return s.ready&&s},null,{timeout:30000}).then(h=>h.jsonValue());
+  let gate=null;const start=performance.now(),deadline=start+(which===1?22000:7000);
+  while(performance.now()<deadline){
+   if(which===1){
+    const rr=o.latest;if(rr&&rr.at>=start&&performance.now()-rr.at<=250&&firstWindow(rr.row)){gate=rr;break}
+   }else{
+    const rr=o.receipts.find(q=>secondWindow(q.row,seq));
+    if(rr&&secondWindow(o.latest?.row,seq)&&performance.now()-rr.at>=1800){gate=o.latest;break}
+   }
+   await delay(25);
+  }
+  assert.ok(gate,'actual independent routine state provides the qualified action window '+which);
+  await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:before.x,y:before.y,id:1}]});
+  await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  const touches=await p.evaluate(()=>window.__withdrawTouches);
+  assert.equal(touches.length,which);const t=touches.at(-1);
+  assert.equal(t.trusted,true);assert.equal(t.target,'tUse');assert.equal(t.ready,true);
+  assert.deepEqual(o.rows.get(t.row[6]),t.row);
+  if(which===1)assert.ok(t.row[1]<=-8.1&&t.row[9]===0,'actual west-end ordinary goal at touch');
+  else assert.ok(secondWindow(t.row,seq),'actual recovered opposite-end routine at touch');
+  console.log('native withdrawal USE',JSON.stringify({which,before,gate,t}));
+  return t.row;
+ }finally{await dev.detach()}
+}
+const joined=async o=>(await o.p.evaluate(()=>window.__withdrawFrames)).flatMap(f=>{
+ const row=o.rows.get(f.revision);return row&&row[7]===f.state?[{...f,row}]:[];
+});
+async function afterFirst(o,seq){
+ await o.p.waitForFunction(seq=>{
+  const a=window.__citySharedResidents?.find(r=>r[0]==='calloway'),f=window.__withdrawFrames;
+  return a?.[7]==='normal'&&a[1]===-6&&a[9]===1&&a[11]===seq&&
+   f.some(q=>q.rig&&q.state==='withdrawing'&&q.activity==='Leaving the disturbance'&&q.walk>.15&&q.xyz[0]>-8.1)&&
+   f.some(q=>q.rig&&q.revision===a[6]&&Math.abs(q.xyz[0]+6)<.2&&q.state==='normal');
+ },seq,{timeout:20000});
+}
+async function afterSecond(o,preRev){
+ await o.p.waitForFunction(preRev=>{
+  const a=window.__citySharedResidents?.find(r=>r[0]==='calloway'),f=window.__withdrawFrames;
+  return a?.[7]==='normal'&&a[1]<-7&&f.some(q=>q.rig&&q.revision>preRev&&q.state==='startled'&&q.activity==='Startled')&&
+   f.some(q=>q.rig&&q.revision>preRev&&q.state==='normal'&&q.xyz[0]<-7);
+ },preRev,{timeout:20000});
+}
+try{
+ const actor=await open(true);
+ const frozen=await actor.c.newCDPSession(actor.p);let observer;
+ await frozen.send('Page.setWebLifecycleState',{state:'frozen'});
+ try{observer=await open(false)}finally{await frozen.send('Page.setWebLifecycleState',{state:'active'});await frozen.detach()}
+ await activate(actor);await Promise.all(clients.map(arm));await readSetup(actor);
+ const base=Math.max(0,...actor.civic.map(c=>c.lastSeq));assert.equal(base,0);
+ const first=await input(actor,1),seq=base+1;
+ await Promise.all(clients.map(c=>afterFirst(c,seq)));
+ const firstTraces=await Promise.all(clients.map(joined));
+ for(const [i,c] of clients.entries()){
+  const traces=firstTraces[i],visits=traces.filter(f=>f.row[7]==='withdrawing'&&f.row[8]===seq);
+  assert.ok(visits.some(f=>f.rig&&f.activity==='Leaving the disturbance'&&f.tag?.includes('Mr. Calloway')&&f.walk>.15&&f.xyz[0]>first[1]+.4));
+  assert.ok(visits.every(f=>f.row[9]===1&&f.row[10]==='recent-disturbance'&&f.xyz[0]>=-9.05&&f.xyz[0]<=-5.95&&Math.abs(f.xyz[2]-54)<.01));
+  assert.ok(c.civic.some(x=>x.history?.some(e=>e.seq===seq&&e.kind==='resident-confront'&&e.target==='calloway')));
+  for(const f of visits){assert.deepEqual(clients[1-i].rows.get(f.revision),f.row);assert.ok(distance(f.xyz,f.root)<.05)}
+  console.log('actual first chosen withdrawal',JSON.stringify({touch:c.touch,visits}));
+ }
+ const second=await input(actor,2,seq),secondSeq=seq+1;
+ await Promise.all(clients.map(c=>afterSecond(c,second[6])));
+ for(const [i,c] of clients.entries()){
+  const traces=await joined(c),later=traces.filter(f=>f.revision>second[6]),still=later.filter(f=>f.row[7]==='startled');
+  assert.ok(still.some(f=>f.rig&&f.activity==='Startled'&&f.tag?.includes('Mr. Calloway')&&Math.abs(f.xyz[0]-second[1])<.25));
+  assert.ok(![...c.rows.values()].some(r=>r[7]==='withdrawing'&&r[8]===secondSeq),'second genuine accepted event leaves ordinary goal unchanged, no forced retreat');
+  assert.ok(later.some(f=>f.rig&&f.row[7]==='normal'&&f.xyz[0]<-7));
+  assert.ok(c.civic.some(x=>x.history?.some(e=>e.seq===secondSeq&&e.kind==='resident-confront'&&e.target==='calloway')));
+  assert.equal(Math.max(...c.civic.map(x=>x.lastSeq)),secondSeq,'no fabricated extra incident');
+  for(let k=1;k<traces.length;k++){
+   const a=traces[k-1],b=traces[k];assert.ok(distance(a.xyz,b.xyz)<=2.4*(b.at-a.at)/1000+.2,'bounded actual visible motion '+JSON.stringify([a,b]));
+  }
+  const after=await c.p.evaluate(()=>({pos:window.__city.P.pos.toArray(),n:window.__cityCitizens.agents.length,street:window.__city.pedMesh.count,
+   count:window.__cityCitizens.agents.filter(a=>a.named?.id==='calloway').length,active:!!window.__cityWanted.active}));
+  assert.ok(distance(after.pos,c.before.pos)<.25);assert.equal(after.n,c.before.n);assert.equal(after.street,c.before.street);assert.equal(after.count,1);
+  if(c.touch)assert.equal(after.active,true);else{assert.equal(after.active,false);assert.ok(!c.events.some(m=>m.id===c.welcomes.at(-1)?.id&&m.active));}
+  assert.deepEqual(c.errors,[]);
+  console.log('actual second stationary response and normal recovery',JSON.stringify({touch:c.touch,still,later:later.slice(-6),after}));
+ }
+ assert.equal(actor.requests.filter(m=>m.op==='resident-confront').length,2);
+ assert.equal(actor.events.filter(m=>m.why==='resident-confront'&&m.id===actor.welcomes.at(-1).id).length,2);
+ assert.equal(observer.requests.filter(m=>m.op==='resident-confront').length,0);
+ if(shots)for(const c of clients)await c.p.screenshot({path:shots+'/calloway-recovered-'+(c.touch?'phone':'desktop')+'.png'});
+}catch(e){
+ for(const c of clients){console.log('native withdrawal diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,receipts:c.receipts.slice(-80),trace:await c.p.evaluate(()=>window.__withdrawFrames).catch(()=>null),requests:c.requests,events:c.events,civic:c.civic.slice(-4)}));if(shots)await c.p.screenshot({path:shots+'/withdrawal-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{})}
+ throw e;
+}finally{for(const c of clients)await c.c.close();for(const b of browsers)await b.close()}

@@ -5,6 +5,7 @@ on:
       - 'client/js/cinder-batteries*.mjs'
       - 'client/js/cinder-airport-intercept*.mjs'
       - 'client/js/city-space.mjs'
+      - 'client/space/gof-net.mjs'
       - 'client/js/space-roam*.mjs'
       - 'client/space/space-combat*.mjs'
       - 'server/space-gof.mjs'

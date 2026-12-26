@@ -5,6 +5,7 @@ import { placeDistrictBuildings, placeStreetInfill } from './city-building-place
 import { COVER, segmentHitsBox } from './city-wanted-rules.mjs';
 import { plotMaxW, towerShape } from './tower-shape-core.mjs';
 import { HOME, placePromoted, quarterA0 } from './memes-promote-core.mjs';
+import { neutralizeEcoNames } from './safe-html.mjs';
 
 export const RING = 175;
 export const CORE = Object.freeze(['BURN', 'XRPyro', 'IMM', 'IMG', 'RLUSD', '666', 'VEGAS', 'RACC']);
@@ -170,6 +171,37 @@ function streetsFor(nodes) {
     streets.push({ type: 'line', a: { x: Math.cos(n.ang) * 62, z: Math.sin(n.ang) * 62 }, b: { x: Math.cos(n.ang) * end, z: Math.sin(n.ang) * end } });
   }
   return { streets, DR };
+}
+
+// The public XRPL renderer uses raw published data, unlike the bucketed fight
+// reference. Keep the two policies separate: this exports the default raw
+// geography without changing the combat layout or any renderer behavior.
+export function rawCityGeography(eco) {
+  if(!Array.isArray(eco?.nodes)||!Array.isArray(eco?.pools)||!eco.nodes.length||eco.nodes.some(n=>!n||typeof n.name!=='string'||['tvl','mcap','mcap_amm','active','holders'].some(k=>n[k]!=null&&!Number.isFinite(n[k]))||!Number.isFinite(n.tvl)||n.top!=null&&(!Array.isArray(n.top)||n.top.some(r=>!Array.isArray(r)||!Number.isFinite(r[0])))||n.pos!=null||n.ang!=null||n.distR!=null||n.w!=null)||eco.pools.some(p=>!p||typeof p.a!=='string'||typeof p.b!=='string'||p.tvl_xrp!=null&&!Number.isFinite(p.tvl_xrp)))return null;
+  const clean=neutralizeEcoNames({nodes:eco.nodes.map(n=>({...n})),pools:eco.pools.map(p=>({...p}))});
+  const names=new Set(clean.nodes.map(n=>n.name));
+  if(names.size!==clean.nodes.length||names.has('')||!names.has('BURN')||!names.has('XRP'))return null;
+  const ordered=[...clean.nodes.filter(n=>!n.promoted),...clean.nodes.filter(n=>n.promoted)];
+  const frame=frameDistricts(ordered,clean.pools),placed=new Set(frame.nodes.map(n=>n.name));
+  if(frame.nodes.some(n=>!Number.isFinite(n.x)||!Number.isFinite(n.z)||!Number.isFinite(n.distR)||!Number.isFinite(n.w)))return null;
+  frame.pools=frame.pools.filter(p=>placed.has(p.a)&&placed.has(p.b));
+  const {streets,DR}=streetsFor(frame.nodes);
+  // Same default avenues as app.js; opt-in street-link previews are deliberately
+  // not canonical. Existing bucketed streetsFor callers remain unchanged.
+  for(const n of [...DR.keys()].filter(n=>n.name!=='XRP'&&!CORE.includes(n.name)&&n.pos)){
+    const d=Math.hypot(n.pos.x,n.pos.z),R=DR.get(n);if(d-R*.98<80)continue;
+    const ux=n.pos.x/d,uz=n.pos.z/d,a={x:ux*62,z:uz*62},b={x:ux*(d-R*.98),z:uz*(d-R*.98)};
+    if([...DR].every(([m,r])=>m===n||m.name==='XRP'||segD(m.pos.x,m.pos.z,a,b)>r+3))streets.push({type:'line',a,b,ave:1});
+  }
+  const hs=[...DR.keys()].filter(n=>n.name!=='XRP'&&n.pos),seen=new Set();
+  for(const n of hs)for(const [m,d] of hs.filter(m=>m!==n).map(m=>[m,Math.hypot(m.pos.x-n.pos.x,m.pos.z-n.pos.z)]).sort((x,y)=>x[1]-y[1]).slice(0,2)){
+    const k=[n.name,m.name].sort().join('|');if(seen.has(k))continue;seen.add(k);
+    const R1=DR.get(n)*.98,R2=DR.get(m)*.98,gap=d-R1-R2;if(gap<6||gap>110)continue;
+    const ux=(m.pos.x-n.pos.x)/d,uz=(m.pos.z-n.pos.z)/d,a={x:n.pos.x+ux*R1,z:n.pos.z+uz*R1},b={x:m.pos.x-ux*R2,z:m.pos.z-uz*R2};
+    if(Math.min(Math.hypot(a.x,a.z),Math.hypot(b.x,b.z),segD(0,0,a,b))<90)continue;
+    if([...DR].every(([o,r])=>o===n||o===m||o.name==='XRP'||segD(o.pos.x,o.pos.z,a,b)>r+3))streets.push({type:'line',a,b,ave:2});
+  }
+  return {...frame,streets,DR};
 }
 
 function lakeTest(nodes) {

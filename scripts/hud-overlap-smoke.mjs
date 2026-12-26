@@ -104,6 +104,7 @@ try {
     // Explore: controls, gear and hints
     await page.evaluate(() => { document.getElementById('recap')?.remove(); document.querySelector('[data-m="explore"]')?.click(); });
     await page.waitForTimeout(2500);
+    await page.waitForFunction(() => { const web=document.querySelector('#webBtn'); return web?.querySelector('svg[data-i="spider-web"] path') && /Web/i.test(web.textContent) && !web.querySelector('svg[data-i="world"]'); }, null, { timeout: 12000 }).catch(() => fails.push(vp.name + ': WEB traversal silk icon not rendered'));
     states.push(['explore', await settled()]);
     if (OUT) await shot(page, { path: `${OUT}/${vp.name}-explore.png` });
     for (const [state, r] of states) {

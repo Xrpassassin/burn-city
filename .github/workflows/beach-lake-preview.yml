@@ -27,9 +27,9 @@ on:
       - 'scripts/beach-lake-browser-preview.mjs'
       - '.github/workflows/beach-lake-preview.yml'
 jobs:
-  preview:
+  preview-core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -55,6 +55,34 @@ jobs:
       - run: node scripts/beach-parking-browser.mjs http://127.0.0.1:8080
         env:
           BEACH_PARKING_SHOTS: beach-preview-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beach-lake-preview-core
+          path: beach-preview-output/
+          if-no-files-found: ignore
+      - if: failure()
+        run: if [ -f /tmp/beach-preview.log ]; then cat /tmp/beach-preview.log; fi
+
+  preview-shore-art:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Start isolated scene
+        run: |
+          DRY_RUN=true BURN_JOB_IN_SERVER=false PORT=8080 node server/server.js > /tmp/beach-preview.log 2>&1 &
+          for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:8080/ > /dev/null; then exit 0; fi; sleep 2; done
+          cat /tmp/beach-preview.log
+          exit 1
       - run: node scripts/beach-wayfinding-browser.mjs http://127.0.0.1:8080
         env:
           BEACH_WAYFINDING_SHOTS: beach-preview-output
@@ -67,8 +95,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: beach-lake-preview
+          name: beach-lake-preview-shore-art
           path: beach-preview-output/
           if-no-files-found: ignore
       - if: failure()
         run: if [ -f /tmp/beach-preview.log ]; then cat /tmp/beach-preview.log; fi
+
+  # Preserve the existing required check name. Do not accept failed, skipped,
+  # timed-out or cancelled independent suites.
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [preview-core, preview-shore-art]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+    steps:
+      - name: Require both complete beach preview suites
+        env:
+          CORE_RESULT: ${{ needs.preview-core.result }}
+          SHORE_ART_RESULT: ${{ needs.preview-shore-art.result }}
+        run: |
+          printf 'Beach core: %s; shore art: %s\n' "$CORE_RESULT" "$SHORE_ART_RESULT"
+          test "$CORE_RESULT" = success
+          test "$SHORE_ART_RESULT" = success

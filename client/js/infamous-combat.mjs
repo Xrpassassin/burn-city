@@ -6,15 +6,17 @@ import * as THREE from 'three';
 import { actionMotion } from '../conquest/weapon-motion.mjs';
 import { FX } from '../conquest/weapon-fx.mjs';
 import { SIGHTS } from '../conquest/gunplay-core.mjs';
-import { newAim, stepAim, fireAim, fovOf, sightOverlay } from '../space/boarding-gunplay.mjs';
+import { newAim, stepAim, fireAim } from '../space/boarding-gunplay.mjs';
 
+import {createCityOptics,effectiveCityFov} from './infamous-ads-core.mjs';
 import { attackPose, MELEE_MS, SHOT_MS, SIGHT_ORDER } from './infamous-combat-core.mjs';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export { attackPose, MELEE_MS, SHOT_MS, SIGHT_ORDER };
 
 export function makeInfamousCombat() {
-  let attack = null, aim = null, adsHeld = false, sight = 'iron', overlay, flash, flashAt = -Infinity, flashScene = null;
-  let baseFov = null, lastFovCam = null, applied = [], hitMark = null, hitAt = -Infinity, lastNow = 0, adsAmount = 0;
+  let attack = null, aim = null, adsHeld = false, fireHeld = false, sight = 'iron', overlay, flash, flashAt = -Infinity, flashScene = null;
+  const optics=createCityOptics();
+  let applied = [], hitMark = null, hitAt = -Infinity, lastNow = 0, adsAmount = 0;
   const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3();
   const bones = new WeakMap();
   function rig(avatar) {
@@ -67,6 +69,15 @@ export function makeInfamousCombat() {
     document.body.append(overlay, hitMark);
     return overlay;
   }
+  // A validated input can start the wall-clock blend before the next rendered
+  // frame. Its first sample is continuous, regardless of how late that frame
+  // arrives; the render loop remains the sole owner of overlay/display state.
+  function primeOptics(world,now=performance.now()) {
+    if(!world||world.getMode?.()!=='explore')return;
+    const optical=optics.step(world.C,adsHeld||fireHeld,sight,now,true);
+    adsAmount=optical.amount;
+    if(optical.lost){adsHeld=false;fireHeld=false;}
+  }
   const api = {
     melee(now = performance.now(), hit = false) { attack = { kind: 'melee', at: now, hit }; },
     shot(now = performance.now(), hit = false) {
@@ -75,10 +86,16 @@ export function makeInfamousCombat() {
       fireAim(aim); flashAt = now;
     },
     hit(now = performance.now()) { hitAt = now; },
-    setAds(on) { adsHeld = !!on; if (adsHeld && !aim) aim = newAim('pistol'); },
-    get ads() { return adsHeld; },
+    setAds(on,world,now) { adsHeld = !!on; if (adsHeld && !aim) aim = newAim('pistol'); primeOptics(world,now); },
+    setFireAds(on,world,now) { fireHeld = !!on; if (fireHeld && !aim) aim = newAim('pistol'); primeOptics(world,now); },
+    clearAds() { adsHeld = false; fireHeld = false; },
+    cancelOptics() { adsHeld=false;fireHeld=false;adsAmount=0;optics.release();if(overlay)overlay.hidden=true; },
+    get manualAds() { return adsHeld; },
+    get fireAds() { return fireHeld; },
+    get ads() { return adsHeld || fireHeld; },
+    lookScale() { return optics.lookScale(); },
     get adsAmount() { return adsAmount; },
-    cycleSight() { sight = SIGHT_ORDER[(SIGHT_ORDER.indexOf(sight) + 1) % SIGHT_ORDER.length]; return sight; },
+    cycleSight(world,now) { sight = SIGHT_ORDER[(SIGHT_ORDER.indexOf(sight) + 1) % SIGHT_ORDER.length]; primeOptics(world,now); return sight; },
     setSight(id) { if (SIGHT_ORDER.includes(id)) sight = id; return sight; },
     get sight() { return sight; },
     sightLabel() { return SIGHTS[sight].label; },
@@ -86,21 +103,17 @@ export function makeInfamousCombat() {
     get kind() { return attack?.kind || null; },
     // camera zoom: called by the frame after poseMe; uses the ground-battle sight FOVs
     frameCamera(world, armed, now = performance.now()) {
-      const C = world?.C; if (!C) return;
+      const C = world?.C, eligible=!!(armed&&world?.getMode?.()==='explore');
       const dt = clamp((now - (lastNow || now)) / 1000, 0, .1); lastNow = now;
       if (!aim) aim = newAim('pistol');
-      // route ADS through the shared boarding/ground gunplay raise timing, with the chosen optic
-      const raise = SIGHTS[sight].raise;
-      const want = armed && adsHeld && world.getMode?.() === 'explore' ? 1 : 0;
-      adsAmount = clamp(adsAmount + (want ? 1 : -1) * dt / raise, 0, 1);
-      if (armed && adsHeld) stepAim(aim, dt, { ads: true });
-      if (adsAmount > 0) {
-        if (baseFov === null || lastFovCam !== C) { baseFov = C.fov; lastFovCam = C; }
-        const target = baseFov + (SIGHTS[sight].fov - baseFov) * adsAmount;
-        if (Math.abs(C.fov - target) > .01) { C.fov = target; C.updateProjectionMatrix(); }
-      } else if (baseFov !== null) {
-        C.fov = baseFov; C.updateProjectionMatrix(); baseFov = null;
-      }
+      const want=eligible&&(adsHeld||fireHeld);
+      // The City's drone show(false) restores the raw FOV every render.
+      // Use actual temporary perspective zoom instead; the game's original
+      // FOV/pose stay unchanged while the effective rendered FOV narrows.
+      const optical=optics.step(C,want,sight,now,eligible);
+      adsAmount=optical.amount;
+      if(optical.lost||!eligible){adsHeld=false;fireHeld=false;}
+      if (want&&!optical.lost) stepAim(aim, dt, { ads: true });
       const ov = ensureOverlay();
       const show = armed && adsAmount > .6;
       ov.hidden = !show;
@@ -111,7 +124,6 @@ export function makeInfamousCombat() {
         if (lab.textContent !== txt) lab.textContent = txt;
       }
       if (hitMark) hitMark.classList.toggle('on', now - hitAt < 220);
-      void fovOf; void sightOverlay;
     },
     // body pose: called right after the walker's own pose so the attack layers on top
     poseBody(world, now = performance.now()) {
@@ -173,14 +185,17 @@ export function makeInfamousCombat() {
       applied.length = 0;
     },
     reset(world) {
-      attack = null; adsHeld = false; adsAmount = 0;
-      if (baseFov !== null && world?.C) { world.C.fov = baseFov; world.C.updateProjectionMatrix(); }
-      baseFov = null;
+      attack = null; adsHeld = false; fireHeld = false; adsAmount = 0;
+      optics.release();
       if (overlay) overlay.hidden = true;
       if (flash) flash.visible = false;
       if (hitMark) hitMark.classList.remove('on');
     },
-    state() { return { kind: attack?.kind || null, ads: adsHeld, adsAmount, sight, fov: window.__city?.C?.fov ?? null }; }
+    state() {
+      const C=window.__city?.C;
+      return {kind:attack?.kind||null,ads:adsHeld||fireHeld,manualAds:adsHeld,fireAds:fireHeld,adsAmount,sight,
+        fov:C?effectiveCityFov(C.fov,C.zoom):null,rawFov:C?.fov??null,zoom:C?.zoom??null};
+    }
   };
   return api;
 }

@@ -13,6 +13,8 @@ if(shots)mkdirSync(shots,{recursive:true});
 const devices=[['iPhone SE',375,667],['iPhone 13/14',390,844],['Android large',412,915]];
 const browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 let failures=0;
+const pickedDevices=devices.filter(d=>!process.env.HUD_DEVICE||d[0]===process.env.HUD_DEVICE),pickedOrientations=['portrait','landscape'].filter(o=>!process.env.HUD_ORIENTATION||o===process.env.HUD_ORIENTATION);
+assert.ok(pickedDevices.length&&pickedOrientations.length,'valid requested HUD test viewport(s)');
 
 async function measure(page){
   return page.evaluate(()=>{
@@ -32,7 +34,7 @@ async function measure(page){
     }
     const controls=[];
     const skip='#labels,#labels *,#ptags,#ptags *,canvas,.bc-gear-wheel,.bc-gear-wheel *';
-    for(const e of document.body.querySelectorAll('button,a,input,select,[role=button],#joy,#knob,#touch>*,[data-mobile-controls] button')){
+    for(const e of document.body.querySelectorAll('button,a,input,select,[role=button],#joy,#knob,#prompt,#bcNotifyLane .toast,#touch>*,[data-mobile-controls] button')){
       if(e.closest('.bc-wanted-panel')||e.matches(skip)||e.closest('[hidden]'))continue;
       if(!visible(e)||getComputedStyle(e).pointerEvents==='none')continue;
       controls.push({name:name(e),box:box(e)});
@@ -85,16 +87,29 @@ async function measure(page){
     }
     const status=panel?.querySelector('.bc-wanted-status');
     const statusText=status?.textContent||'';
+    const hudShape=panelShown?{
+      panel:box(panel),area:box(panel).w*box(panel).h/(innerWidth*innerHeight),
+      centerClear:!parts.some(p=>inter(p.box,{x:innerWidth/2-12,y:innerHeight/2-12,w:24,h:24})),
+      edge:parseFloat(getComputedStyle(panel).borderInlineStartWidth),
+      topBorder:parseFloat(getComputedStyle(panel).borderTopWidth),
+      shadow:getComputedStyle(panel).boxShadow,
+      reserved:window.__bcNotify?.reserved?.().some(a=>{const b=box(panel);return Math.abs(a.x-b.x)<.5&&Math.abs(a.y-b.y)<.5&&Math.abs(a.width-b.w)<.5&&Math.abs(a.height-b.h)<.5})||false,
+      vitals:[...panel.querySelectorAll('.bc-wanted-gauges progress')].filter(visible).map(e=>({
+        name:e.getAttribute('aria-label'),height:box(e).h,fill:getComputedStyle(e).getPropertyValue('--vital').trim()
+      }))
+    }:null;
     const buttons=panelShown?[...panel.querySelectorAll('button')].filter(b=>!b.hidden&&visible(b)).map(b=>b.textContent.trim()):[];
     const use=document.querySelector('#tUse');
     const useBox=use?.getBoundingClientRect();
     const useTarget=useBox&&document.elementFromPoint(useBox.x+useBox.width/2,useBox.y+useBox.height/2);
-    return {useHot:use?.classList.contains('hot'),useTappable:!!use&&visible(use)&&use.contains(useTarget),panelShown,active:panel?.dataset.active,overlaps,covered,through,illegible,statusText,buttons,controls:controls.map(c=>c.name)};
+    const prompt=document.querySelector('#prompt'),promptBox=prompt?.getBoundingClientRect();
+    const promptVisible=!!prompt&&visible(prompt),promptTarget=promptBox&&document.elementFromPoint(promptBox.x+promptBox.width/2,promptBox.y+promptBox.height/2);
+    return {hudShape,promptVisible,promptTappable:promptVisible&&prompt.contains(promptTarget),useHot:use?.classList.contains('hot'),useTappable:!!use&&visible(use)&&use.contains(useTarget),panelShown,active:panel?.dataset.active,overlaps,covered,through,illegible,statusText,buttons,controls:controls.map(c=>c.name)};
   });
 }
 
 try{
-  for(const [dev,w,h] of devices) for(const orient of ['portrait','landscape']){
+  for(const [dev,w,h] of pickedDevices) for(const orient of pickedOrientations){
     const [width,height]=orient==='portrait'?[w,h]:[h,w];
     const label=dev+' '+orient+' '+width+'x'+height;
     const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width,height},hasTouch:true,isMobile:true,deviceScaleFactor:2});
@@ -179,7 +194,7 @@ try{
       // Spawn beside an actual curb interaction so USE is hot when Fire is shown.
       await page.waitForFunction(id=>window.__traffic?.loaners?.cars.some(c=>c.publicId===id&&c.on),bay.id);
       await page.waitForFunction(()=>document.getElementById('prompt').textContent.includes('Take ')&&document.getElementById('tUse').classList.contains('hot'));
-      const states=[];
+      const states=[],compactStates=[];
       states.push(['wanted',await measure(page)]);
       // Feedback line shown (patrol message) makes the panel taller for a moment.
       await page.waitForTimeout(300);
@@ -189,6 +204,48 @@ try{
       await page.setViewportSize({width:rw,height:rh});
       await page.waitForTimeout(5000);
       states.push(['wanted after rotate',await measure(page)]);
+      // The previous three handset sizes remain cold-entry tested above.
+      // Exercise the smaller 320px and short 750×342 layouts on the SAME
+      // active server-owned player, with actual responsive DOM/USE controls.
+      if(dev==='iPhone 13/14'&&orient==='portrait'){
+        for(const [ww,hh] of [[320,568],[750,342]]){
+          await page.setViewportSize({width:ww,height:hh});
+          await page.waitForTimeout(5000);
+          const m=await measure(page);
+          compactStates.push(['wanted compact '+ww+'×'+hh,m]);
+          if(shots)await page.screenshot({path:shots+'/infamous-compact-'+ww+'x'+hh+'.png'});
+          await press(page.getByRole('button',{name:'Gear',exact:true}));
+          await picker.waitFor();
+          const layouts=await readGearLayout();
+          assert.ok(layouts.names.includes('Weapons')&&layouts.names.includes('Vehicles'),'compact real radial gear opens');
+          assert.deepEqual(layouts.problems,[],'compact actual radial choices remain reachable '+ww+'×'+hh);
+          await press(picker.getByRole('button',{name:'Pulse sidearm',exact:true}));
+          await picker.waitFor({state:'hidden'});
+          // The compact optic buttons must be live camera controls, not just
+          // boxes that happen to miss the Web column. Tap/release natively.
+          const priorSight=await page.evaluate(()=>window.__cityWanted.combat.sight);
+          await press(page.locator('.bc-wanted-sight'));
+          await page.waitForFunction(before=>window.__cityWanted.combat.sight!==before,priorSight);
+          await press(page.locator('.bc-wanted-aim'));
+          await page.waitForFunction(()=>window.__cityWanted.combat.manualAds);
+          await press(page.locator('.bc-wanted-aim'));
+          await page.waitForFunction(()=>!window.__cityWanted.combat.manualAds);
+          await press(page.locator('.bc-wanted-strike'));
+          await page.waitForFunction(()=>window.__cityWanted.combat.state().kind==='shot');
+          if(ww===320){
+            const joy=await page.locator('#joy').boundingBox(),before=await page.evaluate(()=>window.__city.P.pos.toArray());
+            const j={x:joy.x+joy.width/2,y:joy.y+joy.height/2,id:33},cdp=await ctx.newCDPSession(page);
+            try{
+              await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[j]});
+              await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{...j,y:j.y+16}]});
+              await page.waitForFunction(a=>window.__city.input.joy.id!==null&&Math.hypot(window.__city.P.pos.x-a[0],window.__city.P.pos.z-a[2])>.10,before,{timeout:12000});
+            }finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
+            await page.waitForFunction(()=>window.__city.input.joy.id===null&&document.getElementById('tUse').classList.contains('hot'));
+          }
+        }
+        await page.setViewportSize({width:rw,height:rh});
+        await page.waitForTimeout(5000);
+      }
       // Already opted in: one USE must directly claim the exact same car.
       await press(page.locator('#tUse'));
       await page.waitForFunction(()=>window.__traffic?.loaners?.label?.startsWith('Exit '));
@@ -198,10 +255,17 @@ try{
       await press(page.getByRole('button',{name:'Stand down',exact:true}));
       await page.waitForFunction(()=>!window.__cityWanted.active&&!window.__traffic?.loaners?.active);
       const problems=[];
-      for(const [state,m] of states){
+      for(const [state,m] of [...states,...compactStates]){
         if(!m.panelShown||m.active!=='true') problems.push(state+': INFAMOUS panel not shown as wanted');
         if(!m.buttons.includes('Stand down')||!m.buttons.includes('Reload')||(state==='driving'?m.buttons.includes('Fire'):!m.buttons.includes('Fire'))) problems.push(state+': unexpected fight buttons '+JSON.stringify(m.buttons));
         if(!m.useHot||!m.useTappable) problems.push(state+': contextual USE not tappable');
+        if(m.promptVisible&&!m.promptTappable)problems.push(state+': context prompt covered');
+        const shape=m.hudShape;
+        if(!shape||!shape.centerClear||shape.area>.18||shape.edge!==2||shape.topBorder!==0||shape.shadow!=='none'||!shape.reserved)
+          problems.push(state+': HUD should be compact, edge-mounted, and clear of centre '+JSON.stringify(shape));
+        if(!shape||!shape.vitals.some(v=>v.name==='Health'&&v.fill==='#f4905b'&&v.height<=6.5)
+          ||!shape.vitals.some(v=>v.name==='Shield'&&v.fill==='#75cbe4'&&v.height<=6.5))
+          problems.push(state+': health/shield physical bar colors or size incorrect '+JSON.stringify(shape?.vitals));
         for(const id of ['#joy','#tJump','#tRun']) if(!m.controls.some(c=>c.startsWith('div'+id)||c.startsWith('button'+id))) problems.push(state+': missing '+id);
         for(const k of ['overlaps','covered','through','illegible']) for(const p of m[k]) problems.push(state+': '+p);
       }

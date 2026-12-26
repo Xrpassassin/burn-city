@@ -401,7 +401,11 @@ function send(req, res_, o, type) {
   if (req.headers['if-none-match'] === o.etag) { res_.writeHead(304, { etag: o.etag, 'cache-control': 'no-cache' }); res_.end(); return true; }
   res_.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', etag: o.etag }); res_.end(req.method === 'HEAD' ? undefined : o.body); return true;
 }
+// Read exactly what a new city page is served, never the mutable in-flight
+// market state behind the warm-up gate. No network or write side effects.
+function publishedLayoutSnapshot(){try{const text=out?.body??fs.readFileSync(FILE,'utf8');return JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));}catch{return null;}}
 module.exports = {
+  publishedLayoutSnapshot,
   start, applyPromoted, _boot: boot, _warmUp: warmUp, _warm: () => ({ ...warm, snap: warm.snap && { ...warm.snap } }), _goodFile: GOOD_FILE, _publish: () => publish(), _connectPromoted: connectPromoted, status: () => ({ ...status, warm: { validated: warm.validated, at: warm.at || null, why: warm.why, reserves: warm.reservesOk + '/' + warm.reservesTotal, marketDone: warm.marketDone, heldPublishes: warm.held, snapshot: warm.snap ? { ts: warm.snap.ts, hit: warm.snap.hit, of: warm.snap.of } : null, savedTs: warm.savedTs }, keyed: XrplTo.keyed(), xrplto: XrplTo.stats(), xrplmeta: XM.stats(), promoted: { ...Promote.status(), ...pstat, streams: status.promotedStream || [], nodes: eco ? eco.nodes.filter(n => n.promoted).map(n => n.name) : [] } }), _promoteRun: () => promoteRun, _xrpltoPass: xrpltoPass, data: () => eco, rpc: (m, p) => rpc(m, p), _load: () => { eco = loadBase(); }, _readPool: async p => { await readPool(p, true); recompute(); return p; }, _bhCache: bhCache, _trades: trades, _recent: () => recent, _sweep: sweep, _market: market, _discover: discover, _curName: curName, _safeNodeName: safeNodeName,
   onTrades: fn => { if (typeof fn === 'function') tradeListeners.push(fn); },
   serve: (req, r) => out ? send(req, r, out, 'application/javascript; charset=utf-8') : false,

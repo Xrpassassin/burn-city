@@ -127,6 +127,8 @@ const RESERVED = [
 export const HUD_PANELS = [
   '#recap', '#info', '#music', '#bagList', '#keysBox', '#keysBtn', '#rPanel', '#fPanel', '#fUI', '#banner',
   '#perfHud', '#estateInteriorHud', '#bcFpReticle.on', '#bBar', '#webBtn', '#skGearBtn', '#skGear .sg-card', '#cityChat .cbody', '#rpBar', '#bhHud', '#bhEscape', '#bhStamp',
+  // Active INFAMOUS has read-only vital bars and patrol feedback as well as buttons.
+  '.bc-wanted-panel[data-active="true"]:not([hidden])',
   // HUD corner zones (hud-zones.mjs tags identity, currency, nav, minimap, ticker, recap, controls, gear and chat)
   '[data-hz-zone]'
 ];

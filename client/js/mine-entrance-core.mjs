@@ -1,4 +1,5 @@
 import {buildMineRock,mineRockCollider} from './mine-rock-facade.mjs';
+import {XRPL_LAKE_PREFERENCE} from './city-fixed-geography.mjs';
 // Deterministic, non-overlapping walk-up site; no mutation, no random placement.
 export const ROAD_HALF=4.8;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -63,7 +64,7 @@ export function mountainColliders(site,surface=buildMineRock(site.radius).surfac
 // The early site depends only on the canonical roads, full-size launchpad
 // keep-out, tower colliders, skatepark, and deterministic lake frame.
 // It deliberately stays behind the city relative to the lake and highway.
-export function canonicalMineSite({streets,colliders,launchpad,park,lakeAngle=.35,inLake}){
+export function canonicalMineSite({streets,colliders,launchpad,park,lakeAngle=XRPL_LAKE_PREFERENCE,inLake}){
  const dir={x:Math.cos(lakeAngle),z:Math.sin(lakeAngle)},lights=[];
  // Same deterministic pole positions as the actual street renderer. No quality
  // density or random scenery is consulted.

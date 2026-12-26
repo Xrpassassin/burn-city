@@ -1,12 +1,19 @@
 // Distinct original companion memorial treatments. No extra collision or
 // navigable meshes. All original BURN shader/column profiles remain separate.
 export function companionFrontDirection(node,sides){const step=Math.PI*2/sides,offset=sides===4?Math.PI/4:0,a=Math.atan2(-node.pos.x,-node.pos.z),k=Math.round((a-offset)/step-.5),face=(k+.5)*step+offset;return [Math.sin(face),Math.cos(face)];}
-export function companionColumnPlan(profile,width,height,sides){const ionic=profile.order==='ionic';return {order:profile.order,radius:Math.min(width*(ionic?.10:.125),ionic?.78:.86),center:width*(ionic?.92:.89),height:height*(ionic?.94:.91),foot:height*.025,sides,radialSegments:ionic?16:12};}
+// Low graphics keeps the distinct profiles and true ledger geometry but
+// avoids physically based material work on the decorative trim. An explicit
+// rollback restores the original preview render path, including full columns.
+export function companionLowCost(tier,query){const flag=query.get('companionlite');return tier==='low'&&(flag===null||flag==='1');}
+export function companionColumnPlan(profile,width,height,sides,low=false){const ionic=profile.order==='ionic';return {order:profile.order,radius:Math.min(width*(ionic?.10:.125),ionic?.78:.86),center:width*(ionic?.92:.89),height:height*(ionic?.94:.91),foot:height*.025,sides,radialSegments:ionic?16:12,low};}
 function lathe(THREE,points,sides){const g=new THREE.LatheGeometry(points.map(([r,y])=>new THREE.Vector2(r,y)),sides);const uv=g.attributes.uv;g.deleteAttribute('uv');g.setAttribute('uv',uv);return g;}
 export function makeCompanionColumn(THREE,plan){const {radius:r,height:h,radialSegments:seg,order}=plan,ionic=order==='ionic';
  // Ionic-inspired: slender entasis, nested torus/neck mouldings, opposed
  // capital lobes. Doric-inspired: broader faceted piers, simple heavy abacus.
- const rings=ionic?[[0,0],[1,0],[1,.025],[.83,.035],[.94,.048],[.76,.06],[.66,.09],[.68,.30],[.62,.72],[.60,.865],[.72,.895],[.85,.92],[.96,.94],[.96,.97],[1,.98],[1,1],[0,1]]:[[0,0],[1,0],[1,.05],[.84,.06],[.82,.11],[.82,.30],[.73,.79],[.69,.875],[.83,.90],[.93,.94],[1,.955],[1,1],[0,1]];
+ let rings=ionic?[[0,0],[1,0],[1,.025],[.83,.035],[.94,.048],[.76,.06],[.66,.09],[.68,.30],[.62,.72],[.60,.865],[.72,.895],[.85,.92],[.96,.94],[.96,.97],[1,.98],[1,1],[0,1]]:[[0,0],[1,0],[1,.05],[.84,.06],[.82,.11],[.82,.30],[.73,.79],[.69,.875],[.83,.90],[.93,.94],[1,.955],[1,1],[0,1]];
+ // Preserve all broad plinth/capital mouldings and alternating radial
+ // profiles; eliminate only subpixel shaft control bands on low graphics.
+ if(plan.low)rings=rings.filter((_,i)=>!(ionic?[3,7,13]:[4,5,9]).includes(i));
  const g=lathe(THREE,rings.map(([a,y])=>[a*r,(y-.5)*h]),seg),p=g.attributes.position,uv=g.attributes.uv;
  for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),y=p.getY(i),t=y/h+.5,q=Math.hypot(x,z);if(q>1e-6){const a=Math.atan2(x,z);let f=1;if(ionic){if(t>.08&&t<.88)f-=.085*(.5+.5*Math.cos(a*8));if(t>=.915&&t<.98)f=.85+.15*Math.cos(a*2);}else if(t>.10&&t<.89)f=.93+.07*Math.cos(a*6);p.setXYZ(i,x*f,y,z*f);}uv.setXY(i,uv.getX(i)*Math.max(1,Math.PI*2*r/2.1),uv.getY(i)*h/2.7);}p.needsUpdate=true;uv.needsUpdate=true;g.computeVertexNormals();return g;}
 export function makeCompanionCornice(THREE,profile,r,sides){const q=profile.order==='ionic'?[[0,-.3],[1.18,-.3],[1.18,-.24],[1.08,-.19],[1.13,-.13],[1.10,-.06],[1.15,.01],[1.16,.10],[1.12,.19],[1.14,.3],[0,.3]]:[[0,-.3],[1.18,-.3],[1.18,-.17],[1.07,-.17],[1.07,.06],[1.16,.06],[1.16,.21],[1.14,.3],[0,.3]];return lathe(THREE,q.map(([a,y])=>[a*r,y]),sides);}
@@ -22,10 +29,24 @@ export function makeCompanionPediment(THREE,profile,seg0,sides,front){
  for(let i=0;i<p.count;i++){const u=p.getX(i),y=p.getY(i),r=backR+p.getZ(i)+(y<baseY-.02?Math.min(.045,w*.005):0);p.setXYZ(i,tx*u+front[0]*r,y,tz*u+front[1]*r);uv.setXY(i,u/2.7,y/2.7);}p.needsUpdate=true;uv.needsUpdate=true;g.computeVertexNormals();g.clearGroups();g.deleteAttribute('uv');g.setAttribute('uv',uv);return g;
 }
 export function companionFill(profile,day){return profile.order==='ionic'?{stone:.16+.40*day,cornice:.11+.31*day}:{stone:.24+.43*day,cornice:.12+.27*day};}
-export function makeCompanionArt(THREE,doc,renderer,profile,textures){const {white,dark,loaded}=textures,ionic=profile.order==='ionic';const canvas=doc.createElement('canvas');canvas.width=512;canvas.height=128;const x=canvas.getContext('2d');x.fillStyle=ionic?'#152b3b':'#2a1713';x.fillRect(0,0,512,128);x.strokeStyle=ionic?'#a5c9dd':'#a66b44';x.lineWidth=4;x.strokeRect(7,7,498,114);x.lineWidth=1;x.strokeRect(15,15,482,98);x.fillStyle=ionic?'#e3edf2':'#e1a66e';x.textAlign='center';x.font='bold 60px Georgia,serif';x.fillText(ionic?'IMM':'XRPYRO',256,70);x.font='bold 19px Georgia,serif';x.fillText(profile.title,256,100);const plaque=new THREE.CanvasTexture(canvas);plaque.colorSpace=THREE.SRGBColorSpace;plaque.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
- const stone=ionic?new THREE.MeshStandardMaterial({color:0xd3e0e5,map:white,metalness:.03,roughness:.67,emissive:0xc5d7e4,emissiveMap:white,emissiveIntensity:.5}):new THREE.MeshStandardMaterial({color:0xd2ab91,map:dark,metalness:.06,roughness:.69,emissive:0xffb185,emissiveMap:dark,emissiveIntensity:.67});
- const cornice=ionic?new THREE.MeshStandardMaterial({color:0xdbe6e9,map:white,metalness:.05,roughness:.56,emissive:0xd4e4f3,emissiveMap:white,emissiveIntensity:.42}):new THREE.MeshStandardMaterial({color:0x9b7254,map:white,metalness:.12,roughness:.61,emissive:0xa47754,emissiveMap:white,emissiveIntensity:.39});
- const darkStone=ionic?new THREE.MeshStandardMaterial({color:0x9aafc1,map:dark,metalness:.07,roughness:.66,emissive:0x0b1420,emissiveIntensity:.05}):new THREE.MeshStandardMaterial({color:0xb09886,map:dark,metalness:.11,roughness:.65,emissive:0x68351c,emissiveIntensity:.09});return {white,dark,plaque,loaded,stone,cornice,darkStone};}
+function decorationMaterial(THREE,options,low){
+ if(!low)return new THREE.MeshStandardMaterial(options);
+ const {metalness,roughness,...common}=options;
+ // Both albedo and emissive use the same identity and UV transform. Reuse
+ // the sampled texel in low Lambert trim rather than issue a second fetch.
+ const m=new THREE.MeshLambertMaterial(common);
+ if(m.map&&m.emissiveMap===m.map){
+  m.onBeforeCompile=shader=>{
+   shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= sampledDiffuseColor.rgb;');
+  };
+  m.customProgramCacheKey=()=> 'companion-low-lambert-same-map-v1';
+ }
+ return m;
+}
+export function makeCompanionArt(THREE,doc,renderer,profile,textures,low=false){const {white,dark,loaded}=textures,ionic=profile.order==='ionic';const canvas=doc.createElement('canvas');canvas.width=512;canvas.height=128;const x=canvas.getContext('2d');x.fillStyle=ionic?'#152b3b':'#2a1713';x.fillRect(0,0,512,128);x.strokeStyle=ionic?'#a5c9dd':'#a66b44';x.lineWidth=4;x.strokeRect(7,7,498,114);x.lineWidth=1;x.strokeRect(15,15,482,98);x.fillStyle=ionic?'#e3edf2':'#e1a66e';x.textAlign='center';x.font='bold 60px Georgia,serif';x.fillText(ionic?'IMM':'XRPYRO',256,70);x.font='bold 19px Georgia,serif';x.fillText(profile.title,256,100);const plaque=new THREE.CanvasTexture(canvas);plaque.colorSpace=THREE.SRGBColorSpace;plaque.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+ const stone=ionic?decorationMaterial(THREE,{color:0xd3e0e5,map:white,metalness:.03,roughness:.67,emissive:0xc5d7e4,emissiveMap:white,emissiveIntensity:.5},low):decorationMaterial(THREE,{color:0xd2ab91,map:dark,metalness:.06,roughness:.69,emissive:0xffb185,emissiveMap:dark,emissiveIntensity:.67},low);
+ const cornice=ionic?decorationMaterial(THREE,{color:0xdbe6e9,map:white,metalness:.05,roughness:.56,emissive:0xd4e4f3,emissiveMap:white,emissiveIntensity:.42},low):decorationMaterial(THREE,{color:0x9b7254,map:white,metalness:.12,roughness:.61,emissive:0xa47754,emissiveMap:white,emissiveIntensity:.39},low);
+ const darkStone=ionic?decorationMaterial(THREE,{color:0x9aafc1,map:dark,metalness:.07,roughness:.66,emissive:0x0b1420,emissiveIntensity:.05},low):decorationMaterial(THREE,{color:0xb09886,map:dark,metalness:.11,roughness:.65,emissive:0x68351c,emissiveIntensity:.09},low);return {white,dark,plaque,loaded,stone,cornice,darkStone};}
 export function companionBodyMaterial(THREE,{art,node,profile,sides,silhouette,U,fogU,FOGV,TAIL}){return new THREE.ShaderMaterial({fog:true,defines:profile.order==='ionic'?{IMM_IONIC:''}:{PYRO_DORIC:''},uniforms:{...fogU(),whiteStone:{value:art.white},darkStone:{value:art.dark},plaque:{value:art.plaque},origin:{value:node.pos.clone()},radius:{value:node.w},baseH:{value:node.h*.42},height:{value:node.h},facets:{value:sides},silhouette:{value:silhouette},entranceDir:{value:new THREE.Vector2(...companionFrontDirection(node,sides))},artScale:{value:new THREE.Vector2(1,1)},accent:{value:new THREE.Color(profile.accent)},day:U.day,flash:U.flash},
  vertexShader:`uniform vec3 origin;uniform vec2 artScale,entranceDir;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n${FOGV}\nvoid main(){vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;vec3 n=normalize(transpose(inverse(mat3(modelMatrix)))*normal);vec3 p=(wp-origin)/vec3(max(.01,artScale.x),max(.01,artScale.y),max(.01,artScale.x));vec2 face=n.xz/max(.0001,length(n.xz));vStone=vec2(dot(p.xz,vec2(face.y,-face.x)),max(0.,p.y));vEntrance=step(.98,dot(face,entranceDir));vKey=.58+.42*max(0.,dot(n,vec3(-.3665,.733,.576)));vCap=step(.6,abs(n.y));vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;\n#include <fog_vertex>\n}`,
  fragmentShader:`uniform sampler2D whiteStone,darkStone,plaque;uniform vec3 origin,accent;uniform vec2 artScale;uniform float radius,baseH,day,flash;varying vec3 wp;varying vec2 vStone;varying float vEntrance,vKey,vCap;\n#include <fog_pars_fragment>\nfloat interval(float v,float a,float b){return smoothstep(a,a+.06,v)*(1.-smoothstep(b-.06,b,v));}

@@ -8,11 +8,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { emberFurnitureEnabled, furniturePalette, planterSoil, foliageShade, NATURAL_FURNITURE_MATERIAL, useNaturalFurnitureMaterial, pocketCourtyardEnabled, pocketCourtyardIndex, pocketCourtyardApproach, COURTYARD_ROAD_PAD, buildPocketCourtyardGeometry, pocketCourtyardMaterial } from './street-prop-art.mjs';
 import { layoutShops, shopPropFootprints } from './cityprops-core.mjs';
 import { buildCityTreeGeometry, makeCityTreeMaterial } from './street-tree-geometry.mjs';
+import {mailboxCapEnabled,buildStreetMailbox} from './street-mailbox-art.mjs';
 import {streetPorticoEnabled,streetPorticoIndex,buildStreetPorticoGeometry,buildStreetPorticoGlass,streetPorticoMaterial} from './street-portico-art.mjs';
 
 const SIDE = 5.3;   // just outside the sidewalk edge (asphalt ±2.5 m, curb, sidewalk to 4.8 m where pedestrians walk)
 // Read the scene once it is ready, rather than during early module evaluation.
-let FURNITURE_ART=false, COL=furniturePalette(false);
+let FURNITURE_ART=false, MAIL_CAP=false, COL=furniturePalette(false);
 
 function colored(g, hex, foliage = false) {
   g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -39,11 +40,7 @@ const MODELS = {
   // Planter box only: the branching shade tree is drawn separately (two instanced species) at the same spot.
   planter: () => merge([box(2.4, .55, 1.2, 0, .275, 0, COL.conc), box(2.2, .06, 1.0, 0, .55, 0, planterSoil(FURNITURE_ART)), box(2.42, .03, .03, 0, .555, -.6, COL.steel), box(2.42, .03, .03, 0, .555, .6, COL.steel)]),
   // Curbside mailbox: blue box, domed lid, mail slot and label plate on two short legs.
-  mail: () => merge([
-    box(.54, .79, .45, 0, .576, 0, 0x354b5a), box(.56, .11, .48, 0, 1.01, 0, 0x405967),
-    box(.36, .046, .022, 0, .89, -.237, 0x151d22), box(.24, .075, .024, 0, .735, -.237, 0xc6c8b8),
-    ...[-.16, .16].map(x => box(.105, .21, .28, x, .11, 0, 0x3d4243))
-  ]),
+  mail: () => buildStreetMailbox(THREE,merge,MAIL_CAP),
   bin: () => merge([cyl(.3, .26, .9, 0, .45, 0, COL.dark, 12), cyl(.32, .32, .08, 0, .93, 0, COL.steel, 12), cyl(.305, .305, .05, 0, .7, 0, COL.orange, 12)]),
   hydrant: () => merge([cyl(.16, .2, .62, 0, .31, 0, COL.red, 10), ball(.17, 0, .65, 0, COL.red, 1), colored(new THREE.CylinderGeometry(.07, .07, .42, 8).rotateZ(Math.PI / 2).translate(0, .42, 0), COL.steel), cyl(.21, .21, .05, 0, .05, 0, COL.dark, 10)]),
   rack: () => merge([...[-.7, -.23, .23, .7].map(x => colored(new THREE.TorusGeometry(.3, .03, 6, 12, Math.PI).translate(x, .08, 0), COL.steel)), box(1.7, .04, .04, 0, .38, 0, COL.steel)]),
@@ -81,6 +78,7 @@ function distToStreet(st, x, z, skip) {
 
 function build() {
   FURNITURE_ART=emberFurnitureEnabled(new URLSearchParams(location.search),window.__cityScene);
+  MAIL_CAP=mailboxCapEnabled(new URLSearchParams(location.search),window.__cityScene);
   COL=furniturePalette(FURNITURE_ART);
   const c = window.__city, S = c.S, st = c.streets, SK = window.__skate;
   const tier = (c.TIER || 'medium'); const spacing = tier === 'high' ? 16 : tier === 'low' ? 30 : 21;

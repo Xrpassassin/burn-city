@@ -132,3 +132,11 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
 .golf-round #result small{font-size:10px;font-weight:500;color:#d6e1cf}
 .round-scorecard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .round-scorecard span{padding:3px 5px;border-radius:4px;background:#0e251c;border:1px solid #ffffff36;font-size:11px;white-space:nowrap}
+
+.golf-round-four .round-scorecard{grid-template-columns:repeat(4,minmax(0,1fr))}
+
+/* Same header row on phones: free practice formats are discoverable without
+   a private URL, while the City button and the complete course/dock remain. */
+header>div{min-width:0}
+#roundFormat{flex:0 0 auto;width:110px;min-height:44px;padding:3px 4px;font-size:12px}
+@media(max-width:480px){header>div{gap:4px}header a{padding-inline:7px}#roundFormat{width:98px;font-size:11px}}

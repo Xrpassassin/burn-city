@@ -15,6 +15,8 @@ test('city menu forwards only explicit supported practice previews; bare remains
  assert.equal(golfLaunchUrl(base+'?golf=1&city=solana'),base+'golf/');
  assert.equal(golfLaunchUrl(base+'index.html?golf=1&round=1&debug=1&city=sui&citysrv=other&wallet=secret&mode=explore'),base+'golf/?round=1&debug=1');
  assert.equal(golfLaunchUrl(base+'?golf=1&round=0&courseart=0&compact=0&swing=1&debug'),base+'golf/?swing=1&courseart=0&compact=0&debug=1');
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=4&city=xrpl'),base+'golf/?round=4');
+ assert.equal(golfLaunchUrl(base+'?golf=1&round=3'),base+'golf/');
  assert.equal(golfLaunchUrl(base+'?golf=1&round=yes&swing=noise&compact=abc'),base+'golf/');
 });
 test('new city-specific tickets preserve same city and preview through a one-use return',()=>{
@@ -83,4 +85,12 @@ test('BFCache Back redirects only its original entry through fresh enabled-city 
  put();const valid=resumeCachedGolfOrigin(store,a.originHref,a.historyState,'sui');
  assert.deepEqual(takeGolfCityReturn(store,new URL(valid).searchParams,'sui'),geo);
  assert.equal(takeGolfCityReturn(store,new URL(valid).searchParams,'sui'),null);
+});
+
+test('four-hole launch and one-use City return preserve explicit preview and real pose',()=>{
+ const storage=memory(),a=prepareGolfLaunch(base+'?golf=1&round=4&q=low',geo,'xrpl',null,tripA);
+ assert.ok(a);assert.equal(new URL(a.target).searchParams.get('round'),'4');assert.equal(new URL(a.target).searchParams.get('golfTrip'),tripA);
+ storage.setItem(RETURN_KEY,JSON.stringify(a.record));
+ const target=commitCityReturn(storage,base,a.target),url=new URL(target);assert.equal(url.searchParams.get('round'),'4');
+ assert.deepEqual(takeGolfCityReturn(storage,url.searchParams,'xrpl'),geo);assert.equal(takeGolfCityReturn(storage,url.searchParams,'xrpl'),null);
 });

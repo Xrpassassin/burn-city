@@ -5,6 +5,22 @@ import { LANE, VEHICLES } from './traffic-core.mjs';
 export const SHARED_TRAFFIC=Object.freeze({id:'xrp-courier-1',type:0,color:0xb65f39,streetRadius:40,radius:40-LANE,speed:5,len:VEHICLES[0].len,width:VEHICLES[0].w});
 export const SHARED_COURIER_DRIVER=Object.freeze({id:'xrp-courier-elias-mercer',name:'Elias Mercer',role:'City courier'});
 export const COURIER_CONTACT=Object.freeze({range:5.5,brakeMs:700,holdMs:12000,departMs:700});
+// A visible named driver can describe an authoritative lane hold without
+// suggesting an action, parking, ownership, or a second NPC. Legacy service
+// labels retain their existing role text.
+export function sharedCourierNameplate(visual){
+  if(visual?.driver!==SHARED_COURIER_DRIVER.id||!Number.isSafeInteger(visual.revision)||visual.revision<1)return null;
+  if(visual.phase==='holding-passive')return 'Waiting for lane';
+  return ['stopped','service-stop'].includes(visual.phase)?SHARED_COURIER_DRIVER.role:null;
+}
+// The held plate sits above the front cabin, still within the sedan roof.
+// Legacy role plates stay on the original car centre. This is a fixed world
+// attachment, not a screen clamp or camera/road/driver position change.
+export function sharedCourierNameplateAnchor(visual){
+  if(!sharedCourierNameplate(visual)||![visual.x,visual.z,visual.yaw].every(Number.isFinite))return null;
+  const lead=visual.phase==='holding-passive' ? .35 : 0;
+  return {x:visual.x+Math.sin(visual.yaw)*lead,y:1.9,z:visual.z+Math.cos(visual.yaw)*lead};
+}
 const COURIER_PHASES=['rolling','braking','stopped','departing','service-stop','rolling-passive','holding-passive'];
 const TAU=Math.PI*2,wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 export function sharedTrafficRing(streets){

@@ -110,3 +110,16 @@ test('base traffic requires actual named driver and never offers legacy roadside
   assert.equal(sharedCourierNearbyPhase({x:38.75,y:0,z:2},row,visual,true),null);
  }
 });
+
+test('named courier plate explains actual passive hold, not parking or interaction; legacy role text unchanged',async()=>{
+ const {SHARED_COURIER_DRIVER,sharedCourierNameplate,sharedCourierNameplateAnchor}=await import('./city-shared-traffic-core.mjs');
+ const real=phase=>sharedTrafficVisual(null,[...sharedTrafficWire(0,7),phase,SHARED_COURIER_DRIVER.id],.1);
+ assert.equal(sharedCourierNameplate(real('holding-passive')),'Waiting for lane');
+ const held=real('holding-passive');assert.deepEqual(sharedCourierNameplateAnchor(held),{x:held.x,y:1.9,z:held.z+.35});
+ for(const phase of ['stopped','service-stop']){const v=real(phase);assert.deepEqual(sharedCourierNameplateAnchor(v),{x:v.x,y:1.9,z:v.z});}
+ assert.equal(sharedCourierNameplateAnchor(real('rolling-passive')),null);assert.equal(sharedCourierNameplateAnchor({...held,x:NaN}),null);
+ for(const phase of ['rolling-passive','rolling','braking','departing'])assert.equal(sharedCourierNameplate(real(phase)),null);
+ for(const phase of ['stopped','service-stop'])assert.equal(sharedCourierNameplate(real(phase)),SHARED_COURIER_DRIVER.role);
+ assert.equal(sharedCourierNameplate(null),null);assert.equal(sharedCourierNameplate({...real('holding-passive'),driver:'other'}),null);assert.equal(sharedCourierNameplate({...real('holding-passive'),revision:0}),null);
+ assert.equal(sharedCourierNameplate(sharedTrafficVisual(null,sharedTrafficWire(0,7),.1)),null);
+});

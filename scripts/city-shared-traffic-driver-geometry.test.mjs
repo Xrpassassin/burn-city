@@ -51,3 +51,15 @@ test('actual compact seated human head has clear ray through inset open pane; op
  console.log('actual authored courier head rays',JSON.stringify({counts,bounds:[bounds.min.toArray(),bounds.max.toArray()]}));
  geo.dispose();proxy.material.dispose();
 });
+
+test('front cabin nameplate offset stays within authored sedan cabin and clears measured portrait edge without shrinking',async()=>{
+ const {sharedCourierNameplateAnchor,SHARED_COURIER_DRIVER}=await import('../client/js/city-shared-traffic-core.mjs');
+ const camera=new THREE.PerspectiveCamera(58,390/844,.1,1000),lookYaw=-.325,lookPitch=-.12;
+ camera.position.set(-2.6153532908484576,3.287625710133584,49.761895555901994);
+ const dir=new THREE.Vector3(-Math.sin(lookYaw)*Math.cos(lookPitch),Math.sin(lookPitch),-Math.cos(lookYaw)*Math.cos(lookPitch));
+ camera.lookAt(new THREE.Vector3(0,1.6,42).addScaledVector(dir,4));camera.updateMatrixWorld(true);
+ const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion),up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+ const rightEdge=anchor=>Math.max(...[-1,1].flatMap(i=>[-1,1].map(j=>{const p=new THREE.Vector3(anchor.x,anchor.y,anchor.z).addScaledVector(right,i).addScaledVector(up,j*.25).project(camera);return (p.x+1)*195;})));
+ const cabin=seatDriverCabin(0);assert.ok(.35>cabin[6]&&.35<cabin[7],'actual front cabin span');
+ for(const [x,yaw] of [[3.5,-1.481],[3.6,-1.479]]){const visual={x,z:38.6,yaw,revision:496,phase:'holding-passive',driver:SHARED_COURIER_DRIVER.id};const anchor=sharedCourierNameplateAnchor(visual);assert.ok(Math.abs(Math.hypot(anchor.x-x,anchor.z-38.6)-.35)<1e-9);const before=rightEdge({x,y:1.9,z:38.6}),after=rightEdge(anchor);assert.ok(before>390,'reproduces measured camera edge clip');assert.ok(after<380,'same 2m plate with cabin anchor leaves margin');console.log('measured camera roof anchor geometric right edge',JSON.stringify({x,before,after}));}
+});

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import { installPedSignals } from './city-ped-signals-render.mjs';
-import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase } from './city-shared-traffic-core.mjs';
+import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase, sharedCourierNameplate, sharedCourierNameplateAnchor } from './city-shared-traffic-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
@@ -465,13 +465,18 @@ function build() {
   let driverScene=null,driverLoading=null,driverLabel=null,driverMounted=false;
   function makeDriverLabel(){
     const canvas=document.createElement('canvas');canvas.width=384;canvas.height=96;
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='rgba(17,25,31,.88)';ctx.fillRect(0,0,384,96);ctx.strokeStyle='#c8a56a';ctx.lineWidth=3;ctx.strokeRect(3,3,378,90);
-    ctx.fillStyle='#ffebca';ctx.font='bold 32px system-ui';ctx.textAlign='center';ctx.fillText(SHARED_COURIER_DRIVER.name,192,38);
-    ctx.fillStyle='#a8b9bf';ctx.font='24px system-ui';ctx.fillText(SHARED_COURIER_DRIVER.role,192,72);
     const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
     const label=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthWrite:false}));
     label.name='courier-driver-name';label.scale.set(2.4,.6,1);label.visible=false;grp.add(label);return label;
+  }
+  function paintDriverLabel(label,detail){
+    if(label.userData.courierDetail===detail)return;
+    const tex=label.material.map,canvas=tex.image,ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='rgba(17,25,31,.88)';ctx.fillRect(0,0,384,96);ctx.strokeStyle='#c8a56a';ctx.lineWidth=3;ctx.strokeRect(3,3,378,90);
+    ctx.fillStyle='#ffebca';ctx.font='bold 32px system-ui';ctx.textAlign='center';ctx.fillText(SHARED_COURIER_DRIVER.name,192,38);
+    ctx.fillStyle='#a8b9bf';ctx.font='24px system-ui';ctx.fillText(detail,192,72);
+    label.userData.courierDetail=detail;tex.needsUpdate=true;
   }
   function mountSharedDriver(car,yaw,near,art){
     if(!art?.window||!near||sharedVisual?.driver!==SHARED_COURIER_DRIVER.id)return false;
@@ -479,8 +484,14 @@ function build() {
     if(!driverScene)return false;
     driverScene.approach({...car,yaw,spec:driverSpec},true);
     if(!driverScene.ready)return false;
-    driverLabel??=makeDriverLabel();driverLabel.visible=['stopped','service-stop'].includes(sharedVisual.phase);
-    if(driverLabel.visible)driverLabel.position.set(car.x,1.9,car.z);
+    const detail=sharedCourierNameplate(sharedVisual),anchor=sharedCourierNameplateAnchor(sharedVisual);
+    if(detail&&anchor){
+      driverLabel??=makeDriverLabel();paintDriverLabel(driverLabel,detail);driverLabel.visible=true;
+      // Same existing world nameplate, slightly narrower on a portrait hold.
+      // Do not add HUD elements or alter the shared route/camera/driver pose.
+      const narrow=c.MOBILE&&sharedVisual.phase==='holding-passive';
+      driverLabel.scale.set(narrow?2:2.4,narrow ? .5 : .6,1);driverLabel.position.set(anchor.x,anchor.y,anchor.z);
+    }
     return true;
   }
   function localSharedLane(){

@@ -43,3 +43,28 @@ old occupant. If the server process restarts, the base actor starts its normal
 authored route again (not durable restart persistence). Legacy explicit
 contact/schedule modes remain room-scoped. This is not parking or generic
 city-wide vehicle ownership.
+
+## Visible hold reason and parking prerequisite
+
+When the one actual named seated courier is visibly mounted within the existing
+near-driver range and its validated shared phase is `holding-passive`, its
+existing in-world nameplate says `Waiting for lane`. The same plate is hidden
+while rolling, including after an actual lease reset. This is a visual status,
+not an interaction, parking state, or new claim opportunity. The legacy
+roadside/service-stop role plate remains unchanged.
+
+The inner ring has 2.5 m of asphalt on each side of the centreline and a
+continuous curb/sidewalk to 4.8 m. Its only nearby public curb bay is occupied
+and on the opposing side; it is not a shared courier parking bay. An offline
+survey of the committed reference geometry (layout 1773016600) found a possible
+inner pocket centred about 7° at radius 33.4 m, with 12.4 m approaches and an
+approximately 5 m plateau. The sampled centreline clearance to the nearest
+reference building box is 5.415 m and a possible inside sidewalk detour has
+2.738 m. Those are planning measurements, not a built road or render-collider
+certificate. The existing curb has no gap or driveway there. More importantly,
+the actual seated-driver rig exits radially outward for this travel direction:
+a parked inner-pocket driver would emerge between the parking bay and active
+road. An inside pedestrian detour alone cannot connect that refuge safely.
+A real controlled crossing or a verified turning/reverse parking path, shared
+entry/exit sweep, and door-area occupancy reservation are required before any
+parked/exit phase may be admitted. No change to existing sidewalk or road.

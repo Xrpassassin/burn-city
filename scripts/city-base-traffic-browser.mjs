@@ -33,7 +33,7 @@ async function open(touch){
  await p.waitForFunction(()=>window.__ready&&window.__traffic?.sharedMoving?.()?.on&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
  await p.evaluate(async ({id,southAim})=>{
    const THREE=await import('three'),city=window.__city,t=window.__traffic;
-   window.__baseTrafficAudit={initial:city.P.pos.toArray(),stage:'ordinary',resumeAfter:0,rows:[],heldCandidates:[],counts:{candidate:0,mesh:0,rig:0,paired:0}};
+   window.__baseTrafficAudit={initial:city.P.pos.toArray(),stage:'ordinary',resumeAfter:0,rows:[],heldCandidates:[],counts:{candidate:0,mesh:0,rig:0,label:0,paired:0}};
    const audit=window.__baseTrafficAudit,actor=t.sharedMovingActor,seen=new Set(),hooked=new WeakSet();let pending=null;
    // These are observation callbacks only. A candidate is recorded once both
    // exact actual scene draws happen in the same frame; failed/cull-only
@@ -45,8 +45,8 @@ async function open(touch){
        old?.apply(this,args);
        const p=pending;
        if(!p||p[kind]!==object||args[1]!==city.S||args[2]!==city.C)return;
-       audit.counts[kind]++;p.data[kind==='mesh'?'drawn':'rigDrawn']=true;
-       if(p.data.drawn&&p.data.rigDrawn&&!p.done){p.done=true;seen.add(p.data.key);audit.counts.paired++;audit.rows.push(p.data);}
+       audit.counts[kind]++;p.data[kind==='mesh'?'drawn':kind==='rig'?'rigDrawn':'labelDrawn']=true;
+       if(p.data.drawn&&p.data.rigDrawn&&(!p.label||p.data.labelDrawn)&&!p.done){p.done=true;seen.add(p.data.key);audit.counts.paired++;audit.rows.push(p.data);}
      };
    }
    window.__preRender.push(()=>{
@@ -76,8 +76,17 @@ async function open(touch){
        for(let j=0;j<mesh.count;j++){if(j===s.draw.slot)continue;if(Math.hypot(a[j*16+12]-lease[2],a[j*16+14]-lease[3])<.05){blockedSlot=j;break;}}
        if(blockedSlot===null)return;
      }
-     let view=null;
+     let view=null,label=null,nameplate=null;
+     const plate=city.S.getObjectByName('courier-driver-name');
      if(r[5]==='holding-passive'){
+       if(!plate?.visible||!d.label||plate.userData.courierDetail!=='Waiting for lane')return;label=plate;
+       const anchor=label.getWorldPosition(new THREE.Vector3()),right=new THREE.Vector3(1,0,0).applyQuaternion(city.C.quaternion).multiplyScalar(label.scale.x/2),up=new THREE.Vector3(0,1,0).applyQuaternion(city.C.quaternion).multiplyScalar(label.scale.y/2);
+       const corners=[];for(const i of [-1,1])for(const j of [-1,1]){const p=anchor.clone().addScaledVector(right,i).addScaledVector(up,j).project(city.C);corners.push({x:(p.x+1)*innerWidth/2,y:(1-p.y)*innerHeight/2});}
+       const x0=Math.min(...corners.map(p=>p.x)),x1=Math.max(...corners.map(p=>p.x)),y0=Math.min(...corners.map(p=>p.y)),y1=Math.max(...corners.map(p=>p.y)),mx=(x0+x1)/2,my=(y0+y1)/2;
+       const hits=[...corners,{x:mx,y:my}].map(p=>{const e=document.elementFromPoint(p.x,p.y);return {x:p.x,y:p.y,canvas:e===city.R.domElement,tag:e?.tagName??null,id:e?.id??null,cls:typeof e?.className==='string'?e.className:null};});
+       const unobscured=hits.every(h=>h.canvas);
+       let plateCount=0;city.S.traverse(o=>{if(o.name==='courier-driver-name')plateCount++;});
+       nameplate={count:plateCount,detail:label.userData.courierDetail,x0,x1,y0,y1,unobscured,hits,visible:label.visible,position:anchor.toArray(),atlas:[label.material.map.image.width,label.material.map.image.height],scale:label.scale.toArray()};
        // Only observe the current normal renderer's camera and cached rig
        // bounds. No frustum switch, model/LOD change or fabricated projection.
        city.C.updateMatrixWorld(true);
@@ -92,13 +101,13 @@ async function open(touch){
          frustum:cached?frustum.intersectsSphere(sphere):null,frustumCulled:rig.frustumCulled,layers:rig.layers.test(city.C.layers),sphere:sphere&&{center:sphere.center.toArray(),r:sphere.radius},
          rigScreen:sphere&&screen(sphere.center.x,sphere.center.y,sphere.center.z),courierScreen:screen(s.x,1,s.z),blockerScreen:screen(lease[2],1,lease[3])};
      }
-     const data={stage,key,r,brake:s.brake,draw:s.draw,driver:d.id,ambient:s.ambientOnReserved,pose:city.P.pos.toArray(),active:window.__cityWanted.active,drawn:false,rigDrawn:false,groups:groups.length,view,
+     const data={stage,key,r,brake:s.brake,draw:s.draw,driver:d.id,ambient:s.ambientOnReserved,pose:city.P.pos.toArray(),active:window.__cityWanted.active,drawn:false,rigDrawn:false,labelDrawn:false,nameplate,labelVisible:d.label,groups:groups.length,view,
        routeOK:s.routeOK,ambientTotal:t.stats().active,contactOff:t.sharedCourierNear(city.P.pos,Infinity)===null&&city.P.near?.label!=='Flag down courier',blockedLease:lease?.slice(0,6),blockedSlot,
        original:actor===t.sharedMovingActor,simHas:t.sim().cars.some(v=>v.id===s.id),loanerHas:t.loaners?.cars?.some(v=>v.id===s.id)||false,
        pedestrian:(window.__cityCitizens?.agents||[]).filter(v=>v.named?.id===id||v.sharedSocialId===id).length,
        driverPosition:g.position.toArray(),car:[s.x,s.z],viewport:[innerWidth,innerHeight],buffer:[city.R.domElement.width,city.R.domElement.height]};
      if(view){audit.heldCandidates.push(data);if(audit.heldCandidates.length>160)audit.heldCandidates.shift();}
-     hook(mesh,'mesh');hook(rig,'rig');audit.counts.candidate++;pending={data,mesh,rig,done:false};
+     hook(mesh,'mesh');hook(rig,'rig');if(label)hook(label,'label');audit.counts.candidate++;pending={data,mesh,rig,label,done:false};
    });
  },{id:SHARED_COURIER_DRIVER.id,southAim});
  console.log('native base traffic ready',JSON.stringify({touch,initial:await p.evaluate(()=>window.__baseTrafficAudit.initial)}));
@@ -177,11 +186,11 @@ try{
  const waitStage=async stage=>{await Promise.all(clients.map(v=>v.p.waitForFunction(stage=>window.__baseTrafficAudit.rows.some(r=>r.stage===stage&&r.drawn&&r.rigDrawn),stage,{timeout:90000,polling:200})));return get(stage);};
  // Confirm both phones/desktops see the base actor before any INFAMOUS action.
  const initial=await waitStage('ordinary');assert.ok(initial.every(c=>c.rows.some(r=>r.drawn&&r.rigDrawn&&!r.active&&r.r[5]==='rolling-passive')),'both ordinary passive browsers rendered real seated moving actor');
- for(const [i,c] of initial.entries()){const row=c.rows[0];assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.driver,SHARED_COURIER_DRIVER.id);}
+ for(const [i,c] of initial.entries()){const row=c.rows[0];assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.driver,SHARED_COURIER_DRIVER.id);assert.equal(row.labelVisible,false,'normal rolling courier has no waiting label');}
  for(const v of clients)assert.equal(v.requests.some(m=>m.op==='street-start'),false,'no automatic entry when observing traffic');
  await preframePhone(phone);await setStage('framed');
  const framed=await waitStage('framed');
- for(const [i,c] of framed.entries()){const row=c.rows[0];assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.active,false);assert.ok(row.drawn&&row.rigDrawn&&Math.hypot(row.r[1]-southAim.x,row.r[2]-southAim.z)<=4);}
+ for(const [i,c] of framed.entries()){const row=c.rows[0];assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.active,false);assert.equal(row.labelVisible,false);assert.ok(row.drawn&&row.rigDrawn&&Math.hypot(row.r[1]-southAim.x,row.r[2]-southAim.z)<=4);}
  console.log('Both actual framed passive native draws on south corridor before any raw lease',JSON.stringify(framed.map(c=>c.rows[0].r)));
  await prepareEntry(phone);await setStage('held');
  probe=spawn(process.execPath,[fileURLToPath(new URL('./city-base-traffic-rooms.mjs',import.meta.url)),origin,'base'],{stdio:['ignore','pipe','pipe','ipc']});
@@ -241,15 +250,23 @@ try{
  }
  if(!chosen)console.log('native held/resume diagnostics',JSON.stringify({heldCapture:heldCapture?.x?.r,heldRevision,entered,raw:trace,events:clients.map(c=>c.events.filter(e=>e.id===c.self).map(e=>({active:e.active,why:e.why,health:e.health}))),clients:(await get(heldCapture?'resume':'held')).map(c=>({counts:c.counts,held:c.heldCandidates.slice(-5).map(r=>({r:r.r,view:r.view,drawn:r.drawn,rigDrawn:r.rigDrawn,active:r.active})),rows:c.rows.map(r=>({r:r.r,active:r.active,drawn:r.drawn,rigDrawn:r.rigDrawn,slot:r.draw.slot,blockedSlot:r.blockedSlot}))}))}));
  assert.ok(chosen,'both native clients must render a common authoritative held revision, capture matching frames and later same named actor rolling');
- for(const [i,c] of chosen.state.entries()){const row=c.rows[0];assert.ok(row.r[4]>chosen.x.r[4]&&row.r[5]==='rolling-passive'&&row.drawn&&row.rigDrawn);assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.driver,SHARED_COURIER_DRIVER.id);assert.equal(row.r[0],chosen.x.r[0]);}
+ for(const [i,c] of chosen.state.entries()){const row=c.rows[0];assert.ok(row.r[4]>chosen.x.r[4]&&row.r[5]==='rolling-passive'&&row.drawn&&row.rigDrawn);assert.deepEqual(row.r,clients[i].rows.get(row.r[4]));assert.equal(row.driver,SHARED_COURIER_DRIVER.id);assert.equal(row.r[0],chosen.x.r[0]);assert.equal(row.labelVisible,false,'nameplate disappears when real actor rolls after clearance');}
+ // Preserve real screenshots and exact projected hit elements even if a
+ // later hard visual requirement fails; never waive the failure.
+ for(const [i,s] of [chosen.x,chosen.y].entries()){
+   const artifact=chosen.shots[i];console.log('Actual held nameplate projected evidence',JSON.stringify({touch:clients[i].touch,revision:s.r[4],nameplate:s.nameplate}));
+   if(process.env.COURIER_SHOTS){await mkdir(process.env.COURIER_SHOTS,{recursive:true});await writeFile(process.env.COURIER_SHOTS+'/'+(i===0?'phone-active':'desktop-passive')+'-'+s.r[4]+'.png',artifact.png);}
+ }
  for(const [i,s] of [chosen.x,chosen.y].entries()){
    assert.deepEqual(s.r,clients[i].rows.get(s.r[4]));assert.equal(s.r[0],SHARED_TRAFFIC.id);assert.equal(s.driver,SHARED_COURIER_DRIVER.id);assert.equal(s.r[6],s.driver);
    assert.equal(s.groups,1);assert.equal(s.original,true);assert.equal(s.simHas,false);assert.equal(s.loanerHas,false);assert.equal(s.pedestrian,0);assert.equal(s.ambient,0);assert.ok(s.ambientTotal>0);assert.equal(s.routeOK,true);assert.equal(s.contactOff,true);assert.equal(s.brake,1);
+   assert.ok(s.labelDrawn&&s.nameplate?.visible&&s.labelVisible,'actual in-world held nameplate drawn in same renderer frame');assert.equal(s.nameplate.detail,'Waiting for lane');assert.equal(s.nameplate.count,1,'one reused nameplate only');assert.deepEqual(s.nameplate.atlas,[384,96]);assert.ok(s.nameplate.unobscured,'held world nameplate not behind current HUD');
+   assert.ok(s.nameplate.x0>=0&&s.nameplate.y0>=0&&s.nameplate.x1<=s.viewport[0]&&s.nameplate.y1<=s.viewport[1],'held nameplate fits actual view');
+   assert.ok(s.nameplate.x1-s.nameplate.x0>=50&&s.nameplate.y1-s.nameplate.y0>=12,'held nameplate has readable screen footprint');assert.ok(Math.abs(s.nameplate.position[1]-1.9)<.01&&Math.hypot(s.nameplate.position[0]-(s.car[0]+Math.sin(s.r[3])*.35),s.nameplate.position[2]-(s.car[1]+Math.cos(s.r[3])*.35))<.05,'nameplate attached to actual front cabin, not screen');
    assert.equal(s.blockedLease[0],'curb-0');assert.ok(Number.isInteger(s.blockedSlot)&&s.blockedSlot!==s.draw.slot,'two distinct actual drawn vehicle slots in the same scene');
    assert.ok(Math.hypot(s.driverPosition[0]-s.car[0],s.driverPosition[2]-s.car[1])<.2);
    assert.ok(Math.hypot(s.pose[0]-chosen.state[i].initial[0],s.pose[2]-chosen.state[i].initial[2])<.25,'same world position');
    const artifact=chosen.shots[i];assert.ok(artifact.png.length>10000&&artifact.colors>8);
-   if(process.env.COURIER_SHOTS){await mkdir(process.env.COURIER_SHOTS,{recursive:true});await writeFile(process.env.COURIER_SHOTS+'/'+(i===0?'phone-active':'desktop-passive')+'-'+s.r[4]+'.png',artifact.png);}
    assert.deepEqual(clients[i].errors,[]);assert.ok(!clients[i].requests.some(m=>m.op==='courier-stop'),'no contact granted or suggested by base traffic');
  }
  const result=await probeResult;assert.equal(result.code,0,result.trace);

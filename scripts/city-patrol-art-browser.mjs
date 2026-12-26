@@ -103,18 +103,37 @@ async function passiveRendererCost(o,driver,id,first){
     const hook=m.onAfterRender;let drawn=0;
     m.onAfterRender=function(...a){if(a[1]===c.S&&a[2]===c.C)drawn++;return hook.apply(this,a)};
     const results=[],started=performance.now();
+    function draw(on){
+     m.geometry=on?actual:old;m.material=on?actualMat:oldMat;drawn=0;
+     const pre=performance.now();gl.finish();const t=performance.now();c.R.info.reset();
+     c.comp.render();const submitted=performance.now();
+     gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+     const read=performance.now();gl.finish();const end=performance.now();
+     return {on,ms:end-t,preFinishMs:t-pre,submitMs:submitted-t,readbackMs:read-submitted,postFinishMs:end-read,
+      drawn,calls:c.R.info.render.calls,tris:c.R.info.render.triangles,geo:c.R.info.memory.geometries,tex:c.R.info.memory.textures};
+    }
+    let completion;
     try{
-     for(const on of order){m.geometry=on?actual:old;m.material=on?actualMat:oldMat;drawn=0;gl.finish();c.R.info.reset();
-      const t=performance.now();c.comp.render();gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,buf);gl.finish();
-      results.push({on,ms:performance.now()-t,drawn,calls:c.R.info.render.calls,tris:c.R.info.render.triangles,geo:c.R.info.memory.geometries,tex:c.R.info.memory.textures});
-     }
+     // A real, fully read-back frame of the existing live candidate
+     // drains work queued by the ordinary game loop before timing either
+     // label. gl.finish alone did not drain that queue in our identical
+     // A/A diagnostic. Always do this once per pair, before its order;
+     // log the completion separately, never discard measured samples.
+     completion=draw(true);
+     for(const on of order)results.push(draw(on));
     }finally{m.geometry=actual;m.material=actualMat;m.onAfterRender=hook;}
     const duration=performance.now()-started,after=view();
     if(!after||JSON.stringify(after)!==JSON.stringify(pose))throw Error('actual frozen renderer pair changed view');
-    return {order,results,duration,pose};
+    return {order,completion,results,duration,pose};
    },order);
-   assert.deepEqual(pair.results.map(r=>r.on),order);assert.ok(pair.results.every(r=>r.drawn===1&&Number.isFinite(r.ms)&&r.ms>0));
-   if(i>=0){const a=pair.results.find(r=>!r.on),b=pair.results.find(r=>r.on);assert.equal(a.calls,b.calls);assert.equal(b.tris-a.tris,154);assert.equal(a.geo,b.geo);assert.equal(a.tex,b.tex);samples.push(pair);}
+   assert.deepEqual(pair.results.map(r=>r.on),order);assert.ok([pair.completion,...pair.results].every(r=>r.drawn===1&&Number.isFinite(r.ms)&&r.ms>0));
+   assert.equal(pair.completion.on,true);
+   if(i>=0){
+    const a=pair.results.find(r=>!r.on),b=pair.results.find(r=>r.on),drain=pair.completion;
+    assert.equal(a.calls,b.calls);assert.equal(b.tris-a.tris,154);assert.equal(a.geo,b.geo);assert.equal(a.tex,b.tex);
+    for(const key of ['calls','tris','geo','tex'])assert.equal(drain[key],b[key],'completed live candidate frame parity');
+    samples.push(pair);
+   }else console.log('passive native renderer warmup and completion',JSON.stringify({touch:o.touch,first,pair}));
    receipts.push(await freshPeerReceipt(driver,o,id,Date.now()));
   }
  }finally{await p.evaluate(()=>{const s=window.__patrolCost;if(s){s.m.geometry=s.actual;s.m.material=s.actualMat;s.old.dispose();s.oldMat.dispose();delete window.__patrolCost;} });}

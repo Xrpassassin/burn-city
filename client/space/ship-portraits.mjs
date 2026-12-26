@@ -77,6 +77,36 @@ export function placeCamera(T, cam, box, f, c) {
   cam.position.set(c.x, c.y + Math.sin(PORTRAIT_PITCH) * dist, c.z + Math.cos(PORTRAIT_PITCH) * dist); cam.lookAt(c); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
   return dist;
 }
+// Dec 26 2026 space polish: the box corners above over-fit a yawed hull (its axis-aligned box is much bigger than the
+// silhouette), so hulls filled ~half the thumbnail. With the hull's own vertices (`pts`, world space) pull in until the
+// SILHOUETTE fills FILL of the frame, then pan the view (setViewOffset) so it sits centred. ?shipportraits=box = old fit.
+export const TIGHT_FIT = (() => { try { return new URLSearchParams(location.search).get('shipportraits') !== 'box'; } catch { return true; } })();
+export function silhouetteFit(T, cam, pts, c, dist0, w = PORTRAIT_W, h = PORTRAIT_H) {
+  cam.clearViewOffset?.();
+  const v = new T.Vector3(); let dist = dist0, ext = null;
+  const measure = () => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { v.copy(p).project(cam); if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x; if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y; }
+    return { x0, x1, y0, y1 }; };
+  const place = () => { cam.position.set(c.x, c.y + Math.sin(PORTRAIT_PITCH) * dist, c.z + Math.cos(PORTRAIT_PITCH) * dist); cam.lookAt(c); cam.updateMatrixWorld(); cam.updateProjectionMatrix(); };
+  for (let k = 0; k < 12; k++) {
+    place(); ext = measure();
+    const e = Math.max((ext.x1 - ext.x0) / 2, (ext.y1 - ext.y0) / 2);
+    if (!(e > 0) || !Number.isFinite(e)) break;
+    const r = e / FILL; if (Math.abs(r - 1) < .01) break; dist *= Math.max(.6, Math.min(1.4, r));
+  }
+  place(); ext = measure();
+  const cx = (ext.x0 + ext.x1) / 2, cy = (ext.y0 + ext.y1) / 2;
+  if (Number.isFinite(cx) && Number.isFinite(cy) && cam.setViewOffset) { cam.setViewOffset(w, h, cx * w / 2, -cy * h / 2, w, h); cam.updateProjectionMatrix(); }
+  return { dist, cx, cy, ext };
+}
+// up to `max` world-space vertex positions of everything under `root` (handles normalized / quantized attributes)
+export function samplePoints(T, root, max = 4000) {
+  const out = []; root.updateMatrixWorld(true);
+  root.traverse(o => { const a = o.isMesh && o.geometry?.attributes?.position; if (!a) return;
+    const step = Math.max(1, Math.ceil(a.count / max));
+    for (let i = 0; i < a.count; i += step) out.push(new T.Vector3().fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld)); });
+  return out;
+}
 async function renderOne(id, lo) {
   const T = await three(); await ensure();
   const model = flightModel(id); if (!model) return null;
@@ -87,8 +117,11 @@ async function renderOne(id, lo) {
   pivot.rotation.set(0, PORTRAIT_YAW, 0); pivot.updateMatrixWorld(true);
   const box = new T.Box3().setFromObject(pivot), f = frameFor(box);
   const c = new T.Vector3(...f.center);
-  placeCamera(T, cam, box, f, c);
+  cam.clearViewOffset();
+  const d0 = placeCamera(T, cam, box, f, c);
+  if (TIGHT_FIT) { const pts = samplePoints(T, pivot); if (pts.length) silhouetteFit(T, cam, pts, c, d0); }
   R.render(scene, cam);
+  cam.clearViewOffset();
   const url = R.domElement.toDataURL('image/png');
   holder.clear(); stats.rendered++;
   return url;

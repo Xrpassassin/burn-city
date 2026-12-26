@@ -94,6 +94,28 @@ for (const file of ['ships.glb', 'ships-lo.glb']) {
     ok(ext > .85 && ext <= 1, `${file} ${id} fills the portrait (${ext.toFixed(2)})`);
   }
 }
+// Dec 26 polish: the silhouette fit (hull's own points) fills FILL of the frame on its long axis, centred, nothing clipped
+{
+  const dims = glbDims(new URL('../assets/space/ships/ships-lo.glb', import.meta.url));
+  for (const id of Object.values(SM.HULL_MODEL)) {
+    const d = dims[id], piv = new THREE.Object3D(); piv.rotation.set(0, pm.PORTRAIT_YAW, 0); piv.updateMatrixWorld(true);
+    // a diamond silhouette (mid-edge points of the box) is much smaller than its yawed AABB: the old fit left it small
+    const mid = (a, b) => (a + b) / 2, pts = [];
+    for (const [x, y, z] of [[d.min[0], mid(d.min[1], d.max[1]), mid(d.min[2], d.max[2])], [d.max[0], mid(d.min[1], d.max[1]), mid(d.min[2], d.max[2])], [mid(d.min[0], d.max[0]), d.min[1], mid(d.min[2], d.max[2])], [mid(d.min[0], d.max[0]), d.max[1], mid(d.min[2], d.max[2])], [mid(d.min[0], d.max[0]), mid(d.min[1], d.max[1]), d.min[2]], [mid(d.min[0], d.max[0]), mid(d.min[1], d.max[1]), d.max[2]]])
+      pts.push(new THREE.Vector3(x, y, z).applyMatrix4(piv.matrixWorld));
+    const corners = []; for (let c = 0; c < 8; c++) corners.push(new THREE.Vector3(c & 1 ? d.max[0] : d.min[0], c & 2 ? d.max[1] : d.min[1], c & 4 ? d.max[2] : d.min[2]).applyMatrix4(piv.matrixWorld));
+    const box = new THREE.Box3().setFromPoints(corners), f = pm.frameFor(box), cam = new THREE.PerspectiveCamera(28, pm.PORTRAIT_W / pm.PORTRAIT_H, .1, 2000);
+    const ctr = new THREE.Vector3(...f.center), d0 = pm.placeCamera(THREE, cam, box, f, ctr);
+    let before = 0; for (const v of pts) { const q = v.clone().project(cam); before = Math.max(before, Math.abs(q.x), Math.abs(q.y)); }
+    pm.silhouetteFit(THREE, cam, pts, ctr, d0);
+    let x0 = 9, x1 = -9, y0 = 9, y1 = -9; for (const v of pts) { const q = v.clone().project(cam); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    const e = Math.max((x1 - x0) / 2, (y1 - y0) / 2);
+    ok(x0 >= -1.001 && x1 <= 1.001 && y0 >= -1.001 && y1 <= 1.001, `silhouette ${id} inside the portrait`);
+    ok(Math.abs(e - pm.FILL) < .04, `silhouette ${id} fills ${pm.FILL} (${e.toFixed(2)}, box fit gave ${before.toFixed(2)})`);
+    ok(Math.abs(x0 + x1) < .03 && Math.abs(y0 + y1) < .03, `silhouette ${id} centred`);
+  }
+  ok(/samplePoints\(T, pivot\)/.test(src('./ship-portraits.mjs')) && /TIGHT_FIT/.test(src('./ship-portraits.mjs')), 'portraits use the silhouette fit (kill switch ?shipportraits=box)');
+}
 // every hangar/shipyard/station ship picture goes through paintPortrait
 ok(/paintPortrait\(ic, thumb\)/.test(src('./space-fleet-ui.mjs')), 'ISS hangar rows');
 ok(/'wing:' \+ t\.cls/.test(src('./space-fleet-ui.mjs')) && /'wing:' \+ spec\.cls/.test(src('./space-fleet-ui.mjs')), 'tavern + squadron rows show the wingman hull');

@@ -87,10 +87,10 @@ body.bc-space.bc-sw #bcSpaceHud .top{top:calc(env(safe-area-inset-top) + 8px);pa
 body.bc-sw-on #bcSpaceHud .top{left:auto;right:max(10px,env(safe-area-inset-right));transform:none;text-align:right}
 body.bc-space.bc-sw #bcSpaceHud .top b{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.bc-space.bc-sw #bcSpaceHud .top small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.bc-sw-on #bcSpaceHud .pilot-select{top:calc(env(safe-area-inset-top) + 56px);width:min(210px,56vw)}
-body.bc-sw-on #bcSpaceHud .pilot-select select{min-height:34px;font-size:13px;padding:2px 8px;background:#06141ecc;border-color:#43eaff88}
+body.bc-sw-on #bcSpaceHud .pilot-select select{min-height:44px;font-size:13px;padding:2px 8px;background:#06141ecc;border-color:#43eaff88}
 body.bc-sw-on #bcSpaceHud #bcSpCue{font-size:11px;padding:2px 6px}
 body.bc-sw-on #bcSpaceHud .pilot label{font-size:11px;padding:1px 6px;justify-self:end;background:none}body.bc-sw-on #bcSpaceHud .pilot-steer>span{display:none}
-body.bc-space.bc-sw #bcSpaceHud .ret{min-height:36px;font-size:12px;padding:4px 12px}
+body.bc-space.bc-sw #bcSpaceHud .ret{min-height:44px;font-size:12px;padding:4px 12px}
 body.bc-sw-fight #bcOrbital .of-controls,body.bc-sw-fight #bcSpaceHud .top,body.bc-sw-fight #bcSpaceHud .pilot-select,body.bc-sw-fight #bcSpaceHud .ret,body.bc-sw-fight #bcOrbital .of-blip{display:none!important}
 @media(min-width:900px){#bcSw .wpn{bottom:calc(env(safe-area-inset-bottom) + 190px)}#bcSw .tac{bottom:calc(env(safe-area-inset-bottom) + 220px)}}
 `;

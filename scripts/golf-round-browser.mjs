@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {mkdir} from 'node:fs/promises';
 import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL} from './golf-round-test-plan.mjs';
+import {FOUR_HOLES,bearing} from '../client/golf/course.mjs';
+import {greenRead,greenReadText} from '../client/golf/physics.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8382').origin,shots=process.env.GOLF_SHOTS;
 if(shots)await mkdir(shots,{recursive:true});
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
@@ -123,8 +125,21 @@ try{
      await page.locator('#club').selectOption(id);if(id!=='putter')await page.locator('#spinMode').selectOption(spin);
      await page.locator('#fineAim').fill(String(angle));await page.locator('#fineAim').press('Tab');
      await page.locator('#finePower').fill(String(power));await page.locator('#finePower').press('Tab');
+     if(id==='putter'){
+      const v=await snap(),c=FOUR_HOLES[i],text=greenReadText(greenRead(v.state,id,bearing(v.state.ball,c.pin)+angle,c));
+      assert.ok(text,'actual ready putting green');
+      const cue=page.locator('#greenRead');await cue.waitFor({state:'visible'});
+      const label='Green near ball, relative to aim: '+text;
+      await page.waitForFunction(({text,label})=>document.querySelector('#greenRead')?.textContent===text&&document.querySelector('#windCue')?.getAttribute('aria-label')===label,{text,label});
+      assert.equal(await page.locator('#windSpeed').isVisible(),false);
+      const r=await cue.boundingBox(),f=await page.locator('#field').boundingBox();
+      assert.ok(r.x>=f.x&&r.y>=f.y&&r.x+r.width<=f.x+f.width+1&&r.y+r.height<=f.y+f.height+1);
+      console.log('actual green read',width,i+1,text);
+      if(shots)await page.screenshot({path:shots+'/green-read-'+(i+1)+'-'+width+'.png'});
+     }
      if(touch)await press(page.locator('#swing'));else await page.locator('#swing').press('Enter');
      await page.waitForFunction(n=>window.__golfDebug().state.contactCount===n,j+1,{timeout:30000});
+     if(id==='putter')await page.locator('#greenRead').waitFor({state:'hidden'});
      let state=await snap();assert.equal(state.state.shot.id,id);if(state.state.phase!=='holed'||!state.round.complete)assert.ok(await format.isDisabled(),'cannot discard an in-progress shot or round');assert.equal(state.state.shot.power,power);assert.equal(state.state.shot.spin,spin);
      const final=j===plan[i].length-1;
      await page.waitForFunction(({n,phase})=>window.__golfDebug().state.phase===phase&&window.__golfDebug().state.strokes===n,{n:j+1,phase:final?'holed':'ready'},{timeout:90000});

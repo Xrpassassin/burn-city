@@ -429,11 +429,13 @@ function build() {
   const hourQ = Q.get('traffichour');
   let hour = 12, hourT = 0, visN = 0, tAcc = 0;
   const npcWalkers=new Map();
+  const blocksNpcStep=(car,to)=>{if(!car?.on)return false;const dx=to.x-car.x,dz=to.z-car.z,forward=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx);
+    return side<2.1&&forward>-car.len/2-1&&forward<car.len/2+Math.max(.75,car.v*2.5);};
   TR.canNpcStep=(id,from,to)=>{
     npcWalkers.set(id,{x:from.x,z:from.z,at:performance.now()});
     if(!window.__onRoad?.(to.x,to.z,.2))return true;
-    for(const car of sim.cars){if(!car.on)continue;const dx=to.x-car.x,dz=to.z-car.z,forward=dx*car.hx+dz*car.hz,side=Math.abs(-dx*car.hz+dz*car.hx);
-      if(side<2.1&&forward>-car.len/2-1&&forward<car.len/2+Math.max(.75,car.v*2.5))return false;}
+    for(const car of sim.cars)if(blocksNpcStep(car,to))return false;
+    if(blocksNpcStep(baseSharedObstacle(),to))return false;
     for(const J of sim.G.juncs){if(Math.hypot(to.x-J.x,to.z-J.z)>14)continue;for(const [si,group] of J.grp){
       const road=base[si]||st[si]; if(!road||TC.distToStreet(road,to.x,to.z)>3)continue;
       const crossing=window.__onRoad?.(from.x,from.z,0);
@@ -447,7 +449,7 @@ function build() {
    if(TR.loaners||openVehicles.started||(!LOANER_PREVIEW&&!(CURB_FLEET&&window.__cityCurbCars?.enabled)))return;
    openVehicles.started=true;
    void import('./city-loaners.mjs').then(({createCityLoaners})=>{
-    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,wear:WEAR_PREVIEW,preview:LOANER_PREVIEW,curb:CURB_FLEET});
+    TR.loaners=createCityLoaners(c,()=>sim,{wet:c.isCitySurfaceWet,peopleNear:npcNear,sharedObstacle:baseSharedObstacle,wear:WEAR_PREVIEW,preview:LOANER_PREVIEW,curb:CURB_FLEET});
    }).catch(error=>console.warn('Vehicle preview unavailable',error));
   }
   openVehicles();
@@ -455,6 +457,7 @@ function build() {
   // Dedicated read-only renderer actor, never part of sim.cars/loaners.
   const sharedCar={id:SHARED_TRAFFIC.id,sharedTraffic:true,type:SHARED_TRAFFIC.type,len:SHARED_TRAFFIC.len,w:SHARED_TRAFFIC.width,col:SHARED_TRAFFIC.color,on:false,brake:0,blink:0,v:SHARED_TRAFFIC.speed};
   let sharedVisual=null,sharedRow=null,sharedDraw=null,sharedRouteOK,sharedGraph=null,sharedVisualAt=0;
+  function baseSharedObstacle(){return sharedCar.on&&['rolling-passive','holding-passive'].includes(sharedVisual?.phase)?sharedCar:null;}
   // The actual shared route owns one seated named driver, never an ambient
   // pedestrian slot, second car, local ownership or combat participant.
   const driverSpec={width:SHARED_TRAFFIC.width,len:SHARED_TRAFFIC.len,color:SHARED_TRAFFIC.color};
@@ -528,7 +531,8 @@ function build() {
     sharedRow=reserved?window.__cityMovingTraffic:null;
     sharedVisual=sharedTrafficVisual(sharedVisual,sharedRow,elapsed);
     sharedCar.on=!!sharedVisual;sharedDraw=null;driverMounted=false;if(driverLabel)driverLabel.visible=false;
-    sharedCar.brake=Number(['braking','stopped','service-stop'].includes(sharedVisual?.phase));
+    sharedCar.brake=Number(['braking','stopped','service-stop','holding-passive'].includes(sharedVisual?.phase));
+    sharedCar.v=sharedVisual?.phase==='holding-passive'?0:SHARED_TRAFFIC.speed;
     if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer

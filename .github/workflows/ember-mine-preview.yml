@@ -5,6 +5,7 @@ on:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
@@ -21,6 +22,7 @@ on:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
+      - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-pickaxe-browser.mjs'
       - 'scripts/ember-mine-city-browser.mjs'
       - 'client/js/mine-entrance*.mjs'
@@ -45,6 +47,8 @@ jobs:
           node --check scripts/ember-mine-browser.mjs
           node client/mine/core.test.mjs
           node client/mine/rock-texture.test.mjs
+          node client/mine/hub-fitout.test.mjs
+          node --check scripts/mine-hub-fitout-browser.mjs
           node client/mine/pickaxe-viewmodel.test.mjs
           node --check scripts/mine-pickaxe-browser.mjs
           node --check scripts/mine-stone-browser.mjs
@@ -77,6 +81,10 @@ jobs:
           MINE_SHOTS: ember-mine-preview-output
       - name: Native physical mine entrance and return
         run: node scripts/ember-mine-entrance-browser.mjs
+        env:
+          MINE_SHOTS: ember-mine-preview-output
+      - name: Actual matched safe-hub fitout and dig parity
+        run: node scripts/mine-hub-fitout-browser.mjs
         env:
           MINE_SHOTS: ember-mine-preview-output
       - name: Actual matched stone material and dig parity

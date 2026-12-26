@@ -56,7 +56,7 @@ async function test(config){
  try{
   await page.goto(base+'/mine/?debug=1',{waitUntil:'domcontentloaded',timeout:45000});
   await wait(page,()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>2);
-  let s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.faces,90);assert.equal(s.triangles,s.faces*2);assert.ok(s.meshChunks>0&&s.loadedChunks<=27&&s.draws<=s.meshChunks+1);assert.ok(s.remaining>RESET_MS-30000&&s.remaining<=RESET_MS);
+  let s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.faces,90);assert.equal(s.triangles,s.faces*2);assert.ok(s.meshChunks>0&&s.loadedChunks<=27&&s.hubFit?.drawBudget===3&&s.hubFit.triangles<=1000&&s.draws<=s.meshChunks+1+s.hubFit.drawBudget);assert.ok(s.remaining>RESET_MS-30000&&s.remaining<=RESET_MS);
   target(s,0,1,3,'iron');console.log(name,'layout',JSON.stringify(await layout(page,config)));await shot('hub');
   // A real brief tap/hold and release cannot award cargo.
   await startDig();await endDig();s=await snap(page);assert.equal(s.pending,false);assert.equal(s.edits,0);assert.equal(s.bag,0);

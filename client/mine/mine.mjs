@@ -4,6 +4,7 @@ import {mineReturnURL} from './city-return.mjs';
 import {meshChunk} from './mesh.mjs';
 import {makeRockPixels,ROCK_TEXTURE_SIZE,stoneVertexColors} from './rock-texture.mjs';
 import {createMinePickaxe} from './pickaxe-viewmodel.mjs';
+import {installHubFit} from './hub-fitout.mjs';
 const $=x=>document.getElementById(x),canvas=$('world'),now=()=>performance.now();
 try{$('city-return').href=mineReturnURL(location.href,sessionStorage);}catch{}
 // Set the return link before attempting WebGL so even an unavailable renderer can return.
@@ -15,6 +16,7 @@ catch(error){$('message').textContent='3D rendering is unavailable on this devic
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.4));renderer.outputColorSpace=THREE.SRGBColorSpace;
 const stonePreview=new URLSearchParams(location.search).get('stone')==='1';
 const pickaxePreview=new URLSearchParams(location.search).get('pickaxe')==='1';
+const hubFit=new URLSearchParams(location.search).get('hubfit')!=='0'?installHubFit(THREE,scene):null;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=stonePreview ? .86 : 1.2;
 const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.04});
 if(stonePreview){
@@ -106,4 +108,4 @@ function frame(){
 updateChunks();pose();frame();
 // Read-only diagnostics exist only for native acceptance; nothing here can
 // mutate time, terrain, economy, player or camera.
-if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,frames,pickaxe:heldTool?.read()??null})};
+if(new URLSearchParams(location.search).get('debug')==='1')window.__mineDebug={snapshot:()=>({...mine.snapshot(),target:mine.target(direction()),yaw,pitch,eye:camera.position.toArray(),loadedChunks:chunks.size,meshChunks:[...chunks.values()].filter(c=>c.mesh).length,faces,triangles,draws:renderer.info.render.calls,renderTriangles:renderer.info.render.triangles,renderTextures:renderer.info.memory.textures,frames,pickaxe:heldTool?.read()??null,hubFit:hubFit?.read()??null})};

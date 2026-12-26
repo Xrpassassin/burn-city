@@ -390,7 +390,8 @@
   "client/undercroft/assets/models/dungeon_props.glb": "4f3e9b5b32a3815a6641d98869f30b229a5fad3b54e39bcaa42da080ce8bd9eb",
   "client/undercroft/assets/models/folk/folk_anims.glb": "ae368633002f0c9a7e93d3ff970868f143ce7285f2bd13540bb73474d0a709bd",
   "client/undercroft/assets/models/folk/folk_f.glb": "3ef6d2251e547e39885a777640882b2eb83767287a637fa1a66bf83ef63bec9e",
-  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2"
+  "client/undercroft/assets/models/folk/folk_m.glb": "a88d98060b6bded7b70a8c46797e12aabd4fb8232988dbed06ffa17077da3de2",
+  "client/assets/players/racc-companion.glb": "5e63105b536d28d90ba57a1a7d657e7c0690c6b01facc538ae2deda4eb46b6d5"
  },
  "masked": {}
 }

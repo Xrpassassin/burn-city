@@ -219,4 +219,26 @@ for (const [file, refresh] of [['chicken-companion.mjs', 'refreshChicken'], ['ra
 ok('companion reload auto-restore on init, bc:wallet-changed and late session');
 
 fs.rmSync(dir, { recursive: true, force: true });
+
+// ---- upgrade growth, layered feathers and open-source apparel on companions ----
+{
+  const src = fs.readFileSync(new URL('../client/js/chicken-companion.mjs', import.meta.url), 'utf8');
+  assert.match(src, /b\.upgradeScale = b\.visual\.upgradeScale \? b\.visual\.upgradeScale\(\) : 1;/, 'companion reads upgrade scale from the shared visual');
+  assert.match(src, /f\.model\.scale\.setScalar\(MODEL_SCALE \* \(0\.6 \+ 0\.4 \* f\.fade\)\);/, 'fade scale does not multiply upgrade growth a second time');
+  const visual = fs.readFileSync(new URL('../client/js/roost-bird-visual.mjs', import.meta.url), 'utf8');
+  assert.match(visual, /bind\.scale\.setScalar\(currentScale\);/, 'shared visual applies upgrade growth on the bind group');
+  for (const name of ['roost-plumage-tail', 'roost-plumage-wings', 'roost-plumage-ruff', 'roost-plumage-crest']) assert.ok(visual.includes("'" + name + "'"), name);
+  const { register } = await import('node:module');
+  register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) { if (s === 'three') return { url: new URL('./client/vendor/three/build/three.module.min.js', '${new URL('../', import.meta.url).href}').href, shortCircuit: true }; return next(s, c); }`));
+  const { upgradeScale, CHICKEN_APPAREL_ASSETS } = await import('../client/js/roost-bird-visual.mjs');
+  assert.equal(upgradeScale({}), 1);
+  assert.ok(Math.abs(upgradeScale({ speed: 3, flying: 3, swimming: 3, climbing: 3 }) - 1.4) < 1e-9);
+  const sources = fs.readFileSync(new URL('../client/assets/chicken-apparel/SOURCES.txt', import.meta.url), 'utf8');
+  for (const asset of Object.values(CHICKEN_APPAREL_ASSETS)) {
+    assert.ok(fs.existsSync(new URL('../client/assets/chicken-apparel/' + asset.file, import.meta.url)), asset.file + ' exists');
+    assert.ok(sources.includes(asset.file) && sources.includes(asset.author), asset.file + ' attributed');
+  }
+  ok('companion upgrade growth, layered feathers and attributed open-source apparel');
+}
+
 console.log('chicken-companion: ' + n + ' checks passed');

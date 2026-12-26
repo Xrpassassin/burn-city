@@ -138,3 +138,102 @@ test('per-bird look drafts only patch the selected bird', () => {
   assert.equal(wardrobePatch(b, { look_alignment: -30 }), null, 'unchanged bird B produces no patch');
   assert.equal(b.look_alignment, -30);
 });
+
+// ---- open-source apparel, layered feathers and upgrade growth ----
+const visualModule = await import('../client/js/roost-bird-visual.mjs');
+const THREE = await import('../client/vendor/three/build/three.module.min.js');
+
+async function loadHenFigure() {
+  const { GLTFLoader } = await import('../client/vendor/three/examples/jsm/loaders/GLTFLoader.js');
+  globalThis.self ??= globalThis;
+  const buf = fs.readFileSync(new URL('../client/assets/chicken-arena/blacktide-hen.glb', import.meta.url));
+  const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res, rej));
+  const figure = gltf.scene;
+  figure.scale.setScalar(.13);
+  const bind = new THREE.Group();
+  bind.add(figure);
+  return { bind, figure };
+}
+const countFeathers = root => { let n = 0; root.traverse(o => { if (o.name === 'roost-feather') n++; }); return n; };
+const plumageGroups = root => { const names = new Set(); root.traverse(o => { if (/^roost-plumage-/.test(o.name)) names.add(o.name); }); return names; };
+
+test('upgradeScale grows chickens from 1.00x at Lvl 0 to ~1.40x when maxed, feet grounded at y=0', async () => {
+  const { upgradeScale, upgradeProgress, UPGRADE_SCALE_MAX } = visualModule;
+  const max = { speed: 3, flying: 3, swimming: 3, climbing: 3 };
+  assert.equal(upgradeScale({}, 0), 1);
+  assert.equal(upgradeScale(null), 1);
+  assert.equal(UPGRADE_SCALE_MAX, 1.4);
+  assert.ok(Math.abs(upgradeScale(max) - 1.4) < 1e-9, 'maxed skills + cyber tier reach 1.40x');
+  const mid = upgradeScale({ speed: 2, flying: 2, climbing: 1 });
+  assert.ok(mid > 1 && mid < 1.4, 'mid upgrades sit between starter and apex');
+  let prev = 0;
+  for (let lvl = 0; lvl <= 3; lvl++) {
+    const p = upgradeProgress({ speed: lvl, flying: lvl, swimming: lvl, climbing: lvl });
+    assert.ok(p >= prev, 'progress never decreases');
+    prev = p;
+  }
+  const { bind, figure } = await loadHenFigure();
+  const apply = visualModule.createRoostBirdVisual(bind, figure);
+  figure.updateMatrixWorld(true);
+  figure.position.y -= new THREE.Box3().setFromObject(figure).min.y;
+  apply({ levels: {} });
+  bind.updateMatrixWorld(true);
+  const starter = new THREE.Box3().setFromObject(figure);
+  assert.equal(apply.upgradeScale(), 1);
+  assert.ok(Math.abs(starter.min.y) < 1e-6, 'starter feet at y=0');
+  apply({ levels: max });
+  bind.updateMatrixWorld(true);
+  const apex = new THREE.Box3().setFromObject(figure);
+  assert.ok(Math.abs(apply.upgradeScale() - 1.4) < 1e-9);
+  assert.equal(bind.scale.x, apply.upgradeScale());
+  assert.ok(Math.abs(apex.min.y) < 1e-6, 'maxed feet stay planted at y=0');
+  assert.ok(apex.max.y > starter.max.y * 1.3, 'maxed chicken is visibly taller');
+});
+
+test('layered 3D feather groups are created and grow fuller with upgrades', async () => {
+  const { bind, figure } = await loadHenFigure();
+  const apply = visualModule.createRoostBirdVisual(bind, figure);
+  apply({ levels: {} });
+  const groups = plumageGroups(bind);
+  for (const name of ['roost-plumage-tail', 'roost-plumage-wings', 'roost-plumage-ruff', 'roost-plumage-crest']) assert.ok(groups.has(name), name + ' exists');
+  const starter = countFeathers(bind);
+  assert.ok(starter > 0, 'starter hen already has layered feathers');
+  apply({ levels: { speed: 2, flying: 2, climbing: 1 } });
+  const mid = countFeathers(bind);
+  apply({ levels: { speed: 3, flying: 3, swimming: 3, climbing: 3 } });
+  const apex = countFeathers(bind);
+  assert.ok(mid > starter, 'mid upgrades add feathers');
+  assert.ok(apex > mid, 'maxed upgrades add more feathers');
+  const tail = [];
+  bind.traverse(o => { if (o.name === 'roost-plumage-tail') tail.push(o); });
+  assert.ok(tail[0].children.length >= 5, 'tail plume fan is layered');
+});
+
+test('open-source apparel GLBs and SOURCES.txt attribution match the manifest', () => {
+  const { CHICKEN_APPAREL_ASSETS } = visualModule;
+  const dir = new URL('../client/assets/chicken-apparel/', import.meta.url);
+  const sources = fs.readFileSync(new URL('SOURCES.txt', dir), 'utf8');
+  const entries = Object.values(CHICKEN_APPAREL_ASSETS);
+  assert.equal(entries.length, 5);
+  assert.deepEqual(entries.map(e => e.file).sort(), ['aviator-goggles.glb', 'aviator-sunglasses.glb', 'bandana.glb', 'gold-crown.glb', 'spiked-collar.glb']);
+  for (const asset of entries) {
+    const buf = fs.readFileSync(new URL(asset.file, dir));
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', asset.file + ' is a GLB');
+    assert.ok(buf.length < 150_000, asset.file + ' stays lightweight');
+    assert.equal(asset.license, 'CC BY 4.0');
+    assert.ok(sources.includes(asset.file), 'SOURCES.txt lists ' + asset.file);
+    assert.ok(sources.includes('"' + asset.title + '"'), 'SOURCES.txt credits title ' + asset.title);
+    assert.ok(sources.includes(asset.author), 'SOURCES.txt credits author ' + asset.author);
+    // embedded Sketchfab metadata must agree with the manifest and attribution
+    const jsonLen = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const extras = json.asset?.extras || {};
+    assert.equal(extras.title, asset.title);
+    assert.match(extras.license || '', /CC-BY-4\.0/);
+    assert.ok(sources.includes(extras.source), 'SOURCES.txt links ' + extras.source);
+    assert.ok((extras.author || '').includes(asset.author), 'author matches embedded metadata');
+  }
+  assert.match(sources, /CC BY 4\.0/);
+  const visual = fs.readFileSync(new URL('../client/js/roost-bird-visual.mjs', import.meta.url), 'utf8');
+  assert.match(visual, /assets\/chicken-apparel\//);
+});

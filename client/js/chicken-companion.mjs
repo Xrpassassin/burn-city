@@ -173,6 +173,8 @@ function place(f, ground, dt, show) {
   const want = show && f.ready ? 1 : 0;
   f.fade += (want - f.fade) * (1 - Math.exp(-dt * (want ? 6 : 10)));
   f.root.visible = f.fade > 0.02;
+  // Upgrade growth is applied once, on the root bind group by the shared visual (upgradeScale,
+  // about y = 0 so the feet stay planted); only the spawn fade scales the model here.
   if (f.model) f.model.scale.setScalar(MODEL_SCALE * (0.6 + 0.4 * f.fade));
 }
 
@@ -215,6 +217,7 @@ function dressBird(b, i, now) {
     tint: true,
   });
   b.laserEquipped = equipped;
+  b.upgradeScale = b.visual.upgradeScale ? b.visual.upgradeScale() : 1;
 }
 
 // ---- runtime --------------------------------------------------------------------------------------

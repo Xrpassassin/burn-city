@@ -110,7 +110,7 @@ try{for(const [name,w,h,mobile,q] of configs){
     const focus=world(0,.72,.45),eye=world(mobile?6.4:4,mobile?5.7:3.6,mobile?-10.6:-6.2);
     c.orbit.autoRotate=false;c.orbit.target.copy(focus);c.C.position.copy(eye);c.orbit.update();c.C.updateMatrixWorld(true);
     const trimesh=g=>(g.index?g.index.count:g.attributes.position.count)/3;
-    const meshSig=grp.children.filter(o=>o!==court&&o!==plaza).map(o=>[o.name,o.count,[...o.instanceMatrix.array],trimesh(o.geometry)]);
+    const meshSig=grp.children.filter(o=>o!==court&&o!==plaza).map(o=>{o.updateMatrix();return [o.name,o.count??1,o.isInstancedMesh?[...o.instanceMatrix.array]:o.matrix.toArray(),trimesh(o.geometry)];});
     let bounds=null;if(court){court.geometry.computeBoundingBox();bounds=[court.geometry.boundingBox.min.toArray(),court.geometry.boundingBox.max.toArray()];}
     const colliders=c.colliders.map(o=>[o.x,o.z,o.r,o.h].map(n=>Number.isFinite(n)?rounded(n):null)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2]||a[3]-b[3]);
     const streets=c.streets.map(s=>[s.type,s.tag||null,s.c?point(s.c):point(s.a),s.c?s.r:point(s.b)]);

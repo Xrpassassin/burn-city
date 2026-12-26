@@ -1,4 +1,5 @@
 import { visitSharedWorld } from './planet-entry-policy.mjs';
+import {mineCityEnabled} from '../mine/city-return.mjs';
 import {golfCityEnabled} from '../golf/return.mjs';
 // Unified Movement & Games hub.
 // Replaces the separate Transport and Play popovers with one accessible, mobile-safe breakdown.
@@ -141,7 +142,7 @@ panel.innerHTML = `
    <p class="bc-mg-foot">This menu is the complete directory for travel and play. <a href="city-credits.html" target="_blank" rel="noopener" style="color:#ffbd84">City artists &amp; licenses</a></p>
   </section>
  </section>`;
-if(Q.get('mine')==='1'&&Q.get('planetary')!=='1'&&(!Q.has('city')||Q.get('city')==='xrpl'))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
+if(mineCityEnabled(Q))panel.querySelector('#bcMgGames .bc-mg-list').insertAdjacentHTML('beforeend', '<button class="bc-mg-entry" type="button" data-game="ember-mine"><span class="bc-mg-icon">⛏</span><span><strong>Ember Mine</strong><small>Free local practice · dig, sell ore, upgrade tools · return to your street. No payments.</small></span></button>');
 const bar=document.getElementById('btns');
 if(bar){const ob=wrap.firstElementChild;bar.insertBefore(ob,bar.querySelector('#playBtn,#moreBtn'));document.body.append(panel)}else document.body.append(wrap,panel);
 labelChainMenu(window.__chainCity);

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -313,7 +313,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
         const dutyOfficer=sharedId===SHARED_OFFICER.id,observing=['observing','reassured'].includes(state)||['observing','reassured'].includes(a.sharedResidentState);
-        const routine=validSharedRoutine(row);
+        const routine=validSharedRoutine(row)||validOfficerRoutine(row);
         const bounded=dutyOfficer||observing||routine,receiptDt=social?socialDt:bounded?wallDt:dt;
         const ease=1-Math.exp(-12*receiptDt);
         // The beat actor or witness must catch up to its actual server row on a
@@ -341,7 +341,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         a.sharedObserveW=(a.sharedObserveW||0)+((state==='observing'?1:0)-(a.sharedObserveW||0))*(1-Math.exp(-8*receiptDt));
         if(state==='observing'||a.sharedWitnessW>0)stepSharedWitnessGesture(a,state,row[8],receiptDt);
         a.sharedSupportW=(a.sharedSupportW||0)+((state==='reassured'?1:0)-(a.sharedSupportW||0))*(1-Math.exp(-8*receiptDt));
-        a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):moving?'Walking the plaza beat':'Watching the plaza'):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
+        a.sharedLifeActivity=social?sharedSocialActivity(row,sharedId):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
         // A held server row can still be approaching on a slow display.
         // Advance real gait by covered distance until the visible body arrives.
         const moved=Math.hypot(a.x-oldX,a.z-oldZ);

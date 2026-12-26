@@ -5,7 +5,7 @@ import {MINE_TRIP} from '../client/mine/city-return.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8381').origin;
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 const shots=process.env.MINE_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
-const query='q=low&noguide=1&citysrv='+encodeURIComponent(base)+'&debug=1&mode=explore&pos=104,5,.4&mine=1&tod=0.03';
+const query='q=low&noguide=1&citysrv='+encodeURIComponent(base)+'&debug=1&mode=explore&pos=104,5,.4&tod=0.03';
 let canonicalSite=null;
 try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,true]]){
  const ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
@@ -14,8 +14,9 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  const page=await ctx.newPage(),faults=[];
  page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text());});
  const ready=()=>page.waitForFunction(()=>window.__ready&&window.__cityWanted?.citywide&&window.__city?.P?.onGround&&window.__cityWanted.canLeaveForPractice,null,{timeout:120000});
- if(!mobile){await page.goto(base+'/?'+query.replace('q=low',mobile?'q=low':'q=medium'),{waitUntil:'domcontentloaded'});await ready();assert.equal(await page.evaluate(()=>!!window.__city.S.getObjectByName('ember-mine-entrance')),false,'opt-in only');}
- await page.goto(base+'/?'+query.replace('q=low',mobile?'q=low':'q=medium')+'&mineportal=1',{waitUntil:'domcontentloaded'});await ready();
+ if(!mobile){for(const rollback of ['&mineportal=0','&mine=0&mineportal=1']){await page.goto(base+'/?'+query.replace('q=low','q=medium')+rollback,{waitUntil:'domcontentloaded'});await ready();assert.equal(await page.evaluate(()=>!!window.__city.S.getObjectByName('ember-mine-entrance')||window.__city.colliders.some(c=>c.mineRock)),false,'explicit rollback clears mesh and collider');assert.equal(await page.evaluate(()=>!!window.__burnExperienceRegistry.get('ember-mine')?.available),rollback.includes('mineportal=0'));}}
+
+ await page.goto(base+'/?'+query.replace('q=low',mobile?'q=low':'q=medium'),{waitUntil:'domcontentloaded'});await ready();
  const site=await page.evaluate(()=>window.__mineEntranceSite);assert.ok(site,'actual connected dry site found');
  assert.equal(await page.evaluate(()=>window.__city.TIER),mobile?'low':'medium');
  if(canonicalSite)assert.deepEqual(site,canonicalSite,'same site on desktop medium and touch low');else canonicalSite=site;
@@ -98,7 +99,7 @@ try{for(const [name,w,h,mobile] of [['desktop',960,700,false],['phone',390,844,t
  const saved=await page.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),MINE_TRIP);
  assert.ok(Math.hypot(...before.pos.map((n,i)=>n-saved.pose.pos[i]))<.15,'captured actual walking pose');
  const mine=await page.evaluate(()=>window.__mineDebug.snapshot());assert.equal(mine.bag,0);assert.equal(mine.credits,0);assert.equal(mine.tier,0);
- await Promise.all([page.waitForURL(u=>u.pathname==='/'&&u.searchParams.get('mineportal')==='1',{timeout:30000}),mobile?page.locator('#city-return').tap():page.locator('#city-return').click()]);
+ await Promise.all([page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('mineportal')&&!u.searchParams.has('mine'),{timeout:30000}),mobile?page.locator('#city-return').tap():page.locator('#city-return').click()]);
  await ready();const after=await capture();assert.ok(Math.hypot(...saved.pose.pos.map((n,i)=>n-after.pos[i]))<.12);assert.ok(Math.abs(Math.atan2(Math.sin(saved.pose.yaw-after.yaw),Math.cos(saved.pose.yaw-after.yaw)))<.01);
  assert.ok(Math.abs(saved.pose.pitch-after.pitch)<.01);assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),MINE_TRIP),null);assert.equal(new URL(page.url()).searchParams.has('mineReturn'),false);
  assert.deepEqual(await page.evaluate(()=>window.__mineEntranceSite),site,'same deterministic location after return');

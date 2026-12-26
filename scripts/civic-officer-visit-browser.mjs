@@ -4,12 +4,13 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
-import {SHARED_OFFICER} from '../client/js/citizens-core.mjs';
-const id=SHARED_OFFICER.id;
+import {SHARED_OFFICER,validOfficerRoutine} from '../client/js/citizens-core.mjs';
+const id=SHARED_OFFICER.id,choices=process.env.OFFICER_CHOICES_TEST==='1';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 const shots=process.env.CIVIC_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
-const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const launch=()=>chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const browser=await launch(),browsers=[browser];
 const clients=[],contexts=[],wait=120000,delay=ms=>new Promise(r=>setTimeout(r,ms));
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const press=({touch},locator)=>touch?locator.tap():locator.click();
@@ -17,7 +18,11 @@ async function open(touch){
   // Use the game's actual supported adaptive-resolution floor (0.6), while
   // preserving phone/desktop CSS sizes, actual city geometry, mesh, and labels.
   // Two full 1x software GPU canvases missed the entire stationary check hold.
-  const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});contexts.push(c);
+  // Two native clients may use separate software GPU processes rather than
+  // monopolizing a single serial renderer. The original visit gate keeps its
+  // existing single-browser configuration and all same proof thresholds.
+  const instance=choices&&!touch?await launch():browser;if(instance!==browser)browsers.push(instance);
+  const c=await instance.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});contexts.push(c);
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const p=await c.newPage(),rows=new Map(),sourceByVisit=new Map(),events=[],requests=[],civic=[],poses=[],errors=[],welcomes=[];
@@ -27,7 +32,7 @@ async function open(touch){
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload),row=m.residents?.find(r=>r[0]===id);
-      if(row){rows.set(row[6],row);const source=m.residents.find(r=>r[0]==='dex');if(source?.[7]==='startled'&&row[7]==='responding')sourceByVisit.set(row[6],source)}if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
+      if(row){rows.set(row[6],row);client.officerWindow={row,receivedAt:performance.now()};const source=m.residents.find(r=>r[0]==='dex');if(source?.[7]==='startled'&&row[7]==='responding')sourceByVisit.set(row[6],source)}if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift()}}catch{}});
   });
@@ -139,12 +144,30 @@ async function useFreshDex(actor,sent){
       const t=e.changedTouches[0];if(window.__witnessUseTrace.length<8)window.__witnessUseTrace.push({trusted:e.isTrusted,target:e.target?.closest?.('#tUse')?.id||e.target?.id||e.target?.tagName,x:t?.clientX,y:t?.clientY,...read()});
     },{capture:true,passive:true});
   });
-  const before=await p.waitForFunction(()=>{const s=window.__witnessUseRead();return s.ready&&s.preferredRoute?s:false},null,{timeout:25000}).then(h=>h.jsonValue());
+  const before=await p.waitForFunction(choices=>{const s=window.__witnessUseRead();return s.ready&&(choices||s.preferredRoute)?s:false},choices,{timeout:25000}).then(h=>h.jsonValue());
   // Locator.tap's auto-wait took long enough for the independent beat to
   // cross the whole plaza in CI. Dispatch the same real touchscreen input
   // directly at the observed, currently hit-tested USE button center. The
   // captured trusted event still has to hit USE with the real live Dex prompt.
-  const [x,y,w,h]=before.rect;await p.touchscreen.tap(x+w/2,y+h/2);
+  const [x,y,w,h]=before.rect;
+  if(choices){
+    // Use a fresh actual westbound beat receipt rather than a late stationary
+    // row so the reported east side is a real later walking choice. This is
+    // only timing the trusted action, not altering either NPC or player.
+    const dev=await actor.c.newCDPSession(p);try{
+      const start=performance.now(),deadline=start+35000;let gate;
+      while(performance.now()<deadline){
+        const w=actor.officerWindow,r=w?.row;
+        if(w?.receivedAt>=start&&performance.now()-w.receivedAt<=250&&r[6]>before.officer[6]&&validOfficerRoutine(r)&&
+          r[9]===0&&r[10]==='civic-watch'&&r[5]===1&&Math.sin(r[4])<-.99&&r[1]>=-2.6&&r[1]<=-1.6){gate=w;break;}
+        await delay(25);
+      }
+      assert.ok(gate,'fresh real westbound civic beat before endpoint hold');
+      console.log('native officer decision admission gate',JSON.stringify(gate));
+      await dev.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+w/2,y:y+h/2,id:1}]});
+      await dev.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    }finally{await dev.detach();}
+  }else await p.touchscreen.tap(x+w/2,y+h/2);
   const deadline=Date.now()+8000;
   while(Date.now()<deadline&&actor.requests.filter(m=>m.op==='resident-confront').length===sent)await delay(100);
   if(actor.requests.filter(m=>m.op==='resident-confront').length!==sent+1){
@@ -166,18 +189,18 @@ async function verifyUse(actor,before,sent){
   assert.equal(actor.requests.findLast(m=>m.op==='resident-confront')?.npc,'dex');
 }
 async function armAudit(c){
- await c.p.evaluate(id=>{
-  const audit=window.__civicOfficerVisitAudit=[];const end=performance.now()+60000;
+ await c.p.evaluate(({id,choices})=>{
+  const audit=window.__civicOfficerVisitAudit=[];const end=performance.now()+(choices?95000:60000);
   function frame(now){
    const cc=window.__cityCitizens,all=cc?.agents.filter(a=>a.named?.id===id)||[],a=all[0],r=window.__citySharedResidents?.find(r=>r[0]===id),s=a?.slot;
-   if(r?.[7]==='responding'&&a?.sharedResidentRevision===r[6]&&a.authorityBound&&!a.hidden&&s?.root.visible){
+   if((r?.[7]==='responding'||choices&&r?.[8]==='aion-duty')&&a?.sharedResidentRevision===r[6]&&a.authorityBound&&!a.hidden&&s?.root.visible){
     const neck=s.bones?.neck,head=s.bones?.head,neckDelta=Math.max(0,...[neck,head].filter(b=>b&&s.saved?.has(b)).map(b=>b.quaternion.angleTo(s.saved.get(b))));
     const yawError=Math.abs(Math.atan2(Math.sin(s.root.rotation.y-r[4]),Math.cos(s.root.rotation.y-r[4])));
     audit.push({at:performance.now(),row:r,count:all.length,roe:cc.agents.filter(a=>a.named?.id==='roe').length,model:a.model,mesh:!!s.root.getObjectByProperty('isSkinnedMesh',true),xyz:[a.x,a.y,a.z],root:s.root.position.toArray(),gap:Math.hypot(a.x-r[1],a.z-r[3]),yawError,speed:a.v,walk:a.walkWeight,check:a.sharedIncidentW,neckDelta,tag:a.tag?.textContent,tagVisible:a.tag?.style.display!=='none',active:window.__cityWanted.active,player:window.__city.P.pos.toArray()});
    }
    if(audit.length<1200&&now<end)requestAnimationFrame(frame);
   }requestAnimationFrame(frame);
- },id);
+ },{id,choices});
 }
 async function until(fn,ms=20000){const end=Date.now()+ms;while(Date.now()<end){const v=fn();if(v)return v;await delay(100)}assert.fail('timed out awaiting actual shared wire receipt')}
 async function initial(c){
@@ -220,7 +243,7 @@ try{
  await frozen.send('Page.setWebLifecycleState',{state:'frozen'});try{observer=await open(false)}finally{await frozen.send('Page.setWebLifecycleState',{state:'active'});await frozen.detach()}
  await actor.p.bringToFront();
  const before=await Promise.all([initial(actor),initial(observer)]);
- for(const s of before){assert.equal(s.count,1);assert.equal(s.roe,1);assert.equal(s.model,'patrol-officer');assert.equal(s.active,false)}
+ for(const s of before){if(choices)assert.ok(validOfficerRoutine(s.row));assert.equal(s.count,1);assert.equal(s.roe,1);assert.equal(s.model,'patrol-officer');assert.equal(s.active,false)}
  await framePhone(actor);await activate(actor);await Promise.all([armAudit(actor),armAudit(observer)]);
  const seqBefore=Math.max(...actor.civic.map(c=>c.lastSeq)),sent=actor.requests.filter(m=>m.op==='resident-confront').length;
  // Real interaction at the known stable Dex position. While the authentic
@@ -242,11 +265,33 @@ try{
  await verifyUse(actor,touchBefore,sent);
  assert.ok(trace[0].filter(s=>s.row[8]===event.seq).every(s=>s.active===true),'officer never changed the active player mode');
  assert.ok(trace[1].filter(s=>s.row[8]===event.seq).every(s=>s.active===false),'officer never activated the passive visitor');
- const rendered=[verifyRender(trace[0],event.seq,actor.rows),verifyRender(trace[1],event.seq,observer.rows)];
+ const rendered=[],renderFailures=[];
+ for(const [i,c] of clients.entries())try{rendered.push(verifyRender(trace[i],event.seq,c.rows));}
+ catch(e){if(!choices)throw e;renderFailures.push(e);console.log('existing strict visit render gate failed',JSON.stringify({touch:c.touch,message:e.message}));}
+ // The optional follow-up test still captures independent evidence if a
+ // preceding native rendering gate fails. Never mark this run green unless
+ // ALL of the original gait/pose/visit assertions also passed.
+ if(choices)for(const [i,frames] of trace.entries()){
+  const first=frames.findIndex(f=>f.row[7]==='responding');
+  const ordinary=frames.slice(0,first).find(f=>validOfficerRoutine(f.row)&&f.row[10]==='civic-watch'&&f.count===1&&f.roe===1&&f.mesh&&f.gap<.45&&f.tagVisible&&f.tag?.match(/Walking the plaza beat|Watching the plaza/));
+  assert.ok(ordinary,'actual ordinary duty before accepted event');assert.deepEqual(clients[i].rows.get(ordinary.row[6]),ordinary.row);
+ }
  // Only this explicit native player input stands down after the actual
  // officer already returned; the municipal response never changes mode.
  await press(actor,actor.p.getByRole('button',{name:'Stand down',exact:true}));
  await actor.p.waitForFunction(()=>!window.__cityWanted.active,null,{timeout:15000});
+ if(choices){
+  const matched=await Promise.all(clients.map(c=>c.p.waitForFunction(seq=>{
+    const f=window.__civicOfficerVisitAudit||[],good=f.filter(s=>s.row[7]==='normal'&&s.row[8]==='aion-duty'&&s.row[9]===1&&s.row[10]==='civic-followup'&&s.row[11]===seq&&
+      s.count===1&&s.roe===1&&s.model==='patrol-officer'&&s.mesh&&s.gap<.45&&s.tagVisible&&s.row[5]===1&&s.walk>.15&&s.speed>.15&&s.tag==='Officer Rowan Hale · Precinct 1 · Checking the reported side');
+    return good.length>=2&&good.at(-1).xyz[0]-good[0].xyz[0]>.35?[good[0],good.at(-1)]:false;
+  },event.seq,{timeout:40000}).then(h=>h.jsonValue())));
+  for(const [i,frames] of matched.entries())for(const f of frames){assert.deepEqual(clients[i].rows.get(f.row[6]),f.row);assert.ok(dist(f.xyz,f.root)<.1);}
+  const commonChoice=[...actor.rows.values()].find(r=>validOfficerRoutine(r)&&r[10]==='civic-followup'&&r[11]===event.seq&&observer.rows.has(r[6]));
+  assert.ok(commonChoice);assert.deepEqual(observer.rows.get(commonChoice[6]),commonChoice);
+  assert.ok(matched[1].every(f=>f.active===false));
+  console.log('native independently chosen municipal follow-up after return',JSON.stringify({cause:event,matched,commonChoice}));
+ }
  const final=await Promise.all([initial(actor),initial(observer)]);
  for(const [i,c] of [actor,observer].entries()){
   assert.equal(final[i].active,false);assert.ok(dist(final[i].player,before[i].player)<.25,'no player teleport due to officer');assert.equal(final[i].count,1);assert.equal(final[i].roe,1);
@@ -256,7 +301,8 @@ try{
   if(shots)await c.p.screenshot({path:shots+'/officer-visit-'+(c.touch?'phone':'desktop')+'-returned.png'});
  }
  console.log('native civic municipal visit',JSON.stringify({event,source,wire:[a,b],rendered,final}));
+ if(renderFailures.length)throw renderFailures[0];
 }catch(e){
  for(const c of clients){console.log('municipal visit diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-24),civic:c.civic.slice(-3),requests:c.requests.slice(-5),audit:await c.p.evaluate(()=>window.__civicOfficerVisitAudit).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/officer-visit-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{})}
  throw e;
-}finally{for(const c of contexts)await c.close();await browser.close()}
+}finally{for(const c of contexts)await c.close();for(const b of browsers)await b.close()}

@@ -56,7 +56,7 @@ import './blackhole-dive.mjs';   // fly into a token black hole: lensing, time d
 import './city-space.mjs';   // CC BY ISS (BlendRuN) + CB1 (Keremz) in the City sky and on the airport pad, in-City docking flight; ?space=0 disables, see city-credits.html
 import './ember-bar-building.mjs';   // THE EMBER BAR: its own tavern on the BURN ring road (procedural exterior; interior = tower-interior.js 'ember' venue); ?emberbar=0 disables
 import './memes-circle.mjs';   // CIRCLE OF XRPL MEMES quarter + downtown ALPHA LIST (data /api/memes-circle; ?memes=0 disables; zone atmosphere never touches the weather)
-import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip} from '../mine/city-return.mjs';
+import {MINE_TRIP,canLaunchMine,tripFor,takeCityTrip,mineCityEnabled,minePortalEnabled} from '../mine/city-return.mjs';
 import {installMineEntrance} from './mine-entrance.mjs';
 import {canonicalMineSite,reserveMineSite,releaseMineReservations} from './mine-entrance-core.mjs';
 import { createBurnCityExperienceRegistry, registerGolfPractice } from './experience-registry.mjs';
@@ -150,7 +150,7 @@ function launchEmberMine(){
   window.__burnTowerOpen||window.__undercroft?.active||window.__exploreLock?.()||window.__boat?.active||window.__skate?.active||
   window.__traffic?.loaners?.active||window.__fleetShip?.()||window.__jetThrust||JET.on||JET.fly||WEB.a||WEB.mom.lengthSq()>.01||
   window.__npcChatOpen||document.querySelector('dialog[open]'));
- if(!canLaunchMine({preview:Q.get('mine')==='1',ready:window.__ready===true,xrpl:!planet,mode,grounded:P.onGround,passive:window.__cityWanted?.canLeaveForPractice===true,blocked,safeGround:mineSafeGround(P.pos),pose}))
+ if(!canLaunchMine({preview:mineCityEnabled(Q),ready:window.__ready===true,xrpl:!planet,mode,grounded:P.onGround,passive:window.__cityWanted?.canLeaveForPractice===true,blocked,safeGround:mineSafeGround(P.pos),pose}))
   throw Error('Stand safely on foot in BURN City, outside a pursuit or vehicle.');
  const ticket=crypto.randomUUID(),v=tripFor(location.href,pose,ticket);
  if(!v)throw Error('Could not preserve your city position.');
@@ -161,7 +161,7 @@ function launchEmberMine(){
 }
 const EXPERIENCE_REGISTRY = window.__burnExperienceRegistry = createBurnCityExperienceRegistry({
  launchers: {
-  ...(Q.get('mine')==='1' && Q.get('planetary')!=='1' && (!Q.has('city')||Q.get('city')==='xrpl') ? {'ember-mine':launchEmberMine} : {}),
+  ...(mineCityEnabled(Q) ? {'ember-mine':launchEmberMine} : {}),
   ...(golfCityEnabled(Q,'xrpl') ? {'golf-practice': () => launchGolfPractice()} : {}),
   ...(Q.get('space') !== '0' ? {
    'orbital-flight': () => launchCb1('iss'),
@@ -818,7 +818,7 @@ if(!planet&&connectedRoads&&N.XRP){
 // road clearance (streets are 9.6 m incl. sidewalks); used deterministically by every placement below and by the load-time audit
 const ROAD_HW=4.8,onRoad=(x,z,pad=0)=>streets.some(s=>(s.type==='ring'?Math.abs(Math.hypot(x-s.c.x,z-s.c.z)-s.r):segD(x,z,s.a,s.b))<ROAD_HW+pad);window.__streetsDef=streets;window.__onRoad=onRoad;
 // Reserve the same physical mine site before quality-dependent scenery.
-const mineEntranceSite=!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available?
+const mineEntranceSite=!planet&&minePortalEnabled(Q)&&EXPERIENCE_REGISTRY.get('ember-mine')?.available?
  canonicalMineSite({streets,colliders,launchpad:LPD.c,park:PARKA,lakeAngle:window.__lakePref??.35,inLake:estateLake(BASE_NODES,[LPD.c])}):null;
 const mineEntranceReservations=reserveMineSite(mineEntranceSite,colliders);
 let mineSurfaceCollider=null;
@@ -2305,7 +2305,7 @@ g.setAttribute('bi',new THREE.BufferAttribute(new Float32Array(g.attributes.posi
    im.visible=far>0;im.instanceMatrix.needsUpdate=true})}}
 
 // Optional physical local-practice entrance. Same validated launcher and return.
-if(!planet&&Q.get('mine')==='1'&&Q.get('mineportal')==='1'&&EXPERIENCE_REGISTRY.get('ember-mine')?.available){
+if(!planet&&minePortalEnabled(Q)&&EXPERIENCE_REGISTRY.get('ember-mine')?.available){
  try{mineSurfaceCollider=installMineEntrance({THREE,scene:S,site:mineEntranceSite,reservations:mineEntranceReservations,streets,colliders,props:window.__props,estate:ESTATE,isWet:wet,
   canOffer:p=>window.__ready===true&&mode==='explore'&&P.onGround&&window.__cityWanted?.canLeaveForPractice===true&&mineSafeGround(p),
   enter:()=>void EXPERIENCE_REGISTRY.enter('ember-mine').then(result=>{if(!result.ok)window.__bcToast?.(result.error?.message||'Ember Mine entrance unavailable');}),debug:Q.get('debug')==='1'})?.collider??null;}

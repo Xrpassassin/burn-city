@@ -30,6 +30,9 @@ export const SPECS = [
     atlas: { main: 'Material.007', bright: 1.6, glowRed: true, patches: [
       { mat: 'Material.002', rgb: [14, 14, 18] }, { mat: 'Material.011', rgb: [70, 82, 132] }, { mat: 'Material.009', rgb: [40, 160, 250], em: [70, 180, 255] }] } },
   Q('vanguard', 'Pancake', 'Green', 30),
+  // Dec 26 2026 hangar pass: two more player hulls from the same CC0 pack (silhouettes no pirate uses)
+  { ...Q('striker', 'Striker', 'Blue', 18), trisK: .55 },   // keep the pack inside the size/tris budgets (space-ship-models.test.mjs)
+  { ...Q('zenith', 'Zenith', 'Blue', 34), trisK: .55 },
   // pirates: one silhouette per enemy type, faction colour variant
   Q('cor-skiff', 'Bob', 'Red', 13),
   Q('cor-brute', 'Spitfire', 'Red', 20),
@@ -126,7 +129,7 @@ async function build(tier, data) {
   await MeshoptSimplifier.ready;
   for (const spec of SPECS) {
     const prim = doc.getRoot().listMeshes().find(m => m.getName() === spec.id).listPrimitives()[0];
-    const budget = spec.hero ? T.heroTris : T.tris; let tris = prim.getIndices().getCount() / 3;
+    const budget = Math.round((spec.hero ? T.heroTris : T.tris) * (spec.trisK || 1)); let tris = prim.getIndices().getCount() / 3;
     if (tris > budget) {
       simplifyPrimitive(prim, { simplifier: MeshoptSimplifier, ratio: budget / tris, error: .02, lockBorder: false });
       tris = prim.getIndices().getCount() / 3;

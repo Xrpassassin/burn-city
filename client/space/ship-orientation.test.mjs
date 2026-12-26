@@ -41,7 +41,7 @@ for (const [yaw, pitch] of poses) { const q = SM.shipQuat('cb1', yaw, pitch).mul
 // ---- free flight under the space root (Dec 9 fix): pilot-game poses your hull with LOCAL coordinates inside the
 // space_roam root at y 60 km. Object3D.lookAt takes a world target, so the old path aimed every custom hull at the ground.
 // Expected nose offsets per pilotable model (audit renders: every GLB nose already −Z): a change here must be deliberate.
-const EXPECTED_NOSE = { cb1: [0, 0], talon: [0, 0], raptor: [0, 0], prospector: [0, 0], warden: [0, 0], mender: [0, 0], vanguard: [0, 0] };
+const EXPECTED_NOSE = { cb1: [0, 0], talon: [0, 0], raptor: [0, 0], prospector: [0, 0], warden: [0, 0], mender: [0, 0], vanguard: [0, 0], striker: [0, 0], zenith: [0, 0] };
 for (const [id, o] of Object.entries(EXPECTED_NOSE)) assert.deepEqual([...SM.NOSE_OFFSET[id]], o, 'nose offset ' + id);
 for (const id of pilotable) assert.ok(id in EXPECTED_NOSE, 'expected nose offset listed for ' + id);
 assert.equal(typeof SM.poseShip, 'function'); assert.equal(SM.SHIP_FACING_ON, true);

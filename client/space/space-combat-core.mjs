@@ -29,7 +29,7 @@ export const CLASSES = Object.freeze({
 });
 // Orbital Frontier hulls (pilot-market.mjs ITEMS) → combat class.
 export const HULL_CLASS = Object.freeze({ cb1: 'fighter', talon: 'fighter', raptor: 'interceptor', prospector: 'gunship',
-  warden: 'gunship', mender: 'support', vanguard: 'support' });
+  warden: 'gunship', mender: 'support', vanguard: 'support', striker: 'fighter', zenith: 'gunship' });
 export const classOfHull = id => CLASSES[HULL_CLASS[id] || 'fighter'];
 
 // ---------- weapon types (Dec 9 2026; Derrik: plasma, acid, continuous laser beam) ----------
@@ -334,7 +334,7 @@ export function segHit(a, b, c, r) {
 // the baked GLBs (client/assets/space/ships/ships.glb + races/*.glb; space-combat-core.test.mjs re-reads the files).
 // Ships without a model (CB1, unknown ids) keep the class sphere. Same code on the client and in server/space-patrol.js.
 export const HULL_DIMS = Object.freeze({
-  talon: [15.2, 4, 15], raptor: [7.9, 3, 16], prospector: [10.8, 4.6, 26], warden: [13.7, 7.1, 27], mender: [21.9, 21.9, 20], vanguard: [38.3, 9.5, 30],
+  talon: [15.2, 4, 15], raptor: [7.9, 3, 16], prospector: [10.8, 4.6, 26], warden: [13.7, 7.1, 27], mender: [21.9, 21.9, 20], vanguard: [38.3, 9.5, 30], striker: [10.8, 5.7, 18], zenith: [15.9, 15.3, 34],
   'cor-skiff': [24.3, 4.7, 13], 'cor-brute': [27.9, 8.1, 20], 'rai-dart': [7.2, 4.5, 15], 'rai-hex': [16.3, 4, 16], 'syn-lancer': [16.5, 4.7, 16], 'syn-dread': [32.7, 6, 30],
   'vorr-stinger': [14, 3.1, 14], 'vorr-reaver': [24, 26.1, 24], 'lattice-drone': [10.9, 4.3, 12], 'lattice-sentinel': [30, 3, 30],
   'frt-star': [29.4, 12.6, 66], 'frt-bulk': [32.6, 15.5, 46], 'frt-felipe': [27.8, 27.8, 50], 'frt-old': [37.3, 15.6, 54], 'frt-flatbed': [38.2, 14.3, 72], 'frt-rigger': [60, 39, 46.7],

@@ -19,6 +19,8 @@ export const HULL_SPECS = Object.freeze({
   mender:     Object.freeze({ armor: 20, handling: 0.96, hardpoints: 2, bays: 4, role: 'Support' }),
   warden:     Object.freeze({ armor: 40, handling: 0.82, hardpoints: 3, bays: 3, role: 'Gunship' }),
   vanguard:   Object.freeze({ armor: 45, handling: 0.76, hardpoints: 2, bays: 5, role: 'Carrier' }),
+  striker:    Object.freeze({ armor: 30, handling: 1.12, hardpoints: 3, bays: 3, role: 'Heavy fighter' }),
+  zenith:     Object.freeze({ armor: 60, handling: 0.72, hardpoints: 4, bays: 5, role: 'Battlecruiser' }),
 });
 export const HULL_IDS = Object.freeze(Object.keys(HULL_SPECS));
 export const validHull = id => typeof id === 'string' && Object.hasOwn(HULL_SPECS, id);

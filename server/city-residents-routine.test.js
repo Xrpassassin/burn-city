@@ -71,3 +71,67 @@ test('flag-off legacy receipts and existing unrelated social actors are unchange
   valid=false;v++;m.tick(2250);assert.deepEqual(m.snapshot(),[]);m.tick(5000);
   valid=true;v++;m.tick(5250);assert.ok(Math.abs(at(m,'dex')[3]-p)<.5,'same lane and actual prior position restored, not teleported');
 });
+
+test('optional cautious executive chooses a real moving retreat only when accepted incident utility changes his destination',()=>{
+ const {validSharedWithdrawal,sharedResidentChatAvailable}=require('../client/js/citizens-core.mjs');
+ const actor=(withdrawal=true)=>makeResidents(()=>{},{now:1000,routine:true,withdrawal});
+ const bridge=createCivicRoomBridge({enabled:true}),m=actor(),room={key:'xrpl',wanted:{citywide:true},residents:m};
+ advance(m,1250,4000);
+ const pre=at(m,'calloway');
+ assert.deepEqual(pre.slice(1,4),[-9,0,54]);assert.equal(pre[9],0);
+ assert.equal(bridge.confront(room,'calloway',{x:90,y:0,z:54},4000),false);
+ assert.deepEqual(at(m,'calloway'),pre);
+ assert.equal(bridge.confront(room,'calloway',{x:-9,y:0,z:55.2},4000),true);
+ const first=at(m,'calloway');
+ assert.deepEqual(first.slice(7),['withdrawing',1,1,'recent-disturbance']);
+ assert.deepEqual(first.slice(1,4),pre.slice(1,4));assert.ok(validSharedWithdrawal(first));
+ assert.equal(sharedResidentRow([first],'calloway'),first);
+ assert.equal(sharedResidentChatAvailable('calloway',{authorityBound:true},[first],true),false);
+ assert.equal(bridge.confront(room,'calloway',{x:-9,y:0,z:55.2},4000),false);
+ assert.equal(bridge.welcome(room,4000).lastSeq,1);
+ let prev=first;let walked=false;
+ for(let t=4250;t<=7500;t+=250){
+  m.tick(t);const row=at(m,'calloway');
+  assert.ok(row[1]>=prev[1]&&row[1]-prev[1]<=.42);assert.equal(row[3],54);
+  if(row[7]==='withdrawing'){assert.ok(validSharedWithdrawal(row));if(row[1]>pre[1]+.5&&row[5])walked=true;}
+  if(row[7]==='normal')assert.deepEqual(row.slice(1,4),prev.slice(1,4));
+  prev=row;
+ }
+ assert.ok(walked);assert.deepEqual(prev.slice(1,4),[-6,0,54]);assert.deepEqual(prev.slice(7),['normal','aion-routine',1,'recent-disturbance',1]);
+ // Same real resident, opposite endpoint and recovered needs: ordinary
+ // utility already wants the quieter end. Accepted conflict does not change
+ // the goal, so the second reaction is an ordinary stationary startled one.
+ advance(m,7750,9000);const pre2=at(m,'calloway');
+ assert.equal(bridge.confront(room,'calloway',{x:-6,y:0,z:55.2},9000),true);
+ const second=at(m,'calloway');assert.equal(second[7],'startled');assert.equal(second[5],0);
+ assert.deepEqual(second.slice(1,4),pre2.slice(1,4));
+ advance(m,9250,12250);assert.deepEqual(at(m,'calloway'),second);
+ m.tick(12500);assert.deepEqual(at(m,'calloway').slice(1,4),second.slice(1,4));assert.equal(at(m,'calloway')[7],'normal');
+ advance(m,12750,15000);assert.ok(at(m,'calloway')[1]<-7);
+ assert.equal(bridge.welcome(room,15000).lastSeq,2,'choices never fabricate another event');
+ // Independent role still uses the existing stationary reaction.
+ const dexRoom={key:'xrpl',wanted:{citywide:true},residents:actor()},db=createCivicRoomBridge({enabled:true});
+ advance(dexRoom.residents,1250,4000);const d=at(dexRoom.residents,'dex');
+ assert.equal(db.confront(dexRoom,'dex',{x:3,y:0,z:d[3]},4000),true);
+ assert.equal(at(dexRoom.residents,'dex')[7],'startled');
+});
+test('withdrawal preview gates, invalid wire, route failure and ordinary fallback are closed',()=>{
+ const {validSharedWithdrawal}=require('../client/js/citizens-core.mjs');
+ const start=4000,make=(withdrawal,routine=true)=>makeResidents(()=>{},{now:1000,routine,withdrawal});
+ for(const [withdrawal,routine,civic] of [[false,true,true],[true,false,true],[true,true,false]]){
+  const m=make(withdrawal,routine),bridge=createCivicRoomBridge({enabled:civic}),room={key:'xrpl',wanted:{citywide:true},residents:m};
+  advance(m,1250,start);const r=at(m,'calloway');
+  assert.equal(bridge.confront(room,'calloway',{x:r[1],y:0,z:55.2},start),true);
+  assert.equal(at(m,'calloway')[7],'startled');assert.deepEqual(at(m,'calloway').slice(1,4),r.slice(1,4));
+ }
+ let v=1,valid=true;const m=makeResidents(()=>{},{now:1000,routine:true,withdrawal:true,view:()=>({v}),map:()=>valid,blocked:()=>false});
+ const bridge=createCivicRoomBridge({enabled:true}),room={key:'xrpl',wanted:{citywide:true},residents:m};
+ advance(m,1250,start);assert.equal(bridge.confront(room,'calloway',{x:-9,y:0,z:55.2},start),true);
+ m.tick(4250);const real=at(m,'calloway');assert.ok(validSharedWithdrawal(real));
+ for(const bad of [[...real.slice(0,8),0,...real.slice(9)],[...real.slice(0,9),2,real[10]],[...real.slice(0,10),'fake'],[...real.slice(0,1),-5,...real.slice(2)],['dex',...real.slice(1)],real.slice(0,10)]){
+  assert.equal(validSharedWithdrawal(bad),false);assert.equal(sharedResidentRow([bad],bad[0]),null);
+ }
+ valid=false;v++;m.tick(4500);assert.equal(at(m,'calloway'),undefined);
+ m.tick(6000);valid=true;v++;m.tick(6250);
+ assert.ok(Math.abs(at(m,'calloway')[1]-real[1])<=.42,'hidden invalid route returns from exact prior progress');
+});

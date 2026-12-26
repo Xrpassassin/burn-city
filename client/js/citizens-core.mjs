@@ -101,7 +101,7 @@ export function lowStreetWalkerCounts(lengths, cap=40) {
 // Authority heading wins over a locally selected conversation gaze in both
 // skinned and instanced LODs. A zero-valued conversation yaw is valid.
 export function citizenRenderYaw(actor) {
-  return actor.sharedSocial||['startled','observing','reassured'].includes(actor.sharedResidentState)||actor.named?.id===SHARED_OFFICER.id
+  return actor.sharedSocial||['startled','observing','reassured','withdrawing'].includes(actor.sharedResidentState)||actor.named?.id===SHARED_OFFICER.id
     ? actor.yaw : (actor.chatYaw ?? actor.yaw);
 }
 
@@ -222,6 +222,12 @@ export function sharedSocialActivity(row,id){
 }
 // Optional decision receipts are restricted to the two existing checked
 // lanes. The label describes an actual goal, not a new city destination.
+export function validSharedWithdrawal(row){
+  return Array.isArray(row)&&row.length===11&&row[0]==='calloway'&&row[7]==='withdrawing'&&
+    row.slice(1,5).every(Number.isFinite)&&row[1]>=-9&&row[1]<=-6&&row[2]===0&&row[3]===54&&
+    (row[5]===0||row[5]===1)&&Number.isSafeInteger(row[6])&&row[6]>0&&Number.isSafeInteger(row[8])&&row[8]>0&&
+    (row[9]===0||row[9]===1)&&row[10]==='recent-disturbance';
+}
 export function validSharedRoutine(row){
   return Array.isArray(row)&&(row[10]==='recent-disturbance'?row.length===12&&Number.isSafeInteger(row[11])&&row[11]>0:row.length===11)&&row[7]==='normal'&&row[8]==='aion-routine'&&row.slice(1,5).every(Number.isFinite)&&(row[5]===0||row[5]===1)&&Number.isSafeInteger(row[6])&&row[6]>0&&
     (row[9]===0||row[9]===1)&&['recent-disturbance','rest-need','route-interest','role-preference'].includes(row[10])&&row[2]===0&&
@@ -249,7 +255,7 @@ export function sharedOfficerActivity(row){
 export function sharedResidentRow(rows, id) {
   if(!Array.isArray(rows))return null;
   return rows.find(r=>Array.isArray(r)&&r.length>=8&&r[0]===id&&r.slice(1,5).every(Number.isFinite)&&
-    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)||validSocialHelp(r)):(r[7]==='normal'&&(id===SHARED_OFFICER.id?r.length===8||validOfficerRoutine(r):!SHARED_RESIDENT_IDS.includes(id)||r.length===8||validSharedRoutine(r)))||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&(r.length===9||(id==='dex'&&r[7]==='reassured'&&r.length===11&&r[9]==='npc-help'&&r[10]==='resident-19'&&r[1]===4&&r[2]===0&&r[3]>=54&&r[3]<=55))&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
+    (r[5]===0||r[5]===1)&&Number.isInteger(r[6])&&r[6]>0&&(SHARED_SOCIAL_IDS.includes(id)?r[7]==='normal'&&((r.length===10&&SOCIAL_STAGES.includes(r[8])&&SOCIAL_PHASES.includes(r[9]))||validSocialDecision(r)||validSocialHelp(r)):(r[7]==='normal'&&(id===SHARED_OFFICER.id?r.length===8||validOfficerRoutine(r):!SHARED_RESIDENT_IDS.includes(id)||r.length===8||validSharedRoutine(r)))||(id===SHARED_OFFICER.id?r[7]==='acknowledging'||(r[7]==='responding'&&r.length===10&&Number.isSafeInteger(r[8])&&r[8]>0&&['approach','check','return'].includes(r[9])&&r[5]===(r[9]==='check'?0:1)):r[7]==='startled'||validSharedWithdrawal(r)||(SHARED_RESIDENT_IDS.includes(id)&&['observing','reassured'].includes(r[7])&&(r.length===9||(id==='dex'&&r[7]==='reassured'&&r.length===11&&r[9]==='npc-help'&&r[10]==='resident-19'&&r[1]===4&&r[2]===0&&r[3]>=54&&r[3]<=55))&&Number.isSafeInteger(r[8])&&r[8]>0&&r[5]===0))))||null;
 }
 export function sharedResidentInteractable(row){return ['normal','observing','reassured'].includes(row?.[7]);}
 export function sharedResidentChatAvailable(id, actor, rows, enabled, socialEnabled=false) {

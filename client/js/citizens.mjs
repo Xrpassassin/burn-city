@@ -10,7 +10,7 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
+import { validateCitizen, activeEntry, resolvePlace, pickNear, budgetFor, sharedResidentRequired, sharedResidentRow, SHARED_OFFICER, socialResidentSlots, sharedSocialPair, sharedSocialActivity, sharedRoutineActivity, validSharedRoutine, validSharedWithdrawal, sharedOfficerActivity, validOfficerRoutine, preserveSocialLocal, restoreSocialLocal, citizenRenderYaw } from './citizens-core.mjs';
 import { initMotion, stepMotion, makeGrid, avoidPush, separateCitizen, MOTION, wrap, stepCitizenChatPose, sharedSocialFrameDelta, stepSharedSocialMotion } from './citizens-motion.mjs';
 import { DISTRICT_CAST, districtTargets, makeDistrict } from './citizens-district.mjs';
 import { activeNpcChatAgent, syncSharedNpcChat } from './npc-chat.mjs';
@@ -314,7 +314,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
         const dutyOfficer=sharedId===SHARED_OFFICER.id,observing=['observing','reassured'].includes(state)||['observing','reassured'].includes(a.sharedResidentState);
-        const routine=validSharedRoutine(row)||validOfficerRoutine(row);
+        const withdrawing=validSharedWithdrawal(row),routine=withdrawing||validSharedRoutine(row)||validOfficerRoutine(row);
         const bounded=dutyOfficer||observing||routine,receiptDt=social?socialDt:bounded?wallDt:dt;
         const ease=1-Math.exp(-12*receiptDt);
         // The beat actor or witness must catch up to its actual server row on a
@@ -345,7 +345,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         const returnVisual=social&&sharedId==='resident-19'?sharedHelpPresentation.activity(row,oldX,a.x,now):null;
         if(returnVisual){a.sharedHelpReturnRevision=returnVisual.revision;a.sharedHelpReturnSeq=returnVisual.seq;}
         else{delete a.sharedHelpReturnRevision;delete a.sharedHelpReturnSeq;}
-        a.sharedLifeActivity=social?(returnVisual?'Returning to plaza':sharedSocialActivity(row,sharedId)):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
+        a.sharedLifeActivity=social?(returnVisual?'Returning to plaza':sharedSocialActivity(row,sharedId)):sharedId===SHARED_OFFICER.id?(state==='acknowledging'?'Checking on citizen':state==='responding'?({approach:'Walking to reported incident',check:'Checking incident area',return:'Returning to plaza beat'}[row[9]]):sharedOfficerActivity(row)||(moving?'Walking the plaza beat':'Watching the plaza')):withdrawing?(moving?'Leaving the disturbance':'Taking space') :a.sharedResidentState==='startled'?'Startled':state==='observing'?'Noticed a disturbance':state==='reassured'?(row[9]==='npc-help'?'Reassured by Morgan':'Thanks for checking in'):sharedRoutineActivity(row)|| (sharedId==='dex'?(moving?'Mapping the plaza':'Checking the route'):(moving?'Walking downtown':'Taking a moment'));
         // A held server row can still be approaching on a slow display.
         // Advance real gait by covered distance until the visible body arrives.
         const moved=Math.hypot(a.x-oldX,a.z-oldZ);
@@ -445,7 +445,7 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       a.tag.style.display = a.bub.style.display = on ? '' : 'none'; if (!on) continue;
       const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H; a.tag.classList.toggle('czSharedSocial',!!a.sharedSocial); a.tag.textContent = a.sharedSocial?a.sharedSocialProfile.name+'\n'+a.sharedLifeActivity:(a.named?.name || a.mind.profile.name) + (a.named?.faction ? ' · ' + a.named.faction : '') + (a.sharedLifeActivity || a.entry?.activity || a.lifeState ? ' · ' + (a.sharedLifeActivity || a.entry?.activity || a.lifeState) : '');
       a.tag.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; a.bub.style.transform = `translate(${x}px,${y - 16}px) translate(-50%,-100%)`;
-      if(a.sharedSocial||['startled','observing','reassured'].includes(a.sharedResidentState)||a.named?.id===SHARED_OFFICER.id){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
+      if(a.sharedSocial||['startled','observing','reassured','withdrawing'].includes(a.sharedResidentState)||a.named?.id===SHARED_OFFICER.id){a.bub.classList.remove('on');a.bub.textContent='';a.hideAt=0;continue;}
       if (d < 10 && now > a.next) { const D = a.named?.dialogue || []; const line = district?.recall(a.named?.id) || a.pending || (a.arrived && recallLine(a.memory, a.place)) || (a.mind && (P && Math.hypot(P.x-a.x,P.z-a.z)<6 ? npcGreeting(a.mind, a.place || a.lifeTarget?.id || 'spawn') : npcRecall(a.mind, a.place || a.lifeTarget?.id || 'spawn'))) || D[(Math.random() * D.length) | 0]; a.pending = null; if (line) { a.bub.textContent = line; a.bub.classList.add('on'); a.hideAt = now + 5000; } a.next = now + 9000 + Math.random() * 6000; }
       if (a.hideAt && now > a.hideAt) { a.bub.classList.remove('on'); a.hideAt = 0; }
     }

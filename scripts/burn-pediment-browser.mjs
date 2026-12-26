@@ -55,9 +55,38 @@ async function artState(p){return p.evaluate(async()=>{
  }
  return {plan,roles,reliefTriangles:Object.values(roles).reduce((n,v)=>n+v,0),heroTriangles,bodyCount:n.group.children.filter(o=>o.material===mat).length,art:[n.w,n.h,n.top,n.coll.r,n.coll.h],otherArt:c.E.nodes.filter(o=>o!==n&&o.mausoleumMat).length};
 });}
+// Readbacks are frozen in the browser immediately after each actual render.
+// Score the identical sampled ROI and padded exterior in one pass here in
+// Node. Repeated polymorphic in-page ROI calls once reported equal inside /
+// outside luminance and zero differences despite visibly distinct PNGs and
+// valid independent frame metrics. Never infer pixels from geometry alone.
+function scoreReadbacks(proof){
+ const {W,H,low,high}=proof.readbackBounds;
+ const a=Buffer.from(proof.current.rgba,'base64'),b=proof.previous?Buffer.from(proof.previous.rgba,'base64'):null;
+ assert.equal(a.length,W*H*4,'complete visible framebuffer readback');
+ if(b)assert.equal(b.length,a.length,'complete hidden framebuffer readback');
+ const region=()=>({n:0,sum:0,changed:0,warm:0,luma:0});
+ const insideStats=region(),previousStats=region(),outsideStats=region();
+ const addColor=(s,r,g,bl)=>{s.n++;s.warm+=r>65&&g>50&&bl>30&&r>=bl-8&&Math.abs(r-g)<70;s.luma+=.2126*r+.7152*g+.0722*bl;};
+ const addDiff=(s,ar,ag,ab,br,bg,bb)=>{const d=Math.abs(ar-br)+Math.abs(ag-bg)+Math.abs(ab-bb);s.sum+=d/3;s.changed+=d>9;};
+ for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){
+  const inside=x>=low[0]&&x<=high[0]&&y>=low[1]&&y<=high[1];
+  const padded=x>=low[0]-W*.06&&x<=high[0]+W*.06&&y>=low[1]-H*.06&&y<=high[1]+H*.06;
+  if(!inside&&(!b||padded))continue;
+  const i=(y*W+x)*4,r=a[i],g=a[i+1],bl=a[i+2],s=inside?insideStats:outsideStats;
+  addColor(s,r,g,bl);
+  if(b){addDiff(s,r,g,bl,b[i],b[i+1],b[i+2]);if(inside)addColor(previousStats,b[i],b[i+1],b[i+2]);}
+ }
+ const metrics=(s,compare=false)=>({n:s.n,mean:compare?s.sum/Math.max(1,s.n):0,fraction:compare?s.changed/Math.max(1,s.n):0,warm:s.warm/Math.max(1,s.n),luma:s.luma/Math.max(1,s.n)});
+ proof.current.roi=metrics(insideStats);delete proof.current.rgba;
+ if(b){assert.equal(previousStats.n,insideStats.n,'matched projected sample positions');proof.previous.roi=metrics(previousStats);delete proof.previous.rgba;proof.difference=metrics(insideStats,true);proof.outside=metrics(outsideStats,true);}
+ delete proof.readbackBounds;
+ return proof;
+}
+
 async function view(p,mobile,day,enabled,save){
  await p.bringToFront();await dayAt(p,day,cityBloomThreshold(day));
- return p.evaluate(async ({mobile,day,enabled,save})=>{
+ const proof=await p.evaluate(async ({mobile,day,enabled,save})=>{
    const THREE=await import('/vendor/three/build/three.module.min.js'),{burnPedimentPlan,makeBurnPedimentParts}=await import('/js/civic-mausoleum.mjs');
    const {mergeGeometries}=await import('/vendor/three/examples/jsm/utils/BufferGeometryUtils.js');
    const c=window.__city,n=c.N.BURN,plan=burnPedimentPlan(n.seg0,n.seg0.sides);
@@ -75,23 +104,16 @@ async function view(p,mobile,day,enabled,save){
    const high=[Math.min(W-1,Math.ceil(Math.max(...corners.map(v=>v[0])))),Math.min(H-1,Math.ceil(Math.max(...corners.map(v=>v[1]))))];
    const read=label=>{
      gl.finish();c.R.info.reset();const t=performance.now();c.comp.render();const pixels=new Uint8Array(W*H*4);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pixels);gl.finish();
+     // Capture immutable bytes before changing geometry or rendering again.
+     // Chunk string conversion to avoid argument-count and stack limits.
+     const chunks=[];for(let i=0;i<pixels.length;i+=16384)chunks.push(String.fromCharCode(...pixels.subarray(i,i+16384)));
+     const rgba=btoa(chunks.join(''));
      if(save)images.push([label,c.R.domElement.toDataURL('image/png').split(',')[1]]);
-     return {pixels,draws:c.R.info.render.calls,tris:c.R.info.render.triangles,ms:performance.now()-t};
+     return {pixels,rgba,draws:c.R.info.render.calls,tris:c.R.info.render.triangles,ms:performance.now()-t};
    };
-   const roi=(a,b,outside=false)=>{
-     let sum=0,changed=0,n=0,warm=0,totalL=0;
-     for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){
-       const inside=x>=low[0]&&x<=high[0]&&y>=low[1]&&y<=high[1];
-       const padded=x>=low[0]-W*.06&&x<=high[0]+W*.06&&y>=low[1]-H*.06&&y<=high[1]+H*.06;
-       if(outside?padded:!inside)continue;
-       const i=(y*W+x)*4,r=a[i],g=a[i+1],bl=a[i+2];warm+=r>65&&g>50&&bl>30&&r>=bl-8&&Math.abs(r-g)<70;
-       totalL+=.2126*r+.7152*g+.0722*bl;
-       if(b){const d=Math.abs(r-b[i])+Math.abs(g-b[i+1])+Math.abs(bl-b[i+2]);sum+=d/3;changed+=d>9;}n++;
-     }
-     return {n,mean:sum/Math.max(1,n),fraction:changed/Math.max(1,n),warm:warm/Math.max(1,n),luma:totalL/Math.max(1,n)};
-   };
+   const describe=r=>({draws:r.draws,tris:r.tris,ms:r.ms,rgba:r.rgba}),readbackBounds={W,H,low,high};
    const current=read('visible');const cam=c.C.position.toArray(),target=c.orbit.target.toArray();
-   if(!enabled)return {cam,target,day,current:{draws:current.draws,tris:current.tris,ms:current.ms,roi:roi(current.pixels)},images};
+   if(!enabled)return {cam,target,day,current:describe(current),readbackBounds,images};
    // Compare the actual visible light frame/dentils/flame and dark
    // recessed field/beam via projected front-surface pixels.
    const project=(u,y,r)=>{const v=n.group.localToWorld(new THREE.Vector3(u*fz+fx*r,y,-u*fx+fz*r)).project(c.C);return [(v.x*.5+.5)*W,(v.y*.5+.5)*H];};
@@ -123,9 +145,10 @@ async function view(p,mobile,day,enabled,save){
      }
      if(removed!==168)throw Error('actual relief triangle isolation '+removed);
      const previous=read('relief-hidden');
-     return {cam,target,day,removed,roles,contrast,current:{draws:current.draws,tris:current.tris,ms:current.ms,roi:roi(current.pixels)},previous:{draws:previous.draws,tris:previous.tris,ms:previous.ms,roi:roi(previous.pixels)},difference:roi(current.pixels,previous.pixels),outside:roi(current.pixels,previous.pixels,true),images};
+     return {cam,target,day,removed,roles,contrast,current:describe(current),previous:describe(previous),readbackBounds,images};
    }finally{for(const {o,g,copy} of replacements){o.geometry=g;copy.dispose();}c.comp.render();}
  },{mobile,day,enabled,save});
+ return scoreReadbacks(proof);
 }
 async function nativeWalk(p,ctx,mobile,w,h,test,arg){
  if(mobile){

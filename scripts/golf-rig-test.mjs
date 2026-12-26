@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 register('./golf-three-loader.mjs',import.meta.url);
 const THREE=await import('three'),{Hero}=await import('../client/undercroft/hero.js'),{golfPose,actualPalm}=await import('../client/golf/rig-pose.mjs');
-const {COURSE,COPPER_RIDGE,modelFor,heightAt}=await import('../client/golf/course.mjs');
+const {COURSE,COPPER_RIDGE,CYPRESS_HOLLOW,modelFor,heightAt}=await import('../client/golf/course.mjs');
 const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 async function realSkeleton(sex){
  const data=await readFile(new URL('../client/undercroft/assets/models/folk/folk_'+sex+'.glb',import.meta.url));
@@ -25,7 +25,7 @@ async function realSkeleton(sex){
 let maxGrip=0, maxFootDrift=0,minHead=99,minKnee=180,maxKnee=0,samples=0;
 for(const sex of ['m','f']){
  const {holder,hero,rest}=await realSkeleton(sex);let sexGrip=0;
- const cases=[...([COURSE.tee,{x:1,z:82},{x:4,z:129}].map(origin=>({origin,terrain:heightAt}))),...([COPPER_RIDGE.tee,{x:-13.29848,z:169.06611},{x:23.76593,z:231.28146}].map(origin=>({origin,terrain:modelFor(COPPER_RIDGE).heightAt})))];
+ const cases=[...([COURSE.tee,{x:1,z:82},{x:4,z:129}].map(origin=>({origin,terrain:heightAt}))),...([COPPER_RIDGE.tee,{x:-13.29848,z:169.06611},{x:23.76593,z:231.28146}].map(origin=>({origin,terrain:modelFor(COPPER_RIDGE).heightAt}))),...([CYPRESS_HOLLOW.tee,{x:-8.856900758244159,z:157.31793895722276}].map(origin=>({origin,terrain:modelFor(CYPRESS_HOLLOW).heightAt})))];
  for(const {origin,terrain} of cases)for(const angle of [0,35,180,-120])for(const kind of ['5i','putter']){
    golfPose(holder,hero,rest,origin,angle,0,kind,terrain);
    const f0=['foot_l','foot_r'].map(n=>hero.bones[n].getWorldPosition(V()));

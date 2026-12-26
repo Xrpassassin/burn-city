@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {COURSE,HOLES,COPPER_RIDGE,FOUR_HOLES,modelFor,bearing,distance} from './course.mjs';
+import {COURSE,HOLES,COPPER_RIDGE,FOUR_HOLES,CYPRESS_HOLLOW,FIVE_HOLES,modelFor,bearing,distance} from './course.mjs';
 import {COURSE as LEGACY,createPractice,WINDS,readBest,saveBest,recommend} from './physics.mjs';
 import {courseGroundArt,ART_WIDTH,ART_HEIGHT} from './course-art.mjs';
-import {createRound,readRoundBest,saveRoundBest,ROUND_PAR,ROUND_BEST_KEY,ROUND4_BEST_KEY} from './round.mjs';
-import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL} from '../../scripts/golf-round-test-plan.mjs';
+import {createRound,readRoundBest,saveRoundBest,ROUND_PAR,ROUND_BEST_KEY,ROUND4_BEST_KEY,ROUND5_BEST_KEY} from './round.mjs';
+import {ROUND_PLAN,ROUND_TOTAL,ROUND4_PLAN,ROUND4_TOTAL,ROUND5_PLAN,ROUND5_TOTAL} from '../../scripts/golf-round-test-plan.mjs';
 const play=(game,h,[id,a,p,spin])=>{
  assert.equal(game.start(id,bearing(game.state.ball,h.pin)+a,p,{spin}),true);
  for(let i=0;i<200&&['swing','moving'].includes(game.state.phase);i++)game.advance(.25);
@@ -101,4 +101,47 @@ test('four-hole preview uses actual safe left drive, green backspin and slope pu
  assert.equal(saveRoundBest(storage,score),false);assert.equal(saveRoundBest(storage,score,{extended:true}),true);
  assert.equal(readRoundBest(storage,{extended:true}),ROUND4_TOTAL);assert.equal(store.get(ROUND4_BEST_KEY),String(ROUND4_TOTAL));assert.equal(readRoundBest(storage),ROUND_TOTAL);assert.equal(readBest(storage),2);
  assert.equal(legacy.course,COURSE);assert.equal(legacy.snapshot().total,0);assert.equal(createRound({extended:true}).snapshot().total,0);
+});
+
+test('Cypress Hollow is a real downhill par 3 with a safe fairway, dangerous paired bunkers and exact texture lies',()=>{
+ const h=CYPRESS_HOLLOW,m=modelFor(h),b=h.bounds;
+ assert.deepEqual(FIVE_HOLES.slice(0,4),FOUR_HOLES);assert.equal(FIVE_HOLES[4],h);
+ assert.equal(h.par,3);assert.ok(Math.abs(m.heightAt(h.tee.x,h.tee.z)-m.heightAt(h.pin.x,h.pin.z)-4.8)<1e-8);
+ assert.equal(m.surfaceAt(h.tee.x,h.tee.z),'tee');assert.equal(m.surfaceAt(h.pin.x,h.pin.z),'green');
+ for(const sand of h.bunkers)assert.equal(m.surfaceAt(sand.x,sand.z),'sand');
+ assert.ok(m.heightAt(h.tee.x,h.tee.z)>m.heightAt(-4,116)+2);
+ const art=courseGroundArt(h),names=['rough','fairway','green','tee','sand'],dx=(b.maxX-b.minX)/ART_WIDTH,dz=(b.maxZ-b.minZ)/ART_HEIGHT;
+ for(let j=0;j<ART_HEIGHT;j++)for(let i=0;i<ART_WIDTH;i++){
+  const x=b.minX+(i+.5)*dx,z=b.minZ+(j+.5)*dz;
+  assert.equal(names[art.lies[j*ART_WIDTH+i]],m.surfaceAt(x,z));assert.ok(m.heightAt(x,z)>h.baseY);
+ }
+ assert.equal(art.pixels.byteLength,524288);
+ const safe=createPractice({course:h,wind:WINDS[1]}),risk=createPractice({course:h,wind:WINDS[1]});
+ play(safe,h,ROUND5_PLAN[4][0]);play(risk,h,['4h',5,94,'neutral']);
+ assert.equal(safe.state.shot.firstLanding.lie,'fairway');assert.equal(m.surfaceAt(safe.state.ball.x,safe.state.ball.z),'green');
+ const d=distance(safe.state.ball,h.pin);assert.ok(d>2.3&&d<2.35);
+ assert.equal(m.surfaceAt(risk.state.ball.x,risk.state.ball.z),'sand');
+ assert.throws(()=>modelFor({...h}));
+});
+test('five-hole practice uses 12 real shots, safe state transitions and independent old PBs',()=>{
+ const store=new Map(),storage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
+ saveBest(storage,2);store.set(ROUND_BEST_KEY,String(ROUND_TOTAL));store.set(ROUND4_BEST_KEY,String(ROUND4_TOTAL));
+ const opts={five:true},r=createRound(opts);
+ assert.equal(r.snapshot().par,17);assert.equal(readRoundBest(storage,opts),null);
+ assert.equal(r.capture(),false);assert.equal(r.next(),false);
+ for(const [i,h] of FIVE_HOLES.entries()){
+  const g=r.game;assert.equal(r.course,h);assert.equal(g.state.contactCount,0);assert.equal(g.state.strokes,0);
+  assert.deepEqual(g.state.wind,WINDS[i%WINDS.length]);assert.equal(r.next(),false);
+  for(const [j,shot] of ROUND5_PLAN[i].entries()){
+   play(g,h,shot);assert.equal(g.state.contactCount,j+1);assert.equal(g.state.strokes,j+1);assert.equal(g.state.penalties,0);
+   if(g.state.phase!=='holed'){assert.equal(r.capture(),false);assert.equal(saveRoundBest(storage,r.snapshot(),opts),false)}
+  }
+  assert.equal(g.state.phase,'holed');assert.equal(g.state.ball.x,h.pin.x);assert.equal(g.state.ball.z,h.pin.z);
+  assert.equal(r.capture(),true);assert.equal(r.capture(),false);
+  if(i<FIVE_HOLES.length-1){assert.equal(saveRoundBest(storage,r.snapshot(),opts),false);assert.equal(r.next(),true);assert.equal(r.next(),false)}
+ }
+ const score=r.snapshot();assert.equal(score.complete,true);assert.equal(score.total,ROUND5_TOTAL);assert.deepEqual(score.holes.map(h=>h.strokes),[2,2,3,3,2]);assert.equal(r.next(),false);
+ assert.equal(saveRoundBest(storage,score),false);assert.equal(saveRoundBest(storage,score,{extended:true}),false);
+ assert.equal(saveRoundBest(storage,score,opts),true);assert.equal(saveRoundBest(storage,score,opts),false);
+ assert.equal(readRoundBest(storage,opts),ROUND5_TOTAL);assert.equal(store.get(ROUND5_BEST_KEY),String(ROUND5_TOTAL));assert.equal(readRoundBest(storage),ROUND_TOTAL);assert.equal(readRoundBest(storage,{extended:true}),ROUND4_TOTAL);assert.equal(readBest(storage),2);
 });

@@ -4,6 +4,7 @@ import { equipGuestHuman, getWardrobeModel, login, refreshWardrobe, rememberWard
 import { openEstateXamanSignIn } from './estates-xaman-signin.mjs';
 import { wardrobePreview } from './wardrobe-preview.mjs';
 import { companionStatus, refreshCompanion, setCompanion } from './raccoon-companion.mjs';
+import { chickenStatus, refreshChicken, setChicken } from './chicken-companion.mjs';
 
 function walletLink(raw) {
   try {
@@ -176,6 +177,32 @@ export async function openWardrobe() {
       row.append(text, toggle);
       list.append(row);
     }
+    // Optional Chicken Companion: free for players who own a Chicken Run / Roost chicken, never a purchase.
+    {
+      const cs = chickenStatus();
+      const row = el('div'); row.className = 'wardrobe-companion'; row.dataset.chickenCompanion = cs.owner ? (cs.on ? 'on' : 'off') : 'locked';
+      const text = el('span', 'Chicken Companion');
+      const flock = cs.count > 1 ? ` Your flock of ${cs.count} follows you.` : '';
+      const note = el('small', cs.owner ? 'Follows you around the city. Free for Chicken Run chicken owners.' + flock : cs.signedIn ? 'Own a chicken from Chicken Run (The Roost) to unlock' : 'Sign in with a wallet that owns a Chicken Run chicken to unlock');
+      note.className = 'wardrobe-companion-note'; note.style.cssText = 'display:block;opacity:.75;font-size:12px';
+      text.append(note);
+      const label = !cs.owner ? '🔒 Locked' : cs.on ? 'On · turn off' : 'Off · turn on';
+      const toggle = button(label, async () => {
+        if (!chickenStatus().owner) return;
+        toggle.disabled = true;
+        const next = !chickenStatus().on;
+        await setChicken(next);
+        if (!dialog.open) return;
+        const after = chickenStatus();
+        say(after.on ? (after.count > 1 ? 'Your Chicken Run flock is following you.' : 'Your Chicken Run chicken is following you.') : after.owner ? 'Chicken Companion turned off.' : 'Own a chicken from Chicken Run to unlock the Chicken Companion.');
+        render();
+      });
+      toggle.disabled = busy || !cs.owner;
+      toggle.setAttribute('aria-pressed', String(cs.owner && cs.on));
+      toggle.setAttribute('aria-label', cs.owner ? (cs.on ? 'Turn off Chicken Companion' : 'Turn on Chicken Companion') : 'Chicken Companion locked. Own a chicken from Chicken Run to unlock');
+      row.append(text, toggle);
+      list.append(row);
+    }
   }
   async function choose(look, owned, emote = false) {
     if (busy) return;
@@ -237,6 +264,7 @@ export async function openWardrobe() {
   renderBasics();
   say('Loading premium items…');
   void refreshCompanion().then(() => { if (dialog.open) render(); });
+  void refreshChicken().then(() => { if (dialog.open) render(); });
   try {
     state = await refreshWardrobe();
     if (!dialog.open) return;

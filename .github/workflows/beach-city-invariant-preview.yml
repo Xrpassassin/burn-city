@@ -10,6 +10,9 @@ on:
       - 'client/js/city-building-placement.mjs'
       - 'client/js/beach-layout-core.mjs'
       - 'client/js/beach-city-invariants.mjs'
+      - 'client/js/beach-vehicle-clearance*'
+      - 'client/js/beach-visitor-life*'
+      - 'client/js/beach-fleet-art*'
       - 'client/js/mine-entrance-core.mjs'
       - 'client/js/launchpad-core.mjs'
       - 'server/beach-city-invariants*'
@@ -32,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
       - run: npm ci
-      - run: node --test client/js/city-scenery-geography.test.mjs server/beach-city-invariants.test.js server/city-blockers.test.js client/js/beach-layout-core.test.mjs client/js/mine-entrance-core.test.mjs
+      - run: node --test client/js/beach-vehicle-clearance.test.mjs client/js/beach-visitor-life.test.mjs client/js/beach-fleet-art.test.mjs client/js/city-scenery-geography.test.mjs server/beach-city-invariants.test.js server/city-blockers.test.js client/js/beach-layout-core.test.mjs client/js/mine-entrance-core.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Compare actual native city tiers to server-published geography

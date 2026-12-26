@@ -4,6 +4,7 @@
 import { CITY_LAKE_DIMENSIONS, createEstatesCityLakeGeometry } from './estates-city-lake-geometry.mjs';
 import { buildBeachAccessRoute } from './beach-traffic-route.mjs';
 import { XRPL_LAKE_PREFERENCE } from './city-fixed-geography.mjs';
+import {BEACH_PEDESTRIAN} from './beach-vehicle-clearance.mjs';
 const point=(x=0,y=0,z=0)=>({x,y,z});
 const xyz=p=>point(p.x,p.y??0,p.z);
 const add=(a,b,t)=>point(a.x+b.x*t,a.y+b.y*t,a.z+b.z*t);
@@ -112,7 +113,7 @@ export function clearBeachPedestrianSegment(layout,colliders,occupied,a,b){
   const steps=Math.max(1,Math.ceil(distance/.3));
   for(let i=0;i<=steps;i++){
     const t=i/steps,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,dx=x-origin.x,dz=z-origin.z,u=dx*side.x+dz*side.z,v=dx*dir.x+dz*dir.z;
-    if(Math.abs(u)>1.78||v<2.45||v>25||!isDry(x,z)||obstacles.some(c=>c.r>0&&Math.hypot(x-c.x,z-c.z)<c.r+.42))return false;
+    if(Math.abs(u)>BEACH_PEDESTRIAN.halfWidth||v<BEACH_PEDESTRIAN.minZ||v>BEACH_PEDESTRIAN.maxZ||!isDry(x,z)||obstacles.some(c=>c.r>0&&Math.hypot(x-c.x,z-c.z)<c.r+BEACH_PEDESTRIAN.radius))return false;
   }
   return true;
 }

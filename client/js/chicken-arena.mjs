@@ -5,6 +5,9 @@ import { mountRoostFlock } from './roost-flock.mjs';
 import { mountRoostTraining } from './roost-training.mjs';
 import { withTraining } from './roost-training-core.mjs';
 import { mountRoostFeed } from './roost-feed.mjs';
+import { createRoostBirdVisual } from './roost-bird-visual.mjs';
+import { visualLevels } from './roost-shop-core.mjs';
+import { readLaserPref } from './roost-laser-core.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -452,8 +455,9 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
   const previewBird=flock[0];
   const dressedBird=()=>{
     const owned=ownedBird&&ui?.owned?.snapshot()===ownedBird?ownedBird:null;
-    if(owned)return withTraining({...previewExhibitionBird(previewBird,owned.finish,owned),name:owned.name},trainingXP);
-    return withTraining({...previewExhibitionBird(previewBird,selectedFinish||'natural',selectedOutfit),name:companionName,look:roostLook(selectedOutfit.look)},ownedBird?null:trainingXP);
+    let laser=false;try{laser=!!owned&&readLaserPref(null,localStorage.bcAcct||'');}catch{}
+    if(owned)return {...withTraining({...previewExhibitionBird(previewBird,owned.finish,owned),name:owned.name},trainingXP),visualLevels:visualLevels(trainingXP),laser};
+    return {...withTraining({...previewExhibitionBird(previewBird,selectedFinish||'natural',selectedOutfit),name:companionName,look:roostLook(selectedOutfit.look)},ownedBird?null:trainingXP),visualLevels:visualLevels(ownedBird?null:trainingXP)};
   };
   const activeFlock=()=>ownedBird||selectedFinish||following||Object.values(trainingXP||{}).some(Boolean)?[dressedBird(),...flock.slice(1)]:flock;
   let ui, loaded, loading, queuedRace, queuedYard, birds, result, elapsed = 0, lastBeat = -1, running = false, loadFailed = false, staging = null, stageElapsed = 0, champion = null;
@@ -491,7 +495,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       for (const side of [-1,1]) shape(extra, blackwood,.35+side*.155,1.54,.52,.037,.042,.035);
       const figureGroup = new THREE.Group();
       figureGroup.add(figure, extra);
-      const gear=createBirdGear(figureGroup,figure);
+      const gear=createRoostBirdVisual(figureGroup,figure);
       node.add(figureGroup);
       node.userData = { mixer, motions, extra, extraMat, gear, current: null };
     }
@@ -506,7 +510,7 @@ export function createChickenArena({ root, x, y, z, scale, mark, companionScene 
       comb.lerp(new THREE.Color(look.fear>0?0x9c36cd:0xfca381),Math.abs(look.fear)*strength*.007);
     }
     extraMat.color.copy(feathers);
-    gear(data.outfit,look);
+    gear({ outfit: data.outfit, look, levels: data.visualLevels, laser: !!data.laser, tint: false });
     for (const mat of tables[i]) {
       if (mat.name === 'Arena feathers') mat.color.copy(feathers);
       if (mat.name === 'Arena comb') mat.color.copy(comb);

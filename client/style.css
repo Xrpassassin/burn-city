@@ -192,5 +192,5 @@ body:has(#gearBar.on) #recap{max-height:calc(100vh - 80px - env(safe-area-inset-
 .mambient{margin-top:10px;padding-top:9px;border-top:1px solid #ff7a1844;display:grid;grid-template-columns:1fr auto;gap:5px 8px;align-items:center}
 .mambient h3{font-size:14px;margin:0;color:#ffc488}.mambient button{min-width:62px;min-height:36px;border:1px solid #ff7a1866;border-radius:6px;background:#ff7a1822;color:#ffd2a8;font:inherit;cursor:pointer}
 .mambient button[aria-pressed="true"]{background:#ff9b4b;color:#170800}.mambient label,.mambient input,.mambient p{grid-column:1/-1;margin:0}.mambient label{display:flex;justify-content:space-between}.mambient input{width:100%;accent-color:#ff9b4b;min-height:30px}
-.mambient p{line-height:1.35;color:#d9e3f2}.mambient .ambient-credit{font-size:12px;font-weight:600}.ambient-credit a{color:#ffc488}
+.mambient p{line-height:1.35;color:#d9e3f2}.mambient .binaural-label{font-size:13px;font-weight:600}.mambient #binauralNote{font-size:12px;color:#b9c6d8}.mambient .ambient-credit{font-size:12px;font-weight:600}.ambient-credit a{color:#ffc488}
 @media (max-width:700px){#music:has(.mambient){max-height:calc(100dvh - var(--bottom, 0px) - 74px)}.mambient button{min-height:44px}.mambient input{min-height:36px}}

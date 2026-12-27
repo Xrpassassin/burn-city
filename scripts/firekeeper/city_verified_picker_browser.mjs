@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const id='0008C350CBA4A5AF2A8012786865E81067D054E55EB87419AB7EBCCB05B9542F';
 const issuer='rKZmQq3gMCNmV6th3wZPhfqgZ3815vUmiV',otherId=id.slice(0,-1)+'0';
-const owner='raaaaaaaaaaaaaaaaaaaaaaaaaaaaa',guest='rbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const owner='raaaaaaaaaaaaaaaaaaaaaaaaaaaaa',guest='rbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',visitor='rccccccccccccccccccccccccccccc';
 const dir=mkdtempSync(join(tmpdir(),'firekeeper-verified-picker-')),out=process.env.FIREKEEPER_SHOTS;
 assert.ok(out);mkdirSync(out,{recursive:true});mkdirSync(join(dir,'nft'),{recursive:true});
 for(const [i,name] of [[id,'The Burned Knight'],[otherId,'Another Firekeeper']]){
@@ -28,31 +28,34 @@ ledger.on('connection',ws=>ws.on('message',raw=>{
  if(m.command==='server_info')result={info:{build_version:'2.4.0',server_state:'full',validated_ledger:{seq:200000,age:0}}};
  ws.send(JSON.stringify({id:m.id,type:'response',status:'success',result}));
 }));
-const env={...process.env,DATA_DIR:dir,PORT:'0',DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',XRPL_NETWORK:'testnet',XRPL_WSS:'ws://127.0.0.1:1',NFT_WSS:'ws://127.0.0.1:'+ledger.address().port,ECO_NO_WS:'1',CITY_INFAMOUS:'1',CITY_INFAMOUS_STREETS:'1',CITY_INFAMOUS_PULSE:'1'};
+const env={...process.env,DATA_DIR:dir,PORT:'0',DRY_RUN:'true',BURN_JOB_IN_SERVER:'false',XRPL_NETWORK:'testnet',XRPL_WSS:'ws://127.0.0.1:1',NFT_WSS:'ws://127.0.0.1:'+ledger.address().port,ECO_NO_WS:'1',MARKET_HOLOGRAM:'0',LOGOS:'0',MEMES_CIRCLE:'0',MEMES_PROMOTE:'0',LAUNCHPAD_LIVE:'0',AMM_LOCK:'0',CITY_INFAMOUS:'1',CITY_INFAMOUS_STREETS:'1',CITY_INFAMOUS_PULSE:'1'};
 const worker=spawn(process.execPath,['-e',`
  const oldFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{const u=new URL(typeof input==='string'?input:input.url||input.href);return u.hostname==='127.0.0.1'?oldFetch(input,init):Promise.reject(new Error('fixture external network disabled'));};
  const Pay=require('./server/payments'),{server}=require('./server/server'),auth=require('./server/auth-sessions');
- const [owner,guest]=process.argv.slice(1);const sign=acct=>{const {sid,exp}=auth.create(acct,{trusted:true});return Pay.sign({acct,sid,exp,tr:1});};
- const ready=()=>process.send({port:server.address().port,tokens:{owner:sign(owner),guest:sign(guest)}});
+ const [owner,guest,visitor]=process.argv.slice(1);const sign=acct=>{const {sid,exp}=auth.create(acct,{trusted:true});return Pay.sign({acct,sid,exp,tr:1});};
+ const ready=()=>process.send({port:server.address().port,tokens:{owner:sign(owner),guest:sign(guest),visitor:sign(visitor)}});
  if(server.listening)ready();else server.once('listening',ready);
-`,owner,guest],{env,stdio:['ignore','inherit','inherit','ipc']});
+`,owner,guest,visitor],{env,stdio:['ignore','inherit','inherit','ipc']});
 const browsers=[],clients=[],records=[];let origin;
 const args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows'];
-const wait=120000,compat=process.env.FIREKEEPER_COMPAT==='1',handOnly=process.env.FIREKEEPER_COMPAT==='hand';
-async function open(tag,touch,token,acct,pos,preview=true,spoof=false){
+const wait=120000,compat=process.env.FIREKEEPER_COMPAT==='1',handOnly=process.env.FIREKEEPER_COMPAT==='hand',rollbackOnly=process.env.FIREKEEPER_COMPAT==='rollback';
+async function open(tag,touch,token,acct,pos,presentationFlag=null,spoof=false){
  const b=await chromium.launch({args});browsers.push(b);
  const c=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),s=>s.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
- let farRequests=0,releaseFar,farGate=new Promise(r=>releaseFar=r);
+ const armorRequests=[];let farRequests=0,releaseFar,farGate=new Promise(r=>releaseFar=r);
  if(compat&&tag==='desktop-observer')await c.route('**/burned-knight-local-far.glb',async r=>{farRequests++;if(farRequests===1)await farGate;return r.continue();});
  if(token||spoof)await c.addInitScript(({token,acct,spoof,id})=>{if(token){localStorage.bcToken=token;localStorage.bcAcct=acct;}if(spoof)localStorage.bcNft=JSON.stringify({id,key:'fk',name:'forged',pal:{},metaVersion:2});},{token,acct,spoof,id});
  const p=await c.newPage(),receipts=[],errors=[],poses=[],responses=[];let snapshot=null;
+ p.on('request',r=>{if(/\/burned-knight-local-(near|far)\.glb$/.test(new URL(r.url()).pathname))armorRequests.push(new URL(r.url()).pathname);});
  p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text());});
  p.on('response',r=>{if(/^\/api\/nft\/(mine|select)$/.test(new URL(r.url()).pathname))responses.push([r.status(),new URL(r.url()).pathname]);});
  p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(['n','w','cv'].includes(m.t))receipts.push(m);if(m.t==='s')snapshot=m;}catch{}});ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='p'){poses.push(m);if(poses.length>100)poses.shift();}}catch{}});});
- const client={tag,touch,b,c,p,receipts,errors,poses,responses,releaseFar,get farRequests(){return farRequests;},get latestSnapshot(){return snapshot;}};clients.push(client);
- await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos,q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,firekeeper:preview?'1':'0',traffic:'1'}),{waitUntil:'domcontentloaded',timeout:wait});
+ const client={tag,touch,b,c,p,receipts,errors,poses,responses,armorRequests,releaseFar,get farRequests(){return farRequests;},get latestSnapshot(){return snapshot;}};clients.push(client);
+ const query=new URLSearchParams({mode:'explore',pos,q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,traffic:'1'});if(presentationFlag!==null)query.set('firekeeper',presentationFlag);
+ await p.goto(origin+'/?'+query,{waitUntil:'domcontentloaded',timeout:wait});
+ assert.equal(new URL(p.url()).searchParams.get('firekeeper'),presentationFlag,'actual entry URL retains intended flag (null means ordinary)');
  await p.waitForFunction(()=>window.__ready&&window.__city?.avatar&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
  const deadline=Date.now()+wait;while(Date.now()<deadline&&!receipts.some(r=>r.t==='w'))await new Promise(r=>setTimeout(r,200));assert.ok(receipts.some(r=>r.t==='w'),'actual city welcome '+tag+' '+JSON.stringify(errors));return client;
 }
@@ -78,7 +81,7 @@ async function state(c,peer){return c.p.evaluate(modelState,{peer});}
 async function until(c,peer,condition){
  const deadline=Date.now()+wait;let last;while(Date.now()<deadline){last=await state(c,peer);if(condition(last))return last;await new Promise(r=>setTimeout(r,150));}throw Error(c.tag+' state timeout: '+JSON.stringify(last));
 }
-async function settingsPick(c,name){
+async function settingsPick(c,name,{absentKnight=false}={}){
  const before=await c.p.evaluate(()=>({p:window.__city.P.pos.toArray(),mode:window.__city.getMode()}));
  assert.equal(before.mode,'explore');
  await press(c,c.p.locator('#bcMenuGear'));await press(c,c.p.getByRole('tab',{name:'Account',exact:true}));
@@ -87,6 +90,7 @@ async function settingsPick(c,name){
  const layout=await c.p.evaluate(()=>{const w=document.querySelector('#nftPick .np'),r=w.getBoundingClientRect();return {lock:!!window.__exploreLock?.(),x:r.x,y:r.y,right:r.right,bottom:r.bottom,w:innerWidth,h:innerHeight};});
  assert.ok(layout.lock&&layout.x>=0&&layout.y>=0&&layout.right<=layout.w+1&&layout.bottom<=layout.h+1,'picker onscreen and owns movement lock');
  await c.p.screenshot({path:out+'/picker-'+c.tag+'.png'});
+ if(absentKnight){await dialog.locator('.grid').getByText(/No RACC|Another Firekeeper/).waitFor({state:'visible',timeout:wait});assert.equal(await dialog.locator('.c').filter({hasText:'The Burned Knight'}).count(),0,'no exact armored choice in actual inventory');}
  const button=name===null?dialog.getByRole('button',{name:'Use default character'}):dialog.locator('.c').filter({hasText:name});await button.waitFor({state:'visible',timeout:wait});
  await press(c,button);
  if(name)await dialog.locator('.c.on').filter({hasText:name}).waitFor({state:'visible',timeout:wait});
@@ -102,9 +106,9 @@ async function compatibility(meta){
  const local=await until(a,null,x=>x?.representation==='burned-knight-verified'&&x.triangles===9992&&x.draws>0&&x.effect?.enabled);
  console.log('phone settings actual exact owner',local,picker);
  await a.p.screenshot({path:out+'/settings-phone-owner.png'});
- const o=await open('desktop-observer',false,meta.tokens.guest,guest,'40,5.85,-1.57079632679',true,true);
+ const o=await open('desktop-observer',false,meta.tokens.guest,guest,'40,5.85,-1.57079632679',null,true);
  const peer=await until(o,selfId,x=>x?.representation==='burned-knight-verified'&&x.triangles===9992&&x.draws>0&&x.effect?.enabled);
- const sibling=await settingsPick(o,'Another Firekeeper');
+ const sibling=await settingsPick(o,'Another Firekeeper',{absentKnight:true});
  const legacy=await until(o,null,x=>x?.representation==='collection-placeholder'&&x.nftId===otherId);
  assert.equal(legacy.specialMount,false,'other Firekeeper remains existing generic avatar');
  console.log('desktop settings actual sibling',sibling,legacy.representation);
@@ -150,6 +154,46 @@ async function compatibility(meta){
  const result={picker,sibling,local,peer,legacy,seated,exited,away,back,beforeRelease,afterRelease,awaySecond,far,backSecond,restored,disconnectClean:true,errors:a.errors.concat(o.errors)};
  writeFileSync(out+'/compatibility-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify({picker,sibling,seated,away,back,awaySecond,backSecond,farTriangles:far.triangles,disconnectClean:true}));
 }
+async function rollbackCompatibility(meta){
+ // Isolated nonholder and different-token holders must never download the
+ // approved model. Do not keep an eligible player present in these rooms.
+ const noHolder=await open('no-holder-desktop',false,meta.tokens.visitor,visitor,'104,5,0',null,true);
+ await settingsPick(noHolder,null,{absentKnight:true});
+ assert.equal(await state(noHolder,null),null);
+ assert.deepEqual(noHolder.armorRequests,[]);
+ await noHolder.b.close();
+ const sibling=await open('sibling-phone',true,meta.tokens.guest,guest,'104,5,0');
+ await settingsPick(sibling,'Another Firekeeper',{absentKnight:true});
+ const siblingNormal=await until(sibling,null,x=>x?.nftId===otherId&&x.representation==='collection-placeholder'&&x.ready);
+ assert.equal(siblingNormal.specialMount,false);assert.equal(siblingNormal.triangles,0);
+ assert.deepEqual(sibling.armorRequests,[]);
+ // Real reload with explicit rollback; token/server selection stays intact.
+ const rollback=async c=>{const u=new URL(c.p.url());u.searchParams.set('firekeeper','0');await c.p.goto(u.href,{waitUntil:'domcontentloaded',timeout:wait});await c.p.waitForFunction(()=>window.__ready&&window.__city?.avatar&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});assert.equal(new URL(c.p.url()).searchParams.get('firekeeper'),'0');};
+ await rollback(sibling);
+ const siblingOff=await until(sibling,null,x=>x?.nftId===otherId&&x.representation==='collection-placeholder'&&x.ready);
+ assert.equal(siblingOff.specialMount,false);assert.equal(siblingOff.triangles,0);assert.deepEqual(sibling.armorRequests,[]);
+ await sibling.b.close();
+ const a=await open('holder-rollback-desktop',false,meta.tokens.owner,owner,'104,5,0','0');
+ const picker=await settingsPick(a,'The Burned Knight');
+ const selfId=a.receipts.filter(r=>r.t==='w').at(-1).id;
+ const legacy=await until(a,null,x=>x?.nftId===id&&x.representation==='collection-placeholder'&&x.ready);
+ const deadline=Date.now()+wait;while(Date.now()<deadline&&!a.receipts.some(r=>r.t==='n'&&r.m?.[selfId]?.id===id))await new Promise(r=>setTimeout(r,150));
+ assert.ok(a.receipts.some(r=>r.t==='n'&&r.m?.[selfId]?.id===id),'explicit off keeps real exact holder selection');
+ assert.equal(legacy.specialMount,false);assert.equal(legacy.triangles,0);assert.deepEqual(a.armorRequests,[]);
+ await a.p.screenshot({path:out+'/holder-rollback-desktop.png'});
+ const o=await open('observer-rollback-phone',true,meta.tokens.visitor,visitor,'104,2.3,3.14159265','0');
+ const peer=await until(o,selfId,x=>x?.nftId===id&&x.representation==='collection-placeholder'&&x.ready);
+ assert.equal(peer.specialMount,false);assert.equal(await state(o,null),null);
+ assert.deepEqual(o.armorRequests,[]);await o.p.screenshot({path:out+'/peer-rollback-phone.png'});
+ await o.b.close();await a.b.close();
+ const phone=await open('holder-rollback-phone',true,meta.tokens.owner,owner,'104,5,0','0');
+ const phoneLegacy=await until(phone,null,x=>x?.nftId===id&&x.representation==='collection-placeholder'&&x.ready);
+ assert.equal(phoneLegacy.specialMount,false);assert.equal(phoneLegacy.triangles,0);assert.deepEqual(phone.armorRequests,[]);
+ await phone.p.screenshot({path:out+'/holder-rollback-phone.png'});
+ for(const c of clients)assert.deepEqual(c.errors,[]);
+ const result={siblingNormal,siblingOff,picker,legacy,peer,phoneLegacy,requestCounts:clients.map(c=>[c.tag,c.armorRequests.length]),errors:clients.flatMap(c=>c.errors)};
+ writeFileSync(out+'/rollback-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}
 async function handCompatibility(meta){
  const a=await open('phone-hand-owner',true,meta.tokens.owner,owner,'2.8,55.8,-0.82');
  const picker=await settingsPick(a,'The Burned Knight');
@@ -184,7 +228,13 @@ async function handCompatibility(meta){
 try {
  const meta=await Promise.race([once(worker,'message').then(([m])=>m),new Promise((_,rej)=>setTimeout(()=>rej(Error('server timeout')),25000))]);
  origin='http://127.0.0.1:'+meta.port;
- if(compat){await compatibility(meta);}else if(handOnly){await handCompatibility(meta);}else{
+ // Only actual local game/ledger traffic; this test must not run unrelated
+ // scheduled remote token-logo or market enrichment across long playtests.
+ const logos=await (await fetch(origin+'/api/logos')).json();
+ const chart=await fetch(origin+'/api/market-hologram?city=xrpl');
+ assert.equal(logos.enabled,false);assert.equal(chart.status,404);
+ console.log('local background enrichment disabled',logos.enabled,chart.status);
+ if(compat){await compatibility(meta);}else if(handOnly){await handCompatibility(meta);}else if(rollbackOnly){await rollbackCompatibility(meta);}else{
  console.log('fixture ready');const a=await open('owner',false,meta.tokens.owner,owner,'104,5,0');
  console.log('owner ready',a.receipts.map(x=>x.t),a.responses);await a.p.bringToFront();await picker(a);console.log('picker open');
  const button=a.p.locator('#nftPick .c').filter({hasText:'The Burned Knight'});await button.waitFor({state:'visible',timeout:wait});await press(a,button);await a.p.locator('#nftPick .c.on').filter({hasText:'The Burned Knight'}).waitFor({state:'visible',timeout:wait});
@@ -207,7 +257,7 @@ try {
  await a.p.keyboard.press('v');await a.p.waitForFunction(()=>window.__city.P.fp&&!window.__city.avatar.visible&&window.__city.S.children.filter(x=>x.name.startsWith('Firekeeper')).length===0,null,{timeout:wait});
  const fpHidden=await a.p.evaluate(()=>({fp:window.__city.P.fp,visible:window.__city.avatar.visible,effectObjects:window.__city.S.children.filter(x=>x.name.startsWith('Firekeeper')).length}));
  await a.p.keyboard.press('v');const fpRestored=await until(a,null,x=>x?.representation==='burned-knight-verified'&&x.avatarVisible&&x.effect?.enabled&&x.draws>first.draws);
- const o=await open('phone-peer',true,meta.tokens.guest,guest,'104,2.3,3.14159265',true,true);console.log('peer ready',o.receipts.map(x=>x.t),o.responses);
+ const o=await open('phone-peer',true,meta.tokens.guest,guest,'104,2.3,3.14159265',null,true);console.log('peer ready',o.receipts.map(x=>x.t),o.responses);
  console.log('actual owner render',first);const peer=await until(o,selfId,x=>x?.representation==='burned-knight-verified'&&x.triangles===9992&&x.draws>0&&x.effect?.enabled);
  console.log('actual peer render',peer);assert.ok(peer.effect?.enabled);assert.ok(o.receipts.some(r=>r.t==='n'&&r.m?.[selfId]?.id===id));
  assert.equal(await state(o,null),null,'forged cached exact look cannot mount without server receipt');

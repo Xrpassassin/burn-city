@@ -6,6 +6,9 @@ import {setWalkerBodyHidden} from './walker.js';
 import {mountDefaultPlayerAvatar} from './default-player-avatar.mjs';
 import {createFirekeeperEmbers} from './firekeeper-ember-effect.mjs';
 export const BURNED_KNIGHT_ID='0008C350CBA4A5AF2A8012786865E81067D054E55EB87419AB7EBCCB05B9542F';
+// City presentation preference only. Unknown values retain the prior legacy
+// fallback; the exact model is the ordinary XRPL look unless explicitly disabled.
+export const firekeeperPresentationEnabled=(room,flag)=>room==='xrpl'&&(flag===null||flag==='1');
 export const isBurnedKnightReceipt=n=>n?.key==='fk'&&n?.id===BURNED_KNIGHT_ID;
 export function firekeeperSelfProof({preview,authenticated,connected,selfId,welcomeId,token,socketToken,picker,receipt}){
  return preview===true&&authenticated===true&&connected===true&&Number.isInteger(selfId)&&selfId>0&&selfId===welcomeId

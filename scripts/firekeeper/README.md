@@ -66,16 +66,17 @@ against a loopback static server. This exercises actual WebGL rendering,
 actual animated-geometry collar placement and cleanup, mobile/desktop
 budgets, and no-effect far LOD.
 
-## XRPL city walking preview candidate (not a production asset approval)
+## XRPL city walking presentation (ordinary city URL)
 
-An explicit `?firekeeper=1` on the XRPL city enables the exact local model
-only for the existing server-verified selection of this one NFT, not every
-Firekeeper, generic wardrobe body or metadata name. The ordinary city URL
-and other chains retain the existing placeholder. The art manifest remains
-not runtime-approved for the shared multi-experience adapter; this bounded
-preview is separate and must pass its native release gates.
+The ordinary XRPL city URL enables the exact local model only for the
+existing server-verified selection of this one NFT, not every Firekeeper,
+generic wardrobe body or metadata name. The old `?firekeeper=1` URL still
+works. Explicit `?firekeeper=0`, unknown flag values and other chains retain
+the existing collection placeholder. The art manifest remains not
+runtime-approved for the shared multi-experience adapter; this bounded city
+presentation is separate and must pass its native release gates.
 
-The city's local preview requires the current authenticated socket welcome
+The city's local presentation requires the current authenticated socket welcome
 and matching server-sent self NFT record as well as current picker choice.
 Peers use the existing server-sent verified NFT record. The source GLBs
 lazy-load, reuse inherited walking gait and independent materials/rig per
@@ -90,8 +91,10 @@ Native isolated test (requires Playwright Chromium and loopback-only
 environment): `FIREKEEPER_SHOTS=/tmp/firekeeper-city node scripts/firekeeper/city_verified_picker_browser.mjs`.
 The fixture starts the real local server and normal authenticated sessions,
 supplies synthetic account_nfts inventory via loopback only, and exercises
-actual picker selection, ordinary Explore reload, owner/peer drawing,
+actual picker selection on an unflagged ordinary URL, ordinary Explore reload, owner/peer drawing,
 walking/first-person hide-return and actual server-verified revoke.
+`FIREKEEPER_COMPAT=rollback` checks isolated account negatives, no special
+asset requests and actual holder/peer rollback on desktop and phone.
 `FIREKEEPER_COMPAT=1` runs separate Settings/phone, existing taxi transition,
 rapid near/far and disconnect gates; `FIREKEEPER_COMPAT=hand` runs
 a separate existing no-rival practice-attack pose gate. These are explicit

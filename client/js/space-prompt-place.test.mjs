@@ -2,7 +2,7 @@
 // on the three audited viewports, with HUD boxes approximated from the live audit on main (iPhone 13 390x664, iPhone SE 320x568, desktop).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { placePromptSlot, PROMPT_AVOID } from './space-prompt-place.mjs';
+import { placePromptSlot, PROMPT_AVOID, flightRadioKey } from './space-prompt-place.mjs';
 const R = (x, y, width, height) => ({ x, y, width, height });
 const hit = (a, b) => a.x < b.x + b.width && a.x + a.w > b.x && a.y < b.y + b.height && a.y + 44 > b.y;
 const HUD = {
@@ -24,13 +24,28 @@ for (const [name, { vw, vh, boxes }] of Object.entries(HUD)) {
   const s = placePromptSlot(boxes, { vw: 320, vh: 568, w: 260, h: 44 });
   if (!s.hide) for (const b of boxes) assert.ok(!hit(s, b), 'log open: chip covers ' + JSON.stringify(b));
 }
+// Reproduce the actual cold SE docking caption footprint (320×568),
+// not an inferred text width. Both action controls must find a real slot.
+{
+  const caption = R(9.40625, 357.4375, 301.1875, 72.5625);
+  const busy = [R(80,64,160,105), R(8,62,65,44), R(6,262,44,44), R(15,506,44,44), R(68,506,237,44), caption];
+  const nearby=placePromptSlot(busy,{vw:320,vh:568,w:161,h:44});
+  assert.equal(nearby.hide,false);assert.ok(!hit(nearby,caption));
+  const enter=placePromptSlot([...busy,R(nearby.x,nearby.y,nearby.w,44)],{vw:320,vh:568,w:168,h:44});
+  assert.equal(enter.hide,false);assert.ok(!hit(enter,caption)&&!hit(enter,R(nearby.x,nearby.y,nearby.w,44)));
+  assert.equal(flightRadioKey({hidden:false,dataset:{cue:'docked'}}),'docked');
+  assert.equal(flightRadioKey({hidden:true,dataset:{cue:'docked'}}),'');
+  assert.equal(flightRadioKey(null),'');
+}
 // a screen with no free pixel: hidden rather than drawn over a control
 assert.equal(placePromptSlot([R(0, 0, 390, 664)], { vw: 390, vh: 664, w: 200, h: 44 }).hide, true);
 // the avoid list covers the fight HUD pieces Derrik named, and space-roam uses it (size-exempt) at ~7 Hz, padding the moving left column
-for (const sel of ['#bcSw .vit', '#bcSw .wpn', '#bcSw .tac', '#bcCLog .cl-tab', '#bcCLog .cl-tick', '#bcCLog .cl-panel', '#bcStLogBtn', '#bcSpaceHud .top'])
+for (const sel of ['#bcSw .vit', '#bcSw .wpn', '#bcSw .tac', '#bcCLog .cl-tab', '#bcCLog .cl-tick', '#bcCLog .cl-panel', '#bcStLogBtn', '#bcSpaceHud .top', '#bcSpRadio'])
   assert.ok(PROMPT_AVOID.includes(sel), 'avoids ' + sel);
+const city = readFileSync(new URL('./city-space.mjs', import.meta.url), 'utf8');
+assert.ok(city.includes('#bcSpaceHud #bcSpRadio') && /flightRadioKey\(\$\('bcSpRadio'\)\)!==issChipRadio/.test(city),'direct dock entrance also reserves/invalidate on caption cue');
 const roam = readFileSync(new URL('./space-roam.mjs', import.meta.url), 'utf8');
-assert.ok(/placePromptSlot\(reserved/.test(roam) && /PROMPT_AVOID/.test(roam) && /placedAt>150\) placePrompt\(\)/.test(roam) && /el\.matches\(GROWS\) \? GROW/.test(roam), 'space-roam places the chip with placePromptSlot');
+assert.ok(/placePromptSlot\(reserved/.test(roam) && /PROMPT_AVOID/.test(roam) && /radioKey\(\)!==placedRadio\|\|performance\.now\(\)-placedAt>150\)\) placePrompt\(\)/.test(roam) && /el\.matches\(GROWS\) \? GROW/.test(roam), 'space-roam places the chip with placePromptSlot');
 // type: Barlow Condensed label, ≥ 11 px, 44 px tall while flying
 const css = (await import('../space/space-hud-style.mjs')).hudCss();
 const rule = css.split('\n').find(l => l.startsWith('body.bc-space.bc-sw-on #bcSpPrompt{'));

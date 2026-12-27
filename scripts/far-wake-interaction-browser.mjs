@@ -64,7 +64,7 @@ async function stationGuideProof(page,ctx,mobile,press) {
 
 const browser = await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
 try {
-  const ctx = await browser.newContext({viewport: landscape ? {width:568,height:320} : phone375 ? {width:375,height:667} : mobile ? {width:390,height:844} : {width:1100,height:720},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+  const ctx = await browser.newContext({viewport: landscape ? {width:568,height:320} : small ? {width:320,height:568} : phone375 ? {width:375,height:667} : mobile ? {width:390,height:844} : {width:1100,height:720},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
   await ctx.route('**/*',r=>{
     const u=new URL(r.request().url());
     if(u.origin!==origin)return r.abort();
@@ -111,7 +111,32 @@ try {
       window.__observedFlightRadio.push({ id:caption.dataset.cue,
         stage:window.__citySpace.state().stage, fits:rect.left >= 0 && rect.right <= innerWidth && rect.top > 0 && rect.bottom < innerHeight });
     }).observe(caption, { attributes:true, attributeFilter:['data-cue'] });
+    // Sample real painted-layout frames during the dock cue, including the
+    // first one and any direct-entry reveal; no changes to caption lifetime.
+    const stats=window.__dockCueLayout={frames:0,simultaneous:0,violations:[],chooserOverlap:0,chooserGearOverlap:0};
+    const sample=()=>{
+      if(caption.dataset.cue==='docked'&&!caption.hidden&&caption.getBoundingClientRect().width>0){
+        const r=caption.getBoundingClientRect(),visible=e=>e&&!e.hidden&&e.getBoundingClientRect().width>0&&getComputedStyle(e).visibility!=='hidden'&&+getComputedStyle(e).opacity>.05;
+        const overlaps=b=>r.left<b.right&&r.right>b.left&&r.top<b.bottom&&r.bottom>b.top;
+        const controls=[...document.querySelectorAll('#bcSpPrompt,#bcIssEnter,#bcSpRet,#bcMenuGear,#bcStLogBtn,#bcPadBtn,#bcSpPilot button,#bcSpThrottle,#bcSpStick')].filter(visible);
+        const hits=controls.filter(e=>overlaps(e.getBoundingClientRect())).map(e=>e.id||e.textContent);
+        stats.frames++;
+        if(visible(document.querySelector('#bcSpPrompt'))&&visible(document.querySelector('#bcIssEnter')))stats.simultaneous++;
+        if(hits.length&&stats.violations.length<20)stats.violations.push({hits,caption:r.toJSON(),controls:controls.map(e=>[e.id||e.textContent,e.getBoundingClientRect().toJSON()])});
+        const chooser=document.querySelector('#bcSpChoices'),gear=document.querySelector('#bcMenuGear');if(visible(chooser)){const q=chooser.getBoundingClientRect();if(overlaps(q))stats.chooserOverlap++;if(visible(gear)){const g=gear.getBoundingClientRect();if(q.left<g.right&&q.right>g.left&&q.top<g.bottom&&q.bottom>g.top)stats.chooserGearOverlap++;}}
+      }
+      requestAnimationFrame(sample);
+    };requestAnimationFrame(sample);
   });
+  if(phone375){
+    const gear=page.locator('#bcMenuGear');
+    assert.match(await gear.evaluate(e=>getComputedStyle(e).transitionProperty),/transform/,'ordinary City gear still animates');
+    await press('#bcMenuGear');await page.locator('#bcGameMenu.vis').waitFor();
+    await press('#gmTab-graphics');await page.locator('#quality').waitFor({state:'visible'});
+    await press('#gmClose');await page.locator('#bcGameMenu.vis').waitFor({state:'hidden'});
+    assert.match(await gear.evaluate(e=>getComputedStyle(e).transitionProperty),/transform/);
+    console.log('Native City Settings opens, Graphics works, closes; ordinary gear transition unchanged');
+  }
   await press('#bcMoveGamesOpen'); await press('[data-game=space-rpg]');
   const arrival = page.locator('#bcSpFade .fwArrival');
   await page.evaluate(() => {
@@ -154,24 +179,53 @@ try {
   if(process.env.FAR_INTERACT_DOCK_SCREENSHOT) await page.screenshot({path:process.env.FAR_INTERACT_DOCK_SCREENSHOT});
   assert.deepEqual(await page.evaluate(()=>window.__observedFlightRadio.at(-1)), {id:'docked',stage:'bst-docked',fits:true});
   await page.locator('#bcSpPrompt[data-action=choose]').waitFor({state:'visible'});
+  await page.locator('#bcIssEnter').waitFor({state:'visible'});
   const layout=await page.evaluate(()=>{
     const caption=document.querySelector('#bcSpRadio').getBoundingClientRect();
-    const controls=[...document.querySelectorAll('#bcSpPrompt, #bcSpRet, #bcMenuGear, #bcSpPilot button, #bcSpThrottle, #bcSpStick')];
+    const controls=[...document.querySelectorAll('#bcSpPrompt, #bcIssEnter, #bcSpRet, #bcMenuGear, #bcSpPilot button, #bcSpThrottle, #bcSpStick, #bcStLogBtn, #bcPadBtn')];
     const overlap=controls.filter(el=>{
       const r=el.getBoundingClientRect();
-      return r.width>0&&r.height>0&&r.left<caption.right&&r.right>caption.left&&r.top<caption.bottom&&r.bottom>caption.top;
+      return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&r.left<caption.right&&r.right>caption.left&&r.top<caption.bottom&&r.bottom>caption.top;
     }).map(el=>el.id||el.textContent);
-    return {caption:caption.toJSON(),overlap};
+    const c=document.querySelector('#bcSpRadio'),range=document.createRange();range.selectNodeContents(c);
+    const full=[...range.getClientRects()].every(r=>r.left>=caption.left-.5&&r.right<=caption.right+.5&&r.top>=caption.top-.5&&r.bottom<=caption.bottom+.5);
+    const action=el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {text:el.textContent,rect:r.toJSON(),hit:el===hit||el.contains(hit),visible:r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'};};
+    return {caption:caption.toJSON(),overlap,full,text:c.textContent,prompt:action(document.querySelector('#bcSpPrompt')),direct:action(document.querySelector('#bcIssEnter'))};
   });
   assert.deepEqual(layout.overlap,[]);
-  assert(layout.caption.width>0&&layout.caption.height>0);
+  assert(layout.caption.width>0&&layout.caption.height>0&&layout.full);
+  assert.match(layout.text,/^Burn Station: Docking clamps secure\. If anything is still smoking, let the hangar crew know\.$/);
+  assert.ok(layout.prompt.visible&&layout.prompt.hit&&layout.prompt.rect.height>=44,'primary dock action remains visible, native and 44px');
+  assert.ok(layout.direct.visible&&layout.direct.hit&&layout.direct.rect.height>=44,'direct dock entrance remains visible, native and 44px');
   console.log('Dock caption layout',JSON.stringify(layout));
+  if(process.env.FLIGHT_DOCK_SHOTS)await page.screenshot({path:process.env.FLIGHT_DOCK_SHOTS+'/dock-caption.png'});
+  // The cue lasts real wall time, while docked progression is simulation
+  // time. If the direct entrance becomes visible during the cue, observe
+  // both actual buttons simultaneously; don't fake their timing on CI.
+  const simultaneous=await page.evaluate(()=>{
+    const c=document.querySelector('#bcSpRadio'),p=document.querySelector('#bcSpPrompt'),d=document.querySelector('#bcIssEnter');
+    const vis=e=>!e.hidden&&e.getBoundingClientRect().width>0&&getComputedStyle(e).visibility!=='hidden';
+    const overlap=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+    const hit=e=>{const r=e.getBoundingClientRect(),n=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e===n||e.contains(n);};
+    return {cue:vis(c),nearby:vis(p),direct:vis(d),p:p.getBoundingClientRect().toJSON(),d:d.getBoundingClientRect().toJSON(),c:c.getBoundingClientRect().toJSON(),
+      pHit:hit(p),dHit:hit(d),pOverlap:vis(c)&&vis(p)&&overlap(c.getBoundingClientRect(),p.getBoundingClientRect()),dOverlap:vis(c)&&vis(d)&&overlap(c.getBoundingClientRect(),d.getBoundingClientRect())};
+  });
+  console.log('Actual dock controls with cue',JSON.stringify(simultaneous));
+  assert.ok(simultaneous.nearby&&simultaneous.pHit&&simultaneous.p.height>=44&&!simultaneous.pOverlap&&!simultaneous.dOverlap,'nearby action stays accessible and both actions avoid radio');
+  assert.ok(simultaneous.direct&&simultaneous.dHit&&simultaneous.d.height>=44,'direct entrance remains tappable');
+  if(process.env.FLIGHT_DOCK_SHOTS)await page.screenshot({path:process.env.FLIGHT_DOCK_SHOTS+'/dock-actions.png'});
   if(mobile)await press('#bcSpPrompt');else await page.keyboard.press('e');
   const chooser=page.getByRole('group',{name:'Nearby flight actions'});
   await chooser.waitFor({state:'visible'});
+  if(process.env.FLIGHT_DOCK_SHOTS)await page.screenshot({path:process.env.FLIGHT_DOCK_SHOTS+'/chooser.png'});
   assert.deepEqual(await chooser.getByRole('button').allTextContents(),['Enter Burn Station','Undock · fly free']);
+  const chooserLayout=await chooser.evaluate(el=>{const r=el.getBoundingClientRect(),caption=document.querySelector('#bcSpRadio'),c=caption.getBoundingClientRect(),inside=b=>b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight;return {rect:r.toJSON(),fits:inside(r),cue:!caption.hidden&&c.width>0,overlap:!caption.hidden&&c.width>0&&r.left<c.right&&r.right>c.left&&r.top<c.bottom&&r.bottom>c.top,buttons:[...el.querySelectorAll('button')].map(b=>{const p=b.getBoundingClientRect(),n=document.elementFromPoint(p.x+p.width/2,p.y+p.height/2);return {text:b.textContent,height:p.height,hit:b===n||b.contains(n),fits:inside(p)};})};});
+  console.log('Actual native chooser layout',JSON.stringify(chooserLayout));
+  assert.ok(chooserLayout.fits&&!chooserLayout.overlap&&chooserLayout.buttons.every(b=>b.hit&&b.fits&&b.height>=44),'chooser options remain native, in bounds, caption-free and 44px');
+
   assert.equal(await page.evaluate(()=>window.__citySpace.state().stage),'bst-docked');
-  if(mobile) await chooser.getByRole('button',{name:'Enter Burn Station'}).tap();
+  if(phone375){await press('#bcSpPrompt');await chooser.waitFor({state:'hidden'});await press('#bcIssEnter');console.log('Direct Enter Burn Station native tap used after chooser closes');}
+  else if(mobile) await chooser.getByRole('button',{name:'Enter Burn Station'}).tap();
   else {
     await page.keyboard.press('ArrowDown');
     assert.equal(await chooser.getByRole('button',{name:'Undock · fly free'}).getAttribute('aria-current'),'true');
@@ -213,17 +267,11 @@ try {
     assert.deepEqual(pageErrors,[]);
     console.log('Repeat arrival after native settings mute: new caption, no new signal');
   }
-  if(mobile) {
-    // The extra small profile checks the station layout after genuine entry
-    // at the original flight viewport; the separate 320px flight HUD has an
-    // existing dock-caption collision, outside this interior-only regression.
-    if(small) {
-      await page.setViewportSize({width:320,height:568});
-      await page.waitForFunction(()=>innerWidth===320&&Math.abs(document.querySelector('#bcBst').getBoundingClientRect().width-320)<1&&document.querySelector('#bcBst .nav-head').getBoundingClientRect().right<320,{},{timeout:30000});
-    }
-    await stationGuideProof(page,ctx,mobile,press);
-  }
-  else if(process.env.FAR_INTERACT_REPEAT==='1' && !muted && !blocked) {
+  // The full hosted test still validates station navigation, now including a
+  // genuinely cold 320px flight. Local targeted flight proof can stop after
+  // the original native station entry/undock boundary.
+  if(mobile && process.env.FAR_INTERACT_FLIGHT_ONLY!=='1') await stationGuideProof(page,ctx,mobile,press);
+  else if(!mobile && process.env.FAR_INTERACT_FLIGHT_ONLY!=='1' && process.env.FAR_INTERACT_REPEAT==='1' && !muted && !blocked) {
     await page.locator('#bcSpPrompt[data-action=choose]').waitFor({state:'visible'});
     await page.keyboard.press('e');await chooser.waitFor({state:'visible'});
     await page.keyboard.press('e');
@@ -231,6 +279,8 @@ try {
     await stationGuideProof(page,ctx,mobile,press);
   }
   assert.deepEqual(pageErrors,[]);
+  const cueFrames=await page.evaluate(()=>window.__dockCueLayout);console.log('Real dock cue frames',JSON.stringify(cueFrames));
+  assert.ok(cueFrames.frames>0);assert.deepEqual(cueFrames.violations,[],'no actual rendered dock-cue frame overlaps either action or flight controls');assert.equal(cueFrames.chooserOverlap,0,'chooser never covers visible radio');assert.equal(cueFrames.chooserGearOverlap,0,'settings gear never covers chooser during radio');
   if(process.env.FAR_INTERACT_SCREENSHOT) await page.screenshot({path:process.env.FAR_INTERACT_SCREENSHOT});
   console.log('Radio signals',JSON.stringify(signals),'viewport',landscape?'short landscape':mobile?'phone':'desktop');
   console.log(mobile?'Mobile touch: docked, then tapped Enter Burn Station.':'Desktop E: docked, cycled choices, canceled, then confirmed Undock.');

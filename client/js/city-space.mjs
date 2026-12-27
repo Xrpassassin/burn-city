@@ -20,6 +20,7 @@ import { installPilot } from './city-space-pilot.mjs';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
 import { planetSkyPolicy, planetLaunchRoute } from './planet-sky-policy.mjs';
 import { pickLaneSlot } from './notify-lane.mjs';
+import { flightRadioKey, placePromptSlot } from './space-prompt-place.mjs';
 import { createFlightRadio } from './city-space-radio.mjs';
 import { advanceSpaceFlight, approachPoint, BODIES, BURN_CITY_BEACON, destinations as spaceDestinations, ENTRY_ALTITUDE, formatRange, issSpacePosition, markerPoint,
   nearbySpacePrompts, SPAWN, spaceDirection, spaceState, streakAmount, toLocal, toWorld, headingTo } from './space-roam-core.mjs';
@@ -134,6 +135,7 @@ function css() {
 #bcSpaceHud.on{display:block}#bcSpaceHud .top{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 64px);transform:translateX(-50%);text-align:center;background:#04121dcc;border:1px solid #43eaff66;border-radius:12px;padding:8px 14px;max-width:88vw}
 #bcSpaceHud .top b{display:block;font-size:15px}#bcSpaceHud .top small{display:block;opacity:.8;font-weight:500;margin-top:2px}
 #bcSpaceHud #bcSpRadio{position:absolute;inset-inline:0;bottom:calc(env(safe-area-inset-bottom) + 138px);width:min(440px,86vw);margin:auto;padding:8px 12px;text-align:center;line-height:1.3;background:#04121df2;border:1px solid #43eaff65;border-radius:8px;color:#e7fbff}
+body.bc-space:not(.bc-bst):not(.bc-iss):not(.bc-cap-in):has(#bcSpaceHud.on #bcSpRadio[data-cue="docked"]:not([hidden])) #bcMenuGear{transition-property:opacity!important}
 #bcSpaceHud .bot{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;justify-content:center;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:0 8px}
 #bcSpaceHud button{pointer-events:auto;min-height:44px;min-width:44px;border-radius:10px;border:1px solid #43eaff;background:#082433e6;color:#e7fbff;font:700 14px system-ui;padding:8px 14px;touch-action:none;user-select:none;-webkit-user-select:none}
 #bcSpaceHud .pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,48px);gap:6px}#bcSpaceHud .pad [data-c=up]{grid-column:2}#bcSpaceHud .pad [data-c=left]{grid-column:1;grid-row:2}#bcSpaceHud .pad [data-c=down]{grid-column:2;grid-row:2}#bcSpaceHud .pad [data-c=right]{grid-column:3;grid-row:2}
@@ -162,7 +164,7 @@ function css() {
   h.innerHTML = `<div class="top"><b id="bcSpStatus" role="status">Ready</b><small id="bcSpRange"></small></div><div class="target" id="bcSpTarget" aria-hidden="true" hidden><i class="dot"></i></div><div class="bot"><div class="pad" id="bcSpPad" hidden>
 <button type="button" data-c="up" aria-label="Align up">↑</button><button type="button" data-c="left" aria-label="Align left">←</button><button type="button" data-c="down" aria-label="Align down">↓</button><button type="button" data-c="right" aria-label="Align right">→</button></div>
 <button type="button" data-c="approach" id="bcSpGo" hidden>Hold to approach</button><button type="button" class="ret" id="bcSpRet">Return to BURN City</button></div>
-<div id="bcSpRadio" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+<div id="bcSpRadio" data-gm-avoid role="status" aria-live="polite" aria-atomic="true" hidden></div>
 <div class="pilot" id="bcSpPilot" hidden>
   <div class="pilot-select">
     <select id="bcSpWaypoint" aria-label="Flight waypoint"></select>
@@ -751,29 +753,39 @@ function init() {
 
   // ---- inside the ISS (docked only): a compact "Enter ISS" chip in the notify lane, the interior lazy-loads on first entry
   const issTest = Q.get('isstest') === '1' || Q.get('debug') === '1';
-  let issInside = null, issOpening = null, issChipKey = '', issChipAt = 0;
-  const issChip = document.createElement('button'); issChip.type = 'button'; issChip.id = 'bcIssEnter'; issChip.hidden = true; issChip.textContent = 'Enter ISS';
-  issChip.style.cssText = 'position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:220px;border-radius:12px;border:1px solid #9fd8ff;background:#071c2ae8;color:#e6f6ff;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #9fd8ff44;touch-action:manipulation';
+  let issInside = null, issOpening = null, issChipKey = '', issChipAt = 0, issChipRadio = '';
+  const issChip = document.createElement('button'); issChip.type = 'button'; issChip.id = 'bcIssEnter'; issChip.setAttribute('data-gm-avoid',''); issChip.hidden = true; issChip.textContent = 'Enter ISS';
+  issChip.style.cssText = 'position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:44px;max-width:220px;border-radius:12px;border:1px solid #9fd8ff;background:#071c2ae8;color:#e6f6ff;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #9fd8ff44;touch-action:manipulation;transition-property:background,border-color,color,box-shadow!important';
   document.body.append(issChip);
   issChip.addEventListener('pointerdown', e => e.stopPropagation());
   issChip.addEventListener('click', e => { e.stopPropagation(); if (fs?.stage === 'bst-docked') enterStation(); else enterIss(); });
   function placeIssChip() {
     const vw = innerWidth, vh = innerHeight; issChip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .bot > button, #bcSpPrompt, #bcNotifyLane > .toast')) {
-      if (el.hidden) continue; const r = el.getBoundingClientRect();
-      if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud #bcSpRadio, #bcSpaceHud .bot > button, #bcSpPrompt, #bcNotifyLane > .toast')) {
+      if (el.hidden || el.closest('[hidden]') || getComputedStyle(el).visibility==='hidden') continue; const r = el.getBoundingClientRect();
+      if (r.width > 2 && r.height > 2 && (el.id==='bcSpRadio' || r.width * r.height < vw * vh * .4)) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
     }
-    const slot = pickLaneSlot(reserved, { vw, vh, widths: [Math.min(220, issChip.scrollWidth + 4 || 140), 140], aligns: ['center', 'left', 'right'], heightFor: () => 40, top: 8, bottom: vh - 8 });
-    const s = slot || { x: Math.round((vw - 140) / 2), y: Math.round(vh * .62) + 56, w: 140 };
-    issChip.style.transform = `translate(${s.x}px,${s.y}px)`; issChip.style.width = s.w + 'px'; issChip.style.visibility = ''; issChipAt = performance.now();
+    issChip.style.width = '';
+    const w = Math.min(220, issChip.scrollWidth + 4 || 140), h = Math.max(44, issChip.offsetHeight || 44);
+    const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, 140], aligns: ['center', 'left', 'right'], heightFor: () => h, top: 8, bottom: vh - 8 });
+    issChipRadio = flightRadioKey($('bcSpRadio'));
+    // Position is a collision-free slot, not a slide path. Keep the dock
+    // entrance's opacity fade, but suppress its 14px entrance translation
+    // while the radio occupies a neighbouring lane.
+    if (issChipRadio) issChip.style.setProperty('translate','0 0','important');
+    else issChip.style.removeProperty('translate');
+    // If all ordinary lanes are crowded during a cue, use the same safe
+    // fallback as the main nearby-action chip instead of covering the radio.
+    const s = slot || (issChipRadio ? placePromptSlot(reserved, { vw, vh, w, h }) : { x: Math.round((vw - 140) / 2), y: Math.round(vh * .62) + 56, w: 140 });
+    issChip.style.transform = `translate(${s.x}px,${s.y}px)`; issChip.style.width = s.w + 'px'; issChip.style.visibility = s.hide ? 'hidden' : ''; issChipAt = performance.now();
   }
   function updateIssChip() {
     const atStation = stationEnabled && fs?.stage === 'bst-docked' && fs.t > 1.2;
     const show = atStation || (issInteriorEnabled && fs?.stage === 'docked' && fs.t > 1.2);
     const key = show ? (atStation ? 'station' : 'enter') + (roam?.active ? ':space' : '') : '';
-    if (key !== issChipKey) { issChipKey = key; issChip.hidden = !show; issChip.textContent = atStation ? 'Enter Burn Station' : 'Enter ISS'; if (show) placeIssChip(); }
-    else if (show && performance.now() - issChipAt > 900) placeIssChip();
+    if (key !== issChipKey) { issChipKey = key; issChip.hidden = !show; issChip.textContent = atStation ? 'Enter Burn Station' : 'Enter ISS'; if (show) { placeIssChip(); if (issChipRadio==='docked') window.__bcMenu?.repositionGear?.(); } }
+    else if (show && (flightRadioKey($('bcSpRadio'))!==issChipRadio || performance.now() - issChipAt > 900)) placeIssChip();
   }
   async function enterIss() {
     if (!issInteriorEnabled || fs?.stage !== 'docked' || issOpening) return false;

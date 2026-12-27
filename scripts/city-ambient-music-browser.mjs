@@ -75,8 +75,19 @@ try{
     const x=b.x+b.width/2,y=b.y+b.height/2,session=await c.newCDPSession(p);
     await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-28}]});
     await p.waitForTimeout(950);await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await session.detach();
-   }else{await p.keyboard.down('KeyW');await p.waitForTimeout(850);await p.keyboard.up('KeyW');}
-   const after=await p.evaluate(()=>window.__city.P.pos.toArray());assert.ok(Math.hypot(before[0]-after[0],before[2]-after[2])>.1,JSON.stringify({before,after}));
+   }else{
+    // Keyboard state is sampled by the actual city render loop. On software
+    // renderers a fixed wall-clock tap can be entirely between two frames.
+    // Hold the real key until that loop produces the original movement
+    // threshold, fail if it never does, and always release the real key.
+    await p.keyboard.down('KeyW');
+    try{await p.waitForFunction(v=>{
+     const city=window.__city;
+     return city.input.keys.KeyW===1&&Math.hypot(city.P.pos.x-v[0],city.P.pos.z-v[2])>.1;
+    },before,{timeout:40000,polling:150});}finally{await p.keyboard.up('KeyW');}
+    assert.equal(await p.evaluate(()=>window.__city.input.keys.KeyW),0,'native W released');
+   }
+   const after=await p.evaluate(()=>window.__city.P.pos.toArray());assert.ok(Math.hypot(before[0]-after[0],before[2]-after[2])>.1,JSON.stringify({before,after}));console.log(name,'native input movement',JSON.stringify({before,after}));
   }
   try{
    await p.goto(base+path,{waitUntil:'domcontentloaded'});await ready();await p.bringToFront();

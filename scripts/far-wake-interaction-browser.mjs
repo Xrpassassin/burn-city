@@ -36,7 +36,35 @@ async function stationGuideProof(page,ctx,mobile,press) {
   const open=async()=>{if(mobile)await press('#bcPadBtn');else await page.keyboard.press('m');await page.locator('#bcPad:not([hidden])').waitFor();};
   const close=async()=>{if(mobile)await press('#bcPad .x');else await page.keyboard.press('m');await page.locator('#bcPad').waitFor({state:'hidden'});};
   await open();
-  await press('#bcPad [data-point="lift-s0"]');await close();
+  await press('#bcPad [data-point="lift-s0"]');
+  if(mobile) await close();
+  else {
+    // The normally retained City recap must not steal the station map's Esc,
+    // even though the City internally remains in orbit mode. Keep real native
+    // focus and the selected waypoint; repeated keydown is the same held key.
+    const legacy=()=>page.evaluate(()=>({recap:!!document.querySelector('#recap'),info:document.querySelector('#info').style.display,chat:document.querySelector('#cityChat')?.classList.contains('open'),bag:document.querySelector('#bagList').hidden,settings:!!document.querySelector('#bcGameMenu.vis'),view:!!document.querySelector('#vMenu.on')}));
+    const before=await legacy(); assert.equal(before.recap,true,'real competing City recap retained while flying');
+    await page.evaluate(()=>{const f=document.createElement('input');f.id='pad-test-editable';f.setAttribute('aria-label','Regression-only editable focus');document.querySelector('#bcPad header').append(f);});
+    try {
+      await page.locator('#pad-test-editable').click();await page.keyboard.type('m');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#pad-test-editable').inputValue(),'m','editable focus retains its normal keyboard behavior');
+      assert.equal(await page.locator('#bcPad').isVisible(),true,'Escape in editable focus does not close the map');
+      assert.deepEqual(await legacy(),before,'editable Escape does not dismiss the City recap');
+    } finally { await page.evaluate(()=>document.querySelector('#pad-test-editable')?.remove()); }
+    await page.keyboard.down('Escape');
+    try {
+      await page.locator('#bcPad').waitFor({state:'hidden',timeout:5000});
+      await page.keyboard.down('Escape'); // real repeated keydown, no new physical key press
+      assert.deepEqual(await legacy(),before,'one held Escape closes only the Datapad, not the underlying City UI');
+      assert.equal(await page.evaluate(()=>window.__datapadOpen),false);
+    } finally {await page.keyboard.up('Escape');}
+    assert.equal(await page.evaluate(()=>window.__datapadEscapeHeld),false,'keyup releases Datapad Escape ownership');
+    await open();assert.equal(await page.locator('#bcPad [data-point="lift-s0"]').getAttribute('class'),'wp','waypoint survives native Escape');
+    await press('#bcPad .x');await page.locator('#bcPad').waitFor({state:'hidden'});
+    await open();await close(); // existing M toggle unchanged
+    console.log('Desktop native editable M/Esc, held Esc map only, waypoint persisted, mouse close, M toggle passed',JSON.stringify(before));
+  }
   await page.waitForFunction(()=>document.querySelector('#bcPadTrack span')?.textContent.startsWith('Waypoint · South lift'));
   const way=await layout('waypoint');
   const start=await page.evaluate(()=>window.__citySpace.station.state().inside);
@@ -99,9 +127,21 @@ try {
   },{muted,blocked});
   const page=await ctx.newPage(), press=sel=>mobile?page.locator(sel).tap():page.locator(sel).click();
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(String(error)));
-  await page.goto(origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&stationtest=1&spacemmo=0&spacegame=0&gof=0&fleet=0',{waitUntil:'domcontentloaded'});
+  await page.goto(origin+'/?noguide=1&noenv=1&skybox=0&q=low&live=0&noaegis=1&synccompile=1&spacetest=1&stationtest=1&spacemmo=0&spacegame=0&gof=0&fleet=0'+(!mobile?'&recap=1':''),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__ready&&window.__citySpace?.ready&&document.querySelector('#loader.done'),null,{timeout:130000});
   console.log('City ready');
+  if(!mobile){
+    await page.locator('#recap').waitFor({state:'attached',timeout:30000});
+    assert.equal(await page.evaluate(()=>window.__city.getMode()),'orbit');
+    await page.keyboard.press('Escape');
+    await page.locator('#recap').waitFor({state:'detached',timeout:5000});
+    assert.equal(await page.locator('#bcGameMenu.vis').count(),0,'ordinary City recap Escape is still handled before settings');
+    // Recreate via the real recap function (all external reads are blocked)
+    // so the same native competitor survives the later station entry.
+    await page.evaluate(()=>window.__fx2.recap());
+    await page.locator('#recap').waitFor({state:'attached',timeout:30000});
+    console.log('Native ordinary City orbit Escape dismissed actual recap; recreated for station regression');
+  }
   await page.evaluate(() => {
     const caption = document.querySelector('#bcSpRadio');
     window.__observedFlightRadio = [];

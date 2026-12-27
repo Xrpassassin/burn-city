@@ -19,6 +19,7 @@ import { chainCity } from './chain-city.mjs';
 // 3) City chat panel + speech bubbles (signed-in XAMAN accounts post; stored + moderated by the social backend).
 // No keys, no signing, no custody: trades open on xrpburn.com in the user's own wallet.
 import * as THREE from 'three';
+import {isBurnedKnightReceipt,firekeeperSelfProof} from './firekeeper-player-look.mjs';
 import { buildNftChar, disposeNftChar } from './nftchar.js';
 import * as NftPick from './nftpick.js';
 import { droneGeo } from './drone.js';
@@ -32,6 +33,7 @@ const SRV=trustedServer(Q.get('citysrv'));
 const requestedCity=Q.get('city');
 const cityRoom=chainCity(requestedCity)&&enabledPlanet(requestedCity,await universeRoutes())?requestedCity:'xrpl';
 window.__cityRoom=cityRoom;
+const firekeeperPreview=Q.get('firekeeper')==='1'&&cityRoom==='xrpl';
 const civicRequested=Q.get('civicsim')==='1'&&cityRoom==='xrpl';
 if(civicRequested)civicPrecinctChannel.start(cityRoom,null);
 const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));
@@ -79,6 +81,7 @@ window.__citySend=o=>{
   if(o.t==='wanted'&&o.op==='leave')window.__traffic?.loaners?.noteLeaveIntent?.();
   return sendCityPacket(o);
 };
+let firekeeperWelcomeId=0,firekeeperSocketToken="";
 let ws=null,myId=0,canChat=false,online=0,retry=0,lastSend=0,lastPos='',unread=0,open=false;
 const peers=new Map();const cityWanted=makeCityWanted({world:W, peers,self:()=>myId,send:o=>window.__citySend(o)});window.__peers=peers;let onMsg=null;if(/[?&]debug=1/.test(location.search))window.__cityMsg=m=>onMsg&&onMsg({data:JSON.stringify(m)});const layer=el('div');layer.id='ptags';document.body.append(layer);
 let geo=null;const mats=new Map();
@@ -119,7 +122,7 @@ function upsert(id,name,guest,x,y,z,r){if(id===myId||!W()||!W().S)return;let p=p
   p.tx=x;p.ty=y;p.tz=z;p.r=r;p.seen=Date.now()}
 const nfts=new Map();   // peer id -> verified NFT character look (server only sends it for the wallet that owns it)
 let activeNftModels=0;const nftModelCap=()=>W()&&(W().MOBILE||W().TIER==='low')?4:8;
-function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id&&p.nc.userData.avatarSkin?.model===playerModelOr(p.pm))return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:playerModelOr(p.pm)});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
+function setNft(p){if(!NFT_PLAYER_AVATARS_ENABLED)return;const n=nfts.get(p.id)||null,c=W(),active=(p.md==='w'||p.md==='b')&&c.C.position.distanceToSquared(p.g.position)<120*120;if(!n||!active){if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}p.g.userData.core.visible=true;return}if((p.nc&&p.nc.userData.nftId)===n.id&&p.nc.userData.avatarSkin?.model===playerModelOr(p.pm))return;if(p.nc){disposeNftChar(p.nc);p.nc=null;activeNftModels=Math.max(0,activeNftModels-1)}if(activeNftModels>=nftModelCap()){p.nftDeferred=true;p.g.userData.core.visible=true;return}p.nftDeferred=false;p.g.userData.core.visible=false;try{p.nc=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),firekeeperVerified:firekeeperPreview&&isBurnedKnightReceipt(n),scene:c.S,model:playerModelOr(p.pm)});p.g.add(p.nc);activeNftModels++}catch(e){p.nc=null;p.g.userData.core.visible=true}}
 function drop(id){nfts.delete(id);const p=peers.get(id);if(!p)return;p.wk?.userData.defaultAvatar?.dispose();if(p.nc){disposeNftChar(p.nc);activeNftModels=Math.max(0,activeNftModels-1)}if(p.boat)window.__boat.removeBoat(p.boat);W().S.remove(p.g);p.tag.remove();peers.delete(id)}
 const cut=t=>t.length>80?t.slice(0,79)+'…':t;let selfBub=null,selfT=0;
 function bubble(pid,text){if(pid===myId){if(!selfBub){selfBub=el('div','pbub pself');document.body.append(selfBub)}selfBub.textContent=cut(text);selfBub.classList.remove('out');selfBub.style.display='';selfT=Date.now()+5000;return}
@@ -160,7 +163,7 @@ function applyWantedSnapshot(m){
 }
 // Clear the row on connectivity loss, not the last confirmed resident capability.
 const clearAionEconomy=()=>{delete window.__cityAionEconomy;};
-function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
+function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;firekeeperWelcomeId=0;clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();firekeeperSocketToken=t;try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   // A new socket must receive its own welcome before publishing resident rows.
   // Old socket callbacks cannot restore a row after a reconnect or pause.
   const residentSocket=ws;let residentWelcomed=false;curbClaimBudget.reset();
@@ -192,7 +195,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
   ws.onopen=()=>{retry=0;panel.classList.add('on')};
   ws.onmessage=onMsg=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
     if(residentSocket===ws&&!document.hidden&&!window.__estatesCityPresencePaused&&(m?.t==='w'||m?.t==='civic'))civicPrecinctChannel.accept(residentSocket,m,navigator.onLine!==false);
-    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
+    if(m.t==='w'){publishResident(m,true);myId=m.id;if(residentSocket===ws)window.__cityCurbCars={enabled:m.curbVehicles===true,self:myId,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:navigator.onLine!==false&&Array.isArray(m.cv),seatAwaitWelcome:navigator.onLine===false};if(m.curbVehicles)dispatchEvent(new Event('bc-curb-vehicles'));cityWanted.welcome(m.wantedPreview,m.wantedCitywide,m.fightLayout);if(m.room)window.__cityRoom=m.room;canChat=m.canChat;firekeeperWelcomeId=myId;if(firekeeperPreview)applyMine();window.__myName=m.name||'';window.__jetOK=!!m.jet;if(m.name){window.__myColor=colOf(m.name);dispatchEvent(new CustomEvent('bc-mycolor',{detail:window.__myColor}))}log.replaceChildren();(m.msgs||[]).forEach(x=>addMsg({...x},false));renderFoot();log.scrollTop=log.scrollHeight}
     else if(m.t==='s'){publishResident(m);if(residentSocket===ws&&residentWelcomed&&window.__cityCurbCars?.enabled&&navigator.onLine!==false)window.__cityCurbCars={...window.__cityCurbCars,rows:Array.isArray(m.cv)?m.cv:[],receivedAt:performance.now(),seatReady:window.__cityCurbCars.seatAwaitWelcome!==true&&Array.isArray(m.cv)};if(m.room)window.__cityRoom=m.room;online=m.n;badge();const ids=new Set();for(const [id,name,guest,x,y,z,r,b,k,md,j,fs,fl,bt,pm,sh] of m.p){ids.add(id);upsert(id,name,guest,x,y,z,r);const q=peers.get(id);if(q){q.cv=Array.isArray(m.cv)&&m.cv.some(v=>v[1]===id);q.sh=Array.isArray(sh)&&(sh.length===6||sh.length===7)?sh:null;   /* Space Fleet: ship state [x,y,z,yaw,pitch,pad(,hull)] (space-fleet.mjs draws it) */q.em=m.emotes?.[id]||null;q.rc=peerCompanionOn(m.rc,id);q.rn=Math.max(0,Math.min(5,(m.rn&&typeof m.rn==='object'?m.rn[id]:0)|0));q.cc=peerChickenFlock(m.cc,id);q.pm=modelFromWire(pm);q.b=b;q.bt=bt||'skiff';q.k=k;q.md=md||(b?'b':'f');q.j=j;q.fs=fs||0;setFlair(q,fl)}}for(const id of [...peers.keys()])if(!ids.has(id))drop(id);applyWantedSnapshot(m)}
     else if(m.t==='aion-economy'){
       if(residentSocket===ws&&residentWelcomed&&cityRoom==='xrpl'&&m.room==='xrpl'&&!document.hidden&&navigator.onLine!==false&&window.__cityAionEconomy){
@@ -216,9 +219,9 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     else if(m.t==='ab'){dispatchEvent(new CustomEvent('bc-aegis',{detail:m}))}   // AEGIS Response Ops: a peer holding / stabilizing a beacon (aegis.js)
     else if(m.t==='sl'){window.__starlineSeen?.(m)}   // another player's personal Starline pod leaving or arriving
     else if(m.t==='ammx'){dispatchEvent(new CustomEvent('bc-amm-trades',{detail:m}))}   // nearby AMM tube traffic relayed by the server (server/amm-nearby-watch.js)
-    else if(m.t==='n'){for(const k in m.m){if(m.m[k])nfts.set(+k,m.m[k]);else nfts.delete(+k);const p=peers.get(+k);if(p)setNft(p)}}
+    else if(m.t==='n'){for(const k in m.m){if(m.m[k])nfts.set(+k,m.m[k]);else nfts.delete(+k);const p=peers.get(+k);if(p)setNft(p);if(firekeeperPreview&&+k===myId)applyMine()}}
     else if(m.t==='e'){if(m.e==='city_full')retry=5;}if(m.t==='e')toast(m.e==='message_removed'?'Message removed (violates chat rules).':m.e==='muted'?'You are muted for a while.':m.e==='slow_down'?'Slow down a little.':m.e==='banned'?'This account can\'t chat.':m.e==='city_full'?'City is full right now.':'Sign in with XAMAN to chat.')};
-  ws.onclose=()=>{civicPrecinctChannel.suspend(residentSocket);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);later()};ws.onerror=()=>{}}
+  ws.onclose=()=>{civicPrecinctChannel.suspend(residentSocket);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();ws=null;online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(firekeeperPreview)applyMine();later()};ws.onerror=()=>{}}
 // Mobile network loss can be reported before the socket close handshake.
 addEventListener('offline',()=>{civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;if(window.__cityCurbCars?.enabled)window.__cityCurbCars={...window.__cityCurbCars,seatReady:false,seatAwaitWelcome:true};});
 // A retained OPEN socket may never receive another welcome after the network
@@ -232,8 +235,8 @@ addEventListener('online',()=>{
   else if(!ws)connect();
 });
 function later(){if(document.hidden)return;setTimeout(connect,Math.min(30e3,2e3*2**Math.min(retry++,4)))}
-document.addEventListener('visibilitychange',()=>{if(document.hidden){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id)}}else connect()});
-addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;try{if(ws){ws.onclose=null;ws.close();ws=null}}catch(e){}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onclose=null;ws.close();ws=null;for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine()}}else connect()});
+addEventListener('pagehide',()=>{civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;try{if(ws){ws.onclose=null;ws.close();ws=null;if(firekeeperPreview)applyMine()}}catch(e){}});
 
 // my position (few updates on phones)
 const _v=new THREE.Vector3(),_d=new THREE.Vector3();
@@ -265,8 +268,10 @@ let fr=0,lastLoop=0,lastCivicPoll=0;function loop(now){requestAnimationFrame(loo
   if(selfBub&&c.P&&c.P.pos){if(selfT&&Date.now()>selfT){selfBub.classList.add('out');selfT=0;setTimeout(()=>{if(!selfT)selfBub.style.display='none'},450)}if(selfBub.style.display!=='none'){_v.set(c.P.pos.x,c.P.pos.y+(c.getMode&&c.getMode()==='walk'?3.2:5),c.P.pos.z);_v.project(c.C);selfBub.style.transform=`translate3d(${((_v.x+1)/2*innerWidth).toFixed(1)}px,${((1-_v.y)/2*innerHeight).toFixed(1)}px,0) translate(-50%,-100%)`;selfBub.style.visibility=_v.z<1?'':'hidden'}}
   // Peer position smoothing per second, not per frame (same feel as the old .12/.18 at 60 fps).
   const k=1-Math.exp(-ldt*(MOB?7.7:11.9)),w=innerWidth,h=innerHeight,doTags=!MOB||fr%2===0,t=now/1000;
+  if(firekeeperPreview&&myNft?.userData.firekeeperTick&&token()!==firekeeperSocketToken)applyMine();
+  myNft?.userData.firekeeperTick?.();
   const RM=window.__peerRealm;   // The Wilds deep area is its own realm (off-map coords): only draw peers in the same realm as me
-  for(const p of peers.values()){if(RM){const same=RM(p.tx,p.tz);p.g.visible=same;if(!same){if(p.boat)p.boat.visible=false;if(p.tag.style.display!=='none')p.tag.style.display='none';if(p.bub)p.bub.style.display='none';continue}}p.g.position.x+=(p.tx-p.g.position.x)*k;p.g.position.y+=(p.ty-p.g.position.y)*k;p.g.position.z+=(p.tz-p.g.position.z)*k;p.g.userData.core.position.y=2.2+Math.sin(t*2+p.id)*.25;if((p.b||p.boat)&&window.__boat)window.__boat.peer(p);walkLook(p);if(p.j&&!p.fl){p.fl=new THREE.Mesh(new THREE.ConeGeometry(.16,1,8).rotateX(Math.PI).translate(0,.4,.25),new THREE.MeshBasicMaterial({color:0xff7a1f,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false}));p.g.add(p.fl)}if(p.fl){p.fl.visible=!!p.j;if(p.j)p.fl.scale.y=.7+Math.random()*.6}if(p.nc&&p.nc.visible){const mv=Math.abs(p.tx-p.g.position.x)+Math.abs(p.tz-p.g.position.z)>.05;if(p.em==='moonwalk')p.nc.rotation.y=p.r+Math.PI;else if(mv)p.nc.rotation.y=Math.atan2(p.tx-p.g.position.x,p.tz-p.g.position.z);p.nc.userData.defaultAvatar?.setLod?.(W().C.position.distanceToSquared(p.g.position)>40*40);{const sp=peerSpeed(p,performance.now());p.nc.userData.anim(t+p.id,mv,false,sp>7.5,sp,!!p.j,false,p.em==='moonwalk'?'Moonwalk':null)}}
+  for(const p of peers.values()){if(RM){const same=RM(p.tx,p.tz);p.g.visible=same;if(!same){p.nc?.userData.firekeeperTick?.();if(p.boat)p.boat.visible=false;if(p.tag.style.display!=='none')p.tag.style.display='none';if(p.bub)p.bub.style.display='none';continue}}p.g.position.x+=(p.tx-p.g.position.x)*k;p.g.position.y+=(p.ty-p.g.position.y)*k;p.g.position.z+=(p.tz-p.g.position.z)*k;p.g.userData.core.position.y=2.2+Math.sin(t*2+p.id)*.25;if((p.b||p.boat)&&window.__boat)window.__boat.peer(p);walkLook(p);p.nc?.userData.firekeeperTick?.();if(p.j&&!p.fl){p.fl=new THREE.Mesh(new THREE.ConeGeometry(.16,1,8).rotateX(Math.PI).translate(0,.4,.25),new THREE.MeshBasicMaterial({color:0xff7a1f,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false}));p.g.add(p.fl)}if(p.fl){p.fl.visible=!!p.j;if(p.j)p.fl.scale.y=.7+Math.random()*.6}if(p.nc&&p.nc.visible){const mv=Math.abs(p.tx-p.g.position.x)+Math.abs(p.tz-p.g.position.z)>.05;if(p.em==='moonwalk')p.nc.rotation.y=p.r+Math.PI;else if(mv)p.nc.rotation.y=Math.atan2(p.tx-p.g.position.x,p.tz-p.g.position.z);p.nc.userData.defaultAvatar?.setLod?.(W().C.position.distanceToSquared(p.g.position)>40*40);{const sp=peerSpeed(p,performance.now());p.nc.userData.anim(t+p.id,mv,false,sp>7.5,sp,!!p.j,false,p.em==='moonwalk'?'Moonwalk':null)}}
     if(p.bub&&p.bubT&&Date.now()>p.bubT){p.bub.classList.add('out');p.bubT=0;const b=p.bub;setTimeout(()=>{if(b.classList.contains('out')){b.remove();if(p.bub===b)p.bub=null}},400)}
     if(!doTags)continue;_v.copy(p.g.position);_v.y+=5;const dist=c.C.position.distanceTo(_v);_v.project(c.C);if(p.bub){const me=c.P&&c.P.pos,far=me?Math.hypot(p.g.position.x-me.x,p.g.position.z-me.z)>70:dist>70;p.bub.style.display=far?'none':''}
     const vis=_v.z<1&&Math.abs(_v.x)<1.1&&Math.abs(_v.y)<1.1&&dist<(p.bub?900:450);
@@ -276,20 +281,39 @@ if(/[?&]debug=1/.test(location.search))window.__cityChat={bubble,upsert,peers,me
 (function boot(){if(!window.__ready||!W())return setTimeout(boot,500);setTimeout(()=>{connect();pingCityVisit({server:SRV,token:token()});requestAnimationFrame(loop);if(window.__cityScene==='xrpl')setInterval(curbDriveHeartbeat,500)},MOB?1500:400)})();
 window.__cityNet={peers,get ws(){return ws},open:setOpen,setPaused(paused){
   window.__estatesCityPresencePaused=Boolean(paused);
-  if(paused){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(IB)for(const k in IB)IB[k].count=0;}
+  if(paused){civicPrecinctChannel.suspend(ws);clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;window.__cityCurbCars=null;cityWanted.close();if(ws){ws.onopen=null;ws.onclose=null;ws.onmessage=null;ws.close();ws=null;}online=0;badge();for(const id of [...peers.keys()])drop(id);if(firekeeperPreview)applyMine();if(IB)for(const k in IB)IB[k].count=0;}
   else {lastPos='';lastSend=0;connect();}
 }};
 // ---------- NFT characters (RACC / Firekeepers / 589 Protocol holders) ----------
 const pickBtn=el('button','cnft','🎭 Play as my NFT');pickBtn.hidden=true;pickBtn.type='button';
-if(NFT_PLAYER_AVATARS_ENABLED)NftPick.mount(SRV,{button:pickBtn});
+if(NFT_PLAYER_AVATARS_ENABLED){
+  NftPick.mount(SRV,{button:pickBtn});
+  // Same authenticated picker, now reachable on foot and touch via existing
+  // Settings > Account alongside Wardrobe. No alternate selection path.
+  const settings=document.getElementById('secSettings');if(cityRoom==='xrpl'&&settings){
+    const row=el('div','row'),label=el('b',null,'NFT character'),button=el('button',null,'Choose NFT character');
+    button.type='button';button.id='nftAvatarOpen';button.setAttribute('aria-label','Choose NFT character');
+    button.onclick=()=>{
+      if(window.__traffic?.loaners?.active||window.__boat?.active||window.__skate?.active||window.__jetThrust||window.__fleetShip?.()){
+        window.__bcToast?.('Exit your vehicle before changing NFT character.');return;
+      }
+      void NftPick.open(SRV);
+    };row.append(label,button);settings.append(row);
+  }
+}
 let myNft=null;
 // Local NFT look: exactly one body. The NFT look is built on the player's own model (the Hover Mage unless
 // they opted into Gas Mask Guy) and the walker's body (model + primitive rig) is hidden underneath it.
 // orig.kids = the avatar's own attachments (shadow, ring, jetpack box), never the body or a model node.
-function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);const n=NftPick.current(),body=av.userData.avatarBody||[];
+function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);let n=NftPick.current();const body=av.userData.avatarBody||[];
+  // The special appearance needs the current authenticated city server's self
+  // receipt, never merely a cached picker value. Disconnect/revoke shows default.
+  const verified=firekeeperSelfProof({preview:firekeeperPreview,authenticated:canChat,connected:ws?.readyState===1,selfId:myId,welcomeId:firekeeperWelcomeId,token:token(),socketToken:firekeeperSocketToken,picker:n,receipt:nfts.get(myId)});
+  if(firekeeperPreview&&isBurnedKnightReceipt(n)){n=verified?nfts.get(myId):null;}
+  if(verified&&myNft?.userData.firekeeperTick&&myNft.userData.avatarSkin?.model===playerModelOr(av.userData.avatarSkin?.model))return;
   if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='folk-avatar'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};
   if(myNft){disposeNftChar(myNft);myNft=null}av.userData.nftCharacter=null;const o=av.userData.orig;
-  if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),model:av.userData.avatarSkin?.model});myNft.rotation.y=Math.PI;av.add(myNft);setWalkerBodyHidden(av,true);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
+  if(n){try{myNft=buildNftChar(n,{srv:SRV,card:true,lite:!!(c&&(c.MOBILE||c.TIER==='low')),firekeeperVerified:verified,scene:c.S,model:av.userData.avatarSkin?.model});myNft.rotation.y=Math.PI;av.add(myNft);setWalkerBodyHidden(av,true);o.kids.forEach(k=>{if(!k.isLight)k.visible=false});av.userData.legs=myNft.userData.legs;av.userData.arms=myNft.userData.arms;av.userData.nftCharacter=myNft;return}catch(e){}}
   o.kids.forEach(k=>k.visible=k.userData.hideFor!==av.userData.avatarSkin?.model);setWalkerBodyHidden(av,false);av.userData.legs=o.legs;av.userData.arms=o.arms}   // hideFor: the jetpack box stays off on the Hover Mage
 addEventListener('bc-player-model',applyMine);   // Settings > Player switched the body: rebuild the NFT look on it
 addEventListener('bc-nft',()=>{applyMine();if(ws&&ws.readyState===1)sendCityPacket({t:'nft'})});

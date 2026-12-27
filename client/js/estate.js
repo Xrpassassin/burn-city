@@ -12,6 +12,7 @@ import {loadStreetFleetData} from './traffic-art.mjs';
 import {emberBeachFleetEnabled,beachFleetSlots,buildBeachFleetGeometry} from './beach-fleet-art.mjs';
 import {emberShoreEnabled,colorShoreBand} from './beach-shore-art.mjs';
 import {beachParkingEnabled,beachParkingLocal,beachParkingPlan,safeBeachWalkEnd,approachMarkOutsideLot} from './beach-parking-plan.mjs';
+import {beachAsphaltEnabled,makeBeachAsphaltMap,projectBeachAsphaltUV} from './beach-asphalt-art.mjs';
 import {beachPaversEnabled,makeBeachPaverMap,projectBeachPaverUV} from './beach-paver-art.mjs';
 import {beachWayfindingEnabled,makeBeachWayfinding} from './beach-wayfinding.mjs';
 const box = (w, h, d, x, y, z, ry = 0) => { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); return g.translate(x, y, z); };
@@ -42,6 +43,8 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   const AsphaltMaterial=parkingPreview?THREE.MeshBasicMaterial:THREE.MeshLambertMaterial;
   const asphalt=new AsphaltMaterial({color:parkingPreview?0x383d41:beachFleetArt?0x4c5052:0x36383a,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),stripe=new THREE.MeshBasicMaterial({color:beachFleetArt?0x949187:0xd9d4bd,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5});
   const walkway=new THREE.MeshLambertMaterial({color:0xafa287,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4}),carPaint=[0x36546b,0x9b4638,0xb9b9ad,0x526656].map(color=>new THREE.MeshLambertMaterial({color}));
+  const asphaltArt=beachAsphaltEnabled(beachQuery,window.__cityScene,parkingPreview);
+  if(asphaltArt)asphalt.map=makeBeachAsphaltMap(THREE);
   // Follow the same route that the animated arrival car uses. A broad tapered
   // entrance avoids a disconnected asphalt strip or a sharp 90-degree corner.
   const beachArrivalRoute=geometry.controlPoints,displayClearance=beachPlacementFound?certifyBeachDisplayClearance(geometry):null;
@@ -59,8 +62,9 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     }
     roadShape.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));roadShape.setIndex(inds);
     roadShape.computeVertexNormals();
+    if(asphaltArt)projectBeachAsphaltUV(THREE,roadShape,(x,z)=>localBeach({x,z}));
     const accessMat=asphalt.clone();accessMat.side=THREE.DoubleSide;
-    const access=new THREE.Mesh(roadShape,accessMat);G.add(access);
+    const access=new THREE.Mesh(roadShape,accessMat);access.name='beach-access-asphalt';G.add(access);
     // A subtle centreline makes the approach readable against dark terrain without adding traffic physics.
     const centerline=new THREE.BufferGeometry(),markVerts=[],markIndices=[];
     for(let i=2;i<steps-2;i+=5){
@@ -88,6 +92,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   };
   // Visually join the access curve to the parking surface with a flush entrance apron.
   const apron=new THREE.Mesh(new THREE.BoxGeometry(12,.075,12),asphalt);
+  if(asphaltArt)projectBeachAsphaltUV(THREE,apron.geometry);
   // The curve terminates at the parking center. Match the apron to that endpoint.
   apron.position.set(0,.105,0);beachPark.add(apron);
   // Keep a clear pedestrian boundary: cars stop at painted parking-end bars.
@@ -97,6 +102,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
     stopBar.position.set(x,.106,1.25);beachPark.add(stopBar);
   }
   const parkingSlab=new THREE.Mesh(new THREE.BoxGeometry(42,.12,21),asphalt);parkingSlab.position.set(0,.02,0);beachPark.add(parkingSlab);
+  if(asphaltArt)projectBeachAsphaltUV(THREE,parkingSlab.geometry);
   let paverMaterial=null;
   if(parkingPreview){
     const plan=beachParkingPlan(localBeach(beachRoadJunction).x,walkEnd);
@@ -146,6 +152,7 @@ export function buildEstate({ S, U, pick, anim, nodes, low, avoid = [], collider
   const parkedBlocks=[];
   for(const [material,parts] of beachBatches){
     const mesh=new THREE.Mesh(mergeGeometries(parts),material);beachPark.add(mesh);
+    if(material===asphalt)mesh.name='beach-parking-asphalt';
     if(material===paverMaterial)mesh.name='beach-pavers-preview';
     if(carPaint.includes(material))parkedBlocks.push(mesh);
     parts.forEach(geometry=>geometry.dispose());

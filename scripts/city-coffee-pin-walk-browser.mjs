@@ -4,6 +4,67 @@ import {makeWalkInShop,worldShopPoint,MAIN_STREET_WALLS,MAIN_STREET_FIXTURES} fr
 const anchor=COFFEE_PIN.canonical,shell=makeWalkInShop({...anchor,y:0},anchor.yaw,{walls:MAIN_STREET_WALLS,furniture:MAIN_STREET_FIXTURES.coffee});
 const expected={anchor,approach:worldShopPoint(shell,2.6,0,-.8)};
 const base=new URL(process.argv[2]).origin,shots=process.argv[3];A.equal(new URL(base).hostname,'127.0.0.1');A.ok(shots);mkdirSync(shots,{recursive:true});
+// Read the actual capped simulation dt at the existing pre-render hook, then
+// observe only a completed real renderer frame. No simulation/input mutation.
+// The signed input also covers the existing backwards approach/return.
+async function mountWalkTrace(page,poseKey,traceKey){
+ await page.evaluate(({poseKey,traceKey})=>{
+  const c=window.__city,co=c.comp,render=co.render;let dt=0,serial=0,last=0;
+  window[traceKey]=[];(window.__preRender||=[]).push(d=>{dt=d;serial++;});
+  co.render=function(...args){
+   const out=render.apply(this,args);if(serial===last)return out;last=serial;
+   const q=window[poseKey](),i=c.input;
+   const sample={...q,at:performance.now(),serial,dt,forward:(i.keys.KeyW||i.keys.ArrowUp?1:0)-(i.keys.KeyS||i.keys.ArrowDown?1:0)-i.joy.y,day:+document.querySelector('#tod').value,world:c.P.pos.toArray(),ground:c.P.onGround,wet:c.isCitySurfaceWet(c.P.pos.x,c.P.pos.z),mode:c.getMode(),locked:!!window.__exploreLock?.()};
+   if(window[traceKey].length<4096)window[traceKey].push(sample);
+   window.__coffeeWalkProof?.sample(sample);return out;
+  };
+ },{poseKey,traceKey});
+}
+function installWalkProof({poseKey,sign,target,strict,axisTol}){
+ const c=window.__city,origin=window[poseKey](),i=c.input,initial={...origin,ground:c.P.onGround,wet:c.isCitySurfaceWet(c.P.pos.x,c.P.pos.z),mode:c.getMode(),locked:!!window.__exploreLock?.(),forward:(i.keys.KeyW||i.keys.ArrowUp?1:0)-(i.keys.KeyS||i.keys.ArrowDown?1:0)-i.joy.y};
+ // Roughly 1.4m actual intermediate distances, with a meaningful final leg.
+ // Keep the exact original endpoint; no input release between checkpoints.
+ const checkpoints=[];for(let d=1.4;d<sign*(target-origin.z)-.45;d+=1.4)checkpoints.push(origin.z+sign*d);checkpoints.push(target);
+ const stats={origin,sign,target,frames:0,simSeconds:0,progress:0,stalled:0,maxStalled:0,firstAt:null,lastAt:null,maxStep:0,failed:null,last:initial},reached=[];
+ const fail=(reason,f)=>{stats.failed={reason,frame:f};};
+ const sample=f=>{
+  if(stats.failed||reached.length===checkpoints.length)return;
+  if(sign*f.forward<.4){if(stats.frames)fail('lost actual input',f);return;}
+  if(![f.x,f.y,f.z,f.at,f.dt,f.forward].every(Number.isFinite)||f.dt<0||f.dt>.0500001||Math.abs(f.x-2.6)>=axisTol||Math.abs(f.y)>=.1||!f.ground||f.wet||f.locked||f.mode!=='explore')return fail('invalid real route/ground/frame',f);
+  const step=Math.hypot(f.x-stats.last.x,f.z-stats.last.z);if(step>5*f.dt+.025)return fail('non-walking displacement',f);
+  const progress=sign*(f.z-origin.z);if(progress<stats.progress-.05)return fail('reversed while native input held',f);
+  stats.frames++;stats.firstAt??=f.at;stats.lastAt=f.at;stats.simSeconds+=f.dt;stats.maxStep=Math.max(stats.maxStep,step);stats.last=f;
+  if(progress>stats.progress+.01){stats.progress=progress;stats.stalled=0;}else stats.stalled+=f.dt;
+  stats.maxStalled=Math.max(stats.maxStalled,stats.stalled);if(stats.stalled>.8)return fail('actual simulation stalled >.8s',f);
+  while(reached.length<checkpoints.length){const z=checkpoints[reached.length],last=reached.length===checkpoints.length-1;
+   if(last&&strict?sign*f.z<=sign*z:sign*f.z<sign*z)break;
+   reached.push({z,frame:f,frames:stats.frames,simSeconds:stats.simSeconds,maxStalled:stats.maxStalled,maxStep:stats.maxStep,firstAt:stats.firstAt,lastAt:stats.lastAt});
+  }
+ };
+ window.__coffeeWalkProof={stats,reached,sample};return {initial,checkpoints};
+}
+async function walkContinuously(page,ctx,touch,sign,target,{poseKey='__coffeePose',traceKey='__coffeeTrace',axisTol=.28,strict=false,tier}={}){
+ const {initial:start,checkpoints}=await page.evaluate(installWalkProof,{poseKey,sign,target,strict,axisTol});
+ A.ok(start.ground&&!start.wet&&!start.locked&&start.mode==='explore'&&Math.abs(start.forward)<.1&&Math.abs(start.x-2.6)<axisTol&&Math.abs(start.y)<.1,'native walk precondition '+JSON.stringify(start));
+ let release=async()=>{},cdp;
+ try{
+  if(touch){const b=await page.locator('#joy').boundingBox();A.ok(b&&b.width>0);const x=b.x+b.width/2,y=b.y+b.height/2;cdp=await ctx.newCDPSession(page);
+   A.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('#joy')?.id,{x,y}),'joy');
+   release=()=>cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-sign*30}]});
+  }else{const key=sign>0?'w':'s';release=()=>page.keyboard.up(key);await page.keyboard.down(key);}
+  let lastFrame=0,lastTime=-1;
+  for(const [j,z] of checkpoints.entries()){
+   const h=await page.waitForFunction(j=>{const p=window.__coffeeWalkProof;if(!p)return false;if(p.stats.failed)return {ok:false,stats:p.stats};const at=p.reached[j];return at?{ok:true,at}:false;},j,{timeout:65000,polling:60});
+   const proof=await h.jsonValue();A.ok(proof?.ok&&proof.at?.frame,'actual walk checkpoint failed '+JSON.stringify(proof));const at=proof.at;
+   A.ok(at.z===z&&at.frames>lastFrame&&at.lastAt>lastTime&&at.maxStalled<=.8&&sign*at.frame.forward>=.4&&at.frame.ground&&!at.frame.wet,'actual advancing completed frame '+JSON.stringify(at));
+   lastFrame=at.frames;lastTime=at.lastAt;console.log('native continuous coffee checkpoint',JSON.stringify({tier,touch,sign,...at}));
+  }
+ }catch(e){console.log('actual walk failure',JSON.stringify({tier,start,now:await page.evaluate(poseKey=>window[poseKey](),poseKey),trace:await page.evaluate(traceKey=>window[traceKey].slice(-20),traceKey),stats:await page.evaluate(()=>window.__coffeeWalkProof?.stats)}));throw e;}
+ finally{await release();if(cdp)await cdp.detach();await page.evaluate(()=>{delete window.__coffeeWalkProof;});}
+ const end=await page.evaluate(poseKey=>window[poseKey](),poseKey);A.ok(Math.abs(end.x-2.6)<axisTol&&Math.abs(end.y)<.1&&(strict?sign*end.z>sign*target:sign*end.z>=sign*target));console.log('actual walking input',JSON.stringify({tier,touch,sign,start,end}));return end;
+}
+
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']});
 try{for(const [tier,touch] of [['low',true],['medium',false],['high',false]]){
  const ctx=await browser.newContext({viewport:touch?{width:390,height:844}:{width:800,height:560},deviceScaleFactor:touch?.7:.6,isMobile:touch,hasTouch:touch,serviceWorkers:'block'}),p=await ctx.newPage(),faults=[];
@@ -23,19 +84,13 @@ try{for(const [tier,touch] of [['low',true],['medium',false],['high',false]]){
    const union=L.shops.map(s=>s===shop?{...s,layout:{...s.layout,solids:[...base,...chair]}}:s);
    let clear=true;for(let z=-.8;z<=6.201;z+=.1){const p={x:shop.x+2.6*Math.cos(shop.yaw)+z*Math.sin(shop.yaw),z:shop.z-2.6*Math.sin(shop.yaw)+z*Math.cos(shop.yaw),y:0};const y=c.groundAt(p.x,p.z,3);if(!Number.isFinite(y)||Math.abs(y)>.1||c.isCitySurfaceWet(p.x,p.z)||c.streets.some(s=>distToStreet(s,p.x,p.z)<2.85)||circles.some(q=>q.r>0&&Math.hypot(q.x-p.x,q.z-p.z)<q.r+.42)||union.some(s=>[.25,1,1.65].some(y=>[-.39,0,.39].some(dx=>[-.39,0,.39].some(dz=>{const at={x:p.x+dx,y,z:p.z+dz};return shopOccludes(s.layout,at,at);}))))){clear=false;break;}}
    window.__coffeePose=()=>localShopPoint(shop.layout,c.P.pos);
-   window.__coffeeTrace=[];const co=c.comp,render=co.render;co.render=function(...args){const out=render.apply(this,args),q=window.__coffeePose();if(window.__coffeeTrace.length<4096)window.__coffeeTrace.push({...q,at:performance.now(),forward:(c.input.keys.KeyW||c.input.keys.ArrowUp?1:0)-c.input.joy.y,day:+document.querySelector('#tod').value,world:c.P.pos.toArray()});return out;};
    return {shellOk,clear,actual:{x:shop.x,z:shop.z,yaw:shop.yaw,door:shop.door,solids:shop.layout.solids},scene:window.__cityScene,tier:c.TIER,start:window.__coffeePose(),colliders:c.colliders.length,shops:L.shops.map(s=>({id:s.id,x:s.x,z:s.z}))};
  });
  console.log('actual mounted coffee counter preflight',JSON.stringify({tier,touch,actual}));A.equal(actual.scene,'xrpl');A.equal(actual.tier,tier);A.ok(actual.shellOk&&actual.clear);A.ok(Math.hypot(actual.actual.x-anchor.x,actual.actual.z-anchor.z)<1e-6);A.ok(Math.abs(actual.actual.yaw-anchor.yaw)<1e-6);A.ok(Math.abs(actual.start.x-2.6)<.1&&actual.start.z<-.6&&actual.start.z>-.95);
+ await mountWalkTrace(p,'__coffeePose','__coffeeTrace');
  const cdp=touch?await ctx.newCDPSession(p):null;
  async function setDay(v){await p.evaluate(v=>{document.querySelector('#todCycle').checked=false;const el=document.querySelector('#tod');el.value=String(v);el.dispatchEvent(new Event('input',{bubbles:true}));},v);await p.waitForFunction(v=>Math.abs(+document.querySelector('#tod').value-v)<.01,v);}
- async function walk(sign,target){const start=await p.evaluate(()=>window.__coffeePose());
-  try{if(touch){const b=await p.locator('#joy').boundingBox();A.ok(b&&b.width>0);const x=b.x+b.width/2,y=b.y+b.height/2;await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-sign*30}]});}else await p.keyboard.down(sign>0?'w':'s');
-   await p.waitForFunction(({sign,target})=>sign*window.__coffeePose().z>=sign*target,{sign,target},{timeout:65000,polling:60});
-  }catch(e){console.log('actual walk failure',JSON.stringify({tier,start,now:await p.evaluate(()=>window.__coffeePose()),trace:await p.evaluate(()=>window.__coffeeTrace.slice(-20))}));throw e;}
-  finally{if(touch)await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});else await p.keyboard.up(sign>0?'w':'s');}
-  const end=await p.evaluate(()=>window.__coffeePose());A.ok(Math.abs(end.x-2.6)<.28&&Math.abs(end.y)<.1);console.log('actual walking input',JSON.stringify({tier,touch,sign,start,end}));return end;
- }
+ const walk=(sign,target)=>walkContinuously(p,ctx,touch,sign,target,{tier});
  await setDay(.95);const day=await walk(1,6.12);A.ok(day.z>6.0&&day.z<6.65);await p.screenshot({path:shots+'/'+tier+'-day-counter.png'});
  await setDay(.05);await walk(-1,-.65);const night=await walk(1,6.12);A.ok(night.z>6&&night.z<6.65);await p.screenshot({path:shots+'/'+tier+'-night-counter.png'});
  // Continue pushing naturally against real counter fixture, never cross it.
@@ -59,7 +114,6 @@ try{for(const [tier,touch] of [['low',true],['medium',false],['high',false]]){
  await p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__props?.items&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:150000});
  const oldState=await p.evaluate(async shell=>{const {localShopPoint}=await import('/js/walk-in-shop-core.mjs');window.__oldCoffeePose=()=>localShopPoint(shell,window.__city.P.pos);const c=window.__cityLife.shops.find(s=>s.id==='coffee');return {coffee:{x:c.x,z:c.z},start:window.__oldCoffeePose()};},oldShell);
  A.ok(Math.hypot(oldState.coffee.x-anchor.x,oldState.coffee.z-anchor.z)<1e-6);A.ok(Math.abs(oldState.start.x-2.6)<.1&&oldState.start.z<-.6);
- const b=await p.locator('#joy').boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2,cdp=await ctx.newCDPSession(p);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
- try{await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-30}]});await p.waitForFunction(()=>window.__oldCoffeePose().z>8.95,null,{timeout:65000});}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
- const end=await p.evaluate(()=>window.__oldCoffeePose());A.ok(Math.abs(end.x-2.6)<.3&&Math.abs(end.y)<.1&&end.z>8.95);console.log('actual old east site ordinary phone joystick traversed former door, counter and back wall, no hidden collision',JSON.stringify({oldState,end}));await p.screenshot({path:shots+'/low-old-site-clear.png'});await ctx.close();
+ await mountWalkTrace(p,'__oldCoffeePose','__oldCoffeeTrace');
+ const end=await walkContinuously(p,ctx,true,1,8.95,{poseKey:'__oldCoffeePose',traceKey:'__oldCoffeeTrace',axisTol:.3,strict:true,tier:'low-old'});A.ok(Math.abs(end.x-2.6)<.3&&Math.abs(end.y)<.1&&end.z>8.95);console.log('actual old east site ordinary phone joystick traversed former door, counter and back wall, no hidden collision',JSON.stringify({oldState,end}));await p.screenshot({path:shots+'/low-old-site-clear.png'});await ctx.close();
 }finally{await browser.close();}

@@ -19,7 +19,7 @@ import { chainCity } from './chain-city.mjs';
 // 3) City chat panel + speech bubbles (signed-in XAMAN accounts post; stored + moderated by the social backend).
 // No keys, no signing, no custody: trades open on xrpburn.com in the user's own wallet.
 import * as THREE from 'three';
-import {isBurnedKnightReceipt,firekeeperSelfProof,firekeeperPresentationEnabled} from './firekeeper-player-look.mjs';
+import {isBurnedKnightReceipt,firekeeperSelfProof,firekeeperPresentationEnabled,firekeeperInspectionReady} from './firekeeper-player-look.mjs';
 import { buildNftChar, disposeNftChar } from './nftchar.js';
 import * as NftPick from './nftpick.js';
 import { droneGeo } from './drone.js';
@@ -302,13 +302,17 @@ if(NFT_PLAYER_AVATARS_ENABLED){
   }
 }
 let myNft=null;
+const currentFirekeeperProof=n=>firekeeperSelfProof({preview:firekeeperPreview,authenticated:canChat,connected:ws?.readyState===1,selfId:myId,welcomeId:firekeeperWelcomeId,token:token(),socketToken:firekeeperSocketToken,picker:n,receipt:nfts.get(myId)});
+// Read-only local presentation capability. The wardrobe never receives the
+// token or receipt and cannot select, equip or validate NFTs independently.
+window.__canInspectBurnedKnight=()=>firekeeperInspectionReady(currentFirekeeperProof(NftPick.current()),myNft);
 // Local NFT look: exactly one body. The NFT look is built on the player's own model (the Hover Mage unless
 // they opted into Gas Mask Guy) and the walker's body (model + primitive rig) is hidden underneath it.
 // orig.kids = the avatar's own attachments (shadow, ring, jetpack box), never the body or a model node.
 function applyMine(){if(!NFT_PLAYER_AVATARS_ENABLED)return;const c=W(),av=c&&c.avatar;if(!av)return setTimeout(applyMine,800);let n=NftPick.current();const body=av.userData.avatarBody||[];
   // The special appearance needs the current authenticated city server's self
   // receipt, never merely a cached picker value. Disconnect/revoke shows default.
-  const verified=firekeeperSelfProof({preview:firekeeperPreview,authenticated:canChat,connected:ws?.readyState===1,selfId:myId,welcomeId:firekeeperWelcomeId,token:token(),socketToken:firekeeperSocketToken,picker:n,receipt:nfts.get(myId)});
+  const verified=currentFirekeeperProof(n);
   if(firekeeperPreview&&isBurnedKnightReceipt(n)){n=verified?nfts.get(myId):null;}
   if(verified&&myNft?.userData.firekeeperTick&&myNft.userData.avatarSkin?.model===playerModelOr(av.userData.avatarSkin?.model))return;
   if(!av.userData.orig)av.userData.orig={legs:av.userData.legs,arms:av.userData.arms,kids:[...av.children].filter(k=>!body.includes(k)&&k.name!=='gas-mask-guy'&&k.name!=='folk-avatar'&&k.name!=='hover-mage'&&k.name!=='hover-mage-aura'&&k.name!=='nft-portrait-card'&&k.name!=='nft-portrait-frame'&&!/^burn-city-nft-/.test(k.name))};

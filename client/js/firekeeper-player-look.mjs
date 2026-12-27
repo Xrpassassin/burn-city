@@ -14,6 +14,12 @@ export function firekeeperSelfProof({preview,authenticated,connected,selfId,welc
  return preview===true&&authenticated===true&&connected===true&&Number.isInteger(selfId)&&selfId>0&&selfId===welcomeId
   &&typeof token==='string'&&token.length>0&&token===socketToken&&isBurnedKnightReceipt(picker)&&isBurnedKnightReceipt(receipt);
 }
+// Inspect only the existing verified, ready in-world model. No extra grant.
+export function firekeeperInspectionReady(proof,root){
+ const r=root?.userData;
+ return proof===true&&r?.nftId===BURNED_KNIGHT_ID&&r.representation==='burned-knight-verified'&&
+  r.defaultAvatar?.ready===true&&r.defaultAvatar.lod==='near'&&typeof r.firekeeperTick==='function';
+}
 export function buildFirekeeperLook(n,opts={}){
  if(!opts.firekeeperVerified||!isBurnedKnightReceipt(n))return buildCollectionPlaceholder(n,opts);
  const root=buildCollectionPlaceholder(n,opts),walker=root.children[0],fallback=root.userData.defaultAvatar,animate=root.userData.anim;

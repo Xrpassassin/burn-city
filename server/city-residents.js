@@ -48,11 +48,14 @@ function dutyFrame(reaction,t,source,blocked){
   const k=Math.min(1,(elapsed-leg-DUTY_HOLD_MS)/leg);
   return {phase:'return',x:lerp(route.x1,route.x0,k),z:lerp(route.z1,route.z0,k),yaw:Math.atan2(route.x0-route.x1,route.z0-route.z1),moving:1};
 }
-function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1',economy=null,westCrossing=false,martVisit=false,leaseRows=()=>[],fullLayout=()=>ensure().full}={}) {
+function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1',economy=null,westCrossing=false,martVisit=false,nwCrossing=false,leaseRows=()=>[],movingRows=()=>null,fullLayout=()=>ensure().full}={}) {
   let version=null,revision=0,t=now,economyWarning=false;
   const westModule=officer&&westCrossing?require('./city-officer-crossing'):null,west=westModule?.makeOfficerCrossing(now,leaseRows);
   const martModule=officer&&martVisit&&economy?require('./city-officer-mart-visit'):null,mart=martModule?.makeOfficerMartVisit(now,leaseRows,{acquisition:typeof economy?.settleMartArrival==='function',storage:typeof economy?.settleMartLockerReturn==='function'});
-  let westValid=false,martValid=false,lockerValid=false;
+  // Exclusive observation-only northwest safety beat. It cannot compete
+  // with the previous crossing or a paid mart journey, even if misconfigured.
+  const nwModule=officer&&nwCrossing&&!westCrossing&&!martVisit?require('./city-officer-nw-crossing'):null,nw=nwModule?.makeOfficerNWCrossing(now,leaseRows,movingRows);
+  let westValid=false,martValid=false,lockerValid=false,nwValid=false,nwFull=null;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null,officerMind:route===OFFICER_ROUTE&&officerDecisions?createOfficerRoutine(route,now):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
@@ -81,6 +84,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     const v=view().v, changed=v!==version;version=v;
     if(changed&&west){const full=fullLayout();westValid=westModule.checkedWestRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));}
     if(changed&&mart){const full=fullLayout();martValid=martModule.checkedMartRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));lockerValid=typeof economy?.settleMartLockerReturn==='function'&&!!require('../client/js/city-aion-field-locker-core.mjs').canonicalFieldLockerForLayout(full,'xrpl');}
+    if(nw){const full=fullLayout();if(changed||full!==nwFull){nwFull=full;nwValid=nwModule.checkedNWRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));}}
     let dirty=false;
     for(const a of actors){
       const {route:r}=a;
@@ -150,6 +154,22 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
           a.paused+=t-a.westAt;delete a.westAt;
         }
       }
+      if(r===OFFICER_ROUTE&&nw){
+        // The safety check begins only on real known traffic presence and
+        // the same genuine stopped origin of the original plaza beat.
+        if(nwValid&&!a.reaction&&a.row?.[1]===-3&&a.row?.[3]===59&&a.row?.[5]===0&&a.row?.[7]==='normal'&&nw.ready(t)){nw.begin(t);a.nwAt=t;}
+        if(nw.active()){
+          const f=nw.tick(t,nwValid&&a.valid);
+          if(nw.active()){
+            if(a.officerMind)a.officerMind.last=t;if(a.routine)a.routine.last=t;
+            const q=f?[r.id,Math.round(f.x*100)/100,0,Math.round(f.z*100)/100,f.yaw,f.moving]:null;
+            const meta=f?['aion-nw-crossing',f.phase,f.distance,f.direction,nwFull.v]:[];
+            const key=JSON.stringify([q,meta]);if(key!==a.key){a.key=key;a.row=q?[...q,++revision,'normal',...meta]:null;dirty=true;}
+            continue;
+          }
+          a.paused+=t-a.nwAt;delete a.nwAt;
+        }
+      }
       const withdrawing=a.reaction?.state==='withdrawing';
       if(a.routine)routineFrame=stepRoutine(a.routine,t,!!a.reaction&&(!withdrawing||a.routine.progress===a.routine.goal),a.valid);
       else if(a.officerMind)routineFrame=stepOfficerRoutine(a.officerMind,t,!!a.reaction,a.valid);
@@ -204,7 +224,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     // route and ignore additional incidents while acknowledging.
     const duty=actors.find(a=>a.route===OFFICER_ROUTE),o=duty?.row;
     const citizen=p(r[1],r[3]),station=o&&p(o[1],o[3]);
-    if(o&&!duty.reaction&&!west?.active()&&!mart?.active()&&Math.hypot(o[1]-r[1],o[3]-r[3])<=13&&!blocked(station,citizen))
+    if(o&&!duty.reaction&&!west?.active()&&!mart?.active()&&!nw?.active()&&Math.hypot(o[1]-r[1],o[3]-r[3])<=13&&!blocked(station,citizen))
       duty.reaction={at:t,until:t+REACTION_MS,yaw:Math.atan2(r[1]-o[1],r[3]-o[3]),state:'acknowledging'};
     tick(t);return true;
   }
@@ -263,6 +283,6 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     tick(t);return seq;
   }
   tick(now);
-  return {tick,confront,observeIncident,dispatchCivicVisit,checkIn,clearLeaseMove:(id,from,to,at)=>{if(!west&&!mart)return true;tick(at);return (!west||west.clearLeaseMove(id,from,to))&&(!mart||mart.clearLeaseMove(id,from,to));},social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
+  return {tick,confront,observeIncident,dispatchCivicVisit,checkIn,clearLeaseMove:(id,from,to,at)=>{if(!west&&!mart&&!nw)return true;tick(at);return (!west||west.clearLeaseMove(id,from,to))&&(!mart||mart.clearLeaseMove(id,from,to))&&(!nw||nw.clearLeaseMove(id,from,to));},social:!!visit,snapshot:()=>[...actors.filter(a=>a.row).map(a=>a.row.slice()),...visitRows.map(r=>r.slice())]};
 }
 module.exports={makeResidents,checkedRoute,ROUTES,OFFICER_ROUTE,OBSERVE_MS,dutyRoute,DUTY_WALK,DUTY_HOLD_MS};

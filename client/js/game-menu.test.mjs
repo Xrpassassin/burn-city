@@ -5,7 +5,7 @@ const read = p => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 globalThis.location = { search: '' };   // the module only boots when a document exists
 const M = await import('./game-menu.mjs');
 const html = read('../index.html'), src = read('./game-menu.mjs');
-const sources = html + read('./fx2.js') + read('./aegis.js') + read('./app.js') + read('./extras.js') + read('./retain.js') + read('./wallet-chip.mjs') + read('./movement-games-menu.js') + read('./account-devices.mjs');
+const sources = html + read('./fx2.js') + read('./aegis.js') + read('./app.js') + read('./extras.js') + read('./retain.js') + read('./wallet-chip.mjs') + read('./movement-games-menu.js') + read('./account-devices.mjs') + read('./city.js');
 
 // every setting the menu adopts or proxies still exists, with the same id
 for (const s of M.SPEC) {
@@ -14,6 +14,22 @@ for (const s of M.SPEC) {
   const id = s.id.replace(/^f_/, '');
   assert.ok(sources.includes(`id="${s.id}"`) || sources.includes(`'${s.id}'`) || s.id.startsWith('f_') && read('./fx2.js').includes(`${id}:[`), `${s.id} no longer exists`);
 }
+// NFT character is a late-mounted XRPL-only city control, not a duplicate
+// static element. Settings scans direct children as they arrive, and games or
+// other chains may omit this control without inventing an empty action.
+const city = read('./city.js');
+assert.equal(M.SPEC.filter(s => s.id === 'nftAvatarOpen').length, 1);
+assert.deepEqual(M.SPEC.find(s => s.id === 'nftAvatarOpen'), {
+  id: 'nftAvatarOpen', tab: 'account', group: 'Player', title: 'NFT character',
+  desc: 'Choose an NFT your connected XRPL wallet owns.', kind: 'action', label: 'Choose'
+});
+assert.match(city, /if\(cityRoom==='xrpl'&&settings\)\{/);
+assert.match(city, /button\.id='nftAvatarOpen';button\.setAttribute\('aria-label','Choose NFT character'\)/);
+assert.match(city, /void NftPick\.open\(SRV\);[\s\S]*?settings\.append\(row\)/);
+assert.doesNotMatch(html, /id="nftAvatarOpen"/);
+assert.match(src, /const el = \$\(s\.id\); if \(!el\) return;/);
+assert.match(src, /new MutationObserver\(\(\) => scan\(\)\)\.observe\(sec/);
+
 // the old in-HUD Settings controls are all covered (nothing silently dropped)
 const sec = html.slice(html.indexOf('id="secSettings"'), html.indexOf('</details>', html.indexOf('id="secSettings"')));
 for (const [, id] of sec.matchAll(/id="([^"]+)"/g)) if (id !== 'secSettings') assert.ok(M.SPEC.some(s => s.id === id || s.status === id), `#${id} from the old Settings is not in the menu`);

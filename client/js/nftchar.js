@@ -3,6 +3,7 @@
 // The NFT artwork remains the visual ground truth: a full-composition chest tabard plus optional floating peer card.
 // Typed metadata adds a best-effort 3D interpretation. Geometry/materials are cached for phone performance.
 import * as THREE from 'three';
+import { buildFirekeeperLook } from './firekeeper-player-look.mjs';
 import { buildCollectionPlaceholder } from './nft-avatar-placeholder.js';
 import { resolveNftAvatarProfile } from './nft-avatar-adapters.js';
 import * as WP from './walker-phase.mjs';   // leg phase from distance (?gait=classic: t*9)
@@ -34,7 +35,7 @@ const has = (t, re) => t.some(v => re.test(v));
 const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
 // Typed NFT attributes are retained separately so identical values from different traits are not conflated.
 export function buildNftChar(n, opts = {}) {
-  if (opts.detailed !== true) return buildCollectionPlaceholder(n, opts);
+  if (opts.detailed !== true) return opts.firekeeperVerified ? buildFirekeeperLook(n,opts) : buildCollectionPlaceholder(n, opts);
   const pal = n?.pal || {}, key = n?.key || '589';
   const profile = resolveNftAvatarProfile(n);
   const components = resolveNftAvatarComponents(profile);
@@ -604,7 +605,7 @@ export function buildNftChar(n, opts = {}) {
 export function disposeNftChar(g) {
   // Most geometries, materials and NFT textures are intentionally shared/cached. Do not dispose them per avatar.
   if(!g)return;
-  if(g.userData.representation==='gas-mask-guy'||g.userData.representation==='collection-placeholder'){
+  if(g.userData.representation==='gas-mask-guy'||g.userData.representation==='collection-placeholder'||g.userData.representation==='burned-knight-verified'){
     // Shared walker geometry/materials stay cached; free only this avatar's clone, mixer and card.
     g.userData.defaultAvatar?.dispose?.();
     for(const s of [g.userData.card,g.userData.frame])s?.material?.dispose?.();

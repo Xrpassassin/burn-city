@@ -99,7 +99,13 @@ async function test(config){
   assert.deepEqual(faults,[]);
   // Standalone return is the real same-origin city link, no claim of exact
   // originating city coordinates until the city launcher is integrated.
-  await page.locator('#city-return').click();await page.waitForURL(u=>u.origin===base&&u.pathname==='/'&&u.searchParams.get('mode')==='explore',{waitUntil:'domcontentloaded'});
+  // Wait for precisely the existing return contract (real navigation and
+  // DOMContentLoaded), not Playwright's implicit full-load auto-wait, which
+  // may wait on the city's large background asset load after navigation.
+  await Promise.all([
+   page.waitForURL(u=>u.origin===base&&u.pathname==='/'&&u.searchParams.get('mode')==='explore',{waitUntil:'domcontentloaded'}),
+   page.locator('#city-return').click({noWaitAfter:true})
+  ]);
  }finally{await cdp?.detach();await ctx.close();}
 }
 try{for(const config of configs)await test(config);}finally{await browser.close();}

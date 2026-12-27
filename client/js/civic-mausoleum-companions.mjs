@@ -91,4 +91,12 @@ void main(){float u=vStone.x,y=vStone.y,entrance=step(.5,vEntrance);vec2 uv=vSto
  vec2 signUV=vec2(u/(radius*.63)+.5,(y-(4.65+radius*.26))/(radius*.15)+.5);
 #endif
  float signIn=step(0.,signUV.x)*step(signUV.x,1.)*step(0.,signUV.y)*step(signUV.y,1.)*lower*entrance;if(signIn>.5)stone=texture2D(plaque,signUV).rgb*.9;
- float light=mix(.38,1.0,day)*vKey;vec3 o=stone*light*(.80+.20*smoothstep(0.,1.5,y))+accent*glow*(.7+.35*(1.-day))+vec3(.6,.65,1.)*flash*.16;gl_FragColor=vec4(max(o,0.),1.);\n${TAIL}\n}`});}
+ // A low, steady architectural wash reveals the dark volcanic stone even
+ // at the trough of the independent animated inferno. It never depends on
+ // the sheath phase or changes the bright daylight/IMM marble treatment.
+#ifdef PYRO_DORIC
+ float light=mix(.62,1.0,day)*vKey;
+#else
+ float light=mix(.38,1.0,day)*vKey;
+#endif
+ vec3 o=stone*light*(.80+.20*smoothstep(0.,1.5,y))+accent*glow*(.7+.35*(1.-day))+vec3(.6,.65,1.)*flash*.16;gl_FragColor=vec4(max(o,0.),1.);\n${TAIL}\n}`});}

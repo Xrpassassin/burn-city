@@ -5,6 +5,7 @@
 // Rotations are about world axes (up, and the person's own right-hand axis), so they work on every scan's rig
 // regardless of its bone rolls. The phone and watch use the left arm, which no scan holds anything in.
 import { wrap } from './citizens-motion.mjs';
+import { stepNpcAffect } from './npc-affect.mjs';
 
 // Presentation only: one brief acknowledgement for each accepted shared
 // witness sequence, without a replay when a server snapshot is repeated.
@@ -43,11 +44,15 @@ export function makeLifeLayer(THREE) {
     if (s.saved) for (const [b, q] of s.saved) b.quaternion.copy(q);
     if (s.saved) s.saved.clear();
   }
-  function lifeLayer(s, a, dt, now, P) {
+  function lifeLayer(s, a, dt, now, P, affectNow = null) {
     saved = s.saved || (s.saved = new Map());
     const B = s.bones, t = now / 1000 + a.pace * 37;
     a.idleW = ease(a.idleW, a.still > 1 ? 1 : 0, 2.5, dt);
     const yaw = a.chatYaw ?? a.yaw;
+    // Shared reaction/meeting and native chat poses own the rig first. Blend
+    // background affect away while they are active; no double arm gestures.
+    const primary=a.sharedSocialMeeting||a.scuffling||(a.chatW||0)>.01||(a.sharedReactionW||0)>.01||(a.sharedDutyW||0)>.01||(a.sharedIncidentW||0)>.01||(a.sharedObserveW||0)>.01||(a.sharedSupportW||0)>.01||(a.sharedWitnessW||0)>.01;
+    const affect=stepNpcAffect(a,affectNow,dt,!primary)?.values;
     if(a.sharedSocialMeeting){
       // The two server-owned residents face each other at the checked
       // meeting spots. Subtle local cosmetic nods, not client-side dialogue
@@ -124,7 +129,7 @@ export function makeLifeLayer(THREE) {
       if (s.protectedArm !== 'R') { turn(B.upperarmR, right, .65 - sway); turn(B.forearmR, right, .7); }
       return;
     }
-    const w = a.idleW * (1 - (a.chatW || 0)), h = a.habit;
+    const w = a.idleW * (1 - (a.chatW || 0))*(1-(affect?.[5]||0)), h = a.habit;
     const glance = h === 2 ? w * Math.max(0, Math.min(1, (Math.sin(t * .6) - .45) * 6)) : 0;
     if (!look && w > .01) {
       if (h === 0) look = .6 * Math.sin(t * .45) * Math.min(1, Math.max(0, Math.sin(t * .17) * 1.6)) * w;   // looking around
@@ -141,6 +146,19 @@ export function makeLifeLayer(THREE) {
     // accumulation and protects reused model slots.
     const nodPitch = a.pitch + (a.chatNod || 0);
     if (nodPitch > 1e-3) { turn(B.neck, right, -nodPitch * .4); turn(B.head, right, -nodPitch * .6); }
+    if(!primary&&affect&&affect[5]>.001){
+      const [chest,head,scan,upper,fore]=affect;
+      const phase=t*.9+a.habit;
+      // Chest is an ancestor of both arms. Preserve pocket/keys anchors
+      // by skipping its rotation on the protected rigs.
+      if(!s.handsBusy&&!s.protectedArm)turn(B.chest,right,chest);
+      turn(B.neck,right,head*.4);turn(B.head,right,head*.6);
+      const glance=scan*Math.sin(phase);turn(B.neck,Y,glance*.4);turn(B.head,Y,glance*.6);
+      if(!s.handsBusy&&s.protectedArm!=='L'){
+        const rest=1-Math.min(.8,a.walkWeight||0);
+        turn(B.upperarmL,right,upper*rest);turn(B.forearmL,right,fore*rest);
+      }
+    }
     if (w > .01) {
       const arm = h === 1 ? w : glance;
       if (arm > .01 && !s.handsBusy && s.protectedArm !== 'L') { turn(B.upperarmL, right, .4 * arm); turn(B.forearmL, right, 1.3 * arm); }

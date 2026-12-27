@@ -18,7 +18,8 @@ import { makeLifeLayer, stepSharedWitnessGesture, clearSharedWitnessGesture } fr
 import { makeCitizenMemory, observeVisit, recallLine } from './citizens-aion.mjs';
 import { npcRecall, npcProfile } from './npc-life-core.mjs';
 import { createCitizenLives } from './npc-city-routines.mjs';
-import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife, npcObserve } from './npc-life.mjs';
+import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife, npcObserve, acceptedNpcMemoryTime } from './npc-life.mjs';
+import { resetNpcAffect } from './npc-affect.mjs';
 import { updateBeachVisitor } from './beach-visitor-life.mjs';
 
 const Q = new URLSearchParams(location.search);
@@ -29,6 +30,8 @@ const CC = window.__cityCitizens = { ready: false, stats: {} };
 // Walk clip + far walk frames (<id>.classic.*) instead of the human-gait ones (scripts/city-citizens/author-walk.mjs,
 // bake-far-walk.mjs, Nov 29 2026).
 const GAIT_ON = Q.get('gait') !== 'classic';
+// Rollback affects presentation only; accepted memories and routes remain.
+const AFFECT_ON=Q.get('aionaffect')!=='0';
 const gaitAsset = file => new URL((GAIT_ON ? file : file.replace(/\.(gltf|far\.json|far\.bin)$/, '.classic.$1')) + (GAIT_ON ? '?gait=4' : '?gait=3c'), ASSETS);
 const idleSway = (a, now, out) => { const k = GAIT_ON ? 1 - a.walkWeight : 0, t = now * .001 + a.pace * 37; out.x = k * .016 * Math.sin(t * 1.3 + a.habit); out.z = k * .022 * Math.sin(t * .55 + a.pace * 11); return out; };
 const _sw = { x: 0, z: 0 };
@@ -407,18 +410,19 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
     if (lives) lives.perceive(agents, now);
     if ((pickT -= dt) <= 0) {
       pickT = .25; const sel = new Set(pickNear(agents, cx, cz, B.near, B.nearR, vis, true));
-      for (const s of slots) if (s.agent && !sel.has(agents.indexOf(s.agent))) { lifeLayer.restore(s); s.agent.slot = null; s.agent = null; s.root.visible = false; }
+      for (const s of slots) if (s.agent && !sel.has(agents.indexOf(s.agent))) { lifeLayer.restore(s); resetNpcAffect(s.agent); s.agent.slot = null; s.agent = null; s.root.visible = false; }
       for (const i of sel) { const a = agents[i]; if (a.slot) continue; let s = null; try { s = getSlot(a.model); } catch (e) { CC.nearError = String(e && e.stack || e); } if (!s) continue; s.agent = a; a.slot = s; s.idle.reset().play(); }
       nearSet = slots.filter(s => s.agent).length;
     }
+    const affectNow=AFFECT_ON&&window.__cityScene==='xrpl'?acceptedNpcMemoryTime():null;
     for (const s of slots) if (s.agent) {
       const a = s.agent; s.root.position.set(a.x, a.y, a.z); idleSway(a, now, _sw); s.root.rotation.set((a.scuffling ? Math.sin(now * .009) * .13 : 0) + _sw.x - .18*(a.sharedReactionW||0), citizenRenderYaw(a), a.lean + _sw.z);
       s.root.visible = !a.hidden;
-      if (a.hidden) continue;
+      if (a.hidden) { resetNpcAffect(a); continue; }
       s.walk.time = ((a.ph + (a.chatPhase || 0)) % 1) * s.walk.getClip().duration;
       const weight = Math.max(a.walkWeight, a.chatPivotWeight || 0);
       lifeLayer.restore(s); s.walk.setEffectiveWeight(weight); s.idle.setEffectiveWeight(1 - weight); s.mixer.update(dt);
-      lifeLayer(s, a, dt, now, P);
+      lifeLayer(s, a, dt, now, P, affectNow);
     }
     for (const id in FAR) FAR[id].mesh.count = 0;
     const eu = new THREE.Euler(0, 0, 0, 'YXZ');

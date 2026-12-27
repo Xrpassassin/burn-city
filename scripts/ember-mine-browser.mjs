@@ -112,19 +112,27 @@ async function test(config){
   try{
    const preJump=await snap(page);assert.equal(preJump.epoch,saved.epoch);
    await page.clock.fastForward(preJump.remaining+50);
-   const postJump=await snap(page);assert.equal(postJump.epoch,saved.epoch+1);
-   const stepped=[];let postFrames=postJump;
-   for(let step=0;step<5;step++){
-    // Independent sentinel observes the exact same rAF scheduler without
-    // wrapping or replacing the app's callback. A real completed render is
-    // required independently of the sentinel.
-    await page.evaluate(()=>{window.__mineClockProbe??=[];requestAnimationFrame(t=>window.__mineClockProbe.push({t,now:performance.now()}));});
+   const postJump=await snap(page),jumpNow=await page.evaluate(()=>performance.now());
+   assert.ok(jumpNow>=preJump.deadline,'coalesced clock actually crossed the original reset deadline');
+   assert.ok(postJump.epoch===saved.epoch||postJump.epoch===saved.epoch+1,'no more than one reset during the coalesced jump');
+   // A coalesced jump may not deliver the application's first rAF on slow
+   // phones. Require a real reset within bounded fixed steps, then a second
+   // independently observed completed renderer frame after that reset.
+   const stepped=[];let postFrames=postJump,resetFrames=postJump.epoch===saved.epoch+1?postJump.frames:null,freshRender=false;
+   for(let step=0;step<8;step++){
+    const probeId=step;
+    await page.evaluate(id=>{window.__mineClockProbe??=[];requestAnimationFrame(t=>window.__mineClockProbe.push({id,t,now:performance.now()}));},probeId);
     await page.clock.runFor(34);postFrames=await snap(page);
-    stepped.push({frames:postFrames.frames,draws:postFrames.draws,triangles:postFrames.renderTriangles,raf:await page.evaluate(()=>window.__mineClockProbe.slice())});
-    if(postFrames.frames>postJump.frames&&postFrames.draws>0&&postFrames.renderTriangles>0&&stepped.at(-1).raf.length>0)break;
+    const raf=await page.evaluate(id=>window.__mineClockProbe.filter(p=>p.id===id),probeId);
+    stepped.push({epoch:postFrames.epoch,frames:postFrames.frames,draws:postFrames.draws,triangles:postFrames.renderTriangles,raf});
+    assert.ok(postFrames.epoch===saved.epoch||postFrames.epoch===saved.epoch+1,'exactly one reset may occur');
+    if(resetFrames===null&&postFrames.epoch===saved.epoch+1)resetFrames=postFrames.frames;
+    else if(resetFrames!==null&&postFrames.epoch===saved.epoch+1&&postFrames.frames>resetFrames&&postFrames.draws>0&&postFrames.renderTriangles>0&&raf.length>0){freshRender=true;break;}
    }
-   console.log(name,'post-reset paused clock frame proof',JSON.stringify({epoch:postJump.epoch,before:postJump.frames,steps:stepped}));
-   assert.ok(postFrames.frames>postJump.frames&&postFrames.draws>0&&postFrames.renderTriangles>0&&stepped.at(-1).raf.length>0,'actual rendering and rAF advance after the coalesced clock jump');
+   console.log(name,'post-reset paused clock frame proof',JSON.stringify({before:{epoch:preJump.epoch,frames:preJump.frames,deadline:preJump.deadline},jump:{epoch:postJump.epoch,frames:postJump.frames,now:jumpNow},resetFrames,steps:stepped}));
+   assert.equal(postFrames.epoch,saved.epoch+1,'production rAF actually regenerated the mine');
+   assert.ok(resetFrames!==null&&freshRender,'actual completed render and independent rAF advance after the reset');
+
   }finally{await page.clock.resume();}
   await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,saved.epoch);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.tier,saved.tier);assert.equal(s.credits,saved.credits);assert.deepEqual(s.ore,saved.ore);assert.equal(s.edits,0);assert.equal(s.pending,false);assert.equal(s.faces,90);target(s,0,1,3,'iron');await shot('regenerated');
   assert.ok(s.clear&&s.draws>0&&s.loadedChunks<=27);console.log(name,'native mine',JSON.stringify(s));
@@ -153,7 +161,16 @@ async function test(config){
   // Same bounded city-ready allowance as the native city launcher. This is
   // stricter than DOMContentLoaded: require actual renderer calls and the
   // existing loader completion signal in precisely the requested mode.
-  await page.waitForFunction(()=>window.__ready&&window.__city?.getMode?.()==='explore'&&document.querySelector('#loader.done')&&window.__city?.R?.info?.render?.calls>0&&window.__city.R.info.render.triangles>0,null,{timeout:120000,polling:150});
+  try{
+   await page.waitForFunction(()=>window.__ready&&window.__city?.getMode?.()==='explore'&&document.querySelector('#loader.done')&&window.__city?.R?.info?.render?.calls>0&&window.__city.R.info.render.triangles>0,null,{timeout:120000,polling:150});
+  }catch(err){
+   // Preserve the original deadline and assertions. Failed startup should
+   // leave actionable real-page evidence instead of an opaque timeout.
+   const state=await page.evaluate(()=>({url:location.href,readyState:document.readyState,ready:window.__ready,mode:window.__city?.getMode?.(),loader:{className:document.querySelector('#loader')?.className,text:document.querySelector('#loader')?.innerText},render:window.__city?.R?.info?.render,now:performance.now(),resources:performance.getEntriesByType('resource').slice(-20).map(r=>({name:new URL(r.name).pathname,duration:Math.round(r.duration)}))})).catch(e=>({error:String(e)}));
+   console.log(name,'standalone city return timeout evidence',JSON.stringify({state,faults,ms:Date.now()-started}));
+   if(shots)await page.screenshot({path:shots+'/'+name+'-standalone-return-timeout.png',timeout:10000}).catch(()=>{});
+   throw err;
+  }
   const returned=await page.evaluate(()=>({title:document.title,mode:window.__city.getMode(),draws:window.__city.R.info.render.calls,tris:window.__city.R.info.render.triangles}));
   assert.match(returned.title,/BURN CITY/);assert.equal(returned.mode,'explore');assert.ok(returned.draws>0&&returned.tris>0);assert.deepEqual(faults,[]);
   console.log(name,'standalone city playable return',JSON.stringify({...returned,url:page.url(),ms:Date.now()-started}));await shot('standalone-city-return');

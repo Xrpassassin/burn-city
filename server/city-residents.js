@@ -51,7 +51,7 @@ function dutyFrame(reaction,t,source,blocked){
 function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1',economy=null,westCrossing=false,martVisit=false,leaseRows=()=>[],fullLayout=()=>ensure().full}={}) {
   let version=null,revision=0,t=now,economyWarning=false;
   const westModule=officer&&westCrossing?require('./city-officer-crossing'):null,west=westModule?.makeOfficerCrossing(now,leaseRows);
-  const martModule=officer&&martVisit&&economy?require('./city-officer-mart-visit'):null,mart=martModule?.makeOfficerMartVisit(now,leaseRows);
+  const martModule=officer&&martVisit&&economy?require('./city-officer-mart-visit'):null,mart=martModule?.makeOfficerMartVisit(now,leaseRows,{acquisition:typeof economy?.settleMartArrival==='function'});
   let westValid=false,martValid=false;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null,officerMind:route===OFFICER_ROUTE&&officerDecisions?createOfficerRoutine(route,now):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
@@ -119,6 +119,12 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
             const q=f?[r.id,Math.round(f.x*100)/100,0,Math.round(f.z*100)/100,f.yaw,f.moving]:null;
             const meta=f?['aion-north-mart',f.phase,f.distance,f.direction]:[];
             const key=JSON.stringify([q,meta]);if(key!==a.key){a.key=key;a.row=q?[...q,++revision,'normal',...meta]:null;dirty=true;}
+            // Only the actual new counter phase can carry the process-local
+            // branded arrival. No client purchase command or replay path.
+            if(f?.arrival&&a.row?.[9]==='counter'&&a.row[5]===0&&economy?.settleMartArrival){
+              try{economy.settleMartArrival(f.arrival);}
+              catch{if(!economyWarning){economyWarning=true;console.warn('[city-aion] NPC mart acquisition unavailable');}}
+            }
             continue;
           }
           a.paused+=t-a.martAt;delete a.martAt;

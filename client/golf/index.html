@@ -10,7 +10,7 @@
 <div id="stats" aria-label="Hole status"><span>Stroke <b id="strokes">0</b></span><span>To pin <b id="distance">132 m</b></span><span>Lie <b id="lie">Tee</b></span><span>Best <b id="best">—</b></span></div>
 <main id="field" aria-label="3D golf course"><canvas id="course" aria-label="Golf course view"></canvas><div id="course-label">EMBER LINKS · ORIGINAL COURSE</div><div id="result" hidden></div></main>
 <form id="controls" aria-label="Golf swing controls">
-  <label class="club">Club<select id="club"></select></label>
+  <label class="club"><span>Club<small id="clubRated" hidden>Rated<br>carry</small></span><select id="club"></select></label>
   <div class="adjust">
     <label>Aim relative to pin <output id="aimOut">0°</output><input id="aim" type="range" min="-180" max="180" step=".25" value="0" aria-label="Aim relative to pin"></label>
     <label>Power <output id="powerOut">95%</output><input id="power" type="range" min="1" max="100" step="1" value="95" aria-label="Shot power"></label>

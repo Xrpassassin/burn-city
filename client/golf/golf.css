@@ -149,3 +149,11 @@ header>div{min-width:0}
 @media(max-width:480px) and (max-height:600px){
  form.gesture-mode:not(.compact-controls){padding-block:2px}
 }
+
+/* A club's rated carry is a reference, not a live shot forecast. Keep the
+   compact selection readable without enlarging the existing control dock. */
+#clubRated{display:block;color:var(--accent);font-size:9px;font-weight:500;line-height:1.2;letter-spacing:0}
+#clubRated[hidden]{display:none}
+@media(max-height:500px) and (min-width:500px){
+ .compact-controls #club{font-size:12px;padding-inline:2px}
+}

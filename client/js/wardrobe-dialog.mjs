@@ -43,12 +43,25 @@ export async function openWardrobe() {
   left.setAttribute('aria-label','Rotate character left');right.setAttribute('aria-label','Rotate character right');left.disabled=right.disabled=zoom.disabled=true;
   turnBar.append(left,zoom,right);
   previewPanel.append(stage,previewStatus,turnBar,previewNote);
-  panel.append(basics,list,checkout);layout.append(previewPanel,panel);
-  let preview, previewLook=null, previewEdited=false;
+  const canInspect=()=>window.__canInspectBurnedKnight?.()===true;
+  const inspectNft=button('Inspect selected Firekeeper',()=>{
+    if(!canInspect()||!preview?.inspectFirekeeper())return;
+    inspecting=true;previewEdited=true;previewLook=null;faceView=false;zoom.textContent='Face view';
+    inspectNft.setAttribute('aria-pressed','true');
+    previewNote.textContent='Selected NFT · inspection only';
+    for(const b of list.querySelectorAll('[aria-pressed]'))if(b.getAttribute('aria-label')?.startsWith('Preview '))b.setAttribute('aria-pressed','false');
+  });
+  inspectNft.className='wardrobe-nft-inspect';inspectNft.hidden=true;inspectNft.setAttribute('aria-pressed','false');
+  panel.append(inspectNft,basics,list,checkout);layout.append(previewPanel,panel);
+  let preview, previewLook=null, previewEdited=false, inspecting=false;
+  function refreshInspection(){
+    const eligible=canInspect();inspectNft.hidden=!eligible;
+    if(!eligible&&inspecting){preview.cancelInspection();showLook(selectableLook(getWardrobeModel())||chosenHuman(),true);}
+  }
   function showLook(look, manual=false){
     if(!look)return;
     if(manual)previewEdited=true;
-    previewLook=look;
+    inspecting=false;inspectNft.setAttribute('aria-pressed','false');previewLook=look;
     previewNote.textContent=look.id===getWardrobeModel()?'Currently equipped.':'Preview only until you choose Equip.';
     preview?.select(look);
   }
@@ -94,8 +107,11 @@ export async function openWardrobe() {
   dialog.append(header, status, layout);
   document.body.append(dialog);
   dialog.showModal();
-  preview=wardrobePreview({renderer:window.__city?.R,canvas,stage,status:previewStatus,controls:[left,zoom,right]});
+  preview=wardrobePreview({renderer:window.__city?.R,canvas,stage,status:previewStatus,controls:[left,zoom,right],canInspectFirekeeper:canInspect});
   showLook(selectableLook(getWardrobeModel())||chosenHuman());
+  refreshInspection();
+  const inspectionTimer=setInterval(refreshInspection,250);
+  addEventListener('bc-nft',refreshInspection);
   // The settings dialog closes before this native modal opens. Prevent
   // gameplay shortcuts/movement leaking through its appearance controls.
   const previousLock=window.__exploreLock, ownsLock=()=>dialog.open||!!previousLock?.();
@@ -105,7 +121,7 @@ export async function openWardrobe() {
   let state, busy = false, run = 0;
   const say = message => { status.textContent = message; };
   dialog.addEventListener('close', () => {
-    ++run;preview?.dispose();
+    ++run;clearInterval(inspectionTimer);removeEventListener('bc-nft',refreshInspection);preview?.dispose();
     if(window.__exploreLock===ownsLock)window.__exploreLock=previousLock;
     if(dialog.contains(document.activeElement))document.activeElement.blur();
     dialog.remove();

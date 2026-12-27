@@ -11,6 +11,8 @@ on:
       - 'client/js/default-player-avatar*.mjs'
       - 'client/js/city.js'
       - 'client/js/game-menu.mjs'
+      - 'client/js/wardrobe-*.mjs'
+      - 'client/wardrobe.css'
       - 'client/js/infamous-combat.mjs'
       - 'client/js/nft*.js'
       - 'client/js/player-look.mjs'
@@ -90,6 +92,8 @@ jobs:
           - {mode: compatibility, compat: '1'}
           - {mode: hand, compat: 'hand'}
           - {mode: rollback, compat: 'rollback'}
+          - {mode: inspect-desktop, compat: 'inspect-desktop'}
+          - {mode: inspect-phone, compat: 'inspect-phone'}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

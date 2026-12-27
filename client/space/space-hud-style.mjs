@@ -39,7 +39,10 @@ export const RULES = [
   [`${S} .bcMmoTag em`, `font-size:11px`],
   [`${S} .bcMmoTag .ds`, `font-size:11px`],
   [`${S} .bcMmoTag .fx`, `font:700 11px/1.2 ${DISPLAY};letter-spacing:.08em`],   // holder flair 9 → 11 px
-  [`${S} #bcSpPrompt`, `min-height:44px`],   // station-event prompt chip 40 → 44 px
+  // flight action chip ("Raid the …"): 40 → 44 px, system 14 px → condensed 15/12 px (≈20 % narrower, so the sub-line
+  // fits more often); placed clear of the fight HUD by space-prompt-place.mjs
+  [`${S} #bcSpPrompt`, `min-height:44px;font:700 15px/1.15 ${DISPLAY};letter-spacing:.04em;padding:5px 12px`],
+  [`${S} #bcSpPrompt small`, `font:500 12px ${MONO};font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin-left:6px;opacity:.82`],
 ];
 export function hudCss() { return RULES.map(([sel, body]) => `${sel}{${body.split(';').map(d => d + '!important').join(';')}}`).join('\n'); }
 export function installHudStyle() {

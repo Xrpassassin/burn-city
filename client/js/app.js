@@ -920,7 +920,9 @@ const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
 // Optional XRPL-local material art. The normal/legacy tube and other cities
 // stay untouched; activity rank and verified LP geometry remain authoritative.
 const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')==='1';
-const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55;
+// Preserve activity hue throughout the moving additive core, even at bright streak peaks.
+// Glass-only tint; optional ember/legacy rails retain their existing color profiles.
+const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:GLASS_TUBES?.22:.55;
 const RAIL_CORE_GRADIENT=RAIL_GLOW?.04:EMBER_RAIL?.04:.10;
 const GLASS_RIBS=TIER==='low'?0.55:1.0;   // softer ribs on Low quality
 function glassTubeMaterial(curve,color,opacity){
@@ -2470,7 +2472,8 @@ function frame(){requestAnimationFrame(frame);
  if(privateCityLayer.active){
    const elapsed=Math.min(.05,clk.getDelta());
    if(privateCityLayer.tick(elapsed,clk.elapsedTime)){R.info.reset();applyCityClarity();comp.render();return;}
- }if(perfPendingInputAt){perfInputSamples.push(Math.max(0,performance.now()-perfPendingInputAt));if(perfInputSamples.length>240)perfInputSamples.shift();perfPendingInputAt=0}R.info.reset();const _rd=clk.getDelta();clk.__raw=Math.min(_rd,.25);const TW=window.__timeWarp>1?Math.min(8,window.__timeWarp):1;if(TW>1)clk.__tw=(clk.__tw||0)+Math.min(_rd,.05)*(TW-1);const dt=Math.min(_rd,.05),t=clk.elapsedTime+(clk.__tw||0);   // TW: black-hole time dilation (blackhole-dive.mjs) runs the outside world's clock faster; the player's own dt stays realU.t.value=t;fr++;
+ }if(perfPendingInputAt){perfInputSamples.push(Math.max(0,performance.now()-perfPendingInputAt));if(perfInputSamples.length>240)perfInputSamples.shift();perfPendingInputAt=0}R.info.reset();const _rd=clk.getDelta();clk.__raw=Math.min(_rd,.25);const TW=window.__timeWarp>1?Math.min(8,window.__timeWarp):1;if(TW>1)clk.__tw=(clk.__tw||0)+Math.min(_rd,.05)*(TW-1);const dt=Math.min(_rd,.05),t=clk.elapsedTime+(clk.__tw||0);   // TW: black-hole time dilation (blackhole-dive.mjs) runs the outside world's clock faster; the player's own dt stays real.
+ U.t.value=t;fr++;
  if($('todCycle').checked)$('tod').value=(.5-.5*Math.cos(t*.02)).toFixed(3);const day=+$('tod').value;U.day.value=day;
  if(wMode==='cycle'){const seq=['clear','fog','rain','storm'];wTarget=W[seq[Math.floor(t/30)%4]]}
  for(const k in wCur)wCur[k]+=(wTarget[k]-wCur[k])*Math.min(1,dt*wRate);SKY(dt,t,wCur,+$('tod').value);

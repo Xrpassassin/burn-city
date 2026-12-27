@@ -1,0 +1,63 @@
+name: BURN City optional ambient score
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-ambient-music.yml'
+      - 'client/js/city-ambient-music*'
+      - 'client/js/extras.js'
+      - 'client/style.css'
+      - 'client/city-credits.html'
+      - 'client/assets/ambient-music/**'
+      - 'scripts/city-ambient-music-browser.mjs'
+permissions:
+  contents: read
+jobs:
+  ambient-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test client/js/city-ambient-music.test.mjs
+  ambient-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [desktop, phone]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Actual city ambient playback and input
+        env:
+          AMBIENT_NATIVE_ONLY: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          DATA_DIR=$(mktemp -d) PORT=8493 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=1 BURN_UNIVERSE_PILOT=1 node server/server.js > /tmp/ambient-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ok=0
+          for i in {1..50}; do if curl -fsS http://127.0.0.1:8493/health; then ok=1;break;fi;sleep .3;done
+          test "$ok" = 1
+          node scripts/city-ambient-music-browser.mjs http://127.0.0.1:8493 ambient-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ambient-score-${{ matrix.profile }}
+          path: ambient-shots/
+      - if: failure()
+        run: tail -n 100 /tmp/ambient-server.log || true
+  ambient:
+    if: always()
+    needs: [ambient-core, ambient-native]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test '${{ needs.ambient-core.result }}' = success && test '${{ needs.ambient-native.result }}' = success

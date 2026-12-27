@@ -14,7 +14,7 @@ for(const key of ['xrpl','solana','sui']){
         try{
           const m=JSON.parse(raw);
           if(m.t==='w'||m.t==='s'){
-            assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),want);
+            assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),want);assert.equal(Object.hasOwn(m,'movingTrafficAt'),false,'legacy/rollback do not publish base row clock');
             if(want){
               const row=sharedTrafficRow(m.movingTraffic);assert.ok(row);assert.equal(row.length,mode==='contact'?6:5);if(mode==='contact')assert.equal(row[5],'rolling');
               assert.ok(Buffer.byteLength(JSON.stringify({movingTraffic:m.movingTraffic}))<100);

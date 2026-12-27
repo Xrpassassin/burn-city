@@ -52,3 +52,17 @@ test('single unsent intent cancels on any stale mode, socket, target, ground, mo
  let calls=0;A.equal(submitCurbClaim({...pending,leaving:true},()=>{calls++;return true},2000),false);A.equal(calls,0,'no delayed auto-claim after cancel');
  const b=makeCurbClaimBudget();for(const t of [10,20,30,40,50,60])b.note(t);A.equal(b.allows(2,70),false);b.reset();A.equal(b.allows(2,70),true,'new connection does not inherit old accounting');
 });
+
+test('foreground public pose heartbeat needs real current owner, live socket, budget and recent truthful pose',async()=>{
+ const {curbDriveHeartbeatReady}=await import('./city-curb-confirm.mjs');
+ const ctx={visible:true,online:true,socketReady:true,accessible:true,wanted:true,room:'xrpl',budget:true,self:14,id:'curb-21',pose:[217.47,10.89,-.25],lastSend:32016,
+ snapshot:{enabled:true,seatReady:true,seatAwaitWelcome:false,self:14,receivedAt:32021,rows:[['curb-21',14,217.47,10.89,-.25,1]]}};
+ A.equal(curbDriveHeartbeatReady(ctx,33016),true,'one ordinary stationary pose due while lease still owned');
+ A.equal(curbDriveHeartbeatReady(ctx,33015),false,'normal heartbeat cadence unchanged');
+ A.equal(curbDriveHeartbeatReady(ctx,35516),false,'never renew a locally expired gap');
+ for(const [k,v] of Object.entries({visible:false,online:false,socketReady:false,accessible:false,wanted:false,room:'solana',budget:false,self:0,id:null,pose:[NaN,0,0],lastSend:0}))A.equal(curbDriveHeartbeatReady({...ctx,[k]:v},33016),false,k);
+ for(const [k,v] of Object.entries({enabled:false,seatReady:false,seatAwaitWelcome:true,self:15,receivedAt:30000,rows:[['curb-21',0,217.47,10.89,-.25,1]]}))A.equal(curbDriveHeartbeatReady({...ctx,snapshot:{...ctx.snapshot,[k]:v}},33016),false,k);
+ A.equal(curbDriveHeartbeatReady({...ctx,snapshot:{...ctx.snapshot,rows:[['curb-27',14,217.47,10.89,-.25,1]]}},33016),false,'different occupied identity is not renewal');
+ A.equal(curbDriveHeartbeatReady({...ctx,snapshot:{...ctx.snapshot,rows:[['curb-21',14,NaN,10.89,-.25,1]]}},33016),false,'invalid shared pose fails closed');
+ A.equal(curbDriveHeartbeatReady({...ctx,snapshot:{...ctx.snapshot,rows:[...ctx.snapshot.rows,...ctx.snapshot.rows]}},33016),false,'ambiguous duplicate lease fails closed');
+});

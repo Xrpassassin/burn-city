@@ -3,10 +3,14 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 const origin=process.argv[2]||'http://127.0.0.1:8382';
-const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+// Physical viewers are separate browser processes, not two software WebGL
+// contexts competing for a single process's compositor. Both remain live.
+const launch=()=>chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const browsers=[];
 const players=[];
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 async function open(touch){
+  const browser=await launch();browsers.push(browser);
   const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
@@ -111,8 +115,15 @@ async function reconnect(player,observer,before){
   console.log('actual automatic moving car fresh welcome',JSON.stringify({before:before.revision,after:after.revision,oldEpoch:old.epoch,newEpoch:fresh.epoch,welcome:fresh.welcome,original:after.original,observerRevision:[...other.rows.keys()].at(-1)}));
 }
 try{
-  await open(false);await open(true);
+  await open(false);
+  const originalObserver=players[0].connections.at(-1),beforePhone=[...originalObserver.rows.keys()].at(-1);
+  assert.ok(originalObserver.welcome&&!originalObserver.closed&&Number.isInteger(beforePhone));
+  await open(true);
   const [a,b]=players;
+  assert.equal(a.connections.length,1,'first actual observer session remains connected throughout phone boot');
+  assert.equal(a.connections[0],originalObserver);assert.equal(originalObserver.closed,null);
+  assert.ok([...originalObserver.rows.keys()].some(k=>k>beforePhone),'first actual observer wire advanced during phone boot');
+  console.log('First actual observer still connected after independent phone boot',JSON.stringify({beforePhone,afterPhone:[...originalObserver.rows.keys()].at(-1),welcome:originalObserver.welcome}));
   const first=await Promise.all([sample(a.p),sample(b.p)]);
   console.log('actual existing fleet model first samples',JSON.stringify(first));
   const next=await Promise.all(players.map(async (v,i)=>{
@@ -157,4 +168,4 @@ try{
   assert.ok(new Set(common.map(k=>a.frames.get(k).slice(1,3).join(','))).size>2,'same room car traverses actual lane');
   for(const v of players)assert.deepEqual(v.errors,[]);
   console.log('One dedicated moving street sedan; '+common.length+' exact shared revisions, real model/poses on desktop and phone, reconnect safe, no duplicate or player displacement.');
-}finally{await browser.close();}
+}finally{await Promise.all(browsers.map(browser=>browser.close()));}

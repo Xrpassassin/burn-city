@@ -58,6 +58,19 @@ if(process.env.CITY_SHARED_RESIDENT_ROUTINE_PERSIST==='1'&&process.env.CITY_SHAR
 const {namedResidentPolicy}=require('./city-residents-policy');
 const namedRelease=namedResidentPolicy('xrpl',infamousEnabled('xrpl')&&infamousStreetsEnabled(),process.env);
 const Civic = createCivicRoomBridge({enabled:namedRelease.civic,routineStore});
+// Explicit game-only NPC payroll preview. No player/account integration.
+// Disabled unless the original shared civic officer authority is available.
+let npcEconomy=null,economySnapshotWarning=false;
+if(process.env.CITY_AION_ECONOMY==='1'&&namedRelease.residents&&namedRelease.civic&&process.env.CITY_SHARED_RESIDENT_OFFICER==='1'){
+  try{npcEconomy=require('./city-npc-economy-store').createNpcEconomyStore({
+    filename:require('path').join(require('./config').DATA_DIR,'npc-city-economy.db')});}
+  catch{console.warn('[city-aion] NPC economy preview unavailable');}
+}
+function npcEconomyField(room){
+  if(!room.npcEconomy)return {};
+  try{const state=room.npcEconomy.snapshot();return state?{aionEconomy:state}:{};}
+  catch{if(!economySnapshotWarning){economySnapshotWarning=true;console.warn('[city-aion] NPC economy snapshot unavailable');}return {};}
+}
 const { canonicalNpcProfile } = require('./npc-world.mjs');
 // Nearby AMM tube traffic (server/amm-nearby-watch.js): players report the pools around them ({t:'ammn',a:[amm...]}),
 // and validated swaps eco.js already streams for those pools are relayed back ({t:'ammx',x:[...]}) so nearby buildings get live ships.
@@ -83,7 +96,13 @@ function roomOf(key) {
     if (key==='xrpl' && room.wanted?.citywide && process.env.CITY_INFAMOUS_CURB!=='0') {
       room.vehicles = makeCityVehicles({mark:()=>{ room.dirty=true; }, startWanted:(c,n,activeOnly)=>room.wanted.carStolen(c,n,activeOnly)});
     }
-    if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents) room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore});
+    if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents){
+      if(npcEconomy)room.npcEconomy={
+        snapshot:()=>npcEconomy.snapshot(),
+        completedDuty:receipt=>{const ok=npcEconomy.completedDuty(receipt);if(ok)room.npcEconomyDirty=true;return ok;}
+      };
+      room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy});
+    }
     // Base street presence is independent of Wanted; only the existing explicit
     // interaction preview still needs a citywide Wanted authority.
     const trafficPolicy=sharedTrafficPolicy(key,!!room.wanted?.citywide,process.env);
@@ -112,7 +131,7 @@ function attach(ws, url, pass, ip, routes) {
   c.nft = acct ? Nft.charFor(acct) : null; if (c.nft) bcast({ t: 'n', m: { [id]: c.nft } });
   { const all = {}; for (const o of clients.values()) if (o.nft) all[o.id] = o.nft; if (Object.keys(all).length) send(ws, { t: 'n', m: all }); }
   const civic=Civic.welcome(room,Date.now());
-  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
+  send(ws, { t: 'w', id, room: room.key, name, guest: c.guest, ...(room.wanted ? { wantedPreview: true, wantedCitywide: room.wanted.citywide, ...(room.wanted.citywide ? { fightLayout: room.wanted.layout() } : {}) } : {}), ...(room.vehicles ? { curbVehicles: true, cv:room.vehicles.snapshot(Date.now()) } : {}), ...(room.residents?{residents:room.residents.snapshot(),...(room.residents.social?{residentSocial:true}:{})}:{}), ...npcEconomyField(room), ...(room.movingTraffic?.packet()||{}), ...(civic?{civic}:{}), canChat: !!acct, jet: hasJet(acct), msgs: st.recent.all(room.channel).reverse().map(m => ({ id: m.id, acct: m.acct, name: m.name, b: m.body, ts: m.created })) });
   ws.on('message', d => {
     const n = Date.now(); if (n - c.win > 1000) { c.win = n; c.msgs = 0; } if (++c.msgs > 6) return;
     let m; try { m = JSON.parse(d); } catch { return; } if (!m || typeof m !== 'object') return;
@@ -209,6 +228,13 @@ setInterval(() => {
     }
     const civic=Civic.packet(room,now);
     if(civic){const payload=JSON.stringify(civic);for(const c of clients.values())send(c.ws,payload);}
+    // Welcome carries the initial snapshot. A new committed fictional duty
+    // sends one bounded update, not the ledger on every movement packet.
+    if(room.npcEconomyDirty&&now>=(room.npcEconomyRetryAt||0)){
+      const field=npcEconomyField(room);
+      if(field.aionEconomy){room.npcEconomyDirty=false;const payload=JSON.stringify({t:'aion-economy',room:room.key,...field});for(const c of clients.values())send(c.ws,payload);}
+      else room.npcEconomyRetryAt=now+5000;
+    }
     if (!room.dirty) continue;
     room.dirty = false;
     const p = [...clients.values()].filter(c => c.seen).map(c => { const a=room.wanted?.position(c)||c; return [c.id, c.name, c.guest ? 1 : 0, a.x, a.y, a.z, c.r, c.b ? 1 : 0, c.k ? 1 : 0, c.md || 'f', c.j ? 1 : 0, c.fs || 0, (c.fl || 0) | (c.og ? 4 : 0), c.bt || 'skiff', c.pm || PlayerLook.DEFAULT_PM, c.sh || 0]; });

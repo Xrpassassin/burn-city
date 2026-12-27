@@ -920,7 +920,9 @@ const GLASS_TUBES=Q.get('tubes')!=='0'&&!planet;
 // Optional XRPL-local material art. The normal/legacy tube and other cities
 // stay untouched; activity rank and verified LP geometry remain authoritative.
 const RAIL_GLOW=GLASS_TUBES&&Q.get('railglow')==='1';
-const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:.55;
+// Preserve activity hue throughout the moving additive core, even at bright streak peaks.
+// Glass-only tint; optional ember/legacy rails retain their existing color profiles.
+const RAIL_CORE_WHITE=RAIL_GLOW?.17:EMBER_RAIL?EMBER_RAIL_CORE_WHITE:GLASS_TUBES?.22:.55;
 const RAIL_CORE_GRADIENT=RAIL_GLOW?.04:EMBER_RAIL?.04:.10;
 const GLASS_RIBS=TIER==='low'?0.55:1.0;   // softer ribs on Low quality
 function glassTubeMaterial(curve,color,opacity){

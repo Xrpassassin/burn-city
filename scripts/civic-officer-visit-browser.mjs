@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {SHARED_OFFICER,validOfficerRoutine} from '../client/js/citizens-core.mjs';
-const id=SHARED_OFFICER.id,choices=process.env.OFFICER_CHOICES_TEST==='1';
+import {readPublicEconomy,INITIAL_RESERVE} from '../client/js/city-npc-economy-core.mjs';
+import WebSocket from 'ws';
+const id=SHARED_OFFICER.id,choices=process.env.OFFICER_CHOICES_TEST==='1',economyTest=process.env.NPC_ECONOMY_TEST==='1';
 const origin=new URL(process.argv[2]||'http://127.0.0.1:8382').origin;
 const shots=process.env.CIVIC_SHOTS;
 if(shots)mkdirSync(shots,{recursive:true});
@@ -21,18 +23,19 @@ async function open(touch){
   // Two native clients may use separate software GPU processes rather than
   // monopolizing a single serial renderer. The original visit gate keeps its
   // existing single-browser configuration and all same proof thresholds.
-  const instance=choices&&!touch?await launch():browser;if(instance!==browser)browsers.push(instance);
+  const instance=(choices||economyTest)&&!touch?await launch():browser;if(instance!==browser)browsers.push(instance);
   const c=await instance.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});contexts.push(c);
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-  const p=await c.newPage(),rows=new Map(),sourceByVisit=new Map(),events=[],requests=[],civic=[],poses=[],errors=[],welcomes=[];
-  const client={p,c,touch,rows,sourceByVisit,events,requests,civic,poses,errors,welcomes};clients.push(client);
+  const p=await c.newPage(),rows=new Map(),sourceByVisit=new Map(),events=[],requests=[],civic=[],poses=[],errors=[],welcomes=[],economy=[],economyAtRows=new Map();
+  const client={p,c,touch,rows,sourceByVisit,events,requests,civic,poses,errors,welcomes,economy,economyAtRows};clients.push(client);
   p.on('pageerror',e=>errors.push(e.message));
   p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error|^citylife /i.test(m.text()))errors.push(m.text())});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
     ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload),row=m.residents?.find(r=>r[0]===id);
-      if(row){rows.set(row[6],row);client.officerWindow={row,receivedAt:performance.now()};const source=m.residents.find(r=>r[0]==='dex');if(source?.[7]==='startled'&&row[7]==='responding')sourceByVisit.set(row[6],source)}if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
+      if(m.aionEconomy)economy.push({packet:m.t,snapshot:m.aionEconomy});
+      if(row){rows.set(row[6],row);economyAtRows.set(row[6],economy.at(-1)?.snapshot.state.revision);client.officerWindow={row,receivedAt:performance.now()};const source=m.residents.find(r=>r[0]==='dex');if(source?.[7]==='startled'&&row[7]==='responding')sourceByVisit.set(row[6],source)}if(m.t==='wanted')events.push(m);if(m.civic)civic.push(m.civic);if(m.t==='w')welcomes.push(m);
     }catch{}});
     ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='wanted')requests.push(m);if(m.t==='p'){poses.push({...m,at:Date.now()});if(poses.length>20)poses.shift()}}catch{}});
   });
@@ -46,6 +49,11 @@ async function open(touch){
   await p.bringToFront();
   await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__citySharedResidents?.length===3&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:wait});
   assert.equal(welcomes.at(-1)?.room,'xrpl');assert.ok(civic.length,'actual civic capability welcome');
+  if(economyTest){
+    const first=readPublicEconomy(welcomes.at(-1)?.aionEconomy);assert.ok(first);assert.equal(first.state.revision,0);assert.equal(first.state.reserve,INITIAL_RESERVE);
+    assert.equal(first.state.accounts[id].bank,0);assert.equal(first.state.accounts[id].cash,0);assert.equal(first.shopAuthority,false);
+    assert.deepEqual(await p.evaluate(()=>window.__cityAionEconomy),first);
+  }
   const budget=await p.evaluate(()=>({ratio:window.__city.R.getPixelRatio(),width:innerWidth,height:innerHeight,drawWidth:window.__city.R.domElement.width,drawHeight:window.__city.R.domElement.height}));
   assert.ok(budget.ratio>=.59&&budget.ratio<=.61&&budget.width===(touch?390:960)&&budget.height===(touch?844:640),'actual low-resolution native renderer with unchanged full CSS viewport');
   assert.ok(Math.abs(budget.drawWidth-budget.width*budget.ratio)<2&&Math.abs(budget.drawHeight-budget.height*budget.ratio)<2,'actual WebGL drawing buffer matches supported resolution');
@@ -259,6 +267,21 @@ try{
  // during their brief approach/check/return. No phase or rig gate changes.
  await until(()=>[actor,observer].every(c=>{const rows=[...c.rows.values()],v=rows.filter(r=>r[7]==='responding'&&r[8]===event.seq);return v.some(r=>r[9]==='return')&&rows.some(r=>r[6]>v.at(-1)[6]&&r[7]==='normal')}),35000);
  const [a,b]=[actor,observer].map(c=>verifyWire(c,event.seq,source));
+ if(economyTest){
+  await until(()=>[actor,observer].every(c=>c.economy.some(e=>e.packet==='aion-economy'&&e.snapshot.state.revision===1)),10000);
+  const snapshots=[actor,observer].map(c=>c.economy.find(e=>e.packet==='aion-economy').snapshot);
+  assert.deepEqual(snapshots[0],snapshots[1]);const paid=readPublicEconomy(snapshots[0]);assert.ok(paid);
+  assert.equal(paid.state.revision,1);assert.equal(paid.state.reserve,INITIAL_RESERVE-30);assert.equal(paid.state.accounts[id].bank,24);assert.equal(paid.state.accounts[id].cash,6);
+  assert.equal(paid.state.lastDuty.seq,event.seq);assert.equal(paid.state.lastDuty.startedAt,event.at);assert.equal(paid.state.lastDuty.target,'dex');
+  assert.equal(paid.state.journal.length,1);assert.equal(paid.state.journal[0].kind,'salary');assert.deepEqual(paid.state.businesses,{coffee:0,mart:0,arcade:0});assert.equal(paid.shopAuthority,false);
+  for(const [i,c] of [actor,observer].entries()){
+    const wire=[a,b][i];assert.ok(wire.visit.every(r=>c.economyAtRows.get(r[6])===0),'actual work phases never prepay');
+    assert.equal(c.economy.filter(e=>e.packet==='aion-economy').length,1);
+    const shown=await c.p.waitForFunction(()=>window.__cityAionEconomy?.state.revision===1?window.__cityAionEconomy:false,null,{timeout:10000}).then(h=>h.jsonValue());
+    assert.deepEqual(shown,paid);
+  }
+  console.log('actual shared NPC payroll receipt after real duty phases',JSON.stringify({event,paid,visits:[a.visit.length,b.visit.length]}));
+ }
  const common=a.visit.filter(r=>observer.rows.has(r[6]));assert.deepEqual([...new Set(common.map(r=>r[9]))],['approach','check','return']);
  for(const r of common)assert.deepEqual(observer.rows.get(r[6]),r,'two sockets see exactly same server row/revision');
  const trace=await Promise.all([actor,observer].map(c=>c.p.evaluate(()=>window.__civicOfficerVisitAudit)));
@@ -301,6 +324,20 @@ try{
   if(shots)await c.p.screenshot({path:shots+'/officer-visit-'+(c.touch?'phone':'desktop')+'-returned.png'});
  }
  console.log('native civic municipal visit',JSON.stringify({event,source,wire:[a,b],rendered,final}));
+ if(economyTest){
+  for(const room of ['xrpl','solana','sui']){
+   const ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city'+(room==='xrpl'?'':'&city='+room));
+   try{const welcome=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('no native room welcome '+room)),8000);
+    ws.on('error',reject);ws.on('message',raw=>{try{const m=JSON.parse(raw);if(m.t==='w'){clearTimeout(timer);resolve(m);}}catch(e){clearTimeout(timer);reject(e);}});
+   });
+   assert.equal(welcome.room,room);
+   if(room==='xrpl'){assert.deepEqual(welcome.aionEconomy,actor.economy.at(-1).snapshot);}
+   else assert.equal(Object.hasOwn(welcome,'aionEconomy'),false);
+   }finally{ws.close();}
+  }
+  console.log('actual fresh XRPL NPC payroll welcome and SOL/SUI isolation');
+ }
  if(renderFailures.length)throw renderFailures[0];
 }catch(e){
  for(const c of clients){console.log('municipal visit diagnostic',JSON.stringify({touch:c.touch,errors:c.errors,rows:[...c.rows.values()].slice(-24),civic:c.civic.slice(-3),requests:c.requests.slice(-5),audit:await c.p.evaluate(()=>window.__civicOfficerVisitAudit).catch(()=>null)}));if(shots)await c.p.screenshot({path:shots+'/officer-visit-failed-'+(c.touch?'phone':'desktop')+'.png'}).catch(()=>{})}

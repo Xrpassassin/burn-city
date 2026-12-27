@@ -21,7 +21,7 @@ try{for(const [name,w,h,mobile,q,byte] of [['desktop',960,640,false,'medium',fal
   for(const day of [1,.32,.08]){
    await p.evaluate(d=>document.getElementById('tod').value=d,day);
    await p.waitForFunction(({d,th})=>window.__city.U.day.value===d&&Math.abs(window.__city.bloom.threshold-th)<1e-7,{d:day,th:cityBloomThreshold(day)});
-   const result=await p.evaluate(async({day,save})=>{
+   const result=await p.evaluate(async({day,save,mobile})=>{
     const THREE=await import('three'),c=window.__city,bloom=c.bloom,g=c.R.getContext(),canvas=c.R.domElement,W=g.drawingBufferWidth,H=g.drawingBufferHeight;
     const old={threshold:bloom.threshold,cam:c.C.position.clone(),target:c.orbit.target.clone()},images=[],targets=[];
     const bridges=c.bridges.filter(b=>!b.minor&&b.group.visible&&b.r>0&&b.actCol);
@@ -62,7 +62,24 @@ try{for(const [name,w,h,mobile,q,byte] of [['desktop',960,640,false,'medium',fal
       }
       // Include small pixel neighborhoods on the tube only, not the halo.
       const expanded=points.flatMap(([x,y])=>[[x,y],[x-1,y],[x+1,y],[x,y-1],[x,y+1]]);
-      record(label,hue,expanded,bg,{pair:b.p.a+'/'+b.p.b,id:b.p.amm,act:b.act,actColor:b.actCol.getHexString(),materialColor:b.solid.material.color.getHexString(),verifiedShare:b.verifiedGoldShare||0,r:b.r,camera:c.C.position.toArray(),target:point.toArray(),pick:c.pick.includes(b.solid)&&b.solid.userData.pool===b.p});
+      const meta={pair:b.p.a+'/'+b.p.b,id:b.p.amm,act:b.act,actColor:b.actCol.getHexString(),materialColor:b.solid.material.color.getHexString(),verifiedShare:b.verifiedGoldShare||0,r:b.r,camera:c.C.position.toArray(),target:point.toArray(),pick:c.pick.includes(b.solid)&&b.solid.userData.pool===b.p};
+      record(label,hue,expanded,bg,meta);
+      // The moving core clock changes actual semantic hue at streak peaks.
+      // Keep the original live sample above and add matched worst-phase
+      // readbacks of the real glass, same camera, geometry, thresholds and
+      // actual production opacity envelope. Restore both values synchronously.
+      if(mobile&&day===1&&label==='active-red'){
+       const time=c.U.t.value,op=b.core.material.uniforms.op.value;
+       try{
+        for(const phase of [0,1,2,4,7,10]){
+         c.U.t.value=phase;
+         const k=b.act,sp=.6+4.4*k*k;
+         b.core.material.opacity=(b.minor?.3:.35+.65*b.Lv)*(.55+.45*(.5+.5*Math.sin(phase*sp+b.r*7)));
+         record(label+'-phase-'+phase,hue,expanded,bg,{...meta,phase});
+        }
+       }finally{c.U.t.value=time;b.core.material.uniforms.op.value=op;}
+       if(c.U.t.value!==time||b.core.material.uniforms.op.value!==op)throw Error('semantic phase state not restored');
+      }
      }
      for(const [label,hue] of [['BURN','red'],['IMM','blue']]){
       const n=c.N[label],h=n.top||n.h,p=n.pos.clone().setY(h*.72),out=n.pos.clone().setY(0).normalize();
@@ -76,7 +93,7 @@ try{for(const [name,w,h,mobile,q,byte] of [['desktop',960,640,false,'medium',fal
      }
      return {day,targets,images,goldShares:[...new Set(c.S.getObjectByName('AMM verified permanent LP gold core').geometry.attributes.gShare.array)],allPools:c.bridges.map(b=>[b.p.amm,b.actCol.getHexString(),b.solid.material.color.getHexString(),b.verifiedGoldShare||0])};
     }finally{bloom.threshold=old.threshold;c.C.position.copy(old.cam);c.orbit.target.copy(old.target);c.orbit.update();c.C.updateMatrixWorld(true);c.comp.render();}
-   },{day,save:!!shots&&day===1&&name==='phone'});
+   },{day,mobile,save:!!shots&&day===1&&name==='phone'});
    for(const [label,data] of result.images)writeFileSync(shots+'/'+name+'-'+day+'-'+label+'.jpg',Buffer.from(data,'base64'));delete result.images;
    console.log('semantic',name,day,JSON.stringify(result));
    assert.ok(result.goldShares.includes(1)&&result.goldShares.includes(0),'explicit verified/unverified fixture both remain');

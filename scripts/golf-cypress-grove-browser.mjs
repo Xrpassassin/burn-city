@@ -14,7 +14,7 @@ const failures=[];
 try {
  for(const [width,height,touch] of [[960,640,false],[320,568,true]]){
   let baseline;
-  for(const grove of [false,true]){
+  async function* nativeRound(grove){
    const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:touch,isMobile:touch,serviceWorkers:'block',reducedMotion:'reduce'});
    await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    await ctx.routeWebSocket(u=>u.origin!==base.replace(/^http/,'ws'),socket=>socket.close());
@@ -43,12 +43,23 @@ try {
     return {frame:v,field,png:png.toString('base64')};
    }
    async function frames(){
-    return page.evaluate(()=>new Promise(resolve=>{
-     let before=0,skip=4;const times=[];
+    // Identical actual fifth-tee state and warm-up for every paired window.
+    const initial=await snap();await readyHole(5,initial.renderCount);
+    const result=await page.evaluate(()=>new Promise(resolve=>{
+     const first=window.__golfDebug();let before=0,skip=8;const times=[];
      const next=t=>{if(before){if(skip>0)skip--;else times.push(t-before)}before=t;
-      if(times.length<16)requestAnimationFrame(next);else resolve(times);
+      if(times.length<32)requestAnimationFrame(next);else{
+       const last=window.__golfDebug();const sample=v=>({renderCount:v.renderCount,calls:v.calls,triangles:v.triangles,memory:v.gpuMemory,art:v.courseArt,viewport:v.renderedViewport,ball:v.ball,head:v.head,feet:v.feet,cameraError:v.cameraError,phase:v.state.phase,strokes:v.state.strokes});resolve({times,first:sample(first),last:sample(last),visible:!document.hidden});
+      }
      };requestAnimationFrame(next);
     }));
+    assert.ok(result.visible&&result.times.length===32&&result.last.renderCount-result.first.renderCount>=32,'actual completed visible rendering for every timing window');
+    assert.ok(result.times.every(t=>Number.isFinite(t)&&t>0));
+    for(const sample of [result.first,result.last]){
+     assert.equal(sample.calls,initial.calls);assert.equal(sample.triangles,initial.triangles);assert.deepEqual(sample.memory,initial.gpuMemory);assert.deepEqual(sample.art,initial.courseArt);assert.deepEqual(sample.viewport,initial.renderedViewport);
+     assert.equal(sample.phase,'ready');assert.equal(sample.strokes,0);assert.ok(sample.cameraError<.12,'same settled camera');
+    }
+    return result;
    }
    async function comparePixels(a,b){
     assert.deepEqual(a.field,b.field);
@@ -89,7 +100,10 @@ try {
      const v=await readyHole(i+1,previousFrame);arts.push(v.courseArt);assert.equal(v.state.strokes,0);
      if(i===4){
       if(!await page.locator('#trackball').isVisible()){await press(page.locator('#swingMode'));await readyHole(5,v.renderCount)}
-      tee=await capture('cypress-tee');frameTimes=await frames();
+      tee=await capture('cypress-tee');
+      // Pause this native round at its actual fifth tee while the other
+      // unmodified round reaches exactly the same lie and camera.
+      frameTimes=yield {page,cdp:await ctx.newCDPSession(page),frames,tee};
      }
      if(await page.locator('#trackball').isVisible()){await press(page.locator('#swingMode'));await readyHole(i+1,v.renderCount)}
      for(const [j,[id,angle,power,spin]] of ROUND5_PLAN[i].entries()){
@@ -126,6 +140,42 @@ try {
     assert.deepEqual(errors,[]);console.log('actual five hole City return',width,grove,JSON.stringify({start,end,total:12}));
    }finally{await ctx.close();}
   }
+  // Keep both real rounds alive only at the matching fifth tee. Native CDP
+  // parks the inactive page to avoid concurrent renders; no golf state,
+  // camera or material is rewritten. All four original rounds still finish
+  // through the actual input, art/physics and city-return assertions above.
+  const park=slot=>slot.cdp.send('Page.setWebLifecycleState',{state:'frozen'});
+  async function wake(slot){await slot.cdp.send('Page.setWebLifecycleState',{state:'active'});await slot.page.bringToFront();await slot.page.waitForFunction(()=>!document.hidden);}
+  const oldRound=nativeRound(false),newRound=nativeRound(true);
+  try{
+   const oldStep=await oldRound.next();assert.equal(oldStep.done,false);const old=oldStep.value;await park(old);
+   const newStep=await newRound.next();assert.equal(newStep.done,false);const fresh=newStep.value;
+   const slots=[old,fresh],samples=[[],[]],windows=[];
+   assert.deepEqual(old.tee.field,fresh.tee.field);
+   for(const key of ['ball','head'])assert.ok(differing(old.tee.frame[key],fresh.tee.frame[key])<.75,'matched benchmark projection '+key);
+   for(let i=0;i<2;i++)assert.ok(differing(old.tee.frame.feet[i],fresh.tee.frame.feet[i])<.75,'matched benchmark foot projection');
+   assert.equal(old.tee.frame.calls,fresh.tee.frame.calls);assert.equal(old.tee.frame.triangles,fresh.tee.frame.triangles);assert.deepEqual(old.tee.frame.gpuMemory,fresh.tee.frame.gpuMemory);
+   let active=1;
+   // ABBA then BAAB cancels order bias, with 128 real samples per variant
+   // (eight times the old 16-frame sample). Pool ALL samples; no retries or
+   // choosing favorable windows. The original 15% median bound is unchanged.
+   for(const which of [0,1,1,0,1,0,0,1]){
+    if(active!==which){await park(slots[active]);await wake(slots[which]);active=which;}
+    const slot=slots[which],window=await slot.frames();
+    for(const sample of [window.first,window.last]){
+     assert.equal(sample.calls,slot.tee.frame.calls);assert.equal(sample.triangles,slot.tee.frame.triangles);assert.deepEqual(sample.memory,slot.tee.frame.gpuMemory);assert.deepEqual(sample.art,slot.tee.frame.courseArt);
+     for(const key of ['ball','head'])assert.ok(differing(sample[key],slot.tee.frame[key])<.75,'benchmark camera stayed matched '+key);
+     for(let i=0;i<2;i++)assert.ok(differing(sample.feet[i],slot.tee.frame.feet[i])<.75,'benchmark feet stayed matched');
+    }
+    samples[which].push(...window.times);windows.push({variant:which?'new':'old',median:med(window.times),...window});
+   }
+   assert.equal(samples[0].length,128);assert.equal(samples[1].length,128);
+   console.log('paired actual fifth-tee frame windows',JSON.stringify({width,height,order:'ABBA BAAB',oldMs:med(samples[0]),newMs:med(samples[1]),windows}));
+   await park(fresh);await wake(old);
+   assert.equal((await oldRound.next(samples[0])).done,true,'baseline actual round returns to city');
+   await wake(fresh);
+   assert.equal((await newRound.next(samples[1])).done,true,'candidate actual round returns to city');
+  }finally{await oldRound.return();await newRound.return();}
  }
  assert.deepEqual(failures,[],'bounded measured software-frame cost on both paired devices');
 }finally{await browser.close();}

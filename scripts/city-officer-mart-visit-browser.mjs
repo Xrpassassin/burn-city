@@ -4,7 +4,7 @@
 import A from 'node:assert/strict';
 import WebSocket from 'ws';
 import {chromium} from 'playwright';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {CITY_CURB_FLEET} from '../client/js/city-curb-fleet.mjs';
 import {MART_CURB,MART_FAR,MART_END,martVisitRow,martPoint} from '../client/js/city-officer-mart-visit-core.mjs';
 import {MART_LOCATION} from '../client/js/city-aion-mart-core.mjs';
@@ -48,16 +48,49 @@ async function open(touch){
  console.log('actual counter camera preflight',JSON.stringify({touch,...aim}));
  A.ok(aim.ndc.every(Number.isFinite)&&Math.abs(aim.ndc[0])<.95&&Math.abs(aim.ndc[1])<.95&&Math.abs(aim.ndc[2])<1,'actual counter is framed before the trip');
 
- await p.evaluate(()=>{
-  const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render;
+ await p.evaluate(({counter,end,capture})=>{
+  const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render,captures=new Map();
+  // A server arrival receipt changes the activity label before a slow
+  // renderer's bounded walking pose reaches the destination. Only the same
+  // completed frame that proves receipt, rig, actual position and passive
+  // state can satisfy the native arrival assertion.
+  const qualified=(q,rev)=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')&&
+   q.receipt?.[6]===rev&&q.receipt[8]==='aion-north-mart'&&q.receipt[9]==='counter'&&q.receipt[5]===0&&q.receipt[10]===end&&q.receipt[11]===1&&
+   Math.hypot(q.x-counter.x,q.z-counter.z)<.5&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&!q.active;
+  window.__martReadCounter=rev=>{
+   const frame=trace.find(q=>qualified(q,rev));
+   return frame?{counter:frame,trace:trace.slice()}:null;
+  };
+  window.__martCounterCapture=rev=>captures.get(rev)||null;
   composer.render=function(...args){
    const a=window.__cityCitizens?.agents.find(a=>a.named?.id==='rowan-hale'),mesh=a?.slot?.root?.getObjectByProperty('isSkinnedMesh',true),old=mesh?.onAfterRender;let drawn=false;
    if(mesh)mesh.onAfterRender=function(...args){drawn=true;old?.apply(this,args);};
    let result;try{result=render.apply(this,args);}finally{if(mesh)mesh.onAfterRender=old;}
-   if(a?.authorityBound&&trace.length<4096)trace.push({at:window.__cityCitizens.socialFrameAt,revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null});
+   if(a?.authorityBound&&trace.length<4096){
+    const receipt=window.__citySharedResidents?.find(r=>r[0]==='rowan-hale');
+    const q={at:window.__cityCitizens.socialFrameAt,completedAt:performance.now(),revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null,receipt:receipt?.slice()||null};
+    trace.push(q);
+    // Save the actual matching compositor frame, not a later screenshot
+    // after the fixed server-side counter pause has ended. Asynchronous
+    // bitmap copy keeps the gameplay frame and authority clock untouched.
+    if(capture&&qualified(q,q.revision)&&!captures.has(q.revision)){
+     const source=city.R.domElement;
+     captures.set(q.revision,createImageBitmap(source).then(bitmap=>{
+      const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+      const sample=document.createElement('canvas');sample.width=32;sample.height=32;
+      const ctx=sample.getContext('2d',{willReadFrequently:true});
+      try{
+       canvas.getContext('2d').drawImage(bitmap,0,0);ctx.drawImage(bitmap,0,0,32,32);
+       const px=ctx.getImageData(0,0,32,32).data,colors=new Set();
+       for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
+       return {png:canvas.toDataURL('image/png'),gpuColors:colors.size,completedAt:q.completedAt,revision:q.revision};
+      }finally{bitmap.close();}
+     }).catch(()=>null));
+    }
+   }
    return result;
   };
- });
+ },{counter:MART_LOCATION.counter,end:MART_END,capture:!!shots});
  console.log('native passive actual mart view ready',JSON.stringify({touch,row:officer(v.w)}));return v;
 }
 let keep;
@@ -99,14 +132,27 @@ try{
  await wait(()=>observers[1].rows.has(arrived[6]),'actual second peer same counter');A.deepEqual(observers[1].rows.get(arrived[6]),arrived);
  if(native){
   await Promise.all(views.map(async v=>{
+   let snapshot;
    try{
-    await v.p.waitForFunction(rev=>window.__martTrace?.some(q=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')),arrived[6],{timeout:12000});
+    snapshot=await v.p.waitForFunction(rev=>window.__martReadCounter?.(rev),arrived[6],{timeout:12000}).then(h=>h.jsonValue());
    }catch(e){console.log('counter native diagnostic',JSON.stringify({touch:v.touch,trace:await v.p.evaluate(()=>({player:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),rows:window.__martTrace.slice(-80)}))}));if(shots)await v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-counter-failed.png'}).catch(()=>{});throw e;}
-   const trace=await v.p.evaluate(()=>window.__martTrace),counter=trace.find(q=>q.revision===arrived[6]&&q.rig&&q.tag?.includes('At the mart counter'));
-   A.ok(Math.hypot(counter.x-MART_LOCATION.counter.x,counter.z-MART_LOCATION.counter.z)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
+   const {trace,counter}=snapshot;
+   const firstTagged=trace.find(q=>q.revision===arrived[6]&&q.rig&&q.tag?.includes('At the mart counter'));
+   const gap=q=>Math.hypot(q.x-MART_LOCATION.counter.x,q.z-MART_LOCATION.counter.z);
+   A.ok(firstTagged&&trace.every((q,i)=>!i||q.completedAt>=trace[i-1].completedAt),'actual completed native trace chronological');
+   A.ok(gap(counter)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
+   A.deepEqual(counter.receipt,arrived,'exact authority still at counter in the matching rendered frame');
+   console.log('actual counter visual arrival gap',JSON.stringify({touch:v.touch,first:gap(firstTagged),matched:gap(counter),firstAt:firstTagged.completedAt,matchedAt:counter.completedAt,revision:counter.revision}));
    A.deepEqual(v.rows.get(arrived[6]),arrived);A.ok(trace.some(q=>q.rig&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3),'actual rig visible approaching mart');
    A.ok(trace.some(q=>q.localCross&&Math.hypot(q.localCross.junction[0],q.localCross.junction[1]-62)<.2&&v.rows.get(q.localCross.revision)?.[9]==='cross'),'same actual north crossing reaches each local native traffic graph');
-   A.deepEqual(v.errors,[]);console.log('actual native counter',JSON.stringify({touch:v.touch,counter}));if(shots)await v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-counter.png'});
+   A.deepEqual(v.errors,[]);console.log('actual native counter',JSON.stringify({touch:v.touch,counter}));
+   if(shots){
+    const frame=await v.p.evaluate(rev=>window.__martCounterCapture(rev),counter.revision);
+    A.ok(frame?.png?.startsWith('data:image/png;base64,')&&frame.gpuColors>8,'actual matching GPU counter frame is nonblank');
+    A.equal(frame.revision,counter.revision);A.equal(frame.completedAt,counter.completedAt);
+    writeFileSync(shots+'/'+(v.touch?'phone':'desktop')+'-counter.png',Buffer.from(frame.png.split(',')[1],'base64'));
+    console.log('actual matched compositor counter image',JSON.stringify({touch:v.touch,revision:frame.revision,gpuColors:frame.gpuColors,completedAt:frame.completedAt}));
+   }
   }));
  }
  clearInterval(keep);keep=null;driver.ws.close();await wait(()=>driver.closed,'actual lease-holder disconnect');

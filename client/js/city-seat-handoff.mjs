@@ -37,6 +37,20 @@ export const seatDriverCabin=type=>CABINS[type]??null;
 export const seatDriverCompact=type=>seatDriverCabin(type)?.[8]===true;
 export const seatDriverSpine=Object.freeze({spine:.25,chest:.1375});
 export const seatDriverStepDirection=(type,along)=>along<(seatDriverCabin(type)?.[2]??0)?1:-1;
+// Render-only asymmetric follow-through when the authored root has moved
+// clear of the doorway. The old root motion and handoff timing are intact:
+// while seated and once planted again, these offsets are exactly zero.
+// Use a smooth pulse to show one lead foot, a small trailing step and
+// compensating arms instead of sliding both folded legs together.
+const NO_STRIDE=Object.freeze({thigh:0,shin:0,foot:0,upperarm:0,forearm:0});
+export function seatDriverStride(exit,direction,side){
+ if(!Number.isFinite(exit)||exit<=.56||exit>=1||![-1,1].includes(direction)||!['L','R'].includes(side))return NO_STRIDE;
+ const wave=Math.sin(Math.PI*S((exit-.56)/.44)),lead=side===(direction===1?'R':'L');
+ return {thigh:(lead?-.38:.16)*direction*wave,shin:(lead?.30:.12)*wave,
+  foot:(lead?-.13:-.05)*wave,upperarm:(lead?.12:-.12)*direction*wave,
+  forearm:(lead?.06:-.03)*wave};
+}
+
 export function seatDriverVisual(type,width,seconds,direction=-1){
  const cabin=seatDriverCabin(type);if(!cabin||!(width>0))return null;
  const [x,y,z]=cabin,p=citySeatPose(seconds),side=width*.5;

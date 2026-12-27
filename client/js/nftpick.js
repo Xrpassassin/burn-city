@@ -15,7 +15,7 @@ const COL = { racc: 'RACC', fk: 'Firekeepers', '589': '589 Protocol' };
 const tok = () => { try { return localStorage.bcToken || ''; } catch (e) { return ''; } };
 const get = () => { try { return JSON.parse(localStorage.bcNft || 'null'); } catch (e) { return null; } };
 const set = v => { try { v ? localStorage.bcNft = JSON.stringify(v) : localStorage.removeItem('bcNft'); } catch (e) {} dispatchEvent(new CustomEvent('bc-nft', { detail: v })); };
-let last = null;
+let last = null, activeClose=null;
 async function api(srv, path, body) {
   const r = await fetch(srv + path, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + tok(), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401) { set(null); return { error: 'signin' }; } return r.json();
@@ -45,11 +45,24 @@ export function mount(srv, { button } = {}) {
   return { refresh: go };
 }
 export async function open(srv) {
-  document.getElementById('nftPick')?.remove();
-  const w = document.createElement('div'); w.id = 'nftPick'; w.innerHTML = '<div class="np" role="dialog" aria-label="Choose your NFT character"><header><b>🎭 Play as your NFT</b><button class="x" aria-label="Close">✕</button></header><div class="grid"><div style="grid-column:1/-1;opacity:.7">Checking your wallet on the XRPL…</div></div><div class="ft"></div></div>';
+  activeClose?.();document.getElementById('nftPick')?.remove();
+  const w = document.createElement('div'); w.id = 'nftPick'; w.innerHTML = '<div class="np" role="dialog" aria-modal="true" aria-label="Choose your NFT character"><header><b>🎭 Play as your NFT</b><button class="x" aria-label="Close">✕</button></header><div class="grid"><div style="grid-column:1/-1;opacity:.7">Checking your wallet on the XRPL…</div></div><div class="ft"></div></div>';
   document.body.append(w); const grid = w.querySelector('.grid'), ft = w.querySelector('.ft');
-  const close = () => { w.remove(); removeEventListener('keydown', esc); }, esc = e => { if (e.key === 'Escape') close(); };
-  w.querySelector('.x').onclick = close; w.onclick = e => { if (e.target === w) close(); }; addEventListener('keydown', esc);
+  // The same modal may now open while walking. Reuse the city's existing
+  // explore-input lock (as Wardrobe does); closing must not overwrite a
+  // subsequently acquired modal's lock.
+  const previousLock=window.__exploreLock,ownsLock=()=>w.isConnected||!!previousLock?.();
+  window.__exploreLock=ownsLock;
+  for(const k of Object.keys(window.__city?.input?.keys||{}))window.__city.input.keys[k]=0;
+  const close = () => {
+    if(window.__exploreLock===ownsLock)window.__exploreLock=previousLock;
+    if(w.contains(document.activeElement))document.activeElement.blur();
+    w.remove();removeEventListener('keydown',esc,true);if(activeClose===close)activeClose=null;
+  }, esc = e => { if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();} };
+  activeClose=close;
+  for(const type of ['keydown','keypress','keyup'])w.addEventListener(type,e=>e.stopPropagation());
+  w.querySelector('.x').onclick = close;w.querySelector('.x').focus({preventScroll:true});
+  w.onclick = e => { if (e.target === w) close(); };addEventListener('keydown',esc,true);
   if (!tok()) { grid.innerHTML = '<div style="grid-column:1/-1">Sign in with XAMAN first. Holders of RACC, Firekeepers or 589 Protocol NFTs can play as them.</div>'; return; }
   const draw = d => {
     grid.replaceChildren(); const cur = get();

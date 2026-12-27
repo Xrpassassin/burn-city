@@ -67,6 +67,7 @@ export const SPEC = [
   { id: 'audio', tab: 'audio', group: 'City ambience', title: 'City sound', desc: 'Wind, thunder, burn crackle and chimes.', kind: 'proxyToggle', def: false, state: () => $('audio')?.getAttribute('aria-pressed') === 'true' || !!window.__city?.audio?.().on },
   { id: 'musicBtn', tab: 'audio', group: 'Music', title: 'BURN music', desc: 'Independent playback, streamed only when you press play.', kind: 'proxy', label: 'Open player' },
   { id: 'playerModel', tab: 'account', group: 'Player', title: 'Wardrobe', desc: 'Pick your body and outfit; other players see it too.', kind: 'action', label: 'Open' },
+  { id: 'nftAvatarOpen', tab: 'account', group: 'Player', title: 'NFT character', desc: 'Choose an NFT your connected XRPL wallet owns.', kind: 'action', label: 'Choose' },
   { id: 'f_bag', tab: 'account', group: 'Wallet', title: 'Highlight my holdings', desc: 'Glow the towers of tokens your wallet holds.', kind: 'toggle', def: true },
   { id: 'bcDevicesOpen', tab: 'account', group: 'Wallet', title: 'Signed-in devices', desc: 'Where your wallet is signed in; trust or sign out any device.', kind: 'action', label: 'Manage' },
   { id: 'bcWalletChip', tab: 'account', group: 'Wallet', title: 'Wallet', desc: 'Connect or view your XRPL wallet (read-only in the city).', kind: 'proxy', label: 'Open' },

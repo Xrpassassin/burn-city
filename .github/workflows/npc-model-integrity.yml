@@ -1,0 +1,33 @@
+name: NPC model integrity
+
+on:
+  pull_request:
+    paths:
+      - 'client/assets/**'
+      - 'client/arena/assets/**'
+      - 'client/undercroft/assets/models/**'
+      - 'client/dungeon/**/models/**'
+      - 'client/**/*.[gG][lL][bB]'
+      - 'client/**/*.[gG][lL][tT][fF]'
+      - 'client/**/*.bin'
+      - 'client/**/*.far.json'
+      - 'client/vendor/three/**'
+      - 'scripts/city-citizens/keys-strap-vertices.json'
+      - 'test/npc-model-hashes.json'
+      - 'test/npc-model-integrity.test.mjs'
+      - '.github/workflows/npc-model-integrity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  model-integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Verify pinned models (read-only)
+        run: node test/npc-model-integrity.test.mjs

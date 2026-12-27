@@ -63,12 +63,13 @@ const Civic = createCivicRoomBridge({enabled:namedRelease.civic,routineStore});
 let npcEconomy=null,economySnapshotWarning=false;
 if(process.env.CITY_AION_ECONOMY==='1'&&namedRelease.residents&&namedRelease.civic&&process.env.CITY_SHARED_RESIDENT_OFFICER==='1'){
   try{npcEconomy=require('./city-npc-economy-store').createNpcEconomyStore({
-    filename:require('path').join(require('./config').DATA_DIR,'npc-city-economy.db')});}
+    filename:require('path').join(require('./config').DATA_DIR,'npc-city-economy.db'),
+    stockPreview:process.env.CITY_SHARED_RESIDENT_MART_STOCK==='1'&&process.env.CITY_SHARED_RESIDENT_MART_VISIT==='1'&&process.env.CITY_INFAMOUS_CURB!=='0'});}
   catch{console.warn('[city-aion] NPC economy preview unavailable');}
 }
 function npcEconomyField(room){
   if(!room.npcEconomy)return {};
-  try{const state=room.npcEconomy.snapshot();return state?{aionEconomy:state}:{};}
+  try{if(room.npcEconomy.snapshotBundle)return room.npcEconomy.snapshotBundle();const state=room.npcEconomy.snapshot();return state?{aionEconomy:state}:{};}
   catch{if(!economySnapshotWarning){economySnapshotWarning=true;console.warn('[city-aion] NPC economy snapshot unavailable');}return {};}
 }
 const { canonicalNpcProfile } = require('./npc-world.mjs');
@@ -99,7 +100,8 @@ function roomOf(key) {
     if(key==='xrpl' && room.wanted?.citywide && namedRelease.residents){
       if(npcEconomy)room.npcEconomy={
         snapshot:()=>npcEconomy.snapshot(),
-        completedDuty:receipt=>{const ok=npcEconomy.completedDuty(receipt);if(ok)room.npcEconomyDirty=true;return ok;}
+        completedDuty:receipt=>{const ok=npcEconomy.completedDuty(receipt);if(ok)room.npcEconomyDirty=true;return ok;},
+        ...(npcEconomy.settleMartArrival?{snapshotBundle:()=>npcEconomy.snapshotBundle(),settleMartArrival:arrival=>{const ok=npcEconomy.settleMartArrival(arrival);if(ok)room.npcEconomyDirty=true;return ok;}}:{})
       };
       room.residents=makeResidents(()=>{room.dirty=true;},{officer:process.env.CITY_SHARED_RESIDENT_OFFICER==='1',social:process.env.CITY_SHARED_RESIDENT_SOCIAL==='1',routine:namedRelease.routine,routineStore,economy:room.npcEconomy,westCrossing:process.env.CITY_SHARED_RESIDENT_WEST_CROSSING==='1'&&!!room.vehicles,martVisit:process.env.CITY_SHARED_RESIDENT_MART_VISIT==='1'&&!!room.vehicles&&!!room.npcEconomy,leaseRows:at=>room.vehicles?.snapshot(at)||[]});
     }

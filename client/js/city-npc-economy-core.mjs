@@ -2,6 +2,7 @@
 // currency state. Pure deterministic transfers; callers must own the actual
 // work/visit evidence. Current server integrates only completed civic duties.
 export const AION_ECONOMY_SCHEMA='burn-city-aion-economy/1';
+export const AION_MART_STOCK_SCHEMA='burn-city-aion-mart-stock/1',AION_MART_SKU='mart-supplies-pack',MART_STOCK_INITIAL=8;
 export const NPC_IDS=Object.freeze(['calloway','dex','rowan-hale']);
 export const SHOP_PRICES=Object.freeze({coffee:4,mart:6,arcade:9});
 export const INITIAL_RESERVE=100_000, DUTY_SALARY=30, DUTY_CASH=6;
@@ -95,3 +96,15 @@ export function applyVerifiedShopVisit(from,receipt){
 }
 export function publicEconomy(state){return validEconomy(state)?{schema:AION_ECONOMY_SCHEMA,currency:'city-credits',shopAuthority:false,state:clone(state)}:null;}
 export function readPublicEconomy(raw){return exact(raw,['schema','currency','shopAuthority','state'])&&raw.schema===AION_ECONOMY_SCHEMA&&raw.currency==='city-credits'&&raw.shopAuthority===false?publicEconomy(raw.state):null;}
+
+// Read-only owned-item receipt, separate from the v1 economy schema and no
+// client purchase capability. Reject mismatched economy/stock snapshots.
+export function readPublicMartStock(raw,economy){
+ if(!exact(raw,['schema','currency','shop','sku','npc','stock','owned','unitPrice','automaticAcquisition','publicPurchaseAuthority'])||
+ raw.schema!==AION_MART_STOCK_SCHEMA||raw.currency!=='city-credits'||raw.shop!=='mart'||raw.sku!==AION_MART_SKU||raw.npc!=='rowan-hale'||
+ raw.unitPrice!==SHOP_PRICES.mart||raw.automaticAcquisition!==true||raw.publicPurchaseAuthority!==false||
+ !int(raw.stock,0,MART_STOCK_INITIAL)||!int(raw.owned,0,MART_STOCK_INITIAL)||raw.stock+raw.owned!==MART_STOCK_INITIAL)return null;
+ const e=readPublicEconomy(economy);
+ if(!e||e.state.businesses.mart!==raw.owned*SHOP_PRICES.mart)return null;
+ return Object.freeze({...raw});
+}

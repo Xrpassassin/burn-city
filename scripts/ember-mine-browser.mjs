@@ -110,10 +110,19 @@ async function test(config){
   // The reset remains the ordinary real production tick, not a debug action.
   await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
   try{
-   const preJump=await snap(page);assert.equal(preJump.epoch,saved.epoch);
-   await page.clock.fastForward(preJump.remaining+50);
-   const postJump=await snap(page),jumpNow=await page.evaluate(()=>performance.now());
-   assert.ok(jumpNow>=preJump.deadline,'coalesced clock actually crossed the original reset deadline');
+   // The model's last tick is monotonic, while the injected Playwright clock
+   // may differ after pause/resume. Its remaining value is not a sample of
+   // the actual clock. Sample both in the same browser evaluation and cross
+   // the unchanged production deadline from the observed performance clock.
+   const sample=()=>page.evaluate(()=>({snapshot:window.__mineDebug.snapshot(),now:performance.now(),wall:Date.now()}));
+   const before=await sample(),preJump=before.snapshot;assert.equal(preJump.epoch,saved.epoch);assert.equal(preJump.deadline,saved.deadline,'original 30-minute reset deadline unchanged');
+   const jumpMillis=Math.ceil(preJump.deadline-before.now)+50;
+   console.log(name,'pre-reset deadline clock proof',JSON.stringify({deadline:preJump.deadline,remaining:preJump.remaining,modelNow:preJump.deadline-preJump.remaining,actualNow:before.now,wall:before.wall,jumpMillis,epoch:preJump.epoch,frames:preJump.frames}));
+   assert.ok(Number.isFinite(before.now)&&Number.isFinite(before.wall)&&Number.isFinite(preJump.deadline)&&before.now<preJump.deadline&&jumpMillis>50&&jumpMillis<=RESET_MS+1050,'one bounded jump from actual clock before the unchanged deadline');
+   await page.clock.fastForward(jumpMillis);
+   const after=await sample(),postJump=after.snapshot,jumpNow=after.now;
+   console.log(name,'post-reset deadline clock proof',JSON.stringify({deadline:preJump.deadline,actualNow:jumpNow,wall:after.wall,advance:jumpNow-before.now,epoch:postJump.epoch,frames:postJump.frames}));
+   assert.ok(jumpNow>=preJump.deadline&&jumpNow<preJump.deadline+RESET_MS,'coalesced clock actually crossed the original reset deadline');
    assert.ok(postJump.epoch===saved.epoch||postJump.epoch===saved.epoch+1,'no more than one reset during the coalesced jump');
    // A coalesced jump may not deliver the application's first rAF on slow
    // phones. Require a real reset within bounded fixed steps, then a second

@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as TC from './traffic-core.mjs';
 import { installPedSignals } from './city-ped-signals-render.mjs';
 import { SHARED_TRAFFIC, SHARED_COURIER_DRIVER, sharedTrafficLane, sharedTrafficVisual, sharedTrafficFootprint, sharedCourierNearbyPhase, sharedCourierNameplate, sharedCourierNameplateAnchor } from './city-shared-traffic-core.mjs';
+import {WEST_CURB,WEST_FAR,westCrossingRow,westCrosswalk} from './city-officer-crossing-core.mjs';
 import {CITY_CURB_FLEET} from './city-curb-fleet.mjs';
 import {loadStreetFleetData,streetFleetStyle,streetFleetEnabled,writeConditionVapour,courierWindowMask,courierWindowGLSL} from './traffic-art.mjs';
 import {fleetWearSurface} from './city-vehicle-wear.mjs';
@@ -275,7 +276,10 @@ function build() {
   const avenueCrossings = () => { const m = new Map(); sim.G.juncs.forEach(J => { for (const si of J.s) { const s = base[si]; if (!s || s.type !== 'line' || si >= st.length) continue; const k = J.xw.findIndex(w => w.street === si); if (k < 0) continue;
     const w = J.xw[k], end = Math.hypot(J.x - s.a.x, J.z - s.a.z) < Math.hypot(J.x - s.b.x, J.z - s.b.z) ? 'a' : 'b'; if (!m.has(si)) m.set(si, {}); m.get(si)[end] = { J, k, m: TC.mOn(s, w.x, w.z) }; } }); return m; };
   let AV = avenueCrossings();
-  const occ = (J, k) => J.ped[k] > tSig - .25;
+  // Only the real room-managed officer crossing can hold this actual
+  // existing painted crosswalk; decorative traffic is still per-client.
+  let sharedWest=null;
+  const occ = (J, k) => J.ped[k] > tSig - .25 || (sharedWest?.junction===J&&sharedWest.index===k);
   TR.ped = (q, dt) => {
     const s = q.s, si = sIdx(s); if (si < 0) return false;
     if (s.type !== 'ring') {   // avenue walkers: cross the avenue at the junction on the walk phase (about 60 %), or turn back at the ring's sidewalk
@@ -545,6 +549,13 @@ function build() {
     sharedCar.brake=Number(['braking','stopped','service-stop','holding-passive'].includes(sharedVisual?.phase));
     sharedCar.v=sharedVisual?.phase==='holding-passive'?0:SHARED_TRAFFIC.speed;
     if(sharedVisual){sharedCar.x=sharedVisual.x;sharedCar.z=sharedVisual.z;sharedCar.hx=Math.sin(sharedVisual.yaw);sharedCar.hz=Math.cos(sharedVisual.yaw);}
+    const officerRow=window.__citySharedResidents?.find(r=>r[0]==='rowan-hale'),westRow=westCrossingRow(officerRow);
+    const actor=westRow&&window.__cityCitizens?.agents?.find(a=>a.named?.id==='rowan-hale'&&a.authorityBound&&!a.hidden);
+    const shown=actor?.westVisualDistance;
+    // An existing authoritative cross phase holds the real crossing. During
+    // bounded catch-up also yield to that same visible body until it exits.
+    sharedWest=westRow&&(westRow[9]==='cross'||Number.isFinite(shown)&&shown>WEST_CURB&&shown<WEST_FAR)?westCrosswalk(sim.G):null;
+    if(TEST)TR.sharedWestCrossing=sharedWest?{revision:officerRow[6],junction:[sharedWest.junction.x,sharedWest.junction.z],index:sharedWest.index}:null;
     sim.step(dt, { t: tSig, hour, cam: { x: cam.x, z: cam.z }, units, player: pl, pedestriansNear:npcNear, ped: occ });
     // draw: frustum + distance cull, compact the visible cars to the front of the instance buffer
     pv.multiplyMatrices(c.C.projectionMatrix, c.C.matrixWorldInverse); frus.setFromProjectionMatrix(pv);

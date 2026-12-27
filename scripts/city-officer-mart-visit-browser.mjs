@@ -49,20 +49,40 @@ async function open(touch){
  // that a software-rendered frame could entirely miss. Use the actual
  // mounted shop's solid boxes, honest native camera and normal low rig budget.
  const approachPoints=Array.from({length:23},(_,i)=>martPoint(MART_END-5.5+i*.25));
- const aim=await p.waitForFunction(async ({counter,points})=>{
-   const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),c=window.__city;
-   const layout=window.__cityLife.shops.find(s=>s.id==='mart')?.layout,budget=window.__cityCitizens.stats?.budget;
-   if(!layout||budget?.nearR!==14)return false;c.C.updateMatrixWorld(true);
-   const cam=c.C.position,q=new T.Vector3(counter.x,1.4,counter.z).project(c.C);
-   const summary=points.map(p=>{
-    const body=[1.1,1.7].map(y=>new T.Vector3(p.x,y,p.z)),ndc=body.map(v=>v.clone().project(c.C).toArray());
-    return {distance:Math.hypot(p.x-cam.x,p.z-cam.z),visible:body.every(v=>!shopOccludes(layout,cam,v)),ndc};
-   });
-   if(!q.toArray().every(Number.isFinite)||Math.abs(q.x)>=.95||Math.abs(q.y)>=.95||Math.abs(q.z)>=1||summary.some(p=>!p.visible||p.distance>=budget.nearR-.15||p.ndc.some(ndc=>!ndc.every(Number.isFinite)||Math.abs(ndc[0])>=.95||Math.abs(ndc[1])>=.95||Math.abs(ndc[2])>=1)))return false;
-   return {ndc:q.toArray(),player:c.P.pos.toArray(),camera:cam.toArray(),yaw:c.input.yp.yaw,nearR:budget.nearR,points:summary.length,maxRadius:Math.max(...summary.map(p=>p.distance)),maxNdcX:Math.max(...summary.flatMap(p=>p.ndc.map(n=>Math.abs(n[0]))))};
- },{counter:MART_LOCATION.counter,points:approachPoints},{timeout:15000}).then(h=>h.jsonValue());
+ // Playwright polls the immediate return value, not an async predicate's
+ // resolved truthiness. Import once and keep the actual geometry test sync;
+ // a transient false must keep polling, never become a false JSHandle.
+ await p.evaluate(async()=>{
+   const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs');
+   window.__martAimProof=({counter,points})=>{
+     const c=window.__city,layout=window.__cityLife?.shops?.find(s=>s.id==='mart')?.layout,budget=window.__cityCitizens?.stats?.budget;
+     if(!layout||budget?.nearR!==14||!c?.C||!c?.P?.pos||!Array.isArray(points)||points.length!==23)return false;
+     c.C.updateMatrixWorld(true);
+     const cam=c.C.position,player=c.P.pos.toArray(),camera=cam.toArray(),yaw=c.input?.yp?.yaw;
+     const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+     const within=ndc=>finite3(ndc)&&Math.abs(ndc[0])<.95&&Math.abs(ndc[1])<.95&&Math.abs(ndc[2])<1;
+     if(!finite3(player)||!finite3(camera)||!Number.isFinite(yaw)||![counter.x,counter.z,...points.flatMap(p=>[p.x,p.z])].every(Number.isFinite))return false;
+     const q=new T.Vector3(counter.x,1.4,counter.z).project(c.C).toArray();
+     const summary=points.map(p=>{
+       const body=[1.1,1.7].map(y=>new T.Vector3(p.x,y,p.z)),ndc=body.map(v=>v.clone().project(c.C).toArray());
+       return {x:p.x,z:p.z,distance:Math.hypot(p.x-cam.x,p.z-cam.z),visible:body.every(v=>!shopOccludes(layout,cam,v)),ndc};
+     });
+     if(!within(q)||summary.some(p=>!p.visible||!Number.isFinite(p.distance)||p.distance>=budget.nearR-.15||p.ndc.some(n=>!within(n))))return false;
+     return {ndc:q,player,camera,yaw,nearR:budget.nearR,points:summary.length,maxRadius:Math.max(...summary.map(p=>p.distance)),maxNdcX:Math.max(...summary.flatMap(p=>p.ndc.map(n=>Math.abs(n[0])))),summary};
+   };
+ });
+ const aimArgs={counter:MART_LOCATION.counter,points:approachPoints};
+ const aim=await p.waitForFunction(args=>window.__martAimProof?.(args)||false,aimArgs,{timeout:15000}).then(h=>h.jsonValue());
+ const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+ const within=ndc=>finite3(ndc)&&Math.abs(ndc[0])<.95&&Math.abs(ndc[1])<.95&&Math.abs(ndc[2])<1;
+ A.ok(aim&&typeof aim==='object'&&within(aim.ndc)&&finite3(aim.player)&&finite3(aim.camera)&&Number.isFinite(aim.yaw)&&aim.nearR===14&&aim.points===23&&Array.isArray(aim.summary)&&aim.summary.length===23,'structured actual 5.5m approach aisle and counter proof');
+ for(const [i,point] of aim.summary.entries()){
+   A.equal(point.x,approachPoints[i].x);A.equal(point.z,approachPoints[i].z);
+   A.ok(point.visible===true&&Number.isFinite(point.distance)&&point.distance>=0&&point.distance<aim.nearR-.15&&Array.isArray(point.ndc)&&point.ndc.length===2&&point.ndc.every(within),'actual unobstructed body projection and native radius at aisle point '+i);
+ }
+ A.equal(aim.maxRadius,Math.max(...aim.summary.map(p=>p.distance)));A.equal(aim.maxNdcX,Math.max(...aim.summary.flatMap(p=>p.ndc.map(n=>Math.abs(n[0])))));
  console.log('actual counter and contiguous aisle camera preflight',JSON.stringify({touch,...aim}));
- A.ok(aim.ndc.every(Number.isFinite)&&Math.abs(aim.ndc[0])<.95&&Math.abs(aim.ndc[1])<.95&&Math.abs(aim.ndc[2])<1&&aim.points===23,'actual 5.5m approach aisle and counter are framed before the trip');
+ await p.evaluate(()=>{delete window.__martAimProof;});
 
  await p.evaluate(async ({counter,end,far,capture})=>{
   const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),layout=window.__cityLife.shops.find(s=>s.id==='mart').layout;

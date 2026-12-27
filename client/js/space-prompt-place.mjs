@@ -8,7 +8,7 @@ import { pickLaneSlot, centerKeepout } from './notify-lane.mjs';
 
 // The HUD the chip has to stay clear of. Size-exempt (the open combat log panel can take >40 % of an SE screen).
 export const PROMPT_AVOID = [
-  '#bcSpaceHud .top', '#bcSpaceHud .pilot-select', '#bcSpaceHud .pilot-steer', '#bcSpaceHud .pilot-power', '#bcSpaceHud .bot > button', '#bcSpRet',
+  '#bcSpaceHud #bcSpRadio', '#bcSpaceHud .top', '#bcSpaceHud .pilot-select', '#bcSpaceHud .pilot-steer', '#bcSpaceHud .pilot-power', '#bcSpaceHud .bot > button', '#bcSpRet',
   '#fwCrateOpen', '#bcIssEnter', '#bcStLogBtn', '#bcWarBadge',
   '#bcSw .vit', '#bcSw .tac', '#bcSw .wpn', '#bcSw .chip',
   '#bcCLog .cl-row', '#bcCLog .cl-tab', '#bcCLog .cl-tick.on', '#bcCLog .cl-panel'
@@ -17,6 +17,10 @@ export const PROMPT_AVOID = [
 // boxes are padded below by GROW px: a chip placed between two re-checks never ends up under the moving column.
 export const GROWS = '#bcSw .vit, #bcCLog .cl-row, #bcCLog .cl-tab, #bcCLog .cl-tick.on';
 export const GROW = 28;
+
+// A new radio caption is visible before the next paint. Its cue is a
+// discrete layout invalidation, not a reason to change the radio timer.
+export const flightRadioKey = caption => caption && !caption.hidden ? caption.dataset?.cue || '' : '';
 
 const over = (a, b, gap = 0) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + gap) *
   Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + gap);

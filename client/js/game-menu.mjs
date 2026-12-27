@@ -822,7 +822,7 @@ function boot() {
     hideEmptyTabs();
     return true;
   }
-  window.__bcMenu = { open, close, mountDestinations, isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
+  window.__bcMenu = { open, close, mountDestinations, repositionGear: () => placeGear(true), isOpen: () => isOpen, tab: () => tab, setTab, sel: () => rows()[sel]?.dataset.id, reset: resetTab, rows: () => rows().map(r => r.dataset.id), spec: SPEC, root };
 }
 
 if (!CLASSIC && typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot(); }

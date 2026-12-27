@@ -9,7 +9,7 @@ import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control
 import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
-import { PROMPT_AVOID, GROWS, GROW, placePromptSlot } from './space-prompt-place.mjs';
+import { PROMPT_AVOID, GROWS, GROW, placePromptSlot, flightRadioKey } from './space-prompt-place.mjs';
 import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
 import { flightAudio } from '../space/flight-audio.mjs';
@@ -140,9 +140,12 @@ function css() {
 #bcSpRoam .sr-m.off i{width:0;height:0;border:7px solid transparent;border-left:12px solid var(--c);transform:rotate(var(--a,0rad));transform-origin:30% 50%}
 #bcSpRoam .sr-m.off span{display:none}#bcSpRoam .sr-m.sel i{box-shadow:0 0 8px var(--c)}#bcSpRoam .sr-m.flip{flex-direction:row-reverse}
 #bcSpRoam .sr-m span{background:#04121dc4;border-radius:5px;padding:1px 5px}
-#bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:40px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation}
+#bcSpPrompt{position:fixed;left:0;top:0;z-index:46;pointer-events:auto;min-height:44px;max-width:260px;border-radius:12px;border:1px solid #94ffb6;background:#06261ae8;color:#eafff0;font:700 14px/1.2 system-ui;padding:6px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 18px #94ffb655;touch-action:manipulation;transition-property:background,border-color,color,box-shadow!important}
 #bcSpPrompt[data-action=scan]{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcSpPrompt small{font-weight:500;opacity:.8;font-size:12px;margin-left:6px}
+/* On a short landscape screen the two full 44px choices need to fit above
+   the centred radio caption. Reduce only the panel's dead padding. */
+@media(max-height:360px) and (orientation:landscape){#bcSpChoices{padding:3px 8px!important}#bcSpChoices>p{margin:0 0 2px!important;line-height:1.2}#bcSpChoices button{margin:1px 0!important}}
 #bcSpFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .35s}#bcSpFade.on{opacity:1}
 #bcSpFade[data-scene=arrival]{display:grid;place-items:center;text-align:center;box-sizing:border-box;padding:24px;background:radial-gradient(ellipse at 50% 60%,#19394a,#0b1726 42%,#04080f 78%);color:#eefbff;transition-duration:.12s}
 #bcSpFade:not([data-scene=arrival]) .fwArrival,#bcSpFade:not(.on) .fwArrival{visibility:hidden}
@@ -277,22 +280,23 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     const o = add(new THREE.Mesh(planetGeo, texture));
     o.position.copy(at(b)); o.scale.setScalar(b.radius); o.layers.set(SPACE_LAYER); return o;
   });
-  const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.hidden = true;
+  const promptEl = document.createElement('button'); promptEl.type = 'button'; promptEl.id = 'bcSpPrompt'; promptEl.setAttribute('data-gm-avoid',''); promptEl.hidden = true;
   document.body.append(promptEl);
   const picker = createSpacePromptPicker();
   const choices = document.createElement('div');
-  choices.id = 'bcSpChoices'; choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
+  choices.id = 'bcSpChoices'; choices.setAttribute('data-gm-avoid',''); choices.hidden = true; choices.setAttribute('role','group'); choices.setAttribute('aria-label','Nearby flight actions');
   choices.style.cssText = 'position:fixed;z-index:49;top:max(env(safe-area-inset-top),8px);left:50%;transform:translateX(-50%);width:min(290px,76vw);max-height:min(58dvh,330px);overflow:auto;padding:8px;border-radius:12px;background:#07101eed;border:1px solid #7ecdf8;color:#edfaff;font:14px system-ui;box-sizing:border-box';
   const choicesHint = document.createElement('p'); choicesHint.style.cssText='margin:0 0 6px;font-size:12px';
   const choiceRows = document.createElement('div');
   choices.append(choicesHint,choiceRows); document.body.append(choices);
   const buttons = new Map();
-  let promptKey = '', placedAt = 0, lastPlace = null;
+  let promptKey = '', placedAt = 0, lastPlace = null, placedRadio = '';
+  const radioKey = () => flightRadioKey(document.getElementById('bcSpRadio'));
   const touchOnly = () => c.MOBILE && matchMedia('(pointer:coarse)').matches;
   const run = p => onAction({ ...p });
   function renderChoices(focus = false) {
-    choices.hidden = !picker.active;
-    if (choices.hidden) return;
+    const wasHidden = choices.hidden; choices.hidden = !picker.active;
+    if (choices.hidden) { if (!wasHidden&&radioKey()==='docked') window.__bcMenu?.repositionGear?.(); return; }
     const hint=touchOnly() ? 'Choose a nearby action' : '↑ / ↓ Choose · ' + keyNames('interact') + ' Confirm · Esc Close';
     if (choicesHint.textContent!==hint) choicesHint.textContent=hint;
     const ids = new Set(picker.items.map(promptId));
@@ -312,6 +316,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       }
       if (selected && focus) { b.focus({preventScroll:true}); b.scrollIntoView({block:'nearest'}); }
     }
+    if (wasHidden&&radioKey()==='docked') window.__bcMenu?.repositionGear?.();
   }
   function activatePrompt() {
     const before = picker.active;
@@ -350,6 +355,9 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     promptEl.style.transform = `translate(${s.x}px,${s.y}px)`; promptEl.style.width = s.w + 'px';
     promptEl.classList.toggle('sp-crowd', s.hide);   // no room without covering a control: wait (keys still work)
     promptEl.style.visibility = s.hide ? 'hidden' : ''; placedAt = performance.now();
+    const cue = radioKey();
+    if (cue==='docked'&&cue!==placedRadio) window.__bcMenu?.repositionGear?.();
+    placedRadio = cue;
   }
   let promptText = '';
   function setPrompts(items) {
@@ -368,7 +376,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       promptEl.setAttribute('aria-haspopup',several?'true':'false');
       if (p) promptEl.setAttribute('aria-label',several?'Nearby actions ('+items.length+')':p.label);
       if (p) placePrompt();
-    } else if (p&&performance.now()-placedAt>150) placePrompt();   // fight HUD grows/moves (feed lines, log ticker): re-check ~7×/s
+    } else if (p&&(radioKey()!==placedRadio||performance.now()-placedAt>150)) placePrompt();   // fight HUD grows/moves (feed lines, log ticker): re-check ~7×/s
     if (several) promptEl.setAttribute('aria-expanded',String(!!picker.active));
     else promptEl.removeAttribute('aria-expanded');
     renderChoices();

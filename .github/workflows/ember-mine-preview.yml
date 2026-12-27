@@ -4,6 +4,7 @@ on:
     paths:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/mine-dig-feedback-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-visual-defaults-browser.mjs'
@@ -22,6 +23,7 @@ on:
     paths:
       - 'client/mine/**'
       - 'scripts/ember-mine-browser.mjs'
+      - 'scripts/mine-dig-feedback-browser.mjs'
       - 'scripts/mine-stone-browser.mjs'
       - 'scripts/mine-hub-fitout-browser.mjs'
       - 'scripts/mine-visual-defaults-browser.mjs'
@@ -47,6 +49,7 @@ jobs:
         run: |
           node --check client/mine/mine.mjs
           node --check scripts/ember-mine-browser.mjs
+          node --check scripts/mine-dig-feedback-browser.mjs
           node client/mine/core.test.mjs
           node client/mine/rock-texture.test.mjs
           node client/mine/hub-fitout.test.mjs
@@ -138,4 +141,26 @@ jobs:
           path: |
             ember-mine-visual-defaults-output/
             /tmp/ember-mine-visual-defaults.log
+          if-no-files-found: ignore
+
+  mine-dig-feedback-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: |
+          python3 -m http.server 8381 --bind 127.0.0.1 --directory client &
+          trap 'kill $!' EXIT
+          MINE_FEEDBACK_SHOTS=mine-feedback-output node scripts/mine-dig-feedback-browser.mjs http://127.0.0.1:8381
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mine-dig-feedback-native
+          path: mine-feedback-output
           if-no-files-found: ignore

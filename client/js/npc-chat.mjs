@@ -6,6 +6,7 @@ import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import { civicSupportOffer } from './civic-precinct-chronicle.mjs';
 import { creditsPreviewAvailable } from './city-credits-core.mjs';
 import { addCinderMarket, cinderMarketAvailable } from './npc-cinder-enterprise.mjs';
+import { npcAffectChatLabel } from './npc-affect.mjs';
 
 const Q = new URLSearchParams(location.search);
 let creditsPreview;
@@ -88,6 +89,7 @@ const CSS = `#npcChat{position:fixed;left:50%;transform:translateX(-50%);bottom:
 #npcChat .npcc-head{display:flex;align-items:center;gap:8px;padding:8px 8px 6px 12px;border-bottom:1px solid #ffffff1a}
 #npcChat .npcc-who{flex:1;min-width:0}#npcChat .npcc-who b{display:block;font-weight:600;font-size:15px;color:#ffe2b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #npcChat .npcc-who small{display:block;font-size:12px;color:#d9d4cf;overflow-wrap:anywhere}
+#npcChat .npcc-affect{display:block;font-size:12px;color:#ffd2a2;line-height:1.2;margin-top:3px}#npcChat .npcc-affect[hidden]{display:none}
 #npcChat .npcc-x{flex:none;width:44px;height:44px;border-radius:9px;border:1px solid #ffffff2a;background:#ffffff10;color:#fff;font-size:16px;cursor:pointer}
 #npcChat .npcc-cinder{background:#24160e;border:1px solid #a8673d;border-radius:9px;margin:1px 0 6px;padding:0 9px;color:#ffe0c0}
 #npcChat .npcc-cinder summary{min-height:44px;align-content:center;font-weight:700;cursor:pointer}
@@ -144,7 +146,7 @@ function build() {
   if (sheet) return sheet;
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
   sheet = document.createElement('div'); sheet.id = 'npcChat'; sheet.hidden = true; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Chat with a citizen');
-  sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
+  sheet.innerHTML = '<div class="npcc-head"><div class="npcc-who"><b></b><small></small><span class="npcc-affect" role="status" hidden></span></div><button type="button" class="npcc-x" aria-label="Close chat">✕</button></div><div class="npcc-log" aria-live="polite"></div><form class="npcc-form" autocomplete="off"><input type="text" maxlength="280" enterkeyhint="send" placeholder="Say something…" aria-label="Message"><button type="submit">Send</button></form><div class="npcc-foot">AI-voiced citizens · don\'t share personal info</div>';
   confrontation=document.createElement('div');confrontation.className='npcc-confront';confrontation.hidden=true;
   const confrontationHint=document.createElement('div');confrontationHint.className='npcc-confront-hint';
   confrontationHint.textContent='Chat stays passive. Only confirming INFAMOUS opts into PvP.';
@@ -238,6 +240,15 @@ function renderSupport(){
   const key=JSON.stringify([hidden,label,enabled,settled,text]);if(key===supportKey)return;supportKey=key;
   supportBox.hidden=hidden;supportButton.hidden=!label;supportButton.textContent=label;supportButton.disabled=!enabled;supportStatus.textContent=text;
 }
+// The shared resident animation tick already supplies this exact selected
+// actor. No polling or independent mood calculation; text changes only when
+// an accepted sample changes. A paused chat has its own authoritative notice.
+function renderAffect(){
+  const el=sheet?.querySelector('.npcc-affect');if(!el)return;
+  const label=state.open&&!sharedPaused?npcAffectChatLabel(current?.agent):'';
+  if(el.textContent!==label)el.textContent=label;
+  if(el.hidden!==!label)el.hidden=!label;
+}
 function resetConfrontation(text='') {
   warned=false;
   confrontationButton.textContent='Provoke this citizen';
@@ -268,7 +279,7 @@ export function openNpcChat(npc) {
   sharedPaused=false;sheet.dataset.sharedPaused='false';sharedPauseStatus.hidden=true;sharedPauseStatus.textContent='';
   input.disabled=false;sheet.querySelector('button[type=submit]').disabled=busy;
   input.value=interruptedDrafts.get(current.id)||'';interruptedDrafts.delete(current.id);
-  supportPending=null;supportResult=null;renderSupport();
+  supportPending=null;supportResult=null;renderSupport();renderAffect();
   // Desktop: focus straight away. Touch: let the player tap the field so the keyboard doesn't jump over the city.
   const opened = current;
   if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => {
@@ -284,7 +295,7 @@ export function closeNpcChat({preserveDraft=false}={}) {
     if(draft)interruptedDrafts.set(current.id,draft);
   }
   sharedPaused=false;
-  state.open = false; window.__npcChatOpen = false; current = null;supportPending=null;supportResult=null;renderSupport();
+  state.open = false; window.__npcChatOpen = false; current = null;supportPending=null;supportResult=null;renderSupport();renderAffect();
   // A clicked close/back-off button can retain focus until the next paint.
   // Release any dialogue control synchronously so the very next native key
   // reaches the city rather than disappearing into a hidden chat sheet.
@@ -300,7 +311,7 @@ export function syncSharedNpcChat(agent,row) {
   if(!row){closeNpcChat({preserveDraft:true});return;}
   const available=sharedResidentChatAvailable(current.id,agent,window.__citySharedResidents,window.__citySharedResidentEnabled,window.__citySharedSocialEnabled);
   const pause=!available;
-  if(sharedPaused===pause){renderSupport();return;}
+  if(sharedPaused===pause){renderSupport();renderAffect();return;}
   if(pause)stopNpcVoice();
   sharedPaused=pause;sheet.dataset.sharedPaused=String(pause);
   const input=sheet.querySelector('input');
@@ -309,7 +320,7 @@ export function syncSharedNpcChat(agent,row) {
   sharedPauseStatus.hidden=!pause;
   resetConfrontation();
   confrontation.hidden=pause||!window.__cityWanted?.canProvoke(current);
-  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();
+  if(pause&&sheet.contains(document.activeElement))document.activeElement.blur();renderSupport();renderAffect();
 }
 // The room packet can arrive before the next citizen animation frame. Check
 // the same validated availability again at native submit/provoke time.

@@ -45,3 +45,13 @@ export function stepNpcAffect(actor,now,dt,eligible){
  if(!shared&&v.values.every(x=>x===0)){resetNpcAffect(actor);return null;}
  return v;
 }
+
+// Chat pose owns the rig during a conversation. Surface only a current,
+// accepted shared affect sample of that same visible actor; no new inference,
+// timers, conversations, events or exposure of numeric stress.
+const chatAffectLabels=Object.freeze({uneasy:'Mood: Uneasy',frightened:'Mood: Frightened',focused:'Mood: Focused',angry:'Mood: Angry',content:'Mood: Content'});
+export function npcAffectChatLabel(actor){
+ const m=actor?.mind,v=actor?.affectVisual,a=v?.sample?.affect;
+ if(actor?.authorityBound!==true||actor.hidden||actor.slot?.root?.visible!==true||m?._shared!==true||v?.mind!==m||v.revision!==m.revision||!Object.hasOwn(chatAffectLabels,a))return '';
+ return chatAffectLabels[a];
+}

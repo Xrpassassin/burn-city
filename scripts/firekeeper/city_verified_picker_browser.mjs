@@ -155,6 +155,13 @@ async function compatibility(meta){
  writeFileSync(out+'/compatibility-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify({picker,sibling,seated,away,back,awaySecond,backSecond,farTriangles:far.triangles,disconnectClean:true}));
 }
 async function rollbackCompatibility(meta){
+ // Independent browser groups share one real server and one loopback IP.
+ // The production limiter counts a rolling 30 requests per 60 seconds,
+ // including startup APIs unrelated to NFT ownership. Once all browsers
+ // in a group close, let that window expire before admitting the next
+ // group. Preserve server state, sessions, actual requests and every
+ // rollback assertion; the owner/observer pair remains simultaneous.
+ const coolDown=()=>new Promise(resolve=>setTimeout(resolve,61000));
  // Isolated nonholder and different-token holders must never download the
  // approved model. Do not keep an eligible player present in these rooms.
  const noHolder=await open('no-holder-desktop',false,meta.tokens.visitor,visitor,'104,5,0',null,true);
@@ -162,6 +169,7 @@ async function rollbackCompatibility(meta){
  assert.equal(await state(noHolder,null),null);
  assert.deepEqual(noHolder.armorRequests,[]);
  await noHolder.b.close();
+ await coolDown();
  const sibling=await open('sibling-phone',true,meta.tokens.guest,guest,'104,5,0');
  await settingsPick(sibling,'Another Firekeeper',{absentKnight:true});
  const siblingNormal=await until(sibling,null,x=>x?.nftId===otherId&&x.representation==='collection-placeholder'&&x.ready);
@@ -173,6 +181,7 @@ async function rollbackCompatibility(meta){
  const siblingOff=await until(sibling,null,x=>x?.nftId===otherId&&x.representation==='collection-placeholder'&&x.ready);
  assert.equal(siblingOff.specialMount,false);assert.equal(siblingOff.triangles,0);assert.deepEqual(sibling.armorRequests,[]);
  await sibling.b.close();
+ await coolDown();
  const a=await open('holder-rollback-desktop',false,meta.tokens.owner,owner,'104,5,0','0');
  const picker=await settingsPick(a,'The Burned Knight');
  const selfId=a.receipts.filter(r=>r.t==='w').at(-1).id;
@@ -186,6 +195,7 @@ async function rollbackCompatibility(meta){
  assert.equal(peer.specialMount,false);assert.equal(await state(o,null),null);
  assert.deepEqual(o.armorRequests,[]);await o.p.screenshot({path:out+'/peer-rollback-phone.png'});
  await o.b.close();await a.b.close();
+ await coolDown();
  const phone=await open('holder-rollback-phone',true,meta.tokens.owner,owner,'104,5,0','0');
  const phoneLegacy=await until(phone,null,x=>x?.nftId===id&&x.representation==='collection-placeholder'&&x.ready);
  assert.equal(phoneLegacy.specialMount,false);assert.equal(phoneLegacy.triangles,0);assert.deepEqual(phone.armorRequests,[]);

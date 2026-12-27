@@ -137,7 +137,9 @@ if(gesturePreview){
 
 // The existing immutable rating only guides selection; never recompute it
 // from aim, power, wind or lie. A putter rolls, so its rating is not carry.
-const shortClubLabels={driver:'Drv',pw:'PW',sw:'SW',lw:'LW',putter:'Putter'};
+// A narrow nonbreaking separator and conventional D abbreviation keep the
+// full carry readable beside the native select arrow on short phones.
+const shortClubLabels={driver:'D',pw:'PW',sw:'SW',lw:'LW',putter:'Putter'};
 const shortClubScreen=matchMedia('(max-width:480px), (max-height:500px) and (min-width:500px)');
 for(const c of CLUBS){const opt=document.createElement('option');opt.value=c.id;opt.textContent=c.label;$club.append(opt)}
 function updateClubLabels(){
@@ -146,7 +148,7 @@ function updateClubLabels(){
   for(const [i,c] of CLUBS.entries()){
     const opt=$club.options[i],putter=c.id==='putter';
     const label=short?(shortClubLabels[c.id]??c.id):c.label;
-    opt.textContent=putter?label:short?label+' '+c.carry+'m':label+' · '+c.carry+' m';
+    opt.textContent=putter?label:short?label+'\u202f'+c.carry+'m':label+' · '+c.carry+' m';
     opt.setAttribute('aria-label',putter?'Putter (rolls, no carry)':c.label+', rated carry '+c.carry+' metres');
   }
 }

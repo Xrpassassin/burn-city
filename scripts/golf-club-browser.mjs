@@ -18,7 +18,7 @@ try{
     const el=document.getElementById('club'),r=el.getBoundingClientRect(),style=getComputedStyle(el);
     const canvas=document.createElement('canvas'),x=canvas.getContext('2d');x.font=style.font;
     const label=el.selectedOptions[0]?.textContent||'',field=document.getElementById('field').getBoundingClientRect(),d=window.__golfDebug(),ball=document.getElementById('trackball'),b=ball.getBoundingClientRect();
-    return {label,value:el.value,aria:el.selectedOptions[0]?.getAttribute('aria-label'),w:r.width,h:r.height,textWidth:x.measureText(label).width,clientW:el.clientWidth,padding:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight),fieldH:field.height,fieldW:field.width,phase:d.state.phase,strokes:d.state.strokes,aim:document.getElementById('aim').value,power:document.getElementById('power').value,spin:document.getElementById('spinMode').value,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el,spinner:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===ball,scroll:document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1};
+    return {label,value:el.value,aria:el.selectedOptions[0]?.getAttribute('aria-label'),w:r.width,h:r.height,textWidth:x.measureText(label).width,oldDriverWidth:x.measureText('Drv 235m').width,font:style.font,fontFamily:style.fontFamily,clientW:el.clientWidth,padding:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight),fieldH:field.height,fieldW:field.width,phase:d.state.phase,strokes:d.state.strokes,aim:document.getElementById('aim').value,power:document.getElementById('power').value,spin:document.getElementById('spinMode').value,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el,spinner:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===ball,scroll:document.documentElement.scrollWidth<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+1};
   })}
   const start=await layout();
   if(shots)await p.screenshot({path:shots+'/'+(before?'before':'after')+'-'+width+'.png'});
@@ -33,10 +33,33 @@ try{
    if(before)assert.equal(r.label,c.label);
    else {
      assert.equal(r.aria,c.id==='putter'?'Putter (rolls, no carry)':c.label+', rated carry '+c.carry+' metres');
-     assert.equal(r.label,c.id==='putter'?'Putter':width===960?c.label+' · '+c.carry+' m':({driver:'Drv',pw:'PW',sw:'SW',lw:'LW'}[c.id]??c.id)+' '+c.carry+'m');
+     assert.equal(r.label,c.id==='putter'?'Putter':width===960?c.label+' · '+c.carry+' m':({driver:'D',pw:'PW',sw:'SW',lw:'LW'}[c.id]??c.id)+'\u202f'+c.carry+'m');
      assert.ok(r.textWidth<=r.clientW-r.padding-20, 'visible option fits native arrow reserve '+JSON.stringify(r));
    }
    records.push(r);
+  }
+  // The hosted Ubuntu runner's wider DejaVu Sans bold glyphs exposed the
+  // native arrow collision. Repeat all real options under that font in the
+  // short landscape profile, with the exact same arrow/target/viewport gate.
+  const stress=[];
+  if(!before&&width===568){
+   const style=await p.addStyleTag({content:'#club{font-family:"DejaVu Sans",sans-serif!important;font-weight:700!important}'});
+   try{
+    const pre=await layout();
+    for(const c of CLUBS){
+     await picker.selectOption(c.id);const r=await layout();
+     assert.equal(r.value,c.id);assert.equal(r.phase,'ready');assert.equal(r.strokes,0);assert.equal(r.aim,pre.aim);assert.equal(r.spin,pre.spin);
+     if(c.id!=='putter')assert.equal(r.power,pre.power);
+     assert.equal(r.aria,c.id==='putter'?'Putter (rolls, no carry)':c.label+', rated carry '+c.carry+' metres');
+     assert.equal(r.label,c.id==='putter'?'Putter':({driver:'D',pw:'PW',sw:'SW',lw:'LW'}[c.id]??c.id)+'\u202f'+c.carry+'m');
+     assert.match(r.fontFamily,/DejaVu Sans/);
+     assert.ok(r.hit&&r.spinner&&r.scroll&&r.h>=44&&r.w>=44&&r.fieldH>=height*.45,JSON.stringify(r));
+     assert.ok(r.textWidth<=r.clientW-r.padding-20,'wide-font visible option fits native arrow reserve '+JSON.stringify(r));
+     stress.push(r);
+     if(shots&&c.id==='driver')await p.screenshot({path:shots+'/after-568-wide-font-driver.png'});
+     if(shots&&c.id==='3w')await p.screenshot({path:shots+'/after-568-wide-font-wood.png'});
+    }
+   }finally{await style.evaluate(el=>el.remove());}
   }
   if(!before){
    assert.equal(await picker.getAttribute('aria-label'),'Club, rated carry in metres (reference only)');
@@ -60,7 +83,7 @@ try{
    assert.deepEqual(await p.locator('#club option').allTextContents(),CLUBS.map(c=>c.label));
    assert.equal(await p.locator('#clubRated').isVisible(),false);
   }
-  console.log(JSON.stringify({width,height,start,records,errors}));assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({width,height,start,records,stress,errors}));assert.deepEqual(errors,[]);
   await ctx.close();
  }
 }finally{await browser.close()}

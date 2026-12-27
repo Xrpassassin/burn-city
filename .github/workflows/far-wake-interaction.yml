@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'client/js/city-space*.mjs'
+      - 'client/js/burn-station-interior.mjs'
       - 'client/js/space-*prompt*.mjs'
       - 'client/js/space-roam*.mjs'
       - 'client/js/space-control-settings*.mjs'
@@ -15,10 +16,10 @@ permissions:
 jobs:
   action-picker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     strategy:
       matrix:
-        viewport: [desktop,mobile,landscape]
+        viewport: [desktop,mobile,small,landscape]
     env:
       FAR_INTERACT_VIEW: ${{ matrix.viewport }}
       FAR_INTERACT_AUDIO: ${{ matrix.viewport == 'landscape' && 'blocked' || 'enabled' }}

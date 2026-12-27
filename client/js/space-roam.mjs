@@ -336,8 +336,8 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     promptEl.style.visibility = 'hidden';
     let reserved = [];
     try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    // Keep flight actions clear of the HUD, the mission tracker and visible toast cards.
-    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #fwCrateOpen, #bcNotifyLane > .toast')) {
+    // Keep flight actions clear of the HUD, the mission tracker, visible toast cards and (Dec 27) the fight card/log.
+    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #fwCrateOpen, #bcNotifyLane > .toast, #bcSw .vit, #bcSw .tac, #bcSw .wpn, #bcCLog .cl-row, #bcCLog .cl-panel')) {
       if (el.hidden) continue; const r = el.getBoundingClientRect();
       if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
     }

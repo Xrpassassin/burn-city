@@ -6,6 +6,7 @@
 // Steering is a small seek/arrive/separation boid (Craig Reynolds' published steering behaviours,
 // written from the equations; no third-party code).
 import { BODIES } from '../js/space-roam-core.mjs';
+import { raccoonSlot } from './space-escorts-core.mjs';
 
 export const SAVE_KEY = 'burn-city.space-war.v1';
 const BOLT_SPEED_ = 1500;
@@ -257,6 +258,8 @@ export function formationSlot(player, i) {
   const right = norm({ x: -d.z, y: 0, z: d.x });
   return { x: player.x - d.x * 12 * row + right.x * side * 48 * row, y: player.y - d.y * 12 * row + 4 + 5 * row, z: player.z - d.z * 12 * row + right.z * side * 48 * row };
 }
+// Raccoon wingmen (space-escorts-core.mjs) keep their own tight diamond under the pilot's tail; everyone else flies the V.
+export function wingSlot(player, w) { return w && w.raccoon ? raccoonSlot(player, w.rslot) : formationSlot(player, w ? w.slot : 0); }
 function nearest(from, list, maxD = Infinity, around = from) {
   let best = null, bd = maxD;
   for (const e of list) { if (e.hull <= 0) continue; const d = dist(around, e); if (d < bd) { bd = d; best = e; } }
@@ -267,16 +270,16 @@ export function wingIntent(w, tactic, b) {
   const p = b.player, foes = b.ships.filter(s => s.team === 'enemy' && s.hull > 0);
   if (tactic === 'attack') {
     const t = (b.playerTarget && b.playerTarget.hull > 0 && b.playerTarget.team === 'enemy') ? b.playerTarget : nearest(p, foes, FREE_RANGE);
-    return { target: t, point: t || formationSlot(p, w.slot) };
+    return { target: t, point: t || wingSlot(p, w) };
   }
   if (tactic === 'hold') {
     const a = b.anchor || p, t = nearest(a, foes, HOLD_GUARD);
     return { target: t, point: t || { x: a.x + Math.cos(b.time * .3 + w.slot * 1.7) * 160, y: a.y + 30 + 12 * w.slot, z: a.z + Math.sin(b.time * .3 + w.slot * 1.7) * 160 } };
   }
-  if (tactic === 'free') { const t = nearest(w, foes, FREE_RANGE); return { target: t, point: t || formationSlot(p, w.slot) }; }
+  if (tactic === 'free') { const t = nearest(w, foes, FREE_RANGE); return { target: t, point: t || wingSlot(p, w) }; }
   // follow: stay in formation, engage only what threatens the player
   const t = nearest(p, foes, FOLLOW_GUARD);
-  return { target: t, point: t && dist(t, p) < FOLLOW_GUARD * .8 ? t : formationSlot(p, w.slot) };
+  return { target: t, point: t && dist(t, p) < FOLLOW_GUARD * .8 ? t : wingSlot(p, w) };
 }
 // Enemy AI: chase the nearest ally (player weighted), break off when too close.
 // b.relation(a, t) (shared server battles only, server/space-patrol.js): who may target whom. When unset (every client
@@ -396,7 +399,7 @@ export function syncPlayer(b, f, dt) {
   p.x = f.x; p.y = f.y; p.z = f.z; p.dir = d; p.speed = f.speed;
 }
 export function addWing(b, o, slot) {
-  const p = b.player, at = formationSlot(p, slot);
+  const p = b.player, at = o && o.raccoon ? raccoonSlot(p, o.rslot) : formationSlot(p, slot);
   return ship(b, { kind: 'wing', team: 'ally', slot, x: at.x, y: at.y, z: at.z, dir: { ...p.dir }, ...o });
 }
 export function spawnPatrol(b, zoneOrId, level = 1, seed = 1, near = null) {
@@ -533,11 +536,24 @@ function steer(s, point, dt, speedCap) {
   const v = clamp(speedCap ?? s.speed, 40, 900) * clamp(d / 160, .35, 1);
   s.vel = { x: s.dir.x * v, y: s.dir.y * v, z: s.dir.z * v };
 }
+// Raccoon escorts (Dec 27 2026): steer() arrives by slowing with distance, so at cruise a formation ship settles ~100 m
+// behind its slot (v = cap·d/160 only matches the player's speed there) and the small raccoon hulls were never on screen.
+// Feed the player's speed forward instead: aim a little ahead of the slot and close the along-track error.
+export function escortSteer(s, slot, p, dt) {
+  const ps = p.speed || 0, pd = p.dir || { x: 0, y: 0, z: -1 }, L = Math.max(60, ps * .6);
+  const want = norm({ x: slot.x + pd.x * L - s.x, y: slot.y + pd.y * L - s.y, z: slot.z + pd.z * L - s.z });
+  const k = clamp((s.turn || 1.4) * 1.6 * dt, 0, 1);
+  s.dir = norm({ x: s.dir.x + (want.x - s.dir.x) * k, y: s.dir.y + (want.y - s.dir.y) * k, z: s.dir.z + (want.z - s.dir.z) * k });
+  const ex = slot.x - s.x, ey = slot.y - s.y, ez = slot.z - s.z, along = ex * pd.x + ey * pd.y + ez * pd.z;
+  const lat = len(ex - pd.x * along, ey - pd.y * along, ez - pd.z * along);
+  const v = clamp(ps + along * 1.8 + lat * .8, 40, Math.max(s.speed || 300, ps * 1.6));
+  s.vel = { x: s.dir.x * v, y: s.dir.y * v, z: s.dir.z * v };
+}
 function separate(b, s, dt) {
   for (const o of b.ships) {
     if (o === s || o.hull <= 0 || o.team !== s.team || o.remotePatrol || o.shell) continue;
-    const dx = s.x - o.x, dy = s.y - o.y, dz = s.z - o.z, d = len(dx, dy, dz);
-    if (d > 0 && d < 34) { const k = (34 - d) / d * 2.5 * dt; s.x += dx * k; s.y += dy * k; s.z += dz * k; }
+    const dx = s.x - o.x, dy = s.y - o.y, dz = s.z - o.z, d = len(dx, dy, dz), R = s.raccoon || o.raccoon ? 16 : 34;   // small raccoon ships fly a tight echelon
+    if (d > 0 && d < R) { const k = (R - d) / d * 2.5 * dt; s.x += dx * k; s.y += dy * k; s.z += dz * k; }
   }
 }
 function avoidBodies(s) {
@@ -602,7 +618,8 @@ export function stepBattle(b, dt, input = {}) {
     // in formation, match the player's speed; chasing, close in but don't ram
     const cap = !chasing && s.team === 'ally' ? Math.max(120, (p?.speed || 0) * 1.15 + dist(s, intent.point) * .9) : s.speed;
     const standoff = chasing ? { x: intent.point.x - s.dir.x * 140, y: intent.point.y - s.dir.y * 140, z: intent.point.z - s.dir.z * 140 } : intent.point;
-    steer(s, standoff, dt, cap);
+    if (!chasing && s.raccoon && p && (p.speed || 0) > 40) escortSteer(s, intent.point, p, dt);   // raccoons hold their wingtip slot
+    else steer(s, standoff, dt, cap);
     s.x += s.vel.x * dt; s.y += s.vel.y * dt; s.z += s.vel.z * dt;
     separate(b, s, dt); avoidBodies(s);
     if (s.team === 'enemy' && s.target && dist(s, s.target) < 90) s.evade = 1.1;

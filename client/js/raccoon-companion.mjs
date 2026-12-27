@@ -7,6 +7,11 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import {
   FOLLOW, createFollowState, stepFollow, runTimeScale, readPreference, writePreference, companionAllowed, peerCompanionOn, localCompanionHidden, remoteCompanionHidden
 } from './raccoon-companion-core.mjs';
+import { raccoonCount, RACC_FOOT_SLOTS, flagOn } from '../space/space-escorts-core.mjs';
+// Dec 27 2026: one raccoon per RACC NFT held (max 5; server status `count`), each in its own follow slot behind-right.
+// ?raccoons=0 = the classic single raccoon (and no raccoon wingmen in space).
+export const RACCOONS_ON = flagOn('raccoons');
+const slotCfg = i => ({ ...FOLLOW, ...RACC_FOOT_SLOTS[Math.max(0, Math.min(RACC_FOOT_SLOTS.length - 1, i | 0))] });
 
 export const MODEL_URL = new URL('../assets/players/racc-companion.glb', import.meta.url).href;
 export const MODEL_SCALE = 0.5;       // source ~0.8 m tall / ~1.8 m long -> ~0.40 m tall / ~0.9 m long
@@ -17,15 +22,17 @@ const account = () => { try { return localStorage.bcToken && localStorage.bcAcct
 const token = () => { try { return localStorage.bcToken || ''; } catch { return ''; } };
 
 // ---- shared state -------------------------------------------------------------------------------
-const state = { holder: false, checkedFor: '', on: false, pending: null };
+const state = { holder: false, checkedFor: '', on: false, count: 0, pending: null };
 const listeners = new Set();
 const emit = () => { for (const f of listeners) try { f(companionStatus()); } catch {} try { dispatchEvent(new Event('bc-raccoon-companion')); } catch {} };
 export function companionStatus() {
   const acct = account();
-  return { signedIn: !!acct, holder: !!acct && state.checkedFor === acct && state.holder, on: !!acct && state.on, active: isActive() };
+  return { signedIn: !!acct, holder: !!acct && state.checkedFor === acct && state.holder, on: !!acct && state.on, active: isActive(), count: raccoonsShown() };
 }
 export function isActive() { return companionAllowed({ account: account(), token: token(), holder: state.checkedFor === account() && state.holder, on: state.on }); }
 export const companionWire = () => (isActive() ? 1 : 0);
+// raccoons this player shows (0 when inactive; 1..5 = RACC NFTs held; ?raccoons=0 → 1)
+export function raccoonsShown() { if (!isActive()) return 0; return RACCOONS_ON ? Math.max(1, raccoonCount(state.count || 1)) : 1; }
 export function onCompanionChange(f) { listeners.add(f); return () => listeners.delete(f); }
 
 async function api(path, body) {
@@ -44,6 +51,7 @@ function applyServer(acct, info) {
   state.checkedFor = acct;
   state.holder = !!info?.holder;
   state.on = !!(info?.holder && info?.enabled);
+  state.count = state.holder ? raccoonCount(info?.count || 1) : 0;
   writePreference(null, acct, state.on);
   emit();
 }
@@ -186,7 +194,7 @@ let started = false;
 export function startRaccoonCompanions() {
   if (started || typeof window === 'undefined') return;
   started = true;
-  const followers = new Map();   // 'me' | peer id -> follower
+  const followers = new Map();   // 'me' | peer id -> [follower, …] (one per raccoon)
   let last = performance.now();
 
   addEventListener('bc:wallet-changed', walletChanged);
@@ -223,19 +231,29 @@ export function startRaccoonCompanions() {
     if (!c || !c.S || !window.__ready) return;
     const scene = c.S, ground = groundFn();
 
+    // one raccoon group per player: n followers, each in its own slot (index 0 = the classic spot behind-right)
+    const group = (key, n, tgt, hidden, baseY) => {
+      let list = followers.get(key);
+      if (!list) { list = []; followers.set(key, list); }
+      while (list.length > n) dropFollower(scene, list.pop());
+      while (list.length < n) { const i = list.length, f = makeFollower(scene); f.cfg = slotCfg(i); f.follow = createFollowState(tgt.px, tgt.pz, tgt.yaw + Math.PI); f.baseY = baseY; stepFollow(f.follow, { ...tgt, snap: true }, 0, f.cfg); list.push(f); }
+      for (const f of list) {
+        if (f.follow.px == null) f.baseY = baseY;
+        stepFollow(f.follow, tgt, dt, f.cfg);
+        if (f.follow.snapped) f.baseY = baseY;
+        animate(f, dt, now);
+        place(f, ground, dt, !hidden);
+      }
+    };
+    const drop = key => { const list = followers.get(key); if (list) for (const f of list) dropFollower(scene, f); followers.delete(key); };
+
     // local player
     const me = localTarget();
-    let mine = followers.get('me');
-    if (isActive() && me) {
-      if (!mine) { mine = makeFollower(scene); followers.set('me', mine); mine.follow = createFollowState(me.px, me.pz, me.yaw + Math.PI); mine.baseY = me.py; stepFollow(mine.follow, { ...me, snap: true }, 0); }
-      if (mine.follow.px == null) mine.baseY = me.py;
-      stepFollow(mine.follow, me, dt);
-      if (mine.follow.snapped) mine.baseY = me.py;
-      animate(mine, dt, now);
-      place(mine, ground, dt, !me.hidden);
-    } else if (mine) { dropFollower(scene, mine); followers.delete('me'); }
+    const myN = raccoonsShown();
+    if (myN && me) group('me', myN, me, me.hidden, me.py);
+    else if (followers.has('me')) drop('me');
 
-    // remote players (server only lists verified holders who opted in)
+    // remote players (server only lists verified holders who opted in; rn = how many raccoons, old servers send none = 1)
     const peers = window.__peers;
     const seen = new Set();
     if (peers && typeof peers.forEach === 'function') {
@@ -244,19 +262,13 @@ export function startRaccoonCompanions() {
         seen.add(id);
         const pos = p.g.position;
         const yaw = Number.isFinite(p.r) ? p.r : 0;
-        const hidden = remoteCompanionHidden(p);
-        let f = followers.get(id);
-        if (!f) { f = makeFollower(scene); followers.set(id, f); f.follow = createFollowState(pos.x, pos.z, yaw + Math.PI); f.baseY = pos.y; stepFollow(f.follow, { px: pos.x, pz: pos.z, yaw, snap: true }, 0); }
-        stepFollow(f.follow, { px: pos.x, pz: pos.z, yaw }, dt);
-        if (f.follow.snapped) f.baseY = pos.y;
-        animate(f, dt, now);
-        place(f, ground, dt, !hidden);
+        group(id, RACCOONS_ON ? Math.max(1, raccoonCount(p.rn || 1)) : 1, { px: pos.x, pz: pos.z, yaw }, remoteCompanionHidden(p), pos.y);
       });
     }
-    for (const [id, f] of followers) if (id !== 'me' && !seen.has(id)) { dropFollower(scene, f); followers.delete(id); }
+    for (const id of [...followers.keys()]) if (id !== 'me' && !seen.has(id)) drop(id);
   }
   requestAnimationFrame(tick);
-  window.__raccCompanion = { status: companionStatus, set: setCompanion, refresh: refreshCompanion, followers, FOLLOW, peerCompanionOn };
+  window.__raccCompanion = { status: companionStatus, set: setCompanion, refresh: refreshCompanion, followers, FOLLOW, peerCompanionOn, count: raccoonsShown };
 }
 
 startRaccoonCompanions();

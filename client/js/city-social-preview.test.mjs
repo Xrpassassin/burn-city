@@ -130,7 +130,7 @@ test('NPC help receipts admit only exact helper, target and phase; ordinary and 
 });
 
 const returnFixture=(phase,rev,x=7,seq=2,stage='rest')=>phase.startsWith('help-')?
- ['resident-19',x,0,54,Math.PI/2,phase==='help-check'?0:1,rev,'normal',stage,phase,seq,'dex','learned-help']:
+ ['resident-19',x,0,54,phase==='help-approach'?-Math.PI/2:Math.PI/2,phase==='help-check'?0:1,rev,'normal',stage,phase,seq,'dex','learned-help']:
  ['resident-19',x,0,54,Math.PI/2,phase==='walking'?1:0,rev,'normal',stage,phase];
 const returnPair=(h,dexState='normal')=>[h,calm[1],['dex',4,0,54,0,0,10,dexState,...(dexState==='startled'?[99]:[])]];
 function realReturnLatch(){
@@ -180,4 +180,91 @@ test('visual return requires a genuine same-event check and real movement, expir
  assert.equal(same.b.activity(endpoint,5.8,6.1,207),null,'conflicting same revision fails closed');
  const fresh=makeSharedHelpPresentation();fresh.offer(returnPair(returnFixture('help-return',22,6.8)),202,opts);
  fresh.offer(returnPair(endpoint),205,opts);assert.equal(fresh.activity(endpoint,5.8,6.1,207),null);
+});
+
+function approachPair(h,state='reassured',seq=h[10]){
+ const d=['dex',4,0,54,Math.PI/2,0,10,state,...(state==='reassured'?[seq,'npc-help','resident-19']:[])];
+ return [h,calm[1],d];
+}
+function approachFixture(){
+ const b=makeSharedHelpPresentation(),opts={enabled:true};
+ // Real received approach rows can be delivered between two rendered frames.
+ const r1=returnFixture('help-approach',20,6.8),r2=returnFixture('help-approach',21,6.1);
+ b.offer(approachPair(r1,'startled'),100,opts);
+ b.offer(approachPair(r2,'startled'),200,opts);
+ const endpoint=returnFixture('help-check',22,5.8);
+ b.offer(approachPair(endpoint),250,opts);
+ return {b,opts,r1,r2,endpoint};
+}
+test('coalesced approach presents the accepted inward movement frame without relabeling its check authority or replaying poses',()=>{
+ const {b,endpoint}=approachFixture(),a={x:7,z:54},control={...a},receipt=JSON.stringify(endpoint);
+ const old=a.x;const moved=stepSharedSocialMotion(a,endpoint[1],endpoint[3],.7);stepSharedSocialMotion(control,endpoint[1],endpoint[3],.7);
+ assert.ok(moved>1.19&&moved<=1.8*.7);assert.deepEqual(a,control);assert.equal(JSON.stringify(endpoint),receipt);
+ assert.equal(endpoint[9],'help-check');assert.equal(endpoint[6],22);
+ assert.deepEqual(b.approachActivity(endpoint,old,a.x,300),{revision:21,seq:2});
+ // The final walking frame may reach the check point. Thereafter actual
+ // stationary checking, not a fabricated buffered activity, is visible.
+ const prior=a.x;stepSharedSocialMotion(a,endpoint[1],endpoint[3],.7);
+ assert.equal(b.approachActivity(endpoint,prior,a.x,1000),null);
+ assert.equal(b.activity(endpoint,prior,a.x,1000),null);
+});
+test('coalesced approach requires exact source, accepted matching target, inward movement, freshness and unchanged authority',()=>{
+ const {b,endpoint}=approachFixture();
+ assert.equal(b.approachActivity(endpoint,6,6,300),null);
+ assert.equal(b.approachActivity(endpoint,6,6.2,300),null);
+ assert.equal(b.approachActivity(endpoint,7,5.5,300),null);
+ assert.equal(b.approachActivity(endpoint,7,6.1,2020),null);
+ assert.equal(b.approachActivity(endpoint.map((v,i)=>i===6?23:v),7,6.1,300),null);
+ for(const disrupt of [
+  s=>s.b.offer(null,260,s.opts),
+  s=>s.b.offer(approachPair(s.endpoint),260,{enabled:false}),
+  s=>s.b.offer(approachPair(s.endpoint),260,{enabled:true,welcome:true}),
+  s=>s.b.offer(approachPair(s.r2,'startled'),260,s.opts), // stale revision
+  s=>s.b.offer(approachPair(s.endpoint,'normal'),260,s.opts),
+  s=>s.b.offer(approachPair(s.endpoint,'reassured',3),260,s.opts),
+  s=>s.b.offer(approachPair(returnFixture('help-return',24,6.1),'normal'),260,s.opts),
+ ]){const s=approachFixture();disrupt(s);assert.equal(s.b.approachActivity(s.endpoint,7,6.1,270),null);}
+ const noSource=makeSharedHelpPresentation();noSource.offer(approachPair(endpoint),250,{enabled:true});
+ assert.equal(noSource.approachActivity(endpoint,7,6.1,300),null);
+ const aged=makeSharedHelpPresentation(),opts={enabled:true},r=returnFixture('help-approach',21,6.1);
+ aged.offer(approachPair(r,'startled'),100,opts);aged.offer(approachPair(r,'startled'),1850,opts);
+ aged.offer(approachPair(endpoint),1950,opts);
+ assert.equal(aged.approachActivity(endpoint,7,6.1,1951),null,'duplicate source does not extend age');
+});
+
+test('coalesced approach rejects a wrong heading, off-lane target, and repeated same event after a confirmed check',()=>{
+ const opts={enabled:true},endpoint=returnFixture('help-check',22,5.8),r=returnFixture('help-approach',21,6.1);
+ for(const rows of [
+  approachPair(r.map((v,i)=>i===4?Math.PI/2:v),'startled'),
+  approachPair(r,'startled').map(q=>q[0]==='dex'?q.map((v,i)=>i===3?55.2:v):q)
+ ]){
+  const b=makeSharedHelpPresentation();b.offer(rows,100,opts);b.offer(approachPair(endpoint),150,opts);
+  assert.equal(b.approachActivity(endpoint,7,6.1,151),null);
+ }
+ const {b}=approachFixture(),later=returnFixture('help-approach',24,6.1,2),check=returnFixture('help-check',25,5.8,2);
+ b.offer(approachPair(later,'startled'),300,opts);b.offer(approachPair(later,'startled'),310,opts);
+ b.offer(approachPair(check),350,opts);
+ assert.equal(b.approachActivity(check,7,6.1,360),null);
+});
+
+test('coalesced approach accepts the exact still-startled target in first check, then only same-event reassurance',()=>{
+ const b=makeSharedHelpPresentation(),opts={enabled:true},r=returnFixture('help-approach',21,6.1),endpoint=returnFixture('help-check',22,5.8);
+ b.offer(approachPair(r,'startled'),100,opts);b.offer(approachPair(endpoint,'startled'),200,opts);
+ assert.deepEqual(b.approachActivity(endpoint,7,6.1,250),{revision:21,seq:2});
+ b.offer(approachPair(endpoint),300,opts);
+ assert.deepEqual(b.approachActivity(endpoint,6.1,5.9,350),{revision:21,seq:2});
+ const wrong=makeSharedHelpPresentation();
+ wrong.offer(approachPair(r,'startled'),100,opts);
+ wrong.offer(approachPair(endpoint,'startled').map(q=>q[0]==='dex'?q.map((v,i)=>i===6?v+1:v):q),200,opts);
+ assert.equal(wrong.approachActivity(endpoint,7,6.1,250),null);
+ wrong.offer(approachPair(endpoint),300,opts);
+ assert.equal(wrong.approachActivity(endpoint,7,6.1,350),null);
+});
+
+test('a directly presented real approach never masks a later actual check',()=>{
+ const b=makeSharedHelpPresentation(),opts={enabled:true},r=returnFixture('help-approach',21,6.1),endpoint=returnFixture('help-check',22,5.8);
+ b.offer(approachPair(r,'startled'),100,opts);
+ assert.equal(b.approachActivity(r,7,6.1,150),null,'existing direct activity is already rendered');
+ b.offer(approachPair(endpoint),200,opts);
+ assert.equal(b.approachActivity(endpoint,6.1,5.8,250),null,'do not replace the real check after direct movement');
 });

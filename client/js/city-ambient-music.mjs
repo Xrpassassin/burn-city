@@ -13,6 +13,22 @@ export const AMBIENT_TRACKS=Object.freeze({
 });
 const DEFAULT_VOLUME=.18,MAX_VOLUME=.45,FADE=2.5,SILENCE_MS=6500,RETRY_MS=30000;
 export function ambientVolume(value){return typeof value==='number'&&Number.isFinite(value)?Math.max(0,Math.min(MAX_VOLUME,value)):DEFAULT_VOLUME;}
+// A simple original stereo texture, not a track or a therapeutic claim.
+// The opt-in is per page (headphone use cannot be auto-detected reliably).
+export const BINAURAL_TEXTURE=Object.freeze({leftHz:220,rightHz:225,maxPeak:.0009,hardPeak:.00099,scoreRatio:.06,minScoreRms:.001,fadeIn:.25});
+export function binauralPeak(scoreRms){
+ return Number.isFinite(scoreRms)&&scoreRms>=BINAURAL_TEXTURE.minScoreRms?Math.min(BINAURAL_TEXTURE.maxPeak,scoreRms*BINAURAL_TEXTURE.scoreRatio):0;
+}
+// Independent sample-domain output ceiling: even if a future automation
+// transient erroneously requests unity gain, the second node cannot output
+// more than the hard peak. No limiter bypass is connected to the master.
+export function binauralLimiterCurve(){
+ const curve=new Float32Array(16385);
+ for(let i=0;i<curve.length;i++){const x=2*i/(curve.length-1)-1;curve[i]=Math.max(-BINAURAL_TEXTURE.hardPeak,Math.min(BINAURAL_TEXTURE.hardPeak,x));}
+ return curve;
+}
+let toneCurve=null;
+const calmZone=id=>id==='classical-plaza'||id==='harbor';
 export function ambientZone(w,query){
  const c=w.__city,p=c?.P?.pos;
  if(w.__cityScene!=='xrpl'||!w.__ready||!p||![p.x,p.z,p.y].every(Number.isFinite)||
@@ -78,6 +94,7 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
  let enabled=safeSetting(storage,'bc_ambient_music','0')==='1';
  let v=safeSetting(storage,'bc_ambient_level',null),volume=ambientVolume(v===null?undefined:Number(v));
  let gesture=false,pageVisible=true,context=null,master=null,bus=null,meter=null,rawMeter=null,current=null,outgoing=null,pending=null;
+ let binauralEnabled=false,binaural=null,binauralBlocked=false,binauralLevel=0,binauralNextAt=0;
  let target=null,lastStatus='off',retryAt=0,restAt=0,tickTimer=null,observer=null,dead=false,epoch=0,inFlight=false,lastLevel=null;
  const zoneLatch=createZoneLatch(),failed=new Set();
  const playback=()=>win.__city?.audio?.();
@@ -86,7 +103,7 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
   return enabled&&gesture&&volume>0&&pageVisible&&!doc.hidden&&!radio()&&win.__city?.soundOn?.()===true&&
    a?.on===true&&a.AC?.state==='running'&&!!a.master;
  };
- const view=()=>({enabled,volume,status:lastStatus,track:current?.id||null,title:current?AMBIENT_TRACKS[current.id].title:null});
+ const view=()=>({enabled,volume,status:lastStatus,track:current?.id||null,title:current?AMBIENT_TRACKS[current.id].title:null,binauralEnabled,binauralActive:!!binaural,binauralBlocked});
  function report(status){lastStatus=status;notify(view());}
  function disconnect(slot){
   if(!slot)return;
@@ -94,8 +111,63 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
   if(slot.timer!==null)clearTimeout(slot.timer);
   slot.source=slot.gain=slot.buffer=null;slot.timer=null;
  }
+ function scoreRms(){
+  if(!meter||!rawMeter)return 0;
+  meter.getFloatTimeDomainData(rawMeter);return Math.sqrt(rawMeter.reduce((sum,x)=>sum+x*x,0)/rawMeter.length);
+ }
+ function stopBinaural(){
+  const pair=binaural;binaural=null;binauralLevel=0;
+  if(!pair)return;
+  binauralNextAt=now()+750; // avoid recreating two nodes on a momentary quiet/border sample
+  // Safety gates and explicit off/mute stop immediately, not a lingering
+  // fade into conversation, radio, pursuit or a silent interval.
+  try{pair.gain?.gain.cancelScheduledValues(pair.ctx.currentTime);if(pair.gain){pair.gain.gain.value=0;pair.gain.gain.setValueAtTime(0,pair.ctx.currentTime);}}catch{}
+  for(const osc of pair.osc){try{osc.stop();}catch{}try{osc.disconnect();}catch{}}
+  try{pair.merger?.disconnect();}catch{}try{pair.gain?.disconnect();}catch{}try{pair.limiter?.disconnect();}catch{}
+ }
+ function syncBinaural(raw){
+  // Do not use the hysteretic score zone for safety: leaving calm space or
+  // becoming wanted suppresses the separate texture on the very next sync.
+  if(!binauralEnabled||!allowed()||!context||!master||!calmZone(raw)||raw!==target||current?.id!==raw||!current.source||
+    outgoing||pending||inFlight||win.__npcChatOpen===true||lastStatus!=='playing'||
+    (current.endAt-context.currentTime)<=FADE||binauralBlocked){stopBinaural();return;}
+  const peak=binauralPeak(scoreRms());if(!peak){stopBinaural();return;}
+  if(!binaural&&now()<binauralNextAt)return;
+  // Never create a pair on a destination that reports mono or unavailable.
+  // The actual output route/headphones are the user's explicit choice.
+  if(!(context.destination?.channelCount>=2)||!(context.destination?.maxChannelCount>=2)){stopBinaural();binauralBlocked=true;notify(view());return;}
+  try{
+   const t=context.currentTime;
+   if(!binaural){
+    const pair={ctx:context,osc:[],merger:null,gain:null,limiter:null};binaural=pair;
+    pair.merger=context.createChannelMerger(2);pair.gain=context.createGain();
+    pair.gain.channelCountMode='explicit';pair.gain.channelCount=2;
+    // GainNode defaults to one. Set the intrinsic value to zero BEFORE any
+    // connections or sources start; a scheduled zero alone can be canceled
+    // by the first ramp, briefly exposing the native default.
+    pair.gain.gain.value=0;pair.gain.gain.setValueAtTime(0,t);
+    pair.limiter=context.createWaveShaper();pair.limiter.channelCountMode='explicit';pair.limiter.channelCount=2;pair.limiter.oversample='none';pair.limiter.curve=toneCurve??(toneCurve=binauralLimiterCurve());
+    for(const [i,hz] of [BINAURAL_TEXTURE.leftHz,BINAURAL_TEXTURE.rightHz].entries()){
+     const osc=context.createOscillator();pair.osc.push(osc);osc.type='sine';osc.frequency.value=hz;osc.connect(pair.merger,0,i);
+    }
+    // Separate stereo route directly to the same city master; the score
+    // analyser remains uncontaminated and gives a conservative RMS cap.
+    pair.merger.connect(pair.gain);pair.gain.connect(pair.limiter);pair.limiter.connect(master);
+    for(const osc of pair.osc)osc.start(t);
+   }
+   if(peak!==binauralLevel){
+    const g=binaural.gain.gain;
+    // Every scheduled endpoint is bounded, including automation replacement.
+    // Read the current value before cancellation; cap any in-flight fade.
+    const currentPeak=Number.isFinite(g.value)?Math.max(0,Math.min(peak,g.value)):0;
+    g.cancelScheduledValues(t);g.setValueAtTime(currentPeak,t);
+    if(peak>currentPeak)g.linearRampToValueAtTime(peak,t+BINAURAL_TEXTURE.fadeIn);
+    binauralLevel=peak;
+   }
+  }catch{stopBinaural();binauralBlocked=true;notify(view());}
+ }
  function stopAll(){
-  epoch++;pending?.ctl.abort();pending=null;disconnect(current);disconnect(outgoing);current=outgoing=null;
+  stopBinaural();epoch++;pending?.ctl.abort();pending=null;disconnect(current);disconnect(outgoing);current=outgoing=null;
   if(bus){try{bus.disconnect();meter.disconnect();}catch{}}bus=meter=rawMeter=null;context=master=null;lastLevel=null;
   target=null;restAt=0;zoneLatch.update(null,now());
  }
@@ -103,7 +175,7 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
  function attachGraph(){
   const a=playback();
   if(context===a.AC&&master===a.master&&bus)return true;
-  stopAll();context=a.AC;master=a.master;
+  stopAll();context=a.AC;master=a.master;binauralBlocked=false;
   bus=context.createGain();meter=context.createAnalyser();meter.fftSize=256;rawMeter=new Float32Array(meter.fftSize);
   lastLevel=volume*(win.__npcChatOpen===true ? .16 : 1);bus.gain.value=lastLevel;bus.connect(meter);meter.connect(master);
   return true;
@@ -132,7 +204,7 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
   g.gain.setValueAtTime(1,slot.endAt-FADE);g.gain.linearRampToValueAtTime(0,slot.endAt);
   s.connect(g);g.connect(bus);slot.source=s;slot.gain=g;
   s.onended=()=>{
-   if(slot===current){try{s.disconnect();g.disconnect();}catch{}slot.source=slot.gain=null;restAt=now()+SILENCE_MS;report('resting');}
+   if(slot===current){stopBinaural();try{s.disconnect();g.disconnect();}catch{}slot.source=slot.gain=null;restAt=now()+SILENCE_MS;report('resting');}
    else if(slot===outgoing){disconnect(slot);outgoing=null;}
   };
   try{s.start();}catch(error){disconnect(slot);throw error;}
@@ -172,7 +244,7 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
   if(!raw){if(current||outgoing||pending||bus)stopAll();if(lastStatus!=='paused')report('paused');return;}
   if(!context&&now()<retryAt)return;
   try{attachGraph();setLevel();}catch{stopAll();retryAt=now()+RETRY_MS;report('unavailable');return;}
-  target=zoneLatch.update(raw,now());
+  target=zoneLatch.update(raw,now());syncBinaural(raw);
   // Complete an in-flight decode before starting another. Abort a fetch
   // immediately but retain its marker until the promise settles.
   if(pending&&pending.id!==target){pending.ctl.abort();return;}
@@ -189,6 +261,12 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
   else if(tickTimer===null)tickTimer=setInterval(sync,250);
   failed.clear();retryAt=0;sync();return true;
  }
+ function setBinaural(on,event){
+  if(event?.isTrusted!==true)return false;
+  binauralEnabled=!!on;binauralBlocked=false;binauralNextAt=0;
+  if(!binauralEnabled)stopBinaural();
+  sync();notify(view());return true;
+ }
  function setVolume(value,event){
   if(event?.isTrusted!==true)return false;
   gesture=true;volume=ambientVolume(value);writeSetting(storage,'bc_ambient_level',String(volume));setLevel();sync();notify(view());return true;
@@ -201,10 +279,9 @@ export function makeAmbientDirector({win=globalThis.window,doc=globalThis.docume
  const sound=doc.getElementById('audio');
  if(sound&&win.MutationObserver){observer=new win.MutationObserver(sync);observer.observe(sound,{attributes:true,attributeFilter:['aria-pressed','data-sound-status']});}
  if(enabled)tickTimer=setInterval(sync,250);report(enabled?'awaiting gesture':'off');
- return Object.freeze({setEnabled,setVolume,suspend,view,
+ return Object.freeze({setEnabled,setVolume,setBinaural,suspend,view,
   snapshot(){
-   let rms=0;if(meter&&rawMeter){meter.getFloatTimeDomainData(rawMeter);rms=Math.sqrt(rawMeter.reduce((sum,x)=>sum+x*x,0)/rawMeter.length);}
-   return {...view(),target,pending:pending?.id||null,activeSources:Number(!!current?.source)+Number(!!outgoing?.source),decodedBuffers:Number(!!current?.buffer)+Number(!!outgoing?.buffer),gain:bus?.gain.value||0,rms};
+   return {...view(),target,pending:pending?.id||null,activeSources:Number(!!current?.source)+Number(!!outgoing?.source),decodedBuffers:Number(!!current?.buffer)+Number(!!outgoing?.buffer),gain:bus?.gain.value||0,rms:scoreRms(),binauralPeak:binauralLevel};
   },
   destroy(){dead=true;clearInterval(tickTimer);observer?.disconnect();win.removeEventListener('pointerdown',unlock,true);win.removeEventListener('keydown',unlock,true);doc.removeEventListener('visibilitychange',vis);win.removeEventListener('pagehide',hide);win.removeEventListener('pageshow',show);stopAll();}
  });

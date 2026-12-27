@@ -133,6 +133,21 @@ try {
         if (more) { await page.waitForTimeout(150); const bad2 = await page.evaluate(menuCheck); if (bad2.length) fail(v, `tab ${t} (end): ${bad2.slice(0, 5).join('; ')}`); }
       }
       if (await page.evaluate(() => document.scrollingElement.scrollTop !== 0)) fail(v, 'page scrolled behind the menu');
+      // The late-mounted Account action must be a genuine accessible button,
+      // not only a SPEC entry. Exercise the same existing unsigned picker.
+      await page.evaluate(() => window.__bcMenu.setTab('account'));
+      const nftButton = page.getByRole('button', { name:'Choose NFT character', exact:true });
+      if (await nftButton.count() !== 1 || !await nftButton.isVisible()) fail(v, 'one visible NFT character action missing');
+      else {
+        await nftButton.click();
+        const modal = page.getByRole('dialog', { name:'Choose your NFT character' });
+        if (!await modal.isVisible() || !await modal.getByText(/Sign in with XAMAN first/).isVisible()) fail(v, 'NFT Account action did not open existing signed-out picker');
+        if (await page.evaluate(() => !window.__exploreLock?.() || window.__bcMenu.isOpen())) fail(v, 'NFT picker failed to own modal input');
+        await modal.getByRole('button', {name:'Close'}).click();
+        if (await modal.count() || await page.evaluate(() => !!window.__exploreLock?.())) fail(v, 'NFT picker close did not restore input');
+        await click(page, '#bcMenuGear'); await page.waitForTimeout(500);
+        if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'menu did not reopen after NFT picker');
+      }
       // every adopted setting still drives the same control + storage key
       const res = await page.evaluate(async () => {
         const out = [], wait = ms => new Promise(r => setTimeout(r, ms)), M = window.__bcMenu;
@@ -285,6 +300,36 @@ try {
         await gearOk(page, v, name); await opensFromGear(page, v, name);
         await page.evaluate(() => window.__bcMenu.open()); await page.waitForTimeout(400);
         const bad = await page.evaluate(menuCheck); if (bad.length) fail(v, `${name} menu: ${bad.slice(0, 4).join('; ')}`);
+        if (name === 'zombies' && ALL[v].width <= 360) {
+          // The compact arena is a scrollable lobby, not a full-screen modal.
+          // The existing gear must remain physically reachable even after
+          // scrolling past the first cards, not only programmatically clickable.
+          await page.evaluate(() => window.__bcMenu.close({ instant:true }));
+          const scrolled = await page.evaluate(() => { const lobby = document.getElementById('menu'); lobby.scrollTop = lobby.scrollHeight; return lobby.scrollTop; });
+          if (!(scrolled > 0)) fail(v, 'arena lobby did not scroll');
+          // Bounding rectangles of offscreen lobby cards extend behind the
+          // strip even though overflow clips them. Test rendered hit points
+          // rather than treating invisible clipped rectangles as occlusions.
+          await page.waitForTimeout(1000);
+          const hit = await page.evaluate(() => {
+            const gear = document.getElementById('bcMenuGear'), r = gear.getBoundingClientRect();
+            const css = getComputedStyle(gear), checks = [];
+            for (const dx of [.22, .5, .78].map(f => f * r.width)) for (const dy of [.22, .5, .78].map(f => f * r.height)) {
+              const x = r.left + dx, y = r.top + dy, stack = document.elementsFromPoint(x, y);
+              checks.push({ gear: stack[0] === gear || gear.contains(stack[0]), lobby: stack.some(e => e.closest('#menu')) });
+            }
+            return { visible: css.visibility === 'visible' && css.display !== 'none' && +css.opacity >= .3,
+              fits: r.width >= 44 && r.height >= 44 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+              checks };
+          });
+          if (!hit.visible || !hit.fits || !hit.checks.every(x => x.gear && !x.lobby)) fail(v, 'scrolled arena rendered gear target ' + JSON.stringify(hit));
+          else log(v + ' scrolled arena: 9 real visible gear hit-points, clipped lobby excluded');
+          await shot(page, `${v}-arena-scrolled-gear`);
+          await page.locator('#bcMenuGear').tap();
+          if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'scrolled arena gear did not open with trusted touch');
+          await page.getByRole('button', { name:'Close settings' }).tap();
+          if (await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'scrolled arena Settings did not close');
+        }
         if (page.errs.length) log('  page errors:', page.errs.slice(0, 2).join(' | '));
         await ctx.close();
       }

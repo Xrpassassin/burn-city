@@ -290,7 +290,7 @@ if(NFT_PLAYER_AVATARS_ENABLED){
   NftPick.mount(SRV,{button:pickBtn});
   // Same authenticated picker, now reachable on foot and touch via existing
   // Settings > Account alongside Wardrobe. No alternate selection path.
-  const settings=document.getElementById('secSettings');if(settings){
+  const settings=document.getElementById('secSettings');if(cityRoom==='xrpl'&&settings){
     const row=el('div','row'),label=el('b',null,'NFT character'),button=el('button',null,'Choose NFT character');
     button.type='button';button.id='nftAvatarOpen';button.setAttribute('aria-label','Choose NFT character');
     button.onclick=()=>{

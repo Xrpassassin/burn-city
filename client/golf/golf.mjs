@@ -135,7 +135,30 @@ if(gesturePreview){
   window.addEventListener('blur',releaseGesture);
 }
 
+// The existing immutable rating only guides selection; never recompute it
+// from aim, power, wind or lie. A putter rolls, so its rating is not carry.
+// A narrow nonbreaking separator and conventional D abbreviation keep the
+// full carry readable beside the native select arrow on short phones.
+const shortClubLabels={driver:'D',pw:'PW',sw:'SW',lw:'LW',putter:'Putter'};
+const shortClubScreen=matchMedia('(max-width:480px), (max-height:500px) and (min-width:500px)');
 for(const c of CLUBS){const opt=document.createElement('option');opt.value=c.id;opt.textContent=c.label;$club.append(opt)}
+function updateClubLabels(){
+  if(!compactPreview)return;
+  const short=shortClubScreen.matches;
+  for(const [i,c] of CLUBS.entries()){
+    const opt=$club.options[i],putter=c.id==='putter';
+    const label=short?(shortClubLabels[c.id]??c.id):c.label;
+    opt.textContent=putter?label:short?label+'\u202f'+c.carry+'m':label+' · '+c.carry+' m';
+    opt.setAttribute('aria-label',putter?'Putter (rolls, no carry)':c.label+', rated carry '+c.carry+' metres');
+  }
+}
+if(compactPreview){
+  $('clubRated').hidden=false;
+  $club.title='Rated carry in metres (reference only). Actual shots vary with power, lie, spin and wind. Putter rolls.';
+  $club.setAttribute('aria-label','Club, rated carry in metres (reference only)');
+  shortClubScreen.addEventListener('change',updateClubLabels);
+  updateClubLabels();
+}
 const getStorage=()=>{try{return localStorage}catch{return null}};
 function setAim(n){n=clamp(Number(n)||0,-180,180);$aim.value=$fineAim.value=n;$('aimOut').textContent=n+'°'}
 function setPower(n){n=clamp(Math.round(Number(n)||1),1,100);$power.value=$finePower.value=n;$('powerOut').textContent=n+'%'}

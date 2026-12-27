@@ -33,6 +33,7 @@ jobs:
           for i in {1..30}; do curl -fsS http://127.0.0.1:8382/health && break; sleep .3; done
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-practice-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-wind-browser.mjs http://127.0.0.1:8382
+          GOLF_SHOTS=/tmp/golf-shots node scripts/golf-club-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-swing-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-course-art-browser.mjs http://127.0.0.1:8382
           GOLF_SHOTS=/tmp/golf-shots node scripts/golf-compact-browser.mjs http://127.0.0.1:8382

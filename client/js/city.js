@@ -10,6 +10,7 @@ import {sharedHelpPresentation} from './shared-help-presentation.mjs';
 import { sharedTrafficReceipt } from './city-shared-traffic-core.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
 import {readPublicEconomy,readPublicMartStock} from './city-npc-economy-core.mjs';
+import {readPublicMartLocker,lockerAdvance} from './city-aion-field-locker-core.mjs';
 import { makeCurbClaimBudget,curbDriveHeartbeatReady } from './city-curb-confirm.mjs';
 import { enabledPlanet, universeRoutes } from './planet-entry-policy.mjs';
 import { chainCity } from './chain-city.mjs';
@@ -162,8 +163,16 @@ function applyWantedSnapshot(m){
   cityWanted.snapshot(m.wanted);
 }
 // Clear the row on connectivity loss, not the last confirmed resident capability.
-const clearAionEconomy=()=>{delete window.__cityAionEconomy;delete window.__cityAionMartStock;};
-const setAionEconomy=(economy,stock)=>{window.__cityAionEconomy=economy;const owned=readPublicMartStock(stock,economy);if(owned)window.__cityAionMartStock=owned;else delete window.__cityAionMartStock;};
+const clearAionEconomy=()=>{delete window.__cityAionEconomy;delete window.__cityAionMartStock;delete window.__cityAionMartLocker;delete window.__cityAionMartLockerRequired;};
+const setAionEconomy=(economy,stock,locker)=>{
+  const prior=window.__cityAionMartLocker,owned=readPublicMartStock(stock,economy),placed=locker===undefined?null:readPublicMartLocker(locker,owned,economy);
+  window.__cityAionEconomy=economy;
+  if(locker!==undefined)window.__cityAionMartLockerRequired=true;
+  // A missing/corrupt or regressed known distribution must not display a
+  // legacy carried bag. An old server without the optional field unchanged.
+  if(owned&&(!window.__cityAionMartLockerRequired||placed&&(!prior||placed.revision>=prior.revision))){window.__cityAionMartStock=owned;if(placed)window.__cityAionMartLocker=placed;else delete window.__cityAionMartLocker;}
+  else {delete window.__cityAionMartStock;delete window.__cityAionMartLocker;}
+};
 function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)return;firekeeperWelcomeId=0;clearAionEconomy();window.__citySharedResidents=null;sharedHelpPresentation.reset();window.__citySharedSocialAwaitWelcome=true;window.__cityMovingTraffic=null;window.__cityMovingTrafficAwaitWelcome=true;/* new session: ids restart after a server restart, so forget every old id->NFT mapping and marker */for(const id of [...peers.keys()])drop(id);nfts.clear();const t=token();firekeeperSocketToken=t;try{ws=new WebSocket(WS+(t?'&token='+encodeURIComponent(t):''))}catch(e){return later()}
   // A new socket must receive its own welcome before publishing resident rows.
   // Old socket callbacks cannot restore a row after a reconnect or pause.
@@ -174,7 +183,7 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     if(welcome){
       residentWelcomed=true;clearAionEconomy();
       if(cityRoom==='xrpl'&&m.room==='xrpl'&&navigator.onLine!==false&&!document.hidden){
-        const economy=readPublicEconomy(m.aionEconomy);if(economy)setAionEconomy(economy,m.aionMartStock);
+        const economy=readPublicEconomy(m.aionEconomy);if(economy)setAionEconomy(economy,m.aionMartStock,m.aionMartLocker);
       }
     }
     const next=sharedResidentReceipt(window.__citySharedResidentEnabled,m.residents,welcome,navigator.onLine);
@@ -201,7 +210,11 @@ function connect(){if(ws||document.hidden||window.__estatesCityPresencePaused)re
     else if(m.t==='aion-economy'){
       if(residentSocket===ws&&residentWelcomed&&cityRoom==='xrpl'&&m.room==='xrpl'&&!document.hidden&&navigator.onLine!==false&&window.__cityAionEconomy){
         const economy=readPublicEconomy(m.aionEconomy);
-        if(economy&&economy.state.revision>window.__cityAionEconomy.state.revision)setAionEconomy(economy,m.aionMartStock);
+        if(economy&&economy.state.revision>window.__cityAionEconomy.state.revision)setAionEconomy(economy,m.aionMartStock,m.aionMartLocker);
+        else if(economy&&economy.state.revision===window.__cityAionEconomy.state.revision){
+          const stock=readPublicMartStock(m.aionMartStock,economy),locker=readPublicMartLocker(m.aionMartLocker,stock,economy);
+          if(lockerAdvance(window.__cityAionMartLocker,locker,window.__cityAionEconomy,economy,window.__cityAionMartStock,stock))window.__cityAionMartLocker=locker;
+        }
       }
     }
     else if(m.t==='civic-support-result'){if(residentSocket===ws&&residentWelcomed&&!document.hidden&&navigator.onLine!==false)window.__npcCivicSupportReply?.(m);}

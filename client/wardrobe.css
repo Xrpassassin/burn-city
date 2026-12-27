@@ -23,6 +23,8 @@
 #bcWardrobe .wardrobe-turn button{min-width:44px;padding:4px;font-size:20px}
 #bcWardrobe .wardrobe-turn .wardrobe-zoom{min-width:90px;padding:4px 8px;font-size:13px}
 #bcWardrobe .wardrobe-controls{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
+#bcWardrobe .wardrobe-nft-inspect{width:100%;margin-bottom:8px;border-color:#d4a06b}
+#bcWardrobe .wardrobe-nft-inspect[hidden]{display:none}
 #bcWardrobe .wardrobe-list{display:grid;gap:7px}
 #bcWardrobe .wardrobe-list>div{border-bottom:1px solid #74716a55;padding:5px 0}
 #bcWardrobe .wardrobe-list>div>span{flex:1;min-width:0}

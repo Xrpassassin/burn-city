@@ -4,12 +4,13 @@ import * as THREE from 'three';
 import { mountDefaultPlayerAvatar } from './default-player-avatar.mjs';
 
 const MAX_EDGE = 384;
-export function wardrobePreview({ renderer, canvas, stage, status, controls }) {
+const INSPECTION_ID='burned-knight-inspection';
+export function wardrobePreview({ renderer, canvas, stage, status, controls, canInspectFirekeeper=()=>false }) {
   const ctx=canvas.getContext('2d');
   if(!renderer||!ctx){
     status.textContent='3D preview unavailable on this device. You can still equip looks.';
     controls.forEach(b=>b.disabled=true);
-    return { select(){}, turn(){}, zoom(){}, dispose(){} };
+    return { select(){}, inspectFirekeeper(){return false;}, cancelInspection(){},turn(){}, zoom(){}, dispose(){} };
   }
   const scene=new THREE.Scene();
   const camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,20);
@@ -26,16 +27,24 @@ export function wardrobePreview({ renderer, canvas, stage, status, controls }) {
   const trim=new THREE.Mesh(new THREE.TorusGeometry(.86,.012,6,40),new THREE.MeshBasicMaterial({color:0x8f7761}));
   trim.rotation.x=-Math.PI/2;trim.position.y=.002;scene.add(trim);
   const root=new THREE.Group();scene.add(root);
-  let handle=null, target=null, pixels=null, image=null, selected=null, label='', angle=0, detail=false, disposed=false, wait=0, frame=0, job=0;
+  let handle=null, target=null, pixels=null, image=null, selected=null, label='', angle=0, detail=false, disposed=false, wait=0, frame=0, job=0, inspection=false, inspectionTriangles=0;
   const now=()=>performance.now();
   const setControls=ready=>controls.forEach(b=>{b.disabled=!ready;});
   function fail(){
     canvas.hidden=true;stage.setAttribute('aria-busy','false');
     status.textContent='3D preview unavailable. You can still equip this look.';setControls(false);
   }
-  const ready=()=>!disposed&&!!handle?.ready;
+  const authorized=()=>!inspection||canInspectFirekeeper()===true;
+  const ready=()=>!disposed&&authorized()&&!!handle?.ready;
+  function cancelInspection(){
+    if(!inspection)return;
+    ++job;clearTimeout(wait);cancelAnimationFrame(frame);frame=0;
+    handle?.dispose();handle=null;root.clear();target?.dispose();pixels=image=target=null;
+    inspection=false;inspectionTriangles=0;selected=null;canvas.hidden=true;delete canvas.dataset.previewModel;delete canvas.dataset.previewTriangles;
+    stage.setAttribute('aria-busy','false');status.textContent='Selected NFT is no longer verified.';setControls(false);
+  }
   function draw(){
-    frame=0;if(!ready())return;
+    frame=0;if(!authorized()){cancelInspection();return;}if(!ready())return;
     const box=stage.getBoundingClientRect();
     if(box.width<=1||box.height<=1)return;
     const factor=Math.min(1.2,MAX_EDGE/Math.max(box.width,box.height));
@@ -53,7 +62,7 @@ export function wardrobePreview({ renderer, canvas, stage, status, controls }) {
     if(detail){
       // Frame the real rig's head (short/tall folk differ) rather than a
       // fixed portrait crop. The rigless owned mage uses its authored hood.
-      let head;root.traverse(o=>{if(!head&&o.isBone&&o.name==='Head')head=o;});
+      let head;root.traverse(o=>{if(!head&&o.isBone&&(o.name==='Head'||(inspection&&o.name.toLowerCase()==='head')))head=o;});
       const y=head?.getWorldPosition(new THREE.Vector3()).y??1.9;
       camera.position.set(0,y+.02,-4.5);camera.lookAt(0,y+.02,0);
     }else{
@@ -72,26 +81,37 @@ export function wardrobePreview({ renderer, canvas, stage, status, controls }) {
       ctx.putImageData(image,0,0);
     }catch(e){console.warn('Wardrobe preview unavailable',e);fail();return;}
     finally{renderer.setRenderTarget(old,face,mip);renderer.autoClear=auto;}
-    canvas.hidden=false;canvas.dataset.previewModel=selected;canvas.dataset.angle=angle.toFixed(3);canvas.dataset.view=detail?'face':'full';
+    canvas.hidden=false;canvas.dataset.previewModel=selected;if(inspection)canvas.dataset.previewTriangles=String(inspectionTriangles);else delete canvas.dataset.previewTriangles;canvas.dataset.angle=angle.toFixed(3);canvas.dataset.view=detail?'face':'full';
     canvas.setAttribute('aria-label',(detail?'3D face preview of ':'3D full-body preview of ')+label);
     stage.setAttribute('aria-busy','false');status.textContent=label;setControls(true);
   }
   function requestDraw(){if(!frame&&ready())frame=requestAnimationFrame(draw);}
   const observer=new ResizeObserver(requestDraw);observer.observe(stage);
-  function select(look){
-    if(disposed||!look||look.id===selected)return;
+  function select(look){loadLook(look,false);}
+  function inspectFirekeeper(){
+    const box=stage.getBoundingClientRect();
+    if(disposed||canInspectFirekeeper()!==true||box.width<=1||box.height<=1)return false;
+    angle=0;detail=false;
+    if(inspection){requestDraw();return true;}
+    loadLook({id:INSPECTION_ID,label:'The Burned Knight'},true);
+    return true;
+  }
+  function loadLook(look,special){
+    if(disposed||!look||look.id===selected||(special&&canInspectFirekeeper()!==true))return;
     const id=++job;
     clearTimeout(wait);cancelAnimationFrame(frame);frame=0;
     handle?.dispose();handle=null;root.clear();
-    selected=look.id;label=look.label;
-    delete canvas.dataset.previewModel;canvas.hidden=true;stage.setAttribute('aria-busy','true');
+    inspection=special;inspectionTriangles=0;selected=look.id;label=look.label;
+    delete canvas.dataset.previewModel;delete canvas.dataset.previewTriangles;canvas.hidden=true;stage.setAttribute('aria-busy','true');
     status.textContent='Loading '+label+'…';setControls(false);
     try {
-      handle=mountDefaultPlayerAvatar(root,{model:selected,height:2,variant:'thirdPerson',fallback:(_visible,reason)=>{if(reason==='missing'&&id===job&&!disposed){clearTimeout(wait);fail();}}});
+      handle=mountDefaultPlayerAvatar(root,{model:selected,height:2,variant:'thirdPerson',
+        ...(special?{firekeeper:true,onFirekeeperVisual:v=>{inspectionTriangles=v?.getObjectByProperty('isSkinnedMesh',true)?.geometry.index.count/3||0;}}:{}),fallback:(_visible,reason)=>{if(reason==='missing'&&id===job&&!disposed){clearTimeout(wait);fail();}}});
     }catch{fail();return;}
     const started=now();
     const poll=()=>{
       if(disposed||id!==job)return;
+      if(!authorized()){cancelInspection();return;}
       if(ready()){
         // Frame the same playable rig in its authored idle rather than T-pose.
         handle.update(.1,'Idle',0);
@@ -109,5 +129,5 @@ export function wardrobePreview({ renderer, canvas, stage, status, controls }) {
     handle?.dispose();root.clear();target?.dispose();plinth.geometry.dispose();plinth.material.dispose();trim.geometry.dispose();trim.material.dispose();
     pixels=image=target=null;
   }
-  return {select,turn,zoom,dispose};
+  return {select,inspectFirekeeper,cancelInspection,turn,zoom,dispose};
 }

@@ -38,21 +38,21 @@ const worker=spawn(process.execPath,['-e',`
 `,owner,guest,visitor],{env,stdio:['ignore','inherit','inherit','ipc']});
 const browsers=[],clients=[],records=[];let origin;
 const args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows'];
-const wait=120000,compat=process.env.FIREKEEPER_COMPAT==='1',handOnly=process.env.FIREKEEPER_COMPAT==='hand',rollbackOnly=process.env.FIREKEEPER_COMPAT==='rollback';
+const wait=120000,compat=process.env.FIREKEEPER_COMPAT==='1',handOnly=process.env.FIREKEEPER_COMPAT==='hand',rollbackOnly=process.env.FIREKEEPER_COMPAT==='rollback',inspectMode=process.env.FIREKEEPER_COMPAT?.startsWith('inspect-');
 async function open(tag,touch,token,acct,pos,presentationFlag=null,spoof=false){
  const b=await chromium.launch({args});browsers.push(b);
  const c=await b.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},hasTouch:touch,isMobile:touch,deviceScaleFactor:.6,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),s=>s.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
- const armorRequests=[];let farRequests=0,releaseFar,farGate=new Promise(r=>releaseFar=r);
+ const armorRequests=[],selectionWrites=[];let farRequests=0,releaseFar,farGate=new Promise(r=>releaseFar=r);
  if(compat&&tag==='desktop-observer')await c.route('**/burned-knight-local-far.glb',async r=>{farRequests++;if(farRequests===1)await farGate;return r.continue();});
  if(token||spoof)await c.addInitScript(({token,acct,spoof,id})=>{if(token){localStorage.bcToken=token;localStorage.bcAcct=acct;}if(spoof)localStorage.bcNft=JSON.stringify({id,key:'fk',name:'forged',pal:{},metaVersion:2});},{token,acct,spoof,id});
  const p=await c.newPage(),receipts=[],errors=[],poses=[],responses=[];let snapshot=null;
- p.on('request',r=>{if(/\/burned-knight-local-(near|far)\.glb$/.test(new URL(r.url()).pathname))armorRequests.push(new URL(r.url()).pathname);});
+ p.on('request',r=>{const path=new URL(r.url()).pathname;if(/\/burned-knight-local-(near|far)\.glb$/.test(path))armorRequests.push(path);if(r.method()!=='GET'&&(path==='/api/nft/select'||path.startsWith('/api/wardrobe')))selectionWrites.push(path);});
  p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error/i.test(m.text()))errors.push(m.text());});
  p.on('response',r=>{if(/^\/api\/nft\/(mine|select)$/.test(new URL(r.url()).pathname))responses.push([r.status(),new URL(r.url()).pathname]);});
  p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload);if(['n','w','cv'].includes(m.t))receipts.push(m);if(m.t==='s')snapshot=m;}catch{}});ws.on('framesent',({payload})=>{try{const m=JSON.parse(payload);if(m.t==='p'){poses.push(m);if(poses.length>100)poses.shift();}}catch{}});});
- const client={tag,touch,b,c,p,receipts,errors,poses,responses,armorRequests,releaseFar,get farRequests(){return farRequests;},get latestSnapshot(){return snapshot;}};clients.push(client);
+ const client={tag,touch,b,c,p,receipts,errors,poses,responses,armorRequests,selectionWrites,releaseFar,get farRequests(){return farRequests;},get latestSnapshot(){return snapshot;}};clients.push(client);
  const query=new URLSearchParams({mode:'explore',pos,q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,traffic:'1'});if(presentationFlag!==null)query.set('firekeeper',presentationFlag);
  await p.goto(origin+'/?'+query,{waitUntil:'domcontentloaded',timeout:wait});
  assert.equal(new URL(p.url()).searchParams.get('firekeeper'),presentationFlag,'actual entry URL retains intended flag (null means ordinary)');
@@ -194,6 +194,105 @@ async function rollbackCompatibility(meta){
  const result={siblingNormal,siblingOff,picker,legacy,peer,phoneLegacy,requestCounts:clients.map(c=>[c.tag,c.armorRequests.length]),errors:clients.flatMap(c=>c.errors)};
  writeFileSync(out+'/rollback-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }
+async function inspectCompatibility(meta){
+ const touch=process.env.FIREKEEPER_COMPAT==='inspect-phone';
+ const a=await open('inspect-holder',touch,meta.tokens.owner,owner,'104,5,0');
+ await settingsPick(a,'The Burned Knight');
+ await until(a,null,q=>q?.representation==='burned-knight-verified'&&q.triangles===9992&&q.draws>0&&q.effect?.enabled);
+ const selected=await a.p.evaluate(()=>JSON.parse(localStorage.bcNft).id);
+ const originalPosition=await a.p.evaluate(()=>window.__city.P.pos.toArray());
+ const initialWrites=a.selectionWrites.length,initialRequests=a.armorRequests.length;
+ assert.equal(selected,id);assert.ok(initialRequests>=1);
+ const dialog=c=>c.p.getByRole('dialog',{name:'Wardrobe'});
+ const inspectButton=c=>dialog(c).getByRole('button',{name:'Inspect selected Firekeeper',exact:true});
+ const openWardrobe=async c=>{
+  await press(c,c.p.locator('#bcMenuGear'));await press(c,c.p.getByRole('tab',{name:'Account',exact:true}));
+  await press(c,c.p.getByRole('button',{name:'Wardrobe',exact:true}));await dialog(c).waitFor();
+  await c.p.waitForFunction(()=>{const d=document.querySelector('#bcWardrobe'),v=d?.querySelector('canvas');return v&&!v.hidden&&v.dataset.previewModel&&v.dataset.previewModel!=='burned-knight-inspection';},null,{timeout:wait});
+ };
+ const closeWardrobe=async c=>{
+  await press(c,dialog(c).getByRole('button',{name:'Close',exact:true}));await c.p.waitForFunction(()=>!document.querySelector('#bcWardrobe')&&!window.__exploreLock?.(),null,{timeout:wait});
+ };
+ const measure=async(c,expectInspection)=>{
+  const v=dialog(c).locator('canvas');
+  await c.p.waitForFunction(expected=>{const t=document.querySelector('#bcWardrobe canvas');return t&&!t.hidden&&(t.dataset.previewModel==='burned-knight-inspection')===expected;},expectInspection,{timeout:wait});
+  const sample=await v.evaluate(t=>{
+   const px=t.getContext('2d').getImageData(0,0,t.width,t.height).data;
+   let hash=2166136261,opaque=0;const colors=new Set();
+   for(let i=0;i<px.length;i+=4){for(let k=0;k<3;k++)hash=Math.imul(hash^px[i+k],16777619);if(px[i+3]>0)opaque++;if(i%24===0)colors.add(px[i]+','+px[i+1]+','+px[i+2]);}
+   return {hash,colors:colors.size,opaque,w:t.width,h:t.height,angle:Number(t.dataset.angle),view:t.dataset.view,triangles:Number(t.dataset.previewTriangles)||0};
+  });
+  assert.ok(sample.colors>40&&sample.opaque>sample.w*sample.h*.95&&Math.max(sample.w,sample.h)<=385,'actual bounded canvas render');
+  assert.equal(sample.triangles,expectInspection?9992:0);
+  return sample;
+ };
+ await openWardrobe(a);const ordinary=await measure(a,false);
+ assert.equal(a.armorRequests.length,initialRequests,'no armor request until explicit inspect (already loaded in world)');
+ assert.ok(await a.p.evaluate(()=>window.__exploreLock?.()));
+ await inspectButton(a).waitFor({state:'visible'});
+ const layout=await a.p.evaluate(()=>{
+  const d=document.querySelector('#bcWardrobe'),s=d.querySelector('.wardrobe-stage').getBoundingClientRect(),b=d.querySelector('.wardrobe-nft-inspect').getBoundingClientRect(),r=d.querySelector('.wardrobe-controls').getBoundingClientRect();
+  return {stage:[s.x,s.y,s.right,s.bottom],button:[b.x,b.y,b.right,b.bottom],panel:[r.x,r.y,r.right,r.bottom],w:innerWidth,h:innerHeight};
+ });
+ assert.ok(layout.stage[0]>=0&&layout.stage[1]>=0&&layout.stage[2]<=layout.w+1&&layout.stage[3]<=layout.h+1);
+ assert.ok(layout.button[3]-layout.button[1]>=43&&layout.button[0]>=layout.panel[0]&&layout.button[1]>=layout.panel[1]&&layout.button[2]<=layout.panel[2]+1,'tap target fully in controls');
+ await press(a,inspectButton(a));const full=await measure(a,true);
+ assert.equal(full.view,'full');assert.equal(full.angle,0);assert.notEqual(full.hash,ordinary.hash);
+ await a.p.screenshot({path:out+'/inspection-full.png'});
+ await press(a,dialog(a).getByRole('button',{name:'Face view',exact:true}));
+ await a.p.waitForFunction(()=>document.querySelector('#bcWardrobe canvas').dataset.view==='face');
+ const face=await measure(a,true);assert.notEqual(face.hash,full.hash);
+ await a.p.screenshot({path:out+'/inspection-face.png'});
+ await press(a,dialog(a).getByRole('button',{name:'Rotate character right'}));
+ await a.p.waitForFunction(()=>Number(document.querySelector('#bcWardrobe canvas').dataset.angle)>.4);
+ const rotated=await measure(a,true);assert.notEqual(rotated.hash,face.hash);
+ const rect=await dialog(a).locator('.wardrobe-stage').boundingBox(),x=rect.x+rect.width*.55,y=rect.y+rect.height*.55;
+ if(touch){
+  const touchEvent=await a.c.newCDPSession(a.p);await touchEvent.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+  try{await touchEvent.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-40,y}]});}
+  finally{await touchEvent.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touchEvent.detach();}
+ }else{await a.p.mouse.move(x,y);await a.p.mouse.down();try{await a.p.mouse.move(x-40,y,{steps:4});}finally{await a.p.mouse.up();}}
+ await a.p.waitForFunction(angle=>Math.abs(Number(document.querySelector('#bcWardrobe canvas').dataset.angle)-angle)>.2,rotated.angle);
+ const dragged=await measure(a,true);assert.notEqual(dragged.hash,rotated.hash);
+ await a.p.screenshot({path:out+'/inspection-rotated.png'});
+ // Existing bounded one-shot render: no perpetual canvas readback while idle.
+ const idleDraws=await a.p.evaluate(async()=>{
+  const canvas=document.querySelector('#bcWardrobe canvas'),context=canvas.getContext('2d');
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const old=context.putImageData;let count=0;context.putImageData=function(...x){count++;return old.apply(this,x);};
+  await new Promise(r=>setTimeout(r,750));context.putImageData=old;return count;
+ });
+ assert.equal(idleDraws,0,'inspection stage must not continuously read back pixels');
+ assert.equal(a.armorRequests.length,initialRequests,'inspection reuses existing cached near asset, no repeat GLB request');
+ await closeWardrobe(a);
+ assert.equal((await state(a,null)).nftId,id);assert.equal(a.selectionWrites.length,initialWrites);
+ const after=await a.p.evaluate(()=>window.__city.P.pos.toArray());assert.ok(Math.hypot(...after.map((n,i)=>n-originalPosition[i]))<.05);
+ await openWardrobe(a);await measure(a,false);await press(a,inspectButton(a));await measure(a,true);
+ holder=false;
+ const revoked=await a.p.evaluate(async()=>{const r=await fetch('/api/nft/mine',{headers:{authorization:'Bearer '+localStorage.bcToken}});return r.json();});
+ assert.equal(revoked.selected,null);
+ await a.p.waitForFunction(()=>window.__canInspectBurnedKnight?.()===false&&!window.__city.avatar.userData.nftCharacter,null,{timeout:wait});
+ await inspectButton(a).waitFor({state:'hidden',timeout:wait});const fallback=await measure(a,false);
+ assert.equal(a.armorRequests.length,initialRequests);assert.equal(a.selectionWrites.length,initialWrites);
+ await a.p.screenshot({path:out+'/inspection-revoked.png'});
+ await closeWardrobe(a);assert.deepEqual(a.errors,[]);await a.b.close();
+ // Independent desktop sibling and explicit rollback negatives; no eligible
+ // peer or local rig is still present. These are actual settings screens.
+ const negatives=[];
+ if(!touch){
+  const s=await open('inspect-sibling',false,meta.tokens.guest,guest,'104,5,0',null,true);
+  await settingsPick(s,'Another Firekeeper',{absentKnight:true});
+  await until(s,null,q=>q?.nftId===otherId&&q.representation==='collection-placeholder'&&q.ready);
+  await openWardrobe(s);assert.equal(await inspectButton(s).count(),0);await measure(s,false);assert.deepEqual(s.armorRequests,[]);await closeWardrobe(s);await s.b.close();negatives.push('sibling');
+  holder=true;
+  const off=await open('inspect-explicit-rollback',false,meta.tokens.owner,owner,'104,5,0','0');
+  await settingsPick(off,'The Burned Knight');await until(off,null,q=>q?.nftId===id&&q.representation==='collection-placeholder'&&q.ready);
+  await openWardrobe(off);assert.equal(await inspectButton(off).count(),0);await measure(off,false);assert.deepEqual(off.armorRequests,[]);await closeWardrobe(off);await off.b.close();negatives.push('rollback');
+  for(const c of clients)assert.deepEqual(c.errors,[]);
+ }
+ const result={touch,ordinary,full,face,rotated,dragged,idleDraws,initialRequests,initialWrites,layout,after,fallback,negatives,errors:a.errors};
+ writeFileSync(out+'/inspection-result.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}
 async function handCompatibility(meta){
  const a=await open('phone-hand-owner',true,meta.tokens.owner,owner,'2.8,55.8,-0.82');
  const picker=await settingsPick(a,'The Burned Knight');
@@ -234,7 +333,7 @@ try {
  const chart=await fetch(origin+'/api/market-hologram?city=xrpl');
  assert.equal(logos.enabled,false);assert.equal(chart.status,404);
  console.log('local background enrichment disabled',logos.enabled,chart.status);
- if(compat){await compatibility(meta);}else if(handOnly){await handCompatibility(meta);}else if(rollbackOnly){await rollbackCompatibility(meta);}else{
+ if(compat){await compatibility(meta);}else if(handOnly){await handCompatibility(meta);}else if(rollbackOnly){await rollbackCompatibility(meta);}else if(inspectMode){await inspectCompatibility(meta);}else{
  console.log('fixture ready');const a=await open('owner',false,meta.tokens.owner,owner,'104,5,0');
  console.log('owner ready',a.receipts.map(x=>x.t),a.responses);await a.p.bringToFront();await picker(a);console.log('picker open');
  const button=a.p.locator('#nftPick .c').filter({hasText:'The Burned Knight'});await button.waitFor({state:'visible',timeout:wait});await press(a,button);await a.p.locator('#nftPick .c.on').filter({hasText:'The Burned Knight'}).waitFor({state:'visible',timeout:wait});

@@ -158,10 +158,21 @@ async function useFreshDex(actor,sent){
 }
 
 async function armAudit(client){
-  await client.p.evaluate(slow=>{
+  await client.p.evaluate(({slow,slowApproach})=>{
     const trace=window.__helpFrames=[],until=performance.now()+45000;
     const city=window.__city,composer=city.comp,render=composer.render;
-    const longTasks=window.__helpLongTasks=[],stallLog=window.__helpStall=[];
+    const longTasks=window.__helpLongTasks=[],stallLog=window.__helpStall=[],approachStall=window.__helpApproachStall=[];
+    if(slowApproach){
+      // A genuine trusted USE starts the existing action. Delay the phone's
+      // main thread immediately afterwards; the independent server and
+      // desktop peer continue receiving ordinary motion receipts.
+      const delayPhone=e=>{
+        if(!e.isTrusted||!e.target?.closest?.('#tUse'))return;
+        document.removeEventListener('touchstart',delayPhone,true);
+        setTimeout(()=>{const start=performance.now();while(performance.now()-start<1450){};approachStall.push({start,end:performance.now()});},0);
+      };
+      document.addEventListener('touchstart',delayPhone,{capture:true,passive:true});
+    }
     try{new PerformanceObserver(list=>{for(const e of list.getEntries())if(longTasks.length<1000)longTasks.push({start:e.startTime,duration:e.duration})}).observe({type:'longtask',buffered:false})}catch{}
     let stalled=false;
     // Measure completed actual city draws, not an independent RAF which
@@ -184,6 +195,7 @@ async function armAudit(client){
       const actors=a.map((q,i)=>{const s=q.slot,b=s?.bones?.neck,delta=b&&s.saved?.has(b)?b.quaternion.angleTo(s.saved.get(b)):0;
         return {id:rows[i][0],revision:q.sharedResidentRevision,xyz:[q.x,q.y,q.z],root:s?.root.position.toArray()||null,rig:!!s?.root.visible&&!!s.root.getObjectByProperty('isSkinnedMesh',true)&&drawn[i],
           tag:q.tag?.style.display!=='none'?q.tag?.textContent:null,support:q.sharedSupportW||0,neck:delta,
+          gait:q.walkWeight||0,approachVisual:q.sharedHelpApproachVisual||null,
           returnVisual:q.sharedHelpReturnRevision?{revision:q.sharedHelpReturnRevision,seq:q.sharedHelpReturnSeq}:null};
       });
       trace.push({at:cc.socialFrameAt,completedAt:performance.now(),rows,actors,active:!!window.__cityWanted?.active,player:city.P.pos.toArray()});
@@ -195,7 +207,7 @@ async function armAudit(client){
       return result;
     };
 
-  },client.touch&&process.env.SOCIAL_SLOW_RENDER==='1');
+  },{slow:client.touch&&process.env.SOCIAL_SLOW_RENDER==='1',slowApproach:client.touch&&process.env.SOCIAL_SLOW_APPROACH==='1'});
 }
 // The citizen tick and composer draw are independent of socket delivery.
 // A newer wire snapshot can arrive between them. Match the two actual
@@ -208,7 +220,14 @@ function renderedPairs(client,trace){
     const q=f.actors[0],visual=q.returnVisual,r=visual&&client.rows.get(visual.revision);
     const returnSource=r?.[0]==='resident-19'&&r[9]==='help-return'&&r[10]===visual.seq&&
       r[6]===visual.revision&&r[6]<=q.revision&&[...client.receivedPairs.values()].some(pair=>pair[0][6]===r[6])?r:null;
-    return [{...f,wireRows:f.rows,rows,returnSource}];
+    // An accepted approach receipt may coalesce with the latest check.
+    // Verify the actual visual source just as for the existing return
+    // path; never substitute that source for the current drawn authority.
+    const av=q.approachVisual,ar=av&&client.rows.get(av.revision);
+    const approachSource=ar?.[0]==='resident-19'&&ar[9]==='help-approach'&&ar[10]===av.seq&&ar[6]===av.revision&&
+      ar[6]<q.revision&&rows[0][9]==='help-check'&&rows[0][10]===ar[10]&&rows[0][8]===ar[8]&&rows[0][12]===ar[12]&&
+      [...client.receivedPairs.values()].some(pair=>pair[0][6]===ar[6]&&pair[1][7]==='startled')?ar:null;
+    return [{...f,wireRows:f.rows,rows,returnSource,approachSource}];
   });
 }
 function currentCheck(trace,seq){
@@ -226,11 +245,12 @@ async function recoverAndRead(client){
       window.__helpFrames.some(f=>f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza'))&&
       window.__helpFrames.some(f=>f.actors[0].rig&&f.actors[0].revision===a[6]&&Math.abs(f.actors[0].xyz[0]-a[1])<.04&&f.actors[0].tag?.includes('Resting · plaza'));
   },null,{timeout:30000});
-  const trace=await client.p.evaluate(()=>({frames:window.__helpFrames,longTasks:window.__helpLongTasks,stall:window.__helpStall}));
+  const trace=await client.p.evaluate(()=>({frames:window.__helpFrames,longTasks:window.__helpLongTasks,stall:window.__helpStall,approachStall:window.__helpApproachStall}));
   if(process.env.SOCIAL_SLOW_RENDER==='1'){
     console.log('full help evidence',JSON.stringify({touch:client.touch,trace,receipts:client.receiptTimes.filter(r=>r.helper[10]>0)}));
     if(client.touch){assert.ok(trace.stall.some(s=>s.end-s.start>=1800),'actual main-thread render stall');assert.ok(trace.longTasks.some(t=>t.duration>=1800),'actual observed long task');}
   }
+  if(client.touch&&process.env.SOCIAL_SLOW_APPROACH==='1')assert.ok(trace.approachStall.some(s=>s.end-s.start>=1450)&&trace.longTasks.some(t=>t.duration>=1450),'actual trusted-touch main-thread stall during independent server approach');
   return renderedPairs(client,trace.frames);
 }
 
@@ -277,7 +297,22 @@ try{
   for(const r of f.rows)assert.deepEqual(c.rows.get(r[6]),r);
   const visit=traces[i].filter(f=>f.rows[0][10]===seq||f.returnSource?.[10]===seq);
   console.log('native actual help visit frames',JSON.stringify({touch:c.touch,seq,visit}));
-  assert.ok(visit.some(f=>f.rows[0][9]==='help-approach'&&f.actors[0].rig&&f.actors[0].tag?.includes('Going to check on Dex')),'actual visible helper approaching');
+  const directFrames=visit.filter(f=>f.rows[0][9]==='help-approach'&&f.actors[0].rig);
+  const directApproach=directFrames.some(f=>f.actors[0].tag?.includes('Going to check on Dex'));
+  if(directFrames.length)assert.ok(directApproach,'actual visible helper approaching');
+  const coalescedFrame=visit.find(f=>f.approachSource?.[10]===seq&&f.actors[0].rig&&f.actors[0].tag?.includes('Going to check on Dex')&&
+    f.actors[0].gait>.1&&f.actors[0].approachVisual.fromX>f.actors[0].xyz[0]+.001&&
+    f.actors[0].approachVisual.fromX<=8.5&&f.actors[0].xyz[0]>=5.79&&f.rows[0][9]==='help-check');
+  assert.ok(directApproach||coalescedFrame,'actual visible helper approaching from a genuine received row and real gait');
+  if(c.touch&&process.env.SOCIAL_SLOW_APPROACH==='1')assert.ok(coalescedFrame,'actual delayed approach renders genuine accepted walking while authority is already check');
+  if(coalescedFrame){
+    // Never weaken the original speed cap for the first coalesced walk
+    // just because its most recent prior draw was the ordinary rest row.
+    const priorDraw=traces[i].findLast(q=>q.at<coalescedFrame.at&&q.actors[0].rig);
+    assert.ok(priorDraw&&dist(priorDraw.actors[0].xyz,coalescedFrame.actors[0].xyz)<=1.8*(coalescedFrame.at-priorDraw.at)/1000+.05);
+    assert.ok(coalescedFrame.actors[0].approachVisual.fromX-coalescedFrame.actors[0].xyz[0]<=1.8*.8+.01);
+  }
+  console.log('actual approach presentation',JSON.stringify({touch:c.touch,seq,directApproach,coalescedApproach:!!coalescedFrame}));
   assert.ok(visit.some(f=>f.returnSource?.[10]===seq&&f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza')&&f.actors[0].xyz[0]>5.84),'actual visible moving helper returning from a genuine received return row');
   if(c.touch&&process.env.SOCIAL_SLOW_RENDER==='1')assert.ok(visit.some(f=>f.returnSource?.[10]===seq&&f.rows[0][9]==='idle'&&f.rows[0][6]>f.returnSource[6]&&f.actors[0].rig&&f.actors[0].tag?.includes('Returning to plaza')&&f.actors[0].xyz[0]>5.84),'real delayed moving return shows its accepted activity without replacing latest idle authority');
   for(let k=1;k<visit.length;k++)assert.ok(dist(visit[k-1].actors[0].xyz,visit[k].actors[0].xyz)<=1.8*(visit[k].at-visit[k-1].at)/1000+.05,'actual completed-frame speed cap');

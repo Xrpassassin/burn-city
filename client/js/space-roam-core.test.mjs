@@ -131,7 +131,7 @@ assert.doesNotMatch(space, /^import .*space-roam\.mjs/m, 'no static import of th
 assert.match(space, /roam=0|'roam'\) !== '0'|get\('roam'\)/, '?roam=0 kill switch');
 assert.doesNotMatch(roam, /new THREE\.(Point|Spot|Directional|Hemisphere|Ambient|RectArea)Light/, 'no lights in space');
 assert.match(roam, /compileAsync/, 'space programs are warmed');
-assert.match(roam, /pickLaneSlot/, 'prompt placed through the notify lane slot picker');
+assert.match(roam, /placePromptSlot/, 'prompt placed through space-prompt-place.mjs'); assert.match(readFileSync(new URL('./space-prompt-place.mjs', import.meta.url), 'utf8'), /pickLaneSlot\(/, '… which uses the notify lane slot picker');
 assert.match(space, /Q\.get\('spacetest'\) === '1' \|\| Q\.get\('debug'\) === '1'\) SP\.roam/, 'test hooks gated');
 assert.match(roam, /layers/, 'space renders on its own camera layer');
 const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');

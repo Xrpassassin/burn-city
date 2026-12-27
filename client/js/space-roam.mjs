@@ -9,7 +9,7 @@ import { keyNames, matchesSpaceKey, SPACE_SETTINGS_EVENT } from './space-control
 import { createSpacePromptPicker, promptId } from './space-prompt-picker.mjs';
 import * as THREE from 'three';
 import { buildMemesGlobe } from './memes-planet-globe.mjs';
-import { pickLaneSlot } from './notify-lane.mjs';
+import { PROMPT_AVOID, GROWS, GROW, placePromptSlot } from './space-prompt-place.mjs';
 import { BURN_CITY_BEACON, BODIES, EARTH, SPACE_ORIGIN, SUN_DIR, bodyCenter, destinations, edgeMarker, formatRange, streakAmount, chaseFov } from './space-roam-core.mjs';
 import { orbitPalette } from './chain-city.mjs';
 import { flightAudio } from '../space/flight-audio.mjs';
@@ -336,17 +336,20 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
     promptEl.style.visibility = 'hidden';
     let reserved = [];
     try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    // Keep flight actions clear of the HUD, the mission tracker, visible toast cards and (Dec 27) the fight card/log.
-    for (const el of document.querySelectorAll('#bcSpaceHud .top, #bcSpaceHud .pilot-select, #bcSpaceHud .pilot-steer, #bcSpaceHud .pilot-power, #bcSpRet, #fwCrateOpen, #bcNotifyLane > .toast, #bcSw .vit, #bcSw .tac, #bcSw .wpn, #bcCLog .cl-row, #bcCLog .cl-panel')) {
-      if (el.hidden) continue; const r = el.getBoundingClientRect();
-      if (r.width > 2 && r.height > 2 && r.width * r.height < vw * vh * .4) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+    // Keep flight actions clear of the HUD, the mission tracker, toast cards and the fight HUD (status/credits card,
+    // combat log tab/ticker/panel, target picker, FIRE column): those are size-exempt (space-prompt-place.mjs).
+    for (const el of document.querySelectorAll(PROMPT_AVOID + ', #bcNotifyLane > .toast')) {
+      if (el.hidden || el.closest('[hidden]')) continue; const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+      if (r.width > 2 && r.height > 2 && (!el.matches('.toast') || r.width * r.height < vw * vh * .4)) reserved.push({ x: r.left, y: r.top, width: r.width, height: r.height + (el.matches(GROWS) ? GROW : 0) });
     }
-    const h = Math.max(40, promptEl.offsetHeight || 40);
-    const slot = pickLaneSlot(reserved, { vw, vh, widths: [Math.min(260, promptEl.scrollWidth + 4 || 220), 200], aligns: ['center', 'right', 'left'], heightFor: () => h, top: 8, bottom: vh - 8 });
-    const s = slot || { x: Math.round((vw - 220) / 2), y: Math.round(vh * .62) + 8, w: 220 };   // no free slot: just under the centre keep-out
-    lastPlace = { slot, h };
+    promptEl.style.width = '';
+    const h = Math.max(44, promptEl.offsetHeight || 44);
+    const s = placePromptSlot(reserved, { vw, vh, w: (promptEl.scrollWidth || 216) + 4, h });
+    lastPlace = { slot: s, h, reserved: reserved.length };
     promptEl.style.transform = `translate(${s.x}px,${s.y}px)`; promptEl.style.width = s.w + 'px';
-    promptEl.style.visibility = ''; placedAt = performance.now();
+    promptEl.classList.toggle('sp-crowd', s.hide);   // no room without covering a control: wait (keys still work)
+    promptEl.style.visibility = s.hide ? 'hidden' : ''; placedAt = performance.now();
   }
   let promptText = '';
   function setPrompts(items) {
@@ -365,7 +368,7 @@ export function createSpaceRoam({ city, onAction, bodies = BODIES }) {
       promptEl.setAttribute('aria-haspopup',several?'true':'false');
       if (p) promptEl.setAttribute('aria-label',several?'Nearby actions ('+items.length+')':p.label);
       if (p) placePrompt();
-    } else if (p&&performance.now()-placedAt>700) placePrompt();
+    } else if (p&&performance.now()-placedAt>150) placePrompt();   // fight HUD grows/moves (feed lines, log ticker): re-check ~7×/s
     if (several) promptEl.setAttribute('aria-expanded',String(!!picker.active));
     else promptEl.removeAttribute('aria-expanded');
     renderChoices();

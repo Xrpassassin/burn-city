@@ -32,15 +32,23 @@ function css() {
   s.textContent = `${hide}{display:none!important}
 #bcBst{position:fixed;inset:0;z-index:47;pointer-events:none;display:none;font:600 13px system-ui;color:#e7fbff}#bcBst.on{display:block}
 #bcBst .look{position:absolute;inset:0;pointer-events:auto;touch-action:none;cursor:grab}
-#bcBst .cap{position:absolute;left:max(10px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top) + 10px);background:#0b0d12c4;border:1px solid #ff8a3a55;border-radius:10px;padding:3px 12px;text-align:left;white-space:nowrap;max-width:calc(100vw - 200px - env(safe-area-inset-left) - env(safe-area-inset-right));overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
-#bcBst .cap span{display:block;overflow:hidden;text-overflow:ellipsis}#bcBst .cap small{overflow:hidden;text-overflow:ellipsis}
-@media(min-width:700px){#bcBst .cap{left:50%;transform:translateX(-50%);text-align:center;max-width:min(46vw,520px)}}
-#bcBst .tr{position:absolute;right:max(10px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 10px);display:flex;gap:6px;align-items:center}
+#bcBst .nav-head{position:absolute;left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));top:calc(env(safe-area-inset-top) + 10px);display:grid;grid-template-columns:minmax(0,1fr);gap:4px;justify-items:start}
+#bcBst .nav-row{display:flex;align-items:flex-start;gap:6px;width:100%;min-width:0}
+#bcBst .cap{background:#0b0d12e6;border:1px solid #ff8a3a55;border-radius:8px;padding:5px 9px;text-align:left;flex:1;min-width:0;box-sizing:border-box;line-height:1.22;overflow-wrap:anywhere}
+#bcBst .cap span{display:block}
+#bcBst .tr{display:flex;gap:6px;align-items:center;flex:none}
 #bcBst .tr .leave{position:static}
+#bcBst .station-track{box-sizing:border-box;width:fit-content;max-width:min(100%,460px);padding:4px 9px;border:1px solid #ff8a3a44;border-radius:8px;background:#101821e8;min-width:0}
+#bcBst .station-track:has(.bcPadTrack[hidden]):has(small[hidden]){display:none}
+@media(max-width:640px){body:has(#fwCrateOpen[data-location="pad"]:not([hidden])) #bcBst .station-track{max-width:calc(100% - min(230px,59vw) - 8px)}}
+#bcBst .station-track .bcPadTrack{white-space:normal;overflow:visible;align-items:flex-start}
+#bcBst .station-track .bcPadTrack span{min-width:0;white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+#bcBst .station-track .bcPadTrack[hidden],#bcBst .station-track small[hidden]{display:none}
+#bcBst .station-track small{display:block;font-weight:500;color:#d6e3ec;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+@media(min-width:900px){#bcBst .nav-head{justify-items:center}#bcBst .nav-row{display:grid;grid-template-columns:1fr minmax(0,46%) 1fr}#bcBst .cap{grid-column:2;justify-self:center;text-align:center}#bcBst .tr{grid-column:3;justify-self:end}}
 #bcBst.sheet .stick{display:none}
-#bcBst .cap small{display:block;font-weight:500;opacity:.72;font-size:11px}
 #bcBst button{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;font:700 14px system-ui;color:#fff3ea;background:#1a120ce6;border:1px solid #ff8a3a;border-radius:10px;min-height:44px;min-width:44px}
-#bcBst .leave{min-height:36px;padding:4px 10px;font-size:13px;border-color:#ffffff55;background:#0d1016e6;white-space:nowrap}
+#bcBst .leave{min-height:44px;padding:4px 10px;font-size:13px;border-color:#ffffff55;background:#0d1016e6;white-space:nowrap}
 #bcBst .tr #bcStLogBtn{min-height:44px;padding:0 9px;font:700 13px system-ui;border-color:#ffd24a;background:#1c1606e6;color:#fff6d8}
 @media(max-width:440px){#bcBst .leave .l{display:none}}
 #bcBst .stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 22px);width:clamp(96px,26vw,124px);height:clamp(96px,26vw,124px);border-radius:50%;display:grid;place-items:center;padding:0;background:#1a120cb0}
@@ -52,7 +60,7 @@ function css() {
 #bcBst .shipment-reply{pointer-events:none;position:absolute;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + max(134px,24dvh));width:min(92vw,460px);box-sizing:border-box;background:#101d29f5;color:#f2faff;border:1px solid #7a9fb6;border-radius:10px;padding:10px 14px;line-height:1.45}
 #bcBst .shipment-reply:empty{display:none}
 #bcBst .shipment-reply strong{color:#ffdc8a;display:block;margin-bottom:4px}
-#bcBstChip button{pointer-events:auto;min-height:40px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
+#bcBstChip button{pointer-events:auto;min-height:44px;border-radius:12px;border:1px solid #ffb27a;background:#24140ae8;color:#fff4ea;font:700 14px/1.2 system-ui;padding:6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 16px #ff8a3a44;touch-action:manipulation;flex:0 1 auto;min-width:0}
 #bcBstChip button.sub{border-color:#9fd8ff;background:#071c2ae8;color:#e6f6ff;box-shadow:none}
 #bcBstFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:60;transition:opacity .34s cubic-bezier(.45,0,.2,1)}#bcBstFade.on{opacity:1}`;
   document.head.append(s);
@@ -174,8 +182,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
 
   // ---- HUD
   const hud = document.createElement('div'); hud.id = 'bcBst'; if (!touch) hud.classList.add('desk');
-  hud.innerHTML = `<div class="look" aria-hidden="true"></div><div class="cap" role="status"><span>Burn Station</span><small>${HINT}</small></div>
-<div class="tr"><button type="button" class="leave" id="bcBstLeave" aria-label="Leave station">Leave<span class="l"> station</span></button></div><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
+  hud.innerHTML = `<div class="look" aria-hidden="true"></div><div class="nav-head" data-gm-avoid><div class="nav-row"><div class="cap" role="status"><span>Burn Station</span></div>
+<div class="tr"><button type="button" class="leave" id="bcBstLeave" aria-label="Leave station">Leave<span class="l"> station</span></button></div></div><div class="station-track" role="status"><small>${HINT}</small></div></div><button type="button" class="stick" id="bcBstStick" aria-label="Walk"><i></i></button>`;
   document.body.append(hud);
   let shipmentLine = null, replyTimer = null;
   const caption = document.createElement('div');
@@ -194,8 +202,8 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     replyTimer = setTimeout(clearShipmentReply, 10000);
     return true;
   }
-  const $ = s => hud.querySelector(s), capName = $('.cap span'), capHint = $('.cap small');
-  const chip = document.createElement('div'); chip.id = 'bcBstChip'; chip.hidden = true; document.body.append(chip);
+  const $ = s => hud.querySelector(s), capName = $('.cap span'), capHint = $('.station-track small');
+  const chip = document.createElement('div'); chip.id = 'bcBstChip'; chip.setAttribute('data-gm-avoid',''); chip.hidden = true; document.body.append(chip);
   const fade = document.createElement('div'); fade.id = 'bcBstFade'; document.body.append(fade);
   const flash = ms => new Promise(r => { fade.classList.add('on'); setTimeout(r, ms); });
   const unflash = () => requestAnimationFrame(() => fade.classList.remove('on'));
@@ -204,6 +212,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   if (CITYC) {   // same pad, spot, mapping and » Run button as walking in the City (walk-controls.mjs); the old pad goes
     stickEl.remove(); cs = createCityStick(hud, { label: 'Walk', id: 'bcBstStick', runId: 'bcBstRun', className: 'stick' }); stickEl = cs.el;
   }
+  stickEl.setAttribute('data-gm-avoid',''); cs?.runEl?.setAttribute('data-gm-avoid','');
   const setStick = (x, y) => { stick[0] = x; stick[1] = y; stickEl.style.setProperty('--sx', `${x * 34}%`); stickEl.style.setProperty('--sy', `${-y * 34}%`); };
   // dead-zone (12 %) + gentle curve: thumb wobble at rest does nothing, fine steps near the centre, full speed at the rim
   const moveStick = e => { const b = stickEl.getBoundingClientRect(); let nx = (e.clientX - b.left) / (b.width / 2) - 1, ny = 1 - (e.clientY - b.top) / (b.height / 2); const l = Math.max(1, Math.hypot(nx, ny)); nx /= l; ny /= l;
@@ -246,10 +255,11 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   function placeChip() {
     const vw = innerWidth, vh = innerHeight; chip.style.visibility = 'hidden';
     let reserved = []; try { reserved = window.__bcNotify?.reserved?.() || []; } catch {}
-    for (const el of hud.querySelectorAll('.cap, .tr, .stick, .bc-wrun, .shipment-reply')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
+    for (const el of hud.querySelectorAll('.cap, .tr, .station-track, .stick, .bc-wrun, .shipment-reply')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
     for (const el of document.querySelectorAll('#bcNotifyLane > .toast, #npcChat:not([hidden]), #bcSwSheet:not([hidden]) .sh')) { const b = el.getBoundingClientRect(); if (b.width > 2 && b.height > 2) reserved.push({ x: b.left, y: b.top, width: b.width, height: b.height }); }
-    const w = Math.min(300, chip.scrollWidth + 4 || 220);
-    const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: () => 42, top: 8, bottom: vh - 8 });
+    chip.style.width = 'max-content';
+    const w = Math.min(300, vw - 24, chip.scrollWidth + 4 || 220);
+    const slot = pickLaneSlot(reserved, { vw, vh, widths: [w, Math.min(w, 240)], aligns: ['center', 'right', 'left'], heightFor: width => { chip.style.width = width + 'px'; return Math.max(44, chip.getBoundingClientRect().height); }, top: 8, bottom: vh - 8 });
     const s = slot || { x: Math.round((vw - w) / 2), y: Math.round(vh * .62) + 8, w };
     lastPlace = { slot, w }; chip.style.transform = `translate(${s.x}px,${s.y}px)`; chip.style.width = s.w + 'px'; chip.style.visibility = ''; placedAt = performance.now();
   }
@@ -274,6 +284,9 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
       if (p) placeChip();
     } else if (p && performance.now() - placedAt > 900) placeChip();
   }
+  // Guide text can wrap on resize or advance to a new objective. Re-place
+  // the physical action chip against the actual occupied header footprint.
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (active && prompt) placeChip(); }).observe($('.nav-head'));
   function wanted() {
     if (!active || riding || !nav) return null;
     if (window.__npcChatOpen || document.querySelector('#bcSwSheet:not([hidden])')) return null;
@@ -432,7 +445,7 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
   function padFrame() {
     if (!pad) return;
     const v = G?.net.gofView?.(), sg = v?.saga && SAGA ? v.saga.objectives : [];
-    pad.setContext({ area: AREA.id, title: 'Burn Station · ' + DECKS[st.level].short, pose: { level: st.level, x: st.x, z: st.z, yaw: st.yaw }, slot: hud.querySelector('.tr'), track: capName.parentElement, drawBase, lifts: liftsFor,
+    pad.setContext({ area: AREA.id, title: 'Burn Station · ' + DECKS[st.level].short, pose: { level: st.level, x: st.x, z: st.z, yaw: st.yaw }, slot: hud.querySelector('.tr'), track: $('.station-track'), drawBase, lifts: liftsFor,
       saga: sg, missions: (v?.missions || []).map(m => ({ ...m })), done: { sela: !!v?.saga && v.saga.obj !== 'm1' },
       idle: v ? 'Market on the Commons · mission board on the Command deck' : '',
       align: v?.saga && SAGA ? { value: v.saga.align, label: v.saga.label } : null,
@@ -487,13 +500,14 @@ export function createStationInterior({ city, onExit, openFleet, test = false, m
     sky.position.set(st.x, 0, st.z);
     updateNpcs(dt, Date.now() / 1000);
     syncDoors(dt);
-    setPrompt(wanted());
     padFrame();
+    const tracked = !!(pad && document.getElementById('bcPadTrack')?.textContent);
+    if (capHint.hidden !== tracked) capHint.hidden = tracked;
+    setPrompt(wanted());
     try { mmo?.()?.walk?.(dt, { level: st.level, x: st.x, z: st.z, yaw: bodyYaw, moving: st.speed > .3 }, { root, floorY: l => nav.floorY(l), low }); } catch (e) { if (!api.mmoError) api.mmoError = String(e).slice(0, 200); }
     if ((capT -= dt) <= 0) {
       capT = .25; const now = performance.now(), name = now < sayUntil ? sayText : 'Burn Station · ' + areaAt(st.level, st.x, st.z);
       if (name !== lastCap) { lastCap = name; capName.textContent = name; capHint.textContent = HINT; }
-      capHint.hidden = !!(pad && document.getElementById('bcPadTrack')?.textContent);
     }
     if (dt > 0) fps = fps ? fps * .9 + (1 / dt) * .1 : 1 / dt;
   }

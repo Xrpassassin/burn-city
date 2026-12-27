@@ -6,14 +6,16 @@ import {chromium} from 'playwright';
 import {CITY_CURB_FLEET,nearCityVehicle} from '../client/js/city-curb-fleet.mjs';
 const origin=process.argv[2]||'http://127.0.0.1:8382',shots=process.env.CITY_SEAT_SHOTS;
 const bay=CITY_CURB_FLEET.find(b=>b.id==='curb-21'),id=bay.id;
-const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+const browsers=[];
 const clients=[],wait={timeout:120000},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 async function until(fn,ms=30000){const deadline=Date.now()+ms;while(Date.now()<deadline){const v=fn();if(v)return v;await delay(80)}A.fail('timed out awaiting real shared curb receipt')}
 async function open(touch){
- // Two full city views share a software rasterizer in CI unlike two
- // independent player devices. Leave the driving phone's raster unchanged;
- // reduce only the passive desktop witness pixel load. Real CSS viewports,
- // input, skinned geometry, GPU readback and live lease rules stay unchanged.
+ // Each actual player has an independent browser and renderer process.
+ // In the shared Chromium process a passive reconnect coincided with a
+ // gap in the active phone's truthful pose delivery beyond the unchanged
+ // server inactivity limit. Isolate the two actual renderers as on two
+ // devices. Keep both real GPU scenes and the existing raster budgets; no synthetic packets, pause, lease or timeout override.
+ const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});browsers.push(browser);
  const cssViewport=touch?{width:390,height:844}:{width:960,height:640};
  const rasterBudget=touch ? .65 : .5;
  const c=await browser.newContext({viewport:cssViewport,deviceScaleFactor:rasterBudget,hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
@@ -117,6 +119,7 @@ async function use(p){
 try{
  const actor=await open(true),freeze=await actor.c.newCDPSession(actor.p);let witness;
  await freeze.send('Page.setWebLifecycleState',{state:'frozen'});try{witness=await open(false)}finally{await freeze.send('Page.setWebLifecycleState',{state:'active'});await freeze.detach()}
+ A.equal(browsers.length,2);A.notEqual(actor.c.browser(),witness.c.browser(),'independent launched native browser processes');
  await actor.p.bringToFront();
  await Promise.all(clients.map(arm));
  const seated=await Promise.all(clients.map(v=>v.p.waitForFunction(()=>window.__seatAudit.some(s=>s.phase==='seated'&&s.drawn),null,wait)));
@@ -212,6 +215,8 @@ try{
   // Existing authoritative disconnect reset restores the same bay and its
   // one occupied driver; no new actor or second lease is fabricated.
   await actor.c.close();
+  const drivePackets=actor.timeline.filter(e=>e.event==='client-p'&&Array.isArray(e.cv));
+  console.log('actual isolated browser driving pose delivery',JSON.stringify({packets:drivePackets.map(e=>e.at),maxObservedGapMs:Math.max(0,...drivePackets.slice(1).map((e,i)=>e.at-drivePackets[i].at))}));
   const restored=await witness.p.waitForFunction(bay=>{
    const q=window.__traffic.loaners.cars.find(v=>v.publicId===bay.id),g=window.__city.S.getObjectByName('NPC vehicle handoff');
    return q?.on&&!q.vacated&&!q.driver&&g?.visible&&Math.hypot(g.position.x-bay.x,g.position.z-bay.z)<.05&&g.children[0].position.x<.6&&!g.children[1].visible?{player:window.__city.P.pos.toArray(),active:window.__cityWanted.active,driver:g.children[0].position.toArray(),row:window.__cityCurbCars.rows.find(r=>r[0]===bay.id)||null}:false;
@@ -230,4 +235,4 @@ try{
  }
  console.log('Shared curb native actual accepted handoff',JSON.stringify({id,actual,audits}));
 }catch(e){for(const c of clients){console.error('SHARED_SEAT_DIAGNOSTIC',JSON.stringify({touch:c.touch,errors:c.errors,rows:c.rows.slice(-15),requests:c.requests,replies:c.replies,events:c.events,pose:c.poses.at(-1),timeline:c.timeline,audit:await c.p.evaluate(()=>({samples:window.__seatAudit,inputs:window.__seatInput,player:window.__city?.P?.pos.toArray(),label:window.__city?.P?.near?.label})).catch(()=>null)}));await capture(c,c.touch?'phone-failed':'desktop-failed').catch(()=>{})}throw e}
-finally{await browser.close()}
+finally{await Promise.all(browsers.map(b=>b.close()))}

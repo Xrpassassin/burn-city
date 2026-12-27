@@ -31,7 +31,7 @@ async function open(touch){
  p.on('pageerror',e=>v.errors.push(e.message));
  p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
   ws.on('framereceived',({payload})=>{try{const m=JSON.parse(payload),r=officer(m);if(r)v.rows.set(r[6],r);if(m.t==='w')v.w=m;if(m.t==='s')v.s=m;if(m.t==='wanted')v.events.push(m);}catch{}});});
- await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'-57.1,8,0.83':'-56.5,7.5,0.83',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,traffic:'1',traffictest:''}),{waitUntil:'commit',timeout:120000});
+ await p.goto(origin+'/?'+new URLSearchParams({mode:'explore',pos:touch?'-55.5,5.6,1.0':'-56.5,7.5,0.83',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:origin,traffic:'1',traffictest:''}),{waitUntil:'commit',timeout:120000});
  await p.bringToFront();await p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__traffic?.ready&&window.__cityCitizens.agents.some(a=>a.named?.id==='rowan-hale'&&a.authorityBound)&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
  await p.evaluate(()=>{
    const trace=window.__westTrace=[],city=window.__city,composer=city.comp,render=composer.render;
@@ -45,8 +45,19 @@ async function open(touch){
  });
  console.log('actual native view ready',JSON.stringify({touch,row:officer(v.w),errors:v.errors}));return v;
 }
-async function framePhoneCrossing(v){
+async function frameCrossing(v){
  const {p,ctx}=v;
+ const player=await p.evaluate(()=>window.__city.P.pos.toArray());
+ // Real player-facing input on BOTH devices; the default desktop follow
+ // distance can place the far sidewalk just outside the ordinary low-tier
+ // rig retention radius (14*1.18m), even while the officer is still visible
+ // as the far instanced model. Never override camera pose or LOD selection.
+ if(!v.touch){
+   const pt=await p.evaluate(()=>{const x=Math.round(innerWidth*.5),y=Math.round(innerHeight*.44);return {x,y,canvas:document.elementFromPoint(x,y)===window.__city.R.domElement};});
+   A.ok(pt.canvas,'actual desktop canvas area for native wheel');
+   await p.mouse.move(pt.x,pt.y);for(let i=0;i<6;i++)await p.mouse.wheel(0,-180);
+   await p.waitForFunction(()=>{const c=window.__city;const d=Math.hypot(c.C.position.x-c.P.pos.x,c.C.position.z-c.P.pos.z);return d>=2.25&&d<2.8},null,{timeout:15000});
+ }else{
    // Real two-finger mobile zoom; bring the existing low-tier rig radius
    // into range of both sidewalks without raising renderer budgets.
    const dev=await ctx.newCDPSession(p);
@@ -63,6 +74,23 @@ async function framePhoneCrossing(v){
      await p.waitForFunction(()=>{const c=window.__city,d=c.C.getWorldDirection(c.C.position.clone());return d.x<-.8&&d.z<-.3},null,{timeout:10000});
    }finally{await dev.detach();}
  }
+ // Both actual legal endpoints and the whole straight crossing between
+ // them must be in the current ordinary frustum AND within the unretained
+ // low-tier near radius. This is a stronger gate than relying on a slot
+ // retained from the near sidewalk. No fabricated actor or camera state.
+ const points=[westPoint(WEST_CURB),westPoint(WEST_FAR)].map(({x,z})=>({x,z}));
+ const framed=await p.waitForFunction(async points=>{
+   const THREE=await import('three'),c=window.__city,cam=c.C,budget=window.__cityCitizens.stats?.budget;
+   if(budget?.nearR!==14)return false;
+   cam.updateMatrixWorld(true);
+   const projected=points.map(({x,z})=>({x,z,d:Math.hypot(x-cam.position.x,z-cam.position.z),body:new THREE.Vector3(x,1.1,z).project(cam).toArray(),tag:new THREE.Vector3(x,2.15,z).project(cam).toArray()}));
+   if(projected.some(q=>q.d>=budget.nearR-.15||[q.body,q.tag].some(ndc=>ndc.some(x=>!Number.isFinite(x))||Math.abs(ndc[0])>=.98||Math.abs(ndc[1])>=.98||Math.abs(ndc[2])>=1)))return false;
+   return {projected,camera:cam.position.toArray(),player:c.P.pos.toArray(),budget,framedAt:performance.now()};
+ },points,{timeout:15000}).then(h=>h.jsonValue());
+ A.ok(Math.hypot(framed.player[0]-player[0],framed.player[2]-player[2])<.05,'actual framing does not move the passive observer');
+ v.framedAt=framed.framedAt;
+ console.log('actual low-tier west crossing framing',JSON.stringify({touch:v.touch,...framed}));
+}
 
 try{
  const observer=raw(),driver=raw(),sol=raw('solana'),sui=raw('sui');
@@ -90,9 +118,9 @@ try{
  try{
    waited=await wait(()=>{const r=westCrossingRow(officer(observer.s));return r?.[9]==='wait'&&r[11]===1?r:null;},'real officer waits at west sidewalk');
    A.equal(waited[10],WEST_CURB);A.equal(waited[5],0);
-   if(native)openViews=await boots;
+   if(native){openViews=await boots;await Promise.all(openViews.map(frameCrossing));}
    // Both actual views receive and draw that same fixed stationary row.
-   const ready=async v=>v.p.waitForFunction(rev=>window.__westTrace?.some(q=>q.revision===rev&&q.rig&&Math.hypot(q.x+58,q.z-4)<.4&&q.tag?.includes('Waiting at the west crossing')&&q.gait<.2),waited[6],{timeout:35000});
+   const ready=async v=>v.p.waitForFunction(({rev,framedAt})=>window.__westTrace?.some(q=>q.completedAt>=framedAt&&q.revision===rev&&q.rig&&Math.hypot(q.x+58,q.z-4)<.4&&q.tag?.includes('Waiting at the west crossing')&&q.gait<.2),{rev:waited[6],framedAt:v.framedAt},{timeout:35000});
    if(native){try{await Promise.all(openViews.map(ready));}catch(e){
       console.log('native wait diagnostic',JSON.stringify(await Promise.all(openViews.map(async v=>({touch:v.touch,wire:officer(v.s),trace:await v.p.evaluate(()=>({player:window.__city.P.pos.toArray(),camera:window.__city.C.position.toArray(),recent:window.__westTrace.slice(-12),tag:window.__cityCitizens.agents.find(a=>a.named?.id==='rowan-hale')?.tag?.textContent,localGraph:window.__traffic.sim?.().G.juncs.filter(j=>Math.hypot(j.x+62,j.z)<.2).map(j=>({x:j.x,z:j.z,signal:j.signal,walks:j.xw}))}))})))));
       if(shots)await Promise.all(openViews.map(v=>v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-failed-wait.png'}).catch(()=>{})));throw e;
@@ -101,7 +129,6 @@ try{
    A.equal(lease(observer)[1],driver.w.id);
    console.log('real occupied crosswalk, identical waiting receipt',JSON.stringify({waited,lease:lease(observer),native}));
    if(shots&&native)await Promise.all(openViews.map(v=>v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-wait.png'})));
-   if(native)await framePhoneCrossing(openViews.find(v=>v.touch));
  }finally{clearInterval(keep);}
  // Leave the actual crossing on the same real seat. A blocked move back
  // during admission must be corrected, never commit the occupied pose.
@@ -138,7 +165,7 @@ try{
       for(let i=1;i<frames.length;i++)A.ok(Math.hypot(frames[i].x-frames[i-1].x,frames[i].z-frames[i-1].z)<=1.6*(frames[i].at-frames[i-1].at)/1000+.06,'completed actual native frame speed bound: '+JSON.stringify([frames[i-1],frames[i]]));
       for(const q of walk){const wire=v.rows.get(q.revision);A.ok(wire&&wire[9]==='cross'&&wire[11]===1);A.deepEqual(observer.rows.get(q.revision),wire);}
       A.ok(!v.events.some(e=>e.active&&e.id===v.w.id));A.deepEqual(v.errors,[]);
-      return {touch:v.touch,waited:frames.find(q=>q.revision===waited[6]),walk:walk.slice(0,3),arrived:frames.findLast(q=>q.revision===arrived[6])};
+      return {touch:v.touch,waited:frames.find(q=>q.revision===waited[6]&&q.completedAt>=v.framedAt&&q.gait<.2),walk:walk.slice(0,3),arrived:frames.findLast(q=>q.revision===arrived[6])};
      }));
      console.log('actual native occupied-to-clear crossing',JSON.stringify(results));
      if(shots)await Promise.all(openViews.map(v=>v.p.screenshot({path:shots+'/'+(v.touch?'phone':'desktop')+'-exit.png'})));

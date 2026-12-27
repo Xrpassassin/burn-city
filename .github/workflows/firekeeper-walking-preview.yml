@@ -89,6 +89,7 @@ jobs:
           - {mode: ownership, compat: '0'}
           - {mode: compatibility, compat: '1'}
           - {mode: hand, compat: 'hand'}
+          - {mode: rollback, compat: 'rollback'}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

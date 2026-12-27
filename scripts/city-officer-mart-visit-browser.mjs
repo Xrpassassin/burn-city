@@ -35,21 +35,47 @@ async function open(touch){
  const p=await ctx.newPage(),v={p,ctx,touch,rows:new Map(),events:[],errors:[]};views.push(v);
  p.on('pageerror',e=>v.errors.push(e.message));
  p.on('websocket',ws=>{if(new URL(ws.url()).searchParams.get('mode')!=='city')return;ws.on('framereceived',({payload})=>{try{packet(v,JSON.parse(payload));}catch{}});});
- // Two actual passive observers in the existing shop, facing the route and
- // counter. Only their debug start position is used; no actor/camera mutation.
- await p.goto(base+'/?'+new URLSearchParams({mode:'explore',pos:touch?'16.3,70.4,-2.25':'15.8,69.8,-2.26',q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,traffic:'1',traffictest:''}),{waitUntil:'commit',timeout:120000});
+ // Two passive observers on either side of the actual open mart aisle,
+ // looking along the final route, rather than only at its endpoint across
+ // the room. Their ordinary follow cameras must see the approach before
+ // a potentially slow renderer tests it; no actor/camera mutation.
+ const yaw=MART_LOCATION.anchor.yaw,x=touch?1.82:3.2,z=3.4;
+ const pos=[MART_LOCATION.anchor.x+x*Math.cos(yaw)+z*Math.sin(yaw),MART_LOCATION.anchor.z-x*Math.sin(yaw)+z*Math.cos(yaw),yaw-Math.PI+(touch?-.12:.12)].join(',');
+ await p.goto(base+'/?'+new URLSearchParams({mode:'explore',pos,q:'low',noguide:'1',noenv:'1',synccompile:'1',live:'0',noaegis:'1',skybox:'0',space:'0',spacegame:'0',gof:'0',spacemmo:'0',citysrv:base,traffic:'1',traffictest:''}),{waitUntil:'commit',timeout:120000});
  await p.waitForFunction(()=>window.__ready&&window.__cityLife?.ready&&window.__cityCitizens?.ready&&window.__traffic?.ready&&window.__cityCitizens.agents.some(a=>a.named?.id==='rowan-hale'&&a.authorityBound)&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,{timeout:120000});
  A.ok(await p.evaluate(()=>window.__cityLife.aionMartLocation?.()?.id==='mart'),'actual native canonical store geometry binds before trip');
- const aim=await p.evaluate(async counter=>{
-   const T=await import('three'),c=window.__city;c.C.updateMatrixWorld(true);
-   const q=new T.Vector3(counter.x,1.4,counter.z).project(c.C);
-   return {ndc:q.toArray(),player:c.P.pos.toArray(),camera:c.C.position.toArray(),yaw:c.input.yp.yaw};
- },MART_LOCATION.counter);
- console.log('actual counter camera preflight',JSON.stringify({touch,...aim}));
- A.ok(aim.ndc.every(Number.isFinite)&&Math.abs(aim.ndc[0])<.95&&Math.abs(aim.ndc[1])<.95&&Math.abs(aim.ndc[2])<1,'actual counter is framed before the trip');
+ // Certify a contiguous 5.5m of the actual final aisle (about 4.8s at
+ // the real walking pace) and endpoint, not just a narrow camera glimpse
+ // that a software-rendered frame could entirely miss. Use the actual
+ // mounted shop's solid boxes, honest native camera and normal low rig budget.
+ const approachPoints=Array.from({length:23},(_,i)=>martPoint(MART_END-5.5+i*.25));
+ const aim=await p.waitForFunction(async ({counter,points})=>{
+   const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),c=window.__city;
+   const layout=window.__cityLife.shops.find(s=>s.id==='mart')?.layout,budget=window.__cityCitizens.stats?.budget;
+   if(!layout||budget?.nearR!==14)return false;c.C.updateMatrixWorld(true);
+   const cam=c.C.position,q=new T.Vector3(counter.x,1.4,counter.z).project(c.C);
+   const summary=points.map(p=>{
+    const body=[1.1,1.7].map(y=>new T.Vector3(p.x,y,p.z)),ndc=body.map(v=>v.clone().project(c.C).toArray());
+    return {distance:Math.hypot(p.x-cam.x,p.z-cam.z),visible:body.every(v=>!shopOccludes(layout,cam,v)),ndc};
+   });
+   if(!q.toArray().every(Number.isFinite)||Math.abs(q.x)>=.95||Math.abs(q.y)>=.95||Math.abs(q.z)>=1||summary.some(p=>!p.visible||p.distance>=budget.nearR-.15||p.ndc.some(ndc=>!ndc.every(Number.isFinite)||Math.abs(ndc[0])>=.95||Math.abs(ndc[1])>=.95||Math.abs(ndc[2])>=1)))return false;
+   return {ndc:q.toArray(),player:c.P.pos.toArray(),camera:cam.toArray(),yaw:c.input.yp.yaw,nearR:budget.nearR,points:summary.length,maxRadius:Math.max(...summary.map(p=>p.distance)),maxNdcX:Math.max(...summary.flatMap(p=>p.ndc.map(n=>Math.abs(n[0]))))};
+ },{counter:MART_LOCATION.counter,points:approachPoints},{timeout:15000}).then(h=>h.jsonValue());
+ console.log('actual counter and contiguous aisle camera preflight',JSON.stringify({touch,...aim}));
+ A.ok(aim.ndc.every(Number.isFinite)&&Math.abs(aim.ndc[0])<.95&&Math.abs(aim.ndc[1])<.95&&Math.abs(aim.ndc[2])<1&&aim.points===23,'actual 5.5m approach aisle and counter are framed before the trip');
 
- await p.evaluate(({counter,end,capture})=>{
+ await p.evaluate(async ({counter,end,far,capture})=>{
+  const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),layout=window.__cityLife.shops.find(s=>s.id==='mart').layout;
   const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render,captures=new Map();
+  const bodyVisible=q=>{
+   const cam=city.C.position,budget=window.__cityCitizens.stats?.budget;
+   if(budget?.nearR!==14||Math.hypot(q.x-cam.x,q.z-cam.z)>=budget.nearR)return false;
+   return [1.1,1.7].every(y=>{const p=new T.Vector3(q.x,y,q.z),n=p.clone().project(city.C);return !shopOccludes(layout,cam,p)&&n.toArray().every(Number.isFinite)&&Math.abs(n.x)<.98&&Math.abs(n.y)<.98&&Math.abs(n.z)<1;});
+  };
+  // The compositor can draw the previously bound row after the socket has
+  // received a newer walk row. Require both actual receipts, the exact rig
+  // binding revision, and that the authority is still in the walk phase.
+  const walking=q=>q?.rig&&q.approachVisible&&q.gait>.1&&q.distance>far&&q.distance<end-.3&&!q.active&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&q.tag?.includes('Walking to the mart')&&q.boundReceipt?.[6]===q.revision&&q.boundReceipt[8]==='aion-north-mart'&&q.boundReceipt[9]==='walk'&&q.boundReceipt[11]===1&&q.receipt?.[6]>=q.revision&&q.receipt[8]==='aion-north-mart'&&q.receipt[9]==='walk'&&q.receipt[11]===1&&q.distance<=q.boundReceipt[10]+.01;
   // A server arrival receipt changes the activity label before a slow
   // renderer's bounded walking pose reaches the destination. Only the same
   // completed frame that proves receipt, rig, actual position and passive
@@ -68,14 +94,17 @@ async function open(touch){
    let result;try{result=render.apply(this,args);}finally{if(mesh)mesh.onAfterRender=old;}
    if(a?.authorityBound&&trace.length<4096){
     const receipt=window.__citySharedResidents?.find(r=>r[0]==='rowan-hale');
-    const q={at:window.__cityCitizens.socialFrameAt,completedAt:performance.now(),revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null,receipt:receipt?.slice()||null};
-    trace.push(q);
+    const q={at:window.__cityCitizens.socialFrameAt,completedAt:performance.now(),revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null,receipt:receipt?.slice()||null,boundReceipt:a.westReceipt?.row.slice()||null};
+    if(q.rig&&q.distance>far&&q.distance<end-.3)q.approachVisible=bodyVisible(q);
+    const previous=trace.at(-1);trace.push(q);
     // Save the actual matching compositor frame, not a later screenshot
     // after the fixed server-side counter pause has ended. Asynchronous
     // bitmap copy keeps the gameplay frame and authority clock untouched.
-    if(capture&&qualified(q,q.revision)&&!captures.has(q.revision)){
+    const approachFrame=walking(previous)&&walking(q)&&q.completedAt>previous.completedAt&&q.distance>previous.distance+.02;
+    const captureKey=qualified(q,q.revision)?q.revision:approachFrame?'approach':null;
+    if(capture&&captureKey!==null&&!captures.has(captureKey)){
      const source=city.R.domElement;
-     captures.set(q.revision,createImageBitmap(source).then(bitmap=>{
+     captures.set(captureKey,createImageBitmap(source).then(bitmap=>{
       const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
       const sample=document.createElement('canvas');sample.width=32;sample.height=32;
       const ctx=sample.getContext('2d',{willReadFrequently:true});
@@ -90,7 +119,7 @@ async function open(touch){
    }
    return result;
   };
- },{counter:MART_LOCATION.counter,end:MART_END,capture:!!shots});
+ },{counter:MART_LOCATION.counter,end:MART_END,far:MART_FAR,capture:!!shots});
  console.log('native passive actual mart view ready',JSON.stringify({touch,row:officer(v.w)}));return v;
 }
 let keep;
@@ -143,7 +172,23 @@ try{
    A.ok(gap(counter)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
    A.deepEqual(counter.receipt,arrived,'exact authority still at counter in the matching rendered frame');
    console.log('actual counter visual arrival gap',JSON.stringify({touch:v.touch,first:gap(firstTagged),matched:gap(counter),firstAt:firstTagged.completedAt,matchedAt:counter.completedAt,revision:counter.revision}));
-   A.deepEqual(v.rows.get(arrived[6]),arrived);A.ok(trace.some(q=>q.rig&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3),'actual rig visible approaching mart');
+   A.deepEqual(v.rows.get(arrived[6]),arrived);
+   const visibleApproach=q=>q?.rig&&q.approachVisible&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3&&!q.active&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&q.tag?.includes('Walking to the mart')&&q.boundReceipt?.[6]===q.revision&&q.boundReceipt[8]==='aion-north-mart'&&q.boundReceipt[9]==='walk'&&q.boundReceipt[11]===1&&q.receipt?.[6]>=q.revision&&q.receipt[8]==='aion-north-mart'&&q.receipt[9]==='walk'&&q.receipt[11]===1&&q.distance<=q.boundReceipt[10]+.01;
+   const approaches=trace.filter(visibleApproach);
+   const consecutive=trace.findIndex((q,i)=>i>0&&visibleApproach(trace[i-1])&&visibleApproach(q)&&q.completedAt>trace[i-1].completedAt&&q.distance>trace[i-1].distance+.02);
+   console.log('actual native approach frame evidence',JSON.stringify({touch:v.touch,qualifying:approaches.map(q=>({revision:q.revision,latestRevision:q.receipt[6],distance:q.distance,gait:q.gait,completedAt:q.completedAt})),consecutive,near:trace.filter(q=>q.distance>MART_END-6&&q.distance<MART_END).map(q=>({distance:q.distance,revision:q.revision,rig:q.rig,visible:q.approachVisible,tag:q.tag,gait:q.gait,receipt:q.receipt,boundReceipt:q.boundReceipt,active:q.active,root:q.root,x:q.x,z:q.z,rootGap:q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)}))}));
+   A.ok(trace.some(q=>q.rig&&q.gait>.1&&q.distance>MART_FAR&&q.distance<MART_END-.3),'actual rig visible approaching mart');
+   A.ok(consecutive>0,'at least two consecutive completed drawn, unobstructed native approach frames moving along actual route');
+   for(const q of approaches){
+     A.deepEqual(v.rows.get(q.revision),q.boundReceipt);A.deepEqual(observers[0].rows.get(q.revision),q.boundReceipt);
+     A.deepEqual(v.rows.get(q.receipt[6]),q.receipt);A.deepEqual(observers[0].rows.get(q.receipt[6]),q.receipt);
+     const pt=martPoint(q.distance,1);A.ok(Math.hypot(q.x-pt.x,q.z-pt.z)<.1,'actual drawn rig follows canonical route');
+   }
+   if(shots){
+    const walkFrame=trace[consecutive],walkImage=await v.p.evaluate(()=>window.__martCounterCapture('approach'));
+    A.ok(walkImage?.png?.startsWith('data:image/png;base64,')&&walkImage.gpuColors>8,'actual matching GPU approach image');A.equal(walkImage.revision,walkFrame.revision);A.equal(walkImage.completedAt,walkFrame.completedAt);
+    writeFileSync(shots+'/'+(v.touch?'phone':'desktop')+'-approach.png',Buffer.from(walkImage.png.split(',')[1],'base64'));
+   }
    A.ok(trace.some(q=>q.localCross&&Math.hypot(q.localCross.junction[0],q.localCross.junction[1]-62)<.2&&v.rows.get(q.localCross.revision)?.[9]==='cross'),'same actual north crossing reaches each local native traffic graph');
    A.deepEqual(v.errors,[]);console.log('actual native counter',JSON.stringify({touch:v.touch,counter}));
    if(shots){

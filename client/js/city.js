@@ -19,7 +19,7 @@ import { chainCity } from './chain-city.mjs';
 // 3) City chat panel + speech bubbles (signed-in XAMAN accounts post; stored + moderated by the social backend).
 // No keys, no signing, no custody: trades open on xrpburn.com in the user's own wallet.
 import * as THREE from 'three';
-import {isBurnedKnightReceipt,firekeeperSelfProof} from './firekeeper-player-look.mjs';
+import {isBurnedKnightReceipt,firekeeperSelfProof,firekeeperPresentationEnabled} from './firekeeper-player-look.mjs';
 import { buildNftChar, disposeNftChar } from './nftchar.js';
 import * as NftPick from './nftpick.js';
 import { droneGeo } from './drone.js';
@@ -33,7 +33,7 @@ const SRV=trustedServer(Q.get('citysrv'));
 const requestedCity=Q.get('city');
 const cityRoom=chainCity(requestedCity)&&enabledPlanet(requestedCity,await universeRoutes())?requestedCity:'xrpl';
 window.__cityRoom=cityRoom;
-const firekeeperPreview=Q.get('firekeeper')==='1'&&cityRoom==='xrpl';
+const firekeeperPreview=firekeeperPresentationEnabled(cityRoom,Q.get('firekeeper'));
 const civicRequested=Q.get('civicsim')==='1'&&cityRoom==='xrpl';
 if(civicRequested)civicPrecinctChannel.start(cityRoom,null);
 const WS=SRV.replace(/^http/,'ws')+'/?mode=city'+(cityRoom==='xrpl'?'':'&city='+encodeURIComponent(cityRoom));

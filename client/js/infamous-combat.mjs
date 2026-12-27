@@ -21,10 +21,19 @@ export function makeInfamousCombat() {
   const bones = new WeakMap();
   function rig(avatar) {
     let r = bones.get(avatar);
-    const visual = avatar.getObjectByName('gas-mask-guy');
+    // Only the verified exact NFT presentation selects this rig. Its
+    // fallback and every ordinary avatar retain the existing combat path.
+    const nft=avatar.userData.nftCharacter;
+    const special=nft?.userData.representation==='burned-knight-verified'?nft.getObjectByName('firekeeper-burned-knight-visual'):null;
+    const visual = special || avatar.getObjectByName('gas-mask-guy');
     if (r && r.visual === visual) return r;
     r = { visual, map: {} };
-    avatar.traverse(n => { if (/^(upperarm|forearm|hand)\.[LR]$|^(chest|spine)$/.test(n.name || '') && !r.map[n.name]) r.map[n.name] = n; });
+    if(special)special.traverse(n=>{
+      const arm=n.isBone&&/^(upperarm|forearm|hand)[._]?([LR])$/.exec(n.name);
+      const key=arm?arm[1]+'.'+arm[2]:n.isBone&&/^(chest|spine)$/.test(n.name)?n.name:null;
+      if(key&&!r.map[key])r.map[key]=n;
+    });
+    else avatar.traverse(n => { if (/^(upperarm|forearm|hand)\.[LR]$|^(chest|spine)$/.test(n.name || '') && !r.map[n.name]) r.map[n.name] = n; });
     bones.set(avatar, r);
     return r;
   }

@@ -313,6 +313,8 @@
   "client/assets/infamous-vehicles/vesper-muscle.glb": "b85a3160409920dd32dab8486bf9548feecfe56248220a9cd9ac4b4224691f59",
   "client/assets/infamous-vehicles/vigil-interceptor.glb": "26d4a04d1d403157fe54967ca49a8bc95d407fe527ba5fba6dab04ea98ad0b55",
   "client/assets/infamous-vehicles/warden-mech.glb": "b5bf8842cfb43e11fe60d32e0781fc3850a239d61f7605543b87471ebc140558",
+  "client/assets/nft-avatars/prototypes/burned-knight-local-far.glb": "f103d8f0d6fe44c54e0e0046992ef53310b5b12d1c807dbad949bfeb349cc83a",
+  "client/assets/nft-avatars/prototypes/burned-knight-local-near.glb": "910800457c6ee69d30bd9697d83a20a5bbb5ee5107e450fe3c2cbc777c8454c2",
   "client/assets/players/gas-mask-guy-body.bin": "2c366e229ca742b6d782358f1d30ed724d6f9edc51e854d230276e41d75d58e7",
   "client/assets/players/gas-mask-guy-body.gltf": "a596906a2793a6fe0b8792c3f1209bf3649fedadf876490a46da4a3fb6ab95e7",
   "client/assets/players/gas-mask-guy-lod.bin": "55a9a03943f20745be178bc3e010784f79d14657fad91a2a7d2820f9a01579c5",

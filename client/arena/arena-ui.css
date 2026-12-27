@@ -106,3 +106,13 @@ a{color:var(--ember-hi)!important}
 }
 /* phone cleanup (sw bc-v67-hub): lobby checkbox rows are 44px tap targets */
 @media (pointer:coarse){label:has(>input[type=checkbox]){display:inline-flex;align-items:center;gap:6px;min-height:44px}}
+
+/* Compact arena lobby: the full-width stacked cards leave no 44px clear
+   target for the shared Settings gear. Reserve a real non-scrolling top
+   strip only when this lobby and its modern gear exist. Gameplay, other
+   game lobbies, wider screens and ?menu=classic retain their old layout. */
+@media (max-width:360px){
+  body:has(#bcMenuGear) #menu:not([hidden]):has(> #tron){
+    top:calc(56px + var(--sa-t));
+  }
+}

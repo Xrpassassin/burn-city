@@ -10,10 +10,13 @@ const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-
 const clients=[],wait={timeout:120000},delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 async function until(fn,ms=30000){const deadline=Date.now()+ms;while(Date.now()<deadline){const v=fn();if(v)return v;await delay(80)}A.fail('timed out awaiting real shared curb receipt')}
 async function open(touch){
- // Two full city views share a software rasterizer in CI. Keep their real CSS
- // viewports and input coordinates, but render fewer pixels per view. This
- // does not slow, extend, or forge any live vehicle/wanted leases.
- const c=await browser.newContext({viewport:touch?{width:390,height:844}:{width:960,height:640},deviceScaleFactor:.65,hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
+ // Two full city views share a software rasterizer in CI unlike two
+ // independent player devices. Leave the driving phone's raster unchanged;
+ // reduce only the passive desktop witness pixel load. Real CSS viewports,
+ // input, skinned geometry, GPU readback and live lease rules stay unchanged.
+ const cssViewport=touch?{width:390,height:844}:{width:960,height:640};
+ const rasterBudget=touch ? .65 : .5;
+ const c=await browser.newContext({viewport:cssViewport,deviceScaleFactor:rasterBudget,hasTouch:touch,isMobile:touch,serviceWorkers:'block'});
  await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const p=await c.newPage(),rows=[],requests=[],replies=[],poses=[],events=[],errors=[],welcomes=[],timeline=[];
@@ -33,6 +36,9 @@ async function open(touch){
  await p.bringToFront();
  await p.waitForFunction(()=>window.__ready&&window.__cityCurbCars?.enabled&&window.__traffic?.loaners?.cars.some(c=>c.publicId&&c.on)&&getComputedStyle(document.querySelector('#loader')).visibility==='hidden',null,wait);
  A.equal(welcomes.at(-1)?.room,'xrpl');
+ const raster=await p.evaluate(()=>({css:[innerWidth,innerHeight],dpr:devicePixelRatio,canvas:[window.__city.R.domElement.width,window.__city.R.domElement.height]}));
+ A.deepEqual(raster.css,[cssViewport.width,cssViewport.height]);A.ok(Math.abs(raster.dpr-rasterBudget)<.01&&raster.canvas.every(x=>x>0),'actual native viewport/raster '+JSON.stringify(raster));
+ console.log(touch?'phone actor raster':'desktop passive raster',JSON.stringify(raster));
  return client;
 }
 async function arm(client){
@@ -40,7 +46,7 @@ async function arm(client){
   const THREE=await import('three'),city=window.__city;
   const audit=window.__seatAudit=[],initial=city.P.pos.toArray(),look=[city.input.yp.yaw,city.input.yp.pitch];
   window.__seatShots={};window.__seatInput=[];
-  addEventListener('touchstart',e=>{if(e.target.closest?.('#tUse'))window.__seatInput.push({trusted:e.isTrusted,label:city.P.near?.label});},{capture:true,passive:true});
+  addEventListener('touchstart',e=>{if(e.target.closest?.('#tUse'))window.__seatInput.push({trusted:e.isTrusted,label:city.P.near?.label,at:performance.now(),lock:!!window.__exploreLock?.(),prompt:document.getElementById('prompt')?.textContent});},{capture:true,passive:true});
   const once=new Set();
   window.__preRender.push(()=>{
    const all=[];city.S.traverse(o=>{if(o.name==='NPC vehicle handoff'&&o.visible)all.push(o)});
@@ -119,9 +125,17 @@ try{
  const self=actor.welcomes.at(-1).id,other=witness.welcomes.at(-1).id;
  A.ok(await until(()=>actor.poses.some(p=>p.md==='w'&&nearCityVehicle(p,bay))));
  await use(actor.p);
- await actor.p.waitForFunction(()=>window.__city.P.near?.label==='Confirm take · enters INFAMOUS'&&!window.__cityWanted.active,null,{timeout:30000});
+ // Confirmation has a real short lifetime. Read the visible prompt AND
+ // actual USE hit-point in the same rendered state, then send the trusted
+ // native second touch directly (no extra renderer round trip).
+ const confirmHit=await actor.p.waitForFunction(()=>{
+  const label='Confirm take · enters INFAMOUS',prompt=document.getElementById('prompt'),el=document.getElementById('tUse');
+  if(window.__cityWanted.active||window.__city.P.near?.label!==label||!prompt||!el||prompt.hidden||!prompt.getClientRects().length||getComputedStyle(prompt).visibility!=='visible'||!prompt.textContent.endsWith(label))return false;
+  const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+  return document.elementFromPoint(x,y)?.closest('#tUse')?{x,y,at:performance.now()}:false;
+ },null,{timeout:30000}).then(h=>h.jsonValue());
  A.equal(actor.requests.length,0);
- await use(actor.p);
+ await actor.p.touchscreen.tap(confirmHit.x,confirmHit.y);
  await until(()=>actor.replies.some(r=>r.id===id&&r.op==='granted'));
  // No serial evaluations or screenshots during the short handoff. Both
  // real WebGL loops record the actual existing rig when it is drawn.
@@ -139,6 +153,9 @@ try{
  for(const r of actual)A.ok(witness.rows.some(s=>JSON.stringify(s.row)===JSON.stringify(r)),'same exact server receipt to both browsers');
  A.equal(actor.requests.filter(r=>r.op==='claim'&&r.id===id).length,1);A.equal(witness.requests.length,0);
  A.equal(audits[0].inputs.length,2);A.ok(audits[0].inputs.every(e=>e.trusted));
+ A.ok(audits[0].inputs[0].label?.startsWith('Take '));
+ A.equal(audits[0].inputs[1].label,'Confirm take · enters INFAMOUS','second trusted touch must actually hit the active consent prompt');
+ console.log('native two-step consent',JSON.stringify({observedAt:confirmHit.at,inputs:audits[0].inputs,secondDelayMs:audits[0].inputs[1].at-confirmHit.at}));
  for(const [i,a] of audits.entries()){
   const seated=a.samples.find(s=>s.phase==='seated'),exit=a.samples.find(s=>s.phase==='exit');
   A.ok(seated?.drawn&&exit?.drawn,'actual seated and exit rig drawn '+JSON.stringify(a.samples));

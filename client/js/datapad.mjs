@@ -12,11 +12,13 @@ let instance = null;
 const TOUR_KEY = 'bc.datapad.tour.v1';
 
 const CSS = `
+#bcPadBtn .ic,#bcStLogBtn .ic{width:20px;height:20px;display:inline-block;vertical-align:-5px;flex:none}
 #bcPadBtn{pointer-events:auto;min-width:44px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid #ffb35c;background:#1c1206e6;color:#ffd79a;font:800 13px system-ui;cursor:pointer;touch-action:manipulation;white-space:nowrap}
 #bcBst .tr #bcPadBtn{min-height:44px}
 body.bc-sw-fight #bcPadBtn{display:none!important}
 @media (max-width:360px){#bcPadBtn .lbl{display:none}}
 @media (max-width:440px){#bcSpaceHud .bot:has(#bcPadBtn){flex-wrap:nowrap;gap:6px}#bcSpaceHud .bot:has(#bcPadBtn) #bcSpRet{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bcSpaceHud .bot #bcPadBtn .lbl,#bcSpaceHud .bot #bcStLogBtn .lbl{display:none}}
+@media (max-width:360px){#bcSpaceHud .bot:has(#bcPadBtn) #bcSpRet{white-space:normal;line-height:1.15;padding:3px 8px;text-overflow:clip}}
 #bcPad{position:fixed;inset:0;z-index:62;display:flex;align-items:center;justify-content:center;background:#0008;pointer-events:auto;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom))}
 #bcPad[hidden]{display:none}
 #bcPad .pad{position:relative;width:min(560px,100%);max-height:100%;display:flex;flex-direction:column;border-radius:18px;border:2px solid #ff9a4a;background:radial-gradient(120% 90% at 50% 0%,#2a1608f4,#0b0705f6);
@@ -47,7 +49,7 @@ body.bc-sw-fight #bcPadBtn{display:none!important}
 export function getDatapad() {
   if (instance || !DATAPAD_ON) return instance;
   const st = document.createElement('style'); st.textContent = CSS; document.head.append(st);
-  const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'bcPadBtn'; btn.setAttribute('aria-label', 'Datapad (M)'); btn.innerHTML = '📟<span class="lbl"> Pad</span>'; btn.hidden = true;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'bcPadBtn'; btn.setAttribute('aria-label', 'Datapad (M)'); btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="2.5" width="14" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="8" y="5.5" width="8" height="6" rx="1" fill="currentColor" opacity=".55"/><path d="M8 14.5h8M8 17.5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span class="lbl"> Pad</span>';   // inline SVG, not the 📟 emoji: phones without that glyph drew an empty box btn.hidden = true;
   for (const ev of ['pointerdown', 'pointerup', 'touchstart']) btn.addEventListener(ev, e => e.stopPropagation(), { passive: true });
   btn.addEventListener('click', e => { e.stopPropagation(); toggle(); });
   const root = document.createElement('div'); root.id = 'bcPad'; root.hidden = true; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Datapad');

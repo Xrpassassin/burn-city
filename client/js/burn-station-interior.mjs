@@ -41,7 +41,7 @@ function css() {
 #bcBst .cap small{display:block;font-weight:500;opacity:.72;font-size:11px}
 #bcBst button{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;font:700 14px system-ui;color:#fff3ea;background:#1a120ce6;border:1px solid #ff8a3a;border-radius:10px;min-height:44px;min-width:44px}
 #bcBst .leave{min-height:36px;padding:4px 10px;font-size:13px;border-color:#ffffff55;background:#0d1016e6;white-space:nowrap}
-#bcBst .tr #bcStLogBtn{min-height:36px;padding:0 9px;font:700 13px system-ui;border-color:#ffd24a;background:#1c1606e6;color:#fff6d8}
+#bcBst .tr #bcStLogBtn{min-height:44px;padding:0 9px;font:700 13px system-ui;border-color:#ffd24a;background:#1c1606e6;color:#fff6d8}
 @media(max-width:440px){#bcBst .leave .l{display:none}}
 #bcBst .stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 22px);width:clamp(96px,26vw,124px);height:clamp(96px,26vw,124px);border-radius:50%;display:grid;place-items:center;padding:0;background:#1a120cb0}
 #bcBst .stick i{width:43%;height:43%;border-radius:50%;background:#ff9a4a88;border:1px solid #ffc89a;transform:translate(calc(var(--sx,0%) * 2),calc(var(--sy,0%) * 2));pointer-events:none}

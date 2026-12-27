@@ -68,7 +68,7 @@ const CSS = `
 #bcGofHangar[data-tab=yard] .pv,#bcGofHangar[data-tab=path] .pv{height:clamp(104px,17dvh,190px)}
 #bcGofHangar[data-tab=yard] .bars,#bcGofHangar[data-tab=path] .bars{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 8px;font-size:10.5px}
 #bcGofHangar[data-tab=yard] .st p,#bcGofHangar[data-tab=path] .st p{flex-direction:column;gap:0}#bcGofHangar[data-tab=yard] .st em,#bcGofHangar[data-tab=path] .st em{font-size:11px}
-#bcGofHangar .msg{flex:none;min-height:18px;padding:2px 14px 6px;color:#ffd38a;font-size:12.5px}
+#bcGofHangar .msg{flex:none;margin:0;min-height:18px;padding:2px 14px 6px;color:#ffd38a;font-size:12.5px}
 @media (max-height:640px){#bcGofHangar .pv{height:clamp(110px,21dvh,150px)}#bcGofHangar .bars{gap:2px 12px}#bcGofHangar .hulls{padding-top:6px}}
 @media (prefers-reduced-motion:reduce){#bcGofHangar .gh{transition:none}}
 `;
@@ -179,7 +179,7 @@ function build() {
         const pt = el('span', 'pt'); paintPortrait(pt, id); r.append(pt);
         const tx = el('div', 'tx'), b = el('b', '', e.name); b.append(el('span', 'tier', 'T' + ['', 'I', 'II', 'III'][e.tier])); tx.append(b);
         const sm = el('small'), d = (v, k) => { if (!v || e.flying) return; const i = el('i', v > 0 ? 'up' : 'dn', ` ${v > 0 ? '+' : ''}${k === 'handling' ? v.toFixed(2) : fmt(v)}`); sm.append(i); };
-        sm.append(`${e.clsName} · hull ${fmt(e.stats.hull)}`); d(e.delta.hull); sm.append(` · cargo ${fmt(e.stats.cargo)}`); d(e.delta.cargo); sm.append(` · ${e.hardpoints} guns · ${e.wings} wings`);
+        sm.append(`${e.clsName} · hull ${fmt(e.stats.hull)}`); d(e.delta.hull); sm.append(` · cargo ${fmt(e.stats.cargo)}`); d(e.delta.cargo); sm.append(` · ${e.hardpoints} gun${e.hardpoints === 1 ? '' : 's'} · ${e.wings} wing${e.wings === 1 ? '' : 's'}`);
         tx.append(sm);
         if (!e.owned && !e.unlocked) tx.append(el('small', '', `Unlock: own the ${e.requiresName}`));
         r.append(tx);

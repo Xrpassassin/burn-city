@@ -53,10 +53,10 @@ const station = (id, name, region, description, local, gear) => Object.freeze({
 export const STATIONS = Object.freeze({
   cinder: station('cinder', 'Cinder Gate', 'Near Orbit', 'A well-supplied port close to home. Good prices on food and structural parts.',
     { food: 70, alloys: 81, iron: 125, cobalt: 120, ice: 98, titanium: 120, iridium: 125, 'intact-core': 115, circuits: 108 },
-    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'gun-plasma', 'cb1', 'prospector', 'talon', 'mender', 'striker']),
+    ['laser-basic', 'laser-pulse', 'shield-basic', 'shield-vector', 'boost-basic', 'boost-ion', 'gun-basic', 'gun-ion', 'gun-plasma', 'cb1', 'prospector', 'talon', 'mender', 'striker', 'zenith']),
   helios: station('helios', 'Helios Refinery', 'Foundry Belt', 'Ore is plentiful here. The refinery crew pays a premium for food, fuel and medical supplies.',
     { iron: 62, cobalt: 65, titanium: 70, silica: 72, alloys: 68, food: 144, meds: 136, fuel: 132, fabric: 127, 'intact-core': 143 },
-    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'gun-acid', 'cb1', 'prospector', 'warden']),
+    ['laser-basic', 'laser-pulse', 'laser-deep', 'shield-basic', 'boost-basic', 'gun-basic', 'gun-acid', 'cb1', 'prospector', 'warden', 'striker', 'zenith']),
   veil: station('veil', 'Veil Outpost', 'Outer Reach', 'A remote patrol base that exports rare ore and avionics, and pays extra for supplies.',
     { iridium: 65, circuits: 65, ice: 75, food: 148, meds: 145, fuel: 133, fabric: 132, alloys: 129, 'intact-core': 106 },
     ['laser-basic', 'shield-basic', 'shield-vector', 'shield-bastion', 'boost-ion', 'boost-fusion', 'gun-basic', 'gun-ion', 'gun-lance', 'gun-plasma', 'gun-acid', 'gun-beam', 'cb1', 'raptor', 'vanguard', 'talon', 'mender', 'warden', 'striker', 'zenith']),

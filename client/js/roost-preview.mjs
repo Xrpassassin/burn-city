@@ -44,7 +44,7 @@ export function mountRoostPreview(host, { asset = null } = {}) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, .05, 40);
-  scene.add(new THREE.HemisphereLight(0xffe2bf, 0x4a3326, 1.25));
+  scene.add(new THREE.HemisphereLight(0xffe6c8, 0x3d4a5c, 1.15));
   const key = new THREE.DirectionalLight(0xffd9a8, 2.6);
   key.position.set(2.2, 3.4, 2.6); key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -52,7 +52,7 @@ export function mountRoostPreview(host, { asset = null } = {}) {
   key.shadow.bias = -.0008; key.shadow.radius = 4;
   scene.add(key);
   const fill = new THREE.DirectionalLight(0xffc08a, .7); fill.position.set(-2.5, 1.4, 1.8); scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xfff1dc, 1.6); rim.position.set(-1.2, 2.2, -2.8); scene.add(rim);
+  const rim = new THREE.DirectionalLight(0xbcd8ff, 1.35); rim.position.set(-1.2, 2.2, -2.8); scene.add(rim);
 
   const floor = new THREE.Mesh(new THREE.CircleGeometry(1.25, 48), new THREE.ShadowMaterial({ opacity: .38 }));
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
@@ -76,7 +76,7 @@ export function mountRoostPreview(host, { asset = null } = {}) {
   function frame() {
     const box = new THREE.Box3().setFromObject(pivot);
     const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(size.y, size.x, size.z) * .62;
+    const radius = Math.max(size.y, size.x, size.z) * .68;
     const dist = radius / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1 / Math.max(.55, camera.aspect) : 1);
     camera.position.set(0, center.y + dist * .22, dist * 1.02);
     camera.lookAt(0, center.y * .92, 0);
@@ -97,6 +97,8 @@ export function mountRoostPreview(host, { asset = null } = {}) {
     });
     host.dataset.finish = next.finish || 'natural';
     host.dataset.laser = next.laser ? 'on' : 'off';
+    // Reframe so a maxed 1.40x apex chicken (plus tail fan, crest and crown) fits without cropping.
+    if (loaded) { frame(); if (!running) renderOnce(); }
   }
 
   const ready = (asset ? Promise.resolve(asset) : loadHenAsset()).then(gltf => {

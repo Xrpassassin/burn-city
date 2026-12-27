@@ -192,6 +192,10 @@ export function startRaccoonCompanions() {
   addEventListener('bc:wallet-changed', walletChanged);
   addEventListener('storage', e => { if (e.key === 'bcToken' || e.key === 'bcAcct') walletChanged(); });
   walletChanged();
+  // Late-appearing session (token restored after init, or first check never landed): re-check once shortly after init and whenever the tab is shown again.
+  const lateRestore = () => { let tok = ''; try { tok = localStorage.getItem('bcToken') || ''; } catch {} const acct = account(); if (tok && (!acct || state.checkedFor !== acct)) { if (acct) void refreshCompanion({ fresh: true }); } };
+  setTimeout(lateRestore, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lateRestore(); });
   setInterval(() => { if (!document.hidden && account()) void refreshCompanion(); }, 10 * 60e3);
 
   const city = () => window.__city;

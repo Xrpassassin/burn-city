@@ -21,7 +21,7 @@ const account = () => { try { return localStorage.bcToken && localStorage.bcAcct
 const token = () => { try { return localStorage.bcToken || ''; } catch { return ''; } };
 
 // ---- shared state -------------------------------------------------------------------------------
-const state = { owner: false, checkedFor: '', on: false, finishes: [], pending: null };
+const state = { owner: false, checkedFor: '', on: false, finishes: [], looks: [], pending: null };
 const listeners = new Set();
 const emit = () => { for (const f of listeners) try { f(chickenStatus()); } catch {} try { dispatchEvent(new Event('bc-chicken-companion')); } catch {} };
 export function chickenStatus() {
@@ -50,6 +50,7 @@ function applyServer(acct, info) {
   state.owner = !!info?.owner;
   state.on = !!(info?.owner && info?.enabled);
   state.finishes = state.owner ? cleanFinishes(info?.finishes) : [];
+  state.looks = state.owner && Array.isArray(info?.looks) ? info.looks.slice(0, 4) : [];
   if (state.owner && !state.finishes.length) state.finishes = [0];
   writePreference(null, acct, state.on);
   emit();
@@ -172,6 +173,8 @@ function place(f, ground, dt, show) {
   const want = show && f.ready ? 1 : 0;
   f.fade += (want - f.fade) * (1 - Math.exp(-dt * (want ? 6 : 10)));
   f.root.visible = f.fade > 0.02;
+  // Upgrade growth is applied once, on the root bind group by the shared visual (upgradeScale,
+  // about y = 0 so the feet stay planted); only the spawn fade scales the model here.
   if (f.model) f.model.scale.setScalar(MODEL_SCALE * (0.6 + 0.4 * f.fade));
 }
 
@@ -185,11 +188,20 @@ function visualSnapshot() {
   if (!acct) return [];
   try { const v = JSON.parse(localStorage.getItem('bc.roost.visual.' + acct)); return Array.isArray(v) ? v : []; } catch { return []; }
 }
+// Server-saved look for this bird (per birdId), falling back to the local Roost snapshot by id/index.
+function savedLook(i) {
+  const server = state.checkedFor === account() ? state.looks[i] : null;
+  const snap = visualSnapshot();
+  const local = (server?.id && snap.find(s => s && s.id === server.id)) || snap[i] || {};
+  if (server && typeof server === 'object') {
+    return { ...local, finish: server.finish || local.finish, face: server.face ?? local.face, neck: server.neck ?? local.neck, look: server.look || null, laser: !!server.laser };
+  }
+  return { ...local, laser: local.laser === 1 || local.laser === true };
+}
 function dressBird(b, i, now) {
   if (!b.visual) return;
-  const snap = visualSnapshot()[i] || {};
-  const pref = readLaserPref(null, account());
-  const equipped = laserEquipped({ owner: state.owner && state.checkedFor === account(), companionActive: isActive(), pref }) && i === 0;
+  const snap = savedLook(i);
+  const equipped = laserEquipped({ owner: state.owner && state.checkedFor === account(), companionActive: isActive(), pref: !!snap.laser });
   const powered = laserPowered({ equipped, infamous: !!window.__cityWanted?.active });
   const key = JSON.stringify([snap, equipped, powered, b.finish]);
   if (key === b.visualKey) return;
@@ -197,12 +209,15 @@ function dressBird(b, i, now) {
   const finishId = snap.finish || FINISH_IDS[b.finish] || 'natural';
   b.visual({
     outfit: { face: snap.face, neck: snap.neck },
+    look: snap.look || undefined,
     levels: snap.levels,
+    palette: paletteForFinish(finishId),
     laser: equipped,
     laserPowered: powered,
-    tint: false,
+    tint: true,
   });
   b.laserEquipped = equipped;
+  b.upgradeScale = b.visual.upgradeScale ? b.visual.upgradeScale() : 1;
 }
 
 // ---- runtime --------------------------------------------------------------------------------------
@@ -216,6 +231,10 @@ export function startChickenCompanions() {
   addEventListener('bc:wallet-changed', walletChanged);
   addEventListener('storage', e => { if (e.key === 'bcToken' || e.key === 'bcAcct') walletChanged(); });
   walletChanged();
+  // Late-appearing session (token restored after init, or first check never landed): re-check once shortly after init and whenever the tab is shown again.
+  const lateRestore = () => { let tok = ''; try { tok = localStorage.getItem('bcToken') || ''; } catch {} const acct = account(); if (tok && (!acct || state.checkedFor !== acct)) { if (acct) void refreshChicken({ fresh: true }); } };
+  setTimeout(lateRestore, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lateRestore(); });
   setInterval(() => { if (!document.hidden && account()) void refreshChicken(); }, 10 * 60e3);
 
   const city = () => window.__city;

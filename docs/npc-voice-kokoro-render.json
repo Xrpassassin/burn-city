@@ -1,0 +1,146 @@
+{
+  "model": "onnx-community/Kokoro-82M-v1.0-ONNX",
+  "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+  "dtype": "q8",
+  "device": "cpu",
+  "speed": 1,
+  "results": [
+    {
+      "character": "calloway",
+      "line": "meeting",
+      "voice": "am_michael",
+      "text": "Can't stop, I'm late for a meeting.",
+      "filename": "clips/calloway-meeting.wav",
+      "duration": 2.85,
+      "rate": 24000,
+      "peak": 0.6374539732933044,
+      "elapsedMs": 2682,
+      "final": {
+        "file": "mp3/calloway-meeting.mp3",
+        "bytes": 17660,
+        "seconds": 2.904,
+        "sha256": "deb0c86151fb1d3e825ec05d4c2a07302f78bcda39fc43c474deb036c92c82e1"
+      }
+    },
+    {
+      "character": "calloway",
+      "line": "busy",
+      "voice": "am_michael",
+      "text": "Busy day in the city.",
+      "filename": "clips/calloway-busy.wav",
+      "duration": 2.175,
+      "rate": 24000,
+      "peak": 0.5066445469856262,
+      "elapsedMs": 1970,
+      "final": {
+        "file": "mp3/calloway-busy.mp3",
+        "bytes": 13628,
+        "seconds": 2.232,
+        "sha256": "a62a93b96e1830d11d963adaec6a0802372f4d83c036f8e523118aa2a877fbea"
+      }
+    },
+    {
+      "character": "calloway",
+      "line": "evening",
+      "voice": "am_michael",
+      "text": "Good evening.",
+      "filename": "clips/calloway-evening.wav",
+      "duration": 1.7,
+      "rate": 24000,
+      "peak": 0.7707787752151489,
+      "elapsedMs": 1602,
+      "final": {
+        "file": "mp3/calloway-evening.mp3",
+        "bytes": 10748,
+        "seconds": 1.752,
+        "sha256": "bccb5576a0b6f358862252c1abfc7683f395ded58524a41bb5a5f1f69a53770b"
+      }
+    },
+    {
+      "character": "dex",
+      "line": "walk",
+      "voice": "am_puck",
+      "text": "I've walked every street in this city twice.",
+      "filename": "clips/dex-walk.wav",
+      "duration": 2.8,
+      "rate": 24000,
+      "peak": 1.4921085834503174,
+      "elapsedMs": 2433,
+      "final": {
+        "file": "mp3/dex-walk.mp3",
+        "bytes": 17372,
+        "seconds": 2.856,
+        "sha256": "81c006bd27a010d59cc9b08d5aab422d3233324032687c95f8ced02f89e323b8"
+      }
+    },
+    {
+      "character": "dex",
+      "line": "hike",
+      "voice": "am_puck",
+      "text": "Nice day for a hike.",
+      "filename": "clips/dex-hike.wav",
+      "duration": 1.875,
+      "rate": 24000,
+      "peak": 0.7337340712547302,
+      "elapsedMs": 1765,
+      "final": {
+        "file": "mp3/dex-hike.mp3",
+        "bytes": 11900,
+        "seconds": 1.944,
+        "sha256": "ad3947664b86402242bfb4ab55bbaee243657f152d2111749f2c3e284e758ca0"
+      }
+    },
+    {
+      "character": "dex",
+      "line": "wind-farm",
+      "voice": "am_puck",
+      "text": "The wind farm's quite a sight from up close.",
+      "filename": "clips/dex-wind-farm.wav",
+      "duration": 2.825,
+      "rate": 24000,
+      "peak": 1.062820315361023,
+      "elapsedMs": 2564,
+      "final": {
+        "file": "mp3/dex-wind-farm.mp3",
+        "bytes": 17516,
+        "seconds": 2.88,
+        "sha256": "7e12cf6f5aeefaffe8d1c1deaf714c0bbbd62c99d2c1cea69aea9820a2558f92"
+      }
+    },
+    {
+      "character": "mira",
+      "line": "pier",
+      "voice": "af_heart",
+      "text": "Have you tried the fishing pier nearby?",
+      "filename": "clips/mira-pier.wav",
+      "duration": 2.475,
+      "rate": 24000,
+      "peak": 0.4753088355064392,
+      "elapsedMs": 2218,
+      "final": {
+        "file": "mp3/mira-pier.mp3",
+        "bytes": 15500,
+        "seconds": 2.544,
+        "sha256": "1312304579106871d79f9a867efded339256700adfb75c213546dcaef602907c"
+      }
+    },
+    {
+      "character": "mira",
+      "line": "boats",
+      "voice": "af_heart",
+      "text": "I come down here to watch the boats.",
+      "filename": "clips/mira-boats.wav",
+      "duration": 2.525,
+      "rate": 24000,
+      "peak": 0.48448625206947327,
+      "elapsedMs": 2232,
+      "final": {
+        "file": "mp3/mira-boats.mp3",
+        "bytes": 15788,
+        "seconds": 2.592,
+        "sha256": "1869a3e7c334032d7954cc0a7998c5a5c717a13d368458b5d1689be41d376d72"
+      }
+    }
+  ],
+  "totalMp3Bytes": 120112
+}

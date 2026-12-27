@@ -100,6 +100,12 @@ test('logged slow observer exit beat gets exactly one closed-door settlement aft
  assert.equal(first.arrived,48308.5);assert.equal(first.time,.226);
  const exit=sharedSeatFrame(first,r,50000,lease);
  assert.equal(exit.time,.75);assert.equal(pose(exit.time).door,1);
+ // Hosted observer showed the actual drawn open-door rig at .6945 seconds.
+ // The mandatory .75 catch-up beat is not the start of the visible exit.
+ const early={...exit,time:.6945,arrived:49139.9};
+ assert.ok(pose(early.time).exit>.75&&pose(early.time).door>.7);
+ assert.equal(sharedSeatFrame(early,null,53600,lease)?.settling,true,'naturally rendered early exit completes');
+ assert.equal(sharedSeatFrame({...early,time:.5},null,53600,lease),null,'half-seated driver cannot complete');
  const finish=sharedSeatFrame(exit,null,52650,lease);
  assert.equal(finish.time,end);assert.equal(finish.settling,true);assert.equal(pose(finish.time).door,0);
  assert.equal(sharedSeatFrame(finish,null,52660,lease),null,'one final visual frame only');

@@ -7,6 +7,7 @@ import {makeGolfer} from './avatar.mjs';
 import {commitCityReturn} from './return.mjs';
 import {createSwingGesture,createTrackball} from './swing.mjs';
 import {createFrameViewport} from './frame-viewport.mjs';
+import {windReadout} from './wind-readout.mjs';
 const $=id=>document.getElementById(id), cityBase=new URL('../',location.href);
 $('return').href=cityBase.href;
 $('return').addEventListener('click',e=>{e.preventDefault();let url=cityBase.href;try{url=commitCityReturn(sessionStorage,cityBase.href,location.href)}catch{}location.assign(url)});
@@ -80,7 +81,7 @@ function takeShot(aim,power,shape=0){
     shotOrigin={x:b.x,z:b.z};updateUI(true);return true;
   }return false;
 }
-const windCue=document.createElement('div');windCue.id='windCue';windCue.hidden=!gesturePreview;
+const windCue=document.createElement('div');windCue.id='windCue';windCue.setAttribute('role','img');windCue.hidden=!gesturePreview;
 windCue.innerHTML='<span id="windLabel">Wind</span> <b id="windArrow" aria-hidden="true">↑</b> <strong id="windSpeed"></strong><strong id="greenRead" hidden></strong>';if(gesturePreview||greenReadEnabled)field.append(windCue);
 if(gesturePreview){
   const form=$('controls'),row=document.createElement('div');row.className='swing-mode-row';
@@ -234,12 +235,14 @@ function updateWind(angle){
     return;
   }
   if(!gesturePreview)return;
-  const w=game.state.wind,deg=Math.atan2(w.x,w.z)*180/Math.PI-angle;
-  const arrow=$('windArrow'),speed=$('windSpeed');
-  arrow.style.transform='rotate('+deg+'deg)';
-  const text=Math.hypot(w.x,w.z).toFixed(1)+' m/s'+($club.value==='putter'?' · no effect on putts':'');
+  const wind=windReadout(game.state.wind,angle);
+  if(!wind)return;
+  const arrow=$('windArrow'),speed=$('windSpeed'),direction=$('windLabel');
+  arrow.style.transform='rotate('+wind.degrees+'deg)';
+  if(direction.textContent!==wind.short)direction.textContent=wind.short;
+  const text=wind.speed+' m/s'+($club.value==='putter'?' · no effect on putts':'');
   if(speed.textContent!==text)speed.textContent=text;
-  const label='Wind '+text;if(cue.getAttribute('aria-label')!==label)cue.setAttribute('aria-label',label);
+  const label='Wind '+text+'; '+wind.long+' relative to aim';if(cue.getAttribute('aria-label')!==label)cue.setAttribute('aria-label',label);
 }
 function frame(now){
   requestAnimationFrame(frame);

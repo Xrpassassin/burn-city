@@ -55,6 +55,12 @@ try {for(const [label,viewport,mobile,cam] of views.filter(v=>!process.env.EMBER
    // Shoreline collision sampling includes the dock/deck exclusions. Their
    // builders are lazy; compare only after real fishing and boat docks exist.
    await page.waitForFunction(()=>window.__fishWorld&&window.__boatWorld&&typeof window.__deckAt==='function'&&window.__cityProps?.ready,null,{timeout:120000});
+   // The cityProps ready flag precedes its deferred lake builder. Wait for
+   // the mounted party barge as well, whose furniture/masts add 13 colliders
+   // to the same whole-world signature compared below.
+   await page.waitForFunction(()=>window.__cityProps?.partyBarge?.root?.parent&&
+     window.__cityProps.partyBarge.berth&&window.__cityProps.partyBarge.root.parent.parent,
+     null,{timeout:120000});
    // Imported city buildings replace placeholder collider heights when ready.
    // Snapshot the completed layout, not a timing-dependent mix of placeholder and final heights.
    await page.waitForFunction(()=>window.__buildings2?.ready===true,null,{timeout:120000});

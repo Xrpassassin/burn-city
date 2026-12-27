@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { buildFightLayout, publicLayout, isMapped, segmentBlocked, layoutVersion } = require('../client/js/city-layout-core.mjs');
+const {canonicalMartForLayout}=require('../client/js/city-aion-mart-core.mjs');
 const { shopOccludes, makeWalkInShop } = require('../client/js/walk-in-shop-core.mjs');
 
 let source = () => null;
@@ -48,6 +49,13 @@ function ensure() {
 }
 
 function layout() { return ensure().view; }
+// Read-only, server-owned cache per actual layout. No client location input.
+function aionMartLocation(scene) {
+  if(scene!=='xrpl')return null;
+  const current=ensure();
+  if(!Object.hasOwn(current,'aionMart'))current.aionMart=canonicalMartForLayout(current.full,scene);
+  return current.aionMart;
+}
 function mapped(p) { return isMapped(ensure().full, p); }
 
 function cityBlocked(a, b) {
@@ -61,4 +69,4 @@ function cityBlocked(a, b) {
   });
 }
 
-module.exports = { useEco, layout, mapped, cityBlocked, ensure };
+module.exports = { useEco, layout, mapped, cityBlocked, ensure, aionMartLocation };

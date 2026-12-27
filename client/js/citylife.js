@@ -4,6 +4,7 @@
 // Budget: every repeated thing is one InstancedMesh; every sign/billboard face samples ONE canvas atlas (one material).
 import { npcLife } from './npc-life.mjs';
 import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
+import { bindVisibleMart } from './city-aion-mart-core.mjs';
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
@@ -491,6 +492,16 @@ function build() {
   };
   (function tick() { requestAnimationFrame(tick); if (!document.hidden && !window.__cityPaused && L.update) L.update(); })();   // __cityPaused: The Wilds deep area
   L.counts = { junctions: X.length, signals: lamps.length, crosswalkBars: walks.length, drains: drains.length, manholes: holes.length, speedSigns: spPoles.length, billboards: boards.length, shops: L.shops.length, police: !!L.police, fire: !!L.fire, power: !!L.power, turbines: turb.length, shoppers: NSH, drawCalls: grp.children.length };
+  // Read-only observation; no per-frame work, no public purchase/action,
+  // and no client input to any server location decision.
+  L.aionMartLocation = () => {
+    try {
+      const props=window.__props;
+      return bindVisibleMart({scene:window.__cityScene,eco:c.E,shops:L.shops,streets:st,
+        colliders:c.colliders,taken:L.taken,props:props?.items,lights:props?.lights,
+        groundAt:(x,z,h)=>c.groundAt(x,z,h),wet:(x,z)=>c.isCitySurfaceWet(x,z)});
+    } catch { return null; }
+  };
   L.ready = true;
   // Contextual bulletin at the placed station; no extra scene geometry/HUD.
   if (civicPreview) mountCivicChronicle({city:c,station:L.police,channel:civicPrecinctChannel,enabled:true});

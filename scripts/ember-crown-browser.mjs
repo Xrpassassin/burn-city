@@ -25,6 +25,14 @@ try{for(const [name,width,height,mobile] of [['desktop',1024,680,false],['phone'
    await page.goto(base+'/?q=low&synccompile=1&live=0&noaegis=1&noguide=1&skybox=0&space=0&shot=1&debug=1&weather=clear&tod=.32&embervista=1&embercrown='+(enabled?1:0)+(adoptedBurn?'':'&mausoleum=0'),{waitUntil:'domcontentloaded'});
    await Promise.all(loaded);
    await page.waitForFunction(()=>window.__ready&&window.__cityScene==='xrpl'&&window.__cityProps?.ready&&window.__cityLife?.ready&&window.__buildings2?.ready&&window.__fishWorld&&window.__boatWorld&&window.__info?.calls>0&&document.querySelector('#loader.done')&&getComputedStyle(document.getElementById('loader')).visibility==='hidden',null,{timeout:180000});
+   // City props' ready flag is published before its deferred lake() tick.
+   // Both variants must include the actually mounted barge (its eleven
+   // furniture and two mast colliders) before taking an invariant snapshot.
+   // Do not filter or ignore any world colliders: the comparator below must
+   // still catch geometry changes, including accidental changes at the lake.
+   await page.waitForFunction(()=>window.__cityProps?.partyBarge?.root?.parent&&
+     window.__cityProps.partyBarge.berth&&window.__cityProps.partyBarge.root.parent.parent,
+     null,{timeout:180000});
    const state=await page.evaluate(async enabled=>{
     const c=window.__city;const point=p=>p.toArray().map(x=>+x.toFixed(6));
     const hash=a=>{let h=2166136261;for(const x of new Uint8Array(a.buffer,a.byteOffset,a.byteLength))h=Math.imul(h^x,16777619);return h>>>0;};

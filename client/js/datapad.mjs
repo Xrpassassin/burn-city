@@ -65,8 +65,14 @@ export function getDatapad() {
   addEventListener('keydown', e => {
     if (!ctx || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
     if (e.code === 'KeyM' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); toggle(); }
-    else if (e.key === 'Escape' && !root.hidden) { e.stopImmediatePropagation(); close(); }
+    else if (e.key === 'Escape' && (!root.hidden || e.repeat && window.__datapadEscapeHeld)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) { window.__datapadEscapeHeld = true; close(); }
+    }
   }, true);
+  const releaseEscape = () => { window.__datapadEscapeHeld = false; };
+  addEventListener('keyup', e => { if (e.key === 'Escape') releaseEscape(); }, true);
+  addEventListener('blur', releaseEscape);
   function open(t) { if (!ctx) return; if (t) tab = t; root.hidden = false; window.__flightRelease?.(); window.__datapadOpen = true; render(); }
   function close() { root.hidden = true; window.__datapadOpen = false; }
   function toggle() { root.hidden ? open() : close(); }

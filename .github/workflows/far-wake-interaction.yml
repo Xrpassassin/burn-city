@@ -4,6 +4,8 @@ on:
     paths:
       - 'client/js/city-space*.mjs'
       - 'client/js/burn-station-interior.mjs'
+      - 'client/js/datapad.mjs'
+      - 'client/js/fx2.js'
       - 'client/js/space-*prompt*.mjs'
       - 'client/js/space-roam*.mjs'
       - 'client/js/space-control-settings*.mjs'
@@ -30,6 +32,7 @@ jobs:
         with:
           node-version: 24
       - run: node --test client/js/city-space-radio.test.mjs client/js/space-prompt-place.test.mjs client/js/space-prompt-picker.test.mjs client/js/space-roam-core.test.mjs client/js/space-control-settings.test.mjs
+      - run: node client/js/datapad-core.test.mjs
       - run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

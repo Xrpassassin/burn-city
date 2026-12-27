@@ -21,6 +21,7 @@ import { createCitizenLives } from './npc-city-routines.mjs';
 import { cityNpcMinutes, npcGreeting, pumpNpcRoutes, cityNpcNavigation, npcLife, npcObserve, acceptedNpcMemoryTime } from './npc-life.mjs';
 import { resetNpcAffect } from './npc-affect.mjs';
 import { updateBeachVisitor } from './beach-visitor-life.mjs';
+import {westCrossingRow,westPoint,stepWestVisual,canFinishWestVisual} from './city-officer-crossing-core.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -314,19 +315,48 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
         delete a.sharedResidentMissing;
         a.hidden=false;a.scuffling=false;a.sharedSocial=social;a.sharedSocialMeeting=false;
         const [,x,y,z,yaw,moving,revision,state]=row;
-        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;}
+        if(!a.authorityBound){a.x=x;a.z=z;a.yaw=yaw;a.v=0;a.authorityBound=true;delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;if(westCrossingRow(row))a.westVisualDistance=row[10];}
         const prevYaw=a.yaw, oldX=a.x, oldZ=a.z;
         const dutyOfficer=sharedId===SHARED_OFFICER.id,observing=['observing','reassured'].includes(state)||['observing','reassured'].includes(a.sharedResidentState);
-        const withdrawing=validSharedWithdrawal(row),routine=withdrawing||validSharedRoutine(row)||validOfficerRoutine(row);
-        const bounded=dutyOfficer||observing||routine,receiptDt=social?socialDt:bounded?wallDt:dt;
+        const westRow=dutyOfficer&&westCrossingRow(row);
+        if(westRow&&a.westReceipt?.row[6]!==row[6]){a.westReceipt={row:row.slice(),at:now};delete a.westFinishAt;}
+        if(!westRow&&dutyOfficer&&Number.isFinite(a.westVisualDistance)&&a.westVisualDistance>0){
+          a.westFinishAt??=now;
+          if(!canFinishWestVisual(a.westReceipt?.row,row,a.westVisualDistance,a.westReceipt?.at,a.westFinishAt,now)){
+            // Fail closed on an actually stale/changed journey: hide one
+            // frame and rebind latest authority; never replay or visibly
+            // interpolate the stale path across intervening buildings.
+            a.hidden=true;a.authorityBound=false;a.walkWeight=0;
+            delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;delete a.sharedResidentRevision;
+            continue;
+          }
+        }
+        const westVisual=!!westRow||(dutyOfficer&&Number.isFinite(a.westVisualDistance)&&a.westVisualDistance>0);
+        const withdrawing=validSharedWithdrawal(row),routine=withdrawing||validSharedRoutine(row)||validOfficerRoutine(row)||westVisual;
+        const bounded=dutyOfficer||observing||routine,receiptDt=(social||westVisual)?socialDt:bounded?wallDt:dt;
         const ease=1-Math.exp(-12*receiptDt);
         // The beat actor or witness must catch up to its actual server row on a
         // slow phone, but not jump across the plaza after a stalled frame.
-        const dutyWalking=dutyOfficer&&(state==='responding'||a.sharedResidentState==='responding'),speedCap=dutyWalking?1.6:2.4;
+        const dutyWalking=dutyOfficer&&(state==='responding'||a.sharedResidentState==='responding'||westVisual),speedCap=dutyWalking?1.6:2.4;
         const gap=Math.hypot(x-a.x,z-a.z),move=bounded&&gap>0?Math.min(ease,receiptDt*speedCap/gap):ease;
-        const turn=wrap(yaw-a.yaw)*ease;
+        let turn=wrap(yaw-a.yaw)*ease;
         const socialStep=social?stepSharedSocialMotion(a,x,z,receiptDt):0;
-        if(!social){a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;}
+        if(westVisual){
+          // A severely delayed display may receive the ordinary plaza row
+          // after the server has already completed its real return. Finish
+          // the existing certified path rather than interpolating across
+          // buildings. The latest ordinary row remains sole authority.
+          const goal=westRow?row[10]:0;
+          if(!Number.isFinite(a.westVisualDistance)){
+            const gap=Math.hypot(oldX+3,oldZ-59),step=receiptDt*1.6;
+            if(gap>step){a.x=oldX+(-3-oldX)*step/gap;a.z=oldZ+(59-oldZ)*step/gap;}
+            else {a.x=-3;a.z=59;a.westVisualDistance=0;}
+          }else{
+            const dir=Math.sign(goal-a.westVisualDistance)||(westRow?row[11]:-1);
+            a.westVisualDistance=stepWestVisual(a.westVisualDistance,goal,receiptDt);
+            const q=westPoint(a.westVisualDistance,dir);a.x=q.x;a.z=q.z;turn=wrap(q.yaw-a.yaw)*ease;
+          }
+        }else if(!social){delete a.westVisualDistance;delete a.westReceipt;delete a.westFinishAt;a.x+=(x-a.x)*move;a.z+=(z-a.z)*move;}
         a.yaw=wrap(a.yaw+(bounded?Math.max(-4*receiptDt,Math.min(4*receiptDt,turn)):turn));
         a.y=y;a.n??={x,z,yaw};a.n.x=x;a.n.z=z;a.n.yaw=yaw;
         a.sharedResidentRevision=revision;a.sharedResidentState=state;

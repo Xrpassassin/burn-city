@@ -1,0 +1,43 @@
+name: AION west crossing preview
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/city-officer-crossing-preview.yml'
+      - 'server/city-officer-crossing*.js'
+      - 'server/city-residents.js'
+      - 'server/city-traffic-occupancy.js'
+      - 'server/city-vehicle-claim.js'
+      - 'server/city.js'
+      - 'client/js/city-officer-crossing-core.mjs'
+      - 'client/js/citizens*.mjs'
+      - 'client/js/traffic*.mjs'
+      - 'scripts/city-officer-crossing-browser.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  west-crossing-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm ci --ignore-scripts
+      - run: node --test server/city-officer-crossing.test.js server/city-residents.test.js server/city-traffic-occupancy.test.js server/city-residents-policy.test.js client/js/city-social-preview.test.mjs client/js/citizens-motion.test.mjs client/js/traffic-core.test.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Real shared lease occupying canonical west crossing, two passive native observers
+        run: |
+          data=$(mktemp -d)
+          DATA_DIR="$data" PORT=8387 DRY_RUN=true BURN_JOB_IN_SERVER=false XRPL_WSS=ws://127.0.0.1:1 ECO_NO_WS=1 CITY_INFAMOUS=1 CITY_INFAMOUS_STREETS=1 CITY_INFAMOUS_PULSE=0 CITY_SHARED_RESIDENT=1 CITY_SHARED_RESIDENT_OFFICER=1 CITY_SHARED_RESIDENT_WEST_CROSSING=1 CITY_CIVIC_SIM=1 BURN_UNIVERSE_PILOT=1 node scripts/city-preview-server.cjs >/tmp/aion-west-crossing.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$data"' EXIT
+          for i in {1..40}; do curl -fsS http://127.0.0.1:8387/health && break; sleep .3; done
+          WEST_NATIVE=1 WEST_SHOTS=/tmp/aion-west-crossing-shots node scripts/city-officer-crossing-browser.mjs http://127.0.0.1:8387
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aion-west-crossing-native
+          path: /tmp/aion-west-crossing-shots
+          if-no-files-found: ignore

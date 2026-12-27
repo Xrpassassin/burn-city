@@ -35,7 +35,21 @@ async function test(config){
  const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text());});
  const cdp=mobile?await ctx.newCDPSession(page):null;
  const press=async id=>mobile?page.locator('#'+id).tap():page.locator('#'+id).click();
- const shot=async label=>{if(shots)await page.screenshot({path:shots+'/'+name+'-'+label+'.png'});};
+ const shot=async label=>{
+  if(!shots)return;
+  const started=Date.now(),mine=label!=='standalone-city-return';
+  // Capture from a fresh completed render after the preceding gameplay assertion.
+  // The renderer may be software-backed in CI; wait for actual frames, not a sleep.
+  const frame=mine?(await snap(page)).frames:await page.evaluate(()=>window.__city.R.info.render.frame);
+  await page.waitForFunction(({mine,frame})=>{
+   if(mine){const s=window.__mineDebug?.snapshot();return s&&s.frames>frame&&s.draws>0&&s.renderTriangles>0;}
+   const r=window.__city?.R?.info?.render;return window.__ready&&r?.frame>frame&&r.calls>0&&r.triangles>0;
+  },{mine,frame},{timeout:30000,polling:100});
+  // A full-resolution capture still needs a compositor readback. Bound that
+  // separately from render readiness; retain the real artifact on every path.
+  await page.screenshot({path:shots+'/'+name+'-'+label+'.png',timeout:90000});
+  console.log(name,'screenshot captured',JSON.stringify({label,frame,ms:Date.now()-started}));
+ };
  async function startDig(){
   if(mobile){const b=await page.locator('#dig').boundingBox();await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:0}]});}
   else{await page.locator('#world').click({position:{x:5,y:5}});await page.keyboard.down('Space');}
@@ -90,7 +104,28 @@ async function test(config){
   await press('sell');s=await snap(page);assert.equal(s.credits,36);assert.equal(s.bag,0);
   await press('upgrade');s=await snap(page);assert.equal(s.credits,12);assert.equal(s.tier,1);await wait(page,()=>document.getElementById('tool').textContent==='Reinforced pickaxe');assert.match(await page.locator('#tool').innerText(),/Reinforced/);
   await press('turn-left');s=await snap(page);target(s,3,1,0,'iron');s=await hold();assert.equal(s.bag,3);
-  const saved=s;await page.clock.fastForward(s.remaining+50);
+  const saved=s;
+  // Pause the harness clock before its large coalesced jump. Otherwise the
+  // clock's real-time callback can race fastForward/runFor and skip rAF work.
+  // The reset remains the ordinary real production tick, not a debug action.
+  await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
+  try{
+   const preJump=await snap(page);assert.equal(preJump.epoch,saved.epoch);
+   await page.clock.fastForward(preJump.remaining+50);
+   const postJump=await snap(page);assert.equal(postJump.epoch,saved.epoch+1);
+   const stepped=[];let postFrames=postJump;
+   for(let step=0;step<5;step++){
+    // Independent sentinel observes the exact same rAF scheduler without
+    // wrapping or replacing the app's callback. A real completed render is
+    // required independently of the sentinel.
+    await page.evaluate(()=>{window.__mineClockProbe??=[];requestAnimationFrame(t=>window.__mineClockProbe.push({t,now:performance.now()}));});
+    await page.clock.runFor(34);postFrames=await snap(page);
+    stepped.push({frames:postFrames.frames,draws:postFrames.draws,triangles:postFrames.renderTriangles,raf:await page.evaluate(()=>window.__mineClockProbe.slice())});
+    if(postFrames.frames>postJump.frames&&postFrames.draws>0&&postFrames.renderTriangles>0&&stepped.at(-1).raf.length>0)break;
+   }
+   console.log(name,'post-reset paused clock frame proof',JSON.stringify({epoch:postJump.epoch,before:postJump.frames,steps:stepped}));
+   assert.ok(postFrames.frames>postJump.frames&&postFrames.draws>0&&postFrames.renderTriangles>0&&stepped.at(-1).raf.length>0,'actual rendering and rAF advance after the coalesced clock jump');
+  }finally{await page.clock.resume();}
   await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,saved.epoch);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.tier,saved.tier);assert.equal(s.credits,saved.credits);assert.deepEqual(s.ore,saved.ore);assert.equal(s.edits,0);assert.equal(s.pending,false);assert.equal(s.faces,90);target(s,0,1,3,'iron');await shot('regenerated');
   assert.ok(s.clear&&s.draws>0&&s.loadedChunks<=27);console.log(name,'native mine',JSON.stringify(s));
   if(mobile){

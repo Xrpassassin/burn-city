@@ -59,13 +59,18 @@ function clearLeaseSweep(id,from,to,rows){
   const a=curbFootprint(id,from),b=curbFootprint(id,to),r=sharedTrafficRow(rows);
   if(!a||!b||!r||!['rolling-passive','holding-passive'].includes(r[5]))return false;
   const courier={x:r[1],z:r[2],yaw:r[3],len:SHARED_TRAFFIC.len,width:SHARED_TRAFFIC.width};
+  return clearCurbZoneSweep(id,from,to,courier,.25);
+}
+function clearCurbZoneSweep(id,from,to,zone,margin=.35){
+  const a=curbFootprint(id,from),b=curbFootprint(id,to);
+  if(!a||!b||!validPose(zone))return false;
   const turn=Math.atan2(Math.sin(b.yaw-a.yaw),Math.cos(b.yaw-a.yaw));
   const steps=Math.max(1,Math.ceil((Math.hypot(b.x-a.x,b.z-a.z)+Math.abs(turn)*a.len*.5)/.15));
   if(steps>192)return false;
   for(let i=1;i<=steps;i++){
     const f=i/steps,p={...a,x:a.x+(b.x-a.x)*f,z:a.z+(b.z-a.z)*f,yaw:a.yaw+turn*f};
-    if(footprintsOverlap(p,courier,.25))return false;
+    if(footprintsOverlap(p,zone,margin))return false;
   }
   return true;
 }
-module.exports={footprintsOverlap,leaseFootprints,advanceClear,clearLeaseSweep};
+module.exports={footprintsOverlap,leaseFootprints,advanceClear,clearLeaseSweep,clearCurbZoneSweep};

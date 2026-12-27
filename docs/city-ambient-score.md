@@ -47,3 +47,7 @@ ordinary same-origin HTTP cache. All decoded buffers are detached and
 released on mute, radio takeover, or leaving the relevant city mode;
 an already-in-flight non-cancelable decode is fenced from playback and
 does not permit a second pending decode until it settles.
+
+### Optional headphone texture
+
+The ambience panel includes an independently opt-in Binaural texture toggle, off on every page load. It does not turn on city sound or music; headphones are the user's choice, and no health or entrainment claims are made. The original procedural 220 Hz left / 225 Hz right sine pair is allowed only alongside the playing local score in the existing classical plaza or harbor, never in pursuit, dialogue, radio playback, silence, muted/denied audio or unavailable stereo output. The shared master remains authoritative; the separate texture starts from zero with a gentle fade, is capped at .0009 peak and 6% of measured score RMS, with an independent sample-domain hard ceiling below .001, and stops immediately on safety-gate/explicit off. It uses two oscillator nodes, one stereo merger, one gain and an independent hard-limiter node, no external media request, no new server work or cached file. Existing ElevenMusic track attribution and audio rights remain unchanged; the texture is an original procedural layer, not a generated track.

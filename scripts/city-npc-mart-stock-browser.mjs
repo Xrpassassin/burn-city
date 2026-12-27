@@ -11,6 +11,7 @@ import {MART_CURB,MART_FAR,MART_END,martVisitRow,martPoint} from '../client/js/c
 import {MART_LOCATION} from '../client/js/city-aion-mart-core.mjs';
 const base=new URL(process.argv[2]||'http://127.0.0.1:8395').origin;A.equal(new URL(base).hostname,'127.0.0.1');
 const native=process.env.MART_STOCK_NATIVE==='1',shots=process.env.MART_STOCK_SHOTS;
+const bagProof=process.env.MART_BAG_PROOF==='1';if(bagProof)A.ok(native&&shots,'bag proof requires actual native renderer and captures');
 if(shots)mkdirSync(shots,{recursive:true});
 const sockets=[],browsers=[],views=[],delay=ms=>new Promise(r=>setTimeout(r,ms));
 const send=(c,m)=>c.ws.send(JSON.stringify(m)),officer=m=>m?.residents?.find(r=>r[0]==='rowan-hale');
@@ -52,6 +53,7 @@ async function open(touch){
  A.ok(await p.evaluate(()=>window.__cityLife.aionMartLocation?.()?.id==='mart'),'actual native canonical store geometry binds before trip');
  A.deepEqual(await p.evaluate(()=>window.__cityAionMartStock),v.stock,'actual game receipt consumer exposes only validated read-only stock');
  A.equal(v.stock.owned,0);
+ if(bagProof)A.equal(await p.evaluate(()=>window.__city.S.getObjectsByProperty('name','aion-owned-mart-supplies').length),0,'actual no owned bag before purchase');
  // Certify a contiguous 5.5m of the actual final aisle (about 4.8s at
  // the real walking pace) and endpoint, not just a narrow camera glimpse
  // that a software-rendered frame could entirely miss. Use the actual
@@ -92,7 +94,7 @@ async function open(touch){
  console.log('actual counter and contiguous aisle camera preflight',JSON.stringify({touch,...aim}));
  await p.evaluate(()=>{delete window.__martAimProof;});
 
- await p.evaluate(async ({counter,end,far,capture})=>{
+ await p.evaluate(async ({counter,end,far,capture,bagProof})=>{
   const T=await import('three'),{shopOccludes}=await import('/js/walk-in-shop-core.mjs'),layout=window.__cityLife.shops.find(s=>s.id==='mart').layout;
   const trace=window.__martTrace=[],city=window.__city,composer=city.comp,render=composer.render,captures=new Map();
   const bodyVisible=q=>{
@@ -109,7 +111,7 @@ async function open(touch){
   // renderer's bounded walking pose reaches the destination. Only the same
   // completed frame that proves receipt, rig, actual position and passive
   // state can satisfy the native arrival assertion.
-  const qualified=(q,rev)=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')&&
+  const qualified=(q,rev)=>q.revision===rev&&q.rig&&q.tag?.includes('At the mart counter')&&(!bagProof||(q.bag?.drawn&&q.bag.anchorGap<.02&&q.bag.receipt.visitSeq===q.economy?.state.accounts['rowan-hale'].lastVisit?.visitSeq))&&
    q.receipt?.[6]===rev&&q.receipt[8]==='aion-north-mart'&&q.receipt[9]==='counter'&&q.receipt[5]===0&&q.receipt[10]===end&&q.receipt[11]===1&&
    q.stock?.owned===1&&q.economy?.state.revision===2&&Math.hypot(q.x-counter.x,q.z-counter.z)<.5&&q.root&&Math.hypot(q.root[0]-q.x,q.root[2]-q.z)<.1&&!q.active;
   window.__martReadCounter=rev=>{
@@ -117,20 +119,25 @@ async function open(touch){
    return frame?{counter:frame,trace:trace.slice()}:null;
   };
   window.__martCounterCapture=rev=>captures.get(rev)||null;
+  const returning=q=>q?.rig&&q.approachVisible&&q.gait>.1&&q.tag?.includes('Returning to plaza beat')&&q.boundReceipt?.[6]===q.revision&&q.boundReceipt[11]===-1&&q.boundReceipt[9]==='walk'&&q.bag?.drawn&&q.bag.visible&&q.bag.anchorGap<.02&&q.stock?.owned===1&&q.distance>end-5.5&&q.distance<end-.8;
+  window.__martBagReturn=()=>trace.find(returning)||null;
   composer.render=function(...args){
    const a=window.__cityCitizens?.agents.find(a=>a.named?.id==='rowan-hale'),mesh=a?.slot?.root?.getObjectByProperty('isSkinnedMesh',true),old=mesh?.onAfterRender;let drawn=false;
    if(mesh)mesh.onAfterRender=function(...args){drawn=true;old?.apply(this,args);};
-   let result;try{result=render.apply(this,args);}finally{if(mesh)mesh.onAfterRender=old;}
+   const hand=bagProof?a?.slot?.bones?.handR:null,bag=hand?.getObjectByName('aion-owned-mart-supplies'),bagBody=bag?.getObjectByName('mart-paper-sack'),bagOld=bagBody?.onAfterRender;let bagDrawn=false;
+   if(bagBody)bagBody.onAfterRender=function(...args){bagDrawn=true;bagOld?.apply(this,args);};
+   let result;try{result=render.apply(this,args);}finally{if(mesh)mesh.onAfterRender=old;if(bagBody)bagBody.onAfterRender=bagOld;}
    if(a?.authorityBound&&trace.length<4096){
     const receipt=window.__citySharedResidents?.find(r=>r[0]==='rowan-hale');
     const q={at:window.__cityCitizens.socialFrameAt,completedAt:performance.now(),revision:a.sharedResidentRevision,x:a.x,z:a.z,distance:a.westVisualDistance,gait:a.walkWeight||0,tag:a.tag?.textContent,rig:!!mesh&&drawn&&a.slot.root.visible,root:a.slot?.root.position.toArray(),active:!!window.__cityWanted?.active,localCross:window.__traffic?.sharedNorthCrossing||null,receipt:receipt?.slice()||null,boundReceipt:a.westReceipt?.row.slice()||null,stock:window.__cityAionMartStock?structuredClone(window.__cityAionMartStock):null,economy:window.__cityAionEconomy?structuredClone(window.__cityAionEconomy):null};
+    if(bagProof&&bag){const pos=bag.getWorldPosition(new T.Vector3()),anchor=hand.localToWorld(new T.Vector3(0,.055,0)),center=bagBody.localToWorld(new T.Vector3(0,-.17,0)),ndc=center.clone().project(city.C).toArray();q.bag={drawn:bagDrawn,attached:bag.parent===hand,anchorGap:pos.distanceTo(anchor),receipt:structuredClone(bag.userData.receipt),visible:!shopOccludes(layout,city.C.position,center)&&ndc.every(Number.isFinite)&&Math.abs(ndc[0])<.98&&Math.abs(ndc[1])<.98&&Math.abs(ndc[2])<1,ndc};}
     if(q.rig&&q.distance>far&&q.distance<end-.3)q.approachVisible=bodyVisible(q);
     const previous=trace.at(-1);trace.push(q);
     // Save the actual matching compositor frame, not a later screenshot
     // after the fixed server-side counter pause has ended. Asynchronous
     // bitmap copy keeps the gameplay frame and authority clock untouched.
     const approachFrame=walking(previous)&&walking(q)&&q.completedAt>previous.completedAt&&q.distance>previous.distance+.02;
-    const captureKey=qualified(q,q.revision)?q.revision:approachFrame?'approach':null;
+    const captureKey=qualified(q,q.revision)?q.revision:approachFrame?'approach':bagProof&&returning(q)?'bag-return':null;
     if(capture&&captureKey!==null&&!captures.has(captureKey)){
      const source=city.R.domElement;
      captures.set(captureKey,createImageBitmap(source).then(bitmap=>{
@@ -148,7 +155,7 @@ async function open(touch){
    }
    return result;
   };
- },{counter:MART_LOCATION.counter,end:MART_END,far:MART_FAR,capture:!!shots});
+ },{counter:MART_LOCATION.counter,end:MART_END,far:MART_FAR,capture:!!shots,bagProof});
  console.log('native passive actual mart view ready',JSON.stringify({touch,row:officer(v.w)}));return v;
 }
 let keep;
@@ -215,6 +222,7 @@ try{
    A.ok(gap(counter)<.5);A.ok(counter.root&&Math.hypot(counter.root[0]-counter.x,counter.root[2]-counter.z)<.1);A.ok(!counter.active);
    A.deepEqual(counter.receipt,arrived,'exact authority still at counter in the matching rendered frame');
    A.deepEqual(counter.stock,inventory,'actual rendered counter frame has exact owned SKU receipt');A.deepEqual(counter.economy,bought,'actual rendered counter frame has exact settled fictional credits');
+   if(bagProof){A.ok(trace.filter(q=>q.stock?.owned===0).length>0&&trace.filter(q=>q.stock?.owned===0).every(q=>!q.bag),'no visual ownership before accepted stock frame');A.ok(counter.bag?.drawn&&counter.bag.attached&&counter.bag.anchorGap<.02);A.deepEqual(counter.bag.receipt,{sku:inventory.sku,owned:inventory.owned,visitSeq:bought.state.accounts['rowan-hale'].lastVisit.visitSeq,arrivedAt:bought.state.accounts['rowan-hale'].lastVisit.arrivedAt});console.log('actual receipt-bound bag counter draw',JSON.stringify({touch:v.touch,bag:counter.bag}));}
    await v.p.waitForFunction(()=>window.__cityAionMartStock?.owned===1&&window.__cityAionEconomy?.state.revision===2,null,{timeout:8000});
    const visibleStock=await v.p.evaluate(()=>({stock:window.__cityAionMartStock,economy:window.__cityAionEconomy}));
    A.deepEqual(visibleStock.stock,inventory);A.deepEqual(visibleStock.economy,bought);
@@ -256,5 +264,17 @@ try{
  for(const c of [...observers,...views]){A.deepEqual(c.economy,bought,'exact single purchase, no return debit');A.deepEqual(c.stock,inventory);A.ok(!c.events.some(e=>e.active&&e.id===c.w.id),'passive observers remain passive');}
  A.ok(!officer(sol.s)&&!officer(sui.s));A.equal(sol.economy,undefined);A.equal(sui.economy,undefined);A.equal(sol.stock,undefined);A.equal(sui.stock,undefined);
  if(native)for(const v of views){const current=await v.p.evaluate(()=>({economy:window.__cityAionEconomy,stock:window.__cityAionMartStock}));A.deepEqual(current.economy,bought);A.deepEqual(current.stock,inventory);}
+ if(bagProof)for(const v of views){const frame=await v.p.waitForFunction(()=>window.__martBagReturn?.(),null,{timeout:8000}).then(h=>h.jsonValue());A.ok(frame.bag.drawn&&frame.bag.attached&&frame.bag.visible&&frame.bag.anchorGap<.02);A.deepEqual(v.rows.get(frame.revision),frame.boundReceipt);A.deepEqual(frame.stock,inventory);A.deepEqual(frame.economy,bought);const png=await v.p.evaluate(()=>window.__martCounterCapture('bag-return'));A.ok(png?.png&&png.gpuColors>8);A.equal(png.revision,frame.revision);A.equal(png.completedAt,frame.completedAt);writeFileSync(shots+'/'+(v.touch?'phone':'desktop')+'-bag-return.png',Buffer.from(png.png.split(',')[1],'base64'));await v.p.waitForFunction(()=>{const a=window.__cityCitizens.agents.find(a=>a.named?.id==='rowan-hale');return !a?.slot&&window.__city.S.getObjectsByProperty('name','aion-owned-mart-supplies').length===0;},null,{timeout:12000});A.deepEqual(await v.p.evaluate(()=>window.__cityAionMartStock),inventory);console.log('actual owned bag return and natural LOD detach',JSON.stringify({touch:v.touch,revision:frame.revision,bag:frame.bag,owned:inventory.owned}));}
+ if(bagProof){
+  const v=views.find(v=>!v.touch),url=new URL(v.p.url());url.searchParams.set('pos','-2.8,57,-3.14');
+  await v.p.goto(url.href,{waitUntil:'commit',timeout:120000});
+  await v.p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__cityAionMartStock?.owned===1&&window.__cityCitizens.agents.some(a=>a.named?.id==='rowan-hale'&&a.authorityBound&&a.slot?.bones?.handR?.getObjectByName('aion-owned-mart-supplies')),null,{timeout:120000});
+  A.deepEqual(await v.p.evaluate(()=>({economy:window.__cityAionEconomy,stock:window.__cityAionMartStock})),{economy:bought,stock:inventory});
+  await v.p.evaluate(async()=>{const T=await import('three'),city=window.__city,composer=city.comp,render=composer.render;window.__martBagReconnect=null;composer.render=function(...args){const a=window.__cityCitizens.agents.find(q=>q.named?.id==='rowan-hale'),hand=a?.slot?.bones?.handR,bag=hand?.getObjectByName('aion-owned-mart-supplies'),body=bag?.getObjectByName('mart-paper-sack'),old=body?.onAfterRender;let drawn=false;if(body)body.onAfterRender=function(...a){drawn=true;old?.apply(this,a);};let result;try{result=render.apply(this,args);}finally{if(body)body.onAfterRender=old;}
+    if(drawn&&bag?.parent===hand&&!window.__martBagReconnect){const center=body.localToWorld(new T.Vector3(0,-.17,0)),ndc=center.project(city.C).toArray(),count=city.S.getObjectsByProperty('name','aion-owned-mart-supplies').length; if(ndc.every(Number.isFinite)&&Math.abs(ndc[0])<.9&&Math.abs(ndc[1])<.9&&Math.abs(ndc[2])<1&&count===1){const receipt=structuredClone(bag.userData.receipt),at=performance.now();window.__martBagReconnect=createImageBitmap(city.R.domElement).then(bitmap=>{const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();return {png:canvas.toDataURL('image/png'),receipt,count,ndc,at};});}}
+    return result;};});
+  await v.p.waitForFunction(()=>!!window.__martBagReconnect,null,{timeout:15000});const result=await v.p.evaluate(()=>window.__martBagReconnect);A.equal(result.count,1);A.deepEqual(result.receipt,{sku:inventory.sku,owned:inventory.owned,visitSeq:bought.state.accounts['rowan-hale'].lastVisit.visitSeq,arrivedAt:bought.state.accounts['rowan-hale'].lastVisit.arrivedAt});A.ok(result.png.startsWith('data:image/png;base64,'));writeFileSync(shots+'/desktop-bag-reconnect.png',Buffer.from(result.png.split(',')[1],'base64'));console.log('actual native reconnect same owned receipt and one drawn hand bag',JSON.stringify({count:result.count,receipt:result.receipt,ndc:result.ndc}));
+  url.searchParams.set('aionbag','0');await v.p.goto(url.href,{waitUntil:'commit',timeout:120000});await v.p.waitForFunction(()=>window.__ready&&window.__cityCitizens?.ready&&window.__cityAionMartStock?.owned===1&&window.__cityCitizens.agents.some(a=>a.named?.id==='rowan-hale'&&a.slot&&a.authorityBound),null,{timeout:120000});A.equal(await v.p.evaluate(()=>window.__city.S.getObjectsByProperty('name','aion-owned-mart-supplies').length),0);A.deepEqual(await v.p.evaluate(()=>({economy:window.__cityAionEconomy,stock:window.__cityAionMartStock})),{economy:bought,stock:inventory});console.log('actual presentation rollback leaves exact owned stock and credits, zero bag');
+ }
  console.log('actual north visit and return, one finite SKU owned with conserved fictional credits only',JSON.stringify({admitted,arrived,crossedBack,home,common,native}));
 }finally{if(keep)clearInterval(keep);for(const s of sockets)s.ws.close();for(const b of browsers)await b.close();}

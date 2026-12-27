@@ -9,6 +9,9 @@ on:
       - 'server/city-residents.js'
       - 'server/city.js'
       - 'client/js/city-npc-economy-core.mjs'
+      - 'client/js/city-aion-mart-bag.mjs'
+      - 'client/js/city-aion-mart-bag.test.mjs'
+      - 'client/js/citizens.mjs'
       - 'client/js/city.js'
       - 'scripts/city-npc-mart-stock-*.mjs'
       - 'scripts/city-officer-mart-visit-local-only.cjs'
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: npm ci --ignore-scripts
-      - run: node --test server/city-npc-mart-stock.test.js server/city-npc-economy.test.js server/city-officer-mart-visit.test.js server/city-officer-crossing.test.js server/city-residents.test.js server/city-residents-policy.test.js server/city-traffic-occupancy.test.js client/js/city-social-preview.test.mjs client/js/citizens-motion.test.mjs client/js/traffic-core.test.mjs client/js/city-aion-mart-core.test.mjs
+      - run: node --test client/js/city-aion-mart-bag.test.mjs server/city-npc-mart-stock.test.js server/city-npc-economy.test.js server/city-officer-mart-visit.test.js server/city-officer-crossing.test.js server/city-residents.test.js server/city-residents-policy.test.js server/city-traffic-occupancy.test.js client/js/city-social-preview.test.mjs client/js/citizens-motion.test.mjs client/js/traffic-core.test.mjs client/js/city-aion-mart-core.test.mjs
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Actual stock-only flag cannot grant acquisition or provision inventory without visit
@@ -49,7 +52,7 @@ jobs:
           for i in {1..40}; do curl -fsS http://127.0.0.1:8396/health && break; sleep .3; done
           test "$(curl -s -o /tmp/aion-stock-chart.json -w "%{http_code}" http://127.0.0.1:8396/api/market-hologram?city=xrpl)" = 404
           set +e
-          MART_STOCK_NATIVE=1 MART_STOCK_SHOTS=/tmp/aion-mart-stock-shots node scripts/city-npc-mart-stock-browser.mjs http://127.0.0.1:8396 & testpid=$!
+          MART_STOCK_NATIVE=1 MART_BAG_PROOF=1 MART_STOCK_SHOTS=/tmp/aion-mart-stock-shots node scripts/city-npc-mart-stock-browser.mjs http://127.0.0.1:8396 & testpid=$!
           wait -n -p ended "$pid" "$testpid"; status=$?
           if [[ "$ended" == "$pid" ]]; then kill "$testpid" 2>/dev/null || true; [[ "$status" == 0 ]] && status=1; fi
           exit "$status"

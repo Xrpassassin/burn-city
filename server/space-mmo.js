@@ -6,6 +6,7 @@
 // a player comes from the server-side GoF save (tagOf), never from the client. SPACE_MMO=0 refuses connections.
 
 const patrol=require('./space-patrol');
+const { RACC_MAX, RACC_WING, RACC_WIRE_CLS, EGG_MAX } = require('../client/space/space-escorts-core.mjs');
 const CAP = 16;
 const SNAP_HZ = 5;
 const NAME_MAX = 16;
@@ -20,14 +21,19 @@ const MSG_PER_SEC = 12, EMPTY_PATROL_MS=120000;
 const WING_SEE = 6000, WING_LEASH = 3000;
 function cleanWings(raw, p) {
   if (process.env.SPACE_WINGSHARE === '0' || !Array.isArray(raw)) return null;
-  const out = [];
-  for (const w of raw.slice(0, 6)) {
+  // Dec 27 2026: raccoon wingmen ride the same list with class RACC_WIRE_CLS (4), at most p.racc of them (RACC NFTs held,
+  // verified server-side by space-escorts.js; 0 for guests). Their damage is forced to RACC_WING.dps, never the client's.
+  const out = []; let squad = 0, racc = 0; const raccMax = Math.min(RACC_MAX, p.racc | 0);
+  for (const w of raw.slice(0, 6 + RACC_MAX)) {
     if (!Array.isArray(w) || w.length < 6) continue;
     const [x, y, z, yaw, pitch, c, t = 0, dps = 0] = w.map(Number);
     if (![x, y, z, yaw, pitch, c].every(Number.isFinite)) continue;
     if (Math.hypot(x - p.x, y - p.y, z - p.z) > WING_LEASH) continue;
-    out.push({ x: Math.round(x), y: Math.round(y), z: Math.round(z), yaw: clamp(yaw, -7, 7), pitch: clamp(pitch, -1.6, 1.6), c: clamp(c, 0, 3) | 0,
-      t: Number.isSafeInteger(t) && t > 0 ? t : 0, dps: clamp(dps, 0, 30) });
+    const isR = (c | 0) === RACC_WIRE_CLS;
+    if (isR ? racc >= raccMax : squad >= 6) continue;
+    if (isR) racc++; else squad++;
+    out.push({ x: Math.round(x), y: Math.round(y), z: Math.round(z), yaw: clamp(yaw, -7, 7), pitch: clamp(pitch, -1.6, 1.6), c: isR ? RACC_WIRE_CLS : clamp(c, 0, 3) | 0,
+      t: Number.isSafeInteger(t) && t > 0 ? t : 0, dps: isR ? RACC_WING.dps : clamp(dps, 0, 30) });
   }
   return out.length ? out : null;
 }
@@ -92,7 +98,7 @@ function tick() {
     const key = (s.snapN = (s.snapN | 0) + 1) % KEY_EVERY === 1;
     const base = new Map(), slim = new Map(), full = new Map(), wgs = new Map(), bst = all[0]?.zone === 'bst';
     for (const q of all) {
-      const pose = `"id":${q.id},"x":${+q.x.toFixed(1)},"y":${+q.y.toFixed(1)},"z":${+q.z.toFixed(1)},"yaw":${+q.yaw.toFixed(3)},"pitch":${+q.pitch.toFixed(3)}`;
+      const pose = `"id":${q.id},"x":${+q.x.toFixed(1)},"y":${+q.y.toFixed(1)},"z":${+q.z.toFixed(1)},"yaw":${+q.yaw.toFixed(3)},"pitch":${+q.pitch.toFixed(3)}${q.eg ? `,"eg":${q.eg}` : ''}`;   // eg: space eggs escorting this pilot (Dec 27 2026)
       const who = `"n":${JSON.stringify(q.name)},"tag":${JSON.stringify(q.tag)}${q.fl ? `,"fl":${q.fl}` : ''}`;
       const idk = q.name + '|' + q.tag + '|' + (q.fl | 0), changed = q.idk !== idk; q.idk = idk;
       base.set(q, `${pose},"lv":${q.lv},"a":${q.a},"ship":${JSON.stringify(q.ship)},${who}`);
@@ -123,20 +129,23 @@ function legacySnap(s, all, burn, wingTick) {
   for (const p of all) {
     const peers = [];
     for (const q of all) if (q !== p) peers.push({ id: q.id, x: +q.x.toFixed(1), y: +q.y.toFixed(1), z: +q.z.toFixed(1), yaw: +q.yaw.toFixed(3), pitch: +q.pitch.toFixed(3),
-      lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag, ...(q.fl && { fl: q.fl }),
+      lv: q.lv, a: q.a, ship: q.ship, n: q.name, tag: q.tag, ...(q.fl && { fl: q.fl }), ...(q.eg && { eg: q.eg }),
       ...(wingTick && q.wg && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < WING_SEE && { wg: q.wg.map(w => [w.x, w.y, w.z, +w.yaw.toFixed(2), +w.pitch.toFixed(2), w.c]) }) });
     send(p, { t: 'space', e: 'snap', zone: p.zone, room: s.id, n: all.length, cap: CAP, peers, ...(wingTick && { wt: 1 }),
       ...(burn&&{patrol:foes,tracers,...(tk.some(Boolean)&&{tk}),...(bm.length&&{bm}),patrolEpoch:s.patrol?.epoch||null,hg:patrol.hostileTo(s.patrol,p),...patrol.feedback(p)}) });
   }
 }
 
-function attach(ws, url, { tagOf = () => '', flairOf = null, ident = {}, pvp = null } = {}) {
+function attach(ws, url, { tagOf = () => '', flairOf = null, escortsOf = null, ident = {}, pvp = null } = {}) {
   if (process.env.SPACE_MMO === '0') { try { ws.close(4003, 'space_mmo_off'); } catch (_) {} return null; }
   const p = { id: nextId++, ws, zone: null, shard: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lv: 0, a: 0, ship: 'cb1', name: '', tag: '', fl: 0, v: 1, fresh: true, seen: 0, msgs: [], tagAt: 0 };
   // holder flair (server/flair.js BURN tier 0..3, signed-in wallets only; never from the client) rides peers as `fl`
   const setFl = v => { p.fl = Math.max(0, Math.min(3, v | 0)); };
   const refreshTag = () => { try { Promise.resolve(tagOf(ident)).then(t => { p.tag = String(t || '').slice(0, 32); }).catch(() => {}); } catch (_) {}
-    if (flairOf && process.env.SPACE_FLAIR !== '0') try { setFl(flairOf(ident, setFl)); } catch (_) {} p.tagAt = Date.now(); };
+    if (flairOf && process.env.SPACE_FLAIR !== '0') try { setFl(flairOf(ident, setFl)); } catch (_) {}
+    // space escorts (server/space-escorts.js): raccoon wingmen allowed (RACC NFTs held, ≤ 5) and eggs (chicken followers, ≤ 4)
+    if (escortsOf) try { const e = escortsOf(ident) || {}; p.racc = Math.max(0, Math.min(RACC_MAX, e.racc | 0)); p.eggs = Math.max(0, Math.min(EGG_MAX, e.eggs | 0)); } catch (_) {}
+    p.tagAt = Date.now(); };
   refreshTag();
   send(p, { t: 'space', e: 'hello', id: p.id, cap: CAP });
   ws.on('message', raw => {
@@ -159,7 +168,8 @@ function attach(ws, url, { tagOf = () => '', flairOf = null, ident = {}, pvp = n
     p.trigger=p.war&&m.trigger===1;
     p.special=p.war&&(m.special===1||p.special===true);
     p.lock=p.war&&Number.isSafeInteger(m.lock)&&m.lock>0?m.lock:0;   // the shared ship this pilot has locked (lock-and-fire joins its fight)
-    p.wg = zone === 'bst' ? null : cleanWings(m.wg, p);   // squadron wingmen (shared battle + relayed to the shard)
+    p.wg = zone === 'bst' ? null : cleanWings(m.wg, p);
+    p.eg = zone === 'bst' || process.env.SPACE_EGGS === '0' ? 0 : Math.min(p.eggs | 0, clamp(m.eg, 0, EGG_MAX) | 0);   // eggs shown to peers: never more than the verified flock   // squadron wingmen (shared battle + relayed to the shard)
     p.seen = t; if (t - p.tagAt > 30000) refreshTag();
     if (pvp?.track) try { pvp.track(p); } catch (_) {}   // PvP safe bubbles / undock + spawn protection (space-war-pvp.js)
   });

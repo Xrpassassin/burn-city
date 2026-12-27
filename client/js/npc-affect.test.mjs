@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveNpcAffect,resetNpcAffect,stepNpcAffect } from './npc-affect.mjs';
+import { deriveNpcAffect,resetNpcAffect,stepNpcAffect,npcAffectChatLabel } from './npc-affect.mjs';
 import { createNpcMind,learnNpc,npcProfile } from './npc-life-core.mjs';
 const now=1_000_000;
 const ev=(kind,age=0)=>({kind,at:now-age});
@@ -46,4 +46,17 @@ test('per-agent sample cache, revision updates, eased recovery, loss and pooled 
  for(let n=0;n<100;n++)stepNpcAffect(a,null,.05,true);
  assert.equal(a.affectVisual,undefined); // offline recovers
  stepNpcAffect(a,now+501,.05,true);resetNpcAffect(a);assert.equal(a.affectVisual,undefined);
+});
+
+test('chat label is the exact current accepted visible actor sample, never a guessed or stale mood',()=>{
+ const m=mind(.3,.3,[ev('danger'),ev('danger'),ev('danger')]),a={mind:m,authorityBound:true,slot:{root:{visible:true}}};
+ assert.equal(npcAffectChatLabel(a),'');stepNpcAffect(a,now,.05,false);
+ assert.equal(npcAffectChatLabel(a),'Mood: Frightened');assert.equal(a.affectVisual.values[5],0,'chat pose still has priority');
+ for(const flag of ['hidden','local','stale','missing','invisible','unknown']){
+  const b={...a,affectVisual:{...a.affectVisual},slot:{root:{visible:true}}};
+  if(flag==='hidden')b.hidden=true;if(flag==='local')b.authorityBound=false;if(flag==='stale')b.affectVisual.revision--;if(flag==='missing')delete b.affectVisual;if(flag==='invisible')b.slot.root.visible=false;if(flag==='unknown')b.affectVisual.sample={affect:'untrusted'};
+  assert.equal(npcAffectChatLabel(b),'',flag);
+ }
+ m.episodes.push(...Array.from({length:8},()=>ev('help')));m.revision++;assert.equal(npcAffectChatLabel(a),'');stepNpcAffect(a,now,.05,false);assert.equal(npcAffectChatLabel(a),'Mood: Content');
+ stepNpcAffect(a,now+21*60_000,.05,false);assert.equal(npcAffectChatLabel(a),'');
 });

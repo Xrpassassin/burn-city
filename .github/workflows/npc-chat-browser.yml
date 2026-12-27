@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'client/js/npc-chat.mjs'
+      - 'client/js/npc-affect*.mjs'
+      - 'scripts/npc-chat-affect-browser.mjs'
       - 'client/js/npc-voice-*.mjs'
       - 'client/assets/npc-voices/**'
       - 'docs/npc-voice-kokoro-*'
@@ -22,7 +24,9 @@ jobs:
         with:
           node-version: '22'
       - name: Exact NPC voice pack, playback and asset receipt tests
-        run: npm run test:npc-voice
+        run: |
+          npm run test:npc-voice
+          node --test client/js/npc-affect.test.mjs client/js/npc-affect-rig.test.mjs
       - name: Install Chromium and browser harness
         timeout-minutes: 10
         run: |
@@ -30,6 +34,31 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Tap an NPC, chat round-trip (mocked /api/npcs/chat) at iPhone 13, iPhone SE, desktop
         run: node scripts/npc-chat-browser-smoke.mjs /tmp/npc-chat
+      - name: Actual accepted NPC mood in chat and recovery
+        env:
+          DRY_RUN: 'true'
+          BURN_JOB_IN_SERVER: 'false'
+          XRPL_WSS: ws://127.0.0.1:1
+          ECO_NO_WS: '1'
+          NPC_CHAT_PROVIDER: 'off'
+          NPC_SHARED_MEMORY: '1'
+          CITY_INFAMOUS: '1'
+          CITY_INFAMOUS_STREETS: '1'
+          CITY_INFAMOUS_PULSE: '1'
+          CITY_SHARED_RESIDENT: '1'
+          PORT: '8495'
+          AFFECT_CHAT_SHOTS: /tmp/npc-chat/affect
+        run: |
+          set -euo pipefail
+          export DATA_DIR=$(mktemp -d)
+          mkdir -p "$AFFECT_CHAT_SHOTS"
+          node server/server.js >/tmp/npc-affect-chat-server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ok=0
+          for i in {1..60};do if curl -fsS http://127.0.0.1:8495/health;then ok=1;break;fi;sleep .5;done
+          test "$ok" = 1
+          node scripts/npc-chat-affect-browser.mjs http://127.0.0.1:8495 "$DATA_DIR"
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

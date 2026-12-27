@@ -307,23 +307,46 @@ try {
           await page.evaluate(() => window.__bcMenu.close({ instant:true }));
           const scrolled = await page.evaluate(() => { const lobby = document.getElementById('menu'); lobby.scrollTop = lobby.scrollHeight; return lobby.scrollTop; });
           if (!(scrolled > 0)) fail(v, 'arena lobby did not scroll');
-          // Bounding rectangles of offscreen lobby cards extend behind the
-          // strip even though overflow clips them. Test rendered hit points
-          // rather than treating invisible clipped rectangles as occlusions.
+          // A full-size scroll background may be behind the gear in a
+          // legitimate clear slot. It is not an interactive control. Keep
+          // the topmost-hit proof and separately check every visible
+          // control's clipped geometry (including gaps between samples).
           await page.waitForTimeout(1000);
           const hit = await page.evaluate(() => {
             const gear = document.getElementById('bcMenuGear'), r = gear.getBoundingClientRect();
-            const css = getComputedStyle(gear), checks = [];
+            const lobby = document.getElementById('menu'), css = getComputedStyle(gear), checks = [];
+            const controls = 'button,a[href],input,select,textarea,label,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=menuitem],[contenteditable=true],[tabindex]:not([tabindex="-1"]),[onclick]';
+            const activeControl = e => { const c = e?.closest(controls); return c && lobby.contains(c) ? c : null; };
+            const identify = e => e.id ? '#'+e.id : e.tagName.toLowerCase()+'.'+String(e.className).split(' ')[0];
             for (const dx of [.22, .5, .78].map(f => f * r.width)) for (const dy of [.22, .5, .78].map(f => f * r.height)) {
               const x = r.left + dx, y = r.top + dy, stack = document.elementsFromPoint(x, y);
-              checks.push({ gear: stack[0] === gear || gear.contains(stack[0]), lobby: stack.some(e => e.closest('#menu')) });
+              checks.push({ gear: stack[0] === gear || gear.contains(stack[0]), background: stack.includes(lobby),
+                controls: [...new Set(stack.map(activeControl).filter(Boolean).map(identify))] });
+            }
+            const intersections = [];
+            for (const c of lobby.querySelectorAll(controls)) {
+              const cs = getComputedStyle(c);
+              if (cs.display === 'none' || cs.visibility !== 'visible' || +cs.opacity < .05 ||
+                  (c.checkVisibility && !c.checkVisibility({opacityProperty:true,visibilityProperty:true}))) continue;
+              for (const q of c.getClientRects()) {
+                // Clip to the viewport and actual nested scroll/overflow
+                // ancestors; an offscreen card rectangle is not an occlusion.
+                let left=Math.max(0,q.left),top=Math.max(0,q.top),right=Math.min(innerWidth,q.right),bottom=Math.min(innerHeight,q.bottom);
+                for(let parent=c.parentElement;parent;parent=parent.parentElement){
+                  const st=getComputedStyle(parent),box=parent.getBoundingClientRect(),x=box.left+parent.clientLeft,y=box.top+parent.clientTop;
+                  if(parent===lobby||['hidden','scroll','auto','clip'].includes(st.overflowX)){left=Math.max(left,x);right=Math.min(right,x+parent.clientWidth);}
+                  if(parent===lobby||['hidden','scroll','auto','clip'].includes(st.overflowY)){top=Math.max(top,y);bottom=Math.min(bottom,y+parent.clientHeight);}
+                }
+                const width=Math.min(right,r.right)-Math.max(left,r.left),height=Math.min(bottom,r.bottom)-Math.max(top,r.top);
+                if(width>1&&height>1)intersections.push({control:identify(c),width,height});
+              }
             }
             return { visible: css.visibility === 'visible' && css.display !== 'none' && +css.opacity >= .3,
               fits: r.width >= 44 && r.height >= 44 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
-              checks };
+              checks,intersections };
           });
-          if (!hit.visible || !hit.fits || !hit.checks.every(x => x.gear && !x.lobby)) fail(v, 'scrolled arena rendered gear target ' + JSON.stringify(hit));
-          else log(v + ' scrolled arena: 9 real visible gear hit-points, clipped lobby excluded');
+          if (!hit.visible || !hit.fits || hit.intersections.length || !hit.checks.every(x => x.gear && !x.controls.length)) fail(v, 'scrolled arena rendered gear target ' + JSON.stringify(hit));
+          else log(v + ' scrolled arena: 9 real topmost gear hit-points; no visible interactive control intersection ' + JSON.stringify(hit));
           await shot(page, `${v}-arena-scrolled-gear`);
           await page.locator('#bcMenuGear').tap();
           if (!await page.evaluate(() => window.__bcMenu.isOpen())) fail(v, 'scrolled arena gear did not open with trusted touch');

@@ -551,7 +551,7 @@ function init() {
         SP.frontier = () => frontier.stats();
         if (warEnabled) return import('../space/space-combat.mjs').then(m => {
           war = m.createSpaceWar({ city: c, root: roam.root, layer: SPACE_LAYER, frontier, test: Q.get('spacetest') === '1' || Q.get('debug') === '1' });
-          frontier.attachWar(war); SP.war = war;
+          frontier.attachWar(war); SP.war = war; SP.escorts = { stats: () => war.escorts() }; SP.combatLog = war.combatLog;   // space eggs, raccoon wingmen, combat log (Dec 27 2026)
           if (fs?.stage === 'space') pilot.setWaypoints(spaceWaypoints());
           loadGof();
         }).catch(e => { SP.warError = String(e?.message || e); console.warn('space war', e); });
@@ -652,7 +652,7 @@ function init() {
       sceneContact: protectedFlight && !intercepted ? beacon : null, onSceneContact: cinderCityContact });
     // This bypasses onPlayerDown: the local checkpoint changes position, never vitals or saved progress.
     if (intercepted || warOutcome?.respawn) respawnAtIss();
-    gof?.frame(dt, fs.space); mmo?.flight(dt, fs.space, gof?.system || 'burn', !!war && !seated && !gof?.away, war?.wingPresence);
+    gof?.frame(dt, fs.space); mmo?.flight(dt, fs.space, gof?.system || 'burn', !!war && !seated && !gof?.away, war?.wingPresence, war?.eggPresence);
     if (gof?.away) { status(frontier?.flightLabel || 'CB1 · ' + (SP.gofSystemName?.() || 'deep space'), f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · ${SP.gofSystemName?.() || ''}`); return; }
     status(frontier?.flightLabel || 'CB1 · open space', f.turning ? 'Edge of the system · turning back' : `${Math.round(f.speed)} m/s · nearest ${near.id === 'earth' ? 'BURN City' : near.name} ${formatRange(near.distance)}`);
   }

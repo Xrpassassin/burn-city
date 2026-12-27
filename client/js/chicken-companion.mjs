@@ -339,7 +339,7 @@ export function startChickenCompanions() {
     for (const [id, flock] of flocks) if (id !== 'me' && !seen.has(id)) { dropFlock(scene, flock); flocks.delete(id); }
   }
   requestAnimationFrame(tick);
-  window.__chickenCompanion = { status: chickenStatus, set: setChicken, refresh: refreshChicken, flocks, peerChickenFlock };
+  window.__chickenCompanion = { status: chickenStatus, set: setChicken, refresh: refreshChicken, flocks, peerChickenFlock, finishes: () => (isActive() ? (state.finishes.length ? state.finishes : [0]).slice(0, MAX_FOLLOWERS) : []) };   // finishes: space eggs (space-eggs.mjs)
 }
 
 startChickenCompanions();

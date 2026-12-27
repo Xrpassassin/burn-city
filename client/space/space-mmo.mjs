@@ -13,7 +13,8 @@ import { PLAYER_TAGS_ON, PLAYER_COLOR, FLAIR, planTags, centreKeepout } from './
 const SEND_MS = 200, IDLE_CLOSE_MS = 20000, MAX_SHIPS = 15, MAX_WALKERS = 8, LABELS = 6;
 // other pilots' squadron wingmen (presence `wg`, relayed by server/space-mmo.js at 2.5 Hz): drawn with their class hull
 // (talon / raptor / warden / mender, the same InstancedMeshes as peer hulls), nearest MAX_PEER_WINGS. ?wingshare=0 = off.
-const MAX_PEER_WINGS = 24, WING_HULL = ['talon', 'raptor', 'warden', 'mender'];
+// index 4 = a RACC raccoon wingman (space-escorts-core.mjs RACC_WIRE_CLS): drawn with the Raptor hull (Dec 27 2026)
+const MAX_PEER_WINGS = 24, WING_HULL = ['talon', 'raptor', 'warden', 'mender', 'raptor'];
 const WING_SHARE = (() => { try { return new URLSearchParams(location.search).get('wingshare') !== '0'; } catch { return true; } })();
 function wsUrl() {
   const host = location.hostname, http = /fly\.dev$|localhost$|^127\.0\.0\.1$/.test(host) ? location.origin : 'https://burn-city-game.fly.dev';
@@ -55,12 +56,12 @@ export function startSpaceMmo({ city, root, layer, getShip = () => 'cb1', getCb1
       if (!q) { q = { id: p.id, cur: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 } }; peers.set(p.id, q); }
       // v2 snapshots carry name/tag/flair only on keyframes or changes (server/space-mmo.js): keep the last ones between
       const who = p.n !== undefined;
-      Object.assign(q, { n: who ? p.n || 'Pilot' : q.n || 'Pilot', tag: who ? p.tag || '' : q.tag || '', fl: who ? Math.max(0, Math.min(3, p.fl | 0)) : q.fl | 0, ship: p.ship, lv: p.lv | 0, a: p.a | 0, seen: now });
+      Object.assign(q, { n: who ? p.n || 'Pilot' : q.n || 'Pilot', tag: who ? p.tag || '' : q.tag || '', fl: who ? Math.max(0, Math.min(3, p.fl | 0)) : q.fl | 0, eg: Math.max(0, Math.min(4, p.eg | 0)), ship: p.ship, lv: p.lv | 0, a: p.a | 0, seen: now });
       if (zone === 'bst') q.tgt = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }; else smoothIngest(q, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0 }, now / 1000);   // flight: velocity-led (peer-smooth.mjs)
       if (m.wt && WING_SHARE) {   // wing frames: every other snapshot; no `wg` on one = that pilot has no wingmen out
-        const list = Array.isArray(p.wg) ? p.wg.slice(0, 6).filter(w => Array.isArray(w) && w.length >= 6 && w.slice(0, 6).every(Number.isFinite)) : [];
+        const list = Array.isArray(p.wg) ? p.wg.slice(0, 11).filter(w => Array.isArray(w) && w.length >= 6 && w.slice(0, 6).every(Number.isFinite)) : [];
         q.wg = list.map((w, i) => { const o = q.wg?.[i], t = { x: w[0], y: w[1], z: w[2], yaw: w[3], pitch: w[4] };
-          return { c: Math.max(0, Math.min(3, w[5] | 0)), tgt: t, cur: o && Math.hypot(o.cur.x - t.x, o.cur.y - t.y, o.cur.z - t.z) < 1500 ? o.cur : { ...t } }; });
+          return { c: Math.max(0, Math.min(4, w[5] | 0)), tgt: t, cur: o && Math.hypot(o.cur.x - t.x, o.cur.y - t.y, o.cur.z - t.z) < 1500 ? o.cur : { ...t } }; });
       }
     }
     for (const [id, q] of peers) if (!seen.has(id)) { dropPeer(q); peers.delete(id); }
@@ -177,11 +178,11 @@ body.bc-sw-fight .bcMmoTag.pl{opacity:1}`; document.head.append(css);
   // 20 fps it slowed down (2 fps → one frame per 2 s) and the shared battle (server/space-patrol.js, 1.6 s staleness)
   // dropped you from the fight: your shots and lock stopped counting on a struggling phone (Dec 9 2026 hit-registration fix).
   const due = () => { const n = performance.now(); if (sendT >= SEND_MS) { sendT = 0; lastSend = n - SEND_MS; } if (n - lastSend < SEND_MS) return false; lastSend = n; sent++; return true; };
-  function flight(dt, f, system, patrolEnabled=false, wings=null) {
+  function flight(dt, f, system, patrolEnabled=false, wings=null, eggs=null) {
     use('sys:' + (system || 'burn'));
-    if (due()) { const wg = WING_SHARE && typeof wings === 'function' ? wings() : null;
+    if (due()) { const wg = WING_SHARE && typeof wings === 'function' ? wings() : null, eg = typeof eggs === 'function' ? eggs() | 0 : 0;   // eg: space eggs escorting you
       const gun = patrolEnabled ? getGun() : null;
-      send({ t: 'st', v: 2, zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), ...(gun&&{gun}), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}), ...(wg&&{wg}) }); trigger=false;special=false; }
+      send({ t: 'st', v: 2, zone, x: f.x, y: f.y, z: f.z, yaw: f.yaw, pitch: f.pitch, ship: getShip(), ...(gun&&{gun}), n: myName(), war: patrolEnabled?1:0, trigger:trigger?1:0, special:special?1:0, ...(lock&&{lock}), ...(wg&&{wg}), ...(eg>0&&{eg}) }); trigger=false;special=false; }
     // nearest MAX_SHIPS (sorted BEFORE the cut: it used to cut first, so a 16-pilot shard could hide the pilot right next to you)
     const camL = P.copy(C.position).sub(root.position).clone(), dist2 = q => (q.cur.x - camL.x) ** 2 + (q.cur.y - camL.y) ** 2 + (q.cur.z - camL.z) ** 2;
     const list = [...peers.values()].sort((a, b) => dist2(a) - dist2(b)).slice(0, MAX_SHIPS); let n = 0;
@@ -245,7 +246,7 @@ body.bc-sw-fight .bcMmoTag.pl{opacity:1}`; document.head.append(css);
   // Faction War (faction-war.mjs): PvP shots ride this socket; other server events (pvpHit/pvpDown) go to listeners
   const evHooks = new Set();
   Object.assign(api, { send: o => send(o), onEvent: f => { evHooks.add(f); return () => evHooks.delete(f); }, myId: () => myId, zone: () => zone,
-    list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, x: q.cur.x, y: q.cur.y, z: q.cur.z, yaw: q.cur.yaw, pitch: q.cur.pitch,
+    list: () => [...peers.values()].map(q => ({ id: q.id, n: q.n, tag: q.tag || '', ship: q.ship, eg: q.eg | 0, x: q.cur.x, y: q.cur.y, z: q.cur.z, yaw: q.cur.yaw, pitch: q.cur.pitch,
       wings: (q.wg || []).map((w, i) => ({ w: i, c: w.c, hull: WING_HULL[w.c], x: w.cur.x, y: w.cur.y, z: w.cur.z, yaw: w.cur.yaw, pitch: w.cur.pitch })) })) });
   return api;
 }

@@ -142,3 +142,10 @@ body.golf-compact{min-height:0;grid-template-columns:minmax(0,1fr);grid-template
 header>div{min-width:0}
 #roundFormat{flex:0 0 auto;width:110px;min-height:44px;padding:3px 4px;font-size:12px}
 @media(max-width:480px){header>div{gap:4px}header a{padding-inline:7px}#roundFormat{width:98px;font-size:11px}}
+
+/* The legacy portrait gesture dock otherwise exceeds a 320×568 viewport
+   by two pixels at its 120px course minimum. Trim only outer padding;
+   preserve every thumb target, field minimum and the default compact dock. */
+@media(max-width:480px) and (max-height:600px){
+ form.gesture-mode:not(.compact-controls){padding-block:2px}
+}

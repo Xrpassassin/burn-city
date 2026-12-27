@@ -28,6 +28,8 @@ export function makeCityWanted({ world, peers, send, self }) {
   const combat=makeInfamousCombat();
   const gearFx=makeInfamousGearFx();
   let gear=null,spawnedVehicle=null,selectedVehicleSku=INFAMOUS_VEHICLES[0]?.sku,previewPending=false,previewGeneration=0,armorFlashUntil=0;
+  // Visual vitals read the server kit, never the similarly named Gear button.
+  const readArmorKit=()=>gear;
   let aimBtn, sightBtn, firePress=null;
   const pulseVisual=cityPulseVisual();
   const lancerVisual=cityPulseVisual({asset:"vorr-lancer",effect:"plasma",spec:LANCER});
@@ -59,6 +61,17 @@ export function makeCityWanted({ world, peers, send, self }) {
   const point=new THREE.Vector3();
   function make(tag,text,cls) {
     const e=document.createElement(tag); if(text)e.textContent=text; if(cls)e.className=cls; return e;
+  }
+  // Numeric captions are only a compact visual mirror of the existing
+  // server-driven progress elements. Keep their native accessible values.
+  function vitalLabel(text,cls) {
+    const label=make('label',text,cls),number=make('span',null,'bc-wanted-vital-value');
+    number.hidden=true;number.setAttribute('aria-hidden','true');label.append(number);return label;
+  }
+  function paintVital(label,bar,shown) {
+    const number=label.lastElementChild,text=shown?String(Math.round(bar.value*10)/10):'';
+    if(number.hidden===shown)number.hidden=!shown;
+    if(number.textContent!==text)number.textContent=text;
   }
   const clampHeat = value => Number.isInteger(value) ? Math.max(1,Math.min(MAX_HEAT,value)) : 1;
   function paintHeat(node,value,numeric=false) {
@@ -309,8 +322,9 @@ export function makeCityWanted({ world, peers, send, self }) {
     const gauges=make('div',null,'bc-wanted-gauges');
     const hp=make('progress'); hp.max=HEALTH; hp.setAttribute('aria-label','Health');
     const shield=make('progress'); shield.max=SHIELD; shield.setAttribute('aria-label','Shield');
-    gauges.append(make('label','Health'),hp,make('label','Shield'),shield);
-    const armorLabel=make('label','Armor','bc-wanted-armor-label'), armorBar=make('progress',null,'bc-wanted-armor');
+    const healthLabel=vitalLabel('Health'),shieldLabel=vitalLabel('Shield');
+    gauges.append(healthLabel,hp,shieldLabel,shield);
+    const armorLabel=vitalLabel('Armor','bc-wanted-armor-label'), armorBar=make('progress',null,'bc-wanted-armor');
     armorBar.max=ARMOR.plates; armorBar.setAttribute('aria-label','Body armor');
     armorLabel.hidden=armorBar.hidden=true;
     gauges.append(armorLabel,armorBar);
@@ -391,7 +405,7 @@ export function makeCityWanted({ world, peers, send, self }) {
       equip:id=>{if(lancerKit){cancelAiming();tell('gear-equip',{id});}else setEquipped(id);},isActive:()=>!!(enabled&&own&&safe()),opener:gear,extras:gearExtras,
       describe:gearDescription,vehicles:{available:gearReady,catalog:vehicleChoices,selection:()=>selectedVehicleSku,select:selectVehicle,
         preview:previewSelectedVehicle,remove:removeVehiclePreview,state:()=>({spawned:spawnedVehicle?.userData?.sku??null,busy:previewPending})}});
-    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
+    panel.parts={mark,letters,status,heatReadout,gauges,hp,shield,healthLabel,shieldLabel,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload};
     document.body.append(panel);
   }
   function loadProps() {
@@ -464,7 +478,7 @@ export function makeCityWanted({ world, peers, send, self }) {
     if(panel.dataset.active!==String(!!local))panel.dataset.active=String(!!local);
     if(panel.dataset.roam!==String(citywide))panel.dataset.roam=String(citywide);
     if(panel.hidden)return;
-    const {mark,letters,status,heatReadout,gauges,hp,shield,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload}=panel.parts;
+    const {mark,letters,status,heatReadout,gauges,hp,shield,healthLabel,shieldLabel,armorLabel,armorBar,start,car,strike,drop,gear,ammo,reload}=panel.parts;
     const aimB=aimBtn,sightB=sightBtn;
     const standDownPending=!!local&&leaveUntil>now;
     if(local&&leaveUntil&&!standDownPending){
@@ -506,13 +520,18 @@ export function makeCityWanted({ world, peers, send, self }) {
       reload.disabled=cells.reloading||cells.rounds>=chargedSpec().capacity||!cells.reserve||!safe()||!fightSpot(p);
     }
     const lobbing=!!local&&!!gear&&equipped===GRENADE;
-    armorLabel.hidden=armorBar.hidden=!(local&&gear);
-    if(local&&gear){
-      armorBar.value=gear.armorWorn?gear.armor:0;
-      const t=Math.round(gear.armor)+' / '+gear.armorMax+(gear.armorWorn?'':' (stowed)')+(gear.armorSpare?' · +'+gear.armorSpare:'');
+    const armorKit=readArmorKit();
+    // The legacy checkpoint keeps its existing unarmed placeholder and
+    // layout; only a roaming server kit supplies actual armor information.
+    armorLabel.hidden=armorBar.hidden=!(local&&(!citywide||armorKit));
+    if(local&&(!citywide||armorKit)){
+      const worn=!!citywide&&!!armorKit?.armorWorn;
+      armorBar.value=worn?armorKit.armor:0;
+      const t=citywide?Math.round(armorKit.armor*10)/10+' / '+armorKit.armorMax+(worn?'':' (stowed)')+(armorKit.armorSpare?' · +'+armorKit.armorSpare:''):'Armor unavailable in checkpoint';
       if(armorBar.title!==t){armorBar.title=armorLabel.title=t;armorBar.setAttribute('aria-valuetext',t);}
       armorBar.classList.toggle('bc-wanted-armor-broke',now<armorFlashUntil);
-      armorLabel.textContent=gear.armorWorn?'Armor':'Armor off';
+      const caption=worn?'Armor':'Armor off';
+      if(armorLabel.firstChild.nodeValue!==caption)armorLabel.firstChild.nodeValue=caption;
     }
     const attackLabel=charged?'Fire':lobbing?'Throw':'Attack';
     if(strike.textContent!==attackLabel){
@@ -525,6 +544,9 @@ export function makeCityWanted({ world, peers, send, self }) {
       const ready=!strike.disabled&&(lobbing||(closest()!==null&&(charged||equipped===LOANER)));
       if(strike.dataset.ready!==String(ready))strike.dataset.ready=String(ready);
     }
+    paintVital(healthLabel,hp,!!local&&citywide);
+    paintVital(shieldLabel,shield,!!local&&citywide);
+    paintVital(armorLabel,armorBar,!!local&&citywide&&!!armorKit?.armorWorn);
     const carLabel=carArmed?'Take the sedan · opt into PvP':'Check the parked sedan';
     if(car.textContent!==carLabel)car.textContent=carLabel;
     const label=armed?'Defy the marshal · opt into PvP':'Speak to '+POST.name;

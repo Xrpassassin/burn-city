@@ -187,3 +187,10 @@ body:has(#gearBar.on) #recap{max-height:calc(100vh - 80px - env(safe-area-inset-
 @media (min-height:521px){body:has(#gearBar.on) #recap{margin-left:calc(10px + env(safe-area-inset-left));max-width:calc(100vw - 112px - env(safe-area-inset-left) - env(safe-area-inset-right))}}
 @media (max-height:520px){body:has(#gearBar.on) #recap{top:calc(112px + env(safe-area-inset-top));max-height:calc(100vh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}}
 .ptag .pfl{margin-right:4px;font-size:10px;letter-spacing:.02em}.ptag .pfl[data-t="2"]{filter:drop-shadow(0 0 3px #ff3d6e)}.ptag .pfl[data-t="3"]{filter:drop-shadow(0 0 4px #ffd75a)}
+/* Optional ambience sits in the existing radio sheet, not over gameplay. */
+#music:has(.mambient){max-height:min(560px,calc(100dvh - var(--row2, 96px) - 58px));overflow-y:auto}
+.mambient{margin-top:10px;padding-top:9px;border-top:1px solid #ff7a1844;display:grid;grid-template-columns:1fr auto;gap:5px 8px;align-items:center}
+.mambient h3{font-size:14px;margin:0;color:#ffc488}.mambient button{min-width:62px;min-height:36px;border:1px solid #ff7a1866;border-radius:6px;background:#ff7a1822;color:#ffd2a8;font:inherit;cursor:pointer}
+.mambient button[aria-pressed="true"]{background:#ff9b4b;color:#170800}.mambient label,.mambient input,.mambient p{grid-column:1/-1;margin:0}.mambient label{display:flex;justify-content:space-between}.mambient input{width:100%;accent-color:#ff9b4b;min-height:30px}
+.mambient p{line-height:1.35;color:#d9e3f2}.mambient .ambient-credit{font-size:12px;font-weight:600}.ambient-credit a{color:#ffc488}
+@media (max-width:700px){#music:has(.mambient){max-height:calc(100dvh - var(--bottom, 0px) - 74px)}.mambient button{min-height:44px}.mambient input{min-height:36px}}

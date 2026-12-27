@@ -1,4 +1,5 @@
 // First-visit guide + music player (own tracks streamed on play; Apple Music/Audius links). No autoplay, nothing preloaded.
+import {makeAmbientDirector} from './city-ambient-music.mjs';
 const $=id=>document.getElementById(id);
 const btns=$('btns');
 const mk=(id,txt,label)=>{const b=document.createElement('button');b.id=id;b.textContent=txt;b.setAttribute('aria-label',label);b.title=label;btns.appendChild(b);return b};
@@ -47,7 +48,12 @@ m.innerHTML=`<button class="x" aria-label="Close">✕</button><h2>♪ BURN XRP</
 <div class="mprog"><i></i></div><ol class="mlist"></ol>
 <div class="mlinks">More: <a href="${APPLE}" target="_blank" rel="noopener">Apple Music</a> · <a href="${AUDIUS}" target="_blank" rel="noopener">Audius</a></div>`;
 document.body.appendChild(m);
-let PL=null,cur=0,au=null;
+let PL=null,cur=0,au=null,ambient=null,radioStarting=false,radioEpoch=0;
+function resumeRadio(){
+ if(!au)return;const epoch=++radioEpoch;radioStarting=true;ambient?.suspend();
+ const done=()=>{if(epoch===radioEpoch)radioStarting=false;};
+ try{Promise.resolve(au.play()).then(done,done);}catch{done();}
+}
 async function loadPL(){if(PL)return PL;try{PL=await (await fetch('music/playlist.json')).json()}catch{PL=[]}
  m.querySelector('.mlist').innerHTML=PL.map((t,i)=>`<li><button data-i="${i}">${t.title.replace(/[<&]/g,'')}</button></li>`).join('');
  m.querySelectorAll('.mlist button').forEach(b=>b.onclick=()=>play(+b.dataset.i));return PL}
@@ -55,9 +61,9 @@ function ui(){const on=au&&!au.paused;m.querySelector('.mplay').textContent=on?'
  musB.classList.toggle('on',!!on);if(PL&&PL[cur])m.querySelector('.mnow').textContent=(on?'Now playing: ':'')+PL[cur].title;
  m.querySelectorAll('.mlist li').forEach((li,i)=>li.classList.toggle('cur',i===cur&&!!au))}
 function play(i){if(!PL||!PL.length)return;cur=(i+PL.length)%PL.length;
- if(!au){au=new Audio();au.preload='none';au.onended=()=>play(cur+1);au.onplay=au.onpause=ui;au.ontimeupdate=()=>{m.querySelector('.mprog i').style.width=(au.duration?100*au.currentTime/au.duration:0)+'%'};au.onerror=()=>{m.querySelector('.mnow').textContent='Could not load track (check connection)'}}
- au.src=PL[cur].src;au.volume=.8;au.play().catch(()=>{});ui()}
-m.querySelector('.mplay').onclick=()=>{if(!au)return play(cur);au.paused?au.play().catch(()=>{}):au.pause()};
+ if(!au){au=new Audio();au.preload='none';au.onended=()=>play(cur+1);au.onplay=()=>{ambient?.suspend();ui()};au.onpause=ui;au.ontimeupdate=()=>{m.querySelector('.mprog i').style.width=(au.duration?100*au.currentTime/au.duration:0)+'%'};au.onerror=()=>{m.querySelector('.mnow').textContent='Could not load track (check connection)'}}
+ au.src=PL[cur].src;au.volume=.8;resumeRadio();ui()}
+m.querySelector('.mplay').onclick=()=>{if(!au)return play(cur);au.paused?resumeRadio():au.pause()};
 m.querySelector('.mnext').onclick=()=>play(cur+1);m.querySelector('.mprev').onclick=()=>play(au&&au.currentTime>3?cur:cur-1);
 m.querySelector('.x').onclick=()=>m.hidden=true;
 musB.onclick=async()=>{m.hidden=!m.hidden;if(!m.hidden){await loadPL();ui()}};
@@ -66,5 +72,22 @@ musB.onclick=async()=>{m.hidden=!m.hidden;if(!m.hidden){await loadPL();ui()}};
 let fadeT=null;function fadeTo(v,ms,done){clearInterval(fadeT);if(!au)return done&&done();const v0=au.volume,t0=performance.now();fadeT=setInterval(()=>{const k=Math.min(1,(performance.now()-t0)/ms);try{au.volume=Math.max(0,Math.min(1,v0+(v-v0)*k))}catch(e){}if(k>=1){clearInterval(fadeT);done&&done()}},50)}
 window.__cityMusic={playing:()=>!!(au&&!au.paused),rate:r=>{if(!au)return;try{au.preservesPitch=au.webkitPreservesPitch=r>=.999;au.playbackRate=Math.max(.5,Math.min(1,r))}catch(e){}},   // black-hole dive: time-dilated (slowed, lower) music
  fadeOut:(ms=1500)=>fadeTo(0,ms,()=>{if(au){au.pause();au.volume=.8}}),
- fadeIn:async(ms=2000)=>{await loadPL();if(!PL.length)return;if(!au){play(cur)}else if(au.paused){au.play().catch(()=>{})}try{au.volume=0}catch(e){}fadeTo(.8,ms)}};
+ fadeIn:async(ms=2000)=>{await loadPL();if(!PL.length)return;if(!au){play(cur)}else if(au.paused){resumeRadio()}try{au.volume=0}catch(e){}fadeTo(.8,ms)}};
+// The optional score is controlled here, without replacing the user's radio.
+// It never starts on first visit, and its local preference cannot turn city sound on.
+if(!Q.has('ambient')||Q.get('ambient')==='1'){
+ const section=document.createElement('section');section.className='mambient';section.setAttribute('aria-labelledby','ambientTitle');
+ section.innerHTML='<h3 id="ambientTitle">City ambience</h3><button type="button" id="ambientToggle" aria-pressed="false">Off</button><label for="ambientVolume">Ambience volume <output id="ambientPercent">18%</output></label><input id="ambientVolume" type="range" min="0" max="45" step="1" value="18"><p id="ambientStatus" aria-live="polite">Off</p><p class="ambient-credit">Made with ElevenMusic · <a href="city-credits.html#ambient-music">Credits</a></p>';
+ m.querySelector('.mlinks').after(section);
+ const toggle=section.querySelector('#ambientToggle'),slider=section.querySelector('#ambientVolume'),percent=section.querySelector('#ambientPercent'),status=section.querySelector('#ambientStatus');
+ ambient=makeAmbientDirector({radio:()=>radioStarting||!!(au&&!au.paused),notify:s=>{
+  const label=s.enabled?'On':'Off';if(toggle.textContent!==label)toggle.textContent=label;toggle.setAttribute('aria-pressed',String(s.enabled));
+  const level=String(Math.round(s.volume*100));if(slider.value!==level)slider.value=level;percent.textContent=level+'%';
+  const next=s.status==='playing'?'Playing · '+s.title:s.status==='city sound off'?'Enable city sound to listen':s.status==='radio playing'?'Paused for BURN radio':s.status==='resting'?'Quiet interval':s.status==='unavailable'?'Ambient cue unavailable':s.status==='loading'?'Loading local cue…':s.status==='awaiting gesture'?'Tap to enable playback':s.status==='muted'?'Ambience muted':s.status==='paused'?'Paused outside city exploration':'Off';
+  if(status.textContent!==next)status.textContent=next;
+ }});
+ toggle.addEventListener('click',e=>ambient?.setEnabled(!ambient.view().enabled,e));
+ slider.addEventListener('input',e=>ambient?.setVolume(Number(slider.value)/100,e));
+ if(ambient)window.__cityAmbientMusic=Object.freeze({snapshot:()=>ambient.snapshot()});
+}
 if('mediaSession' in navigator){navigator.mediaSession.setActionHandler('nexttrack',()=>play(cur+1));navigator.mediaSession.setActionHandler('previoustrack',()=>play(cur-1))}

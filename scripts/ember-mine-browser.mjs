@@ -97,15 +97,31 @@ async function test(config){
    for(const [w,h] of [[375,667],[390,844],[412,915],[568,320]]){await page.setViewportSize({width:w,height:h});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));console.log(name,w,h,'layout',JSON.stringify(await layout(page,[name,w,h,true])));}
   }
   assert.deepEqual(faults,[]);
-  // Standalone return is the real same-origin city link, no claim of exact
-  // originating city coordinates until the city launcher is integrated.
-  // Wait for precisely the existing return contract (real navigation and
-  // DOMContentLoaded), not Playwright's implicit full-load auto-wait, which
-  // may wait on the city's large background asset load after navigation.
-  await Promise.all([
-   page.waitForURL(u=>u.origin===base&&u.pathname==='/'&&u.searchParams.get('mode')==='explore',{waitUntil:'domcontentloaded'}),
-   page.locator('#city-return').click({noWaitAfter:true})
+  // Standalone return: separate real document navigation from city startup.
+  // The target's deferred game modules can delay DOMContentLoaded on a slow
+  // renderer even after the correct HTML commits. Keep the original 30s
+  // navigation bound and require actual playable explore rendering, rather
+  // than a document lifecycle event that does not prove the city is usable.
+  const returnLink=page.locator('#city-return'),returnHref=base+'/?mode=explore';
+  assert.equal(await returnLink.evaluate(a=>a.href),returnHref,'actual standalone return link');
+  const returnTarget=u=>u.href===returnHref;
+  const started=Date.now();
+  const [response]=await Promise.all([
+   page.waitForResponse(r=>r.request().isNavigationRequest()&&r.request().frame()===page.mainFrame()&&returnTarget(new URL(r.url())),{timeout:30000}),
+   page.waitForURL(returnTarget,{waitUntil:'commit',timeout:30000}),
+   mobile?returnLink.tap({noWaitAfter:true}):returnLink.click({noWaitAfter:true})
   ]);
+  assert.ok(response.ok(),'real city document response');
+  assert.match(response.headers()['content-type'],/text\/html/);
+  assert.equal(page.url(),returnHref,'real city document committed');
+  console.log(name,'standalone city return committed',JSON.stringify({url:page.url(),status:response.status(),ms:Date.now()-started}));
+  // Same bounded city-ready allowance as the native city launcher. This is
+  // stricter than DOMContentLoaded: require actual renderer calls and the
+  // existing loader completion signal in precisely the requested mode.
+  await page.waitForFunction(()=>window.__ready&&window.__city?.getMode?.()==='explore'&&document.querySelector('#loader.done')&&window.__city?.R?.info?.render?.calls>0&&window.__city.R.info.render.triangles>0,null,{timeout:120000,polling:150});
+  const returned=await page.evaluate(()=>({title:document.title,mode:window.__city.getMode(),draws:window.__city.R.info.render.calls,tris:window.__city.R.info.render.triangles}));
+  assert.match(returned.title,/BURN CITY/);assert.equal(returned.mode,'explore');assert.ok(returned.draws>0&&returned.tris>0);assert.deepEqual(faults,[]);
+  console.log(name,'standalone city playable return',JSON.stringify({...returned,url:page.url(),ms:Date.now()-started}));await shot('standalone-city-return');
  }finally{await cdp?.detach();await ctx.close();}
 }
 try{for(const config of configs)await test(config);}finally{await browser.close();}

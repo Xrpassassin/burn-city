@@ -52,6 +52,16 @@
 }
 .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges:has(.bc-wanted-armor:not([hidden])) {grid-template-columns:repeat(3,minmax(0,1fr))}
 .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label {grid-row:1;white-space:nowrap;letter-spacing:.035em}
+/* The data is already present in the progress bars; readable digits add
+   precision without adding a HUD row or changing the progress semantics. */
+.bc-wanted-vital-value{display:none}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label:has(.bc-wanted-vital-value:not([hidden])){
+  display:flex;justify-content:space-between;align-items:baseline;gap:2px;min-width:0;
+}
+.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-vital-value:not([hidden]){
+  display:inline;flex:none;color:var(--hud-ink);font-variant-numeric:tabular-nums;letter-spacing:0;text-align:end;
+}
+
 .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label:nth-of-type(1),.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress[aria-label="Health"]{grid-column:1}
 .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges label:nth-of-type(2),.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) progress[aria-label="Shield"]{grid-column:2}
 .bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-gauges .bc-wanted-armor-label,.bc-wanted-panel[data-active="true"]:where([data-roam="true"]) .bc-wanted-armor{grid-column:3}

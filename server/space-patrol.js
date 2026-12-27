@@ -15,6 +15,8 @@ const {randomUUID}=require('node:crypto');
 const W = require('../client/space/space-combat-core.mjs');
 const {createMarketState,getShipStats,ITEMS} = require('../client/space/pilot-market.mjs');
 const {SITES} = require('../client/space/pilot-sortie.mjs');
+const {RACC_MAX,RACC_WING,RACC_WIRE_CLS} = require('../client/space/space-escorts-core.mjs');
+const E = require('../client/space/space-encounters-core.mjs');
 
 const MAX_PATROLS = 3, RESPAWN_MS = 45000, STALE_MS = 1600, HULL_PROXY = 1000, SKIRMISH_MS = 120000, SKIRMISH_FIRST_MS = 40000;
 const CAPS = Object.freeze({
@@ -42,7 +44,12 @@ if (process.env.SPACE_AIMFIX === '0') W.AIM.on = false;
 // client says that wingman is shooting (checked: range, nose cone, leash), damage capped. Before this, wingmen bolts only
 // existed on the owner's screen and hit nothing. SPACE_WINGSHARE=0 (or ?wingshare=0 on the client) = no wing shells.
 const WINGS_ON = () => process.env.SPACE_WINGSHARE !== '0';
-const wingUid = (p, i) => -(1e6 + p.id * 8 + i);
+// 16 slots per pilot (Dec 27 2026: 6 squadron + up to 5 raccoon wingmen; was 8). The wing index is (-uid - 1e6) % 16.
+const WING_SLOTS = 16;
+const wingUid = (p, i) => -(1e6 + p.id * WING_SLOTS + i);
+// Pop-up encounter pockets (space-encounters-core.mjs): small packs that drop in when a pilot flies near a pocket.
+// SPACE_ENCOUNTERS=0 = none. They don't count toward MAX_PATROLS (own cap E.MAX_POCKET_GROUPS).
+const POCKETS_ON = () => process.env.SPACE_ENCOUNTERS !== '0';
 const RIVALS = Object.freeze({ corsairs: Object.freeze(['raiders', 'syndicate']), raiders: Object.freeze(['corsairs', 'syndicate']), syndicate: Object.freeze(['corsairs', 'raiders']) });
 const rivalOf = (a, b) => !!a && !!b && a !== b && !!RIVALS[a]?.includes(b);
 const ON = () => process.env.SPACE_PATROL !== '0';
@@ -81,8 +88,9 @@ function addGroup(world,key,zone,foes,now,extra={}) {
   if (!world.skirmishAt) world.skirmishAt = now + SKIRMISH_FIRST_MS;
   return g;
 }
+const patrolCount = world => { let n=0; for (const g of world.groups.values()) if (!g.pocket) n++; return n; };
 function spawn(world,id,now,anchor,key=id,extra) {
-  if (world.groups.has(key)||now<(world.cooldown.get(key)||0)||world.groups.size>=MAX_PATROLS) return null;
+  if (world.groups.has(key)||now<(world.cooldown.get(key)||0)||patrolCount(world)>=MAX_PATROLS) return null;
   const zone=W.ZONES.find(z=>z.id===id);
   if(!zone)return null;
   const foes=W.spawnPatrol(world.b,zone,zone.minLevel,world.seed++,anchor||zone);
@@ -94,6 +102,17 @@ function eligible(p,now){return p.war===true&&p.seen>now-STALE_MS;}
 function requestEngage(world,p,id,now){
   const site=typeof id==='string'?sites.get(id):null;
   return !!site&&eligible(p,now)&&W.dist(p,site)<=site.range+180&&!!spawnSite(world,site,now);
+}
+function spawnPocket(world,k,now){
+  const key='pocket:'+k.id;
+  if (!POCKETS_ON()||world.groups.has(key)||now<(world.cooldown.get(key)||0)) return null;
+  let n=0; for (const g of world.groups.values()) if (g.pocket) n++;
+  if (n>=E.MAX_POCKET_GROUPS) return null;
+  const foes=W.spawnTypes(world.b,E.pocketTypes(k,k.minLevel,world.seed++),k,k.minLevel,world.seed++);
+  if(!foes.length)return null;
+  const g=addGroup(world,key,{id:key,faction:k.faction},foes,now,{pocket:E.pocketIndex(k.id)+1});
+  for (const s of foes) s.home={x:k.x,y:k.y,z:k.z};
+  return g;
 }
 function spawnSite(world,site,now){ return spawn(world,W.SITE_ZONE[site.id],now,site,'site:'+site.id,{site:site.id}); }
 function join(world,g,p,why,send){
@@ -118,14 +137,17 @@ function playerShell(p,b,byUid) {
 }
 // the pilot's wingmen as shells (no AI: pose from presence); returns [[shell, target-or-null], …]
 function wingShells(p,b,byUid){
-  const want=WINGS_ON()&&Array.isArray(p.wg)?p.wg.slice(0,CAPS.wings):[], out=[], keep=new Set();
+  const want=WINGS_ON()&&Array.isArray(p.wg)?p.wg.slice(0,CAPS.wings+RACC_MAX):[], out=[], keep=new Set();
+  let squad=0,raccN=0;const raccMax=Math.min(RACC_MAX,p.racc|0);
   want.forEach((w,i)=>{
+    if(w.c===RACC_WIRE_CLS?raccN++>=raccMax:squad++>=CAPS.wings)return;   // ≤ 6 squadron shells + the pilot's verified raccoons
     if(W.dist(p,w)>CAPS.wingLeash)return;
-    const uid=wingUid(p,i), cls=WING_CLS[w.c]||'fighter', c=W.CLASSES[cls];
+    const racc=w.c===RACC_WIRE_CLS, uid=wingUid(p,i), cls=racc?RACC_WING.cls:WING_CLS[w.c]||'fighter', c=W.CLASSES[cls];
     let s=byUid?byUid.get(uid):b.ships.find(o=>o.uid===uid);
     if(!s){s={uid,kind:'wing',team:'ally',shell:true,vel:{x:0,y:0,z:0},dir:{x:0,y:0,z:-1},cool:0,lastHit:99,evade:0,specialCd:99,over:0};b.ships.push(s);}
     const d=dirOf(w);
-    Object.assign(s,{cls,x:w.x,y:w.y,z:w.z,dir:d,rate:Math.max(2,c.rate-2),dps:Math.min(CAPS.wingDps,Math.max(0,w.dps)||0),range:Math.min(c.range*.85,CAPS.reach),
+    // a raccoon wingman's damage is fixed server-side (RACC_WING.dps), whatever the presence frame said
+    Object.assign(s,{cls,x:w.x,y:w.y,z:w.z,dir:d,rate:racc?RACC_WING.rate:Math.max(2,c.rate-2),dps:racc?RACC_WING.dps:Math.min(CAPS.wingDps,Math.max(0,w.dps)||0),range:Math.min(racc?RACC_WING.range:c.range*.85,CAPS.reach),racc,
       radius:11,hull:HULL_PROXY,maxHull:HULL_PROXY,shield:0,maxShield:0,pid:p.id,wi:i,hullId:null});
     keep.add(uid);
     const t0=w.t?(byUid?byUid.get(w.t):b.ships.find(o=>o.uid===w.t)):null, t=t0&&t0.kind==='enemy'&&t0.hull>0?t0:null;
@@ -158,15 +180,16 @@ function tickPatrol(world,players,now,send) {
   for(const [key,g] of world.groups){
     const foes=g.foes;
     for(const id of g.hostile)if(!ids.has(id))g.hostile.delete(id);   // docked, dead (seated) or gone: forget them
-    if(foes.every(f=>f.hull<=0)){world.groups.delete(key);world.cooldown.set(key,now+RESPAWN_MS);continue;}
+    if(foes.every(f=>f.hull<=0)){world.groups.delete(key);world.cooldown.set(key,now+(g.pocket?E.COOLDOWN_MS:RESPAWN_MS));continue;}
     if(foes.every(f=>active.every(p=>!near(p,f)))){
-      world.groups.delete(key);world.cooldown.set(key,now+RESPAWN_MS);
+      world.groups.delete(key);world.cooldown.set(key,now+(g.pocket?E.COOLDOWN_MS:RESPAWN_MS));
       const abandoned=new Set(foes);b.ships=b.ships.filter(s=>!abandoned.has(s));
     }
   }
   for(const p of active){
     const zone=W.zoneAt(p);
     if(zone)spawn(world,zone.id,now);
+    else { const k=E.pocketNear(p,E.TRIGGER_R); if(k)spawnPocket(world,k,now); }
     for(const site of sites.values())if(W.dist(p,site)<=site.range+250)spawnSite(world,site,now);
   }
   skirmish(world,active,now);
@@ -211,7 +234,7 @@ function tickPatrol(world,players,now,send) {
         const p=owners.get(e.by), g=world.groups.get(e.ship.group);
         if(p&&g)join(world,g,p,'hit',send);
         // hit confirmation for the shooter (rides their next snapshot as `dl`): the local bolt is only a picture
-        if(p){const d=(p.dealt||=new Map()),k=e.ship.uid+':'+(e.by===-p.id?-1:(-e.by-1e6)%8);d.set(k,(d.get(k)||0)+e.damage);}
+        if(p){const d=(p.dealt||=new Map()),k=e.ship.uid+':'+(e.by===-p.id?-1:(-e.by-1e6)%WING_SLOTS);d.set(k,(d.get(k)||0)+e.damage);}
       }
       if(e.type==='hit'&&e.ship.shell&&e.team==='enemy'){   // a pirate hit one of your wingmen: the owner's client applies it
         const p=owners.get(e.ship.uid);
@@ -233,7 +256,7 @@ function snapshot(world){
     id:s.uid,type:s.type,g:world.groups.get(s.group)?.gid||0,x:angle(s.x),y:angle(s.y),z:angle(s.z),
     dir:{x:angle(s.dir.x,3),y:angle(s.dir.y,3),z:angle(s.dir.z,3)},
     vel:{x:angle(s.vel.x),y:angle(s.vel.y),z:angle(s.vel.z)},
-    hull:angle(s.hull),shield:angle(s.shield),maxHull:s.maxHull,maxShield:s.maxShield,...(s.corrode>0&&{ac:1}),
+    hull:angle(s.hull),shield:angle(s.shield),maxHull:s.maxHull,maxShield:s.maxShield,...(s.corrode>0&&{ac:1}),...(world.groups.get(s.group)?.pocket&&{pk:world.groups.get(s.group).pocket}),
   }))||[];
 }
 // group ids that are hostile to this pilot (the client tints/marks those ships and counts them as a fight)
@@ -259,7 +282,7 @@ function tracerSnapshot(world){
 function feedback(p){
   const out={};
   if(p.dealt?.size){out.dl=[...p.dealt].slice(0,24).map(([k,d])=>{const [id,w]=k.split(':').map(Number);return [id,angle(d),w];});p.dealt.clear();}
-  if(p.wingHit?.size){out.wh=[...p.wingHit].slice(0,CAPS.wings).map(([i,d])=>[i,angle(d)]);p.wingHit.clear();}
+  if(p.wingHit?.size){out.wh=[...p.wingHit].slice(0,CAPS.wings+RACC_MAX).map(([i,d])=>[i,angle(d)]);p.wingHit.clear();}
   return out;
 }
-module.exports={tracerKinds,beamSnapshot,GUNS,feedback,WING_CLS,wingUid,tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};
+module.exports={WING_SLOTS,spawnPocket,patrolCount,tracerKinds,beamSnapshot,GUNS,feedback,WING_CLS,wingUid,tracerSnapshot,createPatrol,tickPatrol,requestEngage,snapshot,hostileTo,RESPAWN_MS,CAPS,RIVALS,SKIRMISH_FIRST_MS,ON};

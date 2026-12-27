@@ -51,8 +51,8 @@ function dutyFrame(reaction,t,source,blocked){
 function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date.now(),officer=false,social=false,decisions=process.env.CITY_SHARED_RESIDENT_DECISIONS==='1',help=process.env.CITY_SHARED_RESIDENT_HELP==='1',routine=process.env.CITY_SHARED_RESIDENT_ROUTINE==='1',routineStore=null,officerDecisions=process.env.CITY_SHARED_RESIDENT_OFFICER_DECISIONS==='1',withdrawal=process.env.CITY_SHARED_RESIDENT_WITHDRAWAL==='1',economy=null,westCrossing=false,martVisit=false,leaseRows=()=>[],fullLayout=()=>ensure().full}={}) {
   let version=null,revision=0,t=now,economyWarning=false;
   const westModule=officer&&westCrossing?require('./city-officer-crossing'):null,west=westModule?.makeOfficerCrossing(now,leaseRows);
-  const martModule=officer&&martVisit&&economy?require('./city-officer-mart-visit'):null,mart=martModule?.makeOfficerMartVisit(now,leaseRows,{acquisition:typeof economy?.settleMartArrival==='function'});
-  let westValid=false,martValid=false;
+  const martModule=officer&&martVisit&&economy?require('./city-officer-mart-visit'):null,mart=martModule?.makeOfficerMartVisit(now,leaseRows,{acquisition:typeof economy?.settleMartArrival==='function',storage:typeof economy?.settleMartLockerReturn==='function'});
+  let westValid=false,martValid=false,lockerValid=false;
   const started=now,actors=(officer?[...ROUTES,OFFICER_ROUTE]:ROUTES).map(route=>({route,valid:false,key:'',row:null,paused:0,reaction:null,routine:routine?createRoutine(route,now,routineStore):null,officerMind:route===OFFICER_ROUTE&&officerDecisions?createOfficerRoutine(route,now):null}));
   // Lazy require avoids a cycle with the shared route validator. Social rows
   // use the same authoritative room clock and fail closed as a pair.
@@ -80,7 +80,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
     t=Math.max(t,at);
     const v=view().v, changed=v!==version;version=v;
     if(changed&&west){const full=fullLayout();westValid=westModule.checkedWestRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));}
-    if(changed&&mart){const full=fullLayout();martValid=martModule.checkedMartRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));}
+    if(changed&&mart){const full=fullLayout();martValid=martModule.checkedMartRoute(full,route=>checkedRoute({route,map:map===mapped?p=>isMapped(full,p):map,blocked}));lockerValid=typeof economy?.settleMartLockerReturn==='function'&&!!require('../client/js/city-aion-field-locker-core.mjs').canonicalFieldLockerForLayout(full,'xrpl');}
     let dirty=false;
     for(const a of actors){
       const {route:r}=a;
@@ -113,7 +113,7 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
           catch{if(!economyWarning){economyWarning=true;console.warn('[city-aion] NPC mart eligibility unavailable');}}
         }
         if(mart.active()){
-          const f=mart.tick(t,martValid&&a.valid);
+          const f=mart.tick(t,martValid&&a.valid,lockerValid);
           if(mart.active()){
             if(a.officerMind)a.officerMind.last=t;if(a.routine)a.routine.last=t;
             const q=f?[r.id,Math.round(f.x*100)/100,0,Math.round(f.z*100)/100,f.yaw,f.moving]:null;
@@ -124,6 +124,10 @@ function makeResidents(mark,{view=layout,map=mapped,blocked=cityBlocked,now=Date
             if(f?.arrival&&a.row?.[9]==='counter'&&a.row[5]===0&&economy?.settleMartArrival){
               try{economy.settleMartArrival(f.arrival);}
               catch{if(!economyWarning){economyWarning=true;console.warn('[city-aion] NPC mart acquisition unavailable');}}
+            }
+            if(f?.lockerReturn&&a.row?.[9]==='home'&&a.row[5]===0&&a.row[1]===-3&&a.row[3]===59&&economy?.settleMartLockerReturn){
+              try{economy.settleMartLockerReturn(f.lockerReturn);}
+              catch{if(!economyWarning){economyWarning=true;console.warn('[city-aion] NPC field locker unavailable');}}
             }
             continue;
           }

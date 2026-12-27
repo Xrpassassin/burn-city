@@ -24,6 +24,7 @@ import { updateBeachVisitor } from './beach-visitor-life.mjs';
 import {westCrossingRow,westPoint,stepWestVisual,canFinishWestVisual} from './city-officer-crossing-core.mjs';
 import {martVisitRow,martPoint,canFinishMartVisual} from './city-officer-mart-visit-core.mjs';
 import {makeMartBagPresentation} from './city-aion-mart-bag.mjs';
+import {makeFieldLockerPresentation} from './city-aion-field-locker.mjs';
 
 const Q = new URLSearchParams(location.search);
 const ASSETS = new URL('../assets/citizens/', import.meta.url), DATA = new URL('../data/citizens/', import.meta.url);
@@ -37,6 +38,7 @@ const GAIT_ON = Q.get('gait') !== 'classic';
 const AFFECT_ON=Q.get('aionaffect')!=='0';
 // Optional visual only; the stock receipt and ownership are independent.
 const MART_BAG_ON=Q.get('aionbag')!=='0';
+const FIELD_LOCKER_ON=Q.get('aionlocker')!=='0';
 const gaitAsset = file => new URL((GAIT_ON ? file : file.replace(/\.(gltf|far\.json|far\.bin)$/, '.classic.$1')) + (GAIT_ON ? '?gait=4' : '?gait=3c'), ASSETS);
 const idleSway = (a, now, out) => { const k = GAIT_ON ? 1 - a.walkWeight : 0, t = now * .001 + a.pace * 37; out.x = k * .016 * Math.sin(t * 1.3 + a.habit); out.z = k * .022 * Math.sin(t * .55 + a.pace * 11); return out; };
 const _sw = { x: 0, z: 0 };
@@ -181,6 +183,7 @@ async function init() {
   const want = model => { if (!loading[model]) loading[model] = gl.loadAsync(gaitAsset(model + '.gltf').href).then(g => { NEAR[model] = g; }).catch(e => { NEAR[model] = null; console.warn('citizens near', model, e); }); };
   const slots = [];
   const martBag=MART_BAG_ON?makeMartBagPresentation(THREE):null;
+  const fieldLocker=FIELD_LOCKER_ON?makeFieldLockerPresentation(THREE,c.S):null;
   const protectedArm = model => ['casual-m-b', 'keys-portrait'].includes(model) ? 'R' : null;
   const getSlot = model => {
     let s = slots.find(o => !o.agent && o.model === model); if (s) return s;
@@ -473,7 +476,8 @@ body:has(> #npcChat[data-shared-paused="true"]:not([hidden])) > .czTag.czSharedS
       lifeLayer.restore(s); s.walk.setEffectiveWeight(weight); s.idle.setEffectiveWeight(1 - weight); s.mixer.update(dt);
       lifeLayer(s, a, dt, now, P, affectNow);
     }
-    martBag?.sync(slots,window.__cityAionMartStock,window.__cityAionEconomy,window.__cityScene==='xrpl'?window.__cityRoom:null);
+    martBag?.sync(slots,window.__cityAionMartStock,window.__cityAionEconomy,window.__cityScene==='xrpl'?window.__cityRoom:null,window.__cityAionMartLocker);
+    fieldLocker?.sync(window.__cityAionMartStock,window.__cityAionEconomy,window.__cityAionMartLocker,window.__cityScene==='xrpl'?window.__cityRoom:null,c.C.position,now,window.__cityLife?.aionFieldLockerLocation);
     for (const id in FAR) FAR[id].mesh.count = 0;
     const eu = new THREE.Euler(0, 0, 0, 'YXZ');
     let drawn = 0;

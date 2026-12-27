@@ -5,6 +5,7 @@
 import { npcLife } from './npc-life.mjs';
 import { registerWalkInShop, MAIN_STREET_WALLS as storeWalls, MAIN_STREET_FIXTURES as fixtures } from './walk-in-shop-core.mjs';
 import { bindVisibleMart } from './city-aion-mart-core.mjs';
+import {bindVisibleFieldLocker} from './city-aion-field-locker-core.mjs';
 import { shopPalette, streetShopInterior } from './shop-fitouts.mjs';
 import { mountShopFitoutAssets } from './shop-fitout-assets.mjs';
 import { civicPrecinctChannel } from './civic-precinct-channel.mjs';
@@ -501,6 +502,10 @@ function build() {
         colliders:c.colliders,taken:L.taken,props:props?.items,lights:props?.lights,
         groundAt:(x,z,h)=>c.groundAt(x,z,h),wet:(x,z)=>c.isCitySurfaceWet(x,z)});
     } catch { return null; }
+  };
+  L.aionFieldLockerLocation = () => {
+    try {const props=window.__props;return bindVisibleFieldLocker({scene:window.__cityScene,eco:c.E,shops:L.shops,streets:st,colliders:c.colliders,taken:L.taken,props:props?.items,lights:props?.lights,groundAt:(x,z,h)=>c.groundAt(x,z,h),wet:(x,z)=>c.isCitySurfaceWet(x,z)});}
+    catch{return null;}
   };
   L.ready = true;
   // Contextual bulletin at the placed station; no extra scene geometry/HUD.

@@ -1,11 +1,13 @@
 import A from 'node:assert/strict';
+import {mkdir,writeFile} from 'node:fs/promises';
 import {checkVehicleHud} from './traffic-art/vehicle-hud-check.mjs';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { CITY_CURB_FLEET, nearCityVehicle } from '../client/js/city-curb-fleet.mjs';
 import { seatDriverCabin } from '../client/js/city-seat-handoff.mjs';
 
-const base=process.env.CITY_URL||'http://127.0.0.1:8382';
+const base=process.env.CITY_URL||'http://127.0.0.1:8382',shots=process.env.CURB_STEP_SHOTS;
+if(shots)await mkdir(shots,{recursive:true});
 // traffictest provides the vehicle fixtures. Global debug also forces synchronous
 // shader-status queries on the software renderer during the moving lease.
 // Exercise the production renderer at the original viewports and real inputs.
@@ -88,7 +90,7 @@ async function enter(touch){
  return p;
 }
 async function approach(p,id){
- return p.evaluate(async id=>{
+ return p.evaluate(async ({id,capture})=>{
   const THREE=await import('three');
   const c=window.__city,q=window.__traffic.loaners.cars.find(c=>c.publicId===id);
   c.P.pos.set(q.x+Math.cos(q.yaw)*2.15,0,q.z-Math.sin(q.yaw)*2.15);
@@ -112,12 +114,27 @@ async function approach(p,id){
       for(const i of new Set(mesh.geometry.index.array)){mesh.applyBoneTransform(i,v.fromBufferAttribute(p,i));mesh.localToWorld(v);pose.worldToLocal(v);box.expandByPoint(v);}
       const rig={};mesh.skeleton.bones.filter(b=>/^(thigh|shin|foot|upperarm|forearm)[LR]$/.test(b.name)).forEach(b=>rig[b.name]=b.quaternion.toArray());
       g[key]={bounds:[box.min.toArray(),box.max.toArray()],driver:driver.position.toArray(),door:door.visible,angle:door.rotation.y,walker:pose.worldToLocal(c.P.pos.clone()).toArray(),rig};
+      if(key==='step'){
+       const data=g[key],after=mesh.onAfterRender;
+       mesh.onAfterRender=function(...args){after?.apply(this,args);data.drawn=true;mesh.onAfterRender=after};
+       if(capture)queueMicrotask(()=>{
+        window.__curbStepShot=createImageBitmap(c.R.domElement).then(bitmap=>{
+         const frame=document.createElement('canvas');frame.width=bitmap.width;frame.height=bitmap.height;
+         frame.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+         const mini=document.createElement('canvas');mini.width=mini.height=32;const dc=mini.getContext('2d',{willReadFrequently:true});dc.drawImage(frame,0,0,32,32);
+         const px=dc.getImageData(0,0,32,32).data,colors=new Set();for(let i=0;i<px.length;i+=4)if(px[i+3])colors.add((px[i]>>4)*256+(px[i+1]>>4)*16+(px[i+2]>>4));
+         data.gpuColors=colors.size;
+         return frame.toDataURL('image/png');
+        }).catch(e=>{data.captureError=String(e);return null});
+       });
+      }
+
      }
     }
    }
   });
   return [q.x,q.z];
- },id);
+ },{id,capture:!!shots});
 }
 const use=async(p,touch)=>touch?p.locator('#tUse').tap():p.keyboard.press('e');
 const waitOptions={timeout:30000};
@@ -142,6 +159,20 @@ async function verifyExitedDriver(p,id,idle){
  A.ok(Math.hypot(data.driver[0]-data.walker[0],data.driver[2]-data.walker[2])>.55,'driver visibly separates from approaching player');
  A.ok(data.rig.thighL.some((v,i)=>Math.abs(v-idle.rig.thighL[i])>.05),'leg pose changes through actual step');
  console.log('Actual seated and step-out skinned geometry '+id,JSON.stringify({idle,step:data}));
+ // Compare each live joint against its own original seated quaternion.
+ // A symmetric fold alone produces equal left/right deltas even if the
+ // authored rest orientations differ. The real visible step must now show
+ // distinct lead/trailing thighs, while the existing body checks stay exact.
+ const angle=(a,b)=>2*Math.atan2(a[3]*b[0]-a[0]*b[3]-a[1]*b[2]+a[2]*b[1],a[3]*b[3]+a[0]*b[0]+a[1]*b[1]+a[2]*b[2]);
+ const thighDifference=Math.abs(angle(idle.rig.thighL,data.rig.thighL)-angle(idle.rig.thighR,data.rig.thighR));
+ A.ok(data.drawn&&thighDifference>.08&&thighDifference<.56,'actual renderer shows bounded asymmetric lead/trailing step: '+JSON.stringify({drawn:data.drawn,thighDifference}));
+ if(shots){
+  const captured=await p.evaluate(async()=>({png:await window.__curbStepShot,gpuColors:window.__carGeometry.step.gpuColors}));
+  A.ok(captured.png&&captured.gpuColors>8,'actual drawn step reference frame');
+  await writeFile(shots+'/'+id+'-step.png',Buffer.from(captured.png.split(',')[1],'base64'));
+ }
+ console.log('Actual curb step articulation '+id,JSON.stringify({thighDifference,drawn:data.drawn}));
+
 }
 let observer, snapshot, watching;
 async function confirmedApproach(p,id){

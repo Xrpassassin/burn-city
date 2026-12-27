@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {advanceCitySeat,seatBoneKey,seatDriverBends,seatDriverCompactBends,seatDriverCabin,seatDriverCompact,seatDriverScale,seatDriverSpine,seatDriverStepDirection,seatDriverVisual} from './city-seat-handoff.mjs';
+import {advanceCitySeat,seatBoneKey,seatDriverBends,seatDriverCompactBends,seatDriverCabin,seatDriverCompact,seatDriverScale,seatDriverSpine,seatDriverStepDirection,seatDriverStride,seatDriverVisual} from './city-seat-handoff.mjs';
 
 // Only one nearby authored NPC car and one visual actor may be mounted.
 export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
@@ -49,10 +49,13 @@ export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
  function rejectModel(){if(model)actor.remove(model);model=null;failed=true;group.visible=false;hinge.visible=false;}
  const axis=new THREE.Vector3(1,0,0), spin=new THREE.Quaternion(), priorView=new THREE.Quaternion();
  function poseBone(name,x){const b=bones[seatBoneKey(name)];if(b)b.node.quaternion.copy(b.rest).multiply(spin.setFromAxisAngle(axis,x));}
- function driverBones(type,fold,stumble){
+ function driverBones(type,fold,stumble,exit=0,direction=-1){
   const compact=seatDriverCompact(type);
-  for(const side of ['L','R'])for(const [key,v] of compact?compactBends:bends)
-   poseBone(key+side,v*fold-(key==='upperarm'?.18*stumble:0));
+  for(const side of ['L','R']){
+   const stride=seatDriverStride(exit,direction,side);
+   for(const [key,v] of compact?compactBends:bends)
+    poseBone(key+side,v*fold-(key==='upperarm'?.18*stumble:0)+stride[key]);
+  }
   poseBone('spine',compact?seatDriverSpine.spine*fold:0);poseBone('chest',compact?seatDriverSpine.chest*fold:0);
  }
  function frame(car, seconds=0, direction=active?.direction, spectator=false){
@@ -62,7 +65,7 @@ export function citySeatScene(c,{groupName='NPC vehicle handoff'}={}) {
   paint.color.setHex(car.spec.color);hinge.position.set(side+.025,.56,Math.min(.82,car.spec.len*.15));
   hinge.rotation.y=-p.door*1.18;hinge.visible=(!!active||spectator)&&p.doorVisible;
   actor.position.set(p.x,p.y,p.z);actor.rotation.set(p.pitch,p.yaw,p.roll);
-  driverBones(car.type,p.fold,p.stumble*p.rise);
+  driverBones(car.type,p.fold,p.stumble*p.rise,p.exit,direction);
   if(active){const from=active.from;const blend=p.seat;
    c.P.pos.set(from.x+(car.x-from.x)*blend,from.y*(1-blend),from.z+(car.z-from.z)*blend);
    c.P.vel.set(0,0,0);c.avatar.position.copy(c.P.pos);c.avatar.visible=blend<.88&&!c.P.fp;

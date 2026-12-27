@@ -120,3 +120,75 @@ test('logged slow observer exit beat gets exactly one closed-door settlement aft
  assert.equal(stale.settling,true);
  assert.equal(sharedSeatFrame(stale,r,52660,lease).expired,true,'stale retained packet also completes at most once');
 });
+
+test('step follow-through is asymmetrical only after doorway clearance and ends at exact rest',async()=>{
+ const {seatDriverStride}=await import('./city-seat-handoff.mjs');
+ const zero={thigh:0,shin:0,foot:0,upperarm:0,forearm:0};
+ for(const bad of [NaN,-1,0,.56,1,2])for(const dir of [-1,1])for(const side of ['L','R'])assert.deepEqual(seatDriverStride(bad,dir,side),zero);
+ for(const dir of [-1,1]){
+  assert.deepEqual(seatDriverStride(.8,0,'L'),zero);
+  assert.deepEqual(seatDriverStride(.8,dir,'invalid'),zero);
+  const lead=seatDriverStride(.78,dir,dir===1?'R':'L'),trailing=seatDriverStride(.78,dir,dir===1?'L':'R');
+  assert.ok(lead.thigh*dir<-.3&&trailing.thigh*dir>.1&&lead.shin>trailing.shin&&lead.upperarm*trailing.upperarm<0);
+  for(let i=0;i<=1000;i++){
+   const exit=i/1000;
+   for(const side of ['L','R']){
+    const angle=seatDriverStride(exit,dir,side);
+    assert.ok(Object.values(angle).every(a=>Number.isFinite(a)&&Math.abs(a)<=.38));
+    if(exit<=.56||exit>=1)assert.deepEqual(angle,zero);
+   }
+  }
+ }
+ // Same actual body position, rise, door, receipt and player progress;
+ // only the renderer's limb angles differ during the step.
+ for(const [type,w] of [[0,1.8],[1,1.72],[2,1.9],[3,1.95],[4,2.02],[5,1.83]]){
+  for(let i=0;i<=100;i++){const p=seatDriverVisual(type,w,end*i/100);if(seatDriverStride(p.exit,1,'R').thigh)assert.ok(p.x>w/2+.35&&p.rise>0);}
+ }
+});
+
+test('actual skinned lead/trailing feet move distinctly and clear road and door for all six cabins and both directions',async()=>{
+ const {seatDriverStride,seatDriverSpine}=await import('./city-seat-handoff.mjs');
+ const {loadCitizen,restWorld,THREE}=await import('../../scripts/city-citizens/citizen-gltf.mjs');
+ const {Vector3,Quaternion,Matrix4,Euler,Box3}=THREE,c=loadCitizen('casual-m-b'),nodes=c.json.nodes,skin=c.json.skins[0],rest=nodes.map(n=>n.rotation?.slice()),bind=c.view(skin.inverseBindMatrices).arr;
+ const prim=c.json.meshes[0].primitives[0],P=c.view(prim.attributes.POSITION),JO=c.view(prim.attributes.JOINTS_0).arr,WE=c.view(prim.attributes.WEIGHTS_0).arr;
+ const indices=[...new Set(c.view(prim.indices).arr)],feetIds=['L','R'].map(s=>skin.joints.indexOf(c.node('foot.'+s)));
+ const axis=new Vector3(1,0,0),spin=new Quaternion(),pos=new Vector3(),q=new Vector3(),tmp=new Vector3();
+ function measure(type,w,t,dir,animated){
+  const p=seatDriverVisual(type,w,t,dir),compact=seatDriverCompact(type),bends=compact?seatDriverCompactBends:seatDriverBends;
+  for(let i=0;i<nodes.length;i++){
+   const n=nodes[i];if(rest[i])n.rotation=rest[i].slice();
+   const match=n.name?.match(/^(thigh|shin|foot|upperarm|forearm)\.([LR])$/);
+   let angle;
+   if(match){const [,part,side]=match;angle=bends[part]*p.fold-(part==='upperarm'?.18*p.stumble*p.rise:0)+(animated?seatDriverStride(p.exit,dir,side)[part]:0);}
+   else if(n.name==='spine'||n.name==='chest')angle=compact?seatDriverSpine[n.name]*p.fold:0;
+   if(angle!==undefined)n.rotation=new Quaternion(...(rest[i]??[0,0,0,1])).multiply(spin.setFromAxisAngle(axis,angle)).toArray();
+  }
+  const W=restWorld(c),matrices=skin.joints.map((idx,j)=>W[idx].clone().multiply(new Matrix4().fromArray(bind,j*16)));
+  const rot=new Quaternion().setFromEuler(new Euler(p.pitch,p.yaw,p.roll)),tr=new Vector3(p.x,p.y,p.z),bounds=new Box3(),feetZ=[0,0],counts=[0,0];
+  for(const i of indices){
+   pos.fromArray(P.arr,i*3);q.set(0,0,0);
+   for(let j=0;j<4;j++)if(WE[i*4+j])q.addScaledVector(tmp.copy(pos).applyMatrix4(matrices[JO[i*4+j]]),WE[i*4+j]);
+   q.multiplyScalar(seatDriverScale).applyQuaternion(rot).add(tr);bounds.expandByPoint(q);
+   for(let f=0;f<2;f++){let weight=0;for(let j=0;j<4;j++)if(JO[i*4+j]===feetIds[f])weight+=WE[i*4+j];if(weight>.5){feetZ[f]+=q.z;counts[f]++;}}
+  }
+  assert.ok(counts.every(n=>n>0),'actual authored shoe skin vertices');
+  return {p,bounds:[bounds.min.toArray(),bounds.max.toArray()],feet:feetZ.map((z,f)=>z/counts[f])};
+ }
+ const reports=[];
+ for(const [type,w] of [[0,1.8],[1,1.72],[2,1.9],[3,1.95],[4,2.02],[5,1.83]])for(const dir of [-1,1]){
+  let ground=Infinity,side=Infinity,footDelta=0;
+  for(let i=0;i<=50;i++){
+   const t=i*end/50,p=seatDriverVisual(type,w,t,dir);if(p.exit<=.56||p.exit>=1)continue;
+   const base=measure(type,w,t,dir,false),step=measure(type,w,t,dir,true);
+   assert.deepEqual(step.p,base.p,'root/door/timing unchanged');
+   ground=Math.min(ground,step.bounds[0][1]);side=Math.min(side,step.bounds[0][0]-w/2);
+   footDelta=Math.max(footDelta,Math.abs((step.feet[0]-step.feet[1])-(base.feet[0]-base.feet[1])));
+  }
+  assert.ok(ground>=-.015,'actual shoe never sinks through road '+[type,dir,ground]);
+  assert.ok(side>.30,'all actual actor vertices stay out of door side '+[type,dir,side]);
+  assert.ok(footDelta>.15&&footDelta<.40,'visible bounded staggered shoe travel '+[type,dir,footDelta]);
+  for(const t of [0,end])assert.deepEqual(measure(type,w,t,dir,true),measure(type,w,t,dir,false),'exact old seated and planted terminal geometry');
+  reports.push({type,dir,ground,side,footDelta});
+ }
+ console.log('Actual all-cabin curb-step geometry',JSON.stringify(reports));
+});

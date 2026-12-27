@@ -1,6 +1,7 @@
 // Native real standalone page, actual WebGL, mouse/keyboard and compact
-// touchscreen. Playwright clock is harness-only: the production timer has
-// no debug setter and the reset is triggered by the real animation loop.
+// touchscreen. Only the Mine document's monotonic clock is harness-controlled:
+// actual browser animation frames, DOM timers, input and compositor stay real.
+// Production has no debug setter; the real animation loop triggers the reset.
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
@@ -31,7 +32,26 @@ async function layout(page,config){
 async function test(config){
  const [name,w,h,mobile]=config,ctx=await browser.newContext({viewport:{width:w,height:h},deviceScaleFactor:1,isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
  await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
- await ctx.clock.install({time:new Date('2026-12-24T12:00:00Z')});
+ await ctx.routeWebSocket(url=>url.origin!==base.replace(/^http/,'ws'),ws=>ws.close());
+ // The context-wide Playwright clock also fakes requestAnimationFrame and
+ // carries its timer history into the next document. On a software-backed
+ // renderer this allowed thousands of synthetic draws during readback and
+ // delayed even an already-acknowledged City navigation. Patch only the
+ // monotonic time read by Mine, only in its real source document. Real
+ // browser frame scheduling and the City document's time stay untouched.
+ await ctx.addInitScript(()=>{
+  if(location.pathname!=='/mine/')return;
+  const nativeNow=performance.now.bind(performance),nativeRAF=requestAnimationFrame,nativeTimer=setTimeout,nativeDate=Date.now;
+  let offset=0,held=null;
+  Object.defineProperty(performance,'now',{configurable:true,value:()=>held??nativeNow()+offset});
+  window.__mineFixtureClock={
+   pause(){if(held!==null)throw new Error('already paused');held=performance.now();return held;},
+   advance(ms){if(held===null||!Number.isFinite(ms)||ms<=0)throw new Error('invalid controlled jump');held+=ms;return held;},
+   resume(){if(held===null)throw new Error('not paused');offset=held-nativeNow();held=null;},
+   inspect(){return {now:performance.now(),nativeNow:nativeNow(),paused:held!==null,nativeScheduling:requestAnimationFrame===nativeRAF&&setTimeout===nativeTimer&&Date.now===nativeDate};}
+  };
+ });
+
  const page=await ctx.newPage(),faults=[];page.on('pageerror',e=>faults.push(e.message));page.on('console',m=>{if(/THREE.WebGLProgram|Shader Error|VALIDATE_STATUS/.test(m.text()))faults.push(m.text());});
  const cdp=mobile?await ctx.newCDPSession(page):null;
  const press=async id=>mobile?page.locator('#'+id).tap():page.locator('#'+id).click();
@@ -48,7 +68,7 @@ async function test(config){
   // A full-resolution capture still needs a compositor readback. Bound that
   // separately from render readiness; retain the real artifact on every path.
   await page.screenshot({path:shots+'/'+name+'-'+label+'.png',timeout:90000});
-  console.log(name,'screenshot captured',JSON.stringify({label,frame,ms:Date.now()-started}));
+  console.log(name,'screenshot captured',JSON.stringify({label,frame,afterFrame:mine?(await snap(page)).frames:await page.evaluate(()=>window.__city.R.info.render.frame),ms:Date.now()-started}));
  };
  async function startDig(){
   if(mobile){const b=await page.locator('#dig').boundingBox();await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:0}]});}
@@ -70,6 +90,7 @@ async function test(config){
  try{
   await page.goto(base+'/mine/?debug=1',{waitUntil:'domcontentloaded',timeout:45000});
   await wait(page,()=>window.__mineDebug?.snapshot().draws>0&&window.__mineDebug.snapshot().frames>2);
+  assert.deepEqual(await page.evaluate(()=>({native:window.__mineFixtureClock.inspect().nativeScheduling,paused:window.__mineFixtureClock.inspect().paused})),{native:true,paused:false},'real native Mine frame/timer scheduling');
   let s=await snap(page);assert.deepEqual(s.pos,HUB);assert.deepEqual(s.visuals,{stone:true,pickaxe:true,hubfit:true});assert.ok(s.pickaxe?.tier===0&&s.renderTextures===1);assert.equal(s.faces,90);assert.equal(s.triangles,s.faces*2);assert.ok(s.meshChunks>0&&s.loadedChunks<=27&&s.hubFit?.drawBudget===3&&s.hubFit.triangles<=1000&&s.draws<=s.meshChunks+1+s.hubFit.drawBudget);assert.ok(s.remaining>RESET_MS-30000&&s.remaining<=RESET_MS);
   target(s,0,1,3,'iron');console.log(name,'layout',JSON.stringify(await layout(page,config)));await shot('hub');
   // A real brief tap/hold and release cannot award cargo.
@@ -87,9 +108,10 @@ async function test(config){
   await press('aim-down');s=await snap(page);target(s,0,4,3,'iron');
   // Native Escape before the extraction deadline must be deterministic even if
   // the runner takes over a second to resolve a locator/click. Freeze the
-  // already-installed simulation clock only for this input ordering proof.
+  // Mine's monotonic time only for this input ordering proof; actual
+  // pointer/keyboard events and real rAF continue on the browser.
   const d=await page.locator('#dig').boundingBox(),b=await page.locator('#surface').boundingBox(),v=await page.locator('#world').boundingBox();
-  await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
+  await page.evaluate(()=>window.__mineFixtureClock.pause());
   try{
    if(mobile)await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:d.x+d.width/2,y:d.y+d.height/2,id:0}]});
    else{await page.mouse.click(v.x+5,v.y+5);await page.keyboard.down('Space');}
@@ -99,50 +121,47 @@ async function test(config){
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    }else{await page.mouse.click(b.x+b.width/2,b.y+b.height/2);await endDig();}
    s=await snap(page);assert.equal(s.pending,false);assert.equal(s.edits,3);assert.equal(s.bag,9);assert.deepEqual(s.pos,HUB);
-  }finally{await page.clock.resume();}
+  }finally{await page.evaluate(()=>window.__mineFixtureClock.resume());}
   await wait(page,()=>window.__mineDebug.snapshot().hub&&!window.__mineDebug.snapshot().pending);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.bag,9);assert.equal(s.edits,3,'escape cancels uncompleted extraction');
   await press('sell');s=await snap(page);assert.equal(s.credits,36);assert.equal(s.bag,0);
   await press('upgrade');s=await snap(page);assert.equal(s.credits,12);assert.equal(s.tier,1);await wait(page,()=>document.getElementById('tool').textContent==='Reinforced pickaxe');assert.match(await page.locator('#tool').innerText(),/Reinforced/);
   await press('turn-left');s=await snap(page);target(s,3,1,0,'iron');s=await hold();assert.equal(s.bag,3);
   const saved=s;
-  // Pause the harness clock before its large coalesced jump. Otherwise the
-  // clock's real-time callback can race fastForward/runFor and skip rAF work.
-  // The reset remains the ordinary real production tick, not a debug action.
-  await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+1000);
+  // Hold only the fixture's monotonic time, and cross the unchanged
+  // original reset deadline exactly once. The native rAF renderer remains
+  // responsible for processing the reset and producing actual new frames.
+  await page.evaluate(()=>window.__mineFixtureClock.pause());
   try{
-   // The model's last tick is monotonic, while the injected Playwright clock
-   // may differ after pause/resume. Its remaining value is not a sample of
-   // the actual clock. Sample both in the same browser evaluation and cross
-   // the unchanged production deadline from the observed performance clock.
-   const sample=()=>page.evaluate(()=>({snapshot:window.__mineDebug.snapshot(),now:performance.now(),wall:Date.now()}));
-   const before=await sample(),preJump=before.snapshot;assert.equal(preJump.epoch,saved.epoch);assert.equal(preJump.deadline,saved.deadline,'original 30-minute reset deadline unchanged');
-   const jumpMillis=Math.ceil(preJump.deadline-before.now)+50;
-   console.log(name,'pre-reset deadline clock proof',JSON.stringify({deadline:preJump.deadline,remaining:preJump.remaining,modelNow:preJump.deadline-preJump.remaining,actualNow:before.now,wall:before.wall,jumpMillis,epoch:preJump.epoch,frames:preJump.frames}));
-   assert.ok(Number.isFinite(before.now)&&Number.isFinite(before.wall)&&Number.isFinite(preJump.deadline)&&before.now<preJump.deadline&&jumpMillis>50&&jumpMillis<=RESET_MS+1050,'one bounded jump from actual clock before the unchanged deadline');
-   await page.clock.fastForward(jumpMillis);
-   const after=await sample(),postJump=after.snapshot,jumpNow=after.now;
-   console.log(name,'post-reset deadline clock proof',JSON.stringify({deadline:preJump.deadline,actualNow:jumpNow,wall:after.wall,advance:jumpNow-before.now,epoch:postJump.epoch,frames:postJump.frames}));
-   assert.ok(jumpNow>=preJump.deadline&&jumpNow<preJump.deadline+RESET_MS,'coalesced clock actually crossed the original reset deadline');
-   assert.ok(postJump.epoch===saved.epoch||postJump.epoch===saved.epoch+1,'no more than one reset during the coalesced jump');
-   // A coalesced jump may not deliver the application's first rAF on slow
-   // phones. Require a real reset within bounded fixed steps, then a second
-   // independently observed completed renderer frame after that reset.
-   const stepped=[];let postFrames=postJump,resetFrames=postJump.epoch===saved.epoch+1?postJump.frames:null,freshRender=false;
-   for(let step=0;step<8;step++){
-    const probeId=step;
-    await page.evaluate(id=>{window.__mineClockProbe??=[];requestAnimationFrame(t=>window.__mineClockProbe.push({id,t,now:performance.now()}));},probeId);
-    await page.clock.runFor(34);postFrames=await snap(page);
-    const raf=await page.evaluate(id=>window.__mineClockProbe.filter(p=>p.id===id),probeId);
-    stepped.push({epoch:postFrames.epoch,frames:postFrames.frames,draws:postFrames.draws,triangles:postFrames.renderTriangles,raf});
-    assert.ok(postFrames.epoch===saved.epoch||postFrames.epoch===saved.epoch+1,'exactly one reset may occur');
-    if(resetFrames===null&&postFrames.epoch===saved.epoch+1)resetFrames=postFrames.frames;
-    else if(resetFrames!==null&&postFrames.epoch===saved.epoch+1&&postFrames.frames>resetFrames&&postFrames.draws>0&&postFrames.renderTriangles>0&&raf.length>0){freshRender=true;break;}
-   }
-   console.log(name,'post-reset paused clock frame proof',JSON.stringify({before:{epoch:preJump.epoch,frames:preJump.frames,deadline:preJump.deadline},jump:{epoch:postJump.epoch,frames:postJump.frames,now:jumpNow},resetFrames,steps:stepped}));
-   assert.equal(postFrames.epoch,saved.epoch+1,'production rAF actually regenerated the mine');
-   assert.ok(resetFrames!==null&&freshRender,'actual completed render and independent rAF advance after the reset');
-
-  }finally{await page.clock.resume();}
+   const sample=()=>page.evaluate(()=>({snapshot:window.__mineDebug.snapshot(),clock:window.__mineFixtureClock.inspect(),wall:Date.now()}));
+   const before=await sample(),preJump=before.snapshot,actualNow=before.clock.now;
+   assert.equal(preJump.epoch,saved.epoch);assert.equal(preJump.deadline,saved.deadline,'original 30-minute reset deadline unchanged');
+   assert.equal(before.clock.paused,true);assert.equal(before.clock.nativeScheduling,true);
+   const jumpMillis=Math.ceil(preJump.deadline-actualNow)+50;
+   console.log(name,'pre-reset deadline clock proof',JSON.stringify({deadline:preJump.deadline,remaining:preJump.remaining,modelNow:preJump.deadline-preJump.remaining,actualNow,nativeNow:before.clock.nativeNow,wall:before.wall,jumpMillis,epoch:preJump.epoch,frames:preJump.frames}));
+   assert.ok(Number.isFinite(actualNow)&&Number.isFinite(before.wall)&&Number.isFinite(preJump.deadline)&&actualNow<preJump.deadline&&jumpMillis>50&&jumpMillis<=RESET_MS+1050,'one bounded jump from actual clock before the unchanged deadline');
+   const jumpNow=await page.evaluate(ms=>window.__mineFixtureClock.advance(ms),jumpMillis);
+   assert.ok(jumpNow>=preJump.deadline&&jumpNow<preJump.deadline+RESET_MS,'controlled monotonic clock crossed the original reset deadline');
+   const postJump=await sample();
+   assert.equal(postJump.clock.now,jumpNow);assert.equal(postJump.clock.nativeScheduling,true);
+   assert.ok(postJump.snapshot.epoch===saved.epoch||postJump.snapshot.epoch===saved.epoch+1,'no more than one reset at the controlled jump');
+   await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,saved.epoch);
+   const reset=await snap(page);assert.equal(reset.epoch,saved.epoch+1);
+   await page.evaluate(()=>{
+    window.__mineNativeRafProof=null;
+    const before=window.__mineDebug.snapshot(),a=window.__mineFixtureClock.inspect();
+    requestAnimationFrame(t1=>requestAnimationFrame(t2=>{
+     const after=window.__mineDebug.snapshot(),b=window.__mineFixtureClock.inspect();
+     window.__mineNativeRafProof={before,after,a,b,nativeRaf:[t1,t2]};
+    }));
+   });
+   await wait(page,()=>!!window.__mineNativeRafProof);
+   const proof=await page.evaluate(()=>window.__mineNativeRafProof);
+   assert.equal(proof.before.epoch,saved.epoch+1);assert.equal(proof.after.epoch,saved.epoch+1);
+   assert.equal(proof.a.now,jumpNow);assert.equal(proof.b.now,jumpNow);assert.ok(proof.a.nativeScheduling&&proof.b.nativeScheduling);
+   assert.ok(proof.nativeRaf[1]>proof.nativeRaf[0]&&proof.b.nativeNow>proof.a.nativeNow,'independent real rAF and native time advance during the controlled monotonic pause');
+   assert.ok(proof.after.frames>proof.before.frames&&proof.after.draws>0&&proof.after.renderTriangles>0,'actual completed fresh renderer frame after reset');
+   console.log(name,'post-reset native frame proof',JSON.stringify({deadline:preJump.deadline,actualNow:jumpNow,advance:jumpNow-actualNow,epoch:proof.after.epoch,resetFrames:reset.frames,before:proof.before.frames,after:proof.after.frames,draws:proof.after.draws,triangles:proof.after.renderTriangles,nativeRaf:proof.nativeRaf,nativeNow:[proof.a.nativeNow,proof.b.nativeNow]}));
+  }finally{await page.evaluate(()=>window.__mineFixtureClock.resume());}
   await wait(page,e=>window.__mineDebug.snapshot().epoch===e+1,saved.epoch);s=await snap(page);assert.deepEqual(s.pos,HUB);assert.equal(s.tier,saved.tier);assert.equal(s.credits,saved.credits);assert.deepEqual(s.ore,saved.ore);assert.equal(s.edits,0);assert.equal(s.pending,false);assert.equal(s.faces,90);target(s,0,1,3,'iron');await shot('regenerated');
   assert.ok(s.clear&&s.draws>0&&s.loadedChunks<=27);console.log(name,'native mine',JSON.stringify(s));
   if(mobile){
@@ -159,7 +178,7 @@ async function test(config){
   const returnTarget=u=>u.href===returnHref;
   const started=Date.now();
   const [response]=await Promise.all([
-   page.waitForResponse(r=>r.request().isNavigationRequest()&&r.request().frame()===page.mainFrame()&&returnTarget(new URL(r.url())),{timeout:30000}),
+   page.waitForResponse(r=>r.request().isNavigationRequest()&&r.request().frame()===page.mainFrame()&&returnTarget(new URL(r.url())),{timeout:30000}).then(r=>{console.log(name,'standalone city response',JSON.stringify({status:r.status(),ms:Date.now()-started}));return r;}),
    page.waitForURL(returnTarget,{waitUntil:'commit',timeout:30000}),
    mobile?returnLink.tap({noWaitAfter:true}):returnLink.click({noWaitAfter:true})
   ]);
@@ -167,6 +186,13 @@ async function test(config){
   assert.match(response.headers()['content-type'],/text\/html/);
   assert.equal(page.url(),returnHref,'real city document committed');
   console.log(name,'standalone city return committed',JSON.stringify({url:page.url(),status:response.status(),ms:Date.now()-started}));
+  // The actual target document must not contain any test clock. Native
+  // timing must start from its own navigation, never the 30-minute Mine jump.
+  const clock=await page.evaluate(()=>({scoped:Object.hasOwn(window,'__mineFixtureClock'),now:performance.now(),nativeNow:Function.prototype.toString.call(performance.now).includes('[native code]'),nativeRaf:Function.prototype.toString.call(requestAnimationFrame).includes('[native code]')}));
+  assert.equal(clock.scoped,false,'no Mine fixture clock in the returned City');
+  assert.ok(clock.nativeNow&&clock.nativeRaf&&clock.now>=0&&clock.now<RESET_MS/2,'real City browser time never inherits the Mine jump');
+  console.log(name,'standalone City native clock',JSON.stringify(clock));
+
   // Same bounded city-ready allowance as the native city launcher. This is
   // stricter than DOMContentLoaded: require actual renderer calls and the
   // existing loader completion signal in precisely the requested mode.

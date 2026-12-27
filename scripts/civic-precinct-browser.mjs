@@ -21,13 +21,13 @@ async function open(touch,params={}){
   await c.routeWebSocket(url=>url.origin!==origin.replace(/^http/,'ws'),socket=>socket.close());
   await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   const p=await c.newPage(),wire=[],wanted=[],sent=[],poses=[],errors=[],timeline=[];
-  const client={p,c,touch,wire,wanted,sent,poses,errors,timeline};clients.push(client);
+  const client={p,c,touch,wire,wanted,sent,poses,errors,timeline,socketOpens:0,socketCloses:0};clients.push(client);
   const mark=(event,detail={})=>{timeline.push({at:Date.now(),event,...detail});if(timeline.length>30)timeline.shift();};
   p.on('pageerror',e=>errors.push(e.message));
   p.on('console',m=>{if(/Shader Error|VALIDATE_STATUS|THREE.WebGLProgram.*error|^citylife /i.test(m.text()))errors.push(m.text());});
   p.on('websocket',ws=>{
     if(new URL(ws.url()).searchParams.get('mode')!=='city')return;
-    mark('socket-open');ws.on('close',()=>mark('socket-close'));
+    client.socketOpens++;mark('socket-open');ws.on('close',()=>{client.socketCloses++;mark('socket-close');});
     ws.on('framereceived',({payload})=>{try{
       const m=JSON.parse(payload);
       if(m.t==='w'||m.t==='civic'){wire.push(m);mark(m.t==='w'?'welcome':'civic',{room:m.room,hasCivic:!!m.civic,revision:m.civic?.revision,condition:m.civic?.districts?.find(d=>d.id===DIST)?.condition});}
@@ -98,15 +98,26 @@ async function waitPair(actor,observer,condition){
   return pair;
 }
 
-async function precinctCrop(client,expected,captureLabel=expected){
+async function captureVisiblePrecinct(client,expected,captureLabel=expected){
   const p=client.p;
   // Actual world-space placard projected onto the existing WebGL canvas.
-  // The native phone may have a passing translucent foreground band. Do not
-  // change its HUD/scene or accept an atlas-only assertion: wait for an actual
-  // readable presented frame, bounded to six captures / ten seconds.
-  const attempts=[],deadline=Date.now()+10000,maxCaptures=client.touch?6:1;
+  // Camera is now authentically foregrounded by precinctCrop. The phone has
+  // an existing bounded retry for transient foreground bands. Desktop may
+  // only retry a uniformly compositor-clear dark image (hosted #51995256823).
+  // A nonblank wrong-ink desktop frame still fails immediately.
+  const attempts=[],deadline=Date.now()+10000,maxCaptures=6;
   const stem=shots?shots+'/station-'+(client.touch?'phone':'desktop')+'-'+captureLabel:null;
   for(let attempt=0;attempt<maxCaptures;attempt++){
+    // Foreground only: wait for a real new completed render and correct GPU
+    // atlas upload, then capture that camera. Shader clock is diagnostic only,
+    // not a presentation fence. Background RAF did not advance
+    // reliably on the original hosted runner and is not used here.
+    const previous=await p.evaluate(()=>({frame:window.__city.R.info.render.frame,time:window.__city.U.t.value}));
+    await p.waitForFunction(previous=>{
+      const c=window.__city,tex=window.__cityLife?.signMat?.map;
+      return document.visibilityState==='visible'&&c.R.info.render.frame>previous.frame&&
+        c.R.info.render.calls>0&&!c.R.getContext().isContextLost()&&tex&&c.R.properties.get(tex).__version===tex.version;
+    },previous,{timeout:Math.max(1,deadline-Date.now())});
     if(client.touch)await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const clip=await p.evaluate(()=>{
       const c=window.__city,b=window.__cityLife.police,rect=c.R.domElement.getBoundingClientRect(),sn=Math.sin(b.yaw),cs=Math.cos(b.yaw),z=-b.d/2-.1;
@@ -118,14 +129,15 @@ async function precinctCrop(client,expected,captureLabel=expected){
       }
       const x=Math.floor(Math.min(...points.map(q=>q.x))),y=Math.floor(Math.min(...points.map(q=>q.y))),right=Math.ceil(Math.max(...points.map(q=>q.x))),bottom=Math.ceil(Math.max(...points.map(q=>q.y)));
       if(points.some(q=>q.z>=1)||x<0||y<0||right>innerWidth||bottom>innerHeight||right-x<45||bottom-y<4)return null;
-      return {x,y,width:right-x,height:bottom-y};
+      return {x,y,width:right-x,height:bottom-y,frame:c.R.info.render.frame,time:c.U.t.value,visibility:document.visibilityState};
     });
     assert.ok(clip,'actual station subline projects visibly to the camera');
+    assert.ok(clip.frame>previous.frame&&clip.visibility==='visible','foreground actual city render advanced before projection');
     // Full screenshot and measured crop must be from the SAME compositor
     // frame. Previously a crop and subsequent screenshot could show different
     // transient foreground effects, obscuring the actual reason for failure.
     const bytes=await p.screenshot();
-    const {ink,crop}=await p.evaluate(async({b64,clip})=>{
+    const {ink,crop,clearFrame}=await p.evaluate(async({b64,clip})=>{
       const im=new Image();im.src='data:image/png;base64,'+b64;await im.decode();
       if(im.width!==innerWidth||im.height!==innerHeight)throw Error('native screenshot viewport mismatch');
       const canvas=document.createElement('canvas');canvas.width=clip.width;canvas.height=clip.height;
@@ -138,10 +150,32 @@ async function precinctCrop(client,expected,captureLabel=expected){
         if(r>110&&g>80&&r>g+8&&g>b+12){amber++;if(center)centerAmber++;}
         if(g>105&&b>90&&g>r+8&&g>b+6){mint++;if(center)centerMint++;}
       }
-      return {ink:{amber,mint,centerAmber,centerMint,width:clip.width,height:clip.height},crop:canvas.toDataURL('image/png').split(',')[1]};
+      // Test an expanded station façade region from this exact compositor
+      // screenshot, not the canvas buffer or sign texture. Include the title
+      // and background around the subline. A genuine rendered dark façade
+      // is not clear: every single pixel here must be the same dark colour.
+      const top=Math.max(0,clip.y-2*clip.height),bottom=Math.min(im.height,clip.y+3*clip.height);
+      const scene=document.createElement('canvas');scene.width=clip.width;scene.height=bottom-top;
+      const sg=scene.getContext('2d',{willReadFrequently:true});
+      sg.drawImage(im,clip.x,top,clip.width,bottom-top,0,0,clip.width,bottom-top);
+      const full=sg.getImageData(0,0,scene.width,scene.height).data;
+      const first=Array.from(full.slice(0,4));
+      let uniform=first[0]<16&&first[1]<16&&first[2]<20&&first[3]===255;
+      for(let i=4;uniform&&i<full.length;i+=4)uniform=full[i]===first[0]&&full[i+1]===first[1]&&full[i+2]===first[2]&&full[i+3]===255;
+      // Also require a broad unobstructed central scene probe to be the same
+      // clear colour. A dark placard ROI with real city geometry elsewhere
+      // is an ordinary incorrect screenshot, never a clear-frame retry.
+      const sx=Math.floor(im.width*.25),sy=Math.floor(im.height*.19),
+        sw=Math.floor(im.width*.5),sh=Math.floor(im.height*.60);
+      const broad=document.createElement('canvas');broad.width=sw;broad.height=sh;
+      const bg=broad.getContext('2d',{willReadFrequently:true});bg.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
+      const visibleScene=bg.getImageData(0,0,sw,sh).data;
+      for(let i=0;uniform&&i<visibleScene.length;i+=4)uniform=visibleScene[i]===first[0]&&visibleScene[i+1]===first[1]&&visibleScene[i+2]===first[2]&&visibleScene[i+3]===255;
+      const clearFrame={uniformDark:uniform,pixels:(full.length+visibleScene.length)/4,rgba:first};
+      return {ink:{amber,mint,centerAmber,centerMint,width:clip.width,height:clip.height},crop:canvas.toDataURL('image/png').split(',')[1],clearFrame};
     },{b64:bytes.toString('base64'),clip});
     const key=expected==='calm'?'mint':'amber',centerKey=expected==='calm'?'centerMint':'centerAmber';
-    attempts.push({clip,ink});
+    attempts.push({clip,ink,clearFrame});
     // Retain the original visible-ink threshold, and require the status text
     // in the middle of the placard rather than a colored border or HUD.
     const visible=ink[key]>3&&ink[centerKey]>3;
@@ -149,10 +183,53 @@ async function precinctCrop(client,expected,captureLabel=expected){
       const name=visible?stem:stem+'-obscured-'+(attempt+1);
       writeFileSync(name+'.png',bytes);writeFileSync(name+'-crop.png',Buffer.from(crop,'base64'));
     }
-    if(visible)return {clip,ink,attempts:attempts.length};
+    if(visible)return {clip,ink,attempts:attempts.length,clearFrames:attempts.filter(a=>a.clearFrame.uniformDark).length};
+    if(!client.touch&&!clearFrame.uniformDark)break;
     if(Date.now()>=deadline)break;
   }
   assert.fail('actual station screenshot contains expected status ink '+JSON.stringify({expected,attempts}));
+}
+
+// Foreground capture must not silently discard either player's actual city
+// socket. Each capture retains exact WebSocket object identity, no new
+// socket-open/close, no Wanted action sent, no active/pose change. Record
+// visibility/focus before, while photographing, and after restoring actor.
+async function precinctCrop(client,expected,captureLabel=expected){
+  const preserved=await Promise.all(clients.map(async c=>({client:c,handle:await c.p.evaluateHandle(()=>window.__cityNet?.ws),opens:c.socketOpens,closes:c.socketCloses,sent:c.sent.length})));
+  const snapshot=async stage=>{
+    const state=await Promise.all(preserved.map(async item=>{
+      const s=await item.client.p.evaluate(ws=>({same:!!ws&&window.__cityNet?.ws===ws,ready:ws?.readyState,
+        visibility:document.visibilityState,focused:document.hasFocus(),active:window.__cityWanted?.active,
+        pose:window.__city.P.pos.toArray(),layoutV:window.__cityWanted?.layoutV}),item.handle);
+      return {...s,touch:item.client.touch,opens:item.client.socketOpens,closes:item.client.socketCloses,sent:item.client.sent.length,
+        revision:item.client.wire.at(-1)?.civic?.revision};
+    }));
+    console.log('civic capture focus',JSON.stringify({captureLabel,stage,state}));
+    for(let i=0;i<state.length;i++){const s=state[i],saved=preserved[i];
+      assert.ok(s.same&&s.ready===1,'foreground capture both exact original native city sockets remain open');
+      assert.equal(s.opens,saved.opens,'foreground capture opened no replacement session');assert.equal(s.closes,saved.closes,'foreground capture closed no player session');
+      assert.equal(s.sent,saved.sent,'foreground capture sent no Wanted action');
+    }
+    return state;
+  };
+  const compare=(before,after)=>{for(let i=0;i<before.length;i++){
+    assert.equal(after[i].active,before[i].active,'foreground capture preserves actual Wanted phase');
+    assert.equal(after[i].layoutV,before[i].layoutV,'foreground capture preserves actual layout admission');
+    assert.ok(distance(after[i].pose,before[i].pose)<.25,'foreground capture preserves player location');
+  }};
+  try{
+    const before=await snapshot('before');
+    await client.p.bringToFront();
+    const foreground=await snapshot('foreground');compare(before,foreground);
+    assert.equal(foreground[preserved.findIndex(item=>item.client===client)].visibility,'visible','photographed page is authentically visible');
+    const result=await captureVisiblePrecinct(client,expected,captureLabel);
+    compare(before,await snapshot('presented'));
+    // Existing native actor remains the interacting page following observer
+    // photographs; a phone photograph already belongs to that actor.
+    if(client!==clients[0])await clients[0].p.bringToFront();
+    compare(before,await snapshot('restored'));
+    return result;
+  }finally{await Promise.all(preserved.map(item=>item.handle.dispose()));}
 }
 
 async function activate(actor){

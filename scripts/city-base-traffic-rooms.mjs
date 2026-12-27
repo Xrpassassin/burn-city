@@ -12,12 +12,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function wait(fn,why,ms=12000){const limit=Date.now()+ms;while(Date.now()<limit){const v=fn();if(v)return v;await sleep(25);}assert.fail(why);}
 const send=(c,m)=>c.ws.send(JSON.stringify(m));
 function open(key='xrpl'){
- const ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city&city='+key),c={ws,w:null,s:null,rows:new Map(),events:[],closed:null};clients.push(c);
+ const ws=new WebSocket(origin.replace(/^http/,'ws')+'/?mode=city&city='+key),c={ws,w:null,s:null,rows:new Map(),rowTimes:new Map(),events:[],closed:null};clients.push(c);
  ws.on('close',()=>{c.closed=Date.now();});
  ws.on('message',raw=>{const m=JSON.parse(raw);if(m.t==='w')c.w=m;if(m.t==='s')c.s=m;
   if(m.t==='w'||m.t==='s'){
-   assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),enabled&&key==='xrpl');
-   if(enabled&&key==='xrpl'){const r=sharedTrafficRow(m.movingTraffic);assert.ok(r);assert.equal(r[6],SHARED_COURIER_DRIVER.id);assert.ok(['rolling-passive','holding-passive'].includes(r[5]));assert.ok(!m.cv?.some(v=>v[0]===r[0]));c.rows.set(r[4],r);}
+   assert.equal(m.room,key);assert.equal(Object.hasOwn(m,'movingTraffic'),enabled&&key==='xrpl');assert.equal(Object.hasOwn(m,'movingTrafficAt'),enabled&&key==='xrpl');
+   if(enabled&&key==='xrpl'){const r=sharedTrafficRow(m.movingTraffic);assert.ok(r);assert.equal(r[6],SHARED_COURIER_DRIVER.id);assert.ok(['rolling-passive','holding-passive'].includes(r[5]));assert.ok(!m.cv?.some(v=>v[0]===r[0]));const rowAt=m.movingTrafficAt,prior=c.rowTimes.get(r[4]),latest=[...c.rowTimes.values()].at(-1);
+   assert.ok(Number.isSafeInteger(rowAt)&&rowAt>0);if(prior!==undefined)assert.equal(rowAt,prior);else if(latest!==undefined)assert.ok(rowAt>=latest);
+   c.rowTimes.set(r[4],rowAt);c.rows.set(r[4],r);}
   }
   if(['cv','wanted','wanted-dialog','wanted-correct'].includes(m.t)){c.events.push(m);if(captureIPC&&c===clients[0]&&(m.t==='wanted'&&m.id===c.w?.id||m.t==='cv'))console.log('raw owner receipt',JSON.stringify({at:Date.now(),t:m.t,op:m.op,active:m.active,why:m.why,health:m.health,shield:m.shield,pose:m.pose}));}
  });return c;
@@ -30,7 +32,7 @@ try{
  for(const c of clients)send(c,ground(c));
  await wait(()=>clients.every(c=>c.s?.p?.some(r=>r[0]===c.w.id)),'ordinary ground presence');
  if(!wanted)for(const c of [a,b]){assert.equal(Object.hasOwn(c.w,'wantedPreview'),false);assert.equal(Object.hasOwn(c.s,'wanted'),false);assert.equal(c.events.some(e=>e.t==='wanted'),false,'ordinary shared traffic never activates Wanted');}
- if(enabled){await wait(()=>[...a.rows.keys()].filter(k=>b.rows.has(k)).length>=3,'shared rolling revisions');for(const [k,r] of a.rows)if(b.rows.has(k))assert.deepEqual(b.rows.get(k),r);}
+ if(enabled){await wait(()=>[...a.rows.keys()].filter(k=>b.rows.has(k)).length>=3,'shared rolling revisions');for(const [k,r] of a.rows)if(b.rows.has(k)){assert.deepEqual(b.rows.get(k),r);assert.equal(a.rowTimes.get(k),b.rowTimes.get(k));}}
  if(wanted){
   // Unknown moving, garage, local, and private identities cannot create a lease
   // or activate passive observers. Actual public curb identity remains exclusive.
@@ -116,7 +118,7 @@ try{
    await wait(()=>first.s?.p?.length===2&&second.s?.p?.length===2,'only two new XRPL guests remain');
    assert.deepEqual(first.s.wanted,[]);assert.deepEqual(second.s.wanted,[]);assert.ok(!first.s.cv.length&&!second.s.cv.length);
    await wait(()=>[...first.rows].some(([k,r])=>k>row[4]&&second.rows.has(k)&&second.rows.get(k)[5]==='rolling-passive'),'both fresh observers see continued actor');
-   for(const [k,r] of first.rows)if(second.rows.has(k))assert.deepEqual(second.rows.get(k),r);
+   for(const [k,r] of first.rows)if(second.rows.has(k)){assert.deepEqual(second.rows.get(k),r);assert.equal(first.rowTimes.get(k),second.rowTimes.get(k));}
    assert.ok(!sol.closed&&!sui.closed);console.log('Actual empty XRPL room preserves one courier actor; old lease/active states gone, fresh guests and other chains unchanged',JSON.stringify({held,fresh:row,travel,emptyMs:Date.now()-emptyAt}));
   }else{
    // Lease reset is the existing timer; after clearance the same identity moves.
